@@ -1167,6 +1167,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mWorldLists->addTab(mScatterPanel, QStringLiteral("Scatter"));
     mWorldLists->setTabVisible(mWorldLists->indexOf(mScatterPanel), false);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::ApplyRequested, this, &WorldWorkspace::applyClimateChange);
+    connect(mScatterPanel, &WorldScatterPanel::SavedRecordChanged, this, &WorldWorkspace::applyScatterRecord);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::DraftChanged, this, &WorldWorkspace::updateClimateOverlay);
     connect(mWorldLists, &QTabWidget::currentChanged, this, &WorldWorkspace::updateClimateOverlay);
     sections->setStretchFactor(0, ENTITY_SECTION_STRETCH);
@@ -2504,6 +2505,34 @@ void WorldWorkspace::applyLightChange(const WorldLightChange& change, const QStr
     Snapshot();
     Changed(message);
 }
+void WorldWorkspace::applyScatterRecord(const QString& message)
+{
+    world_demo::RoomScatterGeneration record;
+    QString error;
+    if (SceneBusy() == true || Pending_ == true)
+    {
+        error = QStringLiteral("Apply or discard the pending World edits and wait for the scene to finish, then make "
+                               "the scatter edit again.");
+    }
+    else if (mScatterPanel->TryGetOpenRoomRecord(record) == false)
+    {
+        error = QStringLiteral("The open room's scatter cannot be saved: it has more overrides or accepted placements "
+                               "than a World-demo room holds. Remove overrides or lower the layers' candidates, then "
+                               "publish again.");
+    }
+    else if (Document_.SetScatterGeneration(MakeScatterGenerationJson(record), error) == true)
+    {
+        Render();
+        Snapshot();
+        Changed(message);
+        return;
+    }
+    // The World is unchanged, so the tab goes back to the World's saved overrides and accepted placements.
+    mScatterDraft = QJsonObject{};
+    renderScatter();
+    mScatterPanel->ShowRecordRefused(error);
+}
+
 void WorldWorkspace::applyClimateChange(const QJsonValue& climate)
 {
     if (SceneBusy() == true || Pending_ == true)

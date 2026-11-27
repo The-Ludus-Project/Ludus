@@ -1,5 +1,8 @@
 #pragma once
 #include <ludus/foundation/base/types.h>
+
+#include <ludus/content/procedural/core/generation_bytes.h>
+#include <ludus/content/procedural/environment/scatter.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/identity/uuid.hpp>
 
@@ -141,6 +144,32 @@ struct RoomScatter final
     /// Durable identity from a version-2 World record; nil for version-1 content.
     foundation::identity::SourceObjectId Object{};
 };
+/// Most author overrides one room's World saves in its `scatter_generation` member.
+inline constexpr usize MAX_ROOM_SCATTER_OVERRIDES = 64;
+/// Version of the `scatter_generation` World member.
+inline constexpr uint64 SCATTER_GENERATION_RECORD_VERSION = 1;
+/// @brief A room's saved staged scatter generation: the `scatter_generation` member of its World
+///        (docs/architecture/procedural-content-generation.md#p1-staged-scatter-generation).
+///
+/// Every placement's Identity.Room is zero in the record: the room is the World's room catalog ordinal, which
+/// BindRoomScatterPlacement fills in. The game places exactly the accepted placements when HasAccepted; without them
+/// it generates the room's scatter from its recipe, and the overrides are only Editor authoring input.
+struct RoomScatterGeneration final
+{
+    /// Author overrides (locks), in ascending layer ID, then canonical identity order, with distinct identities.
+    ::ludus::content::procedural::ScatterPlacement Overrides[MAX_ROOM_SCATTER_OVERRIDES] = {};
+    usize OverrideCount = 0;
+    /// Whether the World saves an accepted manifest of the room.
+    bool HasAccepted = false;
+    /// ::ludus::content::procedural::TryComputeScatterInputDigest of the room's request (its recipe and overrides
+    /// alone) when the placements were accepted.
+    ::ludus::content::procedural::GenerationDigest Input;
+    /// ::ludus::content::procedural::TryComputeScatterScopeDigest of the room's accepted layers.
+    ::ludus::content::procedural::GenerationDigest Digest;
+    /// The accepted placements: each layer's placements in canonical order, layers in the room's authored order.
+    ::ludus::content::procedural::ScatterPlacement Placements[MAX_ROOM_PLACEMENTS] = {};
+    usize PlacementCount = 0;
+};
 /// Maximum encoded size of an authored level.
 inline constexpr usize LEVEL_TEXT_CAPACITY_BYTES = 65536;
 
@@ -164,6 +193,9 @@ struct Level final
     /// Whether the World authored a `scatter` component; Scatter is meaningful only then.
     bool HasScatter = false;
     RoomScatter Scatter{};
+    /// Whether the World saves a `scatter_generation` member; it needs HasScatter.
+    bool HasScatterGeneration = false;
+    RoomScatterGeneration ScatterGeneration{};
 };
 enum class LevelError : uint8
 {
@@ -187,6 +219,14 @@ struct LevelResult final
 [[nodiscard]] LevelResult ReadWorldLevel(std::string_view source, Level& output) noexcept;
 [[nodiscard]] LevelResult ReadLevel(std::string_view source, Level& output) noexcept;
 [[nodiscard]] LevelError ValidateLevel(const Level& level) noexcept;
+/// @brief Check a scatter generation record's own shape: bounded counts, room-zero identities, overrides in
+///        ascending layer ID then canonical order with distinct identities, and placements only when accepted.
+[[nodiscard]] LevelError ValidateScatterGenerationRecord(const RoomScatterGeneration& record) noexcept;
+/// @brief Read a World's `scatter_generation` member on its own, as the World reader does, and check its shape.
+/// @param source The member's JSON object text.
+/// @param outRecord Replaced on success; unchanged on failure.
+/// @return False when the text is not a valid version-SCATTER_GENERATION_RECORD_VERSION record.
+[[nodiscard]] bool ReadScatterGenerationRecord(std::string_view source, RoomScatterGeneration& outRecord) noexcept;
 /// @brief Convert authored metres to the scatter lattice by rounding to the nearest unit (ties away from zero).
 /// @param metres A finite authored length or coordinate.
 /// @param unitsPerMetre Lattice units per metre, 1 through MAX_SCATTER_UNITS_PER_METRE.

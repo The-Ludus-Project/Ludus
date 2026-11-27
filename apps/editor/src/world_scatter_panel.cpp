@@ -5,6 +5,8 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QLabel>
 #include <QPushButton>
 #include <QScrollArea>
@@ -63,6 +65,37 @@ constexpr int32 MAX_ROTATION = static_cast<int32>(ROTATION_UNITS_PER_TURN) - 1;
 constexpr int32 ROTATION_DECIMALS = 1;
 /// The smallest height a list keeps in a narrow sidebar.
 constexpr int32 MIN_LIST_HEIGHT = 96;
+
+[[nodiscard]] QJsonObject MakePlacementJson(const ScatterPlacement& placement)
+{
+    return {
+        {QStringLiteral("layer"), static_cast<int32>(placement.Identity.Layer)},
+        {QStringLiteral("candidate"), static_cast<int32>(placement.Identity.Candidate)},
+        {QStringLiteral("cell_x"), static_cast<int32>(placement.Identity.CellX)},
+        {QStringLiteral("cell_y"), static_cast<int32>(placement.Identity.CellY)},
+        {QStringLiteral("x"), placement.LatticeX},
+        {QStringLiteral("y"), placement.LatticeY},
+        {QStringLiteral("variant"), static_cast<qint64>(placement.Variant)},
+        {QStringLiteral("rotation"), static_cast<int32>(placement.Rotation)},
+        {QStringLiteral("scale"), static_cast<int32>(placement.Scale)},
+    };
+}
+
+[[nodiscard]] QJsonArray MakePlacementsJson(const ScatterPlacement* placements, usize count)
+{
+    QJsonArray array;
+    for (usize i = 0; i < count; ++i)
+    {
+        array.append(MakePlacementJson(placements[i]));
+    }
+    return array;
+}
+
+[[nodiscard]] QString MakeDigestText(const procedural::GenerationDigest& digest)
+{
+    return QString::fromLatin1(
+        QByteArray(reinterpret_cast<const char*>(digest.Data), static_cast<qsizetype>(sizeof(digest.Data))).toHex());
+}
 
 [[nodiscard]] QString ToText(std::string_view text)
 {
@@ -205,6 +238,28 @@ QString DescribeScatterLockConflict(const ScatterLockConflict& conflict)
     return QStringLiteral("Not generated");
 }
 
+QJsonValue MakeScatterGenerationJson(const world_demo::RoomScatterGeneration& record)
+{
+    if (record.OverrideCount == 0 && record.HasAccepted == false)
+    {
+        return QJsonValue(QJsonValue::Undefined);
+    }
+    QJsonObject member{
+        {QStringLiteral("version"), static_cast<qint64>(world_demo::SCATTER_GENERATION_RECORD_VERSION)},
+        {QStringLiteral("overrides"), MakePlacementsJson(record.Overrides, record.OverrideCount)},
+    };
+    if (record.HasAccepted == true)
+    {
+        member.insert(QStringLiteral("accepted"),
+                      QJsonObject{
+                          {QStringLiteral("input"), MakeDigestText(record.Input)},
+                          {QStringLiteral("digest"), MakeDigestText(record.Digest)},
+                          {QStringLiteral("placements"), MakePlacementsJson(record.Placements, record.PlacementCount)},
+                      });
+    }
+    return member;
+}
+
 WorldScatterPanel::WorldScatterPanel(QWidget* parentOrNull) : QWidget(parentOrNull)
 {
     setObjectName(QStringLiteral("worldScatterPanel"));
@@ -228,6 +283,13 @@ WorldScatterPanel::WorldScatterPanel(QWidget* parentOrNull) : QWidget(parentOrNu
     mStatusOrNull->setWordWrap(true);
     mStatusOrNull->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(mStatusOrNull);
+    // What the game places for each room: its saved accepted placements, and whether they are current.
+    mSavedStateOrNull = new QLabel(this);
+    mSavedStateOrNull->setObjectName(QStringLiteral("scatterSavedState"));
+    mSavedStateOrNull->setTextFormat(Qt::PlainText);
+    mSavedStateOrNull->setWordWrap(true);
+    mSavedStateOrNull->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(mSavedStateOrNull);
 
     QHBoxLayout* commands = new QHBoxLayout;
     mStageOrNull = new QPushButton(QStringLiteral("Stage Candidate"), this);
@@ -377,6 +439,8 @@ WorldScatterPanel::WorldScatterPanel(QWidget* parentOrNull) : QWidget(parentOrNu
 bool WorldScatterPanel::SetRooms(const QVector<world_demo::Level>& levels, const QStringList& sources)
 {
     usize failed = 0;
+    const usize previousRooms = mSession.GetRoomCount();
+    const uint64 previousRevision = mSession.GetAcceptedRevision();
     if (mSession.TrySetRooms({levels.constData(), static_cast<usize>(levels.size())}, failed) == false)
     {
         const QString source = failed < static_cast<usize>(sources.size()) ? sources[static_cast<qsizetype>(failed)]
@@ -392,7 +456,13 @@ bool WorldScatterPanel::SetRooms(const QVector<world_demo::Level>& levels, const
     {
         showStatus(QStringLiteral("No World-demo room with scatter is open."));
     }
-    else if (mSession.GetAcceptedRevision() == 0)
+    else if (mSession.GetAcceptedRevision() != previousRevision)
+    {
+        showStatus(QStringLiteral("The saved accepted placements regenerate from the rooms' recipes and overrides, so "
+                                  "they are accepted again (revision %1).")
+                       .arg(mSession.GetAcceptedRevision()));
+    }
+    else if (mSession.GetAcceptedRevision() == 0 && previousRooms != mSession.GetRoomCount())
     {
         showStatus(QStringLiteral("%1 room(s) ready. Stage a candidate, then publish it to accept the generated "
                                   "placements.")
@@ -413,6 +483,7 @@ bool WorldScatterPanel::SetOpenRoom(const world_demo::Level& level, const QStrin
     QVector<world_demo::Level> levels{level};
     QStringList sources{source};
     const uint16 openRoom = world_demo::FindCatalogRoom(level.Document, level.Id.View());
+    mOpenRoom = openRoom;
     for (qsizetype index = 0; index < mSiblingLevels.size(); ++index)
     {
         const world_demo::Level& sibling = mSiblingLevels[index];
@@ -428,6 +499,67 @@ bool WorldScatterPanel::SetOpenRoom(const world_demo::Level& level, const QStrin
 void WorldScatterPanel::ShowRoomsUnavailable(const QString& reason)
 {
     showStatus(reason);
+}
+
+bool WorldScatterPanel::TryGetOpenRoomRecord(world_demo::RoomScatterGeneration& outRecord) const
+{
+    for (usize index = 0; index < mSession.GetRoomCount() && mOpenRoom != 0; ++index)
+    {
+        if (mSession.GetRecipe(index).Room == mOpenRoom)
+        {
+            return mSession.GetRoomRecord(index, outRecord);
+        }
+    }
+    return false;
+}
+
+void WorldScatterPanel::ShowRecordRefused(const QString& reason)
+{
+    showStatus(reason);
+}
+
+bool WorldScatterPanel::canOverrideRoom(uint16 room) const
+{
+    return mOpenRoom == 0 || room == mOpenRoom;
+}
+
+void WorldScatterPanel::refreshSavedState()
+{
+    QStringList lines;
+    for (usize index = 0; index < mSession.GetRoomCount(); ++index)
+    {
+        const QString room = ToText(mSession.GetLevel(index).Id.View());
+        switch (mSession.GetSavedState(index))
+        {
+            case SavedScatterState::None:
+                lines.append(QStringLiteral("%1: the game generates its scatter; publish to save accepted "
+                                            "placements with the World.")
+                                 .arg(room));
+                break;
+            case SavedScatterState::Current:
+                lines.append(QStringLiteral("%1: the game places the saved accepted placements.").arg(room));
+                break;
+            case SavedScatterState::Unpublished:
+                lines.append(QStringLiteral("%1: the recipe or overrides changed since publication. The game places "
+                                            "the saved accepted placements until you stage and publish again.")
+                                 .arg(room));
+                break;
+            case SavedScatterState::OutOfDate:
+                lines.append(QStringLiteral("%1: the saved accepted placements no longer regenerate from the room's "
+                                            "recipe and overrides. The game still places them; stage and publish to "
+                                            "replace them.")
+                                 .arg(room));
+                break;
+            case SavedScatterState::Unloadable:
+                lines.append(QStringLiteral("%1: the saved accepted placements no longer fit the room's scatter "
+                                            "layers, so the game cannot load the room. Stage and publish to replace "
+                                            "them, then save.")
+                                 .arg(room));
+                break;
+        }
+    }
+    mSavedStateOrNull->setText(lines.join(QLatin1Char('\n')));
+    mSavedStateOrNull->setVisible(lines.isEmpty() == false);
 }
 
 QString WorldScatterPanel::describeRoom(uint16 room) const
@@ -514,9 +646,14 @@ void WorldScatterPanel::publish()
     mIsStaleRefusal = status == GenerationStatus::StaleCandidate;
     if (status == GenerationStatus::Success)
     {
-        showStatus(QStringLiteral("Published revision %1 with %2 placement(s).")
+        showStatus(QStringLiteral("Published revision %1 with %2 placement(s). Save the World to keep them for the "
+                                  "game.")
                        .arg(mSession.GetAcceptedRevision())
                        .arg(mSession.GetAccepted().Placements.GetSize()));
+        refresh();
+        Q_EMIT SavedRecordChanged(QStringLiteral("Scatter published. Undo is available, and Play uses it after you "
+                                                 "save."));
+        return;
     }
     else if (status == GenerationStatus::StaleCandidate)
     {
@@ -547,6 +684,10 @@ void WorldScatterPanel::retry()
         showStatus(QStringLiteral("Restaged with the authored values and published revision %1. %2")
                        .arg(mSession.GetAcceptedRevision())
                        .arg(DescribeTrace(counts)));
+        refresh();
+        Q_EMIT SavedRecordChanged(QStringLiteral("Scatter published with the authored values. Undo is available, and "
+                                                 "Play uses it after you save."));
+        return;
     }
     else if (status == GenerationStatus::ConstraintFailed)
     {
@@ -577,6 +718,13 @@ void WorldScatterPanel::applyOverride()
     ScatterIdentity identity;
     if (getSelectedIdentity(identity) == false)
     {
+        return;
+    }
+    if (canOverrideRoom(identity.Room) == false)
+    {
+        showStatus(QStringLiteral("%1 belongs to another World. Open %2's World to override it; each World saves "
+                                  "its own room's overrides.")
+                       .arg(DescribePlacement(identity), describeRoom(identity.Room)));
         return;
     }
     const ScatterPlacement placement
@@ -610,12 +758,14 @@ void WorldScatterPanel::applyOverride()
             QStringLiteral("Override of %1 set. Stage a candidate to generate it.").arg(DescribePlacement(identity)));
     }
     refresh();
+    Q_EMIT SavedRecordChanged(QStringLiteral("Scatter override set. Undo is available."));
 }
 
 void WorldScatterPanel::removeOverride()
 {
     ScatterIdentity identity;
-    if (getSelectedIdentity(identity) == false || mSession.RemoveOverride(identity) == false)
+    if (getSelectedIdentity(identity) == false || canOverrideRoom(identity.Room) == false ||
+        mSession.RemoveOverride(identity) == false)
     {
         return;
     }
@@ -623,6 +773,7 @@ void WorldScatterPanel::removeOverride()
     showStatus(QStringLiteral("Override of %1 removed. Stage a candidate to let generation choose its values again.")
                    .arg(DescribePlacement(identity)));
     refresh();
+    Q_EMIT SavedRecordChanged(QStringLiteral("Scatter override removed. Undo is available."));
 }
 
 void WorldScatterPanel::selectionChanged()
@@ -641,6 +792,7 @@ void WorldScatterPanel::refresh()
     mPublishOrNull->setEnabled(hasPending == true && mSession.GetCandidate().Status == GenerationStatus::Success);
     mRejectOrNull->setEnabled(hasPending == true);
     updateOverrideEditor();
+    refreshSavedState();
 }
 
 const ScatterPlacement* WorldScatterPanel::findShownPlacementOrNull(ScatterIdentity identity) const
@@ -790,12 +942,15 @@ void WorldScatterPanel::updateOverrideEditor()
         shownOrNull = findShownPlacementOrNull(identity);
         layerOrNull = mSession.FindLayerOrNull(identity.Room, identity.Layer);
     }
-    const bool canEdit = shownOrNull != nullptr && layerOrNull != nullptr;
+    const bool canEdit = shownOrNull != nullptr && layerOrNull != nullptr && canOverrideRoom(identity.Room) == true;
     mOverrideOrNull->setEnabled(canEdit == true);
     mRemoveOverrideOrNull->setEnabled(canEdit == true && mSession.FindOverrideOrNull(identity) != nullptr);
     if (canEdit == false)
     {
-        mOverrideOrNull->setTitle(QStringLiteral("Override"));
+        mOverrideOrNull->setTitle(
+            shownOrNull != nullptr && canOverrideRoom(identity.Room) == false
+                ? QStringLiteral("Override: open %1's World to override it").arg(describeRoom(identity.Room))
+                : QStringLiteral("Override"));
         return;
     }
     mOverrideOrNull->setTitle(QStringLiteral("Override: %1").arg(DescribePlacement(identity)));

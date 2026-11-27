@@ -35,6 +35,26 @@ bool TryMakeKeepOut(Vec2 center,
     outRectangle = rectangle;
     return true;
 }
+/// Canonical order within a layer: cell Y, cell X, candidate.
+[[nodiscard]] bool IsCanonicallyBefore(const procedural::ScatterIdentity& a,
+                                       const procedural::ScatterIdentity& b) noexcept
+{
+    if (a.CellY != b.CellY)
+    {
+        return a.CellY < b.CellY;
+    }
+    if (a.CellX != b.CellX)
+    {
+        return a.CellX < b.CellX;
+    }
+    return a.Candidate < b.Candidate;
+}
+/// Floor division of a lattice coordinate by a cell size, as the kernel assigns cells.
+[[nodiscard]] int64 FloorDivide(int32 value, uint16 divisor) noexcept
+{
+    const int64 quotient = static_cast<int64>(value) / divisor;
+    return value % divisor != 0 && value < 0 ? quotient - 1 : quotient;
+}
 } // namespace
 Status TryBuildRoomScatterRecipe(const Level& level, RoomScatterRecipe& outRecipe) noexcept
 {
@@ -123,6 +143,58 @@ Status TryBuildRoomScatterRecipe(const Level& level, RoomScatterRecipe& outRecip
     if (procedural::ValidateScatterRecipe(recipe).Status != procedural::ScatterStatus::Success)
     {
         return Status::InvalidConfiguration;
+    }
+    return Status::Success;
+}
+Status ValidateRoomAcceptedScatter(const Level& level,
+                                   const RoomScatterRecipe& recipe,
+                                   BorrowedView<uint8> outLayerIndices) noexcept
+{
+    if (level.HasScatterGeneration == false || level.ScatterGeneration.HasAccepted == false)
+    {
+        return Status::InvalidConfiguration;
+    }
+    const RoomScatterGeneration& record = level.ScatterGeneration;
+    if (outLayerIndices.IsValid() == false || outLayerIndices.GetSize() < record.PlacementCount)
+    {
+        return Status::InvalidConfiguration;
+    }
+    const procedural::ScatterRecipe& kernel = recipe.Recipe;
+    usize previousLayer = 0;
+    for (usize index = 0; index < record.PlacementCount; ++index)
+    {
+        const procedural::ScatterPlacement& placement = record.Placements[index];
+        usize layerIndex = kernel.Layers.GetSize();
+        for (usize layer = 0; layer < kernel.Layers.GetSize(); ++layer)
+        {
+            layerIndex = kernel.Layers[layer].Id == placement.Identity.Layer ? layer : layerIndex;
+        }
+        if (layerIndex == kernel.Layers.GetSize() || layerIndex < previousLayer)
+        {
+            return Status::InvalidConfiguration;
+        }
+        if (index > 0 && layerIndex == previousLayer &&
+            IsCanonicallyBefore(record.Placements[index - 1].Identity, placement.Identity) == false)
+        {
+            return Status::InvalidConfiguration;
+        }
+        const procedural::ScatterLayer& layer = kernel.Layers[layerIndex];
+        procedural::ScatterCellRange cells;
+        if (procedural::TryGetScatterCells(kernel, layerIndex, cells) != procedural::ScatterStatus::Success ||
+            placement.Identity.Candidate >= layer.CandidatesPerCell || placement.Identity.CellX < cells.MinimumX ||
+            placement.Identity.CellX >= cells.MaximumX || placement.Identity.CellY < cells.MinimumY ||
+            placement.Identity.CellY >= cells.MaximumY ||
+            FloorDivide(placement.LatticeX, layer.CellSize) != placement.Identity.CellX ||
+            FloorDivide(placement.LatticeY, layer.CellSize) != placement.Identity.CellY ||
+            placement.LatticeX < kernel.Region.MinimumX || placement.LatticeX >= kernel.Region.MaximumX ||
+            placement.LatticeY < kernel.Region.MinimumY || placement.LatticeY >= kernel.Region.MaximumY ||
+            placement.Variant >= layer.Variants.GetSize() || placement.Scale < layer.MinimumScale ||
+            placement.Scale > layer.MaximumScale)
+        {
+            return Status::InvalidConfiguration;
+        }
+        outLayerIndices[index] = static_cast<uint8>(layerIndex);
+        previousLayer = layerIndex;
     }
     return Status::Success;
 }

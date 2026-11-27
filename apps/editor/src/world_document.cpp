@@ -2,6 +2,7 @@
 
 #include "internal/builtin_world.h"
 #include "internal/editor_identity.h"
+#include "internal/level.h"
 #include "internal/material_inspection.h"
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_aperture.h"
@@ -930,7 +931,8 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
                                                                         QStringLiteral("document"),
                                                                         QStringLiteral("entities"),
                                                                         QString(WORLD_EARTH_OBSERVER),
-                                                                        QString(WORLD_CLIMATE)}
+                                                                        QString(WORLD_CLIMATE),
+                                                                        QString(WORLD_SCATTER_GENERATION)}
                                                           : QStringList{QStringLiteral("version"),
                                                                         QStringLiteral("schema"),
                                                                         QStringLiteral("entities"),
@@ -938,7 +940,8 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
                                                                         QStringLiteral("disabled_lights"),
                                                                         QStringLiteral("shared_coatings"),
                                                                         QString(WORLD_EARTH_OBSERVER),
-                                                                        QString(WORLD_CLIMATE)};
+                                                                        QString(WORLD_CLIMATE),
+                                                                        QString(WORLD_SCATTER_GENERATION)};
     if (HasSchema() == false || (hasScopedIds == false && hasUuidRecords == false) ||
         Fields(candidate, rootFields) == false ||
         candidate.value(QStringLiteral("schema")) != Schema_.value(QStringLiteral("id")) ||
@@ -968,6 +971,27 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
         return Fail(error,
                     QStringLiteral("The World's Earth date, time and location must be numbers within the Earth "
                                    "preset ranges. Set them on an Earth Sun or Earth Moon light."));
+    }
+    const QJsonValue scatterGeneration = candidate.value(WORLD_SCATTER_GENERATION);
+    if (scatterGeneration.isUndefined() == false)
+    {
+        // The game owns the member's layout; the Editor checks it with the game's own reader.
+        const QByteArray member = QJsonDocument(scatterGeneration.toObject()).toJson(QJsonDocument::Compact);
+        world_demo::RoomScatterGeneration record;
+        if (Schema_.value(QStringLiteral("id")) != QJsonValue(QStringLiteral("ludus.world-demo.v1")))
+        {
+            return Fail(error,
+                        QStringLiteral("Saved scatter generation needs the World-demo schema. Remove the "
+                                       "scatter_generation member or open the World in a World-demo project."));
+        }
+        if (scatterGeneration.isObject() == false ||
+            world_demo::ReadScatterGenerationRecord({member.constData(), static_cast<foundation::usize>(member.size())},
+                                                    record) == false)
+        {
+            return Fail(error,
+                        QStringLiteral("The World's saved scatter generation is invalid. Publish the room's scatter "
+                                       "again from the Scatter tab to replace it."));
+        }
     }
     const QJsonValue climate = candidate.value(WORLD_CLIMATE);
     if (climate.isUndefined() == false)
@@ -2216,6 +2240,19 @@ bool WorldDocument::SetLightSwitches(const LightSwitchSet& switches,
         candidate.insert(QStringLiteral("disabled_lights"), entries);
     }
     return commit(candidate, outError, "Switch Lights");
+}
+bool WorldDocument::SetScatterGeneration(const QJsonValue& member, QString& outError)
+{
+    QJsonObject candidate = Draft_;
+    if (member.isUndefined() == true)
+    {
+        candidate.remove(WORLD_SCATTER_GENERATION);
+    }
+    else
+    {
+        candidate.insert(WORLD_SCATTER_GENERATION, member);
+    }
+    return commit(candidate, outError, "Edit Scatter");
 }
 bool WorldDocument::SetClimate(const QJsonValue& climate, QString& outError)
 {

@@ -7,6 +7,7 @@
 #include "internal/level.h"
 #include "internal/scatter_generation_session.h"
 
+#include <QJsonValue>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -25,7 +26,9 @@ namespace ludus::editor
 {
 // The World workspace's Scatter tab: staged generation of the World-demo rooms' scatter
 // with author overrides (docs/development/editor-workspace.md#repair-a-stale-scatter-candidate).
-// The author locks or overrides a generated placement, stages a candidate and publishes it.
+// The author locks or overrides a generated placement of the open room, stages a candidate
+// and publishes it. The open World saves its room's overrides and accepted placements in its
+// `scatter_generation` member, so they are undoable edits that Save writes and the game reads.
 // A publication refused because an override changed while the candidate was pending names
 // each conflict by placement and property with both values, and offers Keep authored values
 // and retry or Reject proposal. The accepted placements change only on a valid publication.
@@ -43,6 +46,9 @@ namespace ludus::editor
                                            const content::procedural::ScatterPlacement& placement);
 /// Why a lock could not be honoured, from the decision that removed its candidate.
 [[nodiscard]] QString DescribeScatterLockConflict(const content::procedural::ScatterLockConflict& conflict);
+/// @brief The World's `scatter_generation` member for a room's record, in the layout world_demo::ReadWorldLevel
+///        reads; undefined when the record has neither overrides nor accepted placements.
+[[nodiscard]] QJsonValue MakeScatterGenerationJson(const world_demo::RoomScatterGeneration& record);
 
 /// Scatter placements, override editor, candidate trace and conflict repair of the World-demo rooms. GUI thread.
 class WorldScatterPanel final : public QWidget
@@ -82,6 +88,17 @@ public:
     }
     /// The room and layer of a placement, as the lists name it: "second-room · shrubs · cell (3, -1) · #0".
     [[nodiscard]] QString DescribePlacement(content::procedural::ScatterIdentity identity) const;
+    /// @brief The open room's record as its World should save it.
+    /// @param outRecord Replaced on success; unchanged on failure.
+    /// @return False without an open room, or when ScatterGenerationSession::GetRoomRecord fails.
+    [[nodiscard]] bool TryGetOpenRoomRecord(world_demo::RoomScatterGeneration& outRecord) const;
+    /// Show why the open World did not save the latest record; the panel resynchronises from the World next.
+    void ShowRecordRefused(const QString& reason);
+
+Q_SIGNALS:
+    /// The open room's overrides or accepted placements changed and its World should save TryGetOpenRoomRecord.
+    /// @param message What changed, for the World's status.
+    void SavedRecordChanged(const QString& message);
 
 private:
     void stage();
@@ -98,6 +115,9 @@ private:
     void refreshConflicts();
     void updateOverrideEditor();
     void showStatus(const QString& message);
+    void refreshSavedState();
+    /// Whether the open World may override a placement of this room: only its own room's overrides are saved.
+    [[nodiscard]] bool canOverrideRoom(foundation::uint16 room) const;
     [[nodiscard]] QString describeRoom(foundation::uint16 room) const;
     [[nodiscard]] QString describeLayer(foundation::uint16 room, foundation::uint8 layer) const;
     [[nodiscard]] bool getSelectedIdentity(content::procedural::ScatterIdentity& outIdentity) const;
@@ -107,7 +127,10 @@ private:
     ScatterGenerationSession mSession;
     QVector<world_demo::Level> mSiblingLevels;
     QStringList mSiblingSources;
+    /// The open World's room ordinal; zero when the rooms were set without an open World.
+    foundation::uint16 mOpenRoom = 0;
     QLabel* mStatusOrNull = nullptr;
+    QLabel* mSavedStateOrNull = nullptr;
     QPushButton* mStageOrNull = nullptr;
     QPushButton* mPublishOrNull = nullptr;
     QPushButton* mRejectOrNull = nullptr;

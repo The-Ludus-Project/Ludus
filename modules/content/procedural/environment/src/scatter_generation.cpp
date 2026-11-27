@@ -843,6 +843,40 @@ GenerationStatus TryComputeScatterInputDigest(const ScatterGenerationInput& inpu
     return GenerationStatus::Success;
 }
 
+GenerationStatus
+TryComputeScatterScopeDigest(const ScatterManifest& manifest, uint16 room, GenerationDigest& outDigest) noexcept
+{
+    Array<GenerationProduct> products;
+    for (const ScatterManifestLayer& layer : manifest.Layers)
+    {
+        if (layer.Room != room)
+        {
+            continue;
+        }
+        GenerationProduct product;
+        product.Scope = layer.Room;
+        product.Stage = layer.Layer;
+        product.State = GenerationProductState::Ready;
+        product.Key = layer.Key;
+        product.Output = layer.Output;
+        if (products.TryAdd(foundation::Move(product)) == false)
+        {
+            return GenerationStatus::OutOfMemory;
+        }
+    }
+    if (products.IsEmpty() == true)
+    {
+        return GenerationStatus::InvalidInput;
+    }
+    GenerationDigest digest;
+    if (TryComputeGenerationManifestDigest({products.GetData(), products.GetSize()}, digest) == false)
+    {
+        return GenerationStatus::OutOfMemory;
+    }
+    outDigest = digest;
+    return GenerationStatus::Success;
+}
+
 GenerationStatus TryFindScatterOverrideConflicts(const ScatterCandidate& candidate,
                                                  const ScatterGenerationInput& current,
                                                  Array<ScatterOverrideConflict>& outConflicts) noexcept
