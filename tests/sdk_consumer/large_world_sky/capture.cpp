@@ -311,15 +311,18 @@ bool Capture(rhi::DeviceHandle device,
     return output.good();
 }
 } // namespace
+// Usage: skylight capture <case> | skylight timing <case> [cooked package]. Timing may run another
+// cooked package, such as one an Editor recording submitted, so both captures share one plan SHA-256.
 int main(int count, char** arguments)
 {
-    if (count != 3)
+    constexpr int ARGUMENT_COUNT = 3;
+    if (count != ARGUMENT_COUNT && count != ARGUMENT_COUNT + 1)
     {
         return 2;
     }
     const std::string_view mode(arguments[1]);
     const bool shouldMeasure = mode == "timing";
-    if (shouldMeasure == false && mode != "capture")
+    if (shouldMeasure == false && (mode != "capture" || count != ARGUMENT_COUNT))
     {
         return 2;
     }
@@ -335,8 +338,8 @@ int main(int count, char** arguments)
     description.RequiredProfile.Raster.MinBindings = VIEWPORT_MIN_BINDINGS;
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
-    if (ReadBytes(resources + "skylight.lurgrt", ludus::content::render_graph_format::MAX_PACKAGE_BYTES, bytes) ==
-            false ||
+    const std::string packagePath = count == ARGUMENT_COUNT ? resources + "skylight.lurgrt" : arguments[ARGUMENT_COUNT];
+    if (ReadBytes(packagePath, ludus::content::render_graph_format::MAX_PACKAGE_BYTES, bytes) == false ||
         package.Decode({bytes.GetData(), bytes.GetSize()}) != rr::RenderGraphPackageStatus::Ready ||
         rhi::CreateDevice({}, { .Width = extent, .Height = extent }, description, device, surface) !=
             rhi::DeviceStatus::Ready)

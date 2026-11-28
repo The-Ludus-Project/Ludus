@@ -43,9 +43,13 @@ class RenderGraphTimingLookupTests(unittest.TestCase):
                     data = reader(capture)
                     plans = {REVISION: PLAN}
                     report = lookup.build_report(capture, *data, plans, 4, 6, None)
-                    self.assertEqual([row["operations"] for row in report["scopes"]],
-                                     [[LEFT], [RIGHT], [LEADING, FOLLOWING]])
-                    self.assertEqual(report["scopes"][-1]["status"], "group_only")
+                    measured = [row for row in report["scopes"] if row["frame"] == 4]
+                    self.assertEqual([row["operations"] for row in measured], [[LEFT], [RIGHT], [LEADING, FOLLOWING]])
+                    self.assertEqual(measured[-1]["status"], "group_only")
+                    # Frame 6 resolves its plan but recorded no sample: each planned scope stays unmeasured.
+                    skipped = [row for row in report["scopes"] if row["frame"] == 6]
+                    self.assertEqual([row["scope_identity"] for row in skipped], [1, 2, 3])
+                    self.assertEqual({row["duration"] for row in skipped}, {"not_observed"})
                     self.assertEqual(report["cpu_preparation_nanoseconds"], preparation)
                     self.assertEqual(report["frames"][-1]["status"], "timing_unavailable")
                     for operation, scope in [(LEFT, 1), (RIGHT, 2), (LEADING, 3), (FOLLOWING, 3)]:
@@ -62,24 +66,88 @@ class RenderGraphTimingLookupTests(unittest.TestCase):
     def test_same_label_in_new_plan_does_not_reassign_old_capture(self):
         frames = {(9, 20): REVISION}
         samples = [((9, 20), 1, 0, 1, LEFT, 13)]
-        report = lookup.build_report("recording", frames, samples, None, {REBUILT: PLAN}, 20, 20, None)
+        report = lookup.build_report("recording", frames, samples, None, {}, {REBUILT: PLAN}, 20, 20, None)
         row, = report["scopes"]
         self.assertEqual(row["status"], "plan_unavailable")
         self.assertEqual(row["operations"], [])
         self.assertEqual(row["runtime_sha256"], REVISION)
         self.assertEqual(row["gpu_duration_nanoseconds"], 13)
+        self.assertEqual(row["membership"], "unresolved")
+        self.assertEqual(row["duration"], "measured")
 
     def test_reject_group_count_mismatch_and_preserve_unavailable_sample(self):
         frames = {(9, 20): REVISION}
         samples = [((9, 20), 3, 0, 1, LEADING, 13), ((9, 20), 2, 0, 1, RIGHT, None)]
-        report = lookup.build_report("recording", frames, samples, None, {REVISION: PLAN}, 20, 20, None)
-        mismatch, unavailable = report["scopes"]
+        report = lookup.build_report("recording", frames, samples, None, {}, {REVISION: PLAN}, 20, 20, None)
+        missing, unavailable, mismatch = report["scopes"]
+        self.assertEqual(missing["scope_identity"], 1)
+        self.assertEqual(missing["status"], "timing_unavailable")
         self.assertEqual(mismatch["status"], "scope_unmapped")
         self.assertEqual(mismatch["operations"], [])
         self.assertEqual(unavailable["status"], "timing_unavailable")
         self.assertEqual(unavailable["operations"], [RIGHT])
         self.assertIsNone(unavailable["gpu_duration_nanoseconds"])
 
+
+    def test_evidence_boundaries_keep_membership_and_duration_separate(self):
+        # One frame on each revision. The rebuilt plan reuses the same names, so the second frame's sample
+        # must not resolve through the first plan (negative control).
+        frames = {(1, 30): REVISION, (1, 31): REBUILT}
+        samples = [((1, 30), 1, 0, 1, LEFT, 21), ((1, 30), 3, 0, 2, LEADING, 22), ((1, 31), 1, 0, 1, LEFT, 23)]
+        dropped = {(1, 30): 2}
+        plans = {REVISION: PLAN}
+        report = lookup.build_report("recording", frames, samples, None, dropped, plans, 30, 31, None)
+        rows = {(row["frame"], row["scope_identity"]): row for row in report["scopes"]}
+
+        exact = rows[(30, 1)]
+        self.assertEqual((exact["status"], exact["membership"], exact["duration"]), ("measured", "resolved", "measured"))
+        self.assertEqual(exact["operations"], [LEFT])
+        self.assertIn("other passes of this scope may be missing", exact["duration_reason"])
+        group = rows[(30, 3)]
+        self.assertEqual((group["status"], group["duration"]), ("group_only", "group_wide"))
+        self.assertEqual(group["operations"], [LEADING, FOLLOWING])
+
+        skipped = rows[(30, 2)]
+        self.assertEqual((skipped["status"], skipped["membership"], skipped["duration"]),
+                         ("timing_unavailable", "resolved", "not_observed"))
+        self.assertEqual(skipped["operations"], [RIGHT])
+        self.assertIsNone(skipped["gpu_duration_nanoseconds"])
+        self.assertIn("dropped 2 physical passes", skipped["duration_reason"])
+
+        unplanned = rows[(31, 1)]
+        self.assertEqual((unplanned["status"], unplanned["membership"], unplanned["duration"]),
+                         ("plan_unavailable", "unresolved", "measured"))
+        self.assertEqual(unplanned["operations"], [])
+        self.assertEqual(unplanned["gpu_duration_nanoseconds"], 23)
+        self.assertNotIn("dropped", unplanned["duration_reason"])
+        self.assertIn(REBUILT[:12], unplanned["membership_reason"])
+        self.assertEqual(len(report["scopes"]), 4)
+        frame_status = {frame["frame"]: frame["status"] for frame in report["frames"]}
+        self.assertEqual(frame_status, {30: "matched", 31: "plan_unavailable"})
+
+        culled = lookup.build_report("recording", frames, samples, None, dropped, plans, 30, 31, "Main/unused/draw")
+        self.assertEqual(culled["scopes"], [])
+        culled_frames = {frame["frame"]: frame for frame in culled["frames"]}
+        self.assertEqual(culled_frames[30]["status"], "operation_not_in_plan")
+        self.assertIn("maps no GPU scope", culled_frames[30]["reason"])
+        self.assertEqual(culled_frames[31]["status"], "plan_unavailable")
+
+        reverse = lookup.build_report("recording", frames, samples, None, dropped, plans, 30, 31, RIGHT)
+        row, = reverse["scopes"]
+        self.assertEqual((row["frame"], row["status"], row["duration"]), (30, "timing_unavailable", "not_observed"))
+
+    def test_sdk_frame_rows_report_dropped_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            timing = Path(directory) / "timing.csv"
+            timing.write_text("\n".join([f"plan_sha256,{REVISION}", "frame,0,100,50,3", f"scope,0,1,0,1,{LEFT},9",
+                                         "prepare_ns,7"]), encoding="utf-8")
+            report = lookup.build_report(timing, *lookup.read_sdk_timing(timing), {REVISION: PLAN}, 0, 0, None)
+        frame, = report["frames"]
+        self.assertEqual(frame["dropped_passes"], 3)
+        statuses = {row["scope_identity"]: row["status"] for row in report["scopes"]}
+        self.assertEqual(statuses, {1: "measured", 2: "timing_unavailable", 3: "timing_unavailable"})
+        self.assertEqual(report["cpu_preparation_nanoseconds"], 7)
+        self.assertEqual(report["plans"], [REVISION])
 
 if __name__ == "__main__":
     unittest.main()
