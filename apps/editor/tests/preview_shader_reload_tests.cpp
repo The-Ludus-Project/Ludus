@@ -242,7 +242,15 @@ public:
         {
             const PreviewShaderRecipe& recipe = mRecipes[program];
             const QByteArray entry = stage == PreviewShaderStage::Vertex ? recipe.VertexEntry : recipe.FragmentEntry;
-            if (recipe.Source.toUtf8() == source && entry == ToBytes(request.Entry))
+            // Recipes of one LUSL source differ by their configuration values.
+            bool isConfigurationEqual = request.Configuration.GetSize() == static_cast<usize>(recipe.Defines.size());
+            for (usize i = 0; isConfigurationEqual == true && i < request.Configuration.GetSize(); ++i)
+            {
+                const QPair<QByteArray, QByteArray>& define = recipe.Defines[static_cast<qsizetype>(i)];
+                isConfigurationEqual = ToBytes(request.Configuration[i].Name) == define.first &&
+                                       ToBytes(request.Configuration[i].Value) == define.second;
+            }
+            if (recipe.Source.toUtf8() == source && entry == ToBytes(request.Entry) && isConfigurationEqual == true)
             {
                 const PreviewShaderProgram match = static_cast<PreviewShaderProgram>(program);
                 code = stage == PreviewShaderStage::Fragment && (isTinted == true || isInterfaceChanged == true)
@@ -550,7 +558,7 @@ TEST_CASE("Live shader snapshots capture only the recipes' include closure", "[e
                      QByteArrayLiteral("#include \"sibling.h\"\n"));
     tests::WriteText(root.filePath(QStringLiteral("nested/sibling.h")), QByteArrayLiteral("// Nested.\n"));
     tests::WriteText(root.filePath(QStringLiteral("sibling.h")), QByteArrayLiteral("// Root.\n"));
-    const QString lit = QDir(sources.RecipeDirectory).filePath(QStringLiteral("renderer_lit.slang"));
+    const QString lit = QDir(sources.RecipeDirectory).filePath(QStringLiteral("renderer_lit.lusl"));
     const QByteArray original = tests::ReadText(lit);
     tests::WriteText(lit, QByteArrayLiteral("#include \"nested/inner.slang\"\n") + original);
     PreviewShaderSnapshot snapshot;
@@ -597,7 +605,7 @@ TEST_CASE("Shader builder reuses unchanged stages and keeps the last good output
     const PreviewShaderBuildResult again = builder.Build(compiler, cancel);
     CHECK(again.Status == PreviewShaderBuildStatus::Ready);
     CHECK(again.CompiledStages == 0);
-    const QString lit = QDir(sources.RecipeDirectory).filePath(QStringLiteral("renderer_lit.slang"));
+    const QString lit = QDir(sources.RecipeDirectory).filePath(QStringLiteral("renderer_lit.lusl"));
     const QByteArray original = tests::ReadText(lit);
     AppendLine(lit, QByteArrayLiteral("// ") + TINT_MARKER);
     const PreviewShaderBuildResult tinted = builder.Build(compiler, cancel);
@@ -642,7 +650,7 @@ TEST_CASE("Live shaders debounce edits, report errors and recover", "[editor][sh
     REQUIRE(reload.GetState() == PreviewShaderReloadState::Idle);
     CHECK(reload.GetStatusText().startsWith(QStringLiteral("Live shaders on")) == true);
     CHECK(reload.GetBuildCount() == 1);
-    const QString lit = QDir(sources.RecipeDirectory).filePath(QStringLiteral("renderer_lit.slang"));
+    const QString lit = QDir(sources.RecipeDirectory).filePath(QStringLiteral("renderer_lit.lusl"));
     CHECK(reload.GetWatchedPaths().contains(QFileInfo(lit).absoluteFilePath()) == true);
     CHECK(preview.GetShaders().HasArtifacts() == false);
     const QByteArray original = tests::ReadText(lit);
@@ -736,8 +744,8 @@ TEST_CASE("Live shaders rebuild through ludus-shader-worker and swap into the vi
           "[editor][shader-reload][worker][gpu]")
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && defined(Q_OS_LINUX)
-    // Upper bound for real worker builds of every viewport stage plus lit preparation on lavapipe.
-    constexpr int32 WORKER_TIMEOUT_MILLISECONDS = 600000;
+    // Leave headroom within the 600-second CTest shard. A wait that misses its expected state must report it.
+    constexpr int32 WORKER_TEST_BUDGET_MILLISECONDS = 480'000;
     // Directory for PNG captures of the live shader overlay; captures are skipped when unset.
     constexpr const char* SHOT_DIRECTORY_VARIABLE = "LUDUS_VIEWPORT_DEBUG_SHOTS";
     // Pause before grabbing the viewport so the canvas has painted the newest frame and overlay.
@@ -749,6 +757,12 @@ TEST_CASE("Live shaders rebuild through ludus-shader-worker and swap into the vi
     {
         SKIP("Configure with -DLUDUS_BUILD_SHADER_WORKER=ON to run the live shader worker test");
     }
+    QElapsedTimer workerClock;
+    workerClock.start();
+    const auto remainingWorkerTime = [&workerClock]() {
+        const qint64 remaining = WORKER_TEST_BUDGET_MILLISECONDS - workerClock.elapsed();
+        return remaining > 0 ? static_cast<int32>(remaining) : 0;
+    };
     const QByteArray previousViewport = qgetenv("LUDUS_EDITOR_VIEWPORT");
     const QByteArray previousSocket = qgetenv("LUDUS_SHADER_WORKER_SOCKET");
     qputenv("LUDUS_EDITOR_VIEWPORT", QByteArrayLiteral("offscreen"));
@@ -794,7 +808,7 @@ TEST_CASE("Live shaders rebuild through ludus-shader-worker and swap into the vi
     REQUIRE(preview.Start() == true);
     REQUIRE(QTest::qWaitFor(
                 [&viewport, &preview]() { return viewport.PresentedFrames() >= 2 || preview.Running() == false; },
-                WORKER_TIMEOUT_MILLISECONDS) == true);
+                remainingWorkerTime()) == true);
     if (preview.HasDevice() == false)
     {
         SKIP("No Vulkan device (install lavapipe for this smoke test)");
@@ -817,28 +831,36 @@ TEST_CASE("Live shaders rebuild through ludus-shader-worker and swap into the vi
     QToolButton* toggle = viewport.findChild<QToolButton*>(QStringLiteral("viewportLiveShaders"));
     REQUIRE(toggle != nullptr);
     toggle->click();
-    REQUIRE(WaitForSettled(*reload, WORKER_TIMEOUT_MILLISECONDS) == true);
+    const bool hasInitialBuildSettled = WaitForSettled(*reload, remainingWorkerTime());
     INFO(reload->GetStatusText().toStdString());
+    REQUIRE(hasInitialBuildSettled == true);
     REQUIRE(reload->GetState() == PreviewShaderReloadState::Idle);
     // The worker reproduces the build's artifacts, so turning live shaders on swaps nothing.
     // Name any stage whose worker output differs from the build's compiled bytes.
     INFO("Replaced stages: " << DescribeReplacedStages(preview.GetShaders()).toStdString());
     CHECK(reload->GetStatusText().startsWith(QStringLiteral("Live shaders on")) == true);
     CHECK(preview.GetShaders().HasArtifacts() == false);
-    const QString lit = QDir(sources.RecipeDirectory).filePath(QStringLiteral("renderer_lit.slang"));
+    const QString lit = QDir(sources.RecipeDirectory).filePath(QStringLiteral("renderer_lit.lusl"));
     REQUIRE(reload->GetWatchedPaths().contains(lit) == true);
     const QByteArray original = tests::ReadText(lit);
 
     // Tint every lit surface red; the file watcher alone must notice the save.
-    const QByteArray finalReturn = "    return float4(min(max(result, float3(0)), float3(65504)) * alpha, alpha);";
+    const QByteArray finalReturn =
+        "    return float32x4(min(max(result, float32x3(0)), float32x3(65504)) * alpha, alpha);";
     REQUIRE(original.contains(finalReturn) == true);
     QByteArray tinted = original;
-    tinted.replace(finalReturn, "    result = result * float3(1, 0.25, 0.25) + float3(0.35, 0, 0);\n" + finalReturn);
+    tinted.replace(finalReturn,
+                   "    result = result * float32x3(1, 0.25, 0.25) + float32x3(0.35, 0, 0);\n" + finalReturn);
     tests::WriteText(lit, tinted);
-    REQUIRE(
-        QTest::qWaitFor([&reload]() { return reload->GetStatusText().startsWith(QStringLiteral("Shader reloaded")); },
-                        WORKER_TIMEOUT_MILLISECONDS) == true);
-    CHECK(viewport.GetShaderStatusText().startsWith(QStringLiteral("Shader reloaded")) == true);
+    const bool hasTintSettled = QTest::qWaitFor(
+        [&reload]() {
+            return reload->HasError() == true ||
+                   reload->GetStatusText().startsWith(QStringLiteral("Shader reloaded")) == true;
+        },
+        remainingWorkerTime());
+    INFO(reload->GetStatusText().toStdString());
+    REQUIRE(hasTintSettled == true);
+    REQUIRE(viewport.GetShaderStatusText().startsWith(QStringLiteral("Shader reloaded")) == true);
     CHECK(preview.GetShaders().HasArtifact(PreviewShaderProgram::Lit, PreviewShaderStage::Fragment) == true);
     const QImage after = capture(QStringLiteral("live-shaders-after-tint"));
     REQUIRE(after.size() == before.size());
@@ -855,9 +877,9 @@ TEST_CASE("Live shaders rebuild through ludus-shader-worker and swap into the vi
 
     // A typo keeps the tinted shaders and shows the compiler's location in the overlay.
     QByteArray broken = tinted;
-    broken.replace(finalReturn, "    float typo = undefinedLiveShaderName;\n" + finalReturn);
+    broken.replace(finalReturn, "    float32 typo = undefinedLiveShaderName;\n" + finalReturn);
     tests::WriteText(lit, broken);
-    REQUIRE(QTest::qWaitFor([&reload]() { return reload->HasError() == true; }, WORKER_TIMEOUT_MILLISECONDS) == true);
+    REQUIRE(QTest::qWaitFor([&reload]() { return reload->HasError() == true; }, remainingWorkerTime()) == true);
     CHECK(reload->GetState() == PreviewShaderReloadState::Failed);
     CHECK(viewport.GetShaderStatusText().contains(QDir::toNativeSeparators(lit) + QLatin1Char(':')) == true);
     CHECK(viewport.GetShaderStatusText().contains(QStringLiteral("undefinedLiveShaderName")) == true);
@@ -867,17 +889,19 @@ TEST_CASE("Live shaders rebuild through ludus-shader-worker and swap into the vi
 
     // Fixing the typo clears the error without another swap.
     tests::WriteText(lit, tinted);
-    REQUIRE(QTest::qWaitFor([&reload]() { return reload->HasError() == false; }, WORKER_TIMEOUT_MILLISECONDS) == true);
-    REQUIRE(WaitForSettled(*reload, WORKER_TIMEOUT_MILLISECONDS) == true);
+    REQUIRE(QTest::qWaitFor([&reload]() { return reload->HasError() == false; }, remainingWorkerTime()) == true);
+    REQUIRE(WaitForSettled(*reload, remainingWorkerTime()) == true);
     CHECK(reload->GetState() == PreviewShaderReloadState::Idle);
 
-    // A new resource needs new pipeline layouts: the editor asks for a restart instead.
+    // Expanding the material buffer changes the interface. Adding an auto-assigned LUSL texture would instead
+    // overlap the lit recipe's manually assigned external color texture at slot 1.
     QByteArray extended = tinted;
-    extended.replace(finalReturn, "    result += liveExtraTexture.Load(int3(0, 0, 0)).rgb * 1e-6;\n" + finalReturn);
-    extended.replace("struct Input\n",
-                     "LUDUS_SHADER_BINDING(30) Texture2D<float4> liveExtraTexture : register(t30);\nstruct Input\n");
+    const QByteArray materialBufferEnd = "};\nConstantBuffer<Parameters> material;";
+    REQUIRE(extended.contains(materialBufferEnd) == true);
+    extended.replace(materialBufferEnd, "    float32x4 LiveExtraTint;\n" + materialBufferEnd);
+    extended.replace(finalReturn, "    result += material.LiveExtraTint.rgb * 1e-6;\n" + finalReturn);
     tests::WriteText(lit, extended);
-    REQUIRE(QTest::qWaitFor([&reload]() { return reload->HasError() == true; }, WORKER_TIMEOUT_MILLISECONDS) == true);
+    REQUIRE(QTest::qWaitFor([&reload]() { return reload->HasError() == true; }, remainingWorkerTime()) == true);
     CHECK(reload->GetState() == PreviewShaderReloadState::RestartRequired);
     CHECK(viewport.GetShaderStatusText().contains(QStringLiteral("restart required")) == true);
     static_cast<void>(capture(QStringLiteral("live-shaders-restart-required")));
