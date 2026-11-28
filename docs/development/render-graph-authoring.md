@@ -11612,9 +11612,9 @@ replacement light source.
   sampled wavelength. `WT_SPECTRUM` `0` evaluates `WT_WAVELENGTH_NANOMETERS` alone,
   and its scalar transmission multiplies the authored RGB light.
 - **Geometric** traces matching surface paths and light proposals with ordinary
-  binary visibility. At rough vertices both paths use next-event estimation (and,
-  with `WT_BIDIRECTIONAL` `1`, light vertices) for light endpoints: emitter/environment
-  hits after a rough vertex are omitted to
+  binary visibility. At rough vertices both paths use next-event estimation for light
+  endpoints (Optical also uses light vertices with `WT_BIDIRECTIONAL` `1`), and
+  emitter/environment hits after a rough vertex are omitted to
   avoid inconsistent MIS weights when optical and geometric visibility differ.
   Emitter and environment hits after a glass event keep full weight, because no
   light sample reaches a delta direction. Optical weights the emitter by its relayed
@@ -12116,7 +12116,12 @@ subpath, because their light segment has no finite length. The first rough verte
 next-event estimate (the Direct output of captures) is unchanged. The strategy adds up
 to three queries per rough vertex: a light ray, its connection's visibility and its
 light segment's connection, plus the landing query of each later next-event estimate.
-The template's scene interface therefore declares 24 surface and 16 visibility queries,
+In the template only the Optical output traces light vertices; Geometric keeps
+camera subpaths, which estimate the same expected image. The light-vertex code adds
+about 0.4 MB to the cooked ray kernel, which merges every output's callbacks, and a
+second copy would push its SPIR-V artifact past the runtime package's 2 MiB artifact
+limit (1.88 MB with one copy, 1.34 MB without). The template's scene interface
+declares 24 surface and 16 visibility queries,
 and `WT_BIDIRECTIONAL` `1` admits at most six `WT_PATH_VERTICES` (three shadow queries
 per vertex), rejecting more with the visibility-budget diagnostic. Light vertices draw
 their own random dimensions after the wavelength, so camera subpaths and their samples
