@@ -43,6 +43,8 @@ static const uint WAVE_LIGHT_VERTEX_SIDE = 6;
 /// its optical light segment. The last vertex draws no light vertex.
 static const uint WAVE_BIDIRECTIONAL_VISIBILITY_QUERIES_PER_VERTEX = 3;
 static const uint WAVE_LIGHT_VERTEX_QUERIES = 2;
+/// Light segments a vertex evaluates: next-event estimation's and, with WT_BIDIRECTIONAL 1, its light vertex's.
+static const uint WAVE_LIGHT_CONNECTIONS_PER_VERTEX = 2;
 static const float WAVE_SPHERE_SOLID_ANGLE_FACTOR = 4;
 static const float WAVE_FRAME_POLE_COSINE = 0.999;
 
@@ -74,6 +76,23 @@ float3 ResolveWaveSpectrum(float wavelengthNanometers, float3 radiance)
     return wavelengthNanometers > 0 ? ConvertSpectralRadiance(radiance.x, wavelengthNanometers) : radiance;
 }
 
+/// One out-of-line copy of the material evaluation for every vertex the template shades. Camera, light and next-event
+/// vertices share it, which keeps the merged ray kernel within the cooker's 2 MiB artifact limit with WT_BIDIRECTIONAL
+/// 1 (inlined, the light vertex's copies overflowed the SPIR-V artifact).
+[noinline] MaterialSample EvaluateWaveMaterial(SceneContext scene, SurfaceHit hit)
+{
+    return EvaluateMaterial(scene, hit);
+}
+/// One out-of-line copy of the BSDF evaluation for every strategy, for the same reason.
+[noinline] void EvaluateWaveBsdf(MaterialSample material,
+                                 float3 viewWorld,
+                                 float3 lightWorld,
+                                 CoatingRandomContext random,
+                                 out float3 outValue,
+                                 out float outPdf)
+{
+    EvaluateStandardBsdf(material, viewWorld, lightWorld, random, outValue, outPdf);
+}
 CoatingRandomContext MakeWaveMaterialRandom(RayLaunch launch, uint depth)
 {
     CoatingRandomContext result;
@@ -201,7 +220,7 @@ WaveLightEndpoint MakeWaveLightEndpoint(SceneContext scene, IncidentLightSample 
     if (light.TriangleIndex != SCENE_INVALID_INDEX)
     {
         SurfaceHit endpoint = GetSurfaceHit(scene, light.TriangleIndex, light.Barycentric);
-        MaterialSample material = EvaluateMaterial(scene, endpoint);
+        MaterialSample material = GetMaterial(scene, endpoint.MaterialIndex);
         if (endpoint.IsValid == false || material.IsValid == false)
             return result;
         result.NormalWorld = endpoint.GeometricNormalWorld;
@@ -300,21 +319,47 @@ float ComputeWaveNextEventWeight(SceneContext scene,
                ? ComputeWavePowerWeight(densities.x, densities.y)
                : 1;
 }
+/// A light segment whose connection a vertex still has to evaluate: next-event estimation's, or a light vertex's.
+/// Both go through one call of the optical operator, which keeps a single inlined copy of it in the ray kernel.
+struct WaveLightConnection
+{
+    SurfaceHit Receiver;       ///< The rough vertex the light segment ends on.
+    IncidentLightSample Light; ///< The light proposal at Receiver.
+    float3 Contribution;       ///< Spectral contribution before the light segment's transmission.
+    bool IsActive;
+};
+WaveLightConnection MakeInactiveWaveLightConnection()
+{
+    WaveLightConnection result = (WaveLightConnection)0;
+    result.IsActive = false;
+    return result;
+}
+/// Power of a light segment: binary visibility for the Geometric output, the optical connection otherwise.
+float EvaluateWaveLightSegment(SceneContext scene,
+                               WaveLightConnection connection,
+                               float wavelengthWorld,
+                               uint mode,
+                               inout RayQueryContext queries)
+{
+    return mode == 1
+               ? (TestVisibility(scene, queries, connection.Receiver, connection.Light) == SceneQuery::Miss ? 1 : 0)
+               : EvaluateOpticalVisibility(scene, connection.Receiver, connection.Light, wavelengthWorld, queries);
+}
 /// The light-vertex strategy at the rough vertex `receiver` (material with its viewer-side shading normal): a light
 /// subpath y0 -> y1 connects its rough vertex y1 to the receiver by binary visibility, with next-event estimation's
-/// light connection at y1. Returns the spectral contribution before the path throughput.
-float3 ConnectWaveLightVertex(SceneContext scene,
-                              RayLaunch launch,
-                              SurfaceHit receiver,
-                              MaterialSample material,
-                              float3 viewWorld,
-                              float3 geometricNormalWorld,
-                              uint depth,
-                              float wavelengthNanometers,
-                              float wavelengthWorld,
-                              uint mode,
-                              inout RayQueryContext queries)
+/// light connection at y1. Returns that light segment, whose contribution excludes the path throughput, for the caller
+/// to evaluate.
+WaveLightConnection ConnectWaveLightVertex(SceneContext scene,
+                                           RayLaunch launch,
+                                           SurfaceHit receiver,
+                                           MaterialSample material,
+                                           float3 viewWorld,
+                                           float3 geometricNormalWorld,
+                                           uint depth,
+                                           float wavelengthNanometers,
+                                           inout RayQueryContext queries)
 {
+    WaveLightConnection inactive = MakeInactiveWaveLightConnection();
     uint dimension = WAVE_LIGHT_VERTEX_DIMENSION_FIRST + depth * WAVE_RANDOM_VERTEX_STRIDE;
     SceneLightSample sample = SampleLight(scene,
                                           receiver,
@@ -324,10 +369,10 @@ float3 ConnectWaveLightVertex(SceneContext scene,
                                           LightSelectionPolicy::Uniform,
                                           queries);
     if (sample.Selection.HasSample == false)
-        return float3(0);
+        return inactive;
     WaveLightEndpoint endpoint = MakeWaveLightEndpoint(scene, sample.Incident);
     if (endpoint.HasEndpoint == false)
-        return float3(0); // Infinite lights source no light subpath.
+        return inactive; // Infinite lights source no light subpath.
     // Cosine-weighted about the emitting side of a mesh light, uniform over the sphere for an analytic light.
     float first = SampleUniformFloat01(launch, dimension + WAVE_LIGHT_VERTEX_DIRECTION_FIRST);
     float second = SampleUniformFloat01(launch, dimension + WAVE_LIGHT_VERTEX_DIRECTION_FIRST + 1);
@@ -349,25 +394,25 @@ float3 ConnectWaveLightVertex(SceneContext scene,
                                                  bitangentWorld * (radial * sin(angle)) + axisWorld * axial);
     SurfaceHit vertex;
     if (TraceWaveLightRay(scene, endpoint, lightDirectionWorld, queries, vertex) != SceneQuery::Surface)
-        return float3(0);
+        return inactive;
     float3 connectionDeltaWorld = vertex.PositionWorld - receiver.PositionWorld;
     float connectionDistance = length(connectionDeltaWorld);
     if (connectionDistance <= 0 || isfinite(connectionDistance) == false)
-        return float3(0);
+        return inactive;
     float3 connectionWorld = connectionDeltaWorld / connectionDistance;
     float receiverCosine = dot(material.ShadingNormalWorld, connectionWorld);
     if (receiverCosine <= 0 || dot(geometricNormalWorld, connectionWorld) <= 0)
-        return float3(0);
+        return inactive;
     // The light vertex y1, viewed from the receiver, with the normals that a camera path arriving there would use.
     float3 vertexViewWorld = -connectionWorld;
-    MaterialSample vertexMaterial = EvaluateMaterial(scene, vertex);
+    MaterialSample vertexMaterial = EvaluateWaveMaterial(scene, vertex);
     if (vertexMaterial.IsValid == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
-        return float3(0);
+        return inactive;
     }
     if (IsDielectricMaterial(vertexMaterial) == true)
-        return float3(0); // Coherent relays through glass stay with the camera strategies.
+        return inactive; // Coherent relays through glass stay with the camera strategies.
     if (dot(vertexMaterial.ShadingNormalWorld, vertexViewWorld) < 0)
         vertexMaterial.ShadingNormalWorld = -vertexMaterial.ShadingNormalWorld;
     float3 vertexGeometricNormalWorld = dot(vertex.GeometricNormalWorld, vertexViewWorld) < 0
@@ -384,30 +429,30 @@ float3 ConnectWaveLightVertex(SceneContext scene,
     float vertexCosine = dot(vertexMaterial.ShadingNormalWorld, light.DirectionWorld);
     if (light.HasSample == false || probability <= 0 || vertexCosine <= 0 ||
         dot(vertexGeometricNormalWorld, light.DirectionWorld) <= 0 || any(light.IncidentCoefficient > 0) == false)
-        return float3(0);
+        return inactive;
     float3 receiverValue;
     float receiverPdf;
-    EvaluateStandardBsdf(material,
-                         viewWorld,
-                         connectionWorld,
-                         MakeWaveMaterialRandom(launch, depth),
-                         receiverValue,
-                         receiverPdf);
+    EvaluateWaveBsdf(material,
+                     viewWorld,
+                     connectionWorld,
+                     MakeWaveMaterialRandom(launch, depth),
+                     receiverValue,
+                     receiverPdf);
     float3 vertexValue;
     float vertexPdf;
-    EvaluateStandardBsdf(vertexMaterial,
-                         vertexViewWorld,
-                         light.DirectionWorld,
-                         MakeWaveMaterialRandom(launch, depth + 1),
-                         vertexValue,
-                         vertexPdf);
+    EvaluateWaveBsdf(vertexMaterial,
+                     vertexViewWorld,
+                     light.DirectionWorld,
+                     MakeWaveMaterialRandom(launch, depth + 1),
+                     vertexValue,
+                     vertexPdf);
     float2 densities = EvaluateWaveLightVertexDensities(endpoint,
                                                         vertex.PositionWorld,
                                                         vertexGeometricNormalWorld,
                                                         receiver.PositionWorld,
                                                         receiverPdf);
     if (densities.y <= 0)
-        return float3(0);
+        return inactive;
     // Next-event estimate at y1 times the receiver's area-measure factor x -> y1, over the light ray's density at y1.
     float scale = receiverCosine * abs(dot(vertexGeometricNormalWorld, connectionWorld)) /
                   (connectionDistance * connectionDistance) * vertexCosine / probability / densities.y *
@@ -416,7 +461,7 @@ float3 ConnectWaveLightVertex(SceneContext scene,
                           ProjectWaveSpectrum(wavelengthNanometers, vertexValue) *
                           ProjectWaveSpectrum(wavelengthNanometers, light.IncidentCoefficient) * scale;
     if (any(contribution > 0) == false)
-        return float3(0);
+        return inactive;
     // Binary visibility of the connection between the two rough vertices.
     IncidentLightSample connection = (IncidentLightSample)0;
     connection.TriangleIndex = vertex.TriangleIndex;
@@ -427,10 +472,13 @@ float3 ConnectWaveLightVertex(SceneContext scene,
     connection.HasFiniteEndpoint = true;
     connection.HasSample = true;
     if (TestVisibility(scene, queries, receiver, connection) != SceneQuery::Miss)
-        return float3(0);
-    float transmission = mode == 1 ? (TestVisibility(scene, queries, vertex, light) == SceneQuery::Miss ? 1 : 0)
-                                   : EvaluateOpticalVisibility(scene, vertex, light, wavelengthWorld, queries);
-    return contribution * transmission;
+        return inactive;
+    WaveLightConnection result;
+    result.Receiver = vertex;
+    result.Light = light;
+    result.Contribution = contribution;
+    result.IsActive = true;
+    return result;
 }
 float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, uint mode)
 {
@@ -481,7 +529,7 @@ float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQu
     for (uint depth = 0; depth < WT_PATH_VERTICES; ++depth)
     {
         float3 viewWorld = -ray.DirectionWorld;
-        MaterialSample material = EvaluateMaterial(scene, hit);
+        MaterialSample material = EvaluateWaveMaterial(scene, hit);
         if (material.IsValid == false)
         {
             FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
@@ -503,6 +551,7 @@ float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQu
                                               dimension + WAVE_LIGHT_SHAPE_FIRST,
                                               LightSelectionPolicy::Uniform,
                                               queries);
+        WaveLightConnection nextEvent = MakeInactiveWaveLightConnection();
         if (sample.Selection.HasSample == true)
         {
             IncidentLightSample light = sample.Incident;
@@ -513,17 +562,12 @@ float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQu
             {
                 float3 value;
                 float pdf;
-                EvaluateStandardBsdf(material,
-                                     viewWorld,
-                                     light.DirectionWorld,
-                                     MakeWaveMaterialRandom(launch, depth),
-                                     value,
-                                     pdf);
-                float transmission = mode == 1
-                                         ? (TestVisibility(scene, queries, hit, light) == SceneQuery::Miss ? 1 : 0)
-                                         : EvaluateOpticalVisibility(scene, hit, light, wavelengthWorld, queries);
-                if (mode == 2)
-                    return float3(transmission);
+                EvaluateWaveBsdf(material,
+                                 viewWorld,
+                                 light.DirectionWorld,
+                                 MakeWaveMaterialRandom(launch, depth),
+                                 value,
+                                 pdf);
                 float weight = isBidirectional == true && hasRoughPrevious == true
                                    ? ComputeWaveNextEventWeight(scene,
                                                                 hit,
@@ -533,25 +577,43 @@ float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQu
                                                                 previousPdf,
                                                                 queries)
                                    : 1;
-                radiance += throughput * ProjectWaveSpectrum(wavelengthNanometers, value) *
-                            ProjectWaveSpectrum(wavelengthNanometers, light.IncidentCoefficient) *
-                            (cosine * transmission * weight / probability);
+                nextEvent.Receiver = hit;
+                nextEvent.Light = light;
+                nextEvent.Contribution = throughput * ProjectWaveSpectrum(wavelengthNanometers, value) *
+                                         ProjectWaveSpectrum(wavelengthNanometers, light.IncidentCoefficient) *
+                                         (cosine * weight / probability);
+                nextEvent.IsActive = true;
             }
+        }
+        WaveLightConnection lightVertex = MakeInactiveWaveLightConnection();
+        if (isBidirectional == true && isDielectric == false && depth + 1 < WT_PATH_VERTICES)
+        {
+            lightVertex = ConnectWaveLightVertex(scene,
+                                                 launch,
+                                                 hit,
+                                                 material,
+                                                 viewWorld,
+                                                 geometricNormalWorld,
+                                                 depth,
+                                                 wavelengthNanometers,
+                                                 queries);
+            lightVertex.Contribution *= throughput;
+        }
+        // One call site of the light-segment operator for both strategies; the loop must not unroll.
+        [loop] for (uint connection = 0; connection < WAVE_LIGHT_CONNECTIONS_PER_VERTEX; ++connection)
+        {
+            WaveLightConnection segment = nextEvent;
+            if (connection != 0)
+                segment = lightVertex;
+            if (segment.IsActive == false)
+                continue;
+            float transmission = EvaluateWaveLightSegment(scene, segment, wavelengthWorld, mode, queries);
+            if (mode == 2)
+                return float3(transmission);
+            radiance += segment.Contribution * transmission;
         }
         if (mode == 2 || depth + 1 == WT_PATH_VERTICES)
             break;
-        if (isBidirectional == true && isDielectric == false)
-            radiance += throughput * ConnectWaveLightVertex(scene,
-                                                            launch,
-                                                            hit,
-                                                            material,
-                                                            viewWorld,
-                                                            geometricNormalWorld,
-                                                            depth,
-                                                            wavelengthNanometers,
-                                                            wavelengthWorld,
-                                                            mode,
-                                                            queries);
         float3 samples = float3(SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST),
                                 SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST + 1),
                                 SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST + 2));
