@@ -1812,11 +1812,14 @@ TEST_CASE("Reference capture window names the compared image after the render gr
     ReferenceCaptureWindow window(nullptr);
     QTabWidget* images = window.findChild<QTabWidget*>(QStringLiteral("referenceImages"));
     REQUIRE(images != nullptr);
-    REQUIRE(images->count() == 3);
+    // The two power tabs follow the images (#2463).
+    REQUIRE(images->count() == 5);
     // The viewport may draw any render graph, including an accumulating ray-traced one.
     CHECK(images->tabText(0) == QStringLiteral("Reference"));
     CHECK(images->tabText(1) == QStringLiteral("Render graph"));
     CHECK(images->tabText(2) == QStringLiteral("Difference"));
+    CHECK(images->tabText(3) == QStringLiteral("Power budget"));
+    CHECK(images->tabText(4) == QStringLiteral("World power"));
     CHECK(images->widget(1)->accessibleName() == QStringLiteral("Render graph image"));
 }
 

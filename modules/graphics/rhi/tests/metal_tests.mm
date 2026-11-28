@@ -14,6 +14,7 @@
 #include <ludus/platform/base/window.h>
 #include <ludus/platform/native_window.h>
 
+#include "internal/metal_compile_retry.h"
 #include "internal/readback.h"
 
 #include <cstdlib>
@@ -909,6 +910,19 @@ bool IsParavirtualLibraryTrace(NSString* bundle, const rhi::AdapterInfo& adapter
     return true;
 }
 } // namespace
+
+TEST_CASE("Metal retries a library compile only after an internal compiler failure", "[rhi][macos]")
+{
+    namespace internal = ludus::graphics::rhi::internal;
+    NSError* internalFailure = [NSError errorWithDomain:@"CompilerError" code:MTLLibraryErrorInternal userInfo:nil];
+    NSError* sourceError = [NSError errorWithDomain:MTLLibraryErrorDomain
+                                               code:MTLLibraryErrorCompileFailure
+                                           userInfo:nil];
+    CHECK(internal::ShouldRetryMetalLibraryCompile(internalFailure) == true);
+    CHECK(internal::ShouldRetryMetalLibraryCompile(sourceError) == false);
+    CHECK(internal::ShouldRetryMetalLibraryCompile(nil) == false);
+    CHECK(internal::METAL_LIBRARY_COMPILE_ATTEMPTS == 2);
+}
 
 TEST_CASE("G2 Metal capture requires startup enablement and never writes without it",
           "[rhi][macos][gpu][graphics-capture]")
