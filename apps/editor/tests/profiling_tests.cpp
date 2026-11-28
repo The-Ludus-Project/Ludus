@@ -771,12 +771,14 @@ void SetToneMapExposure(RenderGraphDocument& inoutDocument, float64 exposure)
 struct SavedPlan final
 {
     QByteArray RuntimeIdentity;
+    /// Copy of the cooked runtime package, so an installed-SDK app can run the same bytes.
+    QString Package;
     QString Sidecar;
     QHash<qint64, QStringList> Operations;
 };
 
-/// Build and cook the saved graph, then keep a copy of the cooked plan's sidecar: the next cook
-/// replaces the file beside the runtime package.
+/// Build and cook the saved graph, then keep copies of the cooked package and its sidecar: the next
+/// cook replaces both.
 SavedPlan CookAndKeepPlan(RendererWorkspace& inoutWorkspace, const QTemporaryDir& directory)
 {
     constexpr int32 COOK_TIMEOUT_MILLISECONDS = 180000;
@@ -792,7 +794,9 @@ SavedPlan CookAndKeepPlan(RendererWorkspace& inoutWorkspace, const QTemporaryDir
     REQUIRE(cooked.open(QIODevice::ReadOnly) == true);
     SavedPlan plan;
     plan.RuntimeIdentity = QCryptographicHash::hash(cooked.readAll(), QCryptographicHash::Sha256).toHex();
-    plan.Sidecar = directory.filePath(QString::fromLatin1(plan.RuntimeIdentity) + QStringLiteral(".resources.json"));
+    plan.Package = directory.filePath(QString::fromLatin1(plan.RuntimeIdentity) + QStringLiteral(".lurgrt"));
+    plan.Sidecar = plan.Package + QStringLiteral(".resources.json");
+    REQUIRE(QFile::copy(package, plan.Package) == true);
     REQUIRE(QFile::copy(package + QStringLiteral(".resources.json"), plan.Sidecar) == true);
     QFile sidecar(plan.Sidecar);
     REQUIRE(sidecar.open(QIODevice::ReadOnly) == true);
@@ -978,8 +982,10 @@ TEST_CASE("World graph GPU scopes resolve same-named instances through each fram
         REQUIRE(QFile::copy(path, evidence + QStringLiteral("-instances.json")) == true);
         for (const SavedPlan* savedPlan : {&first, &recooked})
         {
-            REQUIRE(QFile::copy(savedPlan->Sidecar,
-                                evidence + QStringLiteral("-") + QFileInfo(savedPlan->Sidecar).fileName()) == true);
+            for (const QString& file : {savedPlan->Package, savedPlan->Sidecar})
+            {
+                REQUIRE(QFile::copy(file, evidence + QStringLiteral("-") + QFileInfo(file).fileName()) == true);
+            }
         }
     }
     preview.Stop();

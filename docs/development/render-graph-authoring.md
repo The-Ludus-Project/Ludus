@@ -7436,6 +7436,9 @@ empty output directory. Configure `tests/sdk_consumer/large_world_sky` with
 that output directory. Run the bundled executable with `capture open` and
 `capture exposed` in separate output directories to compare the four exports
 per World, or `timing open` to record complete frames and physical pass times.
+`timing open <package>` times another cooked package against the same World,
+such as one an Editor recording submitted; see
+[Find the authored operation for a GPU timing sample](editor-workspace.md#find-the-authored-operation-for-a-gpu-timing-sample).
 
 ### Lighting views
 

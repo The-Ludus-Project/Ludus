@@ -1142,11 +1142,31 @@ the measurement in the trace. For the reverse lookup, add
 plan. Cooked raster and upscale operations carry scope mappings. Both members
 of a measured merged scope resolve to the same group-wide
 duration when the plan carries the member list. A group-wide duration only
-supports conclusions about the whole group. A frame whose operation was culled
-has no matching scope. A skipped measurement or missing recorded plan shows
-an unavailable state. If a saved sidecar predates scope mappings, recook the
-original build generation and check that the cooked package SHA-256 is the same.
-Supply additional saved revisions with repeated `--plan`.
+supports conclusions about the whole group. If a saved sidecar predates scope
+mappings, recook the original build generation and check that the cooked
+package SHA-256 is the same. Supply additional saved revisions with repeated
+`--plan`; the report lists the revisions it used in `plans`.
+
+Each scope row reports what the capture establishes about pass membership and
+about duration separately, with a reason drawn from the captured record:
+
+| Case | `status` | `membership` | `duration` |
+| --- | --- | --- | --- |
+| Exact match | `measured` | `resolved` | `measured` |
+| Merged group | `group_only` | `resolved` | `group_wide` |
+| Planned scope without a sample in the frame | `timing_unavailable` | `resolved` | `not_observed` |
+| Sample whose captured plan was not supplied | `plan_unavailable` | `unresolved` | `measured` |
+| Sample that disagrees with its plan's scope | `scope_unmapped` | `unresolved` | as captured |
+
+A scope the plan maps but the capture did not measure keeps its operations and
+no duration; reacquire that measurement. A sample without its plan keeps its
+observed duration, but its operations stay empty until you supply the sidecar
+for the recorded SHA-256; a plan rebuilt with the same names never stands in.
+A culled operation is absent from the captured plan: its reverse lookup has no
+scope rows, and each frame reports `operation_not_in_plan`. Frame rows carry a
+`reason` as well. SDK captures also report `dropped_passes`, the physical
+passes the frame omitted for query capacity; the Editor export reports drops
+only for the whole recording.
 
 The World viewport records each authored raster operation in its own scope,
 so its samples never report a group. Merged groups need renderer pass merging,
@@ -1161,8 +1181,9 @@ graph's depth prepass into its own subgraph instance, so `Main/prepass/draw`
 and `Main/raster/draw` share the pass name `draw`. A third instance,
 `Main/unused/draw`, writes a target nothing reads and is culled. The case
 recooks the graph with another tone-map exposure during the recording. It saves
-the trace as `<prefix>-instances.json` and each revision's sidecar as
-`<prefix>-<runtime SHA-256>.resources.json`. The case needs the pinned shader
+the trace as `<prefix>-instances.json`, and each revision's cooked package and
+sidecar as `<prefix>-<runtime SHA-256>.lurgrt` and
+`<prefix>-<runtime SHA-256>.lurgrt.resources.json`. The case needs the pinned shader
 tools that `./init.sh --with-tests --with-editor` prepares:
 
 ```bash
@@ -1182,6 +1203,16 @@ save the standard output of `skylight timing open` and pass it with
 `--sdk-timing` in place of `--editor-trace`. Use the sidecar for the exact
 cooked package staged in the app. GPU duration and the SDK fixture's CPU
 preparation time appear in distinct fields, both in nanoseconds.
+
+To time the package an Editor recording submitted, pass it as a third
+argument, for example `skylight timing open <prefix>-<runtime SHA-256>.lurgrt`
+with a package saved by the instance case above. The app reports that
+package's SHA-256 as `plan_sha256`, so the same sidecar resolves both captures
+and the reverse lookups of `Main/prepass/draw`, `Main/raster/draw` and
+`Main/unused/draw` agree with the Editor's. The first frame records its cold
+preparation passes and can exceed the 64 timed passes per frame; the report
+then gives that frame's `dropped_passes` and notes on each of its rows that
+other passes of the scope may be missing.
 
 ### Trace a shader edit to its first paint
 

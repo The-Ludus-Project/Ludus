@@ -58,13 +58,15 @@ def read_editor_trace(path):
                 samples.append((key, scope, identity["scopePassIndex"], identity["logicalPassCount"],
                                 identity["passName"], duration))
         previous = event
-    return frames, samples, None
+    # The Editor export omits passes without an available duration and reports drops only per recording.
+    return frames, samples, None, {}
 
 
 def read_sdk_timing(path):
     revision = None
     frame_ids = set()
     samples = []
+    dropped = {}
     preparation_nanoseconds = None
     with path.open(newline="", encoding="utf-8") as capture:
         for row in csv.reader(capture):
@@ -75,7 +77,10 @@ def read_sdk_timing(path):
                     raise ValueError(f"{path}: expected one valid cooked plan SHA-256")
                 revision = row[1]
             elif row[0] == "frame":
+                # frame,<index>,<frame GPU ns>,<CPU ns>,<physical passes dropped for query capacity>
                 frame_ids.add(int(row[1]))
+                if len(row) > 4 and row[4]:
+                    dropped[int(row[1])] = int(row[4])
             elif row[0] == "scope":
                 _, frame, scope, index, count, name, duration = row
                 key = (None, int(frame))
@@ -84,17 +89,42 @@ def read_sdk_timing(path):
                                 int(duration) if duration else None))
             elif row[0] == "prepare_ns":
                 preparation_nanoseconds = int(row[1])
-    return {(None, frame): revision for frame in sorted(frame_ids)}, samples, preparation_nanoseconds
+    frames = {(None, frame): revision for frame in sorted(frame_ids)}
+    return frames, samples, preparation_nanoseconds, {(None, frame): count for frame, count in dropped.items()}
 
 
-def build_report(capture, frames, samples, preparation_nanoseconds, plans, first, last, operation):
+def short(revision):
+    return revision[:12] if revision else "unknown"
+
+
+def describe_frame(frame, plan, operation):
+    """Explain a frame's status from its captured plan identity."""
+    revision = frame["runtime_sha256"]
+    if plan is None:
+        return f"no sidecar was supplied for captured runtime {short(revision)}"
+    if frame["status"] == "operation_not_in_plan":
+        return f"captured plan {short(revision)} maps no GPU scope to {operation}"
+    if frame["status"] == "matched":
+        return f"captured plan {short(revision)} resolves at least one measured scope"
+    return f"captured plan {short(revision)} resolves, but the frame has no measured scope"
+
+
+def build_report(capture, frames, samples, preparation_nanoseconds, dropped_passes, plans, first, last, operation):
+    """Resolve samples through each frame's captured plan.
+
+    Every row states pass membership and duration separately. Membership comes only from the plan whose
+    runtime SHA-256 the frame recorded; duration comes only from the captured sample. A planned scope
+    without a sample in a frame keeps its members and receives no duration.
+    """
     frame_rows = {
         key: {"device_session": key[0], "frame": key[1], "runtime_sha256": revision,
+              "dropped_passes": dropped_passes.get(key),
               "status": "plan_unavailable" if revision not in plans else "timing_unavailable"}
         for key, revision in frames.items() if first <= key[1] <= last
     }
     scopes = []
     seen = set()
+    sampled_scopes = set()
     for key, scope, index, count, name, duration in samples:
         if key not in frame_rows:
             continue
@@ -102,35 +132,92 @@ def build_report(capture, frames, samples, preparation_nanoseconds, plans, first
         if sample_key in seen:
             raise ValueError(f"Duplicate physical scope sample {sample_key}")
         seen.add(sample_key)
+        sampled_scopes.add((key, scope))
         frame = frame_rows[key]
-        plan = plans.get(frame["runtime_sha256"])
+        revision = frame["runtime_sha256"]
+        plan = plans.get(revision)
         declared_members = plan.get(scope, []) if plan is not None else []
         if operation is not None and operation not in declared_members:
             continue
         members = declared_members if len(declared_members) == count and declared_members[:1] == [name] else []
         if plan is None:
             status = "plan_unavailable"
+            membership = "unresolved"
+            membership_reason = f"no sidecar was supplied for captured runtime {short(revision)}"
         elif not members:
             status = "scope_unmapped"
-        elif duration is None:
-            status = "timing_unavailable"
+            membership = "unresolved"
+            if not declared_members:
+                membership_reason = f"captured plan {short(revision)} has no GPU scope {scope}"
+            else:
+                membership_reason = (f"captured plan {short(revision)} maps scope {scope} to "
+                                     f"{len(declared_members)} operations starting {declared_members[0]}, but the "
+                                     f"sample reports {count} starting {name}")
         else:
-            status = "group_only" if count > 1 else "measured"
+            status = None
+            membership = "resolved"
+            membership_reason = f"captured plan {short(revision)} maps scope {scope} to {len(members)} operations"
+        if duration is None:
+            duration_status = "not_observed"
+            duration_reason = "the captured sample has no available duration"
+            if status is None:
+                status = "timing_unavailable"
+        else:
+            duration_status = "group_wide" if count > 1 else "measured"
+            duration_reason = (f"one physical sample covers {count} logical operations" if count > 1
+                               else "one physical sample covers this operation")
+            if frame["dropped_passes"]:
+                # The query buffer drops whole physical passes, so the scope's other passes may be missing.
+                duration_reason += (f"; the frame dropped {frame['dropped_passes']} physical passes for query "
+                                    "capacity, so other passes of this scope may be missing")
+            if status is None:
+                status = "group_only" if count > 1 else "measured"
         if status in ("measured", "group_only"):
             frame["status"] = "matched"
-        scopes.append({"device_session": key[0], "frame": key[1], "runtime_sha256": frame["runtime_sha256"],
+        scopes.append({"device_session": key[0], "frame": key[1], "runtime_sha256": revision,
                        "scope_identity": scope, "scope_pass_index": index, "scope_name": name,
                        "logical_pass_count": count, "operations": members,
-                       "gpu_duration_nanoseconds": duration, "status": status})
+                       "gpu_duration_nanoseconds": duration, "status": status,
+                       "membership": membership, "membership_reason": membership_reason,
+                       "duration": duration_status, "duration_reason": duration_reason})
+
+    # A planned scope with no captured sample is a known member set without a measurement.
+    for key, frame in frame_rows.items():
+        revision = frame["runtime_sha256"]
+        plan = plans.get(revision)
+        if plan is None:
+            continue
+        for scope, members in sorted(plan.items()):
+            if (key, scope) in sampled_scopes or (operation is not None and operation not in members):
+                continue
+            dropped = frame["dropped_passes"]
+            if dropped is None:
+                duration_reason = "the capture recorded no sample for this planned scope in the frame"
+            else:
+                duration_reason = (f"the capture recorded no sample for this planned scope in the frame; "
+                                   f"it dropped {dropped} physical passes for query capacity")
+            scopes.append({"device_session": key[0], "frame": key[1], "runtime_sha256": revision,
+                           "scope_identity": scope, "scope_pass_index": None, "scope_name": None,
+                           "logical_pass_count": len(members), "operations": members,
+                           "gpu_duration_nanoseconds": None, "status": "timing_unavailable",
+                           "membership": "resolved",
+                           "membership_reason": (f"captured plan {short(revision)} maps scope {scope} to "
+                                                 f"{len(members)} operations"),
+                           "duration": "not_observed", "duration_reason": duration_reason})
 
     if operation is not None:
         for frame in frame_rows.values():
             plan = plans.get(frame["runtime_sha256"])
             if plan is not None and not any(operation in members for members in plan.values()):
                 frame["status"] = "operation_not_in_plan"
+    for frame in frame_rows.values():
+        frame["reason"] = describe_frame(frame, plans.get(frame["runtime_sha256"]), operation)
+    scopes.sort(key=lambda row: (row["frame"], row["device_session"] or 0, row["scope_identity"],
+                                 -1 if row["scope_pass_index"] is None else row["scope_pass_index"]))
 
     return {"capture": str(capture), "first_frame": first, "last_frame": last, "operation": operation,
-            "gpu_duration_unit": "nanoseconds", "cpu_preparation_nanoseconds": preparation_nanoseconds,
+            "plans": sorted(plans), "gpu_duration_unit": "nanoseconds",
+            "cpu_preparation_nanoseconds": preparation_nanoseconds,
             "frames": list(frame_rows.values()), "scopes": scopes}
 
 
@@ -157,8 +244,8 @@ def main():
             plans[revision] = scopes
         capture = options.editor_trace or options.sdk_timing
         reader = read_editor_trace if options.editor_trace else read_sdk_timing
-        frames, samples, preparation = reader(capture)
-        report = build_report(capture, frames, samples, preparation, plans,
+        frames, samples, preparation, dropped = reader(capture)
+        report = build_report(capture, frames, samples, preparation, dropped, plans,
                               options.first_frame, options.last_frame, options.operation)
     except (OSError, KeyError, IndexError, TypeError, ValueError) as error:
         parser.error(str(error))
