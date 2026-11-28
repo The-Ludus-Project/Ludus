@@ -1230,34 +1230,51 @@ through the lowered recipes. The GPU preview kernel and its image pass stay Slan
 `scene_shader.luslh.in` includes the kernel as the render-graph ray prelude. They migrate with the
 render-graph scene interface.
 
-The lit recipes share `renderer_lit.lusl`, the port of `renderer_lit.slang`. Its seven variant files
-(`renderer_clustered.slang`, `renderer_surface.slang`, `renderer_authored.slang` and so on) become
-configurations: each recipe names its values in `recipes.json` as `defines`, and every recipe sets all six macros
-(`LUDUS_CLUSTERED`, `LUDUS_SURFACE_FIDELITY`, `LUDUS_AUTHORED_INPUTS`, `LUDUS_DEBUG_VIEW`,
-`LUDUS_GRAPH_REALTIME`, `LUDUS_GRAPH_SURFACE_CHART`), because LUSL rejects a test of an undeclared name.
+The lit recipes share `renderer_lit.lusl`, which includes `renderer_lit.luslh`, the port of `renderer_lit.slang`. Its
+seven variant files (`renderer_clustered.slang`, `renderer_surface.slang`, `renderer_authored.slang` and so on)
+become configurations: each recipe names its values in `recipes.json` as `defines`, and every recipe sets all nine
+macros (`LUDUS_CLUSTERED`, `LUDUS_SURFACE_FIDELITY`, `LUDUS_AUTHORED_INPUTS`, `LUDUS_DEBUG_VIEW`,
+`LUDUS_GRAPH_REALTIME`, `LUDUS_GRAPH_SURFACE_CHART`, `LUDUS_OPAQUE_COVERAGE`, `LUDUS_DEFERRED_MESH_LIGHTS`,
+`LUDUS_ATMOSPHERE_SURFACE`), because LUSL rejects a test of an undeclared name.
 `ludus_compile_renderer_shaders` passes them as `DEFINES`, the editor's live shaders as the request's configuration,
 and the forward profile lowers the recipe once per configuration, with the macro each wrapper used to `#define`
-(`LUDUS_GRAPH_REALTIME`, `LUDUS_GRAPH_SURFACE_CHART`) set to `1`. The textures and samplers keep the original's
+(`LUDUS_GRAPH_REALTIME`, `LUDUS_GRAPH_SURFACE_CHART`, `LUDUS_OPAQUE_COVERAGE`, `LUDUS_GRAPH_PROBE_GI`) set to
+`1`. The textures and samplers keep the original's
 manual slots in `renderer_lit_bindings.slang`, because a slot's resource depends on the configuration (slot 7) and the
 realtime forward profile omits the bake texture at slot 3 while later slots keep their numbers. LUSL lowering now
 defines each configuration value before its `extern slang` includes, so that file sees the same values. The
 constant buffer is LUSL's, at slot 0, so the reflected bindings list it last; the renderer and the forward profile
 check slots, not order. `generate_lusl_layouts.py` also writes `renderer_environment_layout.luslh` and
 `probe_volume_layout.luslh`, and `math.luslh` declares `GOLDEN_ANGLE_RADIANS`. The port evaluates the spherical
-harmonic basis through a switch, because LUSL has no array initializer. The original declares the clustered
-`IsDirectReference` varying before the authored ones, matching its semantic index. SPIR-V numbers varyings in
-declaration order and Metal matches them by semantic, so the LUSL clustered authored vertex pairs with the deferred
-G-buffer fragment, which still includes `renderer_clustered_authored.slang`. The deferred G-buffer and resolve programs
-keep the original for their `LUDUS_DEFERRED_MESH_LIGHTS`, `LUDUS_ATMOSPHERE_SURFACE` and `LUDUS_OPAQUE_COVERAGE`
-configurations until they migrate. Every configuration draws a parity scene with both programs on one device: eight
+harmonic basis through a switch, because LUSL has no array initializer. The original now declares the clustered
+`IsDirectReference` varying before the authored ones, matching its semantic index: SPIR-V numbers varyings in
+declaration order and Metal matches them by semantic, and LUSL numbers them in declaration order. Every configuration
+draws a parity scene with both programs on one device: eight
 lit tiles under directional, point and spot lights with a shadow atlas and a masked caster, with surface maps,
 authored inputs, an environment map and the debug views where the configuration reads them. The L4 shadow scene
 draws the forward configuration with both. Every byte matches. In three 1080p in-process A/B runs on Metal, no
 configuration was slower in every run; on a quiet host every median difference was within 20 µs of a 2.6–3.9 ms
 frame, as was the original timed against itself (`LUDUS_RENDERER_BENCHMARK_CONTROL`).
 
-The deferred lighting and material and skin resolve programs migrate in a later change, which adds their deferred
-configurations to `renderer_lit.lusl`. The renderer shader directory joins the migrated scope with the last of them.
+The deferred G-buffer recipe, `renderer_deferred_material.lusl`, includes `renderer_lit.luslh` in the clustered
+authored configuration and adds the probe and surface-chart packings (`LUDUS_GRAPH_PROBE_GI`,
+`LUDUS_GRAPH_SURFACE_CHART`). The four resolve recipes share `renderer_deferred_lighting.lusl`: with
+`LUDUS_DEFERRED_MESH_LIGHTS` the lit body shades a G-buffer sample with the near directional cascades, sky visibility
+and the Atmosphere (`LUDUS_ATMOSPHERE_SURFACE`), and `LUDUS_DEFERRED_SKIN` adds the skin resolve's
+`DeferredSkinLightingMain`. LUSL allows one stage interface per module, so the lit body's forward vertex and depth
+entries are left out of the resolve, which draws a full-screen triangle. The mesh-light and Atmosphere libraries
+(`renderer_mesh_lights.slang`, `renderer_atmosphere_surface.slang` and the cloud, aurora and transport files they
+include) stay Slang. They read the resolve's bindings, `material` and the lit body's `SurfaceSample` and
+`ComputeFifth` as Slang globals, and the deferred program binds fixed slots, so `renderer_deferred_lighting_bindings.slang`
+declares the G-buffer textures and the view buffer and includes them; Slang resolves those names in any order. The
+generated module declares the `deferred_layout.h` constants once (`deferred_layout.luslh`), and neither bindings file
+includes `deferred_layout.h`, whose constants would be declared twice. Every deferred binding keeps its native
+register, so Metal keeps its slot whatever the declaration order. For parity, the default-graph pixel suites also
+cook the default graph from the retained originals (a test-only replacement recipe manifest for that graph's
+helpers), and the clustered deferred, mesh-light and directional shadow, and sky visibility cases require every frame
+of the two graphs to match. The skin and Atmosphere cases also swap the native skin and Atmosphere resolves for their
+originals (`SetSkinDiffusionShadersForTesting`, `SetAtmosphereTableShadersForTesting`). The renderer shader directory
+joins the migrated scope with the last recipe sources, the GPU preview kernels.
 
 ### Acceptance
 

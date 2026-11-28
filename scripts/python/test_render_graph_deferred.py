@@ -93,7 +93,14 @@ class DeferredTests(unittest.TestCase):
             self.assertNotIn('ForwardSurfaceChartFragment', result)
             chart = result['DeferredSurfaceChartGBufferFragment']
             self.assertEqual('DeferredSurfaceChartGBuffer', chart['forward_group'])
-            self.assertTrue(chart['forward_wrapper'].startswith('#define LUDUS_GRAPH_SURFACE_CHART 1\n'))
+            # The G-buffer recipe is LUSL: each wrapper includes its own configuration's lowering
+            # (LUDUS_GRAPH_SURFACE_CHART=1 for the chart fragment) instead of defining the macro.
+            def recipe_include(program):
+                return program['forward_wrapper'].split('\n')[0]
+            self.assertRegex(recipe_include(chart),
+                             r'^#include "_ludus_forward/renderer_deferred_material\.lusl\.[0-9a-f]+\.slang"$')
+            self.assertNotEqual(recipe_include(chart), recipe_include(result['DeferredGBufferFragment']))
+            self.assertNotEqual(recipe_include(chart), recipe_include(result['DeferredProbeGBufferFragment']))
             self.assertIn('PackDeferredSurfaceChartMaterial(MaterialMain(value), value)', chart['forward_wrapper'])
             self.assertIn('PackDeferredProbeMaterial(', result['DeferredProbeGBufferFragment']['forward_wrapper'])
 

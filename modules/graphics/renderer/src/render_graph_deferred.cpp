@@ -377,6 +377,8 @@ Status RenderGraphDeferredProgram::PrepareSkin() noexcept
             vertex = skinShadersForTesting.Vertex;
             descriptions[static_cast<usize>(SkinStage::Blur)] = skinShadersForTesting.Blur;
             descriptions[static_cast<usize>(SkinStage::Composite)] = skinShadersForTesting.Composite;
+            descriptions[static_cast<usize>(SkinStage::Lighting)] = skinShadersForTesting.Lighting;
+            descriptions[static_cast<usize>(SkinStage::AtmosphereLighting)] = skinShadersForTesting.AtmosphereLighting;
         }
 #    endif
         Status status = rhi::CreateRasterShader(mDevice, vertex, mSkinVertex);

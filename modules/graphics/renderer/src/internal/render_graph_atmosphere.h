@@ -79,6 +79,7 @@ struct AtmosphereTableShaders final
     rhi::RasterShaderDescription Multiple{};      ///< Multiple-scattering table fragment.
     rhi::RasterShaderDescription Sky{};           ///< Sky-view table fragment.
     rhi::RasterShaderDescription Display{};       ///< Background display fragment.
+    rhi::RasterShaderDescription Surface{};       ///< Deferred resolve fragment of Atmosphere-lit surfaces.
 };
 /// Test builds only (LUDUS_RENDERER_TEST_READBACK): atmosphere programs prepared after this call draw with
 /// shadersOrNull's programs instead of the built-in recipes; nullptr restores the recipes. The programs must keep the

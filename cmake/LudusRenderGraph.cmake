@@ -8,9 +8,10 @@ function(_ludus_render_graph_helper_files out)
     ludus_get_renderer_shader_roots(renderer_directory renderer_includes)
     file(READ "${renderer_directory}/recipes.json" renderer_recipes)
     set(helper_files compile_shader.py compile_raster.py compile_graph_stage.py compile_metal_ray.py native_worker.py
-        recipes.json renderer_lit.slang renderer_environment_layout.h probe_volume_layout.h renderer_gpu_preview_layout.h native_metal_ray.slang
-        renderer_clustered_authored.slang renderer_lit_bindings.slang lighting_layout.luslh renderer_environment_layout.luslh
-        probe_volume_layout.luslh
+        recipes.json renderer_environment_layout.h probe_volume_layout.h renderer_gpu_preview_layout.h native_metal_ray.slang
+        renderer_lit.luslh renderer_lit_bindings.slang renderer_deferred_lighting_bindings.slang lighting_layout.luslh
+        renderer_environment_layout.luslh probe_volume_layout.luslh deferred_layout.luslh deferred_binding_slots.luslh
+        renderer_atmosphere_layout.luslh
         renderer_surface_functions.slang material_scattering.slang material_program.slang material_program.h coated_diffuse.slang dielectric.slang coated_diffuse_layout.h material.h scene_shader.slang stochastic_reuse.slang scene_payload.slang visibility_buffer.slang ray_shader.slang
         ray_shader.luslh math.luslh scene_shader.luslh scene_payload.luslh renderer_deferred_fullscreen.luslh
         wave_scene_layout.h wave_scene_queries.slang wave_connection_layout.h wave_connection.slang wave_edge_diffraction.slang wave_fraunhofer_diffraction.slang wave_relay.slang wave_reference_scene.slang elliptical_cone.slang spectral_sensor.slang spectral_sensor_layout.h
@@ -26,9 +27,19 @@ function(_ludus_render_graph_helper_files out)
         renderer_light_transformer_query.slang light_transformer_layout.h light_transformer_encoder_layout.h
         point_search.slang point_search_layout.h
         shader_toolchain.json spirv_cross_toolchain.json)
-    foreach(recipe renderer_gpu_preview renderer_gpu_preview_image renderer_authored renderer_authored_shadow renderer_clustered_authored renderer_clustered_authored_shadow renderer_deferred_material renderer_deferred_lighting renderer_deferred_depth renderer_flat renderer_output renderer_shadow)
-        string(JSON source GET "${renderer_recipes}" "${recipe}" source)
-        list(APPEND helper_files "${source}")
+    set(manifests "${renderer_recipes}")
+    # Source-tree tests may stage a replacement recipe manifest (_LUDUS_RENDER_GRAPH_RECIPE_MANIFEST, see
+    # _ludus_stage_render_graph_helpers); its sources, and the lit body its Slang originals include, are helpers too.
+    if(_LUDUS_RENDER_GRAPH_RECIPE_MANIFEST)
+        file(READ "${_LUDUS_RENDER_GRAPH_RECIPE_MANIFEST}" replacement_recipes)
+        list(APPEND manifests "${replacement_recipes}")
+        list(APPEND helper_files renderer_lit.slang)
+    endif()
+    foreach(manifest IN LISTS manifests)
+        foreach(recipe renderer_gpu_preview renderer_gpu_preview_image renderer_authored renderer_authored_shadow renderer_clustered_authored renderer_clustered_authored_shadow renderer_deferred_material renderer_deferred_lighting renderer_deferred_depth renderer_flat renderer_output renderer_shadow)
+            string(JSON source GET "${manifest}" "${recipe}" source)
+            list(APPEND helper_files "${source}")
+        endforeach()
     endforeach()
     list(REMOVE_DUPLICATES helper_files)
     set(${out} "${helper_files}" PARENT_SCOPE)
@@ -57,6 +68,11 @@ function(_ludus_stage_render_graph_helpers destination)
         list(LENGTH owners owner_count)
         if(NOT owner_count EQUAL 1)
             message(FATAL_ERROR "Render graph helper ${name} needs exactly one source owner; found: ${owners}")
+        endif()
+        if(name STREQUAL "recipes.json" AND _LUDUS_RENDER_GRAPH_RECIPE_MANIFEST)
+            # A test-only replacement manifest, for example one naming the retained Slang originals of LUSL recipes
+            # so that a parity test can cook the same graph from both. Never set by SDK consumers.
+            set(owners "${_LUDUS_RENDER_GRAPH_RECIPE_MANIFEST}")
         endif()
         configure_file("${owners}" "${destination}/${name}" COPYONLY)
     endforeach()

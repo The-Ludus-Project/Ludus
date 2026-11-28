@@ -152,7 +152,7 @@
     },
     {
       "path": "modules/graphics/renderer/shaders/renderer_lit.slang",
-      "reason": "Differential oracle of the LUSL lit recipes (renderer_lit.lusl, L5d wave 2), which renderer_deferred_material.slang and renderer_deferred_lighting.slang still include through renderer_clustered_authored.slang for their deferred configurations; the renderer GPU suites draw every lit configuration with both programs on one device and require identical pixels"
+      "reason": "Differential oracle of the LUSL lit recipes (renderer_lit.lusl and renderer_lit.luslh, L5d wave 2), which its variant files and the deferred originals include; the renderer GPU suites draw every lit configuration with both programs on one device and require identical pixels"
     },
     {
       "path": "modules/graphics/renderer/shaders/renderer_clustered.slang",
@@ -172,7 +172,7 @@
     },
     {
       "path": "modules/graphics/renderer/shaders/renderer_clustered_authored.slang",
-      "reason": "Differential oracle of the LUSL recipes renderer_clustered_authored, its shadow and its depth prepass (renderer_lit.lusl, L5d wave 2); renderer_deferred_material.slang and renderer_deferred_lighting.slang include it until the deferred recipes are ported"
+      "reason": "Differential oracle of the LUSL recipes renderer_clustered_authored, its shadow and its depth prepass (renderer_lit.lusl, L5d wave 2); the deferred originals include it, and the default-graph pixel suites cook the default graph from these originals beside the LUSL recipes"
     },
     {
       "path": "modules/graphics/renderer/shaders/renderer_lit_debug.slang",
@@ -185,6 +185,30 @@
     {
       "path": "modules/graphics/renderer/shaders/renderer_lit_bindings.slang",
       "reason": "Manual texture and sampler bindings of the LUSL lit kernels (L5d wave 2): a slot's resource depends on the configuration (slot 7) and the realtime forward profile omits the bake texture at slot 3 while the later slots keep their numbers, which the renderer validates by number and LUSL bindings, numbered in declaration order, cannot express"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_deferred_material.slang",
+      "reason": "Differential oracle of the LUSL recipe renderer_deferred_material (renderer_deferred_material.lusl, L5d wave 2): the default-graph pixel suites cook the default graph from it and require the LUSL recipe's pixels"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_deferred_lighting.slang",
+      "reason": "Differential oracle of the LUSL recipe renderer_deferred_lighting (renderer_deferred_lighting.lusl, L5d wave 2): the default-graph pixel suites cook the default graph from it and require the LUSL recipe's pixels; its variant files include it"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_atmosphere_deferred.slang",
+      "reason": "Differential oracle of the LUSL recipe renderer_atmosphere_deferred (renderer_deferred_lighting.lusl with LUDUS_ATMOSPHERE_SURFACE, L5d wave 2)"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_skin_deferred.slang",
+      "reason": "Differential oracle of the LUSL recipe renderer_skin_deferred (renderer_deferred_lighting.lusl with LUDUS_DEFERRED_SKIN, L5d wave 2)"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_atmosphere_skin_deferred.slang",
+      "reason": "Differential oracle of the LUSL recipe renderer_atmosphere_skin_deferred (renderer_deferred_lighting.lusl, L5d wave 2)"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_deferred_lighting_bindings.slang",
+      "reason": "Manual G-buffer and view bindings and Slang libraries of the LUSL deferred resolve (L5d wave 2): renderer_mesh_lights.slang and renderer_atmosphere_surface.slang read the resolve's bindings as Slang globals, and the render-graph deferred program binds the fixed deferred_binding_slots.inc slots, which LUSL bindings, numbered in declaration order, cannot express until those libraries are ported"
     },
     {
       "path": "scripts/python/fixtures",

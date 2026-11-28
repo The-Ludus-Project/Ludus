@@ -8,6 +8,7 @@
 #include "../src/internal/render_graph_atmosphere.h"
 #include "../src/internal/render_graph_metalfx.h"
 #include "../src/internal/render_graph_upscale.h"
+#include "baseline_renderer_atmosphere_deferred.h"
 #include "baseline_renderer_atmosphere_display.h"
 #include "baseline_renderer_atmosphere_multiple.h"
 #include "baseline_renderer_atmosphere_sky.h"
@@ -117,7 +118,10 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
     constexpr usize LIGHT_COUNT = 40;
     constexpr usize ENVIRONMENT_TEXEL_COUNT = 2;
     constexpr usize LIGHTING_CASE_COUNT = 4;
-    constexpr usize PROFILE_COUNT = 3;
+    // Forward control, deferred, deferred with its depth prepass, and (LUSL L5d wave 2) the deferred graph cooked from
+    // the Slang originals of its lit and deferred recipes, which must draw the deferred profile's bytes.
+    constexpr usize PROFILE_COUNT = 4;
+    constexpr usize SLANG_PROFILE = 3;
     StaticArray<StaticArray<uint8, PIXEL_BYTES>, LIGHTING_CASE_COUNT> forwardPixels{};
     StaticArray<StaticArray<uint8, PIXEL_BYTES>, LIGHTING_CASE_COUNT> forwardDepthPixels{};
     constexpr usize POLL_ATTEMPTS = 10000;
@@ -131,6 +135,8 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
                 ? PackageLocation{LUDUS_RG3_CLUSTERED_FORWARD_DIRECTORY, "rg2_clustered_forward_control.lurgrt"}
             : shouldUsePrepass == true
                 ? PackageLocation{LUDUS_RG3_CLUSTERED_ZPREPASS_DIRECTORY, "rg2_clustered_ZPrepass.lurgrt"}
+            : profile == SLANG_PROFILE
+                ? PackageLocation{LUDUS_RG3_CLUSTERED_SLANG_DIRECTORY, "rg2_clustered_slang.lurgrt"}
                 : PackageLocation{LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"};
         const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(location);
         const renderer::RenderGraphPrograms programs =
@@ -383,7 +389,7 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
             {
                 ordinaryPixels[lightingCase] = clustered;
             }
-            else if (shouldUsePrepass == true)
+            else if (shouldUsePrepass == true || profile == SLANG_PROFILE)
             {
                 CHECK(clustered == ordinaryPixels[lightingCase]);
             }
@@ -1567,16 +1573,69 @@ TEST_CASE("default deferred mesh area lights illuminate a receiver with CPU chec
     }
 }
 
-TEST_CASE("default deferred lighting casts directional and mesh-light shadows",
-          "[mesh-area][mesh-light-shadows][directional-shadows][gpu]")
+namespace
+{
+// 64-bit FNV-1a of one frame's pixels, which the shadow parity case compares between two programs.
+uint64 ComputeFrameDigest(const StaticArray<uint8, PIXEL_BYTES>& pixels) noexcept
+{
+    constexpr uint64 FNV_OFFSET_BASIS = 14695981039346656037ULL;
+    constexpr uint64 FNV_PRIME = 1099511628211ULL;
+    uint64 digest = FNV_OFFSET_BASIS;
+    for (const uint8 value : pixels)
+    {
+        digest = (digest ^ value) * FNV_PRIME;
+    }
+    return digest;
+}
+
+// CountDifferingFrames's result for drawings with different frame counts, or none.
+constexpr usize MISMATCHED_FRAME_COUNTS = ~usize{0};
+// Frames whose digests differ between two drawings of the same scenes, or MISMATCHED_FRAME_COUNTS.
+usize CountDifferingFrames(const Array<uint64>& left, const Array<uint64>& right) noexcept
+{
+    if (left.GetSize() != right.GetSize() || left.GetSize() == 0)
+    {
+        return MISMATCHED_FRAME_COUNTS;
+    }
+    usize differing = 0;
+    for (usize frame = 0; frame < left.GetSize(); ++frame)
+    {
+        differing += left[frame] != right[frame] ? 1 : 0;
+    }
+    return differing;
+}
+
+// The frame digests of a case with sections, drawn with both programs. Catch2 runs such a case once per leaf section,
+// in the same order for each GENERATE value, so the LUSL program's runs record their frames and the Slang program's
+// runs compare the frames of the same run. A section's runs draw in one process, so the record is static.
+struct SectionedParity final
+{
+    Array<Array<uint64>> LuslRuns;
+    usize SlangRun = 0;
+};
+
+void CheckSectionedParity(SectionedParity& inoutParity, bool isSlang, Array<uint64>&& frames)
+{
+    if (isSlang == false)
+    {
+        REQUIRE(inoutParity.LuslRuns.TryAdd(Move(frames)) == true);
+        return;
+    }
+    const usize run = inoutParity.SlangRun++;
+    REQUIRE(run < inoutParity.LuslRuns.GetSize());
+    CHECK(CountDifferingFrames(inoutParity.LuslRuns[run], frames) == 0);
+}
+
+// The directional and mesh-light shadow scenes drawn with the default graph at `location`. Appends the digest of
+// every frame it draws to inoutFrames.
+void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& inoutFrames)
 {
     constexpr usize SCENE_COUNT = 3;
     constexpr usize POLL_ATTEMPTS = 10000;
     constexpr usize WALL_VERTEX_COUNT = 4;
     constexpr usize WALL_INDEX_COUNT = 6;
     GraphGpuFixture fixture;
-    const core::UniquePtr<renderer::RenderGraphPackage> package =
-        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(location);
     const renderer::RenderGraphPrograms programs =
         package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
     const auto poll = [&](rhi::RasterStatus status) {
@@ -1614,6 +1673,7 @@ TEST_CASE("default deferred lighting casts directional and mesh-light shadows",
         const rhi::RasterStatus status = fixture.Graph.ConfirmSubmission(completion);
         REQUIRE((status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Pending));
         REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(fixture.Pixels)) == true);
+        REQUIRE(inoutFrames.TryAdd(ComputeFrameDigest(fixture.Pixels)) == true);
     };
     // The receiver and the downward emitter of the CPU-checked test, plus a vertical wall at x = 0.15 between the
     // receiver's centre and the whole emitter. The orthographic camera looks straight down, so it sees the wall
@@ -2417,17 +2477,35 @@ TEST_CASE("default deferred lighting casts directional and mesh-light shadows",
         CHECK(fixture.Pixels[center] > 32);
     }
 }
+} // namespace
 
-TEST_CASE("default deferred sky visibility keeps environment light out of covered receivers",
-          "[sky-visibility][lighting-views][gpu]")
+TEST_CASE("default deferred lighting casts directional and mesh-light shadows",
+          "[mesh-area][mesh-light-shadows][directional-shadows][gpu]")
+{
+    // LUSL L5d wave 2: the scenes also draw with the default graph cooked from the Slang originals of its lit and
+    // deferred recipes, whose every frame must match the LUSL recipes' bytes.
+    static SectionedParity parity;
+    const bool isSlang = GENERATE(false, true);
+    Array<uint64> frames;
+    DrawDeferredShadowScenes(
+        isSlang == true ? PackageLocation{LUDUS_RG3_CLUSTERED_SLANG_DIRECTORY, "rg2_clustered_slang.lurgrt"}
+                        : PackageLocation{LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"},
+        frames);
+    CheckSectionedParity(parity, isSlang, Move(frames));
+}
+
+namespace
+{
+// The scenes of "default deferred sky visibility keeps environment light out of covered receivers", drawn with the
+// default graph at `location`. Appends the digest of every frame it reads to inoutFrames.
+void DrawSkyVisibilityScenes(const PackageLocation& location, Array<uint64>& inoutFrames)
 {
     constexpr usize POLL_ATTEMPTS = 10000;
     constexpr usize QUAD_VERTEX_COUNT = 4;
     constexpr usize QUAD_INDEX_COUNT = 6;
     constexpr usize SCENE_COUNT = 2;
     GraphGpuFixture fixture;
-    const core::UniquePtr<renderer::RenderGraphPackage> package =
-        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(location);
     const renderer::RenderGraphPrograms programs =
         package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
     const auto poll = [&](rhi::RasterStatus status) {
@@ -2465,6 +2543,7 @@ TEST_CASE("default deferred sky visibility keeps environment light out of covere
         const rhi::RasterStatus status = fixture.Graph.ConfirmSubmission(completion);
         REQUIRE((status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Pending));
         REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(fixture.Pixels)) == true);
+        REQUIRE(inoutFrames.TryAdd(ComputeFrameDigest(fixture.Pixels)) == true);
     };
     // A wall facing the orthographic camera (+Z) under the +Y sky, and a horizontal roof at y = 0.1 jutting out
     // towards the camera over its lower half. The camera sees the roof edge-on. The sky above the roof reaches the
@@ -2631,6 +2710,22 @@ TEST_CASE("default deferred sky visibility keeps environment light out of covere
         render();
         CHECK(fixture.Pixels == shown);
     }
+}
+} // namespace
+
+TEST_CASE("default deferred sky visibility keeps environment light out of covered receivers",
+          "[sky-visibility][lighting-views][gpu]")
+{
+    // LUSL L5d wave 2: the scenes also draw with the default graph cooked from the Slang originals of its lit and
+    // deferred recipes, whose every frame must match the LUSL recipes' bytes.
+    static SectionedParity parity;
+    const bool isSlang = GENERATE(false, true);
+    Array<uint64> frames;
+    DrawSkyVisibilityScenes(
+        isSlang == true ? PackageLocation{LUDUS_RG3_CLUSTERED_SLANG_DIRECTORY, "rg2_clustered_slang.lurgrt"}
+                        : PackageLocation{LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"},
+        frames);
+    CheckSectionedParity(parity, isSlang, Move(frames));
 }
 
 TEST_CASE("default deferred rebuilds far receivers from reverse-Z depth to well under a millimetre",
@@ -3265,15 +3360,17 @@ TEST_CASE("Clear-sky resolve matches scene-linear quadrature for sky and opaque 
     CHECK(fixture.Pixels[sky + 2] == original[sky + 2]);
 }
 
-TEST_CASE("default deferred sky visibility hides a blocked sunset horizon from Atmosphere reflections",
-          "[sky-visibility][atmosphere][gpu]")
+namespace
+{
+// The scenes of "default deferred sky visibility hides a blocked sunset horizon from Atmosphere reflections", drawn
+// with the default graph at `location`. Appends the digest of every frame it reads to inoutFrames.
+void DrawSunsetReflectionScenes(const PackageLocation& location, Array<uint64>& inoutFrames)
 {
     constexpr usize QUAD_VERTEX_COUNT = 4;
     constexpr usize QUAD_INDEX_COUNT = 6;
     constexpr usize SCENE_COUNT = 2;
     GraphGpuFixture fixture;
-    const core::UniquePtr<renderer::RenderGraphPackage> package =
-        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(location);
     const renderer::RenderGraphPrograms programs =
         package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
     REQUIRE(PollAtmosphereGraph(
@@ -3339,7 +3436,9 @@ TEST_CASE("default deferred sky visibility hides a blocked sunset horizon from A
     const auto readRed = [&]() {
         // The first frame draws the sky visibility maps; the second reads them.
         ReadAtmosphereFrame(fixture);
+        REQUIRE(inoutFrames.TryAdd(ComputeFrameDigest(fixture.Pixels)) == true);
         ReadAtmosphereFrame(fixture);
+        REQUIRE(inoutFrames.TryAdd(ComputeFrameDigest(fixture.Pixels)) == true);
         return static_cast<float32>(fixture.Pixels[center]);
     };
     REQUIRE(update(1) == rhi::RasterStatus::Ready);
@@ -3354,6 +3453,7 @@ TEST_CASE("default deferred sky visibility hides a blocked sunset horizon from A
     constexpr float32 BLOCKED_FRACTION_LIMIT = .15F;
     CHECK(blocked < open * BLOCKED_FRACTION_LIMIT);
 }
+} // namespace
 
 TEST_CASE("Orbital limb single scattering matches independent Earth shell quadrature",
           "[render-graph][atmosphere][gpu][reference-compute][orbital-limb]")
@@ -4702,7 +4802,8 @@ renderer::internal::AtmosphereTableShaders GetSlangAtmosphereShaders() noexcept
             shaders::baseline_renderer_atmosphere_transmittance::Fragment(),
             shaders::baseline_renderer_atmosphere_multiple::Fragment(),
             shaders::baseline_renderer_atmosphere_sky::Fragment(),
-            shaders::baseline_renderer_atmosphere_display::Fragment()};
+            shaders::baseline_renderer_atmosphere_display::Fragment(),
+            shaders::baseline_renderer_atmosphere_deferred::Fragment()};
 }
 
 // Atmosphere programs prepared while this lives draw the given shaders.
@@ -5087,4 +5188,21 @@ TEST_CASE("The LUSL atmosphere recipes render their Slang original's pixels", "[
                       ATMOSPHERE_BENCHMARK_WIDTH,
                       ATMOSPHERE_BENCHMARK_HEIGHT,
                       [&](usize variant) { graphs[variant]->Draw(surface); });
+}
+
+TEST_CASE("default deferred sky visibility hides a blocked sunset horizon from Atmosphere reflections",
+          "[sky-visibility][atmosphere][gpu]")
+{
+    // LUSL L5d wave 2: the scenes also draw with the Atmosphere resolve's Slang original (renderer_atmosphere_deferred)
+    // and the default graph cooked from the Slang originals of its lit and deferred recipes, whose every frame must
+    // match the LUSL recipes' bytes.
+    Array<uint64> lusl;
+    DrawSunsetReflectionScenes({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"}, lusl);
+    Array<uint64> slang;
+    {
+        const renderer::internal::AtmosphereTableShaders slangShaders = GetSlangAtmosphereShaders();
+        const AtmosphereShaderOverride slangOverride(slangShaders);
+        DrawSunsetReflectionScenes({LUDUS_RG3_CLUSTERED_SLANG_DIRECTORY, "rg2_clustered_slang.lurgrt"}, slang);
+    }
+    CHECK(CountDifferingFrames(lusl, slang) == 0);
 }

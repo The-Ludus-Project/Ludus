@@ -463,7 +463,7 @@ bool ViewportReferenceCapture::beginCapture() noexcept
     }
     if (mHasAtmosphereSky == true)
     {
-        // As renderer_lit.slang does, the Atmosphere's sky replaces the imported environment and its Sun
+        // As renderer_lit.luslh does, the Atmosphere's sky replaces the imported environment and its Sun
         // arrives with the illuminance transmitted to the observer.
         for (usize i = 0; i < mLightCount; ++i)
         {

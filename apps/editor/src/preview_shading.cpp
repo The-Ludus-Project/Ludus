@@ -77,7 +77,7 @@ constexpr ShadingDescription SHADING_DESCRIPTIONS[PREVIEW_SHADING_COUNT]{
      " · Wireframe: triangle edges, dimmer where surfaces turn edge-on",
      rr::MaterialDebugView::Wireframe},
 };
-/// Degree of the viridis polynomial that renderer_lit.slang evaluates.
+/// Degree of the viridis polynomial that renderer_lit.luslh evaluates.
 constexpr usize VIRIDIS_DEGREE = 6;
 /// Colour channels per coefficient.
 constexpr usize VIRIDIS_CHANNELS = 3;

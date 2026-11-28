@@ -6,8 +6,10 @@
 
 #include "../shaders/skin_diffusion_layout.h"
 #include "../src/internal/render_graph_deferred.h"
+#include "baseline_renderer_atmosphere_skin_deferred.h"
 #include "baseline_renderer_skin_blur.h"
 #include "baseline_renderer_skin_composite.h"
+#include "baseline_renderer_skin_deferred.h"
 #include "recipe_ab_timing.h"
 #include "render_graph_gpu_fixture.h"
 #include "renderer_composite.h"
@@ -102,12 +104,20 @@ struct SkinExtent final
     uint32 Width = WIDTH;
     uint32 Height = HEIGHT;
 };
+/// The default graph with the LUSL lit and deferred recipes, and (LUSL L5d wave 2) the same graph cooked from their
+/// Slang originals.
+constexpr PackageLocation DEFAULT_SKIN_PACKAGE{LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"};
+constexpr PackageLocation SLANG_SKIN_PACKAGE{LUDUS_RG3_CLUSTERED_SLANG_DIRECTORY, "rg2_clustered_slang.lurgrt"};
 struct SkinGraph final
 {
-    SkinGraph(rhi::DeviceHandle device, LeftQuad left, float32 distanceScale, SkinExtent extent)
+    SkinGraph(rhi::DeviceHandle device,
+              LeftQuad left,
+              float32 distanceScale,
+              SkinExtent extent,
+              const PackageLocation& location = DEFAULT_SKIN_PACKAGE)
         : Device(device), Width(extent.Width), Height(extent.Height)
     {
-        Package = LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+        Package = LoadPackage(location);
         Programs = Package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
         REQUIRE(Programs.HasClusteredDeferred == true);
         REQUIRE(Poll(Graph.Initialize(Device, Package->GetPlan(), Programs, nullptr, Width, Height)) ==
@@ -240,10 +250,13 @@ struct SkinGraph final
 
 // Draw the skin scene (SkinGraph) at the fixture's extent. With shouldCheckRejection, then edit the skin to emit,
 // which is drawn, and to be metallic, which is rejected while the drawn scene stays published.
-SkinScene RenderSkinScene(LeftQuad left, float32 distanceScale, bool shouldCheckRejection = false)
+SkinScene RenderSkinScene(LeftQuad left,
+                          float32 distanceScale,
+                          bool shouldCheckRejection = false,
+                          const PackageLocation& location = DEFAULT_SKIN_PACKAGE)
 {
     GraphGpuFixture fixture;
-    SkinGraph skin(fixture.Device, left, distanceScale, {});
+    SkinGraph skin(fixture.Device, left, distanceScale, {}, location);
     skin.Draw(fixture.Surface);
     SkinScene scene;
     REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(scene.Pixels)) == true);
@@ -398,7 +411,9 @@ renderer::internal::SkinDiffusionShaders GetSlangSkinShaders() noexcept
 {
     return {shaders::baseline_renderer_skin_blur::Vertex(),
             shaders::baseline_renderer_skin_blur::Fragment(),
-            shaders::baseline_renderer_skin_composite::Fragment()};
+            shaders::baseline_renderer_skin_composite::Fragment(),
+            shaders::baseline_renderer_skin_deferred::Fragment(),
+            shaders::baseline_renderer_atmosphere_skin_deferred::Fragment()};
 }
 
 // Whether every binding `original` reflects is declared at the same slot with the same kind by `port`.
@@ -433,9 +448,12 @@ usize CountDifferingBytes(const SkinScene& left, const SkinScene& right) noexcep
 TEST_CASE("The LUSL skin diffusion recipes render their Slang originals' pixels",
           "[render-graph][clustered-deferred][skin][gpu][lusl][skin-parity]")
 {
-    // LUSL L5d wave 2: every skin scene drawn with renderer_skin_blur and renderer_skin_composite and with their Slang
-    // originals (shaders/renderer_skin_blur.slang, renderer_skin_composite.slang) on one device; every byte must
-    // match. With LUDUS_RENDERER_BENCHMARK set it also times the two programs A/B in 1080p frames.
+    // LUSL L5d wave 2: every skin scene drawn with renderer_skin_blur, renderer_skin_composite, the skin resolve
+    // (renderer_skin_deferred) and the default graph's LUSL lit and deferred recipes, and with their Slang originals
+    // (shaders/renderer_skin_blur.slang, renderer_skin_composite.slang, renderer_skin_deferred.slang and the graph
+    // cooked from renderer_clustered_authored.slang, renderer_deferred_material.slang and
+    // renderer_deferred_lighting.slang) on one device; every byte must match. With LUDUS_RENDERER_BENCHMARK set it also
+    // times the two programs A/B in 1080p frames.
     CHECK(HasBindingsOf(shaders::renderer_skin_blur::Fragment(), shaders::baseline_renderer_skin_blur::Fragment()));
     CHECK(HasBindingsOf(shaders::renderer_skin_composite::Fragment(),
                         shaders::baseline_renderer_skin_composite::Fragment()));
@@ -452,7 +470,7 @@ TEST_CASE("The LUSL skin diffusion recipes render their Slang originals' pixels"
         SkinScene slang;
         {
             const SkinShaderOverride slangOverride(slangShaders);
-            slang = RenderSkinScene(left, 1);
+            slang = RenderSkinScene(left, 1, false, SLANG_SKIN_PACKAGE);
         }
         CHECK(CountDifferingBytes(lusl, slang) == 0);
         // The diffusion passes ran for both programs.
@@ -491,19 +509,33 @@ TEST_CASE("The LUSL skin diffusion recipes render their Slang originals' pixels"
                               device,
                               surface,
                               &failure) == rhi::DeviceStatus::Ready);
-    // Each graph creates its skin programs on first use, so the Slang graph draws once under the override.
+    // Each graph creates its skin programs on first use, so the Slang graph draws once under the override. It loads
+    // the default graph cooked from the Slang originals, so each frame times the G-buffer, the skin resolve and the
+    // diffusion passes of one program against the other's.
     SkinShaderOverride slangOverride(slangShaders);
-    SkinGraph slangGraph(device, LeftQuad::DarkSkin, 1, BENCHMARK_EXTENT);
+    SkinGraph slangGraph(device, LeftQuad::DarkSkin, 1, BENCHMARK_EXTENT, SLANG_SKIN_PACKAGE);
     Array<uint8> pixels;
     REQUIRE(pixels.TryResize(static_cast<usize>(BENCHMARK_WIDTH) * BENCHMARK_HEIGHT * TEXEL_BYTES) == true);
     slangGraph.Draw(surface);
     REQUIRE(rhi::backend::ReadHeadlessPixels({pixels.GetData(), pixels.GetSize()}) == true);
+    // LUDUS_RENDERER_BENCHMARK_CONTROL times a second Slang graph against the first.
+    const bool isControl = IsRecipeAbControl();
+    if (isControl == false)
+    {
+        slangOverride.Reset();
+    }
+    SkinGraph luslGraph(device,
+                        LeftQuad::DarkSkin,
+                        1,
+                        BENCHMARK_EXTENT,
+                        isControl == true ? SLANG_SKIN_PACKAGE : DEFAULT_SKIN_PACKAGE);
+    luslGraph.Draw(surface);
+    REQUIRE(rhi::backend::ReadHeadlessPixels({pixels.GetData(), pixels.GetSize()}) == true);
     slangOverride.Reset();
-    SkinGraph luslGraph(device, LeftQuad::DarkSkin, 1, BENCHMARK_EXTENT);
     StaticArray<SkinGraph*, RECIPE_AB_VARIANTS> graphs{};
     graphs[RECIPE_AB_SLANG] = &slangGraph;
     graphs[RECIPE_AB_LUSL] = &luslGraph;
-    RunRecipeAbTiming(device, "skin_diffusion", BENCHMARK_WIDTH, BENCHMARK_HEIGHT, [&](usize variant) {
+    RunRecipeAbTiming(device, "skin_deferred_frame", BENCHMARK_WIDTH, BENCHMARK_HEIGHT, [&](usize variant) {
         graphs[variant]->Draw(surface);
         REQUIRE(rhi::backend::ReadHeadlessPixels({pixels.GetData(), pixels.GetSize()}) == true);
     });
