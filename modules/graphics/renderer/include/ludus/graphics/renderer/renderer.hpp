@@ -773,8 +773,8 @@ public:
                                                        const rhi::RasterShaderDescription& shadowFragment) noexcept;
     /// Advance lighting setup without blocking, between frames.
     [[nodiscard]] rhi::RasterStatus PollLighting() noexcept;
-    /// Validate renderer_lit.slang or renderer_clustered.slang and prewarm linear RGBA8/RGBA16F plus masked shadows.
-    /// Clustered programs require their reflected binding/uniform range; pass
+    /// Validate the renderer_lit or renderer_clustered recipe (renderer_lit.lusl) and prewarm linear RGBA8/RGBA16F
+    /// plus masked shadows. Clustered programs require their reflected binding/uniform range; pass
     /// LitMaterialDescription::Clusters when creating their materials. Unsupported capabilities reject.
     /// Shadow fragment uses the same typed uniform schema and a subset of the lit bindings.
     /// Sixteen vertex locations required; HDR variants are omitted when HdrColor is false.

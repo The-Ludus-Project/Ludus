@@ -488,6 +488,7 @@ Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
             descriptions[static_cast<usize>(Stage::Multiple)] = atmosphereShadersForTesting.Multiple;
             descriptions[static_cast<usize>(Stage::Sky)] = atmosphereShadersForTesting.Sky;
             descriptions[static_cast<usize>(Stage::Display)] = atmosphereShadersForTesting.Display;
+            descriptions[static_cast<usize>(Stage::Surface)] = atmosphereShadersForTesting.Surface;
         }
 #    endif
         Status status = rhi::CreateRasterShader(device, vertex, mVertex);

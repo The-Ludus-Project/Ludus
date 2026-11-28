@@ -238,7 +238,7 @@ void DrawLine(Target& inoutTarget, const ScreenVertex& a, const ScreenVertex& b,
         reinterpret_cast<QRgb*>(inoutTarget.ImageOrNull->scanLine(y))[x] = colour;
     }
 }
-/// Wireframe edge colour shared with renderer_lit.slang, dimmed as the surface turns edge-on to the camera.
+/// Wireframe edge colour shared with renderer_lit.luslh, dimmed as the surface turns edge-on to the camera.
 [[nodiscard]] QRgb ComputeWireframeColour(float32 facing) noexcept
 {
     constexpr float32 PERCENT = 100.0F;

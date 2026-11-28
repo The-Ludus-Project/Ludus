@@ -7,7 +7,7 @@
 #include <ludus/content/scene_format/material.h>
 
 /// @file
-/// CPU evaluation of the raster hair-card lobe that renderer_lit.slang applies to
+/// CPU evaluation of the raster hair-card lobe that renderer_lit.luslh applies to
 /// content::scene_format::MaterialModel::HairCard materials. The shader and these functions implement the same
 /// declared approximation, so tests can predict raster captures from them.
 ///

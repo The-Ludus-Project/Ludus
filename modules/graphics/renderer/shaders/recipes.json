@@ -74,7 +74,10 @@
       "LUDUS_AUTHORED_INPUTS": 0,
       "LUDUS_DEBUG_VIEW": 0,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_lit_shadow": {
@@ -87,7 +90,10 @@
       "LUDUS_AUTHORED_INPUTS": 0,
       "LUDUS_DEBUG_VIEW": 0,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_clustered": {
@@ -100,7 +106,10 @@
       "LUDUS_AUTHORED_INPUTS": 0,
       "LUDUS_DEBUG_VIEW": 0,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_clustered_shadow": {
@@ -113,7 +122,10 @@
       "LUDUS_AUTHORED_INPUTS": 0,
       "LUDUS_DEBUG_VIEW": 0,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_surface": {
@@ -126,7 +138,10 @@
       "LUDUS_AUTHORED_INPUTS": 0,
       "LUDUS_DEBUG_VIEW": 0,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_surface_shadow": {
@@ -139,7 +154,10 @@
       "LUDUS_AUTHORED_INPUTS": 0,
       "LUDUS_DEBUG_VIEW": 0,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_clustered_surface": {
@@ -152,7 +170,10 @@
       "LUDUS_AUTHORED_INPUTS": 0,
       "LUDUS_DEBUG_VIEW": 0,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_clustered_surface_shadow": {
@@ -165,7 +186,10 @@
       "LUDUS_AUTHORED_INPUTS": 0,
       "LUDUS_DEBUG_VIEW": 0,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_gpu_preview_image": {
@@ -218,7 +242,10 @@
       "LUDUS_AUTHORED_INPUTS": 1,
       "LUDUS_DEBUG_VIEW": 0,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_authored_shadow": {
@@ -231,7 +258,10 @@
       "LUDUS_AUTHORED_INPUTS": 1,
       "LUDUS_DEBUG_VIEW": 0,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_clustered_authored": {
@@ -244,7 +274,10 @@
       "LUDUS_AUTHORED_INPUTS": 1,
       "LUDUS_DEBUG_VIEW": 0,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_clustered_authored_shadow": {
@@ -257,7 +290,10 @@
       "LUDUS_AUTHORED_INPUTS": 1,
       "LUDUS_DEBUG_VIEW": 0,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_lit_debug": {
@@ -270,7 +306,10 @@
       "LUDUS_AUTHORED_INPUTS": 0,
       "LUDUS_DEBUG_VIEW": 1,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_lit_debug_shadow": {
@@ -283,7 +322,10 @@
       "LUDUS_AUTHORED_INPUTS": 0,
       "LUDUS_DEBUG_VIEW": 1,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_clustered_authored_debug": {
@@ -296,7 +338,10 @@
       "LUDUS_AUTHORED_INPUTS": 1,
       "LUDUS_DEBUG_VIEW": 1,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_clustered_authored_debug_shadow": {
@@ -309,7 +354,10 @@
       "LUDUS_AUTHORED_INPUTS": 1,
       "LUDUS_DEBUG_VIEW": 1,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_gpu_preview_visibility_full": {
@@ -352,13 +400,28 @@
       "LUDUS_AUTHORED_INPUTS": 1,
       "LUDUS_DEBUG_VIEW": 0,
       "LUDUS_GRAPH_REALTIME": 0,
-      "LUDUS_GRAPH_SURFACE_CHART": 0
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0
     }
   },
   "renderer_deferred_material": {
-    "source": "renderer_deferred_material.slang",
+    "source": "renderer_deferred_material.lusl",
     "vertex": "VertexMain",
-    "fragment": "GBufferMain"
+    "fragment": "GBufferMain",
+    "defines": {
+      "LUDUS_CLUSTERED": 1,
+      "LUDUS_SURFACE_FIDELITY": 1,
+      "LUDUS_AUTHORED_INPUTS": 1,
+      "LUDUS_DEBUG_VIEW": 0,
+      "LUDUS_GRAPH_REALTIME": 0,
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 0,
+      "LUDUS_ATMOSPHERE_SURFACE": 0,
+      "LUDUS_GRAPH_PROBE_GI": 0
+    }
   },
   "renderer_atmosphere_transmittance": {
     "source": "renderer_atmosphere.lusl",
@@ -371,10 +434,22 @@
     "fragment": "AtmosphereMultipleMain"
   },
   "renderer_atmosphere_deferred": {
-    "source": "renderer_atmosphere_deferred.slang",
+    "source": "renderer_deferred_lighting.lusl",
     "vertex": "DeferredVertexMain",
     "fragment": "DeferredLightingMain",
-    "fragment_storage": true
+    "fragment_storage": true,
+    "defines": {
+      "LUDUS_CLUSTERED": 1,
+      "LUDUS_SURFACE_FIDELITY": 1,
+      "LUDUS_AUTHORED_INPUTS": 1,
+      "LUDUS_DEBUG_VIEW": 0,
+      "LUDUS_GRAPH_REALTIME": 0,
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 1,
+      "LUDUS_ATMOSPHERE_SURFACE": 1,
+      "LUDUS_DEFERRED_SKIN": 0
+    }
   },
   "renderer_atmosphere_sky": {
     "source": "renderer_atmosphere.lusl",
@@ -387,16 +462,40 @@
     "fragment": "AtmosphereDisplayMain"
   },
   "renderer_skin_deferred": {
-    "source": "renderer_skin_deferred.slang",
+    "source": "renderer_deferred_lighting.lusl",
     "vertex": "DeferredVertexMain",
     "fragment": "DeferredSkinLightingMain",
-    "fragment_storage": true
+    "fragment_storage": true,
+    "defines": {
+      "LUDUS_CLUSTERED": 1,
+      "LUDUS_SURFACE_FIDELITY": 1,
+      "LUDUS_AUTHORED_INPUTS": 1,
+      "LUDUS_DEBUG_VIEW": 0,
+      "LUDUS_GRAPH_REALTIME": 0,
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 1,
+      "LUDUS_ATMOSPHERE_SURFACE": 0,
+      "LUDUS_DEFERRED_SKIN": 1
+    }
   },
   "renderer_atmosphere_skin_deferred": {
-    "source": "renderer_atmosphere_skin_deferred.slang",
+    "source": "renderer_deferred_lighting.lusl",
     "vertex": "DeferredVertexMain",
     "fragment": "DeferredSkinLightingMain",
-    "fragment_storage": true
+    "fragment_storage": true,
+    "defines": {
+      "LUDUS_CLUSTERED": 1,
+      "LUDUS_SURFACE_FIDELITY": 1,
+      "LUDUS_AUTHORED_INPUTS": 1,
+      "LUDUS_DEBUG_VIEW": 0,
+      "LUDUS_GRAPH_REALTIME": 0,
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 1,
+      "LUDUS_ATMOSPHERE_SURFACE": 1,
+      "LUDUS_DEFERRED_SKIN": 1
+    }
   },
   "renderer_skin_blur": {
     "source": "renderer_skin_blur.lusl",
@@ -409,9 +508,21 @@
     "fragment": "SkinCompositeMain"
   },
   "renderer_deferred_lighting": {
-    "source": "renderer_deferred_lighting.slang",
+    "source": "renderer_deferred_lighting.lusl",
     "vertex": "DeferredVertexMain",
-    "fragment": "DeferredLightingMain"
+    "fragment": "DeferredLightingMain",
+    "defines": {
+      "LUDUS_CLUSTERED": 1,
+      "LUDUS_SURFACE_FIDELITY": 1,
+      "LUDUS_AUTHORED_INPUTS": 1,
+      "LUDUS_DEBUG_VIEW": 0,
+      "LUDUS_GRAPH_REALTIME": 0,
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 1,
+      "LUDUS_ATMOSPHERE_SURFACE": 0,
+      "LUDUS_DEFERRED_SKIN": 0
+    }
   },
   "renderer_deferred_depth": {
     "source": "renderer_deferred_depth.lusl",

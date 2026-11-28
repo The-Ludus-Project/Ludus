@@ -31,9 +31,11 @@ struct DeferredMaterialBindings final
 /// recipes, such as their retained Slang originals (LUSL L5d wave 2).
 struct SkinDiffusionShaders final
 {
-    rhi::RasterShaderDescription Vertex{};    ///< Fullscreen vertex stage shared by every skin stage.
-    rhi::RasterShaderDescription Blur{};      ///< Horizontal blur fragment.
-    rhi::RasterShaderDescription Composite{}; ///< Vertical blur and composite fragment.
+    rhi::RasterShaderDescription Vertex{};             ///< Fullscreen vertex stage shared by every skin stage.
+    rhi::RasterShaderDescription Blur{};               ///< Horizontal blur fragment.
+    rhi::RasterShaderDescription Composite{};          ///< Vertical blur and composite fragment.
+    rhi::RasterShaderDescription Lighting{};           ///< Skin resolve fragment, which separates the skin diffuse.
+    rhi::RasterShaderDescription AtmosphereLighting{}; ///< The skin resolve of Atmosphere-lit views.
 };
 /// Test builds only (LUDUS_RENDERER_TEST_READBACK): deferred programs whose skin resources are created after this call
 /// draw with shadersOrNull's programs instead of the built-in recipes; nullptr restores the recipes. The programs must

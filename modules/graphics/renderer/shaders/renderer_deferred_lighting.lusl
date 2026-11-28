@@ -1,0 +1,337 @@
+// The deferred resolve recipes (renderer_deferred_lighting, renderer_atmosphere_deferred, renderer_skin_deferred and
+// renderer_atmosphere_skin_deferred): shade each covered G-buffer pixel with renderer_lit.luslh's lighting, its mesh
+// lights and the work light, and present the selected lighting view. Port of renderer_deferred_lighting.slang and its
+// variant files (LUSL L5d wave 2). Besides the lit configuration, every recipe sets LUDUS_DEFERRED_SKIN, whose
+// DeferredSkinLightingMain separates the skin diffuse for the diffusion passes, to 0 or 1 (recipes.json "defines").
+#include "deferred_layout.luslh"
+#include "renderer_atmosphere_layout.luslh"
+#include "renderer_deferred_fullscreen.luslh"
+
+#if LUDUS_ATMOSPHERE_SURFACE != 0
+// The atmosphere's cloud and aurora rows of the view, as renderer_cloud_layer.slang and renderer_aurora_layer.slang
+// size them.
+static const uint32 DEFERRED_VIEW_CLOUD_ROWS = LUDUS_CLOUD_LAYER_UNIFORM_ROWS;
+static const uint32 DEFERRED_VIEW_AURORA_ROWS = LUDUS_AURORA_LAYER_UNIFORM_ROWS;
+#endif
+
+extern slang "renderer_deferred_lighting_bindings.slang"
+{
+    struct DeferredViewParameters
+    {
+        float32x4 ClipToWorldRows[DEFERRED_VIEW_ROWS];
+        float32x4 EyeWorld;
+        float32x4 TargetSizePixel;
+        float32x4 Options;
+        float32x4 LightingView;
+#if LUDUS_ATMOSPHERE_SURFACE != 0
+        float32x4 AtmosphereRadialUpWorld;
+        float32x4 AtmosphereSunWorld;
+        float32x4 AtmosphereIlluminance;
+        float32x4 AtmosphereCameraWorld;
+        float32x4 AtmosphereCloudLayer[DEFERRED_VIEW_CLOUD_ROWS];
+        float32x4 AtmosphereAuroraLayer[DEFERRED_VIEW_AURORA_ROWS];
+#endif
+    };
+    Texture2D<float32x4> normalRoughnessTexture;
+    Texture2D<float32x4> baseMetallicTexture;
+    Texture2D<float32x4> emissionCoverageTexture;
+    Texture2D<float32> geometryDepthTexture;
+    ConstantBuffer<DeferredViewParameters> deferredView;
+};
+
+extern slang "display_tone_mapping.slang"
+{
+    float32x3 MapSceneToDisplay(in float32x3 sceneColor, in float32 exposure, in uint32 curve);
+};
+
+#include "renderer_lit.luslh"
+
+extern slang "renderer_mesh_lights.slang"
+{
+    float32x3 EvaluateRasterMeshLightLobes(in SurfaceSample surface,
+                                           in float32x3 positionWorld,
+                                           in float32x3 positionUncertaintyWorld,
+                                           in float32x2 positionPixel,
+                                           in uint32 polygonCount,
+                                           in uint32 gridWord,
+                                           in bool shouldSeparateDiffuse,
+                                           out float32x3 outDiffuse);
+};
+
+// Relative uncertainty of a float32 depth after rasterization, storage and the reconstruction arithmetic:
+// four units in the last place (2^-22).
+static const float32 DEFERRED_DEPTH_RELATIVE_UNCERTAINTY = 2.384185791015625e-07;
+
+// Display colour of a lighting view that is not radiance.
+static const float32x3 LIGHTING_VIEW_UNCOVERED_COLOUR = float32x3(1, 0, 1);
+static const float32x3 LIGHTING_VIEW_UNMAPPED_COLOUR = float32x3(0, 1, 1);
+// Least brightness of a lit pixel in the dominant-light view.
+static const float32 LIGHTING_VIEW_DOMINANT_MINIMUM_BRIGHTNESS = 0.35;
+static const float32 WORK_LIGHT_INNER_COSINE = 0.95;
+static const float32 WORK_LIGHT_OUTER_COSINE = 0.75;
+static const float32 WORK_LIGHT_INTENSITY_CANDELA = 16;
+static const float32 WORK_LIGHT_RANGE_METRES = 12;
+float32x4 TransformClipToWorld(in float32x4 positionHomogeneousClip)
+{
+    return float32x4(dot(deferredView.ClipToWorldRows[0], positionHomogeneousClip),
+                     dot(deferredView.ClipToWorldRows[1], positionHomogeneousClip),
+                     dot(deferredView.ClipToWorldRows[2], positionHomogeneousClip),
+                     dot(deferredView.ClipToWorldRows[3], positionHomogeneousClip));
+}
+float32x3 EvaluateWorkLight(in SurfaceSample surface, float32x3 positionWorld, bool isOrthographic)
+{
+    // Perspective uses the far centre to recover the axis with a long baseline. In orthographic
+    // views EyeWorld already holds the opposite axis, and the near centre is the spotlight origin.
+    float32 centerDepth = isOrthographic == true ? 1 - deferredView.Options.y : deferredView.Options.y;
+    float32x4 centerHomogeneousWorld = TransformClipToWorld(float32x4(0, 0, centerDepth, 1));
+    float32x3 lightPositionWorld = deferredView.EyeWorld.xyz;
+    float32x3 lightForwardWorld = -deferredView.EyeWorld.xyz;
+    if (isOrthographic == true)
+        lightPositionWorld = centerHomogeneousWorld.xyz / centerHomogeneousWorld.w;
+    else
+        lightForwardWorld = NormalizeOrZero(centerHomogeneousWorld.xyz - lightPositionWorld * centerHomogeneousWorld.w);
+    float32x3 toLightWorld = lightPositionWorld - positionWorld;
+    float32x3 lightDirectionWorld = NormalizeOrZero(toLightWorld);
+    float32 cone = ComputeSpotConeAttenuation(dot(-lightDirectionWorld, lightForwardWorld),
+                                              WORK_LIGHT_INNER_COSINE,
+                                              WORK_LIGHT_OUTER_COSINE);
+    // Clamp the inverse-square gain to its one-metre value so close surfaces remain readable.
+    float32 distanceSquaredMetres = dot(toLightWorld, toLightWorld);
+    float32 attenuation = min(ComputePunctualAttenuation(distanceSquaredMetres, WORK_LIGHT_RANGE_METRES), 1);
+    if (cone * attenuation == 0)
+        return float32x3(0);
+    return EvaluateBrdf(surface.BaseColor.rgb,
+                        surface.NormalWorld,
+                        surface.ViewDirectionWorld,
+                        lightDirectionWorld,
+                        surface.Metallic,
+                        surface.Roughness,
+                        false) *
+        (WORK_LIGHT_INTENSITY_CANDELA * cone * attenuation);
+}
+float32x3 MapLightingRadiance(in float32x3 radiance)
+{
+    // An authored ToneMap after this pass is fused here, before the RGBA8 target quantizes the radiance.
+    if (deferredView.Options.z > 0)
+        return MapSceneToDisplay(radiance, deferredView.Options.z, uint32(deferredView.Options.w + 0.5));
+    return radiance;
+}
+// The shader's copy of GetDeferredLightingViewHue: a fully saturated HSV hue per contributor category.
+float32x3 GetLightingViewHue(int32 category)
+{
+    float32 hue = frac(LUDUS_DEFERRED_LIGHTING_VIEW_HUE_OFFSET + float32(category) * LUDUS_DEFERRED_LIGHTING_VIEW_HUE_STEP);
+    return saturate(abs(frac(hue + float32x3(1, 2.0 / 3.0, 1.0 / 3.0)) * 6 - 3) - 1);
+}
+float32x3 SelectLightingView(int32 lightingView,
+                             int32 isolatedLight,
+                             in float32x3 finalRadiance,
+                             in LightingTerms terms,
+                             in float32x3 areaLights,
+                             Varying input)
+{
+    if (lightingView == int32(DEFERRED_LIGHTING_VIEW_DIRECT_LIGHTS))
+        return MapLightingRadiance(terms.Direct);
+    if (lightingView == int32(DEFERRED_LIGHTING_VIEW_LIGHT))
+        return MapLightingRadiance(terms.Isolated);
+    if (lightingView == int32(DEFERRED_LIGHTING_VIEW_SKY_DIFFUSE))
+        return MapLightingRadiance(terms.SkyDiffuse);
+    if (lightingView == int32(DEFERRED_LIGHTING_VIEW_SKY_SPECULAR))
+        return MapLightingRadiance(terms.SkySpecular);
+    if (lightingView == int32(DEFERRED_LIGHTING_VIEW_AREA_LIGHTS))
+        return MapLightingRadiance(areaLights);
+    if (lightingView == int32(DEFERRED_LIGHTING_VIEW_AERIAL_PERSPECTIVE))
+    {
+#if LUDUS_ATMOSPHERE_SURFACE != 0
+        return MapLightingRadiance(ComposeAtmosphereSegment(float32x3(0), input.PositionWorld));
+#else
+        return float32x3(0);
+#endif
+    }
+    if (lightingView == int32(DEFERRED_LIGHTING_VIEW_SHADOW_COVERAGE))
+    {
+        if (isolatedLight < 0)
+            return LIGHTING_VIEW_UNMAPPED_COLOUR;
+        int32 coverage;
+        float32 visible = ComputeShadowCoverage(isolatedLight, input, out coverage);
+        if (coverage == SHADOW_COVERAGE_NONE)
+            return LIGHTING_VIEW_UNMAPPED_COLOUR;
+        if (coverage == SHADOW_COVERAGE_OUTSIDE)
+            return LIGHTING_VIEW_UNCOVERED_COLOUR;
+        return float32x3(visible);
+    }
+    if (lightingView == int32(DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY))
+        return terms.SkyVisibility < 0 ? LIGHTING_VIEW_UNCOVERED_COLOUR : float32x3(terms.SkyVisibility);
+    if (lightingView == int32(DEFERRED_LIGHTING_VIEW_DOMINANT_LIGHT))
+    {
+        int32 category = int32(DEFERRED_LIGHTING_VIEW_SKY_CATEGORY);
+        float32 largest = ComputeLightingLuminance(terms.SkyDiffuse + terms.SkySpecular);
+        if (ComputeLightingLuminance(areaLights) > largest)
+        {
+            category = int32(DEFERRED_LIGHTING_VIEW_AREA_CATEGORY);
+            largest = ComputeLightingLuminance(areaLights);
+        }
+        if (terms.DominantLight >= 0 && terms.DominantLuminance > largest)
+            category = int32(DEFERRED_LIGHTING_VIEW_FIRST_LIGHT_CATEGORY) + terms.DominantLight;
+        if (largest <= 0 && (terms.DominantLight < 0 || terms.DominantLuminance <= 0))
+            return float32x3(0);
+        // Dim pixels keep a readable hue: the brightness of the final colour spans the upper part of the range.
+        float32 brightness = saturate(ComputeLightingLuminance(MapLightingRadiance(finalRadiance)));
+        return GetLightingViewHue(category) * lerp(LIGHTING_VIEW_DOMINANT_MINIMUM_BRIGHTNESS, 1, brightness);
+    }
+    return MapLightingRadiance(finalRadiance);
+}
+
+struct DeferredLightingOutput
+{
+    float32x4 Color;
+    float32 Depth : Depth;
+};
+// A covered pixel's radiance and depth. Radiance is the selected lighting view, tone mapped by the graph's ToneMap.
+// With shouldSeparateSkin and the final view, a skin pixel's diffuse radiance, after the atmosphere's transmittance,
+// goes to Diffuse for the diffusion passes, and Radiance stays linear without it, as it does for every other pixel.
+// Uncovered pixels are discarded.
+// Pre- and post-scatter texturing for skin, after Eugene d'Eon and David Luebke, "Advanced Techniques for Realistic
+// Real-Time Skin Rendering", GPU Gems 3, chapter 14, section 14.5.2, "Combining Pre-Scatter and Post-Scatter
+// Texturing": the diffusion spreads the diffuse light divided by the square root of the albedo, and the composite
+// multiplies by the square root of the centre's albedo, so half the albedo's detail stays sharp. Thanks to the
+// authors. A channel with zero albedo carries no diffuse light to spread.
+float32x3 RemoveSkinPreScatterAlbedo(float32x3 diffuse, float32x3 baseColor)
+{
+    float32x3 root = sqrt(max(baseColor, float32x3(0)));
+    return float32x3(root.r > 0 ? diffuse.r / root.r : 0,
+                     root.g > 0 ? diffuse.g / root.g : 0,
+                     root.b > 0 ? diffuse.b / root.b : 0);
+}
+struct DeferredRadiance
+{
+    float32x3 Radiance;
+    float32x3 Diffuse;
+    float32 Depth;
+};
+DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSeparateSkin)
+{
+    int32x2 positionPixel = int32x2(value.PositionClip.xy);
+    float32x4 emissionCoverage = emissionCoverageTexture.Load(int32x3(positionPixel, 0));
+    DeferredRadiance output = void;
+    output.Radiance = float32x3(0);
+    output.Diffuse = float32x3(0);
+    output.Depth = deferredView.Options.y;
+    if (emissionCoverage.w == 0)
+    {
+        discard;
+    }
+    float32 depth = geometryDepthTexture.Load(int32x3(positionPixel, 0));
+    float32x2 positionClip = value.PositionClip.xy / deferredView.TargetSizePixel.xy * float32x2(2, -2) + float32x2(-1, 1);
+    float32x4 positionHomogeneousClip = float32x4(positionClip, depth, 1);
+    float32x4 positionHomogeneousWorld = TransformClipToWorld(positionHomogeneousClip);
+    Varying input = 0;
+    input.PositionClip = value.PositionClip;
+    input.ForwardDepthMetres = 1 / positionHomogeneousWorld.w;
+    input.PositionWorld = positionHomogeneousWorld.xyz / positionHomogeneousWorld.w;
+    // The world position is a rational function of the stored depth, so its derivative says how far one
+    // rounding of that depth moves it. Conventional depth near one with a small near plane moves it by
+    // centimetres tens of metres away; the directional and mesh-light shadow comparisons allow for that distance.
+    float32x4 depthColumn = float32x4(deferredView.ClipToWorldRows[0].z,
+                                      deferredView.ClipToWorldRows[1].z,
+                                      deferredView.ClipToWorldRows[2].z,
+                                      deferredView.ClipToWorldRows[3].z);
+    float32x3 positionPerDepthWorld =
+        (depthColumn.xyz * positionHomogeneousWorld.w - positionHomogeneousWorld.xyz * depthColumn.w) /
+        (positionHomogeneousWorld.w * positionHomogeneousWorld.w);
+    input.PositionUncertaintyWorld = positionPerDepthWorld * (depth * DEFERRED_DEPTH_RELATIVE_UNCERTAINTY);
+    input.EyeWorld = deferredView.EyeWorld;
+    input.IsDirectReference = deferredView.Options.x;
+    // A charted pixel's emission holds the baked lights' diffuse, so ShadeMaterial omits their live diffuse there.
+    input.IsBakeValid = emissionCoverage.w == float32(DEFERRED_SURFACE_CHART_COVERED) ? 1 : 0;
+    float32x4 normalRoughness = normalRoughnessTexture.Load(int32x3(positionPixel, 0));
+    float32x4 baseMetallic = baseMetallicTexture.Load(int32x3(positionPixel, 0));
+    SurfaceSample surface = 0;
+    surface.BaseColor = float32x4(baseMetallic.rgb, 1);
+    surface.NormalWorld = NormalizeOrZero(normalRoughness.xyz);
+    bool isOrthographic = (GetEyeFlags(input) & 2) != 0;
+    surface.ViewDirectionWorld = isOrthographic == true ? NormalizeOrZero(input.EyeWorld.xyz)
+        : NormalizeOrZero(input.EyeWorld.xyz - input.PositionWorld);
+    // A skin pixel's metallic channel holds -(its profile slot); skin itself is a dielectric.
+    bool isSkin = baseMetallic.w < 0;
+    surface.Metallic = max(baseMetallic.w, 0);
+    surface.Roughness = normalRoughness.w;
+    surface.Emission = emissionCoverage.rgb;
+    surface.Alpha = 1;
+    // The G-buffer keeps no strand: a hair card resolves with its facing normal and the ordinary lobes.
+    surface.StrandWorld = float32x3(0);
+    input.NormalWorld = surface.NormalWorld;
+    int32 lightingView = int32(deferredView.LightingView.x + 0.5);
+    int32 isolatedLight = int32(deferredView.LightingView.y + 0.5) - 1;
+    bool isFinalView = lightingView == int32(DEFERRED_LIGHTING_VIEW_FINAL);
+    bool shouldSeparate = shouldSeparateSkin == true && isSkin == true && isFinalView == true;
+    LightingTerms terms;
+    float32x3 radiance = ShadeMaterialTerms(surface, input, isolatedLight, shouldSeparate, out terms).rgb;
+    float32x3 areaDiffuse;
+    float32x3 areaLights = EvaluateRasterMeshLightLobes(surface,
+                                                        input.PositionWorld,
+                                                        input.PositionUncertaintyWorld,
+                                                        value.PositionClip.xy,
+                                                        uint32(deferredView.TargetSizePixel.z),
+                                                        uint32(deferredView.TargetSizePixel.w),
+                                                        shouldSeparate,
+                                                        out areaDiffuse);
+    radiance += areaLights;
+    if (deferredView.LightingView.z > 0)
+        radiance += EvaluateWorkLight(surface, input.PositionWorld, isOrthographic);
+    output.Diffuse = terms.Diffuse + areaDiffuse;
+#if LUDUS_ATMOSPHERE_SURFACE != 0
+    if (shouldSeparate == true)
+    {
+        // The segment is affine in the surface radiance: the spread diffuse light is attenuated like the rest, and
+        // the inscattered light is added once, to the unspread part.
+        float32x3 transmittance;
+        float32x3 inscattered;
+        IntegrateAtmosphereViewSegment(input.PositionWorld, out transmittance, out inscattered);
+        radiance = radiance * transmittance + inscattered;
+        output.Diffuse *= transmittance;
+    }
+    else
+    {
+        radiance = ComposeAtmosphereSegment(radiance, input.PositionWorld);
+    }
+#endif
+    output.Diffuse = RemoveSkinPreScatterAlbedo(output.Diffuse, baseMetallic.rgb);
+    // The skin resolve keeps every pixel linear for the composite's ToneMap.
+    output.Radiance = shouldSeparateSkin == true && isFinalView == true
+        ? radiance
+        : SelectLightingView(lightingView, isolatedLight, radiance, terms, areaLights, input);
+    output.Depth = depth;
+    return output;
+}
+DeferredLightingOutput ResolveDeferredLighting(in DeferredVarying value)
+{
+    DeferredRadiance radiance = ResolveDeferredRadiance(value, false);
+    DeferredLightingOutput output = void;
+    output.Color = float32x4(radiance.Radiance, 1);
+    output.Depth = radiance.Depth;
+    return output;
+}
+[stage(fragment)]
+DeferredLightingOutput DeferredLightingMain(in DeferredVarying value)
+{
+    return ResolveDeferredLighting(value);
+}
+#if LUDUS_DEFERRED_SKIN != 0
+// The resolve of a view with skin (renderer_skin_deferred.slang): linear radiance without the skin diffuse, and the
+// skin diffuse that renderer_skin_diffusion.slang spreads and adds back before tone mapping. Both are RGBA16F; the
+// radiance's alpha marks covered pixels for the composite.
+struct DeferredSkinLightingOutput
+{
+    float32x4 Radiance;
+    float32x4 Diffuse;
+};
+[stage(fragment)]
+DeferredSkinLightingOutput DeferredSkinLightingMain(in DeferredVarying value)
+{
+    DeferredRadiance radiance = ResolveDeferredRadiance(value, true);
+    DeferredSkinLightingOutput output = void;
+    output.Radiance = float32x4(radiance.Radiance, 1);
+    output.Diffuse = float32x4(radiance.Diffuse, 1);
+    return output;
+}
+#endif

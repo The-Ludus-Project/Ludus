@@ -4,7 +4,7 @@
 
 // Thanks to James T. Kajiya and Timothy L. Kay, "Rendering Fur with Three Dimensional Textures", SIGGRAPH '89,
 // pp. 271-280, "The specular component", for the tangent-cone highlight; see hair_card.hpp for Ludus's departures.
-// renderer_lit.slang (EvaluateHairCard) mirrors every operation here.
+// renderer_lit.luslh (EvaluateHairCard) mirrors every operation here.
 namespace ludus::graphics::renderer
 {
 namespace math = ludus::foundation::math;
