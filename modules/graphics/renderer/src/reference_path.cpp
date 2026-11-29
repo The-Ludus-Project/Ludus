@@ -1505,10 +1505,23 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                 ? 1
                 : (job.Description.OpticalWavelengthWorld > 0 ? 0 : ReferencePowerWeight(path.PreviousPdf, lightPdf));
         const math::Vector3 directionWorld = ReferenceDirection(path.Ray);
-        if (path.Depth > 0 && path.IsPreviousSpecular == true && job.Description.OpticalWavelengthWorld > 0)
+        math::Vector3 radiance = job.Description.Environment;
+        if (job.EnvironmentOrNull != nullptr)
+        {
+            radiance = path.Depth == 0 && job.Sky.ShouldFilterEnvironment() == true
+                           ? EvaluateFilteredEnvironment(*job.EnvironmentOrNull, directionWorld)
+                           : EvaluateEnvironment(*job.EnvironmentOrNull, directionWorld);
+        }
+        if (path.Depth == 0 && job.Sky.IsEnabled() == true)
+        {
+            radiance = radiance + EvaluateReferenceSky(job.Sky, directionWorld);
+        }
+        if (path.Depth > 0 && path.IsPreviousSpecular == true && job.Description.OpticalWavelengthWorld > 0 &&
+            Positive(radiance) == true)
         {
             // The environment seen through glass: its distant connection along the escaped direction, relayed back
-            // through the glass events to the vertex that ended coherence, as an emitter's is.
+            // through the glass events to the vertex that ended coherence, as an emitter's is. A black environment
+            // adds nothing and needs no connection.
             ++inoutInfo.VisibilityQueries;
             bool isAdmitted = false;
             WaveField field;
@@ -1521,17 +1534,6 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                 return rhi::RasterStatus::Failed;
             }
             weight *= transmission;
-        }
-        math::Vector3 radiance = job.Description.Environment;
-        if (job.EnvironmentOrNull != nullptr)
-        {
-            radiance = path.Depth == 0 && job.Sky.ShouldFilterEnvironment() == true
-                           ? EvaluateFilteredEnvironment(*job.EnvironmentOrNull, directionWorld)
-                           : EvaluateEnvironment(*job.EnvironmentOrNull, directionWorld);
-        }
-        if (path.Depth == 0 && job.Sky.IsEnabled() == true)
-        {
-            radiance = radiance + EvaluateReferenceSky(job.Sky, directionWorld);
         }
         AddTransport(path,
                      math::Hadamard(path.Throughput, ProjectReferenceSpectrum(path, radiance)) * weight,

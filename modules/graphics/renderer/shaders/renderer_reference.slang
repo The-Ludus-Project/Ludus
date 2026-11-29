@@ -2628,10 +2628,12 @@ PathSample TracePath(uint pixel, uint sample)
                                ? 1
                                : (HasOpticalConnections() == true ? 0 : PowerWeight(previousPdf, lightPdf));
 #if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
-            if (depth > 0 && isPreviousSpecular == true && HasOpticalConnections() == true)
+            if (depth > 0 && isPreviousSpecular == true && HasOpticalConnections() == true &&
+                HasPositiveComponent(environment.xyz) == true)
             {
                 // The environment seen through glass: its distant connection along the escaped direction, relayed
-                // back through the glass events to the vertex that ended coherence, as an emitter's is.
+                // back through the glass events to the vertex that ended coherence, as an emitter's is. A black
+                // environment adds nothing and needs no connection.
                 CountQuery(path, true);
                 float2 field = float2(0);
                 bool isAdmitted;
