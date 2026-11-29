@@ -633,8 +633,9 @@ struct ReferenceRawAovCase final
     bool HasAtmosphereSky = false;
     /// Trace with a wavefront hit-shading diagnostic kernel instead of the production one.
     ReferenceDiagnostic Diagnostic = ReferenceDiagnostic::None;
-    /// One pixel may exceed the per-pixel bounds, up to OUTLIER_RADIANCE_TOLERANCE, while the others keep them: a
-    /// discrete operator decision that binary32 and float64 resolve differently on one path.
+    /// One pixel may exceed the per-pixel bounds, up to OUTLIER_RADIANCE_TOLERANCE, while the others keep them, and
+    /// that path may trace one closest query more or fewer: a discrete operator decision that binary32 and float64
+    /// resolve differently on one path.
     bool HasBoundaryOutlier = false;
 };
 
@@ -943,7 +944,12 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
     // Path events agree; a shadow ray whose proposal rounds to zero contribution in one
     // precision but not the other may be skipped, so visibility counts stay within 0.1%.
     constexpr uint64 VISIBILITY_COUNT_DIVISOR = 1000;
-    CHECK(computeInfo.ClosestQueries == oracleInfo.ClosestQueries);
+    // A boundary outlier's path may end one surface query earlier or later in the other precision.
+    constexpr uint64 BOUNDARY_OUTLIER_CLOSEST_DIFFERENCE = 1;
+    const uint64 closestDifference = computeInfo.ClosestQueries > oracleInfo.ClosestQueries
+                                         ? computeInfo.ClosestQueries - oracleInfo.ClosestQueries
+                                         : oracleInfo.ClosestQueries - computeInfo.ClosestQueries;
+    CHECK(closestDifference <= (test.HasBoundaryOutlier == true ? BOUNDARY_OUTLIER_CLOSEST_DIFFERENCE : 0));
     CHECK(computeInfo.NullBsdfSamples == oracleInfo.NullBsdfSamples);
     CHECK(computeInfo.RouletteTerminations == oracleInfo.RouletteTerminations);
     const uint64 visibilityDifference = computeInfo.VisibilityQueries > oracleInfo.VisibilityQueries
@@ -1153,6 +1159,9 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: UTD edge diffraction scene
 TEST_CASE("GPU-compute raw AOVs match the CPU oracle: Fraunhofer edge diffraction scene connections",
           "[renderer][gpu][reference-compute][wave-fraunhofer]")
 {
+    // Since the directional light connects through the wave operators (#2534), the hosted macOS runner's
+    // paravirtual GPU resolves one path's edge decision differently from the float64 oracle: 0.0038 in one of 192
+    // pixels (batch 46221709158). An Apple M-series GPU matches.
     CheckReferenceRawAovs(
     {
         .Name = "Fraunhofer edge diffraction scene connections",
@@ -1165,6 +1174,7 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: Fraunhofer edge diffractio
         .OpticalWavelengthWorld = 0.001F,
         .OpticalConnection = rr::ReferenceOpticalConnection::FraunhoferEdgeDiffraction,
         .IsFarConventional = false,
+        .HasBoundaryOutlier = true,
     });
 }
 
@@ -1172,7 +1182,9 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: bidirectional angular-spec
           "[renderer][gpu][reference-compute][wave-bidirectional]")
 {
     // Light-vertex connections from the emissive triangle, the point, spot and area lights; the directional light and
-    // the environment source no light subpath.
+    // the environment source no light subpath. On the hosted macOS runner's paravirtual GPU one path traces one closest
+    // and one visibility query fewer than the float64 oracle with identical radiance (batch 46221709158); an Apple
+    // M-series GPU matches.
     CheckReferenceRawAovs(
     {
         .Name = "bidirectional angular-spectrum scene connections",
@@ -1185,6 +1197,7 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: bidirectional angular-spec
         .OpticalWavelengthWorld = 0.001F,
         .OpticalPathSampling = rr::ReferenceOpticalPathSampling::Bidirectional,
         .IsFarConventional = false,
+        .HasBoundaryOutlier = true,
     });
 }
 
@@ -1211,6 +1224,8 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: bidirectional spectral UTD
 TEST_CASE("GPU-compute raw AOVs match the CPU oracle: bidirectional Fraunhofer edge diffraction scene connections",
           "[renderer][gpu][reference-compute][wave-bidirectional][wave-fraunhofer]")
 {
+    // The hosted macOS runner's paravirtual GPU resolves one path's edge decision differently from the float64
+    // oracle: 0.00244 in one of 192 pixels (batch 46221709158). An Apple M-series GPU matches.
     CheckReferenceRawAovs(
     {
         .Name = "bidirectional Fraunhofer edge diffraction scene connections",
@@ -1224,6 +1239,7 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: bidirectional Fraunhofer e
         .OpticalConnection = rr::ReferenceOpticalConnection::FraunhoferEdgeDiffraction,
         .OpticalPathSampling = rr::ReferenceOpticalPathSampling::Bidirectional,
         .IsFarConventional = false,
+        .HasBoundaryOutlier = true,
     });
 }
 

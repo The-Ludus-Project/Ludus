@@ -239,7 +239,9 @@ def declaration_commas(code: str) -> list[int]:
         # A namespace block has no terminating semicolon, so the scan would run
         # past its closing brace into later template parameter lists.
         r"(?!return\b|else\b|case\b|using\b|namespace\b)"
-        r"[A-Za-z_]\w*(?:::\w+)*(?:<[^;{}]*?>)?(?:\s+|(?=[*&]))"
+        # Template arguments stop at a parenthesis: otherwise `id<A>\nMake(id<B> device, ...)` reads the return
+        # type, name and first parameter type as one template and the parameter list as declarators.
+        r"[A-Za-z_]\w*(?:::\w+)*(?:<[^;{}()]*?>)?(?:\s+|(?=[*&]))"
         r"[*&]*\s*[A-Za-z_]\w*\s*(?=[=,;\[{])",
     )
     for declaration in pattern.finditer(code):

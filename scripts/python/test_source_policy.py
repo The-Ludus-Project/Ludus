@@ -243,6 +243,8 @@ target_sources(example PRIVATE extra.cpp)
             '// uint first, second;\nconst char* text = "uint first, second;";',
             "namespace detail\n{\nvoid F();\n}\ntemplate <typename A, usize B>\nclass C\n{\n};",
             "namespace a::b\n{\n}\ntemplate <typename A, typename B>\nusing Pair = Make<A, B>;",
+            "}\nid<MTLLibrary>\nCompile(id<MTLDevice> device, NSString* source, NSError** outError) noexcept\n{\n}",
+            "}\nArray<int> Make(Array<int> first, int second)\n{\n}",
         ]:
             with self.subTest(text=text):
                 self.assertFalse(self.diagnose(text))

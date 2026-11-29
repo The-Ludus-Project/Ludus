@@ -2192,7 +2192,10 @@ TEST_CASE("Wave tracing template is created from the editor picker with wave, ge
     CHECK(root.count("\"Accumulate\"") == 3);
     CHECK(root.count("\"ToneMap\"") == 2);
     CHECK(root.count("\"Export\"") == 3);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/shade.slang")).contains("EvaluateWaveConnection") == true);
+    // The shade program connects through the wave operators along a connection chain (#2534).
+    const QByteArray shade = document.GetDraft(QStringLiteral("main_shaders/shade.slang"));
+    CHECK(shade.contains("EvaluateWaveChainConnection") == true);
+    CHECK(shade.contains("EvaluateWaveEdgeChain") == true);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("WT_WAVELENGTH_NANOMETERS") == true);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("WT_SPECTRUM") == true);
     RequireValidation(workspace);

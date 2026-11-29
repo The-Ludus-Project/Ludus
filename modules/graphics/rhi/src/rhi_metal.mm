@@ -5,6 +5,7 @@
 #include "internal/hosted_metal.h"
 #include "internal/lifecycle.h"
 #include "internal/measurement.h"
+#include "internal/metal_compile_retry.h"
 
 #include "internal/native_interop.h"
 #include "internal/native_preparation.h"
@@ -206,6 +207,18 @@ void LogError(NSError* errorOrNull) noexcept
     {
         LUDUS_LOG_ERROR(LOG_RHI, "Metal: caused by {}", underlyingMessageOrNull);
     }
+}
+// Compiles `source` with `options` on `device`; see internal::RetryMetalLibraryCompile. Returns nil with the last
+// error in *outError.
+id<MTLLibrary>
+CompileMetalLibrary(id<MTLDevice> device, NSString* source, MTLCompileOptions* options, NSError** outError) noexcept
+{
+    return internal::RetryMetalLibraryCompile(
+        [&](NSError** outAttemptError) {
+            return [device newLibraryWithSource:source options:options error:outAttemptError];
+        },
+        [] { LUDUS_LOG_WARN(LOG_RHI, "Metal: the compiler service failed internally; compiling again"); },
+        outError);
 }
 bool CheckCommand(id<MTLCommandBuffer> command) noexcept
 {
@@ -981,7 +994,7 @@ ResourceStatus CreateShader(usize slot, const ShaderDescription& description, ui
         NSError* error = nil;
         MTLCompileOptions* options = [MTLCompileOptions new];
         options.languageVersion = MTLLanguageVersion2_3;
-        id<MTLLibrary> library = [GetMetal().Device newLibraryWithSource:source options:options error:&error];
+        id<MTLLibrary> library = CompileMetalLibrary(GetMetal().Device, source, options, &error);
         if (library == nil)
         {
             LogError(error);

@@ -922,6 +922,28 @@ TEST_CASE("Metal retries a library compile only after an internal compiler failu
     CHECK(internal::ShouldRetryMetalLibraryCompile(sourceError) == false);
     CHECK(internal::ShouldRetryMetalLibraryCompile(nil) == false);
     CHECK(internal::METAL_LIBRARY_COMPILE_ATTEMPTS == 2);
+
+    // Every backend compile site shares RetryMetalLibraryCompile: an internal failure compiles once more and
+    // reports the repeat; a source error compiles once. Both return nil with the last attempt's error.
+    for (NSError* failure : {internalFailure, sourceError})
+    {
+        uint32 compiles = 0;
+        uint32 reports = 0;
+        NSError* errorOrNull = nil;
+        id<MTLLibrary> libraryOrNull = internal::RetryMetalLibraryCompile(
+            [&](NSError** outError) -> id<MTLLibrary> {
+                ++compiles;
+                *outError = failure;
+                return nil;
+            },
+            [&] { ++reports; },
+            &errorOrNull);
+        const bool isInternal = failure == internalFailure;
+        CHECK(libraryOrNull == nil);
+        CHECK(errorOrNull == failure);
+        CHECK(compiles == (isInternal == true ? internal::METAL_LIBRARY_COMPILE_ATTEMPTS : 1));
+        CHECK(reports == (isInternal == true ? internal::METAL_LIBRARY_COMPILE_ATTEMPTS - 1 : 0));
+    }
 }
 
 TEST_CASE("G2 Metal capture requires startup enablement and never writes without it",
