@@ -623,6 +623,7 @@ TEST_CASE("Saved World raster export from the authored camera", "[.sdk-raster-ba
 TEST_CASE("Saved World masked producer and resolve exports from the authored camera", "[.sdk-masked-baseline]")
 {
     // A masked near cube over an opaque rear cube; each renderable's coverage supplies Mask.Threshold by name.
+    // The split producer's labels and resolve, and the forward control that colours fragments without the split.
     constexpr qsizetype MASKED_OBJECTS = 2;
     CaptureSavedWorldExports(QStringLiteral("masked.world.json"),
                              QStringLiteral("masked.lurgrt"),
@@ -630,6 +631,7 @@ TEST_CASE("Saved World masked producer and resolve exports from the authored cam
                              {
                                  {QStringLiteral("Main/labels"), QStringLiteral("labels.png")},
                                  {QStringLiteral("Main/resolved"), QStringLiteral("resolved.png")},
+                                 {QStringLiteral("Main/forward"), QStringLiteral("forward.png")},
                              });
 }
 

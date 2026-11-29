@@ -4092,8 +4092,9 @@ plus HTML heatmaps for each phase, with the swap's failing `swap-label.html`.
 
 #### Masked producer baseline
 
-The job also runs a masked visibility producer and its resolve from a saved
-World. The setup:
+The job also runs a split raster calculation from a saved World: a masked
+visibility producer, its resolve, and a forward control without the split. The
+setup:
 
 - `masked.world.json` places the label baseline's two cubes. The near cube's
   renderable `coverage` is `masked` with `Threshold` 0.5. The rear cube is
@@ -4105,25 +4106,54 @@ World. The setup:
   producer, then a masked producer that discards fragments left of the
   threshold in mesh space. `Main/labels` exports the visibility buffer they
   leave. `Main/resolved` exports a resolve that colours each pixel by its
-  visible renderable: red, green or blue for none.
+  visible renderable: the first red, the second green, black for none.
+- `Main/forward` is the control. Two GraphicsPipeline passes draw the same
+  opaque and masked items with the same coverage, and each fragment writes its
+  renderable's colour itself. Nothing is stored at a pixel for a later pass to
+  read, so where the split and the control differ, the resolve read a value
+  that does not belong to the visible fragment. Both share
+  `instance_colors.slang`.
 - Both hosts fill `Mask.Threshold` by name from the package's names file. The
   installed-SDK app captures the exports with
-  `raster_capture masked.world.json masked.lurgrt Main/labels labels.png Main/resolved resolved.png`.
+  `raster_capture masked.world.json masked.lurgrt Main/labels labels.png Main/resolved resolved.png Main/forward forward.png`.
 
 `labels.py` predicts the masked coverage too: a masked cube covers a pixel only
 where its mesh-space X is at least its threshold, and the boundary falls between
 pixel centres. The near cube keeps its right quarter, 64 pixels. In its discarded
-part the rear cube shows through, 224 rear pixels in all. The phases:
+part the rear cube shows through, 224 rear pixels in all. In every phase below,
+the labels, the resolve and the forward control must match the prediction exactly
+unless the phase says otherwise. The phases:
 
-- **First and repeat:** two fresh runs must match the prediction exactly.
+- **First and repeat:** two fresh runs.
 - **Threshold edit:** the threshold rises to 0.75, so the near cube gives up two
   more columns. Exactly 32 labels change.
-- **Negative control:** the near cube becomes opaque. Its captures must match the
+- **Opaque control:** the near cube becomes opaque. Its captures must match the
   opaque prediction, and `opaque-against-masked-resolved.html` must fail the
   saved one.
+- **Reversed submission:** the two renderables swap places in the World, so they
+  swap instances and draw order. The near cube's threshold travels with it, and
+  the depth test keeps the same visible surfaces: the prediction only exchanges
+  the two identities.
+- **Far masked:** the near cube is opaque and the rear cube is masked from 0.5 m
+  left of its centre. The masked surface is now the far one and draws after the
+  near cube; four of its kept columns lie behind the near cube, where only the
+  depth test hides them.
+- **Mismatched producer:** the job swaps in `editor_masked_mismatched_baseline`,
+  the same graph with `masked_mismatched/main_shaders/masked.slang` in place of
+  the producer's fragments. That producer keeps fragments only from 0.25 m right
+  of the authored boundary, while the forward control keeps the authored one.
+  Its labels and resolve must match the prediction for the shifted boundary, and
+  its forward control the saved prediction. `mismatched-against-masked-resolved.html`
+  must fail the saved prediction, and the split and forward exports must differ in
+  exactly the 32 pixels between the two boundaries.
 
 The `masked/` folder of the artifact holds the World of each phase, the
-coverage-enabled schema, the PNGs, the per-capture label JSON and the heatmaps.
+coverage-enabled schema, both packages' names files, the PNGs, the per-capture
+label JSON and the heatmaps.
+
+The phases follow Mark and Proudfoot's distinction between the intermediate
+results of a raster fragment and the values stored at its screen address
+([*The F-Buffer*, GH '01, sections 1 and 3](https://graphics.stanford.edu/projects/shading/pubs/hwws2001-fbuffer/fbuffer.pdf)).
 
 ## S4 scene authoring
 
