@@ -183,6 +183,10 @@ private:
     /// Offer the preview warning's sun in a confirmation box (Cancel is the default) when the World renders almost
     /// black, and add it to the World on acceptance. Returns false when the warning offers no sun.
     bool offerSunRepair();
+    /// Offer to add the per-draw values World objects lack (RendererWorkspace::MakeUniformRepair) in a confirmation
+    /// box (Cancel is the default) naming the objects and fields, apply it to the World on acceptance and stage a
+    /// failed replacement graph again. Returns false when no repair is available.
+    bool offerUniformRepair();
     void renderActiveDocument();
     /// The Project Explorer and Properties states for no project and for nothing selected.
     void renderEmptyStates();

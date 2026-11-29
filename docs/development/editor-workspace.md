@@ -2114,10 +2114,23 @@ object, and gives the per-draw uniform values the graph's techniques read:
 The viewport matches the names against each generation's resource names file,
 `<package>.lurgrt.resources.json`, which lists its uniform fields. Every object
 a graph draws needs a value for every field the graph reads, opaque objects
-included. When some are missing, the viewport keeps the shown frame. It names
-the objects and fields, with a `coverage` example to add. An old cook whose
-names file lists no uniform fields asks you to recook the graph. The
-renderer side of this lookup is
+included. When some are missing, the viewport keeps the shown frame and names
+the objects and fields. To fix it:
+
+1. Choose **Add values…** beside the viewport, or activate the error in the
+   **Error List**.
+2. The confirmation names the fields and objects. Choose **Add values** to give
+   each object the missing fields, set to 0, as one undoable World edit. An
+   object without `coverage` gets an opaque one. A value with the wrong number of
+   components is replaced, and the confirmation says how many.
+3. If the graph failed as a replacement for the shown one, the viewport stages
+   it again.
+
+Then set the real values in the inspector. The **Renderable** section shows a
+**Coverage** choice (Opaque or Masked) and one field per component of each
+authored value. Save the World to keep the edit. An old cook whose names file
+lists no uniform fields asks you to recook the graph instead. The renderer side
+of this lookup is
 [`RenderGraphActivation::AdmitNamedUniforms`](render-graph-authoring.md#runtime-generations-and-activation).
 
 `meshes` and `textures` are arrays of `{ "id": "...", "path": "..." }` entries.

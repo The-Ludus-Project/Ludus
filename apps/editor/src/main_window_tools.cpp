@@ -26,6 +26,7 @@
 #include "internal/script_workspace.h"
 #include "internal/startup_sound.h"
 #include "internal/state_view.h"
+#include "internal/world_coverage.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/types.h>
@@ -270,6 +271,51 @@ bool MainWindow::offerSunRepair()
     }
     return true;
 }
+bool MainWindow::offerUniformRepair()
+{
+    const RenderGraphUniformRepair repair = Renderer_->MakeUniformRepair();
+    if (repair.IsAvailable() == false)
+    {
+        return false;
+    }
+    const RenderGraphUniformCompletion plan = PlanWorldUniformRepair(World_->Document(), repair);
+    // Objects named before the rest are counted, so a large World keeps a readable confirmation.
+    constexpr qsizetype NAMED_OBJECTS = 5;
+    QString objects = repair.EntityNames.mid(0, NAMED_OBJECTS).join(QStringLiteral(", "));
+    if (repair.EntityNames.size() > NAMED_OBJECTS)
+    {
+        objects += QStringLiteral(" and %1 more").arg(repair.EntityNames.size() - NAMED_OBJECTS);
+    }
+    QMessageBox confirmation(QMessageBox::Question,
+                             QStringLiteral("Add per-draw values?"),
+                             QString{},
+                             QMessageBox::Cancel,
+                             this);
+    confirmation.setObjectName(QStringLiteral("worldUniformRepairConfirmation"));
+    QString text = QStringLiteral("The renderer reads %1 for every object it draws, and %2 %3 no value for it.\n\n"
+                                  "Add the missing values, set to 0, to each renderable's coverage?")
+                       .arg(repair.FieldNames.join(QStringLiteral(", ")),
+                            objects,
+                            repair.EntityNames.size() == 1 ? QStringLiteral("has") : QStringLiteral("have"));
+    if (plan.Replaced != 0)
+    {
+        text += QStringLiteral(" This replaces %1 authored values that have the wrong number of components.")
+                    .arg(plan.Replaced);
+    }
+    confirmation.setText(text + QStringLiteral("\n\nThe edit can be undone. Save the World to keep it."));
+    QPushButton* accept = confirmation.addButton(QStringLiteral("Add values"), QMessageBox::AcceptRole);
+    confirmation.setDefaultButton(QMessageBox::Cancel);
+    confirmation.exec();
+    if (confirmation.clickedButton() == accept)
+    {
+        static_cast<void>(mDocuments->OpenDocument(World_));
+        if (World_->ApplyUniformRepair(repair) == true)
+        {
+            static_cast<void>(Renderer_->RestageAfterUniformRepair(repair));
+        }
+    }
+    return true;
+}
 void MainWindow::activateErrorEntry(const ErrorListEntry& entry)
 {
     if (entry.Producer == ErrorListProducer::WorldOpen)
@@ -286,6 +332,10 @@ void MainWindow::activateErrorEntry(const ErrorListEntry& entry)
             static_cast<void>(mDocuments->OpenDocument(Renderer_));
             showToolWindow(mRenderPreviewDock);
             Renderer_->RevealWorldFeatures();
+            return;
+        }
+        if (entry.Severity == ErrorListSeverity::Error && offerUniformRepair() == true)
+        {
             return;
         }
         if (entry.Severity == ErrorListSeverity::Warning &&
@@ -493,7 +543,10 @@ void MainWindow::renderGraphErrors()
     const QString file =
         document.IsLoaded() == true ? QDir(document.GetPackageRoot()).filePath(document.GetRootGraph()) : QString{};
     mErrorList->ReplaceEntries(ErrorListProducer::RenderPreview,
-                               MakeRenderPreviewErrorEntries(Renderer_->GetActivationProblem(), file) +
+                               MakeRenderPreviewErrorEntries(Renderer_->GetActivationProblem().isEmpty() == true
+                                                                 ? Renderer_->GetUniformValuesProblem()
+                                                                 : Renderer_->GetActivationProblem(),
+                                                             file) +
                                    MakeRenderPreviewWarningEntries(Renderer_->GetRenderWarning(), file) +
                                    MakeRenderGraphFeatureWarningEntries(Renderer_->GetOmittedFeatureWarning(), file));
     // A successful compile does not establish that the viewport accepted its generation.

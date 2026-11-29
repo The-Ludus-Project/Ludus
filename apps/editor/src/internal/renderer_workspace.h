@@ -76,6 +76,7 @@ class RayPathInspection;
 class RenderGraphCaptureProfile;
 class RenderGraphLibraryCapture;
 class RenderGraphPreview;
+struct RenderGraphUniformRepair;
 struct RenderScene;
 class RenderGraphWorker;
 class RenderPreview;
@@ -388,6 +389,12 @@ public:
     {
         return mActivationProblem;
     }
+    /// Missing per-draw values problem (RenderGraphPreview::GetUniformRepair); empty when every drawn World object
+    /// has the values its graph reads. MainWindow lists it as a RenderPreview error while no activation failure is.
+    [[nodiscard]] LUDUS_INLINE const QString& GetUniformValuesProblem() const noexcept
+    {
+        return mUniformProblem;
+    }
     /// Failure that prevents scene preparation. A decoded, preparing or active runtime may
     /// render even when a newer source build has failed.
     [[nodiscard]] QString GetScenePreparationProblem() const;
@@ -432,6 +439,20 @@ public:
     /// (DescribeWorldLighting); Repair is None otherwise. The caller confirms it with the user and applies it to the
     /// World as one undoable edit (WorldWorkspace::ApplySunRepair). GUI thread only.
     [[nodiscard]] WorldLightingCoverage MakeWorldLightingRepair() const;
+    /// The World objects that lack per-draw values the drawing graph, or a replacement that failed for them, reads.
+    /// The caller confirms the repair with the user, applies it to the World as one undoable edit
+    /// (WorldWorkspace::ApplyUniformRepair) and then calls RestageAfterUniformRepair. Unavailable without the native
+    /// preview. GUI thread only.
+    [[nodiscard]] RenderGraphUniformRepair MakeUniformRepair() const;
+    /// Stage the requested graph again after an applied repair whose ShouldRestage is set, since the activation
+    /// discarded that replacement when it failed.
+    /// @return False when the repair needs no restage or the graph cannot be staged; PreviewRuntime reports why.
+    [[nodiscard]] bool RestageAfterUniformRepair(const RenderGraphUniformRepair& repair);
+    /// Ask the shell to offer the Add values repair, as the viewport's recovery action does.
+    void RequestUniformRepair()
+    {
+        Q_EMIT UniformRepairRequested();
+    }
     /// True while the viewport requests the engine default, including its pending first frame.
     [[nodiscard]] LUDUS_INLINE bool IsUsingDefaultRenderer() const noexcept
     {
@@ -512,6 +533,8 @@ Q_SIGNALS:
     void FocusViewRequested();
     /// A viewport asked to see the problems listed for this graph; the shell shows its Error List.
     void ErrorListRequested();
+    /// A viewport asked for the Add values repair (MakeUniformRepair); the shell confirms and applies it.
+    void UniformRepairRequested();
     /// A viewport asked to see one listed problem, by its code; the shell shows the Error List with that row selected.
     void ErrorListEntryRequested(const QString& code);
     /// A shader editor's analysis markers changed or one closed; GetAnalysisEntries has the new rows.
@@ -785,6 +808,7 @@ private:
     QString mSourceProblem;
     QString mExtractionProblem;
     QString mActivationProblem;
+    QString mUniformProblem;
     QString mRenderWarning;
     QString mOmittedFeatureWarning;
     QString mOmittedFeatureSummary;

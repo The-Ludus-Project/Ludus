@@ -882,6 +882,69 @@ TEST_CASE("RG3b preview renders a cooked World through the editor camera", "[edi
     preview.Detach();
 }
 
+#if defined(LUDUS_EDITOR_MASKED_GRAPH_FIXTURE)
+TEST_CASE("A masked graph that reads per-draw values offers the Add values repair and takes over once they exist",
+          "[editor][render-graph][preview][coverage]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    RenderPreview viewport;
+    viewport.Resize(WIDTH, HEIGHT);
+    REQUIRE(viewport.SetScene(MakeCookedScene(MakeTexture({{255, 0, 0, 255}}))) == true);
+    renderer::ViewDescription view;
+    QString error;
+    REQUIRE(viewport.DescribeConventionalView(WIDTH, HEIGHT, view, error) == true);
+    RenderScene scene = viewport.Scene();
+    REQUIRE(scene.Objects.size() == 1);
+    scene.Objects[0].Coverage.Mode = WorldCoverageMode::Masked;
+    RenderGraphExtraction extraction;
+    REQUIRE(MakeRenderGraphExtraction(scene, view, 1, extraction, error) == true);
+
+    // The uniform-free renderer draws first; the masked graph reads Mask.Threshold, which the World lacks.
+    RenderGraphPreview preview = MakePreview();
+    REQUIRE(preview.AdmitNamedUniforms(
+                {host::VERTEX_INTERFACE_IDENTITY.GetData(), host::VERTEX_INTERFACE_IDENTITY.GetSize()}) == true);
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(extraction);
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; }) == true);
+    const uint64 firstGeneration = preview.GetReport().ActiveGeneration;
+    CHECK(preview.GetUniformRepair().IsAvailable() == false);
+
+    const QString masked = QStringLiteral(LUDUS_EDITOR_MASKED_GRAPH_FIXTURE);
+    INFO(preview.GetStatus().toStdString());
+    REQUIRE(preview.Load(masked) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() {
+                return preview.GetReport().Candidate == renderer::RenderGraphCandidateState::Failed;
+            }) == true);
+    const RenderGraphUniformRepair repair = preview.GetUniformRepair();
+    REQUIRE(repair.IsAvailable() == true);
+    CHECK(repair.ShouldRestage == true);
+    CHECK(repair.EntityIds == QStringList{scene.Objects[0].Id});
+    CHECK(repair.FieldNames == QStringList{QStringLiteral("Mask.Threshold")});
+    CHECK(preview.GetStatus().contains(QStringLiteral("Mask.Threshold")) == true);
+    // The drawing generation and its frame are kept.
+    CHECK(preview.GetReport().ActiveGeneration == firstGeneration);
+    CHECK(preview.GetPresentedRevision() == 1);
+
+    // The repair's completion, staged again, lets the masked graph take over.
+    const RenderGraphUniformCompletion completion =
+        CompleteRenderGraphUniforms(repair.Fields, scene.Objects[0].Coverage);
+    CHECK(completion.Added == 1);
+    REQUIRE(MakeRenderGraphExtraction(scene, view, 2, extraction, error) == true);
+    preview.SetExtraction(extraction);
+    REQUIRE(preview.Load(masked) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() {
+                return preview.GetReport().ActiveGeneration != firstGeneration && preview.GetPresentedRevision() == 2;
+            }) == true);
+    CHECK(preview.GetUniformRepair().IsAvailable() == false);
+    preview.Detach();
+}
+#endif
+
 #if defined(LUDUS_EDITOR_MODEL_PACKAGE)
 TEST_CASE("Native preview retains the presented frame across sparse encoder budget rejection and recovery",
           "[editor][render-graph][preview][encoder-budget]")

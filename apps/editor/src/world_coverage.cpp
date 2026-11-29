@@ -1,5 +1,7 @@
 #include "internal/world_coverage.h"
 
+#include "internal/world_document.h"
+
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/math/scalar.hpp>
 
@@ -20,6 +22,7 @@ const QString MODE_KEY = QStringLiteral("mode");
 const QString VALUES_KEY = QStringLiteral("values");
 const QString OPAQUE_MODE = QStringLiteral("opaque");
 const QString MASKED_MODE = QStringLiteral("masked");
+const QString RENDERABLE_COMPONENT = QStringLiteral("renderable");
 /// Last ASCII code point; field IDs are ASCII identifiers in every shading language the cooker emits.
 constexpr char16_t LAST_ASCII = 0x7F;
 
@@ -193,5 +196,136 @@ QJsonObject EncodeWorldCoverage(const WorldCoverage& coverage)
         object.insert(VALUES_KEY, values);
     }
     return object;
+}
+
+QString GetRenderGraphUniformName(const RenderGraphUniformField& field)
+{
+    return field.Schema + QLatin1Char('.') + field.Id;
+}
+
+qsizetype FindWorldCoverageValue(const QVector<RenderGraphUniformField>& fields,
+                                 const RenderGraphUniformField& field,
+                                 const WorldCoverage& coverage)
+{
+    qsizetype sameIds = 0;
+    for (const RenderGraphUniformField& other : fields)
+    {
+        sameIds += other.Id == field.Id ? 1 : 0;
+    }
+    const QString qualified = GetRenderGraphUniformName(field);
+    for (qsizetype i = 0; i < coverage.Values.size(); ++i)
+    {
+        if (coverage.Values[i].Name == qualified || (sameIds == 1 && coverage.Values[i].Name == field.Id))
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+RenderGraphUniformCompletion CompleteRenderGraphUniforms(const QVector<RenderGraphUniformField>& fields,
+                                                         WorldCoverage& inoutCoverage)
+{
+    RenderGraphUniformCompletion completion;
+    for (const RenderGraphUniformField& field : fields)
+    {
+        const qsizetype index = FindWorldCoverageValue(fields, field, inoutCoverage);
+        if (index >= 0 && inoutCoverage.Values[index].Components.size() == static_cast<qsizetype>(field.Components))
+        {
+            continue;
+        }
+        if (index >= 0)
+        {
+            inoutCoverage.Values.removeAt(index);
+            ++completion.Replaced;
+        }
+        inoutCoverage.Values.append(
+        {
+            .Name = GetRenderGraphUniformName(field),
+            .Components = QVector<float32>(static_cast<qsizetype>(field.Components), 0),
+        });
+        ++completion.Added;
+    }
+    return completion;
+}
+
+namespace
+{
+/// The World draft with every listed entity's renderable coverage completed, and what was written.
+QJsonObject CompleteWorldDraft(const WorldDocument& world,
+                               const RenderGraphUniformRepair& repair,
+                               RenderGraphUniformCompletion& outTotals,
+                               QString& outError)
+{
+    outTotals = {};
+    QJsonObject draft = world.Draft();
+    QJsonArray entities = draft.value(QStringLiteral("entities")).toArray();
+    for (qsizetype index = 0; index < entities.size(); ++index)
+    {
+        QJsonObject entity = entities[index].toObject();
+        if (repair.EntityIds.contains(world.GetEntityKey(entity)) == false)
+        {
+            continue;
+        }
+        QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+        if (components.contains(RENDERABLE_COMPONENT) == false)
+        {
+            continue;
+        }
+        QJsonObject renderable = components.value(RENDERABLE_COMPONENT).toObject();
+        WorldCoverage coverage;
+        const QJsonValue authored = renderable.value(GetWorldCoverageKey());
+        if (authored.isUndefined() == false && ParseWorldCoverage(authored, coverage, outError) == false)
+        {
+            outError = entity.value(QStringLiteral("name")).toString() + QStringLiteral(": ") + outError;
+            return {};
+        }
+        const RenderGraphUniformCompletion completion = CompleteRenderGraphUniforms(repair.Fields, coverage);
+        if (completion.Added == 0)
+        {
+            continue;
+        }
+        outTotals.Added += completion.Added;
+        outTotals.Replaced += completion.Replaced;
+        renderable.insert(GetWorldCoverageKey(), EncodeWorldCoverage(coverage));
+        components.insert(RENDERABLE_COMPONENT, renderable);
+        entity.insert(QStringLiteral("components"), components);
+        entities[index] = entity;
+    }
+    draft.insert(QStringLiteral("entities"), entities);
+    return draft;
+}
+} // namespace
+
+bool ApplyWorldUniformRepair(WorldDocument& inoutWorld,
+                             const RenderGraphUniformRepair& repair,
+                             RenderGraphUniformCompletion& outTotals,
+                             QString& outError)
+{
+    RenderGraphUniformCompletion totals;
+    const QJsonObject candidate = CompleteWorldDraft(inoutWorld, repair, totals, outError);
+    if (candidate.isEmpty() == true)
+    {
+        return false;
+    }
+    if (totals.Added == 0)
+    {
+        outError = QStringLiteral("The listed World objects already have every per-draw value the renderer reads.");
+        return false;
+    }
+    if (inoutWorld.Restore(candidate, outError, "Add Per-Draw Values") == false)
+    {
+        return false;
+    }
+    outTotals = totals;
+    return true;
+}
+
+RenderGraphUniformCompletion PlanWorldUniformRepair(const WorldDocument& world, const RenderGraphUniformRepair& repair)
+{
+    RenderGraphUniformCompletion totals;
+    QString error;
+    static_cast<void>(CompleteWorldDraft(world, repair, totals, error));
+    return totals;
 }
 } // namespace ludus::editor
