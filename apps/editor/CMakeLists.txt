@@ -1661,13 +1661,22 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${editor_label_baseline_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_label_baseline
             MANIFEST "${editor_label_baseline_staged}/main.lushader.json" RUNTIME_PACKAGE)
-        # The saved World masked baseline's package: an opaque and a masked visibility producer, their labels export
-        # and an instance-coloured resolve. The Linux CI raster baseline copies it beside the relocated SDK app.
+        # The saved World masked baseline's package: an opaque and a masked visibility producer, their labels export,
+        # an instance-coloured resolve and a forward control without the split. The Linux CI raster baseline copies
+        # it beside the relocated SDK app.
+        set(editor_masked_baseline_fixture "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/raster_baseline/masked")
         set(editor_masked_baseline_staged "${CMAKE_CURRENT_BINARY_DIR}/masked-baseline-inputs")
-        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/raster_baseline/masked"
-            "${editor_masked_baseline_staged}")
+        ludus_stage_render_graph_fixture("${editor_masked_baseline_fixture}" "${editor_masked_baseline_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_masked_baseline
             MANIFEST "${editor_masked_baseline_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        # Its negative control: the same graph with a visibility producer whose coverage is deliberately mismatched.
+        set(editor_masked_mismatched_staged "${CMAKE_CURRENT_BINARY_DIR}/masked-mismatched-baseline-inputs")
+        ludus_stage_render_graph_fixture("${editor_masked_baseline_fixture}" "${editor_masked_mismatched_staged}"
+            masked.slang)
+        ludus_stage_render_graph_inputs("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/raster_baseline/masked_mismatched"
+            "${editor_masked_mismatched_staged}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_masked_mismatched_baseline
+            MANIFEST "${editor_masked_mismatched_staged}/main.lushader.json" RUNTIME_PACKAGE)
         # A graph whose masked techniques read the per-draw Mask.Threshold value, for World coverage and its repair.
         set(editor_masked_visibility_staged "${CMAKE_CURRENT_BINARY_DIR}/masked-visibility-inputs")
         ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/masked_visibility"

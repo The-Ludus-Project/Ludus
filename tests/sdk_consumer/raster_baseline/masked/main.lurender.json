@@ -137,12 +137,189 @@
           }
         },
         {
+          "extent": [
+            96,
+            64
+          ],
+          "format": "RGBA8Unorm",
+          "id": "forwardColor",
+          "imported": false,
+          "initialized": false,
+          "kind": "Target",
+          "presentation": false,
+          "samples": 1,
+          "type": "ColorTexture"
+        },
+        {
+          "extent": [
+            96,
+            64
+          ],
+          "format": "Depth32Float",
+          "id": "forwardDepth",
+          "imported": false,
+          "initialized": false,
+          "kind": "Target",
+          "presentation": false,
+          "samples": 1,
+          "type": "DepthTexture"
+        },
+        {
+          "id": "forwardOpaque",
+          "kind": "GraphicsPipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "view",
+              "type": "View",
+              "required": true
+            },
+            {
+              "id": "depth",
+              "type": "DepthTexture",
+              "required": true
+            },
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "depth",
+              "type": "DepthTexture",
+              "target": "depth",
+              "format": "Depth32Float",
+              "load": "Clear",
+              "store": "Store"
+            },
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "target": "color",
+              "format": "RGBA8Unorm",
+              "load": "Clear",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "vertex",
+              "stage": "vertex",
+              "program": "Geometry"
+            },
+            {
+              "id": "fragment",
+              "stage": "fragment",
+              "program": "OpaqueColor"
+            }
+          ],
+          "state": {
+            "topology": "TriangleList",
+            "cull": "None",
+            "front": "CounterClockwise",
+            "depth_compare": "Less",
+            "depth_write": true,
+            "blend": "Opaque",
+            "samples": 1
+          },
+          "invocation": {
+            "mode": "ColorAndDepth",
+            "vertex_layout": "RendererStatic",
+            "material": "DefaultOpaque",
+            "scene": "scene",
+            "view": "view"
+          }
+        },
+        {
+          "id": "forwardMasked",
+          "kind": "GraphicsPipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "view",
+              "type": "View",
+              "required": true
+            },
+            {
+              "id": "depth",
+              "type": "DepthTexture",
+              "required": true
+            },
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "depth",
+              "type": "DepthTexture",
+              "target": "depth",
+              "format": "Depth32Float",
+              "load": "Load",
+              "store": "Store"
+            },
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "target": "color",
+              "format": "RGBA8Unorm",
+              "load": "Load",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "vertex",
+              "stage": "vertex",
+              "program": "Geometry"
+            },
+            {
+              "id": "fragment",
+              "stage": "fragment",
+              "program": "MaskedColor"
+            }
+          ],
+          "state": {
+            "topology": "TriangleList",
+            "cull": "None",
+            "front": "CounterClockwise",
+            "depth_compare": "Less",
+            "depth_write": true,
+            "blend": "Opaque",
+            "samples": 1
+          },
+          "invocation": {
+            "mode": "ColorAndDepth",
+            "vertex_layout": "RendererStatic",
+            "material": "DefaultMasked",
+            "scene": "scene",
+            "view": "view"
+          }
+        },
+        {
           "id": "labels",
           "kind": "Export",
           "type": "ColorTexture"
         },
         {
           "id": "resolved",
+          "kind": "Export",
+          "type": "ColorTexture"
+        },
+        {
+          "id": "forward",
           "kind": "Export",
           "type": "ColorTexture"
         }
@@ -211,6 +388,42 @@
         {
           "from": "resolve.color",
           "to": "resolved.texture"
+        },
+        {
+          "from": "scene.scene",
+          "to": "forwardOpaque.scene"
+        },
+        {
+          "from": "camera.view",
+          "to": "forwardOpaque.view"
+        },
+        {
+          "from": "forwardColor.texture",
+          "to": "forwardOpaque.color"
+        },
+        {
+          "from": "forwardDepth.texture",
+          "to": "forwardOpaque.depth"
+        },
+        {
+          "from": "scene.scene",
+          "to": "forwardMasked.scene"
+        },
+        {
+          "from": "camera.view",
+          "to": "forwardMasked.view"
+        },
+        {
+          "from": "forwardOpaque.color",
+          "to": "forwardMasked.color"
+        },
+        {
+          "from": "forwardOpaque.depth",
+          "to": "forwardMasked.depth"
+        },
+        {
+          "from": "forwardMasked.color",
+          "to": "forward.texture"
         }
       ]
     }
