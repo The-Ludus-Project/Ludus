@@ -1,5 +1,6 @@
 #include "internal/reference_data.h"
 #include "internal/reference_dielectric.h"
+#include "internal/reference_subsurface.h"
 #include "internal/spectral_sensor.h"
 #include "internal/wave_connection.h"
 #include "internal/wave_edge_diffraction.h"
@@ -864,6 +865,10 @@ struct ReferenceDirectReceiver final
     math::Vector3 ScatteringNormalWorld;
     math::Vector3 ShadingNormalWorld;
     math::Vector3 ViewDirectionWorld;
+    /// A skin exit point: its entry point's view direction rotated into its frame (TransportReferenceSubsurfaceView),
+    /// whose Fresnel transmission with each light direction scales the exit's white Lambertian lobe
+    /// (ComputeReferenceSubsurfaceTransmission). Zero at every other vertex.
+    math::Vector3 SubsurfaceViewWorld{};
 };
 rhi::RasterStatus QueueDirectContribution(const ReferenceJob& job,
                                           ReferenceCaptureInfo& inoutInfo,
@@ -890,6 +895,11 @@ rhi::RasterStatus QueueDirectContribution(const ReferenceJob& job,
                               MakeMaterialRandomContext(job, inoutPath)) != rhi::RasterStatus::Ready)
     {
         return FailReferencePath(inoutInfo, inoutPath, ReferenceFailure::InvalidBsdfEvaluation);
+    }
+    if (receiver.SubsurfaceViewWorld != math::Vector3{})
+    {
+        evaluation.Value = evaluation.Value * ComputeReferenceSubsurfaceTransmission(receiver.SubsurfaceViewWorld,
+                                                                                     proposal.DirectionWorld);
     }
     const float32 weight = proposal.IsDelta == true || job.Description.OpticalWavelengthWorld > 0
                                ? 1
@@ -1144,6 +1154,122 @@ rhi::RasterStatus PrepareReferenceSurface(const ReferenceJob& job,
     bsdf.Profile = job.Description.MaterialProfile;
     outSurface.ShadingNormalWorld = normal;
     outSurface.Bsdf = bsdf;
+    return rhi::RasterStatus::Ready;
+}
+// The vertex at which a surface hit scatters light: the hit itself, or the exit point of a skin subsurface event.
+struct ReferenceScatteringVertex final
+{
+    usize TriangleIndex = 0;
+    math::Vector3 PositionWorld{};
+    math::Vector3 ScatteringNormalWorld{};
+    math::Vector3 ViewDirectionWorld{};
+    ReferenceSurfacePoint Material{};
+    /// The transported entry view at a skin exit point (ReferenceDirectReceiver::SubsurfaceViewWorld); zero otherwise.
+    math::Vector3 SubsurfaceViewWorld{};
+};
+// Dimension `slot` of the subsurface event at the path's depth (renderer_reference_layout.h).
+uint16 SubsurfaceDimension(const ReferencePath& path, uint32 slot) noexcept
+{
+    return static_cast<uint16>(LUDUS_REFERENCE_SUBSURFACE_FIRST_DIMENSION +
+                               LUDUS_REFERENCE_SUBSURFACE_DIMENSIONS * path.Depth + slot);
+}
+// The subsurface event of a front-facing hit on a positive-distance skin material (reference_subsurface.h). With
+// probability LUDUS_REFERENCE_SUBSURFACE_EVENT_PROBABILITY the light enters, travels through the material to an exit
+// point of the same connected region and leaves it through a white Lambertian lobe scaled by the Fresnel transmission
+// of the entry view, rotated into the exit's frame; the vertex then lights and continues from the exit point at the
+// same depth. Otherwise the hit
+// scatters by its surface lobes, whose diffuse term keeps only the channels without a scattering distance. A
+// zero-distance channel therefore keeps the metallic/roughness diffuse lobe, and a zero distance is that material.
+// Ready with outIsNull true ends the path without a contribution.
+rhi::RasterStatus ScatterReferenceSubsurface(const ReferenceJob& job,
+                                             ReferenceCaptureInfo& inoutInfo,
+                                             ReferencePath& inoutPath,
+                                             const ReferenceInstance& instance,
+                                             ReferenceScatteringVertex& inoutVertex,
+                                             bool& outIsNull) noexcept
+{
+    constexpr float32 EVENT_PROBABILITY = static_cast<float32>(LUDUS_REFERENCE_SUBSURFACE_EVENT_PROBABILITY);
+    outIsNull = false;
+    const math::Vector3 distanceWorld = instance.Surface->SubsurfaceDistanceWorld;
+    ReferenceBsdf& entryBsdf = inoutVertex.Material.Bsdf;
+    if (ReferenceRandom(job, inoutPath, SubsurfaceDimension(inoutPath, LUDUS_REFERENCE_SUBSURFACE_EVENT_SLOT)) >=
+        EVENT_PROBABILITY)
+    {
+        inoutPath.Throughput = inoutPath.Throughput / (1 - EVENT_PROBABILITY);
+        entryBsdf.BaseColor = {distanceWorld.X > 0 ? 0 : entryBsdf.BaseColor.X,
+                               distanceWorld.Y > 0 ? 0 : entryBsdf.BaseColor.Y,
+                               distanceWorld.Z > 0 ? 0 : entryBsdf.BaseColor.Z};
+        return rhi::RasterStatus::Ready;
+    }
+    inoutPath.Throughput = inoutPath.Throughput / EVENT_PROBABILITY;
+    const ReferenceSubsurfaceEntry entry
+    {
+        .Triangle = static_cast<uint32>(inoutVertex.TriangleIndex),
+        .PositionWorld = inoutVertex.PositionWorld,
+        .NormalWorld = inoutVertex.ScatteringNormalWorld,
+        .DistanceWorld = distanceWorld,
+        .Albedo = entryBsdf.BaseColor,
+    };
+    const auto random = [&job, &inoutPath](uint32 slot) noexcept {
+        return ReferenceRandom(job, inoutPath, SubsurfaceDimension(inoutPath, slot));
+    };
+    const ReferenceSubsurfaceRandom draws
+    {
+        .Axis = random(LUDUS_REFERENCE_SUBSURFACE_AXIS_SLOT),
+        .Channel = random(LUDUS_REFERENCE_SUBSURFACE_CHANNEL_SLOT),
+        .Component = random(LUDUS_REFERENCE_SUBSURFACE_COMPONENT_SLOT),
+        .Radius = random(LUDUS_REFERENCE_SUBSURFACE_RADIUS_SLOT),
+        .Angle = random(LUDUS_REFERENCE_SUBSURFACE_ANGLE_SLOT),
+        .Hit = random(LUDUS_REFERENCE_SUBSURFACE_HIT_SLOT),
+    };
+    const ReferenceSubsurfaceExit subsurfaceExit = SampleReferenceSubsurfaceExit(job.Scene, entry, draws);
+    switch (subsurfaceExit.Outcome)
+    {
+        case ReferenceSubsurfaceOutcome::Exit:
+            break;
+        case ReferenceSubsurfaceOutcome::Null:
+            ++inoutInfo.NullBsdfSamples;
+            outIsNull = true;
+            return rhi::RasterStatus::Ready;
+        case ReferenceSubsurfaceOutcome::CapacityExceeded:
+            return FailReferencePath(inoutInfo, inoutPath, ReferenceFailure::TraversalCapacityExceeded);
+        case ReferenceSubsurfaceOutcome::Invalid:
+            return FailReferencePath(inoutInfo, inoutPath, ReferenceFailure::InvalidBsdfSample);
+    }
+    inoutPath.Throughput = math::Hadamard(inoutPath.Throughput, subsurfaceExit.Weight);
+    if (ValidContribution(inoutPath.Throughput) == false)
+    {
+        return FailReferencePath(inoutInfo, inoutPath, ReferenceFailure::InvalidThroughput);
+    }
+    const ReferenceTriangle& exitTriangle = job.Scene.Triangles[subsurfaceExit.Hit.Triangle];
+    const math::Vector3 geometricNormal =
+        OrientReferenceGeometricNormal(exitTriangle, subsurfaceExit.Hit.U, subsurfaceExit.Hit.V);
+    ReferenceSurfacePoint exitMaterial;
+    if (PrepareReferenceSurface(job,
+                                inoutInfo,
+                                inoutPath,
+                                job.Scene.Instances[exitTriangle.Instance],
+                                exitTriangle,
+                                {subsurfaceExit.Hit.U, subsurfaceExit.Hit.V},
+                                geometricNormal,
+                                false,
+                                exitMaterial) != rhi::RasterStatus::Ready)
+    {
+        return rhi::RasterStatus::Failed;
+    }
+    inoutVertex.SubsurfaceViewWorld = TransportReferenceSubsurfaceView(inoutVertex.ViewDirectionWorld,
+                                                                       inoutVertex.ScatteringNormalWorld,
+                                                                       geometricNormal);
+    inoutVertex.TriangleIndex = subsurfaceExit.Hit.Triangle;
+    inoutVertex.PositionWorld = subsurfaceExit.PositionWorld;
+    inoutVertex.ScatteringNormalWorld = geometricNormal;
+    // The white Lambertian lobe ignores the view; its own normal keeps the lobe's view test satisfied.
+    inoutVertex.ViewDirectionWorld = exitMaterial.ShadingNormalWorld;
+    inoutVertex.Material.ShadingNormalWorld = exitMaterial.ShadingNormalWorld;
+    inoutVertex.Material.Bsdf = exitMaterial.Bsdf;
+    inoutVertex.Material.Bsdf.Scattering = { .Model = content::scene_format::MaterialModel::Diffuse };
+    inoutVertex.Material.Bsdf.BaseColor = {1, 1, 1};
+    inoutVertex.Material.Bsdf.Metallic = 0;
     return rhi::RasterStatus::Ready;
 }
 // The light-vertex strategy at rough camera vertex `receiver`: a light subpath y0 -> y1 drawn from the light vertex
@@ -1550,8 +1676,35 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     {
         return rhi::RasterStatus::Failed;
     }
-    const math::Vector3 normal = material.ShadingNormalWorld;
-    const ReferenceBsdf& bsdf = material.Bsdf;
+    ReferenceScatteringVertex vertex
+    {
+        .TriangleIndex = instance.FirstTriangle + hit.Primitive,
+        .PositionWorld = point,
+        .ScatteringNormalWorld = scatteringNormal,
+        .ViewDirectionWorld = view,
+        .Material = material,
+    };
+    if (isBackFace == false && HasReferenceSubsurface(surface) == true)
+    {
+        bool isNull = false;
+        if (ScatterReferenceSubsurface(job, inoutInfo, path, instance, vertex, isNull) != rhi::RasterStatus::Ready)
+        {
+            return rhi::RasterStatus::Failed;
+        }
+        if (isNull == true)
+        {
+            return ValidContribution(path.Emission) == true && ValidContribution(path.Direct) == true &&
+                           ValidContribution(path.Indirect) == true
+                       ? rhi::RasterStatus::Ready
+                       : FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidRadiance);
+        }
+    }
+    const ReferenceTriangle& vertexTriangle = job.Scene.Triangles[vertex.TriangleIndex];
+    const math::Vector3 vertexPoint = vertex.PositionWorld;
+    const math::Vector3 vertexView = vertex.ViewDirectionWorld;
+    const math::Vector3 vertexScatteringNormal = vertex.ScatteringNormalWorld;
+    const math::Vector3 normal = vertex.Material.ShadingNormalWorld;
+    const ReferenceBsdf& bsdf = vertex.Material.Bsdf;
     const bool isSpecular = IsReferenceDielectric(bsdf.Scattering.Model);
     // ResampledProjectedSolidAngle keeps the receiver for this vertex's light sample and its continuation's BSDF-hit
     // density; Z-hat is computed once, on first use.
@@ -1559,13 +1712,13 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     ReferenceTargetTotal targetTotal;
     if (IsResampled(job) == true && isSpecular == false)
     {
-        frame = MakeReferenceReceiverFrame(point, normal, view, bsdf);
+        frame = MakeReferenceReceiverFrame(vertexPoint, normal, vertexView, bsdf);
     }
     // A delta lobe is zero in every light proposal's direction, so specular vertices skip next-event estimation.
     const ReferenceLightChoice lightChoice =
         isSpecular == true ? ReferenceLightChoice{} : SelectReferenceLight(job, path, lights);
-    const ReferenceIncidentLight proposal = SampleReferenceIncidentLight(job, path, lightChoice, point);
-    const float32 lightProbability = EvaluateSampledLightProbability(job, lightChoice, proposal, point, lights);
+    const ReferenceIncidentLight proposal = SampleReferenceIncidentLight(job, path, lightChoice, vertexPoint);
+    const float32 lightProbability = EvaluateSampledLightProbability(job, lightChoice, proposal, vertexPoint, lights);
     if (math::IsFinite(lightProbability) == false || lightProbability < 0 ||
         ValidContribution(proposal.Radiance) == false)
     {
@@ -1576,11 +1729,11 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
         const rhi::RasterStatus sampled = SampleResampledEmitter(job,
                                                                  inoutInfo,
                                                                  path,
-                                                                 triangle,
-                                                                 scatteringNormal,
+                                                                 vertexTriangle,
+                                                                 vertexScatteringNormal,
                                                                  bsdf,
                                                                  normal,
-                                                                 view,
+                                                                 vertexView,
                                                                  frame,
                                                                  lightChoice.SelectionPmf,
                                                                  targetTotal);
@@ -1591,16 +1744,18 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     }
     const ReferenceDirectReceiver receiver
     {
-        .TriangleIndex = instance.FirstTriangle + hit.Primitive,
-        .PositionWorld = point,
-        .ScatteringNormalWorld = scatteringNormal,
+        .TriangleIndex = vertex.TriangleIndex,
+        .PositionWorld = vertexPoint,
+        .ScatteringNormalWorld = vertexScatteringNormal,
         .ShadingNormalWorld = normal,
-        .ViewDirectionWorld = view,
+        .ViewDirectionWorld = vertexView,
+        .SubsurfaceViewWorld = vertex.SubsurfaceViewWorld,
     };
     if (isSpecular == false && job.DirectionalLightCount != 0)
     {
         const ReferenceLightChoice directionalChoice = SelectDirectionalLight(job, path);
-        const ReferenceIncidentLight directional = SampleReferenceIncidentLight(job, path, directionalChoice, point);
+        const ReferenceIncidentLight directional =
+            SampleReferenceIncidentLight(job, path, directionalChoice, vertexPoint);
         if (directionalChoice.Kind == ReferenceLightChoiceKind::Invalid ||
             ValidContribution(directional.Radiance) == false)
         {
@@ -1609,7 +1764,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
         const rhi::RasterStatus queued = QueueDirectContribution(job,
                                                                  inoutInfo,
                                                                  path,
-                                                                 triangle,
+                                                                 vertexTriangle,
                                                                  bsdf,
                                                                  receiver,
                                                                  directionalChoice,
@@ -1623,7 +1778,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     const rhi::RasterStatus queued = QueueDirectContribution(job,
                                                              inoutInfo,
                                                              path,
-                                                             triangle,
+                                                             vertexTriangle,
                                                              bsdf,
                                                              receiver,
                                                              lightChoice,
@@ -1641,7 +1796,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     ReferenceBsdfSample sample;
     if (SampleReferenceBsdf(bsdf,
                             normal,
-                            view,
+                            vertexView,
                             {ReferenceRandom(job, path, Dimension(job, path, BSDF_LOBE_SLOT)),
                              ReferenceRandom(job, path, Dimension(job, path, BSDF_FIRST_SLOT)),
                              ReferenceRandom(job, path, Dimension(job, path, BSDF_SECOND_SLOT))},
@@ -1651,7 +1806,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidBsdfSample);
     }
     // Transmission continues on the far side of the geometric surface; every other lobe stays on the viewer's.
-    const float32 side = math::Dot(scatteringNormal, sample.Direction);
+    const float32 side = math::Dot(vertexScatteringNormal, sample.Direction);
     const bool isTransmitted = sample.IsSpecular == true && math::Dot(normal, sample.Direction) < 0;
     if (sample.Accepted == false || (isTransmitted == true ? side >= 0 : side <= 0))
     {
@@ -1664,7 +1819,12 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     }
     else
     {
-        path.Throughput = math::Hadamard(path.Throughput, ProjectReferenceSpectrum(path, sample.Evaluation.Value)) *
+        math::Vector3 value = sample.Evaluation.Value;
+        if (vertex.SubsurfaceViewWorld != math::Vector3{})
+        {
+            value = value * ComputeReferenceSubsurfaceTransmission(vertex.SubsurfaceViewWorld, sample.Direction);
+        }
+        path.Throughput = math::Hadamard(path.Throughput, ProjectReferenceSpectrum(path, value)) *
                           (math::Dot(normal, sample.Direction) / sample.Evaluation.Pdf);
     }
     if (ValidContribution(path.Throughput) == false)
@@ -1675,7 +1835,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     {
         return rhi::RasterStatus::Ready;
     }
-    path.PreviousPoint = point;
+    path.PreviousPoint = vertexPoint;
     path.PreviousPdf = sample.MisPdf;
     path.IsPreviousSpecular = sample.IsSpecular;
     path.PreviousReceiver = frame;
@@ -1692,7 +1852,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
         }
         path.Throughput = path.Throughput / survival;
     }
-    const auto origin = Offset(point, triangle, sample.Direction);
+    const math::Vector3 origin = Offset(vertexPoint, vertexTriangle, sample.Direction);
     if (math::IsFinite(origin) == false)
     {
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidRayOrigin);
@@ -1706,7 +1866,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                                  GetReferenceDielectricIndex(bsdf),
                                  bsdf.IsViewerInside,
                                  isTransmitted == false,
-                                 point);
+                                 vertexPoint);
         }
         else
         {

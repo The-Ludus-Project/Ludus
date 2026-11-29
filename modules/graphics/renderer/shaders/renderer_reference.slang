@@ -119,6 +119,7 @@ static const uint BSDF_SECOND_SLOT = 5;
 static const uint ROULETTE_SLOT = 6;
 static const uint EMITTER_SLOT = LUDUS_PATH_RANDOM_EMITTER_SLOT;
 static const uint LTC_FIRST_SLOT = LUDUS_REFERENCE_LTC_FIRST_SLOT;
+static const float SUBSURFACE_EVENT_PROBABILITY = LUDUS_REFERENCE_SUBSURFACE_EVENT_PROBABILITY;
 
 float4 SceneValue(uint index)
 {
@@ -338,6 +339,7 @@ bool IsOpaque(uint instance, float2 uv, float vertexAlpha)
 // The node walk and watertight triangle test are shared with render-graph ComputeBvh passes.
 #include "ray_bvh_traversal.slang"
 #include "reference_medium.slang"
+#include "reference_subsurface.slang"
 struct Ray
 {
     float3 OriginWorld;
@@ -847,6 +849,10 @@ struct Bsdf
     float CoatingEta;
     float CoatingThickness;
     bool IsViewerInside;
+    // A skin exit point's white Lambertian lobe: the entry point's view direction rotated into the exit's frame
+    // (TransportSubsurfaceView), whose Fresnel transmission with the light direction scales the lobe
+    // (ComputeSubsurfaceTransmission). Zero for every other surface.
+    float3 SubsurfaceViewWorld;
 };
 MaterialProgramInputs MakeMaterialProgramInputs(Bsdf bsdf)
 {
@@ -941,7 +947,12 @@ float4 EvaluateBsdf(Bsdf bsdf, float3 normalWorld, float3 viewWorld, float3 ligh
                                        lightWorld);
     bool isMix = bsdf.Model == MaterialModel::DiffuseConductorMix;
     if (bsdf.Model == MaterialModel::Diffuse || (isMix == true && bsdf.Metallic == 0))
-        return float4(bsdf.BaseColor / PI, nl / PI);
+    {
+        float3 diffuse = bsdf.BaseColor / PI;
+        if (any(bsdf.SubsurfaceViewWorld != 0) == true)
+            diffuse *= ComputeSubsurfaceTransmission(bsdf.SubsurfaceViewWorld, lightWorld);
+        return float4(diffuse, nl / PI);
+    }
     float3 halfWorld = NormalizeOrZero(viewWorld + lightWorld);
     float vh = clamp(dot(viewWorld, halfWorld), 0, 1);
     float alpha = ComputeMaterialAlpha(bsdf.Model, bsdf.Roughness, bsdf.Alpha);
@@ -2150,6 +2161,7 @@ bool TryPrepareSurface(inout PathSample inoutPath,
         normalWorld = -normalWorld;
     // A dielectric's medium lies behind its oriented front side; viewed from the back, the ray is inside.
     bsdf.IsViewerInside = isBackFace;
+    bsdf.SubsurfaceViewWorld = 0;
     outNormalWorld = normalWorld;
     outBsdf = bsdf;
     return true;
@@ -2685,6 +2697,91 @@ PathSample TracePath(uint pixel, uint sample)
         if (TryPrepareSurface(path, depth, triangle, u, v, geometricNormalWorld, isBackFace, normalWorld, bsdf) ==
             false)
             return path;
+        // ScatterReferenceSubsurface (reference_path.cpp): a front-facing positive-distance skin hit scatters below its
+        // surface to an exit point of its region with probability SUBSURFACE_EVENT_PROBABILITY, which then lights and
+        // continues the path at this depth; otherwise its surface lobes keep only the zero-distance channels' diffuse.
+        float3 subsurfaceDistanceWorld = GetSubsurfaceDistanceWorld(instance);
+        if (isBackFace == false && any(subsurfaceDistanceWorld > 0) == true)
+        {
+            uint subsurfaceDimension =
+                LUDUS_REFERENCE_SUBSURFACE_FIRST_DIMENSION + LUDUS_REFERENCE_SUBSURFACE_DIMENSIONS * depth;
+            if (RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_EVENT_SLOT) >=
+                SUBSURFACE_EVENT_PROBABILITY)
+            {
+                throughput /= 1 - SUBSURFACE_EVENT_PROBABILITY;
+                bsdf.BaseColor = float3(subsurfaceDistanceWorld.x > 0 ? 0 : bsdf.BaseColor.x,
+                                        subsurfaceDistanceWorld.y > 0 ? 0 : bsdf.BaseColor.y,
+                                        subsurfaceDistanceWorld.z > 0 ? 0 : bsdf.BaseColor.z);
+            }
+            else
+            {
+                throughput /= SUBSURFACE_EVENT_PROBABILITY;
+                float4 drawsA =
+                    float4(RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_AXIS_SLOT),
+                           RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_CHANNEL_SLOT),
+                           RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_COMPONENT_SLOT),
+                           RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_RADIUS_SLOT));
+                float2 drawsB =
+                    float2(RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_ANGLE_SLOT),
+                           RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_HIT_SLOT));
+                SubsurfaceExit subsurfaceExit = SampleSubsurfaceExit(triangle,
+                                                                     positionWorld,
+                                                                     scatteringNormalWorld,
+                                                                     subsurfaceDistanceWorld,
+                                                                     bsdf.BaseColor,
+                                                                     drawsA,
+                                                                     drawsB);
+                if (subsurfaceExit.Outcome == SUBSURFACE_CAPACITY_EXCEEDED)
+                {
+                    path.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
+                    MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_TRAVERSAL_CAPACITY_EXCEEDED);
+                    return path;
+                }
+                if (subsurfaceExit.Outcome == SUBSURFACE_INVALID)
+                {
+                    MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_INVALID_BSDF_SAMPLE);
+                    return path;
+                }
+                if (subsurfaceExit.Outcome == SUBSURFACE_NULL)
+                {
+                    path.Status |= LUDUS_REFERENCE_NULL_FLAG;
+                    if (HasValidTransport(path) == false)
+                        MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RADIANCE);
+                    return path;
+                }
+                throughput *= subsurfaceExit.Weight;
+                if (IsValidContribution(throughput) == false)
+                {
+                    MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_INVALID_THROUGHPUT);
+                    return path;
+                }
+                float3 entryViewWorld = viewWorld;
+                float3 entryNormalWorld = scatteringNormalWorld;
+                triangle = subsurfaceExit.Triangle;
+                positionWorld = subsurfaceExit.PositionWorld;
+                geometricNormalWorld = GetOrientedGeometricNormalWorld(triangle,
+                                                                       subsurfaceExit.Barycentric.x,
+                                                                       subsurfaceExit.Barycentric.y);
+                scatteringNormalWorld = geometricNormalWorld;
+                if (TryPrepareSurface(path,
+                                      depth,
+                                      triangle,
+                                      subsurfaceExit.Barycentric.x,
+                                      subsurfaceExit.Barycentric.y,
+                                      geometricNormalWorld,
+                                      false,
+                                      normalWorld,
+                                      bsdf) == false)
+                    return path;
+                // The white Lambertian lobe ignores the view; its own normal keeps the lobe's view test satisfied.
+                viewWorld = normalWorld;
+                bsdf.Model = MaterialModel::Diffuse;
+                bsdf.BaseColor = 1;
+                bsdf.Metallic = 0;
+                bsdf.SubsurfaceViewWorld =
+                    TransportSubsurfaceView(entryViewWorld, entryNormalWorld, geometricNormalWorld);
+            }
+        }
         bool isSpecular = IsDielectricModel(bsdf.Model);
         ReferenceReceiverFrame frame = previousFrame;
         TargetTotal targetTotal = MakeTargetTotal();

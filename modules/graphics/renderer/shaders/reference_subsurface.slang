@@ -1,0 +1,306 @@
+// GPU twin of reference_subsurface.cpp: subsurface scattering of positive-distance Skin materials in the RT1 reference
+// kernels. Every function repeats the CPU oracle's binary32 operations in the same order (the oracle evaluates exp and
+// log in binary64 and rounds); renderer-systems.md, "Reference skin subsurface scattering", declares the integral.
+// Thanks to Per H. Christensen and Brent Burley, "Approximate Reflectance Profiles for Efficient Subsurface
+// Scattering", Pixar Technical Memo 15-04 (2015), https://www.seanet.com/~myandper/abstract/memo1504.htm, sections
+// 2-4, for the normalized diffusion profile; to Alan King, Christopher Kulla, Alejandro Conty and Marcos Fajardo,
+// "BSSRDF Importance Sampling", SIGGRAPH 2013 Talks, article 48, https://doi.org/10.1145/2504459.2504520, for probing
+// along three axes combined by multiple importance sampling; and to Matt Pharr, Wenzel Jakob and Greg Humphreys,
+// "Physically Based Rendering", 3rd edition, section 15.4,
+// https://pbr-book.org/3ed-2018/Light_Transport_II_Volume_Rendering/Sampling_Subsurface_Reflection_Functions, for the
+// probe chord and its area density. reference_subsurface.cpp records Ludus's departures.
+//
+// The including kernel supplies SceneValue, the Parameters fields BoundsMinimumWorld (w: one-based subsurface block
+// start), Options (z: instance count bits), Offsets and Counts, and the walk of ray_bvh_traversal.slang.
+
+static const float SUBSURFACE_RADIUS_SCALE = LUDUS_REFERENCE_SUBSURFACE_RADIUS_SCALE;
+static const float SUBSURFACE_NEAR_WEIGHT = LUDUS_REFERENCE_SUBSURFACE_NEAR_WEIGHT;
+static const float SUBSURFACE_NEAR_CAPTURED = LUDUS_REFERENCE_SUBSURFACE_NEAR_CAPTURED;
+static const float SUBSURFACE_FAR_CAPTURED = LUDUS_REFERENCE_SUBSURFACE_FAR_CAPTURED;
+static const float SUBSURFACE_NORMAL_AXIS_PROBABILITY = LUDUS_REFERENCE_SUBSURFACE_NORMAL_AXIS_PROBABILITY;
+static const float SUBSURFACE_TANGENT_AXIS_PROBABILITY = LUDUS_REFERENCE_SUBSURFACE_TANGENT_AXIS_PROBABILITY;
+// Ratio of the far component's decay length to the scattering distance, and the profile's 8 pi d r denominator.
+static const float SUBSURFACE_FAR_DISTANCE_SCALE = 3;
+static const float SUBSURFACE_PROFILE_DENOMINATOR_SCALE = 8;
+static const float SUBSURFACE_DIELECTRIC_REFLECTANCE = .04;
+static const float SUBSURFACE_BASIS_POLE_COSINE = .999;
+static const uint SUBSURFACE_AXES = 3;
+// VisitSubsurfaceHits' stop index when it only counts.
+static const uint SUBSURFACE_COUNT_ONLY = 0xffffffff;
+
+/// SubsurfaceExit.Outcome, ReferenceSubsurfaceOutcome's values.
+static const uint SUBSURFACE_EXIT = 0;
+static const uint SUBSURFACE_NULL = 1;
+static const uint SUBSURFACE_CAPACITY_EXCEEDED = 2;
+static const uint SUBSURFACE_INVALID = 3;
+
+/// ReferenceSubsurfaceExit: the outcome, the exit triangle and barycentrics, its position and the weight.
+struct SubsurfaceExit
+{
+    uint Outcome;
+    uint Triangle;
+    float2 Barycentric;
+    float3 PositionWorld;
+    float3 Weight;
+};
+
+uint GetSubsurfaceBlock()
+{
+    return asuint(BoundsMinimumWorld.w);
+}
+/// The scattering distance of `instance` in world metres; zero for any instance without subsurface transport.
+float3 GetSubsurfaceDistanceWorld(uint instance)
+{
+    uint block = GetSubsurfaceBlock();
+    return block == 0 ? float3(0) : SceneValue(block - 1 + instance).xyz;
+}
+uint GetSubsurfaceRegion(uint triangle)
+{
+    uint block = GetSubsurfaceBlock();
+    if (block == 0)
+        return LUDUS_REFERENCE_SUBSURFACE_NO_REGION;
+    uint word = block - 1 + asuint(Options.z) + triangle / LUDUS_REFERENCE_SUBSURFACE_REGIONS_PER_WORD;
+    return asuint(SceneValue(word)[triangle % LUDUS_REFERENCE_SUBSURFACE_REGIONS_PER_WORD]);
+}
+float GetSubsurfaceCapturedEnergy()
+{
+    return SUBSURFACE_NEAR_WEIGHT * SUBSURFACE_NEAR_CAPTURED + (1 - SUBSURFACE_NEAR_WEIGHT) * SUBSURFACE_FAR_CAPTURED;
+}
+float EvaluateSubsurfaceChannelProfile(float distanceWorld, float radiusWorld)
+{
+    if (distanceWorld <= 0 || radiusWorld <= 0 || radiusWorld >= SUBSURFACE_RADIUS_SCALE * distanceWorld)
+        return 0;
+    return (exp(-radiusWorld / distanceWorld) + exp(-radiusWorld / (SUBSURFACE_FAR_DISTANCE_SCALE * distanceWorld))) /
+           (SUBSURFACE_PROFILE_DENOMINATOR_SCALE * PI * distanceWorld * radiusWorld * GetSubsurfaceCapturedEnergy());
+}
+/// EvaluateReferenceSubsurfaceProfile: each channel's truncated, renormalized profile per square world metre.
+float3 EvaluateSubsurfaceProfile(float3 distanceWorld, float radiusWorld)
+{
+    return float3(EvaluateSubsurfaceChannelProfile(distanceWorld.x, radiusWorld),
+                  EvaluateSubsurfaceChannelProfile(distanceWorld.y, radiusWorld),
+                  EvaluateSubsurfaceChannelProfile(distanceWorld.z, radiusWorld));
+}
+/// Visit the region's hits of the probe ray over [0, MaximumDistanceWorld] in the near-child-first order of TraceBvh,
+/// without its closest-hit culling. Returns the hits visited; stops at hit number stopIndex (zero-based), writing it.
+uint VisitSubsurfaceHits(BvhRay ray, uint region, uint stopIndex, out BvhHit outHit)
+{
+    outHit.Triangle = LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
+    outHit.DistanceWorld = 0;
+    outHit.Barycentric = 0;
+    outHit.HasExceededStack = false;
+    uint visited = 0;
+    if (Counts.y == 0 || ray.MaximumDistanceWorld <= 0)
+        return visited;
+    uint stack[LUDUS_REFERENCE_STACK_SIZE];
+    stack[0] = 0;
+    uint pending = 1;
+    while (pending != 0)
+    {
+        --pending;
+        BvhNode node = LoadBvhNode(stack[pending]);
+        if (IntersectBvhBox(ray, node.MinimumWorld, node.MaximumWorld, ray.MaximumDistanceWorld) == false)
+            continue;
+        if (node.Count == 0)
+        {
+            if (pending > BVH_MAXIMUM_PENDING)
+            {
+                outHit.HasExceededStack = true;
+                return visited;
+            }
+            bool isReversed = ray.DirectionWorld[node.SplitAxis] < 0;
+            stack[pending] = isReversed == true ? node.Left : node.Right;
+            stack[pending + 1] = isReversed == true ? node.Right : node.Left;
+            pending += 2;
+            continue;
+        }
+        for (uint slot = node.First; slot < node.First + node.Count; ++slot)
+        {
+            uint triangle = GetBvhLeafTriangle(slot);
+            float distanceWorld;
+            float2 barycentric;
+            if (GetSubsurfaceRegion(triangle) != region ||
+                IntersectBvhTriangle(triangle, ray, ray.MaximumDistanceWorld, distanceWorld, barycentric) == false)
+                continue;
+            if (visited == stopIndex)
+            {
+                outHit.Triangle = triangle;
+                outHit.DistanceWorld = distanceWorld;
+                outHit.Barycentric = barycentric;
+                return visited;
+            }
+            ++visited;
+        }
+    }
+    return visited;
+}
+/// MakeChord: the chord of the truncation sphere about entryWorld parallel to `axisWorld` through the point at
+/// radial offset `radialWorld`, traced against the axis.
+BvhRay MakeSubsurfaceChord(float3 entryWorld, float3 radialWorld, float3 axisWorld, float sphereRadiusWorld)
+{
+    float radiusSquared = dot(radialWorld, radialWorld);
+    float halfLength = sqrt(max(0, sphereRadiusWorld * sphereRadiusWorld - radiusSquared));
+    BvhRay ray;
+    ray.OriginWorld = entryWorld + radialWorld + axisWorld * halfLength;
+    ray.DirectionWorld = -axisWorld;
+    ray.MinimumDistanceWorld = 0;
+    ray.MaximumDistanceWorld = 2 * halfLength;
+    return ray;
+}
+float3 GetSubsurfaceAxis(float3 normalWorld, uint axis)
+{
+    float3 tangentWorld = NormalizeOrZero(
+        cross(abs(normalWorld.z) < SUBSURFACE_BASIS_POLE_COSINE ? float3(0, 0, 1) : float3(0, 1, 0), normalWorld));
+    return axis == 0 ? normalWorld : (axis == 1 ? tangentWorld : cross(normalWorld, tangentWorld));
+}
+/// SampleReferenceSubsurfaceExit. randomsA holds the axis, channel, component and radius values, randomsB the angle
+/// and hit values. The probe frame's normal is the entry's oriented geometric normal; albedo is the entry's base
+/// colour.
+SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle,
+                                    float3 entryWorld,
+                                    float3 entryNormalWorld,
+                                    float3 distanceWorld,
+                                    float3 albedo,
+                                    float4 randomsA,
+                                    float2 randomsB)
+{
+    SubsurfaceExit result;
+    result.Outcome = SUBSURFACE_NULL;
+    result.Triangle = LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
+    result.Barycentric = 0;
+    result.PositionWorld = 0;
+    result.Weight = 0;
+    uint region = GetSubsurfaceRegion(entryTriangle);
+    uint channels = (distanceWorld.x > 0 ? 1 : 0) + (distanceWorld.y > 0 ? 1 : 0) + (distanceWorld.z > 0 ? 1 : 0);
+    if (region == LUDUS_REFERENCE_SUBSURFACE_NO_REGION || channels == 0 || IsFiniteBits(entryWorld) == false ||
+        IsFiniteBits(entryNormalWorld) == false || IsFiniteBits(distanceWorld) == false ||
+        IsFiniteBits(albedo) == false)
+    {
+        result.Outcome = SUBSURFACE_INVALID;
+        return result;
+    }
+    uint axis = randomsA.x < SUBSURFACE_NORMAL_AXIS_PROBABILITY
+                    ? 0
+                    : (randomsA.x < SUBSURFACE_NORMAL_AXIS_PROBABILITY + SUBSURFACE_TANGENT_AXIS_PROBABILITY ? 1 : 2);
+    float3 firstWorld = GetSubsurfaceAxis(entryNormalWorld, (axis + 1) % SUBSURFACE_AXES);
+    float3 secondWorld = GetSubsurfaceAxis(entryNormalWorld, (axis + 2) % SUBSURFACE_AXES);
+    uint selected = min(uint(randomsA.y * float(channels)), channels - 1);
+    float channelDistanceWorld = 0;
+    uint seen = 0;
+    for (uint channel = 0; channel < 3; ++channel)
+    {
+        float value = distanceWorld[channel];
+        if (value > 0)
+        {
+            if (seen == selected)
+                channelDistanceWorld = value;
+            ++seen;
+        }
+    }
+    float nearProbability = SUBSURFACE_NEAR_WEIGHT * SUBSURFACE_NEAR_CAPTURED / GetSubsurfaceCapturedEnergy();
+    bool isNear = randomsA.z < nearProbability;
+    float decayWorld = isNear == true ? channelDistanceWorld : SUBSURFACE_FAR_DISTANCE_SCALE * channelDistanceWorld;
+    float captured = isNear == true ? SUBSURFACE_NEAR_CAPTURED : SUBSURFACE_FAR_CAPTURED;
+    float radiusWorld = -decayWorld * log(1 - randomsA.w * captured);
+    float angle = 2 * PI * randomsB.x;
+    float sphereRadiusWorld = SUBSURFACE_RADIUS_SCALE * max(max(distanceWorld.x, distanceWorld.y), distanceWorld.z);
+    float3 radialWorld = (firstWorld * cos(angle) + secondWorld * sin(angle)) * radiusWorld;
+    BvhRay probe =
+        MakeSubsurfaceChord(entryWorld, radialWorld, GetSubsurfaceAxis(entryNormalWorld, axis), sphereRadiusWorld);
+    BvhHit hit;
+    uint count = VisitSubsurfaceHits(probe, region, SUBSURFACE_COUNT_ONLY, hit);
+    if (hit.HasExceededStack == true)
+    {
+        result.Outcome = SUBSURFACE_CAPACITY_EXCEEDED;
+        return result;
+    }
+    if (count == 0)
+        return result;
+    uint chosen = min(uint(randomsB.y * float(count)), count - 1);
+    VisitSubsurfaceHits(probe, region, chosen, hit);
+    if (hit.HasExceededStack == true || hit.Triangle == LUDUS_GPU_PREVIEW_INVALID_TRIANGLE)
+    {
+        result.Outcome = hit.HasExceededStack == true ? SUBSURFACE_CAPACITY_EXCEEDED : SUBSURFACE_INVALID;
+        return result;
+    }
+    result.Triangle = hit.Triangle;
+    result.Barycentric = hit.Barycentric;
+    float u = hit.Barycentric.x;
+    float v = hit.Barycentric.y;
+    result.PositionWorld = SceneValue(hit.Triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS).xyz * (1 - u - v) +
+                           SceneValue(hit.Triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 1).xyz * u +
+                           SceneValue(hit.Triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 2).xyz * v;
+    float3 exitNormalWorld =
+        SceneValue(hit.Triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + LUDUS_GPU_PREVIEW_GEOMETRIC_NORMAL_WORD).xyz;
+    float3 offsetWorld = result.PositionWorld - entryWorld;
+    float density = 0;
+    for (uint other = 0; other < SUBSURFACE_AXES; ++other)
+    {
+        float3 axisWorld = GetSubsurfaceAxis(entryNormalWorld, other);
+        float cosine = abs(dot(exitNormalWorld, axisWorld));
+        if (cosine == 0)
+            continue;
+        float3 otherRadialWorld = offsetWorld - axisWorld * dot(offsetWorld, axisWorld);
+        float3 profile = EvaluateSubsurfaceProfile(distanceWorld, length(otherRadialWorld));
+        float channelDensity = (profile.x + profile.y + profile.z) / float(channels);
+        if (channelDensity <= 0)
+            continue;
+        uint otherCount = count;
+        if (other != axis)
+        {
+            BvhHit counted;
+            otherCount =
+                VisitSubsurfaceHits(MakeSubsurfaceChord(entryWorld, otherRadialWorld, axisWorld, sphereRadiusWorld),
+                                    region,
+                                    SUBSURFACE_COUNT_ONLY,
+                                    counted);
+            if (counted.HasExceededStack == true)
+            {
+                result.Outcome = SUBSURFACE_CAPACITY_EXCEEDED;
+                return result;
+            }
+        }
+        if (otherCount != 0)
+            density += (other == 0 ? SUBSURFACE_NORMAL_AXIS_PROBABILITY : SUBSURFACE_TANGENT_AXIS_PROBABILITY) *
+                       cosine * channelDensity / float(otherCount);
+    }
+    float3 profile = EvaluateSubsurfaceProfile(distanceWorld, length(offsetWorld));
+    if (IsFiniteBits(density) == false || IsFiniteBits(profile) == false)
+    {
+        result.Outcome = SUBSURFACE_INVALID;
+        return result;
+    }
+    if (density <= 0)
+        return result;
+    result.Weight = albedo * profile / density;
+    if (IsFiniteBits(result.Weight) == false)
+    {
+        result.Outcome = SUBSURFACE_INVALID;
+        return result;
+    }
+    result.Outcome = any(result.Weight > 0) == true ? SUBSURFACE_EXIT : SUBSURFACE_NULL;
+    return result;
+}
+/// TransportReferenceSubsurfaceView: the entry view rotated into the exit's frame.
+float3 TransportSubsurfaceView(float3 entryViewWorld, float3 entryNormalWorld, float3 exitNormalWorld)
+{
+    float cosine = dot(entryNormalWorld, exitNormalWorld);
+    if (1 + cosine <= LUDUS_REFERENCE_SUBSURFACE_OPPOSED_NORMAL_TOLERANCE)
+    {
+        float3 tangentWorld = GetSubsurfaceAxis(entryNormalWorld, 1);
+        return tangentWorld * (2 * dot(tangentWorld, entryViewWorld)) - entryViewWorld;
+    }
+    float3 axisWorld = cross(entryNormalWorld, exitNormalWorld);
+    return entryViewWorld * cosine + cross(axisWorld, entryViewWorld) +
+           axisWorld * (dot(axisWorld, entryViewWorld) / (1 + cosine));
+}
+/// ComputeReferenceSubsurfaceTransmission: 1 - F of the metallic/roughness dielectric at the half vector of the entry
+/// view and the exit light directions.
+float ComputeSubsurfaceTransmission(float3 entryViewWorld, float3 lightWorld)
+{
+    float3 halfWorld = NormalizeOrZero(entryViewWorld + lightWorld);
+    float oneMinus = 1 - clamp(dot(entryViewWorld, halfWorld), 0, 1);
+    float square = oneMinus * oneMinus;
+    float fresnel =
+        SUBSURFACE_DIELECTRIC_REFLECTANCE + (1 - SUBSURFACE_DIELECTRIC_REFLECTANCE) * (square * square * oneMinus);
+    return 1 - fresnel;
+}
