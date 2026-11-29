@@ -289,6 +289,9 @@ struct RenderScene final
                                    RenderScene& outScene,
                                    QString& outError,
                                    bool shouldComposeLighting = true);
+    /// Derive a private capture scene omitting one mesh instance by editor ID. Geometry and material bindings
+    /// for the other objects and the original World are preserved. Failure leaves outScene unchanged.
+    [[nodiscard]] bool TryExcludeCaptureObject(const QString& objectId, RenderScene& outScene, QString& outError) const;
     /// Copy the atmosphere with preview light switches applied.
     [[nodiscard]] graphics::renderer::AtmosphereDescription GetAtmosphereForView() const noexcept;
     /// Apply one Earth instant to this detached render snapshot. Failure preserves the snapshot.

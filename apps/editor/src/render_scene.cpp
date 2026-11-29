@@ -1774,6 +1774,75 @@ bool TryTraceRenderSceneRay(const RenderScene& scene, const math::Ray3& rayWorld
     }
     return hasHit;
 }
+bool RenderScene::TryExcludeCaptureObject(const QString& objectId, RenderScene& outScene, QString& outError) const
+{
+    qsizetype objectIndex = -1;
+    for (qsizetype index = 0; index < Objects.size(); ++index)
+    {
+        if (Objects[index].Id == objectId)
+        {
+            if (objectIndex >= 0)
+            {
+                outError =
+                    QStringLiteral("This selection matches more than one mesh instance. Pick a single mesh to omit.");
+                return false;
+            }
+            objectIndex = index;
+        }
+    }
+    if (objectId.isEmpty() == true || objectIndex < 0)
+    {
+        outError = QStringLiteral("The selected mesh is no longer in this World. Pick it again in the viewport.");
+        return false;
+    }
+    RenderScene candidate = *this;
+    if (Definition != nullptr)
+    {
+        if (Definition->Objects.GetSize() != static_cast<usize>(Objects.size()) ||
+            Definition->Textures.GetSize() != static_cast<usize>(Textures.size()))
+        {
+            outError = QStringLiteral(
+                "The selected mesh could not be matched to the render snapshot. Recook the World and pick it again.");
+            return false;
+        }
+        SharedPtr<resources::SceneDefinition> definition;
+        if (TryMakeShared<resources::SceneDefinition>(GetSystemAllocationDomain(), definition) != OwnershipStatus::Ok ||
+            Definition->TryCopyTo(*definition) != resources::Status::Ok)
+        {
+            outError = QStringLiteral(
+                "Could not allocate the capture without the mesh. Close other Worlds or load captures from disk.");
+            return false;
+        }
+        const uint64 excludedSource = definition->Objects[static_cast<usize>(objectIndex)].SourceId;
+        definition->Objects.RemoveAt(static_cast<usize>(objectIndex));
+        candidate.GiProbeReceiverIds.removeAll(excludedSource);
+        for (qsizetype index = 0; index < candidate.Textures.size(); ++index)
+        {
+            const resources::SceneTexture& texture = definition->Textures[static_cast<usize>(index)];
+            candidate.Textures[index].Pixels = QImage(texture.Pixels.GetData(),
+                                                      static_cast<int32>(texture.Width),
+                                                      static_cast<int32>(texture.Height),
+                                                      QImage::Format_RGBA8888);
+            if (candidate.Textures[index].Pixels.isNull() == true)
+            {
+                outError = QStringLiteral(
+                    "Could not retain the capture textures. Close other Worlds or load captures from disk.");
+                return false;
+            }
+        }
+        candidate.Definition = Move(definition);
+    }
+    candidate.Objects.removeAt(objectIndex);
+    candidate.StaticColliderEntityIds.remove(objectId);
+    QCryptographicHash identity(QCryptographicHash::Sha256);
+    identity.addData(Identity);
+    identity.addData(QByteArrayLiteral("capture-without-object"));
+    identity.addData(objectId.toUtf8());
+    candidate.Identity = identity.result();
+    outScene = Move(candidate);
+    return true;
+}
+
 rr::AtmosphereDescription RenderScene::GetAtmosphereForView() const noexcept
 {
     rr::AtmosphereDescription atmosphere = Atmosphere;

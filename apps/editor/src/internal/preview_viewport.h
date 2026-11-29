@@ -198,6 +198,10 @@ public:
     /// Live shader status shown below the statistics (reload notices and errors); empty when none.
     /// While flying, a wheel change shows the fly speed there for FLY_SPEED_STATUS_MILLISECONDS.
     [[nodiscard]] QString GetShaderStatusText() const;
+    /// Wait for a click on an XY receiver in this viewport. Escape cancels without changing the receiver.
+    [[nodiscard]] bool BeginReceiverPick(QString& outError);
+    /// Wait for a click on one mask mesh instance. Escape cancels without selecting a mask.
+    [[nodiscard]] bool BeginMaskPick(QString& outError);
     /// Time the fly speed readout stays in the status overlay after the last wheel change, in milliseconds.
     static constexpr foundation::int32 FLY_SPEED_STATUS_MILLISECONDS = 1500;
     /// Live shader controller behind the toolbar's "Live shaders" toggle; null in the browser
@@ -212,6 +216,13 @@ public:
     [[nodiscard]] static ViewportPresentation GetPresentation() noexcept;
 
 Q_SIGNALS:
+    /// Ends a receiver pick. The selected mesh name and face coordinate are meaningful when error is empty.
+    void ReceiverPickFinished(foundation::float32 zWorld, const QString& name, const QString& error);
+    /// Ends a mask pick. Object identity and name are meaningful when error is empty.
+    void MaskPickFinished(const QString& objectId,
+                          const QString& name,
+                          const QByteArray& worldIdentity,
+                          const QString& error);
     /// Right click on the edit surface or a keyboard context request. Entity ID is empty on the background.
     void WorldContextMenuRequested(const QPoint& positionGlobal, const QString& entityId);
     /// @brief A new image reached this viewport's own presentation and PresentedFrames() advanced by one.
@@ -263,6 +274,16 @@ private:
     void updateGpuSelectionOutline();
     [[nodiscard]] QRectF getInteractionFrame() const;
     [[nodiscard]] QPointF getInteractionPosition(QPointF globalPosition) const;
+    enum class PowerPickTarget : foundation::uint8
+    {
+        Receiver,
+        Mask
+    };
+    [[nodiscard]] bool beginPowerPick(PowerPickTarget target, QString& outError);
+    [[nodiscard]] bool tryPickPowerInput(QPointF globalPosition);
+    [[nodiscard]] bool isPickingPowerInput() const noexcept;
+    void
+    finishPowerPick(foundation::float32 zWorld, const QString& objectId, const QString& name, const QString& error);
     /// Snap the camera to the axis view of the orientation handle under globalPosition. False when the
     /// widget is hidden or the point misses every handle.
     [[nodiscard]] bool tryPickOrientationWidget(QPointF globalPosition);

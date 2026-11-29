@@ -2,22 +2,39 @@
 
 #include "design_tokens.h"
 #include "internal/captured_image_view.h"
+#include "internal/preview_viewport.h"
+#include "internal/reference_capture_window.h"
 #include "internal/viewport_reference_capture.h"
 
 #include <ludus/content/render_graph_format/capture.h>
+#include <ludus/foundation/base/assert.hpp>
+#include <ludus/foundation/base/compiler.h>
+#include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 
+#include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QFrame>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QSharedPointer>
+#include <QSignalBlocker>
+#include <QSizePolicy>
+#include <QTabWidget>
+#include <QTemporaryDir>
+#include <QTextBrowser>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 #include <QtEndian>
@@ -49,8 +66,6 @@ constexpr usize MAXIMUM_FILE_BYTES = format::CAPTURE_HEADER_BYTES + usize{MAXIMU
 constexpr float64 MAXIMUM_RECEIVER_DISTANCE_METRES = 2'000'000;
 constexpr float64 PERCENT_SCALE = 100;
 constexpr int32 PERCENT_DECIMALS = 3;
-constexpr int32 RECEIVER_DECIMALS = 6;
-constexpr float64 DEFAULT_EXPECTED_PERCENT = 50;
 constexpr int32 MAXIMUM_DISPLAY_CHANNEL = 255;
 constexpr int32 TINT_SECONDARY_DIVISOR = 3;
 constexpr float64 RECEIVER_BORDER_FRACTION = 0.05;
@@ -62,18 +77,64 @@ constexpr float64 DEFAULT_SLIT_HEIGHT_METRES = 0.05;
 constexpr float64 DEFAULT_SLIT_SEPARATION_METRES = 0.02;
 constexpr int32 BEAM_DECIMALS = 9;
 constexpr float64 MAXIMUM_SOURCE_POWER_WATTS = 1e9;
-
+constexpr int32 DIFFRACTION_FORM_MAXIMUM_WIDTH = 720;
+constexpr int32 DIFFRACTION_SETTING_LABEL_WIDTH = 192;
+constexpr int32 GUIDE_WINDOW_WIDTH = 520;
+constexpr int32 GUIDE_WINDOW_HEIGHT = 600;
+constexpr int32 RECEIVER_PICK_DIGITS = 9;
 enum class PowerModel : uint8
 {
+    MeasureTransmission,
     ManualTransmission,
     KnifeEdge,
     SingleSlit,
     DoubleSlit,
 };
 
+enum class PowerChannel : uint8
+{
+    Red,
+    Green,
+    Blue,
+    RgbTotal,
+};
+
+QString GetPowerChannelName(PowerChannel channel)
+{
+    switch (channel)
+    {
+        case PowerChannel::Red:
+            return QStringLiteral("Red");
+        case PowerChannel::Green:
+            return QStringLiteral("Green");
+        case PowerChannel::Blue:
+            return QStringLiteral("Blue");
+        case PowerChannel::RgbTotal:
+            return QStringLiteral("RGB total");
+    }
+    return {};
+}
+
+bool IsGaussianModel(PowerModel model) noexcept
+{
+    return model != PowerModel::MeasureTransmission && model != PowerModel::ManualTransmission;
+}
+
+bool TryReadNumber(const QLineEdit& field, float64 minimum, float64 maximum, float64& outValue)
+{
+    bool isNumber = false;
+    const float64 value = field.text().toDouble(&isNumber);
+    if (isNumber == false || std::isfinite(value) == false || value < minimum || value > maximum)
+    {
+        return false;
+    }
+    outValue = value;
+    return true;
+}
+
 struct GaussianFixture final
 {
-    PowerModel Model = PowerModel::ManualTransmission;
+    PowerModel Model = PowerModel::MeasureTransmission;
     float64 MaskRadiusMetres = 0;
     float64 ReceiverRadiusMetres = 0;
     float64 SlitWidthMetres = 0;
@@ -112,6 +173,26 @@ struct RawPowerCapture final
         outValue = static_cast<float64>(value);
         return true;
     }
+
+    [[nodiscard]] bool ReadPower(usize pixel, PowerChannel channel, float64& outValue) const noexcept
+    {
+        if (channel != PowerChannel::RgbTotal)
+        {
+            return ReadChannel(pixel, static_cast<usize>(channel), outValue);
+        }
+        float64 total = 0;
+        for (usize component = 0; component < RADIANCE_CHANNELS; ++component)
+        {
+            float64 value = 0;
+            if (ReadChannel(pixel, component, value) == false)
+            {
+                return false;
+            }
+            total += value;
+        }
+        outValue = total;
+        return true;
+    }
 };
 
 bool ReadCapture(const QString& path, RawPowerCapture& outCapture, QString& outError)
@@ -123,7 +204,14 @@ bool ReadCapture(const QString& path, RawPowerCapture& outCapture, QString& outE
         return false;
     }
     const qint64 size = file.size();
-    if (size < format::CAPTURE_HEADER_BYTES || size > static_cast<qint64>(MAXIMUM_FILE_BYTES))
+    const QString exportHelp =
+        QStringLiteral("In Capture images, finish the render, then use Save to write a .luhdr or .lurgcap file.");
+    if (size < format::CAPTURE_HEADER_BYTES)
+    {
+        outError = QStringLiteral("Could not read %1 as a Ludus capture. %2").arg(path, exportHelp);
+        return false;
+    }
+    if (size > static_cast<qint64>(MAXIMUM_FILE_BYTES))
     {
         outError = QStringLiteral("%1 is outside the capture size limits. Export a completed capture at up to %2 px.")
                        .arg(path)
@@ -140,9 +228,7 @@ bool ReadCapture(const QString& path, RawPowerCapture& outCapture, QString& outE
             format::CAPTURE_HEADER_BYTES ||
         (isGraph == true && ReadWord(bytes, format::CAPTURE_PIXEL_SIZE_OFFSET) != format::CAPTURE_PIXEL_BYTES))
     {
-        outError =
-            QStringLiteral("Could not read %1. Choose a raw .luhdr or .lurgcap file saved yFromY Reference Capture.")
-                .arg(path);
+        outError = QStringLiteral("Could not read %1 as a Ludus capture. %2").arg(path, exportHelp);
         return false;
     }
 
@@ -380,16 +466,133 @@ QString DescribeFixtureBudget(const GaussianFixture& fixture,
         .arg(QStringLiteral("%1%").arg(openCoverage * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS), check);
 }
 
+struct PowerCaptureFile final
+{
+    QString Path;
+    // Session captures must remain on disk until the measurement worker has finished reading them.
+    QSharedPointer<QTemporaryDir> Directory;
+};
+
+class PowerCaptureInput final : public QWidget
+{
+public:
+    PowerCaptureInput(const QString& label,
+                      const QString& name,
+                      const QString& placeholder,
+                      const QString& help,
+                      const QString& captureButtonName)
+        : mField(new QLineEdit(this)), mLoadButton(new QPushButton(QStringLiteral("Load file…"), this))
+    {
+        QHBoxLayout* row = new QHBoxLayout(this);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(design::SPACING_SMALL);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        mField->setObjectName(name);
+        mField->setAccessibleName(label);
+        mField->setAccessibleDescription(help);
+        mField->setToolTip(help);
+        mField->setPlaceholderText(placeholder);
+        row->addWidget(mField, 1);
+        if (captureButtonName.isEmpty() == false)
+        {
+            mCaptureButtonOrNull = new QPushButton(QStringLiteral("Capture here"), this);
+            mCaptureButtonOrNull->setObjectName(captureButtonName);
+            mCaptureButtonOrNull->setAccessibleName(QStringLiteral("Capture %1 from the viewport").arg(label));
+            mCaptureButtonOrNull->setToolTip(help);
+            row->addWidget(mCaptureButtonOrNull);
+        }
+        mLoadButton->setAccessibleName(QStringLiteral("Load a file for %1").arg(label));
+        row->addWidget(mLoadButton);
+        connect(mField, &QLineEdit::textEdited, this, [this]() { mCaptured = {}; });
+    }
+
+    [[nodiscard]] bool ChooseFile()
+    {
+        const PowerCaptureFile current = GetFile();
+        const QString selected =
+            QFileDialog::getOpenFileName(this,
+                                         mField->accessibleName(),
+                                         current.Directory.isNull() == true ? current.Path : QString{},
+                                         QStringLiteral("Linear captures (*.luhdr *.lurgcap)"));
+        if (selected.isEmpty() == true)
+        {
+            return false;
+        }
+        if (selected != current.Path || current.Directory.isNull() == true)
+        {
+            mCaptured = {};
+            mField->setText(selected);
+        }
+        return true;
+    }
+
+    [[nodiscard]] LUDUS_INLINE QPushButton* GetLoadButton() const noexcept
+    {
+        return mLoadButton;
+    }
+
+    [[nodiscard]] PowerCaptureFile GetFile() const
+    {
+        const QString text = mField->text().trimmed();
+        return mCaptured.Directory.isNull() == false && text == getCapturedLabel()
+                   ? mCaptured
+                   : PowerCaptureFile{ .Path = text, .Directory = {} };
+    }
+
+    void SetCapturedFile(const QString& path, const QSharedPointer<QTemporaryDir>& directory)
+    {
+        mCaptured = { .Path = path, .Directory = directory };
+        mField->setText(getCapturedLabel());
+        mField->setCursorPosition(0);
+    }
+
+    [[nodiscard]] LUDUS_INLINE QLineEdit* GetField() const noexcept
+    {
+        return mField;
+    }
+    [[nodiscard]] LUDUS_INLINE QPushButton* GetCaptureButtonOrNull() const noexcept
+    {
+        return mCaptureButtonOrNull;
+    }
+    [[nodiscard]] LUDUS_INLINE bool HasPendingCapture() const noexcept
+    {
+        return mHasPendingCapture;
+    }
+    LUDUS_INLINE void SetPendingCapture(bool hasPendingCapture) noexcept
+    {
+        mHasPendingCapture = hasPendingCapture;
+    }
+
+private:
+    [[nodiscard]] static QString getCapturedLabel()
+    {
+        return QStringLiteral("Captured from viewport");
+    }
+    QLineEdit* mField;
+    QPushButton* mLoadButton;
+    QPushButton* mCaptureButtonOrNull = nullptr;
+    PowerCaptureFile mCaptured;
+    bool mHasPendingCapture = false;
+};
+
 struct PowerRequest final
 {
-    QString Candidate;
-    QString Open;
+    PowerCaptureFile Candidate;
+    PowerCaptureFile Open;
     QString Expected;
     float64 ReceiverZWorld = 0;
     float64 ExpectedFraction = 0;
     float64 Tolerance = 0;
-    usize Channel = 0;
+    PowerChannel Channel = PowerChannel::RgbTotal;
     GaussianFixture Fixture;
+};
+
+struct PowerMaskSelection final
+{
+    QString ObjectId;
+    QByteArray WorldIdentity;
+    QSharedPointer<QTemporaryDir> PendingDirectory;
+    PowerRequest PendingRequest;
 };
 
 struct PowerResult final
@@ -411,7 +614,7 @@ PowerResult ComputePower(const PowerRequest& request)
     RawPowerCapture open;
     RawPowerCapture candidate;
     RawPowerCapture expected;
-    const bool isFixture = request.Fixture.Model != PowerModel::ManualTransmission;
+    const bool isFixture = IsGaussianModel(request.Fixture.Model);
     const bool hasExpected = request.Expected.isEmpty() == false;
     if (request.Fixture.Model == PowerModel::DoubleSlit &&
         request.Fixture.SlitSeparationMetres < request.Fixture.SlitWidthMetres)
@@ -422,7 +625,8 @@ PowerResult ComputePower(const PowerRequest& request)
     const float64 expectedTransmission =
         isFixture ? ComputeFixtureTransmission(request.Fixture) : request.ExpectedFraction;
     QString error;
-    if (ReadCapture(request.Open, open, error) == false || ReadCapture(request.Candidate, candidate, error) == false ||
+    if (ReadCapture(request.Open.Path, open, error) == false ||
+        ReadCapture(request.Candidate.Path, candidate, error) == false ||
         (hasExpected == true && ReadCapture(request.Expected, expected, error) == false))
     {
         return {error, {}};
@@ -430,7 +634,8 @@ PowerResult ComputePower(const PowerRequest& request)
     if (AreViewsEqual(open, candidate) == false || (hasExpected == true && AreViewsEqual(open, expected) == false))
     {
         return {
-            QStringLiteral("The captures have different views. Save the captures from the same camera and resolution."),
+            QStringLiteral(
+                "The captures have different views. Capture or load both inputs with the same camera and resolution."),
             {}};
     }
 
@@ -455,8 +660,8 @@ PowerResult ComputePower(const PowerRequest& request)
         }
         return true;
     };
-    const QString projectionError =
-        QStringLiteral("The receiver plane does not cover the view. Check Receiver Z and the camera framing.");
+    const QString projectionError = QStringLiteral("The receiver plane does not cover the view. Check the receiver’s "
+                                                   "world Z position and the camera framing.");
     if (projectRow(0, top) == false)
     {
         return {projectionError, {}};
@@ -486,9 +691,9 @@ PowerResult ComputePower(const PowerRequest& request)
             float64 openValue = 0;
             float64 candidateValue = 0;
             float64 expectedValue = 0;
-            if (open.ReadChannel(index, request.Channel, openValue) == false ||
-                candidate.ReadChannel(index, request.Channel, candidateValue) == false ||
-                (hasExpected == true && expected.ReadChannel(index, request.Channel, expectedValue) == false))
+            if (open.ReadPower(index, request.Channel, openValue) == false ||
+                candidate.ReadPower(index, request.Channel, candidateValue) == false ||
+                (hasExpected == true && expected.ReadPower(index, request.Channel, expectedValue) == false))
             {
                 return {
                     QStringLiteral("A pixel has invalid radiance or too few samples. Save completed linear captures."),
@@ -515,7 +720,7 @@ PowerResult ComputePower(const PowerRequest& request)
     }
     if (openPower <= 0 || (hasExpected == true && expectedPower <= 0 && expectedTransmission > 0))
     {
-        return {QStringLiteral("The open capture, or the expected pattern for positive transmission, is dark. "
+        return {QStringLiteral("The capture without the mesh or the reference pattern has no light to compare. "
                                "Check the source or select a lit channel."),
                 {}};
     }
@@ -547,8 +752,9 @@ PowerResult ComputePower(const PowerRequest& request)
     if (std::isfinite(openPower) == false || std::isfinite(expectedPower) == false ||
         std::isfinite(measuredFraction * PERCENT_SCALE) == false)
     {
-        return {QStringLiteral("The receiver power exceeds the supported range. Check the captures and Receiver Z."),
-                {}};
+        return {
+            QStringLiteral("The receiver power exceeds the supported range. Check the captures and receiver position."),
+            {}};
     }
 
     QString message;
@@ -563,6 +769,20 @@ PowerResult ComputePower(const PowerRequest& request)
                                         openCoverage,
                                         controlBorderError,
                                         request.Tolerance);
+    }
+    else if (request.Fixture.Model == PowerModel::ManualTransmission)
+    {
+        const bool isWithinTolerance = std::abs(measuredFraction - expectedTransmission) <= request.Tolerance;
+        message = QStringLiteral("%1 · With mesh %2% · Expected %3% of the light without mesh")
+                      .arg(isWithinTolerance ? QStringLiteral("Within tolerance") : QStringLiteral("Outside tolerance"))
+                      .arg(measuredFraction * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS)
+                      .arg(expectedTransmission * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS);
+    }
+    else
+    {
+        message = QStringLiteral("%1% as much light in frame with the mesh as without it · %2")
+                      .arg(measuredFraction * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS)
+                      .arg(GetPowerChannelName(request.Channel));
     }
     if (hasExpected == false)
     {
@@ -605,101 +825,325 @@ PowerResult ComputePower(const PowerRequest& request)
         }
     }
 
-    if (isFixture == false)
-    {
-        const bool isWithinTolerance = std::abs(measuredFraction - expectedTransmission) <= request.Tolerance;
-        message = QStringLiteral("%1 · Measured %2% · Expected %3%")
-                      .arg(isWithinTolerance ? QStringLiteral("Within tolerance") : QStringLiteral("Outside tolerance"))
-                      .arg(measuredFraction * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS)
-                      .arg(expectedTransmission * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS);
-    }
-    message += QStringLiteral("\nExcess %1% · Deficit %2% of %3 power")
+    message += QStringLiteral("\nExcess %1% · Deficit %2% of %3")
                    .arg(excess * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS)
                    .arg(deficit * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS)
-                   .arg(isFixture ? QStringLiteral("emitted") : QStringLiteral("open"));
+                   .arg(isFixture ? QStringLiteral("total beam power") : QStringLiteral("light without the mesh"));
     return {message, heatmap};
 }
+
+bool RaiseDiffractionDialog(QWidget& inoutParent, const QString& name)
+{
+    QDialog* dialogOrNull = inoutParent.findChild<QDialog*>(name, Qt::FindDirectChildrenOnly);
+    if (dialogOrNull == nullptr)
+    {
+        return false;
+    }
+    dialogOrNull->raise();
+    dialogOrNull->activateWindow();
+    return true;
+}
+
+void OpenDiffractionGuide(QWidget& inoutParent, QLabel& inoutStatus)
+{
+    const QString name = QStringLiteral("referenceDiffractionTutorial");
+    if (RaiseDiffractionDialog(inoutParent, name) == true)
+    {
+        return;
+    }
+    QFile document(QStringLiteral(":/editor-help/diffraction-power.md"));
+    if (document.open(QIODevice::ReadOnly) == false)
+    {
+        inoutStatus.setText(QStringLiteral("The bundled tutorial is missing. Repair or reinstall the Ludus Editor."));
+        return;
+    }
+    QDialog* dialog = new QDialog(&inoutParent);
+    dialog->setObjectName(name);
+    dialog->setWindowTitle(QStringLiteral("Compare surface light"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    QVBoxLayout* layout = new QVBoxLayout(dialog);
+    QTextBrowser* guide = new QTextBrowser(dialog);
+    guide->setObjectName(QStringLiteral("referencePowerTutorialGuide"));
+    guide->setAccessibleName(QStringLiteral("Surface light comparison guide"));
+    guide->setMarkdown(QString::fromUtf8(document.readAll()));
+    layout->addWidget(guide);
+    dialog->resize(GUIDE_WINDOW_WIDTH, GUIDE_WINDOW_HEIGHT);
+    dialog->show();
+}
+
 } // namespace
 
-ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOrNull)
+ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
+                                       QWidget& inoutCapturePage,
+                                       ReferenceCaptureWindow& inoutCaptureWindow,
+                                       PreviewViewport* viewportOrNull)
+    : QWidget(&inoutWorkflows)
 {
     setObjectName(QStringLiteral("referencePowerTab"));
-    QVBoxLayout* layout = new QVBoxLayout(this);
-    layout->setSpacing(design::SPACING_SMALL);
-    QWidget* settings = new QWidget(this);
-    QFormLayout* form = new QFormLayout(settings);
-    form->setContentsMargins(0, 0, 0, 0);
-    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    const auto addCapture = [settings, form](const QString& label, const QString& name) {
-        QWidget* picker = new QWidget(settings);
-        QHBoxLayout* row = new QHBoxLayout(picker);
+    QScrollArea* scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    QWidget* content = new QWidget;
+    QVBoxLayout* page = new QVBoxLayout(this);
+    page->setContentsMargins(0, 0, 0, 0);
+    page->addWidget(scroll);
+
+    QVBoxLayout* layout = new QVBoxLayout(content);
+    QWidget* setup = new QWidget(content);
+    setup->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+    setup->setMaximumWidth(DIFFRACTION_FORM_MAXIMUM_WIDTH);
+    QHBoxLayout* setupRow = new QHBoxLayout;
+    setupRow->addWidget(setup, 1);
+    setupRow->addStretch();
+    layout->addLayout(setupRow);
+    QVBoxLayout* setupLayout = new QVBoxLayout(setup);
+    setupLayout->setContentsMargins(0, 0, 0, 0);
+    setupLayout->setSpacing(design::SPACING_MEDIUM);
+
+    QLabel* captureSettings = new QLabel(QStringLiteral("<a href='capture'>Capture settings</a>"), setup);
+    captureSettings->setObjectName(QStringLiteral("referencePowerCaptureLink"));
+    captureSettings->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    connect(captureSettings, &QLabel::linkActivated, this, [&inoutWorkflows, &inoutCapturePage]() {
+        inoutWorkflows.setCurrentWidget(&inoutCapturePage);
+    });
+    QLabel* guide = new QLabel(QStringLiteral("<a href='guide'>Guide</a>"), setup);
+    guide->setObjectName(QStringLiteral("openReferenceDiffractionTutorial"));
+    guide->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    QLabel* instructions = new QLabel(
+        viewportOrNull != nullptr ? QStringLiteral("Compare light reaching the same surface with and without one mesh.")
+                                  : QStringLiteral("Use matching captures with and without the same mesh."),
+        setup);
+    instructions->setWordWrap(true);
+    QHBoxLayout* header = new QHBoxLayout;
+    header->addWidget(instructions, 1);
+    header->addWidget(captureSettings);
+    header->addWidget(guide);
+    setupLayout->addLayout(header);
+
+    QWidget* settings = new QWidget(setup);
+    QVBoxLayout* settingsLayout = new QVBoxLayout(settings);
+    settingsLayout->setContentsMargins(0, 0, 0, 0);
+    const auto makeForm = []() {
+        QFormLayout* form = new QFormLayout;
+        form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+        form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        form->setHorizontalSpacing(design::SPACING_MEDIUM);
+        return form;
+    };
+    const auto addDisclosure = [settings,
+                                settingsLayout](QWidget& inoutFields, const QString& label, const QString& name) {
+        QToolButton* button = new QToolButton(settings);
+        button->setObjectName(name);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        button->setArrowType(Qt::RightArrow);
+        button->setText(label);
+        button->setCheckable(true);
+        settingsLayout->addWidget(button, 0, Qt::AlignLeft);
+        inoutFields.hide();
+        settingsLayout->addWidget(&inoutFields);
+        connect(button, &QToolButton::toggled, &inoutFields, [button, &inoutFields](bool isExpanded) {
+            button->setArrowType(isExpanded ? Qt::DownArrow : Qt::RightArrow);
+            inoutFields.setVisible(isExpanded);
+        });
+        return button;
+    };
+    const auto addField = [](QFormLayout& inoutForm, const QString& name, QWidget& inoutField, const QString& help) {
+        QLabel* caption = new QLabel(name);
+        caption->setMinimumWidth(DIFFRACTION_SETTING_LABEL_WIDTH);
+        caption->setBuddy(&inoutField);
+        caption->setToolTip(help);
+        inoutField.setAccessibleName(name);
+        inoutField.setAccessibleDescription(help);
+        inoutField.setToolTip(help);
+        inoutForm.addRow(caption, &inoutField);
+    };
+    const auto addCapture = [&addField](QFormLayout& inoutForm,
+                                        const QString& label,
+                                        const QString& name,
+                                        const QString& placeholder,
+                                        const QString& help,
+                                        const QString& captureButtonName) {
+        PowerCaptureInput* input = new PowerCaptureInput(label, name, placeholder, help, captureButtonName);
+        addField(inoutForm, label, *input, help);
+        QLabel* captionOrNull = qobject_cast<QLabel*>(inoutForm.labelForField(input));
+        if (captionOrNull != nullptr)
+        {
+            captionOrNull->setBuddy(input->GetField());
+        }
+        return input;
+    };
+
+    QLineEdit* maskNameOrNull = nullptr;
+    QPushButton* pickMaskOrNull = nullptr;
+    if (viewportOrNull != nullptr)
+    {
+        QWidget* maskPicker = new QWidget(settings);
+        QHBoxLayout* row = new QHBoxLayout(maskPicker);
         row->setContentsMargins(0, 0, 0, 0);
         row->setSpacing(design::SPACING_SMALL);
-        QLineEdit* path = new QLineEdit(picker);
-        path->setObjectName(name);
-        path->setAccessibleName(label);
-        QPushButton* browse = new QPushButton(QStringLiteral("Browse…"), picker);
-        browse->setAccessibleName(QStringLiteral("Browse for %1").arg(label));
-        row->addWidget(path, 1);
-        row->addWidget(browse);
-        form->addRow(label, picker);
-        connect(browse, &QPushButton::clicked, picker, [picker, label, path]() {
-            const QString selected =
-                QFileDialog::getOpenFileName(picker,
-                                             label,
-                                             path->text(),
-                                             QStringLiteral("Linear captures (*.luhdr *.lurgcap)"));
-            if (selected.isEmpty() == false)
+        maskNameOrNull = new QLineEdit(maskPicker);
+        maskNameOrNull->setObjectName(QStringLiteral("referencePowerMaskName"));
+        maskNameOrNull->setAccessibleName(QStringLiteral("Selected mesh to omit"));
+        maskNameOrNull->setPlaceholderText(QStringLiteral("No mesh selected"));
+        maskNameOrNull->setReadOnly(true);
+        row->addWidget(maskNameOrNull, 1);
+        pickMaskOrNull = new QPushButton(QStringLiteral("Pick mesh"), maskPicker);
+        pickMaskOrNull->setObjectName(QStringLiteral("pickReferencePowerMask"));
+        pickMaskOrNull->setAccessibleName(QStringLiteral("Pick the mesh to omit in the viewport"));
+        pickMaskOrNull->setToolTip(QStringLiteral("Click the mesh that should be omitted from the second render."));
+        row->addWidget(pickMaskOrNull);
+        QFormLayout* maskForm = makeForm();
+        settingsLayout->addLayout(maskForm);
+        addField(*maskForm,
+                 QStringLiteral("Mesh to omit"),
+                 *maskPicker,
+                 QStringLiteral("Ludus omits this mesh from the second capture when you measure."));
+    }
+    QFormLayout* receiverForm = makeForm();
+    settingsLayout->addLayout(receiverForm);
+    QWidget* captureFields = new QWidget(settings);
+    QToolButton* loadCaptures = addDisclosure(*captureFields,
+                                              QStringLiteral("Load existing captures"),
+                                              QStringLiteral("referencePowerLoadCaptures"));
+    QFormLayout* captures = makeForm();
+    captures->setContentsMargins(0, 0, 0, 0);
+    captureFields->setLayout(captures);
+    PowerCaptureInput* candidate =
+        addCapture(*captures,
+                   QStringLiteral("With mesh"),
+                   QStringLiteral("powerMeasured"),
+                   QStringLiteral("Selected mesh in place"),
+                   QStringLiteral("Capture the World with the selected mesh in place, or load that capture."),
+                   QStringLiteral("capturePowerWithMask"));
+    PowerCaptureInput* open = addCapture(
+        *captures,
+        QStringLiteral("Without mesh"),
+        QStringLiteral("powerOpen"),
+        QStringLiteral("Same setup, mesh omitted"),
+        QStringLiteral(
+            "Omit only the selected mesh. Keep the other meshes, lights, camera, and receiving surface fixed."),
+        QStringLiteral("capturePowerWithoutMask"));
+    QWidget* receiverPicker = new QWidget(settings);
+    QHBoxLayout* receiverRow = new QHBoxLayout(receiverPicker);
+    receiverRow->setContentsMargins(0, 0, 0, 0);
+    receiverRow->setSpacing(design::SPACING_SMALL);
+    QLineEdit* receiverName = new QLineEdit(receiverPicker);
+    receiverName->setObjectName(QStringLiteral("referencePowerReceiverName"));
+    receiverName->setAccessibleName(QStringLiteral("Selected receiving surface"));
+    receiverName->setPlaceholderText(QStringLiteral("No surface selected"));
+    receiverName->setReadOnly(true);
+    receiverRow->addWidget(receiverName, 1);
+    const QString receiverHelp = QStringLiteral("Pick the flat face where you want to measure the light.");
+    receiverName->setToolTip(receiverHelp);
+    addField(*receiverForm, QStringLiteral("Receiving surface"), *receiverPicker, receiverHelp);
+    QLabel* receiverLabelOrNull = qobject_cast<QLabel*>(receiverForm->labelForField(receiverPicker));
+    if (receiverLabelOrNull != nullptr)
+    {
+        receiverLabelOrNull->setBuddy(receiverName);
+    }
+
+    QWidget* optionFields = new QWidget(settings);
+    QToolButton* options =
+        addDisclosure(*optionFields, QStringLiteral("Optional settings"), QStringLiteral("referencePowerOptions"));
+    QFormLayout* form = makeForm();
+    form->setContentsMargins(0, 0, 0, 0);
+    optionFields->setLayout(form);
+    QLineEdit* receiverZ = new QLineEdit(optionFields);
+    receiverZ->setObjectName(QStringLiteral("referencePowerReceiverZ"));
+    receiverZ->setPlaceholderText(QStringLiteral("Enter world Z manually"));
+    addField(*form,
+             QStringLiteral("World Z (m)"),
+             *receiverZ,
+             QStringLiteral("Set the receiving plane by coordinate. Selecting a face also fills in this value."));
+    receiverZ->setAccessibleName(QStringLiteral("Receiving plane world Z in metres"));
+    connect(receiverZ, &QLineEdit::textChanged, receiverName, [receiverZ, receiverName]() {
+        float64 entered = 0;
+        const bool hasPlane =
+            TryReadNumber(*receiverZ, -MAXIMUM_RECEIVER_DISTANCE_METRES, MAXIMUM_RECEIVER_DISTANCE_METRES, entered);
+        receiverName->setText(hasPlane == true ? QStringLiteral("Manual plane") : QString{});
+    });
+    if (viewportOrNull != nullptr)
+    {
+        QCheckBox* separate = new QCheckBox(QStringLiteral("Capture inputs separately"), optionFields);
+        separate->setObjectName(QStringLiteral("capturePowerInputsSeparately"));
+        separate->setToolTip(QStringLiteral("Show individual Capture here buttons for a manually prepared pair."));
+        form->addRow(separate);
+        QPushButton* maskedOrNull = candidate->GetCaptureButtonOrNull();
+        QPushButton* unmaskedOrNull = open->GetCaptureButtonOrNull();
+        LUDUS_REQUIRE(maskedOrNull != nullptr && unmaskedOrNull != nullptr);
+        maskedOrNull->hide();
+        unmaskedOrNull->hide();
+        connect(separate, &QCheckBox::toggled, this, [maskedOrNull, unmaskedOrNull, loadCaptures](bool shouldShow) {
+            maskedOrNull->setVisible(shouldShow);
+            unmaskedOrNull->setVisible(shouldShow);
+            if (shouldShow == true)
             {
-                path->setText(selected);
+                loadCaptures->setChecked(true);
             }
         });
-        return path;
-    };
-    QComboBox* model = new QComboBox(settings);
+    }
+
+    QComboBox* model = new QComboBox(optionFields);
     model->setObjectName(QStringLiteral("referencePowerModel"));
-    model->addItem(QStringLiteral("Manual transmission"), static_cast<int32>(PowerModel::ManualTransmission));
+    model->addItem(QStringLiteral("Measure only"), static_cast<int32>(PowerModel::MeasureTransmission));
+    model->addItem(QStringLiteral("Enter a prediction"), static_cast<int32>(PowerModel::ManualTransmission));
     model->addItem(QStringLiteral("Gaussian knife edge"), static_cast<int32>(PowerModel::KnifeEdge));
     model->addItem(QStringLiteral("Gaussian single slit"), static_cast<int32>(PowerModel::SingleSlit));
     model->addItem(QStringLiteral("Gaussian double slit"), static_cast<int32>(PowerModel::DoubleSlit));
-    model->setToolTip(QStringLiteral("Gaussian modes audit one centred, forward beam and an ideal absorbing mask."));
-    form->addRow(QStringLiteral("Budget model"), model);
-    QLineEdit* candidate = addCapture(QStringLiteral("Measured"), QStringLiteral("powerMeasured"));
-    QLineEdit* open = addCapture(QStringLiteral("Open control"), QStringLiteral("powerOpen"));
-    QLineEdit* expected = addCapture(QStringLiteral("Expected pattern"), QStringLiteral("powerExpected"));
-    candidate->setToolTip(QStringLiteral("Completed linear capture of the render with the diffraction mask."));
-    open->setToolTip(QStringLiteral("Matched capture with the mask removed. This sets the power scale."));
-    expected->setToolTip(QStringLiteral("Matched independent diffraction pattern with the mask in place."));
+    addField(*form,
+             QStringLiteral("Comparison"),
+             *model,
+             QStringLiteral("Compare with an independent prediction or a Gaussian beam model."));
 
-    QDoubleSpinBox* receiverZ = new QDoubleSpinBox(settings);
-    receiverZ->setObjectName(QStringLiteral("referencePowerReceiverZ"));
-    receiverZ->setDecimals(RECEIVER_DECIMALS);
-    receiverZ->setRange(-MAXIMUM_RECEIVER_DISTANCE_METRES, MAXIMUM_RECEIVER_DISTANCE_METRES);
-    receiverZ->setValue(-1);
-    receiverZ->setSuffix(QStringLiteral(" m"));
-    form->addRow(QStringLiteral("Receiver Z"), receiverZ);
-    QComboBox* channel = new QComboBox(settings);
-    channel->addItems({QStringLiteral("Red"), QStringLiteral("Green"), QStringLiteral("Blue")});
-    form->addRow(QStringLiteral("Channel"), channel);
-    const auto addPercent = [settings, form](const QString& label, float64 value) {
-        QDoubleSpinBox* field = new QDoubleSpinBox(settings);
-        field->setDecimals(PERCENT_DECIMALS);
-        field->setRange(0, PERCENT_SCALE);
-        field->setValue(value);
-        field->setSuffix(QStringLiteral("%"));
-        form->addRow(label, field);
-        return field;
-    };
-    QDoubleSpinBox* fraction = addPercent(QStringLiteral("Expected transmission"), DEFAULT_EXPECTED_PERCENT);
-    QDoubleSpinBox* tolerance = addPercent(QStringLiteral("Tolerance of open power"), 1);
-    const auto addLength = [settings, form](const QString& label, const QString& name, float64 value) {
-        QDoubleSpinBox* field = new QDoubleSpinBox(settings);
+    QComboBox* channel = new QComboBox(optionFields);
+    channel->setObjectName(QStringLiteral("referencePowerChannel"));
+    for (PowerChannel colour : {PowerChannel::RgbTotal, PowerChannel::Red, PowerChannel::Green, PowerChannel::Blue})
+    {
+        channel->addItem(GetPowerChannelName(colour), static_cast<int32>(colour));
+    }
+    addField(*form,
+             QStringLiteral("Light colour"),
+             *channel,
+             QStringLiteral("RGB total sums the three linear channels. Select a single channel to isolate it."));
+
+    QLineEdit* fraction = new QLineEdit(optionFields);
+    fraction->setObjectName(QStringLiteral("referencePowerPredictedFraction"));
+    fraction->setPlaceholderText(QStringLiteral("Independently predicted percentage"));
+    addField(*form,
+             QStringLiteral("Expected light with mesh (%)"),
+             *fraction,
+             QStringLiteral("Enter the expected percentage relative to the capture without the mesh."));
+
+    QDoubleSpinBox* tolerance = new QDoubleSpinBox(optionFields);
+    tolerance->setDecimals(PERCENT_DECIMALS);
+    tolerance->setRange(0, PERCENT_SCALE);
+    tolerance->setValue(1);
+    tolerance->setSuffix(QStringLiteral(" %"));
+    addField(*form,
+             QStringLiteral("Allowed difference"),
+             *tolerance,
+             QStringLiteral("A 50% prediction with a 1 percentage point allowance passes from 49% to 51%."));
+
+    PowerCaptureInput* expectedInput =
+        addCapture(*form,
+                   QStringLiteral("Reference pattern (optional)"),
+                   QStringLiteral("powerExpected"),
+                   QStringLiteral("Independent capture for a heatmap"),
+                   QStringLiteral("Use a matching capture with the mesh from an independent renderer."),
+                   {});
+    QLineEdit* expected = expectedInput->GetField();
+    connect(expectedInput->GetLoadButton(), &QPushButton::clicked, expectedInput, [expectedInput]() {
+        static_cast<void>(expectedInput->ChooseFile());
+    });
+
+    const auto addLength = [optionFields, form, &addField](const QString& label, const QString& name, float64 value) {
+        QDoubleSpinBox* field = new QDoubleSpinBox(optionFields);
         field->setObjectName(name);
         field->setDecimals(BEAM_DECIMALS);
         field->setRange(MINIMUM_BEAM_LENGTH_METRES, MAXIMUM_RECEIVER_DISTANCE_METRES);
         field->setValue(value);
         field->setSuffix(QStringLiteral(" m"));
-        form->addRow(label, field);
+        addField(*form, label, *field, {});
         return field;
     };
     QDoubleSpinBox* maskRadius =
@@ -717,90 +1161,415 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
     QDoubleSpinBox* slitSeparation = addLength(QStringLiteral("Slit centre separation"),
                                                QStringLiteral("powerSlitSeparation"),
                                                DEFAULT_SLIT_SEPARATION_METRES);
-    QDoubleSpinBox* emitted = new QDoubleSpinBox(settings);
+    QDoubleSpinBox* emitted = new QDoubleSpinBox(optionFields);
     emitted->setObjectName(QStringLiteral("powerEmittedWatts"));
     emitted->setDecimals(BEAM_DECIMALS);
     emitted->setRange(0, MAXIMUM_SOURCE_POWER_WATTS);
     emitted->setSuffix(QStringLiteral(" W"));
     emitted->setSpecialValueText(QStringLiteral("Relative power"));
-    emitted->setToolTip(QStringLiteral("Optional independently calibrated beam power. Leave at Relative power to "
-                                       "report each term as a share of the source."));
-    form->addRow(QStringLiteral("Emitted power"), emitted);
+    addField(*form,
+             QStringLiteral("Emitted power"),
+             *emitted,
+             QStringLiteral("Enter calibrated watts or measure each term as a share of the source."));
+
+    QPushButton* measure = new QPushButton(settings);
+    measure->setObjectName(QStringLiteral("measureReferencePower"));
+    measure->setProperty("visualRole", QStringLiteral("primary"));
+    settingsLayout->addWidget(measure, 0, Qt::AlignLeft);
+    setupLayout->addWidget(settings);
+
+    QLabel* status = new QLabel(setup);
+    status->setObjectName(QStringLiteral("referencePowerStatus"));
+    status->setWordWrap(true);
+    status->setTextFormat(Qt::PlainText);
+    status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    setupLayout->addWidget(status);
+    QHBoxLayout* captureFeedback = new QHBoxLayout;
+    QProgressBar* captureProgress = new QProgressBar(setup);
+    captureProgress->setAccessibleName(QStringLiteral("Diffraction capture progress"));
+    captureProgress->setRange(0, 0);
+    captureProgress->setTextVisible(false);
+    captureProgress->hide();
+    captureFeedback->addWidget(captureProgress, 1);
+    QPushButton* cancelCapture = new QPushButton(QStringLiteral("Cancel capture"), setup);
+    cancelCapture->setObjectName(QStringLiteral("cancelPowerCapture"));
+    cancelCapture->hide();
+    captureFeedback->addWidget(cancelCapture);
+    setupLayout->addLayout(captureFeedback);
+    connect(cancelCapture, &QPushButton::clicked, &inoutCaptureWindow, &ReferenceCaptureWindow::StopCapture);
+    connect(guide, &QLabel::linkActivated, this, [this, status]() { OpenDiffractionGuide(*this, *status); });
+    const auto showViewportForPick = [this, viewportOrNull]() {
+        LUDUS_REQUIRE(viewportOrNull != nullptr);
+        mIsPickingPowerInput = true;
+        window()->hide();
+        viewportOrNull->window()->raise();
+        viewportOrNull->window()->activateWindow();
+        viewportOrNull->setFocus(Qt::OtherFocusReason);
+    };
+    const auto returnFromPick = [this]() {
+        mIsPickingPowerInput = false;
+        window()->show();
+        window()->raise();
+        window()->activateWindow();
+    };
+    if (viewportOrNull != nullptr)
+    {
+        QPushButton* pick = new QPushButton(QStringLiteral("Pick in viewport"), receiverPicker);
+        pick->setObjectName(QStringLiteral("pickReferencePowerReceiver"));
+        pick->setAccessibleName(QStringLiteral("Pick the receiving surface in the viewport"));
+        pick->setToolTip(QStringLiteral("Click the flat face where you want to measure the light."));
+        receiverRow->addWidget(pick);
+        connect(pick, &QPushButton::clicked, this, [viewportOrNull, status, showViewportForPick]() {
+            QString error;
+            if (viewportOrNull->BeginReceiverPick(error) == false)
+            {
+                status->setText(error);
+                return;
+            }
+            showViewportForPick();
+        });
+        connect(viewportOrNull,
+                &PreviewViewport::ReceiverPickFinished,
+                this,
+                [this, receiverName, receiverZ, status, returnFromPick](float32 zWorld,
+                                                                        const QString& name,
+                                                                        const QString& error) {
+                    if (mIsPickingPowerInput == false)
+                    {
+                        return;
+                    }
+                    if (error.isEmpty() == false)
+                    {
+                        status->setText(error);
+                    }
+                    else if (std::isfinite(zWorld) == false ||
+                             std::abs(static_cast<float64>(zWorld)) > MAXIMUM_RECEIVER_DISTANCE_METRES)
+                    {
+                        status->setText(QStringLiteral("The receiving surface is outside the supported Z range. Use a "
+                                                       "surface closer to the world origin."));
+                    }
+                    else
+                    {
+                        receiverZ->setText(QString::number(static_cast<float64>(zWorld), 'g', RECEIVER_PICK_DIGITS));
+                        receiverName->setText(name);
+                        receiverName->setCursorPosition(0);
+                    }
+                    returnFromPick();
+                });
+    }
+
+    QWidget* output = new QWidget(content);
+    QVBoxLayout* outputLayout = new QVBoxLayout(output);
+    outputLayout->setContentsMargins(0, 0, 0, 0);
+    QLabel* legend = new QLabel(QStringLiteral("Orange shows excess light · Blue shows a deficit"), output);
+    legend->hide();
+    outputLayout->addWidget(legend);
+    CapturedImageView* image = new CapturedImageView(QStringLiteral("power-error"), output);
+    image->setObjectName(QStringLiteral("referencePowerImage"));
+    image->setAccessibleName(QStringLiteral("Signed receiver power heatmap"));
+    image->hide();
+    outputLayout->addWidget(image, 1);
+    layout->addWidget(output, 1);
 
     const auto updateModel = [form,
                               model,
                               fraction,
+                              tolerance,
+                              expected,
                               maskRadius,
                               receiverRadius,
                               slitWidth,
                               slitHeight,
                               slitSeparation,
-                              emitted,
-                              expected]() {
+                              emitted]() {
         const PowerModel selected = static_cast<PowerModel>(model->currentData().toInt());
-        const bool isFixture = selected != PowerModel::ManualTransmission;
+        const bool isFixture = IsGaussianModel(selected);
         const bool hasSlit = selected == PowerModel::SingleSlit || selected == PowerModel::DoubleSlit;
-        form->setRowVisible(fraction, isFixture == false);
+        const bool hasComparison = selected != PowerModel::MeasureTransmission;
+        form->setRowVisible(fraction, selected == PowerModel::ManualTransmission);
+        form->setRowVisible(tolerance, hasComparison);
+        form->setRowVisible(expected->parentWidget(), hasComparison);
         form->setRowVisible(receiverRadius, isFixture);
         form->setRowVisible(maskRadius, hasSlit);
         form->setRowVisible(slitWidth, hasSlit);
         form->setRowVisible(slitHeight, hasSlit);
         form->setRowVisible(slitSeparation, selected == PowerModel::DoubleSlit);
         form->setRowVisible(emitted, isFixture);
-        expected->setPlaceholderText(isFixture ? QStringLiteral("Optional heatmap reference") : QString());
+        const QString help =
+            isFixture
+                ? QStringLiteral("Percent of total beam power allowed for mismatch or power missing from the frame.")
+                : QStringLiteral("A 50% prediction with a 1 percentage point allowance passes from 49% to 51%.");
+        tolerance->setToolTip(help);
+        tolerance->setAccessibleDescription(help);
     };
     updateModel();
     connect(model, &QComboBox::currentIndexChanged, this, updateModel);
-
-    QPushButton* measure = new QPushButton(QStringLiteral("Measure power"), settings);
-    measure->setObjectName(QStringLiteral("measureReferencePower"));
-    form->addRow(measure);
-    layout->addWidget(settings);
-
-    QLabel* status =
-        new QLabel(QStringLiteral("Choose three completed captures from the same view of an XY receiver."), this);
-    status->setObjectName(QStringLiteral("referencePowerStatus"));
-    status->setWordWrap(true);
-    status->setTextFormat(Qt::PlainText);
-    status->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(status);
-    QLabel* legend = new QLabel(QStringLiteral("Orange: excess · Blue: deficit · Black: match"), this);
-    legend->hide();
-    layout->addWidget(legend);
-    CapturedImageView* image = new CapturedImageView(QStringLiteral("power-error"), this);
-    image->setObjectName(QStringLiteral("referencePowerImage"));
-    image->setAccessibleName(QStringLiteral("Signed receiver power heatmap"));
-    layout->addWidget(image, 1);
 
     QFutureWatcher<PowerResult>* watcher = new QFutureWatcher<PowerResult>(this);
     connect(watcher, &QFutureWatcher<PowerResult>::finished, this, [watcher, settings, status, legend, image]() {
         const PowerResult result = watcher->result();
         status->setText(result.Message);
         image->SetImage(result.Heatmap);
-        legend->setVisible(result.Heatmap.isNull() == false);
+        const bool hasHeatmap = result.Heatmap.isNull() == false;
+        image->setVisible(hasHeatmap);
+        legend->setVisible(hasHeatmap);
         settings->setEnabled(true);
     });
     connect(image, &CapturedImageView::SaveReported, status, &QLabel::setText);
-    const auto clearResult = [image, legend, status]() {
+    const QSharedPointer<PowerMaskSelection> mask = QSharedPointer<PowerMaskSelection>::create();
+    const auto updateInputs = [mask,
+                               candidate,
+                               open,
+                               receiverZ,
+                               model,
+                               fraction,
+                               channel,
+                               options,
+                               loadCaptures,
+                               measure,
+                               image,
+                               legend,
+                               status,
+                               viewportOrNull]() {
         image->SetImage({});
+        image->hide();
         legend->hide();
-        status->setText(QStringLiteral("Choose Measure power to use these settings."));
+        const QString masked = candidate->GetFile().Path;
+        const QString unmasked = open->GetFile().Path;
+        const PowerModel selected = static_cast<PowerModel>(model->currentData().toInt());
+        const bool hasComparison = selected != PowerModel::MeasureTransmission;
+        const bool hasCustomOptions =
+            hasComparison || static_cast<PowerChannel>(channel->currentData().toInt()) != PowerChannel::RgbTotal;
+        options->setText(hasCustomOptions ? QStringLiteral("Optional settings · active")
+                                          : QStringLiteral("Optional settings"));
+        measure->setText(hasComparison ? QStringLiteral("Check prediction") : QStringLiteral("Compare light"));
+        const bool shouldCapture = mask->ObjectId.isEmpty() == false;
+        const bool hasExistingPair =
+            shouldCapture == false && masked.isEmpty() == false && unmasked.isEmpty() == false && masked != unmasked;
+        loadCaptures->setText(hasExistingPair == true ? QStringLiteral("Existing captures · 2 selected")
+                                                      : QStringLiteral("Load existing captures"));
+        measure->setToolTip(shouldCapture == true ? QStringLiteral("Capture both versions from the World and measure.")
+                                                  : QStringLiteral("Measure from the two captures."));
+        QString next;
+        float64 entered = 0;
+        if (shouldCapture == false && masked.isEmpty() == true)
+        {
+            next = viewportOrNull != nullptr ? QStringLiteral("Pick a mesh to omit or load both captures.")
+                                             : QStringLiteral("Capture or load the scene with the mesh.");
+        }
+        else if (shouldCapture == false && unmasked.isEmpty() == true)
+        {
+            next = viewportOrNull != nullptr
+                       ? QStringLiteral("Load the capture without the mesh, or pick a mesh to omit.")
+                       : QStringLiteral("Omit only the selected mesh, then capture or load the matching scene.");
+        }
+        else if (shouldCapture == false && unmasked == masked)
+        {
+            next = QStringLiteral("Use a different capture for the scene without the mesh.");
+        }
+        else if (TryReadNumber(*receiverZ,
+                               -MAXIMUM_RECEIVER_DISTANCE_METRES,
+                               MAXIMUM_RECEIVER_DISTANCE_METRES,
+                               entered) == false)
+        {
+            next = viewportOrNull != nullptr
+                       ? QStringLiteral("Pick a receiving surface, or enter its world Z in Optional settings.")
+                       : QStringLiteral("Enter the receiving plane’s world Z in Optional settings.");
+        }
+        else if (selected == PowerModel::ManualTransmission &&
+                 TryReadNumber(*fraction, 0, PERCENT_SCALE, entered) == false)
+        {
+            next = QStringLiteral("Enter the expected percentage from 0 to 100%.");
+        }
+        measure->setEnabled(next.isEmpty());
+        status->setText(next);
     };
-    for (QLineEdit* path : {candidate, open, expected})
+    const auto useExistingCaptures = [mask, maskNameOrNull, updateInputs]() {
+        mask->ObjectId.clear();
+        mask->WorldIdentity.clear();
+        if (maskNameOrNull != nullptr)
+        {
+            maskNameOrNull->clear();
+        }
+        updateInputs();
+    };
+    for (PowerCaptureInput* input : {candidate, open})
     {
-        connect(path, &QLineEdit::textChanged, this, clearResult);
+        connect(input->GetField(), &QLineEdit::textChanged, this, useExistingCaptures);
+        connect(input->GetLoadButton(), &QPushButton::clicked, this, [input, useExistingCaptures]() {
+            const QSignalBlocker blocker(input->GetField());
+            if (input->ChooseFile() == true)
+            {
+                useExistingCaptures();
+            }
+        });
+    }
+    const auto runMeasurement = [settings, status, watcher, updateInputs](const PowerRequest& request) {
+        updateInputs();
+        settings->setEnabled(false);
+        status->setText(QStringLiteral("Comparing light…"));
+        watcher->setFuture(QtConcurrent::run([request]() { return ComputePower(request); }));
+    };
+    if (viewportOrNull != nullptr && maskNameOrNull != nullptr && pickMaskOrNull != nullptr)
+    {
+        connect(pickMaskOrNull, &QPushButton::clicked, this, [viewportOrNull, status, showViewportForPick]() {
+            QString error;
+            if (viewportOrNull->BeginMaskPick(error) == false)
+            {
+                status->setText(error);
+                return;
+            }
+            showViewportForPick();
+        });
+        connect(viewportOrNull,
+                &PreviewViewport::MaskPickFinished,
+                this,
+                [this, mask, maskNameOrNull, loadCaptures, status, returnFromPick, updateInputs](
+                    const QString& objectId,
+                    const QString& name,
+                    const QByteArray& worldIdentity,
+                    const QString& error) {
+                    if (mIsPickingPowerInput == false)
+                    {
+                        return;
+                    }
+                    if (error.isEmpty() == true)
+                    {
+                        mask->ObjectId = objectId;
+                        mask->WorldIdentity = worldIdentity;
+                        maskNameOrNull->setText(name);
+                        maskNameOrNull->setCursorPosition(0);
+                        loadCaptures->setChecked(false);
+                        updateInputs();
+                    }
+                    else
+                    {
+                        status->setText(error);
+                    }
+                    returnFromPick();
+                });
+        connect(&inoutCaptureWindow,
+                &ReferenceCaptureWindow::CaptureFinished,
+                this,
+                [&inoutCaptureWindow,
+                 mask,
+                 candidate,
+                 open,
+                 settings,
+                 status,
+                 captureProgress,
+                 cancelCapture,
+                 runMeasurement]() {
+                    const QSharedPointer<QTemporaryDir> directory = mask->PendingDirectory;
+                    if (directory.isNull() == true)
+                    {
+                        return;
+                    }
+                    mask->PendingDirectory.clear();
+                    PowerRequest request = Move(mask->PendingRequest);
+                    mask->PendingRequest = {};
+                    captureProgress->hide();
+                    cancelCapture->hide();
+                    QString withMask;
+                    QString withoutMask;
+                    QString error;
+                    if (inoutCaptureWindow.GetCompletedPowerCapturePair(withMask, withoutMask, error) == false)
+                    {
+                        settings->setEnabled(true);
+                        status->setText(error);
+                        return;
+                    }
+                    const QSignalBlocker maskedSignals(candidate->GetField());
+                    const QSignalBlocker unmaskedSignals(open->GetField());
+                    candidate->SetCapturedFile(withMask, directory);
+                    open->SetCapturedFile(withoutMask, directory);
+                    request.Candidate = candidate->GetFile();
+                    request.Open = open->GetFile();
+                    runMeasurement(request);
+                });
+    }
+    const auto bindCapture = [this,
+                              &inoutCaptureWindow,
+                              settings,
+                              status,
+                              captureProgress,
+                              cancelCapture,
+                              useExistingCaptures](PowerCaptureInput& inoutInput, const QString& runningText) {
+        QPushButton* captureOrNull = inoutInput.GetCaptureButtonOrNull();
+        LUDUS_REQUIRE(captureOrNull != nullptr);
+        connect(captureOrNull,
+                &QPushButton::clicked,
+                this,
+                [&inoutCaptureWindow, &inoutInput, settings, status, captureProgress, cancelCapture, runningText]() {
+                    QString error;
+                    if (inoutCaptureWindow.StartPowerCapture(error) == false)
+                    {
+                        status->setText(error);
+                        return;
+                    }
+                    inoutInput.SetPendingCapture(true);
+                    settings->setEnabled(false);
+                    captureProgress->show();
+                    cancelCapture->show();
+                    status->setText(runningText);
+                });
+        connect(&inoutCaptureWindow,
+                &ReferenceCaptureWindow::CaptureFinished,
+                this,
+                [&inoutCaptureWindow,
+                 &inoutInput,
+                 settings,
+                 status,
+                 captureProgress,
+                 cancelCapture,
+                 useExistingCaptures]() {
+                    if (inoutInput.HasPendingCapture() == false)
+                    {
+                        return;
+                    }
+                    inoutInput.SetPendingCapture(false);
+                    captureProgress->hide();
+                    cancelCapture->hide();
+                    settings->setEnabled(true);
+                    const QSharedPointer<QTemporaryDir> directory = QSharedPointer<QTemporaryDir>::create();
+                    if (directory->isValid() == false)
+                    {
+                        status->setText(QStringLiteral(
+                            "Could not open temporary storage. Free disk space or load a capture file."));
+                        return;
+                    }
+                    QString path;
+                    QString error;
+                    if (inoutCaptureWindow.SaveCompletedPowerCapture(directory->path(), path, error) == false)
+                    {
+                        status->setText(error);
+                        return;
+                    }
+                    const QSignalBlocker blocker(inoutInput.GetField());
+                    inoutInput.SetCapturedFile(path, directory);
+                    useExistingCaptures();
+                });
+    };
+    bindCapture(*candidate, QStringLiteral("Capturing the scene with the mesh…"));
+    bindCapture(*open, QStringLiteral("Capturing the scene without the mesh…"));
+    updateInputs();
+    for (QLineEdit* field : {receiverZ, expected, fraction})
+    {
+        connect(field, &QLineEdit::textChanged, this, updateInputs);
     }
     for (QDoubleSpinBox* field :
-         {receiverZ, fraction, tolerance, maskRadius, receiverRadius, slitWidth, slitHeight, slitSeparation, emitted})
+         {tolerance, maskRadius, receiverRadius, slitWidth, slitHeight, slitSeparation, emitted})
     {
-        connect(field, &QDoubleSpinBox::valueChanged, this, clearResult);
+        connect(field, &QDoubleSpinBox::valueChanged, this, updateInputs);
     }
-    connect(channel, &QComboBox::currentIndexChanged, this, clearResult);
-    connect(model, &QComboBox::currentIndexChanged, this, clearResult);
+    connect(channel, &QComboBox::currentIndexChanged, this, updateInputs);
+    connect(model, &QComboBox::currentIndexChanged, this, updateInputs);
     connect(measure,
             &QPushButton::clicked,
             this,
-            [candidate,
+            [&inoutCaptureWindow,
+             mask,
+             candidate,
              open,
              expected,
              receiverZ,
@@ -809,8 +1578,10 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
              channel,
              status,
              settings,
-             watcher,
-             clearResult,
+             captureProgress,
+             cancelCapture,
+             updateInputs,
+             runMeasurement,
              model,
              maskRadius,
              receiverRadius,
@@ -818,18 +1589,31 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
              slitHeight,
              slitSeparation,
              emitted]() {
-                const PowerRequest request
+                float64 receiverPosition = 0;
+                float64 prediction = 0;
+                const PowerModel selected = static_cast<PowerModel>(model->currentData().toInt());
+                if (TryReadNumber(*receiverZ,
+                                  -MAXIMUM_RECEIVER_DISTANCE_METRES,
+                                  MAXIMUM_RECEIVER_DISTANCE_METRES,
+                                  receiverPosition) == false ||
+                    (selected == PowerModel::ManualTransmission &&
+                     TryReadNumber(*fraction, 0, PERCENT_SCALE, prediction) == false))
                 {
-                    .Candidate = candidate->text().trimmed(),
-                    .Open = open->text().trimmed(),
-                    .Expected = expected->text().trimmed(),
-                    .ReceiverZWorld = receiverZ->value(),
-                    .ExpectedFraction = fraction->value() / PERCENT_SCALE,
+                    updateInputs();
+                    return;
+                }
+                PowerRequest request
+                {
+                    .Candidate = candidate->GetFile(),
+                    .Open = open->GetFile(),
+                    .Expected = selected != PowerModel::MeasureTransmission ? expected->text().trimmed() : QString{},
+                    .ReceiverZWorld = receiverPosition,
+                    .ExpectedFraction = prediction / PERCENT_SCALE,
                     .Tolerance = tolerance->value() / PERCENT_SCALE,
-                    .Channel = static_cast<usize>(channel->currentIndex()),
+                    .Channel = static_cast<PowerChannel>(channel->currentData().toInt()),
                     .Fixture =
                     {
-                        .Model = static_cast<PowerModel>(model->currentData().toInt()),
+                        .Model = selected,
                         .MaskRadiusMetres = maskRadius->value(),
                         .ReceiverRadiusMetres = receiverRadius->value(),
                         .SlitWidthMetres = slitWidth->value(),
@@ -838,20 +1622,34 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
                         .EmittedWatts = emitted->value(),
                     },
                 };
-                clearResult();
-                if (request.Candidate.isEmpty() == true || request.Open.isEmpty() == true)
+                if (mask->ObjectId.isEmpty() == true)
                 {
-                    status->setText(QStringLiteral("Choose the measured capture and an open control."));
+                    runMeasurement(request);
                     return;
                 }
-                if (request.Fixture.Model == PowerModel::ManualTransmission && request.Expected.isEmpty() == true)
+                const QSharedPointer<QTemporaryDir> directory = QSharedPointer<QTemporaryDir>::create();
+                if (directory->isValid() == false)
                 {
-                    status->setText(QStringLiteral("Choose an expected diffraction pattern for the heatmap."));
+                    status->setText(
+                        QStringLiteral("Could not open temporary storage. Free disk space or load capture files."));
                     return;
                 }
+                QString error;
+                if (inoutCaptureWindow.StartPowerCapturePair(mask->ObjectId,
+                                                             mask->WorldIdentity,
+                                                             directory->path(),
+                                                             error) == false)
+                {
+                    status->setText(error);
+                    return;
+                }
+                mask->PendingRequest = Move(request);
+                mask->PendingDirectory = directory;
                 settings->setEnabled(false);
-                status->setText(QStringLiteral("Measuring receiver power…"));
-                watcher->setFuture(QtConcurrent::run([request]() { return ComputePower(request); }));
+                captureProgress->show();
+                cancelCapture->show();
+                status->setText(QStringLiteral("Capturing both versions…"));
             });
+    scroll->setWidget(content);
 }
 } // namespace ludus::editor

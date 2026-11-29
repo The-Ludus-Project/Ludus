@@ -1113,6 +1113,11 @@ ludus_collect_editor_sample_files(editor_sample_files "${PROJECT_SOURCE_DIR}/exa
     cornell-box live-edit-game scripted-game editor-sdk-project)
 set(world_demo_schema "${PROJECT_SOURCE_DIR}/apps/world_demo/authoring/world.schema.json")
 ludus_editor_add_builtin_world(ludus_editor_application_resources)
+if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
+    qt_add_resources(ludus_editor_application_resources ludus_diffraction_tutorial
+        PREFIX "/editor-help" BASE "${PROJECT_SOURCE_DIR}/docs/examples"
+        FILES "${PROJECT_SOURCE_DIR}/docs/examples/diffraction-power.md")
+endif()
 qt_add_resources(ludus_editor_application_resources world_demo_schema
     PREFIX "/world-demo" BASE "${PROJECT_SOURCE_DIR}/apps/world_demo/authoring" FILES ${world_demo_schema})
 qt_add_resources(ludus_editor_application_resources ludus_samples
