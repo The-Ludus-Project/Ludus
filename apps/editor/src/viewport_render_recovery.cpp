@@ -40,6 +40,8 @@ QString GetActionLabel(ViewportRenderAction action)
         case ViewportRenderAction::RestartPreview:
         case ViewportRenderAction::RestartRasterPreview:
             return QStringLiteral("Restore preview");
+        case ViewportRenderAction::AddUniformValues:
+            return QStringLiteral("Add values…");
     }
     return {};
 }
@@ -162,6 +164,13 @@ ViewportRenderRecovery RendererWorkspace::GetViewportRenderRecovery() const
         {
             recovery.Guidance = QStringLiteral("Open a World to restore the preview.");
         }
+    }
+    else if (shouldShowBuildFailure == false && preview.GetUniformRepair().IsAvailable() == true)
+    {
+        recovery.Message = QStringLiteral("Some World objects have no values for per-draw fields the renderer reads.");
+        recovery.Action = ViewportRenderAction::AddUniformValues;
+        recovery.Guidance =
+            QStringLiteral("Add values gives each of them the missing fields, set to 0, as one undoable World edit.");
     }
     else if (isRasterFailure == true)
     {
@@ -418,6 +427,9 @@ void ViewportRenderRecoveryNotice::activatePrimary()
                     mActionProblem->show();
                 }
             }
+            return;
+        case ViewportRenderAction::AddUniformValues:
+            mWorkspace.RequestUniformRepair();
             return;
         case ViewportRenderAction::UseProjectRenderer:
             if (RenderPreview* previewOrNull = mWorkspace.GetPreviewSourceOrNull(); previewOrNull != nullptr)

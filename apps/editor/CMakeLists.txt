@@ -1656,6 +1656,14 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${editor_label_baseline_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_label_baseline
             MANIFEST "${editor_label_baseline_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        # A graph whose masked techniques read the per-draw Mask.Threshold value, for World coverage and its repair.
+        set(editor_masked_visibility_staged "${CMAKE_CURRENT_BINARY_DIR}/masked-visibility-inputs")
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/masked_visibility"
+            "${editor_masked_visibility_staged}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_masked_visibility
+            MANIFEST "${editor_masked_visibility_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_EDITOR_MASKED_GRAPH_FIXTURE=\"${editor_masked_visibility_RUNTIME_PACKAGE}\"")
         target_sources(ludus_editor_tests PRIVATE tests/ray_path_inspection_tests.cpp)
         ludus_stage_render_graph_fixture("${progressive_source}" "${progressive_staged}")
         configure_file("${progressive_source}/main_shaders/progressive_closest.slang"

@@ -400,30 +400,16 @@ bool PackRenderGraphUniforms(const RenderGraphTargetCatalogue& catalogue,
     QVector<float32> values(static_cast<qsizetype>(catalogue.UniformValueCount), 0);
     for (const RenderGraphUniformField& field : catalogue.UniformFields)
     {
-        qsizetype sameIds = 0;
-        for (const RenderGraphUniformField& other : catalogue.UniformFields)
+        const qsizetype index = FindWorldCoverageValue(catalogue.UniformFields, field, coverage);
+        if (index < 0 || coverage.Values[index].Components.size() != static_cast<qsizetype>(field.Components))
         {
-            sameIds += other.Id == field.Id ? 1 : 0;
-        }
-        const QString qualified = field.Schema + QLatin1Char('.') + field.Id;
-        const WorldCoverageValue* valueOrNull = nullptr;
-        for (const WorldCoverageValue& value : coverage.Values)
-        {
-            if (value.Name == qualified || (sameIds == 1 && value.Name == field.Id))
-            {
-                valueOrNull = &value;
-                break;
-            }
-        }
-        if (valueOrNull == nullptr || valueOrNull->Components.size() != static_cast<qsizetype>(field.Components))
-        {
-            outMissing.append(qualified);
+            outMissing.append(GetRenderGraphUniformName(field));
             continue;
         }
         for (uint32 component = 0; component < field.Components; ++component)
         {
             values[static_cast<qsizetype>(field.ValueOffset) + static_cast<qsizetype>(component)] =
-                valueOrNull->Components[static_cast<qsizetype>(component)];
+                coverage.Values[index].Components[static_cast<qsizetype>(component)];
         }
     }
     if (outMissing.isEmpty() == false)
@@ -433,4 +419,5 @@ bool PackRenderGraphUniforms(const RenderGraphTargetCatalogue& catalogue,
     outValues = values;
     return true;
 }
+
 } // namespace ludus::editor

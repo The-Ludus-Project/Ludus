@@ -178,6 +178,9 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
     connect(Renderer_, &RendererWorkspace::FocusViewRequested, mFocusViewportAction, &QAction::toggle);
     connect(Renderer_, &RendererWorkspace::CodeViewportRequested, this, &MainWindow::showCodeAndViewport);
     connect(mErrorList, &ErrorList::EntryActivated, this, &MainWindow::activateErrorEntry);
+    connect(Renderer_, &RendererWorkspace::UniformRepairRequested, this, [this]() {
+        static_cast<void>(offerUniformRepair());
+    });
     connect(Renderer_, &RendererWorkspace::ErrorListRequested, this, [this]() {
         showToolWindow(mErrorListDock);
         static_cast<void>(mErrorList->SelectFirstProblem());

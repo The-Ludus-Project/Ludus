@@ -39,6 +39,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <algorithm>
+#include <limits>
 #include <ludus/foundation/base/parse_number.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -198,6 +199,14 @@ bool Replace(const QString& path, const QByteArray& bytes)
 QString FieldKey(const QString& component, const QString& property)
 {
     return component + QLatin1Char('/') + property;
+}
+/// The built-in schema's renderable component, whose optional coverage the inspector edits.
+const QString RENDERABLE_COMPONENT = QStringLiteral("renderable");
+/// Inspector field key of one component of a renderable's per-draw coverage value.
+QString GetCoverageValueFieldKey(const QString& name, qsizetype component)
+{
+    return FieldKey(RENDERABLE_COMPONENT, GetWorldCoverageKey()) + QLatin1Char('/') + name + QLatin1Char('/') +
+           QString::number(component);
 }
 constexpr foundation::int32 WORLD_PROPERTY_LAYOUT_WIDTH = 360;
 /// Entries above which the Add Component menu offers a search field.
@@ -4460,6 +4469,10 @@ void WorldWorkspace::RenderInspector()
                 refresh();
             }
         }
+        if (IsBuiltInWorld(Document_) == true && cid == RENDERABLE_COMPONENT)
+        {
+            addCoverageRows(values, *group, *rows);
+        }
         if (IsBuiltInWorld(Document_) == true && cid == GetGiProbeVolumeComponentId())
         {
             QCheckBox* enabledOrNull =
@@ -5123,6 +5136,101 @@ void WorldWorkspace::coverProbeVolume(foundation::float64 spacingMetres)
                 .arg(FormatInspectorNumber(spacingMetres)));
 }
 
+void WorldWorkspace::addCoverageRows(const QJsonObject& renderable, QWidget& inoutGroup, QFormLayout& inoutRows)
+{
+    WorldCoverage coverage;
+    QString error;
+    const QJsonValue authored = renderable.value(GetWorldCoverageKey());
+    if (authored.isUndefined() == false && ParseWorldCoverage(authored, coverage, error) == false)
+    {
+        // Validation admits only parseable coverage; keep the inspector usable if that ever changes.
+        return;
+    }
+    QComboBox* mode = new QComboBox(&inoutGroup);
+    mode->addItem(QStringLiteral("Opaque"), QStringLiteral("opaque"));
+    mode->addItem(QStringLiteral("Masked"), QStringLiteral("masked"));
+    mode->setCurrentIndex(coverage.Mode == WorldCoverageMode::Masked ? 1 : 0);
+    mode->setObjectName(QStringLiteral("worldField:") + FieldKey(RENDERABLE_COMPONENT, GetWorldCoverageKey()));
+    mode->setAccessibleName(QStringLiteral("Coverage"));
+    mode->setToolTip(QStringLiteral("Masked objects are drawn only by the render graph's DefaultStaticMasked "
+                                    "techniques, which discard uncovered fragments."));
+    connect(mode, &QComboBox::currentIndexChanged, this, [this]() { markInspectorPending(); });
+    Fields_.insert(FieldKey(RENDERABLE_COMPONENT, GetWorldCoverageKey()), mode);
+    AddInspectorRow(inoutRows, QStringLiteral("Coverage"), *mode);
+    for (const WorldCoverageValue& value : coverage.Values)
+    {
+        QWidget* row = new QWidget(&inoutGroup);
+        QHBoxLayout* layout = new QHBoxLayout(row);
+        layout->setContentsMargins(0, 0, 0, 0);
+        for (qsizetype component = 0; component < value.Components.size(); ++component)
+        {
+            const QJsonValue stored = static_cast<foundation::float64>(value.Components[component]);
+            QLineEdit* field = new QLineEdit(Display(stored), row);
+            const QString key = GetCoverageValueFieldKey(value.Name, component);
+            field->setObjectName(QStringLiteral("worldField:") + key);
+            field->setAccessibleName(QStringLiteral("%1 component %2").arg(value.Name).arg(component + 1));
+            field->setToolTip(
+                QStringLiteral("Per-draw value %1, which the render graph reads by name.").arg(value.Name));
+            connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(); });
+            Fields_.insert(key, field);
+            layout->addWidget(field, 1);
+        }
+        AddInspectorRow(inoutRows, value.Name, *row);
+    }
+}
+
+bool WorldWorkspace::readCoverageRows(QJsonObject& inoutRenderable, QString& outError, QWidget*& outInvalidOrNull)
+{
+    QComboBox* modeOrNull =
+        qobject_cast<QComboBox*>(Fields_.value(FieldKey(RENDERABLE_COMPONENT, GetWorldCoverageKey())));
+    if (modeOrNull == nullptr)
+    {
+        return true;
+    }
+    WorldCoverage coverage;
+    const QJsonValue authored = inoutRenderable.value(GetWorldCoverageKey());
+    if (authored.isUndefined() == false && ParseWorldCoverage(authored, coverage, outError) == false)
+    {
+        return false;
+    }
+    const WorldCoverage stored = coverage;
+    coverage.Mode = modeOrNull->currentData().toString() == QStringLiteral("masked") ? WorldCoverageMode::Masked
+                                                                                     : WorldCoverageMode::Opaque;
+    for (WorldCoverageValue& value : coverage.Values)
+    {
+        for (qsizetype component = 0; component < value.Components.size(); ++component)
+        {
+            QLineEdit* fieldOrNull =
+                qobject_cast<QLineEdit*>(Fields_.value(GetCoverageValueFieldKey(value.Name, component)));
+            const QJsonValue current = static_cast<foundation::float64>(value.Components[component]);
+            if (fieldOrNull == nullptr || IsShownUnchanged(*fieldOrNull, current) == true)
+            {
+                continue;
+            }
+            QJsonValue parsed;
+            // Coverage values admit any finite float32, as ParseWorldCoverage does.
+            const foundation::float64 largest =
+                static_cast<foundation::float64>(std::numeric_limits<foundation::float32>::max());
+            const QJsonObject definition{{QStringLiteral("type"), QStringLiteral("number")},
+                                         {QStringLiteral("label"), value.Name},
+                                         {QStringLiteral("min"), -largest},
+                                         {QStringLiteral("max"), largest}};
+            if (WorldDocument::ParseValue(definition, fieldOrNull->text(), parsed, outError) == false)
+            {
+                outInvalidOrNull = fieldOrNull;
+                return false;
+            }
+            value.Components[component] = static_cast<foundation::float32>(parsed.toDouble());
+        }
+    }
+    // An untouched renderable without coverage stays without it; anything authored is written back.
+    if (authored.isUndefined() == false || coverage != stored)
+    {
+        inoutRenderable.insert(GetWorldCoverageKey(), EncodeWorldCoverage(coverage));
+    }
+    return true;
+}
+
 bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
                                QString& outError,
                                QWidget*& outInvalidOrNull,
@@ -5216,6 +5324,11 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
                     values.insert(property, value);
                 }
             }
+        }
+        if (IsBuiltInWorld(Document_) == true && c.key() == RENDERABLE_COMPONENT &&
+            readCoverageRows(values, outError, outInvalidOrNull) == false)
+        {
+            return false;
         }
         c.value() = values;
     }
@@ -6001,6 +6114,28 @@ bool WorldWorkspace::ApplyLuminaireRepair(const RenderGraphLuminaireCoverage& re
                 ? QStringLiteral("Luminaire added. Move it with the viewport gizmo or edit it in the inspector. Undo "
                                  "is available.")
                 : QStringLiteral("Luminaire fitted to the World. Undo is available."));
+    return true;
+}
+bool WorldWorkspace::ApplyUniformRepair(const RenderGraphUniformRepair& repair)
+{
+    if (repair.IsAvailable() == false || Pending_ == true || SceneBusy() == true || mAddEntity->isEnabled() == false)
+    {
+        Changed(QStringLiteral("The World cannot be edited now; try adding the per-draw values again when it is "
+                               "ready."));
+        return false;
+    }
+    RenderGraphUniformCompletion totals;
+    QString error;
+    if (ApplyWorldUniformRepair(Document_, repair, totals, error) == false)
+    {
+        Changed(error);
+        return false;
+    }
+    Render();
+    Snapshot();
+    Changed(QStringLiteral("Added %1 per-draw values, set to 0. Edit them in each renderable's coverage. Undo is "
+                           "available.")
+                .arg(totals.Added));
     return true;
 }
 bool WorldWorkspace::ApplySunRepair(const WorldLightingCoverage& repair)

@@ -23,6 +23,8 @@ enum class ViewportRenderAction : foundation::uint8
     UseProjectRenderer,
     RestartPreview,
     RestartRasterPreview,
+    AddUniformValues, ///< Confirm and add the per-draw values World objects lack
+                      ///< (RendererWorkspace::MakeUniformRepair).
 };
 
 /// Copied notice for the current viewport failure. The diagnostic row is scoped to its build request.

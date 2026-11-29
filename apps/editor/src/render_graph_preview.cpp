@@ -648,6 +648,8 @@ struct PackedGenerationItems final
     QVector<float32> Values;
     /// Empty when every drawn item has its values; otherwise names the objects and fields and the repair.
     QString Problem;
+    /// What the Add values repair completes; EntityIds is empty when it cannot, as for an unnamed sidecar.
+    RenderGraphUniformRepair Repair;
 };
 
 /// Objects named in a per-draw values problem before the rest are counted.
@@ -665,6 +667,7 @@ void PackGenerationItems(const RenderGraphExtraction& extraction,
     QVector<qsizetype> firstValues(packed.Items.size(), -1);
     QStringList objects;
     QStringList fields;
+    QStringList entities;
     for (qsizetype i = 0; i < packed.Items.size() && valueCount != 0; ++i)
     {
         if (packed.Items[i].IsIntentionallyExcluded == true || i >= extraction.Scene.Objects.size())
@@ -677,6 +680,7 @@ void PackGenerationItems(const RenderGraphExtraction& extraction,
         if (PackRenderGraphUniforms(catalogue, object.Coverage, values, missing) == false)
         {
             objects.append(object.Name.isEmpty() == true ? object.Id : object.Name);
+            entities.append(object.Id);
             for (const QString& field : missing)
             {
                 if (fields.contains(field) == false)
@@ -723,6 +727,11 @@ void PackGenerationItems(const RenderGraphExtraction& extraction,
                      objects.size() == 1 ? QStringLiteral("has") : QStringLiteral("have"),
                      fields.join(QStringLiteral(", ")),
                      examples.join(QStringLiteral(", ")));
+        packed.Repair.EntityIds = entities;
+        packed.Repair.EntityNames = objects;
+        packed.Repair.FieldNames = fields;
+        packed.Repair.Fields = catalogue.UniformFields;
+        packed.Repair.Problem = packed.Problem;
     }
     outPacked = Move(packed);
 }
@@ -1636,6 +1645,24 @@ void RenderGraphPreview::SetDirectPresentation(bool shouldPresentDirectly) noexc
 {
     mState->ShouldPresentDirectly = shouldPresentDirectly;
 }
+RenderGraphUniformRepair RenderGraphPreview::GetUniformRepair() const
+{
+    const State& state = *mState;
+    const renderer::RenderGraphActivationReport report = state.Activation.GetReport();
+    if (report.ActiveGeneration != 0 && state.ActiveItems.Repair.IsAvailable() == true)
+    {
+        return state.ActiveItems.Repair;
+    }
+    if (report.Candidate == renderer::RenderGraphCandidateState::Failed &&
+        report.CandidateFailureStage == renderer::RenderGraphFailureStage::ItemValues &&
+        state.CandidateItems.Repair.IsAvailable() == true)
+    {
+        RenderGraphUniformRepair repair = state.CandidateItems.Repair;
+        repair.ShouldRestage = true;
+        return repair;
+    }
+    return {};
+}
 bool RenderGraphPreview::WasExtractionRejected(uint64 revision) const noexcept
 {
     const State& state = *mState;
@@ -2071,12 +2098,20 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
                                    state.Extraction.Scene.Luminaires.Count};
         // Each generation reads its own uniform fields, so each receives items packed by name for its layout.
         PackGenerationItems(state.Extraction, state.Active.Catalogue, state.ActiveItems);
-        PackGenerationItems(state.Extraction, state.Candidate.Catalogue, state.CandidateItems);
+        // A failed replacement keeps the packing that names its missing values for the Add values repair; the
+        // activation reads no candidate table then, so the drawing one stands in.
+        const bool hasLiveCandidate = report.Candidate == renderer::RenderGraphCandidateState::Preparing ||
+                                      report.Candidate == renderer::RenderGraphCandidateState::NeedsUpdate;
+        if (hasLiveCandidate == true)
+        {
+            PackGenerationItems(state.Extraction, state.Candidate.Catalogue, state.CandidateItems);
+        }
+        const PackedGenerationItems& candidateItems =
+            hasLiveCandidate == true ? state.CandidateItems : state.ActiveItems;
         const renderer::RenderGraphGenerationItems generationItems =
         {
             .Active = {state.ActiveItems.Items.constData(), static_cast<usize>(state.ActiveItems.Items.size())},
-            .Candidate = {state.CandidateItems.Items.constData(),
-                          static_cast<usize>(state.CandidateItems.Items.size())},
+            .Candidate = {candidateItems.Items.constData(), static_cast<usize>(candidateItems.Items.size())},
         };
         const rhi::RasterStatus updated = state.Activation.Update(
             {state.Extraction.Meshes.constData(), static_cast<usize>(state.Extraction.Meshes.size())},

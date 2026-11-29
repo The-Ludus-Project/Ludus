@@ -7,6 +7,7 @@
 
 #include "design_tokens.h"
 #include "internal/render_graph_luminaire_coverage.h"
+#include "internal/world_coverage.h"
 #include "internal/world_document.h"
 #include "internal/world_lighting_coverage.h"
 
@@ -186,6 +187,11 @@ public:
     /// @return False, with the reason in the status, when the World cannot be edited or is not a default World; the
     /// World is then unchanged.
     [[nodiscard]] bool ApplySunRepair(const WorldLightingCoverage& repair);
+    /// Apply an Add values repair (RendererWorkspace::MakeUniformRepair) as one undoable edit: give each listed
+    /// renderable the per-draw values it lacks, set to zero (ApplyWorldUniformRepair).
+    /// @return False, with the reason in the status, when the World cannot be edited now or no listed object still
+    /// lacks values; the World is then unchanged.
+    [[nodiscard]] bool ApplyUniformRepair(const RenderGraphUniformRepair& repair);
     [[nodiscard]] bool Apply();
     [[nodiscard]] bool Recover();
     [[nodiscard]] const WorldDocument& Document() const noexcept
@@ -418,6 +424,10 @@ private:
                                  bool shouldReadMaterial = true,
                                  bool* outHasInheritedEarthObserverOrNull = nullptr);
     [[nodiscard]] bool readCoatingFields(QJsonObject& inoutScene, QString& outError, QWidget*& outInvalidOrNull);
+    /// Add the built-in renderable's Coverage mode and one field per component of each authored per-draw value.
+    void addCoverageRows(const QJsonObject& renderable, QWidget& inoutGroup, QFormLayout& inoutRows);
+    /// Write the Coverage rows back into the renderable's values, leaving an untouched absent coverage absent.
+    [[nodiscard]] bool readCoverageRows(QJsonObject& inoutRenderable, QString& outError, QWidget*& outInvalidOrNull);
     [[nodiscard]] bool openMaterialDocument(const QString& entityId, QString& outError);
     [[nodiscard]] bool setSlotCoating(const QString& entityId, const QJsonObject& coating, QString& outError);
     void restoreInheritedCoating();

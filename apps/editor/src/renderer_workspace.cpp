@@ -2,6 +2,7 @@
 #include "internal/render_graph_configuration_editor.h"
 #include "internal/render_graph_scene_bundle.h"
 #include "internal/render_graph_settings_editor.h"
+#include "internal/render_graph_targets.h"
 #include <ludus/content/render_graph_format/plan.h>
 #include <ludus/foundation/containers/static_array.hpp>
 
@@ -1923,6 +1924,7 @@ void RendererWorkspace::SetProject(const QString& root, uint64 epoch)
     mSourceProblem.clear();
     mExtractionProblem.clear();
     mActivationProblem.clear();
+    mUniformProblem.clear();
     mSelectedFile.clear();
     mSelectedConfiguration.clear();
     mSelectedNode.clear();
@@ -2117,6 +2119,7 @@ void RendererWorkspace::showDocument(const RenderGraphDocument& document)
     mSourceProblem.clear();
     mExtractionProblem.clear();
     mActivationProblem.clear();
+    mUniformProblem.clear();
     mPreviewSceneIdentity.clear();
     mArePreviewInputsDirty = true;
     prepareDefaultPreview();
@@ -2531,7 +2534,8 @@ bool RendererWorkspace::CanBuild() const
 bool RendererWorkspace::IsRenderProblemInErrorList() const
 {
     // MainWindow lists the activation failure as a RenderPreview error; other problems stay in the status line.
-    return mActivationProblem.isEmpty() == false && GetRenderProblem() == mActivationProblem;
+    return (mActivationProblem.isEmpty() == false && GetRenderProblem() == mActivationProblem) ||
+           (mUniformProblem.isEmpty() == false && GetRenderProblem() == mUniformProblem);
 }
 QString RendererWorkspace::GetRenderProblem() const
 {
@@ -2542,6 +2546,10 @@ QString RendererWorkspace::GetRenderProblem() const
     if (mActivationProblem.isEmpty() == false)
     {
         return mActivationProblem;
+    }
+    if (mUniformProblem.isEmpty() == false)
+    {
+        return mUniformProblem;
     }
     return mExtractionProblem.isEmpty() == false ? mExtractionProblem : mBuildProblem;
 }
@@ -2740,6 +2748,23 @@ void RendererWorkspace::RevealWorldFeatures()
 WorldLightingCoverage RendererWorkspace::MakeWorldLightingRepair() const
 {
     return mIsLuminaireWarning == true ? WorldLightingCoverage{} : mWorldLighting;
+}
+RenderGraphUniformRepair RendererWorkspace::MakeUniformRepair() const
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    return mPreviewOrNull != nullptr ? mPreviewOrNull->GetUniformRepair() : RenderGraphUniformRepair{};
+#else
+    return {};
+#endif
+}
+bool RendererWorkspace::RestageAfterUniformRepair(const RenderGraphUniformRepair& repair)
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    return repair.ShouldRestage == true && PreviewRuntime(mPreviewSourceVersion) == true;
+#else
+    static_cast<void>(repair);
+    return false;
+#endif
 }
 RenderGraphLuminaireCoverage RendererWorkspace::MakeRenderWarningRepair() const
 {
@@ -6536,6 +6561,8 @@ void RendererWorkspace::renderPreview()
         {
             setProblem(mActivationProblem, {});
         }
+        const RenderGraphUniformRepair uniformRepair = mPreviewOrNull->GetUniformRepair();
+        setProblem(mUniformProblem, uniformRepair.Problem);
         static_cast<PreviewImage*>(mPreviewImage)->SetImage(mPreviewOrNull->GetImage());
         QString previewStatus = hasDeviceFailure == true ? mActivationProblem : mPreviewOrNull->GetStatus();
         if (mPreviewSourceOrNull != nullptr && mPreviewSourceOrNull->Scene().AlwaysOnLightIds.isEmpty() == false)

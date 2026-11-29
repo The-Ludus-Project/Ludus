@@ -51,15 +51,6 @@ struct RenderGraphTarget final
     QStringList Uses;       ///< Human-readable uses, in execution order.
 };
 
-/// One per-draw uniform field of a generation, in the names sidecar's logical value order.
-struct RenderGraphUniformField final
-{
-    QString Schema;                     ///< Uniform schema ID, for example "Mask".
-    QString Id;                         ///< Field ID within its schema, for example "Threshold".
-    foundation::uint32 ValueOffset = 0; ///< First logical float32 value of the field in RenderGraphItem::Uniforms.
-    foundation::uint32 Components = 0;  ///< Values the field occupies: 1 (Float32) to 4 (Float4).
-};
-
 /// Every texture of one generation, with operation and camera names when known.
 struct RenderGraphTargetCatalogue final
 {
