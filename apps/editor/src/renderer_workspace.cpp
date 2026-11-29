@@ -1500,6 +1500,9 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         shaders::renderer_composite::Vertex(),
         shaders::renderer_composite::Fragment(),
         this);
+    // World renderables supply per-draw values by name, so graphs with other uniform schemas activate.
+    LUDUS_REQUIRE(mPreviewOrNull->AdmitNamedUniforms({default_graph::VERTEX_INTERFACE_IDENTITY.GetData(),
+                                                      default_graph::VERTEX_INTERFACE_IDENTITY.GetSize()}) == true);
     connect(mPreviewOrNull, &RenderGraphPreview::Changed, this, &RendererWorkspace::renderPreview);
     mPreviewRecoveryOrNull = new ViewportRenderRecoveryNotice(*this, this);
     mPreviewRecoveryOrNull->setObjectName(QStringLiteral("renderGraphPreviewRecovery"));

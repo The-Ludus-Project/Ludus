@@ -182,6 +182,17 @@ struct RenderGraphActivationReport final
     /// still awaits scene data or publication. False when no candidate remains.
     bool IsCandidateSetupReady = false;
 };
+/// Separate item tables for the drawing generation and the candidate, for a host whose generations
+/// lay out RenderGraphItem::Uniforms differently (see RenderGraphActivation::AdmitNamedUniforms).
+/// Both tables describe the same instances in the same order; only their per-draw values may differ.
+/// Each table is borrowed for the duration of one Update call.
+struct RenderGraphGenerationItems final
+{
+    /// Items packed for the drawing generation's uniform schemas; unused while no generation is active.
+    foundation::BorrowedView<const RenderGraphItem> Active;
+    /// Items packed for the candidate's uniform schemas; unused while no candidate's pipelines are Ready.
+    foundation::BorrowedView<const RenderGraphItem> Candidate;
+};
 /// Stage a complete graph + shader + plan generation and publish it atomically
 /// between frames. The active generation keeps rendering while a candidate
 /// prepares; a failed or rejected candidate never replaces it, so its last
@@ -218,7 +229,8 @@ public:
     /// RenderGraphItem::Uniforms by field name from each generation's names sidecar rather than from compiled
     /// UNIFORM_VALUE_* offsets. Stage then accepts a package whose interface identity differs when its
     /// RenderGraphPackage::GetVertexInterfaceIdentity equals vertexIdentity; any other difference still requires a
-    /// restart. RenderGraph::Update still rejects items without exactly UniformValueCount values.
+    /// restart. RenderGraph::Update still rejects items without exactly UniformValueCount values, so such a host
+    /// packs each generation's items separately through the RenderGraphGenerationItems overload of Update.
     /// @param vertexIdentity IDENTITY_BYTES VERTEX_INTERFACE_IDENTITY digest from the host's generated header; copied.
     /// @return InvalidState before Initialize; InvalidDescription for a wrong identity width; otherwise Ready.
     [[nodiscard]] rhi::RasterStatus
@@ -280,6 +292,20 @@ public:
     /// Zero always prepares a complete extraction. Resize and new generations also prepare in full.
     [[nodiscard]] rhi::RasterStatus Update(foundation::BorrowedView<const RenderGraphMesh> meshes,
                                            foundation::BorrowedView<const RenderGraphItem> items,
+                                           foundation::BorrowedView<const ViewDescription> cameras,
+                                           foundation::uint64 sceneRevision,
+                                           RenderGraphCoveragePolicy policy,
+                                           RenderGraphReport& outReport,
+                                           const SceneShaderInputs* sceneInputsOrNull = nullptr,
+                                           foundation::uint64 contentRevision = 0) noexcept;
+    /// Forward one extraction whose per-draw values are packed separately for each generation.
+    /// Behaves as the single-table Update, except that the drawing generation receives items.Active and the
+    /// candidate receives items.Candidate. A candidate that rejects its table while the drawing generation
+    /// accepts its own becomes Failed.
+    /// @return InvalidDescription, before either graph is updated, when the two tables differ in size or
+    /// order of SourceId; otherwise as the single-table Update.
+    [[nodiscard]] rhi::RasterStatus Update(foundation::BorrowedView<const RenderGraphMesh> meshes,
+                                           const RenderGraphGenerationItems& items,
                                            foundation::BorrowedView<const ViewDescription> cameras,
                                            foundation::uint64 sceneRevision,
                                            RenderGraphCoveragePolicy policy,

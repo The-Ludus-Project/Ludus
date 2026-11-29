@@ -2302,9 +2302,34 @@ Status RenderGraphActivation::Update(BorrowedView<const RenderGraphMesh> meshes,
                                      const SceneShaderInputs* sceneInputsOrNull,
                                      uint64 contentRevision) noexcept
 {
+    const RenderGraphGenerationItems shared = { .Active = items, .Candidate = items };
+    return Update(meshes, shared, cameras, sceneRevision, policy, outReport, sceneInputsOrNull, contentRevision);
+}
+Status RenderGraphActivation::Update(BorrowedView<const RenderGraphMesh> meshes,
+                                     const RenderGraphGenerationItems& generationItems,
+                                     BorrowedView<const ViewDescription> cameras,
+                                     uint64 sceneRevision,
+                                     RenderGraphCoveragePolicy policy,
+                                     RenderGraphReport& outReport,
+                                     const SceneShaderInputs* sceneInputsOrNull,
+                                     uint64 contentRevision) noexcept
+{
     if (mState.Get() == nullptr)
     {
         return Status::InvalidState;
+    }
+    const BorrowedView<const RenderGraphItem> items = generationItems.Active;
+    const BorrowedView<const RenderGraphItem> candidateItems = generationItems.Candidate;
+    if (items.IsValid() == false || candidateItems.IsValid() == false || items.GetSize() != candidateItems.GetSize())
+    {
+        return Status::InvalidDescription;
+    }
+    for (usize i = 0; i < items.GetSize(); ++i)
+    {
+        if (items[i].SourceId != candidateItems[i].SourceId)
+        {
+            return Status::InvalidDescription;
+        }
     }
     State& state = *mState;
     Status activeStatus = Status::NotReady;
@@ -2326,9 +2351,14 @@ Status RenderGraphActivation::Update(BorrowedView<const RenderGraphMesh> meshes,
     }
     Generation& candidate = *state.Candidate;
     RenderGraphReport candidateReport;
-    const Status candidateStatus =
-        candidate.Graph
-            .Update(meshes, items, cameras, sceneRevision, policy, candidateReport, sceneInputsOrNull, contentRevision);
+    const Status candidateStatus = candidate.Graph.Update(meshes,
+                                                          candidateItems,
+                                                          cameras,
+                                                          sceneRevision,
+                                                          policy,
+                                                          candidateReport,
+                                                          sceneInputsOrNull,
+                                                          contentRevision);
     if (candidateStatus != Status::NotReady)
     {
         state.Report.CandidateReport = candidateReport;

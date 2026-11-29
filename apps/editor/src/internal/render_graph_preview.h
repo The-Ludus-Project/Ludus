@@ -163,6 +163,12 @@ public:
     RenderGraphPreview(const RenderGraphPreview&) = delete;
     RenderGraphPreview& operator=(const RenderGraphPreview&) = delete;
 
+    /// Fill each generation's per-draw uniform values by field name from World coverage (renderable "coverage"
+    /// values matched against the generation's names sidecar), and so admit generations whose uniform schemas
+    /// differ from the editor's compiled ones while their vertex interface matches. Applies from the next Attach.
+    /// @param vertexIdentity IDENTITY_BYTES VERTEX_INTERFACE_IDENTITY of the editor's generated header; copied.
+    /// @return False, changing nothing, for an identity of the wrong width.
+    [[nodiscard]] bool AdmitNamedUniforms(foundation::BorrowedView<const foundation::uint8> vertexIdentity);
     /// Bind the viewport device and its (headless) surface; stages a waiting generation.
     /// @return False when already attached or activation initialization fails.
     [[nodiscard]] bool Attach(graphics::rhi::DeviceHandle device, graphics::rhi::SurfaceHandle surface);

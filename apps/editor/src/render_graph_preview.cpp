@@ -478,7 +478,10 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         item.MeshIndex = static_cast<uint32>(object.Mesh);
         item.MeshToWorld = object.Transform;
         item.Material.Color = color;
+        // An authored masked renderable asks for DefaultStaticMasked techniques whatever its tint.
+        const bool isMasked = object.Coverage.Mode == WorldCoverageMode::Masked;
         item.Coverage = hasUnresolvedMaterial == true ? renderer::RenderGraphMaterial::Unsupported
+                        : isMasked == true            ? renderer::RenderGraphMaterial::Masked
                         : color.W < OPAQUE_ALPHA      ? renderer::RenderGraphMaterial::Transparent
                                                       : renderer::RenderGraphMaterial::Opaque;
         item.SurfaceTint = object.Tint;
@@ -636,6 +639,95 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
     return true;
 }
 
+namespace
+{
+/// One generation's copy of the extraction's items, whose Uniforms views borrow Values.
+struct PackedGenerationItems final
+{
+    QVector<renderer::RenderGraphItem> Items;
+    QVector<float32> Values;
+    /// Empty when every drawn item has its values; otherwise names the objects and fields and the repair.
+    QString Problem;
+};
+
+/// Objects named in a per-draw values problem before the rest are counted.
+constexpr qsizetype MAX_NAMED_UNIFORM_OBJECTS = 3;
+
+/// Copy the extraction's items and fill each drawn item's per-draw values by name from its World object's coverage.
+/// Items that lack values keep none, so the generation rejects the extraction at ItemValues and keeps its frame.
+void PackGenerationItems(const RenderGraphExtraction& extraction,
+                         const RenderGraphTargetCatalogue& catalogue,
+                         PackedGenerationItems& outPacked)
+{
+    PackedGenerationItems packed;
+    packed.Items = extraction.Items;
+    const qsizetype valueCount = static_cast<qsizetype>(catalogue.UniformValueCount);
+    QVector<qsizetype> firstValues(packed.Items.size(), -1);
+    QStringList objects;
+    QStringList fields;
+    for (qsizetype i = 0; i < packed.Items.size() && valueCount != 0; ++i)
+    {
+        if (packed.Items[i].IsIntentionallyExcluded == true || i >= extraction.Scene.Objects.size())
+        {
+            continue;
+        }
+        const PreviewObject& object = extraction.Scene.Objects[i];
+        QVector<float32> values;
+        QStringList missing;
+        if (PackRenderGraphUniforms(catalogue, object.Coverage, values, missing) == false)
+        {
+            objects.append(object.Name.isEmpty() == true ? object.Id : object.Name);
+            for (const QString& field : missing)
+            {
+                if (fields.contains(field) == false)
+                {
+                    fields.append(field);
+                }
+            }
+            continue;
+        }
+        firstValues[i] = packed.Values.size();
+        packed.Values += values;
+    }
+    // Publish views only after every append, so they never point into reallocated storage.
+    for (qsizetype i = 0; i < packed.Items.size(); ++i)
+    {
+        packed.Items[i].Uniforms = firstValues[i] < 0
+                                       ? BorrowedView<const float32>{}
+                                       : BorrowedView<const float32>{packed.Values.constData() + firstValues[i],
+                                                                     static_cast<usize>(valueCount)};
+    }
+    if (objects.isEmpty() == false && catalogue.HasUniformNames == false)
+    {
+        packed.Problem = QStringLiteral("The render graph reads %1 per-draw values, but its resource names file does "
+                                        "not name them, so World objects cannot supply them. Recook the graph.")
+                             .arg(valueCount);
+    }
+    else if (objects.isEmpty() == false)
+    {
+        const qsizetype unnamed = objects.size() - MAX_NAMED_UNIFORM_OBJECTS;
+        QString named = objects.mid(0, MAX_NAMED_UNIFORM_OBJECTS).join(QStringLiteral(", "));
+        if (unnamed > 0)
+        {
+            named += QStringLiteral(" and %1 more").arg(unnamed);
+        }
+        QStringList examples;
+        for (const QString& field : fields)
+        {
+            examples.append(QStringLiteral("\"%1\": 0").arg(field));
+        }
+        packed.Problem =
+            QStringLiteral("%1 %2 no per-draw values for %3, which the render graph reads. Add them to the "
+                           "renderable's coverage, for example \"coverage\": {\"mode\": \"opaque\", \"values\": {%4}}.")
+                .arg(named,
+                     objects.size() == 1 ? QStringLiteral("has") : QStringLiteral("have"),
+                     fields.join(QStringLiteral(", ")),
+                     examples.join(QStringLiteral(", ")));
+    }
+    outPacked = Move(packed);
+}
+} // namespace
+
 struct RenderGraphPreview::State final
 {
     /// Exported color result and camera count of one staged generation.
@@ -678,6 +770,9 @@ struct RenderGraphPreview::State final
     bool IsFailureRequested = false;
     QElapsedTimer FailureTimer;
     StaticArray<uint8, format::IDENTITY_BYTES> Interface{};
+    /// Vertex interface admitted for by-name uniform values; see RenderGraphPreview::AdmitNamedUniforms.
+    StaticArray<uint8, format::IDENTITY_BYTES> VertexInterface{};
+    bool CanAdmitNamedUniforms = false;
     rhi::RasterShaderDescription CompositeVertex{};
     rhi::RasterShaderDescription CompositeFragment{};
     renderer::RenderGraphActivation Activation;
@@ -763,6 +858,9 @@ struct RenderGraphPreview::State final
     }
     Target Active;
     RenderGraphExtraction Extraction;
+    /// Extraction.Items with per-draw values packed for each generation's uniform fields; see PackGenerationItems.
+    PackedGenerationItems ActiveItems;
+    PackedGenerationItems CandidateItems;
     bool HasExtraction = false;
     uint64 UpdatedRevision = 0;
     rhi::RasterStatus ExtractionUpdateStatus = rhi::RasterStatus::NotReady;
@@ -860,6 +958,20 @@ RenderGraphPreview::RenderGraphPreview(BorrowedView<const uint8> interfaceIdenti
     mState->CompositeFragment = compositeFragment;
 }
 
+bool RenderGraphPreview::AdmitNamedUniforms(BorrowedView<const uint8> vertexIdentity)
+{
+    if (vertexIdentity.IsValid() == false || vertexIdentity.GetSize() != format::IDENTITY_BYTES)
+    {
+        return false;
+    }
+    for (usize i = 0; i < format::IDENTITY_BYTES; ++i)
+    {
+        mState->VertexInterface[i] = vertexIdentity[i];
+    }
+    mState->CanAdmitNamedUniforms = true;
+    return true;
+}
+
 RenderGraphPreview::~RenderGraphPreview()
 {
     // Same release order as Detach, without notifying observers during destruction.
@@ -890,6 +1002,18 @@ bool RenderGraphPreview::Attach(rhi::DeviceHandle device, rhi::SurfaceHandle sur
         setStatus(QStringLiteral("The preview could not bind the viewport device (%1).")
                       .arg(DescribeRasterStatus(initialized)));
         return false;
+    }
+    if (state.CanAdmitNamedUniforms == true)
+    {
+        const rhi::RasterStatus admitted =
+            state.Activation.AdmitNamedUniforms({state.VertexInterface.GetData(), state.VertexInterface.GetSize()});
+        if (admitted != rhi::RasterStatus::Ready)
+        {
+            state.Activation.Reset();
+            setStatus(QStringLiteral("The preview could not accept per-draw values by name (%1).")
+                          .arg(DescribeRasterStatus(admitted)));
+            return false;
+        }
     }
     state.Display.Initialize(device, state.CompositeVertex, state.CompositeFragment);
     state.Device = device;
@@ -1945,9 +2069,18 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         shaderInputs.Lights = {state.Extraction.Lights.constData(), static_cast<usize>(state.Extraction.Lights.size())};
         shaderInputs.Luminaires = {state.Extraction.Scene.Luminaires.Luminaires,
                                    state.Extraction.Scene.Luminaires.Count};
+        // Each generation reads its own uniform fields, so each receives items packed by name for its layout.
+        PackGenerationItems(state.Extraction, state.Active.Catalogue, state.ActiveItems);
+        PackGenerationItems(state.Extraction, state.Candidate.Catalogue, state.CandidateItems);
+        const renderer::RenderGraphGenerationItems generationItems =
+        {
+            .Active = {state.ActiveItems.Items.constData(), static_cast<usize>(state.ActiveItems.Items.size())},
+            .Candidate = {state.CandidateItems.Items.constData(),
+                          static_cast<usize>(state.CandidateItems.Items.size())},
+        };
         const rhi::RasterStatus updated = state.Activation.Update(
             {state.Extraction.Meshes.constData(), static_cast<usize>(state.Extraction.Meshes.size())},
-            {state.Extraction.Items.constData(), static_cast<usize>(state.Extraction.Items.size())},
+            generationItems,
             {cameras.constData(), static_cast<usize>(cameras.size())},
             state.Extraction.Revision,
             renderer::RenderGraphCoveragePolicy::DiagnosticColor,
@@ -1999,7 +2132,14 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         {
             state.UpdatedRevision = state.Extraction.Revision;
             state.ExtractionUpdateStatus = updated;
-            if (IsAccepted(updated) == false)
+            // Update reports the drawing generation's result, or the candidate's while none is active.
+            const QString& uniformProblem =
+                report.ActiveGeneration != 0 ? state.ActiveItems.Problem : state.CandidateItems.Problem;
+            if (IsAccepted(updated) == false && uniformProblem.isEmpty() == false)
+            {
+                setStatus(uniformProblem + QStringLiteral(" The shown frame is kept."));
+            }
+            else if (IsAccepted(updated) == false)
             {
                 const QString modelFailure = DescribeLightTransformerPreparationFailure(graphReport.Model);
                 // Update reports the active graph's result, or the candidate's while none is active.
@@ -2028,7 +2168,13 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
     {
         state.FinishCandidateTrace("renderer preparation failed");
         const QString modelFailure = DescribeLightTransformerPreparationFailure(modelReport.CandidateReport.Model);
-        if (modelFailure.isEmpty() == false)
+        if (modelReport.CandidateFailureStage == renderer::RenderGraphFailureStage::ItemValues &&
+            state.CandidateItems.Problem.isEmpty() == false)
+        {
+            // The replacement reads per-draw values that the World does not give every object.
+            setStatus(state.CandidateItems.Problem + QStringLiteral(" The shown frame is kept."));
+        }
+        else if (modelFailure.isEmpty() == false)
         {
             setStatus(modelFailure + QStringLiteral(" The shown frame is kept; repair the inputs and preview again."));
         }

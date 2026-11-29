@@ -91,6 +91,12 @@ bool ViewportRasterCapture::Load(graphics::rhi::DeviceHandle device,
         {default_graph::INTERFACE_IDENTITY.GetData(), default_graph::INTERFACE_IDENTITY.GetSize()},
         shaders::renderer_composite::Vertex(),
         shaders::renderer_composite::Fragment()));
+    if (mGraph.Get() != nullptr)
+    {
+        // Captures fill per-draw values by name like the viewport they compare with.
+        LUDUS_REQUIRE(mGraph->AdmitNamedUniforms({default_graph::VERTEX_INTERFACE_IDENTITY.GetData(),
+                                                  default_graph::VERTEX_INTERFACE_IDENTITY.GetSize()}) == true);
+    }
     if (mGraph.Get() == nullptr)
     {
         outError = QStringLiteral("Raster capture allocation failed.");

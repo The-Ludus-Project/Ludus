@@ -7,6 +7,7 @@
 #include "internal/world_aperture.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
+#include "internal/world_coverage.h"
 #include "internal/world_material_creation.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_terrain.h"
@@ -1224,7 +1225,23 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
             const qsizetype terrainPayloads =
                 HasBuiltInTerrain() == true && c.key() == terrainComponent ? CountTerrainPayloadFields(props) : 0;
             hasAuthoredTerrainPayload = hasAuthoredTerrainPayload == true || terrainPayloads != 0;
-            if (recognizedPropertyCount + terrainPayloads != props.size())
+            // A renderable may declare its render-graph coverage and per-draw values; see world_coverage.h.
+            const bool hasCoverage = HasBuiltInSchema() == true && c.key() == QStringLiteral("renderable") &&
+                                     props.contains(GetWorldCoverageKey()) == true;
+            if (hasCoverage == true)
+            {
+                WorldCoverage coverage;
+                QString coverageError;
+                if (ParseWorldCoverage(props.value(GetWorldCoverageKey()), coverage, coverageError) == false)
+                {
+                    error = e.value(QStringLiteral("name")).toString() + QStringLiteral(" / ") +
+                            definition.value(QStringLiteral("label")).toString() + QStringLiteral(" / ") +
+                            coverageError;
+                    return false;
+                }
+            }
+            const qsizetype extensionFields = terrainPayloads + (hasCoverage == true ? 1 : 0);
+            if (recognizedPropertyCount + extensionFields != props.size())
             {
                 return Fail(error,
                             QStringLiteral("Entity “%1” has fields that this Editor does not recognize in its "
