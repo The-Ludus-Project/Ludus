@@ -2062,8 +2062,9 @@ without eyes or hair, so bleed tests add their own eye and hair geometry.
   isolation. Use the backlit ear to decide whether to add thin-feature
   transmission. Status: implemented in both tracers
   ([reference skin subsurface scattering](#reference-skin-subsurface-scattering)),
-  with lit-slab, region, thin-slab and depth parity evidence; the bust and ear
-  captures and the comparator studies remain open on the issue.
+  with lit-slab, region, thin-slab, depth parity and bust evidence. The backlit
+  bust decides that thin features need a dedicated, energy-conserving
+  transmission model; the comparator studies remain follow-up work.
   [Technical memo](https://www.seanet.com/~myandper/abstract/memo1504.htm) ·
   [Reference skin #1373](https://github.com/The-Ludus-Project/Ludus/issues/1373)
 
@@ -6030,8 +6031,34 @@ per pixel and six seeds, on both implementations:
   `CapacityExceeded`) keeps the completed capture's revision and pixels. Native
   queries were unavailable on the test device, so their rejection is unchecked.
 
-The static bust, the backlit ear and the comparator studies of
-[#1373](https://github.com/The-Ludus-Project/Ludus/issues/1373) remain open.
+**Character bust.** The editor's `[reference-compute][skin-bust]` case imports
+the [engine's bust](scene-source-format.md#character-bust) with its key and fill
+lights into a World, applies **Make Skin** (human skin's (1.50, 0.94, 0.57) mm),
+and captures the World's presented scene through `ViewportReferenceCapture`
+from the key light's side and from behind it, against the metallic/roughness
+slot. On Apple M5 Metal at 96×96 pixels, depth 3:
+
+| View | Samples | CPU/GPU mean pixel difference | Skin / metallic-roughness image luminance |
+| --- | --- | --- | --- |
+| Front-lit | 64 | 2.9e-7 of the brightest pixel | 1.001 |
+| Front-lit | 1024 | 8.4e-7 | 0.997 |
+| Backlit | 64 | 7.0e-8 | 1.076 |
+| Backlit | 1024 | 1.0e-7 | 1.040 |
+
+The CPU and GPU image totals agree within 1e-5. Front-lit, the skin moves light
+along the surface and softens the shading without changing its total. Backlit,
+the ear's pocket and rim and the silhouettes, dark on the metallic/roughness bust,
+glow red-orange, and the image gains about 4 %. At 64 samples the skin images are
+dominated by variance: half of the events scatter below the surface, and the
+tangent probes of a nearly flat neighbourhood rarely hit it.
+
+**Backlit-ear decision.** Light does reach a backlit ear through the profile, but
+it arrives on top of a full front reflection: the thin-slab cases transmit
+`1 − CDF(t)/CDF(20d)` of the diffuse (0.94 at 5 mm) and the backlit bust gains
+energy. Thin features therefore need a dedicated transmission model that
+conserves energy, which is follow-up work. The comparator studies of
+[#1373](https://github.com/The-Ludus-Project/Ludus/issues/1373) are separate
+follow-ups.
 
 ## Implementation phases and acceptance
 

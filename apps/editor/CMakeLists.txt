@@ -1836,8 +1836,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "[reference-compute][sample-presets]" --durations yes)
         add_test(NAME ludus_editor_reference_project_provider COMMAND ludus_editor_tests
             "[reference-compute][project-provider]" --durations yes)
+        add_test(NAME ludus_editor_reference_skin_bust COMMAND ludus_editor_tests
+            "[reference-compute][skin-bust]" --durations yes)
         set_tests_properties(ludus_editor_reference_emissive_patches ludus_editor_reference_oracle_parity
             ludus_editor_reference_sample_presets ludus_editor_reference_project_provider
+            ludus_editor_reference_skin_bust
             PROPERTIES LABELS "unit;editor;gpu" TIMEOUT "${editor_reference_case_timeout}" SKIP_RETURN_CODE 4
             ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
     endif()

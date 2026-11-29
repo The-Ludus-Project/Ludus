@@ -5,12 +5,15 @@
 #    include "internal/world_power_budget.h"
 #    include <ludus/content/render_graph_format/capture.h>
 #endif
+#include "internal/level_workspace.h"
 #include "internal/light_switches.h"
+#include "internal/material_inspection.h"
 #include "internal/reference_capture_window.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_document.h"
+#include "internal/world_workspace.h"
 
 #include "entropy_fixture.h"
 #include "internal/preview_lighting.h"
@@ -749,6 +752,14 @@ constexpr float32 SAMPLE_CENTER_TOLERANCE = 2e-3F;
 constexpr float32 SAMPLE_UNATTENUATED_TOLERANCE = 1e-6F;
 /// Relative CPU/GPU distance of raw means on the medium scene; the GPU repeats the oracle's float32 order.
 constexpr float32 MEDIUM_PARITY_TOLERANCE = 1e-4F;
+/// Skin bust CPU/GPU parity: the mean per-pixel luminance difference relative to the brightest pixel, and the
+/// relative difference of the image totals (renderer-systems.md, "Reference skin subsurface scattering").
+constexpr float64 BUST_PARITY_MEAN_TOLERANCE = 1e-2;
+constexpr float64 BUST_TOTAL_TOLERANCE = 2e-2;
+/// Front-lit skin keeps the metallic/roughness bust's image luminance within this fraction (Apple M5: 0.997 at 1024
+/// samples, 1.001 at 64), and backlit skin exceeds it by at least this fraction (1.040 at 1024 samples, 1.076 at 64).
+constexpr float64 BUST_FRONT_ENERGY_TOLERANCE = 5e-2;
+constexpr float64 BUST_BACKLIT_MINIMUM_GAIN = 1e-2;
 
 /// A default World holding a plane facing the camera 2.5 m behind the box, a directional light whose shadow rays
 /// miss the box, and the Absorbing Medium preset with the sample's coefficients. outMediumKey names the medium.
@@ -1050,6 +1061,351 @@ TEST_CASE("Reference capture of a World with an absorbing medium refuses native 
     REQUIRE(nativeOrNull != nullptr);
     CHECK(nativeOrNull->isEnabled() == false);
     CHECK(nativeOrNull->toolTip().contains(QStringLiteral("Absorbing Medium")) == true);
+}
+
+namespace
+{
+// The engine's character bust (tests/scenes/characters/infinite-head) for the RT1 skin acceptance captures
+// (renderer-systems.md, "Reference skin subsurface scattering"): imported through the scene cook with its key and fill
+// lights, its one slot made skin as the inspector's Make Skin writes it.
+constexpr uint32 BUST_LONG_SIDE = 96;
+constexpr uint32 BUST_SAMPLES = 64;
+constexpr uint32 BUST_DEPTH = 3;
+constexpr uint64 BUST_SEED = 1373;
+/// Camera distance from the head's centre in head radii, and its vertical field of view.
+constexpr float32 BUST_CAMERA_RADII = 3.5F;
+constexpr float32 BUST_VERTICAL_FOV_RADIANS = 0.7F;
+constexpr float32 BUST_NEAR_WORLD = 0.01F;
+constexpr float32 BUST_FAR_WORLD = 10;
+
+/// Longest wait for the bust's import, Make Skin and placement cook on a loaded machine.
+constexpr int64 BUST_SCENE_WAIT_MILLISECONDS = 120000;
+/// Wait until no scene operation or placement cook runs and the World's presented scene is validated.
+LevelWorkspace& WaitForBustScene(const WorldWorkspace& workspace)
+{
+    LevelWorkspace* levelOrNull = workspace.findChild<LevelWorkspace*>();
+    REQUIRE(levelOrNull != nullptr);
+    QElapsedTimer timer;
+    timer.start();
+    const auto isSettled = [&workspace, levelOrNull]() {
+        return workspace.CanSave() == true && levelOrNull->CanStartOperation() == true &&
+               levelOrNull->GetPlacementValidation() == PlacementValidation::Ready;
+    };
+    while (isSettled() == false && timer.elapsed() < BUST_SCENE_WAIT_MILLISECONDS)
+    {
+        QTest::qWait(10);
+    }
+    REQUIRE(isSettled() == true);
+    return *levelOrNull;
+}
+/// The bust as an artist prepares it: the lit Infinite head (key and fill lights) imported into an empty World, its
+/// slot made skin with the inspector's Make Skin when isSkin, or kept metallic-roughness. Returns the World's presented
+/// scene, the one its Reference window captures.
+RenderScene LoadBustScene(const QString& temporaryRoot, bool isSkin)
+{
+    // The workspace compares canonical project paths; macOS temporary directories sit behind /var's symbolic link.
+    const QString root = QFileInfo(temporaryRoot).canonicalFilePath();
+    REQUIRE(root.isEmpty() == false);
+    const QString authoring = QDir(root).filePath(QStringLiteral("authoring"));
+    REQUIRE(QDir().mkpath(authoring) == true);
+    const auto copyFile = [](const QString& from, const QString& to) {
+        QFile::remove(to);
+        REQUIRE(QFile::copy(from, to) == true);
+    };
+    const QString examples = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/examples/live-edit-game/authoring/");
+    copyFile(examples + QStringLiteral("world.schema.json"),
+             QDir(authoring).filePath(QStringLiteral("world.schema.json")));
+    // Only the bust: the starter World's cube would enclose it.
+    QFile starter(examples + QStringLiteral("starter.world.json"));
+    REQUIRE(starter.open(QIODevice::ReadOnly) == true);
+    QJsonObject document = QJsonDocument::fromJson(starter.readAll()).object();
+    document.insert(QStringLiteral("entities"), QJsonArray());
+    const QString path = QDir(authoring).filePath(QStringLiteral("starter.world.json"));
+    QFile worldFile(path);
+    REQUIRE(worldFile.open(QIODevice::WriteOnly) == true);
+    REQUIRE(worldFile.write(QJsonDocument(document).toJson()) > 0);
+    worldFile.close();
+    const QDir bust(QDir(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT))
+                        .filePath(QStringLiteral("tests/scenes/characters/infinite-head")));
+    const QDir copy(QDir(root).filePath(QStringLiteral("infinite-head")));
+    REQUIRE(QDir().mkpath(copy.path()) == true);
+    for (const QString& file : bust.entryList(QDir::Files))
+    {
+        copyFile(bust.filePath(file), copy.filePath(file));
+    }
+    WorldWorkspace workspace;
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Open(path) == true);
+    static_cast<void>(WaitForBustScene(workspace));
+    REQUIRE(workspace.ImportScene(copy.filePath(QStringLiteral("infinite-head-lit.gltf"))) == true);
+    LevelWorkspace& level = WaitForBustScene(workspace);
+    QString head;
+    for (const PreviewObject& object : level.PreviewScene().Objects)
+    {
+        const ludus::resources::SceneMaterial* materialOrNull =
+            GetSceneObjectMaterialOrNull(level.PreviewScene(), object.Id);
+        if (materialOrNull != nullptr && materialOrNull->Name.View() == "Skin")
+        {
+            head = object.Id;
+        }
+    }
+    REQUIRE(head.isEmpty() == false);
+    if (isSkin == true)
+    {
+        REQUIRE(workspace.SelectEntity(head) == true);
+        QPushButton* assignOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldAssignSkin"));
+        REQUIRE(assignOrNull != nullptr);
+        assignOrNull->click();
+        static_cast<void>(WaitForBustScene(workspace));
+    }
+    RenderScene scene = WaitForBustScene(workspace).PreviewScene();
+    workspace.StopPreview();
+    REQUIRE(scene.Lit == true);
+    return scene;
+}
+/// Centre and half diagonal of the presented scene's world bounds: the bust's head.
+math::Vector3 MeasureBust(const RenderScene& scene, float32& outRadiusWorld)
+{
+    math::Aabb3 boundsWorld;
+    REQUIRE(scene.TryGetBounds({}, boundsWorld) == true);
+    outRadiusWorld = math::Length(boundsWorld.Max - boundsWorld.Min) / 2;
+    return (boundsWorld.Min + boundsWorld.Max) * 0.5F;
+}
+/// A pinhole view of the head from `directionWorld`, a unit vector from its centre towards the camera.
+renderer::ViewDescription DescribeBustView(const RenderScene& scene, const QSize& extent, math::Vector3 directionWorld)
+{
+    renderer::ViewDescription view;
+    DescribeTestView(scene, extent, view);
+    float32 radiusWorld = 0;
+    const math::Vector3 centreWorld = MeasureBust(scene, radiusWorld);
+    REQUIRE(radiusWorld > 0);
+    const math::Vector3 eyeWorld = centreWorld + directionWorld * (BUST_CAMERA_RADII * radiusWorld);
+    const math::Vector3 up = math::Abs(directionWorld.Y) < 0.9F ? math::Vector3{0, 1, 0} : math::Vector3{0, 0, 1};
+    math::Matrix4 worldToView;
+    math::Matrix4 viewToClip;
+    REQUIRE(math::TryLookAt(eyeWorld, centreWorld, up, worldToView) == math::MathStatus::Success);
+    REQUIRE(math::TryPerspectiveReverseZ(BUST_VERTICAL_FOV_RADIANS,
+                                         static_cast<float32>(extent.width()) / static_cast<float32>(extent.height()),
+                                         BUST_NEAR_WORLD,
+                                         BUST_FAR_WORLD,
+                                         viewToClip) == math::MathStatus::Success);
+    view.WorldToClip = viewToClip * worldToView;
+    view.CameraPosition = eyeWorld;
+    view.OrthographicCamera = false;
+    view.Depth = renderer::DepthConvention::ReverseZ;
+    view.InfiniteFar = false;
+    return view;
+}
+/// Propagation direction of the scene's brightest authored directional light: the bust's key light.
+math::Vector3 GetBustKeyLightDirection(const RenderScene& scene)
+{
+    float32 brightest = 0;
+    math::Vector3 directionWorld{};
+    for (uint32 index = 0; index < scene.AuthoredLights.Count; ++index)
+    {
+        const renderer::DirectLight& light = scene.AuthoredLights.Lights[index];
+        if (light.Kind == renderer::LightKind::Directional && light.Intensity > brightest)
+        {
+            brightest = light.Intensity;
+            directionWorld = light.Direction;
+        }
+    }
+    REQUIRE(brightest > 0);
+    return directionWorld * (1 / math::Length(directionWorld));
+}
+/// Capture the bust from directionWorld with one traversal and return its raw pixels. When the environment variable
+/// LUDUS_SKIN_BUST_CAPTURES names a directory, the capture's PNG and LUHDR01 are saved there as `name`.
+Array<renderer::ReferencePixel> CaptureBust(const DeviceFixture& device,
+                                            const RenderScene& scene,
+                                            math::Vector3 directionWorld,
+                                            renderer::ReferenceTraversal traversal,
+                                            const QString& name)
+{
+    const QSize extent(static_cast<int32>(BUST_LONG_SIDE), static_cast<int32>(BUST_LONG_SIDE));
+    ViewportReferenceSettings settings;
+    settings.LongSide = BUST_LONG_SIDE;
+    settings.Samples = BUST_SAMPLES;
+    settings.MaxDepth = BUST_DEPTH;
+    settings.Seed = BUST_SEED;
+    settings.Traversal = traversal;
+    ViewportReferenceCapture capture;
+    QString error;
+    const bool isStarted = capture.Start(device.Device,
+                                         device.Surface,
+                                         scene,
+                                         DescribeBustView(scene, extent, directionWorld),
+                                         extent,
+                                         settings,
+                                         error);
+    INFO(error.toStdString());
+    REQUIRE(isStarted == true);
+    const ViewportReferencePhase phase = RunToEnd(capture, GetCaptureTimeoutMilliseconds(traversal) * 4);
+    INFO(capture.GetError().toStdString());
+    REQUIRE(phase == ViewportReferencePhase::Complete);
+    renderer::ReferenceCaptureInfo info;
+    REQUIRE(capture.GetInfo(info) == true);
+    CHECK(info.InvalidContributions == 0);
+    Array<renderer::ReferencePixel> pixels;
+    REQUIRE(capture.CopyPixels(pixels, error) == true);
+    const QString directory = qEnvironmentVariable("LUDUS_SKIN_BUST_CAPTURES");
+    if (directory.isEmpty() == false)
+    {
+        QImage image;
+        REQUIRE(capture.CopyDisplayImage(image, error) == true);
+        CHECK(image.save(QDir(directory).filePath(name + QStringLiteral(".png"))) == true);
+        QByteArray hdr;
+        REQUIRE(capture.EncodeHdr(hdr, error) == true);
+        QFile file(QDir(directory).filePath(name + QStringLiteral(".luhdr")));
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        CHECK(file.write(hdr) == hdr.size());
+    }
+    return pixels;
+}
+float64 GetLuminance(math::Vector3 value)
+{
+    // Rec. 709 luma weights.
+    constexpr float64 RED_WEIGHT = 0.2126;
+    constexpr float64 GREEN_WEIGHT = 0.7152;
+    constexpr float64 BLUE_WEIGHT = 0.0722;
+    return RED_WEIGHT * static_cast<float64>(value.X) + GREEN_WEIGHT * static_cast<float64>(value.Y) +
+           BLUE_WEIGHT * static_cast<float64>(value.Z);
+}
+float64 SumLuminance(const Array<renderer::ReferencePixel>& pixels)
+{
+    float64 sum = 0;
+    for (const renderer::ReferencePixel& pixel : pixels)
+    {
+        sum += GetLuminance(pixel.Radiance);
+    }
+    return sum;
+}
+/// Mean and largest per-pixel luminance difference between two matched captures, relative to the brightest pixel.
+struct BustParity final
+{
+    float64 Mean = 0;
+    float64 Largest = 0;
+};
+BustParity MeasureBustParity(const Array<renderer::ReferencePixel>& cpu, const Array<renderer::ReferencePixel>& gpu)
+{
+    REQUIRE(cpu.GetSize() == gpu.GetSize());
+    float64 brightest = 0;
+    float64 sum = 0;
+    BustParity parity;
+    for (usize index = 0; index < cpu.GetSize(); ++index)
+    {
+        brightest = math::Max(brightest, GetLuminance(cpu[index].Radiance));
+        const float64 difference = math::Abs(GetLuminance(cpu[index].Radiance) - GetLuminance(gpu[index].Radiance));
+        sum += difference;
+        parity.Largest = math::Max(parity.Largest, difference);
+    }
+    REQUIRE(brightest > 0);
+    parity.Mean = sum / static_cast<float64>(cpu.GetSize()) / brightest;
+    parity.Largest /= brightest;
+    return parity;
+}
+} // namespace
+
+TEST_CASE("RT1 skin scatters light under the character bust's surface on CPU and GPU",
+          "[editor][reference-capture][gpu][reference-compute][skin-bust]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    QTemporaryDir skinRoot;
+    QTemporaryDir controlRoot;
+    const RenderScene skin = LoadBustScene(skinRoot.path(), true);
+    const RenderScene control = LoadBustScene(controlRoot.path(), false);
+    REQUIRE(FindReferenceSubsurfaceMaterialName(skin) == QStringLiteral("Skin"));
+    REQUIRE(FindReferenceSubsurfaceMaterialName(control).isEmpty() == true);
+    const math::Vector3 keyWorld = GetBustKeyLightDirection(skin);
+    // Front-lit: the camera looks along the key light, so it sees the lit side. Backlit: the camera looks against the
+    // key light from its far side, so the lit side faces away and thin features such as the ears are lit from behind.
+    struct BustView final
+    {
+        const char* Name;
+        math::Vector3 DirectionWorld;
+        bool IsBacklit;
+    };
+    const BustView views[]{{"front", -keyWorld, false}, {"back", keyWorld, true}};
+    for (const BustView& view : views)
+    {
+        CAPTURE(view.Name);
+        const QString name = QString::fromLatin1(view.Name);
+        const Array<renderer::ReferencePixel> skinCpu = CaptureBust(device,
+                                                                    skin,
+                                                                    view.DirectionWorld,
+                                                                    renderer::ReferenceTraversal::CpuOracle,
+                                                                    name + QStringLiteral("-skin-cpu"));
+        const Array<renderer::ReferencePixel> skinGpu = CaptureBust(device,
+                                                                    skin,
+                                                                    view.DirectionWorld,
+                                                                    renderer::ReferenceTraversal::GpuCompute,
+                                                                    name + QStringLiteral("-skin-gpu"));
+        const Array<renderer::ReferencePixel> controlGpu = CaptureBust(device,
+                                                                       control,
+                                                                       view.DirectionWorld,
+                                                                       renderer::ReferenceTraversal::GpuCompute,
+                                                                       name + QStringLiteral("-control-gpu"));
+        const BustParity parity = MeasureBustParity(skinCpu, skinGpu);
+        const float64 cpuTotal = SumLuminance(skinCpu);
+        const float64 gpuTotal = SumLuminance(skinGpu);
+        const float64 controlTotal = SumLuminance(controlGpu);
+        CAPTURE(parity.Mean, parity.Largest, cpuTotal, gpuTotal, controlTotal);
+        WARN("Bust " << view.Name << ": CPU/GPU mean pixel difference " << parity.Mean << " (largest " << parity.Largest
+                     << ") of the brightest pixel, image luminance CPU " << cpuTotal << " GPU " << gpuTotal
+                     << ", skin/metallic-roughness " << gpuTotal / controlTotal);
+        // Matched samples follow matched paths apart from the rounding thresholds of the renderer's skin tests.
+        CHECK(parity.Mean <= BUST_PARITY_MEAN_TOLERANCE);
+        CHECK(math::Abs(cpuTotal - gpuTotal) <= BUST_TOTAL_TOLERANCE * cpuTotal);
+        if (view.IsBacklit == false)
+        {
+            // Lit from the camera's side, the profile moves light along the surface without changing its total.
+            CHECK(math::Abs(gpuTotal - controlTotal) <= BUST_FRONT_ENERGY_TOLERANCE * controlTotal);
+        }
+        else
+        {
+            // Lit from behind, light also leaves the unlit side the camera sees: the ear's pocket and rim and the
+            // silhouettes glow, which the metallic/roughness surface cannot show.
+            CHECK(gpuTotal >= (1 + BUST_BACKLIT_MINIMUM_GAIN) * controlTotal);
+        }
+    }
+}
+
+TEST_CASE("Reference capture of a skin World refuses native ray queries with the repair",
+          "[editor][reference-capture][skin]")
+{
+    QTemporaryDir root;
+    const RenderScene scene = LoadBustScene(root.path(), true);
+    const QSize extent(static_cast<int32>(BUST_LONG_SIDE), static_cast<int32>(BUST_LONG_SIDE));
+    ViewportReferenceSettings settings;
+    settings.LongSide = BUST_LONG_SIDE;
+    settings.Traversal = renderer::ReferenceTraversal::NativeQueries;
+    ViewportReferenceCapture capture;
+    QString error;
+    // Refused before the device is used, so no adapter is needed.
+    CHECK(capture.Start({}, {}, scene, DescribeBustView(scene, extent, {0, 0, 1}), extent, settings, error) == false);
+    CHECK(error.contains(QStringLiteral("CPU oracle or GPU compute")) == true);
+    CHECK(error.contains(QStringLiteral("'Skin'")) == true);
+    CHECK(capture.GetPhase() == ViewportReferencePhase::Idle);
+    // The capture window leaves native ray queries and names the material.
+    RenderPreview preview;
+    REQUIRE(preview.SetScene(scene) == true);
+    QComboBox traversal;
+    PopulateReferenceTraversalChoices(traversal, renderer::ReferenceTraversal::NativeQueries);
+    UpdateReferenceTraversalAvailability(traversal, &preview, false);
+    CHECK(traversal.currentIndex() != static_cast<int32>(renderer::ReferenceTraversal::NativeQueries));
+    const QStandardItemModel* modelOrNull = qobject_cast<const QStandardItemModel*>(traversal.model());
+    REQUIRE(modelOrNull != nullptr);
+    const QStandardItem* nativeOrNull =
+        modelOrNull->item(static_cast<int32>(renderer::ReferenceTraversal::NativeQueries));
+    REQUIRE(nativeOrNull != nullptr);
+    CHECK(nativeOrNull->isEnabled() == false);
+    CHECK(nativeOrNull->toolTip().contains(QStringLiteral("'Skin'")) == true);
+    // The metallic/roughness bust is not subsurface content.
+    QTemporaryDir controlRoot;
+    CHECK(FindReferenceSubsurfaceMaterialName(LoadBustScene(controlRoot.path(), false)).isEmpty() == true);
 }
 
 TEST_CASE("Reference capture window explains a missing viewport device without starting", "[editor][reference-capture]")

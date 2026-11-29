@@ -147,6 +147,12 @@ ComputeReferenceDisplayTransform(const graphics::renderer::ViewDescription& view
 [[nodiscard]] foundation::usize CollectReferenceLights(const graphics::renderer::LightSelection& selection,
                                                        ReferenceLightArray& outLights) noexcept;
 
+/// Name of the first drawn material of scene whose positive skin scattering distance carries light below its surface
+/// in RT1 (renderer-systems.md, "Reference skin subsurface scattering"), or empty when it has none. Native ray
+/// queries and absorbing media do not transport it, so the capture and its window name this material in their
+/// repair.
+[[nodiscard]] QString FindReferenceSubsurfaceMaterialName(const RenderScene& scene);
+
 /// The World Atmosphere's distant lighting for one capture, resolved by ResolveViewportAtmosphereSky.
 struct ViewportAtmosphereSky final
 {
