@@ -79,6 +79,25 @@ class LowerLuslTests(unittest.TestCase):
             self.assertEqual(lower_lusl.remap_slang_includes(f'#include "{logical_include}"\n', files, output),
                              '#include "../first root/implementation.slang"\n')
 
+    def test_an_include_too_long_for_windows_names_the_physical_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            source = base / 'shaders'
+            source.mkdir()
+            (source / 'implementation.slang').write_text('// implementation\n')
+            files = {'shaders/implementation.slang': source / 'implementation.slang'}
+            shallow = base / 'build'
+            shallow.mkdir()
+            # Deep enough that the include joined to it passes WINDOWS_PATH_LIMIT. Remapping only resolves the output
+            # directory, so it is not created: Windows without long-path support could not create it.
+            level = 'nested-build-directory'
+            deep = base.joinpath(*[level] * (lower_lusl.WINDOWS_PATH_LIMIT // len(level)))
+            include = '#include "shaders/implementation.slang"\n'
+            self.assertEqual(lower_lusl.remap_slang_includes(include, files, shallow),
+                             '#include "../shaders/implementation.slang"\n')
+            remapped = lower_lusl.remap_slang_includes(include, files, deep)
+            self.assertEqual(remapped, f'#include "{(source / "implementation.slang").as_posix()}"\n')
+
     def test_glsl_es_sources_are_found_through_includes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
