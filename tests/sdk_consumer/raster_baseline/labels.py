@@ -9,6 +9,11 @@ and RGB stores the mesh-local triangle.
 Edge-coverage rule: a pixel centre must lie strictly inside or strictly outside every object's projected
 silhouette, so each label is unambiguous. Inside one face, a centre on the edge shared by its two
 triangles may carry either triangle; the check accepts both and no other.
+
+Masked coverage: a renderable whose `coverage` mode is "masked" covers only where its mesh-space X is at
+least its `Threshold` value, the authored coverage of tests/sdk_consumer/raster_baseline/masked. A pixel
+centre on that boundary is rejected like one on a silhouette. Where the mask discards a fragment, the
+next surface behind it is visible.
 """
 import json
 import math
@@ -42,8 +47,13 @@ def read_scene(world):
             surface = components['renderable']
             if surface['mesh'] != 'mesh.cube' or surface['texture'] or not surface['visible']:
                 raise ValueError(f'{entity["id"]}: the prediction handles visible untextured cubes')
+            coverage = surface.get('coverage', {'mode': 'opaque'})
+            threshold = None
+            if coverage['mode'] == 'masked':
+                values = coverage.get('values', {})
+                threshold = float(values.get('Threshold', values.get('Mask.Threshold')))
             objects.append({'id': entity['id'], 'position': position,
-                            'color': tuple(surface[channel] for channel in 'rgb')})
+                            'color': tuple(surface[channel] for channel in 'rgb'), 'threshold': threshold})
         elif 'camera' in components:
             lens = components['camera']
             if lens['projection'] != 'orthographic' or camera is not None:
@@ -83,6 +93,14 @@ def predict(world, mesh, extent):
                      camera['position'][1] - (row + 0.5 - height / 2) / pixels_per_metre)
             nearest = None
             for index, item in enumerate(objects):
+                if item['threshold'] is not None:
+                    # Translation-only transforms and an orthographic view along -Z: every fragment at this
+                    # pixel has the pixel centre's X, so mesh-space X is that X less the object's.
+                    mesh_x = point[0] - item['position'][0]
+                    if math.isclose(mesh_x, item['threshold'], abs_tol=EDGE_TOLERANCE):
+                        raise ValueError(f'pixel ({column}, {row}) lies on the coverage threshold of {item["id"]}')
+                    if mesh_x < item['threshold']:
+                        continue
                 hits = {}
                 for primitive, local in enumerate(mesh):
                     placed = tuple(tuple(a + b for a, b in zip(vertex, item['position'])) for vertex in local)

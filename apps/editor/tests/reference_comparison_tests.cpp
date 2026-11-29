@@ -620,6 +620,19 @@ TEST_CASE("Saved World raster export from the authored camera", "[.sdk-raster-ba
                              {{QStringLiteral("Main/output"), QStringLiteral("capture.png")}});
 }
 
+TEST_CASE("Saved World masked producer and resolve exports from the authored camera", "[.sdk-masked-baseline]")
+{
+    // A masked near cube over an opaque rear cube; each renderable's coverage supplies Mask.Threshold by name.
+    constexpr qsizetype MASKED_OBJECTS = 2;
+    CaptureSavedWorldExports(QStringLiteral("masked.world.json"),
+                             QStringLiteral("masked.lurgrt"),
+                             MASKED_OBJECTS,
+                             {
+                                 {QStringLiteral("Main/labels"), QStringLiteral("labels.png")},
+                                 {QStringLiteral("Main/resolved"), QStringLiteral("resolved.png")},
+                             });
+}
+
 TEST_CASE("Saved World label and colour exports from the authored camera", "[.sdk-label-baseline]")
 {
     // A foreground and a rear cube: the label export stores each extraction instance plus one in alpha.

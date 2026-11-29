@@ -2,6 +2,8 @@
 
 cube.world.json checks a flat colour export. labels.world.json checks a categorical label export and its
 matching colour export (see labels.py), under appearance-only and geometry edits and a label swap.
+masked.world.json checks a masked visibility producer over an opaque one and their resolve, with the
+coverage values the saved World supplies by name, under a threshold edit and an opaque-mode control.
 """
 import argparse
 import hashlib
@@ -176,7 +178,97 @@ def verify_labels(routes, package, evidence, environment, label_graph):
     compare_views('swap', names, 'first-expected-label-view.png', 1)
 
 
-def verify(editor, executable, graph, evidence, driver, label_graph):
+# The masked baseline's resolve colours each pixel by its visible renderable (masked/main_shaders/resolve.slang).
+RESOLVED_COLORS = {0: (0, 0, 255), 1: (255, 0, 0), 2: (0, 255, 0), 3: (255, 255, 0)}
+# Raising the near cube's threshold from 0.5 to 0.75 m discards two more columns of its 16 rows.
+MASKED_THRESHOLD_EDIT = 0.75
+MASKED_THRESHOLD_CHANGED_PIXELS = 2 * 16
+
+
+def enable_coverage(authoring):
+    """Opt the copied starter schema and preview descriptor in to renderable coverage, as a project does."""
+    schema_path = authoring / 'world.schema.json'
+    schema = json.loads(schema_path.read_text())
+    renderable = next(component for component in schema['components'] if component['id'] == 'renderable')
+    renderable['properties'].append({'id': 'coverage', 'label': 'Coverage', 'help': 'Render-graph coverage.',
+                                     'unit': '', 'type': 'coverage', 'default': {'mode': 'opaque'}})
+    schema_path.write_text(json.dumps(schema, indent=2) + '\n')
+    descriptor_path = authoring / 'render.preview.json'
+    descriptor = json.loads(descriptor_path.read_text())
+    descriptor['renderable']['properties']['coverage'] = 'coverage'
+    descriptor_path.write_text(json.dumps(descriptor, indent=2) + '\n')
+
+
+def verify_masked(routes, package, evidence, environment, masked_graph):
+    """Run the masked baseline: positives, a threshold edit and an opaque-mode negative control."""
+    evidence = evidence / 'masked'
+    evidence.mkdir()
+    enable_coverage(package / 'authoring')
+    shutil.copyfile(package / 'authoring/world.schema.json', evidence / 'world.schema.json')
+    shutil.copyfile(masked_graph, package / 'masked.lurgrt')
+    shutil.copyfile(str(masked_graph) + '.resources.json', package / 'masked.lurgrt.resources.json')
+    shutil.copyfile(str(masked_graph) + '.resources.json', evidence / 'graph.resources.json')
+    world_path = package / 'masked.world.json'
+    saved = json.loads((FIXTURE / world_path.name).read_text())
+    mesh = labels.read_mesh(package / 'authoring/cube.mesh.json')
+    commands = {'editor': routes['editor'][:1] + ['[.sdk-masked-baseline]'],
+                'sdk': routes['sdk'] + ['masked.world.json', 'masked.lurgrt',
+                                        'Main/labels', 'labels.png', 'Main/resolved', 'resolved.png']}
+
+    def write_resolved(path, grid):
+        image = Image.new('RGB', EXTENT)
+        image.putdata([RESOLVED_COLORS.get(label, LABEL_VIEW_UNKNOWN) for row in grid for label in row])
+        image.save(path)
+
+    def run(world, phase):
+        world_path.write_text(json.dumps(world, indent=2) + '\n')
+        shutil.copyfile(world_path, evidence / f'{phase}.world.json')
+        grid, triangles, _ = labels.predict(world, mesh, EXTENT)
+        write_label_view(evidence / f'{phase}-expected-label-view.png', grid)
+        write_resolved(evidence / f'{phase}-expected-resolved.png', grid)
+        names = []
+        for host, command in commands.items():
+            name = f'{host}-{phase}'
+            capture(command, package, evidence, name, environment, outputs=('labels.png', 'resolved.png'))
+            if not check_labels(evidence, name, grid, triangles)[0]:
+                raise RuntimeError(f'{name}: labels differ from the masked prediction. See {name}-labels.json')
+            names.append(name)
+        return grid, names
+
+    def compare_resolved(phase, names, expected, expected_code):
+        report = evidence / f'{phase}-resolved.json'
+        with report.open('x') as output:
+            process = subprocess.run([sys.executable, ROOT / 'scripts/compare-render', expected,
+                                      *[f'{name}-resolved.png' for name in names], '--max-rmse', '0',
+                                      '-o', f'{phase}-resolved.html'], cwd=evidence, stdout=output)
+        if process.returncode != expected_code:
+            raise RuntimeError(f'{phase} resolve: expected exit {expected_code}, got {process.returncode}. See {report}')
+
+    baseline_grid = None
+    for phase in ('first', 'repeat'):
+        baseline_grid, names = run(saved, phase)
+        compare_resolved(phase, names, f'{phase}-expected-resolved.png', 0)
+
+    # The threshold is a per-draw value read by name: raising it discards exactly the predicted columns.
+    raised = json.loads(json.dumps(saved))
+    raised['entities'][0]['components']['renderable']['coverage']['values']['Threshold'] = MASKED_THRESHOLD_EDIT
+    grid, names = run(raised, 'threshold')
+    changed = sum(a != b for old, new in zip(baseline_grid, grid) for a, b in zip(old, new))
+    if changed != MASKED_THRESHOLD_CHANGED_PIXELS:
+        raise RuntimeError(f'The threshold edit should change {MASKED_THRESHOLD_CHANGED_PIXELS} labels, not {changed}')
+    compare_resolved('threshold', names, 'threshold-expected-resolved.png', 0)
+
+    # Negative control: the near cube made opaque covers its discarded part, so the saved expectation fails.
+    opaque = json.loads(json.dumps(saved))
+    opaque['entities'][0]['components']['renderable']['coverage']['mode'] = 'opaque'
+    opaque_grid, names = run(opaque, 'opaque')
+    if opaque_grid == baseline_grid:
+        raise RuntimeError('The opaque control must change the predicted labels')
+    compare_resolved('opaque', names, 'opaque-expected-resolved.png', 0)
+    compare_resolved('opaque-against-masked', names, 'first-expected-resolved.png', 1)
+
+
+def verify(editor, executable, graph, evidence, driver, label_graph, masked_graph):
     evidence.mkdir(parents=True, exist_ok=True)
     environment = {'PATH': '/usr/bin:/bin', 'QT_QPA_PLATFORM': 'offscreen',
                    'VK_DRIVER_FILES': str(driver), 'LANG': 'C.UTF-8'}
@@ -245,10 +337,11 @@ def verify(editor, executable, graph, evidence, driver, label_graph):
                 if result.convert('RGB').tobytes() != green.tobytes():
                     raise RuntimeError(f'{host}: the changed pixels must be the green cube')
         verify_labels(routes, package, evidence, environment, label_graph)
+        verify_masked(routes, package, evidence, environment, masked_graph)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    for option in ('editor', 'executable', 'graph', 'evidence', 'driver', 'label-graph'):
+    for option in ('editor', 'executable', 'graph', 'evidence', 'driver', 'label-graph', 'masked-graph'):
         parser.add_argument('--' + option, type=Path, required=True)
     verify(**{name: path.resolve() for name, path in vars(parser.parse_args()).items()})
