@@ -1406,7 +1406,8 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     REQUIRE(imageOrNull != nullptr);
     REQUIRE(statusOrNull != nullptr);
     CHECK(measureOrNull->isEnabled() == false);
-    CHECK(statusOrNull->text().contains(QStringLiteral("Capture or load the scene with the mask")) == true);
+    CHECK(measureOrNull->text() == QStringLiteral("Compare light"));
+    CHECK(statusOrNull->text().contains(QStringLiteral("Capture or load the scene with the mesh")) == true);
     CHECK(modelOrNull->isVisibleTo(tabOrNull) == false);
     CHECK(expectedOrNull->isVisibleTo(tabOrNull) == false);
 
@@ -1433,7 +1434,8 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     const auto waitForBudget = [measureOrNull]() { return measureOrNull->isEnabled(); };
     measureOrNull->click();
     REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
-    CHECK(statusOrNull->text().contains(QStringLiteral("50.000% of unmasked light")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("50.000% as much light in frame with the mesh as without it")) ==
+          true);
     CHECK(statusOrNull->text().contains(QStringLiteral("RGB total")) == true);
     CHECK(imageOrNull->GetImage().isNull() == true);
 
@@ -1736,7 +1738,8 @@ TEST_CASE("Diffraction picks the receiver and captures both inputs from the view
     REQUIRE(
         QTest::qWaitFor([measureOrNull]() { return measureOrNull->isEnabled(); }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
     // Identical current Worlds give identical captures when every ray hits an untextured emitter or the sky.
-    CHECK(statusOrNull->text().contains(QStringLiteral("100.000% of unmasked light")) == true);
+    CHECK(statusOrNull->text().contains(
+              QStringLiteral("100.000% as much light in frame with the mesh as without it")) == true);
     preview.Stop();
 }
 TEST_CASE("Diffraction measures from a picked mask and receiver in one action", "[editor][reference-power][gpu]")
@@ -1888,7 +1891,8 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     REQUIRE(
         QTest::qWaitFor([measureOrNull]() { return measureOrNull->isEnabled(); }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
     INFO(statusOrNull->text().toStdString());
-    CHECK(statusOrNull->text().contains(QStringLiteral("50.000% of unmasked light")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("50.000% as much light in frame with the mesh as without it")) ==
+          true);
     QString withMask;
     QString withoutMask;
     QString error;
@@ -1911,7 +1915,8 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     REQUIRE(
         QTest::qWaitFor([measureOrNull]() { return measureOrNull->isEnabled(); }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
     CHECK(finished.count() == 1);
-    CHECK(statusOrNull->text().contains(QStringLiteral("50.000% of unmasked light")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("50.000% as much light in frame with the mesh as without it")) ==
+          true);
     preview.Stop();
 }
 
@@ -2272,7 +2277,7 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
     REQUIRE(workflowsOrNull != nullptr);
     REQUIRE(workflowsOrNull->count() == 3);
     CHECK(workflowsOrNull->tabText(0) == QStringLiteral("Capture images"));
-    CHECK(workflowsOrNull->tabText(1) == QStringLiteral("Diffraction power"));
+    CHECK(workflowsOrNull->tabText(1) == QStringLiteral("Surface light comparison"));
     CHECK(workflowsOrNull->tabText(2) == QStringLiteral("World power"));
     QWidget* capturePageOrNull = workflowsOrNull->currentWidget();
     REQUIRE(capturePageOrNull != nullptr);

@@ -456,10 +456,11 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     workflows->setAccessibleName(QStringLiteral("Reference capture tools"));
     const int32 captureIndex = workflows->addTab(capturePage, QStringLiteral("Capture images"));
     workflows->setTabToolTip(captureIndex, QStringLiteral("Render or compare images from the viewport camera."));
-    const int32 diffractionIndex = workflows->addTab(
+    const int32 surfaceLightIndex = workflows->addTab(
         new ReferencePowerView(*workflows, *capturePage, *this, qobject_cast<PreviewViewport*>(parentOrNull)),
-        QStringLiteral("Diffraction power"));
-    workflows->setTabToolTip(diffractionIndex, QStringLiteral("Check how much light passes through a mask."));
+        QStringLiteral("Surface light comparison"));
+    workflows->setTabToolTip(surfaceLightIndex,
+                             QStringLiteral("Compare light reaching a surface with and without one mesh."));
     const int32 worldIndex =
         workflows->addTab(CreateWorldPowerBudgetView(preview, workflows), QStringLiteral("World power"));
     workflows->setTabToolTip(worldIndex, QStringLiteral("Measure where light goes in the loaded World."));
@@ -1324,7 +1325,7 @@ bool ReferenceCaptureWindow::StartPowerCapturePair(const QString& maskId,
     const RenderScene& scene = mPreview->Scene();
     if (worldIdentity != scene.Identity)
     {
-        outError = QStringLiteral("The World changed after you picked the mask. Pick it again to capture both.");
+        outError = QStringLiteral("The World changed after you picked the mesh. Pick it again to compare light.");
         return false;
     }
     UniquePtr<PowerCapturePair> pair;
@@ -1444,7 +1445,7 @@ bool ReferenceCaptureWindow::startPowerPairFrame(PowerCapturePair& inoutPair, QS
     mProgressTarget = mIsCapturingGraph == true ? static_cast<int32>(mGraphCapture.GetInfo().TargetSamples)
                                                 : static_cast<int32>(inoutPair.Reference.Samples);
     mMessage =
-        isFirst == true ? QStringLiteral("Capturing with the mask.") : QStringLiteral("Capturing without the mask.");
+        isFirst == true ? QStringLiteral("Capturing with the mesh.") : QStringLiteral("Capturing without the mesh.");
     mCaptureTimer.start();
     mRefreshTimer.start();
     startService();

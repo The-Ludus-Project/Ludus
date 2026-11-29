@@ -1764,7 +1764,7 @@ bool RenderScene::TryExcludeCaptureObject(const QString& objectId, RenderScene& 
             if (objectIndex >= 0)
             {
                 outError =
-                    QStringLiteral("This mask matches more than one mesh instance. Pick a separate mask object.");
+                    QStringLiteral("This selection matches more than one mesh instance. Pick a single mesh to omit.");
                 return false;
             }
             objectIndex = index;
@@ -1772,7 +1772,7 @@ bool RenderScene::TryExcludeCaptureObject(const QString& objectId, RenderScene& 
     }
     if (objectId.isEmpty() == true || objectIndex < 0)
     {
-        outError = QStringLiteral("The mask is no longer in this World. Pick it again in the viewport.");
+        outError = QStringLiteral("The selected mesh is no longer in this World. Pick it again in the viewport.");
         return false;
     }
     RenderScene candidate = *this;
@@ -1782,7 +1782,7 @@ bool RenderScene::TryExcludeCaptureObject(const QString& objectId, RenderScene& 
             Definition->Textures.GetSize() != static_cast<usize>(Textures.size()))
         {
             outError = QStringLiteral(
-                "The mask could not be matched to the render snapshot. Recook the World and pick it again.");
+                "The selected mesh could not be matched to the render snapshot. Recook the World and pick it again.");
             return false;
         }
         SharedPtr<resources::SceneDefinition> definition;
@@ -1790,7 +1790,7 @@ bool RenderScene::TryExcludeCaptureObject(const QString& objectId, RenderScene& 
             Definition->TryCopyTo(*definition) != resources::Status::Ok)
         {
             outError = QStringLiteral(
-                "Could not allocate the capture without the mask. Close other Worlds or load captures from disk.");
+                "Could not allocate the capture without the mesh. Close other Worlds or load captures from disk.");
             return false;
         }
         const uint64 excludedSource = definition->Objects[static_cast<usize>(objectIndex)].SourceId;

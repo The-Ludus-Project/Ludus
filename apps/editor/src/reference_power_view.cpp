@@ -720,10 +720,9 @@ PowerResult ComputePower(const PowerRequest& request)
     }
     if (openPower <= 0 || (hasExpected == true && expectedPower <= 0 && expectedTransmission > 0))
     {
-        return {
-            QStringLiteral("The render without the mask, or the reference pattern for positive transmission, is dark. "
-                           "Check the source or select a lit channel."),
-            {}};
+        return {QStringLiteral("The capture without the mesh or the reference pattern has no light to compare. "
+                               "Check the source or select a lit channel."),
+                {}};
     }
 
     float64 openCoverage = 1;
@@ -774,14 +773,14 @@ PowerResult ComputePower(const PowerRequest& request)
     else if (request.Fixture.Model == PowerModel::ManualTransmission)
     {
         const bool isWithinTolerance = std::abs(measuredFraction - expectedTransmission) <= request.Tolerance;
-        message = QStringLiteral("%1 · Measured %2% · Expected %3% of unmasked power")
+        message = QStringLiteral("%1 · With mesh %2% · Expected %3% of the light without mesh")
                       .arg(isWithinTolerance ? QStringLiteral("Within tolerance") : QStringLiteral("Outside tolerance"))
                       .arg(measuredFraction * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS)
                       .arg(expectedTransmission * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS);
     }
     else
     {
-        message = QStringLiteral("%1% of unmasked light reached the receiver in frame · %2")
+        message = QStringLiteral("%1% as much light in frame with the mesh as without it · %2")
                       .arg(measuredFraction * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS)
                       .arg(GetPowerChannelName(request.Channel));
     }
@@ -826,10 +825,10 @@ PowerResult ComputePower(const PowerRequest& request)
         }
     }
 
-    message += QStringLiteral("\nExcess %1% · Deficit %2% of %3 power")
+    message += QStringLiteral("\nExcess %1% · Deficit %2% of %3")
                    .arg(excess * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS)
                    .arg(deficit * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS)
-                   .arg(isFixture ? QStringLiteral("total beam") : QStringLiteral("unmasked"));
+                   .arg(isFixture ? QStringLiteral("total beam power") : QStringLiteral("light without the mesh"));
     return {message, heatmap};
 }
 
@@ -860,12 +859,12 @@ void OpenDiffractionGuide(QWidget& inoutParent, QLabel& inoutStatus)
     }
     QDialog* dialog = new QDialog(&inoutParent);
     dialog->setObjectName(name);
-    dialog->setWindowTitle(QStringLiteral("Measure diffraction power"));
+    dialog->setWindowTitle(QStringLiteral("Compare surface light"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     QVBoxLayout* layout = new QVBoxLayout(dialog);
     QTextBrowser* guide = new QTextBrowser(dialog);
     guide->setObjectName(QStringLiteral("referencePowerTutorialGuide"));
-    guide->setAccessibleName(QStringLiteral("Diffraction power tutorial"));
+    guide->setAccessibleName(QStringLiteral("Surface light comparison guide"));
     guide->setMarkdown(QString::fromUtf8(document.readAll()));
     layout->addWidget(guide);
     dialog->resize(GUIDE_WINDOW_WIDTH, GUIDE_WINDOW_HEIGHT);
@@ -910,10 +909,10 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     QLabel* guide = new QLabel(QStringLiteral("<a href='guide'>Guide</a>"), setup);
     guide->setObjectName(QStringLiteral("openReferenceDiffractionTutorial"));
     guide->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    QLabel* instructions =
-        new QLabel(viewportOrNull != nullptr ? QStringLiteral("Compare light at a surface with and without one mesh.")
-                                             : QStringLiteral("Use matching captures with and without the same mesh."),
-                   setup);
+    QLabel* instructions = new QLabel(
+        viewportOrNull != nullptr ? QStringLiteral("Compare light reaching the same surface with and without one mesh.")
+                                  : QStringLiteral("Use matching captures with and without the same mesh."),
+        setup);
     instructions->setWordWrap(true);
     QHBoxLayout* header = new QHBoxLayout;
     header->addWidget(instructions, 1);
@@ -1011,14 +1010,14 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     captureFields->setLayout(captures);
     PowerCaptureInput* candidate =
         addCapture(*captures,
-                   QStringLiteral("With mask"),
+                   QStringLiteral("With mesh"),
                    QStringLiteral("powerMeasured"),
                    QStringLiteral("Selected mesh in place"),
                    QStringLiteral("Capture the World with the selected mesh in place, or load that capture."),
                    QStringLiteral("capturePowerWithMask"));
     PowerCaptureInput* open = addCapture(
         *captures,
-        QStringLiteral("Without mask"),
+        QStringLiteral("Without mesh"),
         QStringLiteral("powerOpen"),
         QStringLiteral("Same setup, mesh omitted"),
         QStringLiteral(
@@ -1111,9 +1110,9 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     fraction->setObjectName(QStringLiteral("referencePowerPredictedFraction"));
     fraction->setPlaceholderText(QStringLiteral("Independently predicted percentage"));
     addField(*form,
-             QStringLiteral("Expected transmission (%)"),
+             QStringLiteral("Expected light with mesh (%)"),
              *fraction,
-             QStringLiteral("Enter the predicted percentage of unmasked power that passes through the mask."));
+             QStringLiteral("Enter the expected percentage relative to the capture without the mesh."));
 
     QDoubleSpinBox* tolerance = new QDoubleSpinBox(optionFields);
     tolerance->setDecimals(PERCENT_DECIMALS);
@@ -1125,13 +1124,13 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
              *tolerance,
              QStringLiteral("A 50% prediction with a 1 percentage point allowance passes from 49% to 51%."));
 
-    PowerCaptureInput* expectedInput = addCapture(
-        *form,
-        QStringLiteral("Reference pattern (optional)"),
-        QStringLiteral("powerExpected"),
-        QStringLiteral("Independent capture for a heatmap"),
-        QStringLiteral("Use a matching diffraction capture of the masked scene from an independent renderer."),
-        {});
+    PowerCaptureInput* expectedInput =
+        addCapture(*form,
+                   QStringLiteral("Reference pattern (optional)"),
+                   QStringLiteral("powerExpected"),
+                   QStringLiteral("Independent capture for a heatmap"),
+                   QStringLiteral("Use a matching capture with the mesh from an independent renderer."),
+                   {});
     QLineEdit* expected = expectedInput->GetField();
     connect(expectedInput->GetLoadButton(), &QPushButton::clicked, expectedInput, [expectedInput]() {
         static_cast<void>(expectedInput->ChooseFile());
@@ -1342,7 +1341,7 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
             hasComparison || static_cast<PowerChannel>(channel->currentData().toInt()) != PowerChannel::RgbTotal;
         options->setText(hasCustomOptions ? QStringLiteral("Optional settings · active")
                                           : QStringLiteral("Optional settings"));
-        measure->setText(hasComparison ? QStringLiteral("Check transmission") : QStringLiteral("Measure transmission"));
+        measure->setText(hasComparison ? QStringLiteral("Check prediction") : QStringLiteral("Compare light"));
         const bool shouldCapture = mask->ObjectId.isEmpty() == false;
         measure->setToolTip(shouldCapture == true ? QStringLiteral("Capture both versions from the World and measure.")
                                                   : QStringLiteral("Measure from the two captures."));
@@ -1351,17 +1350,17 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         if (shouldCapture == false && masked.isEmpty() == true)
         {
             next = viewportOrNull != nullptr ? QStringLiteral("Pick a mesh to omit or load both captures.")
-                                             : QStringLiteral("Capture or load the scene with the mask.");
+                                             : QStringLiteral("Capture or load the scene with the mesh.");
         }
         else if (shouldCapture == false && unmasked.isEmpty() == true)
         {
             next = viewportOrNull != nullptr
-                       ? QStringLiteral("Load the capture without the mask, or pick a mesh to omit.")
-                       : QStringLiteral("Remove only the mask, then capture or load the matching scene.");
+                       ? QStringLiteral("Load the capture without the mesh, or pick a mesh to omit.")
+                       : QStringLiteral("Omit only the selected mesh, then capture or load the matching scene.");
         }
         else if (shouldCapture == false && unmasked == masked)
         {
-            next = QStringLiteral("Use a different capture for the scene without the mask.");
+            next = QStringLiteral("Use a different capture for the scene without the mesh.");
         }
         else if (TryReadNumber(*receiverZ,
                                -MAXIMUM_RECEIVER_DISTANCE_METRES,
@@ -1375,7 +1374,7 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         else if (selected == PowerModel::ManualTransmission &&
                  TryReadNumber(*fraction, 0, PERCENT_SCALE, entered) == false)
         {
-            next = QStringLiteral("Enter the expected transmission from 0 to 100%.");
+            next = QStringLiteral("Enter the expected percentage from 0 to 100%.");
         }
         measure->setEnabled(next.isEmpty());
         status->setText(next);
@@ -1403,7 +1402,7 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     const auto runMeasurement = [settings, status, watcher, updateInputs](const PowerRequest& request) {
         updateInputs();
         settings->setEnabled(false);
-        status->setText(QStringLiteral("Measuring transmission…"));
+        status->setText(QStringLiteral("Comparing light…"));
         watcher->setFuture(QtConcurrent::run([request]() { return ComputePower(request); }));
     };
     if (viewportOrNull != nullptr && maskNameOrNull != nullptr && pickMaskOrNull != nullptr)
@@ -1546,8 +1545,8 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                     useExistingCaptures();
                 });
     };
-    bindCapture(*candidate, QStringLiteral("Capturing the scene with the mask…"));
-    bindCapture(*open, QStringLiteral("Capturing the scene without the mask…"));
+    bindCapture(*candidate, QStringLiteral("Capturing the scene with the mesh…"));
+    bindCapture(*open, QStringLiteral("Capturing the scene without the mesh…"));
     updateInputs();
     for (QLineEdit* field : {receiverZ, expected, fraction})
     {

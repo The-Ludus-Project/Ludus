@@ -112,11 +112,11 @@ for content changes. Module/sample/tool READMEs link to these owners.
 
 - [Associative container benchmark](development/tools/container-bench.md)
 - [Audio content sample](examples/audio-content.md)
+- [Compare surface light](examples/diffraction-power.md)
 - [Cook and capture staircase2](examples/reference-scene.md)
 - [Edit the lighting in Light Court](examples/light-court.md)
 - [Game world reference](examples/world-demo.md)
 - [Ludus smoke application](examples/smoke.md)
-- [Measure diffraction power](examples/diffraction-power.md)
 - [Packaged browser CI tests](development/tools/web-browser-tests.md)
 - [Shader feasibility probe](development/tools/shader-probe.md)
 - [W0 WebGPU feasibility probe](development/tools/webgpu-probe.md)

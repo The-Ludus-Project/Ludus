@@ -3693,33 +3693,32 @@ when its capture needs bands. `scripts/reference-hdr` converts the file to PFM w
 as it does reference captures. See the
 [frame capture design](../architecture/render-graph-frame-capture.md).
 
-#### Inspect a diffraction power budget
+#### Compare surface light { #inspect-a-diffraction-power-budget }
 
-In the native **Reference capture** window, open **Diffraction power**.
+In the native **Reference capture** window, open **Surface light comparison**.
 Choose **Pick mesh** beside **Mesh to omit** and select the mesh whose effect
 you want to measure. Choose **Pick in viewport** beside **Receiving surface**
 and click the flat receiving face. Set **World Z (m)** under **Optional settings**
 to enter the measurement plane directly. Escape cancels a pick.
 
-**Measure transmission** renders with and without the selected mesh using one
-frozen camera, render source and World snapshot, then measures the share of
-unmasked light that reaches the receiver across the whole scene. Only the
-selected mesh is omitted, including its emission if it emits light. The live
-World stays intact. Open
-**Load existing captures** and use **Load file…** on each row to measure from
-existing linear `.luhdr` or `.lurgcap` captures. Keep the same light, camera, resolution and uniform Lambertian receiver
-when preparing files separately. The receiver must have a constant world Z and
-fill the image.
+**Compare light** renders with and without the selected mesh using one
+frozen camera, render source and World snapshot. The result shows the light
+that reaches the receiver in frame with the mesh as a percentage of the light
+without it. The live World stays intact. Open **Load existing captures** and
+use **Load file…** on each row to compare existing linear `.luhdr` or `.lurgcap`
+captures. Keep the same lights, camera, resolution and uniform Lambertian
+receiver when preparing files separately. The receiver must have a constant
+world Z and fill the image.
 
 The default measurement sums the three linear RGB channels. The **Guide** link
-opens the bundled [Measure diffraction power](../examples/diffraction-power.md)
+opens the bundled [Compare surface light](../examples/diffraction-power.md)
 tutorial.
 
 Open **Optional settings** to measure a single colour, compare with an independent
 prediction, or configure a Gaussian beam model. For **Enter a prediction**,
-**Allowed difference** is in percentage points of unmasked power. A 50%
-prediction with a 1% allowance passes from 49% to 51%. Select **Check
-transmission** to run the comparison.
+**Allowed difference** is in percentage points relative to the light without
+the mesh. A 50% prediction with a 1% allowance passes from 49% to 51%. Select
+**Check prediction** to run the comparison.
 
 For a comparison, add a **Reference pattern (optional)** to see where light
 lands differently. Use a matching linear capture from an independent
@@ -3728,7 +3727,7 @@ transmission, then shows differences in the spatial distribution. Right-click
 the heatmap to copy or save it. See the [power budget setup](render-graph-authoring.md#check-a-diffraction-renders-power-budget).
 
 To audit a single absorbing diffraction mask, choose **Gaussian knife edge**,
-**Gaussian single slit** or **Gaussian double slit** under **More options → Comparison**.
+**Gaussian single slit** or **Gaussian double slit** under **Optional settings → Comparison**.
 These models use a circular, centred, forward-propagating Gaussian beam and an
 ideal thin screen that absorbs everywhere outside the openings. The knife
 edge opens one half-plane through the centre. Single-slit openings are
@@ -3737,7 +3736,7 @@ symmetrically along world X. Use a face-on camera aligned with world X and
 Y and a uniform XY receiver that fills the frame. Keep the background black
 and include only direct illumination on the receiver.
 
-Load matched **Render with mask** and **Render without mask** files. Enter the open beam's
+Load matched **With mesh** and **Without mesh** captures. Enter the open beam's
 irradiance radius at the receiver and, for slits, the beam radius and opening
 dimensions at the mask. The irradiance radius is where the beam falls to
 1/e² of its central value. Leave **Emitted power** at **Relative power** for
