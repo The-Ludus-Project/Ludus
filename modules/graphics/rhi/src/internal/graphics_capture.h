@@ -5,6 +5,7 @@
 // the facade calls the frame hooks at its real acquisition and submission boundaries.
 // Contract: docs/architecture/graphics-debugging.md, "Capture request and lifetime contract".
 
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
@@ -23,6 +24,8 @@ struct GraphicsCaptureAdapterState final
     bool IsExternalCaptureActive = false;
     /// Offscreen-only frames can be captured.
     bool CanCaptureOffscreen = false;
+    /// Static native scope description, copied at admission for the manifest.
+    const char* CaptureScope = "device frame";
 };
 
 /// Native start parameters; the pointed-to text lives until the request is terminal.
@@ -66,7 +69,8 @@ struct GraphicsCaptureCleanup final
 };
 
 /// Native capture control for one device session. Every call happens on the RHI owner
-/// thread. No call may wait for the GPU in the frame hooks, discover installed tools or
+/// thread. Native start/stop may synchronously drain/write as documented by the public
+/// capture API; adapters must not add an independent GPU wait, discover installed tools or
 /// stop a capture this adapter did not start.
 class GraphicsCaptureAdapter
 {
@@ -81,6 +85,12 @@ public:
     /// @return None when started; Busy when another capture owns the tool; any other value
     /// is a native failure. A failed start leaves nothing to clean up.
     [[nodiscard]] virtual GraphicsCaptureError BeginFrameCapture(const GraphicsCaptureStart& start) noexcept = 0;
+    /// Optional static repair guidance for the most recent failed BeginFrameCapture.
+    /// Copied by the owner immediately after that call; null means no native detail.
+    [[nodiscard]] virtual LUDUS_INLINE const char* GetStartFailureDiagnosticOrNull() const noexcept
+    {
+        return nullptr;
+    }
     /// Stop the native capture after the frame's submission. On None the adapter later reports
     /// through ReportGraphicsCaptureFinalization, possibly before returning; any other value
     /// is followed by Abandon.
