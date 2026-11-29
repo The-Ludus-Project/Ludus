@@ -632,6 +632,37 @@ bool TryCountLayerCandidates(const RoomScatter& scatter, const ScatterLayerRecip
     outCount = cellsX * cellsY * layer.Candidates;
     return true;
 }
+/// Saved override order: layer ID, then cell Y, cell X and candidate.
+bool IsOverrideBefore(const ::ludus::content::procedural::ScatterIdentity& a,
+                      const ::ludus::content::procedural::ScatterIdentity& b) noexcept
+{
+    if (a.Layer != b.Layer)
+    {
+        return a.Layer < b.Layer;
+    }
+    if (a.CellY != b.CellY)
+    {
+        return a.CellY < b.CellY;
+    }
+    if (a.CellX != b.CellX)
+    {
+        return a.CellX < b.CellX;
+    }
+    return a.Candidate < b.Candidate;
+}
+/// A scatter generation record needs the room's scatter; its own shape is ValidateScatterGenerationRecord's.
+LevelError ValidateScatterGeneration(const Level& level) noexcept
+{
+    if (level.HasScatterGeneration == false)
+    {
+        return LevelError::None;
+    }
+    if (level.HasScatter == false)
+    {
+        return LevelError::InvalidReference;
+    }
+    return ValidateScatterGenerationRecord(level.ScatterGeneration);
+}
 LevelError ValidateScatter(const Level& level) noexcept
 {
     const RoomScatter& scatter = level.Scatter;
@@ -737,6 +768,34 @@ LevelError ValidateScatter(const Level& level) noexcept
     return LevelError::None;
 }
 } // namespace
+LevelError ValidateScatterGenerationRecord(const RoomScatterGeneration& record) noexcept
+{
+    if (record.OverrideCount > MAX_ROOM_SCATTER_OVERRIDES || record.PlacementCount > MAX_ROOM_PLACEMENTS)
+    {
+        return LevelError::Capacity;
+    }
+    for (usize index = 0; index < record.OverrideCount; ++index)
+    {
+        const ::ludus::content::procedural::ScatterIdentity& identity = record.Overrides[index].Identity;
+        if (identity.Room != 0 ||
+            (index > 0 && IsOverrideBefore(record.Overrides[index - 1].Identity, identity) == false))
+        {
+            return LevelError::InvalidValue;
+        }
+    }
+    if (record.HasAccepted == false && record.PlacementCount != 0)
+    {
+        return LevelError::InvalidValue;
+    }
+    for (usize index = 0; index < record.PlacementCount; ++index)
+    {
+        if (record.Placements[index].Identity.Room != 0)
+        {
+            return LevelError::InvalidValue;
+        }
+    }
+    return LevelError::None;
+}
 LevelError ValidateLevel(const Level& level) noexcept
 {
     if (level.EntityCount > 32 || level.CollisionCount > 16)
@@ -836,7 +895,8 @@ LevelError ValidateLevel(const Level& level) noexcept
     {
         return LevelError::InvalidValue;
     }
-    return ValidateScatter(level);
+    const LevelError scatter = ValidateScatter(level);
+    return scatter != LevelError::None ? scatter : ValidateScatterGeneration(level);
 }
 bool TryScaleToLattice(float32 metres, uint32 unitsPerMetre, int32& outLattice) noexcept
 {

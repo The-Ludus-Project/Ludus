@@ -2,6 +2,7 @@
 // stale, named by placement and property, and repaired by keeping the authored value or rejecting the proposal
 // (docs/development/editor-workspace.md#repair-a-stale-scatter-candidate).
 
+#include "internal/world.h"
 #include "internal/world_demo_adapter.h"
 #include "internal/world_scatter_panel.h"
 #include "internal/world_workspace.h"
@@ -11,6 +12,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonObject>
 #include <QLabel>
 #include <QPushButton>
 #include <QSpinBox>
@@ -151,9 +153,9 @@ TEST_CASE("Scatter tab refuses a stale override, names the conflict and repairs 
     QTreeWidget* placements = Find<QTreeWidget>(panel, QStringLiteral("scatterPlacements"));
     REQUIRE(placements->topLevelItemCount() == static_cast<int32>(accepted.Placements.GetSize()));
 
-    // Override the rotation of one second-room placement and stage a candidate with it.
-    const ScatterPlacement target = accepted.Placements.GetLast();
-    REQUIRE(target.Identity.Room == SECOND_ROOM);
+    // Override the rotation of one placement of the open room and stage a candidate with it.
+    const ScatterPlacement target = accepted.Placements[0];
+    REQUIRE(target.Identity.Room == FIRST_ROOM);
     SelectPlacement(panel, target.Identity);
     QSpinBox* rotation = Find<QSpinBox>(panel, QStringLiteral("scatterOverride:rotation"));
     REQUIRE(rotation->isEnabled() == true);
@@ -184,7 +186,7 @@ TEST_CASE("Scatter tab refuses a stale override, names the conflict and repairs 
     REQUIRE(conflictList->topLevelItemCount() == 1);
     const QTreeWidgetItem* conflict = conflictList->topLevelItem(0);
     CHECK(conflict->text(0) == panel.DescribePlacement(target.Identity));
-    CHECK(conflict->text(0).startsWith(QStringLiteral("second-room · ")));
+    CHECK(conflict->text(0).startsWith(QStringLiteral("first-room · ")));
     CHECK(conflict->text(1) == QStringLiteral("Rotation"));
     ScatterPlacement authoredPlacement = target;
     authoredPlacement.Rotation = authored;
@@ -204,21 +206,21 @@ TEST_CASE("Scatter tab refuses a stale override, names the conflict and repairs 
         REQUIRE(session.GetAccepted().FindPlacement(target.Identity)->Rotation == authored);
         REQUIRE(session.HasPendingCandidate() == false);
         CHECK(conflicts->isHidden() == true);
-        // The first room is all cache hits; in the second room only the overridden layer ran.
-        const QStringList first = GetTraceOutcomes(panel, QStringLiteral("first-room"));
-        REQUIRE(first.isEmpty() == false);
-        for (const QString& outcome : first)
+        // The second room is all cache hits; in the first room only the overridden layer ran.
+        const QStringList second = GetTraceOutcomes(panel, QStringLiteral("second-room"));
+        REQUIRE(second.isEmpty() == false);
+        for (const QString& outcome : second)
         {
             CHECK(outcome.endsWith(QStringLiteral(": Cache hit")));
         }
-        const QStringList second = GetTraceOutcomes(panel, QStringLiteral("second-room"));
-        REQUIRE(second.size() == 2);
-        CHECK(second.filter(QStringLiteral(": Executed")).size() == 1);
-        CHECK(second.filter(QStringLiteral(": Cache hit")).size() == 1);
+        const QStringList first = GetTraceOutcomes(panel, QStringLiteral("first-room"));
+        REQUIRE(first.size() == 2);
+        CHECK(first.filter(QStringLiteral(": Executed")).size() == 1);
+        CHECK(first.filter(QStringLiteral(": Cache hit")).size() == 1);
         for (const ScatterPlacement& placement : accepted.Placements)
         {
             const ScatterPlacement* publishedOrNull = session.GetAccepted().FindPlacement(placement.Identity);
-            if (placement.Identity.Room == FIRST_ROOM)
+            if (placement.Identity.Room == SECOND_ROOM)
             {
                 REQUIRE(publishedOrNull != nullptr);
                 CHECK(AreEqual(*publishedOrNull, placement) == true);
@@ -319,4 +321,171 @@ TEST_CASE("Scatter tab names an override it cannot honour and offers the edit", 
     Click(panel, QStringLiteral("scatterPublish"));
     REQUIRE(session.GetAcceptedRevision() == 2);
     RequireSameManifest(accepted, session.GetAccepted());
+}
+
+namespace
+{
+QByteArray ReadFile(const QString& path)
+{
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::ReadOnly));
+    return file.readAll();
+}
+
+/// The accepted placements of one room, in manifest order.
+QVector<ScatterPlacement> GetRoomPlacements(const ScatterManifest& manifest, uint16 room)
+{
+    QVector<ScatterPlacement> placements;
+    for (const ScatterPlacement& placement : manifest.Placements)
+    {
+        if (placement.Identity.Room == room)
+        {
+            placements.append(placement);
+        }
+    }
+    return placements;
+}
+
+/// The saved World as the native World demo loads it: its placements, prepared with the player's default seed.
+QVector<ludus::world_demo::Placement> PlaceInGame(const QByteArray& bytes)
+{
+    ludus::world_demo::Level level;
+    REQUIRE(ludus::world_demo::ReadLevel({bytes.constData(), static_cast<usize>(bytes.size())}, level).Error ==
+            ludus::world_demo::LevelError::None);
+    ludus::world_demo::GameWorld world;
+    REQUIRE(world.Prepare(level, ludus::world_demo::MAX_WORLD_ENTITIES, ludus::world_demo::WorldSeed{}) ==
+            ludus::world_demo::Status::Success);
+    QVector<ludus::world_demo::Placement> placements;
+    for (const ludus::world_demo::Placement& placement : world.GetPlacements())
+    {
+        placements.append(placement);
+    }
+    return placements;
+}
+
+void RequireGameMatches(const QVector<ludus::world_demo::Placement>& game, const QVector<ScatterPlacement>& accepted)
+{
+    REQUIRE(game.size() == accepted.size());
+    for (qsizetype i = 0; i < game.size(); ++i)
+    {
+        CHECK(game[i].Scope == procedural::PackScatterScope(accepted[i].Identity));
+        CHECK(game[i].LatticeX == accepted[i].LatticeX);
+        CHECK(game[i].LatticeY == accepted[i].LatticeY);
+        CHECK(game[i].Variant == accepted[i].Variant);
+        CHECK(game[i].Rotation == accepted[i].Rotation);
+        CHECK(game[i].Scale == accepted[i].Scale);
+    }
+}
+} // namespace
+
+TEST_CASE("Scatter overrides and accepted placements are saved with the World, reopened and placed by the game",
+          "[editor][world][world-demo][scatter]")
+{
+    QTemporaryDir directory;
+    const QString path = WriteRooms(directory);
+    QVector<ScatterPlacement> published;
+    ScatterPlacement authored;
+    {
+        WorldWorkspace view;
+        view.SetProject(directory.path(), 1);
+        REQUIRE(view.Open(path));
+        WorldScatterPanel* panelOrNull = view.findChild<WorldScatterPanel*>();
+        REQUIRE(panelOrNull != nullptr);
+        WorldScatterPanel& panel = *panelOrNull;
+        const ScatterGenerationSession& session = panel.GetSession();
+        REQUIRE(session.GetSavedState(0) == SavedScatterState::None);
+
+        // Publish, then override a first-room placement's rotation, then publish again: three undoable World edits.
+        Click(panel, QStringLiteral("scatterStage"));
+        Click(panel, QStringLiteral("scatterPublish"));
+        REQUIRE(view.Document().Draft().contains(WORLD_SCATTER_GENERATION) == true);
+        REQUIRE(session.GetSavedState(0) == SavedScatterState::Current);
+        const ScatterPlacement target = session.GetAccepted().Placements[0];
+        REQUIRE(target.Identity.Room == FIRST_ROOM);
+        SelectPlacement(panel, target.Identity);
+        QSpinBox* rotation = Find<QSpinBox>(panel, QStringLiteral("scatterOverride:rotation"));
+        authored = target;
+        authored.Rotation = static_cast<uint16>((target.Rotation + QUARTER_TURN) % ROTATION_UNITS);
+        rotation->setValue(authored.Rotation);
+        Click(panel, QStringLiteral("scatterApplyOverride"));
+        REQUIRE(session.GetSavedState(0) == SavedScatterState::Unpublished);
+        CHECK(Find<QLabel>(panel, QStringLiteral("scatterSavedState"))
+                  ->text()
+                  .contains(QStringLiteral("first-room: the recipe or overrides changed since publication")));
+        // A sibling room's placement belongs to its own World, so it cannot be overridden here.
+        const ScatterPlacement sibling = session.GetAccepted().Placements.GetLast();
+        REQUIRE(sibling.Identity.Room == SECOND_ROOM);
+        SelectPlacement(panel, sibling.Identity);
+        CHECK(Find<QPushButton>(panel, QStringLiteral("scatterApplyOverride"))->isEnabled() == false);
+        Click(panel, QStringLiteral("scatterStage"));
+        Click(panel, QStringLiteral("scatterPublish"));
+        REQUIRE(session.GetAcceptedRevision() == 2);
+        REQUIRE(AreEqual(*session.GetAccepted().FindPlacement(target.Identity), authored) == true);
+        REQUIRE(session.GetSavedState(0) == SavedScatterState::Current);
+        published = GetRoomPlacements(session.GetAccepted(), FIRST_ROOM);
+
+        // Undo removes the publication from the World; the saved placements then no longer regenerate from the
+        // overrides, and redo restores the published record.
+        const QJsonValue saved = view.Document().Draft().value(WORLD_SCATTER_GENERATION);
+        view.Undo();
+        CHECK(view.Document().Draft().value(WORLD_SCATTER_GENERATION) != saved);
+        CHECK(session.GetSavedState(0) == SavedScatterState::OutOfDate);
+        view.Redo();
+        REQUIRE(view.Document().Draft().value(WORLD_SCATTER_GENERATION) == saved);
+        REQUIRE(session.GetSavedState(0) == SavedScatterState::Current);
+        REQUIRE(view.Save());
+    }
+
+    // The saved World holds the override and the accepted placements, and the game places exactly them.
+    const QByteArray bytes = ReadFile(path);
+    RequireGameMatches(PlaceInGame(bytes), published);
+    ludus::world_demo::Level level;
+    REQUIRE(ludus::world_demo::ReadLevel({bytes.constData(), static_cast<usize>(bytes.size())}, level).Error ==
+            ludus::world_demo::LevelError::None);
+    REQUIRE(level.ScatterGeneration.OverrideCount == 1);
+    CHECK(level.ScatterGeneration.Overrides[0].Rotation == authored.Rotation);
+
+    SECTION("reopening restores the accepted placements and the override")
+    {
+        WorldWorkspace view;
+        view.SetProject(directory.path(), 1);
+        REQUIRE(view.Open(path));
+        const ScatterGenerationSession& session = view.findChild<WorldScatterPanel*>()->GetSession();
+        REQUIRE(session.GetAcceptedRevision() == 1);
+        REQUIRE(session.GetSavedState(0) == SavedScatterState::Current);
+        const QVector<ScatterPlacement> reopened = GetRoomPlacements(session.GetAccepted(), FIRST_ROOM);
+        REQUIRE(reopened.size() == published.size());
+        for (qsizetype i = 0; i < published.size(); ++i)
+        {
+            CHECK(AreEqual(reopened[i], published[i]) == true);
+        }
+        REQUIRE(session.FindOverrideOrNull(authored.Identity) != nullptr);
+        CHECK(AreEqual(*session.FindOverrideOrNull(authored.Identity), authored) == true);
+        CHECK(view.Dirty() == false);
+    }
+    SECTION("a recipe edited outside the Editor leaves the saved placements, reported as out of date")
+    {
+        // Raising the stones' largest scale changes the recipe, though every saved scale still fits it.
+        QByteArray edited = bytes;
+        const QByteArray from = QByteArrayLiteral("\"max_scale\":1200");
+        REQUIRE(edited.contains(from));
+        edited.replace(from, QByteArrayLiteral("\"max_scale\":1250"));
+        Write(path, {edited.constData(), static_cast<usize>(edited.size())});
+        WorldWorkspace view;
+        view.SetProject(directory.path(), 1);
+        REQUIRE(view.Open(path));
+        WorldScatterPanel& panel = *view.findChild<WorldScatterPanel*>();
+        const ScatterGenerationSession& session = panel.GetSession();
+        REQUIRE(session.GetAcceptedRevision() == 0);
+        REQUIRE(session.GetSavedState(0) == SavedScatterState::OutOfDate);
+        CHECK(Find<QLabel>(panel, QStringLiteral("scatterSavedState"))
+                  ->text()
+                  .contains(QStringLiteral("The game still places them; stage and publish to replace them.")));
+        // The game keeps placing the saved accepted placements until the room is published again.
+        RequireGameMatches(PlaceInGame(edited), published);
+        Click(panel, QStringLiteral("scatterStage"));
+        Click(panel, QStringLiteral("scatterPublish"));
+        REQUIRE(session.GetSavedState(0) == SavedScatterState::Current);
+        REQUIRE(AreEqual(*session.GetAccepted().FindPlacement(authored.Identity), authored) == true);
+    }
 }

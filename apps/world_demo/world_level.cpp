@@ -21,6 +21,26 @@ constexpr uint64 WORLD_VERSION_UUID_RECORDS = 2;
 constexpr usize MAX_WORLD_ENTITIES = 49;
 /// Largest magnitude of a number read from a World level document.
 constexpr float64 MAX_LEVEL_NUMBER = 100000.0;
+/// JSON values the entities of one World may use.
+constexpr usize MAX_WORLD_ENTITY_VALUES = 4096;
+/// Members of one saved scatter placement: layer, candidate, cell X and Y, position X and Y, variant, rotation, scale.
+constexpr usize SCATTER_RECORD_PLACEMENT_MEMBERS = 9;
+/// JSON values the `scatter_generation` member may add: each placement object and its members, plus the record's
+/// own objects, arrays and scalars.
+constexpr usize MAX_SCATTER_GENERATION_VALUES =
+    ((MAX_ROOM_SCATTER_OVERRIDES + MAX_ROOM_PLACEMENTS) * (SCATTER_RECORD_PLACEMENT_MEMBERS + 1)) + 16;
+/// Largest array of one World: its entities or a scatter record's placements.
+constexpr usize MAX_WORLD_ARRAY_ELEMENTS =
+    MAX_ROOM_PLACEMENTS > MAX_ROOM_SCATTER_OVERRIDES ? MAX_ROOM_PLACEMENTS : MAX_ROOM_SCATTER_OVERRIDES;
+static_assert(MAX_WORLD_ARRAY_ELEMENTS >= MAX_WORLD_ENTITIES);
+/// Hexadecimal digits of a saved generation digest.
+constexpr usize DIGEST_HEX_DIGITS = content::procedural::GENERATION_DIGEST_BYTES * 2;
+/// Bits of one hexadecimal digit.
+constexpr uint32 HEX_DIGIT_BITS = 4;
+/// Value of the hexadecimal digit `a`.
+constexpr uint8 HEX_DIGIT_TEN = 10;
+/// Largest rotation of a saved placement, in 1/65536 turns.
+constexpr uint64 MAX_SCATTER_ROTATION = 65535;
 bool IdentityValue(JsonValue value, Uuid& output) noexcept
 {
     std::string_view text;
@@ -93,6 +113,136 @@ bool BoundedInteger(JsonValue value, uint64 minimum, uint64 maximum, uint64& out
     }
     outValue = number;
     return true;
+}
+/// Read a signed integer member within [minimum, maximum].
+bool BoundedSignedInteger(JsonValue value, int64 minimum, int64 maximum, int64& outValue) noexcept
+{
+    int64 number = 0;
+    if (value.SignedInteger(number) == false || number < minimum || number > maximum)
+    {
+        return false;
+    }
+    outValue = number;
+    return true;
+}
+/// One saved scatter placement or override; its identity's room stays zero.
+bool ScatterRecordPlacement(JsonValue value, content::procedural::ScatterPlacement& outPlacement) noexcept
+{
+    constexpr int64 CELL_FIRST = -32768;
+    constexpr int64 CELL_LAST = 32767;
+    uint64 layer = 0;
+    uint64 candidate = 0;
+    int64 cellX = 0;
+    int64 cellY = 0;
+    int64 x = 0;
+    int64 y = 0;
+    uint64 variant = 0;
+    uint64 rotation = 0;
+    uint64 scale = 0;
+    if (value.Fields({"layer", "candidate", "cell_x", "cell_y", "x", "y", "variant", "rotation", "scale"}) == false ||
+        BoundedInteger(value.Get("layer"), 0, MAX_SCATTER_LAYER_ID, layer) == false ||
+        BoundedInteger(value.Get("candidate"), 0, MAX_ROOM_SCATTER_CANDIDATES_PER_CELL - 1, candidate) == false ||
+        BoundedSignedInteger(value.Get("cell_x"), CELL_FIRST, CELL_LAST, cellX) == false ||
+        BoundedSignedInteger(value.Get("cell_y"), CELL_FIRST, CELL_LAST, cellY) == false ||
+        BoundedSignedInteger(value.Get("x"), -MAX_SCATTER_LATTICE_MAGNITUDE, MAX_SCATTER_LATTICE_MAGNITUDE, x) ==
+            false ||
+        BoundedSignedInteger(value.Get("y"), -MAX_SCATTER_LATTICE_MAGNITUDE, MAX_SCATTER_LATTICE_MAGNITUDE, y) ==
+            false ||
+        BoundedInteger(value.Get("variant"), 0, MAX_ROOM_SCATTER_VARIANTS - 1, variant) == false ||
+        BoundedInteger(value.Get("rotation"), 0, MAX_SCATTER_ROTATION, rotation) == false ||
+        BoundedInteger(value.Get("scale"), 1, MAX_SCATTER_UINT16_FIELD, scale) == false)
+    {
+        return false;
+    }
+    content::procedural::ScatterPlacement placement;
+    placement.Identity.Layer = static_cast<uint8>(layer);
+    placement.Identity.Candidate = static_cast<uint8>(candidate);
+    placement.Identity.CellX = static_cast<int16>(cellX);
+    placement.Identity.CellY = static_cast<int16>(cellY);
+    placement.LatticeX = static_cast<int32>(x);
+    placement.LatticeY = static_cast<int32>(y);
+    placement.Variant = static_cast<uint32>(variant);
+    placement.Rotation = static_cast<uint16>(rotation);
+    placement.Scale = static_cast<uint16>(scale);
+    outPlacement = placement;
+    return true;
+}
+/// A digest saved as lowercase hexadecimal, most significant digit of each byte first.
+bool DigestValue(JsonValue value, content::procedural::GenerationDigest& outDigest) noexcept
+{
+    std::string_view text;
+    if (value.String(text) == false || text.size() != DIGEST_HEX_DIGITS)
+    {
+        return false;
+    }
+    content::procedural::GenerationDigest digest;
+    for (usize i = 0; i < DIGEST_HEX_DIGITS; ++i)
+    {
+        const char digit = text[i];
+        uint8 nibble = 0;
+        if (digit >= '0' && digit <= '9')
+        {
+            nibble = static_cast<uint8>(digit - '0');
+        }
+        else if (digit >= 'a' && digit <= 'f')
+        {
+            nibble = static_cast<uint8>(HEX_DIGIT_TEN + (digit - 'a'));
+        }
+        else
+        {
+            return false;
+        }
+        const usize byte = i / 2;
+        const uint32 shift = i % 2 == 0 ? HEX_DIGIT_BITS : 0;
+        digest.Data[byte] = static_cast<uint8>(digest.Data[byte] | (static_cast<uint32>(nibble) << shift));
+    }
+    outDigest = digest;
+    return true;
+}
+/// A saved placement list of at most `capacity` entries.
+bool ScatterRecordPlacements(JsonValue value,
+                             content::procedural::ScatterPlacement* outPlacements,
+                             usize capacity,
+                             usize& outCount) noexcept
+{
+    if (value.Array() == false || value.Count() > capacity)
+    {
+        return false;
+    }
+    for (usize i = 0; i < value.Count(); ++i)
+    {
+        if (ScatterRecordPlacement(value.At(i), outPlacements[i]) == false)
+        {
+            return false;
+        }
+    }
+    outCount = value.Count();
+    return true;
+}
+/// The `scatter_generation` World member: version, overrides and the optional accepted manifest.
+bool ScatterGeneration(JsonValue value, RoomScatterGeneration& outRecord) noexcept
+{
+    uint64 version = 0;
+    const JsonValue accepted = value.Get("accepted");
+    const bool hasAccepted = accepted.Valid();
+    if ((hasAccepted == true ? value.Fields({"version", "overrides", "accepted"})
+                             : value.Fields({"version", "overrides"})) == false ||
+        value.Get("version").Integer(version) == false || version != SCATTER_GENERATION_RECORD_VERSION ||
+        ScatterRecordPlacements(value.Get("overrides"),
+                                outRecord.Overrides,
+                                MAX_ROOM_SCATTER_OVERRIDES,
+                                outRecord.OverrideCount) == false)
+    {
+        return false;
+    }
+    outRecord.HasAccepted = hasAccepted;
+    return hasAccepted == false || (accepted.Fields({"input", "digest", "placements"}) == true &&
+                                    DigestValue(accepted.Get("input"), outRecord.Input) == true &&
+                                    DigestValue(accepted.Get("digest"), outRecord.Digest) == true &&
+                                    ScatterRecordPlacements(accepted.Get("placements"),
+                                                            outRecord.Placements,
+                                                            MAX_ROOM_PLACEMENTS,
+                                                            outRecord.PlacementCount) == true);
 }
 /// The room-level `scatter` component: lattice conversion, region and keep-out margin.
 bool Scatter(JsonValue value, RoomScatter& outScatter) noexcept
@@ -191,8 +341,8 @@ LevelResult ReadWorldLevel(std::string_view source, Level& output) noexcept
     parsing::ParseError error;
     parsing::JsonLimits limits;
     limits.MaxInputBytes = LEVEL_TEXT_CAPACITY_BYTES;
-    limits.MaxArrayElements = MAX_WORLD_ENTITIES;
-    limits.MaxValues = 4096;
+    limits.MaxArrayElements = MAX_WORLD_ARRAY_ELEMENTS;
+    limits.MaxValues = MAX_WORLD_ENTITY_VALUES + MAX_SCATTER_GENERATION_VALUES;
     limits.MaxStringBytes = 128;
     if (source.size() > limits.MaxInputBytes)
     {
@@ -213,14 +363,35 @@ LevelResult ReadWorldLevel(std::string_view source, Level& output) noexcept
     }
     // Version 2 adds a document UUID; each entity's version-1 `id` became its `label`, and `uuid` is its identity.
     const bool hasUuidRecords = version == WORLD_VERSION_UUID_RECORDS;
-    const bool hasRootFields = hasUuidRecords == true ? root.Fields({"version", "schema", "document", "entities"})
-                                                      : root.Fields({"version", "schema", "entities"});
+    const JsonValue scatterGeneration = root.Get("scatter_generation");
+    const bool hasScatterGeneration = scatterGeneration.Valid();
+    bool hasRootFields = false;
+    if (hasUuidRecords == true)
+    {
+        hasRootFields = hasScatterGeneration == true
+                            ? root.Fields({"version", "schema", "document", "entities", "scatter_generation"})
+                            : root.Fields({"version", "schema", "document", "entities"});
+    }
+    else
+    {
+        hasRootFields = hasScatterGeneration == true
+                            ? root.Fields({"version", "schema", "entities", "scatter_generation"})
+                            : root.Fields({"version", "schema", "entities"});
+    }
     if (hasRootFields == false || root.Get("schema").String(schema) == false || schema != "ludus.world-demo.v1" ||
-        entities.Array() == false)
+        entities.Array() == false || entities.Count() > MAX_WORLD_ENTITIES)
     {
         return {LevelError::InvalidValue, 0};
     }
     Level candidate;
+    if (hasScatterGeneration == true)
+    {
+        if (ScatterGeneration(scatterGeneration, candidate.ScatterGeneration) == false)
+        {
+            return {LevelError::InvalidValue, 0};
+        }
+        candidate.HasScatterGeneration = true;
+    }
     if (hasUuidRecords == true && IdentityValue(root.Get("document"), candidate.Document.Value) == false)
     {
         return {LevelError::InvalidValue, 0};
@@ -424,5 +595,27 @@ LevelResult ReadWorldLevel(std::string_view source, Level& output) noexcept
     }
     output = candidate;
     return {};
+}
+bool ReadScatterGenerationRecord(std::string_view source, RoomScatterGeneration& outRecord) noexcept
+{
+    foundation::parsing::JsonDocument document;
+    foundation::parsing::ParseError error;
+    foundation::parsing::JsonLimits limits;
+    limits.MaxInputBytes = LEVEL_TEXT_CAPACITY_BYTES;
+    limits.MaxArrayElements = MAX_WORLD_ARRAY_ELEMENTS;
+    limits.MaxValues = MAX_SCATTER_GENERATION_VALUES;
+    if (source.size() > limits.MaxInputBytes ||
+        document.Read(source, error, limits) != foundation::parsing::ParseStatus::Ok)
+    {
+        return false;
+    }
+    RoomScatterGeneration record;
+    if (ScatterGeneration(document.Root(), record) == false ||
+        ValidateScatterGenerationRecord(record) != LevelError::None)
+    {
+        return false;
+    }
+    outRecord = record;
+    return true;
 }
 } // namespace ludus::world_demo

@@ -10,6 +10,7 @@
 #include <ludus/content/procedural/environment/scatter.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <string>
 #include <string_view>
@@ -482,4 +483,149 @@ TEST_CASE("Invalid scatter recipes fail at load and publish nothing", "[world-de
     CHECK(session.PollLoad() == Status::CapacityExceeded);
     CHECK(session.GetLoadStage() == LoadStage::Failed);
     CHECK(session.World().GetReplayHash() == hash);
+}
+
+namespace
+{
+/// A quarter turn in 1/65536 turns: the author's rotation override of one saved placement.
+constexpr uint16 QUARTER_TURN = 0x4000;
+/// A saved digest the game never reads; only the Editor verifies digests when it reopens a World.
+constexpr std::string_view UNVERIFIED_DIGEST = "0000000000000000000000000000000000000000000000000000000000000000";
+
+/// A placement as the `scatter_generation` member saves it.
+std::string MakeRecordPlacement(const Placement& placement, uint32 variant)
+{
+    const procedural::ScatterIdentity identity = procedural::UnpackScatterScope(placement.Scope);
+    return "{\"layer\":" + std::to_string(identity.Layer) + ",\"candidate\":" + std::to_string(identity.Candidate) +
+           ",\"cell_x\":" + std::to_string(identity.CellX) + ",\"cell_y\":" + std::to_string(identity.CellY) +
+           ",\"x\":" + std::to_string(placement.LatticeX) + ",\"y\":" + std::to_string(placement.LatticeY) +
+           ",\"variant\":" + std::to_string(variant) + ",\"rotation\":" + std::to_string(placement.Rotation) +
+           ",\"scale\":" + std::to_string(placement.Scale) + "}";
+}
+
+/// The JSON array elements of a saved scatter record.
+struct RecordText
+{
+    /// Comma-separated override placement objects.
+    std::string_view Overrides;
+    /// Comma-separated accepted placement objects; empty for a record without an accepted manifest.
+    std::string_view Accepted;
+};
+
+/// The first room with a `scatter_generation` member holding these overrides and, unless empty, accepted placements.
+std::string WithRecord(const RecordText& record)
+{
+    const std::string_view overrides = record.Overrides;
+    const std::string_view accepted = record.Accepted;
+    std::string member = "\"scatter_generation\": {\"version\": 1, \"overrides\": [" + std::string(overrides) + "]";
+    if (accepted.empty() == false)
+    {
+        member += ", \"accepted\": {\"input\": \"" + std::string(UNVERIFIED_DIGEST) + "\", \"digest\": \"" +
+                  std::string(UNVERIFIED_DIGEST) + "\", \"placements\": [" + std::string(accepted) + "]}";
+    }
+    member += "},\n  \"entities\": [";
+    return Edit(BuiltinLevel("first-room"), {"\"entities\": [", member});
+}
+
+/// Every placement of a world as saved records, with the first one's rotation turned a quarter.
+std::string MakeAcceptedWithTurn(std::span<const Placement> placements, Placement& outTurned)
+{
+    std::string accepted;
+    for (usize i = 0; i < placements.size(); ++i)
+    {
+        Placement saved = placements[i];
+        if (i == 0)
+        {
+            saved.Rotation = static_cast<uint16>(saved.Rotation + QUARTER_TURN);
+            outTurned = saved;
+        }
+        accepted += (i == 0 ? "" : ",") + MakeRecordPlacement(saved, saved.Variant);
+    }
+    return accepted;
+}
+} // namespace
+
+TEST_CASE("A World that saves accepted placements is placed exactly as saved, without generation",
+          "[world-demo][scatter][generation]")
+{
+    const GameWorld generated = Build(BuiltinLevel("first-room"));
+    const std::span<const Placement> placements = generated.GetPlacements();
+    REQUIRE(placements.size() > 1);
+    Placement turned;
+    const std::string accepted = MakeAcceptedWithTurn(placements, turned);
+    const std::string override = MakeRecordPlacement(turned, turned.Variant);
+
+    SECTION("the saved placements, with the author's override, replace generation")
+    {
+        const std::string source = WithRecord({ .Overrides = override, .Accepted = accepted });
+        const Level level = Read(source);
+        REQUIRE(level.HasScatterGeneration == true);
+        REQUIRE(level.ScatterGeneration.HasAccepted == true);
+        REQUIRE(level.ScatterGeneration.OverrideCount == 1);
+        REQUIRE(level.ScatterGeneration.PlacementCount == placements.size());
+        // The same placements in both seeds: the saved ones are content, not a seed's generation.
+        for (const WorldSeed seed : {WorldSeed{}, WorldSeed{DEFAULT_WORLD_SEED + 1}})
+        {
+            const GameWorld saved = Build(level, seed);
+            REQUIRE(saved.GetPlacements().size() == placements.size());
+            REQUIRE(saved.GetPlacements()[0] == turned);
+            for (usize i = 1; i < placements.size(); ++i)
+            {
+                REQUIRE(saved.GetPlacements()[i] == placements[i]);
+            }
+            REQUIRE(saved.GetPlacementDigest() != generated.GetPlacementDigest());
+        }
+    }
+    SECTION("overrides without accepted placements leave the room generated")
+    {
+        const GameWorld saved = Build(WithRecord({ .Overrides = override, .Accepted = {} }));
+        REQUIRE(AreSamePlacements(saved.GetPlacements(), placements) == true);
+    }
+    SECTION("a saved placement that no longer fits the room's recipe fails the load")
+    {
+        // The stone layer (ID 2) has one variant, so variant 1 cannot be drawn; a position outside the cell is not a
+        // candidate the kernel could have generated.
+        const Level base = Read(BuiltinLevel("first-room"));
+        REQUIRE(base.Scatter.Layers[1].Layer == 2);
+        REQUIRE(base.Scatter.Layers[1].VariantCount == 1);
+        Placement stone = placements.back();
+        REQUIRE(procedural::UnpackScatterScope(stone.Scope).Layer == 2);
+        std::string unfit;
+        for (usize i = 0; i + 1 < placements.size(); ++i)
+        {
+            unfit += MakeRecordPlacement(placements[i], placements[i].Variant) + ",";
+        }
+        const bool isVariantEdit = GENERATE(true, false);
+        if (isVariantEdit == true)
+        {
+            unfit += MakeRecordPlacement(stone, 1);
+        }
+        else
+        {
+            stone.LatticeX += static_cast<int32>(base.Scatter.Layers[1].CellSize);
+            unfit += MakeRecordPlacement(stone, stone.Variant);
+        }
+        GameWorld world;
+        REQUIRE(world.Prepare(Read(WithRecord({ .Overrides = {}, .Accepted = unfit })),
+                              MAX_WORLD_ENTITIES,
+                              WorldSeed{}) == Status::InvalidConfiguration);
+        REQUIRE(world.GetPlacements().empty() == true);
+    }
+    SECTION("a malformed record is rejected by the reader")
+    {
+        Level level;
+        const std::string badDigest =
+            Edit(WithRecord({ .Overrides = {}, .Accepted = accepted }), {UNVERIFIED_DIGEST, "not-hex"});
+        REQUIRE(ReadLevel(badDigest, level).Error == LevelError::InvalidValue);
+        // Overrides are saved in layer then canonical order with distinct identities.
+        const std::string combined = override + "," + override;
+        const std::string repeated = WithRecord({ .Overrides = combined, .Accepted = {} });
+        REQUIRE(ReadLevel(repeated, level).Error == LevelError::InvalidValue);
+        const std::string unknownField = Edit(WithRecord({}), {"\"version\": 1,", "\"version\": 1, \"seed\": 3,"});
+        REQUIRE(ReadLevel(unknownField, level).Error == LevelError::InvalidValue);
+        RoomScatterGeneration record;
+        REQUIRE(ReadScatterGenerationRecord("{\"version\":1,\"overrides\":[]}", record) == true);
+        REQUIRE(record.HasAccepted == false);
+        REQUIRE(ReadScatterGenerationRecord("{\"version\":2,\"overrides\":[]}", record) == false);
+    }
 }

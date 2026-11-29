@@ -925,9 +925,10 @@ executor they share now serves requests for a single scope's output over a
 persistent cache store. Author locks enter thinning before its conflicts are
 decided, and a candidate whose authored input changed while it was pending is
 stale; its override conflicts are named by placement and property, and the
-Editor's Scatter tab repairs them. World Demo consumption of the accepted
-manifest follows as a separate change under the same acceptance gate. The
-comparison of serial and bounded-worker preparation also follows.
+Editor's Scatter tab repairs them. Each World-demo World saves its room's
+overrides and accepted placements, and the World demo places exactly the saved
+accepted placements. The comparison of serial and bounded-worker preparation
+follows as a separate change under the same acceptance gate.
 
 **Modules.** `Ludus::ProceduralCore` (`modules/content/procedural/core`) holds
 the parts no domain owns: canonical little-endian byte encoding
@@ -1093,9 +1094,45 @@ accepted manifest changes only on a valid publication. Holter et al.'s
 and Amershi et al.'s
 [Guidelines for Human-AI Interaction](https://www.microsoft.com/en-us/research/wp-content/uploads/2019/01/Guidelines-for-Human-AI-Interaction-camera-ready.pdf)
 (Table 1, G8 efficient dismissal and G9 efficient correction) motivate offering
-both decisions at the refusal rather than resolving the conflict silently. The
-overrides and accepted manifest are session state until the World Demo
-consumption change saves them.
+both decisions at the refusal rather than resolving the conflict silently.
+
+**Saved accepted manifest.** A World-demo World saves its room's state in an
+optional root member, `scatter_generation`, owned by the game's level codec
+(`world_demo::RoomScatterGeneration`, `apps/world_demo/internal/level.h`). It
+holds a version, the room's overrides and, once published, the accepted
+placements with two digests: `input`, the room's `TryComputeScatterInputDigest`
+(its recipe and overrides alone) at publication, and `digest`,
+`TryComputeScatterScopeDigest` over the room's accepted layers. Stage keys
+depend only on each layer's own inputs, so a room's scope digest equals the
+manifest digest of that room staged alone. Placements are saved without a room;
+the room is the World's catalog ordinal. The member travels with the level text,
+so the built-in, provided and browser-packed rooms carry it alike.
+
+The game reads only the accepted placements. When a World saves them,
+`GameWorld::Prepare` checks each one against the room's recipe
+(`ValidateRoomAcceptedScatter`): a layer of the recipe in recipe order,
+canonical order within the layer, a candidate of the layer, a position in its
+cell and the region, and a variant and scale in range. It then places exactly
+those placements and never runs the kernel, whatever the session seed. A
+placement that no longer fits fails the load with `InvalidConfiguration`.
+Without accepted placements, the room is generated from its recipe as in P0, and
+saved overrides are only authoring input.
+
+In the Editor, applying or removing an override and publishing are undoable
+"Edit Scatter" World edits of the open room's record, validated by the game's
+`ReadScatterGenerationRecord`. A World can override only its own room, since a
+sibling World's record is in its own file. Each room's overrides come from its
+saved record. When a room's saved placements differ from the session's accepted
+manifest, such as after reopening, the session stages the current input. It
+publishes the result only when every saved room's placements, scope digest and
+input digest are reproduced exactly. Otherwise the accepted manifest is
+unchanged. The tab reports each room's saved state: none, current, unpublished
+(recipe or overrides changed since publication), out of date (the saved
+placements no longer regenerate) or unloadable (they no longer fit the recipe).
+The game keeps placing out-of-date placements until the room is published
+again. Undoing a publication restores the World's previous record. The session
+can reinstate those placements only when the current overrides regenerate them,
+and otherwise reports them as out of date.
 
 **Explanations.** `TryCompareScatterManifests` compares an accepted manifest with
 a candidate by persistent placement identity. It reports Removed, Changed and
@@ -1145,12 +1182,26 @@ properties, a removed override, a new override of a placement the candidate
 lacks, and rejecting the stale candidate. The Editor cases repeat the
 override fixture on the two World-demo rooms through the Scatter tab's controls,
 offscreen: the stale refusal leaves the accepted manifest and revision unchanged,
-the conflict row names the second room's placement and its rotation with both
-values, and retrying publishes the authored value with the first room all cache
-hits and only the overridden layer of the second room executed. Rejecting keeps
+the conflict row names the open room's placement and its rotation with both
+values, and retrying publishes the authored value with the second room all cache
+hits and only the overridden layer of the first room executed. Rejecting keeps
 the accepted manifest and the override, and the next publication carries it. An
 override inside a keep-out is listed with its reason and cannot publish until
 removed.
+
+The save fixture publishes the open room, overrides one placement's rotation
+and publishes again. Each step is a World edit. Undo reports the previous record
+as out of date, since the current override does not regenerate it, and redo
+makes it current again. The saved World holds the override and the accepted
+placements, and the World demo, reading the saved text, places exactly those
+placements. Reopening the World in a fresh workspace restores them as the
+accepted manifest at revision 1, with the override and a clean document. A
+recipe edited outside the Editor leaves the saved placements in place for the
+game and reports them as out of date until the room is published again. The
+World demo cases place a saved record with an overridden rotation in two
+session seeds, generate a room whose record has overrides but no accepted
+placements, refuse placements outside their cell or variant range, and reject
+malformed digests, repeated overrides and unknown members.
 
 The demand fixture extends the two rooms into one plan. A shared module catalog
 stage feeds a span assembly in each room, beside the rooms' scatter layers, and

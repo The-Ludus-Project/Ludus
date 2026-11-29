@@ -4199,10 +4199,12 @@ input.
    accepted placement by room, layer, cell and candidate index, with its
    position in lattice units, variant, rotation (in 1/65536 turns and degrees)
    and scale.
-2. Select a placement and edit its values under **Override**. The fields stay
-   inside the placement's cell and the layer's variant and scale ranges.
-   **Apply Override** locks the placement at those values; **Remove Override**
-   lets generation choose them again.
+2. Select a placement of the open World's room and edit its values under
+   **Override**. The fields stay inside the placement's cell and the layer's
+   variant and scale ranges. **Apply Override** locks the placement at those
+   values; **Remove Override** lets generation choose them again. To override a
+   placement of another room, open that room's World: each World saves only its
+   own room's overrides.
 3. **Stage Candidate** generates the override. Only the overridden layer runs
    again; the evaluation list names each layer **Executed** or **Cache hit**.
 4. If you edit an override while the candidate is pending, **Publish** refuses
@@ -4222,13 +4224,31 @@ keep-out around a spawn point, exit or collision box, makes the candidate
 unpublishable. The conflict list then names the placement and the reason. Select
 it, then edit or remove its override and stage again.
 
-The overrides and the accepted placements are Editor session state. Save World
-does not write them yet, and the World viewport and Play still generate the
-room without them. Saving the overrides and having the World demo consume only
-the accepted placements is the next part of
-[Generation P1](https://github.com/The-Ludus-Project/Ludus/issues/1203). The
-offscreen regression cases cover the stale refusal, the conflict list, retry,
-rejection and an unhonourable override:
+Applying or removing an override and publishing are World edits: **Undo**
+reverts them, and **Save World** writes the room's overrides and accepted
+placements into the World's `scatter_generation` member. Play and the World
+demo then place exactly the saved accepted placements instead of generating
+the room. A room without saved accepted placements is still generated from its
+recipe. When you reopen the World, the tab accepts the saved placements again
+if they regenerate from the room's recipe and overrides. The line under the
+status names what the game places for each room:
+
+- **the game generates its scatter**: nothing is published yet. Publish and
+  save to keep the placements.
+- **the game places the saved accepted placements**: the saved placements are
+  current.
+- **the recipe or overrides changed since publication**: stage and publish
+  again to update what the game places.
+- **the saved accepted placements no longer regenerate**: the room's recipe
+  changed outside this tab, or you undid a publication. The game still places
+  the saved placements; stage and publish to replace them.
+- **the game cannot load the room**: a saved placement no longer fits the
+  room's scatter layers, for example after removing a variant. Stage, publish
+  and save to replace them.
+
+The offscreen regression cases cover the stale refusal, the conflict list,
+retry, rejection, an unhonourable override, and saving, undoing and reopening
+the accepted placements that the World demo then places:
 
 ```bash
 QT_QPA_PLATFORM=offscreen out/build/macos-clang-debug/apps/editor/ludus_editor_tests '[scatter]'

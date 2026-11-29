@@ -321,6 +321,9 @@ private:
     /// Commit the Environment tool's climate (undefined removes it) as one undoable edit; a refusal stays in the
     /// Environment tab with its repair.
     void applyClimateChange(const QJsonValue& climate);
+    /// Save the Scatter tab's open-room record into the World as one undoable edit; a refusal is shown in the tab,
+    /// which then resynchronises from the unchanged World.
+    void applyScatterRecord(const QString& message);
     /// Draw the Environment draft's domain and regions in both viewports while the Environment tab is shown.
     void updateClimateOverlay();
     /// Show the properties of a light selected in the light list: select its first World entity, or, for a light

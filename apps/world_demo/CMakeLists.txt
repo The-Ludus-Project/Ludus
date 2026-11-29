@@ -29,7 +29,7 @@ configure_file(levels.h.in levels.h @ONLY)
 # One game-owned codec for the player and trusted Editor adapter. No runtime/GPU dependency.
 add_library(ludus_world_level STATIC level.cpp world_level.cpp)
 target_include_directories(ludus_world_level PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(ludus_world_level PUBLIC Ludus::FoundationContainers Ludus::FoundationIdentity PRIVATE Ludus::FoundationParsingJson Ludus::FoundationMath)
+target_link_libraries(ludus_world_level PUBLIC Ludus::FoundationContainers Ludus::FoundationIdentity Ludus::ProceduralEnvironment PRIVATE Ludus::FoundationParsingJson Ludus::FoundationMath)
 ludus_apply_project_defaults(ludus_world_level)
 add_library(ludus_world_demo_model STATIC world.cpp room_scatter.cpp session_flow.cpp)
 target_include_directories(ludus_world_demo_model PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

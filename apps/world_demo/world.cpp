@@ -203,40 +203,68 @@ Status GameWorld::prepareScatter(WorldSeed worldSeed, foundation::BorrowedView<c
     }
     const procedural::ScatterRecipe& recipe = roomRecipe.Recipe;
     const uint16 room = recipe.Room;
-    procedural::ScatterCellRange cells[MAX_ROOM_SCATTER_LAYERS] = {};
-    usize candidateOffsets[MAX_ROOM_SCATTER_LAYERS + 1] = {};
-    for (usize index = 0; index < scatter.LayerCount; ++index)
-    {
-        usize count = 0;
-        if (procedural::TryGetScatterCells(recipe, index, cells[index]) != procedural::ScatterStatus::Success ||
-            procedural::TryCountScatterCandidates(recipe, index, cells[index], count) !=
-                procedural::ScatterStatus::Success)
-        {
-            return Status::InvalidConfiguration;
-        }
-        candidateOffsets[index + 1] = candidateOffsets[index] + count;
-        if (candidateOffsets[index + 1] > MAX_ROOM_SCATTER_CANDIDATES)
-        {
-            return Status::CapacityExceeded;
-        }
-    }
+    // A World that saves an accepted manifest is placed exactly as accepted; the kernel never runs for it
+    // (docs/architecture/procedural-content-generation.md#p1-staged-scatter-generation).
+    const bool isAccepted = mLevel.HasScatterGeneration == true && mLevel.ScatterGeneration.HasAccepted == true;
     foundation::Array<procedural::ScatterPlacement> scratch;
-    if (scratch.TryResize(candidateOffsets[scatter.LayerCount]) == false)
-    {
-        return Status::AllocationFailure;
-    }
+    foundation::StaticArray<uint8, MAX_ROOM_PLACEMENTS> acceptedLayers{};
+    usize candidateOffsets[MAX_ROOM_SCATTER_LAYERS + 1] = {};
     usize accepted[MAX_ROOM_SCATTER_LAYERS] = {};
     usize total = 0;
-    for (usize index = 0; index < scatter.LayerCount; ++index)
+    if (isAccepted == true)
     {
-        const BorrowedView<procedural::ScatterPlacement> storage(scratch.GetData() + candidateOffsets[index],
-                                                                 candidateOffsets[index + 1] - candidateOffsets[index]);
-        if (procedural::TryGenerateScatter(recipe, keys, index, cells[index], storage, accepted[index]) !=
-            procedural::ScatterStatus::Success)
+        const RoomScatterGeneration& record = mLevel.ScatterGeneration;
+        if (ValidateRoomAcceptedScatter(mLevel,
+                                        roomRecipe,
+                                        BorrowedView<uint8>(acceptedLayers.GetData(), acceptedLayers.GetSize())) !=
+            Status::Success)
         {
             return Status::InvalidConfiguration;
         }
-        total += accepted[index];
+        if (scratch.TryResize(record.PlacementCount) == false)
+        {
+            return Status::AllocationFailure;
+        }
+        for (usize i = 0; i < record.PlacementCount; ++i)
+        {
+            scratch[i] = BindRoomScatterPlacement(record.Placements[i], room);
+        }
+        total = record.PlacementCount;
+    }
+    else
+    {
+        procedural::ScatterCellRange cells[MAX_ROOM_SCATTER_LAYERS] = {};
+        for (usize index = 0; index < scatter.LayerCount; ++index)
+        {
+            usize count = 0;
+            if (procedural::TryGetScatterCells(recipe, index, cells[index]) != procedural::ScatterStatus::Success ||
+                procedural::TryCountScatterCandidates(recipe, index, cells[index], count) !=
+                    procedural::ScatterStatus::Success)
+            {
+                return Status::InvalidConfiguration;
+            }
+            candidateOffsets[index + 1] = candidateOffsets[index] + count;
+            if (candidateOffsets[index + 1] > MAX_ROOM_SCATTER_CANDIDATES)
+            {
+                return Status::CapacityExceeded;
+            }
+        }
+        if (scratch.TryResize(candidateOffsets[scatter.LayerCount]) == false)
+        {
+            return Status::AllocationFailure;
+        }
+        for (usize index = 0; index < scatter.LayerCount; ++index)
+        {
+            const BorrowedView<procedural::ScatterPlacement> storage(scratch.GetData() + candidateOffsets[index],
+                                                                     candidateOffsets[index + 1] -
+                                                                         candidateOffsets[index]);
+            if (procedural::TryGenerateScatter(recipe, keys, index, cells[index], storage, accepted[index]) !=
+                procedural::ScatterStatus::Success)
+            {
+                return Status::InvalidConfiguration;
+            }
+            total += accepted[index];
+        }
     }
     if (total > MAX_ROOM_PLACEMENTS)
     {
@@ -247,11 +275,15 @@ Status GameWorld::prepareScatter(WorldSeed worldSeed, foundation::BorrowedView<c
         return Status::AllocationFailure;
     }
     uint64 digest = FNV_OFFSET_BASIS;
-    for (usize index = 0; index < scatter.LayerCount; ++index)
+    // Saved placements are one run in layer order; generated ones are each layer's run in its scratch range.
+    const usize runCount = isAccepted == true ? 1 : scatter.LayerCount;
+    for (usize run = 0; run < runCount; ++run)
     {
-        for (usize i = 0; i < accepted[index]; ++i)
+        const usize first = isAccepted == true ? 0 : candidateOffsets[run];
+        const usize count = isAccepted == true ? total : accepted[run];
+        for (usize i = 0; i < count; ++i)
         {
-            const procedural::ScatterPlacement& generated = scratch[candidateOffsets[index] + i];
+            const procedural::ScatterPlacement& generated = scratch[first + i];
             const Placement placement
             {
                 .Scope = procedural::PackScatterScope(generated.Identity),
@@ -259,7 +291,7 @@ Status GameWorld::prepareScatter(WorldSeed worldSeed, foundation::BorrowedView<c
                 .LatticeY = generated.LatticeY,
                 .Rotation = generated.Rotation,
                 .Scale = generated.Scale,
-                .Layer = static_cast<uint8>(index),
+                .Layer = isAccepted == true ? acceptedLayers[i] : static_cast<uint8>(run),
                 .Variant = static_cast<uint8>(generated.Variant),
             };
             // Capacity was reserved above, so this append cannot allocate.

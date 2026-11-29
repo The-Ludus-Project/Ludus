@@ -217,6 +217,43 @@ A level with a scatter whose room is not in the catalog fails preparation with
 component need no catalog entry and draw nothing extra. The legacy v1 writer has
 no scatter representation, so `WriteLevel` omits it.
 
+#### Saved accepted placements
+
+A World may also save the room's
+[staged generation](../architecture/procedural-content-generation.md#p1-staged-scatter-generation)
+state in an optional root member beside `entities`. The Editor's
+[Scatter tab](../development/editor-workspace.md#repair-a-stale-scatter-candidate)
+writes it when you override or publish; it is not authored by hand:
+
+```json
+"scatter_generation": {
+  "version": 1,
+  "overrides": [
+    {"layer": 1, "candidate": 0, "cell_x": -4, "cell_y": -2, "x": -905, "y": -431,
+     "variant": 1, "rotation": 20480, "scale": 1100}
+  ],
+  "accepted": {
+    "input": "<64 hexadecimal digits>",
+    "digest": "<64 hexadecimal digits>",
+    "placements": [ ... ]
+  }
+}
+```
+
+Each placement names its layer ID, candidate index and cell, its lattice
+position, variant index, rotation in 1/65536 turns and scale in thousandths; the
+room is the World's catalog ordinal. Overrides are listed in layer, then cell
+and candidate order, at most 64 (`MAX_ROOM_SCATTER_OVERRIDES`). When `accepted`
+is present, preparation places exactly its placements, at most 128, and never
+generates the room, whatever the session seed. Each placement must still fit the
+room's recipe: a recipe layer in recipe order, a candidate and cell of that layer
+with its position inside the cell and region, and a variant and scale in range.
+Otherwise preparation fails with `InvalidConfiguration` and the active world is
+preserved. The digests identify the input and layers the placements were
+accepted from; the game does not read them, and the Editor uses them to report
+placements that no longer regenerate. Without `accepted`, the room is generated
+from its recipe and the overrides only affect the Editor.
+
 #### Harvesting and regrowth
 
 A `scatter_layer` marked `harvestable` lets the player harvest its placements.

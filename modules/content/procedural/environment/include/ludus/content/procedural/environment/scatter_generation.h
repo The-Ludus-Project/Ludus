@@ -311,6 +311,18 @@ private:
 [[nodiscard]] GenerationStatus TryComputeScatterInputDigest(const ScatterGenerationInput& input,
                                                             GenerationDigest& outDigest) noexcept;
 
+/// @brief Digest the layer products of one scope of a manifest, as TryComputeGenerationManifestDigest does for a whole
+///        manifest.
+///
+/// Stage keys depend only on each layer's own inputs, so the digest equals that of a manifest staged from a request
+/// with this scope alone. A game that keeps one room's accepted placements records it to identify them.
+/// @param manifest The manifest.
+/// @param room The scope's room.
+/// @param outDigest Replaced on success; unchanged on failure.
+/// @return Success; InvalidInput when the manifest has no layer of the room; or OutOfMemory.
+[[nodiscard]] GenerationStatus
+TryComputeScatterScopeDigest(const ScatterManifest& manifest, uint16 room, GenerationDigest& outDigest) noexcept;
+
 /// @brief List the placement properties on which a staged candidate disagrees with the current author locks.
 ///
 /// For every identity the current input locks, the candidate's placement must exist (Presence) and match the lock's
