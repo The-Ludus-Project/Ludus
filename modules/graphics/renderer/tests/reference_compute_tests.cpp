@@ -26,6 +26,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <ludus/foundation/base/byte_order.hpp>
+#include <ludus/foundation/base/config.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/matrix.hpp>
@@ -37,12 +38,16 @@
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/environment.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
+#include <ludus/graphics/rhi/adapter.h>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/rhi.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <bit>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 
 // CPU oracle / GPU-compute parity for the RT1 reference integral. Both paths read
 // the same addressed Philox dimensions, so matching samples follow matching paths;
@@ -132,6 +137,41 @@ enum class TraceKernels : uint8
     /// renderer_reference and renderer_reference_optical, for captures with a positive optical wavelength.
     WithOptical,
 };
+/// @brief SKIPs an optical-kernel case on lavapipe (Vulkan on a software adapter) under ASan or the Vulkan validation
+/// layer.
+///
+/// Since #2460 and #2534 the Slang-original optical kernel's SPIR-V grew from 3.1 to 5.9 MB (TraceMain from 1.3 to
+/// 3.4 MB: EvaluateWaveChainConnection and EvaluateWaveEdgeChain take an inout field, so Slang ignores their
+/// [noinline]), and each case compiles it and its LUSL recipe. Hosted Linux runners died while lavapipe compiled them:
+/// batches 46193749500, 46221709158 and 46226476811 lost ASan shards inside optical cases and the Development job's
+/// validation run after the visibility cases, with "The runner has received a shutdown signal". At 3.1 MB the ASan
+/// cases already took 535-600 s. The macOS GPU reference oracle job keeps the optical CPU/GPU parity on a GPU, and
+/// every other backend, adapter and uninstrumented run still prepares the kernel.
+void SkipOpticalKernelsOnInstrumentedLavapipe(rhi::DeviceHandle device)
+{
+#if defined(LUDUS_IS_SANITIZED_BUILD)
+    constexpr bool IS_SANITIZED_BUILD = true;
+#else
+    constexpr bool IS_SANITIZED_BUILD = false;
+#endif
+    const char* layersOrNull = std::getenv("VK_INSTANCE_LAYERS");
+    const bool hasValidationLayer =
+        layersOrNull != nullptr && std::strstr(layersOrNull, "VK_LAYER_KHRONOS_validation") != nullptr;
+    if (IS_SANITIZED_BUILD == false && hasValidationLayer == false)
+    {
+        return;
+    }
+    rhi::DeviceInfo info;
+    if (rhi::GetDeviceInfo(device, info) != rhi::DeviceStatus::Ready)
+    {
+        return;
+    }
+    if (info.Startup.SelectedBackend == rhi::Backend::Vulkan && info.Adapter.Kind == rhi::AdapterKind::Software)
+    {
+        SKIP("lavapipe exhausts a hosted runner compiling the optical kernels under ASan or Vulkan validation; the "
+             "macOS GPU reference oracle job covers optical parity");
+    }
+}
 S Prepare(rhi::DeviceHandle device,
           rr::ReferenceTraversal traversal,
           Session& outSession,
@@ -150,6 +190,7 @@ S Prepare(rhi::DeviceHandle device,
     }
     else if (kernels == TraceKernels::WithOptical)
     {
+        SkipOpticalKernelsOnInstrumentedLavapipe(device);
         enabled = renderer.EnableReferenceRendering(program.Trace, program.OpticalTrace, program.Reduce, options);
     }
     else
