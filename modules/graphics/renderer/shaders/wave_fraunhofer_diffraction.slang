@@ -38,7 +38,7 @@ float EvaluateFraunhoferLinearWeight(float halfPhase)
 float2 EvaluateFraunhoferKernel(WaveEdgeConnection connection, float depthWorld)
 {
     float wavenumber = 2 * PI / connection.WavelengthWorld;
-    float correlationWorldSquared = depthWorld / wavenumber;
+    float correlationWorldSquared = (depthWorld - connection.WaistDepthWorld) / wavenumber;
     float denominator =
         connection.SigmaWorldSquared * connection.SigmaWorldSquared + correlationWorldSquared * correlationWorldSquared;
     return float2(connection.SigmaWorldSquared / denominator,
@@ -269,7 +269,9 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
             float3 pointWorld = beginWorld + (endWorld - beginWorld) * stationaryCoordinate;
             float pointDepthWorld = beginDepthWorld + (endDepthWorld - beginDepthWorld) * stationaryCoordinate;
             uint2 excluded = uint2(faceTriangles[0], faceTriangles[1]);
-            float incidentLengthWorld = length(pointWorld - connection.SourceWorld);
+            // A distant source's incident ray runs parallel to the axis from its source plane.
+            float3 incidentOriginWorld = GetWaveIncidentOriginWorld(connection, pointWorld);
+            float incidentLengthWorld = length(pointWorld - incidentOriginWorld);
             float incidentFraction = min(1.0, region.Frustum.NearWorld / pointDepthWorld);
             // Past an interface event the source is virtual: the incident ray is tested within the leg only.
             float incidentNearWorld =
@@ -278,7 +280,7 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                     : connection.EndpointEscapeWorld;
             bool isIncidentClear;
             WaveQuery status = IsWaveSegmentClear(scene,
-                                                  connection.SourceWorld,
+                                                  incidentOriginWorld,
                                                   pointWorld,
                                                   incidentNearWorld,
                                                   incidentLengthWorld * (1 - incidentFraction),

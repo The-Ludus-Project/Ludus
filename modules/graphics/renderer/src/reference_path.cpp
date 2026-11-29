@@ -485,6 +485,31 @@ struct ReferenceLightSegment final
     math::Vector3 DirectionWorld{};
     float32 Distance = 0;
 };
+// The power of a connection's `field` once its operator returned `status`; a failed operator records its cause.
+rhi::RasterStatus ResolveOpticalTransmission(ReferenceCaptureInfo& inoutInfo,
+                                             const ReferencePath& path,
+                                             rhi::RasterStatus status,
+                                             WaveField field,
+                                             float32& outTransmission) noexcept
+{
+    if (status != rhi::RasterStatus::Ready)
+    {
+        return FailReferencePath(inoutInfo,
+                                 path,
+                                 status == rhi::RasterStatus::Unsupported
+                                     ? ReferenceFailure::OpticalPropagationCapacity
+                                     : (status == rhi::RasterStatus::CapacityExceeded
+                                            ? ReferenceFailure::OpticalRegionCapacity
+                                            : ReferenceFailure::InvalidShadowSegment));
+    }
+    const float32 transmission = static_cast<float32>(field.Real * field.Real + field.Imaginary * field.Imaginary);
+    if (math::IsFinite(transmission) == false || transmission < 0)
+    {
+        return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidDirectContribution);
+    }
+    outTransmission = transmission;
+    return rhi::RasterStatus::Ready;
+}
 // Power of the finite light's optical connection over `segment`, from the light's offset endpoint to the receiver's
 // offset origin. Failure records the cause.
 rhi::RasterStatus EvaluateOpticalLightConnection(const ReferenceJob& job,
@@ -542,23 +567,60 @@ rhi::RasterStatus EvaluateOpticalLightConnection(const ReferenceJob& job,
                                                          opticalWavelengthWorld,
                                                          field);
     }
-    if (opticalStatus != rhi::RasterStatus::Ready)
+    return ResolveOpticalTransmission(inoutInfo, path, opticalStatus, field, outTransmission);
+}
+// The connection of the job's operator along `chain`.
+rhi::RasterStatus EvaluateOpticalChain(const ReferenceJob& job,
+                                       const ReferencePath& path,
+                                       const WaveConnectionChain& chain,
+                                       WaveField& outField) noexcept
+{
+    const float64 wavelengthWorld = GetOpticalWavelengthWorld(job, path);
+    switch (job.Description.OpticalConnection)
     {
-        return FailReferencePath(inoutInfo,
-                                 path,
-                                 opticalStatus == rhi::RasterStatus::Unsupported
-                                     ? ReferenceFailure::OpticalPropagationCapacity
-                                     : (opticalStatus == rhi::RasterStatus::CapacityExceeded
-                                            ? ReferenceFailure::OpticalRegionCapacity
-                                            : ReferenceFailure::InvalidShadowSegment));
+        case ReferenceOpticalConnection::UtdEdgeDiffraction:
+            return EvaluateUtdChainConnection(job.Scene, chain, wavelengthWorld, outField);
+        case ReferenceOpticalConnection::FraunhoferEdgeDiffraction:
+            return EvaluateFraunhoferChainConnection(job.Scene, chain, wavelengthWorld, outField);
+        case ReferenceOpticalConnection::AngularSpectrum:
+            break;
     }
-    const float32 transmission = static_cast<float32>(field.Real * field.Real + field.Imaginary * field.Imaginary);
-    if (math::IsFinite(transmission) == false || transmission < 0)
+    return EvaluateWaveChainConnection(job.Scene, chain, wavelengthWorld, outField);
+}
+math::Vector3d WidenReferenceVector(math::Vector3 value) noexcept
+{
+    return {static_cast<float64>(value.X), static_cast<float64>(value.Y), static_cast<float64>(value.Z)};
+}
+// Thanks to Shlomi Steinberg and Matt Pharr, "Wave Tracing: Generalizing The Path Integral To Wave Optics", CGF 45(2),
+// e70322 (2026), Sections 4.2 and 5, https://doi.org/10.1111/cgf.70322 : emission sources a distribution from a bounded
+// initial region (Eqs. 7-8), written as an incoherent superposition of Gaussian beams (Eq. 11). A distant light, which
+// has no bounded region inside the scene, is sourced here on a virtual plane beyond the scene's bounding sphere, one
+// spatially coherent beam per direction: the narrowest Gaussian beam that reaches the receiver from that plane, with
+// its waist at the receiver. It tends to the plane wave for obstacles near the receiver; the UTD operator takes the
+// plane wave itself. This construction is original (render-graph-authoring.md, "Distant and environment emission").
+// Power of a directional or environment light's optical connection over `segment`, from its virtual source plane to
+// the receiver's offset origin. Failure records the cause.
+rhi::RasterStatus EvaluateOpticalDistantConnection(const ReferenceJob& job,
+                                                   ReferenceCaptureInfo& inoutInfo,
+                                                   const ReferencePath& path,
+                                                   const ReferenceLightSegment& segment,
+                                                   float32& outTransmission) noexcept
+{
+    const math::Vector3d towardWorld = WidenReferenceVector(segment.DirectionWorld);
+    const float64 lengthWorld = math::Sqrt(math::Dot(towardWorld, towardWorld));
+    WaveConnectionChain chain;
+    if (lengthWorld <= 0 || math::IsFinite(lengthWorld) == false ||
+        TryMakeDistantWaveConnectionChain(job.Scene,
+                                          WidenReferenceVector(segment.StartWorld),
+                                          towardWorld * (1 / lengthWorld),
+                                          GetOpticalWavelengthWorld(job, path),
+                                          chain) == false)
     {
-        return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidDirectContribution);
+        return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidShadowSegment);
     }
-    outTransmission = transmission;
-    return rhi::RasterStatus::Ready;
+    WaveField field;
+    const rhi::RasterStatus status = EvaluateOpticalChain(job, path, chain, field);
+    return ResolveOpticalTransmission(inoutInfo, path, status, field, outTransmission);
 }
 rhi::RasterStatus ResolveLightSegment(ReferenceCaptureInfo& inoutInfo,
                                       const ReferencePath& path,
@@ -613,10 +675,14 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
     const math::Vector3 start = segment.StartWorld;
     const math::Vector3 direction = segment.DirectionWorld;
     const float32 distance = segment.Distance;
-    if (job.Description.OpticalWavelengthWorld > 0 && proposal.HasFiniteEndpoint == true)
+    if (job.Description.OpticalWavelengthWorld > 0)
     {
         float32 transmission = 0;
-        if (EvaluateOpticalLightConnection(job, inoutInfo, path, segment, transmission) != rhi::RasterStatus::Ready)
+        const rhi::RasterStatus status =
+            proposal.HasFiniteEndpoint == true
+                ? EvaluateOpticalLightConnection(job, inoutInfo, path, segment, transmission)
+                : EvaluateOpticalDistantConnection(job, inoutInfo, path, segment, transmission);
+        if (status != rhi::RasterStatus::Ready)
         {
             return rhi::RasterStatus::Failed;
         }
@@ -1050,17 +1116,51 @@ rhi::RasterStatus EvaluateOpticalRelay(const ReferenceJob& job,
         return rhi::RasterStatus::InvalidDescription;
     }
     outIsAdmitted = true;
-    const float64 wavelengthWorld = GetOpticalWavelengthWorld(job, path);
-    switch (job.Description.OpticalConnection)
+    return EvaluateOpticalChain(job, path, chain, outField);
+}
+// Field of a distant light's connection in the unit direction towardLightWorld, along which the relay's last camera
+// segment escaped, relayed back through the glass events (EvaluateOpticalDistantConnection declares its source).
+rhi::RasterStatus EvaluateDistantOpticalRelay(const ReferenceJob& job,
+                                              const ReferencePath& path,
+                                              const ReferenceOpticalRelay& relay,
+                                              math::Vector3 towardLightWorld,
+                                              bool& outIsAdmitted,
+                                              WaveField& outField) noexcept
+{
+    outIsAdmitted = false;
+    if (relay.HasConflict == true || relay.SegmentCount < 2 || relay.SegmentCount > LUDUS_WAVE_CONNECTION_LEGS)
     {
-        case ReferenceOpticalConnection::UtdEdgeDiffraction:
-            return EvaluateUtdChainConnection(job.Scene, chain, wavelengthWorld, outField);
-        case ReferenceOpticalConnection::FraunhoferEdgeDiffraction:
-            return EvaluateFraunhoferChainConnection(job.Scene, chain, wavelengthWorld, outField);
-        case ReferenceOpticalConnection::AngularSpectrum:
-            break;
+        return rhi::RasterStatus::Ready;
     }
-    return EvaluateWaveChainConnection(job.Scene, chain, wavelengthWorld, outField);
+    const math::Vector3d towardWorld = WidenReferenceVector(towardLightWorld);
+    const float64 lengthWorld = math::Sqrt(math::Dot(towardWorld, towardWorld));
+    WaveConnectionChain chain;
+    if (lengthWorld <= 0 || math::IsFinite(lengthWorld) == false ||
+        TryMakeDistantWaveRelayChain(job.Scene,
+                                     relay,
+                                     towardWorld * (1 / lengthWorld),
+                                     GetOpticalWavelengthWorld(job, path),
+                                     chain) == false)
+    {
+        return rhi::RasterStatus::InvalidDescription;
+    }
+    outIsAdmitted = true;
+    return EvaluateOpticalChain(job, path, chain, outField);
+}
+// The power of a relayed connection, or its recorded failure: an operator failure records its cause and a relay whose
+// media disagree records OpticalInterface.
+rhi::RasterStatus ResolveOpticalRelayTransmission(ReferenceCaptureInfo& inoutInfo,
+                                                  const ReferencePath& path,
+                                                  rhi::RasterStatus status,
+                                                  bool isAdmitted,
+                                                  WaveField field,
+                                                  float32& outTransmission) noexcept
+{
+    if (status == rhi::RasterStatus::Ready && isAdmitted == false)
+    {
+        return FailReferencePath(inoutInfo, path, ReferenceFailure::OpticalInterface);
+    }
+    return ResolveOpticalTransmission(inoutInfo, path, status, field, outTransmission);
 }
 rhi::RasterStatus AttenuateTracedSegment(const ReferenceJob& job,
                                          ReferenceCaptureInfo& inoutInfo,
@@ -1400,7 +1500,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                 ? EvaluateEnvironmentPdf(*job.EnvironmentOrNull, ReferenceDirection(path.Ray))
                 : 1 / (SPHERE_SOLID_ANGLE_FACTOR * math::kPiF);
         const float32 lightPdf = ComputeEnvironmentLightPdf(environmentPdf, lights);
-        const float32 weight =
+        float32 weight =
             path.Depth == 0 || path.IsPreviousSpecular == true
                 ? 1
                 : (job.Description.OpticalWavelengthWorld > 0 ? 0 : ReferencePowerWeight(path.PreviousPdf, lightPdf));
@@ -1415,6 +1515,25 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
         if (path.Depth == 0 && job.Sky.IsEnabled() == true)
         {
             radiance = radiance + EvaluateReferenceSky(job.Sky, directionWorld);
+        }
+        if (path.Depth > 0 && path.IsPreviousSpecular == true && job.Description.OpticalWavelengthWorld > 0 &&
+            Positive(radiance) == true)
+        {
+            // The environment seen through glass: its distant connection along the escaped direction, relayed back
+            // through the glass events to the vertex that ended coherence, as an emitter's is. A black environment
+            // adds nothing and needs no connection.
+            ++inoutInfo.VisibilityQueries;
+            bool isAdmitted = false;
+            WaveField field;
+            const rhi::RasterStatus status =
+                EvaluateDistantOpticalRelay(job, path, path.OpticalRelay, directionWorld, isAdmitted, field);
+            float32 transmission = 0;
+            if (ResolveOpticalRelayTransmission(inoutInfo, path, status, isAdmitted, field, transmission) !=
+                rhi::RasterStatus::Ready)
+            {
+                return rhi::RasterStatus::Failed;
+            }
+            weight *= transmission;
         }
         AddTransport(path,
                      math::Hadamard(path.Throughput, ProjectReferenceSpectrum(path, radiance)) * weight,
@@ -1492,25 +1611,11 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
             WaveField field;
             const rhi::RasterStatus status =
                 EvaluateOpticalRelay(job, path, path.OpticalRelay, Offset(point, triangle, view), isAdmitted, field);
-            if (status != rhi::RasterStatus::Ready)
+            float32 transmission = 0;
+            if (ResolveOpticalRelayTransmission(inoutInfo, path, status, isAdmitted, field, transmission) !=
+                rhi::RasterStatus::Ready)
             {
-                return FailReferencePath(inoutInfo,
-                                         path,
-                                         status == rhi::RasterStatus::Unsupported
-                                             ? ReferenceFailure::OpticalPropagationCapacity
-                                             : (status == rhi::RasterStatus::CapacityExceeded
-                                                    ? ReferenceFailure::OpticalRegionCapacity
-                                                    : ReferenceFailure::InvalidShadowSegment));
-            }
-            if (isAdmitted == false)
-            {
-                return FailReferencePath(inoutInfo, path, ReferenceFailure::OpticalInterface);
-            }
-            const float32 transmission =
-                static_cast<float32>(field.Real * field.Real + field.Imaginary * field.Imaginary);
-            if (math::IsFinite(transmission) == false || transmission < 0)
-            {
-                return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidDirectContribution);
+                return rhi::RasterStatus::Failed;
             }
             weight *= transmission;
         }

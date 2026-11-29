@@ -42,7 +42,25 @@ struct WaveEdgeConnection final
     /// Depth from SourceWorld at which this leg's geometry ends: DistanceWorld for a straight connection. The
     /// diffracted ray is tested for clearance only before it.
     float64 LegEndWorld = 0;
+    /// Depth from SourceWorld of the Gaussian mode's waist: zero for a finite source, DistanceWorld for a distant one.
+    float64 WaistDepthWorld = 0;
+    /// The source is distant (WaveConnectionChain::IsDistantSource): SourceWorld lies on its virtual source plane
+    /// across DirectionWorld, incident rays run parallel to DirectionWorld, and the UTD operator diffracts a plane
+    /// wave.
+    bool IsDistantSource = false;
 };
+/// Start of the incident ray that reaches pointWorld: SourceWorld for a finite source, and the point's foot on the
+/// virtual source plane for a distant one.
+[[nodiscard]] LUDUS_INLINE math::Vector3d GetWaveIncidentOriginWorld(const WaveEdgeConnection& connection,
+                                                                     math::Vector3d pointWorld) noexcept
+{
+    if (connection.IsDistantSource == false)
+    {
+        return connection.SourceWorld;
+    }
+    return pointWorld -
+           connection.DirectionWorld * math::Dot(pointWorld - connection.SourceWorld, connection.DirectionWorld);
+}
 /// Adds one operator's diffracted fields for the edges of `region` to inoutField; failure may leave it partial.
 using AddWaveEdgeRegionFields = rhi::RasterStatus (*)(const ReferenceSceneData& scene,
                                                       const WaveEdgeConnection& connection,
@@ -122,6 +140,20 @@ struct UtdEdgeField final
                                                 math::Vector3d sourceWorld,
                                                 math::Vector3d receiverWorld,
                                                 float64 wavelengthWorld) noexcept;
+/// A unit plane wave incident on an edge: a distant source's field.
+struct UtdPlaneWave final
+{
+    /// Unit propagation direction, from the source towards the receiver.
+    math::Vector3d PropagationWorld{};
+};
+/// Diffracted field of `edge` for the unit plane `wave`, relative to that plane wave at the receiver:
+/// EvaluateUtdEdgeField's limit as the source recedes against the propagation direction. The distance parameter becomes
+/// rho sin(beta0), with rho the receiver's distance from the edge line, and the spreading factor tends to one. Returns
+/// IsDiffracting false when the wave runs along the edge or the edge does not diffract.
+[[nodiscard]] UtdEdgeField EvaluateUtdPlaneWaveEdgeField(const UtdEdge& edge,
+                                                         UtdPlaneWave wave,
+                                                         math::Vector3d receiverWorld,
+                                                         float64 wavelengthWorld) noexcept;
 /// UTD connection through the current scene: the ballistic field (one when the straight segment is clear,
 /// otherwise zero) plus the coherent single-diffraction fields of scene edges whose diffraction points lie in
 /// the connection's envelope cone. Fields are relative to the unobstructed free-space field. Accepts the

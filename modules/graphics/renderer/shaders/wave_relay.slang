@@ -32,7 +32,7 @@ enum WaveConnectionOperator : uint
     float wavenumber = 2 * PI / wavelengthWorld;
     float sigmaWorldSquared = distanceWorld / wavenumber;
     // The same envelope cone as the angular-spectrum operator bounds which edges this connection sees.
-    WaveEnvelope envelope = MakeWaveEnvelope(sigmaWorldSquared, distanceWorld);
+    WaveEnvelope envelope = MakeWaveEnvelope(sigmaWorldSquared, distanceWorld, chain.IsDistantSource);
     float3 axisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
     float handedness = 1;
     // Single diffraction along the chain: every leg's ballistic field, plus one leg's diffracted field with the other
@@ -87,6 +87,9 @@ enum WaveConnectionOperator : uint
         connection.IsBallisticBlocked = isBlocked;
         connection.LegBeginWorld = legOffsetWorld;
         connection.LegEndWorld = legOffsetWorld + legLengthWorld;
+        // Virtual depths are the index times reduced depths, as for the source and receiver.
+        connection.WaistDepthWorld = chain.IsDistantSource == true ? refractiveIndex * distanceWorld : 0;
+        connection.IsDistantSource = chain.IsDistantSource;
         // Edges at the endpoints' own surfaces lie inside their escapes and are not diffracted.
         float sourceEscapeWorld;
         bool isEscapeBlocked;
@@ -326,6 +329,62 @@ WaveQuery EvaluateWaveRelay(SceneContext scene,
         return WaveQuery::Ready;
     WaveConnectionChain chain;
     if (TryMakeWaveRelayChain(relay, sourceWorld, chain) == false)
+        return WaveQuery::Invalid;
+    outIsAdmitted = true;
+    return EvaluateWaveChain(scene, chain, wavelengthWorld, connectionOperator, inoutField);
+}
+/// The distant chain of a source in the unit direction towardLightWorld, along which the relay's last camera segment
+/// escaped, relayed back through the glass events (TryMakeDistantWaveRelayChain in wave_connection.cpp): from the
+/// virtual source plane beyond the last event. False where TryMakeWaveRelayChain is, or for a plane that is not finite.
+bool TryMakeDistantWaveRelayChain(SceneContext scene,
+                                  WaveRelay relay,
+                                  float3 towardLightWorld,
+                                  float wavelengthWorld,
+                                  out WaveConnectionChain outChain)
+{
+    outChain = (WaveConnectionChain)0;
+    if (relay.SegmentCount < 2 || relay.SegmentCount > LUDUS_WAVE_CONNECTION_LEGS)
+        return false;
+    float3 lastEventWorld = relay.OriginsWorld[relay.SegmentCount - 1];
+    float distanceWorld;
+    if (TryMakeDistantWaveSourceDistance(scene, lastEventWorld, towardLightWorld, wavelengthWorld, distanceWorld) ==
+        false)
+        return false;
+    bool isMade = TryMakeWaveRelayChain(relay, lastEventWorld + towardLightWorld * distanceWorld, outChain);
+    outChain.IsDistantSource = true;
+    return isMade;
+}
+/// Field of a distant (directional or environment) light in the unit direction towardLightWorld at receiverWorld,
+/// divided by its unobstructed beam: the connection of `connectionOperator` from the light's virtual source plane
+/// (render-graph-authoring.md, "Distant and environment emission"). Failure preserves the output.
+WaveQuery EvaluateDistantWaveConnection(SceneContext scene,
+                                        float3 receiverWorld,
+                                        float3 towardLightWorld,
+                                        float wavelengthWorld,
+                                        WaveConnectionOperator connectionOperator,
+                                        inout float2 inoutField)
+{
+    WaveConnectionChain chain;
+    if (TryMakeDistantWaveConnection(scene, receiverWorld, towardLightWorld, wavelengthWorld, chain) == false)
+        return WaveQuery::Invalid;
+    return EvaluateWaveChain(scene, chain, wavelengthWorld, connectionOperator, inoutField);
+}
+/// Field of a distant light in the unit direction towardLightWorld, along which the relay's last camera segment
+/// escaped, relayed back through the glass events to the receiver. Ready with outIsAdmitted false rejects the relay's
+/// media (LUDUS_SCENE_FAILURE_WAVE_INTERFACE); other failures preserve the field.
+WaveQuery EvaluateDistantWaveRelay(SceneContext scene,
+                                   WaveRelay relay,
+                                   float3 towardLightWorld,
+                                   float wavelengthWorld,
+                                   WaveConnectionOperator connectionOperator,
+                                   out bool outIsAdmitted,
+                                   inout float2 inoutField)
+{
+    outIsAdmitted = false;
+    if (relay.HasConflict == true || relay.SegmentCount < 2 || relay.SegmentCount > LUDUS_WAVE_CONNECTION_LEGS)
+        return WaveQuery::Ready;
+    WaveConnectionChain chain;
+    if (TryMakeDistantWaveRelayChain(scene, relay, towardLightWorld, wavelengthWorld, chain) == false)
         return WaveQuery::Invalid;
     outIsAdmitted = true;
     return EvaluateWaveChain(scene, chain, wavelengthWorld, connectionOperator, inoutField);

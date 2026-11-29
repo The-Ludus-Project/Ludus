@@ -1100,6 +1100,49 @@ float32 GetOpticalWavelengthWorld(PathSample path)
         ? Options.y * (path.WavelengthNanometers / LUDUS_WAVE_SPECTRAL_REFERENCE_WAVELENGTH_NANOMETERS)
         : Options.y;
 }
+// ReferenceOpticalConnection::UtdEdgeDiffraction or FraunhoferEdgeDiffraction, else the angular-spectrum lattice.
+WaveConnectionOperator GetWaveConnectionOperator()
+{
+    return (Sampling.z & UTD_CONNECTION_FLAG) != 0 ? WaveConnectionOperator::UtdEdgeDiffraction
+        : ((Sampling.z & FRAUNHOFER_CONNECTION_FLAG) != 0 ? WaveConnectionOperator::FraunhoferEdgeDiffraction
+           : WaveConnectionOperator::AngularSpectrum);
+}
+// The power of a relayed connection's field, or false after marking the path: an operator failure records its cause
+// and a relay whose media disagree records OpticalInterface (ResolveOpticalRelayTransmission in reference_path.cpp).
+bool TryResolveRelayTransmission(inout PathSample inoutPath,
+                                 uint32 depth,
+                                 WaveQuery status,
+                                 bool isAdmitted,
+                                 float32x2 field,
+                                 out float32 outTransmission)
+{
+    outTransmission = 0;
+    if (status != WaveQuery::Ready)
+    {
+        if (status != WaveQuery::Invalid)
+            inoutPath.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
+        MarkInvalid(inout inoutPath,
+                    depth,
+                    status == WaveQuery::Capacity
+                    ? LUDUS_REFERENCE_FAILURE_OPTICAL_REGION_CAPACITY
+                    : (status == WaveQuery::Invalid ? LUDUS_REFERENCE_FAILURE_INVALID_SHADOW_SEGMENT
+                       : LUDUS_REFERENCE_FAILURE_OPTICAL_PROPAGATION_CAPACITY));
+        return false;
+    }
+    if (isAdmitted == false)
+    {
+        MarkInvalid(inout inoutPath, depth, LUDUS_REFERENCE_FAILURE_OPTICAL_INTERFACE);
+        return false;
+    }
+    float32 transmission = dot(field, field);
+    if (IsFiniteBits(transmission) == false || transmission < 0)
+    {
+        MarkInvalid(inout inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_DIRECT_CONTRIBUTION);
+        return false;
+    }
+    outTransmission = transmission;
+    return true;
+}
 #endif
 void AddTransport(inout PathSample inoutPath, float32x3 spectralContribution, uint32 depth, bool isEmission)
 {
@@ -1417,15 +1460,23 @@ bool TraceProposal(inout PathSample inoutPath,
         return false;
     CountQuery(inout inoutPath, true);
 #if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
-    if (HasOpticalConnections() == true && proposal.HasFiniteEndpoint == true)
+    if (HasOpticalConnections() == true)
     {
         float32x2 field = float32x2(0);
         // ReferenceOpticalConnection::UtdEdgeDiffraction or FraunhoferEdgeDiffraction, else the angular-spectrum
-        // lattice.
+        // lattice. A directional or environment light connects from its virtual source plane
+        // (EvaluateOpticalDistantConnection in reference_path.cpp).
         WaveQuery status;
         // The wave queries take no render-graph scene in a reference kernel.
         SceneContext noScene = 0;
-        if ((Sampling.z & UTD_CONNECTION_FLAG) != 0)
+        if (proposal.HasFiniteEndpoint == false)
+            status = EvaluateDistantWaveConnection(noScene,
+                                                   shadow.OriginWorld,
+                                                   shadow.DirectionWorld,
+                                                   GetOpticalWavelengthWorld(inoutPath),
+                                                   GetWaveConnectionOperator(),
+                                                   inout field);
+        else if ((Sampling.z & UTD_CONNECTION_FLAG) != 0)
             status = EvaluateUtdConnectionToReceiver(noScene,
                                                      endWorld,
                                                      shadow.OriginWorld,
@@ -2544,6 +2595,30 @@ PathSample TracePath(uint32 pixel, uint32 sample)
             float32 weight = depth == 0 || isPreviousSpecular == true
                 ? 1
                 : (HasOpticalConnections() == true ? 0 : PowerWeight(previousPdf, lightPdf));
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+            if (depth > 0 && isPreviousSpecular == true && HasOpticalConnections() == true &&
+                HasPositiveComponent(environment.xyz) == true)
+            {
+                // The environment seen through glass: its distant connection along the escaped direction, relayed
+                // back through the glass events to the vertex that ended coherence, as an emitter's is. A black
+                // environment adds nothing and needs no connection.
+                CountQuery(inout path, true);
+                float32x2 field = float32x2(0);
+                bool isAdmitted;
+                SceneContext noScene = 0;
+                WaveQuery status = EvaluateDistantWaveRelay(noScene,
+                                                            relay,
+                                                            ray.DirectionWorld,
+                                                            GetOpticalWavelengthWorld(path),
+                                                            GetWaveConnectionOperator(),
+                                                            out isAdmitted,
+                                                            inout field);
+                float32 transmission;
+                if (TryResolveRelayTransmission(inout path, depth, status, isAdmitted, field, out transmission) == false)
+                    return path;
+                weight *= transmission;
+            }
+#endif
             AddTransport(inout path, throughput * ProjectSpectrum(path, environment.xyz) * weight, depth, true);
             if (HasValidTransport(path) == false)
                 MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RADIANCE);
@@ -2596,11 +2671,6 @@ PathSample TracePath(uint32 pixel, uint32 sample)
             {
                 // Relay the emitter's connection back through the glass events to the vertex that ended coherence.
                 CountQuery(inout path, true);
-                WaveConnectionOperator connectionOperator =
-                    (Sampling.z & UTD_CONNECTION_FLAG) != 0 ? WaveConnectionOperator::UtdEdgeDiffraction
-                    : ((Sampling.z & FRAUNHOFER_CONNECTION_FLAG) != 0
-                       ? WaveConnectionOperator::FraunhoferEdgeDiffraction
-                       : WaveConnectionOperator::AngularSpectrum);
                 float32x2 field = float32x2(0);
                 bool isAdmitted;
                 SceneContext noScene = 0;
@@ -2608,33 +2678,12 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                                      relay,
                                                      OffsetOrigin(positionWorld, triangle, viewWorld),
                                                      GetOpticalWavelengthWorld(path),
-                                                     connectionOperator,
+                                                     GetWaveConnectionOperator(),
                                                      out isAdmitted,
                                                      inout field);
-                if (status != WaveQuery::Ready)
-                {
-                    if (status != WaveQuery::Invalid)
-                        path.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
-                    MarkInvalid(inout path,
-                                depth,
-                                status == WaveQuery::Capacity
-                                ? LUDUS_REFERENCE_FAILURE_OPTICAL_REGION_CAPACITY
-                                : (status == WaveQuery::Invalid
-                                   ? LUDUS_REFERENCE_FAILURE_INVALID_SHADOW_SEGMENT
-                                   : LUDUS_REFERENCE_FAILURE_OPTICAL_PROPAGATION_CAPACITY));
+                float32 transmission;
+                if (TryResolveRelayTransmission(inout path, depth, status, isAdmitted, field, out transmission) == false)
                     return path;
-                }
-                if (isAdmitted == false)
-                {
-                    MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_OPTICAL_INTERFACE);
-                    return path;
-                }
-                float32 transmission = dot(field, field);
-                if (IsFiniteBits(transmission) == false || transmission < 0)
-                {
-                    MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_DIRECT_CONTRIBUTION);
-                    return path;
-                }
                 weight *= transmission;
             }
 #endif

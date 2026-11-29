@@ -11585,8 +11585,9 @@ and physical-device qualification remain distinct from any local macOS result.
 The **Wave tracing — scene optical transport** template (`wave-tracing`) uses the
 selected World's camera, geometry, lights, emissive meshes, textures and supported
 materials. It samples truncated spectral surface paths, with coherent scalar
-connections to finite lights at each path's wavelength
-([spectral optical connections](#spectral-optical-connections)). Glass reflection and refraction carry a connection on instead of ending
+connections to every light at each path's wavelength
+([spectral optical connections](#spectral-optical-connections)); directional lights and
+the environment connect from a [virtual source plane](#distant-and-environment-emission). Glass reflection and refraction carry a connection on instead of ending
 it ([relayed connections](#relayed-connections-through-glass)). `WT_BIDIRECTIONAL` `1` adds light subpaths
 that connect to the camera subpaths ([bidirectional connections](#bidirectional-optical-connections)).
 `WT_OPTICAL_CONNECTION` selects the connection
@@ -11654,16 +11655,12 @@ replacement light source.
 
 `WT_PATH_VERTICES` defaults to three surface scattering vertices, with a maximum
 of eight. Every vertex uses the current material's scattering model, including
-normal maps, diffuse, rough conductor, coated diffuse and glass inputs. Infinite lights
-and the environment use ordinary geometric visibility. Finite point, spot and
-mesh-light connections use the optical operator. A scene lit only by an infinite
-environment therefore does not gain free-space diffraction from this profile.
-The connection's mode and [envelope cone](#declared-scalar-connection-integral)
-are defined by the finite length `L` from the light to the receiver, which an
-infinite light does not have; Section 4.2's emission operator sources a bounded
-initial region. Admitting distant and environment emission is tracked by
-[issue 2283](https://github.com/The-Ludus-Project/Ludus/issues/2283). Infinite
-lights and the environment source no [light subpaths](#bidirectional-optical-connections).
+normal maps, diffuse, rough conductor, coated diffuse and glass inputs. Finite point,
+spot and mesh-light connections use the optical operator over the light-to-receiver
+length. Directional lights and the environment use the same operators from a
+[distant-source plane](#distant-and-environment-emission) beyond the scene, so an
+outdoor scene lit by the sun or the sky also diffracts. Directional lights and the
+environment source no [light subpaths](#bidirectional-optical-connections).
 
 ### Declared scalar connection integral
 
@@ -12039,8 +12036,9 @@ limitations:
   chain's own events transmit.
 - Point and spot lights are not relayed through glass. Their delta positions cannot
   be hit, so light from them that is refracted or reflected by glass (caustics) is
-  absent. Relays reach emissive meshes. Infinite lights reached through glass keep
-  geometric visibility.
+  absent. Relays reach emissive meshes and the environment, whose
+  [distant connection](#distant-and-environment-emission) starts beyond the last glass
+  event.
 - The interface coefficient's magnitude stays in the classical throughput, and its
   uniform phase cancels in `u_chain`. Polarization, thin-film interference and the
   phase of a slab's internal reflections are not modelled.
@@ -12078,6 +12076,140 @@ Evidence for relayed connections, on an Apple M5 with Metal:
   shadow boundary, at 0.33–0.46 (lattice), 0.38–0.66 (UTD) and 0.32–0.45 (Fraunhofer)
   of the Geometric output. The test admits 0.25 to 0.75. Classical scattering at the
   pane would give one.
+
+### Distant and environment emission
+
+The finite connection's Gaussian mode is declared by the light-to-receiver length `L`
+(`Sigma = L/k`, [declared integral](#declared-scalar-connection-integral)). A
+directional light or the environment has no such length, and Section 4.2 of the
+paper sources emission only from a bounded initial region `R_0` (its Eqs. 7–8,
+written in Section 5 as an incoherent sum of Gaussian beams, Eq. 11). The profile
+therefore declares a **distant-source operator**:
+
+- **Source plane.** For a receiver `R` and the unit direction `t` towards the light,
+  the source lies on the plane across `t` that is tangent to the sphere bounding the
+  scene hierarchy's root, moved out by four endpoint escapes and at least 64
+  wavelengths from `R`. Its distance is `D`. Every triangle lies beyond the plane's
+  escape, so the operator's source escape never skips scene geometry.
+- **One spatially coherent beam per direction.** The light is an incoherent
+  superposition over directions (one for a directional light, the sampled direction
+  of the environment, or a sampled point of a sun's disk). Each direction is a
+  spatially coherent beam, and the receiver observes the beam whose axis passes
+  through it, as the finite connection observes its own mode. That beam is the
+  narrowest Gaussian beam that reaches `R` from the plane: its waist
+  `w0 = sqrt(D/k)` lies **at the receiver**, and its Rayleigh range is `D`. It is the
+  finite connection with its ends exchanged. At depth `z` from the plane the beam has
+  the complex parameter `Sigma + i*(z - D)/k`, and the lattice and Fraunhofer
+  operators propagate it exactly as they propagate the finite mode. The field is
+  divided by the unobstructed beam at `R`.
+- **Envelope.** The beam is widest, `sqrt(2)*w0`, on the source plane and narrows to
+  `w0` at the receiver. Its envelope is therefore the cylinder of radius
+  `3*sqrt(2)*w0`, which is also the lattice window, with zero slope. The elliptical
+  cone of Eq. 12 has a nonnegative slope from its source, so the narrowing beam is
+  enclosed by its widest radius, as the finite connection's receiver probe already is.
+- **UTD takes the plane wave itself.** The UTD operator idealises its source as a
+  point, so the distant source is the limit of a receding point source: a unit plane
+  wave along `-t`. The distance parameter becomes `L = rho*sin(beta0)`, the path
+  difference `L*|u + u'|^2/2` and the spreading factor one, where `rho` is the
+  receiver's distance from the edge line and `beta0` the angle between the edge and
+  the propagation direction (Keller's cone). Incident rays run parallel to the axis
+  from the plane. The UTD operator ignores the beam's Gaussian taper, as it does for
+  finite lights, so the envelope alone bounds which edges diffract.
+- **Relays.** The environment reached through glass relays the same beam back
+  through the glass events, from the source plane beyond the last event, with the
+  waist at the receiver of the whole chain.
+
+**Coherence assumptions.** The beam is fully coherent across its width, and different
+directions add incoherently. For an obstacle at distance `d` from the receiver, the
+beam's Fresnel kernel `1/(Sigma - i*d/k) - i*k/d` differs from the plane wave's
+`-i*k/d` by a relative `d/D`, and an edge at Fresnel number `v` sees the beam's taper
+`exp(-pi*v^2*d/(2*D))`. The lattice and Fraunhofer results therefore equal plane-wave
+diffraction where `d << D` and the edge's Fresnel number satisfies `v^2 << D/d`; for
+obstacles near the source plane they describe a beam of finite coherence width `w0`,
+not an ideal plane wave. The coherence width grows with the scene (`sqrt(D)`) instead
+of being a property of the light: a real sun's transverse coherence width is a few
+tens of micrometres, set by its angular diameter. A sun with a positive angular radius
+samples its disk, and the incoherent sum over sampled directions reduces fringe
+visibility, as the van Cittert–Zernike theorem predicts, but the per-direction beam
+stays coherent over `w0`.
+
+**Strategies.** Next-event estimation at a rough vertex connects a directional or
+environment light through the selected operator. In the template and in captures, the
+environment seen through glass relays its connection. The environment seen directly
+by the camera, and after a rough vertex, keeps its existing rule: full weight from the
+camera, and omitted after rough scattering (only next-event estimation reaches it).
+Directional lights and the environment source **no light subpaths** with
+`WT_BIDIRECTIONAL` `1` or `ReferenceOpticalPathSampling::Bidirectional`. A distant light
+subpath needs a strategy of its own: a start point on the disk of the bounding sphere
+across the sampled direction, the sun-disk or environment direction shared with
+next-event estimation at the light vertex, and its own landing test and area density
+(`|cos|/(pi*R^2)` at the light vertex). That strategy, in all four transport copies, is
+tracked on [issue 2283](https://github.com/The-Ludus-Project/Ludus/issues/2283). The
+camera strategies remain unbiased for these lights: next-event estimation keeps weight
+one, because no light strategy produces their paths. The kernel budget does not prevent
+it: see the sizes below.
+
+The operator is original. Its plane-wave UTD terms are the limit of Kouyoumjian and
+Pathak's spherical-wave coefficient. No noncommercial reference code is incorporated.
+Code: `TryMakeDistantWaveSourceDistance`, `TryMakeDistantWaveConnectionChain` and
+`TryMakeDistantWaveRelayChain` (`wave_connection.cpp`) with their Slang twins in
+`wave_connection.slang` and `wave_relay.slang`, `EvaluateUtdPlaneWaveEdgeField`
+(`wave_edge_diffraction.cpp`) and `EvaluateUtdIncidentEdgeField`
+(`wave_edge_diffraction.slang`).
+
+Evidence for distant emission, on an Apple M5 with Metal:
+
+- `wave_distant_source_tests.cpp` (`[wave-distant]`, CPU only) checks the operator against
+  independent references (Simpson quadrature, sharing no code with the operators):
+  - The plane-wave UTD edge field is the limit of a receding point source: within
+    `5.7e-5` of it at 10 km and up to `0.061` away at 10 m.
+  - A directional light past a knife edge 1 m above the receivers matches plane-wave
+    Fresnel–Kirchhoff diffraction with UTD within 0.33% of the power, and through a
+    10 cm slit within `0.0023` of the power. A mirror relay of the same knife edge
+    matches it at the unfolded distance within 0.59%.
+  - The Fraunhofer operator matches the declared beam's own integral (waist at the
+    receiver) within `0.0017` of the field. With a far marker that moves the source plane
+    640 m away, it matches plane-wave slit diffraction within `0.0038` of the power.
+  - The lattice's 2 x 2 coverage samples per cell quantize an edge to half a cell, about
+    0.27 Fresnel units at the fixture's scale, so it departs from the beam's integral by
+    up to `0.207`. That is within its error for a finite source with the same mode, which
+    is `0.239`. Its half plane through the axis passes `0.249998` of the power.
+  - The source plane lies at the bounding sphere's tangent plus four endpoint escapes.
+    The envelope is the `3*sqrt(2)*w0` cylinder, and the open, opaque and empty-scene
+    limits are exact.
+- `wave_tracing_parity_tests.cpp` (`[wave-distant]`) builds each chain on the GPU from a
+  receiver and a light direction, for an oblique light and an axis-aligned light through a
+  slit and for the environment through a mirror. All three operators match the CPU oracle
+  within `5e-4`. The axis-aligned case found a Metal fault: `atan2(1, -0)` returned
+  `-pi/2`, which put an exactly perpendicular plane wave on the wrong side of one edge.
+  `MeasureWaveAngleAbout` now resolves quarter turns itself.
+- `reference_compute_tests.cpp` (`[wave-distant]`) captures a directional light through a
+  10 cm slit onto a white wall with every operator. The CPU oracle and GPU compute
+  captures agree within `4.3e-6` (UTD), `2.5e-6` (Fraunhofer) and `1.6e-6` (lattice). The
+  UTD capture matches plane-wave Fresnel–Kirchhoff slit power within `0.011` (bound
+  `0.02`), with a fringe contrast of 1.33 inside the slit's image.
+- `wave_scene_graph_tests.cpp` (`[wave-distant]`) lights, blocks and diffracts the template's
+  half screen with a directional light. The UTD and Fraunhofer cooks stay within the
+  point-light case's knife-edge powers. The lattice only lights, blocks and diffracts,
+  as for a point light: its coverage samples quantize the edge to half a cell, about
+  `1e-4` m at 550 nm, wider than that receiver's whole pixel span.
+
+Merged ray kernel SPIR-V of the cooked template (`spirv` profile, bytes), against the
+2 MiB (2,097,152-byte) artifact limit:
+
+| Template cook | develop | This profile |
+| --- | ---: | ---: |
+| Default (lattice) | 1,344,124 | 1,204,372 |
+| `WT_OPTICAL_CONNECTION` `1` (UTD) | 1,410,804 | 1,302,808 |
+| `WT_OPTICAL_CONNECTION` `2` (Fraunhofer) | 1,392,908 | 1,262,944 |
+| `WT_BIDIRECTIONAL` `1` | 1,884,964 | 1,722,724 |
+
+Each light connection builds one chain and calls the out-of-line operator for
+`WT_OPTICAL_CONNECTION` directly. Calling the shared `EvaluateWaveChain` dispatch, which
+takes the operator as an argument, added about 0.17 MB per call site, and the first draft
+of this profile exceeded the limit with `WT_BIDIRECTIONAL` `1`. No out-of-line helper was
+added.
+
 
 ### Bidirectional optical connections
 
@@ -12137,8 +12269,8 @@ compensate on their own. They need not see it to sum to one.
 **Scope.** Light subpaths have one rough vertex, and they connect only to rough camera
 vertices, not to the camera: light tracing to the camera would splat into other pixels.
 Deeper light subpaths, relays through glass on the light side and connections at glass
-vertices are not implemented. Infinite lights and the environment source no light
-subpath, because their light segment has no finite length. The first rough vertex's
+vertices are not implemented. Directional lights and the environment source no light
+subpath ([distant emission](#distant-and-environment-emission) gives the reason). The first rough vertex's
 next-event estimate (the Direct output of captures) is unchanged. The strategy adds up
 to three queries per rough vertex: a light ray, its connection's visibility and its
 light segment's connection, plus the landing query of each later next-event estimate.
@@ -12236,8 +12368,9 @@ Each path draws one wavelength, uniform over the 400 nm range, from its own rand
 dimension (`LUDUS_REFERENCE_WAVELENGTH_DIMENSION` in captures; after every vertex's
 dimensions in the template). The estimate is `400 nm * s_c(lambda) * L(lambda)`.
 Rough vertices, the camera path, light selection and the connection operators are
-unchanged. Only their inputs are spectral. Infinite lights and the environment keep
-geometric visibility, at the uplifted spectrum. The **Geometric** output samples the same wavelengths with binary
+unchanged. Only their inputs are spectral. Directional lights and the environment
+connect at the path's wavelength too, from their
+[distant-source plane](#distant-and-environment-emission). The **Geometric** output samples the same wavelengths with binary
 visibility. Where every factor but one is white (flat), its expectation equals the
 RGB profile's. The **Transmission** output averages the connection power over the
 sampled wavelengths.
