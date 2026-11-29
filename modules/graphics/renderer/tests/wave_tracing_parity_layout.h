@@ -25,6 +25,12 @@
 #define LUDUS_WAVE_PARITY_UTD_CONNECTION_TAG 0x55544443
 // Fraunhofer connection mode: the same records as the UTD mode.
 #define LUDUS_WAVE_PARITY_FRAUNHOFER_CONNECTION_TAG 0x46524e43
+// UTD edge-field mode (EvaluateUtdIncidentEdgeField on one synthetic edge, issue #1612): record 0 holds face 1's
+// in-face direction (xyz), record 1 the edge's begin (xyz) and face count (w), record 2 its end (xyz) and wavelength
+// (w), record 3 face 0's direction (xyz) and a nonzero word for a plane wave (w). Each case's first record holds the
+// point source or the unit propagation direction (xyz), its second the receiver (xyz). Results: field xy,
+// IsDiffracting and the ready status.
+#define LUDUS_WAVE_PARITY_UTD_EDGE_TAG 0x55544445
 // Relayed chain mode: record 2 holds wavelength, operator, leg count and reflection mask; each case's four records
 // hold the chain's vertices (xyz) and each leg's refractive index (w), light first.
 #define LUDUS_WAVE_PARITY_CHAIN_TAG 0x43484e43

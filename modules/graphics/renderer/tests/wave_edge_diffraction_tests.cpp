@@ -1,4 +1,6 @@
+#include "../src/internal/wave_connection.h"
 #include "../src/internal/wave_edge_diffraction.h"
+#include "wave_diffraction_reference.h"
 #include "wave_fresnel_reference.h"
 #include <catch2/catch_test_macros.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -501,4 +503,365 @@ TEST_CASE("UTD connections see edges inside an envelope cone that grows along th
         CAPTURE(largestCylinderChange);
         CHECK(largestCylinderChange > MEASURABLE_POWER_CHANGE);
     }
+}
+
+// Analytic validation of the UTD operator (issue #1612). The frozen comparison, declared in render-graph-authoring.md
+// ("Analytic validation of the UTD operator"): the 5 mm design wavelength of tests/scenes/diffraction, perfectly
+// conducting faces, and fields relative to the incident field at the receiver. The operator keeps only the incident
+// shadow-boundary terms, so it reproduces the mean of the soft (Dirichlet) and hard (Neumann) solutions, in which the
+// reflected geometric-optics fields and the reflection-boundary terms cancel.
+namespace
+{
+using wave_test::AverageConductingFields;
+using wave_test::ConductingFields;
+using wave_test::ConductingWedgeObservation;
+using wave_test::MakeEdgeArcDirection;
+
+/// Absolute field agreement where the operator and its reference are the same function: the production transition
+/// ratio against Simpson quadrature, and binary64 geometry.
+constexpr float64 IDENTITY_TOLERANCE = 1e-7;
+/// Receiver offset from a shadow boundary, in radians about the edge, and the largest change of the field across it.
+/// The field's own gradient at 0.5 m changes it by about k rho times the offset (6e-5); a missed transition jumps by
+/// a reflected or incident field of magnitude near one.
+constexpr float64 TRANSITION_OFFSET_RADIANS = 1e-7;
+constexpr float64 TRANSITION_TOLERANCE_FIELD = 2e-4;
+/// Wedge index of the right-angle wedge's 270 degree exterior, and the fixture source's angle from the top face.
+constexpr float64 RIGHT_ANGLE_WEDGE_INDEX = 1.5;
+constexpr float64 WEDGE_SOURCE_ANGLE = math::kPi / 4;
+constexpr float64 HALF_PLANE_INDEX = 2;
+
+float64 MeasureFieldDistance(WaveField first, WaveField second)
+{
+    return math::Sqrt(MeasurePower({first.Real - second.Real, first.Imaginary - second.Imaginary}));
+}
+float64 GetDesignWavenumber()
+{
+    return 2 * math::kPi / DESIGN_WAVELENGTH_WORLD;
+}
+/// The ballistic field of an incident wave from sourceAngle at receiverAngle: one outside the incident shadow.
+float64 MeasureIncidentBallistic(float64 sourceAngle, float64 receiverAngle)
+{
+    return math::Abs(receiverAngle - sourceAngle) < math::kPi ? 1.0 : 0.0;
+}
+/// The right-angle wedge of tests/scenes/diffraction: faces along -z and -x from the +y edge through the origin.
+internal::UtdEdge MakeRightAngleWedge()
+{
+    internal::UtdEdge edge;
+    edge.BeginWorld = {0, -1, 0};
+    edge.EndWorld = {0, 1, 0};
+    edge.FaceDirectionsWorld[0] = {0, 0, -1};
+    edge.FaceDirectionsWorld[1] = {-1, 0, 0};
+    edge.FaceCount = 2;
+    return edge;
+}
+/// The operator's total plane-wave field: the ballistic field plus the edge's diffracted field.
+WaveField EvaluateOperatorPlaneWave(const internal::UtdEdge& edge,
+                                    math::Vector3d propagationWorld,
+                                    math::Vector3d receiverWorld,
+                                    float64 ballistic)
+{
+    const internal::UtdEdgeField diffracted =
+        internal::EvaluateUtdPlaneWaveEdgeField(edge,
+                                                { .PropagationWorld = propagationWorld },
+                                                receiverWorld,
+                                                DESIGN_WAVELENGTH_WORLD);
+    return {ballistic + diffracted.Field.Real, diffracted.Field.Imaginary};
+}
+/// Kouyoumjian and Pathak's observation of the right-angle wedge's point source at sourceWorld by a receiver at radius
+/// rho and `angle` about the edge (MakeEdgeArcDirection).
+ConductingWedgeObservation MakePointSourceWedgeObservation(math::Vector3d sourceWorld, float64 rho, float64 angle)
+{
+    return wave_test::MakeRightAngleWedgePointObservation(sourceWorld,
+                                                          MakeEdgeArcDirection(angle) * rho,
+                                                          GetDesignWavenumber());
+}
+} // namespace
+
+TEST_CASE("A UTD half-plane equals Sommerfeld's exact plane-wave solution at every angle",
+          "[renderer][wave-utd][wave-analytic]")
+{
+    // The knife edge's half-plane covers x <= 0 at z = 0 (face 0 along -x). Receivers circle its edge at 10
+    // wavelengths, through the lit region, the incident shadow boundary and the deep shadow behind the screen; the
+    // paraxial Fresnel-Kirchhoff comparison above holds only in a narrow window around the boundary. For n = 2 the
+    // incident shadow-boundary terms are Sommerfeld's incident-wave term exactly, so the tolerance is numerical.
+    const internal::UtdEdge edge = MakeScreenEdge(0, {-1, 0, 0});
+    constexpr float64 RHO_WORLD = 10 * DESIGN_WAVELENGTH_WORLD;
+    constexpr usize RECEIVER_COUNT = 24;
+    struct Incidence final
+    {
+        /// Angle of the source direction about the edge from the half-plane.
+        float64 SourceAngle = 0;
+        /// Angle between the propagation direction and the edge.
+        float64 EdgeAngle = 0;
+    };
+    constexpr usize INCIDENCE_COUNT = 3;
+    // The fixture's light along -z, a light tilted 30 degrees towards the screen, and the first tilted 30 degrees
+    // along the edge, so that diffracted rays leave on Keller's cone.
+    const StaticArray<Incidence, INCIDENCE_COUNT> incidences{{
+        { .SourceAngle = math::kPi / 2, .EdgeAngle = math::kPi / 2 },
+        { .SourceAngle = math::kPi / 3, .EdgeAngle = math::kPi / 2 },
+        { .SourceAngle = math::kPi / 2, .EdgeAngle = math::kPi / 3 },
+    }};
+    float64 largestDifference = 0;
+    for (const Incidence& incidence : incidences)
+    {
+        const math::Vector3d towardSourceWorld =
+            MakeEdgeArcDirection(incidence.SourceAngle) * math::Sin(incidence.EdgeAngle) +
+            math::Vector3d{0, -math::Cos(incidence.EdgeAngle), 0};
+        const float64 distanceWavenumber = GetDesignWavenumber() * RHO_WORLD * math::Sin(incidence.EdgeAngle);
+        for (usize index = 0; index < RECEIVER_COUNT; ++index)
+        {
+            const float64 angle = (static_cast<float64>(index) + 0.5) * 2 * math::kPi / RECEIVER_COUNT;
+            const math::Vector3d receiverWorld = MakeEdgeArcDirection(angle) * RHO_WORLD;
+            const WaveField actual = EvaluateOperatorPlaneWave(edge,
+                                                               towardSourceWorld * -1.0,
+                                                               receiverWorld,
+                                                               MeasureIncidentBallistic(incidence.SourceAngle, angle));
+            const ConductingFields sommerfeld =
+                wave_test::EvaluateSommerfeldHalfPlane(incidence.SourceAngle, angle, distanceWavenumber);
+            const WaveField expected = AverageConductingFields(sommerfeld);
+            const float64 difference = MeasureFieldDistance(actual, expected);
+            CAPTURE(incidence.SourceAngle, incidence.EdgeAngle, angle, actual.Real, actual.Imaginary);
+            CHECK(difference < IDENTITY_TOLERANCE);
+            largestDifference = math::Max(largestDifference, difference);
+        }
+    }
+    CAPTURE(largestDifference);
+    // The reference satisfies its boundary conditions: the soft field vanishes on both sides of the screen, and the
+    // operator, which keeps neither reflection, is the mean of the two conductors.
+    constexpr float64 ON_SCREEN_RADIANS = 1e-9;
+    constexpr float64 ON_SCREEN_TOLERANCE = 1e-6;
+    const float64 wavenumberRho = GetDesignWavenumber() * RHO_WORLD;
+    CHECK(MeasurePower(wave_test::EvaluateSommerfeldHalfPlane(math::kPi / 2, ON_SCREEN_RADIANS, wavenumberRho).Soft) <
+          ON_SCREEN_TOLERANCE);
+    CHECK(MeasurePower(
+              wave_test::EvaluateSommerfeldHalfPlane(math::kPi / 2, 2 * math::kPi - ON_SCREEN_RADIANS, wavenumberRho)
+                  .Soft) < ON_SCREEN_TOLERANCE);
+}
+
+TEST_CASE("A UTD knife-edge scene under a distant light matches Sommerfeld's half-plane",
+          "[renderer][wave-utd][wave-analytic][wave-distant]")
+{
+    // Matched illumination for the knife-edge fixture: a unit plane wave along -z over the half-plane x <= 0, z = 0,
+    // and the receiver wall at z = -1. The scene connection adds the traced ballistic field to the admitted edge's
+    // field.
+    internal::ReferenceSceneData scene;
+    AddScreenRectangle(scene, -2, 0);
+    REQUIRE(internal::BuildReferenceBvh(scene) == rhi::RasterStatus::Ready);
+    struct Sweep final
+    {
+        float64 WavelengthWorld = 0;
+        float64 HalfWidthWorld = 0;
+    };
+    constexpr usize SWEEP_COUNT = 2;
+    // The 5 mm design wavelength over 10 cm either side of the boundary (up to 3.2 Fresnel units), and 550 nm light
+    // over 2 mm (up to 3.8 units).
+    const StaticArray<Sweep, SWEEP_COUNT> sweeps{{
+        { .WavelengthWorld = DESIGN_WAVELENGTH_WORLD, .HalfWidthWorld = 0.1 },
+        { .WavelengthWorld = 550e-9, .HalfWidthWorld = 0.002 },
+    }};
+    constexpr int32 HALF_STEPS = 10;
+    for (const Sweep& sweep : sweeps)
+    {
+        for (int32 step = -HALF_STEPS; step <= HALF_STEPS; ++step)
+        {
+            if (step == 0)
+            {
+                continue;
+            }
+            const float64 receiverX = sweep.HalfWidthWorld * static_cast<float64>(step) / HALF_STEPS;
+            const math::Vector3d receiverWorld{receiverX, 0, RECEIVER_PLANE_WORLD};
+            internal::WaveConnectionChain chain;
+            REQUIRE(internal::TryMakeDistantWaveConnectionChain(scene,
+                                                                receiverWorld,
+                                                                {0, 0, 1},
+                                                                sweep.WavelengthWorld,
+                                                                chain) == true);
+            WaveField actual;
+            REQUIRE(internal::EvaluateUtdChainConnection(scene, chain, sweep.WavelengthWorld, actual) ==
+                    rhi::RasterStatus::Ready);
+            const float64 rho = math::Sqrt(math::Dot(receiverWorld, receiverWorld));
+            float64 angle = math::Atan2(RECEIVER_PLANE_WORLD, -receiverX);
+            angle = angle < 0 ? angle + 2 * math::kPi : angle;
+            const WaveField expected = AverageConductingFields(
+                wave_test::EvaluateSommerfeldHalfPlane(math::kPi / 2,
+                                                       angle,
+                                                       2 * math::kPi / sweep.WavelengthWorld * rho));
+            CAPTURE(sweep.WavelengthWorld, receiverX, actual.Real, actual.Imaginary, expected.Real, expected.Imaginary);
+            CHECK(MeasureFieldDistance(actual, expected) < IDENTITY_TOLERANCE);
+        }
+    }
+}
+
+TEST_CASE("A UTD right-angle wedge is the conducting wedge's polarization mean across both shadow boundaries",
+          "[renderer][wave-utd][wave-analytic]")
+{
+    // The right-angle-wedge fixture's source at (-0.5, 0, 0.5) and virtual receivers on an arc of 0.5 m about its edge,
+    // as the scene guide describes. From the top face, the reflection boundary is at 3 pi/4 (45 degrees from +z) and
+    // the incident boundary at 5 pi/4 (135 degrees). Kouyoumjian and Pathak's soft and hard fields each carry the
+    // reflected wave and both reflection-boundary terms; their mean is what the operator keeps.
+    const internal::UtdEdge edge = MakeRightAngleWedge();
+    static constexpr math::Vector3d SOURCE_WORLD{-0.5, 0, 0.5};
+    constexpr float64 RHO_WORLD = 0.5;
+    const float64 reflectionBoundary = math::kPi - WEDGE_SOURCE_ANGLE;
+    const float64 incidentBoundary = math::kPi + WEDGE_SOURCE_ANGLE;
+    const auto evaluateOperator = [&edge](float64 angle) {
+        const internal::UtdEdgeField diffracted =
+            internal::EvaluateUtdEdgeField(edge,
+                                           SOURCE_WORLD,
+                                           MakeEdgeArcDirection(angle) * RHO_WORLD,
+                                           DESIGN_WAVELENGTH_WORLD);
+        REQUIRE(diffracted.IsDiffracting == true);
+        return WaveField{MeasureIncidentBallistic(WEDGE_SOURCE_ANGLE, angle) + diffracted.Field.Real,
+                         diffracted.Field.Imaginary};
+    };
+    constexpr usize RECEIVER_COUNT = 40;
+    for (usize index = 0; index < RECEIVER_COUNT; ++index)
+    {
+        const float64 angle =
+            (static_cast<float64>(index) + 0.5) * RIGHT_ANGLE_WEDGE_INDEX * math::kPi / RECEIVER_COUNT;
+        const ConductingFields reference =
+            wave_test::EvaluateKouyoumjianPathakWedge(MakePointSourceWedgeObservation(SOURCE_WORLD, RHO_WORLD, angle));
+        const WaveField actual = evaluateOperator(angle);
+        CAPTURE(angle, actual.Real, actual.Imaginary);
+        CHECK(MeasureFieldDistance(actual, AverageConductingFields(reference)) < IDENTITY_TOLERANCE);
+    }
+    // Both transitions: each conductor's field is continuous where its reflected or incident wave appears, and so is
+    // the operator. On the reflection boundary each conductor's reflection term supplies half its reflected wave, so
+    // the individual conductors differ from the operator by half that wave (r / (2 r_image), 0.36 here), which this
+    // scalar operator does not carry.
+    constexpr float64 REFLECTED_WAVE_MINIMUM = 0.3;
+    for (const float64 boundary : StaticArray<float64, 2>{{reflectionBoundary, incidentBoundary}})
+    {
+        const float64 before = boundary - TRANSITION_OFFSET_RADIANS;
+        const float64 after = boundary + TRANSITION_OFFSET_RADIANS;
+        const ConductingFields referenceBefore =
+            wave_test::EvaluateKouyoumjianPathakWedge(MakePointSourceWedgeObservation(SOURCE_WORLD, RHO_WORLD, before));
+        const ConductingFields referenceAfter =
+            wave_test::EvaluateKouyoumjianPathakWedge(MakePointSourceWedgeObservation(SOURCE_WORLD, RHO_WORLD, after));
+        const WaveField operatorBefore = evaluateOperator(before);
+        const WaveField operatorAfter = evaluateOperator(after);
+        CAPTURE(boundary);
+        CHECK(MeasureFieldDistance(referenceBefore.Soft, referenceAfter.Soft) < TRANSITION_TOLERANCE_FIELD);
+        CHECK(MeasureFieldDistance(referenceBefore.Hard, referenceAfter.Hard) < TRANSITION_TOLERANCE_FIELD);
+        CHECK(MeasureFieldDistance(operatorBefore, operatorAfter) < TRANSITION_TOLERANCE_FIELD);
+        CHECK(MeasureFieldDistance(operatorBefore, AverageConductingFields(referenceBefore)) < IDENTITY_TOLERANCE);
+        CHECK(MeasureFieldDistance(operatorAfter, AverageConductingFields(referenceAfter)) < IDENTITY_TOLERANCE);
+        if (boundary == reflectionBoundary)
+        {
+            CHECK(MeasureFieldDistance(operatorBefore, referenceBefore.Soft) > REFLECTED_WAVE_MINIMUM);
+            CHECK(MeasureFieldDistance(operatorBefore, referenceBefore.Hard) > REFLECTED_WAVE_MINIMUM);
+        }
+    }
+}
+
+TEST_CASE("A UTD right-angle wedge converges to the exact conducting-wedge series",
+          "[renderer][wave-utd][wave-analytic]")
+{
+    // A unit plane wave from the fixture source's direction (pi/4 from the top face) on the right-angle wedge, against
+    // the wedge's exact eigenfunction series. UTD is the series' high-frequency asymptote, so the difference shrinks as
+    // the receivers recede from the edge. The bounds hold the measured maxima (4.3e-4, 2.1e-4 and 9.7e-5 on an Apple
+    // M5; the CPU oracle is binary64, so other hosts agree) with about 40% margin.
+    const internal::UtdEdge edge = MakeRightAngleWedge();
+    const math::Vector3d propagationWorld = MakeEdgeArcDirection(WEDGE_SOURCE_ANGLE) * -1.0;
+    struct Radius final
+    {
+        float64 Wavelengths = 0;
+        float64 Tolerance = 0;
+    };
+    constexpr usize RADIUS_COUNT = 3;
+    const StaticArray<Radius, RADIUS_COUNT> radii{{
+        { .Wavelengths = 5, .Tolerance = 6e-4 },
+        { .Wavelengths = 10, .Tolerance = 3e-4 },
+        { .Wavelengths = 20, .Tolerance = 1.5e-4 },
+    }};
+    constexpr usize RECEIVER_COUNT = 36;
+    float64 previousLargest = 1;
+    for (const Radius& radius : radii)
+    {
+        const float64 rhoWorld = radius.Wavelengths * DESIGN_WAVELENGTH_WORLD;
+        const float64 distanceWavenumber = GetDesignWavenumber() * rhoWorld;
+        const wave_test::ConductingWedgeSeries series =
+            wave_test::MakeConductingWedgeSeries(RIGHT_ANGLE_WEDGE_INDEX, distanceWavenumber);
+        REQUIRE(series.TermCount < wave_test::WEDGE_SERIES_MAX_TERMS);
+        float64 largest = 0;
+        for (usize index = 0; index < RECEIVER_COUNT; ++index)
+        {
+            const float64 angle =
+                (static_cast<float64>(index) + 0.5) * RIGHT_ANGLE_WEDGE_INDEX * math::kPi / RECEIVER_COUNT;
+            const WaveField actual = EvaluateOperatorPlaneWave(edge,
+                                                               propagationWorld,
+                                                               MakeEdgeArcDirection(angle) * rhoWorld,
+                                                               MeasureIncidentBallistic(WEDGE_SOURCE_ANGLE, angle));
+            const WaveField exact =
+                AverageConductingFields(wave_test::EvaluateConductingWedgeSeries(series, WEDGE_SOURCE_ANGLE, angle));
+            largest = math::Max(largest, MeasureFieldDistance(actual, exact));
+            if (radius.Wavelengths == 10)
+            {
+                // The plane-wave operator is also the Kouyoumjian-Pathak polarization mean.
+                const ConductingFields utd = wave_test::EvaluateKouyoumjianPathakWedge(
+                    wave_test::MakePlaneWaveWedgeObservation(RIGHT_ANGLE_WEDGE_INDEX,
+                                                             WEDGE_SOURCE_ANGLE,
+                                                             angle,
+                                                             distanceWavenumber));
+                CHECK(MeasureFieldDistance(actual, AverageConductingFields(utd)) < IDENTITY_TOLERANCE);
+            }
+        }
+        CAPTURE(radius.Wavelengths, largest);
+        CHECK(largest < radius.Tolerance);
+        CHECK(largest < previousLargest);
+        previousLargest = largest;
+    }
+    // The series itself: for n = 2 its polarization mean is Sommerfeld's incident-wave term.
+    constexpr float64 SERIES_TOLERANCE = 1e-6;
+    constexpr usize HALF_PLANE_RECEIVERS = 12;
+    const float64 halfPlaneWavenumber = GetDesignWavenumber() * 10 * DESIGN_WAVELENGTH_WORLD;
+    const wave_test::ConductingWedgeSeries halfPlane =
+        wave_test::MakeConductingWedgeSeries(HALF_PLANE_INDEX, halfPlaneWavenumber);
+    for (usize index = 0; index < HALF_PLANE_RECEIVERS; ++index)
+    {
+        const float64 angle = (static_cast<float64>(index) + 0.5) * 2 * math::kPi / HALF_PLANE_RECEIVERS;
+        const ConductingFields exact = wave_test::EvaluateConductingWedgeSeries(halfPlane, WEDGE_SOURCE_ANGLE, angle);
+        const ConductingFields sommerfeld =
+            wave_test::EvaluateSommerfeldHalfPlane(WEDGE_SOURCE_ANGLE, angle, halfPlaneWavenumber);
+        CAPTURE(angle);
+        CHECK(MeasureFieldDistance(exact.Soft, sommerfeld.Soft) < SERIES_TOLERANCE);
+        CHECK(MeasureFieldDistance(exact.Hard, sommerfeld.Hard) < SERIES_TOLERANCE);
+    }
+}
+
+TEST_CASE("A UTD wedge lit on both faces from both ends omits its smooth incident terms",
+          "[renderer][wave-utd][wave-analytic]")
+{
+    // Declared limitation: an edge diffracts only as a silhouette from the source or the receiver. With the plane wave
+    // from 3 pi/4 and receivers between pi/2 and pi, both faces of the right-angle wedge are front-facing from both
+    // ends and no shadow boundary is near. The operator returns the ballistic field alone, where the conducting wedge's
+    // mean differs by its smooth incident terms (0.021 at 10 wavelengths).
+    const internal::UtdEdge edge = MakeRightAngleWedge();
+    constexpr float64 SOURCE_ANGLE = 3 * math::kPi / 4;
+    constexpr float64 RHO_WORLD = 10 * DESIGN_WAVELENGTH_WORLD;
+    constexpr float64 OMITTED_MAXIMUM = 0.025;
+    constexpr float64 OMITTED_MINIMUM = 0.01;
+    constexpr usize RECEIVER_COUNT = 8;
+    const float64 distanceWavenumber = GetDesignWavenumber() * RHO_WORLD;
+    float64 largestOmitted = 0;
+    for (usize index = 0; index < RECEIVER_COUNT; ++index)
+    {
+        const float64 angle = math::kPi / 2 + (static_cast<float64>(index) + 0.5) * math::kPi / (2 * RECEIVER_COUNT);
+        const internal::UtdEdgeField diffracted =
+            internal::EvaluateUtdPlaneWaveEdgeField(edge,
+                                                    { .PropagationWorld = MakeEdgeArcDirection(SOURCE_ANGLE) * -1.0 },
+                                                    MakeEdgeArcDirection(angle) * RHO_WORLD,
+                                                    DESIGN_WAVELENGTH_WORLD);
+        CHECK(diffracted.IsDiffracting == false);
+        const WaveField mean = AverageConductingFields(
+            wave_test::EvaluateKouyoumjianPathakWedge(wave_test::MakePlaneWaveWedgeObservation(RIGHT_ANGLE_WEDGE_INDEX,
+                                                                                               SOURCE_ANGLE,
+                                                                                               angle,
+                                                                                               distanceWavenumber)));
+        largestOmitted = math::Max(largestOmitted, MeasureFieldDistance({1, 0}, mean));
+    }
+    CAPTURE(largestOmitted);
+    CHECK(largestOmitted < OMITTED_MAXIMUM);
+    CHECK(largestOmitted > OMITTED_MINIMUM);
 }

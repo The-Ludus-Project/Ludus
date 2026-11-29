@@ -68,6 +68,27 @@ void EvaluateWaveSceneQueryFixture(uint index)
 {
     uint base = LUDUS_WAVE_PARITY_REGION_CONE_FIRST + index * LUDUS_WAVE_PARITY_REGION_CONE_RECORDS;
     uint destination = index * LUDUS_WAVE_PARITY_RESULT_RECORDS;
+    if (Cases[0].w == LUDUS_WAVE_PARITY_UTD_EDGE_TAG)
+    {
+        UtdEdge edge = (UtdEdge)0;
+        edge.BeginWorld = asfloat(Cases[1]).xyz;
+        edge.EndWorld = asfloat(Cases[2]).xyz;
+        edge.FaceDirectionsWorld[0] = asfloat(Cases[3]).xyz;
+        edge.FaceDirectionsWorld[1] = asfloat(Cases[0]).xyz;
+        edge.FaceCount = Cases[1].w;
+        bool isPlaneWave = Cases[3].w != 0;
+        float3 incidence = asfloat(Cases[base]).xyz;
+        UtdEdgeField diffracted = EvaluateUtdIncidentEdgeField(edge,
+                                                               incidence,
+                                                               incidence,
+                                                               isPlaneWave,
+                                                               asfloat(Cases[base + 1]).xyz,
+                                                               asfloat(Cases[2].w));
+        Results[destination] =
+            uint4(asuint(diffracted.Field), diffracted.IsDiffracting == true ? 1u : 0u, uint(WaveQuery::Ready));
+        Results[destination + 1] = uint4(0);
+        return;
+    }
     if (Cases[0].w == LUDUS_WAVE_PARITY_CHAIN_TAG)
     {
         uint4 settings = Cases[LUDUS_WAVE_PARITY_CHAIN_RECORD];
