@@ -788,7 +788,7 @@ TEST_CASE("Scene source reads a coated conductor's coat and conductor", "[scene-
             material += R"(, "conductor": )";
             material += conductor;
         }
-        material += "}";
+        material += '}';
         return material;
     };
     constexpr std::string_view COAT = R"({"alpha": 0.05, "eta": 1.5, "thickness": 0.01})";
