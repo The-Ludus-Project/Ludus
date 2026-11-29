@@ -82,19 +82,12 @@ bool WritePracticeCapture(const QString& path, float32 left, float32 right)
 
 bool PrepareReferencePowerPractice(ReferencePowerPractice& inoutPractice, QString& outError)
 {
-    QFile guide(QStringLiteral(":/editor-help/diffraction-power.md"));
-    if (guide.open(QIODevice::ReadOnly) == false)
-    {
-        outError = QStringLiteral("The bundled diffraction tutorial is missing. Repair or reinstall the Ludus Editor.");
-        return false;
-    }
     if (inoutPractice.Directory.isValid() == false)
     {
         outError = QStringLiteral("Ludus could not create a folder for the practice captures. Check that the system "
                                   "temporary folder is writable, then try again.");
         return false;
     }
-    inoutPractice.Guide = QString::fromUtf8(guide.readAll());
     inoutPractice.MaskedFile = QStringLiteral("practice-with-mask.lurgcap");
     inoutPractice.UnmaskedFile = QStringLiteral("practice-without-mask.lurgcap");
     inoutPractice.PatternFile = QStringLiteral("practice-reference-pattern.lurgcap");

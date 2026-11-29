@@ -6,17 +6,16 @@ can also compare where the light lands against a known pattern.
 ## Try the practice captures
 
 Open **Reference…** from a World viewport, choose **Diffraction power**, and
-select **Tutorial and practice…**. The guide on the left is bundled with the
-Editor. The measurement form on the right has its own inputs. It works offline
-with synthetic captures, so you can practice before preparing a scene of your own.
+select **Practice…**. The window uses its own synthetic captures and works
+offline. Choose **Tutorial…** to read this guide in the Editor.
 
-1. Select **Measure diffraction power** with the two prefilled captures. The
+1. Select **Measure transmission**. The
    unmasked capture sets the baseline. The masked capture has half as much light
    in total, so **Measured 50%** matches the 50% prediction.
-2. Change **Predicted power through mask** to **60%** and measure again. The
-   measured value is still 50%. With **Allowed difference** set to 1%, the
-   measurement is outside tolerance. Set the prediction back to 50%.
-3. Choose **Use practice reference pattern** and measure again. The totals agree,
+2. Select **Try a 60% prediction**. The measured value is still 50%. With a
+   1% allowance, the measurement is outside tolerance.
+3. Select **Show where the light lands** to return to the 50% prediction and
+   compare with the practice reference pattern. The totals agree,
    but the heatmap is orange on the left and blue on the right. The masked
    capture has more light than expected on the left and less on the right. A
    matching total can hide a difference in where the light lands.
