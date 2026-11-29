@@ -1624,5 +1624,42 @@ class MacosReferencePlanTests(unittest.TestCase):
         self.assertIn("macos-reference", [name.strip() for name in needs.group(1).split(",")])
 
 
+class EditorReferenceComputeRegistrationTests(unittest.TestCase):
+    """Editor shards exclude [reference-compute], so each such case needs its own CTest."""
+
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def registered_tag_filters(self, cmake: str) -> list[set[str]]:
+        """Tag-only alternatives of each `add_test(... COMMAND ludus_editor_tests "<filter>")`."""
+        filters = []
+        for expression in re.findall(r'COMMAND ludus_editor_tests\s+"([^"]+)"', cmake):
+            for alternative in expression.split(","):
+                tags = re.findall(r"\[[^\]]+\]", alternative)
+                if tags != [] and "".join(tags) == alternative.strip():
+                    filters.append(set(tags))
+        return filters
+
+    def test_every_reference_compute_case_has_a_registered_test(self):
+        # The saved-World project-provider capture (#1310) never ran in a batch: no CTest selected it.
+        cmake = (self.ROOT / "apps/editor/CMakeLists.txt").read_text(encoding="utf-8")
+        shard_filter = re.search(r'set\(editor_shard_filter "([^"]*)"\)', cmake)
+        self.assertIsNotNone(shard_filter)
+        self.assertIn("~[reference-compute]", shard_filter.group(1))
+        filters = self.registered_tag_filters(cmake)
+        case = re.compile(r'TEST_CASE\(((?:\s*"(?:[^"\\]|\\.)*")+)\s*,\s*"([^"]*)"', re.S)
+        reference_cases = []
+        unregistered = []
+        for path in sorted((self.ROOT / "apps/editor/tests").rglob("*.cpp")):
+            for name, tag_text in case.findall(path.read_text(encoding="utf-8")):
+                tags = set(re.findall(r"\[[^\]]+\]", tag_text))
+                if "[reference-compute]" not in tags or "[." in tag_text:
+                    continue
+                reference_cases.append(name)
+                if not any(selected <= tags for selected in filters):
+                    unregistered.append(f"{path.name}: {name.strip()}")
+        self.assertGreater(len(reference_cases), 0)
+        self.assertEqual(unregistered, [], "add an add_test for these cases beside ludus_editor_reference_*")
+
+
 if __name__ == "__main__":
     unittest.main()

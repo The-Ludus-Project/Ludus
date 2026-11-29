@@ -341,7 +341,12 @@ def parse_runtime(data):
     magic, version, resources, passes, cameras, values, bindings, blocks, fields, stages = take(10)
     interface, generation = data[offset:offset + 32].hex(), data[offset + 32:offset + 64].hex()
     offset += 64
+    vertex_interface = interface
+    if version >= execution.NAMED_UNIFORM_PACKAGE_VERSION:
+        vertex_interface = data[offset:offset + 32].hex()
+        offset += 32
     result = {'magic': magic, 'version': version, 'interface': interface, 'generation': generation,
+              'vertex_interface': vertex_interface,
               'resources': [take(9 if version >= 11 else 8 if version >= 4 else 6) for _ in range(resources)], 'cameras': [take(1) for _ in range(cameras)],
               'passes': [take(26 if version >= 43 else 24 if version >= 42 else 22 if version >= 39 else 21 if version >= 29 else 20 if version >= 18 else 19 if version >= 16 else 18 if version >= 15 else 17 if version >= 14 else 16 if version >= 13 else 15 if version >= 10 else 13 if version >= 9 else 10 if version >= 5 else 9) for _ in range(passes)], 'uniform_values': values,
               'bindings': [take(5) for _ in range(bindings)], 'blocks': [take(3) for _ in range(blocks)],
@@ -451,13 +456,32 @@ class RuntimePackageTests(BuildFixture):
             self.assertEqual('rgEntry', stage['entry'])
 
     def test_bound_runtime_package_carries_the_header_uniform_tables(self):
+        unbound = execution.cook_runtime(Path(self.run_build()['package']), self.root / 'unbound.lurgrt')
         self.edit(lambda value: execution_fixtures.ExecutionTests.bind_material(self, value))
         package = Path(self.run_build()['package'])
         execution.emit_runtime(package, self.root / 'Bound.h', name='Bound')
-        execution.cook_runtime(package, self.root / 'bound.lurgrt')
+        cooked = execution.cook_runtime(package, self.root / 'bound.lurgrt')
         parsed = parse_runtime((self.root / 'bound.lurgrt').read_bytes())
         text = (self.root / 'Bound.h').read_text()
         self.assertEqual(4, parsed['uniform_values'])
+        # Uniform values select the version carrying the vertex interface identity: the bound package's
+        # interface differs from the unbound one only in its uniform schemas.
+        self.assertEqual(execution.NAMED_UNIFORM_PACKAGE_VERSION, parsed['version'])
+        self.assertNotEqual(unbound['interface_identity'], cooked['interface_identity'])
+        self.assertEqual(unbound['interface_identity'], parsed['vertex_interface'])
+        vertex = bytes.fromhex(parsed['vertex_interface'])
+        self.assertIn('VERTEX_INTERFACE_IDENTITY', text)
+        self.assertIn(', '.join(hex(b) for b in vertex[:16]), text)
+        names = json.loads(Path(cooked['resource_names']).read_text())
+        self.assertEqual(parsed['vertex_interface'], names['vertex_interface_identity'])
+        self.assertEqual([{'schema': 'Material', 'value_offset': 0,
+                           'fields': [{'id': 'tint', 'type': 'Float3', 'value_offset': 0, 'components': 3},
+                                      {'id': 'gain', 'type': 'Float32', 'value_offset': 3, 'components': 1}]}],
+                         names['uniforms'])
+        unbound_names = json.loads(Path(unbound['resource_names']).read_text())
+        self.assertEqual([], unbound_names['uniforms'])
+        self.assertEqual(execution.PACKAGE_VERSION,
+                         parse_runtime((self.root / 'unbound.lurgrt').read_bytes())['version'])
         self.assertIn('UNIFORM_VALUE_COUNT = 4;', text)
         programs = {code: name for name, code in execution.PROGRAM_CODES.items()}
         visibility = {code: name for name, code in execution.VISIBILITY.items()}

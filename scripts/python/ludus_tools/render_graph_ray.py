@@ -7,6 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 import re
 from . import render_graph_buffers as buffers
+from . import render_graph_language as language
 from . import render_graph_ray_invocation as invocation
 from . import render_graph_metal_ray as metal_ray
 
@@ -588,7 +589,8 @@ def report_bounds_failures(wrapper, selected_sources, snapshot, *, namespaced):
 
 def expand_programs(programs, technique, snapshot, helper, build, variants=None, persistent=False, schemas=None,
                     compute_identity=COMPUTE_ID, native_ray_queries=True, ray_path_capture=False,
-                    native_slots=None, workgroup=None, scene_dispatch=False, named_resources=None, dispatch_slots=None):
+                    native_slots=None, workgroup=None, scene_dispatch=False, named_resources=None, dispatch_slots=None,
+                    luslc=None, lusl_style='strict'):
     """Capture the engine kernel and all three functions in one linked compute entry.
 
     ray_path_capture links the diagnostic LUDUS_RAY_PATH_CAPTURE variant of the same
@@ -730,9 +732,14 @@ static const float RAY_DIRECTION_SQUARED_TOLERANCE = 0.00001;
         result[compute_identity]['native_ray_pipeline'] = True
     if ray_path_capture:
         result[compute_identity]['ray_path_capture'] = True
+    # Use the same renderer-owned image recipe; its interface is validated by the runtime. A LUSL recipe is lowered
+    # once, in its manifest configuration, and the wrappers include the generated module.
+    image_path = '_ludus_ray/' + image_recipe['source']
+    if language.is_language_source(image_recipe['source']) is True:
+        image_path = language.lower_engine_recipe(snapshot, helper, build, image_path, luslc=luslc, style=lusl_style,
+                                                  suffix='RayImage', configuration=image_recipe.get('defines'))
     for identity, stage, function in ((IMAGE_VERTEX_ID, 'vertex', image_recipe['vertex']), (IMAGE_FRAGMENT_ID, 'fragment', image_recipe['fragment'])):
-        # Use the same renderer-owned image recipe; its interface is validated by the runtime.
-        source = '#include "_ludus_ray/' + image_recipe['source'] + '"\n'
+        source = '#include "' + image_path + '"\n'
         suffix = 'VertexOutput rgEntry(VertexInput value) { return ' + function + '(value); }' if stage == 'vertex' else 'float4 rgEntry(VertexOutput value) : SV_Target0 { return ' + function + '(value); }'
         source += '[shader("' + stage + '")]\n' + suffix + '\n'
         result[identity] = {'id': identity, 'stage': stage, 'source': selected['ray_generation']['source'],

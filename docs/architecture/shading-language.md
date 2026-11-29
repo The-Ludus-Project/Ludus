@@ -1226,9 +1226,16 @@ attribute as `DontInline`. The Metal build restores `[noinline]` only where a so
 in-process A/B timing found it. The viewport's display pass draws all 24 combinations of antialiasing mode, tone curve,
 colour mode and backdrop with both programs. The L4 shadow scene draws its cascade and spot atlases with both,
 before and after its caster moves. Every byte matches. The default-graph pixel suites cook the default graph
-through the lowered recipes. The GPU preview kernel and its image pass stay Slang for now: `render_graph_ray.py` includes both sources in every generated ray wrapper, and
-`scene_shader.luslh.in` includes the kernel as the render-graph ray prelude. They migrate with the
-render-graph scene interface.
+through the lowered recipes.
+
+The GPU preview's image pass, `renderer_gpu_preview_image.lusl`, keeps the parameters and colours at slots 0 and 1 in
+declaration order. The render-graph ray profile (`render_graph_ray.py`) lowers it like the forward profile's recipes
+and includes the generated module in its image wrappers, so every ray graph now needs `luslc`. Its Reinhard branch
+tests finiteness with `IsFiniteBits`: the original's `isfinite` may fold away under Metal's fast math. The parity case
+draws the pass-through, Reinhard and PBR Neutral modes over a fixed colour buffer, including an invalid pixel, with
+both programs on one device. Every byte matches. The GPU preview kernel stays Slang for now:
+`render_graph_ray.py` includes it in every generated ray wrapper after defining the wrapper's macros, and
+`scene_shader.luslh.in` includes it as the render-graph ray prelude.
 
 The lit recipes share `renderer_lit.lusl`, which includes `renderer_lit.luslh`, the port of `renderer_lit.slang`. Its
 seven variant files (`renderer_clustered.slang`, `renderer_surface.slang`, `renderer_authored.slang` and so on)

@@ -140,10 +140,27 @@ namespace
 /// Fixture target extent (tests/sdk_consumer/rg2/offscreen/main.lurender.json).
 constexpr int32 WIDTH = 96;
 constexpr int32 HEIGHT = 64;
-constexpr usize ATTEMPTS = 5000;
 /// Wall time a preview wait allows. A graph's first frame includes its cold pipeline preparation,
 /// which outlasted a 5000-tick bound on a slow software-driver runner (batch 44216838899).
 constexpr int64 PREVIEW_WAIT_MILLISECONDS = 60000;
+/// The wall-time budget of one polling loop: PREVIEW_WAIT_MILLISECONDS from construction. Loops count time,
+/// not polls, because a poll's cost follows the runner's load (batch 46193749500's infinite-far capture
+/// was still rendering after 5000 polls).
+class WaitBudget final
+{
+public:
+    WaitBudget() noexcept
+    {
+        mElapsed.start();
+    }
+    [[nodiscard]] bool HasTime() const noexcept
+    {
+        return mElapsed.elapsed() < PREVIEW_WAIT_MILLISECONDS;
+    }
+
+private:
+    QElapsedTimer mElapsed;
+};
 /// The format owner defines the serialized header words preceding the interface identity.
 constexpr qsizetype INTERFACE_OFFSET = format::HEADER_FIELD_COUNT * sizeof(uint32);
 constexpr qsizetype TRUNCATED_BYTES = 40;
@@ -379,7 +396,7 @@ QImage RenderLive(const DeviceFixture& device, math::Vector4 tint)
         device.Device,
         host::MakePlan(),
         host::MakePrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment()));
-    for (usize attempt = 0; status == rhi::RasterStatus::Pending && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; status == rhi::RasterStatus::Pending && budget.HasTime() == true;)
     {
         QThread::usleep(200);
         status = graph.Poll();
@@ -400,7 +417,7 @@ QImage RenderLive(const DeviceFixture& device, math::Vector4 tint)
                           1,
                           renderer::RenderGraphCoveragePolicy::DiagnosticColor,
                           report);
-    for (usize attempt = 0; graph.GetDrawableSceneRevision() == 0 && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; graph.GetDrawableSceneRevision() == 0 && budget.HasTime() == true;)
     {
         QThread::usleep(200);
         status = graph.Poll();
@@ -411,7 +428,7 @@ QImage RenderLive(const DeviceFixture& device, math::Vector4 tint)
     rhi::TextureHandle texture;
     rhi::TextureAspect aspect = rhi::TextureAspect::Color;
     status = graph.GetExport(0, texture, aspect);
-    for (usize attempt = 0; status == rhi::RasterStatus::NotReady && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; status == rhi::RasterStatus::NotReady && budget.HasTime() == true;)
     {
         QThread::usleep(200);
         status = graph.GetExport(0, texture, aspect);
@@ -420,7 +437,7 @@ QImage RenderLive(const DeviceFixture& device, math::Vector4 tint)
     OffscreenFrameReader reader;
     REQUIRE(reader.Begin(device.Device, texture, WIDTH, HEIGHT) == true);
     OffscreenReadStatus read = reader.Poll();
-    for (usize attempt = 0; read == OffscreenReadStatus::Pending && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; read == OffscreenReadStatus::Pending && budget.HasTime() == true;)
     {
         QThread::usleep(200);
         read = reader.Poll();
@@ -1840,7 +1857,7 @@ TEST_CASE("Texture viewer readback is polled across ticks and reports undefined 
             RenderTargetReadStatus::Pending);
     CHECK(reader.IsBusy() == true);
     RenderTargetReadStatus status = reader.Poll();
-    for (usize attempt = 0; status == RenderTargetReadStatus::Pending && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; status == RenderTargetReadStatus::Pending && budget.HasTime() == true;)
     {
         QThread::usleep(200);
         status = reader.Poll();
@@ -1884,7 +1901,7 @@ TEST_CASE("Diagnostic readback yields shared staging capacity to viewport output
     rhi::SubmissionToken producer;
     REQUIRE(rhi::EndFrame(device.Device, producer) == rhi::RasterStatus::Ready);
     rhi::RasterStatus producerStatus = rhi::GetStatus(device.Device, producer);
-    for (usize attempt = 0; producerStatus == rhi::RasterStatus::Pending && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; producerStatus == rhi::RasterStatus::Pending && budget.HasTime() == true;)
     {
         QThread::usleep(POLL_MICROSECONDS);
         producerStatus = rhi::GetStatus(device.Device, producer);
@@ -1896,7 +1913,7 @@ TEST_CASE("Diagnostic readback yields shared staging capacity to viewport output
     REQUIRE(
         inspectionReader.Begin(device.Device, device.Surface, source, rhi::TextureAspect::Color, WIDTH, HEIGHT, true) ==
         RenderTargetReadStatus::Pending);
-    for (usize attempt = 0; inspectionReader.IsSourcePending() == true && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; inspectionReader.IsSourcePending() == true && budget.HasTime() == true;)
     {
         REQUIRE(inspectionReader.Poll() == RenderTargetReadStatus::Pending);
         QThread::usleep(POLL_MICROSECONDS);
@@ -1905,7 +1922,7 @@ TEST_CASE("Diagnostic readback yields shared staging capacity to viewport output
     REQUIRE(outputReader.Begin(device.Device, device.Surface, source, rhi::TextureAspect::Color, WIDTH, HEIGHT) ==
             RenderTargetReadStatus::Pending);
     RenderTargetReadStatus outputStatus = RenderTargetReadStatus::Pending;
-    for (usize attempt = 0; outputStatus == RenderTargetReadStatus::Pending && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; outputStatus == RenderTargetReadStatus::Pending && budget.HasTime() == true;)
     {
         REQUIRE(inspectionReader.Poll(false) == RenderTargetReadStatus::Pending);
         outputStatus = outputReader.Poll();
@@ -4005,7 +4022,7 @@ TEST_CASE("Raster comparison reports a terminal failure for an infinite-far view
     REQUIRE(view.InfiniteFar == true);
     REQUIRE(capture.Begin(scene, view, error) == true);
     ViewportRasterPhase phase = capture.GetPhase();
-    for (usize attempt = 0; attempt < ATTEMPTS && phase == ViewportRasterPhase::Rendering; ++attempt)
+    for (const WaitBudget budget; phase == ViewportRasterPhase::Rendering && budget.HasTime() == true;)
     {
         phase = capture.Service();
         QThread::usleep(200);
@@ -5010,7 +5027,7 @@ TEST_CASE("Viewport exposure adjusts the live frame without editing the graph",
     RenderGraphPreview* graph = workspace.GetPreviewOrNull();
     REQUIRE(graph != nullptr);
     const auto waitForRevision = [&](uint64 previous) {
-        for (usize attempt = 0; attempt < ATTEMPTS; ++attempt)
+        for (const WaitBudget budget; budget.HasTime() == true;)
         {
             QTest::qWait(1);
             workspace.ServicePreview();
@@ -5186,7 +5203,7 @@ TEST_CASE("Viewport Work Light follows the live camera without entering the scen
     RenderGraphPreview* graph = workspace.GetPreviewOrNull();
     REQUIRE(graph != nullptr);
     const auto waitForRevision = [&](uint64 previous) {
-        for (usize attempt = 0; attempt < ATTEMPTS; ++attempt)
+        for (const WaitBudget budget; budget.HasTime() == true;)
         {
             QTest::qWait(1);
             workspace.ServicePreview();
@@ -5260,7 +5277,7 @@ TEST_CASE("World graph frames wait for import publication without erasing the la
     REQUIRE(source.SetScene(MakeScene({1, 0, 0, 1})) == true);
     REQUIRE(source.Start() == true);
     const auto waitForRevision = [&](uint64 previous) {
-        for (usize attempt = 0; attempt < ATTEMPTS; ++attempt)
+        for (const WaitBudget budget; budget.HasTime() == true;)
         {
             QTest::qWait(1);
             workspace.ServicePreview();
@@ -6529,7 +6546,7 @@ TEST_CASE("Graph display frames draw the selection outline on the GPU and move i
         rhi::ReadbackTicket ticket;
         REQUIRE(display.RequestShownReadback(ticket) == rhi::RasterStatus::Pending);
         rhi::RasterStatus status = rhi::RasterStatus::Pending;
-        for (usize attempt = 0; attempt < ATTEMPTS && status == rhi::RasterStatus::Pending; ++attempt)
+        for (const WaitBudget budget; status == rhi::RasterStatus::Pending && budget.HasTime() == true;)
         {
             status = rhi::GetStatus(device.Device, ticket);
         }

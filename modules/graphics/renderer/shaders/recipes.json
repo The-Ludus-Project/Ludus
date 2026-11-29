@@ -193,7 +193,7 @@
     }
   },
   "renderer_gpu_preview_image": {
-    "source": "renderer_gpu_preview_image.slang",
+    "source": "renderer_gpu_preview_image.lusl",
     "fragment_storage": true,
     "vertex": "VertexMain",
     "fragment": "FragmentMain"

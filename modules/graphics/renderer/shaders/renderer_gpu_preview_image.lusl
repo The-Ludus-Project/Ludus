@@ -1,0 +1,70 @@
+// Read the GPU preview's colour buffer in one fullscreen pass, independent of the pixel count. Port of
+// renderer_gpu_preview_image.slang (LUSL L5d wave 2). The renderer's GPU preview and the render-graph ray profile
+// (render_graph_ray.py) draw it; the parameters and colours keep slots 0 and 1, in declaration order.
+#include "math.luslh"
+
+extern slang "display_tone_mapping.slang"
+{
+    static const uint32 DISPLAY_CURVE_PBR_NEUTRAL;
+    float32x3 MapSceneToDisplay(in float32x3 sceneColor, in float32 exposure, in uint32 curve);
+};
+
+struct ImageParameters
+{
+    float32x4 ExtentPixel; // width, height, ToneMap exposure (zero bypasses it), one for PBR Neutral else Reinhard
+};
+
+ConstantBuffer<ImageParameters> parameters;
+StructuredBuffer<float32x4> displayColors;
+
+struct VertexInput
+{
+    float32x2 PositionClip;
+};
+
+struct VertexOutput
+{
+    float32x4 PositionClip : ClipPosition;
+};
+
+static const uint32 CHANNEL_COUNT = 3;
+static const float32 SRGB_LINEAR_THRESHOLD = .0031308;
+static const float32 SRGB_POWER_SCALE = 1.055;
+static const float32 SRGB_GAMMA = 2.4;
+static const float32 SRGB_POWER_OFFSET = .055;
+static const float32 SRGB_LINEAR_SCALE = 12.92;
+
+[stage(vertex)]
+VertexOutput VertexMain(in VertexInput input)
+{
+    VertexOutput output = { .PositionClip = float32x4(input.PositionClip, 0.0, 1.0) };
+    return output;
+}
+
+[stage(fragment)]
+float32x4 FragmentMain(in VertexOutput input)
+{
+    float32x4 extentPixel = parameters.ExtentPixel;
+    uint32 pixel = uint32(input.PositionClip.y) * uint32(extentPixel.x) + uint32(input.PositionClip.x);
+    float32x4 color = displayColors[pixel];
+    if (color.w < 0.0)
+        return float32x4(1, 0, 1, 1);
+    float32x3 display = color.xyz;
+    if (extentPixel.z > 0.0 && extentPixel.w > 0.5)
+    {
+        display = MapSceneToDisplay(display, extentPixel.z, DISPLAY_CURVE_PBR_NEUTRAL);
+    }
+    else if (extentPixel.z > 0.0)
+    {
+        // Reinhard with a non-finite guard, then the sRGB encode.
+        float32x3 linear = display * extentPixel.z;
+        for (uint32 channel = 0; channel < CHANNEL_COUNT; ++channel)
+        {
+            float32 value = IsFiniteBits(linear[channel]) == true ? linear[channel] / (1.0 + linear[channel]) : 1.0;
+            display[channel] = value > SRGB_LINEAR_THRESHOLD
+                ? SRGB_POWER_SCALE * pow(value, 1.0 / SRGB_GAMMA) - SRGB_POWER_OFFSET
+                : value * SRGB_LINEAR_SCALE;
+        }
+    }
+    return float32x4(display, 1.0);
+}

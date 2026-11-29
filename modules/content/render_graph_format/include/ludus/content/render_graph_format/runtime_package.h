@@ -176,6 +176,10 @@ inline constexpr foundation::uint32 SHADER_TEXTURE_ACCESS_PACKAGE_VERSION = 46;
 inline constexpr foundation::uint32 SAMPLED_TEXTURES_PACKAGE_VERSION = 47;
 /// Adds one per-pass named shader texture clear mask after the sampled texture table.
 inline constexpr foundation::uint32 SHADER_TEXTURE_CLEAR_PACKAGE_VERSION = 48;
+/// Adds the vertex interface identity after the generation identity: the interface identity's digest of the same
+/// CPU-visible interface with no per-draw uniform schemas. The cooker writes it for packages with uniform values;
+/// earlier packages report their interface identity in its place.
+inline constexpr foundation::uint32 NAMED_UNIFORM_PACKAGE_VERSION = 49;
 /// First package carrying explicit OIDN denoising quality per ray pass.
 inline constexpr foundation::uint32 DENOISING_PACKAGE_VERSION = 16;
 /// First package carrying the renderer-owned bilinear image operation.
