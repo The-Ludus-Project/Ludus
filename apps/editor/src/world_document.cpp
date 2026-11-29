@@ -389,6 +389,16 @@ bool Value(const QJsonObject& p, const QJsonValue& value, QString& error)
     {
         valid = value.isString() && (value.toString().isEmpty() || Id(value.toString()));
     }
+    else if (type == GetWorldCoveragePropertyType())
+    {
+        WorldCoverage coverage;
+        QString detail;
+        if (ParseWorldCoverage(value, coverage, detail) == false)
+        {
+            return Fail(error, p.value(QStringLiteral("label")).toString() + QStringLiteral(": ") + detail);
+        }
+        valid = true;
+    }
     return valid || Fail(error,
                          QStringLiteral("%1: value does not match its type, choices or bounds.")
                              .arg(p.value(QStringLiteral("label")).toString()));
@@ -441,6 +451,11 @@ QJsonObject Defaults(const QJsonObject& component)
     for (const auto value : component.value(QStringLiteral("properties")).toArray())
     {
         const auto p = value.toObject();
+        // Coverage is optional: a new renderable leaves it absent until the author chooses one.
+        if (p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType())
+        {
+            continue;
+        }
         out.insert(p.value(QStringLiteral("id")).toString(), p.value(QStringLiteral("default")));
     }
     return out;
@@ -1173,7 +1188,11 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
                     const bool isNewProbeVolumeField = HasBuiltInSchema() == true &&
                                                        c.key() == GetGiProbeVolumeComponentId() &&
                                                        property == GetGiProbeLayoutKey();
-                    if (isNewAtmosphereField == true || isNewTerrainField == true || isNewProbeVolumeField == true ||
+                    // Coverage is optional; an absent value is opaque without per-draw values.
+                    const bool isOptionalCoverage =
+                        p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType();
+                    if (isOptionalCoverage == true || isNewAtmosphereField == true || isNewTerrainField == true ||
+                        isNewProbeVolumeField == true ||
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||
                           property == QStringLiteral("bakeAlwaysOn") || property == WORLD_RASTER_SHADOWS)))
