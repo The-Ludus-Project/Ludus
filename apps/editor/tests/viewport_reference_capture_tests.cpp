@@ -46,6 +46,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDialog>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
@@ -67,6 +68,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBrowser>
 #include <QThread>
 #include <QtEndian>
 
@@ -1479,6 +1481,77 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     measureOrNull->click();
     REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
     CHECK(statusOrNull->text().contains(QStringLiteral("Absorbed by mask 69.970%")) == true);
+}
+TEST_CASE("Diffraction tutorial measures bundled practice captures without changing project inputs",
+          "[editor][reference-power]")
+{
+    ReferenceCaptureWindow window(nullptr);
+    QWidget* powerOrNull = window.findChild<QWidget*>(QStringLiteral("referencePowerTab"));
+    REQUIRE(powerOrNull != nullptr);
+    QLineEdit* projectMaskOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
+    QPushButton* openTutorialOrNull =
+        powerOrNull->findChild<QPushButton*>(QStringLiteral("openReferenceDiffractionTutorial"));
+    REQUIRE(projectMaskOrNull != nullptr);
+    REQUIRE(openTutorialOrNull != nullptr);
+    const QString projectPath = QStringLiteral("my-project-mask.lurgcap");
+    projectMaskOrNull->setText(projectPath);
+    openTutorialOrNull->click();
+
+    QDialog* tutorialOrNull = powerOrNull->findChild<QDialog*>(QStringLiteral("referenceDiffractionTutorial"));
+    REQUIRE(tutorialOrNull != nullptr);
+    REQUIRE(tutorialOrNull->isVisible() == true);
+    QTextBrowser* guideOrNull = tutorialOrNull->findChild<QTextBrowser*>(QStringLiteral("referencePowerTutorialGuide"));
+    REQUIRE(guideOrNull != nullptr);
+    CHECK(guideOrNull->toPlainText().contains(QStringLiteral("Try the practice captures")) == true);
+    CHECK(tutorialOrNull->findChild<QPushButton*>(QStringLiteral("openReferenceDiffractionTutorial")) == nullptr);
+    QLineEdit* maskedOrNull = tutorialOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
+    QLineEdit* expectedOrNull = tutorialOrNull->findChild<QLineEdit*>(QStringLiteral("powerExpected"));
+    QDoubleSpinBox* predictionOrNull =
+        tutorialOrNull->findChild<QDoubleSpinBox*>(QStringLiteral("referencePowerPredictedFraction"));
+    QPushButton* measureOrNull = tutorialOrNull->findChild<QPushButton*>(QStringLiteral("measureReferencePower"));
+    QPushButton* patternOrNull =
+        tutorialOrNull->findChild<QPushButton*>(QStringLiteral("referencePowerPracticePattern"));
+    QLabel* statusOrNull = tutorialOrNull->findChild<QLabel*>(QStringLiteral("referencePowerStatus"));
+    CapturedImageView* heatmapOrNull =
+        tutorialOrNull->findChild<CapturedImageView*>(QStringLiteral("referencePowerImage"));
+    REQUIRE(maskedOrNull != nullptr);
+    REQUIRE(expectedOrNull != nullptr);
+    REQUIRE(predictionOrNull != nullptr);
+    REQUIRE(measureOrNull != nullptr);
+    REQUIRE(patternOrNull != nullptr);
+    REQUIRE(statusOrNull != nullptr);
+    REQUIRE(heatmapOrNull != nullptr);
+    CHECK(maskedOrNull->text() == QStringLiteral("practice-with-mask.lurgcap"));
+    CHECK(maskedOrNull->isReadOnly() == true);
+    CHECK(expectedOrNull->text().isEmpty() == true);
+
+    constexpr int32 WAIT_MILLISECONDS = 5000;
+    const auto ready = [measureOrNull]() { return measureOrNull->isEnabled(); };
+    REQUIRE(ready() == true);
+    measureOrNull->click();
+    REQUIRE(QTest::qWaitFor(ready, WAIT_MILLISECONDS));
+    CHECK(statusOrNull->text().startsWith(QStringLiteral("Within tolerance · Measured 50.000%")) == true);
+    CHECK(heatmapOrNull->GetImage().isNull() == true);
+
+    predictionOrNull->setValue(60);
+    measureOrNull->click();
+    REQUIRE(QTest::qWaitFor(ready, WAIT_MILLISECONDS));
+    CHECK(statusOrNull->text().startsWith(QStringLiteral("Outside tolerance · Measured 50.000%")) == true);
+
+    predictionOrNull->setValue(50);
+    patternOrNull->click();
+    CHECK(expectedOrNull->text() == QStringLiteral("practice-reference-pattern.lurgcap"));
+    measureOrNull->click();
+    REQUIRE(QTest::qWaitFor(ready, WAIT_MILLISECONDS));
+    CHECK(statusOrNull->text().startsWith(QStringLiteral("Within tolerance · Measured 50.000%")) == true);
+    const QImage& heatmap = heatmapOrNull->GetImage();
+    REQUIRE(heatmap.isNull() == false);
+    const QRgb left = heatmap.pixel(0, 0);
+    const QRgb right = heatmap.pixel(heatmap.width() - 1, 0);
+    CHECK(qRed(left) > qBlue(left));
+    CHECK(qBlue(right) > qRed(right));
+    tutorialOrNull->close();
+    CHECK(projectMaskOrNull->text() == projectPath);
 }
 #endif
 

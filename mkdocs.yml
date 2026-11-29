@@ -72,6 +72,7 @@ nav:
       - Current capabilities: wiki/getting-started/status.md
   - Guides:
       - Editor workspace: development/editor-workspace.md
+      - Measure diffraction power: examples/diffraction-power.md
       - Code editor: development/code-editor.md
       - Browser editor: wiki/guides/browser-editor.md
       - Build, run and debug: wiki/guides/build-and-debug.md

@@ -3696,6 +3696,10 @@ as it does reference captures. See the
 #### Inspect a diffraction power budget
 
 In the native **Reference capture** window, open **Diffraction power**.
+Choose **Tutorial and practice…** to follow the bundled guide and try the
+measurement on sample captures. The practice window keeps your measurement
+inputs separate and works offline. See [Measure diffraction power](../examples/diffraction-power.md).
+
 Use **Capture images** to render your graph's radiance output once with the mask
 in place and once with only the mask removed. Keep the source, camera, resolution
 and uniform Lambertian receiver fixed. The receiver must lie on the world XY

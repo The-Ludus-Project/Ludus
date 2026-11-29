@@ -2,6 +2,7 @@
 
 #include "design_tokens.h"
 #include "internal/captured_image_view.h"
+#include "internal/reference_power_practice.h"
 #include "internal/viewport_reference_capture.h"
 
 #include <ludus/content/render_graph_format/capture.h>
@@ -9,6 +10,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 
 #include <QComboBox>
+#include <QDialog>
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
@@ -21,6 +23,9 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSizePolicy>
+#include <QSplitter>
+#include <QTextBrowser>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 #include <QtEndian>
@@ -67,6 +72,9 @@ constexpr int32 BEAM_DECIMALS = 9;
 constexpr float64 MAXIMUM_SOURCE_POWER_WATTS = 1e9;
 constexpr int32 DIFFRACTION_FORM_MAXIMUM_WIDTH = 720;
 constexpr int32 DIFFRACTION_SETTING_LABEL_WIDTH = 192;
+constexpr int32 PRACTICE_GUIDE_WIDTH = 390;
+constexpr int32 PRACTICE_MEASUREMENT_WIDTH = 720;
+constexpr int32 PRACTICE_WINDOW_HEIGHT = 700;
 
 enum class PowerModel : uint8
 {
@@ -400,6 +408,8 @@ struct PowerRequest final
     float64 Tolerance = 0;
     usize Channel = 0;
     GaussianFixture Fixture;
+    // Keep the temporary captures available if the practice window closes during a measurement.
+    QSharedPointer<const ReferencePowerPractice> Practice;
 };
 
 struct PowerResult final
@@ -633,7 +643,11 @@ PowerResult ComputePower(const PowerRequest& request)
 }
 } // namespace
 
-ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOrNull)
+ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : ReferencePowerView(parentOrNull, {}) {}
+
+ReferencePowerView::ReferencePowerView(QWidget* parentOrNull,
+                                       const QSharedPointer<const ReferencePowerPractice>& practice)
+    : QWidget(parentOrNull)
 {
     setObjectName(QStringLiteral("referencePowerTab"));
     QScrollArea* scroll = new QScrollArea(this);
@@ -656,13 +670,17 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
     QVBoxLayout* setupLayout = new QVBoxLayout(setup);
     setupLayout->setContentsMargins(0, 0, 0, 0);
     setupLayout->setSpacing(design::SPACING_SMALL);
-    QLabel* purpose = new QLabel(
-        QStringLiteral("Check how much light passes a mask, such as a screen with a slit. In Capture images, use your "
-                       "render graph’s radiance output. Render with the mask, then remove only the mask and render "
-                       "again. Keep the same light source, camera and resolution. Fill both images with the same flat, "
-                       "matte receiver in the world XY plane. After each render finishes, use Save to write its "
-                       ".luhdr or .lurgcap file."),
-        setup);
+    const QString instructions =
+        practice.isNull() == true
+            ? QStringLiteral(
+                  "Check how much light passes a mask, such as a screen with a slit. In Capture images, use "
+                  "your render graph’s radiance output. Render with the mask, then remove only the mask and "
+                  "render again. Keep the same light source, camera and resolution. Fill both images with the "
+                  "same flat, matte receiver in the world XY plane. After each render finishes, use Save to "
+                  "write its .luhdr or .lurgcap file.")
+            : QStringLiteral("Use the prefilled practice captures with the steps in the guide. Try a different "
+                             "prediction and then use the practice reference pattern to reveal the heatmap.");
+    QLabel* purpose = new QLabel(instructions, setup);
     purpose->setWordWrap(true);
     setupLayout->addWidget(purpose);
     setupLayout->addSpacing(design::SPACING_SMALL);
@@ -674,7 +692,7 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
     captures->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     captures->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     measurementLayout->addLayout(captures);
-    const auto addCapture = [settings, captures](const QString& label, const QString& name) {
+    const auto addCapture = [settings, captures, &practice](const QString& label, const QString& name) {
         QWidget* picker = new QWidget(settings);
         picker->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         QHBoxLayout* row = new QHBoxLayout(picker);
@@ -683,11 +701,16 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
         QLineEdit* path = new QLineEdit(picker);
         path->setObjectName(name);
         path->setAccessibleName(label);
+        row->addWidget(path, 1);
+        captures->addRow(label, picker);
+        if (practice.isNull() == false)
+        {
+            path->setReadOnly(true);
+            return path;
+        }
         QPushButton* browse = new QPushButton(QStringLiteral("Browse…"), picker);
         browse->setAccessibleName(QStringLiteral("Browse for %1").arg(label));
-        row->addWidget(path, 1);
         row->addWidget(browse);
-        captures->addRow(label, picker);
         connect(browse, &QPushButton::clicked, picker, [picker, label, path]() {
             const QString selected =
                 QFileDialog::getOpenFileName(picker,
@@ -713,6 +736,18 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
     patternHelp->setWordWrap(true);
     patternHelp->setProperty("visualRole", QStringLiteral("secondary"));
     measurementLayout->addWidget(patternHelp);
+    if (practice.isNull() == false)
+    {
+        candidate->setText(practice->MaskedFile);
+        open->setText(practice->UnmaskedFile);
+        expected->setPlaceholderText(QStringLiteral("Add the practice reference pattern for a heatmap"));
+        QPushButton* usePattern = new QPushButton(QStringLiteral("Use practice reference pattern"), settings);
+        usePattern->setObjectName(QStringLiteral("referencePowerPracticePattern"));
+        measurementLayout->addWidget(usePattern, 0, Qt::AlignLeft);
+        connect(usePattern, &QPushButton::clicked, expected, [expected, practice]() {
+            expected->setText(practice->PatternFile);
+        });
+    }
 
     const auto addSetting = [settings, measurementLayout](const QString& name, QWidget* field, QLabel* help) {
         QHBoxLayout* row = new QHBoxLayout;
@@ -765,6 +800,7 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
         return field;
     };
     QDoubleSpinBox* fraction = makePercent(DEFAULT_EXPECTED_PERCENT);
+    fraction->setObjectName(QStringLiteral("referencePowerPredictedFraction"));
     QLabel* fractionHelp = new QLabel(QStringLiteral("Share of unmasked power expected to get through. A straight edge "
                                                      "through the centre of a symmetric beam gives 50%."),
                                       settings);
@@ -852,6 +888,7 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
     QPushButton* measure = new QPushButton(QStringLiteral("Measure diffraction power"), settings);
     measure->setObjectName(QStringLiteral("measureReferencePower"));
     measure->setProperty("visualRole", QStringLiteral("primary"));
+    measure->setDefault(practice.isNull() == false);
     QHBoxLayout* actions = new QHBoxLayout;
     actions->addWidget(measure);
     actions->addStretch(1);
@@ -864,6 +901,47 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
     status->setTextFormat(Qt::PlainText);
     status->setTextInteractionFlags(Qt::TextSelectableByMouse);
     setupLayout->addWidget(status);
+    if (practice.isNull() == true)
+    {
+        QPushButton* openTutorial = new QPushButton(QStringLiteral("Tutorial and practice…"), setup);
+        openTutorial->setObjectName(QStringLiteral("openReferenceDiffractionTutorial"));
+        setupLayout->insertWidget(1, openTutorial, 0, Qt::AlignLeft);
+        connect(openTutorial, &QPushButton::clicked, this, [this, status]() {
+            const QString name = QStringLiteral("referenceDiffractionTutorial");
+            QDialog* existingOrNull = findChild<QDialog*>(name, Qt::FindDirectChildrenOnly);
+            if (existingOrNull != nullptr)
+            {
+                existingOrNull->raise();
+                existingOrNull->activateWindow();
+                return;
+            }
+            const QSharedPointer<ReferencePowerPractice> files = QSharedPointer<ReferencePowerPractice>::create();
+            QString error;
+            if (PrepareReferencePowerPractice(*files, error) == false)
+            {
+                status->setText(error);
+                return;
+            }
+            QDialog* tutorial = new QDialog(this);
+            tutorial->setObjectName(name);
+            tutorial->setWindowTitle(QStringLiteral("Measure diffraction power · Tutorial and practice"));
+            tutorial->setAttribute(Qt::WA_DeleteOnClose);
+            QVBoxLayout* tutorialLayout = new QVBoxLayout(tutorial);
+            QSplitter* split = new QSplitter(tutorial);
+            split->setChildrenCollapsible(false);
+            QTextBrowser* guide = new QTextBrowser(split);
+            guide->setObjectName(QStringLiteral("referencePowerTutorialGuide"));
+            guide->setAccessibleName(QStringLiteral("Diffraction power tutorial"));
+            guide->setMarkdown(files->Guide);
+            ReferencePowerView* exercise = new ReferencePowerView(split, files);
+            split->addWidget(guide);
+            split->addWidget(exercise);
+            split->setSizes({PRACTICE_GUIDE_WIDTH, PRACTICE_MEASUREMENT_WIDTH});
+            tutorialLayout->addWidget(split);
+            tutorial->resize(PRACTICE_GUIDE_WIDTH + PRACTICE_MEASUREMENT_WIDTH, PRACTICE_WINDOW_HEIGHT);
+            tutorial->show();
+        });
+    }
     QWidget* output = new QWidget(content);
     QVBoxLayout* outputLayout = new QVBoxLayout(output);
     outputLayout->setContentsMargins(0, 0, 0, 0);
@@ -880,15 +958,23 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
     layout->addWidget(output, 1);
 
     QFutureWatcher<PowerResult>* watcher = new QFutureWatcher<PowerResult>(this);
-    connect(watcher, &QFutureWatcher<PowerResult>::finished, this, [watcher, settings, status, legend, image]() {
-        const PowerResult result = watcher->result();
-        status->setText(result.Message);
-        image->SetImage(result.Heatmap);
-        const bool hasHeatmap = result.Heatmap.isNull() == false;
-        image->setVisible(hasHeatmap);
-        legend->setVisible(hasHeatmap);
-        settings->setEnabled(true);
-    });
+    const bool isPractice = practice.isNull() == false;
+    connect(watcher,
+            &QFutureWatcher<PowerResult>::finished,
+            this,
+            [watcher, settings, status, legend, image, scroll, isPractice]() {
+                const PowerResult result = watcher->result();
+                status->setText(result.Message);
+                image->SetImage(result.Heatmap);
+                const bool hasHeatmap = result.Heatmap.isNull() == false;
+                image->setVisible(hasHeatmap);
+                legend->setVisible(hasHeatmap);
+                settings->setEnabled(true);
+                if (isPractice == true && hasHeatmap == true)
+                {
+                    QTimer::singleShot(0, image, [scroll, image]() { scroll->ensureWidgetVisible(image); });
+                }
+            });
     connect(image, &CapturedImageView::SaveReported, status, &QLabel::setText);
     const auto updateInputs = [candidate, open, measure, image, legend, status]() {
         image->SetImage({});
@@ -938,12 +1024,18 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
              slitWidth,
              slitHeight,
              slitSeparation,
-             emitted]() {
+             emitted,
+             practice]() {
+                const auto resolvePath = [&practice](const QLineEdit& input) {
+                    const QString path = input.text().trimmed();
+                    return practice.isNull() == false && path.isEmpty() == false ? practice->Directory.filePath(path)
+                                                                                 : path;
+                };
                 const PowerRequest request
                 {
-                    .Candidate = candidate->text().trimmed(),
-                    .Open = open->text().trimmed(),
-                    .Expected = expected->text().trimmed(),
+                    .Candidate = resolvePath(*candidate),
+                    .Open = resolvePath(*open),
+                    .Expected = resolvePath(*expected),
                     .ReceiverZWorld = receiverZ->value(),
                     .ExpectedFraction = fraction->value() / PERCENT_SCALE,
                     .Tolerance = tolerance->value() / PERCENT_SCALE,
@@ -958,6 +1050,7 @@ ReferencePowerView::ReferencePowerView(QWidget* parentOrNull) : QWidget(parentOr
                         .SlitSeparationMetres = slitSeparation->value(),
                         .EmittedWatts = emitted->value(),
                     },
+                    .Practice = practice,
                 };
                 updateInputs();
                 settings->setEnabled(false);
