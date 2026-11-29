@@ -1,6 +1,5 @@
 #pragma once
 
-#include "metal_compile_retry.h"
 #include "native_ray_metal.h"
 #include "profile.h"
 
@@ -395,21 +394,7 @@ struct MetalShaderPreparation final : NativePreparationTask
                 ConfigureMetalComputeMath(options);
             }
             NSError* errorOrNull = nil;
-            id<MTLLibrary> libraryOrNull = nil;
-            for (uint32 attempt = 0; attempt < internal::METAL_LIBRARY_COMPILE_ATTEMPTS && libraryOrNull == nil;
-                 ++attempt)
-            {
-                if (attempt > 0)
-                {
-                    if (internal::ShouldRetryMetalLibraryCompile(errorOrNull) == false)
-                    {
-                        break;
-                    }
-                    LUDUS_LOG_WARN(LOG_RHI, "Metal: the compiler service failed internally; compiling again");
-                    errorOrNull = nil;
-                }
-                libraryOrNull = [DeviceOrNull newLibraryWithSource:SourceOrNull options:options error:&errorOrNull];
-            }
+            id<MTLLibrary> libraryOrNull = CompileMetalLibrary(DeviceOrNull, SourceOrNull, options, &errorOrNull);
             ErrorOrNull = errorOrNull;
             id<MTLFunction> functionOrNull = [libraryOrNull newFunctionWithName:EntryOrNull];
             const MTLFunctionType expected = Shader.Info.Stage == ShaderStage::Vertex     ? MTLFunctionTypeVertex
@@ -524,10 +509,11 @@ RasterStatus MetalComputePreparation::Build() noexcept
             descriptor.maxCallStackDepth = LUDUS_METAL_RAY_MAX_CALL_DEPTH;
         }
         id<MTLComputePipelineState> pipelineOrNull =
-            [DeviceOrNull newComputePipelineStateWithDescriptor:descriptor
-                                                        options:BINDING_INFO | MTLPipelineOptionBufferTypeInfo
-                                                     reflection:&reflectionOrNull
-                                                          error:&errorOrNull];
+            CreateMetalComputePipeline(DeviceOrNull,
+                                       descriptor,
+                                       BINDING_INFO | MTLPipelineOptionBufferTypeInfo,
+                                       &reflectionOrNull,
+                                       &errorOrNull);
         ErrorOrNull = errorOrNull;
         const uint32 threads = info.WorkgroupSize[0] * info.WorkgroupSize[1] * info.WorkgroupSize[2];
         if (pipelineOrNull == nil || reflectionOrNull == nil ||
@@ -1026,10 +1012,11 @@ RasterStatus MetalRasterPreparation::Build() noexcept
         MTLRenderPipelineReflection* reflectionOrNull = nil;
         NSError* errorOrNull = nil;
         id<MTLRenderPipelineState> pipelineOrNull =
-            [DeviceOrNull newRenderPipelineStateWithDescriptor:descriptor
-                                                       options:BINDING_INFO | MTLPipelineOptionBufferTypeInfo
-                                                    reflection:&reflectionOrNull
-                                                         error:&errorOrNull];
+            CreateMetalRenderPipeline(DeviceOrNull,
+                                      descriptor,
+                                      BINDING_INFO | MTLPipelineOptionBufferTypeInfo,
+                                      &reflectionOrNull,
+                                      &errorOrNull);
         ErrorOrNull = errorOrNull;
         if (pipelineOrNull == nil || reflectionOrNull == nil ||
             RasterMetalBindings(reflectionOrNull.vertexBindings, Vertex.Info, info) == false ||

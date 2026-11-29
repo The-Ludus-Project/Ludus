@@ -911,17 +911,40 @@ bool IsParavirtualLibraryTrace(NSString* bundle, const rhi::AdapterInfo& adapter
 }
 } // namespace
 
-TEST_CASE("Metal retries a library compile only after an internal compiler failure", "[rhi][macos]")
+TEST_CASE("Metal retries a compiler step only after an internal compiler failure", "[rhi][macos]")
 {
     namespace internal = ludus::graphics::rhi::internal;
     NSError* internalFailure = [NSError errorWithDomain:@"CompilerError" code:MTLLibraryErrorInternal userInfo:nil];
     NSError* sourceError = [NSError errorWithDomain:MTLLibraryErrorDomain
                                                code:MTLLibraryErrorCompileFailure
                                            userInfo:nil];
-    CHECK(internal::ShouldRetryMetalLibraryCompile(internalFailure) == true);
-    CHECK(internal::ShouldRetryMetalLibraryCompile(sourceError) == false);
-    CHECK(internal::ShouldRetryMetalLibraryCompile(nil) == false);
-    CHECK(internal::METAL_LIBRARY_COMPILE_ATTEMPTS == 2);
+    CHECK(internal::ShouldRetryMetalCompile(internalFailure) == true);
+    CHECK(internal::ShouldRetryMetalCompile(sourceError) == false);
+    CHECK(internal::ShouldRetryMetalCompile(nil) == false);
+    CHECK(internal::METAL_COMPILE_ATTEMPTS == 2);
+
+    // Every library compile and pipeline-state creation shares RetryMetalCompile: an internal failure is
+    // attempted once more and reports the repeat; a source error is attempted once. Both return nil with the
+    // last attempt's error.
+    for (NSError* failure : {internalFailure, sourceError})
+    {
+        uint32 compiles = 0;
+        uint32 reports = 0;
+        NSError* errorOrNull = nil;
+        id<MTLComputePipelineState> pipelineOrNull = internal::RetryMetalCompile<id<MTLComputePipelineState>>(
+            [&](NSError** outError) -> id<MTLComputePipelineState> {
+                ++compiles;
+                *outError = failure;
+                return nil;
+            },
+            [&] { ++reports; },
+            &errorOrNull);
+        const bool isInternal = failure == internalFailure;
+        CHECK(pipelineOrNull == nil);
+        CHECK(errorOrNull == failure);
+        CHECK(compiles == (isInternal == true ? internal::METAL_COMPILE_ATTEMPTS : 1));
+        CHECK(reports == (isInternal == true ? internal::METAL_COMPILE_ATTEMPTS - 1 : 0));
+    }
 }
 
 TEST_CASE("G2 Metal capture requires startup enablement and never writes without it",
