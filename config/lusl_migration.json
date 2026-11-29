@@ -211,6 +211,10 @@
       "reason": "Manual G-buffer and view bindings and Slang libraries of the LUSL deferred resolve (L5d wave 2): renderer_mesh_lights.slang and renderer_atmosphere_surface.slang read the resolve's bindings as Slang globals, and the render-graph deferred program binds the fixed deferred_binding_slots.inc slots, which LUSL bindings, numbered in declaration order, cannot express until those libraries are ported"
     },
     {
+      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_image.slang",
+      "reason": "Differential oracle of the LUSL recipe renderer_gpu_preview_image (renderer_gpu_preview_image.lusl, L5d wave 2): the renderer GPU suites draw its pass-through, Reinhard and PBR Neutral modes with both programs on one device and require identical pixels"
+    },
+    {
       "path": "scripts/python/fixtures",
       "reason": "Legacy-format render-graph template fixtures that the template update and capture warmup tests read"
     },

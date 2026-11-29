@@ -1,4 +1,5 @@
 #include "baseline_renderer_flat.h"
+#include "baseline_renderer_gpu_preview_image.h"
 #include "baseline_renderer_output.h"
 #include "baseline_renderer_shadow.h"
 #include "l6_scene.h"
@@ -32,6 +33,7 @@
 #include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/lifetime.h>
+#include <ludus/graphics/rhi/raster.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
@@ -1733,5 +1735,204 @@ TEST_CASE("The LUSL output recipe renders its Slang original's pixels", "[render
     for (rr::RasterViewport& viewport : viewports)
     {
         viewport.Reset();
+    }
+}
+
+namespace
+{
+constexpr uint32 IMAGE_PARITY_WIDTH = 8;
+constexpr uint32 IMAGE_PARITY_HEIGHT = 4;
+constexpr usize IMAGE_PARITY_PIXELS = usize{IMAGE_PARITY_WIDTH} * IMAGE_PARITY_HEIGHT;
+constexpr usize IMAGE_PARITY_BYTES = IMAGE_PARITY_PIXELS * 4;
+using ImageParityPixels = StaticArray<uint8, IMAGE_PARITY_BYTES>;
+
+/// Poll `handle` until it leaves Pending; true when it became Ready.
+template <typename Handle>
+bool AwaitImageParity(rhi::DeviceHandle device, Handle handle)
+{
+    const uint64 start = time::NowTicks();
+    S status = rhi::GetStatus(device, handle);
+    while (status == S::Pending && time::NowTicks() - start < 10 * time::NANOSECONDS_PER_SECOND)
+    {
+        status = rhi::GetStatus(device, handle);
+    }
+    return status == S::Ready;
+}
+
+/// Draw the GPU preview's image pass with `vertex` and `fragment` over a fixed colour buffer, with the given
+/// parameters (width, height, ToneMap exposure, one for PBR Neutral), as the renderer binds it (gpu_preview_services.h,
+/// GPU_IMAGE_BINDINGS), and read the RGBA8 target back.
+ImageParityPixels DrawGpuPreviewImage(rhi::DeviceHandle device,
+                                      rhi::SurfaceHandle surface,
+                                      const rhi::RasterShaderDescription& vertex,
+                                      const rhi::RasterShaderDescription& fragment,
+                                      math::Vector4 parameters)
+{
+    // Radiance across the curves' ranges, a negative-alpha pixel the pass shows in magenta, and dark values below the
+    // sRGB linear segment.
+    StaticArray<math::Vector4, IMAGE_PARITY_PIXELS> colors{};
+    for (usize pixel = 0; pixel < IMAGE_PARITY_PIXELS; ++pixel)
+    {
+        const float32 step = static_cast<float32>(pixel);
+        colors[pixel] = {.0005F * step * step, .1F * step, 4 - .12F * step, 1};
+    }
+    colors[5].W = -1;
+    rhi::RasterShaderHandle vertexShader;
+    rhi::RasterShaderHandle fragmentShader;
+    REQUIRE(rhi::CreateRasterShader(device, vertex, vertexShader) != S::InvalidDescription);
+    REQUIRE(rhi::CreateRasterShader(device, fragment, fragmentShader) != S::InvalidDescription);
+    REQUIRE(AwaitImageParity(device, vertexShader) == true);
+    REQUIRE(AwaitImageParity(device, fragmentShader) == true);
+    const rhi::RasterBinding layoutBindings[]{
+        {0, rhi::RasterBindingKind::UniformBuffer, rhi::RasterVisibility::Fragment, sizeof(math::Vector4)},
+        {1, rhi::RasterBindingKind::StorageRead, rhi::RasterVisibility::Fragment, sizeof(math::Vector4)}};
+    rhi::BindingLayoutHandle layout;
+    REQUIRE(rhi::CreateBindingLayout(device, {layoutBindings, 2}, layout) != S::InvalidDescription);
+    REQUIRE(AwaitImageParity(device, layout) == true);
+    rhi::BufferHandle uniform;
+    rhi::BufferHandle colorBuffer;
+    REQUIRE(rhi::CreateBuffer(device,
+                              {rhi::BufferRole::Uniform, sizeof(parameters)},
+                              {reinterpret_cast<const uint8*>(&parameters), sizeof(parameters)},
+                              uniform) != S::InvalidDescription);
+    REQUIRE(rhi::CreateBuffer(device,
+                              {rhi::BufferRole::Storage, sizeof(colors)},
+                              {reinterpret_cast<const uint8*>(colors.GetData()), sizeof(colors)},
+                              colorBuffer) != S::InvalidDescription);
+    REQUIRE(AwaitImageParity(device, uniform) == true);
+    REQUIRE(AwaitImageParity(device, colorBuffer) == true);
+    const rhi::RasterBindingResource values[]{{0, uniform, 0, sizeof(math::Vector4)},
+                                              {1, colorBuffer, 0, sizeof(colors)}};
+    rhi::BindingSetHandle bindings;
+    REQUIRE(rhi::CreateBindingSet(device, layout, {values, 2}, bindings) != S::InvalidDescription);
+    REQUIRE(AwaitImageParity(device, bindings) == true);
+    const math::Vector2 quad[]{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    const uint32 indices[]{0, 1, 2, 0, 2, 3};
+    rhi::BufferHandle vertices;
+    rhi::BufferHandle indexBuffer;
+    REQUIRE(rhi::CreateBuffer(device,
+                              {rhi::BufferRole::Vertex, sizeof(quad)},
+                              {reinterpret_cast<const uint8*>(quad), sizeof(quad)},
+                              vertices) != S::InvalidDescription);
+    REQUIRE(rhi::CreateBuffer(device,
+                              {rhi::BufferRole::Index32, sizeof(indices)},
+                              {reinterpret_cast<const uint8*>(indices), sizeof(indices)},
+                              indexBuffer) != S::InvalidDescription);
+    REQUIRE(AwaitImageParity(device, vertices) == true);
+    REQUIRE(AwaitImageParity(device, indexBuffer) == true);
+    const rhi::RasterVertexStream streams[]{{sizeof(math::Vector2), false}};
+    const rhi::RasterVertexAttribute attributes[]{{0, 0, 0, rhi::RasterVertexFormat::Float2}};
+    rhi::RasterPipelineHandle pipeline;
+    REQUIRE(
+        rhi::CreateRasterPipeline(
+            device,
+            {vertexShader, fragmentShader, layout, streams, attributes, false, false, rhi::RasterTarget::Rgba8Unorm},
+            pipeline) != S::InvalidDescription);
+    REQUIRE(AwaitImageParity(device, pipeline) == true);
+    rhi::TextureHandle target;
+    REQUIRE(rhi::CreateTexture(device,
+                               {IMAGE_PARITY_WIDTH, IMAGE_PARITY_HEIGHT, rhi::RasterFormat::Rgba8Unorm, true},
+                               {},
+                               target) == S::Ready);
+    REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);
+    rhi::RasterPassDescription pass;
+    pass.Color = target;
+    const rhi::RasterVertexSlice slices[]{{vertices, 0, sizeof(quad)}};
+    rhi::RasterDraw draw;
+    draw.Pipeline = pipeline;
+    draw.Bindings = bindings;
+    draw.Vertices = {slices, 1};
+    draw.Indices = indexBuffer;
+    draw.IndexCount = 6;
+    draw.VertexCount = 4;
+    REQUIRE(rhi::BeginRasterPass(device, pass) == S::Ready);
+    REQUIRE(rhi::DrawIndexed(device, draw) == S::Ready);
+    rhi::SubmissionToken completion;
+    REQUIRE(rhi::EndFrame(device, completion) == S::Ready);
+    rhi::ReadbackTicket readback;
+    const S requested = rhi::RequestTextureReadback(device,
+                                                    target,
+                                                    {0, 0, 0, IMAGE_PARITY_WIDTH, IMAGE_PARITY_HEIGHT},
+                                                    usize{IMAGE_PARITY_WIDTH} * 4,
+                                                    readback);
+    REQUIRE((requested == S::Ready || requested == S::Pending));
+    REQUIRE(AwaitImageParity(device, completion) == true);
+    REQUIRE(AwaitImageParity(device, readback) == true);
+    ImageParityPixels pixels{};
+    REQUIRE(rhi::CopyReadback(device, readback, pixels.GetData(), pixels.GetSize()) == S::Ready);
+    static_cast<void>(rhi::Release(device, readback));
+    static_cast<void>(rhi::Destroy(device, uniform));
+    static_cast<void>(rhi::Destroy(device, colorBuffer));
+    static_cast<void>(rhi::Destroy(device, vertices));
+    static_cast<void>(rhi::Destroy(device, indexBuffer));
+    static_cast<void>(rhi::Destroy(device, target));
+    static_cast<void>(rhi::Destroy(device, pipeline));
+    static_cast<void>(rhi::Destroy(device, bindings));
+    static_cast<void>(rhi::Destroy(device, layout));
+    static_cast<void>(rhi::Destroy(device, fragmentShader));
+    static_cast<void>(rhi::Destroy(device, vertexShader));
+    return pixels;
+}
+} // namespace
+
+TEST_CASE("The LUSL GPU preview image recipe renders its Slang original's pixels", "[renderer][gpu][gpu-preview][lusl]")
+{
+    // LUSL L5d wave 2: the image pass of renderer_gpu_preview_image.lusl and of its Slang original
+    // (shaders/renderer_gpu_preview_image.slang) on one device, in each of its three display modes; every byte must
+    // match. The colours stay finite: the original's isfinite guard may fold away under Metal's fast math, where the
+    // port tests the bits (IsFiniteBits).
+    rhi::Shutdown();
+    struct Guard
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    rhi::DeviceDescription description;
+    description.Required.PortableRaster = true;
+    const rhi::DeviceStatus started = rhi::CreateDevice({},
+                                                        { .Width = IMAGE_PARITY_WIDTH, .Height = IMAGE_PARITY_HEIGHT },
+                                                        description,
+                                                        device,
+                                                        surface);
+#if defined(LUDUS_TEST_METAL)
+    if (started != rhi::DeviceStatus::Ready && rhi::GetStartup().Error == rhi::StartupError::AdapterUnavailable)
+    {
+        SKIP("No Metal adapter");
+    }
+#endif
+    REQUIRE(started == rhi::DeviceStatus::Ready);
+    constexpr float32 EXPOSURE = 1.3F;
+    const math::Vector4 modes[]{{IMAGE_PARITY_WIDTH, IMAGE_PARITY_HEIGHT, 0, 0},
+                                {IMAGE_PARITY_WIDTH, IMAGE_PARITY_HEIGHT, EXPOSURE, 0},
+                                {IMAGE_PARITY_WIDTH, IMAGE_PARITY_HEIGHT, EXPOSURE, 1}};
+    ImageParityPixels previous{};
+    for (usize mode = 0; mode < 3; ++mode)
+    {
+        CAPTURE(mode);
+        const ImageParityPixels lusl = DrawGpuPreviewImage(device,
+                                                           surface,
+                                                           shaders::renderer_gpu_preview_image::Vertex(),
+                                                           shaders::renderer_gpu_preview_image::Fragment(),
+                                                           modes[mode]);
+        const ImageParityPixels slang = DrawGpuPreviewImage(device,
+                                                            surface,
+                                                            shaders::baseline_renderer_gpu_preview_image::Vertex(),
+                                                            shaders::baseline_renderer_gpu_preview_image::Fragment(),
+                                                            modes[mode]);
+        CHECK(std::memcmp(lusl.GetData(), slang.GetData(), IMAGE_PARITY_BYTES) == 0);
+        // Equality is not vacuous: the invalid pixel shows magenta, and each mode changes the image.
+        const usize invalid = usize{5} * 4;
+        CHECK(lusl[invalid] == 255);
+        CHECK(lusl[invalid + 1] == 0);
+        CHECK(lusl[invalid + 2] == 255);
+        if (mode > 0)
+        {
+            CHECK(std::memcmp(lusl.GetData(), previous.GetData(), IMAGE_PARITY_BYTES) != 0);
+        }
+        previous = lusl;
     }
 }

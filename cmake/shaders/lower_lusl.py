@@ -33,6 +33,9 @@ LANGUAGE_FILES = ('.lusl', '.luslh')
 GLSL_ES_MACRO = 'LUDUS_GLSL_ES'
 DXIL_MACRO = 'LUDUS_DXIL'
 TARGET_MACROS = (GLSL_ES_MACRO, DXIL_MACRO)
+# The longest path Windows opens without the long-path prefix: MAX_PATH (260) less its terminating NUL. Slang
+# joins an include to its including file's directory without normalizing it, so the joined length counts.
+WINDOWS_PATH_LIMIT = 259
 IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z0-9_.]*\Z')
 MACRO_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\Z')
 
@@ -100,10 +103,14 @@ def remap_slang_includes(generated, files, output_directory):
     def remap(match):
         physical = files[posixpath.normpath(match[1])]
         try:
-            relative = os.path.relpath(physical, output_directory)
+            relative = Path(os.path.relpath(physical, output_directory)).as_posix()
         except ValueError:  # Windows paths on different drives.
             relative = physical.as_posix()
-        return f'#include "{Path(relative).as_posix()}"'
+        # A deep build directory joined with a long climb back to the source can pass the Windows limit even though
+        # both the directory and the file are short; the file's own path is then the shorter spelling.
+        if len(output_directory.as_posix()) + len('/') + len(relative) > WINDOWS_PATH_LIMIT:
+            relative = physical.as_posix()
+        return f'#include "{relative}"'
 
     return re.sub(r'^#include "([^"\n]+)"$', remap, generated, flags=re.MULTILINE)
 
