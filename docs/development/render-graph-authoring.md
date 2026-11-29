@@ -9030,6 +9030,20 @@ installed composite recipes:
    generation, its pixels and output revision are unchanged. A newer `Stage`
    supersedes an unactivated candidate.
 
+A host that fills per-draw uniform values by field name, rather than through its
+compiled `UNIFORM_VALUE_*` offsets, can also admit generations whose uniform
+schemas differ from its own. Headers export `VERTEX_INTERFACE_IDENTITY`, the same
+digest without the uniform schemas. After `Initialize`, pass it to
+`RenderGraphActivation::AdmitNamedUniforms`. `Stage` then accepts a package whose
+interface identity differs when its `RenderGraphPackage::GetVertexInterfaceIdentity`
+matches; any vertex or instance difference still returns `RestartRequired`. Packages
+with uniform values carry that identity from runtime package version 49. Earlier
+packages report their whole interface identity in its place, so recook them before a
+by-name host admits their uniforms. The host reads each field's value offset from
+the `uniforms` list of the resource names file (see the
+[texture viewer's resource names](#texture-viewer)) and supplies exactly
+`UniformValueCount` values for every drawn item, as `RenderGraph::Update` requires.
+
 Export consumers of the active generation must finish before a `Poll` that may
 activate, as before `Render`/`Reset`. The replaced graph's GPU uses retire through
 RHI completion; unloading game code is a separate GameHost obligation and never
@@ -10703,7 +10717,11 @@ With **Live Preview**, the selection is kept by name:
 cooking writes `<name>.lurgrt.resources.json` beside it. The file holds the
 generation identity, each resource's expanded ID, type, format and extent in
 record order, the expanded operations with their attachments, and the camera
-targets.
+targets. Its `uniforms` list names each per-draw uniform schema and field in
+logical value order, with `value_offset` and `components`, and
+`vertex_interface_identity` repeats the package's vertex interface identity. A host
+that fills `RenderGraphItem::Uniforms` by name reads them after it checks the
+file's `runtime_sha256` against the package bytes.
 
 - The editor uses the file only when its generation and every record's extent and
   kind match the package.
