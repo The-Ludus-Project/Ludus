@@ -2,7 +2,10 @@
 // With no arguments it captures the cube World's Main/output export as capture.png. Otherwise:
 //   raster_capture <world.json> <package.lurgrt> <export id> <png> [<export id> <png>]...
 // Every input is read from the working directory, and each PNG holds the export's raw RGBA8 bytes,
-// so a label export keeps the identity it stores in alpha.
+// so a label export keeps the identity it stores in alpha. A renderable's optional "coverage" makes it a
+// masked item and supplies the per-draw uniform values the package reads, matched by field name against
+// the cooker's names file as the Editor does
+// (docs/development/editor-workspace.md#masked-coverage-and-per-draw-values).
 #include "renderer_composite.h"
 
 #include <ludus/foundation/math/projection.hpp>
@@ -84,8 +87,93 @@ struct World final
     QVector<math::Vector3> Positions;
     QVector<uint32> Indices;
     QVector<renderer::RenderGraphItem> Items;
+    /// Each item's authored coverage "values" object; empty without coverage.
+    QVector<QJsonObject> CoverageValues;
+    /// Every item's packed per-draw values, which Items[i].Uniforms borrows.
+    QVector<float32> Uniforms;
     renderer::ViewDescription Camera;
 };
+
+/// One per-draw uniform field the names file lists, in logical value order.
+struct UniformField final
+{
+    QString Schema;
+    QString Id;
+    int32 Offset = 0;
+    int32 Components = 0;
+};
+
+// Fill every item's per-draw values by field name: "Field" when one schema declares the ID, otherwise
+// "Schema.Field". A missing value or a wrong component count names the item and field.
+bool PackUniforms(const QString& namesPath, uint32 valueCount, World& inoutWorld)
+{
+    QVector<UniformField> fields;
+    int32 nextOffset = 0;
+    for (const QJsonValue schema : QJsonDocument::fromJson(ReadFile(namesPath)).object()["uniforms"].toArray())
+    {
+        for (const QJsonValue field : schema["fields"].toArray())
+        {
+            fields.append({schema["schema"].toString(),
+                           field["id"].toString(),
+                           field["value_offset"].toInt(-1),
+                           field["components"].toInt()});
+            if (fields.last().Offset != nextOffset)
+            {
+                qCritical() << namesPath << "lists uniform fields out of value order";
+                return false;
+            }
+            nextOffset += fields.last().Components;
+        }
+    }
+    if (static_cast<uint32>(nextOffset) != valueCount)
+    {
+        qCritical() << namesPath << "names" << nextOffset << "per-draw values, but the package reads" << valueCount;
+        return false;
+    }
+    inoutWorld.Uniforms.fill(0, inoutWorld.Items.size() * static_cast<qsizetype>(valueCount));
+    for (qsizetype item = 0; item < inoutWorld.Items.size() && valueCount != 0; ++item)
+    {
+        for (const UniformField& field : fields)
+        {
+            qsizetype sameIds = 0;
+            for (const UniformField& other : fields)
+            {
+                sameIds += other.Id == field.Id ? 1 : 0;
+            }
+            const QJsonObject& values = inoutWorld.CoverageValues[item];
+            const QString qualified = field.Schema + '.' + field.Id;
+            QJsonValue value = values[qualified];
+            if (value.isUndefined() == true && sameIds == 1)
+            {
+                value = values[field.Id];
+            }
+            const QJsonArray components = value.isArray() == true ? value.toArray() : QJsonArray{value};
+            if (components.size() != field.Components)
+            {
+                qCritical() << "Renderable" << item << "has no" << field.Components << "component value for"
+                            << qualified << "which the package reads";
+                return false;
+            }
+            for (int32 component = 0; component < field.Components; ++component)
+            {
+                if (components[component].isDouble() == false)
+                {
+                    qCritical() << "Renderable" << item << "value" << qualified << "is not a number";
+                    return false;
+                }
+                inoutWorld.Uniforms[item * static_cast<qsizetype>(valueCount) + field.Offset + component] =
+                    static_cast<float32>(components[component].toDouble());
+            }
+        }
+    }
+    // Publish the views after every write, so none points into reallocated storage.
+    for (qsizetype item = 0; item < inoutWorld.Items.size() && valueCount != 0; ++item)
+    {
+        inoutWorld.Items[item].Uniforms = {inoutWorld.Uniforms.constData() + item * static_cast<qsizetype>(valueCount),
+                                           valueCount};
+    }
+    return true;
+}
 
 bool ReadTranslation(const QJsonObject& transform, math::Vector3& outPosition)
 {
@@ -198,7 +286,16 @@ bool LoadWorld(const QString& path, uint32 width, uint32 height, World& outWorld
                                    static_cast<float32>(surface["g"].toDouble()),
                                    static_cast<float32>(surface["b"].toDouble()),
                                    1};
+            const QJsonObject coverage = surface["coverage"].toObject();
+            const QString mode = coverage["mode"].toString();
+            if (surface.contains("coverage") == true && mode != "opaque" && mode != "masked")
+            {
+                return false;
+            }
+            item.Coverage =
+                mode == "masked" ? renderer::RenderGraphMaterial::Masked : renderer::RenderGraphMaterial::Opaque;
             outWorld.Items.append(item);
+            outWorld.CoverageValues.append(coverage["values"].toObject());
         }
         else if (components.contains("camera") == true && hasCamera == false)
         {
@@ -246,7 +343,8 @@ bool WaitFor(rhi::DeviceHandle device, const char* name, Operation operation)
     return false;
 }
 
-// Every pass must be a static raster ColorAndDepth draw, and each request must name one's colour.
+// Every pass must be an opaque or masked static raster colour draw, or a resolve of the visibility buffer one
+// leaves; each request must name a pass's colour.
 bool ResolveExports(const QByteArray& bytes,
                     const QString& packagePath,
                     const renderer::RenderGraphPlan& plan,
@@ -254,9 +352,11 @@ bool ResolveExports(const QByteArray& bytes,
 {
     for (usize pass = 0; pass < plan.Passes.GetSize(); ++pass)
     {
-        if (format::GetTechniqueFamily(plan.Passes[pass].Program) != format::Technique::ColorAndDepth)
+        const format::Technique family = format::GetTechniqueFamily(plan.Passes[pass].Program);
+        if (family != format::Technique::ColorAndDepth && family != format::Technique::MaskedColorAndDepth &&
+            plan.Passes[pass].Visibility == format::ABSENT)
         {
-            qCritical() << "Pass" << pass << "is not a static raster colour pass";
+            qCritical() << "Pass" << pass << "is neither a static raster colour pass nor a visibility resolve";
             return false;
         }
     }
@@ -351,6 +451,10 @@ bool Capture(rhi::DeviceHandle device,
     if (LoadWorld(worldPath, target.Width, target.Height, world) == false)
     {
         qCritical() << "Could not load the saved translation-only cubes and orthographic camera of" << worldPath;
+        return false;
+    }
+    if (PackUniforms(packagePath + ".resources.json", plan.Description.UniformValueCount, world) == false)
+    {
         return false;
     }
     renderer::RenderGraph graph;

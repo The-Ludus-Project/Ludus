@@ -4072,6 +4072,41 @@ one on all 448 labelled pixels. The `labels/` folder of the
 JSON. It also has label views that draw labels 1 and 2 in orange and cyan,
 plus HTML heatmaps for each phase, with the swap's failing `swap-label.html`.
 
+#### Masked producer baseline
+
+The job also runs a masked visibility producer and its resolve from a saved
+World. The setup:
+
+- `masked.world.json` places the label baseline's two cubes. The near cube's
+  renderable `coverage` is `masked` with `Threshold` 0.5. The rear cube is
+  `opaque`; its `Threshold` is 0, because the graph reads the value for every
+  drawn item.
+- The job opts the copied starter schema and descriptor in to `coverage`, as a
+  project does ([masked coverage](#masked-coverage-and-per-draw-values)).
+- The graph in `tests/sdk_consumer/raster_baseline/masked` draws an opaque
+  producer, then a masked producer that discards fragments left of the
+  threshold in mesh space. `Main/labels` exports the visibility buffer they
+  leave. `Main/resolved` exports a resolve that colours each pixel by its
+  visible renderable: red, green or blue for none.
+- Both hosts fill `Mask.Threshold` by name from the package's names file. The
+  installed-SDK app captures the exports with
+  `raster_capture masked.world.json masked.lurgrt Main/labels labels.png Main/resolved resolved.png`.
+
+`labels.py` predicts the masked coverage too: a masked cube covers a pixel only
+where its mesh-space X is at least its threshold, and the boundary falls between
+pixel centres. The near cube keeps its right quarter, 64 pixels. In its discarded
+part the rear cube shows through, 224 rear pixels in all. The phases:
+
+- **First and repeat:** two fresh runs must match the prediction exactly.
+- **Threshold edit:** the threshold rises to 0.75, so the near cube gives up two
+  more columns. Exactly 32 labels change.
+- **Negative control:** the near cube becomes opaque. Its captures must match the
+  opaque prediction, and `opaque-against-masked-resolved.html` must fail the
+  saved one.
+
+The `masked/` folder of the artifact holds the World of each phase, the
+coverage-enabled schema, the PNGs, the per-capture label JSON and the heatmaps.
+
 ## S4 scene authoring
 
 World owns the world-demo adapter as well as 3D scene placement. Its sample

@@ -1656,6 +1656,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${editor_label_baseline_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_label_baseline
             MANIFEST "${editor_label_baseline_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        # The saved World masked baseline's package: an opaque and a masked visibility producer, their labels export
+        # and an instance-coloured resolve. The Linux CI raster baseline copies it beside the relocated SDK app.
+        set(editor_masked_baseline_staged "${CMAKE_CURRENT_BINARY_DIR}/masked-baseline-inputs")
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/raster_baseline/masked"
+            "${editor_masked_baseline_staged}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_masked_baseline
+            MANIFEST "${editor_masked_baseline_staged}/main.lushader.json" RUNTIME_PACKAGE)
         # A graph whose masked techniques read the per-draw Mask.Threshold value, for World coverage and its repair.
         set(editor_masked_visibility_staged "${CMAKE_CURRENT_BINARY_DIR}/masked-visibility-inputs")
         ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/masked_visibility"
