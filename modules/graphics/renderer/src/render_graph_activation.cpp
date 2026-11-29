@@ -238,6 +238,7 @@ struct RenderGraphPackage::State final
     StaticArray<usize, format::STAGE_ROLE_COUNT> BindingCounts{};
     StaticArray<uint8, format::IDENTITY_BYTES> InterfaceIdentity{};
     StaticArray<uint8, format::IDENTITY_BYTES> GenerationIdentity{};
+    StaticArray<uint8, format::IDENTITY_BYTES> VertexInterfaceIdentity{};
     StaticArray<rhi::RasterShaderInput, format::VISIBILITY_INPUT_COUNT> Inputs{};
     StaticArray<StaticArray<StageView, format::SHADER_TARGET_COUNT>, format::STAGE_ROLE_COUNT> Stages{};
     RenderGraphPackageStatus DecodeRecords(ByteReader& inoutReader) noexcept;
@@ -1096,7 +1097,7 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     const uint32 magic = reader.ReadWord();
     const uint32 version = reader.ReadWord();
     if (magic != expectedMagic ||
-        (version != format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION &&
+        (version != format::NAMED_UNIFORM_PACKAGE_VERSION && version != format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION &&
          version != format::SAMPLED_TEXTURES_PACKAGE_VERSION &&
          version != format::SHADER_TEXTURE_ACCESS_PACKAGE_VERSION && version != format::RECORD_READER_PACKAGE_VERSION &&
          version != format::NATIVE_GRAPH_RECORD_PACKAGE_VERSION && version != format::IMAGE_LAUNCH_PACKAGE_VERSION &&
@@ -1184,6 +1185,9 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     }
     const std::span<const uint8> interfaceIdentity = reader.ReadIdentity();
     const std::span<const uint8> generationIdentity = reader.ReadIdentity();
+    // Earlier packages name no separate vertex interface; theirs is the whole interface.
+    const std::span<const uint8> vertexIdentity =
+        version >= format::NAMED_UNIFORM_PACKAGE_VERSION ? reader.ReadIdentity() : interfaceIdentity;
     if (reader.IsOk() == false)
     {
         return RenderGraphPackageStatus::Malformed;
@@ -1192,6 +1196,7 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     {
         candidate->InterfaceIdentity[i] = interfaceIdentity[i];
         candidate->GenerationIdentity[i] = generationIdentity[i];
+        candidate->VertexInterfaceIdentity[i] = vertexIdentity[i];
     }
     RenderGraphPackageStatus status = candidate->DecodeRecords(reader);
     if (status != RenderGraphPackageStatus::Ready)
@@ -1858,6 +1863,12 @@ BorrowedView<const uint8> RenderGraphPackage::GetInterfaceIdentity() const noexc
                ? BorrowedView<const uint8>{}
                : BorrowedView<const uint8>{mState->InterfaceIdentity.GetData(), format::IDENTITY_BYTES};
 }
+BorrowedView<const uint8> RenderGraphPackage::GetVertexInterfaceIdentity() const noexcept
+{
+    return mState.Get() == nullptr
+               ? BorrowedView<const uint8>{}
+               : BorrowedView<const uint8>{mState->VertexInterfaceIdentity.GetData(), format::IDENTITY_BYTES};
+}
 BorrowedView<const uint8> RenderGraphPackage::GetGenerationIdentity() const noexcept
 {
     return mState.Get() == nullptr
@@ -1983,6 +1994,9 @@ struct RenderGraphActivation::State final
 {
     rhi::DeviceHandle Device{};
     StaticArray<uint8, format::IDENTITY_BYTES> Interface{};
+    /// Host vertex interface identity of a host that fills per-draw uniforms by name; see AdmitNamedUniforms.
+    StaticArray<uint8, format::IDENTITY_BYTES> VertexInterface{};
+    bool CanAdmitNamedUniforms = false;
     rhi::RasterShaderDescription CompositeVertex{};
     rhi::RasterShaderDescription CompositeFragment{};
     /// Shared by every generation under ExactPool. Declared before the generations,
@@ -2067,6 +2081,23 @@ Status RenderGraphActivation::Initialize(rhi::DeviceHandle device,
     mState.Swap(candidate);
     return Status::Ready;
 }
+Status RenderGraphActivation::AdmitNamedUniforms(BorrowedView<const uint8> vertexIdentity) noexcept
+{
+    if (mState.Get() == nullptr)
+    {
+        return Status::InvalidState;
+    }
+    if (vertexIdentity.IsValid() == false || vertexIdentity.GetSize() != format::IDENTITY_BYTES)
+    {
+        return Status::InvalidDescription;
+    }
+    for (usize i = 0; i < format::IDENTITY_BYTES; ++i)
+    {
+        mState->VertexInterface[i] = vertexIdentity[i];
+    }
+    mState->CanAdmitNamedUniforms = true;
+    return Status::Ready;
+}
 Status RenderGraphActivation::Stage(core::UniquePtr<RenderGraphPackage> package,
                                     const LightTransformerModelDescription* modelOrNull) noexcept
 {
@@ -2092,7 +2123,10 @@ Status RenderGraphActivation::Stage(core::UniquePtr<RenderGraphPackage> package,
             ? RenderGraphRenderer::HardwareRayTracing
             : (UsesRayTracing(package->GetPlan()) == true ? RenderGraphRenderer::ComputeRayTracing
                                                           : RenderGraphRenderer::Raster);
-    if (AreIdentitiesEqual(package->GetInterfaceIdentity(), state.Interface) == false)
+    const bool isAdmittedByName =
+        state.CanAdmitNamedUniforms == true &&
+        AreIdentitiesEqual(package->GetVertexInterfaceIdentity(), state.VertexInterface) == true;
+    if (AreIdentitiesEqual(package->GetInterfaceIdentity(), state.Interface) == false && isAdmittedByName == false)
     {
         state.Report.Candidate = RenderGraphCandidateState::RestartRequired;
         state.Report.LastFailure = Status::Unsupported;

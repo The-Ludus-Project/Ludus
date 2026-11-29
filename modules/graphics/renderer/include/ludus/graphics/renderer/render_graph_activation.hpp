@@ -89,6 +89,10 @@ public:
     [[nodiscard]] foundation::BorrowedView<const foundation::uint8> GetInterfaceIdentity() const noexcept;
     /// Immutable RG1 generation identity this runtime package was cooked from; empty when not loaded.
     [[nodiscard]] foundation::BorrowedView<const foundation::uint8> GetGenerationIdentity() const noexcept;
+    /// SHA-256 of the same CPU-visible interface without per-draw uniform schemas; empty when not loaded.
+    /// Equals GetInterfaceIdentity for a package without uniform values and for any package cooked before
+    /// content::render_graph_format::NAMED_UNIFORM_PACKAGE_VERSION.
+    [[nodiscard]] foundation::BorrowedView<const foundation::uint8> GetVertexInterfaceIdentity() const noexcept;
     /// Release the generation. Any RenderGraph initialized from it must have reached Ready first.
     void Reset() noexcept;
 
@@ -210,10 +214,19 @@ public:
                const rhi::RasterShaderDescription& compositeVertex,
                const rhi::RasterShaderDescription& compositeFragment,
                RenderGraphAllocation allocation = RenderGraphAllocation::ExactPool) noexcept;
+    /// Also admit generations whose per-draw uniform schemas differ from the host's, for a host that fills
+    /// RenderGraphItem::Uniforms by field name from each generation's names sidecar rather than from compiled
+    /// UNIFORM_VALUE_* offsets. Stage then accepts a package whose interface identity differs when its
+    /// RenderGraphPackage::GetVertexInterfaceIdentity equals vertexIdentity; any other difference still requires a
+    /// restart. RenderGraph::Update still rejects items without exactly UniformValueCount values.
+    /// @param vertexIdentity IDENTITY_BYTES VERTEX_INTERFACE_IDENTITY digest from the host's generated header; copied.
+    /// @return InvalidState before Initialize; InvalidDescription for a wrong identity width; otherwise Ready.
+    [[nodiscard]] rhi::RasterStatus
+    AdmitNamedUniforms(foundation::BorrowedView<const foundation::uint8> vertexIdentity) noexcept;
     /// Take ownership of a decoded package and begin preparing it as the candidate.
     /// Native shader/driver pipeline work is queued; owner-thread calls never wait
     /// for it. Queue admission/allocation may fail, preserving the active graph.
-    /// An earlier unactivated candidate is discarded. A CPU interface mismatch
+    /// An earlier unactivated candidate is discarded. A CPU interface mismatch (see AdmitNamedUniforms)
     /// returns Unsupported with RestartRequired; setup failure returns its status
     /// with Failed. Neither changes the active generation. Pending/Ready is accepted.
     /// A diagnostic ray path capture package (RenderGraphPackage::IsRayPathCapture) or a frame capture profile

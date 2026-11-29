@@ -453,6 +453,8 @@ RECORD_READER_PACKAGE_VERSION = 45
 SHADER_TEXTURE_ACCESS_PACKAGE_VERSION = 46
 SAMPLED_TEXTURES_PACKAGE_VERSION = 47
 SHADER_TEXTURE_CLEAR_PACKAGE_VERSION = 48
+# Version 49 appends the vertex interface identity for packages with per-draw uniform values.
+NAMED_UNIFORM_PACKAGE_VERSION = 49
 RAY_STAGE_PROGRAMS = ('RayTracing', 'NativeRayStages', 'RecordReadCompute')
 # render_graph_format::DisplayCurve codes, by index; zero (Reinhard) also marks a pass without a ToneMap.
 DISPLAY_CURVE_CODES = ('Reinhard', 'PbrNeutral')
@@ -793,7 +795,10 @@ def _runtime_contents(path, configuration):
             'storage_buffers': storage_buffers, 'uniform_interface': uniform_interface,
             'native_record_stride': next(iter(record_strides), 0),
             'record_reader_mask': reader_mask,
-            'interface_identity': build.identity(interface), 'generation': path.name}
+            'interface_identity': build.identity(interface),
+            # The same interface without uniform schemas, for hosts that fill uniform values by name.
+            'vertex_interface_identity': build.identity({**interface, 'uniform_schemas': []}),
+            'generation': path.name}
 
 
 def _routed_recipe_keys(package, configuration, selected_techniques, ray_recipes, roles):
@@ -947,6 +952,13 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
               'inline constexpr foundation::StaticArray<foundation::uint8, format::IDENTITY_BYTES> INTERFACE_IDENTITY', '{', '    {',
               '        ' + ', '.join(hex(b) for b in identity[:16]) + ',',
               '        ' + ', '.join(hex(b) for b in identity[16:]) + ',', '    },', '};']
+    vertex_identity = bytes.fromhex(contents.get('vertex_interface_identity', contents['interface_identity']))
+    lines += ['/// SHA-256 of the same interface without per-draw uniform schemas. A host that fills uniform values by',
+              '/// name passes it to RenderGraphActivation::AdmitNamedUniforms to admit generations whose uniforms differ.',
+              'inline constexpr foundation::StaticArray<foundation::uint8, format::IDENTITY_BYTES> VERTEX_INTERFACE_IDENTITY',
+              '{', '    {',
+              '        ' + ', '.join(hex(b) for b in vertex_identity[:16]) + ',',
+              '        ' + ', '.join(hex(b) for b in vertex_identity[16:]) + ',', '    },', '};']
     artifact_labels = {}
     for key, item in sorted(contents['artifacts'].items(), key=lambda x: x[1]['ordinal']):
         ordinal = item['ordinal']
@@ -1111,7 +1123,8 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
     has_shader_texture_access = has_named_textures or any(p.get('HasStorageTexture') for p in contents['passes'])
     has_additional_sampled = any(p.get('AdditionalSampledTextures') for p in contents['passes'])
     has_shader_texture_clear = any(p.get('ShaderTextureClearMask') for p in contents['passes'])
-    version = (SHADER_TEXTURE_CLEAR_PACKAGE_VERSION if has_shader_texture_clear else
+    version = (NAMED_UNIFORM_PACKAGE_VERSION if contents['uniform_values'] else
+               SHADER_TEXTURE_CLEAR_PACKAGE_VERSION if has_shader_texture_clear else
                SAMPLED_TEXTURES_PACKAGE_VERSION if has_additional_sampled else
                SHADER_TEXTURE_ACCESS_PACKAGE_VERSION if has_shader_texture_access else
                RECORD_READER_PACKAGE_VERSION if reader_mask else
@@ -1120,6 +1133,8 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
                          len(contents['camera_targets']), contents['uniform_values'], len(contents['bindings']),
                          len(contents['blocks']), len(contents['fields']), len(stages)))
     data += bytes.fromhex(contents['interface_identity']) + bytes.fromhex(contents['generation'])
+    if version >= NAMED_UNIFORM_PACKAGE_VERSION:
+        data += bytes.fromhex(contents.get('vertex_interface_identity', contents['interface_identity']))
     for r in contents['resources']:
         data += u32(r['Width'], r['Height'], aspects[r['Kind']], r['Backing'], r['IsSurface'], r['IsExported'],
                     r.get('ViewNumerator', 0), r.get('ViewDenominator', 1), r.get('BytesPerPixel', 0))
@@ -1196,15 +1211,17 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
         build.require(0 < len(label) <= MAX_PASS_NAME_BYTES and b'\0' not in label,
                       'Capacity', operation['id'], 'pass debug name exceeds the runtime UTF-8 bound')
         data += u32(len(label)) + label + bytes(-len(label) % 4)
-    if has_named_textures or has_additional_sampled:
+    # The decoder reads each trailing table from the version that introduced it, so a later version carries
+    # every earlier table, empty when its feature is unused.
+    if has_named_textures or version >= SAMPLED_TEXTURES_PACKAGE_VERSION:
         for p in contents['passes']:
             slots = p.get('ShaderTextures', [])
             data += u32(*slots, *([ABSENT] * (buffers.MAX_TEXTURES - len(slots))))
-    if has_additional_sampled or has_shader_texture_clear:
+    if version >= SAMPLED_TEXTURES_PACKAGE_VERSION:
         for p in contents['passes']:
             slots = p.get('AdditionalSampledTextures', [])
             data += u32(*slots, *([ABSENT] * (len(buffers.SAMPLED_TEXTURE_SLOTS) - 1 - len(slots))))
-    if has_shader_texture_clear:
+    if version >= SHADER_TEXTURE_CLEAR_PACKAGE_VERSION:
         data += u32(*(p.get('ShaderTextureClearMask', 0) for p in contents['passes']))
     build.require(len(data) <= MAX_RUNTIME_BYTES, 'Capacity', 'runtime package', 'runtime generation exceeds 16 MiB')
     return bytes(data)
@@ -1243,8 +1260,21 @@ def encode_resource_names(contents, *, runtime_identity=""):
         operations.append({'id': operation['id'], 'kind': operation['kind'], 'source': operation['source'],
                            'attachments': attachments})
     cameras = [{'id': camera['id'], 'target': camera['target']} for camera in plan['cameras'] if camera['target']]
+    # Per-draw uniform fields in logical value order, so a host can fill RenderGraphItem::Uniforms by name.
+    uniforms = []
+    for schema in contents.get('uniform_interface', []):
+        offset = schema['value_offset']
+        fields = []
+        for field in schema['schema']['fields']:
+            components = build.SHAPES[field['type']][1]
+            fields.append({'id': field['id'], 'type': field['type'], 'value_offset': offset, 'components': components})
+            offset += components
+        uniforms.append({'schema': schema['schema']['id'], 'value_offset': schema['value_offset'], 'fields': fields})
     document = {'version': RESOURCE_NAMES_VERSION, 'generation': contents['generation'], 'resources': entries,
-                'operations': operations, 'cameras': cameras}
+                'operations': operations, 'cameras': cameras, 'uniforms': uniforms}
+    vertex_identity = contents.get('vertex_interface_identity', contents.get('interface_identity'))
+    if vertex_identity is not None:
+        document['vertex_interface_identity'] = vertex_identity
     if runtime_identity:
         document['runtime_sha256'] = runtime_identity
         # RenderGraph scopes each cooked pass by its one-based ordinal. A scope

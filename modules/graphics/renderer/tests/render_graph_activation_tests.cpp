@@ -73,6 +73,10 @@ struct PackageWriter final
         {
             WriteWord(0);
         }
+        if (version >= format::RECORD_READER_PACKAGE_VERSION)
+        {
+            WriteWord(0);
+        }
         if (version >= format::STORAGE_PACKAGE_VERSION)
         {
             WriteWord(0);
@@ -116,6 +120,8 @@ struct PackageOptions final
 {
     uint8 Interface = HOST_INTERFACE;
     uint8 Generation = 1;
+    /// Vertex interface identity, written from format::NAMED_UNIFORM_PACKAGE_VERSION.
+    uint8 VertexInterface = HOST_INTERFACE;
     uint32 Version = format::PACKAGE_VERSION;
     uint32 ViewNumerator = 0;
     uint32 ViewDenominator = 1;
@@ -188,6 +194,10 @@ void WritePlan(PackageWriter& inoutWriter, const PackageOptions& options, uint32
     inoutWriter.WriteWord(stageCount);
     inoutWriter.WriteIdentity(options.Interface);
     inoutWriter.WriteIdentity(options.Generation);
+    if (options.Version >= format::NAMED_UNIFORM_PACKAGE_VERSION)
+    {
+        inoutWriter.WriteIdentity(options.VertexInterface);
+    }
     for (const uint32 aspect : {static_cast<uint32>(format::Aspect::Color), static_cast<uint32>(format::Aspect::Depth)})
     {
         inoutWriter.WriteWord(WIDTH);
@@ -332,6 +342,22 @@ Array<uint8> MakePackageBytes(const PackageOptions& options)
     {
         writer.WriteWord(static_cast<uint32>(options.PassName.size()));
         writer.WritePadded(options.PassName);
+    }
+    // The one pass reads no shader or additional sampled textures and clears none.
+    if (options.Version >= format::SAMPLED_TEXTURES_PACKAGE_VERSION)
+    {
+        for (uint32 slot = 0; slot < format::MAX_SHADER_TEXTURES; ++slot)
+        {
+            writer.WriteWord(format::ABSENT);
+        }
+        for (uint32 slot = 1; slot < format::MAX_SAMPLED_TEXTURES; ++slot)
+        {
+            writer.WriteWord(format::ABSENT);
+        }
+    }
+    if (options.Version >= format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION)
+    {
+        writer.WriteWord(0);
     }
     return Move(writer.Bytes);
 }
@@ -868,6 +894,71 @@ TEST_CASE("RG3 CPU interface mismatch requires a restart and stages nothing", "[
     CHECK(rhi::reference::Creates[static_cast<usize>(rhi::internal::RasterKind::Shader)] == shaderCreates);
     CHECK(fixture.Activation.GetReport().ActiveGeneration == 1);
     fixture.Render();
+}
+
+TEST_CASE("RG3 packages carry a vertex interface identity from the named uniform version", "[render-graph][activation]")
+{
+    PackageOptions older;
+    older.Interface = OTHER_INTERFACE;
+    renderer::RenderGraphPackage legacy;
+    const Array<uint8> legacyBytes = MakePackageBytes(older);
+    REQUIRE(legacy.Decode({legacyBytes.GetData(), legacyBytes.GetSize()}) == renderer::RenderGraphPackageStatus::Ready);
+    // Earlier packages name no separate vertex interface.
+    CHECK(legacy.GetVertexInterfaceIdentity()[0] == OTHER_INTERFACE);
+    PackageOptions named;
+    named.Version = format::NAMED_UNIFORM_PACKAGE_VERSION;
+    named.Interface = OTHER_INTERFACE;
+    named.HasUniforms = true;
+    renderer::RenderGraphPackage package;
+    const Array<uint8> bytes = MakePackageBytes(named);
+    REQUIRE(package.Decode({bytes.GetData(), bytes.GetSize()}) == renderer::RenderGraphPackageStatus::Ready);
+    CHECK(package.GetInterfaceIdentity()[0] == OTHER_INTERFACE);
+    CHECK(package.GetVertexInterfaceIdentity()[0] == HOST_INTERFACE);
+    CHECK(package.GetVertexInterfaceIdentity()[format::IDENTITY_BYTES - 1] == HOST_INTERFACE);
+    CHECK(package.GetGenerationIdentity()[0] == 1);
+    Array<uint8> truncated = Array<uint8>::FromRange(bytes.AsView());
+    truncated.RemoveLast();
+    CHECK(DecodeBytes(truncated) == renderer::RenderGraphPackageStatus::Malformed);
+}
+
+TEST_CASE("RG3 a host that fills uniforms by name admits generations with other uniform schemas",
+          "[render-graph][activation]")
+{
+    ActivationFixture fixture;
+    StaticArray<uint8, format::IDENTITY_BYTES> wrongWidth{};
+    renderer::RenderGraphActivation uninitialized;
+    CHECK(uninitialized.AdmitNamedUniforms({fixture.Interface.GetData(), fixture.Interface.GetSize()}) ==
+          rhi::RasterStatus::InvalidState);
+    CHECK(fixture.Activation.AdmitNamedUniforms({wrongWidth.GetData(), wrongWidth.GetSize() - 1}) ==
+          rhi::RasterStatus::InvalidDescription);
+    fixture.ActivateFirst();
+    PackageOptions uniforms;
+    uniforms.Version = format::NAMED_UNIFORM_PACKAGE_VERSION;
+    uniforms.Generation = 2;
+    uniforms.Interface = OTHER_INTERFACE;
+    uniforms.HasUniforms = true;
+    SECTION("without the opt-in the different interface requires a restart")
+    {
+        CHECK(fixture.Activation.Stage(MakePackage(uniforms)) == rhi::RasterStatus::Unsupported);
+        CHECK(fixture.Activation.GetReport().Candidate == renderer::RenderGraphCandidateState::RestartRequired);
+    }
+    SECTION("the opt-in admits a matching vertex interface")
+    {
+        REQUIRE(fixture.Activation.AdmitNamedUniforms({fixture.Interface.GetData(), fixture.Interface.GetSize()}) ==
+                rhi::RasterStatus::Ready);
+        const rhi::RasterStatus staged = fixture.Activation.Stage(MakePackage(uniforms));
+        CHECK((staged == rhi::RasterStatus::Ready || staged == rhi::RasterStatus::Pending));
+        CHECK(fixture.Activation.GetReport().Candidate != renderer::RenderGraphCandidateState::RestartRequired);
+    }
+    SECTION("the opt-in still rejects another vertex interface")
+    {
+        REQUIRE(fixture.Activation.AdmitNamedUniforms({fixture.Interface.GetData(), fixture.Interface.GetSize()}) ==
+                rhi::RasterStatus::Ready);
+        uniforms.VertexInterface = OTHER_INTERFACE;
+        CHECK(fixture.Activation.Stage(MakePackage(uniforms)) == rhi::RasterStatus::Unsupported);
+        CHECK(fixture.Activation.GetReport().Candidate == renderer::RenderGraphCandidateState::RestartRequired);
+    }
+    CHECK(fixture.Activation.GetReport().ActiveGeneration == 1);
 }
 
 TEST_CASE("RG3 activation waits for confirmed submission and retires the old generation", "[render-graph][activation]")
