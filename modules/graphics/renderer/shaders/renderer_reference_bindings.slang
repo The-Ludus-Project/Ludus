@@ -2,10 +2,11 @@
 // optical variants, LUSL L5d wave 2). They keep renderer_reference.slang's manual layout
 // (renderer_reference_layout.h), which reference_compute.cpp binds: the shared libraries below read the Parameters
 // fields as Slang globals (ray_bvh_traversal.slang reads Counts and Offsets, reference_medium.slang Tile,
-// reference_light_sampling.slang Sampling), and ltc_table.slang and ggx_albedo_table.slang declare their table at a
-// slot defined before their inclusion. Neither can be expressed by LUSL bindings until wave 5 ports these libraries.
-// The kernels reach this file through `extern slang` (renderer_reference_bindings.luslh); the libraries call the
-// kernels' SceneValue and IsBvhCandidateAccepted, which Slang resolves in any order.
+// reference_light_sampling.slang Sampling, reference_subsurface.slang BoundsMinimumWorld and Options), and
+// ltc_table.slang and ggx_albedo_table.slang declare their table at a slot defined before their inclusion. Neither can
+// be expressed by LUSL bindings until wave 5 ports these libraries. The kernels reach this file through `extern slang`
+// (renderer_reference_bindings.luslh); the libraries call the kernels' SceneValue and IsBvhCandidateAccepted, which
+// Slang resolves in any order.
 #pragma once
 
 #include "coated_diffuse.slang"
@@ -54,3 +55,4 @@ LUDUS_SHADER_BINDING(LUDUS_REFERENCE_TEXELS_BINDING) StructuredBuffer<uint4> tex
 // The node walk and watertight triangle test are shared with render-graph ComputeBvh passes.
 #include "ray_bvh_traversal.slang"
 #include "reference_medium.slang"
+#include "reference_subsurface.slang"

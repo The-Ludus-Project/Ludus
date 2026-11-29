@@ -1,5 +1,6 @@
 #include "internal/camera_inverse.h"
 #include "internal/reference_data.h"
+#include "internal/reference_subsurface.h"
 #include <ludus/graphics/renderer/renderer.hpp>
 
 #include <ludus/foundation/base/compiler.h>
@@ -829,6 +830,114 @@ TraceReferenceOracle(const ReferenceSceneData& scene, const rhi::RayInput& ray, 
         }
     }
     output = result;
+    return rhi::RasterStatus::Ready;
+}
+namespace
+{
+// Visit every hit of a subsurface probe on its region, each triangle once, in the near-child-first node order of
+// TraceReferenceOracle without its closest-hit culling, which ray_bvh_traversal.slang's walk shares. Masked opacity
+// is ignored: the profile connects points of the region's surface, not the ray's visible ones. visit(triangle, hit)
+// returns false to stop.
+template <typename Visit>
+rhi::RasterStatus
+VisitSubsurfaceHits(const ReferenceSceneData& scene, const ReferenceSubsurfaceProbe& probe, const Visit& visit) noexcept
+{
+    if (scene.Nodes.IsEmpty() == true || probe.LengthWorld <= 0)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    const rhi::RayInput ray = ReferenceRay(probe.OriginWorld, probe.DirectionWorld, probe.LengthWorld);
+    uint32 stack[LUDUS_REFERENCE_STACK_SIZE]{};
+    usize pending = 1;
+    while (pending != 0)
+    {
+        const ReferenceBvhNode& node = scene.Nodes[stack[--pending]];
+        math::RayHit box;
+        if (math::TryRayAabb({probe.OriginWorld, probe.DirectionWorld},
+                             node.Bounds,
+                             {0.0, float64(probe.LengthWorld)},
+                             box) != math::MathStatus::Success)
+        {
+            return rhi::RasterStatus::Failed;
+        }
+        if (box.Result == math::HitResult::Miss)
+        {
+            continue;
+        }
+        if (node.Count == 0)
+        {
+            if (pending > LUDUS_REFERENCE_STACK_SIZE - 2)
+            {
+                return rhi::RasterStatus::CapacityExceeded;
+            }
+            const bool isReversed = Component(probe.DirectionWorld, node.SplitAxis) < 0;
+            stack[pending++] = isReversed == true ? node.Left : node.Right;
+            stack[pending++] = isReversed == true ? node.Right : node.Left;
+            continue;
+        }
+        for (usize slot = node.First; slot < usize(node.First) + node.Count; ++slot)
+        {
+            const uint32 index = scene.Order[slot];
+            const ReferenceTriangle& triangle = scene.Triangles[index];
+            OracleIntersection intersection;
+            if (triangle.SubsurfaceRegion != probe.Region ||
+                Intersect(triangle, ray, float64(probe.LengthWorld), intersection) == false)
+            {
+                continue;
+            }
+            if (visit(index, intersection) == false)
+            {
+                return rhi::RasterStatus::Ready;
+            }
+        }
+    }
+    return rhi::RasterStatus::Ready;
+}
+} // namespace
+rhi::RasterStatus CountReferenceSubsurfaceHits(const ReferenceSceneData& scene,
+                                               const ReferenceSubsurfaceProbe& probe,
+                                               uint32& outCount) noexcept
+{
+    uint32 count = 0;
+    const rhi::RasterStatus status =
+        VisitSubsurfaceHits(scene, probe, [&count](uint32, const OracleIntersection&) noexcept {
+            ++count;
+            return true;
+        });
+    if (status == rhi::RasterStatus::Ready)
+    {
+        outCount = count;
+    }
+    return status;
+}
+rhi::RasterStatus FindReferenceSubsurfaceHit(const ReferenceSceneData& scene,
+                                             const ReferenceSubsurfaceProbe& probe,
+                                             uint32 index,
+                                             ReferenceSubsurfaceHit& outHit) noexcept
+{
+    uint32 remaining = index;
+    bool isFound = false;
+    ReferenceSubsurfaceHit hit;
+    const rhi::RasterStatus status =
+        VisitSubsurfaceHits(scene, probe, [&](uint32 triangle, const OracleIntersection& intersection) noexcept {
+            if (remaining != 0)
+            {
+                --remaining;
+                return true;
+            }
+            hit = {triangle, intersection.U, intersection.V};
+            isFound = true;
+            return false;
+        });
+    if (status != rhi::RasterStatus::Ready)
+    {
+        return status;
+    }
+    if (isFound == false)
+    {
+        return rhi::RasterStatus::NotReady;
+    }
+    outHit = hit;
     return rhi::RasterStatus::Ready;
 }
 rhi::RasterStatus PrepareReferenceCamera(ReferenceJob& job) noexcept

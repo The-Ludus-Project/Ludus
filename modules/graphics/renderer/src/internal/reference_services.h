@@ -6,6 +6,7 @@
 #include "ggx_albedo_table.h"
 #include "ltc_table_data.h"
 #include "reference_data.h"
+#include "reference_subsurface.h"
 
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/checked_integer.hpp>
@@ -48,6 +49,9 @@ constexpr usize FINGERPRINT_VECTOR_BYTES = 3 * sizeof(float32);
 // luminaires hashes no luminaire bytes, so its fingerprint is unchanged.
 constexpr usize FINGERPRINT_LUMINAIRE_BYTES = sizeof(uint64) + 15 * sizeof(float32);
 constexpr uint32 FINGERPRINT_SURFACE_MAP_TAG = 0x53555246; // Numeric SURF tag; encoded little-endian.
+// A positive-distance skin instance appends a tag and its scattering distance; other instances hash no extra bytes.
+constexpr uint32 FINGERPRINT_SUBSURFACE_TAG = 0x53535342; // Numeric BSSS tag; encoded little-endian.
+constexpr usize FINGERPRINT_SUBSURFACE_BYTES = sizeof(uint32) + FINGERPRINT_VECTOR_BYTES;
 // A closure program's counts, constants, two words per instruction and the operation word and floats of each lobe.
 constexpr usize FINGERPRINT_PROGRAM_INSTRUCTION_WORDS = 2;
 constexpr usize FINGERPRINT_PROGRAM_BYTES =
@@ -253,6 +257,53 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
         }
         uniform.Options.W = GpuBits(static_cast<uint32>(first) + 1);
     }
+    // The reference kernel reads BoundsMinimumWorld.w as the one-based start of the subsurface block
+    // (renderer_reference_layout.h); render-graph kernels keep the scene generation there.
+    uniform.BoundsMinimumWorld.W = 0;
+    bool hasSubsurface = false;
+    for (usize i = 0; i < inoutJob.Scene.InstanceCount; ++i)
+    {
+        hasSubsurface =
+            hasSubsurface == true || internal::HasReferenceSubsurface(*inoutJob.Scene.Instances[i].Surface) == true;
+    }
+    if (hasSubsurface == true)
+    {
+        const usize first = data.GetSize();
+        const usize triangles = inoutJob.Scene.Triangles.GetSize();
+        const usize regionWords =
+            (triangles + LUDUS_REFERENCE_SUBSURFACE_REGIONS_PER_WORD - 1) / LUDUS_REFERENCE_SUBSURFACE_REGIONS_PER_WORD;
+        const usize words = inoutJob.Scene.InstanceCount + regionWords;
+        const usize remainingWords = cpuRemaining / sizeof(math::Vector4);
+        if (first >= ~uint32{0} - words || first + words > remainingWords ||
+            texels.GetSize() > remainingWords - (first + words))
+        {
+            return Status::CapacityExceeded;
+        }
+        if (data.TryResize(first + words) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        for (usize i = 0; i < inoutJob.Scene.InstanceCount; ++i)
+        {
+            data[first + i] = GpuVector(inoutJob.Scene.Instances[i].Surface->SubsurfaceDistanceWorld);
+        }
+        for (usize word = 0; word < regionWords; ++word)
+        {
+            StaticArray<float32, LUDUS_REFERENCE_SUBSURFACE_REGIONS_PER_WORD> regions{};
+            for (usize lane = 0; lane < LUDUS_REFERENCE_SUBSURFACE_REGIONS_PER_WORD; ++lane)
+            {
+                const usize triangle = word * LUDUS_REFERENCE_SUBSURFACE_REGIONS_PER_WORD + lane;
+                regions[lane] = GpuBits(triangle < triangles ? inoutJob.Scene.Triangles[triangle].SubsurfaceRegion
+                                                             : uint32{LUDUS_REFERENCE_SUBSURFACE_NO_REGION});
+            }
+            constexpr usize LAST_LANE = LUDUS_REFERENCE_SUBSURFACE_REGIONS_PER_WORD - 1;
+            data[first + inoutJob.Scene.InstanceCount + word] = {regions[0],
+                                                                 regions[1],
+                                                                 regions[2],
+                                                                 regions[LAST_LANE]};
+        }
+        uniform.BoundsMinimumWorld.W = GpuBits(static_cast<uint32>(first) + 1);
+    }
     const usize packedBytes = (data.GetSize() + texels.GetSize()) * sizeof(math::Vector4);
     const usize pixels = usize(inoutJob.Description.Width) * inoutJob.Description.Height;
     usize zeroBytes = 0;
@@ -453,6 +504,10 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         {
             bytes += FINGERPRINT_SURFACE_MAP_BYTES;
         }
+        if (internal::HasReferenceSubsurface(*inoutJob.Scene.Instances[i].Surface) == true)
+        {
+            bytes += FINGERPRINT_SUBSURFACE_BYTES;
+        }
     }
     if (bytes > budget)
     {
@@ -589,6 +644,11 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
             Put64(stream.GetData() + offset, fingerprint.High);
             offset += 8;
             word(0);
+        }
+        if (internal::HasReferenceSubsurface(surface) == true)
+        {
+            word(FINGERPRINT_SUBSURFACE_TAG);
+            vector(surface.SubsurfaceDistanceWorld);
         }
     }
     for (usize i = 0; i < inoutJob.Description.LightCount; ++i)
@@ -793,6 +853,14 @@ Status Renderer::State::PrepareReferenceSurface(const MaterialDescription& surfa
     data->Bsdf = {{surface.Tint.X, surface.Tint.Y, surface.Tint.Z}, lighting->Metallic, lighting->Roughness};
     // A hair card's strand highlight is a raster technique; reference evaluators shade its surface lobes.
     data->Bsdf.Scattering = content::scene_format::GetSurfaceReflectionScattering(lighting->Scattering);
+    // A skin material's surface lobes are those of the metallic/roughness dielectric; its scattering distance drives
+    // the CPU oracle's and GPU-compute subsurface transport (reference_subsurface.h).
+    if (lighting->Scattering.Model == content::scene_format::MaterialModel::Skin)
+    {
+        data->SubsurfaceDistanceWorld = {lighting->Scattering.K[0],
+                                         lighting->Scattering.K[1],
+                                         lighting->Scattering.K[2]};
+    }
     data->Program = lighting->Program;
     data->Tint = surface.Tint;
     data->UvTransform = surface.UvTransform;
@@ -1090,6 +1158,8 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
     usize emitters = 0;
     usize surfaceMaps = 0;
     usize typedMaterials = 0;
+    usize subsurfaceMaterials = 0;
+    uint64 subsurfaceTriangles = 0;
     uint64 alphaScalars = 0;
     for (usize i = 0; i < snapshot.Count; ++i)
     {
@@ -1160,6 +1230,11 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
         {
             ++typedMaterials;
         }
+        if (internal::HasReferenceSubsurface(*material.Reference) == true)
+        {
+            ++subsurfaceMaterials;
+            subsurfaceTriangles += count;
+        }
         if (material.Reference->HasSurfaceMap == true)
         {
             ++surfaceMaps;
@@ -1175,6 +1250,16 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
             }
         }
         ++instances;
+    }
+    // Subsurface transport needs the oracle BVH for its exit probes and estimates the declared integral only with the
+    // UniformArea and SeparateDirectional light proposals, in vacuum, without optical connections. GPU preview and
+    // render-graph scenes (gpuSetup) shade skin with its surface lobes, as their raster counterparts do.
+    const bool hasSubsurface = gpuSetup == false && subsurfaceMaterials != 0;
+    if (hasSubsurface == true && (Reference->Options.Traversal == ReferenceTraversal::NativeQueries ||
+                                  internal::IsReferenceResampled(description.LightSampling) == true ||
+                                  description.OpticalWavelengthWorld > 0 || description.MediumOrNull != nullptr))
+    {
+        return Status::Unsupported;
     }
     const bool isGpuCompute = gpuSetup == false && Reference->Options.Traversal == ReferenceTraversal::GpuCompute;
     const usize pixels = gpuSetup ? 0 : usize(description.Width) * description.Height;
@@ -1207,7 +1292,8 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
         uint64(triangles) * FINGERPRINT_TRIANGLE_BYTES + uint64(instances) * FINGERPRINT_INSTANCE_BYTES +
         uint64(typedMaterials) *
             (sizeof(uint32) + content::scene_format::MATERIAL_SCATTERING_FLOATS * sizeof(float32)) +
-        uint64(surfaceMaps) * FINGERPRINT_SURFACE_MAP_BYTES + uint64(lights.Count) * FINGERPRINT_LIGHT_BYTES +
+        uint64(surfaceMaps) * FINGERPRINT_SURFACE_MAP_BYTES +
+        uint64(subsurfaceMaterials) * FINGERPRINT_SUBSURFACE_BYTES + uint64(lights.Count) * FINGERPRINT_LIGHT_BYTES +
         GetLightDiskFingerprintBytes(lights.Lights, lights.Count) + FINGERPRINT_ENVIRONMENT_BYTES +
         (environmentOrNull != nullptr ? 2 * sizeof(uint64) + 2 * sizeof(uint32) : 0) +
         GetMediumFingerprintBytes(mediumTriangles * REFERENCE_MEDIUM_TRIANGLE_CORNERS) +
@@ -1216,9 +1302,12 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
         isOracle ? 0
                  : uint64(instances) * (sizeof(rhi::RayInstanceDescription) + sizeof(Array<float32>)) +
                        alphaScalars * sizeof(float32);
-    const uint64 transientWide =
+    const uint64 subsurfaceBytes =
+        hasSubsurface == true ? internal::GetReferenceSubsurfaceRegionBytes(triangles, subsurfaceTriangles) : 0;
+    const uint64 transientWide = math::Max(
         math::Max(math::Max(signatureBytes, uint64(internal::GetReferenceMediumValidationBytes(mediumTriangles))),
-                  math::Max(nativeSetup, isOracle ? uint64(triangles) * sizeof(uint32) : uint64{0}));
+                  math::Max(nativeSetup, isOracle ? uint64(triangles) * sizeof(uint32) : uint64{0})),
+        subsurfaceBytes);
     usize fixed = 0;
     usize transient = 0;
     // Bounded source counts fit uint64; convert only at the wasm32 allocation boundary.
@@ -1452,6 +1541,14 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
     if (isOracle == true)
     {
         status = internal::BuildReferenceBvh(job->Scene);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+    }
+    if (hasSubsurface == true)
+    {
+        status = internal::BuildReferenceSubsurfaceRegions(job->Scene);
         if (status != Status::Ready)
         {
             return status;

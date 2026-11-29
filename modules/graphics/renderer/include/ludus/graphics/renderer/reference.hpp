@@ -367,6 +367,9 @@ struct ReferenceCaptureDescription final
     bool CenterRays = false;
     /// Direct-light next-event estimator. Recorded in the integral key: changing it
     /// replaces the job and resets accumulation. Values outside the enumeration are rejected.
+    /// A snapshot with a positive-distance Skin material, whose subsurface transport CpuOracle and
+    /// GpuCompute evaluate, admits only UniformArea and SeparateDirectional; the resampled estimators
+    /// report Unsupported (renderer-systems.md, "Reference skin subsurface scattering").
     ReferenceLightSampling LightSampling = ReferenceLightSampling::UniformArea;
     /// Reflection integral of GGX lobes, applied by every traversal. Recorded in the integral key: changing it replaces
     /// the job and resets accumulation. Values outside the enumeration are rejected.
@@ -406,7 +409,8 @@ struct ReferenceCaptureDescription final
     /// changing its corners or absorption replaces the job. CpuOracle and GpuCompute only:
     /// NativeQueries, GPU preview and positive OpticalWavelengthWorld report Unsupported, so an
     /// application selects one of the two supported traversals explicitly. Invalid boundaries and
-    /// coefficients report InvalidDescription.
+    /// coefficients report InvalidDescription. A snapshot with a positive-distance Skin material
+    /// reports Unsupported with a medium, a positive OpticalWavelengthWorld or NativeQueries.
     const ReferenceMediumDescription* MediumOrNull = nullptr;
     /// Optional World atmosphere for camera rays that miss geometry. Begin/Update resolve and copy
     /// its celestial boundary at CameraPosition when the observer is inside the atmosphere shell.
