@@ -3507,8 +3507,9 @@ the [reference capture](#reference-capture-of-the-viewport) instead.
 
 ### Reference capture of the viewport
 
-**Reference…** in a World viewport's toolbar opens a window that captures the
-viewport's current camera. Its **Source** is **RT1 reference** by default, which
+**Reference…** in a World viewport's toolbar opens the Reference capture window.
+Use **Capture images** in the native editor to render the viewport's current
+camera. Its **Source** is **RT1 reference** by default, which
 path-traces the camera with the renderer's RT1 progressive reference integrator.
 Use the result as ground truth for the raster image. Set the image's long side
 (the short side follows the viewport's aspect), the maximum scattering depth and
@@ -3694,14 +3695,14 @@ as it does reference captures. See the
 
 #### Inspect a diffraction power budget
 
-In the native **Reference capture** window, open the **Power budget** tab.
-Choose the measured render, an unobstructed control, and an independent
-expected diffraction pattern with the mask in place. Use completed linear
+In the native **Reference capture** window, open **Diffraction power**.
+Choose the **Masked capture**, the **Unobstructed capture** with the mask removed,
+and an independent **Expected pattern** with the mask in place. Use completed linear
 `.luhdr` or `.lurgcap` captures from the same view and resolution, with a uniform
 Lambertian receiver on the world XY plane filling the image.
 
 Set **Receiver Z**, choose the channel, and enter the expected transmission and
-tolerance as percentages of open power. Select **Measure power**. The tab
+tolerance as percentages of open power. Select **Measure diffraction power**. The tab
 reports the integrated comparison and shows the area-weighted heatmap. Orange
 marks excess, blue marks deficits, and black marks a match. Right-click the
 heatmap to copy or save it at capture resolution. The expected pattern is
@@ -3718,7 +3719,7 @@ symmetrically along world X. Use a face-on camera aligned with world X and
 Y and a uniform XY receiver that fills the frame. Keep the background black
 and include only direct illumination on the receiver.
 
-Load matched **Measured** and **Open control** captures. Enter the open beam's
+Load matched **Masked capture** and **Unobstructed capture** files. Enter the open beam's
 irradiance radius at the receiver and, for slits, the beam radius and opening
 dimensions at the mask. The irradiance radius is where the beam falls to
 1/e² of its central value. Leave **Emitted power** at **Relative power** for
@@ -3737,7 +3738,7 @@ those paths as well.
 #### Measure the World power budget
 
 In the native World viewport, open **Reference… → World power**, choose a
-**Bounce depth**, and select **Measure both tracers**. The CPU oracle and
+**Bounce depth**, and select **Measure World power**. The CPU oracle and
 GPU-compute reference tracers run the same fixed radiance probes on the loaded
 World. The table shows each backend's emitted, absorbed and escaped
 scene-linear flux and percentages of emission. If a backend is unavailable,

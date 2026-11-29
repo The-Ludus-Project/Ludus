@@ -370,11 +370,6 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     mImages->addTab(mImageView, QStringLiteral("Reference"));
     mImages->addTab(mRasterView, QStringLiteral("Render graph"));
     mImages->addTab(mDifferenceView, QStringLiteral("Difference"));
-#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    mImages->addTab(new ReferencePowerView(mImages), QStringLiteral("Power budget"));
-    mImages->addTab(CreateWorldPowerBudgetView(preview, mImages), QStringLiteral("World power"));
-#endif
-
     mImages->setMinimumSize(PREVIEW_MINIMUM_WIDTH, PREVIEW_MINIMUM_HEIGHT);
 
     // Settings, actions and what the capture is doing read top to bottom in a column at the leading edge; the
@@ -384,6 +379,12 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     QVBoxLayout* settingsLayout = new QVBoxLayout(settings);
     settingsLayout->setContentsMargins(0, 0, 0, 0);
     settingsLayout->setSpacing(design::SPACING_SMALL);
+    QLabel* capturePurpose = new QLabel(
+        QStringLiteral("Render the current viewport camera to inspect lighting or compare with a reference image."),
+        settings);
+    capturePurpose->setWordWrap(true);
+    settingsLayout->addWidget(capturePurpose);
+    settingsLayout->addSpacing(design::SPACING_SMALL);
     settingsLayout->addLayout(form);
     settingsLayout->addSpacing(design::SPACING_SMALL);
     settingsLayout->addLayout(buttons);
@@ -407,14 +408,34 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     settingsScroll->setFrameShape(QFrame::NoFrame);
     settingsScroll->setFixedWidth(SETTINGS_COLUMN_WIDTH);
 
-    QHBoxLayout* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(design::SPACING_MEDIUM,
-                               design::SPACING_MEDIUM,
-                               design::SPACING_MEDIUM,
-                               design::SPACING_MEDIUM);
-    layout->setSpacing(design::SPACING_LARGE);
-    layout->addWidget(settingsScroll);
-    layout->addWidget(mImages, 1);
+    QWidget* capturePage = new QWidget(this);
+    QHBoxLayout* captureLayout = new QHBoxLayout(capturePage);
+    captureLayout->setContentsMargins(design::SPACING_MEDIUM,
+                                      design::SPACING_MEDIUM,
+                                      design::SPACING_MEDIUM,
+                                      design::SPACING_MEDIUM);
+    captureLayout->setSpacing(design::SPACING_LARGE);
+    captureLayout->addWidget(settingsScroll);
+    captureLayout->addWidget(mImages, 1);
+
+    QVBoxLayout* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    QTabWidget* workflows = new QTabWidget(this);
+    workflows->setObjectName(QStringLiteral("referenceWorkflows"));
+    workflows->setAccessibleName(QStringLiteral("Reference capture tools"));
+    const int32 captureIndex = workflows->addTab(capturePage, QStringLiteral("Capture images"));
+    workflows->setTabToolTip(captureIndex, QStringLiteral("Render or compare images from the viewport camera."));
+    const int32 diffractionIndex =
+        workflows->addTab(new ReferencePowerView(workflows), QStringLiteral("Diffraction power"));
+    workflows->setTabToolTip(diffractionIndex, QStringLiteral("Check transmitted power using saved captures."));
+    const int32 worldIndex =
+        workflows->addTab(CreateWorldPowerBudgetView(preview, workflows), QStringLiteral("World power"));
+    workflows->setTabToolTip(worldIndex, QStringLiteral("Measure where light goes in the loaded World."));
+    layout->addWidget(workflows);
+#else
+    layout->addWidget(capturePage);
+#endif
     resize(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT);
 
     mServiceTimer.setInterval(0);
@@ -496,7 +517,6 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
             }
         });
     }
-    mMessage = QStringLiteral("Captures the viewport's current camera with the RT1 progressive path tracer.");
     updateTraversalAvailability();
     updateComparisonAvailability();
     updateGraphDescription();
@@ -1815,8 +1835,9 @@ void ReferenceCaptureWindow::updateStatus()
     const QString profile = isRasterRendering() == true || mCapture.GetPhase() == ViewportReferencePhase::Failed
                                 ? QString{}
                                 : describeCaptureProfile();
-    mStatus->setText(profile.isEmpty() == true ? GetStatusText()
-                                               : QStringLiteral("%1\n%2").arg(GetStatusText(), profile));
+    const QString status = GetStatusText();
+    const QString separator = status.isEmpty() == true || profile.isEmpty() == true ? QString{} : QStringLiteral("\n");
+    mStatus->setText(status + separator + profile);
     const QString comparison = describeRaster();
     mComparisonText->setText(comparison);
     mComparisonText->setVisible(comparison.isEmpty() == false);

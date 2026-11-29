@@ -1229,7 +1229,7 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
         SKIP("no offscreen viewport GPU adapter");
     }
     ReferenceCaptureWindow window(&preview);
-    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceImages"));
+    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
     REQUIRE(tabsOrNull != nullptr);
     QWidget* tabOrNull = tabsOrNull->findChild<QWidget*>(QStringLiteral("worldPowerBudgetTab"));
     REQUIRE(tabOrNull != nullptr);
@@ -1242,6 +1242,7 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
     QLabel* gpuAbsorbedOrNull = tabOrNull->findChild<QLabel*>(QStringLiteral("gpuWorldPowerAbsorbed"));
     QLabel* cpuStatusOrNull = tabOrNull->findChild<QLabel*>(QStringLiteral("cpuWorldPowerStatus"));
     QLabel* gpuStatusOrNull = tabOrNull->findChild<QLabel*>(QStringLiteral("gpuWorldPowerStatus"));
+    QWidget* resultsOrNull = tabOrNull->findChild<QWidget*>(QStringLiteral("worldPowerResults"));
     REQUIRE(cpuAbsorbedOrNull != nullptr);
     REQUIRE(gpuAbsorbedOrNull != nullptr);
     REQUIRE(cpuStatusOrNull != nullptr);
@@ -1250,6 +1251,8 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
     REQUIRE(statusOrNull != nullptr);
     REQUIRE(cpuEscapeOrNull != nullptr);
     REQUIRE(gpuEscapeOrNull != nullptr);
+    REQUIRE(resultsOrNull != nullptr);
+    CHECK(resultsOrNull->isHidden() == true);
     REQUIRE(measureOrNull->isEnabled() == true);
     if (isEnclosed == true)
     {
@@ -1264,6 +1267,7 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
     INFO(gpuStatusOrNull->text().toStdString());
     REQUIRE(cpuStatusOrNull->text().startsWith(QStringLiteral("Complete")) == true);
     REQUIRE(gpuStatusOrNull->text().startsWith(QStringLiteral("Complete")) == true);
+    CHECK(resultsOrNull->isHidden() == false);
     const float64 cpuEscape = cpuEscapeOrNull->text().section(QStringLiteral(" "), 0, 0).toDouble();
     const float64 gpuEscape = gpuEscapeOrNull->text().section(QStringLiteral(" "), 0, 0).toDouble();
     const float64 cpuAbsorbed = cpuAbsorbedOrNull->text().section(QStringLiteral(" "), 0, 0).toDouble();
@@ -1291,6 +1295,7 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
     CHECK(measureOrNull->isEnabled() == true);
     CHECK(cpuEscapeOrNull->text().isEmpty() == true);
     CHECK(gpuEscapeOrNull->text().isEmpty() == true);
+    CHECK(resultsOrNull->isHidden() == true);
     measureOrNull->click();
     CHECK(statusOrNull->text().contains(QStringLiteral("Disable analytic lights")) == true);
     preview.Stop();
@@ -1351,7 +1356,7 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     };
 
     ReferenceCaptureWindow window(nullptr);
-    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceImages"));
+    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
     REQUIRE(tabsOrNull != nullptr);
     QWidget* tabOrNull = tabsOrNull->findChild<QWidget*>(QStringLiteral("referencePowerTab"));
     REQUIRE(tabOrNull != nullptr);
@@ -1368,10 +1373,15 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     REQUIRE(measureOrNull != nullptr);
     REQUIRE(imageOrNull != nullptr);
     REQUIRE(statusOrNull != nullptr);
+    CHECK(measureOrNull->isEnabled() == false);
+    CHECK(statusOrNull->text().contains(QStringLiteral("masked and unobstructed captures")) == true);
 
     measuredOrNull->setText(writeCapture(QStringLiteral("measured.lurgcap"), 2, {1, 0}));
     openOrNull->setText(writeCapture(QStringLiteral("open.lurgcap"), 2, {1, 1}));
+    CHECK(measureOrNull->isEnabled() == false);
+    CHECK(statusOrNull->text().contains(QStringLiteral("independent expected pattern")) == true);
     expectedOrNull->setText(writeCapture(QStringLiteral("expected.lurgcap"), 2, {0, 1}));
+    REQUIRE(measureOrNull->isEnabled() == true);
     measureOrNull->click();
     constexpr int32 WAIT_MILLISECONDS = 5000;
     REQUIRE(QTest::qWaitFor([imageOrNull]() { return imageOrNull->GetImage().isNull() == false; }, WAIT_MILLISECONDS));
@@ -1396,6 +1406,7 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     modelOrNull->setCurrentText(QStringLiteral("Gaussian knife edge"));
     emittedOrNull->setValue(10);
     expectedOrNull->clear();
+    REQUIRE(measureOrNull->isEnabled() == true);
     measureOrNull->click();
     const auto waitForBudget = [measureOrNull]() { return measureOrNull->isEnabled(); };
     REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
@@ -1804,6 +1815,46 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
             CHECK(child->geometry().right() < content->width());
         }
     }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    QTabWidget* workflowsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
+    REQUIRE(workflowsOrNull != nullptr);
+    REQUIRE(workflowsOrNull->count() == 3);
+    CHECK(workflowsOrNull->tabText(0) == QStringLiteral("Capture images"));
+    CHECK(workflowsOrNull->tabText(1) == QStringLiteral("Diffraction power"));
+    CHECK(workflowsOrNull->tabText(2) == QStringLiteral("World power"));
+    QWidget* capturePageOrNull = workflowsOrNull->currentWidget();
+    REQUIRE(capturePageOrNull != nullptr);
+    CHECK(capturePageOrNull->isAncestorOf(settings) == true);
+    CHECK(capturePageOrNull->isAncestorOf(images) == true);
+
+    QWidget* diffractionPageOrNull = workflowsOrNull->findChild<QWidget*>(QStringLiteral("referencePowerTab"));
+    REQUIRE(diffractionPageOrNull != nullptr);
+    workflowsOrNull->setCurrentWidget(diffractionPageOrNull);
+    CHECK(diffractionPageOrNull->isVisible() == true);
+    CHECK(capture->isVisible() == false);
+    CHECK(images->isVisible() == false);
+    QComboBox* modelOrNull = diffractionPageOrNull->findChild<QComboBox*>(QStringLiteral("referencePowerModel"));
+    QScrollArea* diffractionScrollOrNull = diffractionPageOrNull->findChild<QScrollArea*>();
+    REQUIRE(modelOrNull != nullptr);
+    REQUIRE(diffractionScrollOrNull != nullptr);
+    modelOrNull->setCurrentText(QStringLiteral("Gaussian double slit"));
+    QApplication::processEvents();
+    CHECK(diffractionScrollOrNull->horizontalScrollBar()->maximum() == 0);
+    CHECK(diffractionScrollOrNull->verticalScrollBar()->maximum() > 0);
+
+    QWidget* worldPageOrNull = workflowsOrNull->findChild<QWidget*>(QStringLiteral("worldPowerBudgetTab"));
+    REQUIRE(worldPageOrNull != nullptr);
+    workflowsOrNull->setCurrentWidget(worldPageOrNull);
+    CHECK(worldPageOrNull->isVisible() == true);
+    CHECK(diffractionPageOrNull->isVisible() == false);
+    CHECK(capture->isVisible() == false);
+
+    workflowsOrNull->setCurrentWidget(capturePageOrNull);
+    CHECK(capture->isVisible() == true);
+    CHECK(images->isVisible() == true);
+    CHECK(graphTarget->currentText() == graphName);
+    CHECK(modelOrNull->currentText() == QStringLiteral("Gaussian double slit"));
+#endif
 }
 
 TEST_CASE("Reference capture window names the compared image after the render graph, not raster",
@@ -1812,14 +1863,11 @@ TEST_CASE("Reference capture window names the compared image after the render gr
     ReferenceCaptureWindow window(nullptr);
     QTabWidget* images = window.findChild<QTabWidget*>(QStringLiteral("referenceImages"));
     REQUIRE(images != nullptr);
-    // The two power tabs follow the images (#2463).
-    REQUIRE(images->count() == 5);
+    REQUIRE(images->count() == 3);
     // The viewport may draw any render graph, including an accumulating ray-traced one.
     CHECK(images->tabText(0) == QStringLiteral("Reference"));
     CHECK(images->tabText(1) == QStringLiteral("Render graph"));
     CHECK(images->tabText(2) == QStringLiteral("Difference"));
-    CHECK(images->tabText(3) == QStringLiteral("Power budget"));
-    CHECK(images->tabText(4) == QStringLiteral("World power"));
     CHECK(images->widget(1)->accessibleName() == QStringLiteral("Render graph image"));
 }
 
