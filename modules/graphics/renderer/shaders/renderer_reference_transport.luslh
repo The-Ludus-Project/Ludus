@@ -2694,12 +2694,12 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                     float32x2(RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_ANGLE_SLOT),
                               RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_HIT_SLOT));
                 SubsurfaceExit subsurfaceExit = SampleSubsurfaceExit(triangle,
-                                                           positionWorld,
-                                                           scatteringNormalWorld,
-                                                           subsurfaceDistanceWorld,
-                                                           bsdf.BaseColor,
-                                                           drawsA,
-                                                           drawsB);
+                                                                     positionWorld,
+                                                                     scatteringNormalWorld,
+                                                                     subsurfaceDistanceWorld,
+                                                                     bsdf.BaseColor,
+                                                                     drawsA,
+                                                                     drawsB);
                 if (subsurfaceExit.Outcome == SUBSURFACE_CAPACITY_EXCEEDED)
                 {
                     path.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
