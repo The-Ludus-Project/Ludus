@@ -1380,6 +1380,7 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     QWidget* tabOrNull = tabsOrNull->findChild<QWidget*>(QStringLiteral("referencePowerTab"));
     REQUIRE(tabOrNull != nullptr);
     tabsOrNull->setCurrentWidget(tabOrNull);
+    QToolButton* loadCapturesOrNull = tabOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerLoadCaptures"));
     QLineEdit* measuredOrNull = tabOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
     QLineEdit* openOrNull = tabOrNull->findChild<QLineEdit*>(QStringLiteral("powerOpen"));
     QLineEdit* expectedOrNull = tabOrNull->findChild<QLineEdit*>(QStringLiteral("powerExpected"));
@@ -1391,6 +1392,7 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     QPushButton* measureOrNull = tabOrNull->findChild<QPushButton*>(QStringLiteral("measureReferencePower"));
     CapturedImageView* imageOrNull = tabOrNull->findChild<CapturedImageView*>(QStringLiteral("referencePowerImage"));
     QLabel* statusOrNull = tabOrNull->findChild<QLabel*>(QStringLiteral("referencePowerStatus"));
+    REQUIRE(loadCapturesOrNull != nullptr);
     REQUIRE(measuredOrNull != nullptr);
     REQUIRE(openOrNull != nullptr);
     REQUIRE(expectedOrNull != nullptr);
@@ -1407,6 +1409,11 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     CHECK(modelOrNull->isVisibleTo(tabOrNull) == false);
     CHECK(expectedOrNull->isVisibleTo(tabOrNull) == false);
 
+    CHECK(measuredOrNull->isVisibleTo(tabOrNull) == false);
+    CHECK(openOrNull->isVisibleTo(tabOrNull) == false);
+    loadCapturesOrNull->click();
+    REQUIRE(measuredOrNull->isVisibleTo(tabOrNull) == true);
+    REQUIRE(openOrNull->isVisibleTo(tabOrNull) == true);
     measuredOrNull->setText(writeCapture(QStringLiteral("measured.lurgcap"), 2, {1, 0}));
     CHECK(measureOrNull->isEnabled() == false);
     openOrNull->setText(measuredOrNull->text());
@@ -1417,6 +1424,9 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     receiverOrNull->setText(QStringLiteral("inf"));
     CHECK(measureOrNull->isEnabled() == false);
     receiverOrNull->setText(QStringLiteral("-1"));
+    loadCapturesOrNull->click();
+    CHECK(measuredOrNull->isVisibleTo(tabOrNull) == false);
+    CHECK(openOrNull->isVisibleTo(tabOrNull) == false);
     REQUIRE(measureOrNull->isEnabled() == true);
     constexpr int32 WAIT_MILLISECONDS = 5000;
     const auto waitForBudget = [measureOrNull]() { return measureOrNull->isEnabled(); };
@@ -1769,6 +1779,8 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     QPushButton* cancelOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("cancelPowerCapture"));
     QPushButton* measureOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("measureReferencePower"));
     QLineEdit* maskNameOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerMaskName"));
+    QToolButton* loadCapturesOrNull =
+        powerOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerLoadCaptures"));
     QLineEdit* maskedOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
     QLineEdit* unmaskedOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerOpen"));
     QLineEdit* receiverOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverZ"));
@@ -1779,6 +1791,7 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     REQUIRE(cancelOrNull != nullptr);
     REQUIRE(measureOrNull != nullptr);
     REQUIRE(maskNameOrNull != nullptr);
+    REQUIRE(loadCapturesOrNull != nullptr);
     REQUIRE(maskedOrNull != nullptr);
     REQUIRE(unmaskedOrNull != nullptr);
     REQUIRE(receiverOrNull != nullptr);
@@ -1796,6 +1809,8 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     window.show();
 
     CHECK(measureOrNull->isEnabled() == false);
+    CHECK(maskedOrNull->isVisible() == false);
+    CHECK(unmaskedOrNull->isVisible() == false);
     pickOrNull->click();
     REQUIRE(window.isVisible() == false);
     QTest::keyClick(&viewport, Qt::Key_Escape);
@@ -1803,6 +1818,8 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     CHECK(measureOrNull->isEnabled() == false);
 
     const QString previous = QStringLiteral("previous-mask.lurgcap");
+    loadCapturesOrNull->click();
+    REQUIRE(maskedOrNull->isVisible() == true);
     maskedOrNull->setText(previous);
     const QRect image = surfaceOrNull->rect();
     const QPoint maskPixel(image.width() * 3 / 4, image.center().y());
@@ -1810,6 +1827,8 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     QTest::mouseClick(&viewport, Qt::LeftButton, Qt::NoModifier, surfaceOrNull->mapTo(&viewport, maskPixel));
     REQUIRE(window.isVisible() == true);
     CHECK(maskNameOrNull->text() == blocker.Name);
+    CHECK(maskedOrNull->isVisible() == false);
+    CHECK(unmaskedOrNull->isVisible() == false);
     CHECK(measureOrNull->isEnabled() == false);
 
     pickReceiverOrNull->click();
@@ -1838,6 +1857,8 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     INFO(statusOrNull->text().toStdString());
     CHECK(maskedOrNull->text() == QStringLiteral("Captured from viewport"));
     CHECK(unmaskedOrNull->text() == QStringLiteral("Captured from viewport"));
+    CHECK(maskedOrNull->isVisible() == false);
+    CHECK(unmaskedOrNull->isVisible() == false);
     CHECK(preview.Scene().Identity == scene.Identity);
     CHECK(preview.Scene().Objects.size() == 2);
     CHECK(preview.Scene().Objects[1].Id == blocker.Id);
@@ -1856,6 +1877,9 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     const QString importedWithoutMask = imported.filePath(QStringLiteral("without-mask.luhdr"));
     REQUIRE(QFile::copy(withMask, importedWithMask) == true);
     REQUIRE(QFile::copy(withoutMask, importedWithoutMask) == true);
+    loadCapturesOrNull->click();
+    REQUIRE(maskedOrNull->isVisible() == true);
+    REQUIRE(unmaskedOrNull->isVisible() == true);
     maskedOrNull->setText(importedWithMask);
     unmaskedOrNull->setText(importedWithoutMask);
     CHECK(maskNameOrNull->text().isEmpty() == true);
@@ -2245,6 +2269,12 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
     REQUIRE(diffractionScrollOrNull != nullptr);
     QLineEdit* renderPathOrNull = diffractionPageOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
     REQUIRE(renderPathOrNull != nullptr);
+    QToolButton* loadCapturesOrNull =
+        diffractionPageOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerLoadCaptures"));
+    REQUIRE(loadCapturesOrNull != nullptr);
+    CHECK(renderPathOrNull->isVisible() == false);
+    loadCapturesOrNull->click();
+    REQUIRE(renderPathOrNull->isVisible() == true);
     QToolButton* diffractionOptionsOrNull =
         diffractionPageOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerOptions"));
     REQUIRE(diffractionOptionsOrNull != nullptr);

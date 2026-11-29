@@ -3702,9 +3702,9 @@ a pick. You can also enter the receiver value directly.
 
 **Measure transmission** renders with and without the selected mesh using one
 frozen camera, render source and World snapshot, then measures the share of
-unmasked light that reaches the receiver. The live World stays intact. Use
-**Load file…** on each row to measure from existing linear `.luhdr` or `.lurgcap`
-captures. Keep the same light, camera, resolution and uniform Lambertian receiver
+unmasked light that reaches the receiver. The live World stays intact. Open
+**Load existing captures** and use **Load file…** on each row to measure from
+existing linear `.luhdr` or `.lurgcap` captures. Keep the same light, camera, resolution and uniform Lambertian receiver
 when preparing files separately. The receiver must have a constant world Z and
 fill the image.
 

@@ -19,9 +19,9 @@ mask, such as a screen with a slit.
 
 ## Use existing captures
 
-**Load file…** accepts a completed `.luhdr` or `.lurgcap` capture for either row.
-Load a matching pair, pick the receiving surface, and click **Measure
-transmission**. For a manually prepared pair, **Optional settings → Capture
+Open **Load existing captures** and use **Load file…** on each row to choose a
+matching pair of completed `.luhdr` or `.lurgcap` captures. Pick the receiving
+surface and click **Measure transmission**. For a manually prepared pair, **Optional settings → Capture
 inputs separately** reveals the individual capture buttons. Keep the camera,
 light, receiver and render settings fixed and remove only the mask for the
 second capture.

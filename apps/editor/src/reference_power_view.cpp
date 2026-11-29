@@ -19,7 +19,6 @@
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
-#include <QFont>
 #include <QFormLayout>
 #include <QFrame>
 #include <QFutureWatcher>
@@ -902,10 +901,6 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     setupLayout->setContentsMargins(0, 0, 0, 0);
     setupLayout->setSpacing(design::SPACING_MEDIUM);
 
-    QLabel* captureHeading = new QLabel(QStringLiteral("Captures"), setup);
-    QFont captureHeadingFont = captureHeading->font();
-    captureHeadingFont.setBold(true);
-    captureHeading->setFont(captureHeadingFont);
     QLabel* captureSettings = new QLabel(QStringLiteral("<a href='capture'>Capture settings</a>"), setup);
     captureSettings->setObjectName(QStringLiteral("referencePowerCaptureLink"));
     captureSettings->setTextInteractionFlags(Qt::TextBrowserInteraction);
@@ -935,6 +930,23 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         form->setHorizontalSpacing(design::SPACING_MEDIUM);
         return form;
+    };
+    const auto addDisclosure = [settings,
+                                settingsLayout](QWidget& inoutFields, const QString& label, const QString& name) {
+        QToolButton* button = new QToolButton(settings);
+        button->setObjectName(name);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        button->setArrowType(Qt::RightArrow);
+        button->setText(label);
+        button->setCheckable(true);
+        settingsLayout->addWidget(button, 0, Qt::AlignLeft);
+        inoutFields.hide();
+        settingsLayout->addWidget(&inoutFields);
+        connect(button, &QToolButton::toggled, &inoutFields, [button, &inoutFields](bool isExpanded) {
+            button->setArrowType(isExpanded ? Qt::DownArrow : Qt::RightArrow);
+            inoutFields.setVisible(isExpanded);
+        });
+        return button;
     };
     const auto addField = [](QFormLayout& inoutForm, const QString& name, QWidget& inoutField, const QString& help) {
         QLabel* caption = new QLabel(name);
@@ -989,9 +1001,13 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     }
     QFormLayout* receiverForm = makeForm();
     settingsLayout->addLayout(receiverForm);
-    settingsLayout->addWidget(captureHeading);
+    QWidget* captureFields = new QWidget(settings);
+    QToolButton* loadCaptures = addDisclosure(*captureFields,
+                                              QStringLiteral("Load existing captures"),
+                                              QStringLiteral("referencePowerLoadCaptures"));
     QFormLayout* captures = makeForm();
-    settingsLayout->addLayout(captures);
+    captures->setContentsMargins(0, 0, 0, 0);
+    captureFields->setLayout(captures);
     PowerCaptureInput* candidate =
         addCapture(*captures,
                    QStringLiteral("With mask"),
@@ -1026,20 +1042,9 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         receiverLabelOrNull->setBuddy(receiverZ);
     }
 
-    QToolButton* options = new QToolButton(settings);
-    options->setObjectName(QStringLiteral("referencePowerOptions"));
-    options->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    options->setArrowType(Qt::RightArrow);
-    options->setText(QStringLiteral("Optional settings"));
-    options->setCheckable(true);
-    settingsLayout->addWidget(options, 0, Qt::AlignLeft);
     QWidget* optionFields = new QWidget(settings);
-    optionFields->hide();
-    settingsLayout->addWidget(optionFields);
-    connect(options, &QToolButton::toggled, optionFields, [options, optionFields](bool isExpanded) {
-        options->setArrowType(isExpanded ? Qt::DownArrow : Qt::RightArrow);
-        optionFields->setVisible(isExpanded);
-    });
+    QToolButton* options =
+        addDisclosure(*optionFields, QStringLiteral("Optional settings"), QStringLiteral("referencePowerOptions"));
     QFormLayout* form = makeForm();
     form->setContentsMargins(0, 0, 0, 0);
     optionFields->setLayout(form);
@@ -1054,9 +1059,13 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         LUDUS_REQUIRE(maskedOrNull != nullptr && unmaskedOrNull != nullptr);
         maskedOrNull->hide();
         unmaskedOrNull->hide();
-        connect(separate, &QCheckBox::toggled, this, [maskedOrNull, unmaskedOrNull](bool shouldShow) {
+        connect(separate, &QCheckBox::toggled, this, [maskedOrNull, unmaskedOrNull, loadCaptures](bool shouldShow) {
             maskedOrNull->setVisible(shouldShow);
             unmaskedOrNull->setVisible(shouldShow);
+            if (shouldShow == true)
+            {
+                loadCaptures->setChecked(true);
+            }
         });
     }
 
@@ -1315,10 +1324,6 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                                           : QStringLiteral("Optional settings"));
         measure->setText(hasComparison ? QStringLiteral("Check transmission") : QStringLiteral("Measure transmission"));
         const bool shouldCapture = mask->ObjectId.isEmpty() == false;
-        candidate->GetField()->setPlaceholderText(shouldCapture == true ? QStringLiteral("Captured when you measure")
-                                                                        : QStringLiteral("Blocker in place"));
-        open->GetField()->setPlaceholderText(shouldCapture == true ? QStringLiteral("Captured when you measure")
-                                                                   : QStringLiteral("Same setup, blocker omitted"));
         measure->setToolTip(shouldCapture == true ? QStringLiteral("Capture both versions from the World and measure.")
                                                   : QStringLiteral("Measure from the two captures."));
         QString next;
@@ -1393,10 +1398,11 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         connect(viewportOrNull,
                 &PreviewViewport::MaskPickFinished,
                 this,
-                [this, mask, maskNameOrNull, status, returnFromPick, updateInputs](const QString& objectId,
-                                                                                   const QString& name,
-                                                                                   const QByteArray& worldIdentity,
-                                                                                   const QString& error) {
+                [this, mask, maskNameOrNull, loadCaptures, status, returnFromPick, updateInputs](
+                    const QString& objectId,
+                    const QString& name,
+                    const QByteArray& worldIdentity,
+                    const QString& error) {
                     if (mIsPickingPowerInput == false)
                     {
                         return;
@@ -1407,6 +1413,7 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                         mask->WorldIdentity = worldIdentity;
                         maskNameOrNull->setText(name);
                         maskNameOrNull->setCursorPosition(0);
+                        loadCaptures->setChecked(false);
                         updateInputs();
                     }
                     else
