@@ -1374,16 +1374,34 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     REQUIRE(imageOrNull != nullptr);
     REQUIRE(statusOrNull != nullptr);
     CHECK(measureOrNull->isEnabled() == false);
-    CHECK(statusOrNull->text().contains(QStringLiteral("masked and unobstructed captures")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Choose both renders")) == true);
 
     measuredOrNull->setText(writeCapture(QStringLiteral("measured.lurgcap"), 2, {1, 0}));
-    openOrNull->setText(writeCapture(QStringLiteral("open.lurgcap"), 2, {1, 1}));
     CHECK(measureOrNull->isEnabled() == false);
-    CHECK(statusOrNull->text().contains(QStringLiteral("independent expected pattern")) == true);
+    openOrNull->setText(writeCapture(QStringLiteral("open.lurgcap"), 2, {1, 1}));
+    REQUIRE(measureOrNull->isEnabled() == true);
+    constexpr int32 WAIT_MILLISECONDS = 5000;
+    const auto waitForBudget = [measureOrNull]() { return measureOrNull->isEnabled(); };
+    measureOrNull->click();
+    REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
+    CHECK(statusOrNull->text().contains(QStringLiteral("Within tolerance")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("unmasked power")) == true);
+    CHECK(imageOrNull->GetImage().isNull() == true);
+
+    const QString imagePath = directory.filePath(QStringLiteral("display.png"));
+    QImage displayImage(2, 2, QImage::Format_RGB32);
+    displayImage.fill(Qt::red);
+    REQUIRE(displayImage.save(imagePath) == true);
+    expectedOrNull->setText(imagePath);
+    measureOrNull->click();
+    REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
+    CHECK(statusOrNull->text().contains(QStringLiteral("Could not read")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("use Save to write a .luhdr or .lurgcap file")) == true);
+    CHECK(imageOrNull->GetImage().isNull() == true);
+
     expectedOrNull->setText(writeCapture(QStringLiteral("expected.lurgcap"), 2, {0, 1}));
     REQUIRE(measureOrNull->isEnabled() == true);
     measureOrNull->click();
-    constexpr int32 WAIT_MILLISECONDS = 5000;
     REQUIRE(QTest::qWaitFor([imageOrNull]() { return imageOrNull->GetImage().isNull() == false; }, WAIT_MILLISECONDS));
     CHECK(statusOrNull->text().contains(QStringLiteral("Within tolerance")) == true);
     CHECK(statusOrNull->text().contains(QStringLiteral("Excess 50.000%")) == true);
@@ -1408,7 +1426,6 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     expectedOrNull->clear();
     REQUIRE(measureOrNull->isEnabled() == true);
     measureOrNull->click();
-    const auto waitForBudget = [measureOrNull]() { return measureOrNull->isEnabled(); };
     REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
     // Both pixels are in the outer band. Even an exactly closing sum needs more receiver coverage.
     CHECK(statusOrNull->text().contains(QStringLiteral("Widen the receiver")) == true);
@@ -1837,9 +1854,23 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
     QScrollArea* diffractionScrollOrNull = diffractionPageOrNull->findChild<QScrollArea*>();
     REQUIRE(modelOrNull != nullptr);
     REQUIRE(diffractionScrollOrNull != nullptr);
-    modelOrNull->setCurrentText(QStringLiteral("Gaussian double slit"));
-    QApplication::processEvents();
-    CHECK(diffractionScrollOrNull->horizontalScrollBar()->maximum() == 0);
+    QLineEdit* renderPathOrNull = diffractionPageOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
+    REQUIRE(renderPathOrNull != nullptr);
+    for (const QString& prediction : {QStringLiteral("Enter a percentage"), QStringLiteral("Gaussian double slit")})
+    {
+        modelOrNull->setCurrentText(prediction);
+        QApplication::processEvents();
+        CHECK(diffractionScrollOrNull->horizontalScrollBar()->maximum() == 0);
+        CHECK(renderPathOrNull->height() >= renderPathOrNull->minimumSizeHint().height());
+        for (QLabel* help : diffractionPageOrNull->findChildren<QLabel*>())
+        {
+            if (help->isVisible() == true && help->wordWrap() == true)
+            {
+                CAPTURE(prediction.toStdString(), help->text().toStdString());
+                CHECK(help->height() >= help->heightForWidth(help->width()));
+            }
+        }
+    }
     CHECK(diffractionScrollOrNull->verticalScrollBar()->maximum() > 0);
 
     QWidget* worldPageOrNull = workflowsOrNull->findChild<QWidget*>(QStringLiteral("worldPowerBudgetTab"));
