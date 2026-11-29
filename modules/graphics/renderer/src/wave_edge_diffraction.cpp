@@ -10,7 +10,9 @@
 // Diffraction for an Edge in a Perfectly Conducting Surface", Proceedings of the IEEE 62(11), 1448-1461
 // (1974), https://doi.org/10.1109/PROC.1974.9651 (NASA CR-139956, https://ntrs.nasa.gov/citations/19750029381),
 // for the wedge coefficient (their Eq. 25), its transition function F (Eq. 26), the spherical-wave distance
-// parameter L and spreading factor, and the shadow-boundary limit used at grazing alignment.
+// parameter L and spreading factor, and the shadow-boundary limit used at grazing alignment. A distant source's
+// plane wave takes the same coefficient's plane-wave incidence: L = s sin^2(beta0) and a unit spreading factor, the
+// spherical forms' limit as the source recedes (EvaluateUtdPlaneWaveEdgeField).
 //
 // Departures, each declared in render-graph-authoring.md ("Edge diffraction"): this scalar operator keeps the
 // coefficient's incident shadow-boundary terms only. Ludus surfaces scatter through their classical BSDFs, so
@@ -100,6 +102,18 @@ WaveField EvaluateIncidentTerm(float64 epsilon, const UtdTermScale& scale) noexc
                            EvaluateSinc(halfEpsilon) / EvaluateSinc(halfEpsilon / wedgeIndex);
     const float64 sine = math::Sin(halfEpsilon);
     return ScaleField(EvaluateUtdTransitionRatio(distanceWavenumber * 2 * sine * sine), factor);
+}
+/// The UTD field of `edge` for the connection's source: a point source, or a distant source's plane wave.
+UtdEdgeField EvaluateConnectionEdgeField(const UtdEdge& edge, const WaveEdgeConnection& connection) noexcept
+{
+    if (connection.IsDistantSource == true)
+    {
+        return EvaluateUtdPlaneWaveEdgeField(edge,
+                                             { .PropagationWorld = connection.DirectionWorld },
+                                             connection.ReceiverWorld,
+                                             connection.WavelengthWorld);
+    }
+    return EvaluateUtdEdgeField(edge, connection.SourceWorld, connection.ReceiverWorld, connection.WavelengthWorld);
 }
 /// A face of an edge found in a region: the triangle, and its corners at the edge's begin and end.
 struct RegionEdgeFace final
@@ -192,10 +206,7 @@ rhi::RasterStatus AddRegionEdgeFields(const ReferenceSceneData& scene,
             }
             edge.FaceCount = faceCount;
             edge.FaceDirectionsWorld = directions;
-            UtdEdgeField diffracted = EvaluateUtdEdgeField(edge,
-                                                           connection.SourceWorld,
-                                                           connection.ReceiverWorld,
-                                                           connection.WavelengthWorld);
+            UtdEdgeField diffracted = EvaluateConnectionEdgeField(edge, connection);
             if (diffracted.IsDiffracting == false)
             {
                 continue;
@@ -231,17 +242,16 @@ rhi::RasterStatus AddRegionEdgeFields(const ReferenceSceneData& scene,
             }
             if (covered.FaceCount != edge.FaceCount)
             {
-                diffracted = EvaluateUtdEdgeField(covered,
-                                                  connection.SourceWorld,
-                                                  connection.ReceiverWorld,
-                                                  connection.WavelengthWorld);
+                diffracted = EvaluateConnectionEdgeField(covered, connection);
                 if (diffracted.IsDiffracting == false)
                 {
                     continue;
                 }
             }
-            // Past an interface event the source is virtual: test the incident and diffracted rays within the leg.
-            const math::Vector3d incidentWorld = diffracted.PointWorld - connection.SourceWorld;
+            // Past an interface event the source is virtual: test the incident and diffracted rays within the leg. A
+            // distant source's incident ray runs parallel to the axis from its source plane.
+            const math::Vector3d incidentOriginWorld = GetWaveIncidentOriginWorld(connection, diffracted.PointWorld);
+            const math::Vector3d incidentWorld = diffracted.PointWorld - incidentOriginWorld;
             const math::Vector3d diffractedWorld = connection.ReceiverWorld - diffracted.PointWorld;
             const float64 incidentAxialWorld = math::Dot(incidentWorld, connection.DirectionWorld);
             const float64 diffractedAxialWorld = math::Dot(diffractedWorld, connection.DirectionWorld);
@@ -264,7 +274,7 @@ rhi::RasterStatus AddRegionEdgeFields(const ReferenceSceneData& scene,
                                    : connection.EndpointEscapeWorld;
             bool isIncidentClear = false;
             rhi::RasterStatus status = IsWaveSegmentClear(scene,
-                                                          connection.SourceWorld,
+                                                          incidentOriginWorld,
                                                           diffracted.PointWorld,
                                                           incidentNearWorld,
                                                           0,
@@ -398,45 +408,74 @@ WaveField EvaluateUtdTransitionRatio(float64 argument) noexcept
     return DivideFields(rotation, denominator);
 }
 
-UtdEdgeField EvaluateUtdEdgeField(const UtdEdge& edge,
-                                  math::Vector3d sourceWorld,
-                                  math::Vector3d receiverWorld,
-                                  float64 wavelengthWorld) noexcept
+namespace
 {
-    UtdEdgeField result;
+/// The incidence of one edge's diffraction: where the diffracted ray leaves the edge and the factors that the point
+/// source or the plane wave fixes there.
+struct UtdIncidence final
+{
+    /// Coordinate of the diffraction point along the edge from its begin.
+    float64 PointAlongWorld = 0;
+    /// Unit direction perpendicular to the edge, from it towards the source (against a plane wave's propagation).
+    math::Vector3d SourceDirection{};
+    /// Unit direction perpendicular to the edge, from it towards the receiver.
+    math::Vector3d ReceiverDirection{};
+    /// Kouyoumjian and Pathak's distance parameter L.
+    float64 DistanceParameterWorld = 0;
+    /// Diffracted path length minus the direct one, measured as the field's phase delay.
+    float64 PathDifferenceWorld = 0;
+    /// Spreading of the diffracted field relative to the direct one: |R - S| / (s + s'), and one for a plane wave.
+    float64 Spreading = 1;
+};
+/// Edge frame shared by both incidences: the unit tangent and the receiver's offsets from the edge line.
+struct UtdEdgeFrame final
+{
+    math::Vector3d Tangent{};
+    float64 LengthWorld = 0;
+    float64 ReceiverAlongWorld = 0;
+    math::Vector3d ReceiverRadialWorld{};
+    float64 ReceiverRadiusWorld = 0;
+};
+bool TryMakeUtdEdgeFrame(const UtdEdge& edge,
+                         math::Vector3d receiverWorld,
+                         float64 wavelengthWorld,
+                         UtdEdgeFrame& outFrame) noexcept
+{
     if (edge.FaceCount == 0 || edge.FaceCount > UTD_MAX_EDGE_FACES || wavelengthWorld <= 0)
     {
-        return result;
+        return false;
     }
     const math::Vector3d edgeWorld = edge.EndWorld - edge.BeginWorld;
     const float64 lengthWorld = math::Sqrt(math::Dot(edgeWorld, edgeWorld));
     if (lengthWorld <= 0 || math::IsFinite(lengthWorld) == false)
     {
-        return result;
+        return false;
     }
-    const math::Vector3d tangent = edgeWorld * (1 / lengthWorld);
-    const math::Vector3d sourceOffsetWorld = sourceWorld - edge.BeginWorld;
+    UtdEdgeFrame frame;
+    frame.Tangent = edgeWorld * (1 / lengthWorld);
+    frame.LengthWorld = lengthWorld;
     const math::Vector3d receiverOffsetWorld = receiverWorld - edge.BeginWorld;
-    const float64 sourceAlongWorld = math::Dot(sourceOffsetWorld, tangent);
-    const float64 receiverAlongWorld = math::Dot(receiverOffsetWorld, tangent);
-    const math::Vector3d sourceRadialWorld = sourceOffsetWorld - tangent * sourceAlongWorld;
-    const math::Vector3d receiverRadialWorld = receiverOffsetWorld - tangent * receiverAlongWorld;
-    const float64 sourceRadiusWorld = math::Sqrt(math::Dot(sourceRadialWorld, sourceRadialWorld));
-    const float64 receiverRadiusWorld = math::Sqrt(math::Dot(receiverRadialWorld, receiverRadialWorld));
-    if (sourceRadiusWorld <= 0 || receiverRadiusWorld <= 0)
+    frame.ReceiverAlongWorld = math::Dot(receiverOffsetWorld, frame.Tangent);
+    frame.ReceiverRadialWorld = receiverOffsetWorld - frame.Tangent * frame.ReceiverAlongWorld;
+    frame.ReceiverRadiusWorld = math::Sqrt(math::Dot(frame.ReceiverRadialWorld, frame.ReceiverRadialWorld));
+    if (frame.ReceiverRadiusWorld <= 0)
     {
-        return result;
+        return false;
     }
-    // Keller's law: unfold the receiver about the edge; the diffraction point divides the axial offset in the
-    // ratio of the two radial distances. Endpoints would be corner diffraction, which is omitted.
-    const float64 pointAlongWorld = sourceAlongWorld + (receiverAlongWorld - sourceAlongWorld) * sourceRadiusWorld /
-                                                           (sourceRadiusWorld + receiverRadiusWorld);
-    if (pointAlongWorld <= 0 || pointAlongWorld >= lengthWorld || math::IsFinite(pointAlongWorld) == false)
-    {
-        return result;
-    }
-    const math::Vector3d sourceDirection = sourceRadialWorld * (1 / sourceRadiusWorld);
-    const math::Vector3d receiverDirection = receiverRadialWorld * (1 / receiverRadiusWorld);
+    outFrame = frame;
+    return true;
+}
+/// The diffracted field of `edge` for an incidence whose point lies inside the edge: Kouyoumjian and Pathak's
+/// incident shadow-boundary terms, measured from face 0 across the exterior that holds the source.
+UtdEdgeField ComposeUtdEdgeField(const UtdEdge& edge,
+                                 const UtdEdgeFrame& frame,
+                                 const UtdIncidence& incidence,
+                                 float64 wavelengthWorld) noexcept
+{
+    UtdEdgeField result;
+    const math::Vector3d tangent = frame.Tangent;
+    const math::Vector3d sourceDirection = incidence.SourceDirection;
+    const math::Vector3d receiverDirection = incidence.ReceiverDirection;
     // Measure both angles from face 0 across the exterior, the sector between the faces that holds the source.
     math::Vector3d firstFace = edge.FaceDirectionsWorld[0];
     float64 exteriorAngle = 2 * math::kPi;
@@ -469,6 +508,65 @@ UtdEdgeField EvaluateUtdEdgeField(const UtdEdge& edge,
     {
         return result;
     }
+    const float64 wavenumber = 2 * math::kPi / wavelengthWorld;
+    const float64 distanceWavenumber = wavenumber * incidence.DistanceParameterWorld;
+    const float64 angleDifference = receiverAngle - sourceAngle;
+    const float64 period = 2 * math::kPi * wedgeIndex;
+    const float64 plusIndex = math::Floor((angleDifference + math::kPi) / period + 0.5);
+    const float64 minusIndex = math::Floor((angleDifference - math::kPi) / period + 0.5);
+    const UtdTermScale termScale{ .WedgeIndex = wedgeIndex, .DistanceWavenumber = distanceWavenumber };
+    const WaveField terms =
+        AddFields(EvaluateIncidentTerm(math::kPi + angleDifference - period * plusIndex, termScale),
+                  EvaluateIncidentTerm(math::kPi - angleDifference + period * minusIndex, termScale));
+    const float64 cycles = incidence.PathDifferenceWorld / wavelengthWorld;
+    const WaveField delay = MakePhase(-2 * math::kPi * (cycles - math::Floor(cycles)));
+    // -exp(-i pi/4) |R - S| / (s + s') (terms) / (2 n sqrt(2 pi)) exp(-ik(s + s' - |R - S|)).
+    const float64 scale = -incidence.Spreading / (2 * wedgeIndex * math::Sqrt(2 * math::kPi));
+    const WaveField leading = ScaleField(MakePhase(-EIGHTH_TURN_RADIANS), scale);
+    result.Field = MultiplyFields(MultiplyFields(leading, terms), delay);
+    result.PointWorld = edge.BeginWorld + tangent * incidence.PointAlongWorld;
+    result.IsDiffracting = math::IsFinite(result.Field.Real) == true && math::IsFinite(result.Field.Imaginary) == true;
+    if (result.IsDiffracting == false)
+    {
+        result.Field = {};
+    }
+    return result;
+}
+} // namespace
+
+UtdEdgeField EvaluateUtdEdgeField(const UtdEdge& edge,
+                                  math::Vector3d sourceWorld,
+                                  math::Vector3d receiverWorld,
+                                  float64 wavelengthWorld) noexcept
+{
+    UtdEdgeFrame frame;
+    if (TryMakeUtdEdgeFrame(edge, receiverWorld, wavelengthWorld, frame) == false)
+    {
+        return {};
+    }
+    const math::Vector3d tangent = frame.Tangent;
+    const math::Vector3d sourceOffsetWorld = sourceWorld - edge.BeginWorld;
+    const float64 sourceAlongWorld = math::Dot(sourceOffsetWorld, tangent);
+    const float64 receiverAlongWorld = frame.ReceiverAlongWorld;
+    const math::Vector3d sourceRadialWorld = sourceOffsetWorld - tangent * sourceAlongWorld;
+    const float64 sourceRadiusWorld = math::Sqrt(math::Dot(sourceRadialWorld, sourceRadialWorld));
+    const float64 receiverRadiusWorld = frame.ReceiverRadiusWorld;
+    if (sourceRadiusWorld <= 0)
+    {
+        return {};
+    }
+    // Keller's law: unfold the receiver about the edge; the diffraction point divides the axial offset in the
+    // ratio of the two radial distances. Endpoints would be corner diffraction, which is omitted.
+    const float64 pointAlongWorld = sourceAlongWorld + (receiverAlongWorld - sourceAlongWorld) * sourceRadiusWorld /
+                                                           (sourceRadiusWorld + receiverRadiusWorld);
+    if (pointAlongWorld <= 0 || pointAlongWorld >= frame.LengthWorld || math::IsFinite(pointAlongWorld) == false)
+    {
+        return {};
+    }
+    UtdIncidence incidence;
+    incidence.PointAlongWorld = pointAlongWorld;
+    incidence.SourceDirection = sourceRadialWorld * (1 / sourceRadiusWorld);
+    incidence.ReceiverDirection = frame.ReceiverRadialWorld * (1 / receiverRadiusWorld);
     const float64 incidentAlongWorld = pointAlongWorld - sourceAlongWorld;
     const float64 diffractedAlongWorld = receiverAlongWorld - pointAlongWorld;
     const float64 incidentWorld =
@@ -478,36 +576,54 @@ UtdEdgeField EvaluateUtdEdgeField(const UtdEdge& edge,
     const float64 pathWorld = incidentWorld + diffractedWorld;
     const math::Vector3d directWorld = receiverWorld - sourceWorld;
     const float64 directDistanceWorld = math::Sqrt(math::Dot(directWorld, directWorld));
-    const float64 wavenumber = 2 * math::kPi / wavelengthWorld;
     // L = s s' sin^2(beta0) / (s + s'); sin(beta0) = rho' / s'.
     const float64 sineIncidence = sourceRadiusWorld / incidentWorld;
-    const float64 distanceParameterWorld = diffractedWorld * incidentWorld * sineIncidence * sineIncidence / pathWorld;
-    const float64 distanceWavenumber = wavenumber * distanceParameterWorld;
-    const float64 angleDifference = receiverAngle - sourceAngle;
-    const float64 period = 2 * math::kPi * wedgeIndex;
-    const float64 plusIndex = math::Floor((angleDifference + math::kPi) / period + 0.5);
-    const float64 minusIndex = math::Floor((angleDifference - math::kPi) / period + 0.5);
-    const UtdTermScale termScale{ .WedgeIndex = wedgeIndex, .DistanceWavenumber = distanceWavenumber };
-    const WaveField terms =
-        AddFields(EvaluateIncidentTerm(math::kPi + angleDifference - period * plusIndex, termScale),
-                  EvaluateIncidentTerm(math::kPi - angleDifference + period * minusIndex, termScale));
+    incidence.DistanceParameterWorld = diffractedWorld * incidentWorld * sineIncidence * sineIncidence / pathWorld;
     // s + s' - |R - S| = 2 rho rho' (1 + cos(phi - phi')) / (s + s' + |R - S|), with 1 + cos = |u + u'|^2 / 2.
-    const math::Vector3d directionSum = sourceDirection + receiverDirection;
-    const float64 pathDifferenceWorld = sourceRadiusWorld * receiverRadiusWorld *
-                                        math::Dot(directionSum, directionSum) / (pathWorld + directDistanceWorld);
-    const float64 cycles = pathDifferenceWorld / wavelengthWorld;
-    const WaveField delay = MakePhase(-2 * math::kPi * (cycles - math::Floor(cycles)));
-    // -exp(-i pi/4) |R - S| / (s + s') (terms) / (2 n sqrt(2 pi)) exp(-ik(s + s' - |R - S|)).
-    const float64 scale = -directDistanceWorld / pathWorld / (2 * wedgeIndex * math::Sqrt(2 * math::kPi));
-    const WaveField leading = ScaleField(MakePhase(-EIGHTH_TURN_RADIANS), scale);
-    result.Field = MultiplyFields(MultiplyFields(leading, terms), delay);
-    result.PointWorld = edge.BeginWorld + tangent * pointAlongWorld;
-    result.IsDiffracting = math::IsFinite(result.Field.Real) == true && math::IsFinite(result.Field.Imaginary) == true;
-    if (result.IsDiffracting == false)
+    const math::Vector3d directionSum = incidence.SourceDirection + incidence.ReceiverDirection;
+    incidence.PathDifferenceWorld = sourceRadiusWorld * receiverRadiusWorld * math::Dot(directionSum, directionSum) /
+                                    (pathWorld + directDistanceWorld);
+    incidence.Spreading = directDistanceWorld / pathWorld;
+    return ComposeUtdEdgeField(edge, frame, incidence, wavelengthWorld);
+}
+
+UtdEdgeField EvaluateUtdPlaneWaveEdgeField(const UtdEdge& edge,
+                                           UtdPlaneWave wave,
+                                           math::Vector3d receiverWorld,
+                                           float64 wavelengthWorld) noexcept
+{
+    const math::Vector3d propagationWorld = wave.PropagationWorld;
+    UtdEdgeFrame frame;
+    if (TryMakeUtdEdgeFrame(edge, receiverWorld, wavelengthWorld, frame) == false)
     {
-        result.Field = {};
+        return {};
     }
-    return result;
+    // The plane wave meets the edge at the angle beta0 with cos(beta0) = d . t; Keller's cone sends the diffracted ray
+    // to the receiver at the same angle, so the point lies rho cot(beta0) before the receiver along the edge.
+    const float64 propagationAlong = math::Dot(propagationWorld, frame.Tangent);
+    const math::Vector3d propagationRadial = propagationWorld - frame.Tangent * propagationAlong;
+    const float64 sineIncidence = math::Sqrt(math::Dot(propagationRadial, propagationRadial));
+    if (sineIncidence <= 0 || math::IsFinite(sineIncidence) == false)
+    {
+        return {};
+    }
+    const float64 receiverRadiusWorld = frame.ReceiverRadiusWorld;
+    const float64 pointAlongWorld = frame.ReceiverAlongWorld - receiverRadiusWorld * propagationAlong / sineIncidence;
+    if (pointAlongWorld <= 0 || pointAlongWorld >= frame.LengthWorld || math::IsFinite(pointAlongWorld) == false)
+    {
+        return {};
+    }
+    UtdIncidence incidence;
+    incidence.PointAlongWorld = pointAlongWorld;
+    incidence.SourceDirection = propagationRadial * (-1 / sineIncidence);
+    incidence.ReceiverDirection = frame.ReceiverRadialWorld * (1 / receiverRadiusWorld);
+    // The point-source factors as s' grows without bound: L = s sin^2(beta0) = rho sin(beta0), the path difference
+    // s - d . (R - Q) = L |u + u'|^2 / 2, and the spreading |R - S| / (s + s') tends to one.
+    incidence.DistanceParameterWorld = receiverRadiusWorld * sineIncidence;
+    const math::Vector3d directionSum = incidence.SourceDirection + incidence.ReceiverDirection;
+    incidence.PathDifferenceWorld = incidence.DistanceParameterWorld * math::Dot(directionSum, directionSum) * 0.5;
+    incidence.Spreading = 1;
+    return ComposeUtdEdgeField(edge, frame, incidence, wavelengthWorld);
 }
 
 rhi::RasterStatus EvaluateWaveEdgeChain(const ReferenceSceneData& scene,
@@ -554,9 +670,14 @@ rhi::RasterStatus EvaluateWaveEdgeChain(const ReferenceSceneData& scene,
     }
     const float64 wavenumber = 2 * math::kPi / wavelengthWorld;
     const float64 sigmaWorldSquared = distanceWorld / wavenumber;
+    const WaveMode mode
+    {
+        .SigmaWorldSquared = sigmaWorldSquared,
+        .DistanceWorld = distanceWorld,
+        .IsDistantSource = chain.IsDistantSource,
+    };
     // The same envelope cone as the angular-spectrum operator bounds which edges this connection sees.
-    const WaveEnvelope envelope =
-        MakeWaveEnvelope({ .SigmaWorldSquared = sigmaWorldSquared, .DistanceWorld = distanceWorld });
+    const WaveEnvelope envelope = MakeWaveEnvelope(mode);
     const float64 coordinateScaleWorld = math::Max(geometricLengthWorld, coordinateMagnitudeWorld);
     const float64 endpointEscapeWorld = math::Max(LUDUS_WAVE_CONNECTION_BALLISTIC_WAVELENGTHS * wavelengthWorld,
                                                   LUDUS_WAVE_CONNECTION_ENDPOINT_ROUNDOFF_SCALE * coordinateScaleWorld);
@@ -617,6 +738,9 @@ rhi::RasterStatus EvaluateWaveEdgeChain(const ReferenceSceneData& scene,
             .IsBallisticBlocked = isBlocked,
             .LegBeginWorld = legOffsetWorld,
             .LegEndWorld = legOffsetWorld + leg.LengthWorld,
+            // Virtual depths are the index times reduced depths, as for the source and receiver.
+            .WaistDepthWorld = refractiveIndex * GetWaveWaistDepth(mode),
+            .IsDistantSource = chain.IsDistantSource,
         };
         // Edges at the endpoints' own surfaces lie inside their escapes and are not diffracted.
         WaveOriginEscape escape;

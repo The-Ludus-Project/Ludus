@@ -43,6 +43,13 @@ extern slang "renderer_reference_optical_bindings.slang"
                                 in WaveConnectionOperator connectionOperator,
                                 out bool outIsAdmitted,
                                 inout float32x2 inoutField);
+    WaveQuery EvaluateDistantWaveRelay(in SceneContext scene,
+                                       in WaveRelay relay,
+                                       in float32x3 towardLightWorld,
+                                       in float32 wavelengthWorld,
+                                       in WaveConnectionOperator connectionOperator,
+                                       out bool outIsAdmitted,
+                                       inout float32x2 inoutField);
     WaveQuery EvaluateUtdConnectionToReceiver(in SceneContext scene,
                                               in float32x3 sourceWorld,
                                               in float32x3 receiverWorld,
@@ -64,4 +71,10 @@ extern slang "renderer_reference_optical_bindings.slang"
                                                in float32 distanceWorld,
                                                in float32 wavelengthWorld,
                                                inout float32x2 inoutField);
+    WaveQuery EvaluateDistantWaveConnection(in SceneContext scene,
+                                            in float32x3 receiverWorld,
+                                            in float32x3 towardLightWorld,
+                                            in float32 wavelengthWorld,
+                                            in WaveConnectionOperator connectionOperator,
+                                            inout float32x2 inoutField);
 };

@@ -17,6 +17,7 @@
     /// A relay chain, which the kernel passes to the wave queries unopened; its array fields have no named LUSL size.
     struct WaveRelay;
 @declare WaveQuery WaveConnectionOperator SceneContext
-@declare SampleWavelengthNanometers BeginWaveRelay AppendWaveRelayEvent EvaluateWaveRelay
+@declare SampleWavelengthNanometers BeginWaveRelay AppendWaveRelayEvent EvaluateWaveRelay EvaluateDistantWaveRelay
 @declare EvaluateUtdConnectionToReceiver EvaluateFraunhoferConnectionToReceiver EvaluateWaveConnectionToReceiver
+@declare EvaluateDistantWaveConnection
 @end

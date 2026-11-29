@@ -8,13 +8,18 @@
 namespace ludus::graphics::renderer::internal
 {
 /// A connection's paraxial Gaussian beam: a waist at the source with SigmaWorldSquared = DistanceWorld /
-/// Wavenumber, observed on the axis DistanceWorld away, as the angular-spectrum operator models it.
+/// Wavenumber, observed on the axis DistanceWorld away, as the angular-spectrum operator models it. A distant source's
+/// beam has its waist at the receiver instead (WaveMode::IsDistantSource).
 struct FraunhoferBeam final
 {
     /// 2 pi / wavelength, in radians per metre.
     float64 Wavenumber = 0;
     float64 SigmaWorldSquared = 0;
     float64 DistanceWorld = 0;
+    /// Depth of the waist from the source along the axis: zero, or DistanceWorld for a distant source.
+    float64 WaistDepthWorld = 0;
+    /// The beam belongs to a distant source, whose envelope is a cylinder (MakeWaveEnvelope).
+    bool IsDistantSource = false;
 };
 /// One straight boundary edge of an obstacle projected along the connection axis, in the connection frame.
 struct FraunhoferEdge final

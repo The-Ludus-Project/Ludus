@@ -251,6 +251,10 @@ struct WaveConnectionChain
     /// Bit k: the interface event that begins leg k reflects; otherwise it transmits.
     uint ReflectedEntryMask;
     uint LegCount;
+    /// A distant source's chain (WaveConnectionChain::IsDistantSource in wave_connection.h): the first leg begins on
+    /// the virtual source plane, the Gaussian mode's waist lies at the receiver, and the UTD operator takes a plane
+    /// wave.
+    bool IsDistantSource;
 };
 /// The one-leg chain of a straight connection, with its explicit axis and length.
 WaveConnectionChain
@@ -289,6 +293,52 @@ bool TryAppendWaveConnectionLeg(inout WaveConnectionChain inoutChain,
         inoutChain.ReflectedEntryMask |= 1u << leg;
     inoutChain.LegCount = leg + 1;
     return true;
+}
+/// Distance from originWorld, against unit towardLightWorld, to a distant source's virtual source plane
+/// (TryMakeDistantWaveSourceDistance in wave_connection.cpp): beyond the root bounds' sphere by four endpoint escapes,
+/// and at least LUDUS_WAVE_DISTANT_SOURCE_MIN_WAVELENGTHS wavelengths. False for root bounds or a distance that is not
+/// finite.
+bool TryMakeDistantWaveSourceDistance(SceneContext scene,
+                                      float3 originWorld,
+                                      float3 towardLightWorld,
+                                      float wavelengthWorld,
+                                      out float outDistanceWorld)
+{
+    float minimumWorld = LUDUS_WAVE_DISTANT_SOURCE_MIN_WAVELENGTHS * wavelengthWorld;
+    outDistanceWorld = minimumWorld;
+    if (GetGeometryHierarchyNodeCount(scene) == 0)
+        return IsFiniteBits(minimumWorld);
+    GeometryHierarchyNode root = GetGeometryHierarchyNode(scene, 0);
+    float3 centreWorld = (root.MinimumWorld + root.MaximumWorld) * 0.5;
+    float radiusWorld = length(root.MaximumWorld - centreWorld);
+    if (root.IsValid == false || IsFiniteBits(centreWorld) == false || IsFiniteBits(radiusWorld) == false)
+        return false;
+    // Every triangle lies beyond the tangent plane of the bounding sphere across the light's direction.
+    float sphereDepthWorld = max(0.0, dot(centreWorld - originWorld, towardLightWorld) + radiusWorld);
+    float largestWorld = max(abs(originWorld.x), max(abs(originWorld.y), abs(originWorld.z)));
+    float escapeWorld = max(LUDUS_WAVE_CONNECTION_BALLISTIC_WAVELENGTHS * wavelengthWorld,
+                            LUDUS_WAVE_CONNECTION_ENDPOINT_ROUNDOFF_SCALE * (largestWorld + sphereDepthWorld));
+    float distanceWorld = max(minimumWorld, sphereDepthWorld + LUDUS_WAVE_DISTANT_SOURCE_MARGIN_ESCAPES * escapeWorld);
+    if (IsFiniteBits(distanceWorld) == false)
+        return false;
+    outDistanceWorld = distanceWorld;
+    return true;
+}
+/// The one-leg chain of a distant source in the unit direction towardLightWorld to receiverWorld, from its virtual
+/// source plane. False when the plane distance or the source position is not finite.
+bool TryMakeDistantWaveConnection(SceneContext scene,
+                                  float3 receiverWorld,
+                                  float3 towardLightWorld,
+                                  float wavelengthWorld,
+                                  out WaveConnectionChain outChain)
+{
+    float distanceWorld;
+    bool isPlaced =
+        TryMakeDistantWaveSourceDistance(scene, receiverWorld, towardLightWorld, wavelengthWorld, distanceWorld);
+    float3 sourceWorld = receiverWorld + towardLightWorld * distanceWorld;
+    outChain = MakeStraightWaveConnection(sourceWorld, receiverWorld, -towardLightWorld, distanceWorld);
+    outChain.IsDistantSource = true;
+    return isPlaced == true && IsFiniteBits(sourceWorld) == true && IsFiniteBits(towardLightWorld) == true;
 }
 /// First transverse axis of a straight connection along directionWorld.
 float3 MakeWaveConnectionAxis(float3 directionWorld)
@@ -394,11 +444,17 @@ struct WaveEnvelope
     float SourceRadiusWorld;
     float Slope;
 };
-WaveEnvelope MakeWaveEnvelope(float sigmaWorldSquared, float distanceWorld)
+WaveEnvelope MakeWaveEnvelope(float sigmaWorldSquared, float distanceWorld, bool isDistantSource)
 {
     WaveEnvelope envelope;
     envelope.SourceRadiusWorld = LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS * sqrt(sigmaWorldSquared);
     envelope.Slope = envelope.SourceRadiusWorld / distanceWorld;
+    if (isDistantSource == true)
+    {
+        // The waist at the receiver: the cylinder of the beam's widest radius, sqrt(2) * w0, on the source plane.
+        envelope.SourceRadiusWorld *= sqrt(2.0);
+        envelope.Slope = 0;
+    }
     return envelope;
 }
 /// Envelope radius at reduced depth `depthWorld` from the source.
@@ -439,8 +495,12 @@ EllipticalCone MakeWaveLegEnvelopeCone(WaveEnvelope envelope,
         return measured;
     float wavenumber = 2 * PI / wavelengthWorld;
     float sigmaWorldSquared = distanceWorld / wavenumber;
-    WaveEnvelope envelope = MakeWaveEnvelope(sigmaWorldSquared, distanceWorld);
-    // The periodic lattice holds the mode where it is widest, at the receiver: sqrt(2) * w0 per amplitude radius.
+    WaveEnvelope envelope = MakeWaveEnvelope(sigmaWorldSquared, distanceWorld, chain.IsDistantSource);
+    // The beam at reduced depth z has the parameter Sigma^2 + i (z - waist) / k; a distant source's waist is at the
+    // receiver.
+    float waistDepthWorld = chain.IsDistantSource == true ? distanceWorld : 0;
+    // The periodic lattice holds the mode where it is widest, at the receiver (a distant source's, on its source
+    // plane): sqrt(2) * w0 per amplitude radius.
     float halfWidthWorld = LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS * sqrt(2 * sigmaWorldSquared);
     float3 axisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
     float handedness = 1;
@@ -560,7 +620,7 @@ EllipticalCone MakeWaveLegEnvelopeCone(WaveEnvelope envelope,
                     if (hasField == false)
                         grid.Values[cell] =
                             EvaluateWaveGaussian(positionXWorld * positionXWorld + positionYWorld * positionYWorld,
-                                                 screenDistanceWorld,
+                                                 screenDistanceWorld - waistDepthWorld,
                                                  sigmaWorldSquared,
                                                  wavenumber);
                 }
@@ -622,7 +682,7 @@ EllipticalCone MakeWaveLegEnvelopeCone(WaveEnvelope envelope,
     PropagateWaveGrid(grid, distanceWorld - fieldDistanceWorld, wavelengthWorld, halfWidthWorld);
     float2 field =
         grid.Values[(LUDUS_WAVE_CONNECTION_AXIS / 2) * LUDUS_WAVE_CONNECTION_AXIS + LUDUS_WAVE_CONNECTION_AXIS / 2];
-    float2 normalization = EvaluateWaveGaussian(0, distanceWorld, sigmaWorldSquared, wavenumber);
+    float2 normalization = EvaluateWaveGaussian(0, distanceWorld - waistDepthWorld, sigmaWorldSquared, wavenumber);
     float2 result =
         MultiplyWaveField(field, float2(normalization.x, -normalization.y)) / dot(normalization, normalization);
     if (IsFiniteBits(result.x) == false || IsFiniteBits(result.y) == false)

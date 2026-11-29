@@ -8,7 +8,10 @@
 // grows with its opening angle: MakeWaveEnvelope declares that cone for the connection's Gaussian mode. This scalar
 // connection specialization uses a periodic paraxial angular-spectrum lattice instead of their analytic beam
 // operators and bidirectional cone paths; wave_edge_diffraction.cpp and wave_fraunhofer_diffraction.cpp implement
-// the selectable edge operators.
+// the selectable edge operators. Their Section 4.2 sources emission from a bounded region and Section 5 writes it as
+// an incoherent sum of Gaussian beams (Eq. 11); TryMakeDistantWaveConnectionChain declares the original distant-source
+// counterpart, one coherent beam per direction from a plane beyond the scene with its waist at the receiver
+// (render-graph-authoring.md, "Distant and environment emission").
 namespace ludus::graphics::renderer::internal
 {
 namespace
@@ -342,6 +345,11 @@ WaveEnvelope MakeWaveEnvelope(const WaveMode& mode) noexcept
 {
     // Footprint D * w0 at the waist and slope D * w0 / L, the mode's diffraction-limited spread 1 / (k w0).
     const float64 sourceRadiusWorld = LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS * math::Sqrt(mode.SigmaWorldSquared);
+    if (mode.IsDistantSource == true)
+    {
+        // The waist at the receiver: the beam is widest, sqrt(2) * w0, on the source plane one Rayleigh range away.
+        return { .SourceRadiusWorld = sourceRadiusWorld * math::Sqrt(2.0), .Slope = 0 };
+    }
     return { .SourceRadiusWorld = sourceRadiusWorld, .Slope = sourceRadiusWorld / mode.DistanceWorld };
 }
 math::EllipticalCone MakeWaveLegEnvelopeCone(const WaveEnvelope& envelope,
@@ -477,8 +485,10 @@ void AppendWaveRelayEvent(ReferenceOpticalRelay& inoutRelay,
     inoutRelay.RefractiveIndices[segment + 1] = outgoingIndex;
     ++inoutRelay.SegmentCount;
 }
-bool TryMakeWaveRelayChain(const ReferenceOpticalRelay& relay,
-                           math::Vector3 sourceWorld,
+namespace
+{
+bool TryMakeRelayChainFrom(const ReferenceOpticalRelay& relay,
+                           math::Vector3d sourceWorld,
                            WaveConnectionChain& outChain) noexcept
 {
     if (relay.HasConflict == true || relay.SegmentCount < 2 || relay.SegmentCount > WAVE_MAX_CONNECTION_LEGS)
@@ -487,7 +497,7 @@ bool TryMakeWaveRelayChain(const ReferenceOpticalRelay& relay,
     }
     // Light order: the emitter, then the glass events from the last to the first, then the receiver.
     WaveConnectionChain chain;
-    math::Vector3d beginWorld = WidenVector(sourceWorld);
+    math::Vector3d beginWorld = sourceWorld;
     for (uint32 leg = 0; leg < relay.SegmentCount; ++leg)
     {
         const uint32 segment = relay.SegmentCount - 1 - leg;
@@ -502,6 +512,107 @@ bool TryMakeWaveRelayChain(const ReferenceOpticalRelay& relay,
         }
         beginWorld = endWorld;
     }
+    outChain = chain;
+    return true;
+}
+float64 MeasureLargestCoordinate(math::Vector3d positionWorld) noexcept
+{
+    return math::Max(math::Abs(positionWorld.X), math::Max(math::Abs(positionWorld.Y), math::Abs(positionWorld.Z)));
+}
+} // namespace
+bool TryMakeWaveRelayChain(const ReferenceOpticalRelay& relay,
+                           math::Vector3 sourceWorld,
+                           WaveConnectionChain& outChain) noexcept
+{
+    return TryMakeRelayChainFrom(relay, WidenVector(sourceWorld), outChain);
+}
+bool TryMakeDistantWaveSourceDistance(const ReferenceSceneData& scene,
+                                      math::Vector3d originWorld,
+                                      math::Vector3d towardLightWorld,
+                                      float64 wavelengthWorld,
+                                      float64& outDistanceWorld) noexcept
+{
+    const float64 minimumWorld = LUDUS_WAVE_DISTANT_SOURCE_MIN_WAVELENGTHS * wavelengthWorld;
+    if (scene.Nodes.IsEmpty() == true)
+    {
+        outDistanceWorld = minimumWorld;
+        return math::IsFinite(minimumWorld);
+    }
+    const math::Vector3d lowerWorld = WidenVector(scene.Nodes[0].Bounds.Min);
+    const math::Vector3d upperWorld = WidenVector(scene.Nodes[0].Bounds.Max);
+    const math::Vector3d centreWorld = (lowerWorld + upperWorld) * 0.5;
+    const math::Vector3d halfExtentWorld = upperWorld - centreWorld;
+    const float64 radiusWorld = math::Sqrt(math::Dot(halfExtentWorld, halfExtentWorld));
+    if (math::IsFinite(centreWorld) == false || math::IsFinite(radiusWorld) == false)
+    {
+        return false;
+    }
+    // The tangent plane of the bounding sphere across the light's direction: every triangle lies beyond it.
+    const float64 sphereDepthWorld =
+        math::Max(0.0, math::Dot(centreWorld - originWorld, towardLightWorld) + radiusWorld);
+    // The chain's endpoint escape (EvaluateWaveChainConnection) for a coordinate scale bounded by the receiver's
+    // largest coordinate plus the plane's depth.
+    const float64 escapeWorld = math::Max(LUDUS_WAVE_CONNECTION_BALLISTIC_WAVELENGTHS * wavelengthWorld,
+                                          LUDUS_WAVE_CONNECTION_ENDPOINT_ROUNDOFF_SCALE *
+                                              (MeasureLargestCoordinate(originWorld) + sphereDepthWorld));
+    const float64 distanceWorld =
+        math::Max(minimumWorld, sphereDepthWorld + LUDUS_WAVE_DISTANT_SOURCE_MARGIN_ESCAPES * escapeWorld);
+    if (math::IsFinite(distanceWorld) == false)
+    {
+        return false;
+    }
+    outDistanceWorld = distanceWorld;
+    return true;
+}
+bool TryMakeDistantWaveConnectionChain(const ReferenceSceneData& scene,
+                                       math::Vector3d receiverWorld,
+                                       math::Vector3d towardLightWorld,
+                                       float64 wavelengthWorld,
+                                       WaveConnectionChain& outChain) noexcept
+{
+    float64 distanceWorld = 0;
+    if (math::IsFinite(towardLightWorld) == false ||
+        TryMakeDistantWaveSourceDistance(scene, receiverWorld, towardLightWorld, wavelengthWorld, distanceWorld) ==
+            false)
+    {
+        return false;
+    }
+    const math::Vector3d sourceWorld = receiverWorld + towardLightWorld * distanceWorld;
+    if (math::IsFinite(sourceWorld) == false)
+    {
+        return false;
+    }
+    WaveConnectionChain chain =
+        MakeStraightWaveConnectionChain(sourceWorld, receiverWorld, -towardLightWorld, distanceWorld);
+    chain.IsDistantSource = true;
+    outChain = chain;
+    return true;
+}
+bool TryMakeDistantWaveRelayChain(const ReferenceSceneData& scene,
+                                  const ReferenceOpticalRelay& relay,
+                                  math::Vector3d towardLightWorld,
+                                  float64 wavelengthWorld,
+                                  WaveConnectionChain& outChain) noexcept
+{
+    if (relay.SegmentCount < 2 || relay.SegmentCount > WAVE_MAX_CONNECTION_LEGS)
+    {
+        return false;
+    }
+    const math::Vector3d lastEventWorld = WidenVector(relay.OriginsWorld[relay.SegmentCount - 1]);
+    float64 distanceWorld = 0;
+    if (math::IsFinite(towardLightWorld) == false ||
+        TryMakeDistantWaveSourceDistance(scene, lastEventWorld, towardLightWorld, wavelengthWorld, distanceWorld) ==
+            false)
+    {
+        return false;
+    }
+    const math::Vector3d sourceWorld = lastEventWorld + towardLightWorld * distanceWorld;
+    WaveConnectionChain chain;
+    if (math::IsFinite(sourceWorld) == false || TryMakeRelayChainFrom(relay, sourceWorld, chain) == false)
+    {
+        return false;
+    }
+    chain.IsDistantSource = true;
     outChain = chain;
     return true;
 }
@@ -551,10 +662,18 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
     }
     const float64 wavenumber = 2 * math::kPi / wavelengthWorld;
     const float64 sigmaWorldSquared = distanceWorld / wavenumber;
-    const WaveEnvelope envelope =
-        MakeWaveEnvelope({ .SigmaWorldSquared = sigmaWorldSquared, .DistanceWorld = distanceWorld });
-    // The periodic lattice holds the mode where it is widest, at the receiver: the same number of amplitude radii,
-    // w(L) = sqrt(2) * w0. Its window is narrower than the envelope cone there; geometry outside it is not sampled.
+    const WaveMode mode
+    {
+        .SigmaWorldSquared = sigmaWorldSquared,
+        .DistanceWorld = distanceWorld,
+        .IsDistantSource = chain.IsDistantSource,
+    };
+    const WaveEnvelope envelope = MakeWaveEnvelope(mode);
+    // The beam at reduced depth z from the chain's start is the Gaussian of parameter Sigma^2 + i (z - waist) / k.
+    const float64 waistDepthWorld = GetWaveWaistDepth(mode);
+    // The periodic lattice holds the mode where it is widest, at the receiver (a distant source's, on its source
+    // plane): the same number of amplitude radii, w(L) = sqrt(2) * w0. Its window is narrower than the envelope cone
+    // there; geometry outside it is not sampled.
     const float64 halfWidthWorld =
         LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS * math::Sqrt(2.0) * math::Sqrt(sigmaWorldSquared);
     const float64 coordinateScaleWorld = math::Max(geometricLengthWorld, coordinateMagnitudeWorld);
@@ -694,7 +813,7 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
                     {
                         grid[cell] = EvaluateGaussian(positionXWorld * positionXWorld + positionYWorld * positionYWorld,
                                                       {
-                                                          .DistanceWorld = screenDistanceWorld,
+                                                          .DistanceWorld = screenDistanceWorld - waistDepthWorld,
                                                           .SigmaWorldSquared = sigmaWorldSquared,
                                                           .Wavenumber = wavenumber,
                                                       });
@@ -781,9 +900,12 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
                       .HalfWidthWorld = halfWidthWorld,
                   });
     const WaveField field = grid[(AXIS / 2) * AXIS + AXIS / 2];
-    const WaveField normalization = EvaluateGaussian(
-        0,
-        { .DistanceWorld = distanceWorld, .SigmaWorldSquared = sigmaWorldSquared, .Wavenumber = wavenumber });
+    const WaveField normalization = EvaluateGaussian(0,
+                                                     {
+                                                         .DistanceWorld = distanceWorld - waistDepthWorld,
+                                                         .SigmaWorldSquared = sigmaWorldSquared,
+                                                         .Wavenumber = wavenumber,
+                                                     });
     const float64 power = normalization.Real * normalization.Real + normalization.Imaginary * normalization.Imaginary;
     const WaveField result{(field.Real * normalization.Real + field.Imaginary * normalization.Imaginary) / power,
                            (field.Imaginary * normalization.Real - field.Real * normalization.Imaginary) / power};

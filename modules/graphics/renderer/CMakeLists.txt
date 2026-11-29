@@ -359,6 +359,7 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_edge_diffraction_tests.cpp
         tests/wave_fraunhofer_diffraction_tests.cpp
         tests/wave_relay_tests.cpp
+        tests/wave_distant_source_tests.cpp
         tests/atmosphere_environment_tests.cpp
         tests/world_feature_tests.cpp
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>"

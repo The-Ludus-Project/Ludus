@@ -29,6 +29,10 @@
 // hold the chain's vertices (xyz) and each leg's refractive index (w), light first.
 #define LUDUS_WAVE_PARITY_CHAIN_TAG 0x43484e43
 #define LUDUS_WAVE_PARITY_CHAIN_RECORD 2
+// Distant connection mode: record 2 holds wavelength, operator, a nonzero word for a relay through one mirror event and
+// zero; each case's first record holds the receiver (xyz), its second the unit direction towards the light (xyz) and
+// its third the mirror event (xyz). The GPU builds the chain from the light's virtual source plane.
+#define LUDUS_WAVE_PARITY_DISTANT_TAG 0x44535443
 // Spectral camera mode (spectral_sensor.slang): record 1 + i holds case i's wavelength in nanometres and a linear RGB
 // triple whose red channel is also a wavelength draw in [0, 1). Results: sensitivity xyz and the uplifted value, then
 // the CIE 1931 xyz and the sampled wavelength.

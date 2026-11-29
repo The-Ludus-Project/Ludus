@@ -79,10 +79,10 @@ struct BeamKernel final
 };
 BeamKernel EvaluateBeamKernel(const FraunhoferBeam& beam, float64 depthWorld) noexcept
 {
-    // beta = 1 / (Sigma^2 + i z / k) - i k / (D - z): the Gaussian beam at depth z, then Fresnel propagation to the
-    // receiver on the axis. (beta / 2pi) times the integral of exp(-beta rho^2 / 2) over the plane is one, so the
-    // obstacle's share of the unobstructed field needs no other normalization at any depth.
-    const float64 correlationWorldSquared = depthWorld / beam.Wavenumber;
+    // beta = 1 / (Sigma^2 + i (z - waist) / k) - i k / (D - z): the Gaussian beam at depth z, then Fresnel propagation
+    // to the receiver on the axis. (beta / 2pi) times the integral of exp(-beta rho^2 / 2) over the plane is one, so
+    // the obstacle's share of the unobstructed field needs no other normalization at any depth.
+    const float64 correlationWorldSquared = (depthWorld - beam.WaistDepthWorld) / beam.Wavenumber;
     const float64 denominator =
         beam.SigmaWorldSquared * beam.SigmaWorldSquared + correlationWorldSquared * correlationWorldSquared;
     return
@@ -202,9 +202,13 @@ rhi::RasterStatus AccumulateEdge(const EdgeLine& line,
     outAccumulation = {};
     // The cone's radius at the deeper end is its largest over the edge, so the clip encloses the envelope at every
     // point of the edge.
-    const float64 envelopeRadiusWorld = ComputeWaveEnvelopeRadius(
-        MakeWaveEnvelope({ .SigmaWorldSquared = beam.SigmaWorldSquared, .DistanceWorld = beam.DistanceWorld }),
-        math::Max(line.BeginDepthWorld, line.EndDepthWorld));
+    const float64 envelopeRadiusWorld = ComputeWaveEnvelopeRadius(MakeWaveEnvelope(
+    {
+        .SigmaWorldSquared = beam.SigmaWorldSquared,
+        .DistanceWorld = beam.DistanceWorld,
+        .IsDistantSource = beam.IsDistantSource,
+    }),
+                                                                  math::Max(line.BeginDepthWorld, line.EndDepthWorld));
     const float64 chordSquaredWorld = envelopeRadiusWorld * envelopeRadiusWorld - line.OffsetWorld * line.OffsetWorld;
     if (chordSquaredWorld <= 0)
     {
@@ -319,6 +323,8 @@ rhi::RasterStatus AddFraunhoferRegionFields(const ReferenceSceneData& scene,
         .Wavenumber = 2 * math::kPi / connection.WavelengthWorld,
         .SigmaWorldSquared = connection.SigmaWorldSquared,
         .DistanceWorld = connection.DistanceWorld,
+        .WaistDepthWorld = connection.WaistDepthWorld,
+        .IsDistantSource = connection.IsDistantSource,
     };
     const auto project = [&](math::Vector3 position, float64& outDepthWorld) noexcept {
         const math::Vector3d offsetWorld = math::Vector3d{static_cast<float64>(position.X),
@@ -474,7 +480,9 @@ rhi::RasterStatus AddFraunhoferRegionFields(const ReferenceSceneData& scene,
             {
                 excluded.Triangles[excluded.Count++] = faces[face].TriangleIndex;
             }
-            const math::Vector3d incidentWorld = pointWorld - connection.SourceWorld;
+            // A distant source's incident ray runs parallel to the axis from its source plane.
+            const math::Vector3d incidentOriginWorld = GetWaveIncidentOriginWorld(connection, pointWorld);
+            const math::Vector3d incidentWorld = pointWorld - incidentOriginWorld;
             const float64 incidentLengthWorld = math::Sqrt(math::Dot(incidentWorld, incidentWorld));
             const float64 incidentFraction = math::Min(1.0, region.Frustum.NearWorld / pointDepthWorld);
             // Past an interface event the source is virtual: the incident ray is tested within the leg only.
@@ -484,7 +492,7 @@ rhi::RasterStatus AddFraunhoferRegionFields(const ReferenceSceneData& scene,
                     : connection.EndpointEscapeWorld;
             bool isIncidentClear = false;
             status = IsWaveSegmentClear(scene,
-                                        connection.SourceWorld,
+                                        incidentOriginWorld,
                                         pointWorld,
                                         incidentNearWorld,
                                         incidentLengthWorld * (1 - incidentFraction),
