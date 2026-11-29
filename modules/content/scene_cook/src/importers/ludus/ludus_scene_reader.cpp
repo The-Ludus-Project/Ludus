@@ -41,6 +41,10 @@ using scene_source::SourceObject;
     {
         return "skin";
     }
+    if (model == SourceMaterialModel::CoatedConductor)
+    {
+        return "coated_conductor";
+    }
     return model == SourceMaterialModel::Diffuse ? "diffuse" : "metallic_roughness";
 }
 
@@ -123,6 +127,22 @@ void CopyRgb(math::Vector3d value, float64 (&outRgb)[IR_RGB_CHANNEL_COUNT]) noex
         material.Scattering.K = {{static_cast<float32>(source.ScatteringDistance.X),
                                   static_cast<float32>(source.ScatteringDistance.Y),
                                   static_cast<float32>(source.ScatteringDistance.Z)}};
+    }
+    if (source.Model == SourceMaterialModel::CoatedConductor)
+    {
+        // The coat fills the coated-diffuse fields and the conductor the conductor fields; AlphaU is the coat's
+        // alpha and AlphaV the conductor's (docs/architecture/renderer-systems.md, "Coated conductor layer").
+        material.Scattering.Model = scene_format::MaterialModel::CoatedConductor;
+        material.Scattering.AlphaU = static_cast<float32>(source.Coat.Alpha);
+        material.Scattering.AlphaV = static_cast<float32>(source.Conductor.Alpha);
+        material.Scattering.CoatingEta = static_cast<float32>(source.Coat.Eta);
+        material.Scattering.CoatingThickness = static_cast<float32>(source.Coat.Thickness);
+        material.Scattering.Eta = {{static_cast<float32>(source.Conductor.Eta.X),
+                                    static_cast<float32>(source.Conductor.Eta.Y),
+                                    static_cast<float32>(source.Conductor.Eta.Z)}};
+        material.Scattering.K = {{static_cast<float32>(source.Conductor.Extinction.X),
+                                  static_cast<float32>(source.Conductor.Extinction.Y),
+                                  static_cast<float32>(source.Conductor.Extinction.Z)}};
     }
     material.SourceFile = 0;
     return inoutScene.Materials.TryAdd(static_cast<IrMaterial&&>(material)) == true ? Status::Ok : Status::OutOfMemory;

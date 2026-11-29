@@ -1,5 +1,6 @@
 #include "internal/world_material_creation.h"
 
+#include "internal/material_inspection.h"
 #include "internal/world_material_document.h"
 
 #include <ludus/content/scene_format/luscn.h>
@@ -32,6 +33,19 @@ constexpr qsizetype DIFFUSE_MEMBERS = 2;
 constexpr qsizetype METALLIC_ROUGHNESS_MEMBERS = 4;
 /// Members of a coated-diffuse created material: model, base colour and the three coat controls.
 constexpr qsizetype COATED_DIFFUSE_MEMBERS = 5;
+/// Members of a coated-conductor created material: a coated diffuse's, and the conductor's alpha, index and
+/// extinction.
+constexpr qsizetype COATED_CONDUCTOR_MEMBERS = 8;
+/// The conductor fields follow the coat in COATING_FIELDS.
+static_assert(sizeof(COATING_FIELDS) / sizeof(CoatingField) ==
+              COATED_DIFFUSE_COATING_FIELD_COUNT + COATED_CONDUCTOR_FIELD_COUNT);
+/// The conductor fields of a created coated conductor, which share the coating instance's names and bounds.
+[[nodiscard]] foundation::BorrowedView<const CoatingField> GetConductorFields() noexcept
+{
+    return {COATING_FIELDS + COATED_DIFFUSE_COATING_FIELD_COUNT, COATED_CONDUCTOR_FIELD_COUNT};
+}
+/// Largest reflectance the conductor draft converts; pbrt-v4 clamps it so the extinction stays finite.
+constexpr foundation::float64 MAX_DRAFT_CONDUCTOR_REFLECTANCE = 0.9999;
 /// Labels of the base colour channels, in channel order.
 constexpr foundation::StaticArray<const char*, format::MATERIAL_RGB_CHANNELS> BASE_COLOR_LABELS{
     {"Base colour red", "Base colour green", "Base colour blue"}};
@@ -140,26 +154,29 @@ bool ValidateCreatedMaterial(const QJsonValue& value, QString& outError)
     const QString model = definition.value(QString::fromLatin1(CREATED_MATERIAL_MODEL_KEY)).toString();
     const bool isDiffuse = model == QString::fromLatin1(CREATED_MATERIAL_DIFFUSE);
     const bool isMetallicRoughness = model == QString::fromLatin1(CREATED_MATERIAL_METALLIC_ROUGHNESS);
-    const bool isCoatedDiffuse = model == QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE);
+    const bool isCoatedConductor = model == QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR);
+    const bool isCoated = model == QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE) || isCoatedConductor;
     const QJsonValue baseColor = definition.value(QString::fromLatin1(CREATED_MATERIAL_BASE_COLOR_KEY));
     const qsizetype expectedMembers = isDiffuse == true             ? DIFFUSE_MEMBERS
                                       : isMetallicRoughness == true ? METALLIC_ROUGHNESS_MEMBERS
+                                      : isCoatedConductor == true   ? COATED_CONDUCTOR_MEMBERS
                                                                     : COATED_DIFFUSE_MEMBERS;
-    if (value.isObject() == false || (isDiffuse == false && isMetallicRoughness == false && isCoatedDiffuse == false) ||
+    if (value.isObject() == false || (isDiffuse == false && isMetallicRoughness == false && isCoated == false) ||
         definition.size() != expectedMembers || baseColor.isArray() == false ||
         baseColor.toArray().size() != RGB_CHANNELS ||
         (isMetallicRoughness == true &&
          (definition.contains(QString::fromLatin1(CREATED_MATERIAL_METALLIC_KEY)) == false ||
           definition.contains(QString::fromLatin1(CREATED_MATERIAL_ROUGHNESS_KEY)) == false)) ||
-        (isCoatedDiffuse == true &&
+        (isCoated == true &&
          (definition.contains(QString::fromLatin1(CREATED_MATERIAL_COATING_ALPHA_KEY)) == false ||
           definition.contains(QString::fromLatin1(CREATED_MATERIAL_COATING_ETA_KEY)) == false ||
           definition.contains(QString::fromLatin1(CREATED_MATERIAL_COATING_THICKNESS_KEY)) == false)))
     {
         outError = QStringLiteral("A created material is diffuse with a red, green and blue base colour, "
-                                  "metallic-roughness with a base colour, metallic and roughness, or coated-diffuse "
-                                  "with a substrate base colour and coat alpha, IOR and thickness. Create it again "
-                                  "from the slot.");
+                                  "metallic-roughness with a base colour, metallic and roughness, coated-diffuse "
+                                  "with a substrate base colour and coat alpha, IOR and thickness, or "
+                                  "coated-conductor with that coat and a conductor alpha, RGB IOR and RGB "
+                                  "extinction. Create it again from the slot.");
         return false;
     }
     const QJsonArray channels = baseColor.toArray();
@@ -180,17 +197,28 @@ bool ValidateCreatedMaterial(const QJsonValue& value, QString& outError)
                                definition.value(QString::fromLatin1(CREATED_MATERIAL_ROUGHNESS_KEY)),
                                outError) == true;
     }
-    if (isCoatedDiffuse == true)
+    if (isCoated == true &&
+        (IsNumberInRange(MakeCoatingAlphaProperty(),
+                         definition.value(QString::fromLatin1(CREATED_MATERIAL_COATING_ALPHA_KEY)),
+                         outError) == false ||
+         IsNumberInRange(MakeCoatingEtaProperty(),
+                         definition.value(QString::fromLatin1(CREATED_MATERIAL_COATING_ETA_KEY)),
+                         outError) == false ||
+         IsNumberInRange(MakeCoatingThicknessProperty(),
+                         definition.value(QString::fromLatin1(CREATED_MATERIAL_COATING_THICKNESS_KEY)),
+                         outError) == false))
     {
-        return IsNumberInRange(MakeCoatingAlphaProperty(),
-                               definition.value(QString::fromLatin1(CREATED_MATERIAL_COATING_ALPHA_KEY)),
-                               outError) == true &&
-               IsNumberInRange(MakeCoatingEtaProperty(),
-                               definition.value(QString::fromLatin1(CREATED_MATERIAL_COATING_ETA_KEY)),
-                               outError) == true &&
-               IsNumberInRange(MakeCoatingThicknessProperty(),
-                               definition.value(QString::fromLatin1(CREATED_MATERIAL_COATING_THICKNESS_KEY)),
-                               outError) == true;
+        return false;
+    }
+    if (isCoatedConductor == true)
+    {
+        for (const CoatingField& field : GetConductorFields())
+        {
+            if (IsNumberInRange(field.MakeNumberProperty(), field.Read(definition), outError) == false)
+            {
+                return false;
+            }
+        }
     }
     return true;
 }
@@ -217,8 +245,8 @@ QJsonObject MakeCoatedDiffuseMaterialDraft(const resources::SceneMaterial& mater
     {
         baseColor.append(ClampToProperty(MakeBaseColorProperty(0), static_cast<foundation::float64>(channel)));
     }
-    // An already coated-diffuse record seeds its own coat; any other model starts from the shared coating defaults.
-    const bool isCoated = material.Scattering.Model == format::MaterialModel::CoatedDiffuse;
+    // An already coated record seeds its own coat; any other model starts from the shared coating defaults.
+    const bool isCoated = format::IsCoatedModel(material.Scattering.Model);
     const foundation::float64 alpha = isCoated == true
                                           ? static_cast<foundation::float64>(material.Scattering.AlphaU)
                                           : static_cast<foundation::float64>(format::LUDUS_COATING_MIN_ALPHA);
@@ -234,6 +262,49 @@ QJsonObject MakeCoatedDiffuseMaterialDraft(const resources::SceneMaterial& mater
         {QString::fromLatin1(CREATED_MATERIAL_COATING_ETA_KEY), ClampToProperty(MakeCoatingEtaProperty(), eta)},
         {QString::fromLatin1(CREATED_MATERIAL_COATING_THICKNESS_KEY),
          ClampToProperty(MakeCoatingThicknessProperty(), thickness)}};
+}
+
+QJsonObject MakeCoatedConductorMaterialDraft(const resources::SceneMaterial& material)
+{
+    // The coat starts as a coated diffuse's would: the record's own coat, or the shared coating defaults.
+    QJsonObject draft = MakeCoatedDiffuseMaterialDraft(material);
+    draft.insert(QString::fromLatin1(CREATED_MATERIAL_MODEL_KEY),
+                 QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR));
+    const format::MaterialScattering& scattering = material.Scattering;
+    format::MaterialScattering conductor = scattering;
+    if (scattering.Model != format::MaterialModel::CoatedConductor &&
+        format::HasRoughConductorLobe(scattering.Model) == true)
+    {
+        // A rough conductor keeps its complex index and alpha beneath the coat.
+        conductor.AlphaV = scattering.AlphaU;
+    }
+    else if (scattering.Model != format::MaterialModel::CoatedConductor)
+    {
+        // Any other record becomes a conductor of its base colour, through pbrt-v4's reflectance parameterization
+        // (Matt Pharr, Wenzel Jakob and Greg Humphreys, pbrt-v4 CoatedConductorMaterial::GetBxDF,
+        // src/pbrt/materials.cpp): index 1 and extinction 2 sqrt(r) / sqrt(1 - r), whose normal-incidence Fresnel
+        // reflectance is r. Its perceptual roughness squared is the conductor's GGX alpha.
+        const foundation::StaticArray<foundation::float32, format::MATERIAL_RGB_CHANNELS> reflectance{
+            {material.Reflectance.X, material.Reflectance.Y, material.Reflectance.Z}};
+        for (foundation::usize channel = 0; channel < format::MATERIAL_RGB_CHANNELS; ++channel)
+        {
+            const foundation::float64 r =
+                foundation::math::Clamp(static_cast<foundation::float64>(reflectance[channel]),
+                                        0.0,
+                                        MAX_DRAFT_CONDUCTOR_REFLECTANCE);
+            conductor.Eta[channel] = 1;
+            conductor.K[channel] =
+                static_cast<foundation::float32>(2 * foundation::math::Sqrt(r) / foundation::math::Sqrt(1 - r));
+        }
+        const foundation::float64 roughness = static_cast<foundation::float64>(material.Roughness);
+        conductor.AlphaV = static_cast<foundation::float32>(roughness * roughness);
+    }
+    for (const CoatingField& field : GetConductorFields())
+    {
+        const QJsonObject property = field.MakeNumberProperty();
+        field.Write(ClampToProperty(property, static_cast<foundation::float64>(field.Read(conductor))), draft);
+    }
+    return draft;
 }
 
 QStringList DescribeKeptMaterialInputs(const resources::SceneDefinition& scene,
@@ -281,11 +352,17 @@ WorldMaterialCreationDialog::WorldMaterialCreationDialog(const MaterialCreationR
     const QString source = request.SourceName.isEmpty() == true
                                ? request.SourceId
                                : QStringLiteral("%1 · %2").arg(request.SourceName, request.SourceId);
-    const bool isCoatedDraft = request.Draft.value(QString::fromLatin1(CREATED_MATERIAL_MODEL_KEY)).toString() ==
-                               QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE);
-    // A coated-diffuse draft layers a coat over a resolved slot; the other drafts replace an unsupported import.
+    const QString draftModel = request.Draft.value(QString::fromLatin1(CREATED_MATERIAL_MODEL_KEY)).toString();
+    const bool isCoatedDraft = draftModel == QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE);
+    const bool isPaintDraft = draftModel == QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR);
+    // A coated draft layers a coat over a resolved slot; the other drafts replace an unsupported import.
     const QString summary =
-        isCoatedDraft == true
+        isPaintDraft == true
+            ? QStringLiteral("Material: %1\nCreate metallic paint: an ordered dielectric coat over a rough conductor. "
+                             "The base colour is the raster approximation's metal colour. The created material "
+                             "replaces it for %2 World slots and for future imports of this source material. Edit "
+                             "the coat and conductor parameters in the Material document.")
+        : isCoatedDraft == true
             ? QStringLiteral("Material: %1\nCreate an ordered dielectric coat over a diffuse substrate (its base "
                              "colour). The created material replaces it for %2 World slots and for future imports of "
                              "this source material. Edit the coat parameters in the Material document.")
@@ -313,6 +390,8 @@ WorldMaterialCreationDialog::WorldMaterialCreationDialog(const MaterialCreationR
     mModel->addItem(QStringLiteral("Diffuse"), QString::fromLatin1(CREATED_MATERIAL_DIFFUSE));
     mModel->addItem(QStringLiteral("Coated diffuse (varnish over substrate)"),
                     QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE));
+    mModel->addItem(QStringLiteral("Coated conductor (metallic paint)"),
+                    QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR));
     const QString model = request.Draft.value(QString::fromLatin1(CREATED_MATERIAL_MODEL_KEY)).toString();
     const foundation::int32 modelIndex = mModel->findData(model);
     mModel->setCurrentIndex(modelIndex < 0 ? 0 : modelIndex);
@@ -363,6 +442,25 @@ WorldMaterialCreationDialog::WorldMaterialCreationDialog(const MaterialCreationR
                                MakeCoatingThicknessProperty(),
                                static_cast<foundation::float64>(format::DEFAULT_COATING_THICKNESS)));
     fields->addRow(QStringLiteral("Coating optical thickness"), mCoatingThickness);
+    // A coated-conductor draft adds the conductor beneath the coat. Other drafts start these fields from the
+    // scattering record's defaults, in case the author switches models.
+    const QJsonObject conductorDraft =
+        draftModel == QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR) ? request.Draft : QJsonObject();
+    foundation::usize conductorIndex = 0;
+    for (const CoatingField& field : GetConductorFields())
+    {
+        QLineEdit* input = new QLineEdit(this);
+        input->setObjectName(QStringLiteral("worldMaterialCreationConductor:") + field.GetName());
+        input->setAccessibleName(QString::fromUtf8(field.Label));
+        const QJsonValue drafted = field.Read(conductorDraft);
+        const foundation::float64 fallback = static_cast<foundation::float64>(field.Read(format::MaterialScattering{}));
+        SetCoatingInput(*input,
+                        drafted.isDouble() == true ? drafted
+                                                   : QJsonValue(ClampToProperty(field.MakeNumberProperty(), fallback)));
+        fields->addRow(QString::fromUtf8(field.Label), input);
+        mConductor[conductorIndex] = input;
+        ++conductorIndex;
+    }
     layout->addLayout(fields);
 
     mError->setObjectName(QStringLiteral("worldMaterialCreationError"));
@@ -393,12 +491,17 @@ void WorldMaterialCreationDialog::updateModel()
 {
     const QString model = mModel->currentData().toString();
     const bool isMetallicRoughness = model == QString::fromLatin1(CREATED_MATERIAL_METALLIC_ROUGHNESS);
-    const bool isCoatedDiffuse = model == QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE);
+    const bool isCoatedConductor = model == QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR);
+    const bool isCoated = model == QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE) || isCoatedConductor == true;
     mMetallic->setEnabled(isMetallicRoughness);
     mRoughness->setEnabled(isMetallicRoughness);
-    mCoatingAlpha->setEnabled(isCoatedDiffuse);
-    mCoatingEta->setEnabled(isCoatedDiffuse);
-    mCoatingThickness->setEnabled(isCoatedDiffuse);
+    mCoatingAlpha->setEnabled(isCoated);
+    mCoatingEta->setEnabled(isCoated);
+    mCoatingThickness->setEnabled(isCoated);
+    for (QLineEdit* input : mConductor)
+    {
+        input->setEnabled(isCoatedConductor);
+    }
 }
 
 void WorldMaterialCreationDialog::requestCreation()
@@ -433,7 +536,8 @@ void WorldMaterialCreationDialog::requestCreation()
         definition.insert(QString::fromLatin1(CREATED_MATERIAL_METALLIC_KEY), metallic);
         definition.insert(QString::fromLatin1(CREATED_MATERIAL_ROUGHNESS_KEY), roughness);
     }
-    else if (model == QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE))
+    else if (model == QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE) ||
+             model == QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR))
     {
         QJsonValue alpha;
         QJsonValue eta;
@@ -449,6 +553,26 @@ void WorldMaterialCreationDialog::requestCreation()
         definition.insert(QString::fromLatin1(CREATED_MATERIAL_COATING_ALPHA_KEY), alpha);
         definition.insert(QString::fromLatin1(CREATED_MATERIAL_COATING_ETA_KEY), eta);
         definition.insert(QString::fromLatin1(CREATED_MATERIAL_COATING_THICKNESS_KEY), thickness);
+    }
+    if (model == QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR))
+    {
+        foundation::usize conductorIndex = 0;
+        for (const CoatingField& field : GetConductorFields())
+        {
+            QJsonValue value;
+            if (ReadMaterialNumberInput(field.MakeNumberProperty(),
+                                        *mConductor[conductorIndex],
+                                        value,
+                                        hasChanged,
+                                        error) == false)
+            {
+                ShowError(error);
+                mConductor[conductorIndex]->setFocus();
+                return;
+            }
+            field.Write(value, definition);
+            ++conductorIndex;
+        }
     }
     if (ValidateCreatedMaterial(definition, error) == false)
     {

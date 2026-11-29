@@ -8,6 +8,7 @@
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/identity/uuid.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/threading/jobs.hpp>
 #include <ludus/runtime/resources/scene.h>
@@ -788,8 +789,9 @@ TEST_CASE("Level created materials replace every slot of their imported material
         AssetError error;
         Array<uint8> bundle;
         REQUIRE(ValidateLevel(ToSpan(level), error) == true);
+        const bool isAssembled = AssembleLevel(golden.Project.string(), ToSpan(level), {}, bundle, error);
         INFO(Describe(error));
-        REQUIRE(AssembleLevel(golden.Project.string(), ToSpan(level), {}, bundle, error));
+        REQUIRE(isAssembled == true);
         REQUIRE(resources::SceneDefinition::Decode(bundle.GetData(), bundle.GetSize(), outScene) ==
                 resources::Status::Ok);
     };
@@ -859,6 +861,56 @@ TEST_CASE("Level created materials replace every slot of their imported material
     }
     CHECK(createdRecords == 1);
 
+    // A coated-conductor definition is metallic paint: the coat over a rough conductor. AlphaU is the coat's alpha
+    // and AlphaV the conductor's; the record draws as a metal of the conductor's roughness in raster profiles.
+    constexpr std::string_view COATED_CONDUCTOR =
+        R"({"model":"coated_conductor","base_color":[0.25,0.5,0.75],"coating_alpha":0.05,"coating_eta":1.5,)"
+        R"("coating_thickness":0.01,"conductor_alpha":0.09,"conductor_eta":[0.143,0.374,1.442],)"
+        R"("conductor_k":[3.983,2.385,1.603]})";
+    const auto checkPaint =
+        [&](const resources::SceneDefinition& paint, float32 coatAlpha, float32 conductorAlpha, float32 redEta) {
+            usize records = 0;
+            for (const resources::SceneMaterial& record : paint.Materials)
+            {
+                if (record.Reflectance == created)
+                {
+                    ++records;
+                    CHECK(record.Scattering.Model == format::MaterialModel::CoatedConductor);
+                    CHECK(record.Scattering.AlphaU == coatAlpha);
+                    CHECK(record.Scattering.AlphaV == conductorAlpha);
+                    CHECK(record.Scattering.Eta[0] == redEta);
+                    CHECK(record.Scattering.K[2] == 1.603F);
+                    CHECK(record.Metallic == 1);
+                    CHECK(math::Abs(record.Roughness - math::Sqrt(conductorAlpha)) < 1e-6F);
+                    CHECK(format::IsMaterialScatteringValid(record.Scattering) == true);
+                    CHECK(format::SupportsFixedDimensionReflection(record.Scattering) == false);
+                }
+            }
+            CHECK(records == 1);
+        };
+    decode(withDefinition(COATED_CONDUCTOR), scene);
+    checkPaint(scene, 0.05F, 0.09F, 0.143F);
+    // A shared coating instance overrides both layers of every inheriting slot.
+    const std::string paintWithShared =
+        withLevelMember(R"("material_definitions":{")" + material + R"(":)" + std::string(COATED_CONDUCTOR) +
+                        R"(},"shared_coatings":{")" + material +
+                        R"(":{"alpha":0.2,"eta":1.4,"thickness":0,"conductor_alpha":0.25,)"
+                        R"("conductor_eta":[0.2,0.374,1.442],"conductor_k":[3.983,2.385,1.603]}})");
+    decode(paintWithShared, scene);
+    checkPaint(scene, 0.2F, 0.25F, 0.2F);
+    // A coat-only instance would drop the conductor, so assembly rejects it with the repair.
+    {
+        const std::string coatOnly =
+            withLevelMember(R"("material_definitions":{")" + material + R"(":)" + std::string(COATED_CONDUCTOR) +
+                            R"(},"shared_coatings":{")" + material + R"(":{"alpha":0.2,"eta":1.4,"thickness":0}})");
+        AssetError rejection;
+        Array<uint8> bundle;
+        REQUIRE(ValidateLevel(ToSpan(coatOnly), rejection) == true);
+        CHECK_FALSE(AssembleLevel(golden.Project.string(), ToSpan(coatOnly), {}, bundle, rejection));
+        CHECK(std::string_view(rejection.Message.View()).find("needs its conductor alpha, IOR and extinction") !=
+              std::string_view::npos);
+    }
+
     // Entries need an imported material ID, a known model with exactly its members, and values in range.
     AssetError error;
     for (const std::string_view invalid :
@@ -875,7 +927,15 @@ TEST_CASE("Level created materials replace every slot of their imported material
           R"({"model":"coated_diffuse","base_color":[0.5,0.5,0.5],"coating_alpha":0.2,"coating_eta":0.5,)"
           R"("coating_thickness":0.05})",
           R"({"model":"coated_diffuse","base_color":[0.5,0.5,0.5],"coating_alpha":0.2,"coating_eta":1.4,)"
-          R"("coating_thickness":-0.1})"})
+          R"("coating_thickness":-0.1})",
+          R"({"model":"coated_conductor","base_color":[0.5,0.5,0.5],"coating_alpha":0.05,"coating_eta":1.5,)"
+          R"("coating_thickness":0.01})",
+          R"({"model":"coated_conductor","base_color":[0.5,0.5,0.5],"coating_alpha":0.05,"coating_eta":1.5,)"
+          R"("coating_thickness":0.01,"conductor_alpha":0,"conductor_eta":[1,1,1],"conductor_k":[2,2,2]})",
+          R"({"model":"coated_conductor","base_color":[0.5,0.5,0.5],"coating_alpha":0.05,"coating_eta":1.5,)"
+          R"("coating_thickness":0.01,"conductor_alpha":0.1,"conductor_eta":[0,1,1],"conductor_k":[2,2,2]})",
+          R"({"model":"coated_conductor","base_color":[0.5,0.5,0.5],"coating_alpha":0.05,"coating_eta":1.5,)"
+          R"("coating_thickness":0.01,"conductor_alpha":0.1,"conductor_eta":[1,1,1],"conductor_k":[2,-2,2]})"})
     {
         INFO(invalid);
         CHECK_FALSE(ValidateLevel(ToSpan(withDefinition(invalid)), error));

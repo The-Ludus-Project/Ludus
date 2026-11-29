@@ -2346,6 +2346,58 @@ the document names that limit and asks the author to choose a compatible
 reference profile or keep the raster approximation.
 [Coated-diffuse reference profile](../architecture/renderer-systems.md#non-scattering-coated-diffuse-reference)
 
+### Make metallic paint from World
+
+Make an ordinary slot metallic paint with **Make Coated Conductor…** in the
+**Material** group, beside **Make Coated Diffuse…**. It opens the create dialog
+on the **Coated conductor (metallic paint)** model: an ordered dielectric coat
+over a rough conductor, the
+[coated conductor layer](../architecture/renderer-systems.md#coated-conductor-layer).
+The coat fields start like a coated diffuse's. The conductor fields start from
+the slot: a conductor keeps its complex index and GGX alpha, and any other
+slot becomes a conductor of its base colour, with index 1 and pbrt-v4's
+extinction for that reflectance. Its roughness squared is the conductor alpha.
+
+| Field | Range |
+| --- | --- |
+| **Coating GGX alpha** | [0.001, 1] |
+| **Coating IOR** | [1, 10000] |
+| **Coating optical thickness** | [0, 10000] |
+| **Conductor GGX alpha** | [0.0001, 1] |
+| **Conductor IOR η** red, green, blue | [0.001, 10000], relative to the outside |
+| **Conductor extinction k** red, green, blue | [0, 10000] |
+
+The base colour is the raster approximation's metal colour. Applying creates
+and assigns the material for every slot that shares the source material, in
+one undoable edit, and the slot's Material model becomes **Coated conductor**.
+The action has the same conditions as **Make Coated Diffuse…**: a project BRDF,
+hair card or skin slot returns to its material first.
+
+To try it on engine content, import
+`tests/scenes/materials/metallic-paint-panel.luscene.json`. Its paint panel and
+its bare-gold control share a gold conductor; the control's index-matched coat
+(IOR 1, thickness 0) leaves the bare conductor.
+
+Select a **Coated conductor** slot and choose **Edit Material…**, or select it
+in the **Materials** list with Properties hidden. The document names the layers,
+a dielectric coat over a rough conductor, and lists the coat and conductor
+fields above. It works like the
+[coated-diffuse document](#edit-a-coated-diffuse-material-from-world): **Apply to
+Slot** gives the slot its own coating instance, **Use Inherited Coating**
+removes it, and the inspector's **Apply to Shared Coating** edits the instance
+that every inheriting slot shares. A coated conductor's instance holds both
+layers. Undo, redo and **Save World** use World's history and file.
+
+A rejected value, such as an IOR of 0, names its field and range in the
+document. The document keeps your text, and the viewport keeps the last drawable
+World until a valid edit prepares. Raster profiles draw the paint as its
+conductor's metallic approximation, and the roughness follows the conductor
+alpha. Compatible reference captures use every coat and conductor value. The
+coat runs an internal walk, so the document names the fixed-dimension profiles
+that cannot capture it. It asks you to choose a compatible reference profile
+or keep the raster approximation. The raster base colour does not follow later
+edits to the conductor index; choose **Edit created material…** to change it.
+
 ### Assign and edit a project BRDF
 
 Import a [Ludus scene source with a project BRDF](../architecture/scene-source-format.md#project-brdf-program)

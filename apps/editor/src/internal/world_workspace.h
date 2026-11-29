@@ -342,11 +342,12 @@ private:
     /// material yet, the new draft starts in that model. Applying it replaces the material for every slot that
     /// resolves to it in one edit.
     void createImportedMaterial(const QString& source, const QString& preferredModel = QString());
-    /// Offer Make Coated Diffuse on an ordinary resolved slot: create and assign an ordered dielectric coat over a
-    /// diffuse substrate (its base colour), through the material-definition path that a coating instance then edits.
-    void addCoatedDiffuseControls(QFormLayout& inoutRows,
-                                  const resources::SceneMaterial* materialOrNull,
-                                  const QJsonObject& placement);
+    /// Offer Make Coated Diffuse and Make Coated Conductor on an ordinary resolved slot: create and assign an ordered
+    /// dielectric coat over a diffuse substrate (its base colour), or metallic paint (the coat over a conductor of
+    /// its base colour), through the material-definition path that a coating instance then edits.
+    void addCoatedMaterialControls(QFormLayout& inoutRows,
+                                   const resources::SceneMaterial* materialOrNull,
+                                   const QJsonObject& placement);
     /// Offer component in the Add Component menu.
     void addComponentChoice(const QString& label, const QString& component);
     /// Give a long Add Component menu its search field, once every choice is in.

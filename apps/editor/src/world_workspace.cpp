@@ -2658,8 +2658,8 @@ void WorldWorkspace::addMaterialGroup()
     const QJsonObject localCoating = scene.value(QStringLiteral("coating")).toObject();
     const QJsonObject sharedCoating = Document_.GetSharedCoating(Document_.GetInheritedMaterialId(scene));
     const QJsonObject coating = localCoating.isEmpty() == true ? sharedCoating : localCoating;
-    const bool canEditCoating = materialOrNull != nullptr &&
-                                materialOrNull->Scattering.Model == content::scene_format::MaterialModel::CoatedDiffuse;
+    const bool canEditCoating =
+        materialOrNull != nullptr && content::scene_format::IsCoatedModel(materialOrNull->Scattering.Model) == true;
     const bool isHairCardSlot = scene.contains(QStringLiteral("hair_card"));
     const bool isSkinSlot = scene.contains(QStringLiteral("skin"));
     QVector<MaterialPropertyRow> properties;
@@ -2767,20 +2767,20 @@ void WorldWorkspace::addMaterialGroup()
             }
         });
         rows->addRow(open);
-        for (const CoatingField& property : COATING_FIELDS)
+        for (const CoatingField& property : GetCoatingFields(materialOrNull->Scattering.Model))
         {
-            const QString key = QString::fromLatin1(property.Key);
+            const QJsonValue authored = property.Read(coating);
             const QJsonValue initial =
-                coating.contains(key) == true
-                    ? coating.value(key)
-                    : QJsonValue(static_cast<foundation::float64>(materialOrNull->Scattering.*property.Member));
+                authored.isDouble() == true
+                    ? authored
+                    : QJsonValue(static_cast<foundation::float64>(property.Read(materialOrNull->Scattering)));
             QLineEdit* field = new QLineEdit(group);
             SetCoatingInput(*field, initial);
-            const QString fieldKey = QStringLiteral("scene/coating/") + key;
+            const QString fieldKey = QStringLiteral("scene/coating/") + property.GetName();
             field->setObjectName(QStringLiteral("worldField:") + fieldKey);
             Fields_.insert(fieldKey, field);
             connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(false); });
-            AddInspectorRow(*rows, QString::fromLatin1(property.Label), *field);
+            AddInspectorRow(*rows, QString::fromUtf8(property.Label), *field);
         }
         if (localCoating.isEmpty() == true)
         {
@@ -2798,27 +2798,27 @@ void WorldWorkspace::addMaterialGroup()
         connect(restore, &QPushButton::clicked, this, &WorldWorkspace::restoreInheritedCoating);
         rows->addRow(restore);
     }
-    addCoatedDiffuseControls(*rows, materialOrNull, scene);
+    addCoatedMaterialControls(*rows, materialOrNull, scene);
     addHairCardControls(*rows, materialOrNull, scene);
     addSkinControls(*rows, materialOrNull, scene);
     addProjectBrdfControls(*rows, materialOrNull, scene);
     Inspector_->addWidget(section);
 }
 
-void WorldWorkspace::addCoatedDiffuseControls(QFormLayout& inoutRows,
-                                              const resources::SceneMaterial* materialOrNull,
-                                              const QJsonObject& placement)
+void WorldWorkspace::addCoatedMaterialControls(QFormLayout& inoutRows,
+                                               const resources::SceneMaterial* materialOrNull,
+                                               const QJsonObject& placement)
 {
     using content::scene_format::MaterialModel;
     QWidget* group = inoutRows.parentWidget();
-    // Offer the layered material only on an ordinary resolved reflection slot that is not already coated-diffuse and
+    // Offer the layered materials only on an ordinary resolved reflection slot that is not already coated and
     // carries no override that would lose data. A project BRDF, hair card or skin slot returns to its material first;
     // an unresolved slot uses Create material from import instead.
     if (materialOrNull == nullptr || placement.contains(QStringLiteral("project_brdf")) == true ||
         placement.contains(QStringLiteral("hair_card")) == true || placement.contains(QStringLiteral("skin")) == true ||
         materialOrNull->Scattering.Model == MaterialModel::Unresolved ||
         materialOrNull->Scattering.Model == MaterialModel::MediumInterface ||
-        materialOrNull->Scattering.Model == MaterialModel::CoatedDiffuse)
+        content::scene_format::IsCoatedModel(materialOrNull->Scattering.Model) == true)
     {
         return;
     }
@@ -2835,6 +2835,15 @@ void WorldWorkspace::addCoatedDiffuseControls(QFormLayout& inoutRows,
         createImportedMaterial(source, QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE));
     });
     inoutRows.addRow(assign);
+    QPushButton* paint = new QPushButton(QStringLiteral("Make Coated Conductor…"), group);
+    paint->setObjectName(QStringLiteral("worldMakeCoatedConductor"));
+    paint->setEnabled(Pending_ == false && SceneBusy() == false);
+    paint->setToolTip(
+        QStringLiteral("Make this slot metallic paint: a clear coat over a conductor of its base colour."));
+    connect(paint, &QPushButton::clicked, this, [this, source]() {
+        createImportedMaterial(source, QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR));
+    });
+    inoutRows.addRow(paint);
 }
 
 void WorldWorkspace::addHairCardControls(QFormLayout& inoutRows,
@@ -3505,6 +3514,8 @@ void WorldWorkspace::createImportedMaterial(const QString& source, const QString
     {
         request.Draft = preferredModel == QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE)
                             ? MakeCoatedDiffuseMaterialDraft(*materialOrNull)
+                        : preferredModel == QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR)
+                            ? MakeCoatedConductorMaterialDraft(*materialOrNull)
                             : MakeCreatedMaterialDraft(*materialOrNull);
     }
     for (const QJsonValue value : Document_.Draft().value(QStringLiteral("entities")).toArray())
@@ -3619,14 +3630,14 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
     const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(presentedScene, entityId);
     const QString resourceId =
         Document_.GetMaterialResourceId(Document_.Entity(entityId).value(QStringLiteral("scene")).toObject());
-    if (materialOrNull == nullptr ||
-        materialOrNull->Scattering.Model != content::scene_format::MaterialModel::CoatedDiffuse ||
+    if (materialOrNull == nullptr || content::scene_format::IsCoatedModel(materialOrNull->Scattering.Model) == false ||
         resourceId.isEmpty() == true ||
         GetPresentedMaterialSlot(Scene_->GetPresentedLevel(), entityId, resourceId).isEmpty() == true)
     {
-        outError = QStringLiteral("Choose a renderable with a loaded coated-diffuse material.");
+        outError = QStringLiteral("Choose a renderable with a loaded coated-diffuse or coated-conductor material.");
         return false;
     }
+    const content::scene_format::MaterialModel model = materialOrNull->Scattering.Model;
     const std::string_view sourceName = materialOrNull->Name.View();
     // An unnamed material reads "Material N", as the Materials list and the Name row in Properties call it.
     foundation::int32 surface = 0;
@@ -3665,14 +3676,14 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
         }
     }
 
-    WorldMaterialDocument* view = new WorldMaterialDocument(this, entityId, generation);
+    WorldMaterialDocument* view = new WorldMaterialDocument(this, entityId, generation, model);
     mMaterialDocumentOrNull = view;
     const auto isTargetCurrent = [this, generation, entityId, resourceId]() {
         return DocumentGeneration_ == generation &&
                Document_.GetMaterialResourceId(Document_.Entity(entityId).value(QStringLiteral("scene")).toObject()) ==
                    resourceId;
     };
-    const auto refresh = [this, view, isTargetCurrent, entityId, resourceId, materialName]() {
+    const auto refresh = [this, view, isTargetCurrent, entityId, resourceId, materialName, model]() {
         MaterialDocumentState state;
         state.ResourceId = resourceId;
         state.MaterialName = materialName;
@@ -3710,6 +3721,13 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
         else if (Pending_ == true)
         {
             state.PreviewStatus = QStringLiteral("Apply or reset the World inspector fields to continue here.");
+        }
+        else if (model == content::scene_format::MaterialModel::CoatedConductor)
+        {
+            state.PreviewStatus = QStringLiteral(
+                "The raster viewport draws the paint as its conductor's metallic approximation. Compatible reference "
+                "captures use every coat and conductor value. The coat runs an internal walk, so a fixed-dimension "
+                "profile cannot capture it; choose a compatible reference profile or keep the raster approximation.");
         }
         else
         {
@@ -4934,12 +4952,18 @@ bool WorldWorkspace::readProjectBrdfRoughness(QJsonObject& inoutScene, QString& 
 
 bool WorldWorkspace::readCoatingFields(QJsonObject& inoutScene, QString& outError, QWidget*& outInvalidOrNull)
 {
+    // The inspector shows a coated conductor's conductor fields too; a coated diffuse ends after its coat.
+    const QString conductorKey =
+        QStringLiteral("scene/coating/") + COATING_FIELDS[COATED_DIFFUSE_COATING_FIELD_COUNT].GetName();
+    const bool hasConductor = Fields_.contains(conductorKey);
     QJsonObject coating;
     bool hasChanged = false;
-    for (const CoatingField& property : COATING_FIELDS)
+    for (const CoatingField& property :
+         GetCoatingFields(hasConductor == true ? content::scene_format::MaterialModel::CoatedConductor
+                                               : content::scene_format::MaterialModel::CoatedDiffuse))
     {
-        const QString key = QString::fromLatin1(property.Key);
-        QLineEdit* fieldOrNull = qobject_cast<QLineEdit*>(Fields_.value(QStringLiteral("scene/coating/") + key));
+        QLineEdit* fieldOrNull =
+            qobject_cast<QLineEdit*>(Fields_.value(QStringLiteral("scene/coating/") + property.GetName()));
         if (fieldOrNull == nullptr)
         {
             return true;
@@ -4952,7 +4976,7 @@ bool WorldWorkspace::readCoatingFields(QJsonObject& inoutScene, QString& outErro
             return false;
         }
         hasChanged = hasChanged == true || hasFieldChanged == true;
-        coating.insert(key, value);
+        property.Write(value, coating);
     }
     if (hasChanged == true)
     {

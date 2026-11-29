@@ -461,16 +461,27 @@ QJsonObject Defaults(const QJsonObject& component)
     }
     return out;
 }
+/// Validate a coating instance: a coated diffuse's {alpha, eta, thickness}, or a coated conductor's coat with its
+/// conductor_alpha and RGB conductor_eta and conductor_k.
 [[nodiscard]] bool ValidateCoating(const QJsonValue& value, QString& outError)
 {
     const QJsonObject coating = value.toObject();
-    if (coating.size() != static_cast<qsizetype>(sizeof(COATING_FIELDS) / sizeof(CoatingField)))
+    const foundation::BorrowedView<const CoatingField> fields = GetCoatingFields(coating);
+    const bool hasConductor = fields.GetSize() > COATED_DIFFUSE_COATING_FIELD_COUNT;
+    const qsizetype members = hasConductor == true ? static_cast<qsizetype>(COATED_CONDUCTOR_COATING_MEMBER_COUNT)
+                                                   : static_cast<qsizetype>(COATED_DIFFUSE_COATING_FIELD_COUNT);
+    if (value.isObject() == false || coating.size() != members)
     {
-        return Fail(outError, QStringLiteral("A coating instance needs GGX alpha, IOR and optical thickness."));
+        return Fail(outError,
+                    hasConductor == true
+                        ? QStringLiteral("A coated conductor's coating instance needs the coat's GGX alpha, IOR and "
+                                         "optical thickness, and the conductor's GGX alpha, RGB IOR and RGB "
+                                         "extinction.")
+                        : QStringLiteral("A coating instance needs GGX alpha, IOR and optical thickness."));
     }
-    for (const CoatingField& field : COATING_FIELDS)
+    for (const CoatingField& field : fields)
     {
-        if (Value(field.MakeNumberProperty(), coating.value(QString::fromLatin1(field.Key)), outError) == false)
+        if (Value(field.MakeNumberProperty(), field.Read(coating), outError) == false)
         {
             return false;
         }

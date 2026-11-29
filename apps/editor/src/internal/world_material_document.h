@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/base/types.h>
 
 #include <QDialog>
@@ -71,7 +72,12 @@ class WorldMaterialDocument final : public QDialog
 {
     Q_OBJECT
 public:
-    WorldMaterialDocument(QWidget* parent, const QString& entityId, foundation::uint64 worldGeneration);
+    /// @param model The slot's coated model, CoatedDiffuse or CoatedConductor; it selects the coating fields
+    /// (GetCoatingFields) and the named layers.
+    WorldMaterialDocument(QWidget* parent,
+                          const QString& entityId,
+                          foundation::uint64 worldGeneration,
+                          content::scene_format::MaterialModel model);
     [[nodiscard]] bool
     IsEditing(const QString& entityId, const QString& resourceId, foundation::uint64 generation) const;
     void SetState(const MaterialDocumentState& state);
@@ -96,6 +102,7 @@ private:
 
     QString mEntityId;
     foundation::uint64 mWorldGeneration;
+    content::scene_format::MaterialModel mModel;
     MaterialDocumentState mState;
     QJsonObject mInputValues;
     QMap<QString, QLineEdit*> mInputs;
