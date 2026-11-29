@@ -35,10 +35,13 @@
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
 
+#include <new>
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -225,6 +228,32 @@ void UpdateReferenceTraversalAvailability(QComboBox& inoutChoice,
         inoutChoice.setCurrentIndex(isComputeAvailable == true ? GPU_COMPUTE_INDEX : CPU_ORACLE_INDEX);
     }
 }
+
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+struct ReferenceCaptureWindow::PowerCapturePair final
+{
+    enum class Phase : uint8
+    {
+        WithMask,
+        WithoutMask,
+        Complete,
+        Failed
+    };
+    Phase Stage = Phase::WithMask;
+    RenderScene WithMask;
+    RenderScene WithoutMask;
+    ViewportReferenceSettings Reference;
+    ViewportRasterSource Graph;
+    renderer::ViewDescription View;
+    QSize RequestedExtent;
+    QSize Extent;
+    QString GraphProfile;
+    QString WithMaskPath;
+    QString WithoutMaskPath;
+    QString Error;
+    bool ShouldCaptureGraph = false;
+};
+#endif
 
 ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* parentOrNull)
     : QWidget(parentOrNull, Qt::Window), mPreview(preview), mLongSide(new QSpinBox(this)), mSamples(new QSpinBox(this)),
@@ -512,6 +541,9 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
             {
                 stopService();
                 releaseCaptures();
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+                mPowerCapturePair.Reset();
+#endif
                 mMessage = QStringLiteral("The viewport device stopped; the capture was cancelled.");
                 updateControls();
                 updateStatus();
@@ -1236,11 +1268,16 @@ bool ReferenceCaptureWindow::startGraphSource()
 }
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-bool ReferenceCaptureWindow::StartPowerCapture(QString& outError)
+bool ReferenceCaptureWindow::canStartPowerCapture(QString& outError)
 {
     if (mServiceTimer.isActive() == true || mGraphComparison.isNull() == false || mTimeLapse.isNull() == false)
     {
         outError = QStringLiteral("Finish or stop the capture already running, then capture this input.");
+        return false;
+    }
+    if (mPreview.isNull() == true || mPreview->HasDevice() == false)
+    {
+        outError = QStringLiteral("The viewport has no GPU device yet; open a World and wait for its first frame.");
         return false;
     }
     if (isGraphSource() == true)
@@ -1257,6 +1294,16 @@ bool ReferenceCaptureWindow::StartPowerCapture(QString& outError)
             return false;
         }
     }
+    return true;
+}
+
+bool ReferenceCaptureWindow::StartPowerCapture(QString& outError)
+{
+    if (canStartPowerCapture(outError) == false)
+    {
+        return false;
+    }
+    mPowerCapturePair.Reset();
     if (startCapture(false) == false)
     {
         outError = GetStatusText();
@@ -1265,14 +1312,217 @@ bool ReferenceCaptureWindow::StartPowerCapture(QString& outError)
     return true;
 }
 
+bool ReferenceCaptureWindow::StartPowerCapturePair(const QString& maskId,
+                                                   const QByteArray& worldIdentity,
+                                                   const QString& directory,
+                                                   QString& outError)
+{
+    if (canStartPowerCapture(outError) == false)
+    {
+        return false;
+    }
+    const RenderScene& scene = mPreview->Scene();
+    if (worldIdentity != scene.Identity)
+    {
+        outError = QStringLiteral("The World changed after you picked the mask. Pick it again to capture both.");
+        return false;
+    }
+    UniquePtr<PowerCapturePair> pair;
+    pair.Reset(new (std::nothrow) PowerCapturePair);
+    if (pair.Get() == nullptr)
+    {
+        outError = QStringLiteral("Could not prepare both captures. Close other Worlds or load captures from disk.");
+        return false;
+    }
+    pair->WithMask = scene;
+    if (scene.TryExcludeCaptureObject(maskId, pair->WithoutMask, outError) == false)
+    {
+        return false;
+    }
+    pair->Reference = getReferenceSettings();
+    pair->RequestedExtent = ComputeReferenceExtent(mPreview->GetDrawableSize(), pair->Reference.LongSide);
+    pair->ShouldCaptureGraph = isGraphSource();
+    const QDir destination(directory);
+    if (pair->ShouldCaptureGraph == true)
+    {
+        if (resolveGraphSource(pair->Graph, pair->GraphProfile, outError) == false)
+        {
+            return false;
+        }
+        // Freeze the graph bytes used by Load so a shader reload or cook cannot change the second render.
+        QString& package = pair->GraphProfile.isEmpty() == true ? pair->Graph.PackagePath : pair->GraphProfile;
+        const QString staged = destination.filePath(QStringLiteral("capture-graph"));
+        if (QFile::copy(package, staged) == false)
+        {
+            outError = QStringLiteral("Could not keep the selected graph for both captures. Free temporary disk space "
+                                      "and try again.");
+            return false;
+        }
+        package = staged;
+        pair->Reference.Samples = static_cast<uint32>(mGraphSamples->value());
+        pair->WithMaskPath = destination.filePath(QStringLiteral("with-mask.lurgcap"));
+        pair->WithoutMaskPath = destination.filePath(QStringLiteral("without-mask.lurgcap"));
+    }
+    else
+    {
+        pair->WithMaskPath = destination.filePath(QStringLiteral("with-mask.luhdr"));
+        pair->WithoutMaskPath = destination.filePath(QStringLiteral("without-mask.luhdr"));
+    }
+    mPowerCapturePair.Reset();
+    if (startPowerPairFrame(*pair, outError) == false)
+    {
+        mMessage = outError;
+        updateControls();
+        updateStatus();
+        return false;
+    }
+    mPowerCapturePair = Move(pair);
+    return true;
+}
+
+bool ReferenceCaptureWindow::startPowerPairFrame(PowerCapturePair& inoutPair, QString& outError)
+{
+    resetCaptureResult();
+    mIsCapturingGraph = inoutPair.ShouldCaptureGraph;
+    mIsComparing = false;
+    mIsGraphComparison = false;
+    mGraphFallbackReason.clear();
+    const bool isFirst = inoutPair.Stage == PowerCapturePair::Phase::WithMask;
+    const RenderScene& scene = isFirst == true ? inoutPair.WithMask : inoutPair.WithoutMask;
+    QSize extent = inoutPair.RequestedExtent;
+    if (mIsCapturingGraph == true && mGraphCapture.Load(mPreview->GetDevice(),
+                                                        mPreview->GetSurface(),
+                                                        inoutPair.Graph,
+                                                        inoutPair.GraphProfile,
+                                                        inoutPair.RequestedExtent,
+                                                        inoutPair.Reference.Samples,
+                                                        extent,
+                                                        outError) == false)
+    {
+        return false;
+    }
+    if (isFirst == true)
+    {
+        const uint32 width = static_cast<uint32>(extent.width());
+        const uint32 height = static_cast<uint32>(extent.height());
+        const bool hasView =
+            extent.isEmpty() == false &&
+            (mIsCapturingGraph == true ? mPreview->DescribeConventionalView(width, height, inoutPair.View, outError)
+                                       : mPreview->DescribeView(width, height, inoutPair.View, outError));
+        if (hasView == false)
+        {
+            releaseCaptures();
+            outError =
+                QStringLiteral("Could not freeze the viewport camera. Open a World with a valid view and retry. %1")
+                    .arg(outError);
+            return false;
+        }
+        inoutPair.Extent = extent;
+        prepareCaptureView(inoutPair.View);
+        inoutPair.Reference.Display = resolveDisplayTransform(inoutPair.View);
+    }
+    if (extent != inoutPair.Extent)
+    {
+        releaseCaptures();
+        outError = QStringLiteral("The graph changed the capture dimensions. Capture both again at the same size.");
+        return false;
+    }
+    const bool hasStarted = mIsCapturingGraph == true ? mGraphCapture.Begin(scene, inoutPair.View, outError)
+                                                      : mCapture.Start(mPreview->GetDevice(),
+                                                                       mPreview->GetSurface(),
+                                                                       scene,
+                                                                       inoutPair.View,
+                                                                       extent,
+                                                                       inoutPair.Reference,
+                                                                       outError);
+    if (hasStarted == false)
+    {
+        releaseCaptures();
+        return false;
+    }
+    mDisplay = mIsCapturingGraph == true ? mGraphCapture.GetDisplayTransform() : inoutPair.Reference.Display;
+    mProgressTarget = mIsCapturingGraph == true ? static_cast<int32>(mGraphCapture.GetInfo().TargetSamples)
+                                                : static_cast<int32>(inoutPair.Reference.Samples);
+    mMessage =
+        isFirst == true ? QStringLiteral("Capturing with the mask.") : QStringLiteral("Capturing without the mask.");
+    mCaptureTimer.start();
+    mRefreshTimer.start();
+    startService();
+    updateControls();
+    updateStatus();
+    return true;
+}
+
+bool ReferenceCaptureWindow::advancePowerCapturePair()
+{
+    if (mPowerCapturePair.Get() == nullptr)
+    {
+        return false;
+    }
+    PowerCapturePair& pair = *mPowerCapturePair;
+    const bool isFirst = pair.Stage == PowerCapturePair::Phase::WithMask;
+    if (hasCompletedPowerCapture() == false)
+    {
+        pair.Error = GetStatusText();
+        pair.Stage = PowerCapturePair::Phase::Failed;
+    }
+    else if (SaveCapture(isFirst == true ? pair.WithMaskPath : pair.WithoutMaskPath, pair.Error) == false)
+    {
+        pair.Stage = PowerCapturePair::Phase::Failed;
+    }
+    else if (isFirst == true)
+    {
+        pair.Stage = PowerCapturePair::Phase::WithoutMask;
+        pair.WithMask = {};
+        if (startPowerPairFrame(pair, pair.Error) == true)
+        {
+            pair.WithoutMask = {};
+            return true;
+        }
+        pair.Stage = PowerCapturePair::Phase::Failed;
+    }
+    else
+    {
+        pair.Stage = PowerCapturePair::Phase::Complete;
+    }
+    pair.WithMask = {};
+    pair.WithoutMask = {};
+    if (pair.Stage == PowerCapturePair::Phase::Failed)
+    {
+        mMessage = pair.Error;
+        updateControls();
+        updateStatus();
+    }
+    return false;
+}
+
+bool ReferenceCaptureWindow::GetCompletedPowerCapturePair(QString& outWithMask,
+                                                          QString& outWithoutMask,
+                                                          QString& outError) const
+{
+    if (mPowerCapturePair.Get() == nullptr || mPowerCapturePair->Stage != PowerCapturePair::Phase::Complete)
+    {
+        outError = mPowerCapturePair.Get() != nullptr && mPowerCapturePair->Error.isEmpty() == false
+                       ? mPowerCapturePair->Error
+                       : GetStatusText();
+        return false;
+    }
+    outWithMask = mPowerCapturePair->WithMaskPath;
+    outWithoutMask = mPowerCapturePair->WithoutMaskPath;
+    return true;
+}
+
+bool ReferenceCaptureWindow::hasCompletedPowerCapture() const noexcept
+{
+    return mIsCapturingGraph == true ? mGraphCapture.GetPhase() == renderer::RenderGraphCapturePhase::Complete
+                                     : mCapture.GetPhase() == ViewportReferencePhase::Complete;
+}
+
 bool ReferenceCaptureWindow::SaveCompletedPowerCapture(const QString& directory,
                                                        QString& outPath,
                                                        QString& outError) const
 {
-    const bool hasCompleted = mIsCapturingGraph == true
-                                  ? mGraphCapture.GetPhase() == renderer::RenderGraphCapturePhase::Complete
-                                  : mCapture.GetPhase() == ViewportReferencePhase::Complete;
-    if (hasCompleted == false)
+    if (hasCompletedPowerCapture() == false)
     {
         outError = GetStatusText();
         return false;
@@ -1290,17 +1540,18 @@ bool ReferenceCaptureWindow::SaveCompletedPowerCapture(const QString& directory,
 
 bool ReferenceCaptureWindow::StartCapture()
 {
-    return startCapture(true);
-}
-
-bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
-{
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    if (mGraphComparison.isNull() == false || mTimeLapse.isNull() == false)
+    if (mPowerCapturePair.Get() != nullptr && mServiceTimer.isActive() == true)
     {
         return false;
     }
+    mPowerCapturePair.Reset();
 #endif
+    return startCapture(true);
+}
+
+void ReferenceCaptureWindow::resetCaptureResult()
+{
     stopService();
     releaseCaptures();
     mProgressSamples = 0;
@@ -1311,6 +1562,28 @@ bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
     mHasComparison = false;
     mComparisonError.clear();
     showImages();
+}
+
+ViewportReferenceSettings ReferenceCaptureWindow::getReferenceSettings() const
+{
+    ViewportReferenceSettings settings;
+    settings.LongSide = static_cast<uint32>(mLongSide->value());
+    settings.Samples = static_cast<uint32>(mSamples->value());
+    settings.MaxDepth = static_cast<uint32>(mMaxDepth->value());
+    settings.Traversal = static_cast<renderer::ReferenceTraversal>(mTraversal->currentIndex());
+    settings.ShouldCenterRays = mCenterRays->isChecked();
+    return settings;
+}
+
+bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mGraphComparison.isNull() == false || mTimeLapse.isNull() == false)
+    {
+        return false;
+    }
+#endif
+    resetCaptureResult();
     updateTraversalAvailability();
     QString error;
     if (mPreview.isNull() == true || mPreview->HasDevice() == false)
@@ -1334,12 +1607,7 @@ bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
         mIsComparing = false;
         return startGraphSource();
     }
-    ViewportReferenceSettings settings;
-    settings.LongSide = static_cast<uint32>(mLongSide->value());
-    settings.Samples = static_cast<uint32>(mSamples->value());
-    settings.MaxDepth = static_cast<uint32>(mMaxDepth->value());
-    settings.Traversal = static_cast<renderer::ReferenceTraversal>(mTraversal->currentIndex());
-    settings.ShouldCenterRays = mCenterRays->isChecked();
+    ViewportReferenceSettings settings = getReferenceSettings();
     const QSize requestedExtent = ComputeReferenceExtent(mPreview->GetDrawableSize(), settings.LongSide);
     QSize extent = requestedExtent;
     mIsComparing = shouldCompare == true && mIsComparisonAvailable == true && mCompare->isChecked() == true;
@@ -1427,6 +1695,9 @@ void ReferenceCaptureWindow::StopCapture()
     stopService();
     releaseCaptures();
     mHasComparison = false;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mPowerCapturePair.Reset();
+#endif
     mMessage = QStringLiteral("Capture stopped.");
     updateControls();
     updateStatus();
@@ -1611,6 +1882,12 @@ void ReferenceCaptureWindow::service()
     }
     if (isFinished == true)
     {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        if (advancePowerCapturePair() == true)
+        {
+            return;
+        }
+#endif
         Q_EMIT CaptureFinished();
     }
 }

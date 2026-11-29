@@ -20,6 +20,6 @@ public:
                        PreviewViewport* viewportOrNull);
 
 private:
-    bool mIsPickingReceiver = false;
+    bool mIsPickingPowerInput = false;
 };
 } // namespace ludus::editor

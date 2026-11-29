@@ -1680,6 +1680,15 @@ TEST_CASE("Diffraction picks the receiver and captures both inputs from the view
     samplesOrNull->setValue(1);
     centreOrNull->setChecked(true);
 
+    QToolButton* optionsOrNull = powerOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerOptions"));
+    QCheckBox* separateOrNull = powerOrNull->findChild<QCheckBox*>(QStringLiteral("capturePowerInputsSeparately"));
+    REQUIRE(optionsOrNull != nullptr);
+    REQUIRE(separateOrNull != nullptr);
+    CHECK(maskedOrNull->isVisible() == false);
+    optionsOrNull->click();
+    separateOrNull->click();
+    CHECK(maskedOrNull->isVisible() == true);
+
     const QString captured = QStringLiteral("Captured from viewport");
     maskedOrNull->click();
     REQUIRE(cancelOrNull->isVisible() == true);
@@ -1704,6 +1713,133 @@ TEST_CASE("Diffraction picks the receiver and captures both inputs from the view
     CHECK(statusOrNull->text().contains(QStringLiteral("100.000% of unmasked light")) == true);
     preview.Stop();
 }
+TEST_CASE("Diffraction captures a picked mask pair without editing the World", "[editor][reference-power][gpu]")
+{
+    const tests::ScopedViewportMode mode(QByteArrayLiteral("offscreen"));
+    if (PreviewViewport::CanPresent() == false)
+    {
+        SKIP("Native viewport presentation is unavailable");
+    }
+    rhi::Shutdown();
+    RenderScene scene = MakeReceiverPickScene();
+    const QVector<uint32> square{0, 1, 2, 0, 2, 3};
+    scene.Meshes[0].Positions = {{-10, -10, 0}, {10, -10, 0}, {10, 10, 0}, {-10, 10, 0}};
+    scene.Meshes[0].Indices = square;
+    PreviewMesh mask;
+    mask.Positions = {{0, -10, 0}, {10, -10, 0}, {10, 10, 0}, {0, 10, 0}};
+    mask.Indices = square;
+    scene.Meshes.append(mask);
+    PreviewSurface black;
+    black.Tint = {0, 0, 0, 1};
+    black.Scattering.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+    scene.Surfaces.append(black);
+    PreviewObject blocker;
+    blocker.Id = QStringLiteral("slit-mask");
+    blocker.Name = QStringLiteral("Slit mask");
+    blocker.Mesh = 1;
+    blocker.Surface = 1;
+    scene.Objects.append(blocker);
+    PublishPowerFixtureDefinition(scene);
+
+    RenderPreview preview;
+    PreviewViewport viewport(&preview);
+    viewport.resize(800, 600);
+    viewport.show();
+    REQUIRE(preview.SetScene(scene) == true);
+    preview.Navigate(0, {0, 0}, 1, false);
+    REQUIRE(preview.Start() == true);
+    REQUIRE(
+        QTest::qWaitFor([&viewport]() { return viewport.PresentedFrames() > 0; }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    QWidget* surfaceOrNull = viewport.findChild<QWidget*>(QStringLiteral("viewportRenderSurface"));
+    if (surfaceOrNull == nullptr)
+    {
+        surfaceOrNull = viewport.findChild<QWidget*>(QStringLiteral("LudusOffscreenViewport"));
+    }
+    REQUIRE(surfaceOrNull != nullptr);
+
+    ReferenceCaptureWindow window(&preview, &viewport);
+    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
+    REQUIRE(tabsOrNull != nullptr);
+    QWidget* powerOrNull = tabsOrNull->findChild<QWidget*>(QStringLiteral("referencePowerTab"));
+    REQUIRE(powerOrNull != nullptr);
+    tabsOrNull->setCurrentWidget(powerOrNull);
+    QPushButton* pickOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("pickReferencePowerMask"));
+    QPushButton* bothOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("captureBothPowerInputs"));
+    QPushButton* cancelOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("cancelPowerCapture"));
+    QPushButton* measureOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("measureReferencePower"));
+    QLineEdit* maskNameOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerMaskName"));
+    QLineEdit* maskedOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
+    QLineEdit* unmaskedOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerOpen"));
+    QLineEdit* receiverOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverZ"));
+    QLabel* statusOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("referencePowerStatus"));
+    REQUIRE(pickOrNull != nullptr);
+    REQUIRE(bothOrNull != nullptr);
+    REQUIRE(cancelOrNull != nullptr);
+    REQUIRE(measureOrNull != nullptr);
+    REQUIRE(maskNameOrNull != nullptr);
+    REQUIRE(maskedOrNull != nullptr);
+    REQUIRE(unmaskedOrNull != nullptr);
+    REQUIRE(receiverOrNull != nullptr);
+    REQUIRE(statusOrNull != nullptr);
+
+    QSpinBox* longSideOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceLongSide"));
+    QSpinBox* samplesOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceSamples"));
+    QCheckBox* centreOrNull = window.findChild<QCheckBox*>(QStringLiteral("referenceCenterRays"));
+    REQUIRE(longSideOrNull != nullptr);
+    REQUIRE(samplesOrNull != nullptr);
+    REQUIRE(centreOrNull != nullptr);
+    longSideOrNull->setValue(longSideOrNull->minimum());
+    samplesOrNull->setValue(1);
+    centreOrNull->setChecked(true);
+    window.show();
+
+    CHECK(bothOrNull->isEnabled() == false);
+    pickOrNull->click();
+    REQUIRE(window.isVisible() == false);
+    QTest::keyClick(&viewport, Qt::Key_Escape);
+    CHECK(window.isVisible() == true);
+    CHECK(bothOrNull->isEnabled() == false);
+
+    const QRect image = surfaceOrNull->rect();
+    const QPoint maskPixel(image.width() * 3 / 4, image.center().y());
+    pickOrNull->click();
+    QTest::mouseClick(&viewport, Qt::LeftButton, Qt::NoModifier, surfaceOrNull->mapTo(&viewport, maskPixel));
+    REQUIRE(window.isVisible() == true);
+    CHECK(maskNameOrNull->text() == blocker.Name);
+    REQUIRE(bothOrNull->isEnabled() == true);
+
+    const QString previous = QStringLiteral("previous-mask.lurgcap");
+    maskedOrNull->setText(previous);
+    bothOrNull->click();
+    REQUIRE(cancelOrNull->isVisible() == true);
+    cancelOrNull->click();
+    CHECK(maskedOrNull->text() == previous);
+    CHECK(unmaskedOrNull->text().isEmpty() == true);
+
+    QSignalSpy finished(&window, &ReferenceCaptureWindow::CaptureFinished);
+    bothOrNull->click();
+    REQUIRE(cancelOrNull->isVisible() == true);
+    preview.Navigate(-1, {0, 0}, 1, false);
+    preview.SetAxisView(EditorAxisView::Right);
+    REQUIRE(QTest::qWaitFor([&finished]() { return finished.count() > 0; }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    CHECK(finished.count() == 1);
+    INFO(statusOrNull->text().toStdString());
+    CHECK(maskedOrNull->text() == QStringLiteral("Captured from viewport"));
+    CHECK(unmaskedOrNull->text() == QStringLiteral("Captured from viewport"));
+    CHECK(preview.Scene().Identity == scene.Identity);
+    CHECK(preview.Scene().Objects.size() == 2);
+    CHECK(preview.Scene().Objects[1].Id == blocker.Id);
+    CHECK(preview.Scene().Definition.Get() == scene.Definition.Get());
+    receiverOrNull->setText(QStringLiteral("-1.25"));
+    REQUIRE(measureOrNull->isEnabled() == true);
+    measureOrNull->click();
+    REQUIRE(
+        QTest::qWaitFor([measureOrNull]() { return measureOrNull->isEnabled(); }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    INFO(statusOrNull->text().toStdString());
+    CHECK(statusOrNull->text().contains(QStringLiteral("50.000% of unmasked light")) == true);
+    preview.Stop();
+}
+
 #endif
 
 TEST_CASE("Reference capture releases viewport GPU admission on stop and completion", "[editor][reference-capture]")

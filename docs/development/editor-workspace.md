@@ -3696,12 +3696,13 @@ as it does reference captures. See the
 #### Inspect a diffraction power budget
 
 In the native **Reference capture** window, open **Diffraction power**.
-Both captures are required. Use **Capture here** to render the current World
-into either input, or **Load file…** to choose a completed linear `.luhdr` or
-`.lurgcap` capture. **Capture settings** opens the source, output and sample
-controls. Remove only the light-blocking mask between captures. Keep the same
-light, camera, resolution and uniform Lambertian receiver. The receiver must
-have a constant world Z and fill the image.
+Both captures are required. **Pick mask** selects a light-blocking mesh in
+the viewport. **Capture both** renders with and without that mesh using one
+frozen camera, render source and World snapshot. Only the second capture
+omits the mesh, and the live World stays as it was. **Load file…** also
+accepts completed linear `.luhdr` or `.lurgcap` files. Keep the same light,
+camera, resolution and uniform Lambertian receiver when preparing files
+separately. The receiver must have a constant world Z and fill the image.
 
 Select **Pick in viewport**. Click the flat receiving
 surface used in both renders to fill **Receiver Z (m)**. Escape cancels the pick.

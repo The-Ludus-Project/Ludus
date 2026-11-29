@@ -8,15 +8,17 @@ mask, such as a screen with a slit.
 1. In the World viewport, frame a flat, matte surface that catches the light.
    It must have a constant world Z and fill the image. Open
    **Reference… → Diffraction power**.
-2. With the mask (for example, a screen with a slit) in the World, click
-   **Capture here** on the **With mask** row.
-3. Remove only the mask in the World. Keep the camera, light, receiver, and
-   capture settings fixed. Once the viewport shows the change, click
-   **Capture here** on the **Without mask** row.
+2. Click **Pick mask** and select the mesh object that blocks the light, such
+   as a screen with a slit.
+3. Click **Capture both**. Ludus uses one frozen camera, scene and render
+   configuration. It omits the selected mesh only from the second capture.
+   The World stays as it was.
 
 **Load file…** accepts a completed `.luhdr` or `.lurgcap` capture for either row.
-**Capture settings** opens the source, output, and sample settings. For a
-project render graph, select the graph that renders your experiment. Captures
+For a manually prepared pair, **Optional settings → Capture inputs separately**
+reveals the individual capture buttons. Keep the camera, light, receiver and
+render settings fixed and remove only the mask for the second capture.
+**Capture settings** opens the source, output, and sample settings. Captures
 made here stay in this window for the session. Use **Capture images → Save…**
 to keep the most recent capture as a file.
 

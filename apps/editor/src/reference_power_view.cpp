@@ -12,6 +12,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
@@ -28,6 +29,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSharedPointer>
+#include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QTabWidget>
 #include <QTemporaryDir>
@@ -464,6 +466,13 @@ QString DescribeFixtureBudget(const GaussianFixture& fixture,
         .arg(QStringLiteral("%1%").arg(openCoverage * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS), check);
 }
 
+struct PowerMaskSelection final
+{
+    QString ObjectId;
+    QByteArray WorldIdentity;
+    QSharedPointer<QTemporaryDir> PendingDirectory;
+};
+
 struct PowerCaptureFile final
 {
     QString Path;
@@ -891,16 +900,16 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     QLabel* guide = new QLabel(QStringLiteral("<a href='guide'>Guide</a>"), setup);
     guide->setObjectName(QStringLiteral("openReferenceDiffractionTutorial"));
     guide->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    QLabel* instructions = new QLabel(
+        viewportOrNull != nullptr ? QStringLiteral("Pick the light-blocking object, such as a screen with a slit.")
+                                  : QStringLiteral("Use matching captures with and without a light-blocking object."),
+        setup);
+    instructions->setWordWrap(true);
     QHBoxLayout* header = new QHBoxLayout;
-    header->addWidget(required, 1);
+    header->addWidget(instructions, 1);
     header->addWidget(captureSettings);
     header->addWidget(guide);
     setupLayout->addLayout(header);
-    QLabel* instructions =
-        new QLabel(QStringLiteral("Capture the same scene twice. Remove only the mask, such as a screen with a slit."),
-                   setup);
-    instructions->setWordWrap(true);
-    setupLayout->addWidget(instructions);
 
     QWidget* settings = new QWidget(setup);
     QVBoxLayout* settingsLayout = new QVBoxLayout(settings);
@@ -938,20 +947,53 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         return input;
     };
 
+    QLineEdit* maskNameOrNull = nullptr;
+    QPushButton* pickMaskOrNull = nullptr;
+    QPushButton* captureBothOrNull = nullptr;
+    if (viewportOrNull != nullptr)
+    {
+        QWidget* maskPicker = new QWidget(settings);
+        QHBoxLayout* row = new QHBoxLayout(maskPicker);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(design::SPACING_SMALL);
+        maskNameOrNull = new QLineEdit(maskPicker);
+        maskNameOrNull->setObjectName(QStringLiteral("referencePowerMaskName"));
+        maskNameOrNull->setAccessibleName(QStringLiteral("Selected mask"));
+        maskNameOrNull->setPlaceholderText(QStringLiteral("No mask selected"));
+        maskNameOrNull->setReadOnly(true);
+        row->addWidget(maskNameOrNull, 1);
+        pickMaskOrNull = new QPushButton(QStringLiteral("Pick mask"), maskPicker);
+        pickMaskOrNull->setObjectName(QStringLiteral("pickReferencePowerMask"));
+        pickMaskOrNull->setToolTip(QStringLiteral("Pick the object in the viewport that blocks the light."));
+        row->addWidget(pickMaskOrNull);
+        captureBothOrNull = new QPushButton(QStringLiteral("Capture both"), maskPicker);
+        captureBothOrNull->setObjectName(QStringLiteral("captureBothPowerInputs"));
+        captureBothOrNull->setToolTip(
+            QStringLiteral("Use the same camera and render settings. Leave the World untouched."));
+        captureBothOrNull->setEnabled(false);
+        row->addWidget(captureBothOrNull);
+        QFormLayout* maskForm = makeForm();
+        settingsLayout->addLayout(maskForm);
+        addField(*maskForm,
+                 QStringLiteral("Mask object"),
+                 *maskPicker,
+                 QStringLiteral("Needed for Capture both. If you already have both files, load them below."));
+    }
+    settingsLayout->addWidget(required);
     QFormLayout* captures = makeForm();
     settingsLayout->addLayout(captures);
     PowerCaptureInput* candidate =
         addCapture(*captures,
                    QStringLiteral("With mask"),
                    QStringLiteral("powerMeasured"),
-                   QStringLiteral("Light blocker in place"),
+                   QStringLiteral("Blocker in place"),
                    QStringLiteral("Capture the World with the light-blocking object in place, or load that capture."),
                    QStringLiteral("capturePowerWithMask"));
     PowerCaptureInput* open =
         addCapture(*captures,
                    QStringLiteral("Without mask"),
                    QStringLiteral("powerOpen"),
-                   QStringLiteral("Same setup, mask removed"),
+                   QStringLiteral("Same setup, blocker omitted"),
                    QStringLiteral("Remove only the mask. Keep the light, camera, and receiving surface fixed."),
                    QStringLiteral("capturePowerWithoutMask"));
     QWidget* receiverPicker = new QWidget(settings);
@@ -991,6 +1033,22 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     QFormLayout* form = makeForm();
     form->setContentsMargins(0, 0, 0, 0);
     optionFields->setLayout(form);
+    if (viewportOrNull != nullptr)
+    {
+        QCheckBox* separate = new QCheckBox(QStringLiteral("Capture inputs separately"), optionFields);
+        separate->setObjectName(QStringLiteral("capturePowerInputsSeparately"));
+        separate->setToolTip(QStringLiteral("Show individual Capture here buttons for a manually prepared pair."));
+        form->addRow(separate);
+        QPushButton* maskedOrNull = candidate->GetCaptureButtonOrNull();
+        QPushButton* unmaskedOrNull = open->GetCaptureButtonOrNull();
+        LUDUS_REQUIRE(maskedOrNull != nullptr && unmaskedOrNull != nullptr);
+        maskedOrNull->hide();
+        unmaskedOrNull->hide();
+        connect(separate, &QCheckBox::toggled, this, [maskedOrNull, unmaskedOrNull](bool shouldShow) {
+            maskedOrNull->setVisible(shouldShow);
+            unmaskedOrNull->setVisible(shouldShow);
+        });
+    }
 
     QComboBox* model = new QComboBox(optionFields);
     model->setObjectName(QStringLiteral("referencePowerModel"));
@@ -1105,34 +1163,43 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     setupLayout->addLayout(captureFeedback);
     connect(cancelCapture, &QPushButton::clicked, &inoutCaptureWindow, &ReferenceCaptureWindow::StopCapture);
     connect(guide, &QLabel::linkActivated, this, [this, status]() { OpenDiffractionGuide(*this, *status); });
+    const auto showViewportForPick = [this, viewportOrNull]() {
+        LUDUS_REQUIRE(viewportOrNull != nullptr);
+        mIsPickingPowerInput = true;
+        window()->hide();
+        viewportOrNull->window()->raise();
+        viewportOrNull->window()->activateWindow();
+        viewportOrNull->setFocus(Qt::OtherFocusReason);
+    };
+    const auto returnFromPick = [this]() {
+        mIsPickingPowerInput = false;
+        window()->show();
+        window()->raise();
+        window()->activateWindow();
+    };
     if (viewportOrNull != nullptr)
     {
         QPushButton* pick = new QPushButton(QStringLiteral("Pick in viewport"), receiverPicker);
         pick->setObjectName(QStringLiteral("pickReferencePowerReceiver"));
         pick->setToolTip(QStringLiteral("Click the flat receiving surface used in both captures."));
         receiverRow->addWidget(pick);
-        connect(pick, &QPushButton::clicked, this, [this, viewportOrNull, status]() {
+        connect(pick, &QPushButton::clicked, this, [viewportOrNull, status, showViewportForPick]() {
             QString error;
             if (viewportOrNull->BeginReceiverPick(error) == false)
             {
                 status->setText(error);
                 return;
             }
-            mIsPickingReceiver = true;
-            window()->hide();
-            viewportOrNull->window()->raise();
-            viewportOrNull->window()->activateWindow();
-            viewportOrNull->setFocus(Qt::OtherFocusReason);
+            showViewportForPick();
         });
         connect(viewportOrNull,
                 &PreviewViewport::ReceiverPickFinished,
                 this,
-                [this, receiverZ, status](float32 zWorld, const QString& error) {
-                    if (mIsPickingReceiver == false)
+                [this, receiverZ, status, returnFromPick](float32 zWorld, const QString& error) {
+                    if (mIsPickingPowerInput == false)
                     {
                         return;
                     }
-                    mIsPickingReceiver = false;
                     if (error.isEmpty() == false)
                     {
                         status->setText(error);
@@ -1147,9 +1214,7 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                     {
                         receiverZ->setText(QString::number(static_cast<float64>(zWorld), 'g', RECEIVER_PICK_DIGITS));
                     }
-                    window()->show();
-                    window()->raise();
-                    window()->activateWindow();
+                    returnFromPick();
                 });
     }
 
@@ -1211,50 +1276,163 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         settings->setEnabled(true);
     });
     connect(image, &CapturedImageView::SaveReported, status, &QLabel::setText);
-    const auto updateInputs =
-        [candidate, open, receiverZ, model, fraction, channel, options, measure, image, legend, status]() {
-            image->SetImage({});
-            image->hide();
-            legend->hide();
-            const QString masked = candidate->GetFile().Path;
-            const QString unmasked = open->GetFile().Path;
-            const PowerModel selected = static_cast<PowerModel>(model->currentData().toInt());
-            const bool hasComparison = selected != PowerModel::MeasureTransmission;
-            const bool hasCustomOptions =
-                hasComparison || static_cast<PowerChannel>(channel->currentData().toInt()) != PowerChannel::RgbTotal;
-            options->setText(hasCustomOptions ? QStringLiteral("Optional settings · active")
-                                              : QStringLiteral("Optional settings"));
-            measure->setText(hasComparison ? QStringLiteral("Check transmission")
-                                           : QStringLiteral("Measure transmission"));
-            QString next;
-            float64 entered = 0;
-            if (masked.isEmpty() == true)
+    const auto updateInputs = [candidate,
+                               open,
+                               receiverZ,
+                               model,
+                               fraction,
+                               channel,
+                               options,
+                               measure,
+                               image,
+                               legend,
+                               status,
+                               viewportOrNull]() {
+        image->SetImage({});
+        image->hide();
+        legend->hide();
+        const QString masked = candidate->GetFile().Path;
+        const QString unmasked = open->GetFile().Path;
+        const PowerModel selected = static_cast<PowerModel>(model->currentData().toInt());
+        const bool hasComparison = selected != PowerModel::MeasureTransmission;
+        const bool hasCustomOptions =
+            hasComparison || static_cast<PowerChannel>(channel->currentData().toInt()) != PowerChannel::RgbTotal;
+        options->setText(hasCustomOptions ? QStringLiteral("Optional settings · active")
+                                          : QStringLiteral("Optional settings"));
+        measure->setText(hasComparison ? QStringLiteral("Check transmission") : QStringLiteral("Measure transmission"));
+        QString next;
+        float64 entered = 0;
+        if (masked.isEmpty() == true)
+        {
+            next = viewportOrNull != nullptr ? QStringLiteral("Pick a mask to capture both, or load your captures.")
+                                             : QStringLiteral("Capture or load the scene with the mask.");
+        }
+        else if (unmasked.isEmpty() == true)
+        {
+            next = viewportOrNull != nullptr
+                       ? QStringLiteral("Capture both, or load the matching capture without the mask.")
+                       : QStringLiteral("Remove only the mask, then capture or load the matching scene.");
+        }
+        else if (unmasked == masked)
+        {
+            next = QStringLiteral("Use a different capture for the scene without the mask.");
+        }
+        else if (TryReadNumber(*receiverZ,
+                               -MAXIMUM_RECEIVER_DISTANCE_METRES,
+                               MAXIMUM_RECEIVER_DISTANCE_METRES,
+                               entered) == false)
+        {
+            next = QStringLiteral("Pick the receiving surface in the viewport, or enter its world Z in metres.");
+        }
+        else if (selected == PowerModel::ManualTransmission &&
+                 TryReadNumber(*fraction, 0, PERCENT_SCALE, entered) == false)
+        {
+            next = QStringLiteral("Enter the expected transmission from 0 to 100%.");
+        }
+        measure->setEnabled(next.isEmpty());
+        status->setText(next);
+    };
+    if (viewportOrNull != nullptr && maskNameOrNull != nullptr && pickMaskOrNull != nullptr &&
+        captureBothOrNull != nullptr)
+    {
+        const QSharedPointer<PowerMaskSelection> mask = QSharedPointer<PowerMaskSelection>::create();
+        connect(pickMaskOrNull, &QPushButton::clicked, this, [viewportOrNull, status, showViewportForPick]() {
+            QString error;
+            if (viewportOrNull->BeginMaskPick(error) == false)
             {
-                next = QStringLiteral("Capture or load the scene with the mask.");
+                status->setText(error);
+                return;
             }
-            else if (unmasked.isEmpty() == true)
-            {
-                next = QStringLiteral("Remove only the mask, then capture or load the matching scene.");
-            }
-            else if (unmasked == masked)
-            {
-                next = QStringLiteral("Use a different capture for the scene without the mask.");
-            }
-            else if (TryReadNumber(*receiverZ,
-                                   -MAXIMUM_RECEIVER_DISTANCE_METRES,
-                                   MAXIMUM_RECEIVER_DISTANCE_METRES,
-                                   entered) == false)
-            {
-                next = QStringLiteral("Pick the receiving surface in the viewport, or enter its world Z in metres.");
-            }
-            else if (selected == PowerModel::ManualTransmission &&
-                     TryReadNumber(*fraction, 0, PERCENT_SCALE, entered) == false)
-            {
-                next = QStringLiteral("Enter the expected transmission from 0 to 100%.");
-            }
-            measure->setEnabled(next.isEmpty());
-            status->setText(next);
-        };
+            showViewportForPick();
+        });
+        connect(viewportOrNull,
+                &PreviewViewport::MaskPickFinished,
+                this,
+                [this, mask, maskNameOrNull, captureBothOrNull, status, returnFromPick](const QString& objectId,
+                                                                                        const QString& name,
+                                                                                        const QByteArray& worldIdentity,
+                                                                                        const QString& error) {
+                    if (mIsPickingPowerInput == false)
+                    {
+                        return;
+                    }
+                    if (error.isEmpty() == true)
+                    {
+                        mask->ObjectId = objectId;
+                        mask->WorldIdentity = worldIdentity;
+                        maskNameOrNull->setText(name);
+                        maskNameOrNull->setCursorPosition(0);
+                        captureBothOrNull->setEnabled(true);
+                        status->setText(QStringLiteral("Ready to capture both versions."));
+                    }
+                    else
+                    {
+                        status->setText(error);
+                    }
+                    returnFromPick();
+                });
+        connect(captureBothOrNull,
+                &QPushButton::clicked,
+                this,
+                [&inoutCaptureWindow, mask, settings, status, captureProgress, cancelCapture]() {
+                    const QSharedPointer<QTemporaryDir> directory = QSharedPointer<QTemporaryDir>::create();
+                    if (directory->isValid() == false)
+                    {
+                        status->setText(
+                            QStringLiteral("Could not open temporary storage. Free disk space or load capture files."));
+                        return;
+                    }
+                    QString error;
+                    if (inoutCaptureWindow.StartPowerCapturePair(mask->ObjectId,
+                                                                 mask->WorldIdentity,
+                                                                 directory->path(),
+                                                                 error) == false)
+                    {
+                        status->setText(error);
+                        return;
+                    }
+                    mask->PendingDirectory = directory;
+                    settings->setEnabled(false);
+                    captureProgress->show();
+                    cancelCapture->show();
+                    status->setText(QStringLiteral("Capturing both versions…"));
+                });
+        connect(&inoutCaptureWindow,
+                &ReferenceCaptureWindow::CaptureFinished,
+                this,
+                [&inoutCaptureWindow,
+                 mask,
+                 candidate,
+                 open,
+                 settings,
+                 status,
+                 captureProgress,
+                 cancelCapture,
+                 updateInputs]() {
+                    const QSharedPointer<QTemporaryDir> directory = mask->PendingDirectory;
+                    if (directory.isNull() == true)
+                    {
+                        return;
+                    }
+                    mask->PendingDirectory.clear();
+                    captureProgress->hide();
+                    cancelCapture->hide();
+                    settings->setEnabled(true);
+                    QString withMask;
+                    QString withoutMask;
+                    QString error;
+                    if (inoutCaptureWindow.GetCompletedPowerCapturePair(withMask, withoutMask, error) == false)
+                    {
+                        status->setText(error);
+                        return;
+                    }
+                    const QSignalBlocker maskedSignals(candidate->GetField());
+                    const QSignalBlocker unmaskedSignals(open->GetField());
+                    candidate->SetCapturedFile(withMask, directory);
+                    open->SetCapturedFile(withoutMask, directory);
+                    updateInputs();
+                });
+    }
     const auto bindCapture = [this,
                               &inoutCaptureWindow,
                               settings,

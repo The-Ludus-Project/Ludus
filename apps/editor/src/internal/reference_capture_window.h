@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/memory/owned_object.hpp>
 
 #include "internal/reference_comparison.h"
 #include "internal/viewport_reference_capture.h"
@@ -112,6 +113,15 @@ public:
     /// Start a single linear capture from the current World and Capture images settings.
     /// Failure preserves a running capture and reports how to proceed in outError.
     [[nodiscard]] bool StartPowerCapture(QString& outError);
+    /// Render both versions from one frozen World, camera and capture source. The second omits only maskId.
+    /// directory remains available through CaptureFinished. A failed start reports outError.
+    [[nodiscard]] bool StartPowerCapturePair(const QString& maskId,
+                                             const QByteArray& worldIdentity,
+                                             const QString& directory,
+                                             QString& outError);
+    /// Return both capture paths after the pair completes. Failure preserves both outputs.
+    [[nodiscard]] bool
+    GetCompletedPowerCapturePair(QString& outWithMask, QString& outWithoutMask, QString& outError) const;
     /// Store the completed linear capture in the supplied directory. Failure leaves outPath unchanged.
     [[nodiscard]] bool SaveCompletedPowerCapture(const QString& directory, QString& outPath, QString& outError) const;
 #endif
@@ -183,6 +193,8 @@ protected:
 
 private:
     [[nodiscard]] bool startCapture(bool shouldCompare);
+    void resetCaptureResult();
+    [[nodiscard]] ViewportReferenceSettings getReferenceSettings() const;
     void startService();
     void stopService();
     void service();
@@ -300,5 +312,13 @@ private:
     QLabel* const mGraph;
     QLabel* const mGraphProblem;
     QComboBox* const mGraphTarget;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    struct PowerCapturePair;
+    foundation::UniquePtr<PowerCapturePair> mPowerCapturePair;
+    [[nodiscard]] bool canStartPowerCapture(QString& outError);
+    [[nodiscard]] bool hasCompletedPowerCapture() const noexcept;
+    [[nodiscard]] bool startPowerPairFrame(PowerCapturePair& inoutPair, QString& outError);
+    [[nodiscard]] bool advancePowerCapturePair();
+#endif
 };
 } // namespace ludus::editor

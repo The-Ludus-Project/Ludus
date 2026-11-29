@@ -118,7 +118,7 @@ void PreviewViewport::mousePressEvent(QMouseEvent* event)
         return;
     }
     if (event->button() == Qt::LeftButton && event->modifiers() == Qt::NoModifier &&
-        tryPickReceiver(event->globalPosition()) == true)
+        tryPickPowerInput(event->globalPosition()) == true)
     {
         event->accept();
         return;
@@ -319,7 +319,7 @@ void PreviewViewport::leaveEvent(QEvent* event)
 }
 void PreviewViewport::updateGizmoCursor()
 {
-    if (isPickingReceiver() == true)
+    if (isPickingPowerInput() == true)
     {
         return;
     }
@@ -432,9 +432,9 @@ void PreviewViewport::keyPressEvent(QKeyEvent* event)
     }
     if (event->key() == Qt::Key_Escape)
     {
-        if (isPickingReceiver() == true)
+        if (isPickingPowerInput() == true)
         {
-            finishReceiverPick(0, QStringLiteral("Receiver pick cancelled."));
+            finishPowerPick(0, {}, {}, QStringLiteral("Pick cancelled."));
             event->accept();
             return;
         }
@@ -643,9 +643,9 @@ void PreviewViewport::focusOutEvent(QFocusEvent* event)
 }
 void PreviewViewport::hideEvent(QHideEvent* event)
 {
-    if (isPickingReceiver() == true)
+    if (isPickingPowerInput() == true)
     {
-        finishReceiverPick(0, QStringLiteral("Open the World viewport to pick the receiver again."));
+        finishPowerPick(0, {}, {}, QStringLiteral("Open the World viewport to pick again."));
     }
     setRenderPresentationVisible(false);
     if (mPlayEndpointOrNull != nullptr)
