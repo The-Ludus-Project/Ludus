@@ -700,7 +700,7 @@ struct RenderDocCalls final
     RENDERDOC_Version RequestedVersion = eRENDERDOC_API_Version_1_0_0;
     void* DeviceOrNull = nullptr;
     void* WindowOrNull = nullptr;
-    std::string Template = "/external/original";
+    std::string Template;
     std::string CapturePath;
 };
 RenderDocCalls gRenderDoc;
@@ -714,6 +714,8 @@ int32 GetRenderDocApi(RENDERDOC_Version version, void** outApi)
     *outApi = &gRenderDoc.Api;
     return 1;
 }
+// RenderDoc's callback ABI fixes the order and types of these version outputs.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 void GetRenderDocVersion(int32* outMajor, int32* outMinor, int32* outPatch)
 {
     *outMajor = 1;
@@ -732,6 +734,8 @@ uint32 GetRenderDocCaptureCount()
 {
     return gRenderDoc.Captures;
 }
+// RenderDoc's callback ABI requires separate untyped device and window arguments.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 void StartRenderDocCapture(void* device, void* windowOrNull)
 {
     gRenderDoc.DeviceOrNull = device;
@@ -785,6 +789,7 @@ uint32 GetRenderDocCapture(uint32 index, char* pathOrNull, uint32* inoutLength, 
 void ResetRenderDoc()
 {
     gRenderDoc = {};
+    gRenderDoc.Template = "/external/original";
     gRenderDoc.Api.GetAPIVersion = GetRenderDocVersion;
     gRenderDoc.Api.GetCaptureFilePathTemplate = GetRenderDocTemplate;
     gRenderDoc.Api.SetCaptureFilePathTemplate = SetRenderDocTemplate;
@@ -803,18 +808,18 @@ TEST_CASE("G3 RenderDoc negotiates the discard API and requires launch attachmen
     backend::RenderDocCaptureAdapter adapter;
     CaptureSession session;
     void* dispatch = &session;
-    adapter.Initialize(nullptr, &dispatch);
+    adapter.Initialize(nullptr, static_cast<void*>(&dispatch));
     internal::SetGraphicsCaptureAdapter(&adapter);
     GraphicsCaptureCapabilities capabilities;
     REQUIRE(GetGraphicsCaptureCapabilities(session.Device, capabilities) == GraphicsCaptureError::None);
     CHECK(capabilities.Tool == GraphicsCaptureTool::RenderDoc);
     CHECK(capabilities.Unavailable == GraphicsCaptureError::RestartRequired);
     gRenderDoc.IsApiSupported = false;
-    adapter.Initialize(GetRenderDocApi, &dispatch);
+    adapter.Initialize(GetRenderDocApi, static_cast<void*>(&dispatch));
     CHECK(gRenderDoc.RequestedVersion == eRENDERDOC_API_Version_1_4_0);
     CHECK(adapter.QueryState().IsRestartRequired == true);
     gRenderDoc.IsApiSupported = true;
-    adapter.Initialize(GetRenderDocApi, &dispatch);
+    adapter.Initialize(GetRenderDocApi, static_cast<void*>(&dispatch));
     CHECK(adapter.QueryState().IsToolAttached == true);
     gRenderDoc.IsCapturing = true;
     GraphicsCaptureIdentity identity;
@@ -830,7 +835,7 @@ TEST_CASE("G3 RenderDoc verifies this frame and restores the external template",
     backend::RenderDocCaptureAdapter adapter;
     CaptureSession session;
     void* dispatch = &session;
-    adapter.Initialize(GetRenderDocApi, &dispatch);
+    adapter.Initialize(GetRenderDocApi, static_cast<void*>(&dispatch));
     internal::SetGraphicsCaptureAdapter(&adapter);
     const GraphicsCaptureIdentity identity = session.Arm();
     session.RenderFrame();
@@ -857,7 +862,7 @@ TEST_CASE("G3 RenderDoc discards skipped frames and captures the next submission
     backend::RenderDocCaptureAdapter adapter;
     CaptureSession session;
     void* dispatch = &session;
-    adapter.Initialize(GetRenderDocApi, &dispatch);
+    adapter.Initialize(GetRenderDocApi, static_cast<void*>(&dispatch));
     internal::SetGraphicsCaptureAdapter(&adapter);
     const GraphicsCaptureIdentity identity = session.Arm();
     backend::NextFrame = FrameStatus::Skipped;
@@ -876,7 +881,7 @@ TEST_CASE("G3 RenderDoc never overwrites a bundle and cancels only owned capture
     backend::RenderDocCaptureAdapter adapter;
     CaptureSession session;
     void* dispatch = &session;
-    adapter.Initialize(GetRenderDocApi, &dispatch);
+    adapter.Initialize(GetRenderDocApi, static_cast<void*>(&dispatch));
     internal::SetGraphicsCaptureAdapter(&adapter);
     SECTION("existing bundle remains untouched")
     {
@@ -921,7 +926,7 @@ TEST_CASE("G3 RenderDoc rejects stale files and abandons a failed native stop", 
     backend::RenderDocCaptureAdapter adapter;
     CaptureSession session;
     void* dispatch = &session;
-    adapter.Initialize(GetRenderDocApi, &dispatch);
+    adapter.Initialize(GetRenderDocApi, static_cast<void*>(&dispatch));
     internal::SetGraphicsCaptureAdapter(&adapter);
     SECTION("native start had no matching hooked Vulkan instance")
     {
