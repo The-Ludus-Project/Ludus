@@ -36,6 +36,11 @@ class CheckNamingTests(unittest.TestCase):
         )
         self.assertEqual(self.findings(source), [])
 
+    def test_upper_case_boolean_constants_ask_a_question(self) -> None:
+        self.assertEqual(self.findings("inline constexpr bool SHOULD_DRAW = true; constexpr bool IS_ON = false;"), [])
+        self.assertEqual(self.findings("inline constexpr bool DRAW_ORIGINALS = true;"), ["N3"])
+        self.assertEqual(self.findings("constexpr bool ISOLATED = true; constexpr bool SHOULD_ = true;"), ["N3", "N3"])
+
     def test_negation_is_checked_outside_adopted_scopes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

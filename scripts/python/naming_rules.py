@@ -26,7 +26,9 @@ def pointer_findings(code):
     return findings
 
 
-QUESTION = re.compile(r"^m?(is|has|should|can|was|are|does|did|Is|Has|Should|Can|Was|Are|Does|Did)[A-Z0-9]")
+# UPPER_CASE boolean constants (IS_SOURCE_MODIFIED, SHOULD_DRAW_SLANG_ORIGINALS) ask with an upper-case prefix.
+QUESTION = re.compile(r"^m?(is|has|should|can|was|are|does|did|Is|Has|Should|Can|Was|Are|Does|Did)[A-Z0-9]"
+                      r"|^(IS|HAS|SHOULD|CAN|WAS|ARE|DOES|DID)_[A-Z0-9]")
 OUT_QUESTION = re.compile(r"^(out|inout)(Is|Has|Should|Can|Was|Are|Does|Did)[A-Z]")
 # `Type& name` followed by , ) or = in a parameter list (after `(` or `,`).
 REFERENCE_PARAMETER = re.compile(

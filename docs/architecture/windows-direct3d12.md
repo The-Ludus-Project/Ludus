@@ -918,7 +918,8 @@ with optional tooling absent.
   alone. On Direct3D 12 this covers cooked draws, offscreen color and depth exports
   read through depth views, bound uniforms, LUSL callbacks and composite stages,
   masked coverage, runtime activation and independent entry points. The
-  default-graph suite (`render_graph_default_render_tests.cpp`) runs there as
+  default-graph suite (`render_graph_default_render_tests.cpp`, with its
+  atmosphere cases in `render_graph_atmosphere_render_tests.cpp`) runs there as
   well: the clustered deferred default graph against its clustered-forward
   control with and without the depth prepass, the forward-lit template, bilinear
   upscaling, deferred mesh area lights and directional/mesh-light shadows. Its
