@@ -321,6 +321,9 @@ private:
     /// Commit the Environment tool's climate (undefined removes it) as one undoable edit; a refusal stays in the
     /// Environment tab with its repair.
     void applyClimateChange(const QJsonValue& climate);
+    /// Save the Scatter tab's open-room record into the World as one undoable edit; a refusal is shown in the tab,
+    /// which then resynchronises from the unchanged World.
+    void applyScatterRecord(const QString& message);
     /// Draw the Environment draft's domain and regions in both viewports while the Environment tab is shown.
     void updateClimateOverlay();
     /// Show the properties of a light selected in the light list: select its first World entity, or, for a light
@@ -339,11 +342,12 @@ private:
     /// material yet, the new draft starts in that model. Applying it replaces the material for every slot that
     /// resolves to it in one edit.
     void createImportedMaterial(const QString& source, const QString& preferredModel = QString());
-    /// Offer Make Coated Diffuse on an ordinary resolved slot: create and assign an ordered dielectric coat over a
-    /// diffuse substrate (its base colour), through the material-definition path that a coating instance then edits.
-    void addCoatedDiffuseControls(QFormLayout& inoutRows,
-                                  const resources::SceneMaterial* materialOrNull,
-                                  const QJsonObject& placement);
+    /// Offer Make Coated Diffuse and Make Coated Conductor on an ordinary resolved slot: create and assign an ordered
+    /// dielectric coat over a diffuse substrate (its base colour), or metallic paint (the coat over a conductor of
+    /// its base colour), through the material-definition path that a coating instance then edits.
+    void addCoatedMaterialControls(QFormLayout& inoutRows,
+                                   const resources::SceneMaterial* materialOrNull,
+                                   const QJsonObject& placement);
     /// Offer component in the Add Component menu.
     void addComponentChoice(const QString& label, const QString& component);
     /// Give a long Add Component menu its search field, once every choice is in.
@@ -424,10 +428,19 @@ private:
                                  bool shouldReadMaterial = true,
                                  bool* outHasInheritedEarthObserverOrNull = nullptr);
     [[nodiscard]] bool readCoatingFields(QJsonObject& inoutScene, QString& outError, QWidget*& outInvalidOrNull);
-    /// Add the built-in renderable's Coverage mode and one field per component of each authored per-draw value.
-    void addCoverageRows(const QJsonObject& renderable, QWidget& inoutGroup, QFormLayout& inoutRows);
-    /// Write the Coverage rows back into the renderable's values, leaving an untouched absent coverage absent.
-    [[nodiscard]] bool readCoverageRows(QJsonObject& inoutRenderable, QString& outError, QWidget*& outInvalidOrNull);
+    /// Add a renderable coverage's mode row and one field per component of each authored per-draw value: the default
+    /// World's built-in field, or a project schema's coverage-type property.
+    void addCoverageRows(const QString& component,
+                         const QString& property,
+                         const QJsonValue& authored,
+                         QWidget& inoutGroup,
+                         QFormLayout& inoutRows);
+    /// Write a coverage's rows back into its component values, leaving an untouched absent coverage absent.
+    [[nodiscard]] bool readCoverageRows(const QString& component,
+                                        const QString& property,
+                                        QJsonObject& inoutValues,
+                                        QString& outError,
+                                        QWidget*& outInvalidOrNull);
     [[nodiscard]] bool openMaterialDocument(const QString& entityId, QString& outError);
     [[nodiscard]] bool setSlotCoating(const QString& entityId, const QJsonObject& coating, QString& outError);
     void restoreInheritedCoating();

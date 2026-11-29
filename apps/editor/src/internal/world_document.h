@@ -22,6 +22,9 @@
 namespace ludus::editor
 {
 inline constexpr QLatin1StringView WORLD_RASTER_SHADOWS{"rasterShadows"};
+/// World member that saves a World-demo room's scatter overrides and accepted placements; its layout is the game's
+/// (world_demo::RoomScatterGeneration).
+inline constexpr QLatin1StringView WORLD_SCATTER_GENERATION{"scatter_generation"};
 // Private, declarative authoring boundary. IDs persist as strings; runtime
 // EntityId handles and component layout remain owned by each game's adapter.
 // Whole candidates validate before publication. No project code is executed.
@@ -238,6 +241,15 @@ public:
     /// @param outError Why the edit was refused, naming the failing record and its repair. Failure preserves
     /// the draft and history; an unchanged climate adds no history.
     [[nodiscard]] bool SetClimate(const QJsonValue& climate, QString& outError);
+    /// @brief Replace or remove a World-demo World's saved scatter generation (WORLD_SCATTER_GENERATION) in one
+    ///        undoable "Edit Scatter" step.
+    ///
+    /// The member is validated by the game's world_demo::ReadScatterGenerationRecord, so a committed record always
+    /// reads in the game. See docs/architecture/procedural-content-generation.md#p1-staged-scatter-generation.
+    /// @param member The new member, or an undefined value to remove it.
+    /// @param outError Why the edit was refused and how to repair it. Failure preserves the draft and history; an
+    /// unchanged member adds no history.
+    [[nodiscard]] bool SetScatterGeneration(const QJsonValue& member, QString& outError);
     [[nodiscard]] QJsonObject ScenePlacement(const QJsonObject& entity) const;
     /// Mesh-to-parent transform of a scene placement (basis, then Euler-degree rotation Rz*Ry*Rx and scale,
     /// then position), in float32. SceneLevel stores this basis with the authored position, and the viewport

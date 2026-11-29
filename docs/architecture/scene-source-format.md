@@ -62,6 +62,7 @@ MIT license), which the import records like any other source license.
 | `materials/skin-diffusion-bench.luscene.json` | A head-sized bench for [skin](#skin): a skin block beside a glossy white non-skin block at the same depth, a dark bar floating in front that casts a sharp shadow band across both faces, and a small one-sided light in front of them. The bar's silhouette is a depth edge over the skin and the white block a material edge at equal depth. Its scattering distances are exaggerated so the spread covers several pixels of the test image. | The skin cook and decode check of `ludus_scene_import_tests` |
 | `materials/grain-mix-board.luscene.json` | A board leaning back on a grey floor under a square one-sided ceiling light. Its [closure program](#closure-program) reads a scalar grain mask from the base colour input: a white diffuse lobe takes the complement and a glossy gold conductor takes the mask. The authored base colour is an interior mask; a base texture supplies the grain. | The `[scene-source]` check of `ludus_render_graph_ray_tests`, which requires the file to compile to the [texture-weighted mixing](renderer-systems.md#texture-weighted-mixing-of-distinct-lobes) tests' program record, and the grain-mix cook check of `ludus_scene_import_tests` |
 | `materials/varnished-wood-panel.luscene.json` | A varnished wood panel beside a black companion patch under the same coat, on a grey floor under a square one-sided ceiling light. Its [closure program](#closure-program) authors the first [opaque layered material](renderer-systems.md#the-first-opaque-layered-material): an ordered dielectric varnish coat over a diffuse wood substrate. A cosine-power lobe weighted by the coat's normal-incidence reflectance is the varnish highlight; the diffuse substrate is weighted by the coat's complementary transmittance, so the coat sits over the wood and attenuates it. The black patch's substrate is black, so its response is the coat reflection alone. | The varnished-wood cook check of `ludus_scene_import_tests`; import it into World to author the coat over the substrate and compare the two patches |
+| `materials/metallic-paint-panel.luscene.json` | A metallic-paint panel beside a bare-gold control in the varnished-wood panel's layout, on a grey floor under a square one-sided ceiling light. The paint is a [coated conductor](#coated-conductor): a coat of index 1.5, alpha 0.05 and optical thickness 0.01 over a gold conductor of alpha 0.09. The control has the same coat alpha and conductor under an index-matched coat (index 1, thickness 0), which neither reflects nor absorbs, so the control is the bare conductor and the difference between the panels is the coat. | The metallic-paint cook check of `ludus_scene_import_tests` and the paired CPU/GPU reference captures of the [coated conductor layer](renderer-systems.md#coated-conductor-layer) |
 | `materials/oren-nayar-provider.luscene.json` | A project-owned material provider: the `project/oren-nayar` [closure program](#closure-program), one qualitative Oren–Nayar lobe with σ = 0.5 radians whose weight is the base colour input, on a downward swatch far outside the boards' view. | The `[project-provider]` World tests of `ludus_editor_tests` and the [standalone provider qualification](../development/project-sdk-workflow.md#qualify-a-project-brdf-provider), which register it with Assign Project BRDF |
 | `materials/oren-nayar-two-light-boards.luscene.json` | Two upward boards side by side, each with its own equal built-in Diffuse material so the cook keeps two slots, seen from 30° off their normal. The World adds two directional lights and assigns the provider's material to the Project board; the Control board stays Lambertian. | The same `[project-provider]` tests and standalone qualification |
 | `materials/hair-card-patch.luscene.json` | A flat vertical [hair card](#hair-card) with a vertical strand beside an ordinary metallic/roughness control card of the same base colour and roughness, under a square one-sided ceiling light above a grey floor. | The hair-card cook check of `ludus_scene_import_tests`; import it into World to compare the strand highlight with the control |
@@ -234,16 +235,17 @@ against the Kirchhoff area integral of the connection's Gaussian beam.
 | Member | Required | Meaning |
 | --- | --- | --- |
 | `name` | yes | Unique name that objects refer to. |
-| `model` | yes | `"diffuse"`: ideal Lambertian reflection. `"metallic_roughness"`: the engine's metallic-roughness model. `"mix"`: a weighted sum of Lambertian and rough conductor reflection. `"project_brdf"` selects a [project BRDF program](#project-brdf-program). `"program"` selects a [closure program](#closure-program). `"hair_card"` selects a two-sided [hair card](#hair-card). `"skin"` selects [skin](#skin). `"medium_interface"` makes the material the boundary of an [absorbing medium](#medium-interface) and takes only `name`, `model` and `medium`. |
+| `model` | yes | `"diffuse"`: ideal Lambertian reflection. `"metallic_roughness"`: the engine's metallic-roughness model. `"mix"`: a weighted sum of Lambertian and rough conductor reflection. `"project_brdf"` selects a [project BRDF program](#project-brdf-program). `"program"` selects a [closure program](#closure-program). `"hair_card"` selects a two-sided [hair card](#hair-card). `"skin"` selects [skin](#skin). `"coated_conductor"` selects [metallic paint](#coated-conductor), a dielectric coat over a rough conductor. `"medium_interface"` makes the material the boundary of an [absorbing medium](#medium-interface) and takes only `name`, `model` and `medium`. |
 | `base_color` | yes, except for a medium interface | Linear Rec. 709 reflectance, each channel in [0, 1]. |
-| `metallic` | no | `metallic_roughness` and `program` only; [0, 1], default 0. |
-| `roughness` | for project BRDF | Perceptual roughness in [0.045, 1] for `project_brdf`. Optional in [0, 1] for `metallic_roughness`, `program`, `hair_card` and `skin`, default 1. |
+| `metallic` | no | `metallic_roughness`, `program` and `coated_conductor` only; [0, 1], default 0 (1 for `coated_conductor`). |
+| `roughness` | for project BRDF | Perceptual roughness in [0.045, 1] for `project_brdf`. Optional in [0, 1] for `metallic_roughness`, `program`, `hair_card`, `skin` and `coated_conductor`, default 1. |
 | `hair` | no | `hair_card` only: the strand controls described below. |
 | `scattering_distance` | for skin | Linear Rec. 709 [skin](#skin) scattering distance in metres, each channel in [0, 0.1]. |
 | `brdf` | for project BRDF | Versioned reflection program described below. |
 | `program` | for program | Versioned closure program described below. |
 | `weight` | for Mix | Conductor fraction in [0, 1]. The Lambertian lobe uses the complementary weight and `base_color`. |
-| `conductor` | for Mix | Contains `alpha` (isotropic GGX width in [0.0001, 1]), `eta` (three positive real IOR channels), and `k` (three nonnegative extinction channels). Optical constants are at most 10000. |
+| `conductor` | for Mix and coated conductor | Contains `alpha` (isotropic GGX width in [0.0001, 1]), `eta` (three positive real IOR channels), and `k` (three nonnegative extinction channels). Optical constants are at most 10000. |
+| `coat` | for coated conductor | The [coated conductor](#coated-conductor)'s dielectric coat: `alpha`, `eta` and `thickness`. |
 | `emission` | no | Makes every polygon of the material an area light. |
 | `emission.radiance` | yes | Constant emitted linear Rec. 709 radiance in W/(sr·m²) per channel; finite and nonnegative. |
 | `emission.two_sided` | no | `true` emits from both faces; default `false`, the front face only. |
@@ -439,6 +441,45 @@ of the same connected skin surface by the normalized diffusion profile
 ([reference skin subsurface scattering](renderer-systems.md#reference-skin-subsurface-scattering));
 GPU previews and render-graph ray passes shade its surface reflection only. See
 [hair and skin rendering](renderer-systems.md#hair-and-skin-rendering).
+
+### Coated conductor
+
+A `coated_conductor` material is opaque metallic paint: one ordered layer of a
+rough dielectric coat over a rough conductor, with a non-scattering absorbing
+medium between them. It is the
+[coated conductor layer](renderer-systems.md#coated-conductor-layer), pbrt-v4's
+`coatedconductor` with zero medium albedo.
+
+```json
+{"name": "Metallic paint", "model": "coated_conductor",
+ "base_color": [1, 0.766, 0.336], "roughness": 0.3,
+ "coat": {"alpha": 0.05, "eta": 1.5, "thickness": 0.01},
+ "conductor": {"alpha": 0.09, "eta": [0.143, 0.374, 1.442], "k": [3.983, 2.385, 1.603]}}
+```
+
+Both `coat` and `conductor` are required:
+
+| Member | Range | Meaning |
+| --- | --- | --- |
+| `coat.alpha` | [0.001, 1] | Isotropic GGX alpha of the coat. A smoother coat needs a delta interface, so use 0.001. |
+| `coat.eta` | [1, 10000] | Real index of the coat. Index 1 neither reflects nor refracts. |
+| `coat.thickness` | [0, 10000] | Optical thickness of the medium beneath the coat. 0 absorbs nothing. |
+| `conductor.alpha` | [0.0001, 1] | Isotropic GGX alpha of the conductor. |
+| `conductor.eta`, `conductor.k` | (0, 10000] and [0, 10000] | The conductor's RGB complex index relative to the outside. The layer divides it by the coat's index. |
+
+`base_color`, `metallic` (default 1) and `roughness` are the raster
+approximation; reference tracers read only the coat and the conductor. An index-matched coat
+(`eta` 1, `thickness` 0) leaves the bare conductor, the control of the
+engine's metallic-paint panel. Each invalid member fails with a message that
+names its range and repair, and `coat` on any other model is rejected. The cook
+stores the material as a LUSCN v15 `CoatedConductor` record: `AlphaU` holds the
+coat alpha and `AlphaV` the conductor alpha, then `CoatingEta`,
+`CoatingThickness` and the conductor's `Eta` and `K`. World creates the same
+model from a slot with
+[Make Coated Conductor…](../development/editor-workspace.md#make-metallic-paint-from-world).
+
+Fixed-dimension profiles such as Rao-Blackwellized Metropolis reject the layer's
+internal walk before they trace.
 
 ### Medium interface
 

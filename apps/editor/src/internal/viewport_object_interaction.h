@@ -200,6 +200,16 @@ public:
     /// Objects whose cached mesh bounds the ray misses, or reaches only beyond the nearest hit so far,
     /// skip their triangles. The cache is rebuilt once after each scene identity change.
     [[nodiscard]] QString Pick(QPointF positionPixel, const QRectF& framePixel);
+    enum class ReceiverHit : foundation::uint8
+    {
+        Miss,
+        Tilted,
+        Hit,
+    };
+    /// Pick the nearest face using the displayed camera. Write the mesh ID and world Z for a face parallel to world XY.
+    /// A miss or tilted face leaves both outputs unchanged.
+    [[nodiscard]] ReceiverHit
+    PickReceiver(QPointF positionPixel, const QRectF& framePixel, QString& outObjectId, foundation::float32& outZWorld);
 Q_SIGNALS:
     void Changed();
     /// The selection outline the GPU should draw changed, possibly to none; read it with TryGetGpuOutlineRequest.
@@ -295,10 +305,16 @@ private:
     void appendClimateOutlines(ViewportObjectOverlay& inoutOverlay) const;
     void appendTerrainBrush(ViewportObjectOverlay& inoutOverlay) const;
     void appendTerrainCookedPages(ViewportObjectOverlay& inoutOverlay) const;
+    struct ReceiverPlaneHit final
+    {
+        foundation::float32 ZWorld = 0;
+        bool IsAligned = false;
+    };
     [[nodiscard]] QString pick(QPointF positionPixel,
                                const QRectF& framePixel,
                                foundation::math::Vector3& outHitMesh,
-                               foundation::float32* outSlopeDegreesOrNull);
+                               foundation::float32* outSlopeDegreesOrNull,
+                               ReceiverPlaneHit* outReceiverOrNull);
     [[nodiscard]] bool updateTerrainBrush(QPointF positionPixel, const QRectF& outerFramePixel);
     /// Returns true when the hit became the stroke's newest point.
     [[nodiscard]] bool appendTerrainStrokePoint();

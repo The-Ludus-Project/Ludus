@@ -1,5 +1,6 @@
 #include "internal/world_power_budget.h"
 
+#include "design_tokens.h"
 #include "internal/reference_capture_window.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
@@ -29,6 +30,7 @@ constexpr int32 FLUX_DIGITS = 8;
 constexpr int32 PERCENT_DIGITS = 2;
 constexpr uint32 SAMPLES_PER_PROBE = 8;
 constexpr int32 SERVICE_INTERVAL_MILLISECONDS = 10;
+constexpr int32 WORLD_POWER_CONTENT_MAXIMUM_WIDTH = 720;
 
 QString FormatPower(math::Vector3d flux, float64 emitted)
 {
@@ -73,33 +75,53 @@ class WorldPowerBudgetView final : public QWidget
 public:
     WorldPowerBudgetView(RenderPreview* previewOrNull, QWidget* parentOrNull)
         : QWidget(parentOrNull), mPreview(previewOrNull),
-          mMeasure(new QPushButton(QStringLiteral("Measure both tracers"), this)),
+          mMeasure(new QPushButton(QStringLiteral("Measure World power"), this)),
           mCancel(new QPushButton(QStringLiteral("Cancel"), this)), mDepth(new QSpinBox(this)),
-          mDensity(new QSpinBox(this)), mStatus(new QLabel(this)), mTable(new QGridLayout),
-          mCpu(CreatePowerReadout(*mTable, this, 1)), mGpu(CreatePowerReadout(*mTable, this, 2))
+          mDensity(new QSpinBox(this)), mStatus(new QLabel(this)), mResults(new QWidget(this))
     {
         setObjectName(QStringLiteral("worldPowerBudgetTab"));
-        QVBoxLayout* layout = new QVBoxLayout(this);
+        QWidget* column = new QWidget(this);
+        column->setMaximumWidth(WORLD_POWER_CONTENT_MAXIMUM_WIDTH);
+        QHBoxLayout* page = new QHBoxLayout(this);
+        page->addWidget(column, 1);
+        page->addStretch();
+        QVBoxLayout* layout = new QVBoxLayout(column);
+        layout->setContentsMargins(0, 0, 0, 0);
         QLabel* description = new QLabel(
             QStringLiteral(
-                "Measure flux with the CPU oracle and GPU-compute reference tracers. Use untextured Diffuse materials, "
-                "emissive meshes and a black environment."),
-            this);
+                "See how much light the loaded World emits, absorbs and loses to its surroundings. "
+                "The CPU and GPU reference tracers measure the same World and report their results side by side."),
+            column);
         description->setWordWrap(true);
         layout->addWidget(description);
+        QLabel* requirements =
+            new QLabel(QStringLiteral("Use a small World with opaque, untextured Diffuse materials, "
+                                      "emissive meshes and a black environment. Turn off other lights, "
+                                      "the atmosphere and any absorbing medium."),
+                       column);
+        requirements->setWordWrap(true);
+        requirements->setProperty("visualRole", QStringLiteral("secondary"));
+        layout->addWidget(requirements);
         QHBoxLayout* controls = new QHBoxLayout;
         mDepth->setRange(1, static_cast<int32>(MAXIMUM_REFERENCE_DEPTH));
         mDepth->setValue(static_cast<int32>(DEFAULT_REFERENCE_DEPTH));
-        controls->addWidget(new QLabel(QStringLiteral("Bounce depth"), this));
+        mDepth->setToolTip(QStringLiteral("Maximum number of scattering events per path. More bounces can account "
+                                          "for light that stays in the World longer."));
+        QLabel* depthLabel = new QLabel(QStringLiteral("Bounce depth"), column);
+        depthLabel->setBuddy(mDepth);
+        controls->addWidget(depthLabel);
         controls->addWidget(mDepth);
         mDensity->setRange(1, static_cast<int32>(MAX_WORLD_POWER_PROBE_DENSITY));
         mDensity->setSuffix(QStringLiteral("×"));
         mDensity->setObjectName(QStringLiteral("worldPowerProbeDensity"));
-        mDensity->setToolTip(
-            QStringLiteral("More probes reduce the uncertainty of the surface and boundary integrals."));
-        controls->addWidget(new QLabel(QStringLiteral("Probe density"), this));
+        mDensity->setToolTip(QStringLiteral("More probes improve the estimates of absorbed and escaped light and "
+                                            "take longer to trace."));
+        QLabel* densityLabel = new QLabel(QStringLiteral("Probe density"), column);
+        densityLabel->setBuddy(mDensity);
+        controls->addWidget(densityLabel);
         controls->addWidget(mDensity);
         mMeasure->setObjectName(QStringLiteral("measureWorldPower"));
+        mMeasure->setProperty("visualRole", QStringLiteral("primary"));
         controls->addWidget(mMeasure);
         controls->addWidget(mCancel);
         controls->addStretch();
@@ -108,27 +130,38 @@ public:
         mStatus->setTextFormat(Qt::PlainText);
         mStatus->setWordWrap(true);
         layout->addWidget(mStatus);
-        mTable->addWidget(new QLabel(QStringLiteral("CPU oracle"), this), 0, 1);
-        mTable->addWidget(new QLabel(QStringLiteral("GPU compute"), this), 0, 2);
-        mTable->addWidget(new QLabel(QStringLiteral("Emitted"), this), 1, 0);
-        mTable->addWidget(new QLabel(QStringLiteral("Absorbed"), this), 2, 0);
+        mResults->setObjectName(QStringLiteral("worldPowerResults"));
+        mResults->hide();
+        QVBoxLayout* resultsLayout = new QVBoxLayout(mResults);
+        resultsLayout->setContentsMargins(0, 0, 0, 0);
+        QGridLayout* table = new QGridLayout;
+        table->setHorizontalSpacing(design::SPACING_LARGE);
+        mCpu = CreatePowerReadout(*table, mResults, 1);
+        mGpu = CreatePowerReadout(*table, mResults, 2);
+        table->addWidget(new QLabel(QStringLiteral("CPU oracle"), mResults), 0, 1);
+        table->addWidget(new QLabel(QStringLiteral("GPU compute"), mResults), 0, 2);
+        table->addWidget(new QLabel(QStringLiteral("Emitted"), mResults), 1, 0);
+        table->addWidget(new QLabel(QStringLiteral("Absorbed"), mResults), 2, 0);
         constexpr int32 ESCAPED_ROW = 3;
         constexpr int32 RESIDUAL_ROW = 4;
-        mTable->addWidget(new QLabel(QStringLiteral("Escaped"), this), ESCAPED_ROW, 0);
-        mTable->addWidget(new QLabel(QStringLiteral("Signed residual"), this), RESIDUAL_ROW, 0);
+        table->addWidget(new QLabel(QStringLiteral("Escaped"), mResults), ESCAPED_ROW, 0);
+        table->addWidget(new QLabel(QStringLiteral("Signed residual"), mResults), RESIDUAL_ROW, 0);
+        table->setColumnStretch(1, 1);
+        table->setColumnStretch(2, 1);
         mCpu.Status->setObjectName(QStringLiteral("cpuWorldPowerStatus"));
         mGpu.Status->setObjectName(QStringLiteral("gpuWorldPowerStatus"));
         mCpu.Absorbed->setObjectName(QStringLiteral("cpuWorldPowerAbsorbed"));
         mGpu.Absorbed->setObjectName(QStringLiteral("gpuWorldPowerAbsorbed"));
         mCpu.Escaped->setObjectName(QStringLiteral("cpuWorldPowerEscaped"));
         mGpu.Escaped->setObjectName(QStringLiteral("gpuWorldPowerEscaped"));
-        layout->addLayout(mTable);
+        resultsLayout->addLayout(table);
         QLabel* units =
             new QLabel(QStringLiteral("Scene-linear flux (Rec. 709 weighted). Residual = emitted − absorbed − escaped. "
                                       "Sampling noise and the bounce limit contribute to the residual."),
-                       this);
+                       mResults);
         units->setWordWrap(true);
-        layout->addWidget(units);
+        resultsLayout->addWidget(units);
+        layout->addWidget(mResults);
         layout->addStretch();
         if (previewOrNull != nullptr)
         {
@@ -159,7 +192,7 @@ private:
                              mPreview->Scene().Identity.isEmpty() == false && mIsMeasuring == false);
         mDepth->setEnabled(mIsMeasuring == false);
         mDensity->setEnabled(mIsMeasuring == false);
-        mCancel->setEnabled(mIsMeasuring == true);
+        mCancel->setVisible(mIsMeasuring == true);
     }
 
     void clearReadout(const PowerReadout& readout)
@@ -173,6 +206,7 @@ private:
 
     void updateWorld()
     {
+        const bool isMeasurePreviouslyEnabled = mMeasure->isEnabled();
         const QByteArray identity = mPreview.isNull() == false ? mPreview->Scene().Identity : QByteArray{};
         if (mWorldIdentity != identity)
         {
@@ -180,12 +214,21 @@ private:
             mWorldIdentity = identity;
             clearReadout(mCpu);
             clearReadout(mGpu);
-            mStatus->setText(QStringLiteral("Measure the currently loaded World."));
+            mResults->hide();
+            mStatus->clear();
         }
         updateControls();
         if (mPreview.isNull() == true || mPreview->HasDevice() == false)
         {
             mStatus->setText(QStringLiteral("Open a World in the viewport and wait for its first frame."));
+        }
+        else if (identity.isEmpty() == true)
+        {
+            mStatus->setText(QStringLiteral("Load a World to measure its light."));
+        }
+        else if (isMeasurePreviouslyEnabled == false && mMeasure->isEnabled() == true)
+        {
+            mStatus->clear();
         }
     }
 
@@ -197,6 +240,7 @@ private:
         }
         clearReadout(mCpu);
         clearReadout(mGpu);
+        mResults->hide();
         const RenderScene& scene = mPreview->Scene();
         const QString error = BuildWorldPowerProbes(scene, static_cast<uint32>(mDensity->value()), mProbes);
         if (error.isEmpty() == false)
@@ -205,6 +249,7 @@ private:
             return;
         }
         mIsMeasuring = true;
+        mResults->show();
         mPreview->BeginGpuCapture();
         mTraversal = renderer::ReferenceTraversal::CpuOracle;
         mStatus->setText(QStringLiteral("Tracing matched whole-World radiance probes."));
@@ -344,9 +389,9 @@ private:
     QSpinBox* mDepth;
     QSpinBox* mDensity;
     QLabel* mStatus;
-    QGridLayout* mTable;
-    PowerReadout mCpu;
-    PowerReadout mGpu;
+    QWidget* mResults;
+    PowerReadout mCpu{};
+    PowerReadout mGpu{};
     QTimer mService;
     ViewportReferenceCapture mCapture;
     WorldPowerProbes mProbes;

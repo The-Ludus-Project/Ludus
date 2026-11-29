@@ -584,6 +584,32 @@ TEST_CASE("A corrupt cache entry is discarded and rebuilt to the same manifest",
     REQUIRE(FindRecord(trace, ROOM_B, TREE_LAYER).Outcome == GenerationStageOutcome::CacheHit);
 }
 
+TEST_CASE("A scope digest equals the manifest digest of that scope staged alone", "[procedural][generation]")
+{
+    MemoryGenerationCacheStore store(CACHE_LIMITS);
+    ScatterGenerationCoordinator coordinator(store);
+    TwoScopeFixture fixture;
+    GenerationTrace trace(TRACE_CAPACITY);
+    ScatterCandidate both;
+    REQUIRE(coordinator.TryStage(fixture.Input, trace, both) == GenerationStatus::Success);
+    for (usize scope = 0; scope < 2; ++scope)
+    {
+        ScatterGenerationInput alone = fixture.Input;
+        alone.Scopes = {&fixture.Scopes[scope], 1};
+        ScatterCandidate single;
+        REQUIRE(coordinator.TryStage(alone, trace, single) == GenerationStatus::Success);
+        GenerationDigest digest;
+        REQUIRE(TryComputeScatterScopeDigest(both.Manifest, fixture.Scopes[scope].Recipe.Room, digest) ==
+                GenerationStatus::Success);
+        REQUIRE(digest == single.Manifest.Digest);
+        REQUIRE(digest != both.Manifest.Digest);
+    }
+    constexpr uint16 ABSENT_ROOM = 9;
+    GenerationDigest unchanged;
+    REQUIRE(TryComputeScatterScopeDigest(both.Manifest, ABSENT_ROOM, unchanged) == GenerationStatus::InvalidInput);
+    REQUIRE(unchanged == GenerationDigest{});
+}
+
 TEST_CASE("A refused cache store never changes the generated manifest", "[procedural][generation][cache]")
 {
     MemoryGenerationCacheStore full(GenerationCacheLimits{0, 0});

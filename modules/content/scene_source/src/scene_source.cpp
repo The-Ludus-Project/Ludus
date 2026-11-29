@@ -59,6 +59,7 @@ constexpr std::string_view METALLIC_ROUGHNESS_MODEL = "metallic_roughness";
 constexpr std::string_view MEDIUM_INTERFACE_MODEL = "medium_interface";
 constexpr std::string_view HAIR_CARD_MODEL = "hair_card";
 constexpr std::string_view SKIN_MODEL = "skin";
+constexpr std::string_view COATED_CONDUCTOR_MODEL = "coated_conductor";
 /// The one supported medium type: constant absorption without scattering or emission.
 constexpr std::string_view HOMOGENEOUS_MEDIUM_TYPE = "homogeneous";
 
@@ -212,13 +213,17 @@ ReadNumber(JsonValue value, const JsonPath& path, Failure& inoutFailure, float64
     return SceneSourceStatus::Success;
 }
 
-/// Read a number in [minimum, maximum].
+/// Failure message of a number outside its range, for fields whose repair needs no explanation.
+constexpr std::string_view OUT_OF_RANGE = "is out of range";
+
+/// Read a number in [minimum, maximum]; outOfRangeMessage names the range and its repair.
 [[nodiscard]] SceneSourceStatus ReadBoundedNumber(JsonValue value,
                                                   float64 minimum,
                                                   float64 maximum,
                                                   const JsonPath& path,
                                                   Failure& inoutFailure,
-                                                  float64& outNumber) noexcept
+                                                  float64& outNumber,
+                                                  std::string_view outOfRangeMessage = OUT_OF_RANGE) noexcept
 {
     float64 number = 0.0;
     const SceneSourceStatus status = ReadNumber(value, path, inoutFailure, number);
@@ -228,19 +233,20 @@ ReadNumber(JsonValue value, const JsonPath& path, Failure& inoutFailure, float64
     }
     if (number < minimum || number > maximum)
     {
-        return inoutFailure.Fail(SceneSourceStatus::InvalidValue, "is out of range", path);
+        return inoutFailure.Fail(SceneSourceStatus::InvalidValue, outOfRangeMessage, path);
     }
     outNumber = number;
     return SceneSourceStatus::Success;
 }
 
-/// Read an array of three numbers, each in [minimum, maximum].
+/// Read an array of three numbers, each in [minimum, maximum]; outOfRangeMessage names the range and its repair.
 [[nodiscard]] SceneSourceStatus ReadVector(JsonValue value,
                                            float64 minimum,
                                            float64 maximum,
                                            const JsonPath& path,
                                            Failure& inoutFailure,
-                                           math::Vector3d& outVector) noexcept
+                                           math::Vector3d& outVector,
+                                           std::string_view outOfRangeMessage = OUT_OF_RANGE) noexcept
 {
     if (value.Array() == false || value.Count() != VECTOR_COMPONENT_COUNT)
     {
@@ -249,8 +255,13 @@ ReadNumber(JsonValue value, const JsonPath& path, Failure& inoutFailure, float64
     StaticArray<float64, VECTOR_COMPONENT_COUNT> components{};
     for (usize i = 0; i < VECTOR_COMPONENT_COUNT; ++i)
     {
-        const SceneSourceStatus status =
-            ReadBoundedNumber(value.At(i), minimum, maximum, JsonPath(path, i), inoutFailure, components[i]);
+        const SceneSourceStatus status = ReadBoundedNumber(value.At(i),
+                                                           minimum,
+                                                           maximum,
+                                                           JsonPath(path, i),
+                                                           inoutFailure,
+                                                           components[i],
+                                                           outOfRangeMessage);
         if (status != SceneSourceStatus::Success)
         {
             return status;
@@ -365,22 +376,13 @@ ReadEmission(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
     return status;
 }
 
-[[nodiscard]] SceneSourceStatus
-ReadMix(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceMaterial& inoutMaterial) noexcept
+/// Read a rough conductor object: an isotropic GGX alpha and positive RGB indices with nonnegative extinction.
+[[nodiscard]] SceneSourceStatus ReadRoughConductor(JsonValue conductor,
+                                                   const JsonPath& conductorPath,
+                                                   Failure& inoutFailure,
+                                                   SourceRoughConductor& outConductor) noexcept
 {
-    const JsonPath conductorPath(path, "conductor");
-    const JsonValue conductor = value.Get("conductor");
     SceneSourceStatus status = CheckMembers(conductor, {"alpha", "eta", "k"}, {}, conductorPath, inoutFailure);
-    if (status != SceneSourceStatus::Success)
-    {
-        return status;
-    }
-    status = ReadBoundedNumber(value.Get("weight"),
-                               0.0,
-                               1.0,
-                               JsonPath(path, "weight"),
-                               inoutFailure,
-                               inoutMaterial.MixWeight);
     if (status == SceneSourceStatus::Success)
     {
         status = ReadBoundedNumber(conductor.Get("alpha"),
@@ -388,7 +390,8 @@ ReadMix(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceMate
                                    1.0,
                                    JsonPath(conductorPath, "alpha"),
                                    inoutFailure,
-                                   inoutMaterial.Conductor.Alpha);
+                                   outConductor.Alpha,
+                                   "must be in [0.0001, 1]; use 0.0001 for a mirror-like conductor");
     }
     constexpr float64 MAXIMUM = static_cast<float64>(scene_format::MAX_MATERIAL_OPTICAL_CONSTANT);
     if (status == SceneSourceStatus::Success)
@@ -398,11 +401,12 @@ ReadMix(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceMate
                             MAXIMUM,
                             JsonPath(conductorPath, "eta"),
                             inoutFailure,
-                            inoutMaterial.Conductor.Eta);
+                            outConductor.Eta,
+                            "must be in (0, 10000]");
     }
-    if (status == SceneSourceStatus::Success && (static_cast<float32>(inoutMaterial.Conductor.Eta.X) <= 0 ||
-                                                 static_cast<float32>(inoutMaterial.Conductor.Eta.Y) <= 0 ||
-                                                 static_cast<float32>(inoutMaterial.Conductor.Eta.Z) <= 0))
+    if (status == SceneSourceStatus::Success &&
+        (static_cast<float32>(outConductor.Eta.X) <= 0 || static_cast<float32>(outConductor.Eta.Y) <= 0 ||
+         static_cast<float32>(outConductor.Eta.Z) <= 0))
     {
         return inoutFailure.Fail(SceneSourceStatus::InvalidValue,
                                  "requires positive RGB indices",
@@ -415,7 +419,78 @@ ReadMix(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceMate
                             MAXIMUM,
                             JsonPath(conductorPath, "k"),
                             inoutFailure,
-                            inoutMaterial.Conductor.Extinction);
+                            outConductor.Extinction,
+                            "must be in [0, 10000]; use 0 for a nonabsorbing index");
+    }
+    return status;
+}
+
+[[nodiscard]] SceneSourceStatus
+ReadMix(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceMaterial& inoutMaterial) noexcept
+{
+    SceneSourceStatus status = ReadBoundedNumber(value.Get("weight"),
+                                                 0.0,
+                                                 1.0,
+                                                 JsonPath(path, "weight"),
+                                                 inoutFailure,
+                                                 inoutMaterial.MixWeight);
+    if (status == SceneSourceStatus::Success)
+    {
+        status = ReadRoughConductor(value.Get("conductor"),
+                                    JsonPath(path, "conductor"),
+                                    inoutFailure,
+                                    inoutMaterial.Conductor);
+    }
+    return status;
+}
+
+/// Read a coated conductor's `coat` and `conductor`. The coat admits the reference coating domain: a GGX alpha of
+/// at least LUDUS_COATING_MIN_ALPHA (a smaller alpha needs a delta interface) and an index of at least one.
+[[nodiscard]] SceneSourceStatus ReadCoatedConductor(JsonValue value,
+                                                    const JsonPath& path,
+                                                    Failure& inoutFailure,
+                                                    SourceMaterial& inoutMaterial) noexcept
+{
+    const JsonPath coatPath(path, "coat");
+    const JsonValue coat = value.Get("coat");
+    SceneSourceStatus status = CheckMembers(coat, {"alpha", "eta", "thickness"}, {}, coatPath, inoutFailure);
+    constexpr float64 MAXIMUM = static_cast<float64>(scene_format::MAX_MATERIAL_OPTICAL_CONSTANT);
+    if (status == SceneSourceStatus::Success)
+    {
+        status = ReadBoundedNumber(coat.Get("alpha"),
+                                   static_cast<float64>(scene_format::LUDUS_COATING_MIN_ALPHA),
+                                   1.0,
+                                   JsonPath(coatPath, "alpha"),
+                                   inoutFailure,
+                                   inoutMaterial.Coat.Alpha,
+                                   "must be in [0.001, 1]; a smoother coat needs a delta interface, so use 0.001");
+    }
+    if (status == SceneSourceStatus::Success)
+    {
+        status = ReadBoundedNumber(coat.Get("eta"),
+                                   1.0,
+                                   MAXIMUM,
+                                   JsonPath(coatPath, "eta"),
+                                   inoutFailure,
+                                   inoutMaterial.Coat.Eta,
+                                   "must be in [1, 10000]; use 1.5 for a clear varnish or 1 for no coat");
+    }
+    if (status == SceneSourceStatus::Success)
+    {
+        status = ReadBoundedNumber(coat.Get("thickness"),
+                                   0.0,
+                                   MAXIMUM,
+                                   JsonPath(coatPath, "thickness"),
+                                   inoutFailure,
+                                   inoutMaterial.Coat.Thickness,
+                                   "must be in [0, 10000]; use 0 for a coat that absorbs nothing");
+    }
+    if (status == SceneSourceStatus::Success)
+    {
+        status = ReadRoughConductor(value.Get("conductor"),
+                                    JsonPath(path, "conductor"),
+                                    inoutFailure,
+                                    inoutMaterial.Conductor);
     }
     return status;
 }
@@ -1018,12 +1093,20 @@ ReadMaterial(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
     {
         return ReadMediumInterface(value, path, inoutFailure, outMaterial);
     }
-    SceneSourceStatus status = CheckMembers(
-        value,
-        {"name", "model", "base_color"},
-        {"metallic", "roughness", "emission", "weight", "conductor", "brdf", "program", "hair", "scattering_distance"},
-        path,
-        inoutFailure);
+    SceneSourceStatus status = CheckMembers(value,
+                                            {"name", "model", "base_color"},
+                                            {"metallic",
+                                             "roughness",
+                                             "emission",
+                                             "weight",
+                                             "conductor",
+                                             "coat",
+                                             "brdf",
+                                             "program",
+                                             "hair",
+                                             "scattering_distance"},
+                                            path,
+                                            inoutFailure);
     if (status == SceneSourceStatus::Success)
     {
         status = ReadText(value.Get("name"), false, JsonPath(path, "name"), inoutFailure, outMaterial.Name);
@@ -1038,9 +1121,32 @@ ReadMaterial(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
         return status;
     }
     const bool isMix = model == "mix";
-    if (isMix == false && (value.Get("weight").Valid() == true || value.Get("conductor").Valid() == true))
+    const bool isCoatedConductor = model == COATED_CONDUCTOR_MODEL;
+    if (isMix == false && value.Get("weight").Valid() == true)
     {
-        return inoutFailure.Fail(SceneSourceStatus::InvalidValue, "weight and conductor require the mix model", path);
+        return inoutFailure.Fail(SceneSourceStatus::InvalidValue, "weight requires the mix model", path);
+    }
+    if (isMix == false && isCoatedConductor == false && value.Get("conductor").Valid() == true)
+    {
+        return inoutFailure.Fail(SceneSourceStatus::InvalidValue,
+                                 "conductor requires the mix or coated_conductor model",
+                                 JsonPath(path, "conductor"));
+    }
+    if (isCoatedConductor == false && value.Get("coat").Valid() == true)
+    {
+        return inoutFailure.Fail(SceneSourceStatus::InvalidValue,
+                                 "coat requires the coated_conductor model",
+                                 JsonPath(path, "coat"));
+    }
+    for (const std::string_view member : {std::string_view("coat"), std::string_view("conductor")})
+    {
+        if (isCoatedConductor == true && value.Get(member).Valid() == false)
+        {
+            return inoutFailure.Fail(SceneSourceStatus::Malformed,
+                                     "missing member; a coated conductor needs a coat {alpha, eta, thickness} and a "
+                                     "conductor {alpha, eta, k}",
+                                     JsonPath(path, member));
+        }
     }
     const bool isProjectBrdf = model == "project_brdf";
     if (isProjectBrdf == false && value.Get("brdf").Valid() == true)
@@ -1140,11 +1246,17 @@ ReadMaterial(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
         }
         outMaterial.Model = SourceMaterialModel::Skin;
     }
+    else if (isCoatedConductor == true)
+    {
+        // Metallic paint draws as a metal in raster profiles unless the author chooses another approximation.
+        outMaterial.Model = SourceMaterialModel::CoatedConductor;
+        outMaterial.Metallic = 1.0;
+    }
     else
     {
         return inoutFailure.Fail(SceneSourceStatus::InvalidValue,
-                                 "must be diffuse, metallic_roughness, mix, project_brdf, program, hair_card, skin or "
-                                 "medium_interface",
+                                 "must be diffuse, metallic_roughness, mix, project_brdf, program, hair_card, skin, "
+                                 "coated_conductor or medium_interface",
                                  JsonPath(path, "model"));
     }
     status = ReadVector(value.Get("base_color"),
@@ -1176,6 +1288,10 @@ ReadMaterial(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
     if (status == SceneSourceStatus::Success && isMix == true)
     {
         status = ReadMix(value, path, inoutFailure, outMaterial);
+    }
+    if (status == SceneSourceStatus::Success && isCoatedConductor == true)
+    {
+        status = ReadCoatedConductor(value, path, inoutFailure, outMaterial);
     }
     const JsonValue hair = value.Get("hair");
     if (status == SceneSourceStatus::Success && hair.Valid() == true)

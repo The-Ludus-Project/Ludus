@@ -771,3 +771,83 @@ TEST_CASE("Scene source reads skin scattering distances", "[scene-source][skin]"
                    SceneSourceStatus::InvalidValue,
                    "scattering_distance requires the skin model");
 }
+
+TEST_CASE("Scene source reads a coated conductor's coat and conductor", "[scene-source][coated-conductor]")
+{
+    constexpr std::string_view MODEL = R"({"name": "Wall", "model": "diffuse", "base_color": [0.8, 0.5, 0.25]})";
+    const auto makePaint = [](std::string_view coat, std::string_view conductor) {
+        std::string material = R"({"name": "Wall", "model": "coated_conductor", "base_color": [1, 0.77, 0.34],
+                                   "roughness": 0.3)";
+        if (coat.empty() == false)
+        {
+            material += R"(, "coat": )";
+            material += coat;
+        }
+        if (conductor.empty() == false)
+        {
+            material += R"(, "conductor": )";
+            material += conductor;
+        }
+        material += '}';
+        return material;
+    };
+    constexpr std::string_view COAT = R"({"alpha": 0.05, "eta": 1.5, "thickness": 0.01})";
+    constexpr std::string_view GOLD = R"({"alpha": 0.09, "eta": [0.143, 0.374, 1.442], "k": [3.983, 2.385, 1.603]})";
+    SceneSource scene;
+    SceneSourceError error;
+    REQUIRE(ParseSceneSource(ReplaceInValid(MODEL, makePaint(COAT, GOLD)), scene, error) == SceneSourceStatus::Success);
+    const ludus::content::scene_source::SourceMaterial& paint = scene.Materials[0];
+    CHECK(paint.Model == SourceMaterialModel::CoatedConductor);
+    CHECK(paint.Coat.Alpha == 0.05);
+    CHECK(paint.Coat.Eta == 1.5);
+    CHECK(paint.Coat.Thickness == 0.01);
+    CHECK(paint.Conductor.Alpha == 0.09);
+    CHECK(paint.Conductor.Eta == math::Vector3d{0.143, 0.374, 1.442});
+    CHECK(paint.Conductor.Extinction == math::Vector3d{3.983, 2.385, 1.603});
+    // Base colour, metallic and roughness are the raster approximation; metallic defaults to a metal.
+    CHECK(paint.Metallic == 1.0);
+    CHECK(paint.Roughness == 0.3);
+    // An index-matched coat (index 1, thickness 0) is the bare-conductor control.
+    REQUIRE(ParseSceneSource(ReplaceInValid(MODEL, makePaint(R"({"alpha": 0.05, "eta": 1, "thickness": 0})", GOLD)),
+                             scene,
+                             error) == SceneSourceStatus::Success);
+    CHECK(scene.Materials[0].Coat.Eta == 1.0);
+
+    // Both layers are required, and each invalid field names its repair.
+    RequireFailure(ReplaceInValid(MODEL, makePaint({}, GOLD)), SceneSourceStatus::Malformed, "coat: missing member");
+    RequireFailure(ReplaceInValid(MODEL, makePaint(COAT, {})),
+                   SceneSourceStatus::Malformed,
+                   "conductor: missing member");
+    RequireFailure(ReplaceInValid(MODEL, makePaint(R"({"alpha": 0.05, "eta": 1.5})", GOLD)),
+                   SceneSourceStatus::Malformed,
+                   "coat.thickness: missing member");
+    RequireFailure(ReplaceInValid(MODEL, makePaint(R"({"alpha": 0.0005, "eta": 1.5, "thickness": 0.01})", GOLD)),
+                   SceneSourceStatus::InvalidValue,
+                   "coat.alpha: must be in [0.001, 1]; a smoother coat needs a delta interface, so use 0.001");
+    RequireFailure(ReplaceInValid(MODEL, makePaint(R"({"alpha": 0.05, "eta": 0.8, "thickness": 0.01})", GOLD)),
+                   SceneSourceStatus::InvalidValue,
+                   "coat.eta: must be in [1, 10000]; use 1.5 for a clear varnish or 1 for no coat");
+    RequireFailure(ReplaceInValid(MODEL, makePaint(R"({"alpha": 0.05, "eta": 1.5, "thickness": -0.1})", GOLD)),
+                   SceneSourceStatus::InvalidValue,
+                   "coat.thickness: must be in [0, 10000]; use 0 for a coat that absorbs nothing");
+    RequireFailure(ReplaceInValid(MODEL, makePaint(COAT, R"({"alpha": 0, "eta": [1, 1, 1], "k": [2, 2, 2]})")),
+                   SceneSourceStatus::InvalidValue,
+                   "conductor.alpha: must be in [0.0001, 1]; use 0.0001 for a mirror-like conductor");
+    RequireFailure(ReplaceInValid(MODEL, makePaint(COAT, R"({"alpha": 0.1, "eta": [0, 1, 1], "k": [2, 2, 2]})")),
+                   SceneSourceStatus::InvalidValue,
+                   "conductor.eta: requires positive RGB indices");
+    RequireFailure(ReplaceInValid(MODEL, makePaint(COAT, R"({"alpha": 0.1, "eta": [1, 1, 1], "k": [2, -2, 2]})")),
+                   SceneSourceStatus::InvalidValue,
+                   "conductor.k[1]: must be in [0, 10000]; use 0 for a nonabsorbing index");
+    // The coat belongs to the coated conductor, the conductor also to the mix.
+    RequireFailure(ReplaceInValid(MODEL,
+                                  R"({"name": "Wall", "model": "diffuse", "base_color": [0.8, 0.5, 0.4],
+                                      "coat": {"alpha": 0.05, "eta": 1.5, "thickness": 0.01}})"),
+                   SceneSourceStatus::InvalidValue,
+                   "coat requires the coated_conductor model");
+    RequireFailure(ReplaceInValid(MODEL,
+                                  R"({"name": "Wall", "model": "diffuse", "base_color": [0.8, 0.5, 0.4],
+                                      "conductor": {"alpha": 0.1, "eta": [1, 1, 1], "k": [2, 2, 2]}})"),
+                   SceneSourceStatus::InvalidValue,
+                   "conductor requires the mix or coated_conductor model");
+}

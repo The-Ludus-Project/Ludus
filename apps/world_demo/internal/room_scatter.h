@@ -50,4 +50,30 @@ struct RoomScatterRecipe final
 ///         coordinate leaves the scatter lattice, or the kernel rejects the recipe.
 [[nodiscard]] gameplay::world::Status TryBuildRoomScatterRecipe(const Level& level,
                                                                 RoomScatterRecipe& outRecipe) noexcept;
+
+/// @brief A saved record placement or override with its identity bound to a room.
+/// @param saved A RoomScatterGeneration entry, whose Identity.Room is zero.
+/// @param room The World's room catalog ordinal.
+[[nodiscard]] constexpr content::procedural::ScatterPlacement
+BindRoomScatterPlacement(const content::procedural::ScatterPlacement& saved, foundation::uint16 room) noexcept
+{
+    content::procedural::ScatterPlacement bound = saved;
+    bound.Identity.Room = room;
+    return bound;
+}
+
+/// @brief Check a World's saved accepted placements against its room's recipe before the game places them.
+///
+/// Each placement must name a layer of the recipe and a candidate of it, lie in its identity's cell and the region,
+/// and have a variant and scale in the layer's range. Layers follow the recipe's order and each layer's placements
+/// are in strictly canonical order (cell Y, cell X, candidate). This checks agreement, not provenance: placements
+/// accepted from an older recipe still pass when they fit it; the Editor reports them as out of date.
+/// @param level A level whose HasScatterGeneration and ScatterGeneration.HasAccepted are true.
+/// @param recipe The level's recipe from TryBuildRoomScatterRecipe.
+/// @param outLayerIndices Receives each placement's index into recipe.Layers; must hold PlacementCount entries.
+/// @return Success; or InvalidConfiguration when the record is absent or a placement does not fit the recipe.
+[[nodiscard]] gameplay::world::Status
+ValidateRoomAcceptedScatter(const Level& level,
+                            const RoomScatterRecipe& recipe,
+                            foundation::BorrowedView<foundation::uint8> outLayerIndices) noexcept;
 } // namespace ludus::world_demo

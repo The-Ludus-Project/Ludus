@@ -11,6 +11,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/content/content.h>
+#include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -156,6 +157,9 @@ enum class SourceMaterialModel : uint8
     /// Dielectric reflection of BaseColor and Roughness whose diffuse lighting the raster deferred profile
     /// spreads over ScatteringDistance (`"model": "skin"`). A zero distance shades as MetallicRoughness.
     Skin,
+    /// Opaque metallic paint (`"model": "coated_conductor"`): one ordered layer, the rough dielectric Coat over
+    /// the rough Conductor. BaseColor, Metallic and Roughness are its raster approximation.
+    CoatedConductor,
 };
 
 /// Constant rough conductor lobe of a source Mix. RGB channels use the engine's optical proxy.
@@ -167,6 +171,18 @@ struct SourceRoughConductor final
     foundation::math::Vector3d Eta{1, 1, 1};
     /// Nonnegative, bounded imaginary part of the index of refraction.
     foundation::math::Vector3d Extinction{};
+};
+
+/// Rough dielectric coat of a source CoatedConductor, with a non-scattering absorbing medium beneath it.
+struct SourceCoat final
+{
+    /// Isotropic GGX alpha of the coat, in [scene_format::LUDUS_COATING_MIN_ALPHA, 1].
+    float64 Alpha = static_cast<float64>(scene_format::LUDUS_COATING_MIN_ALPHA);
+    /// Real index of refraction of the coat, in [1, scene_format::MAX_MATERIAL_OPTICAL_CONSTANT].
+    float64 Eta = static_cast<float64>(scene_format::DEFAULT_COATING_ETA);
+    /// Optical thickness of the medium between the coat and the conductor, in
+    /// [0, scene_format::MAX_MATERIAL_OPTICAL_CONSTANT].
+    float64 Thickness = static_cast<float64>(scene_format::DEFAULT_COATING_THICKNESS);
 };
 
 /// Version-1 program for three weighted reciprocal cosine-power reflection terms.
@@ -193,8 +209,11 @@ struct SourceMaterial final
     float64 Roughness = 1.0;
     /// Conductor weight in [0, 1]. The Lambertian lobe uses the complementary weight and BaseColor.
     float64 MixWeight = 0.0;
-    /// Conductor inputs for Mix materials.
+    /// Conductor inputs for Mix materials, and the substrate beneath the coat of CoatedConductor materials. A
+    /// coated conductor's index is relative to the outside, as scene_format::MaterialModel::CoatedConductor stores it.
     SourceRoughConductor Conductor;
+    /// CoatedConductor only: the dielectric coat over Conductor; defaults for other models.
+    SourceCoat Coat;
     /// Authored program for ProjectBrdf materials.
     SourceProjectBrdf Brdf;
     /// Compiled closure program for Program materials, valid by scene_format::IsMaterialProgramValid.

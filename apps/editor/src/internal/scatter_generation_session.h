@@ -6,7 +6,10 @@
 // in-process product cache. A publication is refused while the authored input differs
 // from the one the candidate was staged from; the refusal reports each override
 // conflict by placement and property, and keeping the authored values restages and
-// publishes. The widget is WorldScatterPanel. Contract:
+// publishes. Each room's overrides and accepted placements are saved in its World's
+// `scatter_generation` member; GetRoomRecord produces it, and a reopened room's saved
+// placements become the accepted state again only when they regenerate exactly. The
+// widget is WorldScatterPanel. Contract:
 // docs/architecture/procedural-content-generation.md#p1-staged-scatter-generation.
 
 #include <ludus/foundation/base/core.h>
@@ -26,11 +29,26 @@ namespace ludus::editor
 /// Most rooms one session generates: every room of the World demo's room catalog.
 inline constexpr foundation::usize MAX_SCATTER_SESSION_ROOMS = world_demo::ROOM_CATALOG_COUNT;
 
+/// @brief How a room's saved accepted placements relate to the session.
+enum class SavedScatterState : foundation::uint8
+{
+    /// The room's World saves no accepted placements; the game generates its scatter from the recipe.
+    None,
+    /// The saved placements are the session's accepted placements, published from the current recipe and overrides.
+    Current,
+    /// The saved placements are the accepted ones, but the recipe or overrides changed since they were published.
+    Unpublished,
+    /// The saved placements do not regenerate from the room's recipe and overrides; the game still places them.
+    OutOfDate,
+    /// The saved placements no longer fit the room's recipe, so the game refuses to load the room.
+    Unloadable,
+};
+
 /// @brief Staged generation of World-demo room scatter with author overrides, for one Editor World workspace.
 ///
-/// The accepted manifest changes only through Publish or RetryWithAuthoredValues; staging, editing an override and
-/// rejecting never change it. Overrides and the accepted manifest are session state: they are not saved with the
-/// World. Single-owner; GUI thread only.
+/// The accepted manifest changes only through Publish, RetryWithAuthoredValues or restoring the rooms' saved
+/// placements in TrySetRooms; staging, editing an override and rejecting never change it. Each room's saved
+/// `scatter_generation` record supplies its overrides. Single-owner; GUI thread only.
 class ScatterGenerationSession final
 {
 public:
@@ -41,7 +59,11 @@ public:
 
     /// @brief Replace the generated rooms with the levels' scatter recipes, in ascending room order.
     ///
-    /// Levels without scatter are skipped. A pending candidate is kept; it is stale whenever a recipe changed.
+    /// Levels without scatter are skipped. Each room's overrides become those its level saves (none without a
+    /// record). A pending candidate is kept; it is stale whenever a recipe or override changed. Without a pending
+    /// candidate, rooms whose saved accepted placements differ from the session's are restored: the current input is
+    /// staged, and it is published when every saved room's placements, scope digest and input digest are
+    /// reproduced. Otherwise the accepted manifest is unchanged and GetSavedState reports OutOfDate.
     /// @param levels The rooms' levels, each in the room catalog at most once.
     /// @param outFailedLevel On failure, the index of the first level whose recipe could not be built or that
     ///        repeats a room; unchanged on success.
@@ -63,7 +85,7 @@ public:
 
     /// @brief Lock a placement at the given values, replacing an existing override of the same identity.
     /// @return False, with the overrides unchanged, when the identity's room is not generated, the room already has
-    ///         content::procedural::MAX_SCATTER_SCOPE_LOCKS overrides, or allocation fails.
+    ///         world_demo::MAX_ROOM_SCATTER_OVERRIDES overrides, or allocation fails.
     [[nodiscard]] bool TrySetOverride(const content::procedural::ScatterPlacement& placement) noexcept;
     /// Remove the override of an identity; returns whether there was one.
     bool RemoveOverride(content::procedural::ScatterIdentity identity) noexcept;
@@ -129,6 +151,16 @@ public:
     {
         return mOverrideConflicts.AsView();
     }
+    /// How the `index`th room's saved accepted placements relate to the session; index below GetRoomCount.
+    [[nodiscard]] SavedScatterState GetSavedState(foundation::usize index) const noexcept;
+    /// @brief The `scatter_generation` record the `index`th room's World saves: its overrides, and its slice of the
+    ///        accepted manifest with the room's input and scope digests when the room has accepted layers.
+    /// @param index Below GetRoomCount.
+    /// @param outRecord Replaced on success; unchanged on failure.
+    /// @return False when the room's accepted placements exceed world_demo::MAX_ROOM_PLACEMENTS or digesting fails.
+    [[nodiscard]] bool GetRoomRecord(foundation::usize index,
+                                     world_demo::RoomScatterGeneration& outRecord) const noexcept;
+
     /// The layer evaluations of the last stage, in scope then layer order.
     [[nodiscard]] LUDUS_INLINE foundation::BorrowedView<const content::procedural::GenerationStageRecord>
     GetTrace() const noexcept
@@ -139,10 +171,33 @@ public:
 private:
     [[nodiscard]] content::procedural::GenerationStatus tryBuildInput() noexcept;
     [[nodiscard]] foundation::usize findRoomIndex(foundation::uint16 room) const noexcept;
+    /// TryComputeScatterInputDigest of the `index`th room's request alone; tryBuildInput must have succeeded.
+    [[nodiscard]] bool tryComputeRoomInput(foundation::usize index,
+                                           content::procedural::GenerationDigest& outDigest) const noexcept;
+    /// Record every room's current input digest as the input of the accepted manifest.
+    void recordAcceptedInputs() noexcept;
+    /// The recorded accepted input of a room, or null.
+    [[nodiscard]] const content::procedural::GenerationDigest*
+    findAcceptedInputOrNull(foundation::uint16 room) const noexcept;
+    /// Whether a manifest's slice of the `index`th room equals its saved placements and scope digest.
+    [[nodiscard]] bool matchesSaved(foundation::usize index,
+                                    const content::procedural::ScatterManifest& manifest) const noexcept;
+    /// Restore the rooms' saved placements when they regenerate, then recompute every room's saved state.
+    void syncSaved() noexcept;
 
     world_demo::Level mLevels[MAX_SCATTER_SESSION_ROOMS] = {};
     world_demo::RoomScatterRecipe mRooms[MAX_SCATTER_SESSION_ROOMS];
     foundation::usize mRoomCount = 0;
+    /// A room's input digest when the accepted manifest was published or restored.
+    struct AcceptedInput final
+    {
+        foundation::uint16 Room = 0;
+        content::procedural::GenerationDigest Input;
+    };
+    /// One entry per room of the accepted manifest, by room ordinal; rooms may be reordered or dropped in between.
+    AcceptedInput mAcceptedInputs[MAX_SCATTER_SESSION_ROOMS] = {};
+    foundation::usize mAcceptedInputCount = 0;
+    SavedScatterState mSavedStates[MAX_SCATTER_SESSION_ROOMS] = {};
     foundation::Array<content::procedural::ScatterPlacement> mOverrides;
     foundation::Array<content::procedural::ScatterPlacement> mScopeLocks[MAX_SCATTER_SESSION_ROOMS];
     content::procedural::ScatterScope mScopes[MAX_SCATTER_SESSION_ROOMS] = {};

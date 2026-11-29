@@ -117,6 +117,12 @@ void PreviewViewport::mousePressEvent(QMouseEvent* event)
         event->accept();
         return;
     }
+    if (event->button() == Qt::LeftButton && event->modifiers() == Qt::NoModifier &&
+        tryPickPowerInput(event->globalPosition()) == true)
+    {
+        event->accept();
+        return;
+    }
     if (event->button() == Qt::LeftButton && tryPickOrientationWidget(event->globalPosition()) == true)
     {
         event->accept();
@@ -313,6 +319,10 @@ void PreviewViewport::leaveEvent(QEvent* event)
 }
 void PreviewViewport::updateGizmoCursor()
 {
+    if (isPickingPowerInput() == true)
+    {
+        return;
+    }
     const bool isDragging = mObjectInteraction->IsDragging();
     if (isDragging == true || mObjectInteraction->HasHoveredHandle() == true)
     {
@@ -422,6 +432,12 @@ void PreviewViewport::keyPressEvent(QKeyEvent* event)
     }
     if (event->key() == Qt::Key_Escape)
     {
+        if (isPickingPowerInput() == true)
+        {
+            finishPowerPick(0, {}, {}, QStringLiteral("Pick cancelled."));
+            event->accept();
+            return;
+        }
         const bool canClearSelection = event->modifiers() == Qt::NoModifier && event->isAutoRepeat() == false &&
                                        mObjectInteraction->IsDragging() == false && mIsFlying == false &&
                                        mHasContextPress == false && Preview_->IsExploringFirstPerson() == false &&
@@ -627,6 +643,10 @@ void PreviewViewport::focusOutEvent(QFocusEvent* event)
 }
 void PreviewViewport::hideEvent(QHideEvent* event)
 {
+    if (isPickingPowerInput() == true)
+    {
+        finishPowerPick(0, {}, {}, QStringLiteral("Open the World viewport to pick again."));
+    }
     setRenderPresentationVisible(false);
     if (mPlayEndpointOrNull != nullptr)
     {

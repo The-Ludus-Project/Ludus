@@ -132,8 +132,7 @@ void DescribeMaterialDocument(const WorldDocument& world,
         return;
     }
     const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(presentedScene, entityId);
-    if (materialOrNull == nullptr ||
-        materialOrNull->Scattering.Model != content::scene_format::MaterialModel::CoatedDiffuse)
+    if (materialOrNull == nullptr || content::scene_format::IsCoatedModel(materialOrNull->Scattering.Model) == false)
     {
         return;
     }
@@ -142,18 +141,19 @@ void DescribeMaterialDocument(const WorldDocument& world,
     {
         return;
     }
-    for (const CoatingField& field : COATING_FIELDS)
+    for (const CoatingField& field : GetCoatingFields(materialOrNull->Scattering.Model))
     {
-        inoutState.Coating.insert(QString::fromLatin1(field.Key),
-                                  static_cast<foundation::float64>(materialOrNull->Scattering.*field.Member));
+        field.Write(static_cast<foundation::float64>(field.Read(materialOrNull->Scattering)), inoutState.Coating);
     }
 }
 
 WorldMaterialDocument::WorldMaterialDocument(QWidget* parent,
                                              const QString& entityId,
-                                             foundation::uint64 worldGeneration)
-    : QDialog(parent), mEntityId(entityId), mWorldGeneration(worldGeneration), mIdentity(MakeMaterialLabel(this)),
-      mPreviewStatus(MakeMaterialLabel(this)), mStatus(MakeMaterialLabel(this)), mUses(new QListWidget(this)),
+                                             foundation::uint64 worldGeneration,
+                                             content::scene_format::MaterialModel model)
+    : QDialog(parent), mEntityId(entityId), mWorldGeneration(worldGeneration), mModel(model),
+      mIdentity(MakeMaterialLabel(this)), mPreviewStatus(MakeMaterialLabel(this)), mStatus(MakeMaterialLabel(this)),
+      mUses(new QListWidget(this)),
       mApply(MakeMaterialButton(QStringLiteral("Apply to Slot"), QStringLiteral("materialApply"), this)),
       mReset(MakeMaterialButton(QStringLiteral("Reset Fields"), QStringLiteral("materialReset"), this)),
       mInherit(MakeMaterialButton(QStringLiteral("Use Inherited Coating"), QStringLiteral("materialInherit"), this)),
@@ -169,12 +169,13 @@ WorldMaterialDocument::WorldMaterialDocument(QWidget* parent,
     layout->addWidget(mIdentity);
     QFormLayout* fields = new QFormLayout;
     ConfigureInspectorForm(*fields);
-    for (const CoatingField& field : COATING_FIELDS)
+    for (const CoatingField& field : GetCoatingFields(mModel))
     {
-        const QString key = QString::fromLatin1(field.Key);
+        const QString key = field.GetName();
         QLineEdit* input = new QLineEdit(this);
         input->setObjectName(QStringLiteral("materialCoating:") + key);
-        fields->addRow(QString::fromLatin1(field.Label), input);
+        input->setAccessibleName(QString::fromUtf8(field.Label));
+        fields->addRow(QString::fromUtf8(field.Label), input);
         mInputs.insert(key, input);
         connect(input, &QLineEdit::textEdited, this, [this]() {
             mHasInputEdits = true;
@@ -251,9 +252,14 @@ void WorldMaterialDocument::SetState(const MaterialDocumentState& state)
     }
     const bool hasWorldStatusChanged = mState.WorldStatus != state.WorldStatus;
     mState = state;
+    const QString layers =
+        mModel == content::scene_format::MaterialModel::CoatedConductor
+            ? QStringLiteral("Coated conductor\nLayers: dielectric coat over a rough conductor (metallic paint)")
+            : QStringLiteral("Coated diffuse\nLayers: dielectric coat over a diffuse substrate");
     mIdentity->setText(
-        QStringLiteral("%1 · Coated diffuse\nLayers: dielectric coat over a diffuse substrate\n%2 · %3\n%4")
+        QStringLiteral("%1 · %2\n%3 · %4\n%5")
             .arg(state.MaterialName,
+                 layers,
                  state.SlotName,
                  state.HasSlotOverride == true ? QStringLiteral("Slot override") : QStringLiteral("Inherited coating"),
                  state.ResourceId));
@@ -323,10 +329,9 @@ void WorldMaterialDocument::applyCoating()
     }
     QJsonObject values;
     bool hasChanged = false;
-    for (const CoatingField& field : COATING_FIELDS)
+    for (const CoatingField& field : GetCoatingFields(mModel))
     {
-        const QString key = QString::fromLatin1(field.Key);
-        QLineEdit* input = mInputs.value(key);
+        QLineEdit* input = mInputs.value(field.GetName());
         QJsonValue value;
         bool hasFieldChanged = false;
         QString error;
@@ -336,7 +341,7 @@ void WorldMaterialDocument::applyCoating()
             input->setFocus();
             return;
         }
-        values.insert(key, value);
+        field.Write(value, values);
         hasChanged = hasChanged == true || hasFieldChanged == true;
     }
     if (hasChanged == false)
@@ -350,13 +355,13 @@ void WorldMaterialDocument::applyCoating()
 void WorldMaterialDocument::resetInputs()
 {
     mInputValues = mState.Coating;
-    for (const CoatingField& field : COATING_FIELDS)
+    for (const CoatingField& field : GetCoatingFields(mModel))
     {
-        const QString key = QString::fromLatin1(field.Key);
-        QLineEdit* input = mInputs.value(key);
-        if (mInputValues.contains(key) == true)
+        QLineEdit* input = mInputs.value(field.GetName());
+        const QJsonValue value = field.Read(mInputValues);
+        if (value.isDouble() == true)
         {
-            SetCoatingInput(*input, mInputValues.value(key));
+            SetCoatingInput(*input, value);
         }
         else
         {

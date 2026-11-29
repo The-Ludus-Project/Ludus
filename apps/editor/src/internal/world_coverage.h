@@ -18,6 +18,11 @@ class WorldDocument;
 /// `"coverage": {"mode": "masked", "values": {"Threshold": 0}}`. See docs/development/editor-workspace.md.
 [[nodiscard]] QString GetWorldCoverageKey();
 
+/// World schema property type of an optional renderable coverage, which a project schema declares to opt in, for
+/// example `{"id": "coverage", "label": "Coverage", "help": "", "unit": "", "type": "coverage",
+/// "default": {"mode": "opaque"}}`. Its value is what ParseWorldCoverage reads; an absent value is opaque.
+[[nodiscard]] QString GetWorldCoveragePropertyType();
+
 /// Values a coverage field may name; a render graph rarely declares more per-draw fields.
 inline constexpr qsizetype MAX_WORLD_COVERAGE_VALUES = 16;
 /// Components of one value: a Float32 field takes one, a Float4 field four.

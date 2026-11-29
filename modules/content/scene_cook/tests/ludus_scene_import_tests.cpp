@@ -831,6 +831,68 @@ TEST_CASE("Ludus scene import cooks the engine's skin bench into LUSCN version 1
           ludus::resources::Status::Ok);
 }
 
+TEST_CASE("Ludus scene import cooks the engine's metallic-paint panel into LUSCN version 15",
+          "[scene_cook][ludus-scene][coated-conductor]")
+{
+    namespace format = ludus::content::scene_format;
+    BestEffortResult result;
+    CookError error;
+    REQUIRE(ImportSceneBestEffort(GetTestScene("materials/metallic-paint-panel.luscene.json"), {}, result, error) ==
+            true);
+    CHECK(result.Summary.Errors == 0);
+    uint32 version = 0;
+    REQUIRE(ludus::foundation::core::TryReadLittleEndian<uint32>(
+                {result.Bundle.GetData() + format::MAGIC.size(), sizeof(uint32)},
+                version) == true);
+    CHECK(version == format::VERSION_15);
+    ludus::resources::SceneDefinition decoded;
+    REQUIRE(ludus::resources::SceneDefinition::Decode(result.Bundle.GetData(), result.Bundle.GetSize(), decoded) ==
+            ludus::resources::Status::Ok);
+    const ludus::foundation::StaticArray<float32, format::MATERIAL_RGB_CHANNELS> goldEta{{0.143F, 0.374F, 1.442F}};
+    const ludus::foundation::StaticArray<float32, format::MATERIAL_RGB_CHANNELS> goldK{{3.983F, 2.385F, 1.603F}};
+    usize paints = 0;
+    usize controls = 0;
+    for (const ludus::resources::SceneObject& object : decoded.Objects)
+    {
+        const ludus::resources::SceneMaterial& material = decoded.Materials[object.Material];
+        if (material.Scattering.Model != format::MaterialModel::CoatedConductor)
+        {
+            continue;
+        }
+        // Both panels share the coat alpha and the gold conductor: AlphaU is the coat's, AlphaV the conductor's.
+        CHECK(material.Scattering.AlphaU == 0.05F);
+        CHECK(material.Scattering.AlphaV == 0.09F);
+        for (usize channel = 0; channel < format::MATERIAL_RGB_CHANNELS; ++channel)
+        {
+            CHECK(material.Scattering.Eta[channel] == goldEta[channel]);
+            CHECK(material.Scattering.K[channel] == goldK[channel]);
+        }
+        // The raster approximation is a gold metal.
+        CHECK(material.Metallic == 1);
+        CHECK(math::Abs(material.Roughness - 0.3F) < 1e-6F);
+        CHECK(material.Reflectance == math::Vector3{1, 0.766F, 0.336F});
+        CHECK(format::IsMaterialScatteringValid(material.Scattering) == true);
+        // The layer runs an internal walk, so fixed-dimension profiles reject it before tracing.
+        CHECK(format::SupportsFixedDimensionReflection(material.Scattering) == false);
+        if (material.Name.View() == "Metallic paint")
+        {
+            ++paints;
+            CHECK(material.Scattering.CoatingEta == 1.5F);
+            CHECK(material.Scattering.CoatingThickness == 0.01F);
+        }
+        else
+        {
+            // The control's index-matched coat neither reflects nor absorbs: the bare conductor.
+            ++controls;
+            CHECK(material.Name.View() == "Bare gold control");
+            CHECK(material.Scattering.CoatingEta == 1);
+            CHECK(material.Scattering.CoatingThickness == 0);
+        }
+    }
+    CHECK(paints == 1);
+    CHECK(controls == 1);
+}
+
 TEST_CASE("The engine's character bust imports with its maps, licence and metre scale", "[scene_cook][gltf][skin]")
 {
     namespace format = ludus::content::scene_format;

@@ -1,6 +1,7 @@
 #include "internal/adapter.h"
 #include "internal/backend.h"
 #include "internal/gpu_scope_backend.h"
+#include "internal/graphics_capture_renderdoc.h"
 #include "internal/hosted_adapter.h"
 #include "internal/hosted_vulkan.h"
 #include "internal/lifecycle.h"
@@ -971,6 +972,7 @@ Backend Kind() noexcept
 }
 AdapterStatus EnumerateAdapters(AdapterCatalog& outCatalog) noexcept
 {
+    InitializeRenderDocRuntime();
     // Any live owner's instance enumerates the same adapters; reloading volk for a temporary
     // instance would replace the function table that owner is dispatching through.
     const VkInstance live = FindLiveInstance();
@@ -1624,6 +1626,7 @@ StartupError Start(const ApplicationInfo& app, const WindowInfo& window, uint32 
     {
         return StartupError::InvalidWindow;
     }
+    InitializeRenderDocRuntime();
     GetVulkan().Session = token;
     if (InitializeInstance(app) == false)
     {
@@ -1637,6 +1640,7 @@ StartupError Start(const ApplicationInfo& app, const WindowInfo& window, uint32 
     {
         return StartupError::RenderingUnavailable;
     }
+    RegisterRenderDocCaptureAdapter(GetVulkan().Instance);
     internal::Complete(
         token,
         StartupError::None,
@@ -1675,6 +1679,7 @@ static void ReleaseFrameResources() noexcept
 }
 void Shutdown() noexcept
 {
+    ReleaseRenderDocCaptureAdapter();
     ReleaseCreatedSurfaces();
     ReleaseFrameResources();
     ReleaseTargets();

@@ -177,26 +177,53 @@ bool CreateExtendedTextures() noexcept
     gHasBc5 = bc5Status == rhi::RasterStatus::Ready;
     StaticArray<uint8, BC5_CHAIN_BYTES> encoded{};
     EncodeBc5Block(encoded.GetData(), {230, 40}, true);
+    constexpr uint32 BC5_BLOCK_EXTENT = 4;
+    rhi::TextureHandle invalidTexture;
+    if (rhi::CreateTexture(gDevice,
+                           {
+                               .Width = 0,
+                               .Height = BC5_BLOCK_EXTENT,
+                               .Format = rhi::RasterFormat::Bc5RgUnorm,
+                           },
+                           {{encoded.GetData(), BC5_BLOCK_BYTES}, BC5_BLOCK_BYTES},
+                           invalidTexture) != rhi::RasterStatus::InvalidDescription ||
+        rhi::IsNull(invalidTexture) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_R9, "A zero-width BC5 upload must return InvalidDescription without a texture handle");
+        return false;
+    }
+    LUDUS_LOG_INFO(LOG_R9, "R18 zero-width BC5 upload rejected as InvalidDescription without a texture handle");
     // Thanks to Sascha Willems, "The Vulkan Device Simulation Layer", for testing different capability reports on one
     // adapter.
     // https://www.saschawillems.de/blog/2017/08/19/the-vulkan-device-simulation-layer/#using-the-device-simulation-layer
-    if (gHasBc5 == false)
+    rhi::TextureHandle singleBlockTexture;
+    const rhi::RasterStatus singleBlockStatus =
+        rhi::CreateTexture(gDevice,
+                           {
+                               .Width = BC5_BLOCK_EXTENT,
+                               .Height = BC5_BLOCK_EXTENT,
+                               .Format = rhi::RasterFormat::Bc5RgUnorm,
+                           },
+                           {{encoded.GetData(), BC5_BLOCK_BYTES}, BC5_BLOCK_BYTES},
+                           singleBlockTexture);
+    if (gHasBc5 == true)
     {
-        constexpr uint32 BC5_BLOCK_EXTENT = 4;
-        rhi::TextureHandle unsupportedTexture;
-        if (rhi::CreateTexture(gDevice,
-                               {
-                                   .Width = BC5_BLOCK_EXTENT,
-                                   .Height = BC5_BLOCK_EXTENT,
-                                   .Format = rhi::RasterFormat::Bc5RgUnorm,
-                               },
-                               {{encoded.GetData(), BC5_BLOCK_BYTES}, BC5_BLOCK_BYTES},
-                               unsupportedTexture) != rhi::RasterStatus::Unsupported ||
-            rhi::IsNull(unsupportedTexture) == false)
+        if (Accepted(singleBlockStatus) == false || rhi::IsNull(singleBlockTexture) == true ||
+            rhi::Destroy(gDevice, singleBlockTexture) != rhi::RasterStatus::Ready)
+        {
+            LUDUS_LOG_ERROR(LOG_R9, "Available BC5 must admit a valid single-block upload and release its texture");
+            return false;
+        }
+        LUDUS_LOG_INFO(LOG_R9, "R18 valid single-block BC5 upload admitted with a texture handle");
+    }
+    else
+    {
+        if (singleBlockStatus != rhi::RasterStatus::Unsupported || rhi::IsNull(singleBlockTexture) == false)
         {
             LUDUS_LOG_ERROR(LOG_R9, "Unavailable BC5 must reject a valid upload without returning a texture handle");
             return false;
         }
+        LUDUS_LOG_INFO(LOG_R9, "R18 valid single-block BC5 upload rejected as Unsupported without a texture handle");
     }
     EncodeBc5Block(encoded.GetData() + 16, {20, 200}, true);
     for (usize offset = 32; offset < encoded.GetSize(); offset += BC5_BLOCK_BYTES)

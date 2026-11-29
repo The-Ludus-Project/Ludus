@@ -1505,6 +1505,7 @@ The schema root has `id`, `label`, `components` and `assets`, and may declare th
 | `enum` | `choices`: 1–64 unique strings, each at most 128 UTF-8 bytes; default is one of them |
 | `entity` | Empty-string default. Picker uses an entity's key in the current world (its version-2 UUID or version-1 ID) or empty for None |
 | `asset` | Empty-string default and `asset_kind`. Picker uses a declared logical asset ID of that kind or empty for None |
+| `coverage` | Default is a valid coverage object, usually `{"mode": "opaque"}`. Optional: an entity may omit it, and Add Component leaves it absent. The inspector shows a Coverage choice and the authored values; see [Masked coverage and per-draw values](#masked-coverage-and-per-draw-values) |
 
 A property may also declare two optional display hints. Both name one sibling
 `enum` property of the same component:
@@ -2070,7 +2071,7 @@ types reject. The shipped descriptor is a complete example.
 | Role | Required semantic map keys and property types |
 | --- | --- |
 | transform | `x`, `y`, `z`, `rx`, `ry`, `rz`, `sx`, `sy`, `sz`: number. Translation uses world units; rotations use degrees, applying X then Y then Z; scales are positive. |
-| renderable | `mesh`, `texture`: asset; `visible`: boolean; `r`, `g`, `b`: number in [0,1], interpreted as linear tint. Empty texture selects flat color; visible renderables require a mapped mesh. |
+| renderable | `mesh`, `texture`: asset; `visible`: boolean; `r`, `g`, `b`: number in [0,1], interpreted as linear tint. Empty texture selects flat color; visible renderables require a mapped mesh. Optionally `coverage`: coverage, which opts the project in to [masked coverage and per-draw values](#masked-coverage-and-per-draw-values). |
 | camera | `projection`: enum with supported values `perspective`, `orthographic`, `infinite`; `fov`, `span`, `near`, `far`: number; `follow`: entity. Empty follow is fixed; nonempty follow resolves a transformed target through C0's immediate orthographic XY recipe with zero offset. |
 | light | `kind`: enum (`point`, `spot`, `directional`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear hue; `intensity`: number in [0,1000000], candela for point/spot or lux for directional; `range`: number in [0.01,1000000] metres; `innerAngle`, `outerAngle`: number in degrees, 0 ≤ inner < outer < 90. |
 | luminaire | `enabled`: boolean; `halfExtent`: number in [0.001,1000] metres; `radianceScale`: number in [0,1000000]; `beamWidth`: number in [0.001,1]; `beamSteering`, `beamSpread`, `beamTwist`: number in [0,2]. See the [slice-sampling-luminaire template](render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling) for their meaning. |
@@ -2089,9 +2090,20 @@ World ID and falls back visibly to editor orbit when the selected camera is remo
 
 #### Masked coverage and per-draw values
 
-In a World that uses the built-in schema, a renderable may add an optional
-`coverage` object. It tells the viewport's render graph how to cover the
-object, and gives the per-draw uniform values the graph's techniques read:
+A renderable may carry an optional `coverage` object. It tells the viewport's
+render graph how to cover the object, and gives the per-draw uniform values the
+graph's techniques read. A World that uses the built-in schema has the field
+already. A project schema opts in by declaring a `coverage`-type property on its
+renderable component and mapping it as `coverage` in the descriptor's
+`renderable` role:
+
+```json
+{"id": "coverage", "label": "Coverage", "help": "", "unit": "",
+ "type": "coverage", "default": {"mode": "opaque"}}
+```
+
+A World saved under a project schema without that property still rejects the
+field. In either case the value looks like this:
 
 ```json
 "renderable": {
@@ -2333,6 +2345,58 @@ runs an internal walk, so a fixed-dimension reference profile cannot capture it:
 the document names that limit and asks the author to choose a compatible
 reference profile or keep the raster approximation.
 [Coated-diffuse reference profile](../architecture/renderer-systems.md#non-scattering-coated-diffuse-reference)
+
+### Make metallic paint from World
+
+Make an ordinary slot metallic paint with **Make Coated Conductor…** in the
+**Material** group, beside **Make Coated Diffuse…**. It opens the create dialog
+on the **Coated conductor (metallic paint)** model: an ordered dielectric coat
+over a rough conductor, the
+[coated conductor layer](../architecture/renderer-systems.md#coated-conductor-layer).
+The coat fields start like a coated diffuse's. The conductor fields start from
+the slot: a conductor keeps its complex index and GGX alpha, and any other
+slot becomes a conductor of its base colour, with index 1 and pbrt-v4's
+extinction for that reflectance. Its roughness squared is the conductor alpha.
+
+| Field | Range |
+| --- | --- |
+| **Coating GGX alpha** | [0.001, 1] |
+| **Coating IOR** | [1, 10000] |
+| **Coating optical thickness** | [0, 10000] |
+| **Conductor GGX alpha** | [0.0001, 1] |
+| **Conductor IOR η** red, green, blue | [0.001, 10000], relative to the outside |
+| **Conductor extinction k** red, green, blue | [0, 10000] |
+
+The base colour is the raster approximation's metal colour. Applying creates
+and assigns the material for every slot that shares the source material, in
+one undoable edit, and the slot's Material model becomes **Coated conductor**.
+The action has the same conditions as **Make Coated Diffuse…**: a project BRDF,
+hair card or skin slot returns to its material first.
+
+To try it on engine content, import
+`tests/scenes/materials/metallic-paint-panel.luscene.json`. Its paint panel and
+its bare-gold control share a gold conductor; the control's index-matched coat
+(IOR 1, thickness 0) leaves the bare conductor.
+
+Select a **Coated conductor** slot and choose **Edit Material…**, or select it
+in the **Materials** list with Properties hidden. The document names the layers,
+a dielectric coat over a rough conductor, and lists the coat and conductor
+fields above. It works like the
+[coated-diffuse document](#edit-a-coated-diffuse-material-from-world): **Apply to
+Slot** gives the slot its own coating instance, **Use Inherited Coating**
+removes it, and the inspector's **Apply to Shared Coating** edits the instance
+that every inheriting slot shares. A coated conductor's instance holds both
+layers. Undo, redo and **Save World** use World's history and file.
+
+A rejected value, such as an IOR of 0, names its field and range in the
+document. The document keeps your text, and the viewport keeps the last drawable
+World until a valid edit prepares. Raster profiles draw the paint as its
+conductor's metallic approximation, and the roughness follows the conductor
+alpha. Compatible reference captures use every coat and conductor value. The
+coat runs an internal walk, so the document names the fixed-dimension profiles
+that cannot capture it. It asks you to choose a compatible reference profile
+or keep the raster approximation. The raster base colour does not follow later
+edits to the conductor index; choose **Edit created material…** to change it.
 
 ### Assign and edit a project BRDF
 
@@ -3563,8 +3627,9 @@ the [reference capture](#reference-capture-of-the-viewport) instead.
 
 ### Reference capture of the viewport
 
-**Reference…** in a World viewport's toolbar opens a window that captures the
-viewport's current camera. Its **Source** is **RT1 reference** by default, which
+**Reference…** in a World viewport's toolbar opens the Reference capture window.
+Use **Capture images** in the native editor to render the viewport's current
+camera. Its **Source** is **RT1 reference** by default, which
 path-traces the camera with the renderer's RT1 progressive reference integrator.
 Use the result as ground truth for the raster image. Set the image's long side
 (the short side follows the viewport's aspect), the maximum scattering depth and
@@ -3748,24 +3813,41 @@ when its capture needs bands. `scripts/reference-hdr` converts the file to PFM w
 as it does reference captures. See the
 [frame capture design](../architecture/render-graph-frame-capture.md).
 
-#### Inspect a diffraction power budget
+#### Compare surface light { #inspect-a-diffraction-power-budget }
 
-In the native **Reference capture** window, open the **Power budget** tab.
-Choose the measured render, an unobstructed control, and an independent
-expected diffraction pattern with the mask in place. Use completed linear
-`.luhdr` or `.lurgcap` captures from the same view and resolution, with a uniform
-Lambertian receiver on the world XY plane filling the image.
+In the native **Reference capture** window, open **Surface light comparison**.
+Choose **Pick mesh** beside **Mesh to omit** and select the mesh whose effect
+you want to measure. Choose **Pick in viewport** beside **Receiving surface**
+and click the flat receiving face. Set **World Z (m)** under **Optional settings**
+to enter the measurement plane directly. Escape cancels a pick.
 
-Set **Receiver Z**, choose the channel, and enter the expected transmission and
-tolerance as percentages of open power. Select **Measure power**. The tab
-reports the integrated comparison and shows the area-weighted heatmap. Orange
-marks excess, blue marks deficits, and black marks a match. Right-click the
-heatmap to copy or save it at capture resolution. The expected pattern is
-scaled to the supplied transmission before comparison. See the
-[power budget setup](render-graph-authoring.md#check-a-diffraction-renders-power-budget).
+**Compare light** renders with and without the selected mesh using one
+frozen camera, render source and World snapshot. The result shows the light
+that reaches the receiver in frame with the mesh as a percentage of the light
+without it. The live World stays intact. Open **Load existing captures** and
+use **Load file…** on each row to compare existing linear `.luhdr` or `.lurgcap`
+captures. Keep the same lights, camera, resolution and uniform Lambertian
+receiver when preparing files separately. The receiver must have a constant
+world Z and fill the image.
+
+The default measurement sums the three linear RGB channels. The **Guide** link
+opens the bundled [Compare surface light](../examples/diffraction-power.md)
+tutorial.
+
+Open **Optional settings** to measure a single colour, compare with an independent
+prediction, or configure a Gaussian beam model. For **Enter a prediction**,
+**Allowed difference** is in percentage points relative to the light without
+the mesh. A 50% prediction with a 1% allowance passes from 49% to 51%. Select
+**Check prediction** to run the comparison.
+
+For a comparison, add a **Reference pattern (optional)** to see where light
+lands differently. Use a matching linear capture from an independent
+diffraction render. Ludus scales the reference pattern to the predicted
+transmission, then shows differences in the spatial distribution. Right-click
+the heatmap to copy or save it. See the [power budget setup](render-graph-authoring.md#check-a-diffraction-renders-power-budget).
 
 To audit a single absorbing diffraction mask, choose **Gaussian knife edge**,
-**Gaussian single slit** or **Gaussian double slit** as the **Budget model**.
+**Gaussian single slit** or **Gaussian double slit** under **Optional settings → Comparison**.
 These models use a circular, centred, forward-propagating Gaussian beam and an
 ideal thin screen that absorbs everywhere outside the openings. The knife
 edge opens one half-plane through the centre. Single-slit openings are
@@ -3774,12 +3856,12 @@ symmetrically along world X. Use a face-on camera aligned with world X and
 Y and a uniform XY receiver that fills the frame. Keep the background black
 and include only direct illumination on the receiver.
 
-Load matched **Measured** and **Open control** captures. Enter the open beam's
+Load matched **With mesh** and **Without mesh** captures. Enter the open beam's
 irradiance radius at the receiver and, for slits, the beam radius and opening
 dimensions at the mask. The irradiance radius is where the beam falls to
 1/e² of its central value. Leave **Emitted power** at **Relative power** for
-fractions of the source or enter independently calibrated watts. An
-**Expected pattern** is optional for these models and adds the spatial heatmap.
+fractions of the source or enter independently calibrated watts. The **Allowed
+difference** is a percentage of total beam power in these models.
 
 The report derives **Absorbed by mask** from the beam and openings, calibrates
 the open control's integrated radiance using the predicted Gaussian power in
@@ -3793,7 +3875,7 @@ those paths as well.
 #### Measure the World power budget
 
 In the native World viewport, open **Reference… → World power**, choose a
-**Bounce depth**, and select **Measure both tracers**. The CPU oracle and
+**Bounce depth**, and select **Measure World power**. The CPU oracle and
 GPU-compute reference tracers run the same fixed radiance probes on the loaded
 World. The table shows each backend's emitted, absorbed and escaped
 scene-linear flux and percentages of emission. If a backend is unavailable,
@@ -4060,6 +4142,71 @@ one on all 448 labelled pixels. The `labels/` folder of the
 JSON. It also has label views that draw labels 1 and 2 in orange and cyan,
 plus HTML heatmaps for each phase, with the swap's failing `swap-label.html`.
 
+#### Masked producer baseline
+
+The job also runs a split raster calculation from a saved World: a masked
+visibility producer, its resolve, and a forward control without the split. The
+setup:
+
+- `masked.world.json` places the label baseline's two cubes. The near cube's
+  renderable `coverage` is `masked` with `Threshold` 0.5. The rear cube is
+  `opaque`; its `Threshold` is 0, because the graph reads the value for every
+  drawn item.
+- The job opts the copied starter schema and descriptor in to `coverage`, as a
+  project does ([masked coverage](#masked-coverage-and-per-draw-values)).
+- The graph in `tests/sdk_consumer/raster_baseline/masked` draws an opaque
+  producer, then a masked producer that discards fragments left of the
+  threshold in mesh space. `Main/labels` exports the visibility buffer they
+  leave. `Main/resolved` exports a resolve that colours each pixel by its
+  visible renderable: the first red, the second green, black for none.
+- `Main/forward` is the control. Two GraphicsPipeline passes draw the same
+  opaque and masked items with the same coverage, and each fragment writes its
+  renderable's colour itself. Nothing is stored at a pixel for a later pass to
+  read, so where the split and the control differ, the resolve read a value
+  that does not belong to the visible fragment. Both share
+  `instance_colors.slang`.
+- Both hosts fill `Mask.Threshold` by name from the package's names file. The
+  installed-SDK app captures the exports with
+  `raster_capture masked.world.json masked.lurgrt Main/labels labels.png Main/resolved resolved.png Main/forward forward.png`.
+
+`labels.py` predicts the masked coverage too: a masked cube covers a pixel only
+where its mesh-space X is at least its threshold, and the boundary falls between
+pixel centres. The near cube keeps its right quarter, 64 pixels. In its discarded
+part the rear cube shows through, 224 rear pixels in all. In every phase below,
+the labels, the resolve and the forward control must match the prediction exactly
+unless the phase says otherwise. The phases:
+
+- **First and repeat:** two fresh runs.
+- **Threshold edit:** the threshold rises to 0.75, so the near cube gives up two
+  more columns. Exactly 32 labels change.
+- **Opaque control:** the near cube becomes opaque. Its captures must match the
+  opaque prediction, and `opaque-against-masked-resolved.html` must fail the
+  saved one.
+- **Reversed submission:** the two renderables swap places in the World, so they
+  swap instances and draw order. The near cube's threshold travels with it, and
+  the depth test keeps the same visible surfaces: the prediction only exchanges
+  the two identities.
+- **Far masked:** the near cube is opaque and the rear cube is masked from 0.5 m
+  left of its centre. The masked surface is now the far one and draws after the
+  near cube; four of its kept columns lie behind the near cube, where only the
+  depth test hides them.
+- **Mismatched producer:** the job swaps in `editor_masked_mismatched_baseline`,
+  the same graph with `masked_mismatched/main_shaders/masked.slang` in place of
+  the producer's fragments. That producer keeps fragments only from 0.25 m right
+  of the authored boundary, while the forward control keeps the authored one.
+  Its labels and resolve must match the prediction for the shifted boundary, and
+  its forward control the saved prediction. `mismatched-against-masked-resolved.html`
+  must fail the saved prediction, and the split and forward exports must differ in
+  exactly the 32 pixels between the two boundaries.
+
+The `masked/` folder of the artifact holds the World of each phase, the
+coverage-enabled schema, both packages' names files, the PNGs, the per-capture
+label JSON and the heatmaps.
+
+The phases follow Mark and Proudfoot's distinction between the intermediate
+results of a raster fragment and the values stored at its screen address
+([*The F-Buffer*, GH '01, sections 1 and 3](https://graphics.stanford.edu/projects/shading/pubs/hwws2001-fbuffer/fbuffer.pdf)).
+
 ## S4 scene authoring
 
 World owns the world-demo adapter as well as 3D scene placement. Its sample
@@ -4134,10 +4281,12 @@ input.
    accepted placement by room, layer, cell and candidate index, with its
    position in lattice units, variant, rotation (in 1/65536 turns and degrees)
    and scale.
-2. Select a placement and edit its values under **Override**. The fields stay
-   inside the placement's cell and the layer's variant and scale ranges.
-   **Apply Override** locks the placement at those values; **Remove Override**
-   lets generation choose them again.
+2. Select a placement of the open World's room and edit its values under
+   **Override**. The fields stay inside the placement's cell and the layer's
+   variant and scale ranges. **Apply Override** locks the placement at those
+   values; **Remove Override** lets generation choose them again. To override a
+   placement of another room, open that room's World: each World saves only its
+   own room's overrides.
 3. **Stage Candidate** generates the override. Only the overridden layer runs
    again; the evaluation list names each layer **Executed** or **Cache hit**.
 4. If you edit an override while the candidate is pending, **Publish** refuses
@@ -4157,13 +4306,31 @@ keep-out around a spawn point, exit or collision box, makes the candidate
 unpublishable. The conflict list then names the placement and the reason. Select
 it, then edit or remove its override and stage again.
 
-The overrides and the accepted placements are Editor session state. Save World
-does not write them yet, and the World viewport and Play still generate the
-room without them. Saving the overrides and having the World demo consume only
-the accepted placements is the next part of
-[Generation P1](https://github.com/The-Ludus-Project/Ludus/issues/1203). The
-offscreen regression cases cover the stale refusal, the conflict list, retry,
-rejection and an unhonourable override:
+Applying or removing an override and publishing are World edits: **Undo**
+reverts them, and **Save World** writes the room's overrides and accepted
+placements into the World's `scatter_generation` member. Play and the World
+demo then place exactly the saved accepted placements instead of generating
+the room. A room without saved accepted placements is still generated from its
+recipe. When you reopen the World, the tab accepts the saved placements again
+if they regenerate from the room's recipe and overrides. The line under the
+status names what the game places for each room:
+
+- **the game generates its scatter**: nothing is published yet. Publish and
+  save to keep the placements.
+- **the game places the saved accepted placements**: the saved placements are
+  current.
+- **the recipe or overrides changed since publication**: stage and publish
+  again to update what the game places.
+- **the saved accepted placements no longer regenerate**: the room's recipe
+  changed outside this tab, or you undid a publication. The game still places
+  the saved placements; stage and publish to replace them.
+- **the game cannot load the room**: a saved placement no longer fits the
+  room's scatter layers, for example after removing a variant. Stage, publish
+  and save to replace them.
+
+The offscreen regression cases cover the stale refusal, the conflict list,
+retry, rejection, an unhonourable override, and saving, undoing and reopening
+the accepted placements that the World demo then places:
 
 ```bash
 QT_QPA_PLATFORM=offscreen out/build/macos-clang-debug/apps/editor/ludus_editor_tests '[scatter]'

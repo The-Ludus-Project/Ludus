@@ -45,6 +45,11 @@ QJsonObject GetDefaults(const WorldDocument& world, const QString& component)
     for (const QJsonValue value : world.Component(component).value(QStringLiteral("properties")).toArray())
     {
         const QJsonObject property = value.toObject();
+        // Like the document's Add Component, leave the optional coverage absent.
+        if (property.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType())
+        {
+            continue;
+        }
         values.insert(property.value(QStringLiteral("id")).toString(), property.value(QStringLiteral("default")));
     }
     return values;
@@ -91,6 +96,59 @@ QVector<RenderGraphUniformField> MakeMaskFields()
     return {{ .Schema = QStringLiteral("Mask"), .Id = QStringLiteral("Threshold"), .ValueOffset = 0, .Components = 1 },
             { .Schema = QStringLiteral("Material"), .Id = QStringLiteral("tint"), .ValueOffset = 1, .Components = 3 }};
 }
+/// The starter example's authoring files in root, with its renderable opting in to coverage: the schema declares a
+/// coverage-type property and the preview descriptor maps it. Returns the schema bytes.
+QByteArray WriteCoverageProject(const QString& root,
+                                const QJsonValue& coverageDefault = QJsonObject{
+                                    {QStringLiteral("mode"), QStringLiteral("opaque")}})
+{
+    const QDir source(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/examples/live-edit-game/authoring"));
+    const QDir authoring(QDir(root).filePath(QStringLiteral("authoring")));
+    REQUIRE(QDir().mkpath(authoring.path()) == true);
+    for (const QString& asset : {QStringLiteral("cube.mesh.json"), QStringLiteral("ludus.png")})
+    {
+        REQUIRE(QFile::copy(source.filePath(asset), authoring.filePath(asset)) == true);
+    }
+    QFile schemaFile(source.filePath(QStringLiteral("world.schema.json")));
+    REQUIRE(schemaFile.open(QIODevice::ReadOnly) == true);
+    QJsonObject schema = QJsonDocument::fromJson(schemaFile.readAll()).object();
+    QJsonArray components = schema.value(QStringLiteral("components")).toArray();
+    for (qsizetype i = 0; i < components.size(); ++i)
+    {
+        QJsonObject component = components[i].toObject();
+        if (component.value(QStringLiteral("id")).toString() != QStringLiteral("renderable"))
+        {
+            continue;
+        }
+        QJsonArray properties = component.value(QStringLiteral("properties")).toArray();
+        properties.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("coverage")},
+                                      {QStringLiteral("label"), QStringLiteral("Coverage")},
+                                      {QStringLiteral("help"), QStringLiteral("Render-graph coverage and values.")},
+                                      {QStringLiteral("unit"), QString()},
+                                      {QStringLiteral("type"), GetWorldCoveragePropertyType()},
+                                      {QStringLiteral("default"), coverageDefault}});
+        component.insert(QStringLiteral("properties"), properties);
+        components[i] = component;
+    }
+    schema.insert(QStringLiteral("components"), components);
+    const QByteArray schemaBytes = QJsonDocument(schema).toJson();
+    QFile schemaOut(authoring.filePath(QStringLiteral("world.schema.json")));
+    REQUIRE(schemaOut.open(QIODevice::WriteOnly) == true);
+    REQUIRE(schemaOut.write(schemaBytes) == schemaBytes.size());
+    QFile descriptorFile(source.filePath(QStringLiteral("render.preview.json")));
+    REQUIRE(descriptorFile.open(QIODevice::ReadOnly) == true);
+    QJsonObject descriptor = QJsonDocument::fromJson(descriptorFile.readAll()).object();
+    QJsonObject renderable = descriptor.value(QStringLiteral("renderable")).toObject();
+    QJsonObject properties = renderable.value(QStringLiteral("properties")).toObject();
+    properties.insert(QStringLiteral("coverage"), QStringLiteral("coverage"));
+    renderable.insert(QStringLiteral("properties"), properties);
+    descriptor.insert(QStringLiteral("renderable"), renderable);
+    QFile descriptorOut(authoring.filePath(QStringLiteral("render.preview.json")));
+    REQUIRE(descriptorOut.open(QIODevice::WriteOnly) == true);
+    REQUIRE(descriptorOut.write(QJsonDocument(descriptor).toJson()) > 0);
+    return schemaBytes;
+}
+
 } // namespace
 
 TEST_CASE("World coverage reads a mode and per-draw values by uniform field name", "[editor][world][coverage]")
@@ -342,5 +400,100 @@ TEST_CASE("The inspector edits a renderable's coverage mode and per-draw values"
     REQUIRE(workspace.Apply() == true);
     REQUIRE(ParseWorldCoverage(GetStoredCoverage(workspace.Document(), plain), coverage, error) == true);
     CHECK(coverage.Mode == WorldCoverageMode::Masked);
+}
+
+TEST_CASE("A project schema opts in to renderable coverage with a coverage-type property", "[editor][world][coverage]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QByteArray schema = WriteCoverageProject(root);
+    WorldDocument world;
+    QString error;
+    INFO(error.toStdString());
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+
+    // A new renderable leaves the optional coverage absent, and that World is valid.
+    const QString id = CreateCube(world, QStringLiteral("Cutout"), "");
+    CHECK(GetStoredCoverage(world, id).isUndefined() == true);
+    QJsonObject components = world.Entity(id).value(QStringLiteral("components")).toObject();
+    QJsonObject renderable = components.value(QStringLiteral("renderable")).toObject();
+    renderable.insert(QStringLiteral("coverage"), ParseJson(R"({"coverage": {"mode": "cutout"}})"));
+    components.insert(QStringLiteral("renderable"), renderable);
+    CHECK(world.Edit(id, components, QStringLiteral("Cutout"), error) == false);
+    CHECK(error.contains(QStringLiteral("Coverage mode")) == true);
+    renderable.insert(QStringLiteral("coverage"),
+                      ParseJson(R"({"coverage": {"mode": "masked", "values": {"Threshold": 0.5}}})"));
+    components.insert(QStringLiteral("renderable"), renderable);
+    REQUIRE(world.Edit(id, components, QStringLiteral("Cutout"), error) == true);
+
+    // The descriptor's mapping carries it into the preview scene.
+    RenderScene scene;
+    REQUIRE(RenderScene::Load(root, world, scene, error) == true);
+    REQUIRE(scene.Objects.size() == 1);
+    CHECK(scene.Objects[0].Coverage.Mode == WorldCoverageMode::Masked);
+    REQUIRE(scene.Objects[0].Coverage.Values.size() == 1);
+    CHECK(scene.Objects[0].Coverage.Values[0].Components == QVector<foundation::float32>{.5F});
+
+    // Without the schema property a project World still rejects the field.
+    QByteArray starter;
+    QFile starterFile(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/examples/live-edit-game/authoring/world.schema.json"));
+    REQUIRE(starterFile.open(QIODevice::ReadOnly) == true);
+    starter = starterFile.readAll();
+    WorldDocument plain;
+    REQUIRE(plain.LoadSchema(starter, error) == true);
+    REQUIRE(plain.New(error) == true);
+    CHECK(plain.Load(world.Encode(), error) == false);
+    CHECK(error.contains(QStringLiteral("does not recognize")) == true);
+
+    // A schema default must itself be valid coverage.
+    QTemporaryDir invalidDirectory;
+    REQUIRE(invalidDirectory.isValid() == true);
+    WorldDocument invalid;
+    CHECK(invalid.LoadSchema(WriteCoverageProject(QFileInfo(invalidDirectory.path()).canonicalFilePath(),
+                                                  QJsonObject{{QStringLiteral("mode"), QStringLiteral("cutout")}}),
+                             error) == false);
+    CHECK(error.contains(QStringLiteral("Coverage")) == true);
+}
+
+TEST_CASE("The inspector edits a project schema's coverage property", "[editor][world][coverage]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QByteArray schema = WriteCoverageProject(root);
+    WorldDocument authored;
+    QString error;
+    INFO(error.toStdString());
+    REQUIRE(authored.LoadSchema(schema, error) == true);
+    REQUIRE(authored.New(error) == true);
+    const QString id = CreateCube(authored,
+                                  QStringLiteral("Cutout"),
+                                  R"({"coverage": {"mode": "masked", "values": {"Mask.Threshold": 0.25}}})");
+    const QString path = QDir(root).filePath(QStringLiteral("coverage.world.json"));
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(authored.Encode()) > 0);
+    file.close();
+
+    WorldWorkspace workspace;
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Open(path) == true);
+    REQUIRE(workspace.SelectEntity(id) == true);
+    QComboBox* modeOrNull = workspace.findChild<QComboBox*>(QStringLiteral("worldField:renderable/coverage"));
+    REQUIRE(modeOrNull != nullptr);
+    CHECK(modeOrNull->currentData().toString() == QStringLiteral("masked"));
+    QLineEdit* thresholdOrNull =
+        workspace.findChild<QLineEdit*>(QStringLiteral("worldField:renderable/coverage/Mask.Threshold/0"));
+    REQUIRE(thresholdOrNull != nullptr);
+    thresholdOrNull->selectAll();
+    QTest::keyClicks(thresholdOrNull, QStringLiteral("0.75"));
+    REQUIRE(workspace.Apply() == true);
+    WorldCoverage coverage;
+    REQUIRE(ParseWorldCoverage(GetStoredCoverage(workspace.Document(), id), coverage, error) == true);
+    CHECK(coverage.Mode == WorldCoverageMode::Masked);
+    REQUIRE(coverage.Values.size() == 1);
+    CHECK(coverage.Values[0].Components == QVector<foundation::float32>{.75F});
 }
 } // namespace ludus::editor

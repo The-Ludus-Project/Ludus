@@ -2,6 +2,8 @@
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/captured_image_view.h"
 #    include "internal/celestial_time_lapse_window.h"
+#    include "internal/preview_viewport.h"
+#    include "internal/viewport_object_interaction.h"
 #    include "internal/world_power_budget.h"
 #    include <ludus/content/render_graph_format/capture.h>
 #endif
@@ -49,6 +51,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDialog>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
@@ -70,7 +73,9 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBrowser>
 #include <QThread>
+#include <QToolButton>
 #include <QtEndian>
 
 #include <catch2/catch_approx.hpp>
@@ -1444,6 +1449,21 @@ RenderScene MakePowerFixture()
     return scene;
 }
 
+RenderScene MakeReceiverPickScene()
+{
+    RenderScene scene = MakePowerFixture();
+    scene.Meshes[0].Positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}};
+    scene.Objects[0].Name = QStringLiteral("Receiver plate");
+    scene.Objects[0].Transform.Translation = {0, 0, -1.25F};
+    PreviewCamera camera;
+    camera.Id = QStringLiteral("receiver-camera");
+    camera.Sample.Pose.Position = {0, 0, 3};
+    camera.Sample.Lens.Projection = ludus::gameplay::camera::CameraProjection::PerspectiveInfinite;
+    camera.Sample.Lens.NearPlane = 0.01F;
+    scene.Cameras.append(camera);
+    return scene;
+}
+
 void AddPowerFixtureEnclosure(RenderScene& inoutScene, math::Vector4 reflectance)
 {
     PreviewSurface wall;
@@ -1585,7 +1605,7 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
         SKIP("no offscreen viewport GPU adapter");
     }
     ReferenceCaptureWindow window(&preview);
-    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceImages"));
+    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
     REQUIRE(tabsOrNull != nullptr);
     QWidget* tabOrNull = tabsOrNull->findChild<QWidget*>(QStringLiteral("worldPowerBudgetTab"));
     REQUIRE(tabOrNull != nullptr);
@@ -1598,6 +1618,7 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
     QLabel* gpuAbsorbedOrNull = tabOrNull->findChild<QLabel*>(QStringLiteral("gpuWorldPowerAbsorbed"));
     QLabel* cpuStatusOrNull = tabOrNull->findChild<QLabel*>(QStringLiteral("cpuWorldPowerStatus"));
     QLabel* gpuStatusOrNull = tabOrNull->findChild<QLabel*>(QStringLiteral("gpuWorldPowerStatus"));
+    QWidget* resultsOrNull = tabOrNull->findChild<QWidget*>(QStringLiteral("worldPowerResults"));
     REQUIRE(cpuAbsorbedOrNull != nullptr);
     REQUIRE(gpuAbsorbedOrNull != nullptr);
     REQUIRE(cpuStatusOrNull != nullptr);
@@ -1606,6 +1627,8 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
     REQUIRE(statusOrNull != nullptr);
     REQUIRE(cpuEscapeOrNull != nullptr);
     REQUIRE(gpuEscapeOrNull != nullptr);
+    REQUIRE(resultsOrNull != nullptr);
+    CHECK(resultsOrNull->isHidden() == true);
     REQUIRE(measureOrNull->isEnabled() == true);
     if (isEnclosed == true)
     {
@@ -1620,6 +1643,7 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
     INFO(gpuStatusOrNull->text().toStdString());
     REQUIRE(cpuStatusOrNull->text().startsWith(QStringLiteral("Complete")) == true);
     REQUIRE(gpuStatusOrNull->text().startsWith(QStringLiteral("Complete")) == true);
+    CHECK(resultsOrNull->isHidden() == false);
     const float64 cpuEscape = cpuEscapeOrNull->text().section(QStringLiteral(" "), 0, 0).toDouble();
     const float64 gpuEscape = gpuEscapeOrNull->text().section(QStringLiteral(" "), 0, 0).toDouble();
     const float64 cpuAbsorbed = cpuAbsorbedOrNull->text().section(QStringLiteral(" "), 0, 0).toDouble();
@@ -1647,6 +1671,7 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
     CHECK(measureOrNull->isEnabled() == true);
     CHECK(cpuEscapeOrNull->text().isEmpty() == true);
     CHECK(gpuEscapeOrNull->text().isEmpty() == true);
+    CHECK(resultsOrNull->isHidden() == true);
     measureOrNull->click();
     CHECK(statusOrNull->text().contains(QStringLiteral("Disable analytic lights")) == true);
     preview.Stop();
@@ -1707,29 +1732,97 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     };
 
     ReferenceCaptureWindow window(nullptr);
-    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceImages"));
+    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
     REQUIRE(tabsOrNull != nullptr);
     QWidget* tabOrNull = tabsOrNull->findChild<QWidget*>(QStringLiteral("referencePowerTab"));
     REQUIRE(tabOrNull != nullptr);
     tabsOrNull->setCurrentWidget(tabOrNull);
+    QToolButton* loadCapturesOrNull = tabOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerLoadCaptures"));
     QLineEdit* measuredOrNull = tabOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
     QLineEdit* openOrNull = tabOrNull->findChild<QLineEdit*>(QStringLiteral("powerOpen"));
     QLineEdit* expectedOrNull = tabOrNull->findChild<QLineEdit*>(QStringLiteral("powerExpected"));
+    QLineEdit* receiverOrNull = tabOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverZ"));
+    QLineEdit* predictionOrNull = tabOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerPredictedFraction"));
+    QComboBox* modelOrNull = tabOrNull->findChild<QComboBox*>(QStringLiteral("referencePowerModel"));
+    QComboBox* channelOrNull = tabOrNull->findChild<QComboBox*>(QStringLiteral("referencePowerChannel"));
+    QToolButton* optionsOrNull = tabOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerOptions"));
     QPushButton* measureOrNull = tabOrNull->findChild<QPushButton*>(QStringLiteral("measureReferencePower"));
     CapturedImageView* imageOrNull = tabOrNull->findChild<CapturedImageView*>(QStringLiteral("referencePowerImage"));
     QLabel* statusOrNull = tabOrNull->findChild<QLabel*>(QStringLiteral("referencePowerStatus"));
+    REQUIRE(loadCapturesOrNull != nullptr);
     REQUIRE(measuredOrNull != nullptr);
     REQUIRE(openOrNull != nullptr);
     REQUIRE(expectedOrNull != nullptr);
+    REQUIRE(receiverOrNull != nullptr);
+    REQUIRE(predictionOrNull != nullptr);
+    REQUIRE(modelOrNull != nullptr);
+    REQUIRE(channelOrNull != nullptr);
+    REQUIRE(optionsOrNull != nullptr);
     REQUIRE(measureOrNull != nullptr);
     REQUIRE(imageOrNull != nullptr);
     REQUIRE(statusOrNull != nullptr);
+    CHECK(measureOrNull->isEnabled() == false);
+    CHECK(measureOrNull->text() == QStringLiteral("Compare light"));
+    CHECK(statusOrNull->text().contains(QStringLiteral("Capture or load the scene with the mesh")) == true);
+    CHECK(modelOrNull->isVisibleTo(tabOrNull) == false);
+    CHECK(expectedOrNull->isVisibleTo(tabOrNull) == false);
 
+    CHECK(measuredOrNull->isVisibleTo(tabOrNull) == false);
+    CHECK(openOrNull->isVisibleTo(tabOrNull) == false);
+    loadCapturesOrNull->click();
+    REQUIRE(measuredOrNull->isVisibleTo(tabOrNull) == true);
+    REQUIRE(openOrNull->isVisibleTo(tabOrNull) == true);
     measuredOrNull->setText(writeCapture(QStringLiteral("measured.lurgcap"), 2, {1, 0}));
+    CHECK(measureOrNull->isEnabled() == false);
+    openOrNull->setText(measuredOrNull->text());
+    CHECK(measureOrNull->isEnabled() == false);
     openOrNull->setText(writeCapture(QStringLiteral("open.lurgcap"), 2, {1, 1}));
-    expectedOrNull->setText(writeCapture(QStringLiteral("expected.lurgcap"), 2, {0, 1}));
-    measureOrNull->click();
+    CHECK(measureOrNull->isEnabled() == false);
+    CHECK(statusOrNull->text().contains(QStringLiteral("world Z")) == true);
+    receiverOrNull->setText(QStringLiteral("inf"));
+    CHECK(measureOrNull->isEnabled() == false);
+    receiverOrNull->setText(QStringLiteral("-1"));
+    loadCapturesOrNull->click();
+    CHECK(measuredOrNull->isVisibleTo(tabOrNull) == false);
+    CHECK(openOrNull->isVisibleTo(tabOrNull) == false);
+    REQUIRE(measureOrNull->isEnabled() == true);
     constexpr int32 WAIT_MILLISECONDS = 5000;
+    const auto waitForBudget = [measureOrNull]() { return measureOrNull->isEnabled(); };
+    measureOrNull->click();
+    REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
+    CHECK(statusOrNull->text().contains(QStringLiteral("50.000% as much light in frame with the mesh as without it")) ==
+          true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("RGB total")) == true);
+    CHECK(imageOrNull->GetImage().isNull() == true);
+
+    optionsOrNull->click();
+    CHECK(modelOrNull->isVisibleTo(tabOrNull) == true);
+    CHECK(expectedOrNull->isVisibleTo(tabOrNull) == false);
+    channelOrNull->setCurrentText(QStringLiteral("Green"));
+    measureOrNull->click();
+    REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
+    CHECK(statusOrNull->text().contains(QStringLiteral("select a lit channel")) == true);
+    channelOrNull->setCurrentText(QStringLiteral("RGB total"));
+    modelOrNull->setCurrentText(QStringLiteral("Enter a prediction"));
+    CHECK(expectedOrNull->isVisibleTo(tabOrNull) == true);
+    CHECK(measureOrNull->isEnabled() == false);
+    predictionOrNull->setText(QStringLiteral("50"));
+    REQUIRE(measureOrNull->isEnabled() == true);
+
+    const QString imagePath = directory.filePath(QStringLiteral("display.png"));
+    QImage displayImage(2, 2, QImage::Format_RGB32);
+    displayImage.fill(Qt::red);
+    REQUIRE(displayImage.save(imagePath) == true);
+    expectedOrNull->setText(imagePath);
+    measureOrNull->click();
+    REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
+    CHECK(statusOrNull->text().contains(QStringLiteral("Could not read")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("use Save to write a .luhdr or .lurgcap file")) == true);
+    CHECK(imageOrNull->GetImage().isNull() == true);
+
+    expectedOrNull->setText(writeCapture(QStringLiteral("expected.lurgcap"), 2, {0, 1}));
+    REQUIRE(measureOrNull->isEnabled() == true);
+    measureOrNull->click();
     REQUIRE(QTest::qWaitFor([imageOrNull]() { return imageOrNull->GetImage().isNull() == false; }, WAIT_MILLISECONDS));
     CHECK(statusOrNull->text().contains(QStringLiteral("Within tolerance")) == true);
     CHECK(statusOrNull->text().contains(QStringLiteral("Excess 50.000%")) == true);
@@ -1745,15 +1838,13 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
         WAIT_MILLISECONDS));
     CHECK(imageOrNull->GetImage().isNull() == true);
 
-    QComboBox* modelOrNull = tabOrNull->findChild<QComboBox*>(QStringLiteral("referencePowerModel"));
-    REQUIRE(modelOrNull != nullptr);
     QDoubleSpinBox* emittedOrNull = tabOrNull->findChild<QDoubleSpinBox*>(QStringLiteral("powerEmittedWatts"));
     REQUIRE(emittedOrNull != nullptr);
     modelOrNull->setCurrentText(QStringLiteral("Gaussian knife edge"));
     emittedOrNull->setValue(10);
     expectedOrNull->clear();
+    REQUIRE(measureOrNull->isEnabled() == true);
     measureOrNull->click();
-    const auto waitForBudget = [measureOrNull]() { return measureOrNull->isEnabled(); };
     REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
     // Both pixels are in the outer band. Even an exactly closing sum needs more receiver coverage.
     CHECK(statusOrNull->text().contains(QStringLiteral("Widen the receiver")) == true);
@@ -1808,6 +1899,395 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
     CHECK(statusOrNull->text().contains(QStringLiteral("Absorbed by mask 69.970%")) == true);
 }
+TEST_CASE("Diffraction links back to capture and opens the bundled guide on demand", "[editor][reference-power]")
+{
+    ReferenceCaptureWindow window(nullptr);
+    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
+    REQUIRE(tabsOrNull != nullptr);
+    QWidget* captureOrNull = tabsOrNull->currentWidget();
+    REQUIRE(captureOrNull != nullptr);
+    QWidget* powerOrNull = tabsOrNull->findChild<QWidget*>(QStringLiteral("referencePowerTab"));
+    REQUIRE(powerOrNull != nullptr);
+    tabsOrNull->setCurrentWidget(powerOrNull);
+    QLabel* captureLinkOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("referencePowerCaptureLink"));
+    QLabel* guideLinkOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("openReferenceDiffractionTutorial"));
+    QLabel* statusOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("referencePowerStatus"));
+    QPushButton* captureMaskOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("capturePowerWithMask"));
+    QLineEdit* maskOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
+    REQUIRE(captureLinkOrNull != nullptr);
+    REQUIRE(guideLinkOrNull != nullptr);
+    REQUIRE(statusOrNull != nullptr);
+    REQUIRE(captureMaskOrNull != nullptr);
+    REQUIRE(maskOrNull != nullptr);
+    const QString path = QStringLiteral("my-project-mask.lurgcap");
+    maskOrNull->setText(path);
+    captureMaskOrNull->click();
+    CHECK(statusOrNull->text().contains(QStringLiteral("no GPU device")) == true);
+    CHECK(maskOrNull->text() == path);
+    captureLinkOrNull->linkActivated(QStringLiteral("capture"));
+    CHECK(tabsOrNull->currentWidget() == captureOrNull);
+    tabsOrNull->setCurrentWidget(powerOrNull);
+    CHECK(maskOrNull->text() == path);
+    CHECK(powerOrNull->findChild<QTextBrowser*>() == nullptr);
+
+    guideLinkOrNull->linkActivated(QStringLiteral("guide"));
+    QDialog* tutorialOrNull = powerOrNull->findChild<QDialog*>(QStringLiteral("referenceDiffractionTutorial"));
+    REQUIRE(tutorialOrNull != nullptr);
+    REQUIRE(tutorialOrNull->isVisible() == true);
+    QTextBrowser* guideOrNull = tutorialOrNull->findChild<QTextBrowser*>(QStringLiteral("referencePowerTutorialGuide"));
+    REQUIRE(guideOrNull != nullptr);
+    CHECK(guideOrNull->toPlainText().contains(QStringLiteral("Capture and measure")) == true);
+}
+
+TEST_CASE("Receiver picking returns the nearest XY face's world Z", "[editor][reference-power]")
+{
+    using Hit = ViewportObjectInteraction::ReceiverHit;
+    RenderScene scene = MakeReceiverPickScene();
+    scene.Surfaces.clear();
+    scene.Objects[0].Surface = -1;
+    PreviewObject behind = scene.Objects[0];
+    behind.Id = QStringLiteral("behind-receiver");
+    behind.Transform.Translation.Z -= 2;
+    scene.Objects.prepend(behind);
+    RenderPreview preview;
+    REQUIRE(preview.SetScene(scene) == true);
+    preview.Navigate(0, {0, 0}, 1, false);
+    ViewportObjectInteraction interaction(preview, nullptr);
+    const QRectF frame{0, 0, 800, 600};
+    QString objectId;
+    float32 zWorld = 0;
+    CHECK(interaction.PickReceiver(frame.center(), frame, objectId, zWorld) == Hit::Hit);
+    CHECK(zWorld == -1.25F);
+    CHECK(objectId == scene.Objects[1].Id);
+    CHECK(interaction.PickReceiver(frame.topLeft(), frame, objectId, zWorld) == Hit::Miss);
+    CHECK(zWorld == -1.25F);
+    CHECK(objectId == scene.Objects[1].Id);
+
+    scene.Meshes[0].Positions[2].Z = 0.5F;
+    scene.Identity.append('2');
+    REQUIRE(preview.SetScene(scene) == true);
+    CHECK(interaction.PickReceiver(frame.center(), frame, objectId, zWorld) == Hit::Tilted);
+    CHECK(zWorld == -1.25F);
+    CHECK(objectId == scene.Objects[1].Id);
+}
+
+TEST_CASE("Diffraction picks the receiver and captures both inputs from the viewport", "[editor][reference-power][gpu]")
+{
+    const tests::ScopedViewportMode mode(QByteArrayLiteral("offscreen"));
+    if (PreviewViewport::CanPresent() == false)
+    {
+        SKIP("Native viewport presentation is unavailable");
+    }
+    rhi::Shutdown();
+    RenderScene scene = MakeReceiverPickScene();
+    PublishPowerFixtureDefinition(scene);
+    RenderPreview preview;
+    PreviewViewport viewport(&preview);
+    viewport.resize(800, 600);
+    viewport.show();
+    REQUIRE(preview.SetScene(scene) == true);
+    preview.Navigate(0, {0, 0}, 1, false);
+    REQUIRE(preview.Start() == true);
+    REQUIRE(
+        QTest::qWaitFor([&viewport]() { return viewport.PresentedFrames() > 0; }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    QWidget* surfaceOrNull = viewport.findChild<QWidget*>(QStringLiteral("viewportRenderSurface"));
+    if (surfaceOrNull == nullptr)
+    {
+        surfaceOrNull = viewport.findChild<QWidget*>(QStringLiteral("LudusOffscreenViewport"));
+    }
+    REQUIRE(surfaceOrNull != nullptr);
+
+    ReferenceCaptureWindow window(&preview, &viewport);
+    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
+    REQUIRE(tabsOrNull != nullptr);
+    QWidget* powerOrNull = tabsOrNull->findChild<QWidget*>(QStringLiteral("referencePowerTab"));
+    REQUIRE(powerOrNull != nullptr);
+    tabsOrNull->setCurrentWidget(powerOrNull);
+    QPushButton* pickOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("pickReferencePowerReceiver"));
+    QLineEdit* receiverOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverZ"));
+    QLineEdit* receiverNameOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverName"));
+    QToolButton* optionsOrNull = powerOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerOptions"));
+    REQUIRE(receiverNameOrNull != nullptr);
+    REQUIRE(optionsOrNull != nullptr);
+    REQUIRE(pickOrNull != nullptr);
+    REQUIRE(receiverOrNull != nullptr);
+    window.show();
+    CHECK(receiverNameOrNull->isReadOnly() == true);
+    CHECK(receiverOrNull->isVisible() == false);
+    optionsOrNull->click();
+    REQUIRE(receiverOrNull->isVisible() == true);
+    receiverOrNull->setText(QStringLiteral("7"));
+    CHECK(receiverNameOrNull->text() == QStringLiteral("Manual plane"));
+    optionsOrNull->click();
+    pickOrNull->click();
+    REQUIRE(window.isVisible() == false);
+    QTest::keyClick(&viewport, Qt::Key_Escape);
+    CHECK(window.isVisible() == true);
+    CHECK(receiverOrNull->text() == QStringLiteral("7"));
+    CHECK(receiverNameOrNull->text() == QStringLiteral("Manual plane"));
+
+    pickOrNull->click();
+    REQUIRE(window.isVisible() == false);
+    QTest::mouseClick(&viewport, Qt::LeftButton, Qt::NoModifier, QPoint(1, 1));
+    CHECK(window.isVisible() == false);
+    QTest::mouseClick(&viewport,
+                      Qt::LeftButton,
+                      Qt::NoModifier,
+                      surfaceOrNull->mapTo(&viewport, surfaceOrNull->rect().center()));
+    CHECK(window.isVisible() == true);
+    CHECK(receiverOrNull->text() == QStringLiteral("-1.25"));
+    CHECK(receiverNameOrNull->text() == scene.Objects[0].Name);
+    CHECK(receiverOrNull->isVisible() == false);
+
+    QComboBox* sourceOrNull = window.findChild<QComboBox*>(QStringLiteral("referenceSource"));
+    QSpinBox* longSideOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceLongSide"));
+    QSpinBox* samplesOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceSamples"));
+    QCheckBox* centreOrNull = window.findChild<QCheckBox*>(QStringLiteral("referenceCenterRays"));
+    QPushButton* maskedOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("capturePowerWithMask"));
+    QPushButton* unmaskedOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("capturePowerWithoutMask"));
+    QPushButton* cancelOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("cancelPowerCapture"));
+    QPushButton* measureOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("measureReferencePower"));
+    QLineEdit* maskedFileOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
+    QLineEdit* unmaskedFileOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerOpen"));
+    QLabel* statusOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("referencePowerStatus"));
+    REQUIRE(sourceOrNull != nullptr);
+    REQUIRE(longSideOrNull != nullptr);
+    REQUIRE(samplesOrNull != nullptr);
+    REQUIRE(centreOrNull != nullptr);
+    REQUIRE(maskedOrNull != nullptr);
+    REQUIRE(unmaskedOrNull != nullptr);
+    REQUIRE(cancelOrNull != nullptr);
+    REQUIRE(measureOrNull != nullptr);
+    REQUIRE(maskedFileOrNull != nullptr);
+    REQUIRE(unmaskedFileOrNull != nullptr);
+    REQUIRE(statusOrNull != nullptr);
+    sourceOrNull->setCurrentText(QStringLiteral("RT1 reference"));
+    longSideOrNull->setValue(longSideOrNull->minimum());
+    samplesOrNull->setValue(1);
+    centreOrNull->setChecked(true);
+
+    QCheckBox* separateOrNull = powerOrNull->findChild<QCheckBox*>(QStringLiteral("capturePowerInputsSeparately"));
+    REQUIRE(separateOrNull != nullptr);
+    CHECK(maskedOrNull->isVisible() == false);
+    optionsOrNull->click();
+    separateOrNull->click();
+    CHECK(maskedOrNull->isVisible() == true);
+
+    const QString captured = QStringLiteral("Captured from viewport");
+    maskedOrNull->click();
+    REQUIRE(cancelOrNull->isVisible() == true);
+    REQUIRE(QTest::qWaitFor([maskedFileOrNull, &captured]() { return maskedFileOrNull->text() == captured; },
+                            GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    CHECK(measureOrNull->isEnabled() == false);
+    unmaskedOrNull->click();
+    REQUIRE(cancelOrNull->isVisible() == true);
+    cancelOrNull->click();
+    CHECK(maskedFileOrNull->text() == captured);
+    CHECK(unmaskedFileOrNull->text().isEmpty() == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Capture stopped")) == true);
+
+    unmaskedOrNull->click();
+    REQUIRE(QTest::qWaitFor([unmaskedFileOrNull, &captured]() { return unmaskedFileOrNull->text() == captured; },
+                            GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    REQUIRE(measureOrNull->isEnabled() == true);
+    measureOrNull->click();
+    REQUIRE(
+        QTest::qWaitFor([measureOrNull]() { return measureOrNull->isEnabled(); }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    // Identical current Worlds give identical captures when every ray hits an untextured emitter or the sky.
+    CHECK(statusOrNull->text().contains(
+              QStringLiteral("100.000% as much light in frame with the mesh as without it")) == true);
+    preview.Stop();
+}
+TEST_CASE("Diffraction measures from a picked mask and receiver in one action", "[editor][reference-power][gpu]")
+{
+    const tests::ScopedViewportMode mode(QByteArrayLiteral("offscreen"));
+    if (PreviewViewport::CanPresent() == false)
+    {
+        SKIP("Native viewport presentation is unavailable");
+    }
+    rhi::Shutdown();
+    RenderScene scene = MakeReceiverPickScene();
+    const QVector<uint32> square{0, 1, 2, 0, 2, 3};
+    scene.Meshes[0].Positions = {{-10, -10, 0}, {10, -10, 0}, {10, 10, 0}, {-10, 10, 0}};
+    scene.Meshes[0].Indices = square;
+    PreviewMesh mask;
+    mask.Positions = {{0, -10, 0}, {10, -10, 0}, {10, 10, 0}, {0, 10, 0}};
+    mask.Indices = square;
+    scene.Meshes.append(mask);
+    PreviewSurface black;
+    black.Tint = {0, 0, 0, 1};
+    black.Scattering.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+    scene.Surfaces.append(black);
+    PreviewObject blocker;
+    blocker.Id = QStringLiteral("slit-mask");
+    blocker.Name = QStringLiteral("Slit mask");
+    blocker.Mesh = 1;
+    blocker.Surface = 1;
+    scene.Objects.append(blocker);
+    PublishPowerFixtureDefinition(scene);
+
+    RenderPreview preview;
+    PreviewViewport viewport(&preview);
+    viewport.resize(800, 600);
+    viewport.show();
+    REQUIRE(preview.SetScene(scene) == true);
+    preview.Navigate(0, {0, 0}, 1, false);
+    REQUIRE(preview.Start() == true);
+    REQUIRE(
+        QTest::qWaitFor([&viewport]() { return viewport.PresentedFrames() > 0; }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    QWidget* surfaceOrNull = viewport.findChild<QWidget*>(QStringLiteral("viewportRenderSurface"));
+    if (surfaceOrNull == nullptr)
+    {
+        surfaceOrNull = viewport.findChild<QWidget*>(QStringLiteral("LudusOffscreenViewport"));
+    }
+    REQUIRE(surfaceOrNull != nullptr);
+
+    ReferenceCaptureWindow window(&preview, &viewport);
+    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
+    REQUIRE(tabsOrNull != nullptr);
+    QWidget* powerOrNull = tabsOrNull->findChild<QWidget*>(QStringLiteral("referencePowerTab"));
+    REQUIRE(powerOrNull != nullptr);
+    tabsOrNull->setCurrentWidget(powerOrNull);
+    QPushButton* pickOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("pickReferencePowerMask"));
+    QPushButton* pickReceiverOrNull =
+        powerOrNull->findChild<QPushButton*>(QStringLiteral("pickReferencePowerReceiver"));
+    QPushButton* cancelOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("cancelPowerCapture"));
+    QPushButton* measureOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("measureReferencePower"));
+    QLineEdit* maskNameOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerMaskName"));
+    QToolButton* loadCapturesOrNull =
+        powerOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerLoadCaptures"));
+    QLineEdit* maskedOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
+    QLineEdit* unmaskedOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerOpen"));
+    QLineEdit* receiverOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverZ"));
+    QLineEdit* receiverNameOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverName"));
+    QLabel* statusOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("referencePowerStatus"));
+    REQUIRE(pickOrNull != nullptr);
+    REQUIRE(pickReceiverOrNull != nullptr);
+    CHECK(powerOrNull->findChild<QPushButton*>(QStringLiteral("captureBothPowerInputs")) == nullptr);
+    REQUIRE(cancelOrNull != nullptr);
+    REQUIRE(measureOrNull != nullptr);
+    REQUIRE(maskNameOrNull != nullptr);
+    REQUIRE(loadCapturesOrNull != nullptr);
+    REQUIRE(maskedOrNull != nullptr);
+    REQUIRE(unmaskedOrNull != nullptr);
+    REQUIRE(receiverOrNull != nullptr);
+    REQUIRE(receiverNameOrNull != nullptr);
+    CHECK(maskNameOrNull->parentWidget()->accessibleName() == QStringLiteral("Mesh to omit"));
+    CHECK(receiverNameOrNull->parentWidget()->accessibleName() == QStringLiteral("Receiving surface"));
+    CHECK(receiverOrNull->accessibleName() == QStringLiteral("Receiving plane world Z in metres"));
+    REQUIRE(statusOrNull != nullptr);
+
+    QSpinBox* longSideOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceLongSide"));
+    QSpinBox* samplesOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceSamples"));
+    QCheckBox* centreOrNull = window.findChild<QCheckBox*>(QStringLiteral("referenceCenterRays"));
+    REQUIRE(longSideOrNull != nullptr);
+    REQUIRE(samplesOrNull != nullptr);
+    REQUIRE(centreOrNull != nullptr);
+    longSideOrNull->setValue(longSideOrNull->minimum());
+    samplesOrNull->setValue(1);
+    centreOrNull->setChecked(true);
+    window.show();
+
+    CHECK(measureOrNull->isEnabled() == false);
+    CHECK(loadCapturesOrNull->text() == QStringLiteral("Load existing captures"));
+    CHECK(statusOrNull->text() == QStringLiteral("Pick a mesh to omit or load both captures."));
+    CHECK(maskedOrNull->isVisible() == false);
+    CHECK(unmaskedOrNull->isVisible() == false);
+    pickOrNull->click();
+    REQUIRE(window.isVisible() == false);
+    QTest::keyClick(&viewport, Qt::Key_Escape);
+    CHECK(window.isVisible() == true);
+    CHECK(measureOrNull->isEnabled() == false);
+
+    const QString previous = QStringLiteral("previous-mask.lurgcap");
+    loadCapturesOrNull->click();
+    REQUIRE(maskedOrNull->isVisible() == true);
+    maskedOrNull->setText(previous);
+    const QRect image = surfaceOrNull->rect();
+    const QPoint maskPixel(image.width() * 3 / 4, image.center().y());
+    pickOrNull->click();
+    QTest::mouseClick(&viewport, Qt::LeftButton, Qt::NoModifier, surfaceOrNull->mapTo(&viewport, maskPixel));
+    REQUIRE(window.isVisible() == true);
+    CHECK(maskNameOrNull->text() == blocker.Name);
+    CHECK(maskedOrNull->isVisible() == false);
+    CHECK(unmaskedOrNull->isVisible() == false);
+    CHECK(measureOrNull->isEnabled() == false);
+
+    pickReceiverOrNull->click();
+    REQUIRE(window.isVisible() == false);
+    const QPoint receiverPixel(image.width() / 4, image.center().y());
+    QTest::mouseClick(&viewport, Qt::LeftButton, Qt::NoModifier, surfaceOrNull->mapTo(&viewport, receiverPixel));
+    REQUIRE(window.isVisible() == true);
+    CHECK(receiverOrNull->text() == QStringLiteral("-1.25"));
+    CHECK(receiverNameOrNull->text() == scene.Objects[0].Name);
+    CHECK(maskNameOrNull->text() == blocker.Name);
+    REQUIRE(measureOrNull->isEnabled() == true);
+
+    measureOrNull->click();
+    REQUIRE(cancelOrNull->isVisible() == true);
+    cancelOrNull->click();
+    CHECK(maskedOrNull->text() == previous);
+    CHECK(unmaskedOrNull->text().isEmpty() == true);
+
+    QSignalSpy finished(&window, &ReferenceCaptureWindow::CaptureFinished);
+    REQUIRE(measureOrNull->isEnabled() == true);
+    measureOrNull->click();
+    REQUIRE(cancelOrNull->isVisible() == true);
+    preview.Navigate(-1, {0, 0}, 1, false);
+    preview.SetAxisView(EditorAxisView::Right);
+    REQUIRE(QTest::qWaitFor([&finished]() { return finished.count() > 0; }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    CHECK(finished.count() == 1);
+    INFO(statusOrNull->text().toStdString());
+    CHECK(maskedOrNull->text() == QStringLiteral("Captured from viewport"));
+    CHECK(unmaskedOrNull->text() == QStringLiteral("Captured from viewport"));
+    CHECK(loadCapturesOrNull->text() == QStringLiteral("Load existing captures"));
+    CHECK(maskedOrNull->isVisible() == false);
+    CHECK(unmaskedOrNull->isVisible() == false);
+    CHECK(preview.Scene().Identity == scene.Identity);
+    CHECK(preview.Scene().Objects.size() == 2);
+    CHECK(preview.Scene().Objects[1].Id == blocker.Id);
+    CHECK(preview.Scene().Definition.Get() == scene.Definition.Get());
+    REQUIRE(
+        QTest::qWaitFor([measureOrNull]() { return measureOrNull->isEnabled(); }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    INFO(statusOrNull->text().toStdString());
+    CHECK(statusOrNull->text().contains(QStringLiteral("50.000% as much light in frame with the mesh as without it")) ==
+          true);
+    QString withMask;
+    QString withoutMask;
+    QString error;
+    REQUIRE(window.GetCompletedPowerCapturePair(withMask, withoutMask, error) == true);
+    QTemporaryDir imported;
+    REQUIRE(imported.isValid() == true);
+    const QString importedWithMask = imported.filePath(QStringLiteral("with-mask.luhdr"));
+    const QString importedWithoutMask = imported.filePath(QStringLiteral("without-mask.luhdr"));
+    REQUIRE(QFile::copy(withMask, importedWithMask) == true);
+    REQUIRE(QFile::copy(withoutMask, importedWithoutMask) == true);
+    loadCapturesOrNull->click();
+    REQUIRE(maskedOrNull->isVisible() == true);
+    REQUIRE(unmaskedOrNull->isVisible() == true);
+    maskedOrNull->setText(importedWithMask);
+    unmaskedOrNull->setText(importedWithoutMask);
+    CHECK(maskNameOrNull->text().isEmpty() == true);
+    loadCapturesOrNull->click();
+    CHECK(maskedOrNull->isVisible() == false);
+    CHECK(unmaskedOrNull->isVisible() == false);
+    CHECK(loadCapturesOrNull->text() == QStringLiteral("Existing captures · 2 selected"));
+    REQUIRE(measureOrNull->isEnabled() == true);
+    measureOrNull->click();
+    CHECK(cancelOrNull->isVisible() == false);
+    REQUIRE(
+        QTest::qWaitFor([measureOrNull]() { return measureOrNull->isEnabled(); }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    CHECK(finished.count() == 1);
+    CHECK(statusOrNull->text().contains(QStringLiteral("50.000% as much light in frame with the mesh as without it")) ==
+          true);
+    CHECK(loadCapturesOrNull->text() == QStringLiteral("Existing captures · 2 selected"));
+    unmaskedOrNull->clear();
+    CHECK(loadCapturesOrNull->text() == QStringLiteral("Load existing captures"));
+    CHECK(measureOrNull->isEnabled() == false);
+    CHECK(statusOrNull->text() == QStringLiteral("Load the capture without the mesh, or pick a mesh to omit."));
+    preview.Stop();
+}
+
 #endif
 
 TEST_CASE("Reference capture releases viewport GPU admission on stop and completion", "[editor][reference-capture]")
@@ -2160,6 +2640,72 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
             CHECK(child->geometry().right() < content->width());
         }
     }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    QTabWidget* workflowsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
+    REQUIRE(workflowsOrNull != nullptr);
+    REQUIRE(workflowsOrNull->count() == 3);
+    CHECK(workflowsOrNull->tabText(0) == QStringLiteral("Capture images"));
+    CHECK(workflowsOrNull->tabText(1) == QStringLiteral("Surface light comparison"));
+    CHECK(workflowsOrNull->tabText(2) == QStringLiteral("World power"));
+    QWidget* capturePageOrNull = workflowsOrNull->currentWidget();
+    REQUIRE(capturePageOrNull != nullptr);
+    CHECK(capturePageOrNull->isAncestorOf(settings) == true);
+    CHECK(capturePageOrNull->isAncestorOf(images) == true);
+
+    QWidget* diffractionPageOrNull = workflowsOrNull->findChild<QWidget*>(QStringLiteral("referencePowerTab"));
+    REQUIRE(diffractionPageOrNull != nullptr);
+    workflowsOrNull->setCurrentWidget(diffractionPageOrNull);
+    CHECK(diffractionPageOrNull->isVisible() == true);
+    CHECK(capture->isVisible() == false);
+    CHECK(images->isVisible() == false);
+    QComboBox* modelOrNull = diffractionPageOrNull->findChild<QComboBox*>(QStringLiteral("referencePowerModel"));
+    QScrollArea* diffractionScrollOrNull = diffractionPageOrNull->findChild<QScrollArea*>();
+    REQUIRE(modelOrNull != nullptr);
+    REQUIRE(diffractionScrollOrNull != nullptr);
+    QLineEdit* renderPathOrNull = diffractionPageOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
+    REQUIRE(renderPathOrNull != nullptr);
+    QToolButton* loadCapturesOrNull =
+        diffractionPageOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerLoadCaptures"));
+    REQUIRE(loadCapturesOrNull != nullptr);
+    CHECK(renderPathOrNull->isVisible() == false);
+    loadCapturesOrNull->click();
+    REQUIRE(renderPathOrNull->isVisible() == true);
+    QToolButton* diffractionOptionsOrNull =
+        diffractionPageOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerOptions"));
+    REQUIRE(diffractionOptionsOrNull != nullptr);
+    CHECK(modelOrNull->isVisible() == false);
+    diffractionOptionsOrNull->click();
+    REQUIRE(modelOrNull->isVisible() == true);
+    for (const QString& prediction : {QStringLiteral("Enter a prediction"), QStringLiteral("Gaussian double slit")})
+    {
+        modelOrNull->setCurrentText(prediction);
+        QApplication::processEvents();
+        CHECK(diffractionScrollOrNull->horizontalScrollBar()->maximum() == 0);
+        CHECK(renderPathOrNull->height() >= renderPathOrNull->minimumSizeHint().height());
+        for (QLabel* help : diffractionPageOrNull->findChildren<QLabel*>())
+        {
+            if (help->isVisible() == true && help->wordWrap() == true)
+            {
+                CAPTURE(prediction.toStdString(), help->text().toStdString());
+                CHECK(help->height() >= help->heightForWidth(help->width()));
+            }
+        }
+    }
+    CHECK(diffractionScrollOrNull->verticalScrollBar()->maximum() > 0);
+
+    QWidget* worldPageOrNull = workflowsOrNull->findChild<QWidget*>(QStringLiteral("worldPowerBudgetTab"));
+    REQUIRE(worldPageOrNull != nullptr);
+    workflowsOrNull->setCurrentWidget(worldPageOrNull);
+    CHECK(worldPageOrNull->isVisible() == true);
+    CHECK(diffractionPageOrNull->isVisible() == false);
+    CHECK(capture->isVisible() == false);
+
+    workflowsOrNull->setCurrentWidget(capturePageOrNull);
+    CHECK(capture->isVisible() == true);
+    CHECK(images->isVisible() == true);
+    CHECK(graphTarget->currentText() == graphName);
+    CHECK(modelOrNull->currentText() == QStringLiteral("Gaussian double slit"));
+#endif
 }
 
 TEST_CASE("Reference capture window names the compared image after the render graph, not raster",
@@ -2168,14 +2714,11 @@ TEST_CASE("Reference capture window names the compared image after the render gr
     ReferenceCaptureWindow window(nullptr);
     QTabWidget* images = window.findChild<QTabWidget*>(QStringLiteral("referenceImages"));
     REQUIRE(images != nullptr);
-    // The two power tabs follow the images (#2463).
-    REQUIRE(images->count() == 5);
+    REQUIRE(images->count() == 3);
     // The viewport may draw any render graph, including an accumulating ray-traced one.
     CHECK(images->tabText(0) == QStringLiteral("Reference"));
     CHECK(images->tabText(1) == QStringLiteral("Render graph"));
     CHECK(images->tabText(2) == QStringLiteral("Difference"));
-    CHECK(images->tabText(3) == QStringLiteral("Power budget"));
-    CHECK(images->tabText(4) == QStringLiteral("World power"));
     CHECK(images->widget(1)->accessibleName() == QStringLiteral("Render graph image"));
 }
 

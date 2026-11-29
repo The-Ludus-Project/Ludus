@@ -6,7 +6,9 @@ the Record Profiling shortcut (Ctrl+Alt+F9), frame timing and shared pass scopes
 G0 resource names and nested GPU scopes, the G1 capture request owner and the G2
 Metal capture adapter are implemented, and P2 hosted recording returns a hosted
 game's own pass durations to the editor. G2 is qualified in Xcode on macOS.
-P3 and the RenderDoc capture adapter remain planned.
+P3 remains planned. G3 adds the Linux/Vulkan RenderDoc adapter and a default-graph
+replay fixture; the exact masked ZPrepass acceptance remains blocked by the
+renderer capability described below.
 Implementation availability is distinct from platform/hardware qualification.
 
 Shader and renderer developers should be able to run the selected project in
@@ -44,7 +46,7 @@ Graph pass descriptions carry authored diagnostic names, and G0 adds buffer
 and texture names and nested GPU scopes ([delivered contract](#delivered-g0-names-and-nested-scopes)).
 G1 adds the capture request owner ([delivered contract](#delivered-g1-capture-session-contract)),
 and G2 its Metal adapter ([delivered adapter](#delivered-g2-metal-adapter)).
-Naming the remaining object kinds, the RenderDoc adapter and editor capture
+Naming the remaining object kinds and editor capture
 controls remain work in this plan. Finding an
 installed tool or a single existing Metal label does not establish support.
 The RHI already exposes an optional single-sample, nonblocking frame-duration
@@ -302,9 +304,8 @@ manifest. A cancelled request never gets a manifest. A partial artifact named
 by the adapter's cleanup is reported as preserved.
 
 The adapter interface and its frame hooks are private:
-`src/internal/graphics_capture.h`. The Metal backend registers the G2 adapter;
-other backends register none, so a capture request returns UnsupportedBackend
-there until G3 (RenderDoc). The `[graphics-capture]` cases in `ludus_rhi_lifecycle_tests`
+`src/internal/graphics_capture.h`. Metal registers the G2 adapter and Linux/Vulkan
+registers the G3 RenderDoc adapter. Other backends return UnsupportedBackend. The `[graphics-capture]` cases in `ludus_rhi_lifecycle_tests`
 cover the lifecycle with a controlled adapter that writes real files. They
 drive the real device frame and session path. Engine revision, world/view,
 renderer profile, shader hashes and validation settings belong to the
@@ -469,6 +470,166 @@ owns only capture control and borrowed API pointers. Missing runtime attachment
 returns RestartRequired with the external-launch remedy. Negotiate only calls
 available in the selected API version; capture/replay of extensions, ray queries
 and shared external memory requires explicit feature qualification.
+
+### Delivered G3 RenderDoc contract and replay
+
+The Linux/Vulkan backend registers `graphics_capture_renderdoc.cpp`. Before Vulkan
+initialization it detects an **already loaded** `librenderdoc.so` with
+`RTLD_NOLOAD` and negotiates application API **1.4.0** once per process. The reviewed
+MIT application header is pinned to RenderDoc **1.36** in `config/renderdoc.json`,
+with its SHA-256 checked at configure time. It stays private to the RHI and is
+neither linked into applications nor installed as an SDK dependency.
+
+A normal launch without attachment still renders; capabilities identify RenderDoc
+and report RestartRequired. Relaunch the actual rendering executable under
+RenderDoc before creating Vulkan instances. An incompatible application API also
+requires a relaunch under a compatible runtime. The adapter never injects a tool,
+launches a viewer, changes capture options, or stops an external capture.
+
+Explicit capture brackets the existing G1 frame hooks. RenderDoc receives the
+**Vulkan instance dispatch-table pointer**, obtained with its documented helper,
+and a wildcard window; the manifest records that target scope. Concurrent work
+outside the selected view may be included. This is not an isolated view/queue
+boundary, and multi-device capture/replay requires separate qualification.
+Uploads before the interval are initial resource state, rather than captured
+commands. A zero-size target never starts capture. A skipped acquisition discards
+the owned capture and re-arms the request; cancellation and teardown discard only
+captures this adapter started.
+
+Each request exclusively creates `<stem>.renderdoc` inside the trusted destination.
+This bundle prevents RenderDoc's generated filenames from overwriting prior files.
+RenderDoc writes its `.rdc` inside the bundle; the artifact in the G1 manifest names
+the bundle. EndFrameCapture is synchronous and can wait for GPU completion and
+file I/O. Success requires its success result, a stopped capture, exactly one new
+capture-list entry since start, a path within this request's bundle, and a nonempty
+regular `.rdc`. No newest-file search or previous capture can establish success.
+The previous tool path template is restored after stop/discard/start failure.
+Failed finalization preserves the request bundle for inspection. Discard removes
+only its own empty bundle. The request's normal manifest publication remains
+atomic and never replaces an existing manifest.
+
+`toolVersion` reports the **actual negotiated application API version**, labelled
+as such. RenderDoc exposes no application API call for its product version; record
+the capturing/replaying product build separately with acceptance evidence.
+`shaderSource` records SPIR-V availability and limits: authored source/stepping
+needs matching shader debug information. Ray tracing, hosted external memory,
+other Vulkan extensions, Android, Windows and other drivers require their own
+capture/replay qualification. Runtime attachment alone proves none of these.
+
+The `[renderdoc]` lifecycle cases use the production adapter with a controlled API
+table to exercise negotiation, external ownership, exact artifact selection,
+skipped frames, failed stop and output preservation. The small
+`ludus_renderdoc_capture_tests` target uses the real Vulkan backend and the existing
+clustered-deferred packages. Without a capture destination it verifies Default /
+ZPrepass opaque image parity, known depth winners, Default cutout coverage and the
+explicit masked-prepass rejection. To retain these captures, use a headless Linux
+build. RenderDoc 1.36 and 1.47 reject the Wayland instance extensions enabled by a
+normal Wayland build, before any device can register the adapter. This is not a
+qualified Wayland capture route. The existing build option below selects headless
+Platform support; ordinary Wayland builds keep their defaults.
+
+To retain the opaque matched pair and the separate Default cutout capture:
+
+```sh
+out/host-tools/venv/bin/cmake --preset linux-clang-development \
+  -DLUDUS_PLATFORM_ENABLE_WAYLAND=OFF -DLUDUS_WARNINGS_AS_ERRORS=ON
+out/host-tools/venv/bin/cmake --build --preset linux-clang-development \
+  --target ludus_renderdoc_capture_tests
+mkdir -p out/captures/g3
+LUDUS_RENDERDOC_CAPTURE_DIRECTORY="$PWD/out/captures/g3" \
+  renderdoccmd capture --wait-for-exit \
+  out/build/linux-clang-development/modules/graphics/renderer/ludus_renderdoc_capture_tests
+```
+
+Register the selected RenderDoc build's Vulkan layer using its supported installer
+before launching. Each run requires a fresh destination: the fixture refuses
+existing Default/ZPrepass/DefaultCutout directories. It records `fixture.json` with
+the cooked generation identity, configuration, mask flag, 96×64 target, reverse-Z
+convention and Depth32Float format, copies `package.lurgrt`, and writes raw
+`final.rgba8` images. The opaque pair draws a larger triangle at depth 0.25 and two
+overlapping triangles at 0.5 and 0.75. At row 32, columns 30, 40 and 56 must contain
+0.25, 0.75 and 0.75 respectively; pixel (0,0) stays at clear depth 0. Both opaque
+final images must match byte for byte. Source arrays and camera are identical;
+only the cooked graph changes.
+
+The additional DefaultCutout capture uses the same inputs with the nearest
+material alpha-masked: its two-texel map is transparent on the left and solid on
+the right, cutoff 0.5. Column 40 must now contain the middle surface's depth 0.5;
+column 56 remains at 0.75. The same material in ZPrepass currently returns
+Unsupported / MaskedDepthPrepass: its opaque void prepass has no texture bindings.
+The fixture records that rejection in `masked-prepass-limit.json` and produces no
+mislabelled capture of a different accepted scene. Consequently **the exact
+cutout-containing matched pair requested by #1258 remains incomplete** until the
+renderer gains a qualified masked-depth material interface
+([#2561](https://github.com/The-Ludus-Project/Ludus/issues/2561)). Do not treat the
+opaque pair plus a separate Default cutout as that acceptance. These are renderer
+fixtures, not selected-World editor or hosted-game acceptance (G4 / #1259).
+
+Open the `.rdc` inside each `.renderdoc` bundle in the matching RenderDoc viewer.
+Follow actual draw events and depth attachment resource uses, including work inside
+shared physical scopes: ZPrepass has depth-only geometry and a fullscreen depth
+transfer feeding the G-buffer; Default has neither prepass-specific operation.
+A marker alone is insufficient. Inspect the known depth samples and compare the
+replayed final images as well as the fixture readbacks. Retain both bundles, cooked
+package identities and replay inspection together for G4 and G5 / #1260 reuse.
+
+#### G3 measured headless replay evidence
+
+On 2026-11-29, the fixture captured and replayed with RenderDoc **1.47**
+(`b0e1370309f7d7bf986a73830446ca39d9b8c1fd`, negotiated application API **1.7.0**),
+Ubuntu 26.04.1, Clang 23.1.4, Intel UHD Graphics 620 (WHL GT2), Mesa
+26.0.8-1ubuntu0.3. Wayland was disabled as above. All three `.rdc` files opened
+through the real replay API. Each contained exactly **one vkQueueSubmit and zero
+vkQueuePresentKHR** calls. No multi-device, ray-tracing, hosted external-memory, Wayland or
+installed-SDK qualification is implied.
+
+The checked-in replay helper repeats the inspection and fails on a missing draw,
+incorrect attachment use, depth sample, replay/readback mismatch, or inaccurate
+masked-prepass report:
+
+```sh
+LUDUS_RENDERDOC_CAPTURE_DIRECTORY="$PWD/out/captures/g3" \
+  qrenderdoc --python modules/graphics/renderer/tests/verify_renderdoc_captures.py
+```
+
+It writes `replay-verification.json` and `replayed.rgba8` alongside the captures.
+Keep that report, the three bundles, original/readback images, `fixture.json`,
+`package.lurgrt` and its resource-name sidecar together. The sidecar's
+`runtime_sha256` must match the exact cooked package. The shared source-generation
+identity is intentionally equal between configurations; the following package
+hashes identify their different selected plans and shader payloads:
+
+- Default: `744a2a250cfb72c7c043718a14eb084b90f317eff634527d85d5c4bc2bed14d9`.
+- ZPrepass: `0358c5372ccc49e7215118fe6cc869743d4a96bcd6a747045e0ab745732d4f93`.
+
+Representative **capture-local** event/resource IDs from this run:
+
+| Capture | Actual draw events and depth use |
+| --- | --- |
+| Default | G-buffer geometry 1733, 1741, 1749 writes depth 361; resolve 1768 samples it and exports depth 128. No prepass geometry or prepass depth-transfer draw exists. |
+| ZPrepass | Geometry 20, 28, 36 writes named depth 541; fullscreen transfer 1758 samples 541 (`PS_Resource`) and writes depth 775 (`DepthStencilTarget`); G-buffer 1780, 1788, 1796 uses 775; resolve 1815 samples 775 and exports depth 541. |
+| DefaultCutout | Last G-buffer draw 2469 leaves the transparent sample at 0.5 and the solid sample at 0.75 in depth 1195; resolve 2488 exports depth 962. |
+
+The ZPrepass transfer and G-buffer work are nested beneath `Main/raster/draw`,
+with `Deferred/PrepassDepth` and `Deferred/Material` scopes. The root prepass scope
+is `Main/raster/prepass`; named output resources include
+`RenderGraph/Resource/0` and `RenderGraph/Resource/0/Depth`. The helper verifies
+actual nonempty indexed draws, pipeline attachments and independent resource-use
+records, in addition to these labels. All inspected depth attachments were D32;
+replayed samples matched the analytic fixture depths within absolute 1e-6.
+
+All replayed RGBA8 bytes matched their native fixture readbacks. The opaque
+Default/ZPrepass image SHA-256 was `6f14c7d05d822bbf94e2042995f0010bc4e4fd23ba6c07870e9c4b0e289dbe34`; DefaultCutout was
+`ea0f1b287262a75567fa50a28a37c41855dd3bee9fc445246e695a0f2baa01c0`. Capture SHA-256 values are:
+
+- Default: `f8e2b1ebb985bfc383b1eed58723a9704660a27d7fcb754ab0bf3d83dcf3fe3b`.
+- ZPrepass: `2e463c8d7c9f78455dd440d98f217570ebf4260897882f976ddd437345fde4dc`.
+- DefaultCutout: `e17ed47127bd1a0021895fbce2b6df209c7e1d54830bb35ed5cb31940ff90795`.
+
+This records working capture/replay and the opaque comparison. The exact masked
+pair in #1258 stays open, blocked by [#2561](https://github.com/The-Ludus-Project/Ludus/issues/2561).
+The fixture's emissive materials also produce mesh-light shadow work; those real
+draws remain in the replay but are outside this prepass comparison.
 
 ### PIX and DRED on Windows
 
@@ -684,7 +845,8 @@ P0/P1 and P2 physical-pass counters are implemented for the native editor, for
 its own viewport and for a game playing in it ([hosted recording](editor-gui-systems.md#hosted-recording)).
 G0 buffer/texture names and nested scopes, the G1 capture session contract and
 the G2 Metal adapter are implemented, and G2 is qualified in Xcode. The G3
-RenderDoc adapter remains pending. Implement changes in isolated reviewable branches targeting
+RenderDoc adapter is implemented; its qualification and remaining acceptance gap
+are recorded in the [G3 contract](#delivered-g3-renderdoc-contract-and-replay). Implement changes in isolated reviewable branches targeting
 `develop`, following [CI qualification](../development/continuous-integration.md).
 Acceptance into `develop` is distinct from full batch/platform qualification.
 
@@ -701,9 +863,9 @@ adapters. It does not wait for G2/G3 or for a full pass-timing implementation.
 | Phase | Deliverable and dependency | Exit gate |
 | --- | --- | --- |
 | G0 Shared GPU annotations | Implemented: owned RHI names, buffer/texture names, nested scopes and merged logical-pass labels. Scopes use Metal, optional Vulkan and optional D3D12 PIX regions; object names also reach WebGPU labels. Shader and pipeline names remain pending. | Native captures show useful resource and logical/physical pass names; disabled/missing annotation paths preserve rendering. |
-| G1 Capture contract | Implemented: session/request ownership, bounded state machine, capabilities, destinations and manifest publication, with private adapter hooks; no native adapter is registered yet. Depends on G0 identities. | Production-path tests cover admission, skipped frames, deadlines, cancellation, stale replies, shutdown and output preservation. |
+| G1 Capture contract | Implemented: session/request ownership, bounded state machine, capabilities, destinations and manifest publication, with private adapter hooks; G2/G3 register their native adapters. Depends on G0 identities. | Production-path tests cover admission, skipped frames, deadlines, cancellation, stale replies, shutdown and output preservation. |
 | G2 Metal capture | Implemented: programmatic device `.gputrace`, `MTL_CAPTURE_ENABLED` startup enablement, verified artifact and `shaderSource` manifest field, and the `tests/sdk_consumer/metal_capture` fixture. Qualified in Xcode 27.2 on macOS 26.6 (Apple M5), 2026-11-27. Depends on G1; first local platform adapter. | A real Mac capture opens in Xcode, contains the intended frame and exposes named resources/passes and recorded shader-source capability. |
-| G3 RenderDoc capture | Linux/Vulkan launch attachment, version negotiation and explicit frame capture. Depends on G1; can follow the same contract independently of G2. | A real `.rdc` replays in the tested RenderDoc version with named resources/passes, correct offscreen boundaries and explicit feature limits. |
+| G3 RenderDoc capture | Implemented: Linux/Vulkan launch detection, application API 1.4.0 negotiation, explicit frame capture/discard and verified `.rdc` bundles; exact masked-prepass replay acceptance remains pending. See [the delivered contract](#delivered-g3-renderdoc-contract-and-replay). Depends on G1. | A real `.rdc` replays in the tested RenderDoc version with named resources/passes, correct offscreen boundaries and explicit feature limits. |
 | G4 Editor and hosted target control | Shared launch/request controls, IPC identities, target selection and standalone fallback. Depends on qualified G2/G3 adapters. | Selected-world viewport and hosted-game captures target the correct process through edits/navigation/resize; failed capture retains the last drawable view. |
 | G5 Shader investigation and automation | Debug/performance shader artifacts, source mapping evidence, CLI/SDK controls and reproducible capture bundles. | Installed-SDK reproduction opens without the developer's original build tree; source-display/stepping claims and overhead have recorded evidence. |
 | G6 Additional platform and vendor adapters | PIX/D3D12, Android, browser tooling, vendor profiling and crash diagnostics. Depends on each platform and feature qualification. | Each adapter has its own tested capability matrix, lifecycle tests, artifact/viewer acceptance and documented limitations. |

@@ -2,6 +2,7 @@
 
 #include "internal/builtin_world.h"
 #include "internal/editor_identity.h"
+#include "internal/level.h"
 #include "internal/material_inspection.h"
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_aperture.h"
@@ -389,6 +390,16 @@ bool Value(const QJsonObject& p, const QJsonValue& value, QString& error)
     {
         valid = value.isString() && (value.toString().isEmpty() || Id(value.toString()));
     }
+    else if (type == GetWorldCoveragePropertyType())
+    {
+        WorldCoverage coverage;
+        QString detail;
+        if (ParseWorldCoverage(value, coverage, detail) == false)
+        {
+            return Fail(error, p.value(QStringLiteral("label")).toString() + QStringLiteral(": ") + detail);
+        }
+        valid = true;
+    }
     return valid || Fail(error,
                          QStringLiteral("%1: value does not match its type, choices or bounds.")
                              .arg(p.value(QStringLiteral("label")).toString()));
@@ -441,20 +452,36 @@ QJsonObject Defaults(const QJsonObject& component)
     for (const auto value : component.value(QStringLiteral("properties")).toArray())
     {
         const auto p = value.toObject();
+        // Coverage is optional: a new renderable leaves it absent until the author chooses one.
+        if (p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType())
+        {
+            continue;
+        }
         out.insert(p.value(QStringLiteral("id")).toString(), p.value(QStringLiteral("default")));
     }
     return out;
 }
+/// Validate a coating instance: a coated diffuse's {alpha, eta, thickness}, or a coated conductor's coat with its
+/// conductor_alpha and RGB conductor_eta and conductor_k.
 [[nodiscard]] bool ValidateCoating(const QJsonValue& value, QString& outError)
 {
     const QJsonObject coating = value.toObject();
-    if (coating.size() != static_cast<qsizetype>(sizeof(COATING_FIELDS) / sizeof(CoatingField)))
+    const foundation::BorrowedView<const CoatingField> fields = GetCoatingFields(coating);
+    const bool hasConductor = fields.GetSize() > COATED_DIFFUSE_COATING_FIELD_COUNT;
+    const qsizetype members = hasConductor == true ? static_cast<qsizetype>(COATED_CONDUCTOR_COATING_MEMBER_COUNT)
+                                                   : static_cast<qsizetype>(COATED_DIFFUSE_COATING_FIELD_COUNT);
+    if (value.isObject() == false || coating.size() != members)
     {
-        return Fail(outError, QStringLiteral("A coating instance needs GGX alpha, IOR and optical thickness."));
+        return Fail(outError,
+                    hasConductor == true
+                        ? QStringLiteral("A coated conductor's coating instance needs the coat's GGX alpha, IOR and "
+                                         "optical thickness, and the conductor's GGX alpha, RGB IOR and RGB "
+                                         "extinction.")
+                        : QStringLiteral("A coating instance needs GGX alpha, IOR and optical thickness."));
     }
-    for (const CoatingField& field : COATING_FIELDS)
+    for (const CoatingField& field : fields)
     {
-        if (Value(field.MakeNumberProperty(), coating.value(QString::fromLatin1(field.Key)), outError) == false)
+        if (Value(field.MakeNumberProperty(), field.Read(coating), outError) == false)
         {
             return false;
         }
@@ -931,7 +958,8 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
                                                                         QStringLiteral("document"),
                                                                         QStringLiteral("entities"),
                                                                         QString(WORLD_EARTH_OBSERVER),
-                                                                        QString(WORLD_CLIMATE)}
+                                                                        QString(WORLD_CLIMATE),
+                                                                        QString(WORLD_SCATTER_GENERATION)}
                                                           : QStringList{QStringLiteral("version"),
                                                                         QStringLiteral("schema"),
                                                                         QStringLiteral("entities"),
@@ -939,7 +967,8 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
                                                                         QStringLiteral("disabled_lights"),
                                                                         QStringLiteral("shared_coatings"),
                                                                         QString(WORLD_EARTH_OBSERVER),
-                                                                        QString(WORLD_CLIMATE)};
+                                                                        QString(WORLD_CLIMATE),
+                                                                        QString(WORLD_SCATTER_GENERATION)};
     if (HasSchema() == false || (hasScopedIds == false && hasUuidRecords == false) ||
         Fields(candidate, rootFields) == false ||
         candidate.value(QStringLiteral("schema")) != Schema_.value(QStringLiteral("id")) ||
@@ -969,6 +998,27 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
         return Fail(error,
                     QStringLiteral("The World's Earth date, time and location must be numbers within the Earth "
                                    "preset ranges. Set them on an Earth Sun or Earth Moon light."));
+    }
+    const QJsonValue scatterGeneration = candidate.value(WORLD_SCATTER_GENERATION);
+    if (scatterGeneration.isUndefined() == false)
+    {
+        // The game owns the member's layout; the Editor checks it with the game's own reader.
+        const QByteArray member = QJsonDocument(scatterGeneration.toObject()).toJson(QJsonDocument::Compact);
+        world_demo::RoomScatterGeneration record;
+        if (Schema_.value(QStringLiteral("id")) != QJsonValue(QStringLiteral("ludus.world-demo.v1")))
+        {
+            return Fail(error,
+                        QStringLiteral("Saved scatter generation needs the World-demo schema. Remove the "
+                                       "scatter_generation member or open the World in a World-demo project."));
+        }
+        if (scatterGeneration.isObject() == false ||
+            world_demo::ReadScatterGenerationRecord({member.constData(), static_cast<foundation::usize>(member.size())},
+                                                    record) == false)
+        {
+            return Fail(error,
+                        QStringLiteral("The World's saved scatter generation is invalid. Publish the room's scatter "
+                                       "again from the Scatter tab to replace it."));
+        }
     }
     const QJsonValue climate = candidate.value(WORLD_CLIMATE);
     if (climate.isUndefined() == false)
@@ -1173,7 +1223,11 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
                     const bool isNewProbeVolumeField = HasBuiltInSchema() == true &&
                                                        c.key() == GetGiProbeVolumeComponentId() &&
                                                        property == GetGiProbeLayoutKey();
-                    if (isNewAtmosphereField == true || isNewTerrainField == true || isNewProbeVolumeField == true ||
+                    // Coverage is optional; an absent value is opaque without per-draw values.
+                    const bool isOptionalCoverage =
+                        p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType();
+                    if (isOptionalCoverage == true || isNewAtmosphereField == true || isNewTerrainField == true ||
+                        isNewProbeVolumeField == true ||
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||
                           property == QStringLiteral("bakeAlwaysOn") || property == WORLD_RASTER_SHADOWS)))
@@ -2233,6 +2287,19 @@ bool WorldDocument::SetLightSwitches(const LightSwitchSet& switches,
         candidate.insert(QStringLiteral("disabled_lights"), entries);
     }
     return commit(candidate, outError, "Switch Lights");
+}
+bool WorldDocument::SetScatterGeneration(const QJsonValue& member, QString& outError)
+{
+    QJsonObject candidate = Draft_;
+    if (member.isUndefined() == true)
+    {
+        candidate.remove(WORLD_SCATTER_GENERATION);
+    }
+    else
+    {
+        candidate.insert(WORLD_SCATTER_GENERATION, member);
+    }
+    return commit(candidate, outError, "Edit Scatter");
 }
 bool WorldDocument::SetClimate(const QJsonValue& climate, QString& outError)
 {

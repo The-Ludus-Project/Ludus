@@ -378,9 +378,70 @@ QJsonObject MakeDefaultSkin(const resources::SceneMaterial* materialOrNull)
 QJsonObject CoatingField::MakeNumberProperty() const
 {
     return {{QStringLiteral("type"), QStringLiteral("number")},
-            {QStringLiteral("label"), QString::fromLatin1(Label)},
+            {QStringLiteral("label"), QString::fromUtf8(Label)},
             {QStringLiteral("min"), static_cast<foundation::float64>(Minimum)},
             {QStringLiteral("max"), static_cast<foundation::float64>(Maximum)}};
+}
+
+QString CoatingField::GetName() const
+{
+    const QString key = QString::fromLatin1(Key);
+    return Channels == nullptr ? key : QStringLiteral("%1/%2").arg(key).arg(Channel);
+}
+
+foundation::float32 CoatingField::Read(const content::scene_format::MaterialScattering& scattering) const
+{
+    return Channels == nullptr ? scattering.*Member : (scattering.*Channels)[Channel];
+}
+
+QJsonValue CoatingField::Read(const QJsonObject& coating) const
+{
+    const QJsonValue value = coating.value(QString::fromLatin1(Key));
+    if (Channels == nullptr)
+    {
+        return value;
+    }
+    const QJsonArray channels = value.toArray();
+    return value.isArray() == true && channels.size() == static_cast<qsizetype>(format::MATERIAL_RGB_CHANNELS)
+               ? channels.at(static_cast<qsizetype>(Channel))
+               : QJsonValue(QJsonValue::Undefined);
+}
+
+void CoatingField::Write(const QJsonValue& value, QJsonObject& inoutCoating) const
+{
+    const QString key = QString::fromLatin1(Key);
+    if (Channels == nullptr)
+    {
+        inoutCoating.insert(key, value);
+        return;
+    }
+    QJsonArray channels = inoutCoating.value(key).toArray();
+    while (channels.size() < static_cast<qsizetype>(format::MATERIAL_RGB_CHANNELS))
+    {
+        channels.append(0);
+    }
+    channels.replace(static_cast<qsizetype>(Channel), value);
+    inoutCoating.insert(key, channels);
+}
+
+foundation::BorrowedView<const CoatingField> GetCoatingFields(format::MaterialModel model) noexcept
+{
+    if (model == format::MaterialModel::CoatedConductor)
+    {
+        return COATING_FIELDS;
+    }
+    if (model == format::MaterialModel::CoatedDiffuse)
+    {
+        return {COATING_FIELDS, COATED_DIFFUSE_COATING_FIELD_COUNT};
+    }
+    return {};
+}
+
+foundation::BorrowedView<const CoatingField> GetCoatingFields(const QJsonObject& coating) noexcept
+{
+    return GetCoatingFields(coating.contains(QStringLiteral("conductor_alpha")) == true
+                                ? format::MaterialModel::CoatedConductor
+                                : format::MaterialModel::CoatedDiffuse);
 }
 
 const resources::SceneMaterial* GetSceneObjectMaterialOrNull(const RenderScene& scene, const QString& objectId)
@@ -504,15 +565,16 @@ bool DescribeSceneObjectMaterial(const RenderScene& scene,
     }
     else if (scattering.Model == format::MaterialModel::CoatedConductor)
     {
-        // Read-only: World authors coated diffuse slots, not yet coated conductors.
-        rows.append({QStringLiteral("Coating IOR"), FormatScalar(scattering.CoatingEta)});
-        rows.append({QStringLiteral("Coating thickness"), FormatScalar(scattering.CoatingThickness)});
-        rows.append({QStringLiteral("Coating GGX α"), FormatScalar(scattering.AlphaU)});
+        // World edits these through the coating fields, which replace the read-only rows.
+        rows.append({QStringLiteral("Coating IOR"), FormatScalar(scattering.CoatingEta), true});
+        rows.append({QStringLiteral("Coating thickness"), FormatScalar(scattering.CoatingThickness), true});
+        rows.append({QStringLiteral("Coating GGX α"), FormatScalar(scattering.AlphaU), true});
         MaterialPropertyRow index{QStringLiteral("Conductor IOR η (RGB)"), FormatRgb(scattering.Eta)};
         index.Detail = QStringLiteral("Complex index outside the coat; the layer divides it by the coating IOR");
+        index.IsCoatingParameter = true;
         rows.append(index);
-        rows.append({QStringLiteral("Conductor extinction k (RGB)"), FormatRgb(scattering.K)});
-        rows.append({QStringLiteral("Conductor GGX α"), FormatScalar(scattering.AlphaV)});
+        rows.append({QStringLiteral("Conductor extinction k (RGB)"), FormatRgb(scattering.K), true});
+        rows.append({QStringLiteral("Conductor GGX α"), FormatScalar(scattering.AlphaV), true});
     }
     else if (scattering.Model == format::MaterialModel::Dielectric ||
              scattering.Model == format::MaterialModel::ThinDielectric)

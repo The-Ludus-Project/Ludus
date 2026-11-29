@@ -65,6 +65,7 @@ struct CaptureRecord final
     GraphicsCaptureReport Report;
     DestinationPath Destination;
     ArtifactStem Stem;
+    CaptureName NativeScope{};
     time::Deadline Deadline;
     /// Backend and GPU identity copied at admission, while the session is live.
     Backend SelectedBackend = Backend::Vulkan;
@@ -377,7 +378,7 @@ void PublishManifest() noexcept
     writer.WriteNumber({"vendorId"}, gpu.VendorId);
     writer.WriteNumber({"deviceId"}, gpu.DeviceId);
     writer.WriteNumber({"driverVersion"}, gpu.DriverVersion);
-    writer.WriteText({"captureScope"}, "device frame");
+    writer.WriteText({"captureScope"}, GetText(GetCapture().Record.NativeScope));
     writer.WriteNumber({"requestedFrame"}, GetCapture().Record.Report.RequestedFrame);
     writer.WriteNumber({"capturedFrame"}, GetCapture().Record.Report.CapturedFrame);
     writer.WriteNumber({"skippedFrames"}, GetCapture().Record.Report.SkippedFrames);
@@ -581,6 +582,7 @@ void BeginGraphicsCaptureFrame(bool isTargetEmpty, bool isTargetOffscreen) noexc
         GetCapture().Record.Report.State = GraphicsCaptureState::Capturing;
         return;
     }
+    CopyText(GetCapture().AdapterOrNull->GetStartFailureDiagnosticOrNull(), GetCapture().Record.Report.Diagnostic);
     Terminate(GraphicsCaptureState::Failed,
               started == GraphicsCaptureError::Busy ? GraphicsCaptureError::Busy
                                                     : GraphicsCaptureError::NativeCaptureFailed);
@@ -754,6 +756,7 @@ GraphicsCaptureError RequestGraphicsCapture(DeviceHandle device,
     GetCapture().Record.Report.State = GraphicsCaptureState::Armed;
     GetCapture().Record.Report.Tool = GetCapture().AdapterOrNull->GetTool();
     GetCapture().Record.Report.RequestedFrame = GetCapture().FrameSequence;
+    CopyText(GetCapture().AdapterOrNull->QueryState().CaptureScope, GetCapture().Record.NativeScope);
     GetCapture().Record.SelectedBackend = backend::Kind();
     GetCapture().Record.Gpu = backend::TimingAdapter();
     GetCapture().Record.Gpu.Name[sizeof(GetCapture().Record.Gpu.Name) - 1] = '\0';

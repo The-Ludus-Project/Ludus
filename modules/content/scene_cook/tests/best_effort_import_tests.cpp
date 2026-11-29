@@ -804,6 +804,95 @@ TEST_CASE("pbrt coateddiffuse imports as a typed rough coating when the referenc
     CHECK(scene.Materials[7].Scattering.Model == format::MaterialModel::MetallicRoughness);
 }
 
+TEST_CASE("pbrt coatedconductor imports as a typed coated conductor when the reference profile admits it",
+          "[scene_cook][pbrt][coated-conductor]")
+{
+    namespace format = ludus::content::scene_format;
+    namespace math = ludus::foundation::math;
+    using ludus::foundation::core::float64;
+    SceneIr scene;
+    DiagnosticLog log;
+    const std::string_view text =
+        "WorldBegin\n"
+        "MakeNamedMaterial \"Paint\" \"string type\" \"coatedconductor\" \"float interface.roughness\" 0.05\n"
+        "    \"float conductor.roughness\" 0.09 \"bool remaproughness\" false \"float interface.eta\" 1.4\n"
+        "    \"float thickness\" 0.02 \"rgb conductor.eta\" [ 0.143 0.374 1.442 ]\n"
+        "    \"rgb conductor.k\" [ 3.983 2.385 1.603 ] \"integer nsamples\" 4 \"float g\" 0\n"
+        "MakeNamedMaterial \"Copper\" \"string type\" \"coatedconductor\" \"float interface.roughness\" 0.01\n"
+        "    \"float conductor.roughness\" 0.04\n"
+        "MakeNamedMaterial \"Tinted\" \"string type\" \"coatedconductor\" \"float interface.roughness\" 0.01\n"
+        "    \"rgb reflectance\" [ 0.9 0.5 0.2 ]\n"
+        "MakeNamedMaterial \"Smooth\" \"string type\" \"coatedconductor\"\n"
+        "MakeNamedMaterial \"Brushed\" \"string type\" \"coatedconductor\" \"float interface.roughness\" 0.01\n"
+        "    \"float conductor.uroughness\" 0.1 \"float conductor.vroughness\" 0.3\n"
+        "MakeNamedMaterial \"Milky\" \"string type\" \"coatedconductor\" \"float interface.roughness\" 0.01\n"
+        "    \"rgb albedo\" [ 0.5 0.5 0.5 ]\n"
+        "MakeNamedMaterial \"Both\" \"string type\" \"coatedconductor\" \"float interface.roughness\" 0.01\n"
+        "    \"rgb reflectance\" [ 0.9 0.5 0.2 ] \"spectrum conductor.eta\" \"metal-Au-eta\"\n";
+    REQUIRE(pbrt::ReadSceneFromMemory({AsBytes(text), {}, "memory.pbrt"}, scene, log) == ludus::content::Status::Ok);
+    REQUIRE(scene.Materials.GetSize() == 7);
+    // RGB optical constants: the coat's alpha in AlphaU and the conductor's in AlphaV, as the layer stores them.
+    const IrMaterial& paint = scene.Materials[0];
+    CHECK(paint.Scattering.Model == format::MaterialModel::CoatedConductor);
+    CHECK(paint.Scattering.AlphaU == .05F);
+    CHECK(paint.Scattering.AlphaV == .09F);
+    CHECK(paint.Scattering.CoatingEta == 1.4F);
+    CHECK(paint.Scattering.CoatingThickness == .02F);
+    CHECK(paint.Scattering.Eta[0] == .143F);
+    CHECK(paint.Scattering.K[2] == 1.603F);
+    CHECK(paint.IsApproximated == false);
+    CHECK(format::IsMaterialScatteringValid(paint.Scattering) == true);
+    // The metallic approximation remains for raster profiles: the conductor's normal-incidence colour.
+    CHECK(paint.Metallic == 1.0);
+    CHECK_THAT(paint.Roughness, Catch::Matchers::WithinAbs(.3, 1e-6));
+    CHECK(paint.BaseColour[0] > paint.BaseColour[2]);
+    // pbrt's default conductor is a named copper spectrum; the layer reads its fixed reflectance through pbrt's
+    // reflectance parameterization (eta 1, k = 2 sqrt(r) / sqrt(1 - r)), with remapped roughness.
+    const IrMaterial& copper = scene.Materials[1];
+    CHECK(copper.Scattering.Model == format::MaterialModel::CoatedConductor);
+    CHECK_THAT(copper.Scattering.AlphaU, Catch::Matchers::WithinAbs(.1, 1e-7));
+    CHECK_THAT(copper.Scattering.AlphaV, Catch::Matchers::WithinAbs(.2, 1e-7));
+    CHECK(copper.Scattering.CoatingEta == format::DEFAULT_COATING_ETA);
+    CHECK(copper.Scattering.CoatingThickness == format::DEFAULT_COATING_THICKNESS);
+    CHECK(copper.Scattering.Eta[1] == 1.0F);
+    const float64 red = .955;
+    CHECK_THAT(copper.Scattering.K[0], Catch::Matchers::WithinRel(2.0 * math::Sqrt(red) / math::Sqrt(1.0 - red), 1e-6));
+    CHECK_THAT(copper.BaseColour[0], Catch::Matchers::WithinAbs(red, 1e-9));
+    const IrMaterial& tinted = scene.Materials[2];
+    CHECK(tinted.Scattering.Model == format::MaterialModel::CoatedConductor);
+    CHECK_THAT(tinted.Scattering.K[1], Catch::Matchers::WithinRel(2.0 * math::Sqrt(.5) / math::Sqrt(.5), 1e-6));
+    CHECK_THAT(tinted.BaseColour[0], Catch::Matchers::WithinAbs(.9, 1e-6));
+    // A smooth coat (pbrt's default roughness 0), an anisotropic conductor, a scattering medium and a reflectance
+    // beside named eta keep the metallic approximation, and the report names each input.
+    for (usize i = 3; i < 7; ++i)
+    {
+        INFO(scene.Materials[i].Name.GetView());
+        CHECK(scene.Materials[i].Scattering.Model == format::MaterialModel::MetallicRoughness);
+        CHECK(scene.Materials[i].IsApproximated == true);
+        CHECK(scene.Materials[i].Metallic == 1.0);
+    }
+    const auto hasDetail = [&log](std::string_view detail) {
+        for (const Diagnostic& diagnostic : log.GetEntries())
+        {
+            if (diagnostic.Code.GetView() == codes::MATERIAL_APPROXIMATED &&
+                diagnostic.Message.GetView().find(detail) != std::string_view::npos)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    CHECK(hasDetail("Smooth: interface.roughness is smooth") == true);
+    CHECK(hasDetail("Brushed: conductor.uroughness differs from vroughness") == true);
+    CHECK(hasDetail("Milky: albedo scatters inside the layer") == true);
+    CHECK(hasDetail("Both: reflectance conflicts with conductor.eta and conductor.k") == true);
+    // A typed layer also names its approximated inputs: pbrt's default smooth conductor is the smallest GGX alpha.
+    CHECK(tinted.Scattering.AlphaV == format::MIN_MATERIAL_ALPHA);
+    CHECK(hasDetail("Tinted: conductor.roughness is smooth") == true);
+    CHECK(log.CountOccurrences(codes::MATERIAL_APPROXIMATED) == 5);
+    CHECK(log.CountOccurrences(codes::UNKNOWN_PARAMETER) == 0);
+}
+
 TEST_CASE("pbrt dielectrics import as typed smooth interfaces", "[scene_cook][pbrt]")
 {
     namespace format = ludus::content::scene_format;

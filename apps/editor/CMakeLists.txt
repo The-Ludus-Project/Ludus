@@ -1113,6 +1113,11 @@ ludus_collect_editor_sample_files(editor_sample_files "${PROJECT_SOURCE_DIR}/exa
     cornell-box live-edit-game scripted-game editor-sdk-project)
 set(world_demo_schema "${PROJECT_SOURCE_DIR}/apps/world_demo/authoring/world.schema.json")
 ludus_editor_add_builtin_world(ludus_editor_application_resources)
+if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
+    qt_add_resources(ludus_editor_application_resources ludus_diffraction_tutorial
+        PREFIX "/editor-help" BASE "${PROJECT_SOURCE_DIR}/docs/examples"
+        FILES "${PROJECT_SOURCE_DIR}/docs/examples/diffraction-power.md")
+endif()
 qt_add_resources(ludus_editor_application_resources world_demo_schema
     PREFIX "/world-demo" BASE "${PROJECT_SOURCE_DIR}/apps/world_demo/authoring" FILES ${world_demo_schema})
 qt_add_resources(ludus_editor_application_resources ludus_samples
@@ -1656,6 +1661,22 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${editor_label_baseline_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_label_baseline
             MANIFEST "${editor_label_baseline_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        # The saved World masked baseline's package: an opaque and a masked visibility producer, their labels export,
+        # an instance-coloured resolve and a forward control without the split. The Linux CI raster baseline copies
+        # it beside the relocated SDK app.
+        set(editor_masked_baseline_fixture "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/raster_baseline/masked")
+        set(editor_masked_baseline_staged "${CMAKE_CURRENT_BINARY_DIR}/masked-baseline-inputs")
+        ludus_stage_render_graph_fixture("${editor_masked_baseline_fixture}" "${editor_masked_baseline_staged}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_masked_baseline
+            MANIFEST "${editor_masked_baseline_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        # Its negative control: the same graph with a visibility producer whose coverage is deliberately mismatched.
+        set(editor_masked_mismatched_staged "${CMAKE_CURRENT_BINARY_DIR}/masked-mismatched-baseline-inputs")
+        ludus_stage_render_graph_fixture("${editor_masked_baseline_fixture}" "${editor_masked_mismatched_staged}"
+            masked.slang)
+        ludus_stage_render_graph_inputs("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/raster_baseline/masked_mismatched"
+            "${editor_masked_mismatched_staged}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_masked_mismatched_baseline
+            MANIFEST "${editor_masked_mismatched_staged}/main.lushader.json" RUNTIME_PACKAGE)
         # A graph whose masked techniques read the per-draw Mask.Threshold value, for World coverage and its repair.
         set(editor_masked_visibility_staged "${CMAKE_CURRENT_BINARY_DIR}/masked-visibility-inputs")
         ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/masked_visibility"

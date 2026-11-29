@@ -715,16 +715,87 @@ private:
     return length >= 1 && length <= MAX_NAME_CODE_POINTS;
 }
 
-/// A zero alpha denotes the source material with no slot override.
+/// Read three authored numbers in [minimum, maximum] from an array member. Invalid members return false and preserve
+/// outValues.
+[[nodiscard]] bool ReadRgbChannels(const JsonTree& tree,
+                                   JsonIndex node,
+                                   float64 minimum,
+                                   float64 maximum,
+                                   foundation::StaticArray<float32, format::MATERIAL_RGB_CHANNELS>& outValues) noexcept
+{
+    if (tree.GetKind(node) != JsonKind::Array || tree.GetCount(node) != format::MATERIAL_RGB_CHANNELS)
+    {
+        return false;
+    }
+    foundation::StaticArray<float32, format::MATERIAL_RGB_CHANNELS> values{};
+    for (usize channel = 0; channel < format::MATERIAL_RGB_CHANNELS; ++channel)
+    {
+        PythonNumber number;
+        if (IsAuthoredNumber(tree, tree.GetItem(node, channel), number) == false || number.ToFloat() < minimum ||
+            number.ToFloat() > maximum)
+        {
+            return false;
+        }
+        values[channel] = static_cast<float32>(number.ToFloat());
+    }
+    outValues = values;
+    return true;
+}
+
+/// A coating instance: the coat of a coated-diffuse or coated-conductor material, and a coated conductor's
+/// conductor. A zero alpha denotes the source material with no slot override.
 struct CoatingOverride final
 {
     float32 Alpha = 0;
     float32 Eta = 0;
     float32 Thickness = 0;
+    /// Whether the instance also holds the conductor beneath the coat: a coated conductor's instance.
+    bool HasConductor = false;
+    /// Conductor GGX alpha of a coated-conductor instance.
+    float32 ConductorAlpha = 0;
+    /// Conductor complex index relative to the outside, of a coated-conductor instance.
+    foundation::StaticArray<float32, format::MATERIAL_RGB_CHANNELS> ConductorEta{};
+    foundation::StaticArray<float32, format::MATERIAL_RGB_CHANNELS> ConductorK{};
 
     [[nodiscard]] bool operator==(const CoatingOverride&) const noexcept = default;
 };
 
+/// Read a coated conductor's conductor members: a GGX alpha in [MIN_MATERIAL_ALPHA, 1], positive RGB indices and
+/// nonnegative RGB extinction, each at most MAX_MATERIAL_OPTICAL_CONSTANT. Shared by created materials and coating
+/// instances; the names match the World document's.
+[[nodiscard]] bool ReadConductorMembers(const JsonTree& tree,
+                                        JsonIndex alphaNode,
+                                        JsonIndex etaNode,
+                                        JsonIndex kNode,
+                                        CoatingOverride& inoutCoating) noexcept
+{
+    const float64 maximumOptical = static_cast<float64>(format::MAX_MATERIAL_OPTICAL_CONSTANT);
+    PythonNumber alpha;
+    foundation::StaticArray<float32, format::MATERIAL_RGB_CHANNELS> eta{};
+    foundation::StaticArray<float32, format::MATERIAL_RGB_CHANNELS> extinction{};
+    if (IsAuthoredNumber(tree, alphaNode, alpha) == false ||
+        alpha.ToFloat() < static_cast<float64>(format::MIN_MATERIAL_ALPHA) || alpha.ToFloat() > 1 ||
+        ReadRgbChannels(tree, etaNode, 0, maximumOptical, eta) == false ||
+        ReadRgbChannels(tree, kNode, 0, maximumOptical, extinction) == false)
+    {
+        return false;
+    }
+    for (const float32 channel : eta)
+    {
+        if (channel <= 0)
+        {
+            return false;
+        }
+    }
+    inoutCoating.HasConductor = true;
+    inoutCoating.ConductorAlpha = static_cast<float32>(alpha.ToFloat());
+    inoutCoating.ConductorEta = eta;
+    inoutCoating.ConductorK = extinction;
+    return true;
+}
+
+/// Read a coating instance: {alpha, eta, thickness} for a coated diffuse, plus {conductor_alpha, conductor_eta,
+/// conductor_k} for a coated conductor. A missing node is no override.
 [[nodiscard]] bool ReadCoatingOverride(const JsonTree& tree, JsonIndex node, CoatingOverride& outCoating) noexcept
 {
     if (node == NO_JSON_NODE)
@@ -733,27 +804,57 @@ struct CoatingOverride final
         return true;
     }
     static constexpr std::string_view KEYS[] = {"alpha", "eta", "thickness"};
+    static constexpr std::string_view CONDUCTOR_KEYS[] =
+        {"alpha", "eta", "thickness", "conductor_alpha", "conductor_eta", "conductor_k"};
+    const bool hasConductor = tree.GetMember(node, "conductor_alpha") != NO_JSON_NODE;
     PythonNumber alpha;
     PythonNumber eta;
     PythonNumber thickness;
-    if (tree.HasExactKeys(node, KEYS) == false ||
+    if ((hasConductor == true ? tree.HasExactKeys(node, CONDUCTOR_KEYS) : tree.HasExactKeys(node, KEYS)) == false ||
         IsAuthoredNumber(tree, tree.GetMember(node, "alpha"), alpha) == false ||
         IsAuthoredNumber(tree, tree.GetMember(node, "eta"), eta) == false ||
         IsAuthoredNumber(tree, tree.GetMember(node, "thickness"), thickness) == false)
     {
         return false;
     }
-    const CoatingOverride coating{static_cast<float32>(alpha.ToFloat()),
-                                  static_cast<float32>(eta.ToFloat()),
-                                  static_cast<float32>(thickness.ToFloat())};
+    CoatingOverride coating;
+    coating.Alpha = static_cast<float32>(alpha.ToFloat());
+    coating.Eta = static_cast<float32>(eta.ToFloat());
+    coating.Thickness = static_cast<float32>(thickness.ToFloat());
     if (coating.Alpha < format::LUDUS_COATING_MIN_ALPHA || coating.Alpha > 1 || coating.Eta < 1 ||
         coating.Eta > format::MAX_MATERIAL_OPTICAL_CONSTANT || coating.Thickness < 0 ||
-        coating.Thickness > format::MAX_MATERIAL_OPTICAL_CONSTANT)
+        coating.Thickness > format::MAX_MATERIAL_OPTICAL_CONSTANT ||
+        (hasConductor == true && ReadConductorMembers(tree,
+                                                      tree.GetMember(node, "conductor_alpha"),
+                                                      tree.GetMember(node, "conductor_eta"),
+                                                      tree.GetMember(node, "conductor_k"),
+                                                      coating) == false))
     {
         return false;
     }
     outCoating = coating;
     return true;
+}
+
+/// Report whether a coating instance equals a coated record's own parameters, so it overrides nothing.
+[[nodiscard]] bool IsCoatingOfRecord(const CoatingOverride& coating,
+                                     const format::MaterialScattering& scattering) noexcept
+{
+    if (coating.HasConductor == false)
+    {
+        return coating.Alpha == scattering.AlphaU && coating.Alpha == scattering.AlphaV &&
+               coating.Eta == scattering.CoatingEta && coating.Thickness == scattering.CoatingThickness;
+    }
+    for (usize channel = 0; channel < format::MATERIAL_RGB_CHANNELS; ++channel)
+    {
+        if (coating.ConductorEta[channel] != scattering.Eta[channel] ||
+            coating.ConductorK[channel] != scattering.K[channel])
+        {
+            return false;
+        }
+    }
+    return coating.Alpha == scattering.AlphaU && coating.ConductorAlpha == scattering.AlphaV &&
+           coating.Eta == scattering.CoatingEta && coating.Thickness == scattering.CoatingThickness;
 }
 
 /// A World slot's hair-card override: the strand controls and an optional mask cutoff. An unassigned override
@@ -870,33 +971,6 @@ constexpr std::string_view SKIN_DISTANCE_KEY = "scattering_distance";
 constexpr std::string_view SKIN_BASE_COLOR_KEY = "base_color";
 constexpr std::string_view SKIN_ROUGHNESS_KEY = "roughness";
 
-/// Read three authored numbers in [minimum, maximum] from an array member. Invalid members return false and preserve
-/// outValues.
-[[nodiscard]] bool ReadSkinChannels(const JsonTree& tree,
-                                    JsonIndex node,
-                                    float64 minimum,
-                                    float64 maximum,
-                                    foundation::StaticArray<float32, format::MATERIAL_RGB_CHANNELS>& outValues) noexcept
-{
-    if (tree.GetKind(node) != JsonKind::Array || tree.GetCount(node) != format::MATERIAL_RGB_CHANNELS)
-    {
-        return false;
-    }
-    foundation::StaticArray<float32, format::MATERIAL_RGB_CHANNELS> values{};
-    for (usize channel = 0; channel < format::MATERIAL_RGB_CHANNELS; ++channel)
-    {
-        PythonNumber number;
-        if (IsAuthoredNumber(tree, tree.GetItem(node, channel), number) == false || number.ToFloat() < minimum ||
-            number.ToFloat() > maximum)
-        {
-            return false;
-        }
-        values[channel] = static_cast<float32>(number.ToFloat());
-    }
-    outValues = values;
-    return true;
-}
-
 /// Read a level object's "skin" member: a scattering distance of three numbers in [0, MAX_SKIN_SCATTERING_DISTANCE]
 /// metres, and optionally a linear RGB base colour in [0, 1] and a roughness in [MIN_AUTHORED_ROUGHNESS, 1]. A
 /// missing member leaves the slot unassigned. Invalid members return false and preserve outSkin.
@@ -917,17 +991,17 @@ constexpr std::string_view SKIN_ROUGHNESS_KEY = "roughness";
     }
     SkinOverride skin;
     skin.IsAssigned = true;
-    if (ReadSkinChannels(tree,
-                         tree.GetMember(node, SKIN_DISTANCE_KEY),
-                         0,
-                         static_cast<float64>(format::MAX_SKIN_SCATTERING_DISTANCE),
-                         skin.Distance) == false)
+    if (ReadRgbChannels(tree,
+                        tree.GetMember(node, SKIN_DISTANCE_KEY),
+                        0,
+                        static_cast<float64>(format::MAX_SKIN_SCATTERING_DISTANCE),
+                        skin.Distance) == false)
     {
         return false;
     }
     if (baseColor != NO_JSON_NODE)
     {
-        if (ReadSkinChannels(tree, baseColor, 0, 1, skin.BaseColor) == false)
+        if (ReadRgbChannels(tree, baseColor, 0, 1, skin.BaseColor) == false)
         {
             return false;
         }
@@ -964,6 +1038,9 @@ struct MaterialDefinition final
     float32 CoatingEta = format::DEFAULT_COATING_ETA;
     /// Coat optical thickness of a coated-diffuse definition.
     float32 CoatingThickness = format::DEFAULT_COATING_THICKNESS;
+    /// The conductor beneath the coat of a coated-conductor definition (ConductorAlpha, ConductorEta, ConductorK);
+    /// its coat members are unused.
+    CoatingOverride Conductor;
 };
 /// Members of a "material_definitions" entry; the names match the World document's.
 constexpr std::string_view DEFINITION_MODEL_KEY = "model";
@@ -979,6 +1056,16 @@ constexpr std::string_view DEFINITION_DIFFUSE_MODEL = "diffuse";
 constexpr std::string_view DEFINITION_METALLIC_ROUGHNESS_MODEL = "metallic_roughness";
 /// "model" of a coated-diffuse definition: a dielectric coat over a diffuse substrate (its base colour).
 constexpr std::string_view DEFINITION_COATED_DIFFUSE_MODEL = "coated_diffuse";
+/// "model" of a coated-conductor definition: a dielectric coat over a rough conductor. Its base colour is the raster
+/// approximation's metal colour.
+constexpr std::string_view DEFINITION_COATED_CONDUCTOR_MODEL = "coated_conductor";
+/// Conductor members of a coated-conductor definition; the names match the World document's conductor fields.
+constexpr std::string_view DEFINITION_CONDUCTOR_ALPHA_KEY = "conductor_alpha";
+constexpr std::string_view DEFINITION_CONDUCTOR_ETA_KEY = "conductor_eta";
+constexpr std::string_view DEFINITION_CONDUCTOR_K_KEY = "conductor_k";
+/// Members of a coated-conductor definition: its model, base colour, the three coat controls and the conductor's
+/// alpha, index and extinction.
+constexpr usize COATED_CONDUCTOR_DEFINITION_MEMBERS = 8;
 /// Members of a metallic-roughness definition: its model, base colour, metallic and roughness.
 constexpr usize METALLIC_ROUGHNESS_DEFINITION_MEMBERS = 4;
 /// Members of a diffuse definition: its model and base colour.
@@ -1023,12 +1110,17 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
         definition.Model = format::MaterialModel::CoatedDiffuse;
         expectedMembers = COATED_DIFFUSE_DEFINITION_MEMBERS;
     }
+    else if (tree.IsString(model, DEFINITION_COATED_CONDUCTOR_MODEL) == true)
+    {
+        definition.Model = format::MaterialModel::CoatedConductor;
+        expectedMembers = COATED_CONDUCTOR_DEFINITION_MEMBERS;
+    }
     else
     {
         return false;
     }
     if (tree.GetCount(node) != expectedMembers ||
-        ReadSkinChannels(tree, tree.GetMember(node, DEFINITION_BASE_COLOR_KEY), 0, 1, definition.BaseColor) == false)
+        ReadRgbChannels(tree, tree.GetMember(node, DEFINITION_BASE_COLOR_KEY), 0, 1, definition.BaseColor) == false)
     {
         return false;
     }
@@ -1046,7 +1138,7 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
         definition.Metallic = static_cast<float32>(metallic.ToFloat());
         definition.Roughness = static_cast<float32>(roughness.ToFloat());
     }
-    else if (definition.Model == format::MaterialModel::CoatedDiffuse)
+    else if (format::IsCoatedModel(definition.Model) == true)
     {
         PythonNumber alpha;
         PythonNumber eta;
@@ -1065,6 +1157,22 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
         definition.CoatingAlpha = static_cast<float32>(alpha.ToFloat());
         definition.CoatingEta = static_cast<float32>(eta.ToFloat());
         definition.CoatingThickness = static_cast<float32>(thickness.ToFloat());
+        if (definition.Model == format::MaterialModel::CoatedConductor)
+        {
+            if (ReadConductorMembers(tree,
+                                     tree.GetMember(node, DEFINITION_CONDUCTOR_ALPHA_KEY),
+                                     tree.GetMember(node, DEFINITION_CONDUCTOR_ETA_KEY),
+                                     tree.GetMember(node, DEFINITION_CONDUCTOR_K_KEY),
+                                     definition.Conductor) == false)
+            {
+                return false;
+            }
+            // Raster profiles draw metallic paint as its conductor: a metal of the conductor's roughness.
+            definition.Metallic = 1;
+            definition.Roughness =
+                static_cast<float32>(math::Max(math::Sqrt(static_cast<float64>(definition.Conductor.ConductorAlpha)),
+                                               format::MIN_AUTHORED_ROUGHNESS));
+        }
     }
     outDefinition = definition;
     return true;
@@ -1195,9 +1303,9 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
             if (IsResourceIdText(material, "material") == false ||
                 ReadMaterialDefinition(tree, tree.GetValue(definitions, index), definition) == false)
             {
-                return inoutFailure.FailInvalid("A created material needs an imported material ID, a diffuse or "
-                                                "metallic-roughness model and values in range. Create it again "
-                                                "from the import.");
+                return inoutFailure.FailInvalid("A created material needs an imported material ID, a diffuse, "
+                                                "metallic-roughness, coated-diffuse or coated-conductor model and "
+                                                "values in range. Create it again from the import.");
             }
             if (mappings != NO_JSON_NODE && tree.GetMember(mappings, material) != NO_JSON_NODE)
             {
@@ -3296,6 +3404,17 @@ void ApplyMaterialDefinition(const MaterialDefinition& definition, SourceMateria
         inoutSource.Scattering.CoatingEta = definition.CoatingEta;
         inoutSource.Scattering.CoatingThickness = definition.CoatingThickness;
     }
+    if (definition.Model == format::MaterialModel::CoatedConductor)
+    {
+        // The coat fills the coated-diffuse fields and the conductor the conductor fields: AlphaU is the coat's
+        // alpha and AlphaV the conductor's. A slot or shared coating instance then overrides both layers.
+        inoutSource.Scattering.AlphaU = definition.CoatingAlpha;
+        inoutSource.Scattering.AlphaV = definition.Conductor.ConductorAlpha;
+        inoutSource.Scattering.CoatingEta = definition.CoatingEta;
+        inoutSource.Scattering.CoatingThickness = definition.CoatingThickness;
+        inoutSource.Scattering.Eta = definition.Conductor.ConductorEta;
+        inoutSource.Scattering.K = definition.Conductor.ConductorK;
+    }
     inoutSource.Program = {};
     inoutSource.Reflectance = {definition.BaseColor[0], definition.BaseColor[1], definition.BaseColor[2]};
 }
@@ -3416,13 +3535,22 @@ struct MaterialVariant final
             {
                 return inoutFailure.FailInvalid("Invalid coating instance");
             }
-            if (coating.Alpha > 0 && source.Scattering.Model != format::MaterialModel::CoatedDiffuse)
+            if (coating.Alpha > 0 && format::IsCoatedModel(source.Scattering.Model) == false)
             {
-                return inoutFailure.FailInvalid("A coating instance requires a coated-diffuse material. "
-                                                "Reset its coating or restore its source material.");
+                return inoutFailure.FailInvalid("A coating instance requires a coated-diffuse or coated-conductor "
+                                                "material. Reset its coating or restore its source material.");
             }
-            if (coating.Alpha == source.Scattering.AlphaU && coating.Alpha == source.Scattering.AlphaV &&
-                coating.Eta == source.Scattering.CoatingEta && coating.Thickness == source.Scattering.CoatingThickness)
+            if (coating.Alpha > 0 &&
+                coating.HasConductor != (source.Scattering.Model == format::MaterialModel::CoatedConductor))
+            {
+                return inoutFailure.FailInvalid(
+                    coating.HasConductor == true
+                        ? "A coating instance with a conductor requires a coated-conductor material. Use Inherited "
+                          "Coating, or reset the coating to its alpha, IOR and optical thickness."
+                        : "A coated conductor's coating instance needs its conductor alpha, IOR and extinction. Use "
+                          "Inherited Coating, or apply the coating again from the Material document.");
+            }
+            if (coating.Alpha > 0 && IsCoatingOfRecord(coating, source.Scattering) == true)
             {
                 coating = {};
             }
@@ -3549,8 +3677,10 @@ struct MaterialVariant final
     {
         if (variant.Definition.IsAssigned == true)
         {
-            // A created material stores its model and base colour in the typed record of LUSCN v7.
+            // A created material stores its model and base colour in the typed record of LUSCN v7, and a model
+            // added later (such as a coated conductor, v15) in the version that admits it.
             isVersion7 = true;
+            typedVersion = math::Max(typedVersion, format::GetMaterialModelBundleVersion(variant.Definition.Model));
         }
         if (variant.HairCard.IsAssigned == true)
         {
@@ -3782,7 +3912,22 @@ struct MaterialVariant final
             roughness = static_cast<float64>(variant.ProjectRoughness);
         }
         const CoatingOverride& coating = variant.Coating;
-        if (coating.Alpha > 0)
+        if (coating.Alpha > 0 && coating.HasConductor == true)
+        {
+            // A coated conductor's raster approximation is its conductor, so the roughness follows the conductor.
+            if (coating.ConductorAlpha != source.Scattering.AlphaV)
+            {
+                roughness = math::Max(math::Sqrt(static_cast<float64>(coating.ConductorAlpha)),
+                                      static_cast<float64>(format::MIN_ROUGHNESS));
+            }
+            source.Scattering.AlphaU = coating.Alpha;
+            source.Scattering.AlphaV = coating.ConductorAlpha;
+            source.Scattering.CoatingEta = coating.Eta;
+            source.Scattering.CoatingThickness = coating.Thickness;
+            source.Scattering.Eta = coating.ConductorEta;
+            source.Scattering.K = coating.ConductorK;
+        }
+        else if (coating.Alpha > 0)
         {
             if (coating.Alpha != source.Scattering.AlphaU || coating.Alpha != source.Scattering.AlphaV)
             {
