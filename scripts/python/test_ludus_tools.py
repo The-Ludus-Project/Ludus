@@ -14,6 +14,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import tarfile
 import tempfile
 import unittest
@@ -593,6 +594,36 @@ class BundleDeps(unittest.TestCase):
             self.assertEqual(
                 self.bundle_deps.audit_no_producer_paths(prefix, [str(pkg), str(gen)]), []
             )
+
+    def test_hyphenated_transitive_package_relocates_without_a_conan_cache_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            package = root / "prepared-dependencies" / "vulkan-headers"
+            header = package / "include/vulkan/vulkan.h"
+            header.parent.mkdir(parents=True)
+            header.write_text("// Vulkan header payload\n")
+            generators = root / "generators"
+            generators.mkdir()
+            data_name = "VulkanHeaders-relwithdebinfo-x86_64-data.cmake"
+            (generators / data_name).write_text(
+                f'set(vulkan-headers_PACKAGE_FOLDER_RELWITHDEBINFO "{package.as_posix()}")\n'
+                'set(vulkan-headers_INCLUDE_DIRS_RELWITHDEBINFO '
+                '"${vulkan-headers_PACKAGE_FOLDER_RELWITHDEBINFO}/include")\n')
+            discovered = self.bundle_deps.conan_package_dirs(generators)
+            self.assertEqual(discovered, {"vulkan-headers": package})
+            prefix = root / "sdk"
+            self.bundle_deps.bundle_from_conan(prefix=prefix, generators_dir=generators,
+                                             package_dirs=discovered, dependencies=())
+            relocated = root / "relocated-sdk"
+            prefix.rename(relocated)
+            shutil.rmtree(package)
+            shutil.rmtree(generators)
+            dependency_root = relocated / "lib/cmake/Ludus/dependencies"
+            self.assertEqual((dependency_root / "packages/vulkan-headers/include/vulkan/vulkan.h").read_text(),
+                             "// Vulkan header payload\n")
+            data = (dependency_root / "cmake" / data_name).read_text()
+            self.assertIn("${CMAKE_CURRENT_LIST_DIR}/../packages/vulkan-headers", data)
+            self.assertEqual(self.bundle_deps.audit_no_producer_paths(relocated, [str(root)]), [])
 
     def test_excludes_build_and_test_only_generator_files(self) -> None:
         # Regression: copying the whole generators folder dragged in Catch2 /

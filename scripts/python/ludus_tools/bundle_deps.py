@@ -40,7 +40,8 @@ BUNDLED_DEPENDENCIES = ("volk", "freetype", "harfbuzz")
 # Package names whose GENERATOR cmake files are part of the find_package closure
 # of the bundled dependencies (bundled deps + their transitive CONFIG deps).
 # Matched case-insensitively against the generator filename prefix.
-_GENERATOR_PACKAGE_NAMES = ("volk", "vulkanheaders", "freetype", "harfbuzz")
+# CMakeDeps uses VulkanHeaders for config filenames and vulkan-headers for the Conan package variable.
+_GENERATOR_PACKAGE_NAMES = ("volk", "vulkanheaders", "vulkan-headers", "freetype", "harfbuzz")
 
 # Shared CMakeDeps helper file that the per-package configs include.
 _SHARED_GENERATOR_FILES = ("cmakedeps_macros.cmake",)
@@ -160,7 +161,7 @@ def conan_package_dirs(generators_dir: Path) -> dict[str, Path]:
     generators_dir = Path(generators_dir)
     if not generators_dir.is_dir():
         return package_dirs
-    pattern = re.compile(r'set\(([A-Za-z0-9_]+)_PACKAGE_FOLDER_[A-Z]+\s+"([^"]+)"')
+    pattern = re.compile(r'set\(([A-Za-z0-9_-]+)_PACKAGE_FOLDER_[A-Z]+\s+"([^"]+)"')
     for data_file in sorted(generators_dir.rglob("*-data.cmake")):
         text = data_file.read_text(encoding="utf-8")
         for match in pattern.finditer(text):
