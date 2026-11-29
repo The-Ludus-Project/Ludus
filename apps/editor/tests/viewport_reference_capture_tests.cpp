@@ -70,6 +70,7 @@
 #include <QTest>
 #include <QTextBrowser>
 #include <QThread>
+#include <QToolButton>
 #include <QtEndian>
 
 #include <catch2/catch_approx.hpp>
@@ -1366,29 +1367,62 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     QLineEdit* measuredOrNull = tabOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
     QLineEdit* openOrNull = tabOrNull->findChild<QLineEdit*>(QStringLiteral("powerOpen"));
     QLineEdit* expectedOrNull = tabOrNull->findChild<QLineEdit*>(QStringLiteral("powerExpected"));
+    QLineEdit* receiverOrNull = tabOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverZ"));
+    QLineEdit* predictionOrNull = tabOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerPredictedFraction"));
+    QComboBox* modelOrNull = tabOrNull->findChild<QComboBox*>(QStringLiteral("referencePowerModel"));
+    QComboBox* channelOrNull = tabOrNull->findChild<QComboBox*>(QStringLiteral("referencePowerChannel"));
+    QToolButton* optionsOrNull = tabOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerOptions"));
     QPushButton* measureOrNull = tabOrNull->findChild<QPushButton*>(QStringLiteral("measureReferencePower"));
     CapturedImageView* imageOrNull = tabOrNull->findChild<CapturedImageView*>(QStringLiteral("referencePowerImage"));
     QLabel* statusOrNull = tabOrNull->findChild<QLabel*>(QStringLiteral("referencePowerStatus"));
     REQUIRE(measuredOrNull != nullptr);
     REQUIRE(openOrNull != nullptr);
     REQUIRE(expectedOrNull != nullptr);
+    REQUIRE(receiverOrNull != nullptr);
+    REQUIRE(predictionOrNull != nullptr);
+    REQUIRE(modelOrNull != nullptr);
+    REQUIRE(channelOrNull != nullptr);
+    REQUIRE(optionsOrNull != nullptr);
     REQUIRE(measureOrNull != nullptr);
     REQUIRE(imageOrNull != nullptr);
     REQUIRE(statusOrNull != nullptr);
     CHECK(measureOrNull->isEnabled() == false);
-    CHECK(statusOrNull->text().contains(QStringLiteral("Choose both renders")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Choose the render with the mask")) == true);
+    CHECK(modelOrNull->isVisibleTo(tabOrNull) == false);
+    CHECK(expectedOrNull->isVisibleTo(tabOrNull) == false);
 
     measuredOrNull->setText(writeCapture(QStringLiteral("measured.lurgcap"), 2, {1, 0}));
     CHECK(measureOrNull->isEnabled() == false);
+    openOrNull->setText(measuredOrNull->text());
+    CHECK(measureOrNull->isEnabled() == false);
     openOrNull->setText(writeCapture(QStringLiteral("open.lurgcap"), 2, {1, 1}));
+    CHECK(measureOrNull->isEnabled() == false);
+    CHECK(statusOrNull->text().contains(QStringLiteral("world Z")) == true);
+    receiverOrNull->setText(QStringLiteral("inf"));
+    CHECK(measureOrNull->isEnabled() == false);
+    receiverOrNull->setText(QStringLiteral("-1"));
     REQUIRE(measureOrNull->isEnabled() == true);
     constexpr int32 WAIT_MILLISECONDS = 5000;
     const auto waitForBudget = [measureOrNull]() { return measureOrNull->isEnabled(); };
     measureOrNull->click();
     REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
-    CHECK(statusOrNull->text().contains(QStringLiteral("Within tolerance")) == true);
-    CHECK(statusOrNull->text().contains(QStringLiteral("unmasked power")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("50.000% of unmasked light")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("RGB total")) == true);
     CHECK(imageOrNull->GetImage().isNull() == true);
+
+    optionsOrNull->click();
+    CHECK(modelOrNull->isVisibleTo(tabOrNull) == true);
+    CHECK(expectedOrNull->isVisibleTo(tabOrNull) == false);
+    channelOrNull->setCurrentText(QStringLiteral("Green"));
+    measureOrNull->click();
+    REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
+    CHECK(statusOrNull->text().contains(QStringLiteral("select a lit channel")) == true);
+    channelOrNull->setCurrentText(QStringLiteral("RGB total"));
+    modelOrNull->setCurrentText(QStringLiteral("Enter a prediction"));
+    CHECK(expectedOrNull->isVisibleTo(tabOrNull) == true);
+    CHECK(measureOrNull->isEnabled() == false);
+    predictionOrNull->setText(QStringLiteral("50"));
+    REQUIRE(measureOrNull->isEnabled() == true);
 
     const QString imagePath = directory.filePath(QStringLiteral("display.png"));
     QImage displayImage(2, 2, QImage::Format_RGB32);
@@ -1419,8 +1453,6 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
         WAIT_MILLISECONDS));
     CHECK(imageOrNull->GetImage().isNull() == true);
 
-    QComboBox* modelOrNull = tabOrNull->findChild<QComboBox*>(QStringLiteral("referencePowerModel"));
-    REQUIRE(modelOrNull != nullptr);
     QDoubleSpinBox* emittedOrNull = tabOrNull->findChild<QDoubleSpinBox*>(QStringLiteral("powerEmittedWatts"));
     REQUIRE(emittedOrNull != nullptr);
     modelOrNull->setCurrentText(QStringLiteral("Gaussian knife edge"));
@@ -1482,70 +1514,37 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     REQUIRE(QTest::qWaitFor(waitForBudget, WAIT_MILLISECONDS));
     CHECK(statusOrNull->text().contains(QStringLiteral("Absorbed by mask 69.970%")) == true);
 }
-TEST_CASE("Diffraction practice reveals one action at a time and keeps the guide separate", "[editor][reference-power]")
+TEST_CASE("Diffraction links back to capture and opens the bundled guide on demand", "[editor][reference-power]")
 {
     ReferenceCaptureWindow window(nullptr);
-    QWidget* powerOrNull = window.findChild<QWidget*>(QStringLiteral("referencePowerTab"));
+    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
+    REQUIRE(tabsOrNull != nullptr);
+    QWidget* captureOrNull = tabsOrNull->currentWidget();
+    REQUIRE(captureOrNull != nullptr);
+    QWidget* powerOrNull = tabsOrNull->findChild<QWidget*>(QStringLiteral("referencePowerTab"));
     REQUIRE(powerOrNull != nullptr);
-    QLineEdit* projectMaskOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
-    QPushButton* openPracticeOrNull =
-        powerOrNull->findChild<QPushButton*>(QStringLiteral("openReferenceDiffractionPractice"));
-    QPushButton* openTutorialOrNull =
-        powerOrNull->findChild<QPushButton*>(QStringLiteral("openReferenceDiffractionTutorial"));
-    REQUIRE(projectMaskOrNull != nullptr);
-    REQUIRE(openPracticeOrNull != nullptr);
-    REQUIRE(openTutorialOrNull != nullptr);
-    const QString projectPath = QStringLiteral("my-project-mask.lurgcap");
-    projectMaskOrNull->setText(projectPath);
-    openPracticeOrNull->click();
+    tabsOrNull->setCurrentWidget(powerOrNull);
+    QLabel* captureLinkOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("referencePowerCaptureLink"));
+    QLabel* guideLinkOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("openReferenceDiffractionTutorial"));
+    QLineEdit* maskOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
+    REQUIRE(captureLinkOrNull != nullptr);
+    REQUIRE(guideLinkOrNull != nullptr);
+    REQUIRE(maskOrNull != nullptr);
+    const QString path = QStringLiteral("my-project-mask.lurgcap");
+    maskOrNull->setText(path);
+    captureLinkOrNull->linkActivated(QStringLiteral("capture"));
+    CHECK(tabsOrNull->currentWidget() == captureOrNull);
+    tabsOrNull->setCurrentWidget(powerOrNull);
+    CHECK(maskOrNull->text() == path);
+    CHECK(powerOrNull->findChild<QTextBrowser*>() == nullptr);
 
-    QDialog* practiceOrNull = powerOrNull->findChild<QDialog*>(QStringLiteral("referenceDiffractionPractice"));
-    REQUIRE(practiceOrNull != nullptr);
-    REQUIRE(practiceOrNull->isVisible() == true);
-    CHECK(practiceOrNull->findChild<QTextBrowser*>() == nullptr);
-    CHECK(practiceOrNull->findChild<QLineEdit*>() == nullptr);
-    QPushButton* nextOrNull = practiceOrNull->findChild<QPushButton*>(QStringLiteral("referencePowerPracticeAction"));
-    QLabel* resultOrNull = practiceOrNull->findChild<QLabel*>(QStringLiteral("referencePowerPracticeResult"));
-    CapturedImageView* heatmapOrNull =
-        practiceOrNull->findChild<CapturedImageView*>(QStringLiteral("referencePowerPracticeHeatmap"));
-    REQUIRE(nextOrNull != nullptr);
-    REQUIRE(resultOrNull != nullptr);
-    REQUIRE(heatmapOrNull != nullptr);
-    CHECK(nextOrNull->text() == QStringLiteral("Measure transmission"));
-    nextOrNull->click();
-    CHECK(resultOrNull->text().startsWith(QStringLiteral("Within tolerance · Measured 50.000%")) == true);
-    CHECK(heatmapOrNull->isVisible() == false);
-
-    CHECK(nextOrNull->text() == QStringLiteral("Try a 60% prediction"));
-    nextOrNull->click();
-    CHECK(resultOrNull->text().startsWith(QStringLiteral("Outside tolerance · Measured 50.000%")) == true);
-    CHECK(heatmapOrNull->isVisible() == false);
-
-    CHECK(nextOrNull->text() == QStringLiteral("Show where the light lands"));
-    nextOrNull->click();
-    CHECK(resultOrNull->text().startsWith(QStringLiteral("Within tolerance · Measured 50.000%")) == true);
-    CHECK(heatmapOrNull->isVisible() == true);
-    const QImage& heatmap = heatmapOrNull->GetImage();
-    REQUIRE(heatmap.isNull() == false);
-    const QRgb left = heatmap.pixel(0, 0);
-    const QRgb right = heatmap.pixel(heatmap.width() - 1, 0);
-    CHECK(qRed(left) > qBlue(left));
-    CHECK(qBlue(right) > qRed(right));
-
-    CHECK(nextOrNull->text() == QStringLiteral("Start over"));
-    nextOrNull->click();
-    CHECK(nextOrNull->text() == QStringLiteral("Measure transmission"));
-    CHECK(heatmapOrNull->isVisible() == false);
-    practiceOrNull->close();
-    CHECK(projectMaskOrNull->text() == projectPath);
-
-    openTutorialOrNull->click();
+    guideLinkOrNull->linkActivated(QStringLiteral("guide"));
     QDialog* tutorialOrNull = powerOrNull->findChild<QDialog*>(QStringLiteral("referenceDiffractionTutorial"));
     REQUIRE(tutorialOrNull != nullptr);
     REQUIRE(tutorialOrNull->isVisible() == true);
     QTextBrowser* guideOrNull = tutorialOrNull->findChild<QTextBrowser*>(QStringLiteral("referencePowerTutorialGuide"));
     REQUIRE(guideOrNull != nullptr);
-    CHECK(guideOrNull->toPlainText().contains(QStringLiteral("Try the practice captures")) == true);
+    CHECK(guideOrNull->toPlainText().contains(QStringLiteral("Make the two renders")) == true);
 }
 #endif
 
@@ -1923,7 +1922,13 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
     REQUIRE(diffractionScrollOrNull != nullptr);
     QLineEdit* renderPathOrNull = diffractionPageOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
     REQUIRE(renderPathOrNull != nullptr);
-    for (const QString& prediction : {QStringLiteral("Enter a percentage"), QStringLiteral("Gaussian double slit")})
+    QToolButton* diffractionOptionsOrNull =
+        diffractionPageOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerOptions"));
+    REQUIRE(diffractionOptionsOrNull != nullptr);
+    CHECK(modelOrNull->isVisible() == false);
+    diffractionOptionsOrNull->click();
+    REQUIRE(modelOrNull->isVisible() == true);
+    for (const QString& prediction : {QStringLiteral("Enter a prediction"), QStringLiteral("Gaussian double slit")})
     {
         modelOrNull->setCurrentText(prediction);
         QApplication::processEvents();

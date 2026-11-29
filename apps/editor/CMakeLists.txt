@@ -1041,11 +1041,9 @@ if(EMSCRIPTEN)
 endif()
 if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     target_sources(ludus_editor_application PRIVATE
-        src/reference_power_practice.cpp
         src/reference_power_view.cpp
         src/world_power_budget.cpp
         src/world_power_budget_view.cpp
-        src/internal/reference_power_practice.h
         src/internal/reference_power_view.h
         src/internal/world_power_budget.h)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_NATIVE_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)

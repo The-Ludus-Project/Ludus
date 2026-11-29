@@ -3696,34 +3696,30 @@ as it does reference captures. See the
 #### Inspect a diffraction power budget
 
 In the native **Reference capture** window, open **Diffraction power**.
-Choose **Practice…** to try the measurement on sample captures or **Tutorial…**
-to read the bundled guide. Both work offline. See
-[Measure diffraction power](../examples/diffraction-power.md).
+Use the **Capture images** link to make two completed linear `.luhdr` or
+`.lurgcap` renders with the same light, camera, resolution, and uniform
+Lambertian receiver. Remove only the mask for the second render. The receiver
+must lie in the world XY plane and fill the image.
 
-Use **Capture images** to render your graph's radiance output once with the mask
-in place and once with only the mask removed. Keep the source, camera, resolution
-and uniform Lambertian receiver fixed. The receiver must lie on the world XY
-plane and fill the image. After each render completes, use **Save…** and choose
-the linear `.luhdr` or `.lurgcap` file in **Render with mask** or **Render without
-mask**. The render without the mask provides the baseline power.
+Load the two files and enter **Receiver Z (m)**. Select **Measure transmission**
+to measure the share of unmasked light that reaches the receiver. The default
+measurement sums the three linear RGB channels. The **Guide** link opens the
+bundled [Measure diffraction power](../examples/diffraction-power.md) tutorial.
 
-Choose **Enter a percentage** to supply an independent prediction for the share
-of unmasked power that passes through the mask. Use the receiver's world Z
-coordinate in metres for **Receiver position (world Z)** and choose a lit **Light
-colour (RGB)** channel from the render without the mask. **Allowed difference**
-is measured in percentage points of unmasked power. With **Predicted power
-through mask** at 50% and **Allowed difference** at 1%, measurements from 49% to
-51% pass. Select **Measure diffraction power** to report the comparison.
+Open **More options** to measure a single colour, compare with an independent
+prediction, or configure a Gaussian beam model. For **Enter a prediction**,
+**Allowed difference** is in percentage points of unmasked power. A 50%
+prediction with a 1% allowance passes from 49% to 51%. Select **Check
+transmission** to run the comparison.
 
-Provide a **Reference pattern (optional)** to see where the measured light lands
-differently. Use a matching linear capture from a trusted, independent diffraction
-render of the masked scene. The expected pattern is scaled to the supplied
-transmission before comparison. Orange marks excess, blue marks deficits, and
-black marks a match. Right-click the heatmap to copy or save it at capture
-resolution. See the [power budget setup](render-graph-authoring.md#check-a-diffraction-renders-power-budget).
+For a comparison, add a **Reference pattern (optional)** to see where light
+lands differently. Use a matching linear capture from an independent
+diffraction render. Ludus scales the reference pattern to the predicted
+transmission, then shows differences in the spatial distribution. Right-click
+the heatmap to copy or save it. See the [power budget setup](render-graph-authoring.md#check-a-diffraction-renders-power-budget).
 
 To audit a single absorbing diffraction mask, choose **Gaussian knife edge**,
-**Gaussian single slit** or **Gaussian double slit** under **How to predict power**.
+**Gaussian single slit** or **Gaussian double slit** under **More options → Comparison**.
 These models use a circular, centred, forward-propagating Gaussian beam and an
 ideal thin screen that absorbs everywhere outside the openings. The knife
 edge opens one half-plane through the centre. Single-slit openings are

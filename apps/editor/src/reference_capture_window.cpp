@@ -427,7 +427,7 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     const int32 captureIndex = workflows->addTab(capturePage, QStringLiteral("Capture images"));
     workflows->setTabToolTip(captureIndex, QStringLiteral("Render or compare images from the viewport camera."));
     const int32 diffractionIndex =
-        workflows->addTab(new ReferencePowerView(workflows), QStringLiteral("Diffraction power"));
+        workflows->addTab(new ReferencePowerView(*workflows, *capturePage), QStringLiteral("Diffraction power"));
     workflows->setTabToolTip(diffractionIndex, QStringLiteral("Check transmitted power using saved captures."));
     const int32 worldIndex =
         workflows->addTab(CreateWorldPowerBudgetView(preview, workflows), QStringLiteral("World power"));

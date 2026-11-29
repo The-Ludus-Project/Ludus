@@ -1,41 +1,40 @@
 # Measure diffraction power
 
-Use the native Ludus Editor to check how much light passes through a mask. You
-can also compare where the light lands against a known pattern.
+Use the native Ludus Editor to measure the share of light that passes through a
+mask, such as a screen with a slit.
 
-## Try the practice captures
+## Make the two renders
 
-Open **Reference…** from a World viewport, choose **Diffraction power**, and
-select **Practice…**. The window uses its own synthetic captures and works
-offline. Choose **Tutorial…** to read this guide in the Editor.
+1. In a World viewport, choose **Reference… → Capture images**. Select your
+   render graph's linear radiance output.
+2. Frame the same flat, uniformly matte receiving surface in both renders. The
+   surface must lie in the world XY plane and fill the image. Keep the light,
+   camera, resolution, and receiving surface fixed. Render once with the mask,
+   then remove only the mask and render again.
+3. After each render completes, select **Save…** and keep the `.luhdr` or
+   `.lurgcap` file.
 
-1. Select **Measure transmission**. The
-   unmasked capture sets the baseline. The masked capture has half as much light
-   in total, so **Measured 50%** matches the 50% prediction.
-2. Select **Try a 60% prediction**. The measured value is still 50%. With a
-   1% allowance, the measurement is outside tolerance.
-3. Select **Show where the light lands** to return to the 50% prediction and
-   compare with the practice reference pattern. The totals agree,
-   but the heatmap is orange on the left and blue on the right. The masked
-   capture has more light than expected on the left and less on the right. A
-   matching total can hide a difference in where the light lands.
+## Measure transmission
 
-## Measure your own captures
+Open **Diffraction power**. Select the two files under **Render with mask** and
+**Render without mask**. Enter the receiving surface's world Z in metres, then
+select **Measure transmission**. Ludus uses that position to account for the
+area on the surface covered by each pixel.
 
-Return to **Diffraction power** outside the practice window. Use **Capture
-images** to save two completed `.luhdr` or `.lurgcap` captures of the radiance
-output from your render graph. Keep the light source, camera, resolution, and
-flat matte receiving surface fixed. Remove only the mask for the baseline
-render. The receiving surface must fill both frames and lie in the world XY
-plane.
+A result of 50% means the masked render measured half the unmasked render's
+light on that surface. The default measurement sums the three linear RGB
+channels. Choose a single colour under **More options** if you need to
+isolate a channel.
 
-- Load the captures into **Render with mask** and **Render without mask**.
-- Enter the receiving surface’s **Receiver position (world Z)** in metres and
-  choose a **Light colour (RGB)** channel that has light in the baseline.
-- Under **How to predict power**, use **Enter a percentage** if you have an
-  independent prediction. Choose a Gaussian model if your setup uses a centred
-  Gaussian beam and the corresponding thin absorbing mask.
-- Set **Allowed difference** for your check. With an entered prediction of 50%
-  and a 1% allowance, measurements from 49% to 51% of unmasked power pass.
-- To see a heatmap, add a matching **Reference pattern** from an independent
-  diffraction render of the masked scene.
+## Compare with a prediction
+
+Open **More options → Comparison** and choose **Enter a prediction** if you
+have an independent expected percentage. A prediction of 50% and an allowed
+difference of one percentage point passes from 49% to 51%. Choose one of the
+Gaussian models if your setup uses a centred Gaussian beam and the
+corresponding thin absorbing mask.
+
+To see where light lands differently, add a **Reference pattern (optional)**.
+Use an independent diffraction capture of the masked scene from the same
+camera and resolution. Orange shows excess light and blue shows a deficit.
+Matching totals can still produce a visible heatmap.
