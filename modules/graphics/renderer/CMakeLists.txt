@@ -856,6 +856,39 @@ function(ludus_add_default_render_graph_fixtures target)
     target_link_libraries(${target} PRIVATE Ludus::FoundationFilesystem Ludus::ShaderDevelopment)
 endfunction()
 
+# G3: a small matched capture pair without building the complete reference renderer suite.
+# The normal GPU test also runs without RenderDoc; explicit capture is opt-in through the
+# documented destination environment variable and requires launch attachment.
+if(TARGET ludus_rhi_render_tests AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(ludus_renderdoc_capture_tests tests/renderdoc_capture_tests.cpp)
+    target_include_directories(ludus_renderdoc_capture_tests PRIVATE ../rhi/src "${PROJECT_SOURCE_DIR}/tests/support")
+    target_link_libraries(ludus_renderdoc_capture_tests PRIVATE Ludus::GraphicsRenderer Ludus::FoundationFilesystem
+        Ludus::FoundationThreading Ludus::FoundationTime ludus_test_files Catch2::Catch2WithMain)
+    target_compile_definitions(ludus_renderdoc_capture_tests PRIVATE
+        LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds})
+    ludus_apply_project_defaults(ludus_renderdoc_capture_tests)
+    ludus_enable_test_exceptions(ludus_renderdoc_capture_tests)
+    add_test(NAME ludus_renderdoc_capture_tests COMMAND ludus_renderdoc_capture_tests)
+    set_tests_properties(ludus_renderdoc_capture_tests PROPERTIES
+        LABELS "renderer;rhi;gpu" TIMEOUT ${renderer_test_case_timeout_seconds})
+    ludus_add_software_vulkan_thread_stack(ludus_renderdoc_capture_tests)
+    ludus_compile_renderer_shaders(TARGET ludus_renderdoc_capture_tests SHADERS renderer_composite)
+    ludus_compile_shader(TARGET ludus_renderdoc_capture_tests NAME rg2_depth_display RASTER
+        SOURCE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/depth_display.slang" VERTEX VSMain FRAGMENT PSMain)
+    ludus_compile_shader(TARGET ludus_renderdoc_capture_tests NAME rg2_depth_bits RASTER
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/depth_bits.slang" VERTEX VSMain FRAGMENT PSMain)
+    set(capture_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/renderdoc")
+    ludus_stage_linear_default_render_graph("${capture_staged}")
+    foreach(configuration Default ZPrepass)
+        ludus_compile_render_graph(TARGET ludus_renderdoc_capture_tests NAME capture_${configuration}
+            MANIFEST "${capture_staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
+        cmake_path(GET capture_${configuration}_RUNTIME_PACKAGE PARENT_PATH capture_directory)
+        string(TOUPPER "${configuration}" configuration_constant)
+        target_compile_definitions(ludus_renderdoc_capture_tests PRIVATE
+            LUDUS_CAPTURE_${configuration_constant}_DIRECTORY="${capture_directory}")
+    endforeach()
+endif()
+
 # Windows: rg2 graphs authored for the dxil profile compile through the pinned DXC, cook into
 # runtime packages whose stages decode to signed DXIL, and draw on Direct3D 12 (D6c). The
 # portable RG2/RG3, RG4 pool and default-graph pixel suites run here on WARP in CI.

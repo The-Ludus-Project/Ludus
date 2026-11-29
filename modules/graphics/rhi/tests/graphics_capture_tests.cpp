@@ -6,6 +6,10 @@
 #include "internal/lifecycle.h"
 #include "reference_raster.h"
 
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+#    include "internal/graphics_capture_renderdoc.h"
+#endif
+
 #include <ludus/foundation/strings/static_string.hpp>
 #include <ludus/foundation/strings/string.hpp>
 #include <ludus/foundation/time/time.hpp>
@@ -676,3 +680,276 @@ TEST_CASE("G1 failed native capture, frame or manifest publication preserves out
     // Rendering is unaffected by every failure above.
     session.RenderFrame();
 }
+
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+namespace
+{
+struct RenderDocCalls final
+{
+    RENDERDOC_API_1_4_0 Api{};
+    bool IsApiSupported = true;
+    bool CanStart = true;
+    bool IsCapturing = false;
+    bool CanEnd = true;
+    bool ShouldWriteCapture = true;
+    bool ShouldReturnForeignPath = false;
+    bool HasWriteFailed = false;
+    uint32 Captures = 2; // Earlier tool captures must never be mistaken for this request.
+    uint32 Discards = 0;
+    uint32 Ends = 0;
+    RENDERDOC_Version RequestedVersion = eRENDERDOC_API_Version_1_0_0;
+    void* DeviceOrNull = nullptr;
+    void* WindowOrNull = nullptr;
+    std::string Template = "/external/original";
+    std::string CapturePath;
+};
+RenderDocCalls gRenderDoc;
+int32 GetRenderDocApi(RENDERDOC_Version version, void** outApi)
+{
+    gRenderDoc.RequestedVersion = version;
+    if (gRenderDoc.IsApiSupported == false)
+    {
+        return 0;
+    }
+    *outApi = &gRenderDoc.Api;
+    return 1;
+}
+void GetRenderDocVersion(int32* outMajor, int32* outMinor, int32* outPatch)
+{
+    *outMajor = 1;
+    *outMinor = 6;
+    *outPatch = 0;
+}
+void SetRenderDocTemplate(const char* path)
+{
+    gRenderDoc.Template = path;
+}
+const char* GetRenderDocTemplate()
+{
+    return gRenderDoc.Template.c_str();
+}
+uint32 GetRenderDocCaptureCount()
+{
+    return gRenderDoc.Captures;
+}
+void StartRenderDocCapture(void* device, void* windowOrNull)
+{
+    gRenderDoc.DeviceOrNull = device;
+    gRenderDoc.WindowOrNull = windowOrNull;
+    gRenderDoc.IsCapturing = gRenderDoc.CanStart;
+}
+uint32 IsRenderDocCapturing()
+{
+    return gRenderDoc.IsCapturing == true ? 1 : 0;
+}
+uint32 EndRenderDocCapture(void* device, void* windowOrNull)
+{
+    CHECK(device == gRenderDoc.DeviceOrNull);
+    CHECK(windowOrNull == gRenderDoc.WindowOrNull);
+    ++gRenderDoc.Ends;
+    if (gRenderDoc.CanEnd == false)
+    {
+        return 0;
+    }
+    gRenderDoc.IsCapturing = false;
+    if (gRenderDoc.ShouldWriteCapture == true)
+    {
+        gRenderDoc.CapturePath = gRenderDoc.Template + "_capture.rdc";
+        constexpr std::string_view BYTES = "fake rdc for adapter I/O verification";
+        gRenderDoc.HasWriteFailed =
+            ludus::test_support::WriteFile(gRenderDoc.CapturePath,
+                                           {reinterpret_cast<const uint8*>(BYTES.data()), BYTES.size()}) == false;
+        ++gRenderDoc.Captures;
+    }
+    return 1;
+}
+uint32 DiscardRenderDocCapture(void* device, void* windowOrNull)
+{
+    CHECK(device == gRenderDoc.DeviceOrNull);
+    CHECK(windowOrNull == gRenderDoc.WindowOrNull);
+    ++gRenderDoc.Discards;
+    gRenderDoc.IsCapturing = false;
+    return 1;
+}
+uint32 GetRenderDocCapture(uint32 index, char* pathOrNull, uint32* inoutLength, uint64*)
+{
+    CHECK(index == 2);
+    const std::string path = gRenderDoc.ShouldReturnForeignPath == true ? "/other/old.rdc" : gRenderDoc.CapturePath;
+    if (pathOrNull != nullptr)
+    {
+        std::memcpy(pathOrNull, path.c_str(), path.size() + 1);
+    }
+    *inoutLength = static_cast<uint32>(path.size() + 1);
+    return 1;
+}
+void ResetRenderDoc()
+{
+    gRenderDoc = {};
+    gRenderDoc.Api.GetAPIVersion = GetRenderDocVersion;
+    gRenderDoc.Api.GetCaptureFilePathTemplate = GetRenderDocTemplate;
+    gRenderDoc.Api.SetCaptureFilePathTemplate = SetRenderDocTemplate;
+    gRenderDoc.Api.GetNumCaptures = GetRenderDocCaptureCount;
+    gRenderDoc.Api.GetCapture = GetRenderDocCapture;
+    gRenderDoc.Api.StartFrameCapture = StartRenderDocCapture;
+    gRenderDoc.Api.IsFrameCapturing = IsRenderDocCapturing;
+    gRenderDoc.Api.EndFrameCapture = EndRenderDocCapture;
+    gRenderDoc.Api.DiscardFrameCapture = DiscardRenderDocCapture;
+}
+} // namespace
+
+TEST_CASE("G3 RenderDoc negotiates the discard API and requires launch attachment", "[graphics-capture][renderdoc]")
+{
+    ResetRenderDoc();
+    backend::RenderDocCaptureAdapter adapter;
+    CaptureSession session;
+    void* dispatch = &session;
+    adapter.Initialize(nullptr, &dispatch);
+    internal::SetGraphicsCaptureAdapter(&adapter);
+    GraphicsCaptureCapabilities capabilities;
+    REQUIRE(GetGraphicsCaptureCapabilities(session.Device, capabilities) == GraphicsCaptureError::None);
+    CHECK(capabilities.Tool == GraphicsCaptureTool::RenderDoc);
+    CHECK(capabilities.Unavailable == GraphicsCaptureError::RestartRequired);
+    gRenderDoc.IsApiSupported = false;
+    adapter.Initialize(GetRenderDocApi, &dispatch);
+    CHECK(gRenderDoc.RequestedVersion == eRENDERDOC_API_Version_1_4_0);
+    CHECK(adapter.QueryState().IsRestartRequired == true);
+    gRenderDoc.IsApiSupported = true;
+    adapter.Initialize(GetRenderDocApi, &dispatch);
+    CHECK(adapter.QueryState().IsToolAttached == true);
+    gRenderDoc.IsCapturing = true;
+    GraphicsCaptureIdentity identity;
+    CHECK(RequestGraphicsCapture(session.Device, session.MakeRequest(), identity) == GraphicsCaptureError::Busy);
+    adapter.Release();
+    CHECK(gRenderDoc.Discards == 0);
+    CHECK(gRenderDoc.IsCapturing == true);
+}
+
+TEST_CASE("G3 RenderDoc verifies this frame and restores the external template", "[graphics-capture][renderdoc]")
+{
+    ResetRenderDoc();
+    backend::RenderDocCaptureAdapter adapter;
+    CaptureSession session;
+    void* dispatch = &session;
+    adapter.Initialize(GetRenderDocApi, &dispatch);
+    internal::SetGraphicsCaptureAdapter(&adapter);
+    const GraphicsCaptureIdentity identity = session.Arm();
+    session.RenderFrame();
+    const GraphicsCaptureReport report = GetReport(identity);
+    CHECK(report.State == GraphicsCaptureState::Complete);
+    CHECK(report.IsArtifactPreserved == true);
+    CHECK(std::string_view{report.Artifact.GetData()}.ends_with(".renderdoc") == true);
+    CHECK(std::string_view{report.ToolVersion.GetData()} == "RenderDoc application API 1.6.0");
+    CHECK(gRenderDoc.DeviceOrNull == dispatch); // The instance dispatch pointer, not VkDevice or VkInstance.
+    CHECK(gRenderDoc.WindowOrNull == nullptr);
+    CHECK(gRenderDoc.HasWriteFailed == false);
+    CHECK(gRenderDoc.Template == "/external/original");
+    CHECK(gRenderDoc.Ends == 1);
+    String manifest;
+    REQUIRE(ludus::test_support::ReadFile(session.GetPath(report.Manifest.GetData()), manifest) == true);
+    CHECK(manifest.GetView().find("Vulkan instance dispatch target; wildcard window") != std::string_view::npos);
+    adapter.Release();
+    CHECK(ludus::test_support::IsExistingPath(gRenderDoc.CapturePath) == true);
+}
+
+TEST_CASE("G3 RenderDoc discards skipped frames and captures the next submission", "[graphics-capture][renderdoc]")
+{
+    ResetRenderDoc();
+    backend::RenderDocCaptureAdapter adapter;
+    CaptureSession session;
+    void* dispatch = &session;
+    adapter.Initialize(GetRenderDocApi, &dispatch);
+    internal::SetGraphicsCaptureAdapter(&adapter);
+    const GraphicsCaptureIdentity identity = session.Arm();
+    backend::NextFrame = FrameStatus::Skipped;
+    CHECK(BeginFrame(session.Device, session.Surface) == DeviceStatus::Skipped);
+    CHECK(GetReport(identity).State == GraphicsCaptureState::Armed);
+    CHECK(gRenderDoc.Discards == 1);
+    CHECK(gRenderDoc.Template == "/external/original");
+    backend::NextFrame = FrameStatus::Ready;
+    session.RenderFrame();
+    CHECK(GetReport(identity).State == GraphicsCaptureState::Complete);
+}
+
+TEST_CASE("G3 RenderDoc never overwrites a bundle and cancels only owned capture", "[graphics-capture][renderdoc]")
+{
+    ResetRenderDoc();
+    backend::RenderDocCaptureAdapter adapter;
+    CaptureSession session;
+    void* dispatch = &session;
+    adapter.Initialize(GetRenderDocApi, &dispatch);
+    internal::SetGraphicsCaptureAdapter(&adapter);
+    SECTION("existing bundle remains untouched")
+    {
+        const std::string existing = session.GetPath("reserved.renderdoc");
+        REQUIRE(ludus::test_support::CreateDirectories(existing) == true);
+        const internal::GraphicsCaptureStart start
+        {
+            .Identity = {1, 1},
+            .Destination = session.Destination.GetData(),
+            .ArtifactStem = "reserved",
+        };
+        CHECK(adapter.BeginFrameCapture(start) == GraphicsCaptureError::InvalidDestination);
+        CHECK(ludus::test_support::IsDirectory(existing) == true);
+        CHECK(gRenderDoc.IsCapturing == false);
+        CHECK(gRenderDoc.Template == "/external/original");
+    }
+    SECTION("cancellation during the frame discards instead of finalizing")
+    {
+        const GraphicsCaptureIdentity identity = session.Arm();
+        REQUIRE(BeginFrame(session.Device, session.Surface) == DeviceStatus::Ready);
+        REQUIRE(CancelGraphicsCapture(identity) == GraphicsCaptureError::None);
+        REQUIRE(EndFrame(session.Device) == DeviceStatus::Ready);
+        CHECK(GetReport(identity).State == GraphicsCaptureState::Cancelled);
+        CHECK(gRenderDoc.Discards == 1);
+        CHECK(gRenderDoc.Ends == 0);
+        CHECK(gRenderDoc.Template == "/external/original");
+    }
+    SECTION("shutdown discards before the device goes away")
+    {
+        const GraphicsCaptureIdentity identity = session.Arm();
+        REQUIRE(BeginFrame(session.Device, session.Surface) == DeviceStatus::Ready);
+        REQUIRE(DestroyDevice(session.Device) == DeviceStatus::Ready);
+        CHECK(GetReport(identity).Error == GraphicsCaptureError::SessionEnded);
+        CHECK(gRenderDoc.Discards == 1);
+        CHECK(gRenderDoc.Template == "/external/original");
+    }
+}
+
+TEST_CASE("G3 RenderDoc rejects stale files and abandons a failed native stop", "[graphics-capture][renderdoc]")
+{
+    ResetRenderDoc();
+    backend::RenderDocCaptureAdapter adapter;
+    CaptureSession session;
+    void* dispatch = &session;
+    adapter.Initialize(GetRenderDocApi, &dispatch);
+    internal::SetGraphicsCaptureAdapter(&adapter);
+    SECTION("native start had no matching hooked Vulkan instance")
+    {
+        gRenderDoc.CanStart = false;
+    }
+    SECTION("the tool returned success without a new capture")
+    {
+        gRenderDoc.ShouldWriteCapture = false;
+    }
+    SECTION("the tool reported an unrelated path")
+    {
+        gRenderDoc.ShouldReturnForeignPath = true;
+    }
+    SECTION("native stop failed and still owns a capture")
+    {
+        gRenderDoc.CanEnd = false;
+    }
+    const GraphicsCaptureIdentity identity = session.Arm();
+    session.RenderFrame();
+    CHECK(GetReport(identity).State == GraphicsCaptureState::Failed);
+    CHECK(GetReport(identity).Error == GraphicsCaptureError::NativeCaptureFailed);
+    if (gRenderDoc.CanStart == false)
+    {
+        CHECK(std::string_view{GetReport(identity).Diagnostic.GetData()}.find("Relaunch under RenderDoc") !=
+              std::string_view::npos);
+    }
+    CHECK(gRenderDoc.Template == "/external/original");
+    CHECK(gRenderDoc.IsCapturing == false);
+    CHECK(gRenderDoc.Discards == (gRenderDoc.CanEnd == false ? 1 : 0));
+}
+#endif
