@@ -203,23 +203,35 @@ void UpdateReferenceTraversalAvailability(QComboBox& inoutChoice,
                              graphics::rhi::RasterStatus::Ready;
 #endif
     }
-    // Native ray queries do not transport an absorbing medium, so a World with one offers the other two.
+    // Native ray queries transport neither an absorbing medium nor skin's subsurface light, so a World with either
+    // offers the other two.
     const bool hasMedium = previewOrNull != nullptr && previewOrNull->Scene().Medium.IsPresent() == true;
+    const QString subsurface =
+        previewOrNull != nullptr ? FindReferenceSubsurfaceMaterialName(previewOrNull->Scene()) : QString();
+    const bool isNativeExcluded = hasMedium == true || subsurface.isEmpty() == false;
     QStandardItemModel* modelOrNull = qobject_cast<QStandardItemModel*>(inoutChoice.model());
     if (modelOrNull != nullptr)
     {
         QStandardItem* nativeItem = modelOrNull->item(NATIVE_QUERIES_INDEX);
-        nativeItem->setEnabled(isNativeAvailable == true && hasMedium == false);
-        nativeItem->setToolTip(
-            hasMedium == true
-                ? QStringLiteral("The World's Absorbing Medium '%1' needs the CPU oracle or GPU compute; native ray "
+        nativeItem->setEnabled(isNativeAvailable == true && isNativeExcluded == false);
+        QString tip;
+        if (hasMedium == true)
+        {
+            tip = QStringLiteral("The World's Absorbing Medium '%1' needs the CPU oracle or GPU compute; native ray "
                                  "queries do not transport media.")
-                      .arg(previewOrNull->Scene().Medium.Name)
-                : QString());
+                      .arg(previewOrNull->Scene().Medium.Name);
+        }
+        else if (subsurface.isEmpty() == false)
+        {
+            tip = QStringLiteral("The skin material '%1' scatters light below its surface, which needs the CPU oracle "
+                                 "or GPU compute; native ray queries do not trace it.")
+                      .arg(subsurface);
+        }
+        nativeItem->setToolTip(tip);
         modelOrNull->item(GPU_COMPUTE_INDEX)->setEnabled(isComputeAvailable);
     }
     // Leaving native ray queries changes only the next capture's setting, so it needs no confirmation.
-    if (shouldSelectDefault == true || (hasMedium == true && inoutChoice.currentIndex() == NATIVE_QUERIES_INDEX))
+    if (shouldSelectDefault == true || (isNativeExcluded == true && inoutChoice.currentIndex() == NATIVE_QUERIES_INDEX))
     {
         inoutChoice.setCurrentIndex(isComputeAvailable == true ? GPU_COMPUTE_INDEX : CPU_ORACLE_INDEX);
     }

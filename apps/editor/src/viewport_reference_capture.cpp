@@ -1,5 +1,6 @@
 #include "internal/viewport_reference_capture.h"
 
+#include "internal/material_inspection.h"
 #include "internal/preview_gpu_generation.h"
 #include "internal/preview_shader_set.h"
 #include "internal/preview_shading.h"
@@ -327,6 +328,27 @@ ViewportReferenceCapture::~ViewportReferenceCapture() noexcept
     Release();
 }
 
+QString FindReferenceSubsurfaceMaterialName(const RenderScene& scene)
+{
+    for (const PreviewObject& object : scene.Objects)
+    {
+        const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(scene, object.Id);
+        if (materialOrNull == nullptr || materialOrNull->Scattering.Model != content::scene_format::MaterialModel::Skin)
+        {
+            continue;
+        }
+        for (const float32 distanceWorld : materialOrNull->Scattering.K)
+        {
+            if (distanceWorld > 0)
+            {
+                const std::string_view name = materialOrNull->Name.View();
+                return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
+            }
+        }
+    }
+    return {};
+}
+
 bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
                                      rhi::SurfaceHandle surface,
                                      const RenderScene& scene,
@@ -357,6 +379,24 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
         outError = QStringLiteral("The World's Absorbing Medium '%1' needs the CPU oracle or GPU compute traversal; "
                                   "native ray queries do not transport media. Choose one of them under Traversal.")
                        .arg(scene.Medium.Name);
+        return false;
+    }
+    // RT1 traces skin subsurface transport only with the CPU oracle and GPU compute, and not inside a medium.
+    const QString subsurface = FindReferenceSubsurfaceMaterialName(scene);
+    if (subsurface.isEmpty() == false && settings.Traversal == renderer::ReferenceTraversal::NativeQueries)
+    {
+        outError = QStringLiteral("The skin material '%1' scatters light below its surface, which needs the CPU "
+                                  "oracle or GPU compute traversal; native ray queries do not trace it. Choose one "
+                                  "of them under Traversal.")
+                       .arg(subsurface);
+        return false;
+    }
+    if (subsurface.isEmpty() == false && scene.Medium.IsPresent() == true)
+    {
+        outError = QStringLiteral("The skin material '%1' and the Absorbing Medium '%2' cannot be captured together: "
+                                  "RT1 does not trace skin's subsurface light through a medium. Set the skin's "
+                                  "scattering distances to zero, or delete the medium, for this capture.")
+                       .arg(subsurface, scene.Medium.Name);
         return false;
     }
     PreviewReferenceSetup setup;

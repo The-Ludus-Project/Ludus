@@ -2423,6 +2423,16 @@ The base colour and roughness fields start from the imported material's values.
 The slot inherits them until you change one; editing a base colour channel stores
 all three.
 
+**Reference…** captures skin with **CPU oracle** or **GPU compute**, which carry
+its light under the surface to nearby points of the same mesh
+([reference skin subsurface scattering](../architecture/renderer-systems.md#reference-skin-subsurface-scattering)).
+A World with skin disables **Native ray queries**, whose tooltip names the skin
+material, and moves a native selection to GPU compute, or to the CPU oracle
+without compute. A World with both skin and an Absorbing Medium cannot be
+captured; the message asks you to set the skin's scattering distances to zero or
+delete the medium. Reference images converge more slowly with skin: use a few
+hundred samples per pixel or more before judging its spread.
+
 A value outside its range is rejected beside the skin fields, with the field's
 name and accepted range. The field keeps your text so you can correct it, and the
 viewport keeps the last applied skin. The message clears after a valid **Apply
@@ -3625,7 +3635,7 @@ rotation for a brighter scene.
 | --- | --- |
 | CPU oracle | Default when GPU compute is unavailable. Traces a CPU BVH on every platform and admits masked materials. |
 | GPU compute | Default when supported by the editor build and device. Runs the same path tracer in compute shaders: BVH traversal, intersection, light and BSDF sampling, shading and accumulation. Needs only GPU compute support, not ray tracing hardware, and admits masked materials. Its image matches the CPU oracle's sample for sample within float32 rounding. |
-| Native ray queries | Uses the GPU's ray tracing hardware when the device and build support it, otherwise the option is disabled. Masked materials are rejected. Dense scenes have an open precision qualification item. |
+| Native ray queries | Uses the GPU's ray tracing hardware when the device and build support it, otherwise the option is disabled. Masked materials are rejected, and a World with an Absorbing Medium or a [skin](#make-a-slot-skin) slot disables it. Dense scenes have an open precision qualification item. |
 
 CPU oracle and GPU compute automatically give enabled directional lights such
 as a Sun or Moon a separate direct-light sample. A lone directional light gets
