@@ -1071,7 +1071,7 @@ changed-source gate, which then rejects new Slang sources there.
 | 2 | Renderer recipe shaders (`recipes.json`) | Host binding by generated slot constants | [1736](https://github.com/The-Ludus-Project/Ludus/issues/1736) |
 | 3 | Render-graph templates, one template per change | Sample's instances of a template migrate in a Sample change built against that SDK | [1737](https://github.com/The-Ludus-Project/Ludus/issues/1737) |
 | 4 | Sample's project-only programs | After the templates they include | [1738](https://github.com/The-Ludus-Project/Ludus/issues/1738) |
-| 5 | Shared libraries: FoundationMath, FoundationGeometry, the scene shader API, reservoir and sampling helpers | Last: every remaining consumer is LUSL or reaches them through generated Slang | [1739](https://github.com/The-Ludus-Project/Ludus/issues/1739) |
+| 5 | Shared libraries: FoundationMath, FoundationGeometry, the scene shader API, reservoir and sampling helpers; the GPU preview kernel retained from wave 2 | Last: every remaining consumer is LUSL or reaches them through generated Slang | [1739](https://github.com/The-Ludus-Project/Ludus/issues/1739) |
 
 **Wave 1 status.** The retained list, the gate, and the Editor's texture
 viewer depth pack (`apps/editor/shaders`) are migrated. The standalone shader
@@ -1233,9 +1233,21 @@ declaration order. The render-graph ray profile (`render_graph_ray.py`) lowers i
 and includes the generated module in its image wrappers, so every ray graph now needs `luslc`. Its Reinhard branch
 tests finiteness with `IsFiniteBits`: the original's `isfinite` may fold away under Metal's fast math. The parity case
 draws the pass-through, Reinhard and PBR Neutral modes over a fixed colour buffer, including an invalid pixel, with
-both programs on one device. Every byte matches. The GPU preview kernel stays Slang for now:
-`render_graph_ray.py` includes it in every generated ray wrapper after defining the wrapper's macros, and
-`scene_shader.luslh.in` includes it as the render-graph ray prelude.
+both programs on one device. Every byte matches.
+
+The GPU preview kernel, `renderer_gpu_preview.slang`, and its seven variants are retained in wave 2 and move to
+[wave 5](https://github.com/The-Ludus-Project/Ludus/issues/1739), with the scene shader API they depend on. The variants
+(the workgroup-size, hit-cached, software traversal and full-hit visibility recipes) define macros and include the
+kernel. LUSL cannot express the kernel yet:
+- **Mutable top-level statics.** `scene_shader.slang`, `visibility_buffer.slang` and the generated ray wrappers write
+  10 of them, and LUSL accepts only `static const`, `groupshared` and resources (LUSL0524).
+- **Native ray traversal.** The kernel owns its `RayQuery` traversal, and LUSL has no ray query type.
+- **The ray-wrapper contract.** `render_graph_ray.py` includes the kernel in every generated ray wrapper after defining
+  the wrapper's macros, and the wrapper supplies its forward-declared `TraceCustomWorld`, `InterpolateTriangle` and
+  `EvaluateGraphRay`. `scene_shader.luslh.in` also includes it as the render-graph ray prelude.
+
+A port today would leave nearly all of the kernel in `extern slang` shims, so it waits for those libraries to become
+LUSL-owned.
 
 The lit recipes share `renderer_lit.lusl`, which includes `renderer_lit.luslh`, the port of `renderer_lit.slang`. Its
 seven variant files (`renderer_clustered.slang`, `renderer_surface.slang`, `renderer_authored.slang` and so on)
