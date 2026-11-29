@@ -3,34 +3,39 @@
 Use the native Ludus Editor to measure the share of light that passes through a
 mask, such as a screen with a slit.
 
-## Make the two renders
+## Capture both inputs
 
-1. In a World viewport, choose **Reference… → Capture images**. Select your
-   render graph's linear radiance output.
-2. Frame the same flat, uniformly matte receiving surface in both renders. The
-   surface must have a constant world Z and fill the image. Keep the light,
-   camera, resolution, and receiving surface fixed. Render once with the mask,
-   then remove only the mask and render again.
-3. After each render completes, select **Save…** and keep the `.luhdr` or
-   `.lurgcap` file.
+1. In the World viewport, frame a flat, matte surface that catches the light.
+   It must have a constant world Z and fill the image. Open
+   **Reference… → Diffraction power**.
+2. With the mask (for example, a screen with a slit) in the World, click
+   **Capture here** on the **With mask** row.
+3. Remove only the mask in the World. Keep the camera, light, receiver, and
+   capture settings fixed. Once the viewport shows the change, click
+   **Capture here** on the **Without mask** row.
+
+**Load file…** accepts a completed `.luhdr` or `.lurgcap` capture for either row.
+**Capture settings** opens the source, output, and sample settings. For a
+project render graph, select the graph that renders your experiment. Captures
+made here stay in this window for the session. Use **Capture images → Save…**
+to keep the most recent capture as a file.
 
 ## Measure transmission
 
-Open **Diffraction power**. Select the two files under **Render with mask** and
-**Render without mask**. Choose **Pick in viewport** and click the flat
-receiving surface used in both renders. Ludus fills **Receiver Z (m)** from the
-clicked face. Press Escape to return without changing it. You can also enter its
-world Z in metres. Select **Measure transmission**. Ludus uses the receiver
-position to account for the area on the surface covered by each pixel.
+Choose **Pick in viewport** and click the receiving surface used in both
+renders. Ludus fills **Receiver Z (m)**. Press Escape to keep the previous
+value, or enter its world Z in metres directly. Select **Measure transmission**.
+Ludus uses the receiver position to account for the area on the surface covered
+by each pixel.
 
 A result of 50% means the masked render measured half the unmasked render's
 light on that surface. The default measurement sums the three linear RGB
-channels. Choose a single colour under **More options** if you need to
+channels. Choose a single colour under **Optional settings** if you need to
 isolate a channel.
 
 ## Compare with a prediction
 
-Open **More options → Comparison** and choose **Enter a prediction** if you
+Open **Optional settings → Comparison** and choose **Enter a prediction** if you
 have an independent expected percentage. A prediction of 50% and an allowed
 difference of one percentage point passes from 49% to 51%. Choose one of the
 Gaussian models if your setup uses a centred Gaussian beam and the

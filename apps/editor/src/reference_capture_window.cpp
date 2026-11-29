@@ -428,9 +428,9 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     const int32 captureIndex = workflows->addTab(capturePage, QStringLiteral("Capture images"));
     workflows->setTabToolTip(captureIndex, QStringLiteral("Render or compare images from the viewport camera."));
     const int32 diffractionIndex = workflows->addTab(
-        new ReferencePowerView(*workflows, *capturePage, qobject_cast<PreviewViewport*>(parentOrNull)),
+        new ReferencePowerView(*workflows, *capturePage, *this, qobject_cast<PreviewViewport*>(parentOrNull)),
         QStringLiteral("Diffraction power"));
-    workflows->setTabToolTip(diffractionIndex, QStringLiteral("Check transmitted power using saved captures."));
+    workflows->setTabToolTip(diffractionIndex, QStringLiteral("Check how much light passes through a mask."));
     const int32 worldIndex =
         workflows->addTab(CreateWorldPowerBudgetView(preview, workflows), QStringLiteral("World power"));
     workflows->setTabToolTip(worldIndex, QStringLiteral("Measure where light goes in the loaded World."));
@@ -1235,7 +1235,65 @@ bool ReferenceCaptureWindow::startGraphSource()
     return true;
 }
 
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+bool ReferenceCaptureWindow::StartPowerCapture(QString& outError)
+{
+    if (mServiceTimer.isActive() == true || mGraphComparison.isNull() == false || mTimeLapse.isNull() == false)
+    {
+        outError = QStringLiteral("Finish or stop the capture already running, then capture this input.");
+        return false;
+    }
+    if (isGraphSource() == true)
+    {
+        requestCaptureProfile();
+        if (mGraphCaptureProblem.isEmpty() == false)
+        {
+            outError = QStringLiteral("%1 Choose a linear source in Capture settings.").arg(mGraphCaptureProblem);
+            return false;
+        }
+        if (isAwaitingCaptureProfile() == true)
+        {
+            outError = QStringLiteral("The render graph is preparing. Capture again once it is ready.");
+            return false;
+        }
+    }
+    if (startCapture(false) == false)
+    {
+        outError = GetStatusText();
+        return false;
+    }
+    return true;
+}
+
+bool ReferenceCaptureWindow::SaveCompletedPowerCapture(const QString& directory,
+                                                       QString& outPath,
+                                                       QString& outError) const
+{
+    const bool hasCompleted = mIsCapturingGraph == true
+                                  ? mGraphCapture.GetPhase() == renderer::RenderGraphCapturePhase::Complete
+                                  : mCapture.GetPhase() == ViewportReferencePhase::Complete;
+    if (hasCompleted == false)
+    {
+        outError = GetStatusText();
+        return false;
+    }
+    const QString path = QDir(directory).filePath(mIsCapturingGraph == true ? QStringLiteral("viewport.lurgcap")
+                                                                            : QStringLiteral("viewport.luhdr"));
+    if (SaveCapture(path, outError) == false)
+    {
+        return false;
+    }
+    outPath = path;
+    return true;
+}
+#endif
+
 bool ReferenceCaptureWindow::StartCapture()
+{
+    return startCapture(true);
+}
+
+bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     if (mGraphComparison.isNull() == false || mTimeLapse.isNull() == false)
@@ -1284,7 +1342,7 @@ bool ReferenceCaptureWindow::StartCapture()
     settings.ShouldCenterRays = mCenterRays->isChecked();
     const QSize requestedExtent = ComputeReferenceExtent(mPreview->GetDrawableSize(), settings.LongSide);
     QSize extent = requestedExtent;
-    mIsComparing = mIsComparisonAvailable == true && mCompare->isChecked() == true;
+    mIsComparing = shouldCompare == true && mIsComparisonAvailable == true && mCompare->isChecked() == true;
     // The comparison side fixes the extent first: a graph may render at a scaled resolution, and the
     // reference must cover exactly the pixels it is compared with. A converged graph capture is preferred;
     // an output it cannot capture (raster, no Accumulate, Force raster) falls back to one raster frame.

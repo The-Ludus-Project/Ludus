@@ -1403,7 +1403,7 @@ TEST_CASE("Reference capture shows a saved power budget and its signed heatmap",
     REQUIRE(imageOrNull != nullptr);
     REQUIRE(statusOrNull != nullptr);
     CHECK(measureOrNull->isEnabled() == false);
-    CHECK(statusOrNull->text().contains(QStringLiteral("Choose the render with the mask")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Capture or load the scene with the mask")) == true);
     CHECK(modelOrNull->isVisibleTo(tabOrNull) == false);
     CHECK(expectedOrNull->isVisibleTo(tabOrNull) == false);
 
@@ -1542,12 +1542,19 @@ TEST_CASE("Diffraction links back to capture and opens the bundled guide on dema
     tabsOrNull->setCurrentWidget(powerOrNull);
     QLabel* captureLinkOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("referencePowerCaptureLink"));
     QLabel* guideLinkOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("openReferenceDiffractionTutorial"));
+    QLabel* statusOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("referencePowerStatus"));
+    QPushButton* captureMaskOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("capturePowerWithMask"));
     QLineEdit* maskOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
     REQUIRE(captureLinkOrNull != nullptr);
     REQUIRE(guideLinkOrNull != nullptr);
+    REQUIRE(statusOrNull != nullptr);
+    REQUIRE(captureMaskOrNull != nullptr);
     REQUIRE(maskOrNull != nullptr);
     const QString path = QStringLiteral("my-project-mask.lurgcap");
     maskOrNull->setText(path);
+    captureMaskOrNull->click();
+    CHECK(statusOrNull->text().contains(QStringLiteral("no GPU device")) == true);
+    CHECK(maskOrNull->text() == path);
     captureLinkOrNull->linkActivated(QStringLiteral("capture"));
     CHECK(tabsOrNull->currentWidget() == captureOrNull);
     tabsOrNull->setCurrentWidget(powerOrNull);
@@ -1560,7 +1567,7 @@ TEST_CASE("Diffraction links back to capture and opens the bundled guide on dema
     REQUIRE(tutorialOrNull->isVisible() == true);
     QTextBrowser* guideOrNull = tutorialOrNull->findChild<QTextBrowser*>(QStringLiteral("referencePowerTutorialGuide"));
     REQUIRE(guideOrNull != nullptr);
-    CHECK(guideOrNull->toPlainText().contains(QStringLiteral("Make the two renders")) == true);
+    CHECK(guideOrNull->toPlainText().contains(QStringLiteral("Capture both inputs")) == true);
 }
 
 TEST_CASE("Receiver picking returns the nearest XY face's world Z", "[editor][reference-power]")
@@ -1591,8 +1598,7 @@ TEST_CASE("Receiver picking returns the nearest XY face's world Z", "[editor][re
     CHECK(zWorld == -1.25F);
 }
 
-TEST_CASE("Diffraction fills receiver Z from a viewport click and preserves it on Escape",
-          "[editor][reference-power][gpu]")
+TEST_CASE("Diffraction picks the receiver and captures both inputs from the viewport", "[editor][reference-power][gpu]")
 {
     const tests::ScopedViewportMode mode(QByteArrayLiteral("offscreen"));
     if (PreviewViewport::CanPresent() == false)
@@ -1646,6 +1652,56 @@ TEST_CASE("Diffraction fills receiver Z from a viewport click and preserves it o
                       surfaceOrNull->mapTo(&viewport, surfaceOrNull->rect().center()));
     CHECK(window.isVisible() == true);
     CHECK(receiverOrNull->text() == QStringLiteral("-1.25"));
+
+    QComboBox* sourceOrNull = window.findChild<QComboBox*>(QStringLiteral("referenceSource"));
+    QSpinBox* longSideOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceLongSide"));
+    QSpinBox* samplesOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceSamples"));
+    QCheckBox* centreOrNull = window.findChild<QCheckBox*>(QStringLiteral("referenceCenterRays"));
+    QPushButton* maskedOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("capturePowerWithMask"));
+    QPushButton* unmaskedOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("capturePowerWithoutMask"));
+    QPushButton* cancelOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("cancelPowerCapture"));
+    QPushButton* measureOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("measureReferencePower"));
+    QLineEdit* maskedFileOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
+    QLineEdit* unmaskedFileOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerOpen"));
+    QLabel* statusOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("referencePowerStatus"));
+    REQUIRE(sourceOrNull != nullptr);
+    REQUIRE(longSideOrNull != nullptr);
+    REQUIRE(samplesOrNull != nullptr);
+    REQUIRE(centreOrNull != nullptr);
+    REQUIRE(maskedOrNull != nullptr);
+    REQUIRE(unmaskedOrNull != nullptr);
+    REQUIRE(cancelOrNull != nullptr);
+    REQUIRE(measureOrNull != nullptr);
+    REQUIRE(maskedFileOrNull != nullptr);
+    REQUIRE(unmaskedFileOrNull != nullptr);
+    REQUIRE(statusOrNull != nullptr);
+    sourceOrNull->setCurrentText(QStringLiteral("RT1 reference"));
+    longSideOrNull->setValue(longSideOrNull->minimum());
+    samplesOrNull->setValue(1);
+    centreOrNull->setChecked(true);
+
+    const QString captured = QStringLiteral("Captured from viewport");
+    maskedOrNull->click();
+    REQUIRE(cancelOrNull->isVisible() == true);
+    REQUIRE(QTest::qWaitFor([maskedFileOrNull, &captured]() { return maskedFileOrNull->text() == captured; },
+                            GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    CHECK(measureOrNull->isEnabled() == false);
+    unmaskedOrNull->click();
+    REQUIRE(cancelOrNull->isVisible() == true);
+    cancelOrNull->click();
+    CHECK(maskedFileOrNull->text() == captured);
+    CHECK(unmaskedFileOrNull->text().isEmpty() == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Capture stopped")) == true);
+
+    unmaskedOrNull->click();
+    REQUIRE(QTest::qWaitFor([unmaskedFileOrNull, &captured]() { return unmaskedFileOrNull->text() == captured; },
+                            GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    REQUIRE(measureOrNull->isEnabled() == true);
+    measureOrNull->click();
+    REQUIRE(
+        QTest::qWaitFor([measureOrNull]() { return measureOrNull->isEnabled(); }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    // Identical current Worlds give identical captures when every ray hits an untextured emitter or the sky.
+    CHECK(statusOrNull->text().contains(QStringLiteral("100.000% of unmasked light")) == true);
     preview.Stop();
 }
 #endif

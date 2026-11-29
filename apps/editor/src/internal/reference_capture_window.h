@@ -108,6 +108,13 @@ public:
     bool StartCapture();
     /// Cancel the running captures, keeping nothing.
     void StopCapture();
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    /// Start a single linear capture from the current World and Capture images settings.
+    /// Failure preserves a running capture and reports how to proceed in outError.
+    [[nodiscard]] bool StartPowerCapture(QString& outError);
+    /// Store the completed linear capture in the supplied directory. Failure leaves outPath unchanged.
+    [[nodiscard]] bool SaveCompletedPowerCapture(const QString& directory, QString& outPath, QString& outError) const;
+#endif
     /// Write the current capture to hdrPath and a display PNG beside it: a LUHDR01 reference, or a `.lurgcap`
     /// graph capture for the Render graph source. With a comparison, also write `<base>.raster.png`,
     /// `<base>.difference.png` and `<base>.comparison.json`, and for a graph comparison `<base>.graph.lurgcap`.
@@ -175,6 +182,7 @@ protected:
     void showEvent(QShowEvent* event) override;
 
 private:
+    [[nodiscard]] bool startCapture(bool shouldCompare);
     void startService();
     void stopService();
     void service();

@@ -3696,19 +3696,21 @@ as it does reference captures. See the
 #### Inspect a diffraction power budget
 
 In the native **Reference capture** window, open **Diffraction power**.
-Use the **Capture images** link to make two completed linear `.luhdr` or
-`.lurgcap` renders with the same light, camera, resolution, and uniform
-Lambertian receiver. Remove only the mask for the second render. The receiver
-must have a constant world Z and fill the image.
+Both captures are required. Use **Capture here** to render the current World
+into either input, or **Load file…** to choose a completed linear `.luhdr` or
+`.lurgcap` capture. **Capture settings** opens the source, output and sample
+controls. Remove only the light-blocking mask between captures. Keep the same
+light, camera, resolution and uniform Lambertian receiver. The receiver must
+have a constant world Z and fill the image.
 
-Load the two files and select **Pick in viewport**. Click the flat receiving
+Select **Pick in viewport**. Click the flat receiving
 surface used in both renders to fill **Receiver Z (m)**. Escape cancels the pick.
 You can also enter the value directly. Select **Measure transmission**
 to measure the share of unmasked light that reaches the receiver. The default
 measurement sums the three linear RGB channels. The **Guide** link opens the
 bundled [Measure diffraction power](../examples/diffraction-power.md) tutorial.
 
-Open **More options** to measure a single colour, compare with an independent
+Open **Optional settings** to measure a single colour, compare with an independent
 prediction, or configure a Gaussian beam model. For **Enter a prediction**,
 **Allowed difference** is in percentage points of unmasked power. A 50%
 prediction with a 1% allowance passes from 49% to 51%. Select **Check
