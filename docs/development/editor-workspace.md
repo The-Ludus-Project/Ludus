@@ -3696,20 +3696,21 @@ as it does reference captures. See the
 #### Inspect a diffraction power budget
 
 In the native **Reference capture** window, open **Diffraction power**.
-Both captures are required. **Pick mask** selects a light-blocking mesh in
-the viewport. **Capture both** renders with and without that mesh using one
-frozen camera, render source and World snapshot. Only the second capture
-omits the mesh, and the live World stays as it was. **Load file…** also
-accepts completed linear `.luhdr` or `.lurgcap` files. Keep the same light,
-camera, resolution and uniform Lambertian receiver when preparing files
-separately. The receiver must have a constant world Z and fill the image.
+Choose **Pick mask** to select the light-blocking mesh and **Pick in viewport**
+to choose the flat receiving surface and fill **Receiver Z (m)**. Escape cancels
+a pick. You can also enter the receiver value directly.
 
-Select **Pick in viewport**. Click the flat receiving
-surface used in both renders to fill **Receiver Z (m)**. Escape cancels the pick.
-You can also enter the value directly. Select **Measure transmission**
-to measure the share of unmasked light that reaches the receiver. The default
-measurement sums the three linear RGB channels. The **Guide** link opens the
-bundled [Measure diffraction power](../examples/diffraction-power.md) tutorial.
+**Measure transmission** renders with and without the selected mesh using one
+frozen camera, render source and World snapshot, then measures the share of
+unmasked light that reaches the receiver. The live World stays intact. Use
+**Load file…** on each row to measure from existing linear `.luhdr` or `.lurgcap`
+captures. Keep the same light, camera, resolution and uniform Lambertian receiver
+when preparing files separately. The receiver must have a constant world Z and
+fill the image.
+
+The default measurement sums the three linear RGB channels. The **Guide** link
+opens the bundled [Measure diffraction power](../examples/diffraction-power.md)
+tutorial.
 
 Open **Optional settings** to measure a single colour, compare with an independent
 prediction, or configure a Gaussian beam model. For **Enter a prediction**,

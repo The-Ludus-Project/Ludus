@@ -9,6 +9,7 @@
 #include <ludus/content/render_graph_format/capture.h>
 #include <ludus/foundation/base/assert.hpp>
 #include <ludus/foundation/base/compiler.h>
+#include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 
@@ -466,13 +467,6 @@ QString DescribeFixtureBudget(const GaussianFixture& fixture,
         .arg(QStringLiteral("%1%").arg(openCoverage * PERCENT_SCALE, 0, 'f', PERCENT_DECIMALS), check);
 }
 
-struct PowerMaskSelection final
-{
-    QString ObjectId;
-    QByteArray WorldIdentity;
-    QSharedPointer<QTemporaryDir> PendingDirectory;
-};
-
 struct PowerCaptureFile final
 {
     QString Path;
@@ -488,7 +482,7 @@ public:
                       const QString& placeholder,
                       const QString& help,
                       const QString& captureButtonName)
-        : mField(new QLineEdit(this))
+        : mField(new QLineEdit(this)), mLoadButton(new QPushButton(QStringLiteral("Load file…"), this))
     {
         QHBoxLayout* row = new QHBoxLayout(this);
         row->setContentsMargins(0, 0, 0, 0);
@@ -508,22 +502,34 @@ public:
             mCaptureButtonOrNull->setToolTip(help);
             row->addWidget(mCaptureButtonOrNull);
         }
-        QPushButton* browse = new QPushButton(QStringLiteral("Load file…"), this);
-        browse->setAccessibleName(QStringLiteral("Load a file for %1").arg(label));
-        row->addWidget(browse);
-        connect(browse, &QPushButton::clicked, this, [this, label]() {
-            const QString selected =
-                QFileDialog::getOpenFileName(this,
-                                             label,
-                                             GetFile().Path,
-                                             QStringLiteral("Linear captures (*.luhdr *.lurgcap)"));
-            if (selected.isEmpty() == false)
-            {
-                mCaptured = {};
-                mField->setText(selected);
-            }
-        });
+        mLoadButton->setAccessibleName(QStringLiteral("Load a file for %1").arg(label));
+        row->addWidget(mLoadButton);
         connect(mField, &QLineEdit::textEdited, this, [this]() { mCaptured = {}; });
+    }
+
+    [[nodiscard]] bool ChooseFile()
+    {
+        const PowerCaptureFile current = GetFile();
+        const QString selected =
+            QFileDialog::getOpenFileName(this,
+                                         mField->accessibleName(),
+                                         current.Directory.isNull() == true ? current.Path : QString{},
+                                         QStringLiteral("Linear captures (*.luhdr *.lurgcap)"));
+        if (selected.isEmpty() == true)
+        {
+            return false;
+        }
+        if (selected != current.Path || current.Directory.isNull() == true)
+        {
+            mCaptured = {};
+            mField->setText(selected);
+        }
+        return true;
+    }
+
+    [[nodiscard]] LUDUS_INLINE QPushButton* GetLoadButton() const noexcept
+    {
+        return mLoadButton;
     }
 
     [[nodiscard]] PowerCaptureFile GetFile() const
@@ -564,6 +570,7 @@ private:
         return QStringLiteral("Captured from viewport");
     }
     QLineEdit* mField;
+    QPushButton* mLoadButton;
     QPushButton* mCaptureButtonOrNull = nullptr;
     PowerCaptureFile mCaptured;
     bool mHasPendingCapture = false;
@@ -579,6 +586,14 @@ struct PowerRequest final
     float64 Tolerance = 0;
     PowerChannel Channel = PowerChannel::RgbTotal;
     GaussianFixture Fixture;
+};
+
+struct PowerMaskSelection final
+{
+    QString ObjectId;
+    QByteArray WorldIdentity;
+    QSharedPointer<QTemporaryDir> PendingDirectory;
+    PowerRequest PendingRequest;
 };
 
 struct PowerResult final
@@ -887,10 +902,10 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     setupLayout->setContentsMargins(0, 0, 0, 0);
     setupLayout->setSpacing(design::SPACING_MEDIUM);
 
-    QLabel* required = new QLabel(QStringLiteral("Required inputs"), setup);
-    QFont requiredFont = required->font();
-    requiredFont.setBold(true);
-    required->setFont(requiredFont);
+    QLabel* captureHeading = new QLabel(QStringLiteral("Captures"), setup);
+    QFont captureHeadingFont = captureHeading->font();
+    captureHeadingFont.setBold(true);
+    captureHeading->setFont(captureHeadingFont);
     QLabel* captureSettings = new QLabel(QStringLiteral("<a href='capture'>Capture settings</a>"), setup);
     captureSettings->setObjectName(QStringLiteral("referencePowerCaptureLink"));
     captureSettings->setTextInteractionFlags(Qt::TextBrowserInteraction);
@@ -901,7 +916,7 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     guide->setObjectName(QStringLiteral("openReferenceDiffractionTutorial"));
     guide->setTextInteractionFlags(Qt::TextBrowserInteraction);
     QLabel* instructions = new QLabel(
-        viewportOrNull != nullptr ? QStringLiteral("Pick the light-blocking object, such as a screen with a slit.")
+        viewportOrNull != nullptr ? QStringLiteral("Pick the light blocker and receiving surface, then measure.")
                                   : QStringLiteral("Use matching captures with and without a light-blocking object."),
         setup);
     instructions->setWordWrap(true);
@@ -949,7 +964,6 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
 
     QLineEdit* maskNameOrNull = nullptr;
     QPushButton* pickMaskOrNull = nullptr;
-    QPushButton* captureBothOrNull = nullptr;
     if (viewportOrNull != nullptr)
     {
         QWidget* maskPicker = new QWidget(settings);
@@ -966,20 +980,16 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         pickMaskOrNull->setObjectName(QStringLiteral("pickReferencePowerMask"));
         pickMaskOrNull->setToolTip(QStringLiteral("Pick the object in the viewport that blocks the light."));
         row->addWidget(pickMaskOrNull);
-        captureBothOrNull = new QPushButton(QStringLiteral("Capture both"), maskPicker);
-        captureBothOrNull->setObjectName(QStringLiteral("captureBothPowerInputs"));
-        captureBothOrNull->setToolTip(
-            QStringLiteral("Use the same camera and render settings. Leave the World untouched."));
-        captureBothOrNull->setEnabled(false);
-        row->addWidget(captureBothOrNull);
         QFormLayout* maskForm = makeForm();
         settingsLayout->addLayout(maskForm);
         addField(*maskForm,
                  QStringLiteral("Mask object"),
                  *maskPicker,
-                 QStringLiteral("Needed for Capture both. If you already have both files, load them below."));
+                 QStringLiteral("Pick a mask to generate both captures when you measure, or load an existing pair."));
     }
-    settingsLayout->addWidget(required);
+    QFormLayout* receiverForm = makeForm();
+    settingsLayout->addLayout(receiverForm);
+    settingsLayout->addWidget(captureHeading);
     QFormLayout* captures = makeForm();
     settingsLayout->addLayout(captures);
     PowerCaptureInput* candidate =
@@ -1009,8 +1019,8 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     const QString receiverHelp = QStringLiteral("World Z of the flat receiving surface that fills both renders.");
     receiverZ->setAccessibleName(QStringLiteral("Receiver Z in metres"));
     receiverZ->setToolTip(receiverHelp);
-    addField(*captures, QStringLiteral("Receiver Z (m)"), *receiverPicker, receiverHelp);
-    QLabel* receiverLabelOrNull = qobject_cast<QLabel*>(captures->labelForField(receiverPicker));
+    addField(*receiverForm, QStringLiteral("Receiver Z (m)"), *receiverPicker, receiverHelp);
+    QLabel* receiverLabelOrNull = qobject_cast<QLabel*>(receiverForm->labelForField(receiverPicker));
     if (receiverLabelOrNull != nullptr)
     {
         receiverLabelOrNull->setBuddy(receiverZ);
@@ -1091,15 +1101,17 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
              *tolerance,
              QStringLiteral("A 50% prediction with a 1 percentage point allowance passes from 49% to 51%."));
 
-    QLineEdit* expected =
-        addCapture(
-            *form,
-            QStringLiteral("Reference pattern (optional)"),
-            QStringLiteral("powerExpected"),
-            QStringLiteral("Independent capture for a heatmap"),
-            QStringLiteral("Use a matching diffraction capture of the masked scene from an independent renderer."),
-            {})
-            ->GetField();
+    PowerCaptureInput* expectedInput = addCapture(
+        *form,
+        QStringLiteral("Reference pattern (optional)"),
+        QStringLiteral("powerExpected"),
+        QStringLiteral("Independent capture for a heatmap"),
+        QStringLiteral("Use a matching diffraction capture of the masked scene from an independent renderer."),
+        {});
+    QLineEdit* expected = expectedInput->GetField();
+    connect(expectedInput->GetLoadButton(), &QPushButton::clicked, expectedInput, [expectedInput]() {
+        static_cast<void>(expectedInput->ChooseFile());
+    });
 
     const auto addLength = [optionFields, form, &addField](const QString& label, const QString& name, float64 value) {
         QDoubleSpinBox* field = new QDoubleSpinBox(optionFields);
@@ -1276,7 +1288,9 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         settings->setEnabled(true);
     });
     connect(image, &CapturedImageView::SaveReported, status, &QLabel::setText);
-    const auto updateInputs = [candidate,
+    const QSharedPointer<PowerMaskSelection> mask = QSharedPointer<PowerMaskSelection>::create();
+    const auto updateInputs = [mask,
+                               candidate,
                                open,
                                receiverZ,
                                model,
@@ -1300,20 +1314,27 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         options->setText(hasCustomOptions ? QStringLiteral("Optional settings · active")
                                           : QStringLiteral("Optional settings"));
         measure->setText(hasComparison ? QStringLiteral("Check transmission") : QStringLiteral("Measure transmission"));
+        const bool shouldCapture = mask->ObjectId.isEmpty() == false;
+        candidate->GetField()->setPlaceholderText(shouldCapture == true ? QStringLiteral("Captured when you measure")
+                                                                        : QStringLiteral("Blocker in place"));
+        open->GetField()->setPlaceholderText(shouldCapture == true ? QStringLiteral("Captured when you measure")
+                                                                   : QStringLiteral("Same setup, blocker omitted"));
+        measure->setToolTip(shouldCapture == true ? QStringLiteral("Capture both versions from the World and measure.")
+                                                  : QStringLiteral("Measure from the two captures."));
         QString next;
         float64 entered = 0;
-        if (masked.isEmpty() == true)
+        if (shouldCapture == false && masked.isEmpty() == true)
         {
-            next = viewportOrNull != nullptr ? QStringLiteral("Pick a mask to capture both, or load your captures.")
+            next = viewportOrNull != nullptr ? QStringLiteral("Pick a mask or load both captures.")
                                              : QStringLiteral("Capture or load the scene with the mask.");
         }
-        else if (unmasked.isEmpty() == true)
+        else if (shouldCapture == false && unmasked.isEmpty() == true)
         {
             next = viewportOrNull != nullptr
-                       ? QStringLiteral("Capture both, or load the matching capture without the mask.")
+                       ? QStringLiteral("Load the capture without the mask, or pick a mask.")
                        : QStringLiteral("Remove only the mask, then capture or load the matching scene.");
         }
-        else if (unmasked == masked)
+        else if (shouldCapture == false && unmasked == masked)
         {
             next = QStringLiteral("Use a different capture for the scene without the mask.");
         }
@@ -1332,10 +1353,34 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         measure->setEnabled(next.isEmpty());
         status->setText(next);
     };
-    if (viewportOrNull != nullptr && maskNameOrNull != nullptr && pickMaskOrNull != nullptr &&
-        captureBothOrNull != nullptr)
+    const auto useExistingCaptures = [mask, maskNameOrNull, updateInputs]() {
+        mask->ObjectId.clear();
+        mask->WorldIdentity.clear();
+        if (maskNameOrNull != nullptr)
+        {
+            maskNameOrNull->clear();
+        }
+        updateInputs();
+    };
+    for (PowerCaptureInput* input : {candidate, open})
     {
-        const QSharedPointer<PowerMaskSelection> mask = QSharedPointer<PowerMaskSelection>::create();
+        connect(input->GetField(), &QLineEdit::textChanged, this, useExistingCaptures);
+        connect(input->GetLoadButton(), &QPushButton::clicked, this, [input, useExistingCaptures]() {
+            const QSignalBlocker blocker(input->GetField());
+            if (input->ChooseFile() == true)
+            {
+                useExistingCaptures();
+            }
+        });
+    }
+    const auto runMeasurement = [settings, status, watcher, updateInputs](const PowerRequest& request) {
+        updateInputs();
+        settings->setEnabled(false);
+        status->setText(QStringLiteral("Measuring transmission…"));
+        watcher->setFuture(QtConcurrent::run([request]() { return ComputePower(request); }));
+    };
+    if (viewportOrNull != nullptr && maskNameOrNull != nullptr && pickMaskOrNull != nullptr)
+    {
         connect(pickMaskOrNull, &QPushButton::clicked, this, [viewportOrNull, status, showViewportForPick]() {
             QString error;
             if (viewportOrNull->BeginMaskPick(error) == false)
@@ -1348,10 +1393,10 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         connect(viewportOrNull,
                 &PreviewViewport::MaskPickFinished,
                 this,
-                [this, mask, maskNameOrNull, captureBothOrNull, status, returnFromPick](const QString& objectId,
-                                                                                        const QString& name,
-                                                                                        const QByteArray& worldIdentity,
-                                                                                        const QString& error) {
+                [this, mask, maskNameOrNull, status, returnFromPick, updateInputs](const QString& objectId,
+                                                                                   const QString& name,
+                                                                                   const QByteArray& worldIdentity,
+                                                                                   const QString& error) {
                     if (mIsPickingPowerInput == false)
                     {
                         return;
@@ -1362,40 +1407,13 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                         mask->WorldIdentity = worldIdentity;
                         maskNameOrNull->setText(name);
                         maskNameOrNull->setCursorPosition(0);
-                        captureBothOrNull->setEnabled(true);
-                        status->setText(QStringLiteral("Ready to capture both versions."));
+                        updateInputs();
                     }
                     else
                     {
                         status->setText(error);
                     }
                     returnFromPick();
-                });
-        connect(captureBothOrNull,
-                &QPushButton::clicked,
-                this,
-                [&inoutCaptureWindow, mask, settings, status, captureProgress, cancelCapture]() {
-                    const QSharedPointer<QTemporaryDir> directory = QSharedPointer<QTemporaryDir>::create();
-                    if (directory->isValid() == false)
-                    {
-                        status->setText(
-                            QStringLiteral("Could not open temporary storage. Free disk space or load capture files."));
-                        return;
-                    }
-                    QString error;
-                    if (inoutCaptureWindow.StartPowerCapturePair(mask->ObjectId,
-                                                                 mask->WorldIdentity,
-                                                                 directory->path(),
-                                                                 error) == false)
-                    {
-                        status->setText(error);
-                        return;
-                    }
-                    mask->PendingDirectory = directory;
-                    settings->setEnabled(false);
-                    captureProgress->show();
-                    cancelCapture->show();
-                    status->setText(QStringLiteral("Capturing both versions…"));
                 });
         connect(&inoutCaptureWindow,
                 &ReferenceCaptureWindow::CaptureFinished,
@@ -1408,21 +1426,23 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                  status,
                  captureProgress,
                  cancelCapture,
-                 updateInputs]() {
+                 runMeasurement]() {
                     const QSharedPointer<QTemporaryDir> directory = mask->PendingDirectory;
                     if (directory.isNull() == true)
                     {
                         return;
                     }
                     mask->PendingDirectory.clear();
+                    PowerRequest request = Move(mask->PendingRequest);
+                    mask->PendingRequest = {};
                     captureProgress->hide();
                     cancelCapture->hide();
-                    settings->setEnabled(true);
                     QString withMask;
                     QString withoutMask;
                     QString error;
                     if (inoutCaptureWindow.GetCompletedPowerCapturePair(withMask, withoutMask, error) == false)
                     {
+                        settings->setEnabled(true);
                         status->setText(error);
                         return;
                     }
@@ -1430,7 +1450,9 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                     const QSignalBlocker unmaskedSignals(open->GetField());
                     candidate->SetCapturedFile(withMask, directory);
                     open->SetCapturedFile(withoutMask, directory);
-                    updateInputs();
+                    request.Candidate = candidate->GetFile();
+                    request.Open = open->GetFile();
+                    runMeasurement(request);
                 });
     }
     const auto bindCapture = [this,
@@ -1439,7 +1461,7 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                               status,
                               captureProgress,
                               cancelCapture,
-                              updateInputs](PowerCaptureInput& inoutInput, const QString& runningText) {
+                              useExistingCaptures](PowerCaptureInput& inoutInput, const QString& runningText) {
         QPushButton* captureOrNull = inoutInput.GetCaptureButtonOrNull();
         LUDUS_REQUIRE(captureOrNull != nullptr);
         connect(captureOrNull,
@@ -1461,7 +1483,13 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         connect(&inoutCaptureWindow,
                 &ReferenceCaptureWindow::CaptureFinished,
                 this,
-                [&inoutCaptureWindow, &inoutInput, settings, status, captureProgress, cancelCapture, updateInputs]() {
+                [&inoutCaptureWindow,
+                 &inoutInput,
+                 settings,
+                 status,
+                 captureProgress,
+                 cancelCapture,
+                 useExistingCaptures]() {
                     if (inoutInput.HasPendingCapture() == false)
                     {
                         return;
@@ -1484,14 +1512,15 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                         status->setText(error);
                         return;
                     }
+                    const QSignalBlocker blocker(inoutInput.GetField());
                     inoutInput.SetCapturedFile(path, directory);
-                    updateInputs();
+                    useExistingCaptures();
                 });
     };
     bindCapture(*candidate, QStringLiteral("Capturing the scene with the mask…"));
     bindCapture(*open, QStringLiteral("Capturing the scene without the mask…"));
     updateInputs();
-    for (QLineEdit* field : {candidate->GetField(), open->GetField(), receiverZ, expected, fraction})
+    for (QLineEdit* field : {receiverZ, expected, fraction})
     {
         connect(field, &QLineEdit::textChanged, this, updateInputs);
     }
@@ -1505,7 +1534,9 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     connect(measure,
             &QPushButton::clicked,
             this,
-            [candidate,
+            [&inoutCaptureWindow,
+             mask,
+             candidate,
              open,
              expected,
              receiverZ,
@@ -1514,8 +1545,10 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
              channel,
              status,
              settings,
-             watcher,
+             captureProgress,
+             cancelCapture,
              updateInputs,
+             runMeasurement,
              model,
              maskRadius,
              receiverRadius,
@@ -1536,7 +1569,7 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                     updateInputs();
                     return;
                 }
-                const PowerRequest request
+                PowerRequest request
                 {
                     .Candidate = candidate->GetFile(),
                     .Open = open->GetFile(),
@@ -1556,10 +1589,33 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                         .EmittedWatts = emitted->value(),
                     },
                 };
-                updateInputs();
+                if (mask->ObjectId.isEmpty() == true)
+                {
+                    runMeasurement(request);
+                    return;
+                }
+                const QSharedPointer<QTemporaryDir> directory = QSharedPointer<QTemporaryDir>::create();
+                if (directory->isValid() == false)
+                {
+                    status->setText(
+                        QStringLiteral("Could not open temporary storage. Free disk space or load capture files."));
+                    return;
+                }
+                QString error;
+                if (inoutCaptureWindow.StartPowerCapturePair(mask->ObjectId,
+                                                             mask->WorldIdentity,
+                                                             directory->path(),
+                                                             error) == false)
+                {
+                    status->setText(error);
+                    return;
+                }
+                mask->PendingRequest = Move(request);
+                mask->PendingDirectory = directory;
                 settings->setEnabled(false);
-                status->setText(QStringLiteral("Measuring transmission…"));
-                watcher->setFuture(QtConcurrent::run([request]() { return ComputePower(request); }));
+                captureProgress->show();
+                cancelCapture->show();
+                status->setText(QStringLiteral("Capturing both versions…"));
             });
     scroll->setWidget(content);
 }

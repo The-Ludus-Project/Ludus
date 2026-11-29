@@ -1567,7 +1567,7 @@ TEST_CASE("Diffraction links back to capture and opens the bundled guide on dema
     REQUIRE(tutorialOrNull->isVisible() == true);
     QTextBrowser* guideOrNull = tutorialOrNull->findChild<QTextBrowser*>(QStringLiteral("referencePowerTutorialGuide"));
     REQUIRE(guideOrNull != nullptr);
-    CHECK(guideOrNull->toPlainText().contains(QStringLiteral("Capture both inputs")) == true);
+    CHECK(guideOrNull->toPlainText().contains(QStringLiteral("Capture and measure")) == true);
 }
 
 TEST_CASE("Receiver picking returns the nearest XY face's world Z", "[editor][reference-power]")
@@ -1713,7 +1713,7 @@ TEST_CASE("Diffraction picks the receiver and captures both inputs from the view
     CHECK(statusOrNull->text().contains(QStringLiteral("100.000% of unmasked light")) == true);
     preview.Stop();
 }
-TEST_CASE("Diffraction captures a picked mask pair without editing the World", "[editor][reference-power][gpu]")
+TEST_CASE("Diffraction measures from a picked mask and receiver in one action", "[editor][reference-power][gpu]")
 {
     const tests::ScopedViewportMode mode(QByteArrayLiteral("offscreen"));
     if (PreviewViewport::CanPresent() == false)
@@ -1764,7 +1764,8 @@ TEST_CASE("Diffraction captures a picked mask pair without editing the World", "
     REQUIRE(powerOrNull != nullptr);
     tabsOrNull->setCurrentWidget(powerOrNull);
     QPushButton* pickOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("pickReferencePowerMask"));
-    QPushButton* bothOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("captureBothPowerInputs"));
+    QPushButton* pickReceiverOrNull =
+        powerOrNull->findChild<QPushButton*>(QStringLiteral("pickReferencePowerReceiver"));
     QPushButton* cancelOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("cancelPowerCapture"));
     QPushButton* measureOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("measureReferencePower"));
     QLineEdit* maskNameOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerMaskName"));
@@ -1773,7 +1774,8 @@ TEST_CASE("Diffraction captures a picked mask pair without editing the World", "
     QLineEdit* receiverOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverZ"));
     QLabel* statusOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("referencePowerStatus"));
     REQUIRE(pickOrNull != nullptr);
-    REQUIRE(bothOrNull != nullptr);
+    REQUIRE(pickReceiverOrNull != nullptr);
+    CHECK(powerOrNull->findChild<QPushButton*>(QStringLiteral("captureBothPowerInputs")) == nullptr);
     REQUIRE(cancelOrNull != nullptr);
     REQUIRE(measureOrNull != nullptr);
     REQUIRE(maskNameOrNull != nullptr);
@@ -1793,31 +1795,41 @@ TEST_CASE("Diffraction captures a picked mask pair without editing the World", "
     centreOrNull->setChecked(true);
     window.show();
 
-    CHECK(bothOrNull->isEnabled() == false);
+    CHECK(measureOrNull->isEnabled() == false);
     pickOrNull->click();
     REQUIRE(window.isVisible() == false);
     QTest::keyClick(&viewport, Qt::Key_Escape);
     CHECK(window.isVisible() == true);
-    CHECK(bothOrNull->isEnabled() == false);
+    CHECK(measureOrNull->isEnabled() == false);
 
+    const QString previous = QStringLiteral("previous-mask.lurgcap");
+    maskedOrNull->setText(previous);
     const QRect image = surfaceOrNull->rect();
     const QPoint maskPixel(image.width() * 3 / 4, image.center().y());
     pickOrNull->click();
     QTest::mouseClick(&viewport, Qt::LeftButton, Qt::NoModifier, surfaceOrNull->mapTo(&viewport, maskPixel));
     REQUIRE(window.isVisible() == true);
     CHECK(maskNameOrNull->text() == blocker.Name);
-    REQUIRE(bothOrNull->isEnabled() == true);
+    CHECK(measureOrNull->isEnabled() == false);
 
-    const QString previous = QStringLiteral("previous-mask.lurgcap");
-    maskedOrNull->setText(previous);
-    bothOrNull->click();
+    pickReceiverOrNull->click();
+    REQUIRE(window.isVisible() == false);
+    const QPoint receiverPixel(image.width() / 4, image.center().y());
+    QTest::mouseClick(&viewport, Qt::LeftButton, Qt::NoModifier, surfaceOrNull->mapTo(&viewport, receiverPixel));
+    REQUIRE(window.isVisible() == true);
+    CHECK(receiverOrNull->text() == QStringLiteral("-1.25"));
+    CHECK(maskNameOrNull->text() == blocker.Name);
+    REQUIRE(measureOrNull->isEnabled() == true);
+
+    measureOrNull->click();
     REQUIRE(cancelOrNull->isVisible() == true);
     cancelOrNull->click();
     CHECK(maskedOrNull->text() == previous);
     CHECK(unmaskedOrNull->text().isEmpty() == true);
 
     QSignalSpy finished(&window, &ReferenceCaptureWindow::CaptureFinished);
-    bothOrNull->click();
+    REQUIRE(measureOrNull->isEnabled() == true);
+    measureOrNull->click();
     REQUIRE(cancelOrNull->isVisible() == true);
     preview.Navigate(-1, {0, 0}, 1, false);
     preview.SetAxisView(EditorAxisView::Right);
@@ -1830,12 +1842,29 @@ TEST_CASE("Diffraction captures a picked mask pair without editing the World", "
     CHECK(preview.Scene().Objects.size() == 2);
     CHECK(preview.Scene().Objects[1].Id == blocker.Id);
     CHECK(preview.Scene().Definition.Get() == scene.Definition.Get());
-    receiverOrNull->setText(QStringLiteral("-1.25"));
-    REQUIRE(measureOrNull->isEnabled() == true);
-    measureOrNull->click();
     REQUIRE(
         QTest::qWaitFor([measureOrNull]() { return measureOrNull->isEnabled(); }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
     INFO(statusOrNull->text().toStdString());
+    CHECK(statusOrNull->text().contains(QStringLiteral("50.000% of unmasked light")) == true);
+    QString withMask;
+    QString withoutMask;
+    QString error;
+    REQUIRE(window.GetCompletedPowerCapturePair(withMask, withoutMask, error) == true);
+    QTemporaryDir imported;
+    REQUIRE(imported.isValid() == true);
+    const QString importedWithMask = imported.filePath(QStringLiteral("with-mask.luhdr"));
+    const QString importedWithoutMask = imported.filePath(QStringLiteral("without-mask.luhdr"));
+    REQUIRE(QFile::copy(withMask, importedWithMask) == true);
+    REQUIRE(QFile::copy(withoutMask, importedWithoutMask) == true);
+    maskedOrNull->setText(importedWithMask);
+    unmaskedOrNull->setText(importedWithoutMask);
+    CHECK(maskNameOrNull->text().isEmpty() == true);
+    REQUIRE(measureOrNull->isEnabled() == true);
+    measureOrNull->click();
+    CHECK(cancelOrNull->isVisible() == false);
+    REQUIRE(
+        QTest::qWaitFor([measureOrNull]() { return measureOrNull->isEnabled(); }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    CHECK(finished.count() == 1);
     CHECK(statusOrNull->text().contains(QStringLiteral("50.000% of unmasked light")) == true);
     preview.Stop();
 }

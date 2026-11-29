@@ -3,32 +3,33 @@
 Use the native Ludus Editor to measure the share of light that passes through a
 mask, such as a screen with a slit.
 
-## Capture both inputs
+## Capture and measure
 
 1. In the World viewport, frame a flat, matte surface that catches the light.
    It must have a constant world Z and fill the image. Open
    **Reference… → Diffraction power**.
-2. Click **Pick mask** and select the mesh object that blocks the light, such
-   as a screen with a slit.
-3. Click **Capture both**. Ludus uses one frozen camera, scene and render
-   configuration. It omits the selected mesh only from the second capture.
-   The World stays as it was.
+2. Click **Pick mask** and select the light-blocking object, such as a screen
+   with a slit.
+3. Click **Pick in viewport** beside **Receiver Z (m)** and select the
+   receiving surface. You can also enter its world Z in metres. Escape
+   cancels a pick.
+4. Click **Measure transmission**. Ludus captures both versions with one
+   frozen camera, scene and render configuration. It omits the selected mesh
+   from the second capture, leaves the World intact, and measures the result.
+
+## Use existing captures
 
 **Load file…** accepts a completed `.luhdr` or `.lurgcap` capture for either row.
-For a manually prepared pair, **Optional settings → Capture inputs separately**
-reveals the individual capture buttons. Keep the camera, light, receiver and
-render settings fixed and remove only the mask for the second capture.
+Load a matching pair, pick the receiving surface, and click **Measure
+transmission**. For a manually prepared pair, **Optional settings → Capture
+inputs separately** reveals the individual capture buttons. Keep the camera,
+light, receiver and render settings fixed and remove only the mask for the
+second capture.
+
 **Capture settings** opens the source, output, and sample settings. Captures
 made here stay in this window for the session. Use **Capture images → Save…**
-to keep the most recent capture as a file.
-
-## Measure transmission
-
-Choose **Pick in viewport** and click the receiving surface used in both
-renders. Ludus fills **Receiver Z (m)**. Press Escape to keep the previous
-value, or enter its world Z in metres directly. Select **Measure transmission**.
-Ludus uses the receiver position to account for the area on the surface covered
-by each pixel.
+to keep the most recent capture as a file. Ludus uses the receiver position to
+account for the area on the surface covered by each pixel.
 
 A result of 50% means the masked render measured half the unmasked render's
 light on that surface. The default measurement sums the three linear RGB
