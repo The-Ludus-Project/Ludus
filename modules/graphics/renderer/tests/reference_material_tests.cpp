@@ -454,8 +454,20 @@ constexpr StaticArray<float32, format::MATERIAL_RGB_CHANNELS> GOLD_K{{3.983F, 2.
 /// Extinction of a white conductor: its Fresnel reflectance stays within 2e-5 of one at every angle, inside a coat of
 /// index 1.5 too, so the furnace measures only the layer's own losses.
 constexpr float32 WHITE_EXTINCTION = 1000;
-rr::ReferenceBsdf MakeCoatedConductor(float32 coatAlpha, float32 conductorAlpha, float32 coatEta, float32 thickness)
+/// The coat and conductor controls of a test layer, named so call sites cannot swap them.
+struct CoatedConductorLayer final
 {
+    float32 CoatAlpha = 0;
+    float32 ConductorAlpha = 0;
+    float32 CoatEta = format::DEFAULT_COATING_ETA;
+    float32 Thickness = 0;
+};
+rr::ReferenceBsdf MakeCoatedConductor(const CoatedConductorLayer& layer)
+{
+    const float32 coatAlpha = layer.CoatAlpha;
+    const float32 conductorAlpha = layer.ConductorAlpha;
+    const float32 coatEta = layer.CoatEta;
+    const float32 thickness = layer.Thickness;
     rr::ReferenceBsdf coated;
     coated.BaseColor = {}; // The reference layer reads only its scattering fields.
     coated.Scattering.Model = format::MaterialModel::CoatedConductor;
@@ -535,7 +547,8 @@ TEST_CASE("A coated conductor with an index-matched coat is the bare conductor a
             for (const float32 thickness : {0.0F, 0.2F})
             {
                 CAPTURE(conductorAlpha, coatAlpha, thickness);
-                const rr::ReferenceBsdf coated = MakeCoatedConductor(coatAlpha, conductorAlpha, 1, thickness);
+                const rr::ReferenceBsdf coated = MakeCoatedConductor(
+                    { .CoatAlpha = coatAlpha, .ConductorAlpha = conductorAlpha, .CoatEta = 1, .Thickness = thickness });
                 const rr::ReferenceBsdf conductor = MakeBareConductor(coated);
                 for (const DirectionPair& pair : PAIRS)
                 {
@@ -565,7 +578,8 @@ TEST_CASE("A coated conductor with an index-matched coat is the bare conductor a
     for (const float32 viewCosine : {1.0F, 0.3F, 0.05F})
     {
         CAPTURE(viewCosine);
-        const rr::ReferenceBsdf coated = MakeCoatedConductor(0.2F, 0.4F, 1, 0);
+        const rr::ReferenceBsdf coated =
+            MakeCoatedConductor({ .CoatAlpha = 0.2F, .ConductorAlpha = 0.4F, .CoatEta = 1, .Thickness = 0 });
         const rr::ReferenceBsdf conductor = MakeBareConductor(coated);
         const math::Vector3 viewWorld = MakeDirection(viewCosine, 0);
         float64 layeredEnergy = 0;
@@ -644,7 +658,13 @@ TEST_CASE("A coated white conductor keeps its directional albedo at most one, by
         for (const float32 viewCosine : {1.0F, 0.5F, 0.1F})
         {
             CAPTURE(roughness.Coat, roughness.Conductor, viewCosine);
-            rr::ReferenceBsdf coated = MakeCoatedConductor(roughness.Coat, roughness.Conductor, 1.5F, 0);
+            rr::ReferenceBsdf coated = MakeCoatedConductor(
+            {
+                .CoatAlpha = roughness.Coat,
+                .ConductorAlpha = roughness.Conductor,
+                .CoatEta = 1.5F,
+                .Thickness = 0,
+            });
             coated.Scattering.Eta = {{1, 1, 1}};
             coated.Scattering.K = {{WHITE_EXTINCTION, WHITE_EXTINCTION, WHITE_EXTINCTION}};
             const math::Vector3 viewWorld = MakeDirection(viewCosine, 0);
@@ -726,8 +746,13 @@ TEST_CASE("A coated coloured conductor is reciprocal across grazing angles and r
                 reciprocity.ViewCosine,
                 reciprocity.LightCosine,
                 reciprocity.Azimuth);
-        const rr::ReferenceBsdf coated =
-            MakeCoatedConductor(reciprocity.CoatAlpha, reciprocity.ConductorAlpha, 1.5F, 0.01F);
+        const rr::ReferenceBsdf coated = MakeCoatedConductor(
+        {
+            .CoatAlpha = reciprocity.CoatAlpha,
+            .ConductorAlpha = reciprocity.ConductorAlpha,
+            .CoatEta = 1.5F,
+            .Thickness = 0.01F,
+        });
         const math::Vector3 viewWorld = MakeDirection(reciprocity.ViewCosine, 0);
         const math::Vector3 lightWorld = MakeDirection(reciprocity.LightCosine, reciprocity.Azimuth);
         StaticArray<Moments, format::MATERIAL_RGB_CHANNELS> forward{};
@@ -764,7 +789,8 @@ TEST_CASE("A coated coloured conductor is reciprocal across grazing angles and r
         }
     }
     // Invalid coats are rejected before evaluation and preserve the output.
-    rr::ReferenceBsdf invalid = MakeCoatedConductor(0.3F, 0.5F, 1.5F, 0.01F);
+    rr::ReferenceBsdf invalid =
+        MakeCoatedConductor({ .CoatAlpha = 0.3F, .ConductorAlpha = 0.5F, .CoatEta = 1.5F, .Thickness = 0.01F });
     rr::ReferenceBsdfEvaluation preserved{{1, 2, 3}, 4};
     invalid.Scattering.AlphaU = format::LUDUS_COATING_MIN_ALPHA * 0.5F;
     CHECK(rr::EvaluateReferenceBsdf(invalid, normalWorld, normalWorld, normalWorld, preserved) ==
