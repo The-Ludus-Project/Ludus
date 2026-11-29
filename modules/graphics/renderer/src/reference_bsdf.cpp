@@ -2,6 +2,7 @@
 
 #include "internal/ggx_albedo_table.h"
 #include "internal/reference_coating.h"
+#include "internal/reference_conductor.h"
 #include "internal/reference_dielectric.h"
 
 #include <ludus/content/scene_format/luscn.h>
@@ -34,6 +35,34 @@ namespace ludus::graphics::renderer
 using namespace foundation;
 namespace math = foundation::math;
 namespace format = content::scene_format;
+namespace internal
+{
+// Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, Physically Based Rendering,
+// 4th ed., section 9.3, https://pbr-book.org/4ed/Reflection_Models/Specular_Reflection_and_Transmission:
+// evaluate unpolarized complex-IOR Fresnel; RGB optical constants remain a declared proxy.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): incident cosine and optical constants of the Fresnel equation.
+float32 ComputeReferenceConductorFresnel(float32 cosine, float32 eta, float32 extinction) noexcept
+{
+    if (eta == 1 && extinction == 0)
+    {
+        return 0;
+    }
+    const float32 cosineSquared = cosine * cosine;
+    const float32 sineSquared = 1 - cosineSquared;
+    const float32 etaSquared = eta * eta;
+    const float32 extinctionSquared = extinction * extinction;
+    const float32 difference = etaSquared - extinctionSquared - sineSquared;
+    const float32 magnitude = math::Sqrt(difference * difference + 4 * etaSquared * extinctionSquared);
+    const float32 realPart = math::Sqrt(math::Max(0.0F, (magnitude + difference) * 0.5F));
+    const float32 first = magnitude + cosineSquared;
+    const float32 second = 2 * cosine * realPart;
+    const float32 perpendicular = (first - second) / (first + second);
+    const float32 third = cosineSquared * magnitude + sineSquared * sineSquared;
+    const float32 fourth = second * sineSquared;
+    const float32 parallel = perpendicular * (third - fourth) / (third + fourth);
+    return (perpendicular + parallel) * 0.5F;
+}
+} // namespace internal
 namespace
 {
 bool Unit(math::Vector3 v) noexcept
@@ -96,31 +125,6 @@ float32 SpecularProbability(const ReferenceBsdf& b) noexcept
     }
     return b.Scattering.Model == format::MaterialModel::Conductor || b.Metallic == 1 ? 1.0F : 0.5F;
 }
-// Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, Physically Based Rendering,
-// 4th ed., section 9.3, https://pbr-book.org/4ed/Reflection_Models/Specular_Reflection_and_Transmission:
-// evaluate unpolarized complex-IOR Fresnel; RGB optical constants remain a declared proxy.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): incident cosine and optical constants of the Fresnel equation.
-float32 ComputeConductorFresnel(float32 cosine, float32 eta, float32 extinction) noexcept
-{
-    if (eta == 1 && extinction == 0)
-    {
-        return 0;
-    }
-    const float32 cosineSquared = cosine * cosine;
-    const float32 sineSquared = 1 - cosineSquared;
-    const float32 etaSquared = eta * eta;
-    const float32 extinctionSquared = extinction * extinction;
-    const float32 difference = etaSquared - extinctionSquared - sineSquared;
-    const float32 magnitude = math::Sqrt(difference * difference + 4 * etaSquared * extinctionSquared);
-    const float32 realPart = math::Sqrt(math::Max(0.0F, (magnitude + difference) * 0.5F));
-    const float32 first = magnitude + cosineSquared;
-    const float32 second = 2 * cosine * realPart;
-    const float32 perpendicular = (first - second) / (first + second);
-    const float32 third = cosineSquared * magnitude + sineSquared * sineSquared;
-    const float32 fourth = second * sineSquared;
-    const float32 parallel = perpendicular * (third - fourth) / (third + fourth);
-    return (perpendicular + parallel) * 0.5F;
-}
 float32 GetMicrofacetAlpha(const ReferenceBsdf& bsdf) noexcept
 {
     return format::HasRoughConductorLobe(bsdf.Scattering.Model) == true ? bsdf.Scattering.AlphaU
@@ -147,9 +151,10 @@ static_assert(FRESNEL_AVERAGE_INTERVALS % 2 == 0, "composite Simpson needs an ev
     {
         const float32 cosine = float32(node) * step;
         const float32 weight = node == FRESNEL_AVERAGE_INTERVALS ? 1 : (node % 2 == 1 ? SIMPSON_ODD_WEIGHT : 2);
-        const math::Vector3 fresnel = {ComputeConductorFresnel(cosine, b.Scattering.Eta[0], b.Scattering.K[0]),
-                                       ComputeConductorFresnel(cosine, b.Scattering.Eta[1], b.Scattering.K[1]),
-                                       ComputeConductorFresnel(cosine, b.Scattering.Eta[2], b.Scattering.K[2])};
+        const math::Vector3 fresnel = {
+            internal::ComputeReferenceConductorFresnel(cosine, b.Scattering.Eta[0], b.Scattering.K[0]),
+            internal::ComputeReferenceConductorFresnel(cosine, b.Scattering.Eta[1], b.Scattering.K[1]),
+            internal::ComputeReferenceConductorFresnel(cosine, b.Scattering.Eta[2], b.Scattering.K[2])};
         sum = sum + fresnel * (weight * 2 * cosine);
     }
     return sum * (step / SIMPSON_DIVISOR);
@@ -426,9 +431,9 @@ struct ProgramMixture final
         const math::Vector3 halfWorld = Normalized(v + l);
         const float32 vh = math::Clamp(math::Dot(v, halfWorld), 0.0F, 1.0F);
         const GgxReflection ggx = EvaluateGgxReflection(roughness * roughness, nv, nl, n, halfWorld);
-        const math::Vector3 fresnel = {ComputeConductorFresnel(vh, lobe.Eta[0], lobe.K[0]),
-                                       ComputeConductorFresnel(vh, lobe.Eta[1], lobe.K[1]),
-                                       ComputeConductorFresnel(vh, lobe.Eta[2], lobe.K[2])};
+        const math::Vector3 fresnel = {internal::ComputeReferenceConductorFresnel(vh, lobe.Eta[0], lobe.K[0]),
+                                       internal::ComputeReferenceConductorFresnel(vh, lobe.Eta[1], lobe.K[1]),
+                                       internal::ComputeReferenceConductorFresnel(vh, lobe.Eta[2], lobe.K[2])};
         return {fresnel * (ggx.Distribution * ggx.Visibility), ggx.Pdf};
     }
     const float32 exponent = (1 - roughness) * lobe.Power;
@@ -551,9 +556,9 @@ ReferenceBsdfEvaluation Evaluate(const ReferenceBsdf& b, math::Vector3 n, math::
     math::Vector3 fresnel = f0 + (math::Vector3{1, 1, 1} - f0) * (square * square * oneMinus);
     if (format::HasRoughConductorLobe(b.Scattering.Model) == true)
     {
-        fresnel = {ComputeConductorFresnel(vh, b.Scattering.Eta[0], b.Scattering.K[0]),
-                   ComputeConductorFresnel(vh, b.Scattering.Eta[1], b.Scattering.K[1]),
-                   ComputeConductorFresnel(vh, b.Scattering.Eta[2], b.Scattering.K[2])};
+        fresnel = {internal::ComputeReferenceConductorFresnel(vh, b.Scattering.Eta[0], b.Scattering.K[0]),
+                   internal::ComputeReferenceConductorFresnel(vh, b.Scattering.Eta[1], b.Scattering.K[1]),
+                   internal::ComputeReferenceConductorFresnel(vh, b.Scattering.Eta[2], b.Scattering.K[2])};
     }
     const float32 specularPdf = ggx.Pdf;
     const float32 probability = SpecularProbability(b);
@@ -586,13 +591,12 @@ rhi::RasterStatus EvaluateReferenceBsdf(const ReferenceBsdf& b,
                                         ReferenceBsdfRandomContext random) noexcept
 {
     if (Valid(b) == false || Unit(normal) == false || Unit(view) == false || Unit(light) == false ||
-        (b.Scattering.Model == format::MaterialModel::CoatedDiffuse &&
-         internal::IsCoatingRandomContextValid(random) == false))
+        (format::IsCoatedModel(b.Scattering.Model) == true && internal::IsCoatingRandomContextValid(random) == false))
     {
         return rhi::RasterStatus::InvalidDescription;
     }
-    const ReferenceBsdfEvaluation result = b.Scattering.Model == format::MaterialModel::CoatedDiffuse
-                                               ? internal::EvaluateCoatedDiffuse(b, normal, view, light, random)
+    const ReferenceBsdfEvaluation result = format::IsCoatedModel(b.Scattering.Model) == true
+                                               ? internal::EvaluateCoating(b, normal, view, light, random)
                                                : Evaluate(b, normal, view, light);
     if (math::IsFinite(result.Value) == false || math::IsFinite(result.Pdf) == false || result.Pdf < 0)
     {
@@ -610,14 +614,13 @@ rhi::RasterStatus SampleReferenceBsdf(const ReferenceBsdf& b,
 {
     if (Valid(b) == false || Unit(normal) == false || Unit(view) == false || math::IsFinite(sample) == false ||
         sample.X < 0 || sample.X >= 1 || sample.Y < 0 || sample.Y >= 1 || sample.Z < 0 || sample.Z >= 1 ||
-        (b.Scattering.Model == format::MaterialModel::CoatedDiffuse &&
-         internal::IsCoatingRandomContextValid(random) == false))
+        (format::IsCoatedModel(b.Scattering.Model) == true && internal::IsCoatingRandomContextValid(random) == false))
     {
         return rhi::RasterStatus::InvalidDescription;
     }
-    if (b.Scattering.Model == format::MaterialModel::CoatedDiffuse)
+    if (format::IsCoatedModel(b.Scattering.Model) == true)
     {
-        const ReferenceBsdfSample result = internal::SampleCoatedDiffuse(b, normal, view, sample, random);
+        const ReferenceBsdfSample result = internal::SampleCoating(b, normal, view, sample, random);
         if (math::IsFinite(result.Weight) == false || math::IsFinite(result.MisPdf) == false || result.MisPdf < 0 ||
             math::IsFinite(result.Evaluation.Value) == false)
         {

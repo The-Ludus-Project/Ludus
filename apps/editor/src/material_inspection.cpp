@@ -133,6 +133,8 @@ QString GetModelName(format::MaterialModel model)
             return QStringLiteral("Hair card");
         case format::MaterialModel::Skin:
             return QStringLiteral("Skin");
+        case format::MaterialModel::CoatedConductor:
+            return QStringLiteral("Coated conductor");
     }
     return QStringLiteral("Unknown (%1)").arg(static_cast<uint32>(model));
 }
@@ -499,6 +501,18 @@ bool DescribeSceneObjectMaterial(const RenderScene& scene,
         rows.append({QStringLiteral("Coating GGX α (U, V)"),
                      QStringLiteral("%1, %2").arg(FormatScalar(scattering.AlphaU), FormatScalar(scattering.AlphaV)),
                      true});
+    }
+    else if (scattering.Model == format::MaterialModel::CoatedConductor)
+    {
+        // Read-only: World authors coated diffuse slots, not yet coated conductors.
+        rows.append({QStringLiteral("Coating IOR"), FormatScalar(scattering.CoatingEta)});
+        rows.append({QStringLiteral("Coating thickness"), FormatScalar(scattering.CoatingThickness)});
+        rows.append({QStringLiteral("Coating GGX α"), FormatScalar(scattering.AlphaU)});
+        MaterialPropertyRow index{QStringLiteral("Conductor IOR η (RGB)"), FormatRgb(scattering.Eta)};
+        index.Detail = QStringLiteral("Complex index outside the coat; the layer divides it by the coating IOR");
+        rows.append(index);
+        rows.append({QStringLiteral("Conductor extinction k (RGB)"), FormatRgb(scattering.K)});
+        rows.append({QStringLiteral("Conductor GGX α"), FormatScalar(scattering.AlphaV)});
     }
     else if (scattering.Model == format::MaterialModel::Dielectric ||
              scattering.Model == format::MaterialModel::ThinDielectric)

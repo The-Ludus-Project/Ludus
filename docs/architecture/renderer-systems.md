@@ -1965,9 +1965,9 @@ the authored coat response while the author changes camera or lighting. A
 profile that cannot consume a material capability gives the author an explicit
 diagnostic or a named fallback, the same capability contract the Editor uses.
 
-The conductor layer (metallic paint) extends this fixture after
-[#1376](https://github.com/The-Ludus-Project/Ludus/issues/1376) qualifies the
-dielectric coating over a conductor substrate.
+The [coated conductor layer](#coated-conductor-layer) qualifies the dielectric
+coating over a conductor substrate for metallic paint. Extending this fixture to
+it needs scene-source and World authoring of that model.
 
 ### Implementation gates
 
@@ -2013,8 +2013,11 @@ dielectric coating over a conductor substrate.
    base colour the substrate, typed coat alpha, IOR and thickness the coat),
    edited through the Material document's shared instance, per-slot override,
    undo, redo, save and reopen, with the internal-walk profile diagnostic. The
-   metallic-paint conductor layer extends the fixture after
-   [#1376](https://github.com/The-Ludus-Project/Ludus/issues/1376).
+   [coated conductor layer](#coated-conductor-layer) qualifies metallic paint, a
+   rough dielectric coat over a rough conductor, with paired CPU and GPU
+   reference implementations. The general graph draws it with unchanged source,
+   and the restricted graph rejects its internal walk before tracing. Authoring
+   it from scene sources and World remains open.
 
 ### Hair and skin rendering
 
@@ -3505,8 +3508,9 @@ out/build/macos-clang-debug/modules/graphics/renderer/ludus_reference_benchmark 
 In place of a scene directory, `cornell:ARRANGEMENT[:TILES]` generates the
 Cornell tile room of the
 [hit-shading measurements](#measured-hit-shading-cost-and-decision). The
-arrangements are `single`, `striped`, `interleaved`, `shuffled` and `only-0` to
-`only-4`, and TILES is 5 or 10. `LUDUS_REFERENCE_BENCHMARK_KERNELS` names GPU
+arrangements are `single`, `striped`, `interleaved`, `shuffled`, `only-0` to
+`only-4` and `paint`, and TILES is 5 or 10. `paint` puts the
+[coated conductor](#coated-conductor-layer) on every wall. `LUDUS_REFERENCE_BENCHMARK_KERNELS` names GPU
 transport kernels to compare in one process: `reference`, `repeat-closest`,
 `repeat-visibility`, `permuted`, `optical` and `slang`, separated by commas. `optical`
 traces geometric captures with `renderer_reference_optical`, so
@@ -5645,16 +5649,21 @@ layer model to a rough isotropic top interface, opaque diffuse base and zero
 medium scattering, using RGB channels and Ludus Philox streams. The Apache-2.0
 license is retained in `third_party/pbrt/LICENSE.txt` and installed with the SDK.
 
+Evaluation weighs its exit connections by densities of the same internal
+direction, a departure from pbrt-v4 that removes a bias in its value. See
+[exit connection weights](#coated-conductor-layer).
+
 Validation includes independent black-base Fresnel and no-IOR-contrast absorption
 limits, internal-path replay, output preservation, source-parameter round trips,
 PBRT BSDF/continuation measurements, and matched raw CPU/GPU captures containing
 textured coatings at both staircase2 alpha values. Full scene geometry/traversal
 parity, spectral textures and texture footprint filtering remain separate limits.
 The frozen PBRT fixture uses 131072 samples per alpha/reflectance pair; the Ludus
-regression uses 32768 independent samples and accepts each BSDF, continuation and
+regression uses 32768 independent samples and accepts each continuation and
 MIS-density mean within six combined standard errors plus an absolute `1e-5`
-rounding allowance. It also checks accepted-sample probability, mean reciprocity
-and energy no greater than one within sampling error. The mixed textured scene
+rounding allowance. Each BSDF value mean stays within 2.5% of pbrt-v4's, whose
+exit connection weights bias it. It also checks accepted-sample probability, mean
+reciprocity and energy no greater than one within sampling error. The mixed textured scene
 retains the existing raw linear CPU/GPU RMS tolerance of `1e-3`.
 
 The independent measurement harness uses PBRT's own build/toolchain outside the
@@ -5671,6 +5680,161 @@ mean; divide by the total sample count. Record each mean and its standard error
 `sqrt((mean(square)-square(mean))/count)`, plus the accepted-sample fraction.
 CPU/GPU branch replay is checked separately from agreement of independent sample
 means; numerical/statistical acceptance never uses tone mapping or denoising.
+
+### Coated conductor layer
+
+`MaterialModel::CoatedConductor` (tag 13, LUSCN v15) is opaque metallic paint: one
+ordered layer of a rough dielectric coat over an opaque rough conductor, with a
+non-scattering absorbing medium between them. Thanks to Michał Drobot,
+[*Practical Multilayered Materials in Call of Duty: Infinite Warfare*](https://blog.selfshadow.com/publications/s2017-shading-course/drobot/s2017_pbs_multilayered.pdf#page=39),
+SIGGRAPH 2017 Physically Based Shading course, slides 39 and 45–48, for metallic
+paint as a coat over a conductor. The layer reuses the
+[coated-diffuse walk](#non-scattering-coated-diffuse-reference) with the conductor
+of [typed reference materials](#typed-diffuse-and-conductor-reference-materials)
+as its substrate. It is pbrt-v4's `CoatedConductorBxDF`
+(`LayeredBxDF<DielectricBxDF, ConductorBxDF, true>`) with zero medium albedo, at
+revision `b0bdf461ba5dd6504b70ebf0932acc0fe7aa744f`.
+
+**Parameters.** The record stores the coat in the coated-diffuse fields and the
+conductor in the conductor fields:
+
+| Field | Meaning |
+| --- | --- |
+| `AlphaU` | Isotropic GGX alpha of the coat, at least `LUDUS_COATING_MIN_ALPHA` (0.001). |
+| `CoatingEta` | Real index of the coat, at least 1. |
+| `CoatingThickness` | Optical thickness of the medium, as for the coated diffuse. |
+| `AlphaV` | Isotropic GGX alpha of the conductor, in [`MIN_MATERIAL_ALPHA`, 1]. |
+| `Eta`, `K` | Complex index of the conductor relative to the outside, as an RGB proxy. |
+
+Inside the layer the conductor lies beneath the coat, so the evaluator divides its
+index by the coat index, as pbrt-v4's `CoatedConductorMaterial` does. The base
+colour, metallic and roughness fields are the raster approximation; reference
+evaluators read only the scattering fields.
+
+**Integral.** For outgoing and incident directions $\omega_o$ and $\omega_i$
+above the shading normal, the layer's value is pbrt-v4's layered BSDF $f(\omega_o,
+\omega_i)$. A random walk estimates it: coat reflection, plus paths that transmit
+through the coat, alternate between the conductor and the underside of the coat,
+and transmit out. Each crossing of the medium multiplies by
+$\exp(-\tau/|\cos\theta|)$. The walk has the coated diffuse's ten-event limit and
+roulette after event three, and it does not consume scene path depth. Both
+interfaces are single-scattering GGX under every `ReferenceMaterialProfile`;
+the multiple-scattering compensation lobe is not applied inside the layer. The
+layer reflects only: it declares no transmission or delta event.
+
+- **Continuation weight.** `SampleReferenceBsdf` samples the coat. A transmitted
+  proposal walks the layer by sampling the conductor's visible normals and the
+  coat's reflection and transmission, until the walk exits. `Weight` is the product
+  of $f|\cos|/p$ along that internal path. `HasProportionalPdf` is set, so
+  `Evaluation.Pdf` must not drive external MIS.
+- **MIS density.** `MisPdf` and `EvaluateReferenceBsdf`'s density are the coated
+  diffuse's estimate: $0.9\,(p_r + \hat p_{TRT}) + 0.1/(4\pi)$. Here $p_r$ is
+  the coat's reflection density. $\hat p_{TRT}$ is pbrt-v4's MIS-weighted estimate
+  of the transmit-reflect-transmit density, with the conductor's visible-normal
+  density in place of the cosine density. Evaluation, density and continuation use
+  the distinct random domains of `coated_diffuse_layout.h`.
+- **Exit connection weights.** Evaluation reaches the coat's exit from the
+  substrate in two ways: through the presampled exit proposal, and by sampling
+  the substrate and evaluating the exit. pbrt-v4 weighs the first by densities of
+  the internal direction and the second by `exitInterface.PDF(-w, wi)`, the
+  density of the *outside* direction. Those weights need not sum to one, so its
+  value is biased and not reciprocal: at a light cosine of 0.08 the forward and
+  reverse values differed by 3% for a coated diffuse and by 8% for a coated
+  conductor, unchanged at a hundred internal events. Ludus weighs the second
+  strategy by the exit proposal's density of the same internal direction, for
+  both substrates. The two values then agree within sampling error, and the
+  evaluated albedo agrees with the sampled one. The sampler and the MIS density
+  estimate keep pbrt-v4's form. Coated-diffuse values move by up to 1.7% from
+  pbrt-v4's measurements in the oracle fixture.
+- **Index-matched limit.** A coat of index 1 neither reflects nor refracts. The
+  layer is then the bare conductor times
+  $\exp(-\tau/\cos\theta_o - \tau/\cos\theta_i)$, evaluated in closed form
+  with the conductor's exact proposal density instead of the walk.
+- **Admission.** The model offers continuous reflection and an internal walk
+  (`IsCoatedModel`, the same capabilities as the coated diffuse). Graphs that
+  request the fixed-dimension reflection requirement reject it before they trace:
+  Rao-Blackwellized Metropolis fails with `FixedDimensionMaterial`. Guided ReSTIR
+  FG+ and One More Vertex NEE reject coated materials as primary materials. The
+  general graphs reach the layer through the scene interface's coating-aware
+  `EvaluateStandardBsdf` and `SampleStandardBsdfTransport`. Scene kernel ABI 20
+  adds the model; rebuild ray graph shader packages. The Steinberg
+  physical-optics graph uses the record's metallic-roughness approximation.
+
+The CPU oracle (`reference_coating.cpp`) and the GPU reference kernels
+(`coated_diffuse.slang`, used by the LUSL kernel and its Slang oracle and by the
+scene interface) share the walk. Each substrate operation has the same arithmetic
+in both languages. The coated diffuse's operations are unchanged.
+
+The tests check these properties:
+
+- **Index-matched limit.** At coat index 1, thickness 0 and 0.2, coat alphas 0.001
+  and 0.5 and conductor alphas 0.05, 0.3 and 0.8, the value and density equal the
+  bare gold conductor's times the absorption, within a relative `1e-4`. The pairs
+  are normal, mirror-adjacent, off-specular and grazing (cosine 0.05 and 0.1). A
+  stratified 96×96 continuation sweep has the conductor's sampled albedo and null
+  mass within `5e-3`.
+- **White furnace.** A coat of index 1.5 over a white conductor (extinction 1000)
+  keeps both its sampled and its evaluated directional albedo at most one within
+  six standard errors. The cases are five coat and conductor alpha pairs from
+  0.001 to 0.6 and view cosines 1, 0.5 and 0.1, with 32,768 samples each. The
+  evaluated albedo at cosine-distributed light directions agrees with the sampled
+  albedo within `0.01`, the truncation difference of the two estimators, plus six
+  combined standard errors. Near-smooth interfaces (alphas 0.001) reflect at
+  least 0.999 at view cosines of 0.5 and above.
+- **Reciprocity.** A gold conductor under the coat gives $f(\omega_o,\omega_i)$
+  and $f(\omega_i,\omega_o)$ means that agree per channel within six combined
+  standard errors plus a relative `1e-5`. Each of seven direction pairs, from
+  grazing cosine 0.05 to near normal, uses 32,768 samples. Gold stays red over
+  blue near normal incidence.
+- **CPU/GPU parity.** The typed-material reference parity case adds metallic
+  paint on the sphere, the wall and the textured, masked quad. The quad has coat
+  index 1.33 and thickness 0.03. Raw linear CPU and GPU radiance meets the same
+  bounds as the other typed materials: RMS at most `1e-3` and a per-pixel mean
+  difference at most `1e-3`.
+- **Graphs.** Wave Tracing renders an index-matched coated conductor equal to the
+  bare conductor control in its geometric-optics export, within a relative `1e-3`,
+  and a coat of index 1.5 stays finite and positive. Rao-Blackwellized Metropolis
+  rejects the layer with the fixed-dimension material reason.
+
+The furnace albedos measure the layer's single-scattering GGX loss, not a
+defect. A bare white conductor of alpha 0.6 reflects 0.59 at normal view, as an
+independent integration confirms, and the layer at coat index 1 reflects the
+same. At grazing view, light leaves the coat near its critical angle, where
+single-scattering microfacet transmission sends tilted-facet refractions below
+the surface. A near-smooth layer (coat alpha 0.001) then reflects 0.915 at view
+cosine 0.1. The ten-event walk accounts for 2.6% of that loss, and the loss
+grows with the coat alpha: 0.835 at alpha 0.01.
+
+No pbrt-v4 build ran for this layer. The shared walk's independent check remains
+the coated diffuse's frozen pbrt measurement, and the conductor substrate is
+checked against the bare conductor limit, energy and reciprocity.
+
+**Cost.** `ludus_reference_benchmark` measured the generated Cornell room with
+every wall quad one material: the bare gold conductor (`cornell:only-2`), the
+coated diffuse (`cornell:only-3`) and metallic paint (`cornell:paint`, the coated
+diffuse's coat over the same gold, both alphas 0.09). GPU captures are 256×256 at
+64 spp and depth 8, with the median of five runs in each of two alternating
+rounds. CPU oracle captures are 64×64 at 16 spp, the median of three. The
+measurements used an Apple M5 on macOS 26.6 and a development build, on a shared
+machine at load averages of 60 to 75.
+
+| Walls | GPU transport per dispatch | Scene queries | CPU oracle total | Mean luminance |
+| --- | --- | --- | --- | --- |
+| Bare conductor | 15.0–15.5 ms | 21.8 M | 0.88 s | 0.1904 |
+| Coated diffuse | 17.1–17.2 ms | 14.3 M | 1.56 s | 0.1583 |
+| Metallic paint | 29.2–29.6 ms | 18.0 M | 3.79 s | 0.1716 |
+
+Per scene query, the paint's transport costs about 1.4 times the coated
+diffuse's and 2.3 times the bare conductor's. The conductor substrate replaces
+one cosine sample with a visible-normal sample and evaluates complex-index
+Fresnel at every internal event and connection. The layer stays one ordered coat
+over one substrate; extending its representation (several coats, a scattering
+medium, artist reflectivity and edge tint) is left until a workload needs it.
+
+Scene sources, World and the pbrt importer do not author the model yet. pbrt's
+`coatedconductor` still imports as the conductor's metallic approximation.
+Artist-facing reflectivity and edge-tint parameters are
+[#2337](https://github.com/The-Ludus-Project/Ludus/issues/2337).
 
 ### Smooth dielectric reference
 

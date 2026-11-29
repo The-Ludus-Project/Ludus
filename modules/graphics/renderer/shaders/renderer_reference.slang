@@ -846,6 +846,7 @@ struct Bsdf
     float3 Eta;
     float3 K;
     float Alpha;
+    float ConductorAlpha; // A CoatedConductor's substrate alpha (MaterialScattering.AlphaV).
     float CoatingEta;
     float CoatingThickness;
     bool IsViewerInside;
@@ -869,6 +870,10 @@ CoatingMaterial MakeCoatingMaterial(Bsdf bsdf)
     material.Alpha = bsdf.Alpha;
     material.Eta = bsdf.CoatingEta;
     material.Thickness = bsdf.CoatingThickness;
+    material.IsConductor = bsdf.Model == MaterialModel::CoatedConductor;
+    material.ConductorAlpha = bsdf.ConductorAlpha;
+    material.ConductorEta = bsdf.Eta;
+    material.ConductorK = bsdf.K;
     return material;
 }
 CoatingRandomContext MakeMaterialRandomContext(uint pixel, uint sample, uint depth)
@@ -926,10 +931,10 @@ float GetVisibleNormalProbability(Bsdf bsdf, float viewCosine)
 // Value and full mixture density, without the cosine.
 float4 EvaluateBsdf(Bsdf bsdf, float3 normalWorld, float3 viewWorld, float3 lightWorld, CoatingRandomContext random)
 {
-    if (bsdf.Model == MaterialModel::CoatedDiffuse)
+    if (IsCoatedModel(bsdf.Model) == true)
     {
         CoatingEvaluation evaluated =
-            EvaluateCoatedDiffuse(MakeCoatingMaterial(bsdf), normalWorld, viewWorld, lightWorld, random);
+            EvaluateCoating(MakeCoatingMaterial(bsdf), normalWorld, viewWorld, lightWorld, random);
         return float4(evaluated.Value, evaluated.Pdf);
     }
 
@@ -2191,6 +2196,7 @@ bool TryPrepareSurface(inout PathSample inoutPath,
     bsdf.K = extinctionAndAlpha.xyz;
     bsdf.Alpha = extinctionAndAlpha.w;
     float4 coatingParameters = SurfaceValue(instance, LUDUS_GPU_PREVIEW_SCATTERING_ALPHA_WORD);
+    bsdf.ConductorAlpha = coatingParameters.x;
     bsdf.CoatingEta = coatingParameters.y;
     bsdf.CoatingThickness = coatingParameters.z;
     bsdf.ProgramOffset = asuint(coatingParameters.w);
@@ -2936,7 +2942,7 @@ PathSample TracePath(uint pixel, uint sample)
             MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_INVALID_BSDF_SAMPLE);
             return path;
         }
-        bool hasCoating = bsdf.Model == MaterialModel::CoatedDiffuse;
+        bool hasCoating = IsCoatedModel(bsdf.Model);
         CoatingSample coating = (CoatingSample)0;
         DielectricSample specular = (DielectricSample)0;
         float3 outgoingWorld;
@@ -2952,11 +2958,11 @@ PathSample TracePath(uint pixel, uint sample)
         }
         else if (hasCoating == true)
         {
-            coating = SampleCoatedDiffuse(MakeCoatingMaterial(bsdf),
-                                          normalWorld,
-                                          viewWorld,
-                                          samples,
-                                          MakeMaterialRandomContext(pixel, sample, depth));
+            coating = SampleCoating(MakeCoatingMaterial(bsdf),
+                                    normalWorld,
+                                    viewWorld,
+                                    samples,
+                                    MakeMaterialRandomContext(pixel, sample, depth));
             outgoingWorld = coating.Accepted == true ? coating.DirectionWorld : float3(0);
         }
         else

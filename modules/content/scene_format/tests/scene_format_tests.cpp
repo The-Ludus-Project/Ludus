@@ -354,10 +354,8 @@ TEST_CASE("Skin stores scattering distances in LUSCN v14 and reflects like metal
     CHECK(format::SupportsFixedDimensionReflection(scattering) == true);
     CHECK(format::GetMaterialModelBundleVersion(format::MaterialModel::Skin) == format::VERSION_14);
     CHECK(format::IsSupportedVersion(format::VERSION_14) == true);
-    CHECK(format::IsSupportedVersion(format::VERSION_14 + 1) == false);
     // Ray and reference evaluators receive the metallic/roughness dielectric lobes.
     CHECK(format::GetSurfaceReflectionScattering(scattering).Model == format::MaterialModel::MetallicRoughness);
-    CHECK(format::LAST_MATERIAL_MODEL == format::MaterialModel::Skin);
     // Zero distance is admitted: it reproduces the unfiltered metallic-roughness lighting.
     scattering.K = {};
     CHECK(format::IsMaterialScatteringValid(scattering) == true);
@@ -384,6 +382,54 @@ TEST_CASE("Skin stores scattering distances in LUSCN v14 and reflects like metal
     scattering.Model = format::MaterialModel::Skin;
     scattering.CoatingThickness = 0;
     CHECK(format::IsMaterialScatteringValid(scattering) == false);
+}
+
+TEST_CASE("Coated conductors store a coat and a conductor alpha in LUSCN v15 and declare an internal walk",
+          "[scene_format][materials][coating]")
+{
+    format::MaterialScattering scattering;
+    scattering.Model = format::MaterialModel::CoatedConductor;
+    scattering.Eta = {{0.2F, 0.92F, 1.1F}};
+    scattering.K = {{3.9F, 2.45F, 2.14F}};
+    scattering.AlphaU = 0.05F; // The coat.
+    scattering.AlphaV = 0.3F;  // The conductor beneath it.
+    CHECK(format::IsMaterialScatteringValid(scattering) == true);
+    CHECK(format::IsStoredMaterialScatteringValid(scattering) == true);
+    CHECK(format::IsCoatedModel(format::MaterialModel::CoatedConductor) == true);
+    CHECK(format::IsCoatedModel(format::MaterialModel::CoatedDiffuse) == true);
+    CHECK(format::IsCoatedModel(format::MaterialModel::Conductor) == false);
+    CHECK(format::HasRoughConductorLobe(format::MaterialModel::CoatedConductor) == false);
+    // The layer has the coated-diffuse contract: continuous reflection estimated by an internal walk. Restricted
+    // fixed-dimension estimators therefore identify the internal walk and the missing fixed sampler.
+    const format::MaterialCapabilityBits capabilities = format::GetMaterialCapabilities(scattering);
+    CHECK(capabilities == format::GetMaterialCapabilities(format::MaterialModel::CoatedDiffuse));
+    CHECK((capabilities & format::LUDUS_MATERIAL_CAPABILITY_INTERNAL_WALK) != 0);
+    CHECK((capabilities & format::LUDUS_MATERIAL_CAPABILITY_FIXED_DIMENSION_SAMPLER) == 0);
+    CHECK(format::SupportsFixedDimensionReflection(scattering) == false);
+    CHECK(format::SatisfiesMaterialRequirement(capabilities, format::MaterialRequirement{}) == true);
+    CHECK(format::GetMaterialModelBundleVersion(format::MaterialModel::CoatedConductor) == format::VERSION_15);
+    CHECK(format::IsSupportedVersion(format::VERSION_15) == true);
+    CHECK(format::IsSupportedVersion(format::VERSION_15 + 1) == false);
+    CHECK(format::LAST_MATERIAL_MODEL == format::MaterialModel::CoatedConductor);
+    // Each alpha, the coat index, the thickness and the conductor constants keep the shared bounds.
+    for (const format::float32 invalid : {0.0F, 1.5F, std::numeric_limits<format::float32>::quiet_NaN()})
+    {
+        format::MaterialScattering changed = scattering;
+        changed.AlphaU = invalid;
+        CHECK(format::IsMaterialScatteringValid(changed) == false);
+        changed = scattering;
+        changed.AlphaV = invalid;
+        CHECK(format::IsMaterialScatteringValid(changed) == false);
+    }
+    format::MaterialScattering changed = scattering;
+    changed.CoatingThickness = -1;
+    CHECK(format::IsMaterialScatteringValid(changed) == false);
+    changed = scattering;
+    changed.K[1] = -1;
+    CHECK(format::IsMaterialScatteringValid(changed) == false);
+    changed = scattering;
+    changed.Eta[2] = 0;
+    CHECK(format::IsMaterialScatteringValid(changed) == false);
 }
 
 TEST_CASE("Dielectrics declare dispersion as an index n_d and an Abbe number", "[scene_format][materials][dielectric]")

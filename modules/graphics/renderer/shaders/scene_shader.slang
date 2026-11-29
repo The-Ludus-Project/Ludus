@@ -1888,6 +1888,10 @@ CoatingMaterial MakeCoatingMaterial(MaterialSample material)
     coating.Alpha = material.AlphaU;
     coating.Eta = material.CoatingEta;
     coating.Thickness = material.CoatingThickness;
+    coating.IsConductor = material.Model == MaterialModel::CoatedConductor;
+    coating.ConductorAlpha = material.AlphaV;
+    coating.ConductorEta = material.Eta;
+    coating.ConductorK = material.K;
     return coating;
 }
 /// Layered-aware evaluation with explicitly addressed independent value/PDF estimates.
@@ -1900,13 +1904,13 @@ void EvaluateStandardBsdf(MaterialSample material,
                           out float3 outValue,
                           out float outPdf)
 {
-    if (material.Model == MaterialModel::CoatedDiffuse)
+    if (IsCoatedModel(material.Model) == true)
     {
-        CoatingEvaluation evaluated = EvaluateCoatedDiffuse(MakeCoatingMaterial(material),
-                                                            material.ShadingNormalWorld,
-                                                            viewDirectionWorld,
-                                                            lightDirectionWorld,
-                                                            random);
+        CoatingEvaluation evaluated = EvaluateCoating(MakeCoatingMaterial(material),
+                                                      material.ShadingNormalWorld,
+                                                      viewDirectionWorld,
+                                                      lightDirectionWorld,
+                                                      random);
         outValue = evaluated.Value;
         outPdf = evaluated.Pdf;
         return;
@@ -1931,13 +1935,13 @@ StandardBsdfTransportSample SampleStandardBsdfTransport(MaterialSample material,
                                          samples,
                                          dot(material.ShadingNormalWorld, viewDirectionWorld) < 0,
                                          wavelengthNanometers);
-    if (material.Model == MaterialModel::CoatedDiffuse)
+    if (IsCoatedModel(material.Model) == true)
     {
-        CoatingSample sampled = SampleCoatedDiffuse(MakeCoatingMaterial(material),
-                                                    material.ShadingNormalWorld,
-                                                    viewDirectionWorld,
-                                                    samples,
-                                                    random);
+        CoatingSample sampled = SampleCoating(MakeCoatingMaterial(material),
+                                              material.ShadingNormalWorld,
+                                              viewDirectionWorld,
+                                              samples,
+                                              random);
         result.DirectionWorld = sampled.DirectionWorld;
         result.Weight = sampled.Weight;
         result.Pdf = sampled.MisPdf;

@@ -1,6 +1,7 @@
 #pragma once
 #include "coated_diffuse_layout.h"
 #include "material.h"
+#include "material_scattering.slang"
 #include "math.slang"
 
 // Copyright 1998-2020 Matt Pharr, Wenzel Jakob and Greg Humphreys.
@@ -13,17 +14,28 @@
 // SIGGRAPH 2017 Physically Based Shading course, slide 51, for skipping diffuse work on black albedo.
 // https://research.activision.com/publications/archives/practical-multilayered-materials-in-call-of-dutyinfinite-warfare
 // Here the runtime shortcut retains the interface proposal and its null transmission events.
+// Thanks to Drobot, slides 39 and 45-48 of the same deck, for metallic paint as one coat over a conductor. The
+// conductor substrate is pbrt-v4's CoatedConductorBxDF with zero medium albedo, as in reference_coating.cpp: its index
+// is divided by the coat index inside the layer and it reuses this file's GGX terms with the conductor Fresnel.
+// Unlike pbrt-v4, the evaluation's exit connection after a substrate proposal is weighted by the exit proposal's
+// density of the same internal direction (see "Coated conductor layer" in docs/architecture/renderer-systems.md).
 struct CoatingRandomContext
 {
     uint2 Key;
     RandomAddress Address;
 };
+/// A rough dielectric coat over an opaque substrate: Lambertian of albedo BaseColor, or, when IsConductor, an isotropic
+/// rough conductor of alpha ConductorAlpha and complex index (ConductorEta, ConductorK) relative to the outside.
 struct CoatingMaterial
 {
     float3 BaseColor;
     float Alpha;
     float Eta;
     float Thickness;
+    bool IsConductor;
+    float ConductorAlpha;
+    float3 ConductorEta;
+    float3 ConductorK;
 };
 struct CoatingEvaluation
 {
@@ -325,13 +337,100 @@ float GetCoatingMaximum(float3 value)
 {
     return max(value.x, max(value.y, value.z));
 }
-float EvaluateCoatingPdf(CoatingMaterial bsdf, float3 viewTangent, float3 lightTangent, CoatingRandomContext random)
+/// The coat material with its conductor index divided by the coat index, as seen inside the layer.
+CoatingMaterial MakeCoatingLayer(CoatingMaterial bsdf)
 {
-    float alpha = bsdf.Alpha;
-    float eta = bsdf.Eta;
+    CoatingMaterial layer = bsdf;
+    if (layer.IsConductor == true)
+    {
+        layer.ConductorEta = bsdf.ConductorEta / bsdf.Eta;
+        layer.ConductorK = bsdf.ConductorK / bsdf.Eta;
+    }
+    return layer;
+}
+/// A black diffuse substrate absorbs every transmitted path; a conductor always reflects.
+bool HasCoatingSubstrate(CoatingMaterial layer)
+{
+    return layer.IsConductor == true || GetCoatingMaximum(layer.BaseColor) > 0;
+}
+/// Substrate reflection toward incidentTangent seen from outgoingTangent, both in the upper hemisphere:
+/// f |cos(incident)| = Reflectance * Scale, and Pdf is the substrate sampler's density of incidentTangent.
+struct CoatingSubstrateConnection
+{
+    float3 Reflectance;
+    float Scale;
+    float Pdf;
+};
+CoatingSubstrateConnection
+ConnectCoatingSubstrate(CoatingMaterial layer, float3 outgoingTangent, float3 incidentTangent)
+{
+    CoatingSubstrateConnection result = (CoatingSubstrateConnection)0;
+    if (layer.IsConductor == false)
+    {
+        float pdf = abs(incidentTangent.z) / PI;
+        result.Reflectance = layer.BaseColor;
+        result.Scale = pdf;
+        result.Pdf = pdf;
+        return result;
+    }
+    if (outgoingTangent.z <= 0 || incidentTangent.z <= 0)
+        return result;
+    float3 halfTangent = NormalizeCoatingVector(outgoingTangent + incidentTangent);
+    float outgoingDotHalf = dot(outgoingTangent, halfTangent);
+    if (halfTangent.z <= 0 || outgoingDotHalf <= 0)
+        return result;
+    float alpha = layer.ConductorAlpha;
+    float distribution = ComputeCoatingDistribution(alpha, halfTangent);
+    float geometry = ComputeCoatingGeometry(alpha, outgoingTangent, incidentTangent);
+    result.Reflectance = ComputeConductorFresnelRgb(outgoingDotHalf, layer.ConductorEta, layer.ConductorK);
+    result.Scale = distribution * geometry / (COATING_REFLECTION_JACOBIAN * outgoingTangent.z);
+    result.Pdf =
+        ComputeCoatingNormalPdf(alpha, outgoingTangent, halfTangent) / (COATING_REFLECTION_JACOBIAN * outgoingDotHalf);
+    return result;
+}
+/// One substrate proposal: Weight is f |cos| / pdf, and Connection the matching evaluation.
+struct CoatingSubstrateSample
+{
+    float3 DirectionTangent;
+    float3 Weight;
+    float Pdf;
+    CoatingSubstrateConnection Connection;
+    bool HasSample;
+};
+CoatingSubstrateSample SampleCoatingSubstrate(CoatingMaterial layer, float3 outgoingTangent, float3 samples)
+{
+    CoatingSubstrateSample result = (CoatingSubstrateSample)0;
+    if (layer.IsConductor == false)
+    {
+        result.DirectionTangent = SampleCoatingBase(samples);
+        result.Weight = layer.BaseColor;
+        result.Pdf = result.DirectionTangent.z / PI;
+        result.HasSample = true;
+        return result;
+    }
+    if (outgoingTangent.z <= 0)
+        return result;
+    float3 normalTangent = SampleCoatingNormal(layer.ConductorAlpha, outgoingTangent, float2(samples.y, samples.z));
+    float3 directionTangent = normalTangent * (2 * dot(outgoingTangent, normalTangent)) - outgoingTangent;
+    // A visible normal reflected below the substrate is a null proposal.
+    if (directionTangent.z <= 0)
+        return result;
+    result.Connection = ConnectCoatingSubstrate(layer, outgoingTangent, directionTangent);
+    if (result.Connection.Pdf <= 0)
+        return result;
+    result.DirectionTangent = directionTangent;
+    result.Pdf = result.Connection.Pdf;
+    result.Weight = result.Connection.Reflectance * (result.Connection.Scale / result.Pdf);
+    result.HasSample = true;
+    return result;
+}
+float EvaluateCoatingPdf(CoatingMaterial layer, float3 viewTangent, float3 lightTangent, CoatingRandomContext random)
+{
+    float alpha = layer.Alpha;
+    float eta = layer.Eta;
     float sum = 0;
     (ComputeCoatingInterface(alpha, eta, viewTangent, lightTangent, true, COATING_REFLECTION, sum));
-    if (GetCoatingMaximum(bsdf.BaseColor) > 0)
+    if (HasCoatingSubstrate(layer) == true)
     {
         CoatingRandomStream stream = MakeCoatingRandomStream(random, COATING_PDF_DOMAIN);
         CoatingInterfaceSample entrance =
@@ -340,32 +439,37 @@ float EvaluateCoatingPdf(CoatingMaterial bsdf, float3 viewTangent, float3 lightT
             SampleCoatingInterface(alpha, eta, lightTangent, NextCoatingThree(stream), false, COATING_TRANSMISSION);
         if (entrance.HasSample == true && exit.HasSample == true)
         {
-            float3 baseDirectionTangent = SampleCoatingBase(NextCoatingThree(stream));
-            float basePdf = baseDirectionTangent.z / PI;
-            float reverseBasePdf = abs(exit.DirectionTangent.z) / PI;
-            sum += ComputeCoatingPowerWeight(exit.Pdf, reverseBasePdf) * reverseBasePdf;
-            float exitPdf = 0;
-            (ComputeCoatingInterface(alpha,
-                                     eta,
-                                     -baseDirectionTangent,
-                                     lightTangent,
-                                     true,
-                                     COATING_TRANSMISSION,
-                                     exitPdf));
-            sum += ComputeCoatingPowerWeight(basePdf, exitPdf) * exitPdf;
+            // pbrt-v4's MIS estimate of the transmit-reflect-transmit density.
+            CoatingSubstrateSample base =
+                SampleCoatingSubstrate(layer, -entrance.DirectionTangent, NextCoatingThree(stream));
+            if (base.HasSample == true)
+            {
+                float reversePdf =
+                    ConnectCoatingSubstrate(layer, -entrance.DirectionTangent, -exit.DirectionTangent).Pdf;
+                sum += ComputeCoatingPowerWeight(exit.Pdf, reversePdf) * reversePdf;
+                float exitPdf = 0;
+                (ComputeCoatingInterface(alpha,
+                                         eta,
+                                         -base.DirectionTangent,
+                                         lightTangent,
+                                         true,
+                                         COATING_TRANSMISSION,
+                                         exitPdf));
+                sum += ComputeCoatingPowerWeight(base.Pdf, exitPdf) * exitPdf;
+            }
         }
     }
     return COATING_PDF_ESTIMATE_WEIGHT * sum + (1 - COATING_PDF_ESTIMATE_WEIGHT) / (COATING_REFLECTION_JACOBIAN * PI);
 }
-float3 EvaluateCoatingValue(CoatingMaterial bsdf, float3 viewTangent, float3 lightTangent, CoatingRandomContext random)
+float3 EvaluateCoatingValue(CoatingMaterial layer, float3 viewTangent, float3 lightTangent, CoatingRandomContext random)
 {
-    float alpha = bsdf.Alpha;
-    float eta = bsdf.Eta;
-    float thickness = bsdf.Thickness;
+    float alpha = layer.Alpha;
+    float eta = layer.Eta;
+    float thickness = layer.Thickness;
     float unusedPdf = 0;
     float reflection = ComputeCoatingInterface(alpha, eta, viewTangent, lightTangent, true, COATING_ALL, unusedPdf);
     float3 result = float3(reflection, reflection, reflection);
-    if (GetCoatingMaximum(bsdf.BaseColor) == 0)
+    if (HasCoatingSubstrate(layer) == false)
         return result;
     CoatingRandomStream stream = MakeCoatingRandomStream(random, COATING_EVALUATION_DOMAIN);
     CoatingInterfaceSample entrance =
@@ -414,38 +518,55 @@ float3 EvaluateCoatingValue(CoatingMaterial bsdf, float3 viewTangent, float3 lig
         }
         else
         {
-            float reverseBasePdf = abs(exit.DirectionTangent.z) / PI;
-            float connectionWeight = ComputeCoatingPowerWeight(exit.Pdf, reverseBasePdf);
+            // Next-event connection through the presampled exit proposal.
+            CoatingSubstrateConnection connection =
+                ConnectCoatingSubstrate(layer, -directionTangent, -exit.DirectionTangent);
+            float connectionWeight = ComputeCoatingPowerWeight(exit.Pdf, connection.Pdf);
             result =
-                result + (weight * bsdf.BaseColor) *
-                             (reverseBasePdf * connectionWeight *
+                result + (weight * connection.Reflectance) *
+                             (connection.Scale * connectionWeight *
                               ComputeCoatingTransmittance(thickness, exit.DirectionTangent) * exit.Value / exit.Pdf);
-            directionTangent = SampleCoatingBase(NextCoatingThree(stream));
-            weight = (weight * bsdf.BaseColor);
-            float exitPdf = 0;
+            CoatingSubstrateSample base = SampleCoatingSubstrate(layer, -directionTangent, NextCoatingThree(stream));
+            if (base.HasSample == false)
+            {
+                break;
+            }
+            directionTangent = base.DirectionTangent;
+            weight = (weight * base.Weight);
+            float unusedExitPdf = 0;
             float exitValue = ComputeCoatingInterface(alpha,
                                                       eta,
                                                       -directionTangent,
                                                       lightTangent,
                                                       true,
                                                       COATING_TRANSMISSION,
-                                                      exitPdf);
+                                                      unusedExitPdf);
             if (exitValue > 0)
             {
-                float connectionPdf = directionTangent.z / PI;
+                // Weigh against the exit proposal's density of the same internal direction, the measure of the
+                // connection above, so the two strategies' weights sum to one (reference_coating.cpp).
+                float exitProposalPdf = 0;
+                (ComputeCoatingInterface(alpha,
+                                         eta,
+                                         lightTangent,
+                                         -directionTangent,
+                                         false,
+                                         COATING_TRANSMISSION,
+                                         exitProposalPdf));
                 result = result + weight * (ComputeCoatingTransmittance(thickness, directionTangent) * exitValue *
-                                            ComputeCoatingPowerWeight(connectionPdf, exitPdf));
+                                            ComputeCoatingPowerWeight(base.Pdf, exitProposalPdf));
             }
         }
     }
     return result;
 }
 
-CoatingEvaluation EvaluateCoatedDiffuse(CoatingMaterial bsdf,
-                                        float3 normalWorld,
-                                        float3 viewWorld,
-                                        float3 lightWorld,
-                                        CoatingRandomContext random)
+/// Layered value and MIS density estimate of a coat over its substrate (reference_coating.cpp's EvaluateCoating).
+CoatingEvaluation EvaluateCoating(CoatingMaterial bsdf,
+                                  float3 normalWorld,
+                                  float3 viewWorld,
+                                  float3 lightWorld,
+                                  CoatingRandomContext random)
 {
     CoatingEvaluation result = (CoatingEvaluation)0;
     if (random.Address.Dimension > COATING_MAX_EVENT)
@@ -455,22 +576,30 @@ CoatingEvaluation EvaluateCoatedDiffuse(CoatingMaterial bsdf,
     float3 lightTangent = TransformCoatingToTangent(frame, lightWorld);
     if (viewTangent.z <= 0 || lightTangent.z <= 0)
         return result;
-    if (bsdf.Eta == 1)
+    CoatingMaterial layer = MakeCoatingLayer(bsdf);
+    if (layer.Eta == 1)
     {
-        result.Value = bsdf.BaseColor * (ComputeCoatingTransmittance(bsdf.Thickness, viewTangent) *
-                                         ComputeCoatingTransmittance(bsdf.Thickness, lightTangent) / PI);
+        // An index-matched coat neither reflects nor refracts: only the medium's absorption remains.
+        float transmittance = ComputeCoatingTransmittance(layer.Thickness, viewTangent) *
+                              ComputeCoatingTransmittance(layer.Thickness, lightTangent);
+        if (layer.IsConductor == true)
+        {
+            CoatingSubstrateConnection connection = ConnectCoatingSubstrate(layer, viewTangent, lightTangent);
+            result.Value = connection.Reflectance * (connection.Scale * transmittance / lightTangent.z);
+            result.Pdf = connection.Pdf;
+            return result;
+        }
+        result.Value = bsdf.BaseColor * (transmittance / PI);
         result.Pdf = lightTangent.z / PI;
         return result;
     }
-    result.Value = EvaluateCoatingValue(bsdf, viewTangent, lightTangent, random);
-    result.Pdf = EvaluateCoatingPdf(bsdf, viewTangent, lightTangent, random);
+    result.Value = EvaluateCoatingValue(layer, viewTangent, lightTangent, random);
+    result.Pdf = EvaluateCoatingPdf(layer, viewTangent, lightTangent, random);
     return result;
 }
-CoatingSample SampleCoatedDiffuse(CoatingMaterial bsdf,
-                                  float3 normalWorld,
-                                  float3 viewWorld,
-                                  float3 samples,
-                                  CoatingRandomContext random)
+/// Sample an internal layered path of a coat over its substrate (reference_coating.cpp's SampleCoating).
+CoatingSample
+SampleCoating(CoatingMaterial bsdf, float3 normalWorld, float3 viewWorld, float3 samples, CoatingRandomContext random)
 {
     CoatingSample result = (CoatingSample)0;
     if (random.Address.Dimension > COATING_MAX_EVENT)
@@ -479,9 +608,23 @@ CoatingSample SampleCoatedDiffuse(CoatingMaterial bsdf,
     float3 viewTangent = TransformCoatingToTangent(frame, viewWorld);
     if (viewTangent.z <= 0)
         return result;
-    float alpha = bsdf.Alpha;
-    float eta = bsdf.Eta;
-    float thickness = bsdf.Thickness;
+    CoatingMaterial layer = MakeCoatingLayer(bsdf);
+    float alpha = layer.Alpha;
+    float eta = layer.Eta;
+    float thickness = layer.Thickness;
+    if (eta == 1 && layer.IsConductor == true)
+    {
+        CoatingSubstrateSample base = SampleCoatingSubstrate(layer, viewTangent, samples);
+        if (base.HasSample == false)
+            return result;
+        float transmittance = ComputeCoatingTransmittance(thickness, viewTangent) *
+                              ComputeCoatingTransmittance(thickness, base.DirectionTangent);
+        result.DirectionWorld = TransformCoatingToWorld(frame, base.DirectionTangent);
+        result.Weight = base.Weight * transmittance;
+        result.MisPdf = base.Pdf;
+        result.Accepted = true;
+        return result;
+    }
     if (eta == 1)
     {
         float3 directionTangent = SampleCoatingBase(samples);
@@ -493,7 +636,7 @@ CoatingSample SampleCoatedDiffuse(CoatingMaterial bsdf,
         return result;
     }
     CoatingInterfaceSample sampled = SampleCoatingInterface(alpha, eta, viewTangent, samples, true, COATING_ALL);
-    if (sampled.HasSample == false || (sampled.IsTransmission == true && GetCoatingMaximum(bsdf.BaseColor) == 0))
+    if (sampled.HasSample == false || (sampled.IsTransmission == true && HasCoatingSubstrate(layer) == false))
         return result;
     CoatingRandomStream stream = MakeCoatingRandomStream(random, COATING_SAMPLE_DOMAIN);
     float entranceWeight = sampled.Value * abs(sampled.DirectionTangent.z) / sampled.Pdf;
@@ -516,8 +659,11 @@ CoatingSample SampleCoatedDiffuse(CoatingMaterial bsdf,
         isAtTop = isAtTop == false;
         if (isAtTop == false)
         {
-            directionTangent = SampleCoatingBase(NextCoatingThree(stream));
-            weight *= bsdf.BaseColor;
+            CoatingSubstrateSample base = SampleCoatingSubstrate(layer, -directionTangent, NextCoatingThree(stream));
+            if (base.HasSample == false)
+                return result;
+            directionTangent = base.DirectionTangent;
+            weight *= base.Weight;
         }
         else
         {
@@ -534,7 +680,7 @@ CoatingSample SampleCoatedDiffuse(CoatingMaterial bsdf,
     {
         result.DirectionWorld = TransformCoatingToWorld(frame, directionTangent);
         result.Weight = weight;
-        result.MisPdf = EvaluateCoatingPdf(bsdf, viewTangent, directionTangent, random);
+        result.MisPdf = EvaluateCoatingPdf(layer, viewTangent, directionTangent, random);
         result.Accepted = true;
     }
     return result;

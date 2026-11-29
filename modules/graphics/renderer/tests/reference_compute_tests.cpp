@@ -213,6 +213,9 @@ enum class SphereSurfaces : uint8
     /// A rough complex-IOR conductor sphere (alpha 0.6) before a rough legacy metal wall (roughness 0.8), where
     /// scattering between microfacets is significant.
     RoughMetal,
+    /// Metallic paint: a coated gold sphere (coat alpha 0.05 over conductor alpha 0.3), a coated silver wall (coat
+    /// 0.2 over 0.6) and the masked quad's coat of index 1.33 and thickness 0.03 over a smooth gold conductor.
+    CoatedConductor,
 };
 
 /// Every SPHERE_INWARD_ROW_PERIOD-th sphere ring of a Mixed layout points its normals inwards.
@@ -422,6 +425,27 @@ S BuildSphereSnapshot(rhi::DeviceHandle device,
             {
                 material.Surface.Tint = {0, 0, 0, 1};
             }
+            if (i == 3)
+            {
+                material.Scattering.CoatingEta = 1.33F;
+                material.Scattering.CoatingThickness = 0.03F;
+            }
+        }
+        if (surfaces == SphereSurfaces::CoatedConductor && i != 2)
+        {
+            namespace format = ludus::content::scene_format;
+            material.Scattering = {};
+            material.Scattering.Model = format::MaterialModel::CoatedConductor;
+            material.Scattering.AlphaU = i == 0 ? 0.05F : (i == 1 ? 0.2F : 0.1F);
+            material.Scattering.AlphaV = i == 0 ? 0.3F : (i == 1 ? 0.6F : 0.05F);
+            using OpticalConstants = StaticArray<float32, format::MATERIAL_RGB_CHANNELS>;
+            const OpticalConstants goldEta{{0.143F, 0.374F, 1.442F}};
+            const OpticalConstants goldK{{3.983F, 2.385F, 1.603F}};
+            const OpticalConstants silverEta{{1.65746F, 0.880369F, 0.521229F}};
+            const OpticalConstants silverK{{9.223869F, 6.269523F, 4.837001F}};
+            const bool isGold = i != 1;
+            material.Scattering.Eta = isGold == true ? goldEta : silverEta;
+            material.Scattering.K = isGold == true ? goldK : silverK;
             if (i == 3)
             {
                 material.Scattering.CoatingEta = 1.33F;
@@ -2702,7 +2726,8 @@ TEST_CASE("Typed reflection and transmission match between CPU and GPU reference
                                              SphereSurfaces::Coated,
                                              SphereSurfaces::CoatedBlack,
                                              SphereSurfaces::Glass,
-                                             SphereSurfaces::Program);
+                                             SphereSurfaces::Program,
+                                             SphereSurfaces::CoatedConductor);
     CAPTURE(surfaces);
     rhi::Shutdown();
     struct Guard final

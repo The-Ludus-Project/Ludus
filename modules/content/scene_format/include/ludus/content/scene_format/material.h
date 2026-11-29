@@ -42,6 +42,8 @@ static const MaterialModelTag LUDUS_MATERIAL_MODEL_MEDIUM_INTERFACE = 10;
 static const MaterialModelTag LUDUS_MATERIAL_MODEL_HAIR_CARD = 11;
 /// Skin: a dielectric surface whose diffuse lighting spreads over per-channel scattering distances.
 static const MaterialModelTag LUDUS_MATERIAL_MODEL_SKIN = 12;
+/// Rough dielectric coat over an opaque rough conductor (metallic paint) wire tag, shared with shader code.
+static const MaterialModelTag LUDUS_MATERIAL_MODEL_COATED_CONDUCTOR = 13;
 /// Maximum authored cosine exponent before applying perceptual roughness.
 static const MaterialScalar LUDUS_PROJECT_BRDF_MAX_POWER = 32;
 /// Minimum total lobe weight, to keep normalization bounded in binary32.
@@ -124,13 +126,26 @@ enum class MaterialModel : foundation::uint32
     /// reproduces that model exactly. Renderers currently shade the surface reflection only: the raster
     /// screen-space diffusion is issue #1372 and reference subsurface transport is issue #1373.
     Skin = LUDUS_MATERIAL_MODEL_SKIN,
+    /// Opaque metallic paint: one ordered layer, a rough dielectric coat of index CoatingEta above an opaque
+    /// isotropic rough conductor, separated by a non-scattering absorbing medium of optical thickness
+    /// CoatingThickness. AlphaU is the coat's isotropic GGX alpha and AlphaV the conductor's; Eta and K are the
+    /// conductor's complex index relative to the outside (vacuum), which evaluators divide by CoatingEta inside
+    /// the coat. Base colour, metallic and roughness are the raster approximation; reference evaluators read
+    /// only the scattering fields. See "Coated conductor layer" in docs/architecture/renderer-systems.md.
+    CoatedConductor = LUDUS_MATERIAL_MODEL_COATED_CONDUCTOR,
 };
 /// Highest stored MaterialModel tag; readers reject larger tags.
-inline constexpr MaterialModel LAST_MATERIAL_MODEL = MaterialModel::Skin;
+inline constexpr MaterialModel LAST_MATERIAL_MODEL = MaterialModel::CoatedConductor;
 /// Report whether the model uses the complex-IOR GGX lobe and its authored alpha.
 [[nodiscard]] constexpr bool HasRoughConductorLobe(MaterialModel model) noexcept
 {
     return model == MaterialModel::Conductor || model == MaterialModel::DiffuseConductorMix;
+}
+/// Report whether the model is an ordered dielectric coat over an opaque substrate, evaluated by the layered
+/// random walk: CoatedDiffuse or CoatedConductor.
+[[nodiscard]] constexpr bool IsCoatedModel(MaterialModel model) noexcept
+{
+    return model == MaterialModel::CoatedDiffuse || model == MaterialModel::CoatedConductor;
 }
 /// Report the scattering capabilities a built-in model guarantees for every parameter value.
 /// A project BRDF's fixed-dimension sampler is its own declaration; the MaterialScattering
@@ -149,6 +164,7 @@ inline constexpr MaterialModel LAST_MATERIAL_MODEL = MaterialModel::Skin;
         case MaterialModel::Skin:
             return LUDUS_MATERIAL_CAPABILITY_CONTINUOUS_REFLECTION | LUDUS_MATERIAL_CAPABILITY_FIXED_DIMENSION_SAMPLER;
         case MaterialModel::CoatedDiffuse:
+        case MaterialModel::CoatedConductor:
             return LUDUS_MATERIAL_CAPABILITY_CONTINUOUS_REFLECTION | LUDUS_MATERIAL_CAPABILITY_INTERNAL_WALK;
         case MaterialModel::Dielectric:
         case MaterialModel::ThinDielectric:
@@ -235,7 +251,8 @@ inline constexpr foundation::float32 DEFAULT_HAIR_CARD_PRIMARY_WEIGHT = 0.1F;
 inline constexpr foundation::float32 DEFAULT_HAIR_CARD_SECONDARY_WEIGHT = 0.05F;
 /// Source material parameters, shared by tools and runtime without renderer dependencies.
 /// AlphaU/V are the resolved GGX distribution widths, not perceptual roughness.
-/// Reference conductors and coatings currently admit isotropic alpha only. The
+/// Reference conductors and coatings currently admit isotropic alpha only; a
+/// CoatedConductor stores its coat alpha in AlphaU and its conductor alpha in AlphaV. The
 /// coating reference profile models absorption without medium scattering; omitted
 /// source coating controls resolve to the shared PBRT default policy constants.
 /// Dielectrics store their real index n_d in every Eta channel, their Abbe number in K[0]
@@ -503,7 +520,7 @@ inline constexpr foundation::usize MATERIAL_SCATTERING_FLOATS = MATERIAL_RGB_CHA
         return scattering.AlphaU == defaults.AlphaU && scattering.AlphaV == defaults.AlphaV &&
                scattering.CoatingEta == defaults.CoatingEta && scattering.CoatingThickness == defaults.CoatingThickness;
     }
-    if (scattering.Model > MaterialModel::DiffuseConductorMix ||
+    if ((scattering.Model > MaterialModel::DiffuseConductorMix && scattering.Model != MaterialModel::CoatedConductor) ||
         (scattering.Model == MaterialModel::DiffuseConductorMix && scattering.AlphaU != scattering.AlphaV) ||
         (scattering.AlphaU >= MIN_MATERIAL_ALPHA && scattering.AlphaU <= 1) == false ||
         (scattering.AlphaV >= MIN_MATERIAL_ALPHA && scattering.AlphaV <= 1) == false ||
@@ -581,5 +598,6 @@ enum MaterialModel : MaterialModelTag
     Program = LUDUS_MATERIAL_MODEL_PROGRAM,    ///< Closure program at MaterialSample.ProgramOffset.
     HairCard = LUDUS_MATERIAL_MODEL_HAIR_CARD, ///< Raster hair card; ray evaluators receive MetallicRoughness.
     Skin = LUDUS_MATERIAL_MODEL_SKIN,          ///< Ray evaluators receive MetallicRoughness; K is scattering distance.
+    CoatedConductor = LUDUS_MATERIAL_MODEL_COATED_CONDUCTOR, ///< Rough dielectric coat over a rough conductor.
 };
 #endif // __cplusplus

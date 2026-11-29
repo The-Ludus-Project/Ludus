@@ -64,6 +64,10 @@ extern slang "renderer_reference_bindings.slang"
         float32 Alpha;
         float32 Eta;
         float32 Thickness;
+        bool IsConductor;
+        float32 ConductorAlpha;
+        float32x3 ConductorEta;
+        float32x3 ConductorK;
     };
     struct CoatingRandomContext
     {
@@ -96,6 +100,7 @@ extern slang "renderer_reference_bindings.slang"
         Program = 9,
         HairCard = 11,
         Skin = 12,
+        CoatedConductor = 13,
     };
     struct MaterialProgramInputs
     {
@@ -176,11 +181,11 @@ extern slang "renderer_reference_bindings.slang"
     float32x3 EvaluateCelestialStars(in float32x3 directionCelestial,
                                      in float32 angularFootprint,
                                      in float32 peakRadiance);
-    CoatingEvaluation EvaluateCoatedDiffuse(in CoatingMaterial bsdf,
-                                            in float32x3 normalWorld,
-                                            in float32x3 viewWorld,
-                                            in float32x3 lightWorld,
-                                            in CoatingRandomContext random);
+    CoatingEvaluation EvaluateCoating(in CoatingMaterial bsdf,
+                                      in float32x3 normalWorld,
+                                      in float32x3 viewWorld,
+                                      in float32x3 lightWorld,
+                                      in CoatingRandomContext random);
     float32 EvaluateLunarPhase(in float32x3 directionWorld,
                                in float32x3 moonWorld,
                                in float32x3 sunWorld,
@@ -209,6 +214,7 @@ extern slang "renderer_reference_bindings.slang"
     float32x3 GetSubsurfaceDistanceWorld(in uint32 instance);
     bool HasReservoirSelection(in WeightedReservoir reservoir);
     bool HasRoughConductorLobe(in MaterialModel model);
+    bool IsCoatedModel(in MaterialModel model);
     bool IsDielectricModel(in MaterialModel model);
     float32 LookupGgxAverageDeficit(in float32 alpha);
     float32 LookupGgxDirectionalAlbedo(in float32 alpha, in float32 cosine);
@@ -220,11 +226,11 @@ extern slang "renderer_reference_bindings.slang"
                                                       in float32 metallic,
                                                       in float32 roughness);
     WeightedReservoir MakeWeightedReservoir();
-    CoatingSample SampleCoatedDiffuse(in CoatingMaterial bsdf,
-                                      in float32x3 normalWorld,
-                                      in float32x3 viewWorld,
-                                      in float32x3 samples,
-                                      in CoatingRandomContext random);
+    CoatingSample SampleCoating(in CoatingMaterial bsdf,
+                                in float32x3 normalWorld,
+                                in float32x3 viewWorld,
+                                in float32x3 samples,
+                                in CoatingRandomContext random);
     DielectricSample SampleDielectric(in MaterialModel model,
                                       in float32 eta,
                                       in bool isViewerInside,

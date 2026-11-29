@@ -1918,7 +1918,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
         ++inoutInfo.NullBsdfSamples;
         return rhi::RasterStatus::Ready;
     }
-    if (sample.IsSpecular == true || bsdf.Scattering.Model == content::scene_format::MaterialModel::CoatedDiffuse)
+    if (sample.IsSpecular == true || content::scene_format::IsCoatedModel(bsdf.Scattering.Model) == true)
     {
         path.Throughput = math::Hadamard(path.Throughput, ProjectReferenceSpectrum(path, sample.Weight));
     }

@@ -54,6 +54,7 @@ extern slang
         Program = 9,
         HairCard = 11,
         Skin = 12,
+        CoatedConductor = 13,
     };
     enum class IncidentLightMeasure : uint32
     {

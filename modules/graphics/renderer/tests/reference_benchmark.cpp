@@ -17,7 +17,8 @@
 // conductor, 3 coated diffuse and 4 thin dielectric. ARRANGEMENT assigns them to the wall quads: `single` makes
 // every wall diffuse; `striped`, `interleaved` and `shuffled` put each material on a fifth of every wall, in
 // vertical stripes, so that neighbouring quads always differ, and in a fixed random order; `only-N` puts
-// material N on every wall.
+// material N on every wall. `paint` puts a sixth material, metallic paint (a coated conductor: the coated diffuse's
+// coat over material 2's gold conductor), on every wall, to compare the layer's cost with only-2 and only-3.
 //
 // LUDUS_REFERENCE_BENCHMARK_KERNELS selects GPU transport kernels from reference, repeat-closest,
 // repeat-visibility, permuted and optical, separated by commas (default reference). Each kernel gets its own
@@ -153,6 +154,8 @@ constexpr uint32 DEFAULT_CORNELL_TILES = 2 * CORNELL_MATERIALS;
 constexpr uint32 MAX_CORNELL_TILES = 2 * CORNELL_MATERIALS;
 constexpr uint32 CORNELL_BLOCK_TILES = 2;
 constexpr uint32 CORNELL_LIGHT_MATERIAL = CORNELL_MATERIALS;
+/// Material of the `paint` arrangement, appended after the light so the other arrangements keep their table.
+constexpr uint32 CORNELL_PAINT_MATERIAL = CORNELL_LIGHT_MATERIAL + 1;
 constexpr uint32 CORNELL_INTERLEAVED_ROW_STEP = 2; // Coprime with the material count: every neighbour differs.
 constexpr float32 CORNELL_REFLECTANCE = .7F;
 constexpr float32 CORNELL_METALLIC_ROUGHNESS = .5F;
@@ -345,6 +348,14 @@ AddCornellTiles(const CornellFace& face, const CornellLayout& layout, resources:
             material.Scattering.AlphaV = CORNELL_GLOSSY_ALPHA;
             material.Scattering.CoatingEta = CORNELL_COATING_ETA;
             break;
+        case CORNELL_PAINT_MATERIAL:
+            material.Scattering.Model = format::MaterialModel::CoatedConductor;
+            material.Scattering.Eta = {{CORNELL_GOLD_ETA.X, CORNELL_GOLD_ETA.Y, CORNELL_GOLD_ETA.Z}};
+            material.Scattering.K = {{CORNELL_GOLD_K.X, CORNELL_GOLD_K.Y, CORNELL_GOLD_K.Z}};
+            material.Scattering.AlphaU = CORNELL_GLOSSY_ALPHA; // The coat.
+            material.Scattering.AlphaV = CORNELL_GLOSSY_ALPHA; // The conductor beneath it.
+            material.Scattering.CoatingEta = CORNELL_COATING_ETA;
+            break;
         case 4:
             material.Scattering.Model = format::MaterialModel::ThinDielectric;
             material.Scattering.Eta = {
@@ -398,6 +409,11 @@ AddCornellTiles(const CornellFace& face, const CornellLayout& layout, resources:
     {
         arrangement = CornellArrangement::Shuffled;
     }
+    else if (name == "paint")
+    {
+        arrangement = CornellArrangement::Only;
+        only = CORNELL_PAINT_MATERIAL;
+    }
     else if (name.size() == ONLY_PREFIX.size() + 1 && name.starts_with(ONLY_PREFIX) == true && name.back() >= '0' &&
              name.back() < char('0' + CORNELL_MATERIALS))
     {
@@ -443,6 +459,11 @@ AddCornellTiles(const CornellFace& face, const CornellLayout& layout, resources:
         {
             return false;
         }
+    }
+    if (layout.OnlyMaterial == CORNELL_PAINT_MATERIAL &&
+        scene.Materials.TryAdd(MakeCornellMaterial(CORNELL_PAINT_MATERIAL)) == false)
+    {
+        return false;
     }
     const usize wallQuads = usize(layout.Tiles) * layout.Tiles;
     uint64 state = CORNELL_SHUFFLE_SEED;

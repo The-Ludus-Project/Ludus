@@ -32,7 +32,7 @@ bool TryLoadOmvMaterial(SceneContext scene,
                         out MaterialSample outMaterial)
 {
     outMaterial = EvaluateMaterial(scene, hit);
-    if (outMaterial.IsValid == false || outMaterial.Model == MaterialModel::CoatedDiffuse)
+    if (outMaterial.IsValid == false || IsCoatedModel(outMaterial.Model) == true)
     {
         FailSceneQuery(queries,
                        outMaterial.IsValid == false ? LUDUS_SCENE_FAILURE_SCENE_DATA

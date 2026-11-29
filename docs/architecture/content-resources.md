@@ -584,6 +584,13 @@ then gain absent tangents, version 3 parts dropping their stored bake UVs.
 
 ### Typed source materials (LUSCN v7)
 
+LUSCN v15 admits coated conductors (`MaterialModel::CoatedConductor`, tag 13) in
+the v7 record. `AlphaU` holds the coat's GGX alpha and `AlphaV` the conductor's.
+`CoatingEta` and `CoatingThickness` hold the coat, and `Eta` and `K` the
+conductor's complex index. Every field keeps the shared bounds of
+`IsMaterialScatteringValid`. See the
+[coated conductor layer](renderer-systems.md#coated-conductor-layer).
+
 LUSCN v14 admits skin, written for a
 [`skin` source material](scene-source-format.md#skin). The tag-12 material keeps
 the v7 record: its K vector holds the RGB scattering distance in metres, each in
