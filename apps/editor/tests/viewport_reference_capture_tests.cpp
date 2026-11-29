@@ -1833,6 +1833,8 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     window.show();
 
     CHECK(measureOrNull->isEnabled() == false);
+    CHECK(loadCapturesOrNull->text() == QStringLiteral("Load existing captures"));
+    CHECK(statusOrNull->text() == QStringLiteral("Pick a mesh to omit or load both captures."));
     CHECK(maskedOrNull->isVisible() == false);
     CHECK(unmaskedOrNull->isVisible() == false);
     pickOrNull->click();
@@ -1882,6 +1884,7 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     INFO(statusOrNull->text().toStdString());
     CHECK(maskedOrNull->text() == QStringLiteral("Captured from viewport"));
     CHECK(unmaskedOrNull->text() == QStringLiteral("Captured from viewport"));
+    CHECK(loadCapturesOrNull->text() == QStringLiteral("Load existing captures"));
     CHECK(maskedOrNull->isVisible() == false);
     CHECK(unmaskedOrNull->isVisible() == false);
     CHECK(preview.Scene().Identity == scene.Identity);
@@ -1909,6 +1912,10 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     maskedOrNull->setText(importedWithMask);
     unmaskedOrNull->setText(importedWithoutMask);
     CHECK(maskNameOrNull->text().isEmpty() == true);
+    loadCapturesOrNull->click();
+    CHECK(maskedOrNull->isVisible() == false);
+    CHECK(unmaskedOrNull->isVisible() == false);
+    CHECK(loadCapturesOrNull->text() == QStringLiteral("Existing captures · 2 selected"));
     REQUIRE(measureOrNull->isEnabled() == true);
     measureOrNull->click();
     CHECK(cancelOrNull->isVisible() == false);
@@ -1917,6 +1924,11 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     CHECK(finished.count() == 1);
     CHECK(statusOrNull->text().contains(QStringLiteral("50.000% as much light in frame with the mesh as without it")) ==
           true);
+    CHECK(loadCapturesOrNull->text() == QStringLiteral("Existing captures · 2 selected"));
+    unmaskedOrNull->clear();
+    CHECK(loadCapturesOrNull->text() == QStringLiteral("Load existing captures"));
+    CHECK(measureOrNull->isEnabled() == false);
+    CHECK(statusOrNull->text() == QStringLiteral("Load the capture without the mesh, or pick a mesh to omit."));
     preview.Stop();
 }
 

@@ -1325,6 +1325,7 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                                fraction,
                                channel,
                                options,
+                               loadCaptures,
                                measure,
                                image,
                                legend,
@@ -1343,6 +1344,10 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                                           : QStringLiteral("Optional settings"));
         measure->setText(hasComparison ? QStringLiteral("Check prediction") : QStringLiteral("Compare light"));
         const bool shouldCapture = mask->ObjectId.isEmpty() == false;
+        const bool hasExistingPair =
+            shouldCapture == false && masked.isEmpty() == false && unmasked.isEmpty() == false && masked != unmasked;
+        loadCaptures->setText(hasExistingPair == true ? QStringLiteral("Existing captures · 2 selected")
+                                                      : QStringLiteral("Load existing captures"));
         measure->setToolTip(shouldCapture == true ? QStringLiteral("Capture both versions from the World and measure.")
                                                   : QStringLiteral("Measure from the two captures."));
         QString next;
