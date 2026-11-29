@@ -921,10 +921,11 @@ TEST_CASE("Metal retries a compiler step only after an internal compiler failure
     CHECK(internal::ShouldRetryMetalCompile(internalFailure) == true);
     CHECK(internal::ShouldRetryMetalCompile(sourceError) == false);
     CHECK(internal::ShouldRetryMetalCompile(nil) == false);
-    CHECK(internal::METAL_COMPILE_ATTEMPTS == 2);
+    CHECK(internal::METAL_COMPILE_ATTEMPTS == 4);
 
     // Every library compile and pipeline-state creation shares RetryMetalCompile: an internal failure is
-    // attempted once more and reports the repeat; a source error is attempted once. Both return nil with the
+    // attempted METAL_COMPILE_ATTEMPTS times and reports each repeat with the attempts already made; a source
+    // error is attempted once. Both return nil with the
     // last attempt's error.
     for (NSError* failure : {internalFailure, sourceError})
     {
@@ -937,7 +938,10 @@ TEST_CASE("Metal retries a compiler step only after an internal compiler failure
                 *outError = failure;
                 return nil;
             },
-            [&] { ++reports; },
+            [&](uint32 attempts) {
+                ++reports;
+                CHECK(attempts == reports);
+            },
             &errorOrNull);
         const bool isInternal = failure == internalFailure;
         CHECK(pipelineOrNull == nil);

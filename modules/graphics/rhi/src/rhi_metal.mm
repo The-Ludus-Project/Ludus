@@ -25,6 +25,8 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
+#include <ludus/foundation/threading/thread.hpp>
+#include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/platform/hosted_surface.h>
 #include <ludus/platform/native_window.h>
@@ -209,13 +211,21 @@ void LogError(NSError* errorOrNull) noexcept
     }
 }
 // Runs the Metal compiler step `step` names (for example "compiling a library") through
-// internal::RetryMetalCompile. Returns nil with the last error in *outError.
+// internal::RetryMetalCompile, waiting longer before each repeated attempt. Returns nil with the last error in
+// *outError.
 template <typename Object, typename Compile>
 Object RunMetalCompilerStep(const char* step, Compile&& compile, NSError** outError) noexcept
 {
     return internal::RetryMetalCompile<Object>(
         Forward<Compile>(compile),
-        [step] { LUDUS_LOG_WARN(LOG_RHI, "Metal: the compiler service failed internally {}; trying again", step); },
+        [step](uint32 attempts) {
+            LUDUS_LOG_WARN(LOG_RHI,
+                           "Metal: the compiler service failed internally {} (attempt {} of {}); trying again",
+                           step,
+                           attempts,
+                           internal::METAL_COMPILE_ATTEMPTS);
+            threading::SleepFor(time::Milliseconds(internal::METAL_COMPILE_RETRY_DELAY_MILLISECONDS * attempts));
+        },
         outError);
 }
 // Compiles `source` with `options` on `device`. Returns nil with the last error in *outError.

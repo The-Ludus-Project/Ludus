@@ -7,7 +7,15 @@
 namespace ludus::graphics::rhi::internal
 {
 /// Attempts a Metal compiler step (library compile or pipeline-state creation) makes before reporting failure.
-inline constexpr foundation::uint32 METAL_COMPILE_ATTEMPTS = 2;
+///
+/// Two attempts were not enough: the macOS GPU reference oracle evidence run for #2558 (job 141498825865)
+/// lost one optical pipeline to "Compilation failed [CompilerError 2]" on both attempts.
+inline constexpr foundation::uint32 METAL_COMPILE_ATTEMPTS = 4;
+
+/// Milliseconds the Metal backend waits before attempting a compiler step again, multiplied by the number of
+/// attempts already made. The two failed attempts in job 141498825865 ran back to back; the wait gives the
+/// system compiler service time to recover before the next one.
+inline constexpr foundation::uint64 METAL_COMPILE_RETRY_DELAY_MILLISECONDS = 250;
 
 /// @brief True when a failed Metal compiler step should be attempted again.
 ///
@@ -22,11 +30,12 @@ inline bool ShouldRetryMetalCompile(NSError* errorOrNull) noexcept
     return errorOrNull != nil && errorOrNull.code == MTLLibraryErrorInternal;
 }
 
-/// @brief Runs a Metal compiler step through `compile`, once more after a compiler service failure.
+/// @brief Runs a Metal compiler step through `compile`, again after each compiler service failure.
 ///
 /// `compile(NSError**)` returns the `Object` (a library or pipeline state) or nil with its error. A nil
 /// result is attempted again only when ShouldRetryMetalCompile accepts that error, at most
-/// METAL_COMPILE_ATTEMPTS times in all, and `report()` runs before each repeated attempt. Every library
+/// METAL_COMPILE_ATTEMPTS times in all, and `report(attempts)` runs before each repeated attempt with the number
+/// of attempts already made. Every library
 /// compile and pipeline-state creation of the Metal backend goes through this. Pipeline creation compiles the
 /// GPU binary: an evidence run for batch 46221709158 failed it with "Compilation failed [CompilerError 2]"
 /// in every optical test, while the library compiles before it succeeded.
@@ -44,7 +53,7 @@ Object RetryMetalCompile(Compile&& compile, Report&& report, NSError** outError)
             {
                 break;
             }
-            report();
+            report(attempt);
             *outError = nil;
         }
         objectOrNull = compile(outError);
