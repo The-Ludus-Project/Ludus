@@ -3696,14 +3696,16 @@ as it does reference captures. See the
 #### Inspect a diffraction power budget
 
 In the native **Reference capture** window, open **Diffraction power**.
-Choose **Pick mask** and click a solid part of the light-blocking mesh.
-Choose **Pick in viewport** beside **Receiving surface** and click the flat
-face that catches the light to fill in its world Z in metres. You can also
-enter that value directly. Escape cancels a pick.
+Choose **Pick mesh** beside **Mesh to omit** and select the mesh whose effect
+you want to measure. Choose **Pick in viewport** beside **Receiving surface**
+and click the flat receiving face. Set **World Z (m)** under **Optional settings**
+to enter the measurement plane directly. Escape cancels a pick.
 
 **Measure transmission** renders with and without the selected mesh using one
 frozen camera, render source and World snapshot, then measures the share of
-unmasked light that reaches the receiver. The live World stays intact. Open
+unmasked light that reaches the receiver across the whole scene. Only the
+selected mesh is omitted, including its emission if it emits light. The live
+World stays intact. Open
 **Load existing captures** and use **Load file…** on each row to measure from
 existing linear `.luhdr` or `.lurgcap` captures. Keep the same light, camera, resolution and uniform Lambertian receiver
 when preparing files separately. The receiver must have a constant world Z and

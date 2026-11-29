@@ -8,15 +8,21 @@ mask, such as a screen with a slit.
 1. In the World viewport, frame a flat, matte surface that catches the light.
    It must have a constant world Z and fill the image. Open
    **Reference… → Diffraction power**.
-2. Click **Pick mask** beside **Light blocker**, then click a solid part of
-   the mesh that blocks the light, such as the plate around a slit. The mesh
-   name appears in the panel.
+2. Click **Pick mesh** beside **Mesh to omit**, then click the mesh whose
+   effect you want to measure. For a slit, click the plate around the opening.
 3. Click **Pick in viewport** beside **Receiving surface**, then click the
-   flat face that catches the light. Ludus fills in that face’s world Z in
-   metres, which you can also enter directly. Escape cancels a pick.
+   flat face where you want to measure the light. The selected mesh name
+   appears in the panel. Escape cancels a pick.
 4. Click **Measure transmission**. Ludus captures both versions with one
    frozen camera, scene and render configuration. It omits the selected mesh
    from the second capture, leaves the World intact, and measures the result.
+
+The result combines light from the whole scene at the receiver. Every other
+mesh and the configured lights stay in both renders. If the omitted mesh
+emits light, its emission goes with it.
+
+You can set the receiving plane directly with **Optional settings → World Z
+(m)**. Picking a face fills in that coordinate for you.
 
 ## Use existing captures
 

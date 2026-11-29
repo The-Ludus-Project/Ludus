@@ -216,8 +216,8 @@ public:
     [[nodiscard]] static ViewportPresentation GetPresentation() noexcept;
 
 Q_SIGNALS:
-    /// Ends a receiver pick. zWorld is meaningful only when error is empty.
-    void ReceiverPickFinished(foundation::float32 zWorld, const QString& error);
+    /// Ends a receiver pick. The selected mesh name and face coordinate are meaningful when error is empty.
+    void ReceiverPickFinished(foundation::float32 zWorld, const QString& name, const QString& error);
     /// Ends a mask pick. Object identity and name are meaningful when error is empty.
     void MaskPickFinished(const QString& objectId,
                           const QString& name,

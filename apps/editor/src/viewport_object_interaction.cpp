@@ -787,12 +787,15 @@ QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& out
     math::Vector3 hitMesh;
     return pick(positionPixel, resolveFrame(outerFramePixel), hitMesh, nullptr, nullptr);
 }
-ViewportObjectInteraction::ReceiverHit
-ViewportObjectInteraction::PickReceiver(QPointF positionPixel, const QRectF& outerFramePixel, float32& outZWorld)
+ViewportObjectInteraction::ReceiverHit ViewportObjectInteraction::PickReceiver(QPointF positionPixel,
+                                                                               const QRectF& outerFramePixel,
+                                                                               QString& outObjectId,
+                                                                               float32& outZWorld)
 {
     math::Vector3 hitMesh;
     ReceiverPlaneHit receiver;
-    if (pick(positionPixel, resolveFrame(outerFramePixel), hitMesh, nullptr, &receiver).isEmpty() == true)
+    const QString objectId = pick(positionPixel, resolveFrame(outerFramePixel), hitMesh, nullptr, &receiver);
+    if (objectId.isEmpty() == true)
     {
         return ReceiverHit::Miss;
     }
@@ -800,6 +803,7 @@ ViewportObjectInteraction::PickReceiver(QPointF positionPixel, const QRectF& out
     {
         return ReceiverHit::Tilted;
     }
+    outObjectId = objectId;
     outZWorld = receiver.ZWorld;
     return ReceiverHit::Hit;
 }

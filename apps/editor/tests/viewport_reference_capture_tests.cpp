@@ -1097,6 +1097,7 @@ RenderScene MakeReceiverPickScene()
 {
     RenderScene scene = MakePowerFixture();
     scene.Meshes[0].Positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}};
+    scene.Objects[0].Name = QStringLiteral("Receiver plate");
     scene.Objects[0].Transform.Translation = {0, 0, -1.25F};
     PreviewCamera camera;
     camera.Id = QStringLiteral("receiver-camera");
@@ -1595,17 +1596,21 @@ TEST_CASE("Receiver picking returns the nearest XY face's world Z", "[editor][re
     preview.Navigate(0, {0, 0}, 1, false);
     ViewportObjectInteraction interaction(preview, nullptr);
     const QRectF frame{0, 0, 800, 600};
+    QString objectId;
     float32 zWorld = 0;
-    CHECK(interaction.PickReceiver(frame.center(), frame, zWorld) == Hit::Hit);
+    CHECK(interaction.PickReceiver(frame.center(), frame, objectId, zWorld) == Hit::Hit);
     CHECK(zWorld == -1.25F);
-    CHECK(interaction.PickReceiver(frame.topLeft(), frame, zWorld) == Hit::Miss);
+    CHECK(objectId == scene.Objects[1].Id);
+    CHECK(interaction.PickReceiver(frame.topLeft(), frame, objectId, zWorld) == Hit::Miss);
     CHECK(zWorld == -1.25F);
+    CHECK(objectId == scene.Objects[1].Id);
 
     scene.Meshes[0].Positions[2].Z = 0.5F;
     scene.Identity.append('2');
     REQUIRE(preview.SetScene(scene) == true);
-    CHECK(interaction.PickReceiver(frame.center(), frame, zWorld) == Hit::Tilted);
+    CHECK(interaction.PickReceiver(frame.center(), frame, objectId, zWorld) == Hit::Tilted);
     CHECK(zWorld == -1.25F);
+    CHECK(objectId == scene.Objects[1].Id);
 }
 
 TEST_CASE("Diffraction picks the receiver and captures both inputs from the viewport", "[editor][reference-power][gpu]")
@@ -1642,15 +1647,26 @@ TEST_CASE("Diffraction picks the receiver and captures both inputs from the view
     tabsOrNull->setCurrentWidget(powerOrNull);
     QPushButton* pickOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("pickReferencePowerReceiver"));
     QLineEdit* receiverOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverZ"));
+    QLineEdit* receiverNameOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverName"));
+    QToolButton* optionsOrNull = powerOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerOptions"));
+    REQUIRE(receiverNameOrNull != nullptr);
+    REQUIRE(optionsOrNull != nullptr);
     REQUIRE(pickOrNull != nullptr);
     REQUIRE(receiverOrNull != nullptr);
-    receiverOrNull->setText(QStringLiteral("7"));
     window.show();
+    CHECK(receiverNameOrNull->isReadOnly() == true);
+    CHECK(receiverOrNull->isVisible() == false);
+    optionsOrNull->click();
+    REQUIRE(receiverOrNull->isVisible() == true);
+    receiverOrNull->setText(QStringLiteral("7"));
+    CHECK(receiverNameOrNull->text() == QStringLiteral("Manual plane"));
+    optionsOrNull->click();
     pickOrNull->click();
     REQUIRE(window.isVisible() == false);
     QTest::keyClick(&viewport, Qt::Key_Escape);
     CHECK(window.isVisible() == true);
     CHECK(receiverOrNull->text() == QStringLiteral("7"));
+    CHECK(receiverNameOrNull->text() == QStringLiteral("Manual plane"));
 
     pickOrNull->click();
     REQUIRE(window.isVisible() == false);
@@ -1662,6 +1678,8 @@ TEST_CASE("Diffraction picks the receiver and captures both inputs from the view
                       surfaceOrNull->mapTo(&viewport, surfaceOrNull->rect().center()));
     CHECK(window.isVisible() == true);
     CHECK(receiverOrNull->text() == QStringLiteral("-1.25"));
+    CHECK(receiverNameOrNull->text() == scene.Objects[0].Name);
+    CHECK(receiverOrNull->isVisible() == false);
 
     QComboBox* sourceOrNull = window.findChild<QComboBox*>(QStringLiteral("referenceSource"));
     QSpinBox* longSideOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceLongSide"));
@@ -1690,9 +1708,7 @@ TEST_CASE("Diffraction picks the receiver and captures both inputs from the view
     samplesOrNull->setValue(1);
     centreOrNull->setChecked(true);
 
-    QToolButton* optionsOrNull = powerOrNull->findChild<QToolButton*>(QStringLiteral("referencePowerOptions"));
     QCheckBox* separateOrNull = powerOrNull->findChild<QCheckBox*>(QStringLiteral("capturePowerInputsSeparately"));
-    REQUIRE(optionsOrNull != nullptr);
     REQUIRE(separateOrNull != nullptr);
     CHECK(maskedOrNull->isVisible() == false);
     optionsOrNull->click();
@@ -1784,6 +1800,7 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     QLineEdit* maskedOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerMeasured"));
     QLineEdit* unmaskedOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("powerOpen"));
     QLineEdit* receiverOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverZ"));
+    QLineEdit* receiverNameOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverName"));
     QLabel* statusOrNull = powerOrNull->findChild<QLabel*>(QStringLiteral("referencePowerStatus"));
     REQUIRE(pickOrNull != nullptr);
     REQUIRE(pickReceiverOrNull != nullptr);
@@ -1795,9 +1812,10 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     REQUIRE(maskedOrNull != nullptr);
     REQUIRE(unmaskedOrNull != nullptr);
     REQUIRE(receiverOrNull != nullptr);
-    CHECK(maskNameOrNull->parentWidget()->accessibleName() == QStringLiteral("Light blocker"));
-    CHECK(receiverOrNull->parentWidget()->accessibleName() == QStringLiteral("Receiving surface"));
-    CHECK(receiverOrNull->accessibleName() == QStringLiteral("Receiving surface world Z in metres"));
+    REQUIRE(receiverNameOrNull != nullptr);
+    CHECK(maskNameOrNull->parentWidget()->accessibleName() == QStringLiteral("Mesh to omit"));
+    CHECK(receiverNameOrNull->parentWidget()->accessibleName() == QStringLiteral("Receiving surface"));
+    CHECK(receiverOrNull->accessibleName() == QStringLiteral("Receiving plane world Z in metres"));
     REQUIRE(statusOrNull != nullptr);
 
     QSpinBox* longSideOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceLongSide"));
@@ -1840,6 +1858,7 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     QTest::mouseClick(&viewport, Qt::LeftButton, Qt::NoModifier, surfaceOrNull->mapTo(&viewport, receiverPixel));
     REQUIRE(window.isVisible() == true);
     CHECK(receiverOrNull->text() == QStringLiteral("-1.25"));
+    CHECK(receiverNameOrNull->text() == scene.Objects[0].Name);
     CHECK(maskNameOrNull->text() == blocker.Name);
     REQUIRE(measureOrNull->isEnabled() == true);
 

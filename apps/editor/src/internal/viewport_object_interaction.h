@@ -206,9 +206,10 @@ public:
         Tilted,
         Hit,
     };
-    /// Pick the nearest face using the displayed camera. Write its world Z only for a face parallel to world XY.
+    /// Pick the nearest face using the displayed camera. Write the mesh ID and world Z for a face parallel to world XY.
+    /// A miss or tilted face leaves both outputs unchanged.
     [[nodiscard]] ReceiverHit
-    PickReceiver(QPointF positionPixel, const QRectF& framePixel, foundation::float32& outZWorld);
+    PickReceiver(QPointF positionPixel, const QRectF& framePixel, QString& outObjectId, foundation::float32& outZWorld);
 Q_SIGNALS:
     void Changed();
     /// The selection outline the GPU should draw changed, possibly to none; read it with TryGetGpuOutlineRequest.

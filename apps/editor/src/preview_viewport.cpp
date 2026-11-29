@@ -3106,8 +3106,8 @@ bool PreviewViewport::beginPowerPick(PowerPickTarget target, QString& outError)
     mState->PowerPickWorldIdentity = Preview_->Scene().Identity;
     mState->PickTarget = target;
     mState->PowerPickText = target == PowerPickTarget::Mask
-                                ? QStringLiteral("Click a solid part of the light blocker. Esc cancels.")
-                                : QStringLiteral("Click the flat face that receives the light. Esc cancels.");
+                                ? QStringLiteral("Click the mesh to omit from the second render. Esc cancels.")
+                                : QStringLiteral("Click the flat receiving face. Esc cancels.");
     mState->applyShaderStatus();
     setCursor(Qt::CrossCursor);
     return true;
@@ -3129,34 +3129,42 @@ bool PreviewViewport::tryPickPowerInput(QPointF globalPosition)
     }
     const QPointF position = getInteractionPosition(globalPosition);
     const QRectF frame = getInteractionFrame();
+    QString objectId;
+    float32 zWorld = 0;
     if (mState->PickTarget == PowerPickTarget::Mask)
     {
-        const QString id = mObjectInteraction->Pick(position, frame);
+        objectId = mObjectInteraction->Pick(position, frame);
+        mState->PowerPickText = QStringLiteral("No mesh here. Click the mesh to omit, or press Esc.");
+    }
+    else
+    {
+        switch (mObjectInteraction->PickReceiver(position, frame, objectId, zWorld))
+        {
+            case ViewportObjectInteraction::ReceiverHit::Miss:
+                mState->PowerPickText = QStringLiteral("No surface here. Click a receiving face, or press Esc.");
+                break;
+            case ViewportObjectInteraction::ReceiverHit::Tilted:
+                mState->PowerPickText = QStringLiteral("Choose a flat surface with a constant world Z. Esc cancels.");
+                break;
+            case ViewportObjectInteraction::ReceiverHit::Hit:
+                break;
+        }
+    }
+    if (objectId.isEmpty() == false)
+    {
         for (const PreviewObject& object : Preview_->Scene().Objects)
         {
-            if (id.isEmpty() == false && object.Id == id)
+            if (object.Id == objectId)
             {
-                finishPowerPick(0, id, object.Name.isEmpty() ? id : object.Name, {});
+                finishPowerPick(zWorld, objectId, object.Name.isEmpty() ? objectId : object.Name, {});
                 return true;
             }
         }
-        mState->PowerPickText = QStringLiteral("No mesh here. Click a solid part of the light blocker, or press Esc.");
-        mState->applyShaderStatus();
+        finishPowerPick(0,
+                        {},
+                        {},
+                        QStringLiteral("The picked mesh is unavailable. Pick again from the current World."));
         return true;
-    }
-    float32 zWorld = 0;
-    switch (mObjectInteraction->PickReceiver(position, frame, zWorld))
-    {
-        case ViewportObjectInteraction::ReceiverHit::Miss:
-            mState->PowerPickText =
-                QStringLiteral("No surface here. Click the face that receives the light, or press Esc.");
-            break;
-        case ViewportObjectInteraction::ReceiverHit::Tilted:
-            mState->PowerPickText = QStringLiteral("Choose a flat surface with a constant world Z. Esc cancels.");
-            break;
-        case ViewportObjectInteraction::ReceiverHit::Hit:
-            finishPowerPick(zWorld, {}, {}, {});
-            return true;
     }
     mState->applyShaderStatus();
     return true;
@@ -3177,7 +3185,7 @@ void PreviewViewport::finishPowerPick(float32 zWorld,
     }
     else
     {
-        Q_EMIT ReceiverPickFinished(zWorld, error);
+        Q_EMIT ReceiverPickFinished(zWorld, name, error);
     }
 }
 bool PreviewViewport::pickRayPathPixel(QPointF globalPosition)

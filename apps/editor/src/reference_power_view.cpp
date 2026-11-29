@@ -910,10 +910,10 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     QLabel* guide = new QLabel(QStringLiteral("<a href='guide'>Guide</a>"), setup);
     guide->setObjectName(QStringLiteral("openReferenceDiffractionTutorial"));
     guide->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    QLabel* instructions = new QLabel(
-        viewportOrNull != nullptr ? QStringLiteral("Pick the light blocker and receiving surface, then measure.")
-                                  : QStringLiteral("Use matching captures with and without a light-blocking object."),
-        setup);
+    QLabel* instructions =
+        new QLabel(viewportOrNull != nullptr ? QStringLiteral("Compare light at a surface with and without one mesh.")
+                                             : QStringLiteral("Use matching captures with and without the same mesh."),
+                   setup);
     instructions->setWordWrap(true);
     QHBoxLayout* header = new QHBoxLayout;
     header->addWidget(instructions, 1);
@@ -984,20 +984,19 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         row->setSpacing(design::SPACING_SMALL);
         maskNameOrNull = new QLineEdit(maskPicker);
         maskNameOrNull->setObjectName(QStringLiteral("referencePowerMaskName"));
-        maskNameOrNull->setAccessibleName(QStringLiteral("Selected light blocker"));
-        maskNameOrNull->setPlaceholderText(QStringLiteral("No blocker selected"));
+        maskNameOrNull->setAccessibleName(QStringLiteral("Selected mesh to omit"));
+        maskNameOrNull->setPlaceholderText(QStringLiteral("No mesh selected"));
         maskNameOrNull->setReadOnly(true);
         row->addWidget(maskNameOrNull, 1);
-        pickMaskOrNull = new QPushButton(QStringLiteral("Pick mask"), maskPicker);
+        pickMaskOrNull = new QPushButton(QStringLiteral("Pick mesh"), maskPicker);
         pickMaskOrNull->setObjectName(QStringLiteral("pickReferencePowerMask"));
-        pickMaskOrNull->setAccessibleName(QStringLiteral("Pick the light blocker in the viewport"));
-        pickMaskOrNull->setToolTip(
-            QStringLiteral("Click a solid part of the light blocker, such as the plate around a slit."));
+        pickMaskOrNull->setAccessibleName(QStringLiteral("Pick the mesh to omit in the viewport"));
+        pickMaskOrNull->setToolTip(QStringLiteral("Click the mesh that should be omitted from the second render."));
         row->addWidget(pickMaskOrNull);
         QFormLayout* maskForm = makeForm();
         settingsLayout->addLayout(maskForm);
         addField(*maskForm,
-                 QStringLiteral("Light blocker"),
+                 QStringLiteral("Mesh to omit"),
                  *maskPicker,
                  QStringLiteral("Ludus omits this mesh from the second capture when you measure."));
     }
@@ -1014,37 +1013,34 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         addCapture(*captures,
                    QStringLiteral("With mask"),
                    QStringLiteral("powerMeasured"),
-                   QStringLiteral("Blocker in place"),
-                   QStringLiteral("Capture the World with the light-blocking object in place, or load that capture."),
+                   QStringLiteral("Selected mesh in place"),
+                   QStringLiteral("Capture the World with the selected mesh in place, or load that capture."),
                    QStringLiteral("capturePowerWithMask"));
-    PowerCaptureInput* open =
-        addCapture(*captures,
-                   QStringLiteral("Without mask"),
-                   QStringLiteral("powerOpen"),
-                   QStringLiteral("Same setup, blocker omitted"),
-                   QStringLiteral("Remove only the mask. Keep the light, camera, and receiving surface fixed."),
-                   QStringLiteral("capturePowerWithoutMask"));
+    PowerCaptureInput* open = addCapture(
+        *captures,
+        QStringLiteral("Without mask"),
+        QStringLiteral("powerOpen"),
+        QStringLiteral("Same setup, mesh omitted"),
+        QStringLiteral(
+            "Omit only the selected mesh. Keep the other meshes, lights, camera, and receiving surface fixed."),
+        QStringLiteral("capturePowerWithoutMask"));
     QWidget* receiverPicker = new QWidget(settings);
     QHBoxLayout* receiverRow = new QHBoxLayout(receiverPicker);
     receiverRow->setContentsMargins(0, 0, 0, 0);
     receiverRow->setSpacing(design::SPACING_SMALL);
-    QLineEdit* receiverZ = new QLineEdit(receiverPicker);
-    receiverZ->setObjectName(QStringLiteral("referencePowerReceiverZ"));
-    receiverZ->setPlaceholderText(viewportOrNull != nullptr ? QStringLiteral("Or enter world Z")
-                                                            : QStringLiteral("World Z"));
-    receiverRow->addWidget(receiverZ, 1);
-    QLabel* receiverUnits = new QLabel(QStringLiteral("m"), receiverPicker);
-    receiverUnits->setProperty("visualRole", QStringLiteral("secondary"));
-    receiverRow->addWidget(receiverUnits);
-    const QString receiverHelp =
-        QStringLiteral("Pick the flat face that catches the light, or enter its world Z in metres.");
-    receiverZ->setAccessibleName(QStringLiteral("Receiving surface world Z in metres"));
-    receiverZ->setToolTip(receiverHelp);
+    QLineEdit* receiverName = new QLineEdit(receiverPicker);
+    receiverName->setObjectName(QStringLiteral("referencePowerReceiverName"));
+    receiverName->setAccessibleName(QStringLiteral("Selected receiving surface"));
+    receiverName->setPlaceholderText(QStringLiteral("No surface selected"));
+    receiverName->setReadOnly(true);
+    receiverRow->addWidget(receiverName, 1);
+    const QString receiverHelp = QStringLiteral("Pick the flat face where you want to measure the light.");
+    receiverName->setToolTip(receiverHelp);
     addField(*receiverForm, QStringLiteral("Receiving surface"), *receiverPicker, receiverHelp);
     QLabel* receiverLabelOrNull = qobject_cast<QLabel*>(receiverForm->labelForField(receiverPicker));
     if (receiverLabelOrNull != nullptr)
     {
-        receiverLabelOrNull->setBuddy(receiverZ);
+        receiverLabelOrNull->setBuddy(receiverName);
     }
 
     QWidget* optionFields = new QWidget(settings);
@@ -1053,6 +1049,20 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     QFormLayout* form = makeForm();
     form->setContentsMargins(0, 0, 0, 0);
     optionFields->setLayout(form);
+    QLineEdit* receiverZ = new QLineEdit(optionFields);
+    receiverZ->setObjectName(QStringLiteral("referencePowerReceiverZ"));
+    receiverZ->setPlaceholderText(QStringLiteral("Enter world Z manually"));
+    addField(*form,
+             QStringLiteral("World Z (m)"),
+             *receiverZ,
+             QStringLiteral("Set the receiving plane by coordinate. Selecting a face also fills in this value."));
+    receiverZ->setAccessibleName(QStringLiteral("Receiving plane world Z in metres"));
+    connect(receiverZ, &QLineEdit::textChanged, receiverName, [receiverZ, receiverName]() {
+        float64 entered = 0;
+        const bool hasPlane =
+            TryReadNumber(*receiverZ, -MAXIMUM_RECEIVER_DISTANCE_METRES, MAXIMUM_RECEIVER_DISTANCE_METRES, entered);
+        receiverName->setText(hasPlane == true ? QStringLiteral("Manual plane") : QString{});
+    });
     if (viewportOrNull != nullptr)
     {
         QCheckBox* separate = new QCheckBox(QStringLiteral("Capture inputs separately"), optionFields);
@@ -1208,7 +1218,7 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         QPushButton* pick = new QPushButton(QStringLiteral("Pick in viewport"), receiverPicker);
         pick->setObjectName(QStringLiteral("pickReferencePowerReceiver"));
         pick->setAccessibleName(QStringLiteral("Pick the receiving surface in the viewport"));
-        pick->setToolTip(QStringLiteral("Click the flat face that catches the light. Ludus fills in its world Z."));
+        pick->setToolTip(QStringLiteral("Click the flat face where you want to measure the light."));
         receiverRow->addWidget(pick);
         connect(pick, &QPushButton::clicked, this, [viewportOrNull, status, showViewportForPick]() {
             QString error;
@@ -1222,7 +1232,9 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         connect(viewportOrNull,
                 &PreviewViewport::ReceiverPickFinished,
                 this,
-                [this, receiverZ, status, returnFromPick](float32 zWorld, const QString& error) {
+                [this, receiverName, receiverZ, status, returnFromPick](float32 zWorld,
+                                                                        const QString& name,
+                                                                        const QString& error) {
                     if (mIsPickingPowerInput == false)
                     {
                         return;
@@ -1240,6 +1252,8 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                     else
                     {
                         receiverZ->setText(QString::number(static_cast<float64>(zWorld), 'g', RECEIVER_PICK_DIGITS));
+                        receiverName->setText(name);
+                        receiverName->setCursorPosition(0);
                     }
                     returnFromPick();
                 });
@@ -1336,13 +1350,13 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         float64 entered = 0;
         if (shouldCapture == false && masked.isEmpty() == true)
         {
-            next = viewportOrNull != nullptr ? QStringLiteral("Pick a mask or load both captures.")
+            next = viewportOrNull != nullptr ? QStringLiteral("Pick a mesh to omit or load both captures.")
                                              : QStringLiteral("Capture or load the scene with the mask.");
         }
         else if (shouldCapture == false && unmasked.isEmpty() == true)
         {
             next = viewportOrNull != nullptr
-                       ? QStringLiteral("Load the capture without the mask, or pick a mask.")
+                       ? QStringLiteral("Load the capture without the mask, or pick a mesh to omit.")
                        : QStringLiteral("Remove only the mask, then capture or load the matching scene.");
         }
         else if (shouldCapture == false && unmasked == masked)
@@ -1354,7 +1368,9 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                                MAXIMUM_RECEIVER_DISTANCE_METRES,
                                entered) == false)
         {
-            next = QStringLiteral("Pick the receiving surface in the viewport, or enter its world Z in metres.");
+            next = viewportOrNull != nullptr
+                       ? QStringLiteral("Pick a receiving surface, or enter its world Z in Optional settings.")
+                       : QStringLiteral("Enter the receiving plane’s world Z in Optional settings.");
         }
         else if (selected == PowerModel::ManualTransmission &&
                  TryReadNumber(*fraction, 0, PERCENT_SCALE, entered) == false)
