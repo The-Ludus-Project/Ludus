@@ -984,20 +984,22 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
         row->setSpacing(design::SPACING_SMALL);
         maskNameOrNull = new QLineEdit(maskPicker);
         maskNameOrNull->setObjectName(QStringLiteral("referencePowerMaskName"));
-        maskNameOrNull->setAccessibleName(QStringLiteral("Selected mask"));
-        maskNameOrNull->setPlaceholderText(QStringLiteral("No mask selected"));
+        maskNameOrNull->setAccessibleName(QStringLiteral("Selected light blocker"));
+        maskNameOrNull->setPlaceholderText(QStringLiteral("No blocker selected"));
         maskNameOrNull->setReadOnly(true);
         row->addWidget(maskNameOrNull, 1);
         pickMaskOrNull = new QPushButton(QStringLiteral("Pick mask"), maskPicker);
         pickMaskOrNull->setObjectName(QStringLiteral("pickReferencePowerMask"));
-        pickMaskOrNull->setToolTip(QStringLiteral("Pick the object in the viewport that blocks the light."));
+        pickMaskOrNull->setAccessibleName(QStringLiteral("Pick the light blocker in the viewport"));
+        pickMaskOrNull->setToolTip(
+            QStringLiteral("Click a solid part of the light blocker, such as the plate around a slit."));
         row->addWidget(pickMaskOrNull);
         QFormLayout* maskForm = makeForm();
         settingsLayout->addLayout(maskForm);
         addField(*maskForm,
-                 QStringLiteral("Mask object"),
+                 QStringLiteral("Light blocker"),
                  *maskPicker,
-                 QStringLiteral("Pick a mask to generate both captures when you measure, or load an existing pair."));
+                 QStringLiteral("Ludus omits this mesh from the second capture when you measure."));
     }
     QFormLayout* receiverForm = makeForm();
     settingsLayout->addLayout(receiverForm);
@@ -1028,14 +1030,17 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     receiverRow->setSpacing(design::SPACING_SMALL);
     QLineEdit* receiverZ = new QLineEdit(receiverPicker);
     receiverZ->setObjectName(QStringLiteral("referencePowerReceiverZ"));
-    receiverZ->setPlaceholderText(viewportOrNull != nullptr
-                                      ? QStringLiteral("Or enter world Z")
-                                      : QStringLiteral("World Z of the surface catching the light"));
+    receiverZ->setPlaceholderText(viewportOrNull != nullptr ? QStringLiteral("Or enter world Z")
+                                                            : QStringLiteral("World Z"));
     receiverRow->addWidget(receiverZ, 1);
-    const QString receiverHelp = QStringLiteral("World Z of the flat receiving surface that fills both renders.");
-    receiverZ->setAccessibleName(QStringLiteral("Receiver Z in metres"));
+    QLabel* receiverUnits = new QLabel(QStringLiteral("m"), receiverPicker);
+    receiverUnits->setProperty("visualRole", QStringLiteral("secondary"));
+    receiverRow->addWidget(receiverUnits);
+    const QString receiverHelp =
+        QStringLiteral("Pick the flat face that catches the light, or enter its world Z in metres.");
+    receiverZ->setAccessibleName(QStringLiteral("Receiving surface world Z in metres"));
     receiverZ->setToolTip(receiverHelp);
-    addField(*receiverForm, QStringLiteral("Receiver Z (m)"), *receiverPicker, receiverHelp);
+    addField(*receiverForm, QStringLiteral("Receiving surface"), *receiverPicker, receiverHelp);
     QLabel* receiverLabelOrNull = qobject_cast<QLabel*>(receiverForm->labelForField(receiverPicker));
     if (receiverLabelOrNull != nullptr)
     {
@@ -1202,7 +1207,8 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
     {
         QPushButton* pick = new QPushButton(QStringLiteral("Pick in viewport"), receiverPicker);
         pick->setObjectName(QStringLiteral("pickReferencePowerReceiver"));
-        pick->setToolTip(QStringLiteral("Click the flat receiving surface used in both captures."));
+        pick->setAccessibleName(QStringLiteral("Pick the receiving surface in the viewport"));
+        pick->setToolTip(QStringLiteral("Click the flat face that catches the light. Ludus fills in its world Z."));
         receiverRow->addWidget(pick);
         connect(pick, &QPushButton::clicked, this, [viewportOrNull, status, showViewportForPick]() {
             QString error;
@@ -1228,8 +1234,8 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
                     else if (std::isfinite(zWorld) == false ||
                              std::abs(static_cast<float64>(zWorld)) > MAXIMUM_RECEIVER_DISTANCE_METRES)
                     {
-                        status->setText(QStringLiteral(
-                            "Receiver Z is outside the supported range. Use a receiver closer to the world origin."));
+                        status->setText(QStringLiteral("The receiving surface is outside the supported Z range. Use a "
+                                                       "surface closer to the world origin."));
                     }
                     else
                     {

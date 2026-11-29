@@ -1795,6 +1795,9 @@ TEST_CASE("Diffraction measures from a picked mask and receiver in one action", 
     REQUIRE(maskedOrNull != nullptr);
     REQUIRE(unmaskedOrNull != nullptr);
     REQUIRE(receiverOrNull != nullptr);
+    CHECK(maskNameOrNull->parentWidget()->accessibleName() == QStringLiteral("Light blocker"));
+    CHECK(receiverOrNull->parentWidget()->accessibleName() == QStringLiteral("Receiving surface"));
+    CHECK(receiverOrNull->accessibleName() == QStringLiteral("Receiving surface world Z in metres"));
     REQUIRE(statusOrNull != nullptr);
 
     QSpinBox* longSideOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceLongSide"));

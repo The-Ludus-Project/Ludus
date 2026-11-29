@@ -8,11 +8,12 @@ mask, such as a screen with a slit.
 1. In the World viewport, frame a flat, matte surface that catches the light.
    It must have a constant world Z and fill the image. Open
    **Reference… → Diffraction power**.
-2. Click **Pick mask** and select the light-blocking object, such as a screen
-   with a slit.
-3. Click **Pick in viewport** beside **Receiver Z (m)** and select the
-   receiving surface. You can also enter its world Z in metres. Escape
-   cancels a pick.
+2. Click **Pick mask** beside **Light blocker**, then click a solid part of
+   the mesh that blocks the light, such as the plate around a slit. The mesh
+   name appears in the panel.
+3. Click **Pick in viewport** beside **Receiving surface**, then click the
+   flat face that catches the light. Ludus fills in that face’s world Z in
+   metres, which you can also enter directly. Escape cancels a pick.
 4. Click **Measure transmission**. Ludus captures both versions with one
    frozen camera, scene and render configuration. It omits the selected mesh
    from the second capture, leaves the World intact, and measures the result.

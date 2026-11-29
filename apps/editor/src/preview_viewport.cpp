@@ -3097,7 +3097,7 @@ bool PreviewViewport::beginPowerPick(PowerPickTarget target, QString& outError)
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     if (mRayPaths.isNull() == false && mRayPaths->GetStage() == RayPathInspectionStage::PickingPixel)
     {
-        outError = QStringLiteral("Cancel the ray-path pick before picking the receiver.");
+        outError = QStringLiteral("Cancel the ray-path pick before choosing a diffraction input.");
         return false;
     }
 #endif
@@ -3106,8 +3106,8 @@ bool PreviewViewport::beginPowerPick(PowerPickTarget target, QString& outError)
     mState->PowerPickWorldIdentity = Preview_->Scene().Identity;
     mState->PickTarget = target;
     mState->PowerPickText = target == PowerPickTarget::Mask
-                                ? QStringLiteral("Click the object blocking the light. Esc cancels.")
-                                : QStringLiteral("Click the flat receiver used in both renders. Esc cancels.");
+                                ? QStringLiteral("Click a solid part of the light blocker. Esc cancels.")
+                                : QStringLiteral("Click the flat face that receives the light. Esc cancels.");
     mState->applyShaderStatus();
     setCursor(Qt::CrossCursor);
     return true;
@@ -3140,7 +3140,7 @@ bool PreviewViewport::tryPickPowerInput(QPointF globalPosition)
                 return true;
             }
         }
-        mState->PowerPickText = QStringLiteral("No object here. Click the mask, or press Esc.");
+        mState->PowerPickText = QStringLiteral("No mesh here. Click a solid part of the light blocker, or press Esc.");
         mState->applyShaderStatus();
         return true;
     }
@@ -3148,7 +3148,8 @@ bool PreviewViewport::tryPickPowerInput(QPointF globalPosition)
     switch (mObjectInteraction->PickReceiver(position, frame, zWorld))
     {
         case ViewportObjectInteraction::ReceiverHit::Miss:
-            mState->PowerPickText = QStringLiteral("No surface here. Click the flat receiver, or press Esc.");
+            mState->PowerPickText =
+                QStringLiteral("No surface here. Click the face that receives the light, or press Esc.");
             break;
         case ViewportObjectInteraction::ReceiverHit::Tilted:
             mState->PowerPickText = QStringLiteral("Choose a flat surface with a constant world Z. Esc cancels.");

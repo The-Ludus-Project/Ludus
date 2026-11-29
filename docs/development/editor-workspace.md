@@ -3696,9 +3696,10 @@ as it does reference captures. See the
 #### Inspect a diffraction power budget
 
 In the native **Reference capture** window, open **Diffraction power**.
-Choose **Pick mask** to select the light-blocking mesh and **Pick in viewport**
-to choose the flat receiving surface and fill **Receiver Z (m)**. Escape cancels
-a pick. You can also enter the receiver value directly.
+Choose **Pick mask** and click a solid part of the light-blocking mesh.
+Choose **Pick in viewport** beside **Receiving surface** and click the flat
+face that catches the light to fill in its world Z in metres. You can also
+enter that value directly. Escape cancels a pick.
 
 **Measure transmission** renders with and without the selected mesh using one
 frozen camera, render source and World snapshot, then measures the share of
