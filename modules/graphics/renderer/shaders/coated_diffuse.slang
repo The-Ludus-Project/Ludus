@@ -13,6 +13,8 @@
 // SIGGRAPH 2017 Physically Based Shading course, slide 51, for skipping diffuse work on black albedo.
 // https://research.activision.com/publications/archives/practical-multilayered-materials-in-call-of-dutyinfinite-warfare
 // Here the runtime shortcut retains the interface proposal and its null transmission events.
+// Unlike pbrt-v4, the evaluation's exit connection after a base proposal is weighted by the exit proposal's density of
+// the same internal direction (reference_coating.cpp).
 struct CoatingRandomContext
 {
     uint2 Key;
@@ -422,19 +424,29 @@ float3 EvaluateCoatingValue(CoatingMaterial bsdf, float3 viewTangent, float3 lig
                               ComputeCoatingTransmittance(thickness, exit.DirectionTangent) * exit.Value / exit.Pdf);
             directionTangent = SampleCoatingBase(NextCoatingThree(stream));
             weight = (weight * bsdf.BaseColor);
-            float exitPdf = 0;
+            float unusedExitPdf = 0;
             float exitValue = ComputeCoatingInterface(alpha,
                                                       eta,
                                                       -directionTangent,
                                                       lightTangent,
                                                       true,
                                                       COATING_TRANSMISSION,
-                                                      exitPdf);
+                                                      unusedExitPdf);
             if (exitValue > 0)
             {
+                // Weigh against the exit proposal's density of the same internal direction, the measure of the
+                // connection above, so the two strategies' weights sum to one (reference_coating.cpp).
                 float connectionPdf = directionTangent.z / PI;
+                float exitProposalPdf = 0;
+                (ComputeCoatingInterface(alpha,
+                                         eta,
+                                         lightTangent,
+                                         -directionTangent,
+                                         false,
+                                         COATING_TRANSMISSION,
+                                         exitProposalPdf));
                 result = result + weight * (ComputeCoatingTransmittance(thickness, directionTangent) * exitValue *
-                                            ComputeCoatingPowerWeight(connectionPdf, exitPdf));
+                                            ComputeCoatingPowerWeight(connectionPdf, exitProposalPdf));
             }
         }
     }

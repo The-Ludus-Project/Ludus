@@ -18,6 +18,11 @@
 // SIGGRAPH 2017 Physically Based Shading course, slide 51, for skipping diffuse work on black albedo.
 // https://research.activision.com/publications/archives/practical-multilayered-materials-in-call-of-dutyinfinite-warfare
 // Here the runtime shortcut retains the interface proposal and its null transmission events.
+// Departure from pbrt-v4: LayeredBxDF::f weights its exit connection after a base proposal by
+// exitInterface.PDF(-w, wi), the density of the outside direction, while its partner connection through the
+// presampled exit proposal is weighted by densities of the internal direction. The two weights then need not sum to
+// one, which biased the value and broke its reciprocity (3% at grazing light). Here both use the internal
+// direction's densities.
 namespace ludus::graphics::renderer::internal
 {
 using namespace foundation;
@@ -428,19 +433,30 @@ math::Vector3 EvaluateCoatingValue(const ReferenceBsdf& bsdf,
                               ComputeCoatingTransmittance(thickness, exit.DirectionTangent) * exit.Value / exit.Pdf);
             directionTangent = SampleCoatingBase(stream.NextThree());
             weight = math::Hadamard(weight, bsdf.BaseColor);
-            float32 exitPdf = 0;
+            float32 unusedExitPdf = 0;
             const float32 exitValue = ComputeCoatingInterface(alpha,
                                                               eta,
                                                               -directionTangent,
                                                               lightTangent,
                                                               true,
                                                               COATING_TRANSMISSION,
-                                                              exitPdf);
+                                                              unusedExitPdf);
             if (exitValue > 0)
             {
+                // Weigh against the exit proposal's density of the same internal direction, the measure of the
+                // connection above, so the two strategies' weights sum to one (pbrt-v4 uses the density of the
+                // outside direction here).
                 const float32 connectionPdf = directionTangent.Z / math::kPiF;
+                float32 exitProposalPdf = 0;
+                static_cast<void>(ComputeCoatingInterface(alpha,
+                                                          eta,
+                                                          lightTangent,
+                                                          -directionTangent,
+                                                          false,
+                                                          COATING_TRANSMISSION,
+                                                          exitProposalPdf));
                 result = result + weight * (ComputeCoatingTransmittance(thickness, directionTangent) * exitValue *
-                                            ComputeCoatingPowerWeight(connectionPdf, exitPdf));
+                                            ComputeCoatingPowerWeight(connectionPdf, exitProposalPdf));
             }
         }
     }
