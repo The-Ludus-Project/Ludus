@@ -2081,6 +2081,7 @@ From the repository root, in Bash:
       "$consumer" 2>&1 | tee "$log-enabled.log"
     VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation:VK_LAYER_KHRONOS_profiles \
       VK_KHRONOS_PROFILES_PROFILE_EMULATION=false \
+      VK_KHRONOS_PROFILES_EMULATE_PORTABILITY=false \
       VK_KHRONOS_PROFILES_EXCLUDE_FORMATS=VK_FORMAT_BC5_UNORM_BLOCK \
       "$consumer" 2>&1 | tee "$log-hidden.log"
     grep -F 'R18 BC5 enabled true;' "$log-enabled.log"
@@ -2100,6 +2101,23 @@ without publishing a texture, before exercising the caller-authored RGBA8
 fallback. The layer changes format queries for these test processes. Real
 device and presentation evidence belongs in the
 [R7 qualification records](#named-qualification-records).
+
+Disable the Profiles layer's separate portability emulation for this format-only
+experiment. Its default can advertise `VK_KHR_portability_subset`, adding a
+device-extension requirement unrelated to BC5. Keep the Validation layer enabled
+in both runs.
+
+Both consumers also submit the same single BC5 block with a zero-width
+description. Record this status matrix with the paired pixel results:
+
+| Upload description | BC5 exposed | BC5 hidden |
+| --- | --- | --- |
+| Valid 4×4 block | `Ready` or `Pending`, with an owned texture handle | `Unsupported`, no texture handle; authored RGBA8 fallback passes |
+| Width zero, otherwise the same block | `InvalidDescription`, no texture handle | `InvalidDescription`, no texture handle |
+
+Each run logs the zero-width rejection and the valid single-block result.
+The admitted temporary texture is logically destroyed through the ordinary
+completion-gated retirement path.
 
 The paired run adapts Sascha Willems's
 [device simulation example](https://www.saschawillems.de/blog/2017/08/19/the-vulkan-device-simulation-layer/#using-the-device-simulation-layer)
