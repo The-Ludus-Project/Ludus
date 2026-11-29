@@ -7694,6 +7694,264 @@ Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
     reopened.StopPreview();
 }
 
+TEST_CASE("World makes metallic paint from a slot and edits its coat and conductor",
+          "[editor][world][coating][coated-conductor]")
+{
+    namespace format = ludus::content::scene_format;
+    using ludus::foundation::float32;
+    QTemporaryDir directory;
+    const QString path = Fixture(directory);
+    const QString external = directory.filePath(QStringLiteral("external"));
+    REQUIRE(QDir().mkpath(external) == true);
+    // A matte panel the author turns into metallic paint. Two slots share the imported material.
+    Write(QDir(external).filePath(QStringLiteral("panel.pbrt")), QByteArrayLiteral(R"(LookAt 0 0 3 0 0 0 0 1 0
+Camera "perspective" "float fov" 45
+WorldBegin
+MakeNamedMaterial "Panel" "string type" "diffuse" "rgb reflectance" [0.9 0.6 0.3]
+NamedMaterial "Panel"
+Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
+)"));
+    QString error;
+    const QString relativeLevel = QStringLiteral("scenes/panel.lulevel");
+    REQUIRE(
+        ludus::editor::tests::PrepareImportedLevel(directory.path(), relativeLevel, external, error, "panel.pbrt") ==
+        true);
+    const QJsonObject level = QJsonDocument::fromJson(Read(directory.filePath(relativeLevel))).object();
+    WorldDocument document = Document();
+    REQUIRE(document.ImportScene(level, error) == true);
+    const QString selected =
+        level.value(QStringLiteral("objects")).toArray().first().toObject().value(QStringLiteral("id")).toString();
+    QString sibling;
+    REQUIRE(document.DuplicateEntity(ludus::platform::GetSystemEntropySource(), error, selected, sibling) == true);
+    Write(path, document.Encode());
+
+    WorldWorkspace workspace;
+    if (PreviewViewport::CanPresent() == true)
+    {
+        workspace.show();
+    }
+    workspace.SetProject(directory.path(), 1);
+    REQUIRE(workspace.Open(path) == true);
+    WaitForValidatedScene(workspace);
+    REQUIRE(workspace.SelectEntity(selected) == true);
+    const auto getMaterial = [](const WorldWorkspace& source, const QString& id) {
+        const ludus::resources::SceneMaterial* materialOrNull =
+            GetSceneObjectMaterialOrNull(GetLevel(source).PreviewScene(), id);
+        REQUIRE(materialOrNull != nullptr);
+        return *materialOrNull;
+    };
+    REQUIRE(getMaterial(workspace, selected).Scattering.Model == format::MaterialModel::Diffuse);
+
+    // Make Coated Conductor opens the creation dialog pre-set to metallic paint for the shared source material.
+    QPushButton* makeOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldMakeCoatedConductor"));
+    REQUIRE(makeOrNull != nullptr);
+    REQUIRE(makeOrNull->isEnabled() == true);
+    // The callback runs inside the dialog's exec(), so it only records failures and closes a dialog that stays open.
+    QTimer::singleShot(0, []() {
+        QDialog* creationOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        CHECK(creationOrNull != nullptr);
+        if (creationOrNull == nullptr)
+        {
+            return;
+        }
+        CHECK(creationOrNull->objectName() == QStringLiteral("worldMaterialCreation"));
+        const QComboBox* modelOrNull =
+            creationOrNull->findChild<QComboBox*>(QStringLiteral("worldMaterialCreationModel"));
+        CHECK(modelOrNull != nullptr);
+        if (modelOrNull != nullptr)
+        {
+            CHECK(modelOrNull->currentData().toString() == QStringLiteral("coated_conductor"));
+        }
+        const QLabel* summaryOrNull = creationOrNull->findChild<QLabel*>(QStringLiteral("worldMaterialCreationSource"));
+        CHECK(summaryOrNull != nullptr);
+        if (summaryOrNull != nullptr)
+        {
+            CHECK(summaryOrNull->text().contains(QStringLiteral("coat over a rough conductor")) == true);
+        }
+        const auto setInput = [creationOrNull](const QString& name, const QString& text) {
+            QLineEdit* inputOrNull = creationOrNull->findChild<QLineEdit*>(name);
+            CHECK(inputOrNull != nullptr);
+            if (inputOrNull != nullptr)
+            {
+                CHECK(inputOrNull->isEnabled() == true);
+                inputOrNull->setText(text);
+            }
+        };
+        setInput(QStringLiteral("worldMaterialCreationCoatingAlpha"), QStringLiteral("0.05"));
+        setInput(QStringLiteral("worldMaterialCreationCoatingEta"), QStringLiteral("1.5"));
+        setInput(QStringLiteral("worldMaterialCreationCoatingThickness"), QStringLiteral("0.01"));
+        const QString conductor = QStringLiteral("worldMaterialCreationConductor:");
+        setInput(conductor + QStringLiteral("conductor_alpha"), QStringLiteral("0.09"));
+        const QStringList gold = {QStringLiteral("0.143"), QStringLiteral("0.374"), QStringLiteral("1.442")};
+        const QStringList goldK = {QStringLiteral("3.983"), QStringLiteral("2.385"), QStringLiteral("1.603")};
+        for (qsizetype channel = 0; channel < gold.size(); ++channel)
+        {
+            setInput(conductor + QStringLiteral("conductor_eta/%1").arg(channel), gold.at(channel));
+            setInput(conductor + QStringLiteral("conductor_k/%1").arg(channel), goldK.at(channel));
+        }
+        QPushButton* confirmOrNull =
+            creationOrNull->findChild<QPushButton*>(QStringLiteral("worldConfirmMaterialCreation"));
+        CHECK(confirmOrNull != nullptr);
+        if (confirmOrNull != nullptr)
+        {
+            confirmOrNull->click();
+        }
+        if (creationOrNull->isVisible() == true)
+        {
+            const QLabel* errorOrNull =
+                creationOrNull->findChild<QLabel*>(QStringLiteral("worldMaterialCreationError"));
+            const QString reason = errorOrNull != nullptr ? errorOrNull->text() : QString();
+            FAIL_CHECK("The creation dialog stayed open after Create: " << reason.toUtf8().constData());
+            creationOrNull->reject();
+        }
+    });
+    makeOrNull->click();
+    WaitForValidatedScene(workspace);
+
+    // Both slots now resolve to the coat over the gold conductor, drawn as a metal by raster profiles.
+    const auto checkPaint = [&](const WorldWorkspace& source,
+                                const QString& id,
+                                float32 coatAlpha,
+                                float32 conductorAlpha,
+                                float32 redEta) {
+        const ludus::resources::SceneMaterial material = getMaterial(source, id);
+        CHECK(material.Scattering.Model == format::MaterialModel::CoatedConductor);
+        CHECK(material.Scattering.AlphaU == coatAlpha);
+        CHECK(material.Scattering.AlphaV == conductorAlpha);
+        CHECK(material.Scattering.CoatingEta == 1.5F);
+        CHECK(material.Scattering.CoatingThickness == 0.01F);
+        CHECK(material.Scattering.Eta[0] == redEta);
+        CHECK(material.Scattering.Eta[2] == 1.442F);
+        CHECK(material.Scattering.K[0] == 3.983F);
+        CHECK(material.Metallic == 1);
+        CHECK(format::IsMaterialScatteringValid(material.Scattering) == true);
+        // The coat runs an internal walk, so a fixed-dimension profile cannot consume it.
+        CHECK(format::SupportsFixedDimensionReflection(material.Scattering) == false);
+    };
+    checkPaint(workspace, selected, 0.05F, 0.09F, 0.143F);
+    checkPaint(workspace, sibling, 0.05F, 0.09F, 0.143F);
+
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("worldProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    propertiesOrNull->hide();
+    QPushButton* editOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldEditMaterial"));
+    REQUIRE(editOrNull != nullptr);
+    REQUIRE(editOrNull->isEnabled() == true);
+    editOrNull->click();
+    QDialog* view = workspace.findChild<QDialog*>(QStringLiteral("worldMaterialDocument"));
+    REQUIRE(view != nullptr);
+    REQUIRE(view->isVisible() == true);
+    const auto getInput = [&](const QString& key) {
+        QLineEdit* inputOrNull = view->findChild<QLineEdit*>(QStringLiteral("materialCoating:") + key);
+        REQUIRE(inputOrNull != nullptr);
+        return inputOrNull;
+    };
+    const auto click = [&](const QString& name) {
+        QPushButton* buttonOrNull = view->findChild<QPushButton*>(name);
+        REQUIRE(buttonOrNull != nullptr);
+        REQUIRE(buttonOrNull->isEnabled() == true);
+        buttonOrNull->click();
+    };
+    const auto getLabel = [&](const QString& name) {
+        const QLabel* labelOrNull = view->findChild<QLabel*>(name);
+        REQUIRE(labelOrNull != nullptr);
+        return labelOrNull->text();
+    };
+    // The document names the ordered layers and the profiles that cannot capture the internal walk.
+    CHECK(getLabel(QStringLiteral("materialIdentity"))
+              .contains(QStringLiteral("dielectric coat over a rough conductor")) == true);
+    CHECK(getLabel(QStringLiteral("materialPreviewStatus")).contains(QStringLiteral("fixed-dimension profile")) ==
+          true);
+    CHECK(getInput(QStringLiteral("conductor_k/1"))->text() == QStringLiteral("2.38499999"));
+    const QString status = QStringLiteral("materialStatus");
+    const QString apply = QStringLiteral("materialApply");
+
+    // A rejected conductor value keeps the draft and the last drawable material.
+    Type(getInput(QStringLiteral("conductor_eta/0")), QStringLiteral("0"));
+    click(apply);
+    CHECK(getLabel(status).contains(QStringLiteral("Conductor IOR η red: enter a finite value")) == true);
+    CHECK(getInput(QStringLiteral("conductor_eta/0"))->text() == QStringLiteral("0"));
+    checkPaint(workspace, selected, 0.05F, 0.09F, 0.143F);
+
+    // A valid slot override of both layers changes only this slot; the sibling keeps the shared paint.
+    Type(getInput(QStringLiteral("alpha")), QStringLiteral("0.2"));
+    Type(getInput(QStringLiteral("conductor_alpha")), QStringLiteral("0.25"));
+    Type(getInput(QStringLiteral("conductor_eta/0")), QStringLiteral("0.2"));
+    click(apply);
+    WaitForValidatedScene(workspace);
+    const auto checkOverride = [&](const WorldWorkspace& source) {
+        checkPaint(source, selected, 0.2F, 0.25F, 0.2F);
+        // The raster approximation follows the conductor's roughness.
+        CHECK(ludus::foundation::math::Abs(getMaterial(source, selected).Roughness - 0.5F) < 1e-6F);
+    };
+    checkOverride(workspace);
+    checkPaint(workspace, sibling, 0.05F, 0.09F, 0.143F);
+
+    click(QStringLiteral("materialUndo"));
+    WaitForValidatedScene(workspace);
+    checkPaint(workspace, selected, 0.05F, 0.09F, 0.143F);
+    click(QStringLiteral("materialRedo"));
+    WaitForValidatedScene(workspace);
+    checkOverride(workspace);
+    REQUIRE(view->close() == true);
+
+    // The shared instance edits every inheriting slot, here the sibling, and leaves the override alone.
+    REQUIRE(workspace.SelectEntity(sibling) == true);
+    Type(Field(workspace, QStringLiteral("scene/coating/conductor_alpha")), QStringLiteral("0.36"));
+    QPushButton* sharedOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldApplySharedCoating"));
+    REQUIRE(sharedOrNull != nullptr);
+    REQUIRE(sharedOrNull->isEnabled() == true);
+    QTimer::singleShot(0, []() {
+        QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        CHECK(dialogOrNull != nullptr);
+        if (dialogOrNull == nullptr)
+        {
+            return;
+        }
+        CHECK(dialogOrNull->defaultButton() == dialogOrNull->button(QMessageBox::Cancel));
+        QPushButton* confirmOrNull = dialogOrNull->findChild<QPushButton*>(QStringLiteral("worldConfirmSharedCoating"));
+        CHECK(confirmOrNull != nullptr);
+        if (confirmOrNull != nullptr)
+        {
+            confirmOrNull->click();
+        }
+        else
+        {
+            dialogOrNull->reject();
+        }
+    });
+    sharedOrNull->click();
+    WaitForValidatedScene(workspace);
+    const QString material = workspace.Document().GetInheritedMaterialId(
+        workspace.Document().ScenePlacement(workspace.Document().Entity(sibling)));
+    const auto checkShared = [&](const WorldWorkspace& source) {
+        checkPaint(source, sibling, 0.05F, 0.36F, 0.143F);
+        checkOverride(source);
+        CHECK(static_cast<float32>(
+                  source.Document().GetSharedCoating(material).value(QStringLiteral("conductor_alpha")).toDouble()) ==
+              0.36F);
+    };
+    checkShared(workspace);
+
+    REQUIRE(workspace.Save() == true);
+    WaitForValidatedScene(workspace);
+    REQUIRE(workspace.Dirty() == false);
+    workspace.StopPreview();
+    workspace.hide();
+
+    // Save and reopen: the created paint, its slot override and the shared instance persist.
+    WorldWorkspace reopened;
+    if (PreviewViewport::CanPresent() == true)
+    {
+        reopened.show();
+    }
+    reopened.SetProject(directory.path(), 2);
+    REQUIRE(reopened.Open(path) == true);
+    WaitForValidatedScene(reopened);
+    checkShared(reopened);
+    reopened.StopPreview();
+}
+
 TEST_CASE("Placement-only World edits derive the presented scene and keep everything else assembled",
           "[editor][world][placement]")
 {

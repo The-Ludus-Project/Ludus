@@ -24,6 +24,9 @@ struct SceneMaterial;
 
 namespace ludus::editor
 {
+/// Conductor fields of a created coated-conductor material: its GGX alpha and RGB index and extinction.
+inline constexpr foundation::usize COATED_CONDUCTOR_FIELD_COUNT = 7;
+
 /// Members of a World `scene.material_definitions` entry. The scene cook reads the same names
 /// (docs/architecture/content-resources.md, created materials).
 inline constexpr char CREATED_MATERIAL_MODEL_KEY[] = "model";
@@ -44,13 +47,20 @@ inline constexpr char CREATED_MATERIAL_METALLIC_ROUGHNESS[] = "metallic_roughnes
 /// substrate base colour and the three coat controls (coat GGX alpha, coat index of refraction, coat optical
 /// thickness). A slot or shared coating instance then overrides those coat controls through the coating path.
 inline constexpr char CREATED_MATERIAL_COATED_DIFFUSE[] = "coated_diffuse";
+/// `model` of a created coated-conductor material: metallic paint, an ordered dielectric coat over a rough conductor.
+/// It holds the raster approximation's metal base colour, the three coat controls and the conductor's GGX alpha
+/// (`conductor_alpha`) and RGB complex index (`conductor_eta`, `conductor_k`), the coating instance's conductor
+/// fields (COATING_FIELDS). A slot or shared coating instance then overrides both layers through the coating path.
+inline constexpr char CREATED_MATERIAL_COATED_CONDUCTOR[] = "coated_conductor";
 
 /// Validate one created material: `{model: "diffuse", base_color}`,
-/// `{model: "metallic_roughness", base_color, metallic, roughness}`, or
-/// `{model: "coated_diffuse", base_color, coating_alpha, coating_eta, coating_thickness}`, with a linear RGB base
-/// colour in [0, 1], a metallic in [0, 1], a roughness in [MIN_AUTHORED_ROUGHNESS, 1], a coat GGX alpha in
-/// [LUDUS_COATING_MIN_ALPHA, 1], a coat index of refraction in [1, MAX_MATERIAL_OPTICAL_CONSTANT] and a coat optical
-/// thickness in [0, MAX_MATERIAL_OPTICAL_CONSTANT].
+/// `{model: "metallic_roughness", base_color, metallic, roughness}`,
+/// `{model: "coated_diffuse", base_color, coating_alpha, coating_eta, coating_thickness}`, or
+/// `{model: "coated_conductor", base_color, coating_alpha, coating_eta, coating_thickness, conductor_alpha,
+/// conductor_eta, conductor_k}`, with a linear RGB base colour in [0, 1], a metallic in [0, 1], a roughness in
+/// [MIN_AUTHORED_ROUGHNESS, 1], a coat GGX alpha in [LUDUS_COATING_MIN_ALPHA, 1], a coat index of refraction in
+/// [1, MAX_MATERIAL_OPTICAL_CONSTANT], a coat optical thickness in [0, MAX_MATERIAL_OPTICAL_CONSTANT], and the
+/// conductor fields' bounds of COATING_FIELDS.
 /// @param value The entry to check.
 /// @param outError On failure, names the field and its accepted range, or the expected members.
 /// @return Whether the entry is a valid created material.
@@ -64,6 +74,12 @@ inline constexpr char CREATED_MATERIAL_COATED_DIFFUSE[] = "coated_diffuse";
 /// the coat controls seeded from its scattering (for an already coated-diffuse record) or from the shared coating
 /// defaults. The result is an ordered dielectric coat over a diffuse substrate.
 [[nodiscard]] QJsonObject MakeCoatedDiffuseMaterialDraft(const resources::SceneMaterial& material);
+
+/// Start a coated-conductor created material from a record: its reflectance as the raster base colour, the coat from
+/// its scattering (for an already coated record) or the shared coating defaults, and the conductor from its
+/// scattering (for a coated or rough conductor) or from its reflectance through pbrt-v4's reflectance
+/// parameterization (index 1, extinction 2 sqrt(r) / sqrt(1 - r)), with its roughness squared as the GGX alpha.
+[[nodiscard]] QJsonObject MakeCoatedConductorMaterialDraft(const resources::SceneMaterial& material);
 
 /// Name the imported inputs a created material keeps: its base colour, surface and emission maps, emission and
 /// alpha mask. A solid-colour base texture, the swatch an untextured import cooks, is a constant and is not listed.
@@ -116,6 +132,8 @@ private:
     QLineEdit* mCoatingAlpha;
     QLineEdit* mCoatingEta;
     QLineEdit* mCoatingThickness;
+    /// A coated conductor's conductor fields, in the order of COATING_FIELDS after the coat.
+    foundation::StaticArray<QLineEdit*, COATED_CONDUCTOR_FIELD_COUNT> mConductor{};
     QLabel* mError;
     QPushButton* mApply;
 };

@@ -9,6 +9,7 @@
 #include "shape_tessellation.h"
 #include "spectrum_tables.h"
 
+#include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
@@ -313,6 +314,9 @@ private:
                         IrMaterial& inoutMaterial) noexcept;
     /// Types a coateddiffuse the reference coating profile evaluates; others keep their legacy terms.
     void readCoating(Directive& inoutDirective, std::string_view label, IrMaterial& inoutMaterial) noexcept;
+    /// Reads a coatedconductor: its metallic approximation, and the typed CoatedConductor layer when every input
+    /// is admitted. Each inadmissible input is named in a MATERIAL_APPROXIMATED diagnostic.
+    void readCoatedConductor(Directive& inoutDirective, std::string_view label, IrMaterial& inoutMaterial) noexcept;
 
     std::string_view mRoot;
     SceneIr& mScene;
@@ -1494,6 +1498,303 @@ void SceneReader::readCoating(Directive& inoutDirective, std::string_view label,
     inoutMaterial.Scattering.CoatingThickness = static_cast<float32>(thickness);
 }
 
+// Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, pbrt-v4 CoatedConductorMaterial::Create and GetBxDF
+// (src/pbrt/materials.cpp): interface.u/vroughness default to interface.roughness (0), thickness 0.01,
+// interface.eta 1.5 (a float, or a spectrum), conductor.u/vroughness default to conductor.roughness (0) and
+// conductor.eta/conductor.k to metal-Cu-eta/metal-Cu-k. A `reflectance` r replaces eta and k (pbrt-v4 rejects
+// both) with eta 1 and k = 2 sqrt(r) / sqrt(1 - r), r clamped to [0, 0.9999]; maxdepth 10, nsamples 1, g 0,
+// albedo 0, remaproughness true. The reference coating profile evaluates that non-scattering rough layer
+// (docs/architecture/renderer-systems.md, "Coated conductor layer"); the layer divides the conductor's index by
+// the coat's, as GetBxDF does. Smooth or anisotropic interfaces, textures, scattering media and depth limits keep
+// the conductor's metallic approximation.
+// https://github.com/mmp/pbrt-v4/blob/master/src/pbrt/materials.cpp
+void SceneReader::readCoatedConductor(Directive& inoutDirective,
+                                      std::string_view label,
+                                      IrMaterial& inoutMaterial) noexcept
+{
+    constexpr std::string_view DEFAULT_CONDUCTOR = "metal-Cu-eta";
+    // pbrt-v4 clamps a reflectance below one so that its extinction stays finite.
+    constexpr float64 MAX_CONDUCTOR_REFLECTANCE = 0.9999;
+    // The conductor approximation's grey when its colour is unknown, as for a plain conductor.
+    constexpr float64 UNKNOWN_CONDUCTOR_GREY = .9;
+    const float64 maximumOptical = static_cast<float64>(format::MAX_MATERIAL_OPTICAL_CONSTANT);
+    bool isSupported = true;
+    // Name one approximated input of the material.
+    const auto nameInput = [&](std::string_view input, std::string_view reason) noexcept {
+        String detail;
+        const std::string_view parts[] = {label, std::string_view(": "), input, std::string_view(" "), reason};
+        inform(codes::MATERIAL_APPROXIMATED,
+               inoutDirective.Line,
+               detail.TryAppendMany(parts) == StringStatus::Ok ? detail.GetView() : label);
+    };
+    // Name one inadmissible input: the material keeps its metallic approximation.
+    const auto reject = [&](std::string_view input, std::string_view reason) noexcept {
+        isSupported = false;
+        nameInput(input, reason);
+    };
+    // A constant scalar, or the default when absent; false for a texture or a malformed value.
+    const auto readScalar = [&](std::string_view name, float64 defaultValue, float64& outValue) noexcept -> bool {
+        const Parameter* parameterOrNull = findParameter(inoutDirective, name);
+        outValue = defaultValue;
+        if (parameterOrNull == nullptr)
+        {
+            return true;
+        }
+        if (parameterOrNull->Value.Numbers.GetSize() != 1 || math::IsFinite(parameterOrNull->Value.Numbers[0]) == false)
+        {
+            return false;
+        }
+        outValue = parameterOrNull->Value.Numbers[0];
+        return true;
+    };
+    bool isRemapped = true;
+    (void)findBoolean(inoutDirective, "remaproughness", isRemapped);
+    // Read one interface's isotropic GGX alpha from its roughness, uroughness and vroughness.
+    const auto readAlpha = [&](std::string_view prefix, float64& outAlpha) noexcept -> bool {
+        String roughnessName;
+        String uName;
+        String vName;
+        const std::string_view roughnessParts[] = {prefix, std::string_view("roughness")};
+        const std::string_view uParts[] = {prefix, std::string_view("uroughness")};
+        const std::string_view vParts[] = {prefix, std::string_view("vroughness")};
+        if (roughnessName.TryAppendMany(roughnessParts) != StringStatus::Ok ||
+            uName.TryAppendMany(uParts) != StringStatus::Ok || vName.TryAppendMany(vParts) != StringStatus::Ok)
+        {
+            reject(prefix, "could not be read");
+            return false;
+        }
+        float64 roughness = 0.0;
+        float64 roughnessU = 0.0;
+        float64 roughnessV = 0.0;
+        if (readScalar(roughnessName.GetView(), 0.0, roughness) == false ||
+            readScalar(uName.GetView(), roughness, roughnessU) == false ||
+            readScalar(vName.GetView(), roughness, roughnessV) == false)
+        {
+            reject(roughnessName.GetView(), "is textured; a layer needs a constant roughness");
+            return false;
+        }
+        const float64 alphaU = isRemapped == true ? math::Sqrt(math::Max(roughnessU, 0.0)) : roughnessU;
+        const float64 alphaV = isRemapped == true ? math::Sqrt(math::Max(roughnessV, 0.0)) : roughnessV;
+        if (alphaU != alphaV)
+        {
+            reject(uName.GetView(), "differs from vroughness; a layer's interfaces are isotropic");
+            return false;
+        }
+        if (alphaU < 0.0 || alphaU > 1.0)
+        {
+            reject(roughnessName.GetView(), "gives a GGX alpha outside [0, 1]");
+            return false;
+        }
+        outAlpha = alphaU;
+        return true;
+    };
+
+    // The metallic approximation: the conductor's colour and roughness, which raster profiles draw.
+    inoutMaterial.Metallic = 1.0;
+    float64 coatAlpha = 0.0;
+    float64 conductorAlpha = 0.0;
+    const bool hasCoatAlpha = readAlpha("interface.", coatAlpha);
+    const bool hasConductorAlpha = readAlpha("conductor.", conductorAlpha);
+    inoutMaterial.Roughness =
+        math::Clamp(math::Sqrt(hasConductorAlpha == true ? conductorAlpha : 0.0), format::MIN_AUTHORED_ROUGHNESS, 1.0);
+    if (hasCoatAlpha == true && coatAlpha < static_cast<float64>(format::LUDUS_COATING_MIN_ALPHA))
+    {
+        reject("interface.roughness", "is smooth; a coat below GGX alpha 0.001 needs a delta interface");
+    }
+    // A smoother conductor is a mirror; the smallest GGX alpha reflects within the same direction.
+    const bool isConductorSmooth =
+        hasConductorAlpha == true && conductorAlpha < static_cast<float64>(format::MIN_MATERIAL_ALPHA);
+    if (isConductorSmooth == true)
+    {
+        conductorAlpha = static_cast<float64>(format::MIN_MATERIAL_ALPHA);
+    }
+
+    // The conductor's optical constants, relative to the outside.
+    float64 eta[IR_RGB_CHANNEL_COUNT] = {1.0, 1.0, 1.0};
+    float64 extinction[IR_RGB_CHANNEL_COUNT] = {0.0, 0.0, 0.0};
+    float64 reflectance[IR_RGB_CHANNEL_COUNT] = {0.0, 0.0, 0.0};
+    bool hasReflectance = false;
+    const Parameter* reflectanceOrNull = findParameter(inoutDirective, "reflectance");
+    const Parameter* etaOrNull = findParameter(inoutDirective, "conductor.eta");
+    const Parameter* kOrNull = findParameter(inoutDirective, "conductor.k");
+    const auto isRgb = [](const Parameter* parameterOrNull) noexcept {
+        if (parameterOrNull == nullptr || parameterOrNull->Value.Numbers.GetSize() != IR_RGB_CHANNEL_COUNT ||
+            (parameterOrNull->Type.GetView() != "rgb" && parameterOrNull->Type.GetView() != "color"))
+        {
+            return false;
+        }
+        for (const float64 value : parameterOrNull->Value.Numbers)
+        {
+            if (math::IsFinite(value) == false)
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto getSpectrumName = [](const Parameter* parameterOrNull) noexcept {
+        return parameterOrNull != nullptr && parameterOrNull->Type.GetView() == "spectrum" &&
+                       parameterOrNull->Value.Strings.IsEmpty() == false
+                   ? parameterOrNull->Value.Strings[0].GetView()
+                   : std::string_view();
+    };
+    if (reflectanceOrNull != nullptr && (etaOrNull != nullptr || kOrNull != nullptr))
+    {
+        reject("reflectance", "conflicts with conductor.eta and conductor.k; pbrt-v4 rejects both, so keep one");
+        readBaseColour(inoutDirective, "reflectance", 1.0, inoutMaterial);
+    }
+    else if (reflectanceOrNull != nullptr)
+    {
+        if (reflectanceOrNull->Type.GetView() == "texture")
+        {
+            reject("reflectance", "is a texture; a layer needs a constant conductor");
+            readBaseColour(inoutDirective, "reflectance", 1.0, inoutMaterial);
+        }
+        else if (findColour(inoutDirective, "reflectance", reflectance) == true)
+        {
+            hasReflectance = true;
+        }
+        else
+        {
+            reject("reflectance", "is not a colour; enter an RGB reflectance");
+            readBaseColour(inoutDirective, "reflectance", 1.0, inoutMaterial);
+        }
+    }
+    else if (isRgb(etaOrNull) == true && isRgb(kOrNull) == true)
+    {
+        for (usize channel = 0; channel < IR_RGB_CHANNEL_COUNT; ++channel)
+        {
+            eta[channel] = etaOrNull->Value.Numbers[channel];
+            extinction[channel] = kOrNull->Value.Numbers[channel];
+            if (eta[channel] <= 0.0 || eta[channel] > maximumOptical || extinction[channel] < 0.0 ||
+                extinction[channel] > maximumOptical)
+            {
+                reject("conductor.eta", "and conductor.k must be in (0, 10000] and [0, 10000]");
+                break;
+            }
+        }
+        // The approximation's colour is the conductor's normal-incidence reflectance.
+        for (usize channel = 0; channel < IR_RGB_CHANNEL_COUNT; ++channel)
+        {
+            const float64 below =
+                (eta[channel] - 1.0) * (eta[channel] - 1.0) + extinction[channel] * extinction[channel];
+            const float64 above =
+                (eta[channel] + 1.0) * (eta[channel] + 1.0) + extinction[channel] * extinction[channel];
+            inoutMaterial.BaseColour[channel] = above > 0.0 ? math::Clamp(below / above, 0.0, 1.0) : 0.0;
+        }
+    }
+    else if ((etaOrNull == nullptr || getSpectrumName(etaOrNull).empty() == false) &&
+             (kOrNull == nullptr || getSpectrumName(kOrNull).empty() == false))
+    {
+        // pbrt's named metal spectra: Ludus keeps a fixed normal-incidence reflectance per metal, and the layer
+        // reads it through pbrt's reflectance parameterization.
+        const std::string_view etaName = getSpectrumName(etaOrNull);
+        const std::string_view name =
+            etaName.empty() == false
+                ? etaName
+                : (getSpectrumName(kOrNull).empty() == false ? getSpectrumName(kOrNull) : DEFAULT_CONDUCTOR);
+        hasReflectance = LookUpConductorColour(name, reflectance);
+        if (hasReflectance == true)
+        {
+            inform(codes::SPECTRUM_APPROXIMATED,
+                   inoutDirective.Line,
+                   "conductor eta and k from a fixed normal-incidence reflectance table");
+        }
+        else
+        {
+            inoutMaterial.BaseColour[0] = inoutMaterial.BaseColour[1] = inoutMaterial.BaseColour[2] =
+                UNKNOWN_CONDUCTOR_GREY;
+            reject("conductor.eta", "names a spectrum without a Ludus conductor table entry; enter RGB eta and k");
+        }
+    }
+    else
+    {
+        reject("conductor.eta", "and conductor.k must both be RGB values or named metal spectra");
+        inoutMaterial.BaseColour[0] = inoutMaterial.BaseColour[1] = inoutMaterial.BaseColour[2] =
+            UNKNOWN_CONDUCTOR_GREY;
+    }
+    if (hasReflectance == true)
+    {
+        for (usize channel = 0; channel < IR_RGB_CHANNEL_COUNT; ++channel)
+        {
+            const float64 r = math::Clamp(reflectance[channel], 0.0, MAX_CONDUCTOR_REFLECTANCE);
+            inoutMaterial.BaseColour[channel] = r;
+            eta[channel] = 1.0;
+            extinction[channel] = 2.0 * math::Sqrt(r) / math::Sqrt(1.0 - r);
+        }
+    }
+
+    // The coat and the medium beneath it.
+    float64 coatEta = static_cast<float64>(format::DEFAULT_COATING_ETA);
+    const Parameter* coatEtaOrNull = findParameter(inoutDirective, "interface.eta");
+    if (coatEtaOrNull != nullptr && coatEtaOrNull->Value.Numbers.GetSize() == 1 &&
+        math::IsFinite(coatEtaOrNull->Value.Numbers[0]) == true)
+    {
+        coatEta = coatEtaOrNull->Value.Numbers[0];
+    }
+    else if (coatEtaOrNull != nullptr)
+    {
+        inoutMaterial.IsApproximated = true;
+        inform(codes::SPECTRUM_APPROXIMATED, inoutDirective.Line, "coating eta replaced by the default 1.5");
+    }
+    if (coatEta < 1.0 || coatEta > maximumOptical)
+    {
+        reject("interface.eta", "must be in [1, 10000]; a coat is denser than the outside");
+    }
+    float64 thickness = 0.0;
+    if (readScalar("thickness", static_cast<float64>(format::DEFAULT_COATING_THICKNESS), thickness) == false)
+    {
+        reject("thickness", "is textured; a layer needs a constant thickness");
+    }
+    else if (thickness < 0.0 || thickness > maximumOptical)
+    {
+        reject("thickness", "must be in [0, 10000]");
+    }
+    float64 depth = 0.0;
+    if (readScalar("maxdepth", static_cast<float64>(format::LUDUS_COATING_MAX_DEPTH), depth) == false ||
+        depth != static_cast<float64>(format::LUDUS_COATING_MAX_DEPTH))
+    {
+        reject("maxdepth", "limits the walk; Ludus layers walk pbrt's default 10 events");
+    }
+    float64 albedo[IR_RGB_CHANNEL_COUNT] = {0.0, 0.0, 0.0};
+    if (findParameter(inoutDirective, "albedo") != nullptr &&
+        (findColour(inoutDirective, "albedo", albedo) == false || albedo[0] != 0.0 || albedo[1] != 0.0 ||
+         albedo[2] != 0.0))
+    {
+        reject("albedo", "scatters inside the layer; Ludus layers only absorb, so remove it");
+    }
+    // g only shapes scattering, which a zero albedo excludes; nsamples only changes variance.
+    (void)findParameter(inoutDirective, "g");
+    (void)findParameter(inoutDirective, "nsamples");
+    if (isSupported == false || hasCoatAlpha == false || hasConductorAlpha == false)
+    {
+        inoutMaterial.IsApproximated = true;
+        return;
+    }
+    format::MaterialScattering scattering;
+    scattering.Model = format::MaterialModel::CoatedConductor;
+    scattering.AlphaU = static_cast<float32>(coatAlpha);
+    scattering.AlphaV = static_cast<float32>(conductorAlpha);
+    scattering.CoatingEta = static_cast<float32>(coatEta);
+    scattering.CoatingThickness = static_cast<float32>(thickness);
+    for (usize channel = 0; channel < IR_RGB_CHANNEL_COUNT; ++channel)
+    {
+        scattering.Eta[channel] = static_cast<float32>(eta[channel]);
+        scattering.K[channel] = static_cast<float32>(extinction[channel]);
+    }
+    if (format::IsMaterialScatteringValid(scattering) == false)
+    {
+        reject("conductor", "has optical constants outside the stored range");
+        inoutMaterial.IsApproximated = true;
+        return;
+    }
+    inoutMaterial.Scattering = scattering;
+    if (isConductorSmooth == true)
+    {
+        nameInput("conductor.roughness", "is smooth; the conductor uses the smallest GGX alpha 0.0001");
+    }
+}
+
 Status SceneReader::defineMaterial(Directive& inoutDirective, std::string_view type, std::string_view name) noexcept
 {
     if (type == "none")
@@ -1537,19 +1838,20 @@ Status SceneReader::defineMaterial(Directive& inoutDirective, std::string_view t
         static_cast<void>(readRoughness(inoutDirective, 0.0, material.Roughness));
         readCoating(inoutDirective, label, material);
     }
-    else if (type == "conductor" || type == "coatedconductor" || type == "metal")
+    else if (type == "coatedconductor")
     {
-        const bool isCoated = type == "coatedconductor";
-        const std::string_view reflectanceName = isCoated == true ? "conductor.reflectance" : "reflectance";
-        const std::string_view etaName = isCoated == true ? "conductor.eta" : "eta";
+        readCoatedConductor(inoutDirective, label, material);
+    }
+    else if (type == "conductor" || type == "metal")
+    {
         material.Metallic = 1.0;
-        if (findParameter(inoutDirective, reflectanceName) != nullptr)
+        if (findParameter(inoutDirective, "reflectance") != nullptr)
         {
-            readBaseColour(inoutDirective, reflectanceName, 1.0, material);
+            readBaseColour(inoutDirective, "reflectance", 1.0, material);
         }
         else
         {
-            const Parameter* eta = findParameter(inoutDirective, etaName);
+            const Parameter* eta = findParameter(inoutDirective, "eta");
             const std::string_view spectrum = eta != nullptr && eta->Value.Strings.IsEmpty() == false
                                                   ? eta->Value.Strings[0].GetView()
                                                   : std::string_view("metal-Cu-eta");
@@ -1560,25 +1862,7 @@ Status SceneReader::defineMaterial(Directive& inoutDirective, std::string_view t
             }
             inform(codes::SPECTRUM_APPROXIMATED, inoutDirective.Line, "conductor colour from a fixed eta/k table");
         }
-        if (isCoated == true)
-        {
-            Parameter* conductorRoughness = findParameter(inoutDirective, "conductor.roughness");
-            if (conductorRoughness != nullptr && conductorRoughness->Value.Numbers.IsEmpty() == false)
-            {
-                bool isRemapped = true;
-                (void)findBoolean(inoutDirective, "remaproughness", isRemapped);
-                const float64 raw = math::Clamp(conductorRoughness->Value.Numbers[0], 0.0, 1.0);
-                material.Roughness = math::Clamp(math::Sqrt(isRemapped == true ? math::Sqrt(raw) : raw), 0.045, 1.0);
-            }
-            else
-            {
-                material.Roughness = .045;
-            }
-        }
-        else
-        {
-            static_cast<void>(readRoughness(inoutDirective, 0.0, material.Roughness));
-        }
+        static_cast<void>(readRoughness(inoutDirective, 0.0, material.Roughness));
     }
     else if (type == "dielectric" || type == "thindielectric")
     {

@@ -1966,8 +1966,10 @@ profile that cannot consume a material capability gives the author an explicit
 diagnostic or a named fallback, the same capability contract the Editor uses.
 
 The [coated conductor layer](#coated-conductor-layer) qualifies the dielectric
-coating over a conductor substrate for metallic paint. Extending this fixture to
-it needs scene-source and World authoring of that model.
+coating over a conductor substrate for metallic paint. Its sibling fixture,
+`materials/metallic-paint-panel.luscene.json`, puts the paint beside a
+bare-conductor control in this panel's layout. Scene sources author it as
+`coated_conductor`, and World authors it with **Make Coated Conductor…**.
 
 ### Implementation gates
 
@@ -2016,8 +2018,13 @@ it needs scene-source and World authoring of that model.
    [coated conductor layer](#coated-conductor-layer) qualifies metallic paint, a
    rough dielectric coat over a rough conductor, with paired CPU and GPU
    reference implementations. The general graph draws it with unchanged source,
-   and the restricted graph rejects its internal walk before tracing. Authoring
-   it from scene sources and World remains open.
+   and the restricted graph rejects its internal walk before tracing. Scene
+   sources author it as `coated_conductor`, with the metallic-paint panel beside
+   a bare-conductor control (`materials/metallic-paint-panel.luscene.json`, the
+   metallic-paint cook check). World authors it from a slot with **Make Coated
+   Conductor…**, whose coat and conductor fields share the instance, override,
+   history, save and diagnostic paths of the coated diffuse. pbrt's
+   `coatedconductor` imports as the typed layer and names approximated inputs.
 
 ### Hair and skin rendering
 
@@ -5831,8 +5838,20 @@ Fresnel at every internal event and connection. The layer stays one ordered coat
 over one substrate; extending its representation (several coats, a scattering
 medium, artist reflectivity and edge tint) is left until a workload needs it.
 
-Scene sources, World and the pbrt importer do not author the model yet. pbrt's
-`coatedconductor` still imports as the conductor's metallic approximation.
+**Author it.** A scene source writes `"model": "coated_conductor"` with a
+[`coat` and a `conductor`](scene-source-format.md#coated-conductor), and names
+the repair for each invalid field. The engine test scene
+`materials/metallic-paint-panel.luscene.json` puts a metallic-paint panel (coat
+index 1.5, alpha 0.05, thickness 0.01 over gold of alpha 0.09) beside a
+bare-gold control in the varnished-wood panel's layout. The control's
+index-matched coat leaves the bare conductor, so the two panels differ by the
+coat alone. World creates the model from a slot with
+[Make Coated Conductor…](../development/editor-workspace.md#make-metallic-paint-from-world)
+and edits both layers through the Material document's shared instance and
+per-slot override. pbrt-v4's `coatedconductor` imports as the typed layer when
+the layer is admitted; other inputs keep the conductor's metallic approximation
+and are named in the
+[import report](../development/best-effort-scene-import.md#how-it-is-approximated).
 Artist-facing reflectivity and edge-tint parameters are
 [#2337](https://github.com/The-Ludus-Project/Ludus/issues/2337).
 

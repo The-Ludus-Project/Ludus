@@ -1,0 +1,58 @@
+{
+  "format": "ludus.scene",
+  "version": 1,
+  "name": "Metallic paint panel",
+  "description": "A metallic-paint panel beside a bare-conductor control, on a grey floor under a square one-sided ceiling light, in the varnished-wood panel's layout. The paint is a coated conductor: a rough dielectric clear coat of index 1.5 and optical thickness 0.01 over a rough gold conductor. The control shares the same coat alpha and conductor, but its coat is index-matched (index 1, thickness 0), so it neither reflects nor absorbs and the control shows the bare gold conductor. The difference between the panels is the coat. The metallic-paint cook test and the paired CPU/GPU reference captures use it.",
+  "camera": {
+    "eye": [0, 0, 3.4],
+    "target": [0, 0, -1],
+    "up": [0, 1, 0],
+    "vertical_fov_degrees": 48.88790956083307
+  },
+  "materials": [
+    {"name": "Floor", "model": "diffuse", "base_color": [0.5, 0.5, 0.5]},
+    {
+      "name": "Metallic paint",
+      "model": "coated_conductor",
+      "base_color": [1, 0.766, 0.336],
+      "roughness": 0.3,
+      "coat": {"alpha": 0.05, "eta": 1.5, "thickness": 0.01},
+      "conductor": {"alpha": 0.09, "eta": [0.143, 0.374, 1.442], "k": [3.983, 2.385, 1.603]}
+    },
+    {
+      "name": "Bare gold control",
+      "model": "coated_conductor",
+      "base_color": [1, 0.766, 0.336],
+      "roughness": 0.3,
+      "coat": {"alpha": 0.05, "eta": 1, "thickness": 0},
+      "conductor": {"alpha": 0.09, "eta": [0.143, 0.374, 1.442], "k": [3.983, 2.385, 1.603]}
+    },
+    {"name": "Light", "model": "metallic_roughness", "base_color": [0.8, 0.8, 0.8], "roughness": 1, "emission": {"radiance": [12, 12, 12], "two_sided": false}}
+  ],
+  "objects": [
+    {
+      "name": "Floor",
+      "material": "Floor",
+      "positions": [[-1, -1, 1], [1, -1, 1], [1, -1, -1], [-1, -1, -1]],
+      "polygons": [[0, 1, 2, 3]]
+    },
+    {
+      "name": "Paint panel",
+      "material": "Metallic paint",
+      "positions": [[-0.7, -0.99, 0.2], [0.05, -0.99, 0.2], [0.05, 0.3, -0.5], [-0.7, 0.3, -0.5]],
+      "polygons": [[0, 1, 2, 3]]
+    },
+    {
+      "name": "Bare gold panel",
+      "material": "Bare gold control",
+      "positions": [[0.15, -0.99, 0.2], [0.7, -0.99, 0.2], [0.7, 0.3, -0.5], [0.15, 0.3, -0.5]],
+      "polygons": [[0, 1, 2, 3]]
+    },
+    {
+      "name": "Light",
+      "material": "Light",
+      "positions": [[-0.25, 0.99, -0.25], [0.25, 0.99, -0.25], [0.25, 0.99, 0.25], [-0.25, 0.99, 0.25]],
+      "polygons": [[0, 1, 2, 3]]
+    }
+  ]
+}

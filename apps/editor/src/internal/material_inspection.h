@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ludus/content/scene_format/material.h>
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 
 #include <QColor>
@@ -20,34 +21,126 @@ struct RenderScene;
 
 [[nodiscard]] QJsonObject MakeProjectBrdfRoughnessProperty();
 
+/// One editable field of a World coating instance: a scalar member of the coat or conductor, or one RGB channel of
+/// the conductor's index or extinction. Key names the member of the slot's "coating" object; a channel field reads
+/// and writes element Channel of the array stored under Key. The scene cook reads the same names.
 struct CoatingField final
 {
-    const char* Key;
-    const char* Label;
+    const char* Key;   ///< Member of the coating object.
+    const char* Label; ///< Field label and the name its rejection names.
+    /// Scalar member of MaterialScattering, or nullptr for a channel field.
     foundation::float32 content::scene_format::MaterialScattering::* Member;
+    /// RGB member of MaterialScattering of a channel field, or nullptr for a scalar field.
+    foundation::StaticArray<foundation::float32, content::scene_format::MATERIAL_RGB_CHANNELS>
+        content::scene_format::MaterialScattering::* Channels;
+    foundation::usize Channel; ///< Element of Channels; zero for a scalar field.
     foundation::float32 Minimum;
     foundation::float32 Maximum;
 
+    /// Number property with this field's label and bounds, for WorldDocument::ParseValue.
     [[nodiscard]] QJsonObject MakeNumberProperty() const;
+    /// Unique name of the field, for widget object names: Key, or Key and the channel index.
+    [[nodiscard]] QString GetName() const;
+    /// Read the field's value from a record's scattering.
+    [[nodiscard]] foundation::float32 Read(const content::scene_format::MaterialScattering& scattering) const;
+    /// Read the field's value from a coating object; Undefined when absent.
+    [[nodiscard]] QJsonValue Read(const QJsonObject& coating) const;
+    /// Write the field's value into a coating object, keeping the other channels of its array.
+    void Write(const QJsonValue& value, QJsonObject& inoutCoating) const;
 };
 
+/// Smallest conductor index the World fields accept. Measured metals stay above it (silver's blue index is near
+/// 0.13); the scene format admits any positive index.
+inline constexpr foundation::float32 MIN_FIELD_CONDUCTOR_ETA = 0.001F;
+
+/// The coat fields of every coated model, then a coated conductor's conductor fields. The coat alpha is AlphaU; a
+/// coated diffuse also stores it in AlphaV, a coated conductor stores its conductor alpha there. Bounds are the
+/// reference coating's admission limits.
 inline const CoatingField COATING_FIELDS[] = {
     {"alpha",
      "Coating GGX alpha",
      &content::scene_format::MaterialScattering::AlphaU,
+     nullptr,
+     0,
      content::scene_format::LUDUS_COATING_MIN_ALPHA,
      1},
     {"eta",
      "Coating IOR",
      &content::scene_format::MaterialScattering::CoatingEta,
+     nullptr,
+     0,
      1,
      content::scene_format::MAX_MATERIAL_OPTICAL_CONSTANT},
     {"thickness",
      "Coating optical thickness",
      &content::scene_format::MaterialScattering::CoatingThickness,
+     nullptr,
+     0,
+     0,
+     content::scene_format::MAX_MATERIAL_OPTICAL_CONSTANT},
+    {"conductor_alpha",
+     "Conductor GGX alpha",
+     &content::scene_format::MaterialScattering::AlphaV,
+     nullptr,
+     0,
+     content::scene_format::MIN_MATERIAL_ALPHA,
+     1},
+    {"conductor_eta",
+     "Conductor IOR η red",
+     nullptr,
+     &content::scene_format::MaterialScattering::Eta,
+     0,
+     MIN_FIELD_CONDUCTOR_ETA,
+     content::scene_format::MAX_MATERIAL_OPTICAL_CONSTANT},
+    {"conductor_eta",
+     "Conductor IOR η green",
+     nullptr,
+     &content::scene_format::MaterialScattering::Eta,
+     1,
+     MIN_FIELD_CONDUCTOR_ETA,
+     content::scene_format::MAX_MATERIAL_OPTICAL_CONSTANT},
+    {"conductor_eta",
+     "Conductor IOR η blue",
+     nullptr,
+     &content::scene_format::MaterialScattering::Eta,
+     2,
+     MIN_FIELD_CONDUCTOR_ETA,
+     content::scene_format::MAX_MATERIAL_OPTICAL_CONSTANT},
+    {"conductor_k",
+     "Conductor extinction k red",
+     nullptr,
+     &content::scene_format::MaterialScattering::K,
+     0,
+     0,
+     content::scene_format::MAX_MATERIAL_OPTICAL_CONSTANT},
+    {"conductor_k",
+     "Conductor extinction k green",
+     nullptr,
+     &content::scene_format::MaterialScattering::K,
+     1,
+     0,
+     content::scene_format::MAX_MATERIAL_OPTICAL_CONSTANT},
+    {"conductor_k",
+     "Conductor extinction k blue",
+     nullptr,
+     &content::scene_format::MaterialScattering::K,
+     2,
      0,
      content::scene_format::MAX_MATERIAL_OPTICAL_CONSTANT},
 };
+/// Number of COATING_FIELDS a coated diffuse edits: its coat.
+inline constexpr foundation::usize COATED_DIFFUSE_COATING_FIELD_COUNT = 3;
+/// Members of a coated conductor's coating object: the three coat scalars, the conductor alpha and two RGB arrays.
+inline constexpr foundation::usize COATED_CONDUCTOR_COATING_MEMBER_COUNT = 6;
+
+/// The coating fields a coated model edits: the coat, and for a coated conductor also its conductor. Empty for
+/// other models.
+[[nodiscard]] foundation::BorrowedView<const CoatingField>
+GetCoatingFields(content::scene_format::MaterialModel model) noexcept;
+
+/// The coating fields that a coating object holds: a coated conductor's when it has a conductor alpha, otherwise a
+/// coated diffuse's.
+[[nodiscard]] foundation::BorrowedView<const CoatingField> GetCoatingFields(const QJsonObject& coating) noexcept;
 
 /// One editable strand control of a World hair-card slot, stored under Key in the slot's "hair_card" object.
 struct HairCardField final
@@ -182,7 +275,7 @@ struct MaterialPropertyRow final
 {
     QString Label;                   ///< Short property name; a short unit such as "(lm)" stays, the rest is Detail.
     QString Value;                   ///< Displayed value; colours are comma-separated linear RGB.
-    bool IsCoatingParameter = false; ///< Editable separately in an imported coated-diffuse slot.
+    bool IsCoatingParameter = false; ///< Editable separately in a coated-diffuse or coated-conductor slot.
     /// Display colour of a colour row, shown as a swatch beside Value; invalid for other rows.
     QColor Swatch{};
     /// Small preview of a texture row, shown beside Value; null for other rows and for missing textures.

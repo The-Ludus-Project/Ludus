@@ -646,19 +646,26 @@ surface with an editor diagnostic and asks the author to choose a replacement.
 
 World level `material_definitions` optionally holds a created material per
 resolved material resource ID. An entry is `{"model":"diffuse","base_color"}`,
-`{"model":"metallic_roughness","base_color","metallic","roughness"}`, or
+`{"model":"metallic_roughness","base_color","metallic","roughness"}`,
 `{"model":"coated_diffuse","base_color","coating_alpha","coating_eta",
-"coating_thickness"}`, with a linear RGB `base_color` in [0, 1], `metallic` in
-[0, 1], `roughness` in [0.045, 1], `coating_alpha` in [0.001, 1], `coating_eta`
-in [1, 10000] and `coating_thickness` in [0, 10000]. Assembly writes every slot
+"coating_thickness"}`, or `{"model":"coated_conductor","base_color",
+"coating_alpha","coating_eta","coating_thickness","conductor_alpha",
+"conductor_eta","conductor_k"}`, with a linear RGB `base_color` in [0, 1],
+`metallic` in [0, 1], `roughness` in [0.045, 1], `coating_alpha` in [0.001, 1],
+`coating_eta` in [1, 10000], `coating_thickness` in [0, 10000],
+`conductor_alpha` in [0.0001, 1], three positive `conductor_eta` channels and
+three nonnegative `conductor_k` channels, each at most 10000. Assembly writes every slot
 that resolves to the ID with that model and those values in one shared v7
 record. A diffuse record has zero metallic and roughness 1. A coated-diffuse
 record is an ordered dielectric coat over a diffuse substrate: its base colour
 is the substrate, and the coat controls seed the typed coat parameters that a
-slot or shared coating instance then overrides through the coating path. The
+slot or shared coating instance then overrides through the coating path. A
+coated-conductor record is metallic paint: `AlphaU` holds the coat alpha and
+`AlphaV` the conductor alpha, and its base colour, metallic 1 and the
+conductor alpha's square root as roughness are the raster approximation. The
 record keeps the imported textures, emission, alpha mode and name, and the base
 colour scales the base colour map. Skin and hair-card slot overrides apply on
-top; a coating still needs a coated-diffuse material (imported or created).
+top; a coating still needs a coated material (imported or created).
 A source cannot be both a mapping source and a created material. The
 catalog is unchanged, so reimport resolves new slots through the same entry.
 Validation names the repair for an unknown model, missing or extra members and
@@ -666,7 +673,11 @@ out-of-range values.
 
 World and level documents can store one `shared_coatings` instance per resolved
 material resource ID. A slot-level `coating` record takes precedence over that
-instance. Slots with neither use the imported values. Cooking interns matching
+instance. A coated diffuse's instance is `{"alpha","eta","thickness"}`. A coated
+conductor's instance adds its conductor, `"conductor_alpha"`, `"conductor_eta"`
+and `"conductor_k"`, in the created material's ranges. Its conductor alpha sets
+the record's raster roughness. Assembly rejects an instance whose shape does not
+match the material's model and names the repair. Slots with neither use the imported values. Cooking interns matching
 coatings per source material in the same table, including an override equal to
 the imported defaults. Material mappings resolve the inherited instance from the original ID on reimport.
 
