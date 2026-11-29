@@ -7,8 +7,7 @@ G0 resource names and nested GPU scopes, the G1 capture request owner and the G2
 Metal capture adapter are implemented, and P2 hosted recording returns a hosted
 game's own pass durations to the editor. G2 is qualified in Xcode on macOS.
 P3 remains planned. G3 adds the Linux/Vulkan RenderDoc adapter and a default-graph
-replay fixture; the exact masked ZPrepass acceptance remains blocked by the
-renderer capability described below.
+replay fixture, with opaque and masked Default/ZPrepass pairs verified in a headless build.
 Implementation availability is distinct from platform/hardware qualification.
 
 Shader and renderer developers should be able to run the selected project in
@@ -521,14 +520,14 @@ table to exercise negotiation, external ownership, exact artifact selection,
 skipped frames, failed stop and output preservation. The small
 `ludus_renderdoc_capture_tests` target uses the real Vulkan backend and the existing
 clustered-deferred packages. Without a capture destination it verifies Default /
-ZPrepass opaque image parity, known depth winners, Default cutout coverage and the
-explicit masked-prepass rejection. To retain these captures, use a headless Linux
+ZPrepass opaque and masked image parity, known depth winners, and preservation of the
+accepted drawable scene after a rejected material update, using both LUSL and retained Slang recipes. To retain these captures, use a headless Linux
 build. RenderDoc 1.36 and 1.47 reject the Wayland instance extensions enabled by a
 normal Wayland build, before any device can register the adapter. This is not a
 qualified Wayland capture route. The existing build option below selects headless
 Platform support; ordinary Wayland builds keep their defaults.
 
-To retain the opaque matched pair and the separate Default cutout capture:
+To retain both opaque and cutout-containing matched pairs:
 
 ```sh
 out/host-tools/venv/bin/cmake --preset linux-clang-development \
@@ -543,7 +542,7 @@ LUDUS_RENDERDOC_CAPTURE_DIRECTORY="$PWD/out/captures/g3" \
 
 Register the selected RenderDoc build's Vulkan layer using its supported installer
 before launching. Each run requires a fresh destination: the fixture refuses
-existing Default/ZPrepass/DefaultCutout directories. It records `fixture.json` with
+existing Default/ZPrepass/DefaultCutout/ZPrepassCutout directories (and their Slang-prefixed equivalents). It records `fixture.json` with
 the cooked generation identity, configuration, mask flag, 96×64 target, reverse-Z
 convention and Depth32Float format, copies `package.lurgrt`, and writes raw
 `final.rgba8` images. The opaque pair draws a larger triangle at depth 0.25 and two
@@ -552,18 +551,15 @@ overlapping triangles at 0.5 and 0.75. At row 32, columns 30, 40 and 56 must con
 final images must match byte for byte. Source arrays and camera are identical;
 only the cooked graph changes.
 
-The additional DefaultCutout capture uses the same inputs with the nearest
-material alpha-masked: its two-texel map is transparent on the left and solid on
-the right, cutoff 0.5. Column 40 must now contain the middle surface's depth 0.5;
-column 56 remains at 0.75. The same material in ZPrepass currently returns
-Unsupported / MaskedDepthPrepass: its opaque void prepass has no texture bindings.
-The fixture records that rejection in `masked-prepass-limit.json` and produces no
-mislabelled capture of a different accepted scene. Consequently **the exact
-cutout-containing matched pair requested by #1258 remains incomplete** until the
-renderer gains a qualified masked-depth material interface
-([#2561](https://github.com/The-Ludus-Project/Ludus/issues/2561)). Do not treat the
-opaque pair plus a separate Default cutout as that acceptance. These are renderer
-fixtures, not selected-World editor or hosted-game acceptance (G4 / #1259).
+The DefaultCutout and ZPrepassCutout pair uses the same inputs with the nearest material alpha-masked:
+its two-texel map is transparent on the left and solid on the right, cutoff 0.5. Column 40 must now contain
+the middle surface's depth 0.5; column 56 remains at 0.75. The nearest triangle has vertex alpha 0.5,
+so the solid texel passes at the inclusive cutoff; a separate live update raises the cutoff to 0.75 and verifies
+that the middle triangle then wins at both samples. Both final images must agree byte for byte.
+The masked prepass uses the existing shadow coverage stage with color writes disabled; the opaque void-depth
+interface stays unchanged. See [the material/prepass contract](../development/render-graph-authoring.md#default-clustered-deferred-lighting).
+Slang-prefixed captures repeat each case using the retained shader originals, and their images must match LUSL.
+These are renderer fixtures, not selected-World editor or hosted-game acceptance (G4 / #1259).
 
 Open the `.rdc` inside each `.renderdoc` bundle in the matching RenderDoc viewer.
 Follow actual draw events and depth attachment resource uses, including work inside
@@ -578,14 +574,13 @@ package identities and replay inspection together for G4 and G5 / #1260 reuse.
 On 2026-11-29, the fixture captured and replayed with RenderDoc **1.47**
 (`b0e1370309f7d7bf986a73830446ca39d9b8c1fd`, negotiated application API **1.7.0**),
 Ubuntu 26.04.1, Clang 23.1.4, Intel UHD Graphics 620 (WHL GT2), Mesa
-26.0.8-1ubuntu0.3. Wayland was disabled as above. All three `.rdc` files opened
+26.0.8-1ubuntu0.3. Wayland was disabled as above. All eight `.rdc` files opened
 through the real replay API. Each contained exactly **one vkQueueSubmit and zero
 vkQueuePresentKHR** calls. No multi-device, ray-tracing, hosted external-memory, Wayland or
-installed-SDK qualification is implied.
+installed-SDK capture qualification is implied.
 
 The checked-in replay helper repeats the inspection and fails on a missing draw,
-incorrect attachment use, depth sample, replay/readback mismatch, or inaccurate
-masked-prepass report:
+incorrect attachment use, depth sample, replay/readback mismatch, or pair/language image mismatch:
 
 ```sh
 LUDUS_RENDERDOC_CAPTURE_DIRECTORY="$PWD/out/captures/g3" \
@@ -593,43 +588,55 @@ LUDUS_RENDERDOC_CAPTURE_DIRECTORY="$PWD/out/captures/g3" \
 ```
 
 It writes `replay-verification.json` and `replayed.rgba8` alongside the captures.
-Keep that report, the three bundles, original/readback images, `fixture.json`,
+Keep that report, all eight bundles, original/readback images, `fixture.json`,
 `package.lurgrt` and its resource-name sidecar together. The sidecar's
-`runtime_sha256` must match the exact cooked package. The shared source-generation
-identity is intentionally equal between configurations; the following package
-hashes identify their different selected plans and shader payloads:
-
-- Default: `744a2a250cfb72c7c043718a14eb084b90f317eff634527d85d5c4bc2bed14d9`.
-- ZPrepass: `0358c5372ccc49e7215118fe6cc869743d4a96bcd6a747045e0ab745732d4f93`.
+`runtime_sha256` must match the exact cooked package. Source-generation identity
+must agree within each pair; package hashes distinguish the selected plans and shader payloads.
+The LUSL Default and ZPrepass packages have SHA-256
+`744a2a250cfb72c7c043718a14eb084b90f317eff634527d85d5c4bc2bed14d9` and
+`0358c5372ccc49e7215118fe6cc869743d4a96bcd6a747045e0ab745732d4f93`, respectively.
+They are unchanged from the initial G3 evidence: masked depth reuses the required shadow coverage stage,
+so no shader recipe or package-layout migration is needed.
 
 Representative **capture-local** event/resource IDs from this run:
 
 | Capture | Actual draw events and depth use |
 | --- | --- |
-| Default | G-buffer geometry 1733, 1741, 1749 writes depth 361; resolve 1768 samples it and exports depth 128. No prepass geometry or prepass depth-transfer draw exists. |
-| ZPrepass | Geometry 20, 28, 36 writes named depth 541; fullscreen transfer 1758 samples 541 (`PS_Resource`) and writes depth 775 (`DepthStencilTarget`); G-buffer 1780, 1788, 1796 uses 775; resolve 1815 samples 775 and exports depth 541. |
-| DefaultCutout | Last G-buffer draw 2469 leaves the transparent sample at 0.5 and the solid sample at 0.75 in depth 1195; resolve 2488 exports depth 962. |
+| Default | G-buffer 2341, 2349, 2357 writes depth 375; resolve 2376 exports depth 128. Neither prepass-specific operation exists. |
+| ZPrepass | Prepass geometry 20, 28, 36 writes depth 557; transfer 2366 samples it (`PS_Resource`) and writes depth 805 (`DepthStencilTarget`); G-buffer 2388, 2396, 2404 uses that destination; resolve 2423 exports depth 557. |
+| DefaultCutout | G-buffer 2453, 2461, 2469 writes depth 2107; resolve 2488 exports depth 1860. Neither prepass-specific operation exists. |
+| ZPrepassCutout | Prepass geometry 20, 28, 36 writes depth 2390; transfer 2478 samples it (`PS_Resource`) and writes depth 2638 (`DepthStencilTarget`); G-buffer 2500, 2508, 2516 uses that destination; resolve 2535 exports depth 2390. |
 
-The ZPrepass transfer and G-buffer work are nested beneath `Main/raster/draw`,
-with `Deferred/PrepassDepth` and `Deferred/Material` scopes. The root prepass scope
-is `Main/raster/prepass`; named output resources include
-`RenderGraph/Resource/0` and `RenderGraph/Resource/0/Depth`. The helper verifies
-actual nonempty indexed draws, pipeline attachments and independent resource-use
-records, in addition to these labels. All inspected depth attachments were D32;
-replayed samples matched the analytic fixture depths within absolute 1e-6.
+The transfer and G-buffer work are nested beneath `Main/raster/draw`, with
+`Deferred/PrepassDepth` and `Deferred/Material` scopes. The root geometry-prepass
+scope is `Main/raster/prepass`; named resources include `RenderGraph/Resource/0`
+and paired depth labels. All inspected depth attachments were D32. Opaque samples
+at (30,32), (40,32), (56,32), (0,0) were 0.25, 0.75, 0.75, 0; masked samples were
+0.25, 0.5, 0.75, 0 in both configurations and both shader languages, within absolute 1e-6.
+Thus the masked geometry draw preserves the hole before the fullscreen transfer, and the G-buffer
+loads the same accepted depth. Marker names alone are not the evidence.
 
-All replayed RGBA8 bytes matched their native fixture readbacks. The opaque
-Default/ZPrepass image SHA-256 was `6f14c7d05d822bbf94e2042995f0010bc4e4fd23ba6c07870e9c4b0e289dbe34`; DefaultCutout was
-`ea0f1b287262a75567fa50a28a37c41855dd3bee9fc445246e695a0f2baa01c0`. Capture SHA-256 values are:
+All replayed RGBA8 bytes matched their native readbacks. Both opaque pairs have image SHA-256
+`6f14c7d05d822bbf94e2042995f0010bc4e4fd23ba6c07870e9c4b0e289dbe34`;
+both masked pairs have `ea0f1b287262a75567fa50a28a37c41855dd3bee9fc445246e695a0f2baa01c0`.
+Capture SHA-256 values:
 
-- Default: `f8e2b1ebb985bfc383b1eed58723a9704660a27d7fcb754ab0bf3d83dcf3fe3b`.
-- ZPrepass: `2e463c8d7c9f78455dd440d98f217570ebf4260897882f976ddd437345fde4dc`.
-- DefaultCutout: `e17ed47127bd1a0021895fbce2b6df209c7e1d54830bb35ed5cb31940ff90795`.
+| Capture | SHA-256 |
+| --- | --- |
+| Default | `4a8fa1c3f028e3ecc95ed5d9eac2f06ccc7b0cb603d9588532ee5ef7cf443987` |
+| ZPrepass | `85de14bd9fec85e0dc576d3f0a0620719e6b01811ecdd10f2ea575bce4d23325` |
+| DefaultCutout | `1e283cbbee252b6403cd386491b5b5e7ca27875edb79f2a73248023dc00eb59d` |
+| ZPrepassCutout | `c677923cce4fa4a2a5dbf43915ce33ebc9bf48fc26b961e2186dda961d0e6cc4` |
+| SlangDefault | `c24ddf54b63c0f585797f82d84c706b477c6f178040f802eb226e99152820685` |
+| SlangZPrepass | `fdee4080bcac7a120cb061eedf26d23129bb516cc6f90ed6e45d3f8adc44f284` |
+| SlangDefaultCutout | `cae58c68677f3b2e3b60beaa9ebcb9734484fa4e79260e2a0d9903eb28986124` |
+| SlangZPrepassCutout | `25b8c1b566eeed174ee98dd055291fc50d22a130503d6466753bce2a043fc33d` |
 
-This records working capture/replay and the opaque comparison. The exact masked
-pair in #1258 stays open, blocked by [#2561](https://github.com/The-Ludus-Project/Ludus/issues/2561).
-The fixture's emissive materials also produce mesh-light shadow work; those real
-draws remain in the replay but are outside this prepass comparison.
+This completes the cutout-containing matched replay evidence requested by
+[#1258](https://github.com/The-Ludus-Project/Ludus/issues/1258), using the masked-depth path in
+[#2561](https://github.com/The-Ludus-Project/Ludus/issues/2561). The fixture's emissive materials also
+produce real mesh-light shadow work, retained in the replay but outside the prepass comparison.
+G4 selected-World producer comparison and G5 installed-SDK capture remain separate acceptance work.
 
 ### PIX and DRED on Windows
 
@@ -865,7 +872,7 @@ adapters. It does not wait for G2/G3 or for a full pass-timing implementation.
 | G0 Shared GPU annotations | Implemented: owned RHI names, buffer/texture names, nested scopes and merged logical-pass labels. Scopes use Metal, optional Vulkan and optional D3D12 PIX regions; object names also reach WebGPU labels. Shader and pipeline names remain pending. | Native captures show useful resource and logical/physical pass names; disabled/missing annotation paths preserve rendering. |
 | G1 Capture contract | Implemented: session/request ownership, bounded state machine, capabilities, destinations and manifest publication, with private adapter hooks; G2/G3 register their native adapters. Depends on G0 identities. | Production-path tests cover admission, skipped frames, deadlines, cancellation, stale replies, shutdown and output preservation. |
 | G2 Metal capture | Implemented: programmatic device `.gputrace`, `MTL_CAPTURE_ENABLED` startup enablement, verified artifact and `shaderSource` manifest field, and the `tests/sdk_consumer/metal_capture` fixture. Qualified in Xcode 27.2 on macOS 26.6 (Apple M5), 2026-11-27. Depends on G1; first local platform adapter. | A real Mac capture opens in Xcode, contains the intended frame and exposes named resources/passes and recorded shader-source capability. |
-| G3 RenderDoc capture | Implemented: Linux/Vulkan launch detection, application API 1.4.0 negotiation, explicit frame capture/discard and verified `.rdc` bundles; exact masked-prepass replay acceptance remains pending. See [the delivered contract](#delivered-g3-renderdoc-contract-and-replay). Depends on G1. | A real `.rdc` replays in the tested RenderDoc version with named resources/passes, correct offscreen boundaries and explicit feature limits. |
+| G3 RenderDoc capture | Implemented: Linux/Vulkan launch detection, application API 1.4.0 negotiation, explicit frame capture/discard and verified `.rdc` bundles; headless opaque and masked Default/ZPrepass replay pairs are verified. See [the delivered contract](#delivered-g3-renderdoc-contract-and-replay). Depends on G1. | A real `.rdc` replays in the tested RenderDoc version with named resources/passes, correct offscreen boundaries and explicit feature limits. |
 | G4 Editor and hosted target control | Shared launch/request controls, IPC identities, target selection and standalone fallback. Depends on qualified G2/G3 adapters. | Selected-world viewport and hosted-game captures target the correct process through edits/navigation/resize; failed capture retains the last drawable view. |
 | G5 Shader investigation and automation | Debug/performance shader artifacts, source mapping evidence, CLI/SDK controls and reproducible capture bundles. | Installed-SDK reproduction opens without the developer's original build tree; source-display/stepping claims and overhead have recorded evidence. |
 | G6 Additional platform and vendor adapters | PIX/D3D12, Android, browser tooling, vendor profiling and crash diagnostics. Depends on each platform and feature qualification. | Each adapter has its own tested capability matrix, lifecycle tests, artifact/viewer acceptance and documented limitations. |

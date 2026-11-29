@@ -1031,6 +1031,7 @@ TEST_CASE("lit depth prepass shares the retained color vertex and omits material
 {
     Session session;
     const bool isClustered = GENERATE(false, true);
+    const bool isMasked = GENERATE(false, true);
     LitFixture fixture(isClustered);
     fixture.Enable(session);
     rhi::RasterShaderDescription depth;
@@ -1048,7 +1049,14 @@ TEST_CASE("lit depth prepass shares the retained color vertex and omits material
     REQUIRE(prewarm == rhi::RasterStatus::Ready);
     rr::LightClusterDescription clusters;
     rr::LitMaterialDescription description;
+    description.Surface.Alpha = isMasked == true ? rr::MaterialAlpha::Masked : rr::MaterialAlpha::Opaque;
     description.Clusters = isClustered == true ? &clusters : nullptr;
+    rr::MaterialProgram rejected;
+    rhi::RasterShaderDescription incompatibleShadow = fixture.Shadow;
+    incompatibleShadow.Bindings = {};
+    CHECK(session.Renderer.PrewarmLitProgram(fixture.Vertex, fixture.Fragment, incompatibleShadow, rejected, &depth) ==
+          rhi::RasterStatus::InvalidDescription);
+    CHECK(session.Renderer.GetStatus(rejected) == rhi::RasterStatus::InvalidHandle);
     rr::MaterialVersion material;
     rr::LightSelection selection;
     REQUIRE(session.Renderer.CreateLitMaterial(program, description, material, selection) == rhi::RasterStatus::Ready);

@@ -54,19 +54,16 @@ void WriteText(const std::string& path, const std::string& text)
 }
 } // namespace
 
-TEST_CASE("G3 capture pair verifies opaque parity and the masked prepass limit", "[gpu][renderdoc]")
+TEST_CASE("G3 capture pairs verify opaque and masked prepass parity", "[gpu][renderdoc]")
 {
     const bool hasAlphaMask = GENERATE(false, true);
+    const bool shouldUseSlang = GENERATE(false, true);
     // Exercise early negotiation even when adapter enumeration precedes device startup.
     rhi::AdapterCatalog catalog;
     REQUIRE(rhi::GetAdapterCatalog(catalog) == rhi::AdapterStatus::Ready);
     constexpr usize MATERIAL_COUNT = 3;
     constexpr usize MASK_BYTES = TEXEL_BYTES * 2;
     const char* destinationOrNull = std::getenv("LUDUS_RENDERDOC_CAPTURE_DIRECTORY");
-    if (destinationOrNull != nullptr)
-    {
-        REQUIRE(files::IsExistingPath(std::string(destinationOrNull) + "/masked-prepass-limit.json") == false);
-    }
     StaticArray<uint8, PIXEL_BYTES> ordinary{};
     for (const bool shouldUsePrepass : {false, true})
     {
@@ -80,8 +77,13 @@ TEST_CASE("G3 capture pair verifies opaque parity and the masked prepass limit",
         }
         const std::string configuration = shouldUsePrepass == true ? "ZPrepass" : "Default";
         const PackageLocation location =
-            shouldUsePrepass == true ? PackageLocation{LUDUS_CAPTURE_ZPREPASS_DIRECTORY, "capture_ZPrepass.lurgrt"}
-                                     : PackageLocation{LUDUS_CAPTURE_DEFAULT_DIRECTORY, "capture_Default.lurgrt"};
+            shouldUseSlang == true
+                ? (shouldUsePrepass == true
+                       ? PackageLocation{LUDUS_CAPTURE_SLANG_ZPREPASS_DIRECTORY, "capture_slang_ZPrepass.lurgrt"}
+                       : PackageLocation{LUDUS_CAPTURE_SLANG_DEFAULT_DIRECTORY, "capture_slang_Default.lurgrt"})
+                : (shouldUsePrepass == true
+                       ? PackageLocation{LUDUS_CAPTURE_ZPREPASS_DIRECTORY, "capture_ZPrepass.lurgrt"}
+                       : PackageLocation{LUDUS_CAPTURE_DEFAULT_DIRECTORY, "capture_Default.lurgrt"});
         const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(location);
         const renderer::RenderGraphPrograms programs =
             package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
@@ -95,6 +97,7 @@ TEST_CASE("G3 capture pair verifies opaque parity and the masked prepass limit",
             {{-.8F, -.8F, .25F}, {.8F, -.8F, .25F}, {0, .8F, .25F}}};
         const StaticArray<math::Vector3, VERTEX_COUNT> normalsMesh{{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}}};
         const StaticArray<math::Vector2, VERTEX_COUNT> texcoordsUv{{{0, 0}, {1, 0}, {.5F, 1}}};
+        const StaticArray<math::Vector4, VERTEX_COUNT> colors{{{1, 1, 1, .5F}, {1, 1, 1, .5F}, {1, 1, 1, .5F}}};
         const StaticArray<uint8, MASK_BYTES> mask{{255, 255, 255, 0, 255, 255, 255, 255}};
         const StaticArray<uint32, MATERIAL_COUNT> bindings{{0, 1, 2}};
         StaticArray<renderer::RenderGraphMesh, MATERIAL_COUNT> meshes{};
@@ -112,6 +115,7 @@ TEST_CASE("G3 capture pair verifies opaque parity and the masked prepass limit",
             materials[index].BaseColor = {};
         }
         meshes[0].Geometry.Positions = backgroundPositionsMesh.GetData();
+        meshes[2].Geometry.Colors = {colors.GetData(), colors.GetSize()};
         items[2].MeshToWorld.Translation.Z = .25F;
         materials[0].Emission = {.25F, 0, 0};
         materials[1].Emission = {0, .5F, 0};
@@ -134,26 +138,13 @@ TEST_CASE("G3 capture pair verifies opaque parity and the masked prepass limit",
                                                      sceneReport,
                                                      &inputs,
                                                      1));
-        if (hasAlphaMask == true && shouldUsePrepass == true)
-        {
-            // The current opaque prepass has no texture/coverage interface. Record
-            // that unsupported capability rather than capture a different accepted scene.
-            CHECK(updated == rhi::RasterStatus::Unsupported);
-            CHECK(fixture.Graph.GetLastRejection() == renderer::RenderGraphSceneRejection::MaskedDepthPrepass);
-            if (destinationOrNull != nullptr)
-            {
-                WriteText(std::string(destinationOrNull) + "/masked-prepass-limit.json",
-                          "{\"configuration\":\"ZPrepass\",\"status\":\"Unsupported\","
-                          "\"reason\":\"MaskedDepthPrepass\",\"captureProduced\":false}\n");
-            }
-            continue;
-        }
         REQUIRE(updated == rhi::RasterStatus::Ready);
         rhi::GraphicsCaptureIdentity identity;
         std::string destination;
         if (destinationOrNull != nullptr)
         {
-            destination = std::string(destinationOrNull) + "/" + configuration + (hasAlphaMask == true ? "Cutout" : "");
+            destination = std::string(destinationOrNull) + "/" + (shouldUseSlang == true ? "Slang" : "") +
+                          configuration + (hasAlphaMask == true ? "Cutout" : "");
             REQUIRE(files::IsExistingPath(destination) == false);
             REQUIRE(files::CreateDirectories(destination) == true);
             const rhi::GraphicsCaptureRequest request
@@ -185,6 +176,19 @@ TEST_CASE("G3 capture pair verifies opaque parity and the masked prepass limit",
             REQUIRE(files::WriteFile(destination + "/final.rgba8",
                                      {fixture.Pixels.GetData(), fixture.Pixels.GetSize()}) == true);
         }
+        const StaticArray<uint8, PIXEL_BYTES> acceptedPixels = fixture.Pixels;
+        materials[2].AlphaCutoff = 2;
+        CHECK(fixture.Graph.Update({meshes.GetData(), meshes.GetSize()},
+                                   {items.GetData(), items.GetSize()},
+                                   {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                   2,
+                                   renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                   sceneReport,
+                                   &inputs,
+                                   2) == rhi::RasterStatus::InvalidDescription);
+        ReadAtmosphereFrame(fixture);
+        CHECK(fixture.Pixels == acceptedPixels);
+        materials[2].AlphaCutoff = .5F;
         if (shouldUsePrepass == true)
         {
             CHECK(fixture.Pixels == ordinary);
@@ -214,5 +218,24 @@ TEST_CASE("G3 capture pair verifies opaque parity and the masked prepass limit",
         CHECK(ReadDepthBits(depthPixels, 40, HEIGHT / 2) == (hasAlphaMask == true ? .5F : .75F));
         CHECK(ReadDepthBits(depthPixels, 56, HEIGHT / 2) == .75F);
         CHECK(ReadDepthBits(depthPixels, 0, 0) == 0);
+        if (hasAlphaMask == true)
+        {
+            // Texture alpha one times vertex alpha 0.5 passes at the inclusive cutoff above.
+            // Raising the cutoff must reveal the middle triangle even at the solid texel.
+            materials[2].AlphaCutoff = .75F;
+            REQUIRE(PollAtmosphereGraph(fixture,
+                                        fixture.Graph.Update({meshes.GetData(), meshes.GetSize()},
+                                                             {items.GetData(), items.GetSize()},
+                                                             {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                                             3,
+                                                             renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                             sceneReport,
+                                                             &inputs,
+                                                             3)) == rhi::RasterStatus::Ready);
+            ReadAtmosphereFrame(fixture);
+            display.Show(fixture.Surface, depth, depthPixels);
+            CHECK(ReadDepthBits(depthPixels, 40, HEIGHT / 2) == .5F);
+            CHECK(ReadDepthBits(depthPixels, 56, HEIGHT / 2) == .5F);
+        }
     }
 }

@@ -2,7 +2,7 @@
 
 Set LUDUS_RENDERDOC_CAPTURE_DIRECTORY to the fixture output root. Writes a replay
 report and raw replay images there, exiting nonzero on any failed acceptance.
-The opaque pair is qualified separately from the explicit masked-prepass gap.
+Both opaque and cutout-containing Default/ZPrepass pairs must agree exactly.
 
 Thanks to Baldur Karlsson and RenderDoc contributors, Python API documentation,
 "ReplayController", "PipeState", "ActionDescription" and "ResourceUsage", for the
@@ -117,7 +117,6 @@ def replay_capture(directory):
         check_depth(lighting[-1][0]["depthSamples"], expected, "exported depth")
         usages = []
         if fixture["configuration"] == "ZPrepass":
-            require(not fixture["hasAlphaMask"], "masked ZPrepass remains an explicit unsupported capability")
             require(prepass and len(transfers) == 1, "missing actual geometry/transfer prepass draws")
             source = prepass[-1][1]
             destination = transfers[0][1]
@@ -180,16 +179,23 @@ def main():
     report = {"renderdocVersion": rd.GetVersionString(), "captures": {}, "isVerified": False}
     exit_code = 1
     try:
-        ordinary_report, ordinary_pixels = replay_capture(root / "Default")
-        prepass_report, prepass_pixels = replay_capture(root / "ZPrepass")
-        cutout_report, cutout_pixels = replay_capture(root / "DefaultCutout")
-        require(ordinary_pixels == prepass_pixels, "opaque Default/ZPrepass replay images differ")
-        require(cutout_pixels != ordinary_pixels, "cutout did not change the replayed image")
-        limit = json.loads((root / "masked-prepass-limit.json").read_text())
-        require(limit["status"] == "Unsupported" and limit["reason"] == "MaskedDepthPrepass"
-                and limit["captureProduced"] is False, "masked prepass limit was not recorded accurately")
-        report["captures"] = {"Default": ordinary_report, "ZPrepass": prepass_report, "DefaultCutout": cutout_report}
-        report["maskedPrepassAcceptance"] = "blocked by renderer prerequisite #2561"
+        captures = {}
+        images = {}
+        for prefix in ("", "Slang"):
+            for suffix in ("", "Cutout"):
+                ordinary = prefix + "Default" + suffix
+                prepass = prefix + "ZPrepass" + suffix
+                captures[ordinary], images[ordinary] = replay_capture(root / ordinary)
+                captures[prepass], images[prepass] = replay_capture(root / prepass)
+                require(images[ordinary] == images[prepass], ordinary + "/ZPrepass replay images differ")
+                require(captures[ordinary]["fixture"]["generation"] == captures[prepass]["fixture"]["generation"],
+                        "matched pair was cooked from different source generations")
+                if prefix:
+                    require(images[ordinary] == images["Default" + suffix], "LUSL/Slang replay images differ")
+            require(images[prefix + "DefaultCutout"] != images[prefix + "Default"],
+                    "cutout did not change the replayed image")
+        report["captures"] = captures
+        report["maskedPrepassAcceptance"] = "verified matched cutout-containing LUSL and Slang replay pairs"
         report["isVerified"] = True
         exit_code = 0
     except Exception:

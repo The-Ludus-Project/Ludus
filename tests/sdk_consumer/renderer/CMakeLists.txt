@@ -11,6 +11,7 @@ if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(../lusl_layout lusl-layout)
     # The renderer_composite recipe fixture bound by its generated slots (LUSL L5d wave 2).
     add_subdirectory(../composite_recipe composite-recipe)
+    add_subdirectory(../masked_prepass masked-prepass)
 endif()
 
 add_executable(ludus_sdk_renderer_consumer ../renderer.cpp)
