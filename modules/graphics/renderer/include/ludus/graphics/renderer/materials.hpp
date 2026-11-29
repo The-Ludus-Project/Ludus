@@ -12,7 +12,7 @@ namespace internal
 /// Private logical identity access shared with Renderer.
 struct Access;
 } // namespace internal
-/// Prewarmed immutable shader/layout/six-pipeline incarnation, scoped to one renderer.
+/// Prewarmed immutable shader/layout/pipeline incarnation, scoped to one renderer.
 /// Release detaches public ownership; material/snapshot/GPU uses retain its version.
 struct MaterialProgram final
 {

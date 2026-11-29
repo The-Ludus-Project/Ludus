@@ -54,8 +54,8 @@ struct SceneShaderMaterial final
     /// Closure program read when Scattering.Model is Program; it must satisfy IsMaterialProgramValid.
     content::scene_format::MaterialProgram Program{};
     /// Test base-texture and vertex coverage against AlphaCutoff. Supported by the
-    /// ray scene, raster color/G-buffer and shadow passes; the clustered opaque Z
-    /// prepass rejects material tables containing masks before publication.
+    /// ray scene, raster color/G-buffer, shadow and clustered Z prepasses. Masked depth
+    /// uses the shadow coverage stage with the color geometry and color writes disabled.
     bool IsAlphaMasked = false;
     foundation::float32 AlphaCutoff = 0.5F; ///< Inclusive coverage threshold in [0,1], used only for masks.
     /// Set false to display Emission on the surface without registering it as a raster mesh light.

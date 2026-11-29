@@ -698,6 +698,8 @@ struct Renderer::State final
         /// Conventional (Less) and reverse-Z (Greater) depth prepass pipelines, indexed like GBufferPipelines.
         static constexpr usize DEPTH_PIPELINE_COUNT = 2;
         StaticArray<rhi::RasterPipelineHandle, DEPTH_PIPELINE_COUNT> DepthPipelines{};
+        /// Shadow coverage with color writes disabled, using the color pass vertex and material bindings.
+        StaticArray<rhi::RasterPipelineHandle, DEPTH_PIPELINE_COUNT> MaskedDepthPipelines{};
         bool Lit = false;
         bool Hdr = false;
         bool Clustered = false;
@@ -706,7 +708,7 @@ struct Renderer::State final
         bool IsBakeBindingOmitted = false;
         uint32 VariantCount = 6;
         static constexpr usize REQUEST_CAPACITY =
-            PROGRAM_VARIANT_COUNT + 1 + DEPTH_PIPELINE_COUNT + 2 * GBUFFER_PIPELINE_COUNT;
+            PROGRAM_VARIANT_COUNT + 1 + 2 * DEPTH_PIPELINE_COUNT + 2 * GBUFFER_PIPELINE_COUNT;
         StaticArray<rhi::PipelineRequest, REQUEST_CAPACITY> Requests{};
         bool HasDepthPrepass = false;
         /// Colour variants and the depth prepass; shadow and G-buffer pipelines always fill.
@@ -2126,7 +2128,8 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
             return Status::Unsupported;
         }
         if (isDepthOnly == true && view.Packets[i].Pass == Layer::Opaque &&
-            (slot == NO_MATERIAL || s.Materials[slot].Alpha != MaterialAlpha::Opaque ||
+            (slot == NO_MATERIAL ||
+             (s.Materials[slot].Alpha != MaterialAlpha::Opaque && s.Materials[slot].Alpha != MaterialAlpha::Masked) ||
              s.Programs[s.Materials[slot].ProgramSlot].HasDepthPrepass == false))
         {
             return Status::Unsupported;
@@ -2191,7 +2194,7 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
     // WWDC20 session 10632, https://developer.apple.com/videos/play/wwdc2020/10632/: a fragment function containing a
     // discard produces "feedback" fragments, and hidden-surface removal works best with opaque draws first, then
     // feedback. A pipeline whose fragment merely contains the discard is affected, so opaque materials need their own.
-    const usize roundCount = isGBuffer == true ? 2 : 1;
+    const usize roundCount = isGBuffer == true || isDepthOnly == true ? 2 : 1;
     for (usize round = 0; round < roundCount; ++round)
     {
         for (usize i = 0; i < view.DrawCount; ++i)
@@ -2204,7 +2207,7 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
             }
             const bool isOpaqueMaterial =
                 packet.MaterialSlot != NO_MATERIAL && s.Materials[packet.MaterialSlot].Alpha == MaterialAlpha::Opaque;
-            if (isGBuffer == true && (round == 0) != isOpaqueMaterial)
+            if ((isGBuffer == true || isDepthOnly == true) && (round == 0) != isOpaqueMaterial)
             {
                 continue;
             }
@@ -2243,7 +2246,9 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
                                                                                  : 0)];
                 if (isDepthOnly == true)
                 {
-                    pipeline = program.DepthPipelines[view.Depth == DepthConvention::ReverseZ ? 1 : 0];
+                    const usize depthPipeline = view.Depth == DepthConvention::ReverseZ ? 1 : 0;
+                    pipeline = isOpaqueMaterial == true ? program.DepthPipelines[depthPipeline]
+                                                        : program.MaskedDepthPipelines[depthPipeline];
                 }
                 if (isGBuffer == true)
                 {
@@ -3001,6 +3006,10 @@ usize Renderer::getProgramPipelines(MaterialProgram program,
     {
         AppendPipeline(pipeline, outPipelines, count);
     }
+    for (const rhi::RasterPipelineHandle pipeline : recordOrNull->MaskedDepthPipelines)
+    {
+        AppendPipeline(pipeline, outPipelines, count);
+    }
     for (const rhi::RasterPipelineHandle pipeline : recordOrNull->GBufferPipelines)
     {
         AppendPipeline(pipeline, outPipelines, count);
@@ -3086,12 +3095,15 @@ Status Renderer::GetStatus(MaterialProgram handle) noexcept
     constexpr uint32 GBUFFER_PIPELINE_COUNT = static_cast<uint32>(State::ProgramRecord::GBUFFER_PIPELINE_COUNT);
     const uint32 gBufferPhaseCount = (p->HasGBuffer == true ? GBUFFER_PIPELINE_COUNT : 0U) +
                                      (p->HasOpaqueGBuffer == true ? GBUFFER_PIPELINE_COUNT : 0U);
-    const uint32 total =
+    const uint32 firstMaskedDepthPhase =
         p->VariantCount + (p->Lit == true ? 1U : 0U) +
         (p->HasDepthPrepass == true ? static_cast<uint32>(State::ProgramRecord::DEPTH_PIPELINE_COUNT) : 0U) +
         gBufferPhaseCount;
-    // G-buffer requests follow the conventional depth prepass: the alpha-tested fragment's conventional and reverse-Z
-    // pipelines, then the opaque fragment's. The reverse-Z prepass comes last, so earlier phases keep their indices.
+    const uint32 total =
+        firstMaskedDepthPhase +
+        (p->HasDepthPrepass == true ? static_cast<uint32>(State::ProgramRecord::DEPTH_PIPELINE_COUNT) : 0U);
+    // G-buffer requests follow the conventional opaque prepass: alpha-tested pipelines, then opaque pipelines.
+    // The reverse-Z opaque prepass follows them; the masked depth pair is appended to preserve earlier indices.
     const uint32 firstGBufferPhase = p->VariantCount + 2;
     const uint32 reverseDepthPhase = firstGBufferPhase + gBufferPhaseCount;
     const auto getGBufferPipeline = [p](uint32 gBufferIndex) noexcept -> rhi::RasterPipelineHandle& {
@@ -3114,7 +3126,8 @@ Status Renderer::GetStatus(MaterialProgram handle) noexcept
             const Status acquired = rhi::GetRequestedPipeline(
                 s.Device,
                 p->Requests[p->Phase - 1],
-                p->Phase <= p->VariantCount         ? p->Pipelines[p->Phase - 1]
+                p->Phase > firstMaskedDepthPhase    ? p->MaskedDepthPipelines[p->Phase - 1 - firstMaskedDepthPhase]
+                : p->Phase <= p->VariantCount       ? p->Pipelines[p->Phase - 1]
                 : p->Phase == p->VariantCount + 1   ? p->ShadowPipeline
                 : p->Phase == p->VariantCount + 2   ? p->DepthPipelines[0]
                 : p->Phase == reverseDepthPhase + 1 ? p->DepthPipelines[1]
@@ -3174,6 +3187,24 @@ Status Renderer::GetStatus(MaterialProgram handle) noexcept
             description.Blend = false;
             description.DepthCompare =
                 p->Phase == reverseDepthPhase ? rhi::RasterDepthCompare::Greater : rhi::RasterDepthCompare::Less;
+        }
+        if (p->HasDepthPrepass == true && p->Phase >= firstMaskedDepthPhase)
+        {
+            // The shadow fragment already owns identical base-texture, cutoff and vertex-alpha coverage.
+            // Retain the color vertex/instances, use raster depth, and disable its encoded shadow color output.
+            const Status ready = rhi::GetStatus(s.Device, p->ShadowFragment);
+            if (ready != Status::Ready)
+            {
+                return ready;
+            }
+            description.Fragment = p->ShadowFragment;
+            description.ShouldWriteColor = false;
+            description.Target = rhi::RasterTarget::Rgba8Unorm;
+            description.Depth = true;
+            description.DepthWrite = true;
+            description.Blend = false;
+            description.DepthCompare =
+                p->Phase == firstMaskedDepthPhase ? rhi::RasterDepthCompare::Less : rhi::RasterDepthCompare::Greater;
         }
         if (p->HasGBuffer == true && p->Phase >= firstGBufferPhase && p->Phase < reverseDepthPhase)
         {

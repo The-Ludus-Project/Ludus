@@ -847,6 +847,17 @@ function(ludus_add_default_render_graph_fixtures target)
     set(_LUDUS_RENDER_GRAPH_RECIPE_MANIFEST "${baseline_manifest}")
     ludus_compile_render_graph(TARGET ${target} NAME rg2_clustered_slang
         MANIFEST "${clustered_deferred_staged}/main.lushader.json" CONFIGURATION Default RUNTIME_PACKAGE)
+    if(target STREQUAL "ludus_renderer_render_tests" AND TARGET ludus_renderdoc_capture_tests)
+        # Reuse this fixture's owned retained-Slang recipe manifest for the G3 matched pair too.
+        foreach(configuration Default ZPrepass)
+            ludus_compile_render_graph(TARGET ludus_renderdoc_capture_tests NAME capture_slang_${configuration}
+                MANIFEST "${capture_staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
+            cmake_path(GET capture_slang_${configuration}_RUNTIME_PACKAGE PARENT_PATH capture_slang_directory)
+            string(TOUPPER "${configuration}" configuration_constant)
+            target_compile_definitions(ludus_renderdoc_capture_tests PRIVATE
+                LUDUS_CAPTURE_SLANG_${configuration_constant}_DIRECTORY="${capture_slang_directory}")
+        endforeach()
+    endif()
     unset(_LUDUS_RENDER_GRAPH_RECIPE_MANIFEST)
     cmake_path(GET rg2_clustered_slang_RUNTIME_PACKAGE PARENT_PATH clustered_slang_package_directory)
     target_compile_definitions(${target} PRIVATE

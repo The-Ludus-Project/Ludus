@@ -784,8 +784,9 @@ public:
     /// @param fragment Cooked material-shading stage with the selected lit ABI.
     /// @param shadowFragment Coverage stage with the matching material uniform schema.
     /// @param outProgram Receives an owned program on Ready/Pending; preserved on failure.
-    /// @param depthOrNull Optional void depth fragment using the same retained vertex stage
-    /// and binding layout. It is prewarmed for conventional-depth RGBA8 DrawDepthView calls.
+    /// @param depthOrNull Optional opaque void fragment with no bindings or uniforms. Enables conventional and
+    /// reverse-Z RGBA8 depth prepasses. Masked packets reuse shadowFragment's coverage with color writes disabled;
+    /// both depth paths retain the color vertex, instances and material bindings.
     /// @param fillMode Rasterization of the colour and depth pipelines; shadow pipelines always fill. Lines draws
     /// triangle edges for MaterialDebugView::Wireframe and returns Unsupported unless
     /// rhi::RasterCapabilities::HasLineFill.
@@ -911,9 +912,10 @@ public:
     /// the caller ends the frame with R2 EndFrame. Later rejection does not undo earlier work.
     [[nodiscard]] rhi::RasterStatus DrawView(PreparedView handle,
                                              const rhi::RasterPassDescription& description) noexcept;
-    /// Draw opaque depth using each material's prewarmed void fragment and the exact retained
-    /// geometry stage of the color pass. Skips overlays/grid; no material evaluation or color output.
-    /// Requires an offscreen RGBA8 attachment, conventional depth and depth-enabled lit programs.
+    /// Draw opaque depth through the void fragment, then masked depth through the shadow coverage fragment,
+    /// with color writes disabled. Both use the retained color geometry, material uniforms and base texture.
+    /// Skips overlays/grid; opaque packets evaluate no material terms. Requires an offscreen RGBA8 attachment
+    /// and depth-enabled lit programs; supports conventional and reverse-Z depth.
     /// @pre Owner thread inside an acquired frame; view and attachment must be Ready.
     /// @return Unsupported before recording when a packet lacks a prewarmed depth program.
     [[nodiscard]] rhi::RasterStatus DrawDepthView(PreparedView handle,

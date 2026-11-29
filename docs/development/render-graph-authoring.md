@@ -6948,10 +6948,42 @@ a GPU-only fullscreen transfer copies it into the G-buffer depth owner, and the
 material pass loads it with `LessEqual`. RHI currently associates private depth with
 the first color attachment, so the transfer avoids sampling a bound allocation.
 The resolve exports the resulting depth back to the logical output. Both geometry passes use the same
-geometry transforms, camera and viewport-relative extent. The prepass uses the same authored vertex stage, calls the editable
-`main_shaders/depth.slang` coverage function, and writes no color or material shading. It is disabled in `Default`; choose it after
+geometry transforms, camera and viewport-relative extent. The prepass uses the same authored vertex stage and writes
+no color. Opaque packets use the editable `main_shaders/depth.slang` void function without material evaluation.
+Masked packets run afterward through the existing `ForwardShadow` coverage fragment, with color writes disabled;
+its encoded shadow color is ignored and fixed-function raster depth is stored. Both retain the color pass's vertex
+stage, instances, material uniforms, base texture and sampler. The shared `SampleBaseTexel` helper applies UV0/UV1
+selection, UV transform, implicit or explicit LOD, material tint, optional vertex alpha and the inclusive cutoff.
+It does not evaluate the BRDF or invent an opaque replacement for a masked material.
+
+The existing cooked `ForwardDepth` role remains a void fragment with no resource bindings. The required shadow
+coverage stage already carries the matching uniform schema and base-texture/sampler slots; no new package role or
+version is needed. Legacy opaque packages retain their depth path. A missing or incompatible coverage interface
+rejects program preparation before scene publication; the previous drawable generation stays active. Custom
+material/shadow callbacks must keep their coverage behavior consistent. The depth-only callback customizes opaque
+coverage; it is not substituted for the masked shadow coverage callback.
+
+The prepass is disabled in `Default`; choose it after
 measuring geometry and fragment costs for the target workload. The canvas shows
 both passes in `rasterize.lurender.json` → `ColorAndDepthWithPrepass`.
+
+The public-API-only installed SDK regression at `tests/sdk_consumer/masked_prepass` cooks the installed default
+graph in both configurations, renders identical overlapping opaque/cutout inputs, waits for the submitted export,
+and compares raw RGBA8 readbacks. It checks the transparent and solid samples independently before comparing
+whole images. Configure it with the same build type as the installed SDK and the pinned shader tools:
+
+```sh
+cmake -S tests/sdk_consumer/masked_prepass -B out/sdk-masked-prepass -G Ninja \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH="$LUDUS_SDK_PREFIX" \
+  -DLUDUS_SLANG_COMPILER="$LUDUS_SLANG_COMPILER" \
+  -DLUDUS_SPIRV_VALIDATOR="$LUDUS_SPIRV_VALIDATOR"
+cmake --build out/sdk-masked-prepass --target ludus_sdk_masked_prepass
+ctest --test-dir out/sdk-masked-prepass --output-on-failure
+```
+
+The native renderer SDK configuration also builds this consumer and registers its CTest. The source-tree G3 fixture adds native depth samples,
+vertex-alpha threshold checks, rejected-update preservation, LUSL/Slang parity and
+[real RenderDoc replay inspection](../architecture/graphics-debugging.md#g3-measured-headless-replay-evidence).
 
 Light assignment reuses the [portable L5 clustered profile](../architecture/renderer-systems.md#l5-opt-in-portable-scaling).
 The CPU builds conservative 8×8×8 world-space cells over the scene's transformed

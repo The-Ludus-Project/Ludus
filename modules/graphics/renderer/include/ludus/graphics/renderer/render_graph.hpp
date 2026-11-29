@@ -516,7 +516,7 @@ enum class RenderGraphSceneRejection : foundation::uint8
     None,               ///< The latest Update was not rejected for a scene-level cause.
     CameraDepth,        ///< A camera has an infinite far plane or an unknown depth convention.
     Coverage,           ///< Conflicting coverage, or incomplete coverage under RejectIncomplete.
-    MaskedDepthPrepass, ///< Alpha-masked materials would be sealed by the opaque depth-only prepass.
+    MaskedDepthPrepass, ///< Legacy rejection value; current clustered depth prepasses support masked coverage.
 };
 /// Step at which a graph operation last failed, so a host can say where a generation was rejected and what to repair.
 /// RenderGraph records the steps of Poll and Update (GetLastFailureStage); RenderGraphActivation adds Setup and Resize
