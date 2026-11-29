@@ -208,16 +208,61 @@ void LogError(NSError* errorOrNull) noexcept
         LUDUS_LOG_ERROR(LOG_RHI, "Metal: caused by {}", underlyingMessageOrNull);
     }
 }
-// Compiles `source` with `options` on `device`; see internal::RetryMetalLibraryCompile. Returns nil with the last
-// error in *outError.
+// Runs the Metal compiler step `step` names (for example "compiling a library") through
+// internal::RetryMetalCompile. Returns nil with the last error in *outError.
+template <typename Object, typename Compile>
+Object RunMetalCompilerStep(const char* step, Compile&& compile, NSError** outError) noexcept
+{
+    return internal::RetryMetalCompile<Object>(
+        Forward<Compile>(compile),
+        [step] { LUDUS_LOG_WARN(LOG_RHI, "Metal: the compiler service failed internally {}; trying again", step); },
+        outError);
+}
+// Compiles `source` with `options` on `device`. Returns nil with the last error in *outError.
 id<MTLLibrary>
 CompileMetalLibrary(id<MTLDevice> device, NSString* source, MTLCompileOptions* options, NSError** outError) noexcept
 {
-    return internal::RetryMetalLibraryCompile(
+    return RunMetalCompilerStep<id<MTLLibrary>>(
+        "compiling a library",
         [&](NSError** outAttemptError) {
             return [device newLibraryWithSource:source options:options error:outAttemptError];
         },
-        [] { LUDUS_LOG_WARN(LOG_RHI, "Metal: the compiler service failed internally; compiling again"); },
+        outError);
+}
+// Creates a compute pipeline state for `descriptor`, compiling its GPU binary. Returns nil with the last error in
+// *outError; *outReflection holds the last attempt's reflection.
+id<MTLComputePipelineState> CreateMetalComputePipeline(id<MTLDevice> device,
+                                                       MTLComputePipelineDescriptor* descriptor,
+                                                       MTLPipelineOption options,
+                                                       MTLComputePipelineReflection** outReflection,
+                                                       NSError** outError) noexcept
+{
+    return RunMetalCompilerStep<id<MTLComputePipelineState>>(
+        "creating a compute pipeline",
+        [&](NSError** outAttemptError) {
+            return [device newComputePipelineStateWithDescriptor:descriptor
+                                                         options:options
+                                                      reflection:outReflection
+                                                           error:outAttemptError];
+        },
+        outError);
+}
+// Creates a render pipeline state for `descriptor`, compiling its GPU binaries. Returns nil with the last error in
+// *outError; *outReflection holds the last attempt's reflection.
+id<MTLRenderPipelineState> CreateMetalRenderPipeline(id<MTLDevice> device,
+                                                     MTLRenderPipelineDescriptor* descriptor,
+                                                     MTLPipelineOption options,
+                                                     MTLRenderPipelineReflection** outReflection,
+                                                     NSError** outError) noexcept
+{
+    return RunMetalCompilerStep<id<MTLRenderPipelineState>>(
+        "creating a render pipeline",
+        [&](NSError** outAttemptError) {
+            return [device newRenderPipelineStateWithDescriptor:descriptor
+                                                        options:options
+                                                     reflection:outReflection
+                                                          error:outAttemptError];
+        },
         outError);
 }
 bool CheckCommand(id<MTLCommandBuffer> command) noexcept
@@ -1039,11 +1084,11 @@ ResourceStatus CreatePipeline(usize slot, const PipelineResources& resources, ui
         description.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
         NSError* error = nil;
         MTLRenderPipelineReflection* reflection = nil;
-        id<MTLRenderPipelineState> pipeline =
-            [GetMetal().Device newRenderPipelineStateWithDescriptor:description
-                                                            options:BINDING_INFO | MTLPipelineOptionBufferTypeInfo
-                                                         reflection:&reflection
-                                                              error:&error];
+        id<MTLRenderPipelineState> pipeline = CreateMetalRenderPipeline(GetMetal().Device,
+                                                                        description,
+                                                                        BINDING_INFO | MTLPipelineOptionBufferTypeInfo,
+                                                                        &reflection,
+                                                                        &error);
         if (pipeline == nil)
         {
             LogError(error);

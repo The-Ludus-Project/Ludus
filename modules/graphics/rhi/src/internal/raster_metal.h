@@ -509,10 +509,11 @@ RasterStatus MetalComputePreparation::Build() noexcept
             descriptor.maxCallStackDepth = LUDUS_METAL_RAY_MAX_CALL_DEPTH;
         }
         id<MTLComputePipelineState> pipelineOrNull =
-            [DeviceOrNull newComputePipelineStateWithDescriptor:descriptor
-                                                        options:BINDING_INFO | MTLPipelineOptionBufferTypeInfo
-                                                     reflection:&reflectionOrNull
-                                                          error:&errorOrNull];
+            CreateMetalComputePipeline(DeviceOrNull,
+                                       descriptor,
+                                       BINDING_INFO | MTLPipelineOptionBufferTypeInfo,
+                                       &reflectionOrNull,
+                                       &errorOrNull);
         ErrorOrNull = errorOrNull;
         const uint32 threads = info.WorkgroupSize[0] * info.WorkgroupSize[1] * info.WorkgroupSize[2];
         if (pipelineOrNull == nil || reflectionOrNull == nil ||
@@ -1011,10 +1012,11 @@ RasterStatus MetalRasterPreparation::Build() noexcept
         MTLRenderPipelineReflection* reflectionOrNull = nil;
         NSError* errorOrNull = nil;
         id<MTLRenderPipelineState> pipelineOrNull =
-            [DeviceOrNull newRenderPipelineStateWithDescriptor:descriptor
-                                                       options:BINDING_INFO | MTLPipelineOptionBufferTypeInfo
-                                                    reflection:&reflectionOrNull
-                                                         error:&errorOrNull];
+            CreateMetalRenderPipeline(DeviceOrNull,
+                                      descriptor,
+                                      BINDING_INFO | MTLPipelineOptionBufferTypeInfo,
+                                      &reflectionOrNull,
+                                      &errorOrNull);
         ErrorOrNull = errorOrNull;
         if (pipelineOrNull == nil || reflectionOrNull == nil ||
             RasterMetalBindings(reflectionOrNull.vertexBindings, Vertex.Info, info) == false ||

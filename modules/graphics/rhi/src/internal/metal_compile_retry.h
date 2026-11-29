@@ -6,10 +6,10 @@
 
 namespace ludus::graphics::rhi::internal
 {
-/// Metal library compiles a shader task attempts before reporting failure.
-inline constexpr foundation::uint32 METAL_LIBRARY_COMPILE_ATTEMPTS = 2;
+/// Attempts a Metal compiler step (library compile or pipeline-state creation) makes before reporting failure.
+inline constexpr foundation::uint32 METAL_COMPILE_ATTEMPTS = 2;
 
-/// @brief True when a failed Metal library compile should be attempted again.
+/// @brief True when a failed Metal compiler step should be attempted again.
 ///
 /// Only code 2, MTLLibraryErrorInternal, qualifies: the compiler service failed without diagnosing the
 /// source. The hosted runner reported it in the "CompilerError" domain, so the domain is not compared.
@@ -17,37 +17,38 @@ inline constexpr foundation::uint32 METAL_LIBRARY_COMPILE_ATTEMPTS = 2;
 /// hosted macOS runner, after three earlier processes in the same job had compiled that kernel. Source
 /// errors (MTLLibraryErrorCompileFailure) and every other code fail at once, so a broken shader is never
 /// compiled twice.
-inline bool ShouldRetryMetalLibraryCompile(NSError* errorOrNull) noexcept
+inline bool ShouldRetryMetalCompile(NSError* errorOrNull) noexcept
 {
     return errorOrNull != nil && errorOrNull.code == MTLLibraryErrorInternal;
 }
 
-/// @brief Compiles a Metal library through `compile`, once more after a compiler service failure.
+/// @brief Runs a Metal compiler step through `compile`, once more after a compiler service failure.
 ///
-/// `compile(NSError**)` returns the library or nil with its error. A nil result is compiled again only when
-/// ShouldRetryMetalLibraryCompile accepts that error, at most METAL_LIBRARY_COMPILE_ATTEMPTS times in all, and
-/// `report()` runs before each repeated attempt. Every library compile of the Metal backend goes through this:
-/// batch 46221709158 lost the Slang-original optical kernel to "Compilation failed [CompilerError 2]" again,
-/// in the synchronous ray-query program compile, which had no retry.
-/// @return The library, or nil with the last attempt's error in *outError.
-template <typename Compile, typename Report>
-id<MTLLibrary> RetryMetalLibraryCompile(Compile&& compile, Report&& report, NSError** outError) noexcept
+/// `compile(NSError**)` returns the `Object` (a library or pipeline state) or nil with its error. A nil
+/// result is attempted again only when ShouldRetryMetalCompile accepts that error, at most
+/// METAL_COMPILE_ATTEMPTS times in all, and `report()` runs before each repeated attempt. Every library
+/// compile and pipeline-state creation of the Metal backend goes through this. Pipeline creation compiles the
+/// GPU binary: an evidence run for batch 46221709158 failed it with "Compilation failed [CompilerError 2]"
+/// in every optical test, while the library compiles before it succeeded.
+/// @return The object, or nil with the last attempt's error in *outError.
+template <typename Object, typename Compile, typename Report>
+Object RetryMetalCompile(Compile&& compile, Report&& report, NSError** outError) noexcept
 {
     *outError = nil;
-    id<MTLLibrary> libraryOrNull = nil;
-    for (foundation::uint32 attempt = 0; attempt < METAL_LIBRARY_COMPILE_ATTEMPTS && libraryOrNull == nil; ++attempt)
+    Object objectOrNull = nil;
+    for (foundation::uint32 attempt = 0; attempt < METAL_COMPILE_ATTEMPTS && objectOrNull == nil; ++attempt)
     {
         if (attempt > 0)
         {
-            if (ShouldRetryMetalLibraryCompile(*outError) == false)
+            if (ShouldRetryMetalCompile(*outError) == false)
             {
                 break;
             }
             report();
             *outError = nil;
         }
-        libraryOrNull = compile(outError);
+        objectOrNull = compile(outError);
     }
-    return libraryOrNull;
+    return objectOrNull;
 }
 } // namespace ludus::graphics::rhi::internal

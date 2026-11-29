@@ -169,10 +169,10 @@ RasterStatus RayCreateProgram(usize slot, const ShaderDescription& description) 
             return RasterStatus::InvalidDescription;
         }
         MTLComputePipelineReflection* reflection = nil;
-        id<MTLComputePipelineState> pipeline = [GetMetal().Device newComputePipelineStateWithFunction:function
-                                                                                              options:BINDING_INFO
-                                                                                           reflection:&reflection
-                                                                                                error:&error];
+        MTLComputePipelineDescriptor* descriptor = [MTLComputePipelineDescriptor new];
+        descriptor.computeFunction = function;
+        id<MTLComputePipelineState> pipeline =
+            CreateMetalComputePipeline(GetMetal().Device, descriptor, BINDING_INFO, &reflection, &error);
         if (pipeline == nil)
         {
             LogError(error);
