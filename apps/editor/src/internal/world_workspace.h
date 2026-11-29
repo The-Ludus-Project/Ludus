@@ -424,10 +424,19 @@ private:
                                  bool shouldReadMaterial = true,
                                  bool* outHasInheritedEarthObserverOrNull = nullptr);
     [[nodiscard]] bool readCoatingFields(QJsonObject& inoutScene, QString& outError, QWidget*& outInvalidOrNull);
-    /// Add the built-in renderable's Coverage mode and one field per component of each authored per-draw value.
-    void addCoverageRows(const QJsonObject& renderable, QWidget& inoutGroup, QFormLayout& inoutRows);
-    /// Write the Coverage rows back into the renderable's values, leaving an untouched absent coverage absent.
-    [[nodiscard]] bool readCoverageRows(QJsonObject& inoutRenderable, QString& outError, QWidget*& outInvalidOrNull);
+    /// Add a renderable coverage's mode row and one field per component of each authored per-draw value: the default
+    /// World's built-in field, or a project schema's coverage-type property.
+    void addCoverageRows(const QString& component,
+                         const QString& property,
+                         const QJsonValue& authored,
+                         QWidget& inoutGroup,
+                         QFormLayout& inoutRows);
+    /// Write a coverage's rows back into its component values, leaving an untouched absent coverage absent.
+    [[nodiscard]] bool readCoverageRows(const QString& component,
+                                        const QString& property,
+                                        QJsonObject& inoutValues,
+                                        QString& outError,
+                                        QWidget*& outInvalidOrNull);
     [[nodiscard]] bool openMaterialDocument(const QString& entityId, QString& outError);
     [[nodiscard]] bool setSlotCoating(const QString& entityId, const QJsonObject& coating, QString& outError);
     void restoreInheritedCoating();

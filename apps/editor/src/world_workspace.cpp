@@ -202,11 +202,11 @@ QString FieldKey(const QString& component, const QString& property)
 }
 /// The built-in schema's renderable component, whose optional coverage the inspector edits.
 const QString RENDERABLE_COMPONENT = QStringLiteral("renderable");
-/// Inspector field key of one component of a renderable's per-draw coverage value.
-QString GetCoverageValueFieldKey(const QString& name, qsizetype component)
+/// Inspector field key of one component of a per-draw coverage value.
+/// @param coverage FieldKey of the coverage's component and property.
+QString GetCoverageValueFieldKey(const QString& coverage, const QString& name, qsizetype component)
 {
-    return FieldKey(RENDERABLE_COMPONENT, GetWorldCoverageKey()) + QLatin1Char('/') + name + QLatin1Char('/') +
-           QString::number(component);
+    return coverage + QLatin1Char('/') + name + QLatin1Char('/') + QString::number(component);
 }
 constexpr foundation::int32 WORLD_PROPERTY_LAYOUT_WIDTH = 360;
 /// Entries above which the Add Component menu offers a search field.
@@ -4215,6 +4215,11 @@ void WorldWorkspace::RenderInspector()
             const auto type = p.value(QStringLiteral("type")).toString();
             const QJsonValue authored = values.value(pid);
             const QJsonValue current = authored.isUndefined() == true ? p.value(QStringLiteral("default")) : authored;
+            if (type == GetWorldCoveragePropertyType())
+            {
+                addCoverageRows(cid, pid, authored, *group, *rows);
+                continue;
+            }
             QWidget* field = nullptr;
             if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light") && pid == WORLD_CELESTIAL_TIME)
             {
@@ -4471,7 +4476,7 @@ void WorldWorkspace::RenderInspector()
         }
         if (IsBuiltInWorld(Document_) == true && cid == RENDERABLE_COMPONENT)
         {
-            addCoverageRows(values, *group, *rows);
+            addCoverageRows(cid, GetWorldCoverageKey(), values.value(GetWorldCoverageKey()), *group, *rows);
         }
         if (IsBuiltInWorld(Document_) == true && cid == GetGiProbeVolumeComponentId())
         {
@@ -5136,11 +5141,14 @@ void WorldWorkspace::coverProbeVolume(foundation::float64 spacingMetres)
                 .arg(FormatInspectorNumber(spacingMetres)));
 }
 
-void WorldWorkspace::addCoverageRows(const QJsonObject& renderable, QWidget& inoutGroup, QFormLayout& inoutRows)
+void WorldWorkspace::addCoverageRows(const QString& component,
+                                     const QString& property,
+                                     const QJsonValue& authored,
+                                     QWidget& inoutGroup,
+                                     QFormLayout& inoutRows)
 {
     WorldCoverage coverage;
     QString error;
-    const QJsonValue authored = renderable.value(GetWorldCoverageKey());
     if (authored.isUndefined() == false && ParseWorldCoverage(authored, coverage, error) == false)
     {
         // Validation admits only parseable coverage; keep the inspector usable if that ever changes.
@@ -5150,45 +5158,50 @@ void WorldWorkspace::addCoverageRows(const QJsonObject& renderable, QWidget& ino
     mode->addItem(QStringLiteral("Opaque"), QStringLiteral("opaque"));
     mode->addItem(QStringLiteral("Masked"), QStringLiteral("masked"));
     mode->setCurrentIndex(coverage.Mode == WorldCoverageMode::Masked ? 1 : 0);
-    mode->setObjectName(QStringLiteral("worldField:") + FieldKey(RENDERABLE_COMPONENT, GetWorldCoverageKey()));
+    const QString key = FieldKey(component, property);
+    mode->setObjectName(QStringLiteral("worldField:") + key);
     mode->setAccessibleName(QStringLiteral("Coverage"));
     mode->setToolTip(QStringLiteral("Masked objects are drawn only by the render graph's DefaultStaticMasked "
                                     "techniques, which discard uncovered fragments."));
     connect(mode, &QComboBox::currentIndexChanged, this, [this]() { markInspectorPending(); });
-    Fields_.insert(FieldKey(RENDERABLE_COMPONENT, GetWorldCoverageKey()), mode);
+    Fields_.insert(key, mode);
     AddInspectorRow(inoutRows, QStringLiteral("Coverage"), *mode);
     for (const WorldCoverageValue& value : coverage.Values)
     {
         QWidget* row = new QWidget(&inoutGroup);
         QHBoxLayout* layout = new QHBoxLayout(row);
         layout->setContentsMargins(0, 0, 0, 0);
-        for (qsizetype component = 0; component < value.Components.size(); ++component)
+        for (qsizetype index = 0; index < value.Components.size(); ++index)
         {
-            const QJsonValue stored = static_cast<foundation::float64>(value.Components[component]);
+            const QJsonValue stored = static_cast<foundation::float64>(value.Components[index]);
             QLineEdit* field = new QLineEdit(Display(stored), row);
-            const QString key = GetCoverageValueFieldKey(value.Name, component);
-            field->setObjectName(QStringLiteral("worldField:") + key);
-            field->setAccessibleName(QStringLiteral("%1 component %2").arg(value.Name).arg(component + 1));
+            const QString valueKey = GetCoverageValueFieldKey(key, value.Name, index);
+            field->setObjectName(QStringLiteral("worldField:") + valueKey);
+            field->setAccessibleName(QStringLiteral("%1 component %2").arg(value.Name).arg(index + 1));
             field->setToolTip(
                 QStringLiteral("Per-draw value %1, which the render graph reads by name.").arg(value.Name));
             connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(); });
-            Fields_.insert(key, field);
+            Fields_.insert(valueKey, field);
             layout->addWidget(field, 1);
         }
         AddInspectorRow(inoutRows, value.Name, *row);
     }
 }
 
-bool WorldWorkspace::readCoverageRows(QJsonObject& inoutRenderable, QString& outError, QWidget*& outInvalidOrNull)
+bool WorldWorkspace::readCoverageRows(const QString& component,
+                                      const QString& property,
+                                      QJsonObject& inoutValues,
+                                      QString& outError,
+                                      QWidget*& outInvalidOrNull)
 {
-    QComboBox* modeOrNull =
-        qobject_cast<QComboBox*>(Fields_.value(FieldKey(RENDERABLE_COMPONENT, GetWorldCoverageKey())));
+    const QString key = FieldKey(component, property);
+    QComboBox* modeOrNull = qobject_cast<QComboBox*>(Fields_.value(key));
     if (modeOrNull == nullptr)
     {
         return true;
     }
     WorldCoverage coverage;
-    const QJsonValue authored = inoutRenderable.value(GetWorldCoverageKey());
+    const QJsonValue authored = inoutValues.value(property);
     if (authored.isUndefined() == false && ParseWorldCoverage(authored, coverage, outError) == false)
     {
         return false;
@@ -5198,11 +5211,11 @@ bool WorldWorkspace::readCoverageRows(QJsonObject& inoutRenderable, QString& out
                                                                                      : WorldCoverageMode::Opaque;
     for (WorldCoverageValue& value : coverage.Values)
     {
-        for (qsizetype component = 0; component < value.Components.size(); ++component)
+        for (qsizetype index = 0; index < value.Components.size(); ++index)
         {
             QLineEdit* fieldOrNull =
-                qobject_cast<QLineEdit*>(Fields_.value(GetCoverageValueFieldKey(value.Name, component)));
-            const QJsonValue current = static_cast<foundation::float64>(value.Components[component]);
+                qobject_cast<QLineEdit*>(Fields_.value(GetCoverageValueFieldKey(key, value.Name, index)));
+            const QJsonValue current = static_cast<foundation::float64>(value.Components[index]);
             if (fieldOrNull == nullptr || IsShownUnchanged(*fieldOrNull, current) == true)
             {
                 continue;
@@ -5220,13 +5233,13 @@ bool WorldWorkspace::readCoverageRows(QJsonObject& inoutRenderable, QString& out
                 outInvalidOrNull = fieldOrNull;
                 return false;
             }
-            value.Components[component] = static_cast<foundation::float32>(parsed.toDouble());
+            value.Components[index] = static_cast<foundation::float32>(parsed.toDouble());
         }
     }
     // An untouched renderable without coverage stays without it; anything authored is written back.
     if (authored.isUndefined() == false || coverage != stored)
     {
-        inoutRenderable.insert(GetWorldCoverageKey(), EncodeWorldCoverage(coverage));
+        inoutValues.insert(property, EncodeWorldCoverage(coverage));
     }
     return true;
 }
@@ -5249,6 +5262,14 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
         {
             const auto p = definition.toObject();
             const auto pid = p.value(QStringLiteral("id")).toString();
+            if (p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType())
+            {
+                if (readCoverageRows(c.key(), pid, values, outError, outInvalidOrNull) == false)
+                {
+                    return false;
+                }
+                continue;
+            }
             QWidget* fieldOrNull = Fields_.value(FieldKey(c.key(), pid));
             if (fieldOrNull != nullptr && fieldOrNull->isHidden() == true && Document_.HasBuiltInSchema() == true &&
                 c.key() == QStringLiteral("light") && IsWorldCelestialProperty(pid) == true)
@@ -5326,7 +5347,7 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
             }
         }
         if (IsBuiltInWorld(Document_) == true && c.key() == RENDERABLE_COMPONENT &&
-            readCoverageRows(values, outError, outInvalidOrNull) == false)
+            readCoverageRows(c.key(), GetWorldCoverageKey(), values, outError, outInvalidOrNull) == false)
         {
             return false;
         }

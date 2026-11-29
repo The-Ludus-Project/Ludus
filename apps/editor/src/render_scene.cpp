@@ -1026,6 +1026,29 @@ bool RenderScene::Load(const QString& root,
     QJsonObject cameraBinding;
     QJsonObject lightBinding;
     const QString number = QStringLiteral("number");
+    QStringList renderableNames{QStringLiteral("mesh"),
+                                QStringLiteral("texture"),
+                                QStringLiteral("visible"),
+                                QStringLiteral("r"),
+                                QStringLiteral("g"),
+                                QStringLiteral("b")};
+    QStringList renderableTypes{QStringLiteral("asset"),
+                                QStringLiteral("asset"),
+                                QStringLiteral("boolean"),
+                                number,
+                                number,
+                                number};
+    // A project schema opts in to renderable coverage with a coverage-type property the descriptor maps.
+    const bool hasCoverageBinding = descriptor.value(QStringLiteral("renderable"))
+                                        .toObject()
+                                        .value(QStringLiteral("properties"))
+                                        .toObject()
+                                        .contains(GetWorldCoverageKey());
+    if (hasCoverageBinding == true)
+    {
+        renderableNames.append(GetWorldCoverageKey());
+        renderableTypes.append(GetWorldCoveragePropertyType());
+    }
     if (Binding(world,
                 descriptor,
                 QStringLiteral("transform"),
@@ -1044,13 +1067,8 @@ bool RenderScene::Load(const QString& root,
         Binding(world,
                 descriptor,
                 QStringLiteral("renderable"),
-                {QStringLiteral("mesh"),
-                 QStringLiteral("texture"),
-                 QStringLiteral("visible"),
-                 QStringLiteral("r"),
-                 QStringLiteral("g"),
-                 QStringLiteral("b")},
-                {QStringLiteral("asset"), QStringLiteral("asset"), QStringLiteral("boolean"), number, number, number},
+                renderableNames,
+                renderableTypes,
                 renderable,
                 outError) == false ||
         (descriptor.value(QStringLiteral("camera")).isNull() == false &&
@@ -1502,10 +1520,17 @@ bool RenderScene::Load(const QString& root,
                 {
                     return Fail(outError, name + QStringLiteral(": choose mapped mesh/texture, RGB in [0,1]."));
                 }
-                const QJsonValue coverage = components.value(renderable.value(QStringLiteral("component")).toString())
-                                                .toObject()
-                                                .value(GetWorldCoverageKey());
-                if (hasRenderable == true && IsBuiltInWorld(world) == true && coverage.isUndefined() == false &&
+                // A mapped coverage property, or the default World's built-in renderable field.
+                const bool hasMappedCoverage =
+                    renderable.value(QStringLiteral("properties")).toObject().contains(GetWorldCoverageKey());
+                const QJsonValue coverage =
+                    hasMappedCoverage == true ? values.value(GetWorldCoverageKey())
+                    : IsBuiltInWorld(world) == true
+                        ? components.value(renderable.value(QStringLiteral("component")).toString())
+                              .toObject()
+                              .value(GetWorldCoverageKey())
+                        : QJsonValue(QJsonValue::Undefined);
+                if (hasRenderable == true && coverage.isUndefined() == false &&
                     ParseWorldCoverage(coverage, object.Coverage, outError) == false)
                 {
                     return Fail(outError, name + QStringLiteral(": ") + outError);

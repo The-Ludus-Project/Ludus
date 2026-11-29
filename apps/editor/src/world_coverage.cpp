@@ -79,6 +79,11 @@ QString GetWorldCoverageKey()
     return QStringLiteral("coverage");
 }
 
+QString GetWorldCoveragePropertyType()
+{
+    return QStringLiteral("coverage");
+}
+
 bool ParseWorldCoverage(const QJsonValue& value, WorldCoverage& outCoverage, QString& outError)
 {
     if (value.isObject() == false)

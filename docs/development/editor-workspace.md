@@ -1505,6 +1505,7 @@ The schema root has `id`, `label`, `components` and `assets`, and may declare th
 | `enum` | `choices`: 1–64 unique strings, each at most 128 UTF-8 bytes; default is one of them |
 | `entity` | Empty-string default. Picker uses an entity's key in the current world (its version-2 UUID or version-1 ID) or empty for None |
 | `asset` | Empty-string default and `asset_kind`. Picker uses a declared logical asset ID of that kind or empty for None |
+| `coverage` | Default is a valid coverage object, usually `{"mode": "opaque"}`. Optional: an entity may omit it, and Add Component leaves it absent. The inspector shows a Coverage choice and the authored values; see [Masked coverage and per-draw values](#masked-coverage-and-per-draw-values) |
 
 A property may also declare two optional display hints. Both name one sibling
 `enum` property of the same component:
@@ -2070,7 +2071,7 @@ types reject. The shipped descriptor is a complete example.
 | Role | Required semantic map keys and property types |
 | --- | --- |
 | transform | `x`, `y`, `z`, `rx`, `ry`, `rz`, `sx`, `sy`, `sz`: number. Translation uses world units; rotations use degrees, applying X then Y then Z; scales are positive. |
-| renderable | `mesh`, `texture`: asset; `visible`: boolean; `r`, `g`, `b`: number in [0,1], interpreted as linear tint. Empty texture selects flat color; visible renderables require a mapped mesh. |
+| renderable | `mesh`, `texture`: asset; `visible`: boolean; `r`, `g`, `b`: number in [0,1], interpreted as linear tint. Empty texture selects flat color; visible renderables require a mapped mesh. Optionally `coverage`: coverage, which opts the project in to [masked coverage and per-draw values](#masked-coverage-and-per-draw-values). |
 | camera | `projection`: enum with supported values `perspective`, `orthographic`, `infinite`; `fov`, `span`, `near`, `far`: number; `follow`: entity. Empty follow is fixed; nonempty follow resolves a transformed target through C0's immediate orthographic XY recipe with zero offset. |
 | light | `kind`: enum (`point`, `spot`, `directional`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear hue; `intensity`: number in [0,1000000], candela for point/spot or lux for directional; `range`: number in [0.01,1000000] metres; `innerAngle`, `outerAngle`: number in degrees, 0 ≤ inner < outer < 90. |
 | luminaire | `enabled`: boolean; `halfExtent`: number in [0.001,1000] metres; `radianceScale`: number in [0,1000000]; `beamWidth`: number in [0.001,1]; `beamSteering`, `beamSpread`, `beamTwist`: number in [0,2]. See the [slice-sampling-luminaire template](render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling) for their meaning. |
@@ -2089,9 +2090,20 @@ World ID and falls back visibly to editor orbit when the selected camera is remo
 
 #### Masked coverage and per-draw values
 
-In a World that uses the built-in schema, a renderable may add an optional
-`coverage` object. It tells the viewport's render graph how to cover the
-object, and gives the per-draw uniform values the graph's techniques read:
+A renderable may carry an optional `coverage` object. It tells the viewport's
+render graph how to cover the object, and gives the per-draw uniform values the
+graph's techniques read. A World that uses the built-in schema has the field
+already. A project schema opts in by declaring a `coverage`-type property on its
+renderable component and mapping it as `coverage` in the descriptor's
+`renderable` role:
+
+```json
+{"id": "coverage", "label": "Coverage", "help": "", "unit": "",
+ "type": "coverage", "default": {"mode": "opaque"}}
+```
+
+A World saved under a project schema without that property still rejects the
+field. In either case the value looks like this:
 
 ```json
 "renderable": {
