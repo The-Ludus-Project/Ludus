@@ -406,9 +406,11 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(runtime['interface_identity'], result['interface_identity'])
         data = (self.root / 'bound.lurgrt').read_bytes()
         header = struct.unpack('<10I', data[:40])
-        self.assertEqual(header[:2], (execution.PACKAGE_MAGIC, execution.PACKAGE_VERSION))
+        # Uniform values select the version that also carries the vertex interface identity.
+        self.assertEqual(header[:2], (execution.PACKAGE_MAGIC, execution.NAMED_UNIFORM_PACKAGE_VERSION))
         self.assertEqual(header[5:9], (4, 1, 2, 4))
-        records = 104 + execution.RESOURCE_RECORD_BYTES * 2 + 4 + execution.PASS_RECORD_BYTES
+        identities = 3 * 32
+        records = 40 + identities + execution.RESOURCE_RECORD_BYTES * 2 + 4 + execution.PASS_RECORD_BYTES
         self.assertEqual(struct.unpack('<5I', data[records:records + 20]), (0, 0, 2, 0, 4))
 
     def test_runtime_package_names_its_resources_in_record_order(self):
