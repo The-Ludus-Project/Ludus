@@ -41,8 +41,8 @@
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
-#include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/render_graph_capture.hpp>
+#include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/platform/entropy.h>
 #include <ludus/runtime/resources/scene.h>
@@ -908,12 +908,12 @@ QString AuthorProviderWorld(const QDir& root)
     return worldPath;
 }
 
+/// The compute ray-tracing template intersects World triangles in GPU compute, so it needs compute, not the native
+/// inline ray queries that SelectRenderGraphRenderer requires. Hosted lavapipe and macOS VM runners have none.
 bool CanCaptureGraph(const CaptureDevice& device)
 {
-    renderer::RenderGraphRenderer automatic;
-    return renderer::SelectRenderGraphRenderer(device.Device, renderer::RenderGraphPreference::Automatic, automatic) ==
-               rhi::RasterStatus::Ready &&
-           automatic != renderer::RenderGraphRenderer::Raster;
+    rhi::ComputeCapabilities capabilities;
+    return rhi::GetComputeCapabilities(device.Device, capabilities) == rhi::RasterStatus::Ready;
 }
 
 /// Write the World's capture view for the standalone app: "LUVIEW01", then little-endian uint32 depth convention
