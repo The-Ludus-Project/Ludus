@@ -5171,13 +5171,13 @@ void WorldWorkspace::addCoverageRows(const QString& component,
         QWidget* row = new QWidget(&inoutGroup);
         QHBoxLayout* layout = new QHBoxLayout(row);
         layout->setContentsMargins(0, 0, 0, 0);
-        for (qsizetype component = 0; component < value.Components.size(); ++component)
+        for (qsizetype index = 0; index < value.Components.size(); ++index)
         {
-            const QJsonValue stored = static_cast<foundation::float64>(value.Components[component]);
+            const QJsonValue stored = static_cast<foundation::float64>(value.Components[index]);
             QLineEdit* field = new QLineEdit(Display(stored), row);
-            const QString valueKey = GetCoverageValueFieldKey(key, value.Name, component);
+            const QString valueKey = GetCoverageValueFieldKey(key, value.Name, index);
             field->setObjectName(QStringLiteral("worldField:") + valueKey);
-            field->setAccessibleName(QStringLiteral("%1 component %2").arg(value.Name).arg(component + 1));
+            field->setAccessibleName(QStringLiteral("%1 component %2").arg(value.Name).arg(index + 1));
             field->setToolTip(
                 QStringLiteral("Per-draw value %1, which the render graph reads by name.").arg(value.Name));
             connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(); });
@@ -5211,11 +5211,11 @@ bool WorldWorkspace::readCoverageRows(const QString& component,
                                                                                      : WorldCoverageMode::Opaque;
     for (WorldCoverageValue& value : coverage.Values)
     {
-        for (qsizetype component = 0; component < value.Components.size(); ++component)
+        for (qsizetype index = 0; index < value.Components.size(); ++index)
         {
             QLineEdit* fieldOrNull =
-                qobject_cast<QLineEdit*>(Fields_.value(GetCoverageValueFieldKey(key, value.Name, component)));
-            const QJsonValue current = static_cast<foundation::float64>(value.Components[component]);
+                qobject_cast<QLineEdit*>(Fields_.value(GetCoverageValueFieldKey(key, value.Name, index)));
+            const QJsonValue current = static_cast<foundation::float64>(value.Components[index]);
             if (fieldOrNull == nullptr || IsShownUnchanged(*fieldOrNull, current) == true)
             {
                 continue;
@@ -5233,7 +5233,7 @@ bool WorldWorkspace::readCoverageRows(const QString& component,
                 outInvalidOrNull = fieldOrNull;
                 return false;
             }
-            value.Components[component] = static_cast<foundation::float32>(parsed.toDouble());
+            value.Components[index] = static_cast<foundation::float32>(parsed.toDouble());
         }
     }
     // An untouched renderable without coverage stays without it; anything authored is written back.
