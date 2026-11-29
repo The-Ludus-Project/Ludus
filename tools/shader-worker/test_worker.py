@@ -486,6 +486,9 @@ ludus_compile_renderer_shaders(TARGET recipe SHADERS renderer_flat renderer_comp
             bound_helper = root / 'bound-helper'
             stage_helpers(bound_helper)
             bound_options['helper'] = bound_helper
+            # The ray profiles lower the renderer's LUSL image recipe.
+            if args.luslc is not None:
+                bound_options['luslc'] = args.luslc
             if sys.platform != 'darwin':
                 bound_options['validator'] = args.validator
             # Mirror the installed helper bundle with its renderer/math/RHI-owned sources.
@@ -495,7 +498,7 @@ ludus_compile_renderer_shaders(TARGET recipe SHADERS renderer_flat renderer_comp
                              'modules/content/scene_format/include/ludus/content/scene_format',
                              'modules/graphics/renderer/include/ludus/graphics/renderer'):
                 for source_file in (ROOT / relative).iterdir():
-                    if source_file.suffix in ('.slang', '.h') or source_file.name == 'recipes.json':
+                    if source_file.suffix in ('.slang', '.h', '.lusl', '.luslh') or source_file.name == 'recipes.json':
                         (bound_helper / source_file.name).write_bytes(source_file.read_bytes())
             # Both graph ray profiles wrap the renderer compute kernel. Compile through
             # the real native API: nested annotated entry points used to hang Slang's

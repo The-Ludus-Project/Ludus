@@ -992,10 +992,15 @@ class RayPipelineTests(unittest.TestCase):
         tool = root / 'tool'
         tool.write_text('test tool identity')
         tool.with_name('tool.build.json').write_text('{}')
-        *_, ray_profiles = build.prepare_sources(manifest, helper)
-        self.assertTrue(ray_profiles)
-        with patch.object(build, 'compile_program', compile_without_tools):
-            result = build.build_package(manifest, root / 'build', helper=helper, compiler=tool, spirv_cross=tool)
+        # The ray profile lowers the LUSL image recipe, so the build needs a luslc.
+        environment = stand_in_luslc(root)
+        if environment is None:
+            self.skipTest('set LUDUS_LUSLC to lower the LUSL ray image recipe')
+        with patch.dict(os.environ, environment):
+            *_, ray_profiles = build.prepare_sources(manifest, helper)
+            self.assertTrue(ray_profiles)
+            with patch.object(build, 'compile_program', compile_without_tools):
+                result = build.build_package(manifest, root / 'build', helper=helper, compiler=tool, spirv_cross=tool)
         descriptor = json.loads((Path(result['package']) / 'package.json').read_text())
         recipes = [recipe for recipe in descriptor['recipes'] if recipe['technique'] == ray.TECHNIQUE]
         self.assertEqual([[list(variant) for variant in profile['variants']] for profile in ray_profiles],
