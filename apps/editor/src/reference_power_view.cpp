@@ -2,6 +2,7 @@
 
 #include "design_tokens.h"
 #include "internal/captured_image_view.h"
+#include "internal/preview_viewport.h"
 #include "internal/viewport_reference_capture.h"
 
 #include <ludus/content/render_graph_format/capture.h>
@@ -71,6 +72,7 @@ constexpr int32 DIFFRACTION_FORM_MAXIMUM_WIDTH = 720;
 constexpr int32 DIFFRACTION_SETTING_LABEL_WIDTH = 192;
 constexpr int32 GUIDE_WINDOW_WIDTH = 520;
 constexpr int32 GUIDE_WINDOW_HEIGHT = 600;
+constexpr int32 RECEIVER_PICK_DIGITS = 9;
 enum class PowerModel : uint8
 {
     MeasureTransmission,
@@ -744,7 +746,10 @@ void OpenDiffractionGuide(QWidget& inoutParent, QLabel& inoutStatus)
 
 } // namespace
 
-ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows, QWidget& inoutCapturePage) : QWidget(&inoutWorkflows)
+ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows,
+                                       QWidget& inoutCapturePage,
+                                       PreviewViewport* viewportOrNull)
+    : QWidget(&inoutWorkflows)
 {
     setObjectName(QStringLiteral("referencePowerTab"));
     QScrollArea* scroll = new QScrollArea(this);
@@ -859,14 +864,25 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows, QWidget& inou
         QStringLiteral("powerOpen"),
         QStringLiteral("Same scene and camera"),
         QStringLiteral("Remove only the mask. Keep the light, camera, resolution, and receiving surface fixed."));
-    QLineEdit* receiverZ = new QLineEdit(settings);
+    QWidget* receiverPicker = new QWidget(settings);
+    QHBoxLayout* receiverRow = new QHBoxLayout(receiverPicker);
+    receiverRow->setContentsMargins(0, 0, 0, 0);
+    receiverRow->setSpacing(design::SPACING_SMALL);
+    QLineEdit* receiverZ = new QLineEdit(receiverPicker);
     receiverZ->setObjectName(QStringLiteral("referencePowerReceiverZ"));
-    receiverZ->setPlaceholderText(QStringLiteral("World Z of the surface catching the light"));
-    addField(*captures,
-             QStringLiteral("Receiver Z (m)"),
-             *receiverZ,
-             QStringLiteral("Enter the world Z coordinate of the flat receiving surface that fills both renders. "
-                            "Ludus uses it to find the area covered by each pixel."));
+    receiverZ->setPlaceholderText(viewportOrNull != nullptr
+                                      ? QStringLiteral("Or enter world Z")
+                                      : QStringLiteral("World Z of the surface catching the light"));
+    receiverRow->addWidget(receiverZ, 1);
+    const QString receiverHelp = QStringLiteral("World Z of the flat receiving surface that fills both renders.");
+    receiverZ->setAccessibleName(QStringLiteral("Receiver Z in metres"));
+    receiverZ->setToolTip(receiverHelp);
+    addField(*captures, QStringLiteral("Receiver Z (m)"), *receiverPicker, receiverHelp);
+    QLabel* receiverLabelOrNull = qobject_cast<QLabel*>(captures->labelForField(receiverPicker));
+    if (receiverLabelOrNull != nullptr)
+    {
+        receiverLabelOrNull->setBuddy(receiverZ);
+    }
 
     QToolButton* options = new QToolButton(settings);
     options->setObjectName(QStringLiteral("referencePowerOptions"));
@@ -983,6 +999,53 @@ ReferencePowerView::ReferencePowerView(QTabWidget& inoutWorkflows, QWidget& inou
     status->setTextInteractionFlags(Qt::TextSelectableByMouse);
     setupLayout->addWidget(status);
     connect(guide, &QLabel::linkActivated, this, [this, status]() { OpenDiffractionGuide(*this, *status); });
+    if (viewportOrNull != nullptr)
+    {
+        QPushButton* pick = new QPushButton(QStringLiteral("Pick in viewport"), receiverPicker);
+        pick->setObjectName(QStringLiteral("pickReferencePowerReceiver"));
+        pick->setToolTip(QStringLiteral("Click the flat receiving surface used in both captures."));
+        receiverRow->addWidget(pick);
+        connect(pick, &QPushButton::clicked, this, [this, viewportOrNull, status]() {
+            QString error;
+            if (viewportOrNull->BeginReceiverPick(error) == false)
+            {
+                status->setText(error);
+                return;
+            }
+            mIsPickingReceiver = true;
+            window()->hide();
+            viewportOrNull->window()->raise();
+            viewportOrNull->window()->activateWindow();
+            viewportOrNull->setFocus(Qt::OtherFocusReason);
+        });
+        connect(viewportOrNull,
+                &PreviewViewport::ReceiverPickFinished,
+                this,
+                [this, receiverZ, status](float32 zWorld, const QString& error) {
+                    if (mIsPickingReceiver == false)
+                    {
+                        return;
+                    }
+                    mIsPickingReceiver = false;
+                    if (error.isEmpty() == false)
+                    {
+                        status->setText(error);
+                    }
+                    else if (std::isfinite(zWorld) == false ||
+                             std::abs(static_cast<float64>(zWorld)) > MAXIMUM_RECEIVER_DISTANCE_METRES)
+                    {
+                        status->setText(QStringLiteral(
+                            "Receiver Z is outside the supported range. Use a receiver closer to the world origin."));
+                    }
+                    else
+                    {
+                        receiverZ->setText(QString::number(static_cast<float64>(zWorld), 'g', RECEIVER_PICK_DIGITS));
+                    }
+                    window()->show();
+                    window()->raise();
+                    window()->activateWindow();
+                });
+    }
 
     QWidget* output = new QWidget(content);
     QVBoxLayout* outputLayout = new QVBoxLayout(output);

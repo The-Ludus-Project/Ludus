@@ -953,6 +953,8 @@ struct PreviewViewport::State final
     /// Live shader status shown below the statistics; empty while there is nothing to report.
     QString ShaderStatusText;
     bool HasShaderError = false;
+    QString ReceiverPickText;
+    QByteArray ReceiverPickSceneIdentity;
     bool IsAutomatic = true;
     bool CanShowFrames = true;
     /// Destination of the screenshot being read back; empty asks with a dialog.
@@ -1781,14 +1783,17 @@ private:
     void applyShaderStatus()
     {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        const bool isPickingReceiver = ReceiverPickText.isEmpty() == false;
+        const QString& text = isPickingReceiver == true ? ReceiverPickText : ShaderStatusText;
+        const bool isError = isPickingReceiver == false && HasShaderError == true;
         if (ShaderStatusOrNull != nullptr)
         {
-            ShaderStatusOrNull->SetText(FitOverlayText(ShaderStatusText, Window->width()),
-                                        HasShaderError == true ? OverlayKind::ErrorMessage : OverlayKind::Message);
+            ShaderStatusOrNull->SetText(FitOverlayText(text, Window->width()),
+                                        isError == true ? OverlayKind::ErrorMessage : OverlayKind::Message);
         }
         if (CanvasOrNull != nullptr)
         {
-            CanvasOrNull->SetShaderStatusText(ShaderStatusText, HasShaderError);
+            CanvasOrNull->SetShaderStatusText(text, isError);
         }
 #elif defined(LUDUS_EDITOR_BROWSER_PREVIEW)
         if (StatisticsLabelOrNull == nullptr)
@@ -2914,6 +2919,10 @@ void PreviewViewport::updateObjectInteractionAvailability()
     const bool canInteract = canShowOverlay == true && mPlayEndpointOrNull == nullptr &&
                              mIsInspectingRayPaths == false && Preview_->IsExploringFirstPerson() == false;
     mObjectInteraction->SetActive(canInteract);
+    if (canInteract == false && isPickingReceiver() == true)
+    {
+        finishReceiverPick(0, QStringLiteral("Return to the World edit viewport to pick the receiver."));
+    }
     QComboBox* toolOrNull = findChild<QComboBox*>(QStringLiteral("viewportObjectTool"));
     if (toolOrNull != nullptr)
     {
@@ -3055,6 +3064,75 @@ QRectF PreviewViewport::getInteractionFrame() const
 QPointF PreviewViewport::getInteractionPosition(QPointF globalPosition) const
 {
     return mapFromGlobal(globalPosition);
+}
+bool PreviewViewport::BeginReceiverPick(QString& outError)
+{
+    const ViewportPresentation presentation = GetPresentation();
+    if (isVisible() == false || PresentedFrames() == 0 || getInteractionFrame().isEmpty() == true ||
+        Preview_->Scene().Objects.isEmpty() == true ||
+        (presentation != ViewportPresentation::SharedDevice && presentation != ViewportPresentation::OffscreenReadback))
+    {
+        outError = QStringLiteral("Open a World with the receiver and wait for the viewport to draw it.");
+        return false;
+    }
+    if (mPlayEndpointOrNull != nullptr || mIsInspectingRayPaths == true || Preview_->IsExploringFirstPerson() == true)
+    {
+        outError = QStringLiteral("Return to the World edit viewport before picking the receiver.");
+        return false;
+    }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mRayPaths.isNull() == false && mRayPaths->GetStage() == RayPathInspectionStage::PickingPixel)
+    {
+        outError = QStringLiteral("Cancel the ray-path pick before picking the receiver.");
+        return false;
+    }
+#endif
+    stopNavigation();
+    mObjectInteraction->Cancel();
+    mState->ReceiverPickSceneIdentity = Preview_->Scene().Identity;
+    mState->ReceiverPickText = QStringLiteral("Click the flat receiver used in both renders. Esc cancels.");
+    mState->applyShaderStatus();
+    setCursor(Qt::CrossCursor);
+    return true;
+}
+bool PreviewViewport::isPickingReceiver() const noexcept
+{
+    return mState->ReceiverPickText.isEmpty() == false;
+}
+bool PreviewViewport::tryPickReceiver(QPointF globalPosition)
+{
+    if (isPickingReceiver() == false)
+    {
+        return false;
+    }
+    if (mState->ReceiverPickSceneIdentity != Preview_->Scene().Identity)
+    {
+        finishReceiverPick(0, QStringLiteral("The World changed. Pick the receiver again from the current World."));
+        return true;
+    }
+    float32 zWorld = 0;
+    switch (mObjectInteraction->PickReceiver(getInteractionPosition(globalPosition), getInteractionFrame(), zWorld))
+    {
+        case ViewportObjectInteraction::ReceiverHit::Miss:
+            mState->ReceiverPickText = QStringLiteral("No surface here. Click the flat receiver, or press Esc.");
+            break;
+        case ViewportObjectInteraction::ReceiverHit::Tilted:
+            mState->ReceiverPickText = QStringLiteral("Choose a flat surface with a constant world Z. Esc cancels.");
+            break;
+        case ViewportObjectInteraction::ReceiverHit::Hit:
+            finishReceiverPick(zWorld, {});
+            return true;
+    }
+    mState->applyShaderStatus();
+    return true;
+}
+void PreviewViewport::finishReceiverPick(float32 zWorld, const QString& error)
+{
+    mState->ReceiverPickText.clear();
+    unsetCursor();
+    updateGizmoCursor();
+    mState->applyShaderStatus();
+    Q_EMIT ReceiverPickFinished(zWorld, error);
 }
 bool PreviewViewport::pickRayPathPixel(QPointF globalPosition)
 {

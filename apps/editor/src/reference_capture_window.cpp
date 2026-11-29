@@ -9,6 +9,7 @@
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/celestial_time_lapse_window.h"
 #    include "internal/graph_comparison_window.h"
+#    include "internal/preview_viewport.h"
 #    include "internal/reference_power_view.h"
 #    include "internal/render_graph_capture_profile.h"
 #    include "internal/render_graph_preview.h"
@@ -426,8 +427,9 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     workflows->setAccessibleName(QStringLiteral("Reference capture tools"));
     const int32 captureIndex = workflows->addTab(capturePage, QStringLiteral("Capture images"));
     workflows->setTabToolTip(captureIndex, QStringLiteral("Render or compare images from the viewport camera."));
-    const int32 diffractionIndex =
-        workflows->addTab(new ReferencePowerView(*workflows, *capturePage), QStringLiteral("Diffraction power"));
+    const int32 diffractionIndex = workflows->addTab(
+        new ReferencePowerView(*workflows, *capturePage, qobject_cast<PreviewViewport*>(parentOrNull)),
+        QStringLiteral("Diffraction power"));
     workflows->setTabToolTip(diffractionIndex, QStringLiteral("Check transmitted power using saved captures."));
     const int32 worldIndex =
         workflows->addTab(CreateWorldPowerBudgetView(preview, workflows), QStringLiteral("World power"));

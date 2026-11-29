@@ -3699,9 +3699,11 @@ In the native **Reference capture** window, open **Diffraction power**.
 Use the **Capture images** link to make two completed linear `.luhdr` or
 `.lurgcap` renders with the same light, camera, resolution, and uniform
 Lambertian receiver. Remove only the mask for the second render. The receiver
-must lie in the world XY plane and fill the image.
+must have a constant world Z and fill the image.
 
-Load the two files and enter **Receiver Z (m)**. Select **Measure transmission**
+Load the two files and select **Pick in viewport**. Click the flat receiving
+surface used in both renders to fill **Receiver Z (m)**. Escape cancels the pick.
+You can also enter the value directly. Select **Measure transmission**
 to measure the share of unmasked light that reaches the receiver. The default
 measurement sums the three linear RGB channels. The **Guide** link opens the
 bundled [Measure diffraction power](../examples/diffraction-power.md) tutorial.

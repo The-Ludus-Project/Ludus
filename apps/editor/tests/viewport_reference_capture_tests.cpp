@@ -2,6 +2,8 @@
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/captured_image_view.h"
 #    include "internal/celestial_time_lapse_window.h"
+#    include "internal/preview_viewport.h"
+#    include "internal/viewport_object_interaction.h"
 #    include "internal/world_power_budget.h"
 #    include <ludus/content/render_graph_format/capture.h>
 #endif
@@ -1091,6 +1093,20 @@ RenderScene MakePowerFixture()
     return scene;
 }
 
+RenderScene MakeReceiverPickScene()
+{
+    RenderScene scene = MakePowerFixture();
+    scene.Meshes[0].Positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}};
+    scene.Objects[0].Transform.Translation = {0, 0, -1.25F};
+    PreviewCamera camera;
+    camera.Id = QStringLiteral("receiver-camera");
+    camera.Sample.Pose.Position = {0, 0, 3};
+    camera.Sample.Lens.Projection = ludus::gameplay::camera::CameraProjection::PerspectiveInfinite;
+    camera.Sample.Lens.NearPlane = 0.01F;
+    scene.Cameras.append(camera);
+    return scene;
+}
+
 void AddPowerFixtureEnclosure(RenderScene& inoutScene, math::Vector4 reflectance)
 {
     PreviewSurface wall;
@@ -1545,6 +1561,92 @@ TEST_CASE("Diffraction links back to capture and opens the bundled guide on dema
     QTextBrowser* guideOrNull = tutorialOrNull->findChild<QTextBrowser*>(QStringLiteral("referencePowerTutorialGuide"));
     REQUIRE(guideOrNull != nullptr);
     CHECK(guideOrNull->toPlainText().contains(QStringLiteral("Make the two renders")) == true);
+}
+
+TEST_CASE("Receiver picking returns the nearest XY face's world Z", "[editor][reference-power]")
+{
+    using Hit = ViewportObjectInteraction::ReceiverHit;
+    RenderScene scene = MakeReceiverPickScene();
+    scene.Surfaces.clear();
+    scene.Objects[0].Surface = -1;
+    PreviewObject behind = scene.Objects[0];
+    behind.Id = QStringLiteral("behind-receiver");
+    behind.Transform.Translation.Z -= 2;
+    scene.Objects.prepend(behind);
+    RenderPreview preview;
+    REQUIRE(preview.SetScene(scene) == true);
+    preview.Navigate(0, {0, 0}, 1, false);
+    ViewportObjectInteraction interaction(preview, nullptr);
+    const QRectF frame{0, 0, 800, 600};
+    float32 zWorld = 0;
+    CHECK(interaction.PickReceiver(frame.center(), frame, zWorld) == Hit::Hit);
+    CHECK(zWorld == -1.25F);
+    CHECK(interaction.PickReceiver(frame.topLeft(), frame, zWorld) == Hit::Miss);
+    CHECK(zWorld == -1.25F);
+
+    scene.Meshes[0].Positions[2].Z = 0.5F;
+    scene.Identity.append('2');
+    REQUIRE(preview.SetScene(scene) == true);
+    CHECK(interaction.PickReceiver(frame.center(), frame, zWorld) == Hit::Tilted);
+    CHECK(zWorld == -1.25F);
+}
+
+TEST_CASE("Diffraction fills receiver Z from a viewport click and preserves it on Escape",
+          "[editor][reference-power][gpu]")
+{
+    const tests::ScopedViewportMode mode(QByteArrayLiteral("offscreen"));
+    if (PreviewViewport::CanPresent() == false)
+    {
+        SKIP("Native viewport presentation is unavailable");
+    }
+    rhi::Shutdown();
+    RenderScene scene = MakeReceiverPickScene();
+    PublishPowerFixtureDefinition(scene);
+    RenderPreview preview;
+    PreviewViewport viewport(&preview);
+    viewport.resize(800, 600);
+    viewport.show();
+    REQUIRE(preview.SetScene(scene) == true);
+    preview.Navigate(0, {0, 0}, 1, false);
+    REQUIRE(preview.Start() == true);
+    REQUIRE(
+        QTest::qWaitFor([&viewport]() { return viewport.PresentedFrames() > 0; }, GPU_CAPTURE_TIMEOUT_MILLISECONDS));
+    QWidget* surfaceOrNull = viewport.findChild<QWidget*>(QStringLiteral("viewportRenderSurface"));
+    if (surfaceOrNull == nullptr)
+    {
+        surfaceOrNull = viewport.findChild<QWidget*>(QStringLiteral("LudusOffscreenViewport"));
+    }
+    REQUIRE(surfaceOrNull != nullptr);
+
+    ReferenceCaptureWindow window(&preview, &viewport);
+    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
+    REQUIRE(tabsOrNull != nullptr);
+    QWidget* powerOrNull = tabsOrNull->findChild<QWidget*>(QStringLiteral("referencePowerTab"));
+    REQUIRE(powerOrNull != nullptr);
+    tabsOrNull->setCurrentWidget(powerOrNull);
+    QPushButton* pickOrNull = powerOrNull->findChild<QPushButton*>(QStringLiteral("pickReferencePowerReceiver"));
+    QLineEdit* receiverOrNull = powerOrNull->findChild<QLineEdit*>(QStringLiteral("referencePowerReceiverZ"));
+    REQUIRE(pickOrNull != nullptr);
+    REQUIRE(receiverOrNull != nullptr);
+    receiverOrNull->setText(QStringLiteral("7"));
+    window.show();
+    pickOrNull->click();
+    REQUIRE(window.isVisible() == false);
+    QTest::keyClick(&viewport, Qt::Key_Escape);
+    CHECK(window.isVisible() == true);
+    CHECK(receiverOrNull->text() == QStringLiteral("7"));
+
+    pickOrNull->click();
+    REQUIRE(window.isVisible() == false);
+    QTest::mouseClick(&viewport, Qt::LeftButton, Qt::NoModifier, QPoint(1, 1));
+    CHECK(window.isVisible() == false);
+    QTest::mouseClick(&viewport,
+                      Qt::LeftButton,
+                      Qt::NoModifier,
+                      surfaceOrNull->mapTo(&viewport, surfaceOrNull->rect().center()));
+    CHECK(window.isVisible() == true);
+    CHECK(receiverOrNull->text() == QStringLiteral("-1.25"));
+    preview.Stop();
 }
 #endif
 

@@ -8,7 +8,7 @@ mask, such as a screen with a slit.
 1. In a World viewport, choose **Reference… → Capture images**. Select your
    render graph's linear radiance output.
 2. Frame the same flat, uniformly matte receiving surface in both renders. The
-   surface must lie in the world XY plane and fill the image. Keep the light,
+   surface must have a constant world Z and fill the image. Keep the light,
    camera, resolution, and receiving surface fixed. Render once with the mask,
    then remove only the mask and render again.
 3. After each render completes, select **Save…** and keep the `.luhdr` or
@@ -17,9 +17,11 @@ mask, such as a screen with a slit.
 ## Measure transmission
 
 Open **Diffraction power**. Select the two files under **Render with mask** and
-**Render without mask**. Enter the receiving surface's world Z in metres, then
-select **Measure transmission**. Ludus uses that position to account for the
-area on the surface covered by each pixel.
+**Render without mask**. Choose **Pick in viewport** and click the flat
+receiving surface used in both renders. Ludus fills **Receiver Z (m)** from the
+clicked face. Press Escape to return without changing it. You can also enter its
+world Z in metres. Select **Measure transmission**. Ludus uses the receiver
+position to account for the area on the surface covered by each pixel.
 
 A result of 50% means the masked render measured half the unmasked render's
 light on that surface. The default measurement sums the three linear RGB

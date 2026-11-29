@@ -785,12 +785,29 @@ bool ViewportObjectInteraction::refreshMeshBounds()
 QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& outerFramePixel)
 {
     math::Vector3 hitMesh;
-    return pick(positionPixel, resolveFrame(outerFramePixel), hitMesh, nullptr);
+    return pick(positionPixel, resolveFrame(outerFramePixel), hitMesh, nullptr, nullptr);
+}
+ViewportObjectInteraction::ReceiverHit
+ViewportObjectInteraction::PickReceiver(QPointF positionPixel, const QRectF& outerFramePixel, float32& outZWorld)
+{
+    math::Vector3 hitMesh;
+    ReceiverPlaneHit receiver;
+    if (pick(positionPixel, resolveFrame(outerFramePixel), hitMesh, nullptr, &receiver).isEmpty() == true)
+    {
+        return ReceiverHit::Miss;
+    }
+    if (receiver.IsAligned == false)
+    {
+        return ReceiverHit::Tilted;
+    }
+    outZWorld = receiver.ZWorld;
+    return ReceiverHit::Hit;
 }
 QString ViewportObjectInteraction::pick(QPointF positionPixel,
                                         const QRectF& framePixel,
                                         math::Vector3& outHitMesh,
-                                        float32* outSlopeDegreesOrNull)
+                                        float32* outSlopeDegreesOrNull,
+                                        ReceiverPlaneHit* outReceiverOrNull)
 {
     math::Matrix4 worldToClip;
     math::Matrix4 clipToWorld;
@@ -852,15 +869,32 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
             {
                 nearest = distance;
                 outHitMesh = rayMesh.Origin + rayMesh.Direction * static_cast<float32>(distance);
-                if (outSlopeDegreesOrNull != nullptr && object.Id == mTerrainBrushKey)
+                const bool shouldComputeTerrainSlope =
+                    outSlopeDegreesOrNull != nullptr && object.Id == mTerrainBrushKey;
+                if (shouldComputeTerrainSlope == true || outReceiverOrNull != nullptr)
                 {
                     const math::Vector3 firstWorld =
                         math::TransformVector(object.Transform, positionsMesh[b] - positionsMesh[a]);
                     const math::Vector3 secondWorld =
                         math::TransformVector(object.Transform, positionsMesh[c] - positionsMesh[a]);
                     const math::Vector3 normalWorld = math::Cross(firstWorld, secondWorld);
-                    const float32 horizontal = math::Length(math::Vector2{normalWorld.X, normalWorld.Z});
-                    *outSlopeDegreesOrNull = math::RadiansToDegrees(math::Atan2(horizontal, math::Abs(normalWorld.Y)));
+                    if (shouldComputeTerrainSlope == true)
+                    {
+                        const float32 horizontal = math::Length(math::Vector2{normalWorld.X, normalWorld.Z});
+                        *outSlopeDegreesOrNull =
+                            math::RadiansToDegrees(math::Atan2(horizontal, math::Abs(normalWorld.Y)));
+                    }
+                    if (outReceiverOrNull != nullptr)
+                    {
+                        // Allow rounding from an authored axis-aligned rotation, while rejecting sloped faces.
+                        constexpr float32 RECEIVER_ALIGNMENT_TOLERANCE = 1e-5F;
+                        math::Vector3 unitNormalWorld;
+                        outReceiverOrNull->IsAligned =
+                            math::TryNormalize(normalWorld, unitNormalWorld) == math::MathStatus::Success &&
+                            math::Abs(unitNormalWorld.X) <= RECEIVER_ALIGNMENT_TOLERANCE &&
+                            math::Abs(unitNormalWorld.Y) <= RECEIVER_ALIGNMENT_TOLERANCE;
+                        outReceiverOrNull->ZWorld = math::TransformPoint(object.Transform, positionsMesh[a]).Z;
+                    }
                 }
                 result = object.Id;
                 hasHit = true;
@@ -877,7 +911,8 @@ bool ViewportObjectInteraction::updateTerrainBrush(QPointF positionPixel, const 
                         pick(positionPixel,
                              resolveFrame(outerFramePixel),
                              hitMesh,
-                             mShouldShowTerrainSlope == true ? &slopeDegrees : nullptr) == mTerrainBrushKey;
+                             mShouldShowTerrainSlope == true ? &slopeDegrees : nullptr,
+                             nullptr) == mTerrainBrushKey;
     if (hasHit != mHasTerrainBrushHit ||
         (hasHit == true && (hitMesh != mTerrainBrushHitMesh || slopeDegrees != mTerrainSlopeDegrees)))
     {

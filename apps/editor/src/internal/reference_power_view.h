@@ -8,10 +8,14 @@ QT_END_NAMESPACE
 
 namespace ludus::editor
 {
+class PreviewViewport;
 /// Tab in Reference Capture that measures matched raw captures on a planar receiver.
 class ReferencePowerView final : public QWidget
 {
 public:
-    ReferencePowerView(QTabWidget& inoutWorkflows, QWidget& inoutCapturePage);
+    ReferencePowerView(QTabWidget& inoutWorkflows, QWidget& inoutCapturePage, PreviewViewport* viewportOrNull);
+
+private:
+    bool mIsPickingReceiver = false;
 };
 } // namespace ludus::editor
