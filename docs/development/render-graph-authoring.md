@@ -11880,6 +11880,86 @@ Evidence for the UTD connection, on an Apple M5 with Metal:
   0.00128 for UTD and 0.00110 for the lattice, with largest component differences
   of 0.032. The two operators' mean radiances differ by 0.006%.
 
+#### Analytic validation of the UTD operator
+
+The [diffraction reference scenes](../architecture/scene-source-format.md#diffraction-reference-scenes)
+fix the geometry of these comparisons (issue #1612). The comparison itself is frozen
+as follows:
+
+- **Wavelength.** The scenes' 5 mm design wavelength. The knife-edge scene is also
+  checked at 550 nm. Fields depend only on `k*rho` and the angles, so other
+  wavelengths are the same comparisons at scaled distances.
+- **Boundary conditions.** The faces are perfect conductors. The scalar operator keeps
+  only the incident shadow-boundary terms, and these are the same for both
+  polarizations. It therefore equals the mean of the soft (Dirichlet) and hard
+  (Neumann) solutions. In that mean, the reflected geometric-optics waves and the
+  reflection-boundary terms cancel exactly. Each reference is evaluated for both
+  conductors, and the operator is compared with their mean.
+- **Illumination.** A unit plane wave, or the fixtures' point source, with the field
+  taken relative to the incident field at the receiver. For the knife edge, a
+  directional light gives illumination matched to Sommerfeld's plane-wave solution.
+  For the wedge, the fixture's source at (−0.5, 0, 0.5) m is used, with virtual
+  receivers on an arc about the edge.
+- **References.** All are original test code with no production code in common
+  (`wave_diffraction_reference.h`):
+  - Sommerfeld's exact half-plane solution, following Mielenz's 2003 comparison of
+    half-plane theories (Appendix A).
+  - Kouyoumjian and Pathak's conducting-wedge coefficient (Eq. 25), written in its
+    four-cotangent textbook form and including the reflected waves.
+  - The right-angle wedge's exact eigenfunction series (Macdonald's solution, as
+    collected by Bowman, Senior and Uslenghi, Chapter 6). Bessel functions come from
+    Schläfli's integral.
+  - Fresnel integrals use the Simpson quadrature of `wave_fresnel_reference.h`.
+
+Limitations:
+
+- No coherent reflected field. The operator cannot reproduce either conductor on its
+  own. On the reflection boundary, each conductor differs from the operator by half
+  of its reflected wave (0.36 at the 0.5 m arc).
+- Silhouette edges only. An edge diffracts only when the source or the receiver sees
+  it as a silhouette. When both faces of a convex wedge are front-facing from both
+  ends, the operator drops the smooth incident terms. For the right-angle wedge lit
+  from 3π/4, with receivers between π/2 and π, these terms reach 0.021 of the field at
+  10 wavelengths.
+- Asymptotic accuracy. UTD is the high-frequency asymptote of the exact wedge
+  solution. The difference falls roughly as `1/(k*rho)`.
+- Reflection boundaries at the coefficient level. Receivers on the reflection
+  boundary are checked against the edge field directly. Whole connections cannot
+  reach them, because the connection envelope excludes edges far from the straight
+  connection.
+
+Evidence on an Apple M5 with Metal. `wave_edge_diffraction_tests.cpp`
+(`[wave-analytic]`) holds the CPU oracle:
+
+| Comparison | Reference | CPU oracle (binary64) | Bound |
+| --- | --- | --- | --- |
+| Half-plane, plane wave at normal, tilted and edge-oblique incidence; 24 receivers on a 10 λ circle | Sommerfeld (mean of soft and hard) | below 1e-10 | `1e-7` |
+| Knife-edge scene, directional light, wall at z = −1 (±10 cm at 5 mm, ±2 mm at 550 nm) | Sommerfeld | 7e-10 | `1e-7` |
+| Right-angle wedge, fixture point source, 40 receivers on a 0.5 m arc plus both boundaries | Kouyoumjian–Pathak mean | 6e-10 | `1e-7` |
+| Reflection boundary (3π/4) and incident boundary (5π/4), ±1e-7 rad | continuity of soft, hard and operator fields | jumps 3.7e-5, 3.6e-5 and 1.5e-6 | `2e-4` |
+| Right-angle wedge, plane wave, 36 receivers at 5, 10 and 20 λ | exact eigenfunction series | 4.3e-4, 2.1e-4, 9.7e-5 (decreasing) | `6e-4`, `3e-4`, `1.5e-4` |
+| The series for n = 2 | Sommerfeld, soft and hard | 7.6e-9 | `1e-6` |
+| Wedge lit on both faces (declared omission) | Kouyoumjian–Pathak mean | 0.021 | between 0.01 and 0.025 |
+| Double slit near the axis (existing case) | Fresnel–Kirchhoff two-slit pattern | within 0.01 of the power | `0.01` |
+
+The GPU path is checked by `wave_tracing_parity_tests.cpp` (`[wave-analytic][parity]`).
+Its edge-field mode runs `EvaluateUtdIncidentEdgeField` on the GPU, and its scene
+modes run whole UTD connections. Both GPU and CPU-oracle fields come from the same
+binary32 inputs and are compared with the same references:
+
+| GPU comparison (16 cases each) | Largest GPU difference | Bound |
+| --- | --- | --- |
+| Half-plane, normal plane wave, 10 λ circle (Sommerfeld) | 5.0e-7 | `5e-4` |
+| Half-plane, plane wave oblique to the screen and edge (Sommerfeld) | 3.0e-7 | `5e-4` |
+| Wedge point source on the 0.5 m arc, including ±1e-4 rad at both boundaries (Kouyoumjian–Pathak mean) | 3.2e-6 | `5e-4` |
+| Wedge plane wave at 10 λ (Kouyoumjian–Pathak mean; exact series) | 8.7e-7 | `5e-4`; series `8e-4` |
+| Knife-edge scene, directional light, 5 mm and 550 nm (Sommerfeld) | 1.7e-6 and 7.3e-5 | `5e-4` |
+| Wedge scene, directional light across the incident boundary (Kouyoumjian–Pathak mean) | 1.3e-6 | `5e-4` |
+| Double-slit scene, ±5 cm about the axis (Fresnel–Kirchhoff power; mirror symmetry) | 0.0046 power | `0.01`; symmetry `1e-4` |
+
+The `5e-4` GPU bound is the operator's existing CPU-oracle parity budget for binary32
+geometry and phases. In every case the CPU oracle meets the reference within `1e-7`.
+
 ### Fraunhofer edge diffraction connections
 
 Set `WT_OPTICAL_CONNECTION` to `2` to replace the angular-spectrum lattice with the
