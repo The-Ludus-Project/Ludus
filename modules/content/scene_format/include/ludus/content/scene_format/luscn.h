@@ -85,10 +85,13 @@ inline constexpr uint32 VERSION_12 = 12;
 inline constexpr uint32 VERSION_13 = 13;
 /// Version 14 admits skin (MaterialModel::Skin) using the version-7 record layout.
 inline constexpr uint32 VERSION_14 = 14;
+/// Version 15 admits coated conductors (MaterialModel::CoatedConductor) using the version-7 record layout.
+inline constexpr uint32 VERSION_15 = 15;
 /// Earliest typed bundle version that can store a validated material model.
 [[nodiscard]] constexpr uint32 GetMaterialModelBundleVersion(MaterialModel model) noexcept
 {
-    return model == MaterialModel::Skin                  ? VERSION_14
+    return model == MaterialModel::CoatedConductor       ? VERSION_15
+           : model == MaterialModel::Skin                ? VERSION_14
            : model == MaterialModel::HairCard            ? VERSION_13
            : model == MaterialModel::MediumInterface     ? VERSION_12
            : model == MaterialModel::Program             ? VERSION_11
@@ -165,7 +168,7 @@ inline constexpr float32 MAX_EMISSION = 10000.0F;
 struct Header final
 {
     char Magic[8];        ///< MAGIC.
-    uint32 Version;       ///< VERSION_1 through VERSION_14.
+    uint32 Version;       ///< VERSION_1 through VERSION_15.
     uint32 MeshCount;     ///< 1..BundleLimits::Meshes of the version.
     uint32 MaterialCount; ///< 1..BundleLimits::Materials of the version.
     uint32 TextureCount;  ///< 0..BundleLimits::Textures of the version.
@@ -460,10 +463,10 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 /// True for a version this header describes.
 [[nodiscard]] constexpr bool IsSupportedVersion(uint32 version) noexcept
 {
-    return version >= VERSION_1 && version <= VERSION_14;
+    return version >= VERSION_1 && version <= VERSION_15;
 }
 /// True when the version carries version 3 material emission terms, object source
-/// IDs and the lighting trailer (versions 3 through 14).
+/// IDs and the lighting trailer (versions 3 through 15).
 [[nodiscard]] constexpr bool HasLightingRecords(uint32 version) noexcept
 {
     return version >= VERSION_3;

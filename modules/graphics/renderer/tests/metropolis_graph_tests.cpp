@@ -80,6 +80,12 @@ TEST_CASE("MH graph captures resolve the latest weighted estimate after burn-in"
         hasIncompatibleSampler = true;
         model = format::MaterialModel::CoatedDiffuse;
     }
+    SECTION("A coated conductor's internal walk fails the material requirement")
+    {
+        hasSurface = true;
+        hasIncompatibleSampler = true;
+        model = format::MaterialModel::CoatedConductor;
+    }
     SECTION("A project BRDF declares fixed-dimension reflection")
     {
         hasSurface = true;
@@ -163,6 +169,15 @@ TEST_CASE("MH graph captures resolve the latest weighted estimate after burn-in"
         // The same cooked program the reference parity case renders; the restricted estimator checks its guarantee.
         material.Program = ludus::renderer_tests::MakeOrenNayarProgram(ludus::renderer_tests::OREN_NAYAR_SIGMA_RADIANS);
         REQUIRE(format::SupportsFixedDimensionReflection(material.Scattering, material.Program) == true);
+    }
+    if (model == format::MaterialModel::CoatedConductor)
+    {
+        // Metallic paint: the restricted estimator names the missing guarantee before it traces.
+        material.Scattering.AlphaU = 0.1F;
+        material.Scattering.AlphaV = 0.3F;
+        material.Scattering.Eta = {{0.143F, 0.374F, 1.442F}};
+        material.Scattering.K = {{3.983F, 2.385F, 1.603F}};
+        REQUIRE(format::SupportsFixedDimensionReflection(material.Scattering) == false);
     }
     if (model == format::MaterialModel::ProjectBrdf)
     {

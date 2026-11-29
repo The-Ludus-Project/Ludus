@@ -91,11 +91,14 @@ enum class ReferenceOpticalPathSampling : ludus::foundation::uint8
 /// RT1 RGB reflection input. Scattering selects legacy metallic/roughness,
 /// Lambertian diffuse or isotropic rough conductor with complex-IOR Fresnel.
 /// CoatedDiffuse is a rough dielectric layer over Lambertian reflection with
-/// absorption and zero medium scattering. Both typed rough models use Scattering
-/// alpha directly. Coatings require isotropy, alpha >= LUDUS_COATING_MIN_ALPHA,
-/// and IOR >= 1. Their internal depth is LUDUS_COATING_MAX_DEPTH; it does not consume
-/// scene bounces. Dielectric and ThinDielectric are smooth nonabsorbing interfaces
-/// with one declared real index (equal Eta channels, an Abbe number in K[0] or zero,
+/// absorption and zero medium scattering. CoatedConductor is the same layer over an
+/// isotropic rough conductor (metallic paint): Scattering.AlphaU is the coat alpha,
+/// AlphaV the conductor alpha, and Eta/K the conductor's index outside the coat, which
+/// the layer divides by CoatingEta. Both interfaces are single-scattering GGX under
+/// every Profile. Both typed rough models use Scattering alpha directly. Coatings
+/// require isotropy, coat alpha >= LUDUS_COATING_MIN_ALPHA, and IOR >= 1. Their
+/// internal depth is LUDUS_COATING_MAX_DEPTH; it does not consume scene bounces. Dielectric and ThinDielectric are
+/// smooth nonabsorbing interfaces with one declared real index (equal Eta channels, an Abbe number in K[0] or zero,
 /// zero K[1..2], alpha below LUDUS_SMOOTH_INTERFACE_ALPHA): their reflection and
 /// transmission are directional deltas, sampled only. They refract at the index of
 /// WavelengthNanometers (content::scene_format::ComputeDielectricIndex), which is n_d for

@@ -26,7 +26,7 @@ bool IsFgDiffuse(MaterialSample material)
     outPoint.Material = EvaluateMaterial(scene, hit);
     outPoint.ViewDirectionWorld = viewDirectionWorld;
     outPoint.Throughput = float3(1);
-    if (outPoint.Material.IsValid == false || outPoint.Material.Model == MaterialModel::CoatedDiffuse)
+    if (outPoint.Material.IsValid == false || IsCoatedModel(outPoint.Material.Model) == true)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_PRIMARY_MATERIAL);
         return false;

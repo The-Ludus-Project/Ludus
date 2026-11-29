@@ -455,6 +455,39 @@ TEST_CASE("Scene wave graph renders a project Oren-Nayar lobe without a graph ed
     }
 }
 
+TEST_CASE("Scene wave graph renders a coated conductor without a graph edit",
+          "[renderer][gpu][wave-tracing][graph][coating][coated-conductor]")
+{
+    // The general transport graph reaches the layer through the scene interface's coating-aware BSDF calls. An
+    // index-matched coat of zero thickness leaves the bare conductor, so each geometric-optics pixel equals the
+    // conductor control's; a coat of index 1.5 renders finite, positive metallic paint.
+    renderer::SceneShaderMaterial conductor;
+    conductor.Scattering.Model = MaterialModel::Conductor;
+    conductor.Scattering.Eta = {{0.143F, 0.374F, 1.442F}};
+    conductor.Scattering.K = {{3.983F, 2.385F, 1.603F}};
+    conductor.Scattering.AlphaU = 0.3F;
+    conductor.Scattering.AlphaV = conductor.Scattering.AlphaU;
+    renderer::SceneShaderMaterial coated = conductor;
+    coated.Scattering.Model = MaterialModel::CoatedConductor;
+    coated.Scattering.AlphaU = 0.2F; // The coat; AlphaV remains the conductor's.
+    coated.Scattering.CoatingEta = 1;
+    coated.Scattering.CoatingThickness = 0;
+    ExportedPixels control{};
+    RunSceneWaveGraph(0, &conductor, &control);
+    ExportedPixels matched{};
+    RunSceneWaveGraph(0, &coated, &matched);
+    constexpr float32 RELATIVE_TOLERANCE = 1e-3F;
+    for (usize index = 0; index < matched.GetSize(); ++index)
+    {
+        CAPTURE(index, matched[index].X, control[index].X);
+        CHECK(math::Distance(matched[index], control[index]) <=
+              RELATIVE_TOLERANCE * (1 + math::Length(control[index])));
+    }
+    coated.Scattering.CoatingEta = 1.5F;
+    coated.Scattering.CoatingThickness = 0.01F;
+    RunSceneWaveGraph(0, &coated);
+}
+
 TEST_CASE("Scene wave graph blocks an opaque screen from the current World", "[renderer][gpu][wave-tracing][graph]")
 {
     CheckSceneWaveGraph(1);

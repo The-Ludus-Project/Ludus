@@ -54,6 +54,11 @@ bool HasRoughConductorLobe(MaterialModel model)
 {
     return model == MaterialModel::Conductor || model == MaterialModel::DiffuseConductorMix;
 }
+/// An ordered dielectric coat over an opaque substrate, evaluated by the layered walk (scene_format::IsCoatedModel).
+bool IsCoatedModel(MaterialModel model)
+{
+    return model == MaterialModel::CoatedDiffuse || model == MaterialModel::CoatedConductor;
+}
 
 float ComputeMaterialAlpha(MaterialModel model, float roughness, float conductorAlpha)
 {
