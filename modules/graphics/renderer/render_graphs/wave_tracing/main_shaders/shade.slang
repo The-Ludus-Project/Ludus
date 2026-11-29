@@ -1,5 +1,5 @@
 #include "hit_record.slang"
-// Scene optical renderer: truncated spectral surface paths with coherent, scalar finite-light connections.
+// Scene optical renderer: truncated spectral surface paths with coherent, scalar light connections.
 // Thanks to Steinberg and Pharr, "Wave Tracing: Generalizing The Path Integral To Wave Optics", CGF45(2),
 // e70322 (2026), Sections3, 4.2 and 5.2, https://doi.org/10.1111/cgf.70322 . Diffraction depends on the wavelength
 // (Section 3, "Dispersion and color"), so with WT_SPECTRUM 1 each path draws one wavelength over 380-780 nm: its
@@ -13,7 +13,10 @@
 // omitted, so the scalar optical visibility and classical continuation visibility cannot receive inconsistent MIS.
 // Glass reflection and refraction are delta events that no light sample reaches: emission found after them keeps full
 // weight, and its connection is relayed coherently back through the glass events (wave_relay.slang) to the vertex
-// whose rough scattering ended coherence, or to the camera.
+// whose rough scattering ended coherence, or to the camera. Directional lights and the environment connect from a
+// virtual source plane beyond the scene, one spatially coherent Gaussian beam per direction with its waist at the
+// receiver (render-graph-authoring.md, "Distant and environment emission"); the environment seen through glass relays
+// that beam back as an emitter's connection is relayed.
 // WT_BIDIRECTIONAL 1 adds the light-vertex strategy of the reference capture's ReferenceOpticalPathSampling::
 // Bidirectional (reference_path.cpp owns its sources: Veach's thesis, Chapters 9-10, pbrt-v3 section 16.3, and
 // Steinberg and Pharr's Section 6.1): at every rough vertex a light ray from a point on the selected finite light lands
@@ -93,14 +96,33 @@ void FailWaveConnection(inout RayQueryContext queries, WaveQuery status)
                               ? LUDUS_SCENE_FAILURE_WAVE_PROPAGATION_CAPACITY
                               : LUDUS_SCENE_FAILURE_WAVE_CONNECTION));
 }
+/// The connection of WT_OPTICAL_CONNECTION's operator along `chain`. It calls the out-of-line operators directly with a
+/// constant operator: the shared EvaluateWaveChain dispatch, which takes the operator as an argument, adds about
+/// 0.17 MB of SPIR-V for each call site to the merged ray kernel (measured by cooking a spirv profile).
+WaveQuery
+EvaluateTemplateWaveChain(SceneContext scene, WaveConnectionChain chain, float wavelengthWorld, inout float2 inoutField)
+{
+    WaveConnectionOperator connection = WaveConnectionOperator(WT_OPTICAL_CONNECTION);
+    if (connection == WaveConnectionOperator::UtdEdgeDiffraction)
+        return EvaluateWaveEdgeChain(scene,
+                                     chain,
+                                     wavelengthWorld,
+                                     WaveConnectionOperator::UtdEdgeDiffraction,
+                                     inoutField);
+    if (connection == WaveConnectionOperator::FraunhoferEdgeDiffraction)
+        return EvaluateWaveEdgeChain(scene,
+                                     chain,
+                                     wavelengthWorld,
+                                     WaveConnectionOperator::FraunhoferEdgeDiffraction,
+                                     inoutField);
+    return EvaluateWaveChainConnection(scene, chain, wavelengthWorld, inoutField);
+}
 float EvaluateOpticalVisibility(SceneContext scene,
                                 SurfaceHit receiver,
                                 IncidentLightSample light,
                                 float wavelengthWorld,
                                 inout RayQueryContext queries)
 {
-    if (light.HasFiniteEndpoint == false)
-        return TestVisibility(scene, queries, receiver, light) == SceneQuery::Miss ? 1 : 0;
     if (queries.VisibilityQueries >= queries.MaximumVisibilityQueries)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET);
@@ -108,38 +130,27 @@ float EvaluateOpticalVisibility(SceneContext scene,
     }
     queries.VisibilityQueries += 1;
     Ray shadow = SpawnSurfaceRay(receiver, light.DirectionWorld, 0);
-    float3 sourceWorld = light.PositionWorld;
-    if (light.TriangleIndex != SCENE_INVALID_INDEX)
-        sourceWorld = OffsetPositionWorld(sourceWorld, light.TriangleIndex, -light.DirectionWorld);
-    float3 deltaWorld = shadow.OriginWorld - sourceWorld;
-    float distanceWorld = length(deltaWorld);
-    float2 field = float2(0);
-    WaveConnectionOperator connection = WaveConnectionOperator(WT_OPTICAL_CONNECTION);
-    WaveQuery status;
-    if (connection == WaveConnectionOperator::UtdEdgeDiffraction)
-        status = EvaluateUtdConnectionToReceiver(scene,
-                                                 sourceWorld,
-                                                 shadow.OriginWorld,
-                                                 deltaWorld / distanceWorld,
-                                                 distanceWorld,
-                                                 wavelengthWorld,
-                                                 field);
-    else if (connection == WaveConnectionOperator::FraunhoferEdgeDiffraction)
-        status = EvaluateFraunhoferConnectionToReceiver(scene,
-                                                        sourceWorld,
-                                                        shadow.OriginWorld,
-                                                        deltaWorld / distanceWorld,
-                                                        distanceWorld,
-                                                        wavelengthWorld,
-                                                        field);
+    // One chain and one operator call for every light keeps the merged ray kernel's SPIR-V under the runtime package's
+    // 2 MiB artifact limit. A directional light or the environment connects from its virtual source plane beyond the
+    // scene (render-graph-authoring.md, "Distant and environment emission").
+    WaveConnectionChain chain;
+    bool isChained = true;
+    if (light.HasFiniteEndpoint == false)
+        isChained =
+            TryMakeDistantWaveConnection(scene, shadow.OriginWorld, light.DirectionWorld, wavelengthWorld, chain);
     else
-        status = EvaluateWaveConnectionToReceiver(scene,
-                                                  sourceWorld,
-                                                  shadow.OriginWorld,
-                                                  deltaWorld / distanceWorld,
-                                                  distanceWorld,
-                                                  wavelengthWorld,
-                                                  field);
+    {
+        float3 sourceWorld = light.PositionWorld;
+        if (light.TriangleIndex != SCENE_INVALID_INDEX)
+            sourceWorld = OffsetPositionWorld(sourceWorld, light.TriangleIndex, -light.DirectionWorld);
+        float3 deltaWorld = shadow.OriginWorld - sourceWorld;
+        float distanceWorld = length(deltaWorld);
+        chain = MakeStraightWaveConnection(sourceWorld, shadow.OriginWorld, deltaWorld / distanceWorld, distanceWorld);
+    }
+    float2 field = float2(0);
+    WaveQuery status = WaveQuery::Invalid;
+    if (isChained == true)
+        status = EvaluateTemplateWaveChain(scene, chain, wavelengthWorld, field);
     if (status != WaveQuery::Ready)
     {
         FailWaveConnection(queries, status);
@@ -147,10 +158,12 @@ float EvaluateOpticalVisibility(SceneContext scene,
     }
     return dot(field, field);
 }
-/// Power of the emitter connection from sourceWorld, relayed back through the glass events of `relay`.
+/// Power of the emitter connection from sourceWorld, or with isDistant of the environment in the direction
+/// sourceWorld, relayed back through the glass events of `relay`.
 float EvaluateRelayedVisibility(SceneContext scene,
                                 WaveRelay relay,
                                 float3 sourceWorld,
+                                bool isDistant,
                                 float wavelengthWorld,
                                 inout RayQueryContext queries)
 {
@@ -160,15 +173,24 @@ float EvaluateRelayedVisibility(SceneContext scene,
         return 0;
     }
     queries.VisibilityQueries += 1;
+    // One operator call for both sources, as in EvaluateOpticalVisibility; EvaluateWaveRelay and
+    // EvaluateDistantWaveRelay in wave_relay.slang declare the same admission.
     float2 field = float2(0);
-    bool isAdmitted;
-    WaveQuery status = EvaluateWaveRelay(scene,
-                                         relay,
-                                         sourceWorld,
-                                         wavelengthWorld,
-                                         WaveConnectionOperator(WT_OPTICAL_CONNECTION),
-                                         isAdmitted,
-                                         field);
+    bool isAdmitted =
+        relay.HasConflict == false && relay.SegmentCount >= 2 && relay.SegmentCount <= LUDUS_WAVE_CONNECTION_LEGS;
+    WaveQuery status = WaveQuery::Ready;
+    if (isAdmitted == true)
+    {
+        WaveConnectionChain chain;
+        bool isChained;
+        if (isDistant == true)
+            isChained = TryMakeDistantWaveRelayChain(scene, relay, sourceWorld, wavelengthWorld, chain);
+        else
+            isChained = TryMakeWaveRelayChain(relay, sourceWorld, chain);
+        status = WaveQuery::Invalid;
+        if (isChained == true)
+            status = EvaluateTemplateWaveChain(scene, chain, wavelengthWorld, field);
+    }
     if (status == WaveQuery::Ready && isAdmitted == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_WAVE_INTERFACE);
@@ -582,29 +604,35 @@ float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQu
         else
             relay = BeginWaveRelay(ray.OriginWorld);
         SceneQuery query = TraceClosest(scene, queries, ray, hit);
-        if (query == SceneQuery::Miss && continuation.IsSpecular == true)
-            radiance +=
-                throughput * ProjectWaveSpectrum(wavelengthNanometers, EvaluateEnvironment(scene, ray.DirectionWorld));
-        if (query != SceneQuery::Surface)
-            break;
-        if (continuation.IsSpecular == true)
+        bool isEnvironment = query == SceneQuery::Miss;
+        if (continuation.IsSpecular == true && (isEnvironment == true || query == SceneQuery::Surface))
         {
-            // No light sample reaches a delta direction: the emitter keeps full weight, behind the relayed field.
-            float3 emission =
-                ProjectWaveSpectrum(wavelengthNanometers, EvaluateEmission(scene, hit, -ray.DirectionWorld));
+            // No light sample reaches a delta direction: the emitter or the environment keeps full weight, behind the
+            // relayed field; the environment's is a distant connection along the escaped direction.
+            float3 emission;
+            float3 sourceWorld;
+            if (isEnvironment == true)
+            {
+                emission = EvaluateEnvironment(scene, ray.DirectionWorld);
+                sourceWorld = ray.DirectionWorld;
+            }
+            else
+            {
+                emission = EvaluateEmission(scene, hit, -ray.DirectionWorld);
+                sourceWorld = OffsetPositionWorld(hit.PositionWorld, hit.TriangleIndex, -ray.DirectionWorld);
+            }
+            emission = ProjectWaveSpectrum(wavelengthNanometers, emission);
             if (any(emission > 0) == true)
             {
                 float transmission =
-                    mode == 1 ? 1
-                              : EvaluateRelayedVisibility(
-                                    scene,
-                                    relay,
-                                    OffsetPositionWorld(hit.PositionWorld, hit.TriangleIndex, -ray.DirectionWorld),
-                                    wavelengthWorld,
-                                    queries);
+                    mode == 1
+                        ? 1
+                        : EvaluateRelayedVisibility(scene, relay, sourceWorld, isEnvironment, wavelengthWorld, queries);
                 radiance += throughput * emission * transmission;
             }
         }
+        if (query != SceneQuery::Surface)
+            break;
     }
     radiance = ResolveWaveSpectrum(wavelengthNanometers, radiance);
     if (all(isfinite(radiance)) == false || any(radiance < 0) == true)

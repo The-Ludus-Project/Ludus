@@ -1330,7 +1330,8 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
                                           compute_variants, profile['persistent'], schemas, profile['compute'],
                                           profile['native_ray_queries'], ray_path_capture, workgroup=profile['workgroup'],
                                           scene_dispatch=profile['scene_dispatch'], named_resources=named_resources,
-                                          dispatch_slots=dispatch_slots)
+                                          dispatch_slots=dispatch_slots, luslc=luslc,
+                                          lusl_style=lusl_style)
             linked_programs.update(expanded)
             if profile['record_readers']:
                 profile['record_read_compute'] = profile['compute'] + 'RecordRead'
@@ -1338,7 +1339,7 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
                     sys.modules[__name__], profile['record_readers'], profile['persistent'], schemas,
                     profile['record_read_compute'], profile['native_ray_queries'], ray_path_capture,
                     workgroup=profile['workgroup'], scene_dispatch=profile['scene_dispatch'],
-                    named_resources=named_resources, dispatch_slots=dispatch_slots))
+                    named_resources=named_resources, dispatch_slots=dispatch_slots, luslc=luslc, lusl_style=lusl_style))
             if profile['native_slots']:
                 ray.validate_native_buffer_layouts(profile['native_operations'], authored_programs,
                                                    named_resources, snapshot, sys.modules[__name__])
@@ -1346,7 +1347,7 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
                 linked_programs.update(ray.expand_programs(authored_programs, technique, snapshot, helper, sys.modules[__name__],
                     list(profile['native_slots']), profile['persistent'], schemas, profile['native_compute'],
                     True, ray_path_capture, native_slots=profile['native_slots'], workgroup=profile['workgroup'],
-                    named_resources=named_resources))
+                    named_resources=named_resources, luslc=luslc, lusl_style=lusl_style))
         require(any(target in ('metal', 'spirv') for target in value['profiles']) or
                 ('wgsl' in value['profiles'] and any(ray.supports_webgpu_records(profile) for profile in ray_profiles)),
                 'Capability', 'profiles',

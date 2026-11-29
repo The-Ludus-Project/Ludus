@@ -915,6 +915,197 @@ TEST_CASE("Relayed wave connections match the CPU oracle on GPU",
     }
 }
 
+namespace
+{
+/// A distant-connection sweep: receivers along `stepWorld` from firstReceiverWorld, lit from the unit direction
+/// towardLightWorld, directly or through a mirror event below each receiver at mirrorZWorld.
+struct DistantSweep final
+{
+    math::Vector3d FirstReceiverWorld{};
+    math::Vector3d StepWorld{};
+    math::Vector3d TowardLightWorld{0, 0, 1};
+    bool HasMirror = false;
+    float64 MirrorZWorld = 0;
+};
+/// Run a distant-connection sweep through the GPU fixture, which builds each chain from the light's virtual source
+/// plane itself, and compare each case with the CPU oracle's chain from the same float32 inputs.
+void CheckDistantParity(const ludus::graphics::renderer::internal::ReferenceSceneData& scene,
+                        const DistantSweep& sweep,
+                        ChainOperator connectionOperator,
+                        float64 wavelengthWorld)
+{
+    namespace internal = ludus::graphics::renderer::internal;
+    rhi::Shutdown();
+    struct Guard
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    Array<uint32> words;
+    REQUIRE(words.TryResize(CASE_WORDS, uint32{0}) == true);
+    PackParityScene(scene, words);
+    words[3] = LUDUS_WAVE_PARITY_DISTANT_TAG;
+    const usize settings = LUDUS_WAVE_PARITY_CHAIN_RECORD * WORDS_PER_RECORD;
+    WriteFloat(settings, words, wavelengthWorld);
+    words[settings + 1] = static_cast<uint32>(connectionOperator);
+    words[settings + 2] = sweep.HasMirror == true ? 1 : 0;
+    const float64 towardLength = math::Sqrt(math::Dot(sweep.TowardLightWorld, sweep.TowardLightWorld));
+    for (usize index = 0; index < CASE_COUNT; ++index)
+    {
+        const math::Vector3d receiverWorld = sweep.FirstReceiverWorld + sweep.StepWorld * static_cast<float64>(index);
+        const usize base =
+            (LUDUS_WAVE_PARITY_REGION_CONE_FIRST + index * LUDUS_WAVE_PARITY_REGION_CONE_RECORDS) * WORDS_PER_RECORD;
+        WriteFloat(base, words, receiverWorld.X);
+        WriteFloat(base + 1, words, receiverWorld.Y);
+        WriteFloat(base + 2, words, receiverWorld.Z);
+        WriteFloat(base + WORDS_PER_RECORD, words, sweep.TowardLightWorld.X / towardLength);
+        WriteFloat(base + WORDS_PER_RECORD + 1, words, sweep.TowardLightWorld.Y / towardLength);
+        WriteFloat(base + WORDS_PER_RECORD + 2, words, sweep.TowardLightWorld.Z / towardLength);
+        WriteFloat(base + 2 * WORDS_PER_RECORD, words, receiverWorld.X);
+        WriteFloat(base + 2 * WORDS_PER_RECORD + 1, words, receiverWorld.Y);
+        WriteFloat(base + 2 * WORDS_PER_RECORD + 2, words, sweep.MirrorZWorld);
+    }
+    Array<uint32> results;
+    if (RunParityKernel(words, results) == false)
+    {
+        SKIP("GPU adapter unavailable");
+    }
+    // float32 GPU geometry and phases against the float64 oracle on the same float32 inputs, as for finite sources.
+    constexpr float64 FIELD_TOLERANCE = 5e-4;
+    usize diffractingCount = 0;
+    const auto readVector = [&words](usize first) {
+        return math::Vector3d{ReadFloat(words, first), ReadFloat(words, first + 1), ReadFloat(words, first + 2)};
+    };
+    const auto narrow = [](math::Vector3d value) {
+        return math::Vector3{static_cast<float32>(value.X),
+                             static_cast<float32>(value.Y),
+                             static_cast<float32>(value.Z)};
+    };
+    for (usize index = 0; index < CASE_COUNT; ++index)
+    {
+        const usize base =
+            (LUDUS_WAVE_PARITY_REGION_CONE_FIRST + index * LUDUS_WAVE_PARITY_REGION_CONE_RECORDS) * WORDS_PER_RECORD;
+        const math::Vector3d receiverWorld = readVector(base);
+        const math::Vector3d towardWorld = readVector(base + WORDS_PER_RECORD);
+        const float64 wavelength = ReadFloat(words, settings);
+        internal::WaveConnectionChain chain;
+        if (sweep.HasMirror == true)
+        {
+            internal::ReferenceOpticalRelay relay;
+            internal::BeginWaveRelay(relay, narrow(receiverWorld));
+            internal::AppendWaveRelayEvent(relay,
+                                           false,
+                                           1.5F,
+                                           false,
+                                           true,
+                                           narrow(readVector(base + 2 * WORDS_PER_RECORD)));
+            REQUIRE(internal::TryMakeDistantWaveRelayChain(scene, relay, towardWorld, wavelength, chain) == true);
+        }
+        else
+        {
+            REQUIRE(internal::TryMakeDistantWaveConnectionChain(scene, receiverWorld, towardWorld, wavelength, chain) ==
+                    true);
+        }
+        WaveField field;
+        RasterStatus status = RasterStatus::Failed;
+        switch (connectionOperator)
+        {
+            case ChainOperator::AngularSpectrum:
+                status = internal::EvaluateWaveChainConnection(scene, chain, wavelength, field);
+                break;
+            case ChainOperator::UtdEdgeDiffraction:
+                status = internal::EvaluateUtdChainConnection(scene, chain, wavelength, field);
+                break;
+            case ChainOperator::FraunhoferEdgeDiffraction:
+                status = internal::EvaluateFraunhoferChainConnection(scene, chain, wavelength, field);
+                break;
+        }
+        REQUIRE(status == RasterStatus::Ready);
+        const usize destination = index * LUDUS_WAVE_PARITY_RESULT_RECORDS * WORDS_PER_RECORD;
+        const float64 gpuReal = ReadFloat(results, destination);
+        const float64 gpuImaginary = ReadFloat(results, destination + 1);
+        INFO("distant " << index << " operator " << static_cast<uint32>(connectionOperator) << " cpu " << field.Real
+                        << "," << field.Imaginary << " gpu " << gpuReal << "," << gpuImaginary);
+        REQUIRE(results[destination + 3] == LUDUS_WAVE_QUERY_READY);
+        CHECK(math::Abs(gpuReal - field.Real) < FIELD_TOLERANCE);
+        CHECK(math::Abs(gpuImaginary - field.Imaginary) < FIELD_TOLERANCE);
+        if (field.Imaginary != 0)
+        {
+            ++diffractingCount;
+        }
+    }
+    // A GPU that dropped the diffracted fields would return only the ballistic 0 or 1.
+    CHECK(diffractingCount > CASE_COUNT / 2);
+}
+} // namespace
+
+TEST_CASE("Distant wave connections match the CPU oracle on GPU",
+          "[renderer][gpu][reference-compute][wave-distant][parity]")
+{
+    namespace internal = ludus::graphics::renderer::internal;
+    constexpr float64 EDGE_WAVELENGTH_WORLD = 0.005;
+    constexpr float64 LATTICE_WAVELENGTH_WORLD = 0.01;
+    constexpr float64 FAR_WORLD = 2;
+    internal::ReferenceSceneData scene;
+    DistantSweep sweep;
+    SECTION("A directional light through a slit")
+    {
+        // The 10 cm slit of wave_distant_source_tests.cpp at z = 0; receivers sweep its image 1 m below, under a light
+        // tilted off the axis so that the plane wave meets the edges obliquely.
+        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {-0.05, -FAR_WORLD, 0}, {-0.05, FAR_WORLD, 0});
+        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {-0.05, FAR_WORLD, 0}, {-FAR_WORLD, FAR_WORLD, 0});
+        AddParityTriangle(scene, {0.05, -FAR_WORLD, 0}, {FAR_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0});
+        AddParityTriangle(scene, {0.05, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0}, {0.05, FAR_WORLD, 0});
+        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+        sweep.FirstReceiverWorld = {-0.2, 0.01, -1};
+        sweep.StepWorld = {0.026, 0, 0};
+        sweep.TowardLightWorld = {0.06, 0.03, 1};
+    }
+    SECTION("A directional light straight through a slit")
+    {
+        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {-0.05, -FAR_WORLD, 0}, {-0.05, FAR_WORLD, 0});
+        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {-0.05, FAR_WORLD, 0}, {-FAR_WORLD, FAR_WORLD, 0});
+        AddParityTriangle(scene, {0.05, -FAR_WORLD, 0}, {FAR_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0});
+        AddParityTriangle(scene, {0.05, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0}, {0.05, FAR_WORLD, 0});
+        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+        sweep.FirstReceiverWorld = {-0.2, 0.01, -1};
+        sweep.StepWorld = {0.026, 0, 0};
+    }
+    SECTION("A light along the axis through a slit onto a wall")
+    {
+        // The reference capture's slit (reference_compute_tests.cpp, [wave-distant]): the light shines along +z, so the
+        // plane wave meets the edges exactly perpendicularly and one edge's angle has a cosine of -0. Metal's atan2
+        // put that source on the wrong side of the edge before MeasureWaveAngleAbout resolved quarter turns itself.
+        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {-FAR_WORLD, FAR_WORLD, 0}, {-0.05, FAR_WORLD, 0});
+        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {-0.05, FAR_WORLD, 0}, {-0.05, -FAR_WORLD, 0});
+        AddParityTriangle(scene, {0.05, -FAR_WORLD, 0}, {0.05, FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0});
+        AddParityTriangle(scene, {0.05, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0}, {FAR_WORLD, -FAR_WORLD, 0});
+        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 1}, {-FAR_WORLD, FAR_WORLD, 1}, {FAR_WORLD, FAR_WORLD, 1});
+        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 1}, {FAR_WORLD, FAR_WORLD, 1}, {FAR_WORLD, -FAR_WORLD, 1});
+        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+        sweep.FirstReceiverWorld = {-0.2, 0.01, 0.9999};
+        sweep.StepWorld = {0.026, 0, 0};
+        sweep.TowardLightWorld = {0, 0, -1};
+    }
+    SECTION("The environment through a mirror past a knife edge")
+    {
+        // A mirror at z = 0 and a knife edge at z = 0.5 over x < 0; receivers at z = 0.25 see the light reflected.
+        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0});
+        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0}, {-FAR_WORLD, FAR_WORLD, 0});
+        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0.5}, {0, -FAR_WORLD, 0.5}, {0, FAR_WORLD, 0.5});
+        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0.5}, {0, FAR_WORLD, 0.5}, {-FAR_WORLD, FAR_WORLD, 0.5});
+        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+        sweep.FirstReceiverWorld = {-0.05, 0, 0.25};
+        sweep.StepWorld = {0.008, 0, 0};
+        sweep.HasMirror = true;
+    }
+    CheckDistantParity(scene, sweep, ChainOperator::UtdEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
+    CheckDistantParity(scene, sweep, ChainOperator::FraunhoferEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
+    CheckDistantParity(scene, sweep, ChainOperator::AngularSpectrum, LATTICE_WAVELENGTH_WORLD);
+}
+
 TEST_CASE("The spectral camera reads white and uplifted colours back", "[renderer][wave-spectral]")
 {
     namespace internal = ludus::graphics::renderer::internal;

@@ -67,6 +67,9 @@ struct ReferenceSurfaceData final
     float32 NormalScale = 1;
     bool AreAuthoredInputsEnabled = false;
     uint32 MaterialUvSet = 0;
+    /// Skin materials: the linear RGB scattering distance of Christensen and Burley's normalized diffusion profile, in
+    /// world metres (MaterialScattering::K). Zero for every other model; Bsdf keeps the surface lobes either way.
+    math::Vector3 SubsurfaceDistanceWorld{};
 };
 struct ReferenceTriangle final
 {
@@ -84,6 +87,9 @@ struct ReferenceTriangle final
     uint32 ShaderMaterialKind = 0;
     uint32 ShaderEmitter = DEFAULT_SCENE_MATERIAL;
     uint64 ShaderSourceId = 0;
+    /// Connected subsurface region of a positive-distance skin triangle (BuildReferenceSubsurfaceRegions);
+    /// LUDUS_REFERENCE_SUBSURFACE_NO_REGION for every other triangle.
+    uint32 SubsurfaceRegion = LUDUS_REFERENCE_SUBSURFACE_NO_REGION;
 };
 /// World bounds of one authored-graph mesh emitter's positive-area triangles, read by
 /// scene_shader.slang GetEmitterBounds. Fixed for the scene's SourceGeneration.

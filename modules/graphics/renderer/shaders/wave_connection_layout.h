@@ -23,6 +23,12 @@
 // declared optical wavelength belongs to light of this vacuum wavelength, and each sampled wavelength scales it.
 #define LUDUS_WAVE_SPECTRAL_REFERENCE_WAVELENGTH_NANOMETERS 550.0
 
+// Distant (directional and environment) sources: the virtual source plane lies this many endpoint escapes beyond the
+// sphere bounding the scene, so that its endpoint escape never reaches geometry, and at least this many wavelengths
+// from the receiver, inside the admitted wavelength-to-distance ratio of 1/32 in binary32.
+#define LUDUS_WAVE_DISTANT_SOURCE_MARGIN_ESCAPES 4
+#define LUDUS_WAVE_DISTANT_SOURCE_MIN_WAVELENGTHS 64
+
 // Avoid denormal/overflow-dependent GPU Gaussian denominators at the admitted paraxial distance boundary.
 #define LUDUS_WAVE_CONNECTION_MIN_WAVELENGTH_WORLD 1e-9
 

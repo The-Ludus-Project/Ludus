@@ -2063,7 +2063,11 @@ without eyes or hair, so bleed tests add their own eye and hair geometry.
   the [reference acceptance contract](#cpu-and-gpu-reference-implementation-requirement).
   A lit slab and adjacent surfaces test the diffusion profile and region
   isolation. Use the backlit ear to decide whether to add thin-feature
-  transmission. [Technical memo](https://www.seanet.com/~myandper/abstract/memo1504.htm) ·
+  transmission. Status: implemented in both tracers
+  ([reference skin subsurface scattering](#reference-skin-subsurface-scattering)),
+  with lit-slab, region, thin-slab and depth parity evidence; the bust and ear
+  captures and the comparator studies remain open on the issue.
+  [Technical memo](https://www.seanet.com/~myandper/abstract/memo1504.htm) ·
   [Reference skin #1373](https://github.com/The-Ludus-Project/Ludus/issues/1373)
 
 #### Raster hair cards
@@ -2128,8 +2132,10 @@ Other paths make declared approximations:
   ordinary lobes, because the G-buffer stores no strand.
 - **Lit programs without authored inputs.** They have no hair parameters and
   shade a hair card with the ordinary lobes.
-- **Ray previews and reference captures.** They receive the metallic/roughness
-  dielectric lobes (`GetSurfaceReflectionScattering`). Hair transport waits for
+- **Ray previews and render-graph ray passes.** They receive the
+  metallic/roughness dielectric lobes (`GetSurfaceReflectionScattering`).
+  Reference captures add subsurface transport
+  ([reference skin subsurface scattering](#reference-skin-subsurface-scattering)). Hair transport waits for
   the [strand prototype](https://github.com/The-Ludus-Project/Ludus/issues/1374).
 - **Raster mesh lights.** Deferred raster mesh lights shade a hair card with the
   ordinary lobes.
@@ -2239,8 +2245,10 @@ sharp specular edge between glossy and rough black skin is unchanged.
 Other paths make declared approximations:
 
 - **Forward raster profiles.** They shade skin as its metallic/roughness surface.
-- **Ray previews and reference captures.** They receive the metallic/roughness
-  dielectric lobes (`GetSurfaceReflectionScattering`).
+- **Ray previews and render-graph ray passes.** They receive the
+  metallic/roughness dielectric lobes (`GetSurfaceReflectionScattering`).
+  Reference captures add subsurface transport
+  ([reference skin subsurface scattering](#reference-skin-subsurface-scattering)).
 - **Builds without the renderer's built-in shaders.** They also keep the
   ordinary resolve for skin (`LUDUS_RENDERER_SKIN_SHADERS`).
 
@@ -6044,6 +6052,150 @@ Thanks to Julian Fong, Magnus Wrenninge, Christopher Kulla and Ralf Habel,
 [*Production Volume Rendering*, SIGGRAPH 2017 course, §§2.3.1, 3.2 and 3.4](https://doi.org/10.1145/3084873.3084907),
 for the closed-form homogeneous transmittance and for transmittance accumulated over
 ordered boundary crossings.
+
+### Reference skin subsurface scattering
+
+A [`skin` material](scene-source-format.md#skin) with a positive scattering
+distance carries light below its surface in the `CpuOracle` and `GpuCompute`
+reference tracers. Both implement the same estimator in the same change: the CPU
+oracle in `reference_subsurface.cpp` (its exit probes in `reference_scene.cpp`)
+and the GPU kernels in `shaders/reference_subsurface.slang`, which the LUSL
+recipe and its Slang differential oracle share. Path transport, shading and
+accumulation stay on the device.
+
+**Declared integral.** Outgoing radiance at a front-facing skin point `x_o` is the
+surface lobes plus
+
+```text
+L_d(x_o, w_o) = ∫_A Σ_c A_c R_c(|x_i - x_o|) ∫ (1 - F(w_o', w_i)) / π L_i(x_i, w_i) cos θ_i dw_i dA(x_i)
+```
+
+over the connected skin region `A` of `x_o`, per RGB channel `c`:
+
+- `R_c` is Per H. Christensen and Brent Burley's normalized diffusion profile,
+  `(e^(−r/d) + e^(−r/(3d))) / (8πdr)`, with the channel's authored scattering
+  distance `d` in world metres
+  ([technical memo 15-04](https://www.seanet.com/~myandper/abstract/memo1504.htm)),
+  truncated at `20d` and renormalized by the energy it keeps there, 0.99905.
+  `r` is the world-space distance between the points.
+- `A_c` is the base colour at `x_o`, texture and vertex colour included.
+- The surface lobes at `x_o` are the metallic/roughness dielectric's specular
+  lobe (and, with `MultipleScatteringGgx`, its compensation), plus the diffuse
+  lobe of every channel whose distance is zero.
+- The exit lobe is white Lambertian, scaled by the metallic/roughness diffuse
+  term's Fresnel transmission `1 − F` (Schlick, reflectance 0.04, at the half
+  vector). `w_o'` is the entry view rotated into the exit's frame by the
+  smallest rotation between the two oriented geometric normals, or a half turn
+  about the entry frame's first tangent when they are opposed, so a flat region
+  keeps the metallic/roughness term and a thin slab's far side transmits.
+
+A zero distance is the metallic/roughness material: the same fingerprint,
+random addresses and pixels. As the distance shrinks, the profile approaches a
+delta and the skin's flat-surface radiance approaches that material's.
+
+**Region.** Triangles of one positive-distance skin instance that share a
+bit-identical corner position, transitively, form one region; its identity is the
+lowest triangle index (`BuildReferenceSubsurfaceRegions`). Light never crosses to
+another instance or to a disconnected piece of the same mesh, even when they
+touch. UV seams with duplicated vertices stay connected. Masked opacity does not
+limit the probes.
+
+**Sampling and densities.** With probability 0.5 a skin vertex scatters below
+its surface; otherwise its surface lobes scatter at `x_o`. Each event divides its
+throughput by its probability. The subsurface event follows Alan King,
+Christopher Kulla, Alejandro Conty and Marcos Fajardo,
+[*BSSRDF Importance Sampling*](https://doi.org/10.1145/2504459.2504520)
+(SIGGRAPH 2013 Talks), and the probe of pbrt-v3, section 15.4:
+
+1. Choose the frame's normal (probability 0.5) or one of its tangents (0.25
+   each), a channel uniformly among the positive distances, and a radius from
+   that channel's truncated radial density. The density is an exact mixture of
+   two exponentials (weights 1/4 and 3/4, decay lengths `d` and `3d`), so the
+   radius is inverted in closed form. The angle is uniform.
+2. Trace the chord through the disk point along the axis, inside the sphere of
+   the largest truncation radius, and count the region's hits in BVH order.
+   Choose one uniformly; no hit ends the path as a null sample.
+3. The exit's area density sums, over the three axes, the axis probability
+   times `|n_i · axis|` times the mean of the channels' truncated profiles at the
+   exit's radial distance about that axis, divided by the number of region hits
+   on that axis's own chord through the exit. Ludus counts each axis's chord;
+   pbrt-v3 reuses the sampled axis's count. The result is the exact one-sample
+   balance heuristic.
+4. The continuation weight is `A_c R_c(r) / p_A(x_i)` per channel. The exit
+   then lights the path with next-event estimation and continues with cosine
+   sampling, at the same depth: the entry-to-exit transport is part of one
+   scattering event.
+
+The event draws its eight dimensions from
+`LUDUS_REFERENCE_SUBSURFACE_FIRST_DIMENSION + 8 * depth`
+(`renderer_reference_layout.h`), after every light-vertex dimension; next-event
+estimation and the continuation at the exit use the depth's ordinary bounce
+dimensions. A probe stack overflow fails the path with
+`TraversalCapacityExceeded`; nonfinite densities or weights fail it with
+`InvalidBsdfSample` or `InvalidThroughput`. Probe traversals are not counted in
+`ClosestQueries`.
+
+**GPU layout.** Reference kernel version 16 reads a subsurface block after the
+packed scene words, at the one-based word offset in `BoundsMinimumWorld.w`: one
+word per instance with its distance, then four region identities per word. The
+kernels call the same probe walk as `ray_bvh_traversal.slang`'s, without
+closest-hit culling, so both implementations visit hits in the same order.
+
+**Profiles.** Positive-distance skin requires `CpuOracle` or `GpuCompute`, the
+`UniformArea` or `SeparateDirectional` light estimators, no medium and no optical
+wavelength. `NativeQueries`, the resampled estimators, a medium and a positive
+`OpticalWavelengthWorld` report `Unsupported`; there is no fallback. GPU previews
+and render-graph ray scenes shade skin as its surface lobes, like the forward
+raster profiles. A back-facing skin hit scatters by its surface lobes.
+
+**Limits.** The profile assumes a flat half-space under the entry point. It
+does not conserve energy on thin features: a slab lit from behind transmits
+`1 − CDF(t)/CDF(20d)` of the flat-surface diffuse through thickness `t`, in
+addition to its full front reflection. There is no directional single
+scattering, no refraction of the incident direction and no medium between the
+points. Curved regions take the profile's distance through the interior.
+
+**Evidence.** On Apple M5 Metal (macOS 26.6, `macos-clang-profile`), the
+`[skin][reference-compute]` cases of the
+[renderer test](../../modules/graphics/renderer/tests/reference_compute_tests.cpp)
+capture 64×2-pixel orthographic centre-ray images of a skin slab with base colour
+(0.8, 0.6, 0.4), roughness 0.5 and distances (40, 20, 10) mm, with 256 samples
+per pixel and six seeds, on both implementations:
+
+- **Zero-scatter limit.** Zero distance reproduces the metallic/roughness
+  material's pixels and fingerprint bit for bit at depth 3 under a directional
+  light and an environment.
+- **Spatial response.** A wall shadows the slab from a 45-degree directional
+  light. Each 8-pixel bin's seed mean matches the metallic/roughness surface
+  lobes plus the flat diffuse times the profile's quadrature-integrated fraction
+  beyond the shadow edge, within six seed standard errors plus 0.2 % of the
+  brightest bin. The same holds at a thousandth of the distances, where the image
+  approaches the metallic/roughness one.
+- **Regions.** A shadowed quad beside a lit one stays exactly black as a separate
+  instance and as a disconnected piece of the same mesh 1 mm away; the same
+  pieces sharing their edge carry light across.
+- **Thin slabs.** A slab lit only from behind shows its front
+  `1 − CDF(t)/CDF(20d)` of the front-lit diffuse: red 0.945 measured against
+  0.940 at 5 mm, and 0.566 against 0.566 at 50 mm. Zero distance stays black.
+  The profile thus transmits almost the full diffuse through a thin feature while
+  still reflecting it, so the backlit-ear decision needs a dedicated
+  thin-feature or energy-conserving transmission model.
+- **Paired AOVs.** In a lit room with a white wall, an emitter and an environment,
+  at depths 1 and 4 with `UniformArea` and `SeparateDirectional`, the CPU and GPU
+  seed means of emission, direct, indirect and total radiance agree within five
+  standard errors. Matched seeds agree within 3e-3 of the brightest pixel on
+  average and 5e-2 at most, and their query counts within 0.1 %. A few paths in
+  32768 diverge where binary32 and binary64 rounding decide a threshold, such as
+  an exit at the truncation radius. The LUSL kernel and its Slang original
+  commit identical pixels.
+- **Admission.** The resampled estimators and a medium report `Unsupported` for
+  positive-distance skin and admit zero distance. A rejected update (an
+  unsupported estimator, or a dense skin grid beyond the 64 MiB CPU budget,
+  `CapacityExceeded`) keeps the completed capture's revision and pixels. Native
+  queries were unavailable on the test device, so their rejection is unchecked.
+
+The static bust, the backlit ear and the comparator studies of
+[#1373](https://github.com/The-Ludus-Project/Ludus/issues/1373) remain open.
 
 ## Implementation phases and acceptance
 

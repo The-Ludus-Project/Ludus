@@ -209,6 +209,18 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     {
         inoutScene.Cameras = authored.Cameras;
     }
+    // Composed objects are rebuilt from the cooked packet, which carries no coverage; authored ones keep their IDs.
+    for (PreviewObject& object : inoutScene.Objects)
+    {
+        for (const PreviewObject& source : authored.Objects)
+        {
+            if (source.Id == object.Id)
+            {
+                object.Coverage = source.Coverage;
+                break;
+            }
+        }
+    }
     inoutScene.AssetsIdentity =
         QCryptographicHash::hash(inoutScene.AssetsIdentity + authored.AssetsIdentity, QCryptographicHash::Sha256);
     inoutScene.Identity = QCryptographicHash::hash(inoutScene.Identity + authored.Identity, QCryptographicHash::Sha256);
@@ -1489,6 +1501,14 @@ bool RenderScene::Load(const QString& root,
                     math::TryToAffine3(trs, WORLD_TRANSFORM_TOLERANCE, object.Transform) != math::MathStatus::Success)
                 {
                     return Fail(outError, name + QStringLiteral(": choose mapped mesh/texture, RGB in [0,1]."));
+                }
+                const QJsonValue coverage = components.value(renderable.value(QStringLiteral("component")).toString())
+                                                .toObject()
+                                                .value(GetWorldCoverageKey());
+                if (hasRenderable == true && IsBuiltInWorld(world) == true && coverage.isUndefined() == false &&
+                    ParseWorldCoverage(coverage, object.Coverage, outError) == false)
+                {
+                    return Fail(outError, name + QStringLiteral(": ") + outError);
                 }
                 if (terrainSurface >= 0)
                 {

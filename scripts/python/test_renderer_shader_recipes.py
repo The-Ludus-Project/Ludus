@@ -143,7 +143,7 @@ class RendererShaderRecipesTests(unittest.TestCase):
             name, source = call.split("|")
             self.assertEqual(Path(source).name, recipes[name]["source"])
         # A Slang recipe has no slot table to bind by.
-        result, calls = self.configure_slots(["renderer_gpu_preview_image"])
+        result, calls = self.configure_slots(["renderer_gpu_preview"])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("is not LUSL", result.stderr)
         self.assertEqual(calls, [])

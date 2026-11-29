@@ -1,5 +1,6 @@
 """Capture warm-up metadata follows authored settings and exact legacy template bytes."""
 import json
+import os
 import shutil
 import tempfile
 from unittest.mock import patch
@@ -55,7 +56,7 @@ class CaptureWarmupTests(unittest.TestCase):
         self.assertEqual(settings.capture_warmup_samples(program, manifest['settings'], sources), 0)
 
     def test_cooked_compute_variants_preserve_explicit_and_legacy_warmup(self):
-        from test_render_graph_ray import compile_without_tools, stage_helper
+        from test_render_graph_ray import compile_without_tools, stage_helper, stand_in_luslc
         for is_legacy in (False, True):
             with self.subTest(legacy=is_legacy), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -75,7 +76,12 @@ class CaptureWarmupTests(unittest.TestCase):
                 tool = root / 'tool'
                 tool.write_text('test tool identity')
                 tool.with_name('tool.build.json').write_text('{}')
-                with patch.object(build, 'compile_program', compile_without_tools):
+                # The ray profile lowers the LUSL image recipe, so the build needs a luslc.
+                environment = stand_in_luslc(root)
+                if environment is None:
+                    self.skipTest('set LUDUS_LUSLC to lower the LUSL ray image recipe')
+                with patch.dict(os.environ, environment), patch.object(build, 'compile_program',
+                                                                         compile_without_tools):
                     result = build.build_package(manifest, root / 'build', helper=helper,
                                                  compiler=tool, spirv_cross=tool)
                 package = json.loads((Path(result['package']) / 'package.json').read_text())
@@ -85,7 +91,7 @@ class CaptureWarmupTests(unittest.TestCase):
                     self.assertEqual(recipe['capture_warmup_samples'], [7] * len(recipe['ray_programs']))
 
     def test_traversal_tags_are_excluded_from_non_compute_program_lookup(self):
-        from test_render_graph_ray import compile_without_tools, stage_helper
+        from test_render_graph_ray import compile_without_tools, stage_helper, stand_in_luslc
         from ludus_tools import render_graph_ray as ray
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -98,7 +104,10 @@ class CaptureWarmupTests(unittest.TestCase):
             tool = root / 'tool'
             tool.write_text('test tool identity')
             tool.with_name('tool.build.json').write_text('{}')
-            with patch.object(build, 'compile_program', compile_without_tools):
+            environment = stand_in_luslc(root)
+            if environment is None:
+                self.skipTest('set LUDUS_LUSLC to lower the LUSL ray image recipe')
+            with patch.dict(os.environ, environment), patch.object(build, 'compile_program', compile_without_tools):
                 result = build.build_package(manifest, root / 'build', helper=helper,
                                              compiler=tool, spirv_cross=tool)
             package = json.loads((Path(result['package']) / 'package.json').read_text())

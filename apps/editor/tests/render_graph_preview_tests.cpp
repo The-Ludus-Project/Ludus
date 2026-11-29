@@ -140,10 +140,27 @@ namespace
 /// Fixture target extent (tests/sdk_consumer/rg2/offscreen/main.lurender.json).
 constexpr int32 WIDTH = 96;
 constexpr int32 HEIGHT = 64;
-constexpr usize ATTEMPTS = 5000;
 /// Wall time a preview wait allows. A graph's first frame includes its cold pipeline preparation,
 /// which outlasted a 5000-tick bound on a slow software-driver runner (batch 44216838899).
 constexpr int64 PREVIEW_WAIT_MILLISECONDS = 60000;
+/// The wall-time budget of one polling loop: PREVIEW_WAIT_MILLISECONDS from construction. Loops count time,
+/// not polls, because a poll's cost follows the runner's load (batch 46193749500's infinite-far capture
+/// was still rendering after 5000 polls).
+class WaitBudget final
+{
+public:
+    WaitBudget() noexcept
+    {
+        mElapsed.start();
+    }
+    [[nodiscard]] bool HasTime() const noexcept
+    {
+        return mElapsed.elapsed() < PREVIEW_WAIT_MILLISECONDS;
+    }
+
+private:
+    QElapsedTimer mElapsed;
+};
 /// The format owner defines the serialized header words preceding the interface identity.
 constexpr qsizetype INTERFACE_OFFSET = format::HEADER_FIELD_COUNT * sizeof(uint32);
 constexpr qsizetype TRUNCATED_BYTES = 40;
@@ -379,7 +396,7 @@ QImage RenderLive(const DeviceFixture& device, math::Vector4 tint)
         device.Device,
         host::MakePlan(),
         host::MakePrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment()));
-    for (usize attempt = 0; status == rhi::RasterStatus::Pending && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; status == rhi::RasterStatus::Pending && budget.HasTime() == true;)
     {
         QThread::usleep(200);
         status = graph.Poll();
@@ -400,7 +417,7 @@ QImage RenderLive(const DeviceFixture& device, math::Vector4 tint)
                           1,
                           renderer::RenderGraphCoveragePolicy::DiagnosticColor,
                           report);
-    for (usize attempt = 0; graph.GetDrawableSceneRevision() == 0 && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; graph.GetDrawableSceneRevision() == 0 && budget.HasTime() == true;)
     {
         QThread::usleep(200);
         status = graph.Poll();
@@ -411,7 +428,7 @@ QImage RenderLive(const DeviceFixture& device, math::Vector4 tint)
     rhi::TextureHandle texture;
     rhi::TextureAspect aspect = rhi::TextureAspect::Color;
     status = graph.GetExport(0, texture, aspect);
-    for (usize attempt = 0; status == rhi::RasterStatus::NotReady && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; status == rhi::RasterStatus::NotReady && budget.HasTime() == true;)
     {
         QThread::usleep(200);
         status = graph.GetExport(0, texture, aspect);
@@ -420,7 +437,7 @@ QImage RenderLive(const DeviceFixture& device, math::Vector4 tint)
     OffscreenFrameReader reader;
     REQUIRE(reader.Begin(device.Device, texture, WIDTH, HEIGHT) == true);
     OffscreenReadStatus read = reader.Poll();
-    for (usize attempt = 0; read == OffscreenReadStatus::Pending && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; read == OffscreenReadStatus::Pending && budget.HasTime() == true;)
     {
         QThread::usleep(200);
         read = reader.Poll();
@@ -1674,6 +1691,119 @@ float32 GetInspectedDepth(const InspectedTexture& texture, uint32 x, uint32 y)
 }
 } // namespace
 
+TEST_CASE("World coverage fills per-draw values by uniform field name from the names sidecar",
+          "[editor][render-graph][coverage]")
+{
+    const QByteArray bytes = ReadFixture();
+    renderer::RenderGraphPackage package;
+    REQUIRE(package.Decode({reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())}) ==
+            renderer::RenderGraphPackageStatus::Ready);
+    // A plan that reads a Material tint and a Mask threshold, as a sidecar of that cook lists them.
+    renderer::RenderGraphPlan plan = package.GetPlan();
+    plan.Description.UniformValueCount = 4;
+    QJsonObject names = QJsonDocument::fromJson(ReadFixtureNames()).object();
+    const QJsonArray uniforms = QJsonDocument::fromJson(R"([
+        {"schema": "Material", "value_offset": 0,
+         "fields": [{"id": "tint", "type": "Float3", "value_offset": 0, "components": 3}]},
+        {"schema": "Mask", "value_offset": 3,
+         "fields": [{"id": "Threshold", "type": "Float32", "value_offset": 3, "components": 1}]}])")
+                                    .array();
+    names.insert(QStringLiteral("uniforms"), uniforms);
+    const RenderGraphTargetCatalogue catalogue =
+        MakeTargetCatalogue(plan, package.GetGenerationIdentity(), QJsonDocument(names).toJson());
+    REQUIRE(catalogue.HasNames == true);
+    REQUIRE(catalogue.HasUniformNames == true);
+    CHECK(catalogue.UniformValueCount == 4);
+    REQUIRE(catalogue.UniformFields.size() == 2);
+    CHECK(catalogue.UniformFields[1].Schema == QStringLiteral("Mask"));
+    CHECK(catalogue.UniformFields[1].ValueOffset == 3);
+
+    WorldCoverage coverage;
+    coverage.Mode = WorldCoverageMode::Masked;
+    coverage.Values = {{ .Name = QStringLiteral("Threshold"), .Components = {.5F} },
+                       { .Name = QStringLiteral("Material.tint"), .Components = {1, 2, 3} },
+                       { .Name = QStringLiteral("Unread"), .Components = {9} }};
+    QVector<float32> values;
+    QStringList missing;
+    // A bare field ID and a qualified one both match; values the graph does not read are ignored.
+    REQUIRE(PackRenderGraphUniforms(catalogue, coverage, values, missing) == true);
+    CHECK(values == QVector<float32>{1, 2, 3, .5F});
+    CHECK(missing.isEmpty() == true);
+
+    // A missing value or a wrong component count names the field and preserves the output.
+    WorldCoverage incomplete = coverage;
+    incomplete.Values[1].Components = {1, 2};
+    incomplete.Values.removeFirst();
+    CHECK(PackRenderGraphUniforms(catalogue, incomplete, values, missing) == false);
+    CHECK(missing == QStringList{QStringLiteral("Material.tint"), QStringLiteral("Mask.Threshold")});
+    CHECK(values == QVector<float32>{1, 2, 3, .5F});
+
+    // A field ID two schemas share matches only qualified.
+    RenderGraphTargetCatalogue shared = catalogue;
+    shared.UniformFields[0].Id = QStringLiteral("Threshold");
+    shared.UniformFields[0].Components = 1;
+    shared.UniformFields[1].ValueOffset = 1;
+    shared.UniformValueCount = 2;
+    WorldCoverage bare;
+    bare.Values = {{ .Name = QStringLiteral("Threshold"), .Components = {.5F} }};
+    CHECK(PackRenderGraphUniforms(shared, bare, values, missing) == false);
+    CHECK(missing == QStringList{QStringLiteral("Material.Threshold"), QStringLiteral("Mask.Threshold")});
+    bare.Values.append({ .Name = QStringLiteral("Material.Threshold"), .Components = {.25F} });
+    bare.Values[0].Name = QStringLiteral("Mask.Threshold");
+    REQUIRE(PackRenderGraphUniforms(shared, bare, values, missing) == true);
+    CHECK(values == QVector<float32>{.25F, .5F});
+
+    // A generation without per-draw values takes none; one whose sidecar does not name them cannot be filled.
+    const RenderGraphTargetCatalogue unbound =
+        MakeTargetCatalogue(package.GetPlan(), package.GetGenerationIdentity(), ReadFixtureNames());
+    CHECK(unbound.HasUniformNames == true);
+    REQUIRE(PackRenderGraphUniforms(unbound, coverage, values, missing) == true);
+    CHECK(values.isEmpty() == true);
+    names.remove(QStringLiteral("uniforms"));
+    const RenderGraphTargetCatalogue legacy =
+        MakeTargetCatalogue(plan, package.GetGenerationIdentity(), QJsonDocument(names).toJson());
+    CHECK(legacy.HasNames == true);
+    CHECK(legacy.HasUniformNames == false);
+    CHECK(PackRenderGraphUniforms(legacy, coverage, values, missing) == false);
+    CHECK(missing.isEmpty() == true);
+    // Fields that do not tile the plan's values are not admitted; the texture names still are.
+    QJsonArray gapped = uniforms;
+    QJsonObject mask = gapped[1].toObject();
+    QJsonArray maskFields = mask.value(QStringLiteral("fields")).toArray();
+    QJsonObject threshold = maskFields[0].toObject();
+    threshold.insert(QStringLiteral("value_offset"), 4);
+    maskFields[0] = threshold;
+    mask.insert(QStringLiteral("fields"), maskFields);
+    gapped[1] = mask;
+    names.insert(QStringLiteral("uniforms"), gapped);
+    const RenderGraphTargetCatalogue mismatched =
+        MakeTargetCatalogue(plan, package.GetGenerationIdentity(), QJsonDocument(names).toJson());
+    CHECK(mismatched.HasNames == true);
+    CHECK(mismatched.HasUniformNames == false);
+}
+
+TEST_CASE("RG3b masked World renderables extract as masked graph items", "[editor][render-graph][coverage]")
+{
+    RenderScene scene = MakeScene({1, 1, 1, 1});
+    PreviewObject masked = scene.Objects[0];
+    masked.Id = QStringLiteral("masked");
+    masked.Coverage.Mode = WorldCoverageMode::Masked;
+    masked.Coverage.Values = {{ .Name = QStringLiteral("Threshold"), .Components = {.5F} }};
+    scene.Objects.append(masked);
+    // Authored coverage is the contract even for a translucent tint.
+    masked.Tint = {1, 1, 1, .5F};
+    scene.Objects.append(masked);
+    RenderGraphExtraction extraction;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(scene, {}, 3, extraction, error) == true);
+    REQUIRE(extraction.Items.size() == 3);
+    CHECK(extraction.Items[0].Coverage == renderer::RenderGraphMaterial::Opaque);
+    CHECK(extraction.Items[1].Coverage == renderer::RenderGraphMaterial::Masked);
+    CHECK(extraction.Items[2].Coverage == renderer::RenderGraphMaterial::Masked);
+    // Values are packed per generation at submission, never into the shared extraction.
+    CHECK(extraction.Items[1].Uniforms.IsEmpty() == true);
+}
+
 TEST_CASE("Texture viewer names every generation texture and resolves canvas nodes", "[editor][texture-viewer]")
 {
     const QByteArray bytes = ReadFixture();
@@ -1840,7 +1970,7 @@ TEST_CASE("Texture viewer readback is polled across ticks and reports undefined 
             RenderTargetReadStatus::Pending);
     CHECK(reader.IsBusy() == true);
     RenderTargetReadStatus status = reader.Poll();
-    for (usize attempt = 0; status == RenderTargetReadStatus::Pending && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; status == RenderTargetReadStatus::Pending && budget.HasTime() == true;)
     {
         QThread::usleep(200);
         status = reader.Poll();
@@ -1884,7 +2014,7 @@ TEST_CASE("Diagnostic readback yields shared staging capacity to viewport output
     rhi::SubmissionToken producer;
     REQUIRE(rhi::EndFrame(device.Device, producer) == rhi::RasterStatus::Ready);
     rhi::RasterStatus producerStatus = rhi::GetStatus(device.Device, producer);
-    for (usize attempt = 0; producerStatus == rhi::RasterStatus::Pending && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; producerStatus == rhi::RasterStatus::Pending && budget.HasTime() == true;)
     {
         QThread::usleep(POLL_MICROSECONDS);
         producerStatus = rhi::GetStatus(device.Device, producer);
@@ -1896,7 +2026,7 @@ TEST_CASE("Diagnostic readback yields shared staging capacity to viewport output
     REQUIRE(
         inspectionReader.Begin(device.Device, device.Surface, source, rhi::TextureAspect::Color, WIDTH, HEIGHT, true) ==
         RenderTargetReadStatus::Pending);
-    for (usize attempt = 0; inspectionReader.IsSourcePending() == true && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; inspectionReader.IsSourcePending() == true && budget.HasTime() == true;)
     {
         REQUIRE(inspectionReader.Poll() == RenderTargetReadStatus::Pending);
         QThread::usleep(POLL_MICROSECONDS);
@@ -1905,7 +2035,7 @@ TEST_CASE("Diagnostic readback yields shared staging capacity to viewport output
     REQUIRE(outputReader.Begin(device.Device, device.Surface, source, rhi::TextureAspect::Color, WIDTH, HEIGHT) ==
             RenderTargetReadStatus::Pending);
     RenderTargetReadStatus outputStatus = RenderTargetReadStatus::Pending;
-    for (usize attempt = 0; outputStatus == RenderTargetReadStatus::Pending && attempt < ATTEMPTS; ++attempt)
+    for (const WaitBudget budget; outputStatus == RenderTargetReadStatus::Pending && budget.HasTime() == true;)
     {
         REQUIRE(inspectionReader.Poll(false) == RenderTargetReadStatus::Pending);
         outputStatus = outputReader.Poll();
@@ -4005,7 +4135,7 @@ TEST_CASE("Raster comparison reports a terminal failure for an infinite-far view
     REQUIRE(view.InfiniteFar == true);
     REQUIRE(capture.Begin(scene, view, error) == true);
     ViewportRasterPhase phase = capture.GetPhase();
-    for (usize attempt = 0; attempt < ATTEMPTS && phase == ViewportRasterPhase::Rendering; ++attempt)
+    for (const WaitBudget budget; phase == ViewportRasterPhase::Rendering && budget.HasTime() == true;)
     {
         phase = capture.Service();
         QThread::usleep(200);
@@ -5010,7 +5140,7 @@ TEST_CASE("Viewport exposure adjusts the live frame without editing the graph",
     RenderGraphPreview* graph = workspace.GetPreviewOrNull();
     REQUIRE(graph != nullptr);
     const auto waitForRevision = [&](uint64 previous) {
-        for (usize attempt = 0; attempt < ATTEMPTS; ++attempt)
+        for (const WaitBudget budget; budget.HasTime() == true;)
         {
             QTest::qWait(1);
             workspace.ServicePreview();
@@ -5186,7 +5316,7 @@ TEST_CASE("Viewport Work Light follows the live camera without entering the scen
     RenderGraphPreview* graph = workspace.GetPreviewOrNull();
     REQUIRE(graph != nullptr);
     const auto waitForRevision = [&](uint64 previous) {
-        for (usize attempt = 0; attempt < ATTEMPTS; ++attempt)
+        for (const WaitBudget budget; budget.HasTime() == true;)
         {
             QTest::qWait(1);
             workspace.ServicePreview();
@@ -5260,7 +5390,7 @@ TEST_CASE("World graph frames wait for import publication without erasing the la
     REQUIRE(source.SetScene(MakeScene({1, 0, 0, 1})) == true);
     REQUIRE(source.Start() == true);
     const auto waitForRevision = [&](uint64 previous) {
-        for (usize attempt = 0; attempt < ATTEMPTS; ++attempt)
+        for (const WaitBudget budget; budget.HasTime() == true;)
         {
             QTest::qWait(1);
             workspace.ServicePreview();
@@ -6529,7 +6659,7 @@ TEST_CASE("Graph display frames draw the selection outline on the GPU and move i
         rhi::ReadbackTicket ticket;
         REQUIRE(display.RequestShownReadback(ticket) == rhi::RasterStatus::Pending);
         rhi::RasterStatus status = rhi::RasterStatus::Pending;
-        for (usize attempt = 0; attempt < ATTEMPTS && status == rhi::RasterStatus::Pending; ++attempt)
+        for (const WaitBudget budget; status == rhi::RasterStatus::Pending && budget.HasTime() == true;)
         {
             status = rhi::GetStatus(device.Device, ticket);
         }

@@ -54,6 +54,42 @@ QString DescribeAspect(const QString& aspect)
     return aspect == QStringLiteral("color") ? QStringLiteral("colour") : aspect;
 }
 
+/// Admit the sidecar's uniform fields only when they tile the plan's per-draw values in order; a sidecar cooked before
+/// they were listed, or one that disagrees with the plan, leaves HasUniformNames false and the texture names intact.
+void ReadUniformNames(const QJsonObject& root, RenderGraphTargetCatalogue& inoutCatalogue)
+{
+    QVector<RenderGraphUniformField> fields;
+    uint32 nextOffset = 0;
+    for (const QJsonValueConstRef schemaValue : root.value(QStringLiteral("uniforms")).toArray())
+    {
+        const QJsonObject schema = schemaValue.toObject();
+        for (const QJsonValueConstRef fieldValue : schema.value(QStringLiteral("fields")).toArray())
+        {
+            const QJsonObject object = fieldValue.toObject();
+            RenderGraphUniformField field;
+            field.Schema = schema.value(QStringLiteral("schema")).toString();
+            field.Id = object.value(QStringLiteral("id")).toString();
+            const qint64 offset = object.value(QStringLiteral("value_offset")).toInteger(-1);
+            const qint64 components = object.value(QStringLiteral("components")).toInteger(0);
+            if (field.Schema.isEmpty() == true || field.Id.isEmpty() == true || offset != nextOffset ||
+                components < 1 || components > MAX_WORLD_COVERAGE_COMPONENTS)
+            {
+                return;
+            }
+            field.ValueOffset = nextOffset;
+            field.Components = static_cast<uint32>(components);
+            nextOffset += field.Components;
+            fields.append(field);
+        }
+    }
+    if (nextOffset != inoutCatalogue.UniformValueCount)
+    {
+        return;
+    }
+    inoutCatalogue.UniformFields = fields;
+    inoutCatalogue.HasUniformNames = true;
+}
+
 /// Admit the sidecar only when it describes exactly this plan and generation.
 bool ReadNames(const renderer::RenderGraphPlan& plan,
                const QString& generation,
@@ -140,6 +176,7 @@ bool ReadNames(const renderer::RenderGraphPlan& plan,
         inoutCatalogue.Cameras.append(
             {object.value(QStringLiteral("id")).toString(), object.value(QStringLiteral("target")).toString()});
     }
+    ReadUniformNames(root, inoutCatalogue);
     return true;
 }
 
@@ -228,6 +265,8 @@ RenderGraphTargetCatalogue MakeTargetCatalogue(const renderer::RenderGraphPlan& 
                                                const QByteArray& runtimeIdentity)
 {
     RenderGraphTargetCatalogue catalogue;
+    catalogue.UniformValueCount = plan.Description.UniformValueCount;
+    catalogue.HasUniformNames = catalogue.UniformValueCount == 0;
     for (usize i = 0; i < plan.Resources.GetSize(); ++i)
     {
         const format::Resource& resource = plan.Resources[i];
@@ -342,5 +381,56 @@ QString DescribeTarget(const RenderGraphTarget& target)
         parts.append(QStringLiteral("transient"));
     }
     return parts.join(QStringLiteral(" · "));
+}
+bool PackRenderGraphUniforms(const RenderGraphTargetCatalogue& catalogue,
+                             const WorldCoverage& coverage,
+                             QVector<float32>& outValues,
+                             QStringList& outMissing)
+{
+    outMissing.clear();
+    if (catalogue.UniformValueCount == 0)
+    {
+        outValues.clear();
+        return true;
+    }
+    if (catalogue.HasUniformNames == false)
+    {
+        return false;
+    }
+    QVector<float32> values(static_cast<qsizetype>(catalogue.UniformValueCount), 0);
+    for (const RenderGraphUniformField& field : catalogue.UniformFields)
+    {
+        qsizetype sameIds = 0;
+        for (const RenderGraphUniformField& other : catalogue.UniformFields)
+        {
+            sameIds += other.Id == field.Id ? 1 : 0;
+        }
+        const QString qualified = field.Schema + QLatin1Char('.') + field.Id;
+        const WorldCoverageValue* valueOrNull = nullptr;
+        for (const WorldCoverageValue& value : coverage.Values)
+        {
+            if (value.Name == qualified || (sameIds == 1 && value.Name == field.Id))
+            {
+                valueOrNull = &value;
+                break;
+            }
+        }
+        if (valueOrNull == nullptr || valueOrNull->Components.size() != static_cast<qsizetype>(field.Components))
+        {
+            outMissing.append(qualified);
+            continue;
+        }
+        for (uint32 component = 0; component < field.Components; ++component)
+        {
+            values[static_cast<qsizetype>(field.ValueOffset) + static_cast<qsizetype>(component)] =
+                valueOrNull->Components[static_cast<qsizetype>(component)];
+        }
+    }
+    if (outMissing.isEmpty() == false)
+    {
+        return false;
+    }
+    outValues = values;
+    return true;
 }
 } // namespace ludus::editor

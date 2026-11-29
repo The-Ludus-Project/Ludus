@@ -54,6 +54,9 @@ struct WaveOriginEscape final
 /// reduced depth z. The cone's footprint is LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS * w0 at the source, and its
 /// opening slope is the same number of the mode's far-field divergence w0 / L = 1 / (k * w0). Because
 /// sqrt(1 + t^2) <= 1 + t, the cone encloses that number of amplitude radii at every depth.
+/// A distant source's mode has its waist at the receiver instead (WaveMode::IsDistantSource), so w(z) <= sqrt(2) * w0
+/// over the whole connection and its envelope is the cylinder of LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS * sqrt(2) * w0,
+/// the lattice window, with zero slope.
 struct WaveEnvelope final
 {
     /// Major radius at the source waist, in metres.
@@ -68,7 +71,16 @@ struct WaveMode final
     float64 SigmaWorldSquared = 0;
     /// Reduced length of the connection, in metres: the mode's Rayleigh range.
     float64 DistanceWorld = 0;
+    /// The waist lies at the receiver rather than at the source: the beam of a distant source (WaveConnectionChain).
+    bool IsDistantSource = false;
 };
+/// Reduced depth of a mode's waist from the start of its connection: zero for a finite source, the whole reduced
+/// length for a distant one. The paraxial beam at reduced depth z has the complex parameter
+/// Sigma^2 + i (z - waist) / k.
+[[nodiscard]] LUDUS_INLINE float64 GetWaveWaistDepth(const WaveMode& mode) noexcept
+{
+    return mode.IsDistantSource == true ? mode.DistanceWorld : 0.0;
+}
 /// The envelope of `mode`. Its fields must be positive and finite; the chain evaluators validate them first.
 [[nodiscard]] WaveEnvelope MakeWaveEnvelope(const WaveMode& mode) noexcept;
 /// Envelope radius at reduced depth `depthWorld` from the source, in metres.
@@ -131,6 +143,12 @@ struct WaveConnectionChain final
 {
     StaticArray<WaveConnectionLeg, WAVE_MAX_CONNECTION_LEGS> Legs{};
     uint32 LegCount = 0;
+    /// The chain carries a distant (directional or environment) source's beam. Its first leg begins on the virtual
+    /// source plane across the first leg's axis, beyond the scene (TryMakeDistantWaveSourceDistance), and its Gaussian
+    /// mode of the same reduced length has its waist at the receiver: the narrowest beam that reaches the receiver
+    /// from that plane. The UTD operator takes a plane wave along the first leg instead of a point source. See
+    /// render-graph-authoring.md, "Distant and environment emission".
+    bool IsDistantSource = false;
 };
 /// The one-leg chain of a straight connection in air from sourceWorld to receiverWorld, of length distanceWorld
 /// along the unit directionWorld. Inputs are not validated here; the chain evaluators reject invalid legs.
@@ -153,6 +171,24 @@ struct WaveConnectionFrames final
     /// +1 or -1: each reflection mirrors the transverse plane, so the carried frame changes handedness.
     StaticArray<float64, WAVE_MAX_CONNECTION_LEGS> Handedness{};
 };
+/// Geometric distance from originWorld, against unit towardLightWorld, to the virtual source plane of a distant source:
+/// the plane tangent to the sphere bounding the scene hierarchy's root, moved out by four endpoint escapes so that the
+/// source escape never reaches scene geometry, and at least LUDUS_WAVE_DISTANT_SOURCE_MIN_WAVELENGTHS wavelengths.
+/// An empty hierarchy places the plane at that minimum. Returns false, leaving outDistanceWorld unchanged, for root
+/// bounds or a distance that is not finite.
+[[nodiscard]] bool TryMakeDistantWaveSourceDistance(const ReferenceSceneData& scene,
+                                                    math::Vector3d originWorld,
+                                                    math::Vector3d towardLightWorld,
+                                                    float64 wavelengthWorld,
+                                                    float64& outDistanceWorld) noexcept;
+/// The one-leg distant chain to receiverWorld from a source in the unit direction towardLightWorld: from the virtual
+/// source plane at TryMakeDistantWaveSourceDistance, along -towardLightWorld. Returns false, leaving outChain
+/// unspecified, when the distance or a leg is not finite.
+[[nodiscard]] bool TryMakeDistantWaveConnectionChain(const ReferenceSceneData& scene,
+                                                     math::Vector3d receiverWorld,
+                                                     math::Vector3d towardLightWorld,
+                                                     float64 wavelengthWorld,
+                                                     WaveConnectionChain& outChain) noexcept;
 /// Carry the first leg's transverse frame through the chain: a reflection applies the Householder mirror of its
 /// interface (normal along the difference of the two directions), a transmission the rotation taking one direction
 /// to the next. Returns false for a chain with no legs, a reflection that does not turn the direction or a
@@ -207,4 +243,13 @@ void AppendWaveRelayEvent(ReferenceOpticalRelay& inoutRelay,
 [[nodiscard]] bool TryMakeWaveRelayChain(const ReferenceOpticalRelay& relay,
                                          math::Vector3 sourceWorld,
                                          WaveConnectionChain& outChain) noexcept;
+/// The distant chain of a source in the unit direction towardLightWorld, which the relay's last camera segment
+/// escaped along, relayed back through the relay's glass events to its receiver: TryMakeWaveRelayChain from the virtual
+/// source plane beyond the last glass event (TryMakeDistantWaveSourceDistance), with IsDistantSource set. Returns false
+/// where TryMakeWaveRelayChain does or the plane distance is not finite.
+[[nodiscard]] bool TryMakeDistantWaveRelayChain(const ReferenceSceneData& scene,
+                                                const ReferenceOpticalRelay& relay,
+                                                math::Vector3d towardLightWorld,
+                                                float64 wavelengthWorld,
+                                                WaveConnectionChain& outChain) noexcept;
 } // namespace ludus::graphics::renderer::internal

@@ -2087,6 +2087,39 @@ rotation is rigid, +Y up and -Z forward; XY follow requires identity rotation.
 Other entity components remain untouched. Camera selection uses the persistent
 World ID and falls back visibly to editor orbit when the selected camera is removed.
 
+#### Masked coverage and per-draw values
+
+In a World that uses the built-in schema, a renderable may add an optional
+`coverage` object. It tells the viewport's render graph how to cover the
+object, and gives the per-draw uniform values the graph's techniques read:
+
+```json
+"renderable": {
+  "mesh": "cube", "texture": "", "visible": true, "r": 1, "g": 1, "b": 1,
+  "coverage": {"mode": "masked", "values": {"Threshold": 0.25}}
+}
+```
+
+- `mode` is `opaque` (the default without the field) or `masked`. A masked
+  object is drawn only by the graph's authored `DefaultStaticMasked`
+  techniques, as described in [Masked coverage](render-graph-authoring.md#masked-coverage).
+  A graph without one shows the object in the diagnostic colour.
+- `values` maps uniform field names to a number, or to an array of one to four
+  numbers for a `Float2` to `Float4` field. A name is a field ID, such as
+  `Threshold`, when only one of the graph's uniform schemas declares it.
+  Otherwise use `Schema.Field`, such as `Mask.Threshold`. Values the graph does
+  not read are ignored, so one World can serve several graphs. At most 16
+  values are admitted.
+
+The viewport matches the names against each generation's resource names file,
+`<package>.lurgrt.resources.json`, which lists its uniform fields. Every object
+a graph draws needs a value for every field the graph reads, opaque objects
+included. When some are missing, the viewport keeps the shown frame. It names
+the objects and fields, with a `coverage` example to add. An old cook whose
+names file lists no uniform fields asks you to recook the graph. The
+renderer side of this lookup is
+[`RenderGraphActivation::AdmitNamedUniforms`](render-graph-authoring.md#runtime-generations-and-activation).
+
 `meshes` and `textures` are arrays of `{ "id": "...", "path": "..." }` entries.
 IDs must already be declared in World schema assets with kind `mesh` or `texture`.
 Paths are normalized project-relative regular files; traversal, absolute paths,

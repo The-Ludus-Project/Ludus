@@ -20,10 +20,14 @@ float EvaluateWaveSinc(float value)
 {
     return abs(value) < LUDUS_WAVE_UTD_SINC_LIMIT ? 1 - value * value * WAVE_UTD_SINC_SECOND_TERM : sin(value) / value;
 }
-/// Angle in [0, 2 pi) rotating the unit `reference` to the unit `direction` about the unit `axis`.
+/// Angle in [0, 2 pi) rotating the unit `reference` to the unit `direction` about the unit `axis`. A quarter turn,
+/// whose cosine is exactly zero, is resolved without atan2: Metal returns -pi/2 for atan2(1, -0), and the axis-aligned
+/// plane waves of distant sources produce that negative zero.
 float MeasureWaveAngleAbout(float3 axis, float3 reference, float3 direction)
 {
-    float angle = atan2(dot(cross(reference, direction), axis), dot(reference, direction));
+    float sine = dot(cross(reference, direction), axis);
+    float cosine = dot(reference, direction);
+    float angle = cosine == 0 ? (sine < 0 ? -0.5 * PI : (sine > 0 ? 0.5 * PI : 0)) : atan2(sine, cosine);
     return angle < 0 ? angle + 2 * PI : angle;
 }
 /// G(X) = F(X) / sqrt(X) of Kouyoumjian and Pathak's transition function, for X >= 0.
@@ -78,8 +82,16 @@ struct UtdEdgeField
     float3 PointWorld;
     bool IsDiffracting;
 };
-/// Diffracted field of `edge` for a point source and receiver; matches EvaluateUtdEdgeField in the CPU oracle.
-UtdEdgeField EvaluateUtdEdgeField(UtdEdge edge, float3 sourceWorld, float3 receiverWorld, float wavelengthWorld)
+/// Diffracted field of `edge` relative to the unobstructed field at receiverWorld (Kouyoumjian and Pathak's
+/// coefficient; wave_edge_diffraction.cpp cites the source): for a point source at sourceWorld, or with isPlaneWave for
+/// a unit plane wave along the unit propagationWorld. Matches EvaluateUtdEdgeField and EvaluateUtdPlaneWaveEdgeField in
+/// the CPU oracle; the plane wave is the point source's limit as it recedes.
+UtdEdgeField EvaluateUtdIncidentEdgeField(UtdEdge edge,
+                                          float3 sourceWorld,
+                                          float3 propagationWorld,
+                                          bool isPlaneWave,
+                                          float3 receiverWorld,
+                                          float wavelengthWorld)
 {
     UtdEdgeField result = (UtdEdgeField)0;
     if (edge.FaceCount == 0 || edge.FaceCount > WAVE_UTD_MAX_EDGE_FACES || wavelengthWorld <= 0)
@@ -89,21 +101,57 @@ UtdEdgeField EvaluateUtdEdgeField(UtdEdge edge, float3 sourceWorld, float3 recei
     if (lengthWorld <= 0 || IsFiniteBits(lengthWorld) == false)
         return result;
     float3 tangent = edgeWorld / lengthWorld;
-    float3 sourceOffsetWorld = sourceWorld - edge.BeginWorld;
     float3 receiverOffsetWorld = receiverWorld - edge.BeginWorld;
-    float sourceAlongWorld = dot(sourceOffsetWorld, tangent);
     float receiverAlongWorld = dot(receiverOffsetWorld, tangent);
-    float3 sourceRadialWorld = sourceOffsetWorld - tangent * sourceAlongWorld;
     float3 receiverRadialWorld = receiverOffsetWorld - tangent * receiverAlongWorld;
-    float sourceRadiusWorld = length(sourceRadialWorld);
     float receiverRadiusWorld = length(receiverRadialWorld);
-    if (sourceRadiusWorld <= 0 || receiverRadiusWorld <= 0)
+    if (receiverRadiusWorld <= 0)
         return result;
-    float pointAlongWorld = sourceAlongWorld + (receiverAlongWorld - sourceAlongWorld) * sourceRadiusWorld /
-                                                   (sourceRadiusWorld + receiverRadiusWorld);
+    float pointAlongWorld;
+    float3 sourceDirection;
+    float distanceParameterWorld;
+    // The path difference is pathScale * |u + u'|^2, and spreading is |R - S| / (s + s').
+    float pathScaleWorld;
+    float spreading;
+    if (isPlaneWave == true)
+    {
+        // Keller's cone: the diffracted ray leaves at the plane wave's angle beta0 to the edge, cos(beta0) = d . t.
+        float propagationAlong = dot(propagationWorld, tangent);
+        float3 propagationRadial = propagationWorld - tangent * propagationAlong;
+        float sineIncidence = length(propagationRadial);
+        if (sineIncidence <= 0 || IsFiniteBits(sineIncidence) == false)
+            return result;
+        pointAlongWorld = receiverAlongWorld - receiverRadiusWorld * propagationAlong / sineIncidence;
+        sourceDirection = -propagationRadial / sineIncidence;
+        distanceParameterWorld = receiverRadiusWorld * sineIncidence;
+        pathScaleWorld = distanceParameterWorld * 0.5;
+        spreading = 1;
+    }
+    else
+    {
+        float3 sourceOffsetWorld = sourceWorld - edge.BeginWorld;
+        float sourceAlongWorld = dot(sourceOffsetWorld, tangent);
+        float3 sourceRadialWorld = sourceOffsetWorld - tangent * sourceAlongWorld;
+        float sourceRadiusWorld = length(sourceRadialWorld);
+        if (sourceRadiusWorld <= 0)
+            return result;
+        pointAlongWorld = sourceAlongWorld + (receiverAlongWorld - sourceAlongWorld) * sourceRadiusWorld /
+                                                 (sourceRadiusWorld + receiverRadiusWorld);
+        sourceDirection = sourceRadialWorld / sourceRadiusWorld;
+        float incidentAlongWorld = pointAlongWorld - sourceAlongWorld;
+        float diffractedAlongWorld = receiverAlongWorld - pointAlongWorld;
+        float incidentWorld = sqrt(sourceRadiusWorld * sourceRadiusWorld + incidentAlongWorld * incidentAlongWorld);
+        float diffractedWorld =
+            sqrt(receiverRadiusWorld * receiverRadiusWorld + diffractedAlongWorld * diffractedAlongWorld);
+        float pathWorld = incidentWorld + diffractedWorld;
+        float directDistanceWorld = length(receiverWorld - sourceWorld);
+        float sineIncidence = sourceRadiusWorld / incidentWorld;
+        distanceParameterWorld = diffractedWorld * incidentWorld * sineIncidence * sineIncidence / pathWorld;
+        pathScaleWorld = sourceRadiusWorld * receiverRadiusWorld / (pathWorld + directDistanceWorld);
+        spreading = directDistanceWorld / pathWorld;
+    }
     if (pointAlongWorld <= 0 || pointAlongWorld >= lengthWorld || IsFiniteBits(pointAlongWorld) == false)
         return result;
-    float3 sourceDirection = sourceRadialWorld / sourceRadiusWorld;
     float3 receiverDirection = receiverRadialWorld / receiverRadiusWorld;
     float3 firstFace = edge.FaceDirectionsWorld[0];
     float exteriorAngle = 2 * PI;
@@ -130,16 +178,7 @@ UtdEdgeField EvaluateUtdEdgeField(UtdEdge edge, float3 sourceWorld, float3 recei
     bool isReceiverSilhouette = (receiverAngle < PI) != (receiverAngle > (wedgeIndex - 1) * PI);
     if (isSourceSilhouette == false && isReceiverSilhouette == false)
         return result;
-    float incidentAlongWorld = pointAlongWorld - sourceAlongWorld;
-    float diffractedAlongWorld = receiverAlongWorld - pointAlongWorld;
-    float incidentWorld = sqrt(sourceRadiusWorld * sourceRadiusWorld + incidentAlongWorld * incidentAlongWorld);
-    float diffractedWorld =
-        sqrt(receiverRadiusWorld * receiverRadiusWorld + diffractedAlongWorld * diffractedAlongWorld);
-    float pathWorld = incidentWorld + diffractedWorld;
-    float directDistanceWorld = length(receiverWorld - sourceWorld);
     float wavenumber = 2 * PI / wavelengthWorld;
-    float sineIncidence = sourceRadiusWorld / incidentWorld;
-    float distanceParameterWorld = diffractedWorld * incidentWorld * sineIncidence * sineIncidence / pathWorld;
     float distanceWavenumber = wavenumber * distanceParameterWorld;
     float angleDifference = receiverAngle - sourceAngle;
     float period = 2 * PI * wedgeIndex;
@@ -148,11 +187,10 @@ UtdEdgeField EvaluateUtdEdgeField(UtdEdge edge, float3 sourceWorld, float3 recei
     float2 terms = EvaluateUtdIncidentTerm(PI + angleDifference - period * plusIndex, wedgeIndex, distanceWavenumber) +
                    EvaluateUtdIncidentTerm(PI - angleDifference + period * minusIndex, wedgeIndex, distanceWavenumber);
     float3 directionSum = sourceDirection + receiverDirection;
-    float pathDifferenceWorld =
-        sourceRadiusWorld * receiverRadiusWorld * dot(directionSum, directionSum) / (pathWorld + directDistanceWorld);
+    float pathDifferenceWorld = pathScaleWorld * dot(directionSum, directionSum);
     float cycles = pathDifferenceWorld / wavelengthWorld;
     float2 delay = MakeWavePhase(-2 * PI * (cycles - floor(cycles)));
-    float scale = -directDistanceWorld / pathWorld / (2 * wedgeIndex * sqrt(2 * PI));
+    float scale = -spreading / (2 * wedgeIndex * sqrt(2 * PI));
     float2 leading = MakeWavePhase(-WAVE_UTD_EIGHTH_TURN) * scale;
     result.Field = MultiplyWaveField(MultiplyWaveField(leading, terms), delay);
     result.PointWorld = edge.BeginWorld + tangent * pointAlongWorld;
@@ -160,6 +198,11 @@ UtdEdgeField EvaluateUtdEdgeField(UtdEdge edge, float3 sourceWorld, float3 recei
     if (result.IsDiffracting == false)
         result.Field = float2(0);
     return result;
+}
+/// Diffracted field of `edge` for a point source and receiver; matches EvaluateUtdEdgeField in the CPU oracle.
+UtdEdgeField EvaluateUtdEdgeField(UtdEdge edge, float3 sourceWorld, float3 receiverWorld, float wavelengthWorld)
+{
+    return EvaluateUtdIncidentEdgeField(edge, sourceWorld, float3(0), false, receiverWorld, wavelengthWorld);
 }
 /// Inputs an edge operator shares across the regions of one connection; mirrors WaveEdgeConnection in C++.
 struct WaveEdgeConnection
@@ -183,7 +226,19 @@ struct WaveEdgeConnection
     /// straight connection. Past a relay's interface event the source is virtual, so rays are tested only within.
     float LegBeginWorld;
     float LegEndWorld;
+    /// Depth from SourceWorld of the Gaussian mode's waist: zero, or DistanceWorld for a distant source.
+    float WaistDepthWorld;
+    /// A distant source (WaveEdgeConnection::IsDistantSource in wave_edge_diffraction.h): SourceWorld lies on its
+    /// virtual source plane, incident rays run parallel to DirectionWorld, and UTD diffracts a plane wave.
+    bool IsDistantSource;
 };
+/// Start of the incident ray that reaches pointWorld: SourceWorld, or the point's foot on a distant source's plane.
+float3 GetWaveIncidentOriginWorld(WaveEdgeConnection connection, float3 pointWorld)
+{
+    if (connection.IsDistantSource == false)
+        return connection.SourceWorld;
+    return pointWorld - connection.DirectionWorld * dot(pointWorld - connection.SourceWorld, connection.DirectionWorld);
+}
 /// Whether the segment from nearWorld past `beginWorld` to farMarginWorld before `endWorld` is clear, ignoring
 /// the `excluded` faces.
 [noinline] WaveQuery IsWaveSegmentClear(SceneContext scene,
@@ -294,10 +349,12 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
             if (isDegenerate == true)
                 continue;
             edge.FaceCount = faceCount;
-            UtdEdgeField diffracted = EvaluateUtdEdgeField(edge,
-                                                           connection.SourceWorld,
-                                                           connection.ReceiverWorld,
-                                                           connection.WavelengthWorld);
+            UtdEdgeField diffracted = EvaluateUtdIncidentEdgeField(edge,
+                                                                   connection.SourceWorld,
+                                                                   connection.DirectionWorld,
+                                                                   connection.IsDistantSource,
+                                                                   connection.ReceiverWorld,
+                                                                   connection.WavelengthWorld);
             if (diffracted.IsDiffracting == false)
                 continue;
             float3 pointOffsetWorld = diffracted.PointWorld - connection.SourceWorld;
@@ -325,16 +382,20 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
                 continue;
             if (covered.FaceCount != edge.FaceCount)
             {
-                diffracted = EvaluateUtdEdgeField(covered,
-                                                  connection.SourceWorld,
-                                                  connection.ReceiverWorld,
-                                                  connection.WavelengthWorld);
+                diffracted = EvaluateUtdIncidentEdgeField(covered,
+                                                          connection.SourceWorld,
+                                                          connection.DirectionWorld,
+                                                          connection.IsDistantSource,
+                                                          connection.ReceiverWorld,
+                                                          connection.WavelengthWorld);
                 if (diffracted.IsDiffracting == false)
                     continue;
             }
             uint2 excluded = uint2(faceTriangles[0], faceTriangles[1]);
-            // Past an interface event the source is virtual: test the incident and diffracted rays within the leg.
-            float3 incidentWorld = diffracted.PointWorld - connection.SourceWorld;
+            // Past an interface event the source is virtual: test the incident and diffracted rays within the leg. A
+            // distant source's incident ray runs parallel to the axis from its source plane.
+            float3 incidentOriginWorld = GetWaveIncidentOriginWorld(connection, diffracted.PointWorld);
+            float3 incidentWorld = diffracted.PointWorld - incidentOriginWorld;
             float3 diffractedWorld = connection.ReceiverWorld - diffracted.PointWorld;
             float incidentAxialWorld = dot(incidentWorld, connection.DirectionWorld);
             float diffractedAxialWorld = dot(diffractedWorld, connection.DirectionWorld);
@@ -352,7 +413,7 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
                     : connection.EndpointEscapeWorld;
             bool isIncidentClear;
             WaveQuery status = IsWaveSegmentClear(scene,
-                                                  connection.SourceWorld,
+                                                  incidentOriginWorld,
                                                   diffracted.PointWorld,
                                                   incidentNearWorld,
                                                   0,

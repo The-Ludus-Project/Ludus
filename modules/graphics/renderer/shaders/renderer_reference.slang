@@ -119,6 +119,7 @@ static const uint BSDF_SECOND_SLOT = 5;
 static const uint ROULETTE_SLOT = 6;
 static const uint EMITTER_SLOT = LUDUS_PATH_RANDOM_EMITTER_SLOT;
 static const uint LTC_FIRST_SLOT = LUDUS_REFERENCE_LTC_FIRST_SLOT;
+static const float SUBSURFACE_EVENT_PROBABILITY = LUDUS_REFERENCE_SUBSURFACE_EVENT_PROBABILITY;
 
 float4 SceneValue(uint index)
 {
@@ -338,6 +339,7 @@ bool IsOpaque(uint instance, float2 uv, float vertexAlpha)
 // The node walk and watertight triangle test are shared with render-graph ComputeBvh passes.
 #include "ray_bvh_traversal.slang"
 #include "reference_medium.slang"
+#include "reference_subsurface.slang"
 struct Ray
 {
     float3 OriginWorld;
@@ -848,6 +850,10 @@ struct Bsdf
     float CoatingEta;
     float CoatingThickness;
     bool IsViewerInside;
+    // A skin exit point's white Lambertian lobe: the entry point's view direction rotated into the exit's frame
+    // (TransportSubsurfaceView), whose Fresnel transmission with the light direction scales the lobe
+    // (ComputeSubsurfaceTransmission). Zero for every other surface.
+    float3 SubsurfaceViewWorld;
 };
 MaterialProgramInputs MakeMaterialProgramInputs(Bsdf bsdf)
 {
@@ -946,7 +952,12 @@ float4 EvaluateBsdf(Bsdf bsdf, float3 normalWorld, float3 viewWorld, float3 ligh
                                        lightWorld);
     bool isMix = bsdf.Model == MaterialModel::DiffuseConductorMix;
     if (bsdf.Model == MaterialModel::Diffuse || (isMix == true && bsdf.Metallic == 0))
-        return float4(bsdf.BaseColor / PI, nl / PI);
+    {
+        float3 diffuse = bsdf.BaseColor / PI;
+        if (any(bsdf.SubsurfaceViewWorld != 0) == true)
+            diffuse *= ComputeSubsurfaceTransmission(bsdf.SubsurfaceViewWorld, lightWorld);
+        return float4(diffuse, nl / PI);
+    }
     float3 halfWorld = NormalizeOrZero(viewWorld + lightWorld);
     float vh = clamp(dot(viewWorld, halfWorld), 0, 1);
     float alpha = ComputeMaterialAlpha(bsdf.Model, bsdf.Roughness, bsdf.Alpha);
@@ -1140,6 +1151,50 @@ float GetOpticalWavelengthWorld(PathSample path)
     return path.WavelengthNanometers > 0
                ? Options.y * (path.WavelengthNanometers / LUDUS_WAVE_SPECTRAL_REFERENCE_WAVELENGTH_NANOMETERS)
                : Options.y;
+}
+// ReferenceOpticalConnection::UtdEdgeDiffraction or FraunhoferEdgeDiffraction, else the angular-spectrum lattice.
+WaveConnectionOperator GetWaveConnectionOperator()
+{
+    return (Sampling.z & UTD_CONNECTION_FLAG) != 0
+               ? WaveConnectionOperator::UtdEdgeDiffraction
+               : ((Sampling.z & FRAUNHOFER_CONNECTION_FLAG) != 0 ? WaveConnectionOperator::FraunhoferEdgeDiffraction
+                                                                 : WaveConnectionOperator::AngularSpectrum);
+}
+// The power of a relayed connection's field, or false after marking the path: an operator failure records its cause
+// and a relay whose media disagree records OpticalInterface (ResolveOpticalRelayTransmission in reference_path.cpp).
+bool TryResolveRelayTransmission(inout PathSample inoutPath,
+                                 uint depth,
+                                 WaveQuery status,
+                                 bool isAdmitted,
+                                 float2 field,
+                                 out float outTransmission)
+{
+    outTransmission = 0;
+    if (status != WaveQuery::Ready)
+    {
+        if (status != WaveQuery::Invalid)
+            inoutPath.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
+        MarkInvalid(inoutPath,
+                    depth,
+                    status == WaveQuery::Capacity
+                        ? LUDUS_REFERENCE_FAILURE_OPTICAL_REGION_CAPACITY
+                        : (status == WaveQuery::Invalid ? LUDUS_REFERENCE_FAILURE_INVALID_SHADOW_SEGMENT
+                                                        : LUDUS_REFERENCE_FAILURE_OPTICAL_PROPAGATION_CAPACITY));
+        return false;
+    }
+    if (isAdmitted == false)
+    {
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_OPTICAL_INTERFACE);
+        return false;
+    }
+    float transmission = dot(field, field);
+    if (isfinite(transmission) == false || transmission < 0)
+    {
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_DIRECT_CONTRIBUTION);
+        return false;
+    }
+    outTransmission = transmission;
+    return true;
 }
 #endif
 void AddTransport(inout PathSample inoutPath, float3 spectralContribution, uint depth, bool isEmission)
@@ -1449,13 +1504,21 @@ bool TraceProposal(inout PathSample inoutPath,
         return false;
     CountQuery(inoutPath, true);
 #if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
-    if (HasOpticalConnections() == true && proposal.HasFiniteEndpoint == true)
+    if (HasOpticalConnections() == true)
     {
         float2 field = float2(0);
         // ReferenceOpticalConnection::UtdEdgeDiffraction or FraunhoferEdgeDiffraction, else the angular-spectrum
-        // lattice.
+        // lattice. A directional or environment light connects from its virtual source plane
+        // (EvaluateOpticalDistantConnection in reference_path.cpp).
         WaveQuery status;
-        if ((Sampling.z & UTD_CONNECTION_FLAG) != 0)
+        if (proposal.HasFiniteEndpoint == false)
+            status = EvaluateDistantWaveConnection((SceneContext)0,
+                                                   shadow.OriginWorld,
+                                                   shadow.DirectionWorld,
+                                                   GetOpticalWavelengthWorld(inoutPath),
+                                                   GetWaveConnectionOperator(),
+                                                   field);
+        else if ((Sampling.z & UTD_CONNECTION_FLAG) != 0)
             status = EvaluateUtdConnectionToReceiver((SceneContext)0,
                                                      endWorld,
                                                      shadow.OriginWorld,
@@ -2156,6 +2219,7 @@ bool TryPrepareSurface(inout PathSample inoutPath,
         normalWorld = -normalWorld;
     // A dielectric's medium lies behind its oriented front side; viewed from the back, the ray is inside.
     bsdf.IsViewerInside = isBackFace;
+    bsdf.SubsurfaceViewWorld = 0;
     outNormalWorld = normalWorld;
     outBsdf = bsdf;
     return true;
@@ -2581,6 +2645,29 @@ PathSample TracePath(uint pixel, uint sample)
             float weight = depth == 0 || isPreviousSpecular == true
                                ? 1
                                : (HasOpticalConnections() == true ? 0 : PowerWeight(previousPdf, lightPdf));
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+            if (depth > 0 && isPreviousSpecular == true && HasOpticalConnections() == true &&
+                HasPositiveComponent(environment.xyz) == true)
+            {
+                // The environment seen through glass: its distant connection along the escaped direction, relayed
+                // back through the glass events to the vertex that ended coherence, as an emitter's is. A black
+                // environment adds nothing and needs no connection.
+                CountQuery(path, true);
+                float2 field = float2(0);
+                bool isAdmitted;
+                WaveQuery status = EvaluateDistantWaveRelay((SceneContext)0,
+                                                            relay,
+                                                            ray.DirectionWorld,
+                                                            GetOpticalWavelengthWorld(path),
+                                                            GetWaveConnectionOperator(),
+                                                            isAdmitted,
+                                                            field);
+                float transmission;
+                if (TryResolveRelayTransmission(path, depth, status, isAdmitted, field, transmission) == false)
+                    return path;
+                weight *= transmission;
+            }
+#endif
             AddTransport(path, throughput * ProjectSpectrum(path, environment.xyz) * weight, depth, true);
             if (HasValidTransport(path) == false)
                 MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RADIANCE);
@@ -2633,44 +2720,18 @@ PathSample TracePath(uint pixel, uint sample)
             {
                 // Relay the emitter's connection back through the glass events to the vertex that ended coherence.
                 CountQuery(path, true);
-                WaveConnectionOperator connectionOperator =
-                    (Sampling.z & UTD_CONNECTION_FLAG) != 0 ? WaveConnectionOperator::UtdEdgeDiffraction
-                                                            : ((Sampling.z & FRAUNHOFER_CONNECTION_FLAG) != 0
-                                                                   ? WaveConnectionOperator::FraunhoferEdgeDiffraction
-                                                                   : WaveConnectionOperator::AngularSpectrum);
                 float2 field = float2(0);
                 bool isAdmitted;
                 WaveQuery status = EvaluateWaveRelay((SceneContext)0,
                                                      relay,
                                                      OffsetOrigin(positionWorld, triangle, viewWorld),
                                                      GetOpticalWavelengthWorld(path),
-                                                     connectionOperator,
+                                                     GetWaveConnectionOperator(),
                                                      isAdmitted,
                                                      field);
-                if (status != WaveQuery::Ready)
-                {
-                    if (status != WaveQuery::Invalid)
-                        path.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
-                    MarkInvalid(path,
-                                depth,
-                                status == WaveQuery::Capacity
-                                    ? LUDUS_REFERENCE_FAILURE_OPTICAL_REGION_CAPACITY
-                                    : (status == WaveQuery::Invalid
-                                           ? LUDUS_REFERENCE_FAILURE_INVALID_SHADOW_SEGMENT
-                                           : LUDUS_REFERENCE_FAILURE_OPTICAL_PROPAGATION_CAPACITY));
+                float transmission;
+                if (TryResolveRelayTransmission(path, depth, status, isAdmitted, field, transmission) == false)
                     return path;
-                }
-                if (isAdmitted == false)
-                {
-                    MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_OPTICAL_INTERFACE);
-                    return path;
-                }
-                float transmission = dot(field, field);
-                if (isfinite(transmission) == false || transmission < 0)
-                {
-                    MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_INVALID_DIRECT_CONTRIBUTION);
-                    return path;
-                }
                 weight *= transmission;
             }
 #endif
@@ -2691,6 +2752,91 @@ PathSample TracePath(uint pixel, uint sample)
         if (TryPrepareSurface(path, depth, triangle, u, v, geometricNormalWorld, isBackFace, normalWorld, bsdf) ==
             false)
             return path;
+        // ScatterReferenceSubsurface (reference_path.cpp): a front-facing positive-distance skin hit scatters below its
+        // surface to an exit point of its region with probability SUBSURFACE_EVENT_PROBABILITY, which then lights and
+        // continues the path at this depth; otherwise its surface lobes keep only the zero-distance channels' diffuse.
+        float3 subsurfaceDistanceWorld = GetSubsurfaceDistanceWorld(instance);
+        if (isBackFace == false && any(subsurfaceDistanceWorld > 0) == true)
+        {
+            uint subsurfaceDimension =
+                LUDUS_REFERENCE_SUBSURFACE_FIRST_DIMENSION + LUDUS_REFERENCE_SUBSURFACE_DIMENSIONS * depth;
+            if (RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_EVENT_SLOT) >=
+                SUBSURFACE_EVENT_PROBABILITY)
+            {
+                throughput /= 1 - SUBSURFACE_EVENT_PROBABILITY;
+                bsdf.BaseColor = float3(subsurfaceDistanceWorld.x > 0 ? 0 : bsdf.BaseColor.x,
+                                        subsurfaceDistanceWorld.y > 0 ? 0 : bsdf.BaseColor.y,
+                                        subsurfaceDistanceWorld.z > 0 ? 0 : bsdf.BaseColor.z);
+            }
+            else
+            {
+                throughput /= SUBSURFACE_EVENT_PROBABILITY;
+                float4 drawsA =
+                    float4(RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_AXIS_SLOT),
+                           RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_CHANNEL_SLOT),
+                           RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_COMPONENT_SLOT),
+                           RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_RADIUS_SLOT));
+                float2 drawsB =
+                    float2(RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_ANGLE_SLOT),
+                           RandomValue(pixel, sample, subsurfaceDimension + LUDUS_REFERENCE_SUBSURFACE_HIT_SLOT));
+                SubsurfaceExit subsurfaceExit = SampleSubsurfaceExit(triangle,
+                                                                     positionWorld,
+                                                                     scatteringNormalWorld,
+                                                                     subsurfaceDistanceWorld,
+                                                                     bsdf.BaseColor,
+                                                                     drawsA,
+                                                                     drawsB);
+                if (subsurfaceExit.Outcome == SUBSURFACE_CAPACITY_EXCEEDED)
+                {
+                    path.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
+                    MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_TRAVERSAL_CAPACITY_EXCEEDED);
+                    return path;
+                }
+                if (subsurfaceExit.Outcome == SUBSURFACE_INVALID)
+                {
+                    MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_INVALID_BSDF_SAMPLE);
+                    return path;
+                }
+                if (subsurfaceExit.Outcome == SUBSURFACE_NULL)
+                {
+                    path.Status |= LUDUS_REFERENCE_NULL_FLAG;
+                    if (HasValidTransport(path) == false)
+                        MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RADIANCE);
+                    return path;
+                }
+                throughput *= subsurfaceExit.Weight;
+                if (IsValidContribution(throughput) == false)
+                {
+                    MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_INVALID_THROUGHPUT);
+                    return path;
+                }
+                float3 entryViewWorld = viewWorld;
+                float3 entryNormalWorld = scatteringNormalWorld;
+                triangle = subsurfaceExit.Triangle;
+                positionWorld = subsurfaceExit.PositionWorld;
+                geometricNormalWorld = GetOrientedGeometricNormalWorld(triangle,
+                                                                       subsurfaceExit.Barycentric.x,
+                                                                       subsurfaceExit.Barycentric.y);
+                scatteringNormalWorld = geometricNormalWorld;
+                if (TryPrepareSurface(path,
+                                      depth,
+                                      triangle,
+                                      subsurfaceExit.Barycentric.x,
+                                      subsurfaceExit.Barycentric.y,
+                                      geometricNormalWorld,
+                                      false,
+                                      normalWorld,
+                                      bsdf) == false)
+                    return path;
+                // The white Lambertian lobe ignores the view; its own normal keeps the lobe's view test satisfied.
+                viewWorld = normalWorld;
+                bsdf.Model = MaterialModel::Diffuse;
+                bsdf.BaseColor = 1;
+                bsdf.Metallic = 0;
+                bsdf.SubsurfaceViewWorld =
+                    TransportSubsurfaceView(entryViewWorld, entryNormalWorld, geometricNormalWorld);
+            }
+        }
         bool isSpecular = IsDielectricModel(bsdf.Model);
         ReferenceReceiverFrame frame = previousFrame;
         TargetTotal targetTotal = MakeTargetTotal();

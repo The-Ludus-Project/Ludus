@@ -219,13 +219,20 @@ float32 SumChannels(math::Vector3 value) noexcept
 {
     return value.X + value.Y + value.Z;
 }
+/// The light above the receiver: a point light, or a directional light shining down the axis from beyond the scene.
+enum class WaveSceneLight : uint8
+{
+    Point,
+    Directional,
+};
 void CaptureSceneWavePass(const WaveDevice& device,
                           uint32 screen,
                           const renderer::SceneShaderMaterial* materialOrNull,
                           uint32 pass,
                           Array<math::Vector3>& outPixels,
                           uint32 width = EXTENT,
-                          uint32 height = EXTENT)
+                          uint32 height = EXTENT,
+                          WaveSceneLight light = WaveSceneLight::Point)
 {
     const StaticArray<math::Vector3, QUAD_VERTICES> receiverWorld{{{-1, -1, 1}, {1, -1, 1}, {-1, 1, 1}, {1, 1, 1}}};
     const float32 screenRightWorld = screen == 1 ? 1.0F : 0.0F;
@@ -253,6 +260,12 @@ void CaptureSceneWavePass(const WaveDevice& device,
     source.Position = {0, 0, 3};
     source.Range = 10;
     source.Intensity = 10;
+    if (light == WaveSceneLight::Directional)
+    {
+        source.Kind = renderer::LightKind::Directional;
+        source.Direction = {0, 0, -1};
+        source.Intensity = 1;
+    }
     renderer::SceneShaderInputs inputs;
     inputs.Lights = {&source, 1};
     const uint32 materialIndex = 0;
@@ -279,7 +292,8 @@ void CaptureSceneWavePass(const WaveDevice& device,
 void RunSceneWaveGraph(uint32 screen,
                        const renderer::SceneShaderMaterial* materialOrNull,
                        ExportedPixels* outGeometricOrNull = nullptr,
-                       WaveConnection connection = WaveConnection::AngularSpectrum)
+                       WaveConnection connection = WaveConnection::AngularSpectrum,
+                       WaveSceneLight light = WaveSceneLight::Point)
 {
     WaveDevice device;
     CreateWaveDevice(device, connection);
@@ -291,7 +305,7 @@ void RunSceneWaveGraph(uint32 screen,
             continue;
         }
         Array<math::Vector3> pixels;
-        CaptureSceneWavePass(device, screen, materialOrNull, pass, pixels);
+        CaptureSceneWavePass(device, screen, materialOrNull, pass, pixels, EXTENT, EXTENT, light);
         for (usize index = 0; index < pixels.GetSize(); ++index)
         {
             if (outGeometricOrNull != nullptr)
@@ -503,16 +517,18 @@ namespace
 {
 /// Run the open beam, the full screen and the half screen through a template cooked with an edge connection, then
 /// check the half screen's shadow-boundary powers.
-void CheckEdgeConnectionGraph(WaveConnection connection)
+void CheckEdgeConnectionGraph(WaveConnection connection, WaveSceneLight light = WaveSceneLight::Point)
 {
     for (uint32 screen = 0; screen <= 2; ++screen)
     {
         CAPTURE(screen);
-        RunSceneWaveGraph(screen, nullptr, nullptr, connection);
+        RunSceneWaveGraph(screen, nullptr, nullptr, connection, light);
     }
     // The half screen's straight edge at x = 0 lies midway between the light at z = 3 and the receiver at z = 1.
     // Every receiver pixel is within 0.14 Fresnel units of the shadow boundary, where Fresnel knife-edge diffraction
     // gives between 0.19 and 0.25 of the unobstructed power on the shadowed side and 0.25 to 0.32 on the lit side.
+    // A directional light's plane wave sees the edge 1 m above the receiver: within 0.23 Fresnel units at 780 nm,
+    // where the bounds below still hold.
     constexpr uint32 TRANSMISSION_PASS = 3;
     constexpr float32 BOUNDARY_POWER = 0.25F;
     constexpr float32 SHADOW_MINIMUM_POWER = 0.15F;
@@ -520,7 +536,7 @@ void CheckEdgeConnectionGraph(WaveConnection connection)
     WaveDevice device;
     CreateWaveDevice(device, connection);
     Array<math::Vector3> pixels;
-    CaptureSceneWavePass(device, 2, nullptr, TRANSMISSION_PASS, pixels);
+    CaptureSceneWavePass(device, 2, nullptr, TRANSMISSION_PASS, pixels, EXTENT, EXTENT, light);
     for (usize index = 0; index < pixels.GetSize(); ++index)
     {
         CAPTURE(index, pixels[index].X);
@@ -548,6 +564,28 @@ TEST_CASE("Scene wave graph with Fraunhofer edge diffraction lights, blocks and 
           "[renderer][gpu][wave-tracing][wave-fraunhofer][graph]")
 {
     CheckEdgeConnectionGraph(WaveConnection::FraunhoferEdgeDiffraction);
+}
+
+TEST_CASE("Scene wave graph lights, blocks and diffracts a directional light from the current World",
+          "[renderer][gpu][wave-tracing][wave-distant][graph]")
+{
+    // Directional lights connect from their virtual source plane beyond the scene; the classical export still
+    // shadow-tests them. The lattice's coverage samples quantize the edge to half a lattice cell, about 1e-4 m at
+    // 550 nm, wider than this receiver's whole pixel span, so only the edge operators are held to knife-edge powers.
+    for (uint32 screen = 0; screen <= 2; ++screen)
+    {
+        CAPTURE(screen);
+        RunSceneWaveGraph(screen, nullptr, nullptr, WaveConnection::AngularSpectrum, WaveSceneLight::Directional);
+    }
+}
+
+TEST_CASE("Scene wave graph diffracts a directional light's plane wave past a half screen",
+          "[renderer][gpu][wave-tracing][wave-distant][graph]")
+{
+    const WaveConnection connection =
+        GENERATE(WaveConnection::UtdEdgeDiffraction, WaveConnection::FraunhoferEdgeDiffraction);
+    CAPTURE(static_cast<uint32>(connection));
+    CheckEdgeConnectionGraph(connection, WaveSceneLight::Directional);
 }
 
 namespace

@@ -91,6 +91,40 @@ void EvaluateWaveSceneQueryFixture(uint index)
         Results[destination + 1] = uint4(0);
         return;
     }
+    if (Cases[0].w == LUDUS_WAVE_PARITY_DISTANT_TAG)
+    {
+        uint4 settings = Cases[LUDUS_WAVE_PARITY_CHAIN_RECORD];
+        float3 receiverWorld = asfloat(Cases[base]).xyz;
+        float3 towardLightWorld = asfloat(Cases[base + 1]).xyz;
+        float2 field = float2(0);
+        WaveQuery status;
+        if (settings.z != 0)
+        {
+            // A camera ray from the receiver reflects at a mirror event and escapes towards the light.
+            WaveRelay relay = BeginWaveRelay(receiverWorld);
+            AppendWaveRelayEvent(relay, false, 1.5, false, true, asfloat(Cases[base + 2]).xyz);
+            bool isAdmitted;
+            status = EvaluateDistantWaveRelay((SceneContext)0,
+                                              relay,
+                                              towardLightWorld,
+                                              asfloat(settings.x),
+                                              WaveConnectionOperator(settings.y),
+                                              isAdmitted,
+                                              field);
+            if (isAdmitted == false)
+                status = WaveQuery::Invalid;
+        }
+        else
+            status = EvaluateDistantWaveConnection((SceneContext)0,
+                                                   receiverWorld,
+                                                   towardLightWorld,
+                                                   asfloat(settings.x),
+                                                   WaveConnectionOperator(settings.y),
+                                                   field);
+        Results[destination] = uint4(asuint(field), asuint(dot(field, field)), uint(status));
+        Results[destination + 1] = uint4(0);
+        return;
+    }
     EllipticalCone cone;
     cone.OriginWorld = asfloat(Cases[base]).xyz;
     cone.RadiusWorld = asfloat(Cases[base]).w;

@@ -4,7 +4,7 @@
 // renderer_reference.slang. The packed scene and Parameters block reuse the GPU
 // preview layout (renderer_gpu_preview_layout.h); strides count 16-byte words.
 // Update the kernel version when changing anything below.
-#define LUDUS_REFERENCE_KERNEL_VERSION 15
+#define LUDUS_REFERENCE_KERNEL_VERSION 16
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
 #define LUDUS_REFERENCE_SCENE_BINDING 1
@@ -75,6 +75,47 @@
 #define LUDUS_REFERENCE_LIGHT_VERTEX_DIRECTION_SECOND_SLOT 5
 // The side of a two-sided emitter that the light ray leaves.
 #define LUDUS_REFERENCE_LIGHT_VERTEX_SIDE_SLOT 6
+
+// Subsurface scattering of positive-distance Skin materials (renderer-systems.md, "Reference skin subsurface
+// scattering"). The skin vertex at `depth` draws its subsurface event from the SUBSURFACE_DIMENSIONS dimensions at
+// SUBSURFACE_FIRST + SUBSURFACE_DIMENSIONS * depth, after every light-vertex dimension, in the order of the
+// SUBSURFACE_*_SLOT offsets below; slot 7 is reserved. Captures without such a material draw none, so their addresses
+// and output are unchanged.
+#define LUDUS_REFERENCE_SUBSURFACE_FIRST_DIMENSION                                                                     \
+    (LUDUS_REFERENCE_LIGHT_VERTEX_FIRST_DIMENSION + LUDUS_REFERENCE_LIGHT_VERTEX_DIMENSIONS * LUDUS_REFERENCE_MAX_DEPTH)
+#define LUDUS_REFERENCE_SUBSURFACE_DIMENSIONS 8
+#define LUDUS_REFERENCE_SUBSURFACE_EVENT_SLOT 0
+#define LUDUS_REFERENCE_SUBSURFACE_AXIS_SLOT 1
+#define LUDUS_REFERENCE_SUBSURFACE_CHANNEL_SLOT 2
+#define LUDUS_REFERENCE_SUBSURFACE_COMPONENT_SLOT 3
+#define LUDUS_REFERENCE_SUBSURFACE_RADIUS_SLOT 4
+#define LUDUS_REFERENCE_SUBSURFACE_ANGLE_SLOT 5
+#define LUDUS_REFERENCE_SUBSURFACE_HIT_SLOT 6
+// Probability that a skin vertex scatters below its surface; the remainder takes the surface lobes.
+#define LUDUS_REFERENCE_SUBSURFACE_EVENT_PROBABILITY 0.5
+// Probabilities of probing along the entry frame's normal and along each of its two tangents.
+#define LUDUS_REFERENCE_SUBSURFACE_NORMAL_AXIS_PROBABILITY 0.5
+#define LUDUS_REFERENCE_SUBSURFACE_TANGENT_AXIS_PROBABILITY 0.25
+// Each channel's profile is truncated at RADIUS_SCALE scattering distances and renormalized. Within that radius the
+// near and far exponential components of the normalized diffusion profile keep 1 - exp(-RADIUS_SCALE) and
+// 1 - exp(-RADIUS_SCALE / 3) of their energy (the CAPTURED constants), so the profile keeps
+// NEAR_WEIGHT * NEAR_CAPTURED + (1 - NEAR_WEIGHT) * FAR_CAPTURED = 0.99905 of its own.
+#define LUDUS_REFERENCE_SUBSURFACE_RADIUS_SCALE 20
+#define LUDUS_REFERENCE_SUBSURFACE_NEAR_CAPTURED 0.99999999793885
+#define LUDUS_REFERENCE_SUBSURFACE_FAR_CAPTURED 0.99872736620
+// Weight of the near component (rate 1 / d) in the normalized profile; the far component (rate 1 / 3d) has the rest.
+#define LUDUS_REFERENCE_SUBSURFACE_NEAR_WEIGHT 0.25
+// The exit lobe's Fresnel factor reads the entry view rotated into the exit's frame by the smallest rotation between
+// the two oriented geometric normals. Below this value of 1 + cos(angle between them), the normals count as opposed and
+// the rotation is a half turn about the entry frame's first tangent.
+#define LUDUS_REFERENCE_SUBSURFACE_OPPOSED_NORMAL_TOLERANCE 1e-4
+// Subsurface block after the packed scene words, at the one-based word offset in BoundsMinimumWorld.w (zero
+// without positive-distance skin): one word per instance holding its RGB scattering distance in world metres (zero
+// for any other material), then each triangle's region identity, four per word in triangle order. Triangles of one
+// region belong to one positive-distance skin instance and connect through bit-identical corner positions;
+// SUBSURFACE_NO_REGION marks every other triangle.
+#define LUDUS_REFERENCE_SUBSURFACE_REGIONS_PER_WORD 4
+#define LUDUS_REFERENCE_SUBSURFACE_NO_REGION 0xffffffff
 
 // Sampler version 2 bounce slots (docs/architecture/many-area-light-sampling-reference-review.md, "Random layout,
 // sampler version 2"). Slots 0-7 keep their version-1 meanings, with slots 1-2 also holding the diffuse

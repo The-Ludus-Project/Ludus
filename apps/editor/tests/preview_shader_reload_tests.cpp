@@ -840,17 +840,18 @@ TEST_CASE("Live shaders rebuild through ludus-shader-worker and swap into the vi
     INFO("Replaced stages: " << DescribeReplacedStages(preview.GetShaders()).toStdString());
     CHECK(reload->GetStatusText().startsWith(QStringLiteral("Live shaders on")) == true);
     CHECK(preview.GetShaders().HasArtifacts() == false);
-    const QString lit = QDir(sources.RecipeDirectory).filePath(QStringLiteral("renderer_lit.lusl"));
+    // The lit recipes' body, which renderer_lit.lusl includes (#2498); edits there reach every lit program.
+    const QString lit = QDir(sources.RecipeDirectory).filePath(QStringLiteral("renderer_lit.luslh"));
     REQUIRE(reload->GetWatchedPaths().contains(lit) == true);
     const QByteArray original = tests::ReadText(lit);
 
     // Tint every lit surface red; the file watcher alone must notice the save.
     const QByteArray finalReturn =
-        "    return float32x4(min(max(result, float32x3(0)), float32x3(65504)) * alpha, alpha);";
+        "        return float32x4(min(max(result, float32x3(0)), float32x3(65504)) * alpha, alpha);";
     REQUIRE(original.contains(finalReturn) == true);
     QByteArray tinted = original;
     tinted.replace(finalReturn,
-                   "    result = result * float32x3(1, 0.25, 0.25) + float32x3(0.35, 0, 0);\n" + finalReturn);
+                   "        result = result * float32x3(1, 0.25, 0.25) + float32x3(0.35, 0, 0);\n" + finalReturn);
     tests::WriteText(lit, tinted);
     const bool hasTintSettled = QTest::qWaitFor(
         [&reload]() {
@@ -877,7 +878,7 @@ TEST_CASE("Live shaders rebuild through ludus-shader-worker and swap into the vi
 
     // A typo keeps the tinted shaders and shows the compiler's location in the overlay.
     QByteArray broken = tinted;
-    broken.replace(finalReturn, "    float32 typo = undefinedLiveShaderName;\n" + finalReturn);
+    broken.replace(finalReturn, "        float32 typo = undefinedLiveShaderName;\n" + finalReturn);
     tests::WriteText(lit, broken);
     REQUIRE(QTest::qWaitFor([&reload]() { return reload->HasError() == true; }, remainingWorkerTime()) == true);
     CHECK(reload->GetState() == PreviewShaderReloadState::Failed);
@@ -899,7 +900,7 @@ TEST_CASE("Live shaders rebuild through ludus-shader-worker and swap into the vi
     const QByteArray materialBufferEnd = "};\nConstantBuffer<Parameters> material;";
     REQUIRE(extended.contains(materialBufferEnd) == true);
     extended.replace(materialBufferEnd, "    float32x4 LiveExtraTint;\n" + materialBufferEnd);
-    extended.replace(finalReturn, "    result += material.LiveExtraTint.rgb * 1e-6;\n" + finalReturn);
+    extended.replace(finalReturn, "        result += material.LiveExtraTint.rgb * 1e-6;\n" + finalReturn);
     tests::WriteText(lit, extended);
     REQUIRE(QTest::qWaitFor([&reload]() { return reload->HasError() == true; }, remainingWorkerTime()) == true);
     CHECK(reload->GetState() == PreviewShaderReloadState::RestartRequired);

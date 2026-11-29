@@ -211,6 +211,42 @@
       "reason": "Manual G-buffer and view bindings and Slang libraries of the LUSL deferred resolve (L5d wave 2): renderer_mesh_lights.slang and renderer_atmosphere_surface.slang read the resolve's bindings as Slang globals, and the render-graph deferred program binds the fixed deferred_binding_slots.inc slots, which LUSL bindings, numbered in declaration order, cannot express until those libraries are ported"
     },
     {
+      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_image.slang",
+      "reason": "Differential oracle of the LUSL recipe renderer_gpu_preview_image (renderer_gpu_preview_image.lusl, L5d wave 2): the renderer GPU suites draw its pass-through, Reinhard and PBR Neutral modes with both programs on one device and require identical pixels"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview.slang",
+      "reason": "GPU preview kernel (recipes renderer_gpu_preview and its variants), retained in L5d wave 2 and ported in wave 5 (issue 1739) with the scene shader API it depends on. LUSL cannot yet express it: scene_shader.slang, visibility_buffer.slang and the generated ray wrappers write its 10 mutable top-level statics, which LUSL rejects (LUSL0524); it owns the native ray traversal, and LUSL has no RayQuery type; and render_graph_ray.py includes it in every ray wrapper after defining the wrapper's macros and supplies its forward-declared TraceCustomWorld, InterpolateTriangle and EvaluateGraphRay"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_group32.slang",
+      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: a 32x1 transport workgroup experiment. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_group64.slang",
+      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: a 64x1 transport workgroup experiment. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_group128.slang",
+      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: a 128x1 transport workgroup experiment. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_group8x8.slang",
+      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: an 8x8 transport workgroup experiment. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_hit_cached.slang",
+      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: the opt-in per-hit material address and UV caching experiment. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_software.slang",
+      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: the explicit GPU triangle traversal recipe renderer_gpu_preview_software. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_visibility_full.slang",
+      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: the full-hit shadow visibility diagnostic baseline. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
+    },
+    {
       "path": "scripts/python/fixtures",
       "reason": "Legacy-format render-graph template fixtures that the template update and capture warmup tests read"
     },

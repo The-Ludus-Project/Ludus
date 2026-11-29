@@ -898,6 +898,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
     src/world_document.cpp
+    src/internal/world_coverage.h
+    src/world_coverage.cpp
     src/world_probe_volume.cpp
     src/world_terrain.cpp
     src/world_terrain_editing.cpp
@@ -1417,6 +1419,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/playable_world_tests.cpp
         tests/world_workspace_tests.cpp
         tests/world_terrain_tests.cpp
+        tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
         tests/world_aperture_tests.cpp
         tests/world_absorbing_medium_tests.cpp
@@ -1831,8 +1834,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "[reference-compute][oracle-parity]" --durations yes)
         add_test(NAME ludus_editor_reference_sample_presets COMMAND ludus_editor_tests
             "[reference-compute][sample-presets]" --durations yes)
+        add_test(NAME ludus_editor_reference_project_provider COMMAND ludus_editor_tests
+            "[reference-compute][project-provider]" --durations yes)
         set_tests_properties(ludus_editor_reference_emissive_patches ludus_editor_reference_oracle_parity
-            ludus_editor_reference_sample_presets
+            ludus_editor_reference_sample_presets ludus_editor_reference_project_provider
             PROPERTIES LABELS "unit;editor;gpu" TIMEOUT "${editor_reference_case_timeout}" SKIP_RETURN_CODE 4
             ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
     endif()

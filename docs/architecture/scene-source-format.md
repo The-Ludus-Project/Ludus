@@ -433,10 +433,12 @@ v14 `Skin` record. An imported material becomes skin per World slot with
 The clustered deferred profile, which the engine's default render graph uses,
 spreads skin's diffuse lighting over the distance with a screen-space filter
 ([raster skin diffusion](renderer-systems.md#raster-skin-diffusion)). Other
-raster profiles show skin as its metallic-roughness surface. Reference captures
-shade the surface reflection only, without subsurface transport, until
-[reference skin #1373](https://github.com/The-Ludus-Project/Ludus/issues/1373)
-adds it. See [hair and skin rendering](renderer-systems.md#hair-and-skin-rendering).
+raster profiles show skin as its metallic-roughness surface. The CPU oracle and
+GPU-compute reference tracers carry light from each entry point to exit points
+of the same connected skin surface by the normalized diffusion profile
+([reference skin subsurface scattering](renderer-systems.md#reference-skin-subsurface-scattering));
+GPU previews and render-graph ray passes shade its surface reflection only. See
+[hair and skin rendering](renderer-systems.md#hair-and-skin-rendering).
 
 ### Medium interface
 

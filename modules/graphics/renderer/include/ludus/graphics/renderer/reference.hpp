@@ -40,7 +40,9 @@ enum class ReferenceMaterialProfile : ludus::foundation::uint8
     /// of the deficit 1 - E(view) within each GGX proposal; sampling keeps three fixed dimensions.
     MultipleScatteringGgx,
 };
-/// Field operator of an optical reference capture's finite light connections (positive OpticalWavelengthWorld).
+/// Field operator of an optical reference capture's light connections (positive OpticalWavelengthWorld). Finite lights
+/// connect over their light-to-receiver length; directional lights and the environment connect from a virtual source
+/// plane beyond the scene, as render-graph-authoring.md declares in "Distant and environment emission".
 /// Both operators are scalar and estimate the integral that render-graph-authoring.md declares for them, in
 /// "Trace scene optical connections"; the CPU oracle and GPU compute traversals implement both.
 enum class ReferenceOpticalConnection : ludus::foundation::uint8
@@ -368,6 +370,9 @@ struct ReferenceCaptureDescription final
     bool CenterRays = false;
     /// Direct-light next-event estimator. Recorded in the integral key: changing it
     /// replaces the job and resets accumulation. Values outside the enumeration are rejected.
+    /// A snapshot with a positive-distance Skin material, whose subsurface transport CpuOracle and
+    /// GpuCompute evaluate, admits only UniformArea and SeparateDirectional; the resampled estimators
+    /// report Unsupported (renderer-systems.md, "Reference skin subsurface scattering").
     ReferenceLightSampling LightSampling = ReferenceLightSampling::UniformArea;
     /// Reflection integral of GGX lobes, applied by every traversal. Recorded in the integral key: changing it replaces
     /// the job and resets accumulation. Values outside the enumeration are rejected.
@@ -387,25 +392,28 @@ struct ReferenceCaptureDescription final
     /// InvalidDescription.
     ReferenceOpticalPathSampling OpticalPathSampling = ReferenceOpticalPathSampling::CameraSubpaths;
     /// Zero retains geometric reference transport. Positive metres enable scalar paraxial Gaussian-mode
-    /// coupling on finite light connections, including coherent diffraction by successive scene regions.
+    /// coupling on light connections, including coherent diffraction by successive scene regions. Directional lights
+    /// and the environment connect as one spatially coherent beam per direction from a plane beyond the scene's
+    /// bounding sphere, with its waist at the receiver; the UTD operator takes that source's plane wave.
     /// The positive range starts at one nanometre; smaller values reject before capture preparation.
     /// Rough surface scattering stays classical and unpolarized, in RGB or, with OpticalSpectrum Visible, in uplifted
     /// spectra at each path's wavelength. Uses next-event estimation alone for light endpoints
     /// reached from rough vertices: continuation emission/environment after them is omitted, avoiding double counting
     /// with optical visibility. Emission reached through glass (smooth dielectric reflection and transmission, which
-    /// no light sample reaches) keeps full weight; its connection is relayed coherently back through the glass events
-    /// to the last rough vertex or the camera. Requires UniformArea and CpuOracle/GpuCompute; NativeQueries rejects
-    /// this profile, and GpuCompute reports Unsupported unless EnableReferenceRendering received the
-    /// `renderer_reference_optical` kernel. Lattice, projection and range limits are documented in
-    /// render-graph-authoring.md, "Wave tracing". Changing wavelength resets accumulation. Nonfinite/negative values
-    /// are rejected. No silent fallback.
+    /// no light sample reaches) keeps full weight; its connection, or the environment's distant connection, is relayed
+    /// coherently back through the glass events to the last rough vertex or the camera. Requires UniformArea and
+    /// CpuOracle/GpuCompute; NativeQueries rejects this profile, and GpuCompute reports Unsupported unless
+    /// EnableReferenceRendering received the `renderer_reference_optical` kernel. Lattice, projection and range limits
+    /// are documented in render-graph-authoring.md, "Wave tracing". Changing wavelength resets accumulation.
+    /// Nonfinite/negative values are rejected. No silent fallback.
     foundation::float32 OpticalWavelengthWorld = 0;
     /// Optional borrowed bounded absorbing medium, validated and copied during Begin/Update; null is
     /// vacuum and keeps every existing capture bit for bit. The medium joins the integral key:
     /// changing its corners or absorption replaces the job. CpuOracle and GpuCompute only:
     /// NativeQueries, GPU preview and positive OpticalWavelengthWorld report Unsupported, so an
     /// application selects one of the two supported traversals explicitly. Invalid boundaries and
-    /// coefficients report InvalidDescription.
+    /// coefficients report InvalidDescription. A snapshot with a positive-distance Skin material
+    /// reports Unsupported with a medium, a positive OpticalWavelengthWorld or NativeQueries.
     const ReferenceMediumDescription* MediumOrNull = nullptr;
     /// Optional World atmosphere for camera rays that miss geometry. Begin/Update resolve and copy
     /// its celestial boundary at CameraPosition when the observer is inside the atmosphere shell.

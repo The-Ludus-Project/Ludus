@@ -126,6 +126,14 @@ extern slang "renderer_reference_bindings.slang"
         float32 DiffuseIntegral;
         float32 SpecularIntegral;
     };
+    struct SubsurfaceExit
+    {
+        uint32 Outcome;
+        uint32 Triangle;
+        float32x2 Barycentric;
+        float32x3 PositionWorld;
+        float32x3 Weight;
+    };
     struct SurfaceParameters
     {
         float32x3 NormalTangent;
@@ -142,6 +150,10 @@ extern slang "renderer_reference_bindings.slang"
     static const uint32 REFERENCE_DIFFUSE_TECHNIQUE;
     static const float32 REFERENCE_LIGHT_TECHNIQUE_VISIBILITY;
     static const uint32 REFERENCE_SPECULAR_TECHNIQUE;
+    static const uint32 SUBSURFACE_CAPACITY_EXCEEDED;
+    static const uint32 SUBSURFACE_EXIT;
+    static const uint32 SUBSURFACE_INVALID;
+    static const uint32 SUBSURFACE_NULL;
     bool AttenuateMediumSegment(in float32x3 originWorld,
                                 in float32x3 directionWorld,
                                 in float32 lengthWorld,
@@ -160,6 +172,7 @@ extern slang "renderer_reference_bindings.slang"
                                                     in float32x2 densities,
                                                     in float32 visibility);
     float32 ComputeReferenceLuminance(in float32x3 value);
+    float32 ComputeSubsurfaceTransmission(in float32x3 entryViewWorld, in float32x3 lightWorld);
     float32x3 ConvertSpectralRadiance(in float32 spectralRadiance, in float32 wavelengthNanometers);
     SurfaceParameters DecodeSurfaceParameters(in float32x4 texel,
                                               in float32 metallic,
@@ -198,6 +211,7 @@ extern slang "renderer_reference_bindings.slang"
                                                   in uint32 candidateCount);
     float32x3 EvaluateSolarLimb(in float32 chord, in float32 chordRadius);
     float32 EvaluateUpliftedSpectrum(in float32x3 linearRgb, in float32 wavelengthNanometers);
+    float32x3 GetSubsurfaceDistanceWorld(in uint32 instance);
     bool HasReservoirSelection(in WeightedReservoir reservoir);
     bool HasRoughConductorLobe(in MaterialModel model);
     bool IsCoatedModel(in MaterialModel model);
@@ -234,8 +248,18 @@ extern slang "renderer_reference_bindings.slang"
                                          in float32x3 normalWorld,
                                          in float32x3 viewWorld,
                                          in float32x3 samples);
+    SubsurfaceExit SampleSubsurfaceExit(in uint32 entryTriangle,
+                                        in float32x3 entryWorld,
+                                        in float32x3 entryNormalWorld,
+                                        in float32x3 distanceWorld,
+                                        in float32x3 albedo,
+                                        in float32x4 randomsA,
+                                        in float32x2 randomsB);
     BvhHit TraceBvh(in BvhRay ray, in bool isVisibility, in uint32x2 excludedTriangles);
     float32x3 TransformReferenceTangentToWorld(in ReferenceReceiverFrame frame, in float32x3 vectorTangent);
+    float32x3 TransportSubsurfaceView(in float32x3 entryViewWorld,
+                                      in float32x3 entryNormalWorld,
+                                      in float32x3 exitNormalWorld);
     bool TryAddReservoirCandidate(inout WeightedReservoir inoutReservoir,
                                   in float32 weight,
                                   in float32 ticket,
