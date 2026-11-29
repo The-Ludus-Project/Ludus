@@ -898,6 +898,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
     src/world_document.cpp
+    src/internal/world_coverage.h
+    src/world_coverage.cpp
     src/world_probe_volume.cpp
     src/world_terrain.cpp
     src/world_terrain_editing.cpp
@@ -1417,6 +1419,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/playable_world_tests.cpp
         tests/world_workspace_tests.cpp
         tests/world_terrain_tests.cpp
+        tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
         tests/world_aperture_tests.cpp
         tests/world_absorbing_medium_tests.cpp

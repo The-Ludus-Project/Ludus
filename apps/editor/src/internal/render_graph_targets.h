@@ -1,5 +1,7 @@
 #pragma once
 
+#include "internal/world_coverage.h"
+
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -49,6 +51,15 @@ struct RenderGraphTarget final
     QStringList Uses;       ///< Human-readable uses, in execution order.
 };
 
+/// One per-draw uniform field of a generation, in the names sidecar's logical value order.
+struct RenderGraphUniformField final
+{
+    QString Schema;                     ///< Uniform schema ID, for example "Mask".
+    QString Id;                         ///< Field ID within its schema, for example "Threshold".
+    foundation::uint32 ValueOffset = 0; ///< First logical float32 value of the field in RenderGraphItem::Uniforms.
+    foundation::uint32 Components = 0;  ///< Values the field occupies: 1 (Float32) to 4 (Float4).
+};
+
 /// Every texture of one generation, with operation and camera names when known.
 struct RenderGraphTargetCatalogue final
 {
@@ -62,10 +73,28 @@ struct RenderGraphTargetCatalogue final
     bool HasExactRuntimeNames = false;
     /// Why the names sidecar was not used; empty when HasNames or when none was found.
     QString NamesProblem;
+    /// Logical float32 values each drawn item of this generation supplies; zero when its techniques read none.
+    foundation::uint32 UniformValueCount = 0;
+    /// The sidecar's uniform fields; they tile [0, UniformValueCount) exactly when HasUniformNames.
+    QVector<RenderGraphUniformField> UniformFields;
+    /// True when UniformValueCount is zero or the admitted sidecar names every per-draw value.
+    bool HasUniformNames = false;
 
     /// Index into Targets of a resource name; -1 when absent.
     [[nodiscard]] qsizetype Find(const QString& name) const noexcept;
 };
+
+/// Fill one item's per-draw uniform values by field name from its World coverage.
+/// A value named "Field" matches a field ID that is unique across the generation's schemas; "Schema.Field" matches
+/// exactly. Values the generation does not read are ignored, so one World can serve several graphs.
+/// @param outValues Exactly catalogue.UniformValueCount values on success (empty when the count is zero);
+/// unchanged on failure.
+/// @param outMissing On failure, "Schema.Field" of each field the coverage gives no value for, or gives a value with
+/// the wrong number of components; empty when the generation's sidecar names no uniforms (see HasUniformNames).
+[[nodiscard]] bool PackRenderGraphUniforms(const RenderGraphTargetCatalogue& catalogue,
+                                           const WorldCoverage& coverage,
+                                           QVector<foundation::float32>& outValues,
+                                           QStringList& outMissing);
 
 /// Path of the names sidecar the cooker writes beside a runtime package.
 [[nodiscard]] QString GetTargetNamesPath(const QString& runtimePackagePath);

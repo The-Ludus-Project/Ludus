@@ -1,5 +1,7 @@
 #pragma once
 
+#include "internal/world_coverage.h"
+
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
@@ -103,6 +105,8 @@ struct PreviewObject final
     foundation::int32 Surface = -1;
     foundation::math::Affine3 Transform;
     foundation::math::Vector4 Tint{1, 1, 1, 1};
+    /// Authored renderable coverage and per-draw uniform values; Opaque without values when not authored.
+    WorldCoverage Coverage;
 };
 struct PreviewCamera final
 {

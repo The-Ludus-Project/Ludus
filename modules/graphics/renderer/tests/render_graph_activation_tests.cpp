@@ -961,6 +961,55 @@ TEST_CASE("RG3 a host that fills uniforms by name admits generations with other 
     CHECK(fixture.Activation.GetReport().ActiveGeneration == 1);
 }
 
+TEST_CASE("RG3 a by-name host prepares a candidate with per-draw values while the drawing generation has none",
+          "[render-graph][activation]")
+{
+    ActivationFixture fixture;
+    fixture.ActivateFirst();
+    REQUIRE(fixture.Activation.AdmitNamedUniforms({fixture.Interface.GetData(), fixture.Interface.GetSize()}) ==
+            rhi::RasterStatus::Ready);
+    PackageOptions uniforms;
+    uniforms.Version = format::NAMED_UNIFORM_PACKAGE_VERSION;
+    uniforms.Generation = 2;
+    uniforms.Interface = OTHER_INTERFACE;
+    uniforms.HasUniforms = true;
+    REQUIRE(fixture.Activation.Stage(MakePackage(uniforms)) == rhi::RasterStatus::Ready);
+    REQUIRE(fixture.Activation.Poll() == rhi::RasterStatus::Ready);
+    StaticArray<float32, MATERIAL_VALUE_COUNT> values{{1, .5F, .25F, 2}};
+    StaticArray<renderer::RenderGraphItem, 1> candidateItems{{fixture.Items[0]}};
+    candidateItems[0].Uniforms = {values.GetData(), values.GetSize()};
+    renderer::RenderGraphReport report;
+    const auto update = [&](BorrowedView<const renderer::RenderGraphItem> candidate, uint64 revision) {
+        const renderer::RenderGraphGenerationItems items =
+        {
+            .Active = {fixture.Items.GetData(), fixture.Items.GetSize()},
+            .Candidate = candidate,
+        };
+        return fixture.Activation.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                         items,
+                                         {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                         revision,
+                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                         report);
+    };
+    // Tables that describe different instances are rejected before either generation sees them.
+    StaticArray<renderer::RenderGraphItem, 1> otherInstance{{candidateItems[0]}};
+    otherInstance[0].SourceId = fixture.Items[0].SourceId + 1;
+    CHECK(update({otherInstance.GetData(), otherInstance.GetSize()}, 2) == rhi::RasterStatus::InvalidDescription);
+    CHECK(update({}, 2) == rhi::RasterStatus::InvalidDescription);
+    CHECK(fixture.Activation.GetReport().Candidate == renderer::RenderGraphCandidateState::NeedsUpdate);
+    // Each generation receives the table packed for its own uniform schemas.
+    REQUIRE(update({candidateItems.GetData(), candidateItems.GetSize()}, 2) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Activation.GetReport().Candidate == renderer::RenderGraphCandidateState::Preparing);
+    rhi::reference::Completed = rhi::reference::Submitted;
+    REQUIRE(fixture.Activation.Poll() == rhi::RasterStatus::Ready);
+    CHECK(fixture.Activation.GetReport().ActiveGeneration == 2);
+    fixture.Render();
+    // Once it draws, the generation with per-draw values takes its own table as the drawing one.
+    fixture.Items[0].Uniforms = {values.GetData(), values.GetSize()};
+    CHECK(fixture.Update(report, 3) == rhi::RasterStatus::Ready);
+}
+
 TEST_CASE("RG3 activation waits for confirmed submission and retires the old generation", "[render-graph][activation]")
 {
     ActivationFixture fixture;

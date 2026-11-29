@@ -1691,6 +1691,119 @@ float32 GetInspectedDepth(const InspectedTexture& texture, uint32 x, uint32 y)
 }
 } // namespace
 
+TEST_CASE("World coverage fills per-draw values by uniform field name from the names sidecar",
+          "[editor][render-graph][coverage]")
+{
+    const QByteArray bytes = ReadFixture();
+    renderer::RenderGraphPackage package;
+    REQUIRE(package.Decode({reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())}) ==
+            renderer::RenderGraphPackageStatus::Ready);
+    // A plan that reads a Material tint and a Mask threshold, as a sidecar of that cook lists them.
+    renderer::RenderGraphPlan plan = package.GetPlan();
+    plan.Description.UniformValueCount = 4;
+    QJsonObject names = QJsonDocument::fromJson(ReadFixtureNames()).object();
+    const QJsonArray uniforms = QJsonDocument::fromJson(R"([
+        {"schema": "Material", "value_offset": 0,
+         "fields": [{"id": "tint", "type": "Float3", "value_offset": 0, "components": 3}]},
+        {"schema": "Mask", "value_offset": 3,
+         "fields": [{"id": "Threshold", "type": "Float32", "value_offset": 3, "components": 1}]}])")
+                                    .array();
+    names.insert(QStringLiteral("uniforms"), uniforms);
+    const RenderGraphTargetCatalogue catalogue =
+        MakeTargetCatalogue(plan, package.GetGenerationIdentity(), QJsonDocument(names).toJson());
+    REQUIRE(catalogue.HasNames == true);
+    REQUIRE(catalogue.HasUniformNames == true);
+    CHECK(catalogue.UniformValueCount == 4);
+    REQUIRE(catalogue.UniformFields.size() == 2);
+    CHECK(catalogue.UniformFields[1].Schema == QStringLiteral("Mask"));
+    CHECK(catalogue.UniformFields[1].ValueOffset == 3);
+
+    WorldCoverage coverage;
+    coverage.Mode = WorldCoverageMode::Masked;
+    coverage.Values = {{ .Name = QStringLiteral("Threshold"), .Components = {.5F} },
+                       { .Name = QStringLiteral("Material.tint"), .Components = {1, 2, 3} },
+                       { .Name = QStringLiteral("Unread"), .Components = {9} }};
+    QVector<float32> values;
+    QStringList missing;
+    // A bare field ID and a qualified one both match; values the graph does not read are ignored.
+    REQUIRE(PackRenderGraphUniforms(catalogue, coverage, values, missing) == true);
+    CHECK(values == QVector<float32>{1, 2, 3, .5F});
+    CHECK(missing.isEmpty() == true);
+
+    // A missing value or a wrong component count names the field and preserves the output.
+    WorldCoverage incomplete = coverage;
+    incomplete.Values[1].Components = {1, 2};
+    incomplete.Values.removeFirst();
+    CHECK(PackRenderGraphUniforms(catalogue, incomplete, values, missing) == false);
+    CHECK(missing == QStringList{QStringLiteral("Material.tint"), QStringLiteral("Mask.Threshold")});
+    CHECK(values == QVector<float32>{1, 2, 3, .5F});
+
+    // A field ID two schemas share matches only qualified.
+    RenderGraphTargetCatalogue shared = catalogue;
+    shared.UniformFields[0].Id = QStringLiteral("Threshold");
+    shared.UniformFields[0].Components = 1;
+    shared.UniformFields[1].ValueOffset = 1;
+    shared.UniformValueCount = 2;
+    WorldCoverage bare;
+    bare.Values = {{ .Name = QStringLiteral("Threshold"), .Components = {.5F} }};
+    CHECK(PackRenderGraphUniforms(shared, bare, values, missing) == false);
+    CHECK(missing == QStringList{QStringLiteral("Material.Threshold"), QStringLiteral("Mask.Threshold")});
+    bare.Values.append({ .Name = QStringLiteral("Material.Threshold"), .Components = {.25F} });
+    bare.Values[0].Name = QStringLiteral("Mask.Threshold");
+    REQUIRE(PackRenderGraphUniforms(shared, bare, values, missing) == true);
+    CHECK(values == QVector<float32>{.25F, .5F});
+
+    // A generation without per-draw values takes none; one whose sidecar does not name them cannot be filled.
+    const RenderGraphTargetCatalogue unbound =
+        MakeTargetCatalogue(package.GetPlan(), package.GetGenerationIdentity(), ReadFixtureNames());
+    CHECK(unbound.HasUniformNames == true);
+    REQUIRE(PackRenderGraphUniforms(unbound, coverage, values, missing) == true);
+    CHECK(values.isEmpty() == true);
+    names.remove(QStringLiteral("uniforms"));
+    const RenderGraphTargetCatalogue legacy =
+        MakeTargetCatalogue(plan, package.GetGenerationIdentity(), QJsonDocument(names).toJson());
+    CHECK(legacy.HasNames == true);
+    CHECK(legacy.HasUniformNames == false);
+    CHECK(PackRenderGraphUniforms(legacy, coverage, values, missing) == false);
+    CHECK(missing.isEmpty() == true);
+    // Fields that do not tile the plan's values are not admitted; the texture names still are.
+    QJsonArray gapped = uniforms;
+    QJsonObject mask = gapped[1].toObject();
+    QJsonArray maskFields = mask.value(QStringLiteral("fields")).toArray();
+    QJsonObject threshold = maskFields[0].toObject();
+    threshold.insert(QStringLiteral("value_offset"), 4);
+    maskFields[0] = threshold;
+    mask.insert(QStringLiteral("fields"), maskFields);
+    gapped[1] = mask;
+    names.insert(QStringLiteral("uniforms"), gapped);
+    const RenderGraphTargetCatalogue mismatched =
+        MakeTargetCatalogue(plan, package.GetGenerationIdentity(), QJsonDocument(names).toJson());
+    CHECK(mismatched.HasNames == true);
+    CHECK(mismatched.HasUniformNames == false);
+}
+
+TEST_CASE("RG3b masked World renderables extract as masked graph items", "[editor][render-graph][coverage]")
+{
+    RenderScene scene = MakeScene({1, 1, 1, 1});
+    PreviewObject masked = scene.Objects[0];
+    masked.Id = QStringLiteral("masked");
+    masked.Coverage.Mode = WorldCoverageMode::Masked;
+    masked.Coverage.Values = {{ .Name = QStringLiteral("Threshold"), .Components = {.5F} }};
+    scene.Objects.append(masked);
+    // Authored coverage is the contract even for a translucent tint.
+    masked.Tint = {1, 1, 1, .5F};
+    scene.Objects.append(masked);
+    RenderGraphExtraction extraction;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(scene, {}, 3, extraction, error) == true);
+    REQUIRE(extraction.Items.size() == 3);
+    CHECK(extraction.Items[0].Coverage == renderer::RenderGraphMaterial::Opaque);
+    CHECK(extraction.Items[1].Coverage == renderer::RenderGraphMaterial::Masked);
+    CHECK(extraction.Items[2].Coverage == renderer::RenderGraphMaterial::Masked);
+    // Values are packed per generation at submission, never into the shared extraction.
+    CHECK(extraction.Items[1].Uniforms.IsEmpty() == true);
+}
+
 TEST_CASE("Texture viewer names every generation texture and resolves canvas nodes", "[editor][texture-viewer]")
 {
     const QByteArray bytes = ReadFixture();

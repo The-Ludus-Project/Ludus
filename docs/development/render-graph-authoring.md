@@ -9046,6 +9046,11 @@ by-name host admits their uniforms. The host reads each field's value offset fro
 the `uniforms` list of the resource names file (see the
 [texture viewer's resource names](#texture-viewer)) and supplies exactly
 `UniformValueCount` values for every drawn item, as `RenderGraph::Update` requires.
+While a candidate prepares, the drawing generation and the candidate may read
+different fields. Pass a `RenderGraphGenerationItems` to `Update`, with each table
+packed for its own generation. Both tables list the same instances in the same
+order. The Editor fills them from World
+[renderable coverage](editor-workspace.md#masked-coverage-and-per-draw-values).
 
 Export consumers of the active generation must finish before a `Poll` that may
 activate, as before `Render`/`Reset`. The replaced graph's GPU uses retire through
