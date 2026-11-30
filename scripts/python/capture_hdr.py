@@ -77,11 +77,12 @@ def decode(data, *, keep_pixels=True):
         raise ValueError('Invalid optical wavelength/flag')
     if flags & 256 and (sampler != 1 or not flags & (1 | 64)):
         raise ValueError('Optical captures require UniformArea and CPU oracle or GPU compute')
-    # Flags 2048 and 4096 mark ReferenceOpticalConnection::UtdEdgeDiffraction and FraunhoferEdgeDiffraction,
-    # which only optical captures select, one at a time.
-    if flags & (2048 | 4096) and not flags & 256:
+    # Flags 2048, 4096 and 32768 mark ReferenceOpticalConnection::UtdEdgeDiffraction, FraunhoferEdgeDiffraction and
+    # UtdMultipleEdgeDiffraction, which only optical captures select, one at a time.
+    operators = flags & (2048 | 4096 | 32768)
+    if operators and not flags & 256:
         raise ValueError('Edge diffraction requires an optical capture')
-    if flags & 2048 and flags & 4096:
+    if operators & (operators - 1):
         raise ValueError('Only one optical connection operator may be selected')
     # Flag 8192 marks ReferenceOpticalSpectrum::Visible, which only optical captures select.
     if flags & 8192 and not flags & 256:

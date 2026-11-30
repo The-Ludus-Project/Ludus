@@ -17,12 +17,14 @@ extern slang "renderer_reference_optical_bindings.slang"
         Capacity = 2,
         PropagationCapacity = 3,
         EscapeCapacity = 4,
+        Unsupported = 5,
     };
     enum class WaveConnectionOperator : uint32
     {
         AngularSpectrum = 0,
         UtdEdgeDiffraction = 1,
         FraunhoferEdgeDiffraction = 2,
+        UtdMultipleEdgeDiffraction = 3,
     };
     struct SceneContext
     {
@@ -71,6 +73,13 @@ extern slang "renderer_reference_optical_bindings.slang"
                                                in float32 distanceWorld,
                                                in float32 wavelengthWorld,
                                                inout float32x2 inoutField);
+    WaveQuery EvaluateUtdMultipleEdgeConnectionToReceiver(in SceneContext scene,
+                                                          in float32x3 sourceWorld,
+                                                          in float32x3 receiverWorld,
+                                                          in float32x3 directionWorld,
+                                                          in float32 distanceWorld,
+                                                          in float32 wavelengthWorld,
+                                                          inout float32x2 inoutField);
     WaveQuery EvaluateDistantWaveConnection(in SceneContext scene,
                                             in float32x3 receiverWorld,
                                             in float32x3 towardLightWorld,

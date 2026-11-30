@@ -19,5 +19,6 @@
 @declare WaveQuery WaveConnectionOperator SceneContext
 @declare SampleWavelengthNanometers BeginWaveRelay AppendWaveRelayEvent EvaluateWaveRelay EvaluateDistantWaveRelay
 @declare EvaluateUtdConnectionToReceiver EvaluateFraunhoferConnectionToReceiver EvaluateWaveConnectionToReceiver
+@declare EvaluateUtdMultipleEdgeConnectionToReceiver
 @declare EvaluateDistantWaveConnection
 @end

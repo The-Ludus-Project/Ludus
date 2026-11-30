@@ -11,11 +11,12 @@ enum WaveConnectionOperator : uint
     AngularSpectrum = 0,
     UtdEdgeDiffraction = 1,
     FraunhoferEdgeDiffraction = 2,
+    UtdMultipleEdgeDiffraction = 3,
 };
 /// The shared edge-connection driver relayed through a chain: each leg is the virtual straight connection a paraxial
 /// observer in its medium sees (apparent-depth endpoints, wavelength in the medium) over the leg's own regions, and
-/// the legs combine by single diffraction. A one-leg chain is the straight edge connection. Failure preserves the
-/// output.
+/// the legs combine by single diffraction. UtdMultipleEdgeDiffraction also chains each leg's candidate edges. A one-leg
+/// chain is the straight edge connection. Failure preserves the output.
 [noinline] WaveQuery EvaluateWaveEdgeChain(SceneContext scene,
                                            WaveConnectionChain chain,
                                            float wavelengthWorld,
@@ -129,6 +130,13 @@ enum WaveConnectionOperator : uint
             cone.NearWorld = sourceEscapeWorld;
             cone.FarWorld = max(cone.NearWorld, legLengthWorld - receiverEscapeWorld);
             bool isLegComplete = false;
+            // Each leg chains only its own candidates; regions are counted from the leg's first.
+            bool isMultipleEdge = connectionOperator == WaveConnectionOperator::UtdMultipleEdgeDiffraction;
+            UtdChainCandidates candidates;
+            candidates.Count = 0;
+            candidates.CurrentRegion = 0;
+            candidates.RegionCount = 0;
+            candidates.LastRegion = 0;
             for (; interaction < LUDUS_WAVE_CONNECTION_REGIONS; ++interaction)
             {
                 if (cone.NearWorld >= cone.FarWorld)
@@ -153,9 +161,11 @@ enum WaveConnectionOperator : uint
                 if (connectionOperator == WaveConnectionOperator::FraunhoferEdgeDiffraction)
                     status = AddFraunhoferRegionFields(scene, connection, virtualRegion, legField);
                 else
-                    status = AddUtdRegionEdgeFields(scene, connection, virtualRegion, legField);
+                    status =
+                        AddUtdRegionEdgeFields(scene, connection, virtualRegion, isMultipleEdge, candidates, legField);
                 if (status != WaveQuery::Ready)
                     return status;
+                ++candidates.CurrentRegion;
                 float nextNearWorld = asfloat(asuint(region.Frustum.FarWorld) + 1);
                 cone.NearWorld = min(cone.FarWorld, nextNearWorld);
                 if (cone.FarWorld - cone.NearWorld > LUDUS_WAVE_CONNECTION_BALLISTIC_WAVELENGTHS * wavelengthWorld)
@@ -183,6 +193,12 @@ enum WaveConnectionOperator : uint
             if (isLegComplete == false)
                 return WaveQuery::PropagationCapacity;
             ++interaction;
+            if (isMultipleEdge == true)
+            {
+                status = AddUtdChainFields(scene, connection, candidates, legField);
+                if (status != WaveQuery::Ready)
+                    return status;
+            }
         }
         if (chain.LegCount == 1)
         {
@@ -209,6 +225,23 @@ WaveQuery EvaluateUtdConnectionToReceiver(SceneContext scene,
                                  MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
                                  wavelengthWorld,
                                  WaveConnectionOperator::UtdEdgeDiffraction,
+                                 inoutField);
+}
+/// The multiple-edge UTD connection: the single-edge fields plus the chains of two to LUDUS_WAVE_UTD_MAX_CHAIN_EDGES
+/// edges in successive regions (EvaluateUtdMultipleEdgeConnectionToReceiver in the CPU oracle). Too many candidate
+/// edges return Capacity; failure preserves the output.
+WaveQuery EvaluateUtdMultipleEdgeConnectionToReceiver(SceneContext scene,
+                                                      float3 sourceWorld,
+                                                      float3 receiverWorld,
+                                                      float3 directionWorld,
+                                                      float distanceWorld,
+                                                      float wavelengthWorld,
+                                                      inout float2 inoutField)
+{
+    return EvaluateWaveEdgeChain(scene,
+                                 MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
+                                 wavelengthWorld,
+                                 WaveConnectionOperator::UtdMultipleEdgeDiffraction,
                                  inoutField);
 }
 /// Ballistic field plus the coherent Fraunhofer boundary-diffraction waves of each region's projected obstacle,

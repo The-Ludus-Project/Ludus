@@ -94,7 +94,8 @@ void FailWaveConnection(inout RayQueryContext queries, WaveQuery status)
                        ? LUDUS_SCENE_FAILURE_WAVE_CAPACITY
                        : ((status == WaveQuery::PropagationCapacity || status == WaveQuery::EscapeCapacity)
                               ? LUDUS_SCENE_FAILURE_WAVE_PROPAGATION_CAPACITY
-                              : LUDUS_SCENE_FAILURE_WAVE_CONNECTION));
+                              : (status == WaveQuery::Unsupported ? LUDUS_SCENE_FAILURE_WAVE_OPERATOR_SETTINGS
+                                                                  : LUDUS_SCENE_FAILURE_WAVE_CONNECTION)));
 }
 /// The connection of WT_OPTICAL_CONNECTION's operator along `chain`. It calls the out-of-line operators directly with a
 /// constant operator: the shared EvaluateWaveChain dispatch, which takes the operator as an argument, adds about
@@ -114,6 +115,16 @@ EvaluateTemplateWaveChain(SceneContext scene, WaveConnectionChain chain, float w
                                      chain,
                                      wavelengthWorld,
                                      WaveConnectionOperator::FraunhoferEdgeDiffraction,
+                                     inoutField);
+    // Multiple-edge UTD with WT_BIDIRECTIONAL 1 would put the merged ray kernel's SPIR-V over the runtime package's
+    // 2 MiB artifact limit, so that combination is not compiled and reports LUDUS_SCENE_FAILURE_WAVE_OPERATOR_SETTINGS.
+    if (connection == WaveConnectionOperator::UtdMultipleEdgeDiffraction && WT_BIDIRECTIONAL == WAVE_BIDIRECTIONAL)
+        return WaveQuery::Unsupported;
+    if (connection == WaveConnectionOperator::UtdMultipleEdgeDiffraction)
+        return EvaluateWaveEdgeChain(scene,
+                                     chain,
+                                     wavelengthWorld,
+                                     WaveConnectionOperator::UtdMultipleEdgeDiffraction,
                                      inoutField);
     return EvaluateWaveChainConnection(scene, chain, wavelengthWorld, inoutField);
 }

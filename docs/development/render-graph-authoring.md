@@ -11625,8 +11625,9 @@ that connect to the camera subpaths ([bidirectional connections](#bidirectional-
 `WT_OPTICAL_CONNECTION` selects the connection
 operator: `0` (the default) propagates a Gaussian mode through an angular-spectrum
 lattice, `1` adds [UTD edge diffraction](#utd-edge-diffraction-connections) to the
-straight ray, and `2` adds
-[Fraunhofer edge diffraction](#fraunhofer-edge-diffraction-connections). Its CPU
+straight ray, `2` adds
+[Fraunhofer edge diffraction](#fraunhofer-edge-diffraction-connections), and `3`
+adds UTD diffraction by [several edges in a row](#multiple-edge-diffraction) to `1`. Its CPU
 oracle and GPU implementation estimate the same declared integral for each
 operator; transport, shading and accumulation execute on the GPU when GPU compute
 is selected.
@@ -11832,9 +11833,11 @@ connection:
   edge endpoints (corner diffraction) is omitted.
 - The incident ray `S` to `Q` and the diffracted ray `Q` to `R` must both be clear,
   ignoring the edge's own faces.
-- Each connection takes at most one diffraction. Edges inside the endpoints'
-  escape distances, or inside spans that the region walk skips past grazing
-  geometry, do not diffract.
+- With `WT_OPTICAL_CONNECTION` `1`, each connection takes at most one diffraction;
+  `3` adds chains of edges in successive regions
+  ([multiple edge diffraction](#multiple-edge-diffraction)). Edges inside the
+  endpoints' escape distances, or inside spans that the region walk skips past
+  grazing geometry, do not diffract.
 
 The GPU evaluates the same formula in binary32. The path difference `s' + s - r`
 is computed from the unfolded geometry as `2*rho*rho'*(1 + cos(phi - phi'))/(s' + s + r)`,
@@ -11959,6 +11962,174 @@ binary32 inputs and are compared with the same references:
 
 The `5e-4` GPU bound is the operator's existing CPU-oracle parity budget for binary32
 geometry and phases. In every case the CPU oracle meets the reference within `1e-7`.
+
+### Multiple edge diffraction
+
+Set `WT_OPTICAL_CONNECTION` to `3`, or `ReferenceOpticalConnection::UtdMultipleEdgeDiffraction`
+for a reference capture, to diffract a connection at several edges in a row (issue #2579).
+This is the case shown in the paper's Figure 3 (Section 5.1), where light diffracts over the
+slits and then over the reflectors. The operator keeps every term of
+[UTD edge diffraction](#utd-edge-diffraction-connections) and adds, coherently, the field of
+every chain of two or three edges. Each edge of a chain lies in a later interaction region of
+the same leg than the edge before it. This follows Section 4.2's chained region operators
+(Eq. 9): an edge in region `j` joins the source, or the previous edge, to an edge in a later
+region, or to the receiver. A receiver behind two screens, each of which blocks the other's
+single-diffraction path, gets no field from operator `1`. It gets the double-diffraction
+field from operator `3`.
+
+```text
+u(R) = u_UTD(R) + sum over chains (e_1, ..., e_m), m = 2 or 3, of u_chain(R)
+u_chain(R) = (r / s_0) * [prod_j C_j + sum_j sigma_j] * prod_j 1/sqrt((1 + kappa1_j s_j)(1 + kappa2_j s_j))
+             * exp(-i*k*(s_0 + s_1 + ... + s_m - r))
+```
+
+- **Diffraction points.** The points `Q_j` on the edges are found jointly. They are the
+  stationary point of the path length `|Q_1 - S| + |Q_2 - Q_1| + ... + |R - Q_m|`, which
+  is Keller's law at every edge. The path length is convex in the points' coordinates
+  along their edge lines, so Newton's method converges from the points nearest the
+  source-receiver line. The Hessian is tridiagonal. The method stops when a step moves
+  every point by less than `LUDUS_WAVE_UTD_CHAIN_STEP_WAVELENGTHS` (1/16) wavelengths or
+  the connection's coordinate roundoff, after at most
+  `LUDUS_WAVE_UTD_CHAIN_NEWTON_STEPS` (16) steps. A chain that does not converge, or whose
+  points fall outside their segments, contributes nothing.
+- **Edge coefficients.** `C_j` is the operator's incident shadow-boundary coefficient
+  for edge `j`, with `s_j` the distance from `Q_j` to the next point (or to `R`).
+- **Incident wave at each edge.** Edge `j` sees the astigmatic wave that edge `j - 1`
+  diffracts, or the spherical wave of the source. That wave has one caustic on the
+  previous edge (curvature `1/s_{j-1}` across its Keller cone) and one at the previous
+  incident caustic in the edge-fixed plane (curvature `kappa_e/(1 + kappa_e s_{j-1})`).
+  Its principal curvatures are `kappa1_j` and `kappa2_j`, and `kappa_e` is its curvature in
+  the plane that holds the incident ray and edge `j`. Kouyoumjian and Pathak's general
+  distance parameter `L_j = s_j sin^2(beta_j)(1 + kappa_e s_j)/((1 + kappa1_j s_j)(1 + kappa2_j s_j))`
+  then enters `C_j`, and their straight-edge spreading reduces to the last product above.
+  Curvatures rather than radii keep a plane wave finite.
+- **Slope diffraction.** The field that edge `j` diffracts varies across edge `j + 1`.
+  Each adjacent pair therefore adds
+  `sigma_j = -(s_j/(i*k)) (dC_j/d delta)(dC_{j+1}/d delta) * prod_{other} C`. Here `delta`
+  displaces `Q_{j+1}` across the ray and the edge. This is the next term of the
+  edge-endpoint expansion of the half-line integral at edge `j + 1`. The derivative of
+  each incident term is analytic. Its cotangent factor takes a Taylor series within
+  `LUDUS_WAVE_UTD_SLOPE_SERIES_LIMIT` (0.125 rad) of the shadow boundary, where the direct
+  form cancels. Slope diffraction cuts the error against the double Fresnel integral
+  from 2.6% to 0.23% in the two-screen double shadow.
+- **Admission.** Every point must lie inside the envelope cone at its depth, with depths
+  increasing along the chain. Every face that an edge needs must be covered at its point,
+  as for single edges. Each edge must diffract its neighbours as an exterior silhouette,
+  which rejects flat edges. The incident ray, the rays between points and the final ray
+  must be clear. Each ray between two points is tested in two halves, so that each half
+  ignores the faces of the edge it touches. Distant sources take a plane wave at the
+  first edge, and relayed legs test their outer rays within the leg, as single edges do.
+
+**Limits and failure.** At most `LUDUS_WAVE_UTD_MAX_CHAIN_EDGES` (3) edges diffract in a row.
+The limit applies to each leg, which may hold at most `LUDUS_WAVE_UTD_CHAIN_CANDIDATES` (8)
+candidate edges: manifold, not flat, and crossing the envelope within their region's slab.
+An edge that continues through several regions counts once. A leg with more candidates,
+or with candidates in more than three successive regions, fails with `CapacityExceeded`
+(GPU `WaveQuery::Capacity`). Reference captures then record `OpticalRegionCapacity`, and
+the template records `WaveCapacity`. Both messages name the repair: select single-edge UTD,
+or narrow the beam by reducing the wavelength. No chain is truncated silently: a receiver
+that needs more edges than the operator models is reported, not darkened. The single-edge
+field stays exactly the one-edge case; a connection with one screen returns the operator-`1`
+field bit for bit.
+
+Declared departures:
+
+- **Overlapping transition regions.** The cascade treats the wave that one edge diffracts
+  as a ray field at the next edge. When the next edge lies in the previous edge's
+  transition region, near the shadow boundary of the source's ray, the transition terms
+  of the uniform multiple-edge solutions are omitted. Those solutions are J. B. Andersen,
+  [UTD multiple-edge transition zone diffraction](https://doi.org/10.1109/8.596898), IEEE
+  Transactions on Antennas and Propagation 45(7), 1093–1097 (1997), and C. Tzaras and
+  S. R. Saunders,
+  [An improved heuristic UTD solution for multiple-edge transition zone diffraction](https://doi.org/10.1109/8.982446),
+  IEEE Transactions on Antennas and Propagation 49(12), 1678–1682 (2001).
+  A fixture with the second edge 1 mm above that ray (Fresnel number 0.4) differs from
+  the double Fresnel integral by up to 9.7%. A test freezes that error rather than
+  fixing it.
+- **Chains within one leg.** Within a glass relay, edges chain within one leg, and the
+  legs still combine by single diffraction.
+- **No same-region chains.** Edges that diffract into each other inside one region, such
+  as the two edges of one slit, are not chained.
+- **No corner diffraction.** Corner diffraction is omitted, as for single edges.
+
+References: Steinberg and Pharr's Sections 4.2, 5.1 and 5.2.2. Kouyoumjian and Pathak (1974)
+for the coefficient, its general distance parameter and the straight-edge caustic. Joseph B.
+Keller, [Geometrical Theory of Diffraction](https://doi.org/10.1364/JOSA.52.000116), Journal of
+the Optical Society of America 52(2), 116–130 (1962), for the generalized Fermat principle of
+multiply diffracted rays. Lewis E. Vogler,
+[An attenuation function for multiple knife-edge diffraction](https://doi.org/10.1029/RS017i006p01541),
+Radio Science 17(6), 1541–1546 (1982), for the multiple knife-edge integral and its
+evaluation on rotated contours, which the test reference uses. The implementation is
+original.
+
+Evidence on an Apple M5 with Metal. `wave_multiple_diffraction_tests.cpp`
+(`[wave-utd-multiple]`, CPU oracle) compares chains with the paraxial n-fold Fresnel
+integrals of `wave_knife_edge_reference.h`. That reference shares no code with the
+operator. It integrates free coordinates analytically and evaluates the rest on contours
+rotated by π/4 with Simpson quadrature, and it reduces to Fresnel's single edge within
+`2e-5`. The fixtures use screens 1 m apart at 25 µm wavelength, with edge angles below
+0.03 rad, so the paraxial reference is accurate well below the bounds:
+
+| CPU comparison | Largest relative field error | Bound |
+| --- | --- | --- |
+| Two equal knife edges, receiver on the axis (single diffraction gives exactly 0; chain power 5e-5) | 0.0023 | `0.005` |
+| Two-edge chain alone in the double shadow, edges at 12.5 and 20 mm, 4 receivers each | 0.023 | `0.035` |
+| Two-screen scene, 37 receivers from the double shadow into the lit region, equal edges and a 2 mm/16 mm pair | 0.013 | `0.02` |
+| Three screens (11, 15, 11 mm), receiver on the axis, triple Fresnel integral | 0.021 | `0.03` |
+| Plane wave over two edges (rising 12.5 mm per metre) | 0.0089 | `0.015` |
+| Second edge in the first edge's transition region (declared departure) | 0.097 | `0.12` |
+
+Further CPU checks: the scene field equals the single-edge field plus the chain field
+within `1e-12`. One screen reproduces operator `1` exactly. Four screens, or nine
+candidate edges, report `CapacityExceeded`; the single-edge operator accepts both.
+
+The GPU evaluates the same cascade in binary32: Newton solve, curvatures, coefficients,
+slope terms, coverage and segment tests. Transport and accumulation stay on the GPU
+(`AddUtdChainSequenceField` in `wave_edge_diffraction.slang`). The candidate table holds
+each edge's face triangles and packed corners (three words per edge), and the edge is
+rebuilt where it is used, so the per-thread table stays small. GPU evidence:
+
+- `wave_tracing_parity_tests.cpp` (`[wave-utd-multiple][parity]`) runs whole connections
+  on the GPU past two knife edges (0.15 m at 1 and 2 m) and three (0.13, 0.18 and 0.13 m)
+  at the 5 mm design wavelength. Each sweep has 16 cases, from the double shadow into
+  the lit region. Against the float64 oracle on the same binary32 inputs, the largest
+  difference is `8.4e-6` relative to the field (`3.8e-6` absolute). The test admits
+  `2e-3` relative plus `2e-6`, besides the operators' shared `5e-4` absolute bound. The
+  relayed mirror and glass-slab sweeps also run the new operator, with one edge per leg.
+- `reference_compute_tests.cpp` (`[wave-utd-multiple]`) checks the raw AOVs of a
+  multiple-edge reference capture against the CPU oracle, with the same bounds as the
+  single-edge UTD case.
+- `wave_scene_graph_tests.cpp` cooks the template with `WT_OPTICAL_CONNECTION` `3`:
+  - The open, blocked and half-screen Worlds meet the single-edge bounds.
+  - Behind two half screens (edges 0.5 mm past the axis, at z = 2.6 and 1.8 m between
+    the light at 3 m and the receiver at 1 m), the single-edge cook transmits exactly
+    zero. The chained cook transmits `1.0e-3` to `3.0e-3` of the unobstructed power.
+    The double Fresnel integral gives `6.8e-4` to `3.6e-3` over that receiver span
+    and 380–780 nm; the test admits `5e-4` to `5e-3`.
+  - Cooked with `WT_BIDIRECTIONAL` `1`, every pixel reports `WaveOperatorSettings`.
+
+**Kernel size.** `WT_OPTICAL_CONNECTION` `3` with `WT_BIDIRECTIONAL` `1` is not compiled.
+Its merged ray kernel would exceed the runtime package's 2 MiB artifact limit, and
+out-of-line helpers made Metal graph kernels nondeterministic (PR #2460). That combination
+reports `WaveOperatorSettings`, whose message names the two settings to change. The merged
+ray kernel's sizes in bytes (SPIR-V cooked from a scratch copy, since Linux cooks `spirv`;
+Metal from the Mac cook), against origin/develop:
+
+| Cook | SPIR-V (develop) | SPIR-V (this change) | Metal (develop) | Metal (this change) |
+| --- | --- | --- | --- | --- |
+| Default (`0`, lattice) | 1,309,180 | 1,309,544 | 819,491 | 819,633 |
+| `1` (UTD) | 1,407,616 | 1,427,872 | 894,231 | 908,095 |
+| `2` (Fraunhofer) | 1,367,752 | 1,368,164 | 866,008 | 866,197 |
+| `3` (multiple-edge UTD) | — | 1,587,552 | — | 1,009,205 |
+| `WT_BIDIRECTIONAL` `1` | 1,902,684 | 1,903,164 | 1,209,225 | 1,209,437 |
+| `WT_BIDIRECTIONAL` `1`, `1` (UTD) | 2,039,328 | 2,066,304 | 1,311,099 | 1,329,402 |
+| `WT_BIDIRECTIONAL` `1`, `2` (Fraunhofer) | 1,986,232 | 1,986,776 | 1,273,103 | 1,273,311 |
+| `WT_BIDIRECTIONAL` `1`, `3` (not compiled, reports `WaveOperatorSettings`) | — | 1,487,472 | — | 941,815 |
+
+The limit is 2,097,152 bytes. Ungated, the bidirectional multiple-edge cook exceeded it.
+The UTD cook grows by about 20 KB, because the shared edge driver carries the candidate
+bookkeeping. The largest shipped combination, bidirectional UTD, keeps 30,848 bytes of
+headroom.
 
 ### Fraunhofer edge diffraction connections
 

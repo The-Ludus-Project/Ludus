@@ -4,7 +4,7 @@
 // renderer_reference.slang. The packed scene and Parameters block reuse the GPU
 // preview layout (renderer_gpu_preview_layout.h); strides count 16-byte words.
 // Update the kernel version when changing anything below.
-#define LUDUS_REFERENCE_KERNEL_VERSION 16
+#define LUDUS_REFERENCE_KERNEL_VERSION 17
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
 #define LUDUS_REFERENCE_SCENE_BINDING 1
@@ -43,6 +43,8 @@
 #define LUDUS_REFERENCE_VISIBLE_SPECTRUM_FLAG 2048
 // Parameters Sampling.z flag selecting ReferenceOpticalPathSampling::Bidirectional for optical captures.
 #define LUDUS_REFERENCE_BIDIRECTIONAL_FLAG 4096
+// Parameters Sampling.z flag selecting ReferenceOpticalConnection::UtdMultipleEdgeDiffraction for optical connections.
+#define LUDUS_REFERENCE_UTD_MULTIPLE_EDGE_CONNECTION_FLAG 8192
 
 // Sampler 4 keeps the version-1 addresses and reserves a separate dimension per
 // depth after all version-2/3 bounce dimensions. Tile.x carries the directional

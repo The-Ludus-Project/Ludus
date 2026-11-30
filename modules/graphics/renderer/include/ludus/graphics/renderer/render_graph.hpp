@@ -256,12 +256,13 @@ enum class RenderGraphFailureReason : foundation::uint8
     GeometryStatisticsCapacity, ///< A geometry-sampling statistics buffer cannot hold the scene hierarchy.
     WaveDirection,              ///< The wave aperture plane has no propagation direction.
     WaveResolution,             ///< The aperture quadrature cannot resolve the Fresnel phase gradient.
-    WaveCapacity,               ///< A scalar optical connection exceeds the region or triangle workspace.
+    WaveCapacity,               ///< A scalar optical connection exceeds its region, triangle or chain-edge workspace.
     WaveConnection,             ///< The optical wavelength or finite connection is outside the paraxial profile.
     WavePropagationCapacity,    ///< An optical connection exceeds the admitted number of successive regions.
     FixedDimensionMaterial,     ///< An assigned surface lacks continuous reflection with a fixed sample dimension.
     LuslBounds,                 ///< A development LUSL callback indexed outside its declared bounds.
     WaveInterface,              ///< A relayed optical connection's dielectric media disagree or exceed its legs.
+    WaveOperatorSettings,       ///< Multiple-edge UTD with bidirectional wave tracing exceeds the ray-kernel limit.
 };
 /// First failure reason an authored shader may report with FailSceneQuery.
 inline constexpr foundation::uint32 RENDER_GRAPH_FAILURE_AUTHORED_FIRST = 32;

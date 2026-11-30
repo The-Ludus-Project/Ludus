@@ -14,6 +14,7 @@ enum WaveQuery : uint
     Capacity = LUDUS_WAVE_QUERY_CAPACITY,                        ///< A region exceeded LUDUS_WAVE_REGION_TRIANGLES.
     PropagationCapacity = LUDUS_WAVE_QUERY_PROPAGATION_CAPACITY, ///< Too many successive interaction regions.
     EscapeCapacity = LUDUS_WAVE_QUERY_ESCAPE_CAPACITY,           ///< Origin escape needed too many attempts.
+    Unsupported = LUDUS_WAVE_QUERY_UNSUPPORTED,                  ///< The settings exclude the selected operator.
 };
 struct WaveInteractionRegion
 {

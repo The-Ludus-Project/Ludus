@@ -54,6 +54,7 @@ static_assert(ToCode(RenderGraphFailureReason::PhotonDispatch) == LUDUS_SCENE_FA
 static_assert(MAX_RENDER_GRAPH_FAILURE_REASONS == LUDUS_SCENE_FAILURE_REASON_COUNT);
 static_assert(ToCode(RenderGraphFailureReason::LuslBounds) == LUDUS_SCENE_FAILURE_LUSL_BOUNDS);
 static_assert(ToCode(RenderGraphFailureReason::WaveInterface) == LUDUS_SCENE_FAILURE_WAVE_INTERFACE);
+static_assert(ToCode(RenderGraphFailureReason::WaveOperatorSettings) == LUDUS_SCENE_FAILURE_WAVE_OPERATOR_SETTINGS);
 static_assert(LUDUS_GRAPH_FAILURE_WORDS == MAX_RENDER_GRAPH_FAILURE_REASONS + 1);
 
 const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
@@ -70,8 +71,11 @@ const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
     switch (static_cast<RenderGraphFailureReason>(reason))
     {
         case RenderGraphFailureReason::WaveCapacity:
-            return "The optical connection exceeds its region workspace. Reduce wavelength to narrow the probe or use "
-                   "the geometric output; no partial field was accepted.";
+            return "The optical connection exceeds its region workspace: 256 triangles per region or, with "
+                   "multiple-edge "
+                   "UTD, eight candidate edges in at most three successive regions. Reduce wavelength to narrow the "
+                   "probe, select single-edge UTD (WT_OPTICAL_CONNECTION 1) or use the geometric output; no partial "
+                   "field was accepted.";
         case RenderGraphFailureReason::WavePropagationCapacity:
             return "The optical connection crosses too many successive regions. Increase wavelength to widen the "
                    "interaction depth or shorten the connection; no partial field was accepted.";
@@ -79,6 +83,11 @@ const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
             return "An optical connection relayed through glass met dielectrics that disagree about one leg's medium, "
                    "such as touching or nested glass of different indices, or more than eight glass events. "
                    "Separate the surfaces or give touching glass one index; no sample was accepted.";
+        case RenderGraphFailureReason::WaveOperatorSettings:
+            return "Multiple-edge UTD (WT_OPTICAL_CONNECTION 3) is not compiled with bidirectional wave tracing "
+                   "(WT_BIDIRECTIONAL 1): together their ray kernel would exceed the 2 MiB package limit. Set "
+                   "WT_BIDIRECTIONAL to 0, or WT_OPTICAL_CONNECTION to 1 for single-edge UTD, in Graph settings; no "
+                   "sample was accepted.";
         case RenderGraphFailureReason::WaveConnection:
             return "The optical connection needs a finite positive distance and wavelength no greater than distance / "
                    "32. Reduce wavelength or move coincident light and surface endpoints apart.";

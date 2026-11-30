@@ -42,6 +42,23 @@
 // Below this magnitude, sin(x)/x uses its two-term Taylor series.
 #define LUDUS_WAVE_UTD_SINC_LIMIT 0.0001
 
+// Multiple-edge UTD operator (ReferenceOpticalConnection::UtdMultipleEdgeDiffraction): chains of edges that diffract
+// in a row along one leg, each in a later interaction region than the one before.
+// Most edges in one chain. A leg whose candidate edges lie in more successive regions reports a capacity failure.
+#define LUDUS_WAVE_UTD_MAX_CHAIN_EDGES 3
+// Most candidate edges (manifold, not flat, crossing the envelope) one leg may hold; more report a capacity failure.
+#define LUDUS_WAVE_UTD_CHAIN_CANDIDATES 8
+// Newton steps that locate a chain's diffraction points, the stationary point of its convex path length.
+#define LUDUS_WAVE_UTD_CHAIN_NEWTON_STEPS 16
+// A chain converges when its last Newton step moves every point by less than this many wavelengths (or the
+// connection's coordinate roundoff); the field is stationary there, so its phase error is second order.
+#define LUDUS_WAVE_UTD_CHAIN_STEP_WAVELENGTHS 0.0625
+// Below this distance from its shadow boundary (radians), an incident term's slope takes the Taylor series of its
+// cotangent factor, whose direct form cancels two terms of order n / epsilon (float32 keeps 3e-5 relative error).
+#define LUDUS_WAVE_UTD_SLOPE_SERIES_LIMIT 0.125
+// Two faces whose in-face directions are opposite within this cosine meet flat and never diffract.
+#define LUDUS_WAVE_UTD_FLAT_EDGE_COSINE 0.000001
+
 // Fraunhofer edge operator (wave_fraunhofer_diffraction.cpp and .slang).
 // Shortest segment as a fraction of 1/sqrt(|beta|), the Gaussian-beam kernel's length scale: about 0.5% power
 // error on the knife edge and rectangle checks, converging quadratically as it shrinks.
