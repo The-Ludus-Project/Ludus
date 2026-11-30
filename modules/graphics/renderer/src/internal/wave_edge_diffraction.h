@@ -172,4 +172,62 @@ struct UtdPlaneWave final
                                                            const WaveConnectionChain& chain,
                                                            float64 wavelengthWorld,
                                                            WaveField& outField) noexcept;
+
+/// Most edges that diffract in a row along one leg of a multiple-edge UTD connection.
+inline constexpr usize UTD_MAX_CHAIN_EDGES = LUDUS_WAVE_UTD_MAX_CHAIN_EDGES;
+/// Most candidate edges that one leg of a multiple-edge UTD connection holds.
+inline constexpr usize UTD_CHAIN_CANDIDATES = LUDUS_WAVE_UTD_CHAIN_CANDIDATES;
+/// Edges that diffract in a row, ordered from the source towards the receiver.
+struct UtdEdgeSequence final
+{
+    StaticArray<UtdEdge, UTD_MAX_CHAIN_EDGES> Edges{};
+    /// Edges in use: from 1 to UTD_MAX_CHAIN_EDGES.
+    uint32 Count = 0;
+};
+/// The field that a sequence of edges diffracts in a row.
+struct UtdEdgeChainField final
+{
+    /// Diffracted field divided by the unobstructed free-space field at the receiver.
+    WaveField Field{};
+    /// Diffraction points: the stationary point of the path length from the source over every edge to the receiver,
+    /// where each edge's incident and diffracted rays make equal angles with it (Keller's law).
+    StaticArray<math::Vector3d, UTD_MAX_CHAIN_EDGES> PointsWorld{};
+    /// Every point lies inside its segment and every edge diffracts its neighbours as an exterior silhouette.
+    bool IsDiffracting = false;
+};
+/// Field that `sequence` diffracts in a row from a point source to a receiver, relative to the unobstructed field: a
+/// cascade of Kouyoumjian and Pathak's incident shadow-boundary terms. Each edge after the first sees the astigmatic
+/// wave the previous edge diffracts, with caustics at that edge and at the previous caustic, and takes their general
+/// distance parameter. A one-edge sequence is EvaluateUtdEdgeField. Visibility is not tested. Returns IsDiffracting
+/// false, with a zero field, when the path has no stationary point inside every edge, an edge does not diffract its
+/// neighbours, or the geometry is degenerate.
+[[nodiscard]] UtdEdgeChainField EvaluateUtdEdgeChainField(const UtdEdgeSequence& sequence,
+                                                          math::Vector3d sourceWorld,
+                                                          math::Vector3d receiverWorld,
+                                                          float64 wavelengthWorld) noexcept;
+/// EvaluateUtdEdgeChainField for the unit plane `wave` of a distant source, relative to that plane wave at the
+/// receiver: the first edge sees a plane wave, as in EvaluateUtdPlaneWaveEdgeField.
+[[nodiscard]] UtdEdgeChainField EvaluateUtdPlaneWaveEdgeChainField(const UtdEdgeSequence& sequence,
+                                                                   UtdPlaneWave wave,
+                                                                   math::Vector3d receiverWorld,
+                                                                   float64 wavelengthWorld) noexcept;
+/// Multiple-edge UTD connection through the current scene: EvaluateUtdConnectionToReceiver plus, coherently, the fields
+/// of chains of two to UTD_MAX_CHAIN_EDGES edges that diffract in a row along the connection, each edge in a later
+/// interaction region than the one before (EvaluateUtdEdgeChainField). Every diffraction point lies in the envelope
+/// cone, and the segments between the source, the points and the receiver are clear. A connection with more than
+/// UTD_CHAIN_CANDIDATES candidate edges, or candidates in more than UTD_MAX_CHAIN_EDGES regions, returns
+/// CapacityExceeded; otherwise it fails as EvaluateUtdConnectionToReceiver does. Failure preserves outField.
+[[nodiscard]] rhi::RasterStatus EvaluateUtdMultipleEdgeConnectionToReceiver(const ReferenceSceneData& scene,
+                                                                            math::Vector3d sourceWorld,
+                                                                            math::Vector3d receiverWorld,
+                                                                            math::Vector3d directionWorld,
+                                                                            float64 distanceWorld,
+                                                                            float64 wavelengthWorld,
+                                                                            WaveField& outField) noexcept;
+/// Multiple-edge UTD connection relayed through the chain's interface events: EvaluateWaveEdgeChain with the
+/// multiple-edge UTD operator. Edges diffract in a row within one leg; the legs combine by single diffraction.
+[[nodiscard]] rhi::RasterStatus EvaluateUtdMultipleEdgeChainConnection(const ReferenceSceneData& scene,
+                                                                       const WaveConnectionChain& chain,
+                                                                       float64 wavelengthWorld,
+                                                                       WaveField& outField) noexcept;
 } // namespace ludus::graphics::renderer::internal

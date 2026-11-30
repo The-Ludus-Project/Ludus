@@ -44,6 +44,7 @@ static const uint32 FORM_FACTOR_TARGET_FLAG = LUDUS_REFERENCE_FORM_FACTOR_TARGET
 static const uint32 MULTIPLE_SCATTERING_FLAG = LUDUS_REFERENCE_MULTIPLE_SCATTERING_FLAG;
 static const uint32 UTD_CONNECTION_FLAG = LUDUS_REFERENCE_UTD_CONNECTION_FLAG;
 static const uint32 FRAUNHOFER_CONNECTION_FLAG = LUDUS_REFERENCE_FRAUNHOFER_CONNECTION_FLAG;
+static const uint32 UTD_MULTIPLE_EDGE_CONNECTION_FLAG = LUDUS_REFERENCE_UTD_MULTIPLE_EDGE_CONNECTION_FLAG;
 static const uint32 VISIBLE_SPECTRUM_FLAG = LUDUS_REFERENCE_VISIBLE_SPECTRUM_FLAG;
 static const uint32 BIDIRECTIONAL_FLAG = LUDUS_REFERENCE_BIDIRECTIONAL_FLAG;
 static const uint32 LINEAR_FILTER_FLAG = 1;
@@ -1115,9 +1116,14 @@ float32 GetOpticalWavelengthWorld(PathSample path)
         ? Options.y * (path.WavelengthNanometers / LUDUS_WAVE_SPECTRAL_REFERENCE_WAVELENGTH_NANOMETERS)
         : Options.y;
 }
-// ReferenceOpticalConnection::UtdEdgeDiffraction or FraunhoferEdgeDiffraction, else the angular-spectrum lattice.
+// ReferenceOpticalConnection::UtdEdgeDiffraction, FraunhoferEdgeDiffraction or UtdMultipleEdgeDiffraction, else the
+// angular-spectrum lattice.
 WaveConnectionOperator GetWaveConnectionOperator()
 {
+    if ((Sampling.z & UTD_MULTIPLE_EDGE_CONNECTION_FLAG) != 0)
+    {
+        return WaveConnectionOperator::UtdMultipleEdgeDiffraction;
+    }
     return (Sampling.z & UTD_CONNECTION_FLAG) != 0 ? WaveConnectionOperator::UtdEdgeDiffraction
         : ((Sampling.z & FRAUNHOFER_CONNECTION_FLAG) != 0 ? WaveConnectionOperator::FraunhoferEdgeDiffraction
            : WaveConnectionOperator::AngularSpectrum);
@@ -1478,8 +1484,8 @@ bool TraceProposal(inout PathSample inoutPath,
     if (HasOpticalConnections() == true)
     {
         float32x2 field = float32x2(0);
-        // ReferenceOpticalConnection::UtdEdgeDiffraction or FraunhoferEdgeDiffraction, else the angular-spectrum
-        // lattice. A directional or environment light connects from its virtual source plane
+        // ReferenceOpticalConnection::UtdEdgeDiffraction, FraunhoferEdgeDiffraction or UtdMultipleEdgeDiffraction, else
+        // the angular-spectrum lattice. A directional or environment light connects from its virtual source plane
         // (EvaluateOpticalDistantConnection in reference_path.cpp).
         WaveQuery status;
         // The wave queries take no render-graph scene in a reference kernel.
@@ -1499,6 +1505,14 @@ bool TraceProposal(inout PathSample inoutPath,
                                                      shadow.MaximumDistanceWorld,
                                                      GetOpticalWavelengthWorld(inoutPath),
                                                      inout field);
+        else if ((Sampling.z & UTD_MULTIPLE_EDGE_CONNECTION_FLAG) != 0)
+            status = EvaluateUtdMultipleEdgeConnectionToReceiver(noScene,
+                                                                 endWorld,
+                                                                 shadow.OriginWorld,
+                                                                 -shadow.DirectionWorld,
+                                                                 shadow.MaximumDistanceWorld,
+                                                                 GetOpticalWavelengthWorld(inoutPath),
+                                                                 inout field);
         else if ((Sampling.z & FRAUNHOFER_CONNECTION_FLAG) != 0)
             status = EvaluateFraunhoferConnectionToReceiver(noScene,
                                                             endWorld,

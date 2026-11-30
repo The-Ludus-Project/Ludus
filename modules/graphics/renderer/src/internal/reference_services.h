@@ -135,6 +135,9 @@ constexpr uint32 HDR_FRAUNHOFER_CONNECTION_FLAG = 4096;
 constexpr uint32 HDR_VISIBLE_SPECTRUM_FLAG = 8192;
 /// LUHDR01 flags bit identifying ReferenceOpticalPathSampling::Bidirectional; always set with HDR_OPTICAL_FLAG.
 constexpr uint32 HDR_BIDIRECTIONAL_FLAG = 16384;
+/// LUHDR01 flags bit identifying ReferenceOpticalConnection::UtdMultipleEdgeDiffraction; always set with
+/// HDR_OPTICAL_FLAG.
+constexpr uint32 HDR_UTD_MULTIPLE_EDGE_CONNECTION_FLAG = 32768;
 constexpr usize HDR_SCENE_FINGERPRINT_OFFSET = 64;
 constexpr usize HDR_OPTICAL_WAVELENGTH_OFFSET = 92;
 
@@ -173,6 +176,10 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
     if (inoutJob.Description.OpticalConnection == ReferenceOpticalConnection::FraunhoferEdgeDiffraction)
     {
         uniform.Sampling[2] |= LUDUS_REFERENCE_FRAUNHOFER_CONNECTION_FLAG;
+    }
+    if (inoutJob.Description.OpticalConnection == ReferenceOpticalConnection::UtdMultipleEdgeDiffraction)
+    {
+        uniform.Sampling[2] |= LUDUS_REFERENCE_UTD_MULTIPLE_EDGE_CONNECTION_FLAG;
     }
     if (inoutJob.Description.OpticalSpectrum == ReferenceOpticalSpectrum::Visible)
     {
@@ -424,7 +431,8 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
     }
     if ((d.OpticalConnection != ReferenceOpticalConnection::AngularSpectrum &&
          d.OpticalConnection != ReferenceOpticalConnection::UtdEdgeDiffraction &&
-         d.OpticalConnection != ReferenceOpticalConnection::FraunhoferEdgeDiffraction) ||
+         d.OpticalConnection != ReferenceOpticalConnection::FraunhoferEdgeDiffraction &&
+         d.OpticalConnection != ReferenceOpticalConnection::UtdMultipleEdgeDiffraction) ||
         (d.OpticalConnection != ReferenceOpticalConnection::AngularSpectrum && d.OpticalWavelengthWorld == 0))
     {
         return Status::InvalidDescription;
@@ -2309,6 +2317,9 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
                                                                                              : 0U) |
         (job.Description.OpticalConnection == ReferenceOpticalConnection::FraunhoferEdgeDiffraction
              ? HDR_FRAUNHOFER_CONNECTION_FLAG
+             : 0U) |
+        (job.Description.OpticalConnection == ReferenceOpticalConnection::UtdMultipleEdgeDiffraction
+             ? HDR_UTD_MULTIPLE_EDGE_CONNECTION_FLAG
              : 0U) |
         (job.Description.OpticalSpectrum == ReferenceOpticalSpectrum::Visible ? HDR_VISIBLE_SPECTRUM_FLAG : 0U) |
         (job.Description.OpticalPathSampling == ReferenceOpticalPathSampling::Bidirectional ? HDR_BIDIRECTIONAL_FLAG

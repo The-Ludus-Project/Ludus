@@ -1197,6 +1197,25 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: UTD edge diffraction scene
     });
 }
 
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: multiple-edge UTD scene connections",
+          "[renderer][gpu][reference-compute][wave-utd-multiple]")
+{
+    // The UTD scene with chains of edges in successive regions (issue #2579): the single-edge terms plus the chains'.
+    CheckReferenceRawAovs(
+    {
+        .Name = "multiple-edge UTD scene connections",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 871,
+        .LightCount = 4,
+        .HasEnvironmentMap = false,
+        .OpticalWavelengthWorld = 0.001F,
+        .OpticalConnection = rr::ReferenceOpticalConnection::UtdMultipleEdgeDiffraction,
+        .IsFarConventional = false,
+    });
+}
+
 TEST_CASE("GPU-compute raw AOVs match the CPU oracle: Fraunhofer edge diffraction scene connections",
           "[renderer][gpu][reference-compute][wave-fraunhofer]")
 {

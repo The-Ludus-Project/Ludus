@@ -117,8 +117,10 @@ QString DescribeReferenceFailure(renderer::ReferenceFailure failure)
         case renderer::ReferenceFailure::InvalidSceneLayout:
             return QStringLiteral("incompatible GPU scene layout");
         case renderer::ReferenceFailure::OpticalRegionCapacity:
-            return QStringLiteral("The optical connection exceeds its triangle workspace. Reduce wavelength to narrow "
-                                  "the beam or select the geometric renderer; no partial field was accepted.");
+            return QStringLiteral("The optical connection exceeds its workspace: 256 triangles per region or, with "
+                                  "multiple-edge UTD, eight candidate edges in at most three successive regions. "
+                                  "Reduce wavelength to narrow the beam, select single-edge UTD or the geometric "
+                                  "renderer; no partial field was accepted.");
         case renderer::ReferenceFailure::OpticalPropagationCapacity:
             return QStringLiteral("The optical connection exceeds its propagation-step workspace. Reduce wavelength or "
                                   "select the geometric renderer; no partial field was accepted.");

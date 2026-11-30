@@ -18,8 +18,9 @@
 // coefficient's incident shadow-boundary terms only. Ludus surfaces scatter through their classical BSDFs, so
 // there is no coherent reflected field for the reflection shadow-boundary terms to complete; the remaining
 // terms are identical for both polarizations and behave as an absorbing (Kirchhoff) edge, which matches
-// Fresnel knife-edge diffraction near the shadow boundary. Connections take one diffraction; corner diffraction
-// at edge endpoints and multiple diffraction are omitted. The coefficient is factored so that the incident
+// Fresnel knife-edge diffraction near the shadow boundary. UtdEdgeDiffraction connections take one diffraction;
+// UtdMultipleEdgeDiffraction adds chains of edges in successive regions (see "Multiple diffraction" below). Corner
+// diffraction at edge endpoints is omitted. The coefficient is factored so that the incident
 // grazing angle and the shadow-boundary singularity cancel analytically, and the path difference is computed
 // from the unfolded geometry, so float32 GPU evaluation keeps its phase near the boundaries.
 // G is evaluated with its Taylor series for small arguments and Laplace's continued fraction for the
@@ -40,6 +41,12 @@ constexpr float64 SINC_SECOND_TERM = 1.0 / 6;
 constexpr uint32 TRIANGLE_CORNERS = WAVE_TRIANGLE_CORNERS;
 /// 0 + 1 + 2: subtracting two corner indices from it gives the third.
 constexpr uint32 CORNER_INDEX_SUM = 3;
+/// Denominators of the Taylor series of h'(epsilon) in EvaluateIncidentTerm.
+constexpr float64 SLOPE_LINEAR_INDEX_DIVISOR = 12;
+constexpr float64 SLOPE_LINEAR_INVERSE_DIVISOR = 6;
+constexpr float64 SLOPE_CUBIC_INDEX_DIVISOR = 480;
+constexpr float64 SLOPE_CUBIC_INVERSE_DIVISOR = 72;
+constexpr float64 SLOPE_CUBIC_CUBE_DIVISOR = 180;
 
 WaveField AddFields(WaveField first, WaveField second) noexcept
 {
@@ -92,7 +99,12 @@ struct UtdTermScale final
     /// kL: the wavenumber times Kouyoumjian and Pathak's distance parameter.
     float64 DistanceWavenumber = 0;
 };
-WaveField EvaluateIncidentTerm(float64 epsilon, const UtdTermScale& scale) noexcept
+/// The incident term, and with outSlopeOrNull its derivative with respect to epsilon. The factor is
+/// sqrt(2) sgn(epsilon) h(epsilon) with h = cot(epsilon / 2n) sin(epsilon / 2), and G'(X) = i (G - 1 / sqrt(X)) with
+/// X = 2 kL sin^2(epsilon / 2), so
+/// d/d epsilon = sqrt(2) (sgn h' G + i h (sgn G kL sin(epsilon) - sqrt(2 kL) cos(epsilon / 2))), finite at the
+/// boundary. h' cancels two terms of order n / epsilon there, so small |epsilon| takes its Taylor series.
+WaveField EvaluateIncidentTerm(float64 epsilon, const UtdTermScale& scale, WaveField* outSlopeOrNull) noexcept
 {
     const float64 wedgeIndex = scale.WedgeIndex;
     const float64 distanceWavenumber = scale.DistanceWavenumber;
@@ -101,7 +113,35 @@ WaveField EvaluateIncidentTerm(float64 epsilon, const UtdTermScale& scale) noexc
     const float64 factor = math::Sqrt(2.0) * wedgeIndex * sign * math::Cos(halfEpsilon / wedgeIndex) *
                            EvaluateSinc(halfEpsilon) / EvaluateSinc(halfEpsilon / wedgeIndex);
     const float64 sine = math::Sin(halfEpsilon);
-    return ScaleField(EvaluateUtdTransitionRatio(distanceWavenumber * 2 * sine * sine), factor);
+    const WaveField ratio = EvaluateUtdTransitionRatio(distanceWavenumber * 2 * sine * sine);
+    if (outSlopeOrNull != nullptr)
+    {
+        const float64 shape = factor * sign / math::Sqrt(2.0);
+        float64 shapeSlope = 0;
+        if (math::Abs(epsilon) < LUDUS_WAVE_UTD_SLOPE_SERIES_LIMIT)
+        {
+            // h' = -e (n/12 + 1/(6n)) + e^3 (n/480 + 1/(72n) - 1/(180n^3)).
+            const float64 square = epsilon * epsilon;
+            shapeSlope =
+                epsilon *
+                (square * (wedgeIndex / SLOPE_CUBIC_INDEX_DIVISOR + 1 / (SLOPE_CUBIC_INVERSE_DIVISOR * wedgeIndex) -
+                           1 / (SLOPE_CUBIC_CUBE_DIVISOR * wedgeIndex * wedgeIndex * wedgeIndex)) -
+                 (wedgeIndex / SLOPE_LINEAR_INDEX_DIVISOR + 1 / (SLOPE_LINEAR_INVERSE_DIVISOR * wedgeIndex)));
+        }
+        else
+        {
+            const float64 wedgeSine = math::Sin(halfEpsilon / wedgeIndex);
+            shapeSlope = -sine / (2 * wedgeIndex * wedgeSine * wedgeSine) +
+                         math::Cos(halfEpsilon / wedgeIndex) / wedgeSine * math::Cos(halfEpsilon) * 0.5;
+        }
+        const WaveField smooth = ScaleField(ratio, sign * distanceWavenumber * math::Sin(epsilon));
+        const WaveField bracket{smooth.Real - math::Sqrt(2 * distanceWavenumber) * math::Cos(halfEpsilon),
+                                smooth.Imaginary};
+        // i h (bracket) + sgn h' G.
+        const WaveField rotated{-shape * bracket.Imaginary, shape * bracket.Real};
+        *outSlopeOrNull = ScaleField(AddFields(ScaleField(ratio, sign * shapeSlope), rotated), math::Sqrt(2.0));
+    }
+    return ScaleField(ratio, factor);
 }
 /// The UTD field of `edge` for the connection's source: a point source, or a distant source's plane wave.
 UtdEdgeField EvaluateConnectionEdgeField(const UtdEdge& edge, const WaveEdgeConnection& connection) noexcept
@@ -122,12 +162,127 @@ struct RegionEdgeFace final
     uint32 BeginCorner = 0;
     uint32 EndCorner = 0;
 };
+/// An edge that may diffract in a chain: its line and faces, and the ordinal of the region within its leg that held it.
+struct UtdChainCandidate final
+{
+    UtdEdge Edge{};
+    StaticArray<RegionEdgeFace, UTD_MAX_EDGE_FACES> Faces{};
+    uint32 RegionOrdinal = 0;
+};
+/// The candidate edges that one leg's regions hold, in the order the regions were visited.
+struct UtdChainCandidates final
+{
+    StaticArray<UtdChainCandidate, UTD_CHAIN_CANDIDATES> Entries{};
+    uint32 Count = 0;
+    /// Ordinal within the leg of the region being visited.
+    uint32 CurrentRegion = 0;
+    /// Distinct regions among the entries, and the last of them.
+    uint32 RegionCount = 0;
+    uint32 LastRegion = 0;
+};
+bool ArePositionsEqual(math::Vector3d first, math::Vector3d second) noexcept
+{
+    return first.X == second.X && first.Y == second.Y && first.Z == second.Z;
+}
+/// Whether two edges join the same corners, in either order.
+bool AreWaveEdgesEqual(const UtdEdge& first, const UtdEdge& second) noexcept
+{
+    return (ArePositionsEqual(first.BeginWorld, second.BeginWorld) == true &&
+            ArePositionsEqual(first.EndWorld, second.EndWorld) == true) ||
+           (ArePositionsEqual(first.BeginWorld, second.EndWorld) == true &&
+            ArePositionsEqual(first.EndWorld, second.BeginWorld) == true);
+}
+/// Record `edge` of `region` as a chain candidate when it is not flat and its segment, clipped to the region's slab,
+/// comes within the envelope radius at the slab's deeper clipped end. Too many candidates, or candidates in more than
+/// UTD_MAX_CHAIN_EDGES regions, return CapacityExceeded.
+rhi::RasterStatus AddChainCandidate(const WaveEdgeConnection& connection,
+                                    const WaveInteractionRegion& region,
+                                    const UtdEdge& edge,
+                                    const StaticArray<RegionEdgeFace, UTD_MAX_EDGE_FACES>& faces,
+                                    UtdChainCandidates& inoutCandidates) noexcept
+{
+    if (edge.FaceCount == UTD_MAX_EDGE_FACES &&
+        math::Dot(edge.FaceDirectionsWorld[0], edge.FaceDirectionsWorld[1]) < LUDUS_WAVE_UTD_FLAT_EDGE_COSINE - 1)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    const math::Vector3d beginOffsetWorld = edge.BeginWorld - connection.SourceWorld;
+    const math::Vector3d endOffsetWorld = edge.EndWorld - connection.SourceWorld;
+    const float64 beginDepthWorld = math::Dot(beginOffsetWorld, connection.DirectionWorld);
+    const float64 endDepthWorld = math::Dot(endOffsetWorld, connection.DirectionWorld);
+    // Clip the edge's parameter to the slab's depths.
+    float64 lowerParameter = 0;
+    float64 upperParameter = 1;
+    const float64 depthChangeWorld = endDepthWorld - beginDepthWorld;
+    if (depthChangeWorld == 0)
+    {
+        if (beginDepthWorld < region.Frustum.NearWorld || beginDepthWorld > region.Frustum.FarWorld)
+        {
+            return rhi::RasterStatus::Ready;
+        }
+    }
+    else
+    {
+        const float64 nearParameter = (region.Frustum.NearWorld - beginDepthWorld) / depthChangeWorld;
+        const float64 farParameter = (region.Frustum.FarWorld - beginDepthWorld) / depthChangeWorld;
+        lowerParameter = math::Max(lowerParameter, math::Min(nearParameter, farParameter));
+        upperParameter = math::Min(upperParameter, math::Max(nearParameter, farParameter));
+        if (lowerParameter > upperParameter)
+        {
+            return rhi::RasterStatus::Ready;
+        }
+    }
+    const math::Vector3d beginRadialWorld = beginOffsetWorld - connection.DirectionWorld * beginDepthWorld;
+    const math::Vector3d radialChangeWorld =
+        endOffsetWorld - connection.DirectionWorld * endDepthWorld - beginRadialWorld;
+    const float64 radialChangeSquared = math::Dot(radialChangeWorld, radialChangeWorld);
+    const float64 closestParameter =
+        radialChangeSquared > 0
+            ? math::Min(
+                  upperParameter,
+                  math::Max(lowerParameter, -math::Dot(beginRadialWorld, radialChangeWorld) / radialChangeSquared))
+            : lowerParameter;
+    const math::Vector3d closestRadialWorld = beginRadialWorld + radialChangeWorld * closestParameter;
+    const float64 deepestWorld = math::Max(beginDepthWorld + depthChangeWorld * lowerParameter,
+                                           beginDepthWorld + depthChangeWorld * upperParameter);
+    const float64 envelopeRadiusWorld = connection.EnvelopeRadiusWorld + connection.EnvelopeSlope * deepestWorld;
+    if (math::Dot(closestRadialWorld, closestRadialWorld) > envelopeRadiusWorld * envelopeRadiusWorld)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    // An edge that continues through several regions is one candidate, held by the first.
+    for (uint32 entry = 0; entry < inoutCandidates.Count; ++entry)
+    {
+        if (AreWaveEdgesEqual(inoutCandidates.Entries[entry].Edge, edge) == true)
+        {
+            return rhi::RasterStatus::Ready;
+        }
+    }
+    if (inoutCandidates.Count == 0 || inoutCandidates.LastRegion != inoutCandidates.CurrentRegion)
+    {
+        ++inoutCandidates.RegionCount;
+        inoutCandidates.LastRegion = inoutCandidates.CurrentRegion;
+    }
+    if (inoutCandidates.Count == UTD_CHAIN_CANDIDATES || inoutCandidates.RegionCount > UTD_MAX_CHAIN_EDGES)
+    {
+        return rhi::RasterStatus::CapacityExceeded;
+    }
+    inoutCandidates.Entries[inoutCandidates.Count++] =
+    {
+        .Edge = edge,
+        .Faces = faces,
+        .RegionOrdinal = inoutCandidates.CurrentRegion,
+    };
+    return rhi::RasterStatus::Ready;
+}
 /// Add the diffracted fields of the edges in `region` whose diffraction points lie in its axial slab and
-/// inside the connection envelope. Each edge is visited from the lowest region slot among its faces.
-rhi::RasterStatus AddRegionEdgeFields(const ReferenceSceneData& scene,
-                                      const WaveEdgeConnection& connection,
-                                      const WaveInteractionRegion& region,
-                                      WaveField& inoutField) noexcept
+/// inside the connection envelope, and record its chain candidates when candidatesOrNull is set. Each edge is visited
+/// from the lowest region slot among its faces.
+rhi::RasterStatus AddRegionEdgeFieldsAndCandidates(const ReferenceSceneData& scene,
+                                                   const WaveEdgeConnection& connection,
+                                                   const WaveInteractionRegion& region,
+                                                   UtdChainCandidates* candidatesOrNull,
+                                                   WaveField& inoutField) noexcept
 {
     for (uint32 slot = 0; slot < region.TriangleCount; ++slot)
     {
@@ -206,6 +361,14 @@ rhi::RasterStatus AddRegionEdgeFields(const ReferenceSceneData& scene,
             }
             edge.FaceCount = faceCount;
             edge.FaceDirectionsWorld = directions;
+            if (candidatesOrNull != nullptr)
+            {
+                const rhi::RasterStatus status = AddChainCandidate(connection, region, edge, faces, *candidatesOrNull);
+                if (status != rhi::RasterStatus::Ready)
+                {
+                    return status;
+                }
+            }
             UtdEdgeField diffracted = EvaluateConnectionEdgeField(edge, connection);
             if (diffracted.IsDiffracting == false)
             {
@@ -307,6 +470,13 @@ rhi::RasterStatus AddRegionEdgeFields(const ReferenceSceneData& scene,
         }
     }
     return rhi::RasterStatus::Ready;
+}
+rhi::RasterStatus AddRegionEdgeFields(const ReferenceSceneData& scene,
+                                      const WaveEdgeConnection& connection,
+                                      const WaveInteractionRegion& region,
+                                      WaveField& inoutField) noexcept
+{
+    return AddRegionEdgeFieldsAndCandidates(scene, connection, region, nullptr, inoutField);
 }
 } // namespace
 
@@ -470,7 +640,8 @@ bool TryMakeUtdEdgeFrame(const UtdEdge& edge,
 UtdEdgeField ComposeUtdEdgeField(const UtdEdge& edge,
                                  const UtdEdgeFrame& frame,
                                  const UtdIncidence& incidence,
-                                 float64 wavelengthWorld) noexcept
+                                 float64 wavelengthWorld,
+                                 WaveField* outAngleSlopeOrNull = nullptr) noexcept
 {
     UtdEdgeField result;
     const math::Vector3d tangent = frame.Tangent;
@@ -515,15 +686,27 @@ UtdEdgeField ComposeUtdEdgeField(const UtdEdge& edge,
     const float64 plusIndex = math::Floor((angleDifference + math::kPi) / period + 0.5);
     const float64 minusIndex = math::Floor((angleDifference - math::kPi) / period + 0.5);
     const UtdTermScale termScale{ .WedgeIndex = wedgeIndex, .DistanceWavenumber = distanceWavenumber };
-    const WaveField terms =
-        AddFields(EvaluateIncidentTerm(math::kPi + angleDifference - period * plusIndex, termScale),
-                  EvaluateIncidentTerm(math::kPi - angleDifference + period * minusIndex, termScale));
+    WaveField plusSlope{};
+    WaveField minusSlope{};
+    const bool isSlopeWanted = outAngleSlopeOrNull != nullptr;
+    const WaveField terms = AddFields(EvaluateIncidentTerm(math::kPi + angleDifference - period * plusIndex,
+                                                           termScale,
+                                                           isSlopeWanted == true ? &plusSlope : nullptr),
+                                      EvaluateIncidentTerm(math::kPi - angleDifference + period * minusIndex,
+                                                           termScale,
+                                                           isSlopeWanted == true ? &minusSlope : nullptr));
     const float64 cycles = incidence.PathDifferenceWorld / wavelengthWorld;
     const WaveField delay = MakePhase(-2 * math::kPi * (cycles - math::Floor(cycles)));
     // -exp(-i pi/4) |R - S| / (s + s') (terms) / (2 n sqrt(2 pi)) exp(-ik(s + s' - |R - S|)).
     const float64 scale = -incidence.Spreading / (2 * wedgeIndex * math::Sqrt(2 * math::kPi));
     const WaveField leading = ScaleField(MakePhase(-EIGHTH_TURN_RADIANS), scale);
     result.Field = MultiplyFields(MultiplyFields(leading, terms), delay);
+    if (isSlopeWanted == true)
+    {
+        // The plus term's epsilon grows with the angle difference and the minus term's falls.
+        const WaveField termsSlope{plusSlope.Real - minusSlope.Real, plusSlope.Imaginary - minusSlope.Imaginary};
+        *outAngleSlopeOrNull = MultiplyFields(MultiplyFields(leading, termsSlope), delay);
+    }
     result.PointWorld = edge.BeginWorld + tangent * incidence.PointAlongWorld;
     result.IsDiffracting = math::IsFinite(result.Field.Real) == true && math::IsFinite(result.Field.Imaginary) == true;
     if (result.IsDiffracting == false)
@@ -626,11 +809,708 @@ UtdEdgeField EvaluateUtdPlaneWaveEdgeField(const UtdEdge& edge,
     return ComposeUtdEdgeField(edge, frame, incidence, wavelengthWorld);
 }
 
+// Multiple diffraction: chains of edges that diffract in a row. Thanks to Shlomi Steinberg and Matt Pharr, "Wave
+// Tracing: Generalizing The Path Integral To Wave Optics", CGF 45(2), e70322 (2026), https://doi.org/10.1111/cgf.70322
+// : Section 4.2 (Eq. 9) chains the operators of successive interaction regions, Section 5.2.2 joins the regions before
+// and after an edge through it, and Figure 3 shows light diffracted over two successive regions. Here an edge in one
+// region joins the source (or the previous edge) to an edge in a later region (or the receiver). Thanks to Robert G.
+// Kouyoumjian and Prabhakar H. Pathak (1974, cited above) for the diffracted field of an edge under an arbitrary
+// astigmatic incident wave: its caustics at the edge and at the incident wave's caustic in the edge-fixed plane of
+// incidence (their Eq. 22 with the straight-edge caustic distance), and the distance parameter L of the incident
+// shadow-boundary terms for that wave (their Eq. 29). The cascade's diffraction points are found jointly as the
+// stationary point of the convex path length (the generalized Fermat principle of Joseph B. Keller, "Geometrical
+// Theory of Diffraction", Journal of the Optical Society of America 52(2), 116-130 (1962),
+// https://doi.org/10.1364/JOSA.52.000116 ), by Newton's method. Departures, declared in render-graph-authoring.md
+// ("Multiple edge diffraction"): adjacent edges add the first-order slope-diffraction term, but the transition terms
+// that make a cascade uniform where one edge lies in the previous edge's transition region (J. B. Andersen, "UTD
+// multiple-edge transition zone diffraction", IEEE Transactions on Antennas and Propagation 45(7), 1093-1097 (1997),
+// https://doi.org/10.1109/8.596898 ; C. Tzaras and S. R. Saunders, "An improved heuristic UTD solution for
+// multiple-edge transition zone diffraction", IEEE TAP 49(12), 1678-1682 (2001), https://doi.org/10.1109/8.982446 )
+// are omitted, so the cascade is accurate outside those regions (measured against the double and triple Fresnel
+// integrals of the knife-edge fixtures). This implementation is original.
+namespace
+{
+/// A chain's first incident wave: a point source, or a distant source's unit plane wave.
+struct UtdChainSource final
+{
+    math::Vector3d PositionWorld{};
+    math::Vector3d PropagationWorld{};
+    bool IsPlaneWave = false;
+};
+/// The Newton system of a chain's path length: its gradient and its symmetric tridiagonal Hessian, whose Off[i]
+/// couples coordinates i and i + 1.
+struct ChainNewtonSystem final
+{
+    StaticArray<float64, UTD_MAX_CHAIN_EDGES> Gradient{};
+    StaticArray<float64, UTD_MAX_CHAIN_EDGES> Diagonal{};
+    StaticArray<float64, UTD_MAX_CHAIN_EDGES> Off{};
+};
+/// Replace the system's gradient g by the Newton step -H^-1 g, in place. Returns false when a pivot is not positive.
+bool SolveChainNewtonStep(uint32 count, ChainNewtonSystem& inoutSystem) noexcept
+{
+    const StaticArray<float64, UTD_MAX_CHAIN_EDGES>& diagonal = inoutSystem.Diagonal;
+    const StaticArray<float64, UTD_MAX_CHAIN_EDGES>& off = inoutSystem.Off;
+    StaticArray<float64, UTD_MAX_CHAIN_EDGES>& inoutValues = inoutSystem.Gradient;
+    for (uint32 index = 0; index < count; ++index)
+    {
+        inoutValues[index] = -inoutValues[index];
+    }
+    StaticArray<float64, UTD_MAX_CHAIN_EDGES> ratio{};
+    float64 pivot = diagonal[0];
+    if (pivot <= 0 || math::IsFinite(pivot) == false)
+    {
+        return false;
+    }
+    ratio[0] = off[0] / pivot;
+    inoutValues[0] /= pivot;
+    for (uint32 index = 1; index < count; ++index)
+    {
+        pivot = diagonal[index] - off[index - 1] * ratio[index - 1];
+        if (pivot <= 0 || math::IsFinite(pivot) == false)
+        {
+            return false;
+        }
+        ratio[index] = off[index] / pivot;
+        inoutValues[index] = (inoutValues[index] - off[index - 1] * inoutValues[index - 1]) / pivot;
+    }
+    for (uint32 index = count - 1; index > 0; --index)
+    {
+        inoutValues[index - 1] -= ratio[index - 1] * inoutValues[index];
+    }
+    return true;
+}
+/// Gradient and Hessian terms of one straight segment's length |end - begin| for the edge coordinates of its ends.
+/// beginIndex or endIndex is UTD_MAX_CHAIN_EDGES for a fixed end.
+struct ChainSegmentEnds final
+{
+    uint32 BeginIndex = 0;
+    uint32 EndIndex = 0;
+};
+bool AddChainSegmentTerms(math::Vector3d beginWorld,
+                          math::Vector3d endWorld,
+                          ChainSegmentEnds ends,
+                          const UtdEdgeSequence& sequence,
+                          ChainNewtonSystem& inoutSystem) noexcept
+{
+    StaticArray<float64, UTD_MAX_CHAIN_EDGES>& inoutGradient = inoutSystem.Gradient;
+    StaticArray<float64, UTD_MAX_CHAIN_EDGES>& inoutDiagonal = inoutSystem.Diagonal;
+    StaticArray<float64, UTD_MAX_CHAIN_EDGES>& inoutOff = inoutSystem.Off;
+    const math::Vector3d deltaWorld = endWorld - beginWorld;
+    const float64 lengthWorld = math::Sqrt(math::Dot(deltaWorld, deltaWorld));
+    if (lengthWorld <= 0 || math::IsFinite(lengthWorld) == false)
+    {
+        return false;
+    }
+    const math::Vector3d direction = deltaWorld * (1 / lengthWorld);
+    float64 beginCosine = 0;
+    float64 endCosine = 0;
+    math::Vector3d beginTangent{};
+    math::Vector3d endTangent{};
+    if (ends.BeginIndex < UTD_MAX_CHAIN_EDGES)
+    {
+        const UtdEdge& edge = sequence.Edges[ends.BeginIndex];
+        const math::Vector3d edgeWorld = edge.EndWorld - edge.BeginWorld;
+        beginTangent = edgeWorld * (1 / math::Sqrt(math::Dot(edgeWorld, edgeWorld)));
+        beginCosine = math::Dot(direction, beginTangent);
+        inoutGradient[ends.BeginIndex] -= beginCosine;
+        inoutDiagonal[ends.BeginIndex] += (1 - beginCosine * beginCosine) / lengthWorld;
+    }
+    if (ends.EndIndex < UTD_MAX_CHAIN_EDGES)
+    {
+        const UtdEdge& edge = sequence.Edges[ends.EndIndex];
+        const math::Vector3d edgeWorld = edge.EndWorld - edge.BeginWorld;
+        endTangent = edgeWorld * (1 / math::Sqrt(math::Dot(edgeWorld, edgeWorld)));
+        endCosine = math::Dot(direction, endTangent);
+        inoutGradient[ends.EndIndex] += endCosine;
+        inoutDiagonal[ends.EndIndex] += (1 - endCosine * endCosine) / lengthWorld;
+    }
+    if (ends.BeginIndex < UTD_MAX_CHAIN_EDGES && ends.EndIndex < UTD_MAX_CHAIN_EDGES)
+    {
+        inoutOff[ends.BeginIndex] -= (math::Dot(beginTangent, endTangent) - beginCosine * endCosine) / lengthWorld;
+    }
+    return true;
+}
+math::Vector3d GetChainEdgePoint(const UtdEdge& edge, float64 alongWorld) noexcept
+{
+    const math::Vector3d edgeWorld = edge.EndWorld - edge.BeginWorld;
+    return edge.BeginWorld + edgeWorld * (alongWorld / math::Sqrt(math::Dot(edgeWorld, edgeWorld)));
+}
+/// Locate the diffraction points of `sequence` as the stationary point of the path length from the source over every
+/// edge line to the receiver, by Newton's method from the points of the edge lines closest to the source-receiver
+/// line. outAlongWorld holds each point's distance from its edge's begin. Returns false without convergence within
+/// LUDUS_WAVE_UTD_CHAIN_NEWTON_STEPS steps of at most stepToleranceWorld, or for degenerate geometry.
+bool SolveUtdChainPoints(const UtdEdgeSequence& sequence,
+                         const UtdChainSource& source,
+                         math::Vector3d receiverWorld,
+                         float64 stepToleranceWorld,
+                         StaticArray<float64, UTD_MAX_CHAIN_EDGES>& outAlongWorld) noexcept
+{
+    const uint32 count = sequence.Count;
+    math::Vector3d axisWorld = source.PropagationWorld;
+    if (source.IsPlaneWave == false)
+    {
+        const math::Vector3d directWorld = receiverWorld - source.PositionWorld;
+        axisWorld = directWorld * (1 / math::Sqrt(math::Dot(directWorld, directWorld)));
+    }
+    StaticArray<float64, UTD_MAX_CHAIN_EDGES> along{};
+    for (uint32 index = 0; index < count; ++index)
+    {
+        const UtdEdge& edge = sequence.Edges[index];
+        const math::Vector3d edgeWorld = edge.EndWorld - edge.BeginWorld;
+        const math::Vector3d tangent = edgeWorld * (1 / math::Sqrt(math::Dot(edgeWorld, edgeWorld)));
+        // The point of the edge line closest to the line through the receiver along the axis.
+        const math::Vector3d offsetWorld = edge.BeginWorld - receiverWorld;
+        const float64 cosine = math::Dot(tangent, axisWorld);
+        const float64 tangentOffset = math::Dot(tangent, offsetWorld);
+        const float64 axisOffset = math::Dot(axisWorld, offsetWorld);
+        const float64 sineSquared = 1 - cosine * cosine;
+        along[index] = sineSquared > 0 ? (cosine * axisOffset - tangentOffset) / sineSquared : -tangentOffset;
+    }
+    for (uint32 step = 0; step < LUDUS_WAVE_UTD_CHAIN_NEWTON_STEPS; ++step)
+    {
+        ChainNewtonSystem system;
+        math::Vector3d previousWorld = GetChainEdgePoint(sequence.Edges[0], along[0]);
+        if (source.IsPlaneWave == true)
+        {
+            // The path from the plane is the projection of the point on the propagation direction.
+            const math::Vector3d edgeWorld = sequence.Edges[0].EndWorld - sequence.Edges[0].BeginWorld;
+            system.Gradient[0] +=
+                math::Dot(source.PropagationWorld, edgeWorld) / math::Sqrt(math::Dot(edgeWorld, edgeWorld));
+        }
+        else if (AddChainSegmentTerms(source.PositionWorld,
+                                      previousWorld,
+                                      { .BeginIndex = UTD_MAX_CHAIN_EDGES, .EndIndex = 0 },
+                                      sequence,
+                                      system) == false)
+        {
+            return false;
+        }
+        for (uint32 index = 1; index <= count; ++index)
+        {
+            const math::Vector3d nextWorld =
+                index < count ? GetChainEdgePoint(sequence.Edges[index], along[index]) : receiverWorld;
+            const ChainSegmentEnds ends
+            {
+                .BeginIndex = index - 1,
+                .EndIndex = index < count ? index : static_cast<uint32>(UTD_MAX_CHAIN_EDGES),
+            };
+            if (AddChainSegmentTerms(previousWorld, nextWorld, ends, sequence, system) == false)
+            {
+                return false;
+            }
+            previousWorld = nextWorld;
+        }
+        if (SolveChainNewtonStep(count, system) == false)
+        {
+            return false;
+        }
+        float64 largestStepWorld = 0;
+        for (uint32 index = 0; index < count; ++index)
+        {
+            const UtdEdge& edge = sequence.Edges[index];
+            const math::Vector3d edgeWorld = edge.EndWorld - edge.BeginWorld;
+            const float64 lengthWorld = math::Sqrt(math::Dot(edgeWorld, edgeWorld));
+            // Steps longer than the edge cannot end inside it; clamping them keeps far starts finite.
+            const float64 stepWorld = math::Max(-lengthWorld, math::Min(lengthWorld, system.Gradient[index]));
+            along[index] += stepWorld;
+            largestStepWorld = math::Max(largestStepWorld, math::Abs(stepWorld));
+        }
+        if (largestStepWorld <= stepToleranceWorld)
+        {
+            outAlongWorld = along;
+            return true;
+        }
+    }
+    return false;
+}
+/// The incident wave at a chain's edge: its principal curvatures and their directions, and the curvature in the plane
+/// that holds the incident ray and the edge.
+struct ChainIncidentWave final
+{
+    float64 FirstCurvature = 0;
+    float64 SecondCurvature = 0;
+    float64 EdgePlaneCurvature = 0;
+};
+/// The field that `sequence` diffracts at the points outAlongWorld locates, before visibility.
+UtdEdgeChainField ComposeUtdChainField(const UtdEdgeSequence& sequence,
+                                       const StaticArray<float64, UTD_MAX_CHAIN_EDGES>& alongWorld,
+                                       const UtdChainSource& source,
+                                       math::Vector3d receiverWorld,
+                                       float64 wavelengthWorld) noexcept
+{
+    UtdEdgeChainField result;
+    const uint32 count = sequence.Count;
+    math::Vector3d axisWorld = source.PropagationWorld;
+    float64 amplitude = 1;
+    if (source.IsPlaneWave == false)
+    {
+        const math::Vector3d directWorld = receiverWorld - source.PositionWorld;
+        const float64 directDistanceWorld = math::Sqrt(math::Dot(directWorld, directWorld));
+        axisWorld = directWorld * (1 / directDistanceWorld);
+        amplitude = directDistanceWorld;
+    }
+    for (uint32 index = 0; index < count; ++index)
+    {
+        const UtdEdge& edge = sequence.Edges[index];
+        const math::Vector3d edgeWorld = edge.EndWorld - edge.BeginWorld;
+        const float64 lengthWorld = math::Sqrt(math::Dot(edgeWorld, edgeWorld));
+        if (alongWorld[index] <= 0 || alongWorld[index] >= lengthWorld || math::IsFinite(alongWorld[index]) == false)
+        {
+            return {};
+        }
+        result.PointsWorld[index] = GetChainEdgePoint(edge, alongWorld[index]);
+    }
+    float64 pathDifferenceWorld = 0;
+    // Each edge's coefficient and its derivative with respect to the angle difference, and the geometry of the slope
+    // terms that couple each edge to the next.
+    StaticArray<WaveField, UTD_MAX_CHAIN_EDGES> coefficients{};
+    StaticArray<WaveField, UTD_MAX_CHAIN_EDGES> slopes{};
+    StaticArray<math::Vector3d, UTD_MAX_CHAIN_EDGES> tangents{};
+    StaticArray<math::Vector3d, UTD_MAX_CHAIN_EDGES> sourceDirections{};
+    StaticArray<math::Vector3d, UTD_MAX_CHAIN_EDGES> receiverDirections{};
+    StaticArray<float64, UTD_MAX_CHAIN_EDGES> sourceRadiiWorld{};
+    StaticArray<float64, UTD_MAX_CHAIN_EDGES> receiverRadiiWorld{};
+    ChainIncidentWave incident;
+    math::Vector3d incidentDirection = source.PropagationWorld;
+    math::Vector3d previousTangent{};
+    float64 previousDistanceWorld = 0;
+    for (uint32 index = 0; index < count; ++index)
+    {
+        const UtdEdge& edge = sequence.Edges[index];
+        const math::Vector3d edgeWorld = edge.EndWorld - edge.BeginWorld;
+        const math::Vector3d tangent = edgeWorld * (1 / math::Sqrt(math::Dot(edgeWorld, edgeWorld)));
+        const math::Vector3d pointWorld = result.PointsWorld[index];
+        if (index == 0 && source.IsPlaneWave == false)
+        {
+            const math::Vector3d incidentWorld = pointWorld - source.PositionWorld;
+            const float64 incidentLengthWorld = math::Sqrt(math::Dot(incidentWorld, incidentWorld));
+            incidentDirection = incidentWorld * (1 / incidentLengthWorld);
+            amplitude /= incidentLengthWorld;
+            const float64 alongAxis = math::Dot(incidentWorld, axisWorld);
+            const math::Vector3d acrossWorld = incidentWorld - axisWorld * alongAxis;
+            pathDifferenceWorld += math::Dot(acrossWorld, acrossWorld) / (incidentLengthWorld + alongAxis);
+            // A spherical wave: equal curvatures in every direction.
+            incident.FirstCurvature = 1 / incidentLengthWorld;
+            incident.SecondCurvature = incident.FirstCurvature;
+            incident.EdgePlaneCurvature = incident.FirstCurvature;
+        }
+        else if (index > 0)
+        {
+            // The previous edge's diffracted wave: one caustic on that edge (curvature 1 / s across its Keller cone)
+            // and one at its incident caustic in the edge-fixed plane (curvature kappa_e / (1 + kappa_e s)).
+            const math::Vector3d acrossCone = math::Cross(previousTangent, incidentDirection);
+            const float64 acrossLength = math::Sqrt(math::Dot(acrossCone, acrossCone));
+            const math::Vector3d inPlane = tangent - incidentDirection * math::Dot(tangent, incidentDirection);
+            const float64 inPlaneLength = math::Sqrt(math::Dot(inPlane, inPlane));
+            if (acrossLength <= 0 || inPlaneLength <= 0)
+            {
+                return {};
+            }
+            const float64 coneCurvature = 1 / previousDistanceWorld;
+            const float64 planeCurvature =
+                incident.EdgePlaneCurvature / (1 + incident.EdgePlaneCurvature * previousDistanceWorld);
+            const float64 projection = math::Dot(inPlane, acrossCone) / (inPlaneLength * acrossLength);
+            incident.FirstCurvature = planeCurvature;
+            incident.SecondCurvature = coneCurvature;
+            incident.EdgePlaneCurvature = planeCurvature + (coneCurvature - planeCurvature) * projection * projection;
+        }
+        const math::Vector3d nextWorld = index + 1 < count ? result.PointsWorld[index + 1] : receiverWorld;
+        const math::Vector3d diffractedWorld = nextWorld - pointWorld;
+        const float64 diffractedLengthWorld = math::Sqrt(math::Dot(diffractedWorld, diffractedWorld));
+        if (diffractedLengthWorld <= 0)
+        {
+            return {};
+        }
+        const math::Vector3d diffractedDirection = diffractedWorld * (1 / diffractedLengthWorld);
+        const math::Vector3d sourceRadial = tangent * math::Dot(incidentDirection, tangent) - incidentDirection;
+        const math::Vector3d receiverRadial = diffractedDirection - tangent * math::Dot(diffractedDirection, tangent);
+        const float64 sineIncidence = math::Sqrt(math::Dot(sourceRadial, sourceRadial));
+        const float64 receiverSine = math::Sqrt(math::Dot(receiverRadial, receiverRadial));
+        if (sineIncidence <= 0 || receiverSine <= 0)
+        {
+            return {};
+        }
+        const float64 firstSpread = 1 + incident.FirstCurvature * diffractedLengthWorld;
+        const float64 secondSpread = 1 + incident.SecondCurvature * diffractedLengthWorld;
+        UtdIncidence incidence;
+        incidence.PointAlongWorld = alongWorld[index];
+        incidence.SourceDirection = sourceRadial * (1 / sineIncidence);
+        incidence.ReceiverDirection = receiverRadial * (1 / receiverSine);
+        // L = s sin^2(beta0) (1 + kappa_e s) / ((1 + kappa_1 s)(1 + kappa_2 s)), in curvatures so that plane waves
+        // (zero curvature) need no limit.
+        incidence.DistanceParameterWorld = diffractedLengthWorld * sineIncidence * sineIncidence *
+                                           (1 + incident.EdgePlaneCurvature * diffractedLengthWorld) /
+                                           (firstSpread * secondSpread);
+        incidence.PathDifferenceWorld = 0;
+        incidence.Spreading = 1;
+        const UtdEdgeFrame frame{ .Tangent = tangent };
+        const UtdEdgeField coefficient = ComposeUtdEdgeField(edge, frame, incidence, wavelengthWorld, &slopes[index]);
+        if (coefficient.IsDiffracting == false)
+        {
+            return {};
+        }
+        // D sqrt(rho / (s (rho + s))) with rho = 1 / kappa_e: the sin(beta0) and sqrt(L) of D cancel with it, leaving
+        // the coefficient over the incident wave's spreading.
+        coefficients[index] = coefficient.Field;
+        tangents[index] = tangent;
+        sourceDirections[index] = incidence.SourceDirection;
+        receiverDirections[index] = incidence.ReceiverDirection;
+        receiverRadiiWorld[index] = diffractedLengthWorld * receiverSine;
+        if (index > 0)
+        {
+            sourceRadiiWorld[index] = previousDistanceWorld * sineIncidence;
+        }
+        amplitude /= math::Sqrt(firstSpread * secondSpread);
+        const float64 alongAxis = math::Dot(diffractedWorld, axisWorld);
+        const math::Vector3d acrossWorld = diffractedWorld - axisWorld * alongAxis;
+        pathDifferenceWorld += math::Dot(acrossWorld, acrossWorld) / (diffractedLengthWorld + alongAxis);
+        incidentDirection = diffractedDirection;
+        previousTangent = tangent;
+        previousDistanceWorld = diffractedLengthWorld;
+    }
+    // Slope diffraction: the wave that edge j diffracts varies across edge j + 1, which adds
+    // -(s_j / ik) (dD_j / d delta)(dD_{j+1} / d delta) to D_j D_{j+1}, with delta a displacement of point j + 1 across
+    // the ray and edge j + 1 and s_j the distance between the points (to first order in the slopes, one adjacent pair
+    // at a time). It is the next term of the edge-endpoint asymptotic expansion of the half-line integral at edge j
+    // + 1.
+    WaveField chainCoefficient{1, 0};
+    for (uint32 index = 0; index < count; ++index)
+    {
+        chainCoefficient = MultiplyFields(chainCoefficient, coefficients[index]);
+    }
+    const float64 wavenumber = 2 * math::kPi / wavelengthWorld;
+    for (uint32 index = 0; index + 1 < count; ++index)
+    {
+        const math::Vector3d rayWorld = result.PointsWorld[index + 1] - result.PointsWorld[index];
+        const float64 rayLengthWorld = math::Sqrt(math::Dot(rayWorld, rayWorld));
+        const math::Vector3d across = math::Cross(rayWorld * (1 / rayLengthWorld), tangents[index + 1]);
+        const float64 acrossLength = math::Sqrt(math::Dot(across, across));
+        if (acrossLength <= 0)
+        {
+            return {};
+        }
+        const math::Vector3d normal = across * (1 / acrossLength);
+        // Moving point j + 1 along the normal turns edge j's receiver angle by receiverTurn and edge j + 1's source
+        // angle by sourceTurn per metre. The slopes are derivatives with respect to the angle difference, which edge
+        // j's receiver angle raises and edge j + 1's source angle lowers.
+        const float64 receiverTurn =
+            math::Dot(math::Cross(tangents[index], receiverDirections[index]), normal) / receiverRadiiWorld[index];
+        const float64 sourceTurn = -math::Dot(math::Cross(tangents[index + 1], sourceDirections[index + 1]), normal) /
+                                   sourceRadiiWorld[index + 1];
+        WaveField pair = MultiplyFields(slopes[index], slopes[index + 1]);
+        // -(s / ik) (slope_j receiverTurn) (-slope_{j+1} sourceTurn) = -i s receiverTurn sourceTurn slope_j slope_{j+1}
+        // / k.
+        pair = ScaleField({pair.Imaginary, -pair.Real}, rayLengthWorld * receiverTurn * sourceTurn / wavenumber);
+        for (uint32 other = 0; other < count; ++other)
+        {
+            if (other != index && other != index + 1)
+            {
+                pair = MultiplyFields(pair, coefficients[other]);
+            }
+        }
+        chainCoefficient = AddFields(chainCoefficient, pair);
+    }
+    const float64 cycles = pathDifferenceWorld / wavelengthWorld;
+    result.Field = MultiplyFields(ScaleField(chainCoefficient, amplitude),
+                                  MakePhase(-2 * math::kPi * (cycles - math::Floor(cycles))));
+    result.IsDiffracting = math::IsFinite(result.Field.Real) == true && math::IsFinite(result.Field.Imaginary) == true;
+    if (result.IsDiffracting == false)
+    {
+        result.Field = {};
+    }
+    return result;
+}
+UtdEdgeChainField EvaluateUtdChainField(const UtdEdgeSequence& sequence,
+                                        const UtdChainSource& source,
+                                        math::Vector3d receiverWorld,
+                                        float64 wavelengthWorld) noexcept
+{
+    if (sequence.Count == 0 || sequence.Count > UTD_MAX_CHAIN_EDGES || wavelengthWorld <= 0 ||
+        math::IsFinite(wavelengthWorld) == false)
+    {
+        return {};
+    }
+    for (uint32 index = 0; index < sequence.Count; ++index)
+    {
+        const UtdEdge& edge = sequence.Edges[index];
+        const math::Vector3d edgeWorld = edge.EndWorld - edge.BeginWorld;
+        const float64 lengthWorld = math::Sqrt(math::Dot(edgeWorld, edgeWorld));
+        if (edge.FaceCount == 0 || edge.FaceCount > UTD_MAX_EDGE_FACES || lengthWorld <= 0 ||
+            math::IsFinite(lengthWorld) == false)
+        {
+            return {};
+        }
+    }
+    StaticArray<float64, UTD_MAX_CHAIN_EDGES> along{};
+    if (SolveUtdChainPoints(sequence,
+                            source,
+                            receiverWorld,
+                            LUDUS_WAVE_UTD_CHAIN_STEP_WAVELENGTHS * wavelengthWorld,
+                            along) == false)
+    {
+        return {};
+    }
+    return ComposeUtdChainField(sequence, along, source, receiverWorld, wavelengthWorld);
+}
+/// Add the field of the candidates `chosen` (in increasing region order) diffracting in a row along `connection`,
+/// when every point lies in the envelope at increasing depth, every face it needs is covered there, and every
+/// segment is clear.
+rhi::RasterStatus AddUtdChainSequenceField(const ReferenceSceneData& scene,
+                                           const WaveEdgeConnection& connection,
+                                           const UtdChainCandidates& candidates,
+                                           const StaticArray<uint32, UTD_MAX_CHAIN_EDGES>& chosen,
+                                           uint32 count,
+                                           WaveField& inoutField) noexcept
+{
+    UtdEdgeSequence sequence;
+    sequence.Count = count;
+    for (uint32 index = 0; index < count; ++index)
+    {
+        sequence.Edges[index] = candidates.Entries[chosen[index]].Edge;
+    }
+    const UtdChainSource source
+    {
+        .PositionWorld = connection.SourceWorld,
+        .PropagationWorld = connection.DirectionWorld,
+        .IsPlaneWave = connection.IsDistantSource,
+    };
+    StaticArray<float64, UTD_MAX_CHAIN_EDGES> along{};
+    if (SolveUtdChainPoints(
+            sequence,
+            source,
+            connection.ReceiverWorld,
+            math::Max(LUDUS_WAVE_UTD_CHAIN_STEP_WAVELENGTHS * connection.WavelengthWorld, connection.RoundoffWorld),
+            along) == false)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    // Points inside the envelope at increasing depth; faces that are transparent at a point do not bound its edge.
+    float64 previousDepthWorld = 0;
+    for (uint32 index = 0; index < count; ++index)
+    {
+        const UtdChainCandidate& candidate = candidates.Entries[chosen[index]];
+        const UtdEdge& edge = candidate.Edge;
+        const math::Vector3d edgeWorld = edge.EndWorld - edge.BeginWorld;
+        const float64 lengthWorld = math::Sqrt(math::Dot(edgeWorld, edgeWorld));
+        if (along[index] <= 0 || along[index] >= lengthWorld)
+        {
+            return rhi::RasterStatus::Ready;
+        }
+        const math::Vector3d pointOffsetWorld = GetChainEdgePoint(edge, along[index]) - connection.SourceWorld;
+        const float64 depthWorld = math::Dot(pointOffsetWorld, connection.DirectionWorld);
+        const math::Vector3d radialWorld = pointOffsetWorld - connection.DirectionWorld * depthWorld;
+        const float64 envelopeRadiusWorld = connection.EnvelopeRadiusWorld + connection.EnvelopeSlope * depthWorld;
+        if (depthWorld <= previousDepthWorld || depthWorld >= connection.DistanceWorld ||
+            math::Dot(radialWorld, radialWorld) > envelopeRadiusWorld * envelopeRadiusWorld)
+        {
+            return rhi::RasterStatus::Ready;
+        }
+        previousDepthWorld = depthWorld;
+        const float64 edgeCoordinate = along[index] / lengthWorld;
+        UtdEdge covered = edge;
+        covered.FaceCount = 0;
+        for (uint32 face = 0; face < edge.FaceCount; ++face)
+        {
+            StaticArray<float64, TRIANGLE_CORNERS> weights{};
+            weights[candidate.Faces[face].BeginCorner] = 1 - edgeCoordinate;
+            weights[candidate.Faces[face].EndCorner] = edgeCoordinate;
+            if (IsWaveTriangleCovered(scene, scene.Triangles[candidate.Faces[face].TriangleIndex], weights) == true)
+            {
+                covered.FaceDirectionsWorld[covered.FaceCount++] = edge.FaceDirectionsWorld[face];
+            }
+        }
+        if (covered.FaceCount == 0)
+        {
+            return rhi::RasterStatus::Ready;
+        }
+        sequence.Edges[index] = covered;
+    }
+    const UtdEdgeChainField chainField =
+        ComposeUtdChainField(sequence, along, source, connection.ReceiverWorld, connection.WavelengthWorld);
+    if (chainField.IsDiffracting == false)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    // Segments: the incident ray to the first point, each pair of points (split at the middle so that each half
+    // ignores the faces of the edge it touches), and the last point to the receiver. A distant source's incident ray
+    // runs parallel to the axis from its source plane; past an interface event the endpoints are virtual, so the
+    // outer rays are tested within the leg.
+    const math::Vector3d firstWorld = chainField.PointsWorld[0];
+    const math::Vector3d lastWorld = chainField.PointsWorld[count - 1];
+    const math::Vector3d incidentOriginWorld = GetWaveIncidentOriginWorld(connection, firstWorld);
+    const math::Vector3d incidentWorld = firstWorld - incidentOriginWorld;
+    const math::Vector3d diffractedWorld = connection.ReceiverWorld - lastWorld;
+    const float64 incidentAxialWorld = math::Dot(incidentWorld, connection.DirectionWorld);
+    const float64 diffractedAxialWorld = math::Dot(diffractedWorld, connection.DirectionWorld);
+    const float64 beyondLegWorld = connection.DistanceWorld - connection.LegEndWorld;
+    if ((connection.LegBeginWorld > 0 && incidentAxialWorld <= 0) || (beyondLegWorld > 0 && diffractedAxialWorld <= 0))
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    const float64 incidentNearWorld =
+        connection.LegBeginWorld > 0
+            ? connection.EndpointEscapeWorld +
+                  connection.LegBeginWorld * math::Sqrt(math::Dot(incidentWorld, incidentWorld)) / incidentAxialWorld
+            : connection.EndpointEscapeWorld;
+    const float64 diffractedMarginWorld =
+        beyondLegWorld > 0
+            ? connection.EndpointEscapeWorld +
+                  beyondLegWorld * math::Sqrt(math::Dot(diffractedWorld, diffractedWorld)) / diffractedAxialWorld
+            : connection.EndpointEscapeWorld;
+    for (uint32 segment = 0; segment <= 2 * count - 1; ++segment)
+    {
+        // Even segments end at point segment / 2 (from the incident origin or the previous midpoint); odd segments
+        // start at point segment / 2 and end at the next midpoint or the receiver.
+        const uint32 pointIndex = segment / 2;
+        const UtdChainCandidate& candidate = candidates.Entries[chosen[pointIndex]];
+        WaveExcludedTriangles excluded;
+        for (uint32 face = 0; face < candidate.Edge.FaceCount; ++face)
+        {
+            excluded.Triangles[excluded.Count++] = candidate.Faces[face].TriangleIndex;
+        }
+        const math::Vector3d pointWorld = chainField.PointsWorld[pointIndex];
+        math::Vector3d beginWorld = pointWorld;
+        math::Vector3d endWorld = connection.ReceiverWorld;
+        float64 nearWorld = 0;
+        float64 marginWorld = 0;
+        if (segment % 2 == 0)
+        {
+            beginWorld =
+                pointIndex == 0 ? incidentOriginWorld : (chainField.PointsWorld[pointIndex - 1] + pointWorld) * 0.5;
+            endWorld = pointWorld;
+            nearWorld = pointIndex == 0 ? incidentNearWorld : 0.0;
+        }
+        else if (pointIndex + 1 < count)
+        {
+            endWorld = (pointWorld + chainField.PointsWorld[pointIndex + 1]) * 0.5;
+        }
+        else
+        {
+            marginWorld = diffractedMarginWorld;
+        }
+        bool isClear = false;
+        const rhi::RasterStatus status =
+            IsWaveSegmentClear(scene, beginWorld, endWorld, nearWorld, marginWorld, excluded, isClear);
+        if (status != rhi::RasterStatus::Ready)
+        {
+            return status;
+        }
+        if (isClear == false)
+        {
+            return rhi::RasterStatus::Ready;
+        }
+    }
+    inoutField = AddFields(inoutField, chainField.Field);
+    return rhi::RasterStatus::Ready;
+}
+/// Add the fields of every chain of two to UTD_MAX_CHAIN_EDGES candidates in strictly increasing region order.
+rhi::RasterStatus AddUtdChainFields(const ReferenceSceneData& scene,
+                                    const WaveEdgeConnection& connection,
+                                    const UtdChainCandidates& candidates,
+                                    WaveField& inoutField) noexcept
+{
+    const uint32 longest = math::Min(static_cast<uint32>(UTD_MAX_CHAIN_EDGES), candidates.Count);
+    for (uint32 count = 2; count <= longest; ++count)
+    {
+        // Visit the increasing index combinations of `count` candidates in lexicographic order.
+        StaticArray<uint32, UTD_MAX_CHAIN_EDGES> chosen{};
+        for (uint32 index = 0; index < count; ++index)
+        {
+            chosen[index] = index;
+        }
+        bool hasNext = true;
+        while (hasNext == true)
+        {
+            bool isOrdered = true;
+            for (uint32 index = 1; index < count; ++index)
+            {
+                isOrdered = isOrdered == true && candidates.Entries[chosen[index]].RegionOrdinal >
+                                                     candidates.Entries[chosen[index - 1]].RegionOrdinal;
+            }
+            if (isOrdered == true)
+            {
+                const rhi::RasterStatus status =
+                    AddUtdChainSequenceField(scene, connection, candidates, chosen, count, inoutField);
+                if (status != rhi::RasterStatus::Ready)
+                {
+                    return status;
+                }
+            }
+            hasNext = false;
+            for (uint32 position = count; position > 0; --position)
+            {
+                const uint32 index = position - 1;
+                if (chosen[index] < candidates.Count - count + index)
+                {
+                    ++chosen[index];
+                    for (uint32 later = index + 1; later < count; ++later)
+                    {
+                        chosen[later] = chosen[later - 1] + 1;
+                    }
+                    hasNext = true;
+                    break;
+                }
+            }
+        }
+    }
+    return rhi::RasterStatus::Ready;
+}
+rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
+                                                const WaveConnectionChain& chain,
+                                                float64 wavelengthWorld,
+                                                AddWaveEdgeRegionFields addRegionFields,
+                                                bool isMultipleEdge,
+                                                WaveField& outField) noexcept;
+} // namespace
+
+UtdEdgeChainField EvaluateUtdEdgeChainField(const UtdEdgeSequence& sequence,
+                                            math::Vector3d sourceWorld,
+                                            math::Vector3d receiverWorld,
+                                            float64 wavelengthWorld) noexcept
+{
+    return EvaluateUtdChainField(sequence,
+                                 { .PositionWorld = sourceWorld, .PropagationWorld = {}, .IsPlaneWave = false },
+                                 receiverWorld,
+                                 wavelengthWorld);
+}
+UtdEdgeChainField EvaluateUtdPlaneWaveEdgeChainField(const UtdEdgeSequence& sequence,
+                                                     UtdPlaneWave wave,
+                                                     math::Vector3d receiverWorld,
+                                                     float64 wavelengthWorld) noexcept
+{
+    const float64 lengthSquared = math::Dot(wave.PropagationWorld, wave.PropagationWorld);
+    if (lengthSquared <= 0 || math::IsFinite(lengthSquared) == false)
+    {
+        return {};
+    }
+    return EvaluateUtdChainField(sequence,
+                                 {
+                                     .PositionWorld = {},
+                                     .PropagationWorld = wave.PropagationWorld,
+                                     .IsPlaneWave = true,
+                                 },
+                                 receiverWorld,
+                                 wavelengthWorld);
+}
+
 rhi::RasterStatus EvaluateWaveEdgeChain(const ReferenceSceneData& scene,
                                         const WaveConnectionChain& chain,
                                         float64 wavelengthWorld,
                                         AddWaveEdgeRegionFields addRegionFields,
                                         WaveField& outField) noexcept
+{
+    return EvaluateWaveEdgeChainOperator(scene, chain, wavelengthWorld, addRegionFields, false, outField);
+}
+namespace
+{
+/// EvaluateWaveEdgeChain; isMultipleEdge also chains the candidate edges of each leg (multiple-edge UTD, whose region
+/// operator is AddRegionEdgeFields).
+rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
+                                                const WaveConnectionChain& chain,
+                                                float64 wavelengthWorld,
+                                                AddWaveEdgeRegionFields addRegionFields,
+                                                bool isMultipleEdge,
+                                                WaveField& outField) noexcept
 {
     if (chain.LegCount == 0 || chain.LegCount > WAVE_MAX_CONNECTION_LEGS || math::IsFinite(wavelengthWorld) == false ||
         wavelengthWorld < MIN_WAVELENGTH_WORLD || addRegionFields == nullptr)
@@ -771,6 +1651,8 @@ rhi::RasterStatus EvaluateWaveEdgeChain(const ReferenceSceneData& scene,
             cone.NearWorld = sourceEscapeWorld;
             cone.FarWorld = math::Max(cone.NearWorld, leg.LengthWorld - escape.DistanceWorld);
             bool isLegComplete = false;
+            // Each leg chains only its own candidates; regions are counted from the leg's first.
+            UtdChainCandidates candidates;
             for (; interaction < LUDUS_WAVE_CONNECTION_REGIONS; ++interaction)
             {
                 if (cone.NearWorld >= cone.FarWorld)
@@ -794,11 +1676,14 @@ rhi::RasterStatus EvaluateWaveEdgeChain(const ReferenceSceneData& scene,
                 virtualRegion.Frustum.OriginWorld = sourceWorld;
                 virtualRegion.Frustum.NearWorld = region.Frustum.NearWorld + legOffsetWorld;
                 virtualRegion.Frustum.FarWorld = region.Frustum.FarWorld + legOffsetWorld;
-                status = addRegionFields(scene, connection, virtualRegion, legField);
+                status = isMultipleEdge == true
+                             ? AddRegionEdgeFieldsAndCandidates(scene, connection, virtualRegion, &candidates, legField)
+                             : addRegionFields(scene, connection, virtualRegion, legField);
                 if (status != rhi::RasterStatus::Ready)
                 {
                     return status;
                 }
+                ++candidates.CurrentRegion;
                 const float64 nextNearWorld = math::NextFloat64Up(region.Frustum.FarWorld);
                 cone.NearWorld = math::Min(cone.FarWorld, nextNearWorld);
                 if (cone.FarWorld - cone.NearWorld > LUDUS_WAVE_CONNECTION_BALLISTIC_WAVELENGTHS * wavelengthWorld)
@@ -824,6 +1709,14 @@ rhi::RasterStatus EvaluateWaveEdgeChain(const ReferenceSceneData& scene,
                 return rhi::RasterStatus::Unsupported;
             }
             ++interaction;
+            if (isMultipleEdge == true)
+            {
+                status = AddUtdChainFields(scene, connection, candidates, legField);
+                if (status != rhi::RasterStatus::Ready)
+                {
+                    return status;
+                }
+            }
         }
         if (chain.LegCount == 1)
         {
@@ -837,6 +1730,7 @@ rhi::RasterStatus EvaluateWaveEdgeChain(const ReferenceSceneData& scene,
     outField = {ballisticProduct + diffracted.Real, diffracted.Imaginary};
     return rhi::RasterStatus::Ready;
 }
+} // namespace
 rhi::RasterStatus EvaluateWaveEdgeConnection(const ReferenceSceneData& scene,
                                              math::Vector3d sourceWorld,
                                              math::Vector3d receiverWorld,
@@ -876,5 +1770,26 @@ rhi::RasterStatus EvaluateUtdConnectionToReceiver(const ReferenceSceneData& scen
                                       wavelengthWorld,
                                       AddRegionEdgeFields,
                                       outField);
+}
+rhi::RasterStatus EvaluateUtdMultipleEdgeChainConnection(const ReferenceSceneData& scene,
+                                                         const WaveConnectionChain& chain,
+                                                         float64 wavelengthWorld,
+                                                         WaveField& outField) noexcept
+{
+    return EvaluateWaveEdgeChainOperator(scene, chain, wavelengthWorld, AddRegionEdgeFields, true, outField);
+}
+rhi::RasterStatus EvaluateUtdMultipleEdgeConnectionToReceiver(const ReferenceSceneData& scene,
+                                                              math::Vector3d sourceWorld,
+                                                              math::Vector3d receiverWorld,
+                                                              math::Vector3d directionWorld,
+                                                              float64 distanceWorld,
+                                                              float64 wavelengthWorld,
+                                                              WaveField& outField) noexcept
+{
+    return EvaluateUtdMultipleEdgeChainConnection(
+        scene,
+        MakeStraightWaveConnectionChain(sourceWorld, receiverWorld, directionWorld, distanceWorld),
+        wavelengthWorld,
+        outField);
 }
 } // namespace ludus::graphics::renderer::internal

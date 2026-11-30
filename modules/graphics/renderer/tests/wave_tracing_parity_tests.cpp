@@ -788,11 +788,12 @@ TEST_CASE("Fraunhofer edge diffraction GPU connections match the CPU oracle",
 namespace
 {
 /// Operator of a relayed chain case; the values of WaveConnectionOperator in wave_relay.slang.
-enum class ChainOperator : uint32
+enum class ChainOperator : uint8
 {
     AngularSpectrum = 0,
     UtdEdgeDiffraction = 1,
     FraunhoferEdgeDiffraction = 2,
+    UtdMultipleEdgeDiffraction = 3,
 };
 /// A relayed chain sweep: a base chain of up to three legs, shifted along `stepWorld` for each case.
 struct ChainSweep final
@@ -882,6 +883,9 @@ void CheckChainParity(const ludus::graphics::renderer::internal::ReferenceSceneD
             case ChainOperator::FraunhoferEdgeDiffraction:
                 status = internal::EvaluateFraunhoferChainConnection(scene, chain, wavelength, field);
                 break;
+            case ChainOperator::UtdMultipleEdgeDiffraction:
+                status = internal::EvaluateUtdMultipleEdgeChainConnection(scene, chain, wavelength, field);
+                break;
         }
         REQUIRE(status == RasterStatus::Ready);
         const usize destination = index * LUDUS_WAVE_PARITY_RESULT_RECORDS * WORDS_PER_RECORD;
@@ -892,6 +896,18 @@ void CheckChainParity(const ludus::graphics::renderer::internal::ReferenceSceneD
         REQUIRE(results[destination + 3] == LUDUS_WAVE_QUERY_READY);
         CHECK(math::Abs(gpuReal - field.Real) < FIELD_TOLERANCE);
         CHECK(math::Abs(gpuImaginary - field.Imaginary) < FIELD_TOLERANCE);
+        if (connectionOperator == ChainOperator::UtdMultipleEdgeDiffraction)
+        {
+            // Chained fields behind several screens fall to about 1e-3 of the unobstructed field, so they are also
+            // compared relative to their size: float32 solves, curvatures and phases against the float64 oracle.
+            constexpr float64 RELATIVE_TOLERANCE = 2e-3;
+            constexpr float64 ABSOLUTE_FLOOR = 2e-6;
+            const float64 magnitude = math::Sqrt(field.Real * field.Real + field.Imaginary * field.Imaginary);
+            const float64 realError = gpuReal - field.Real;
+            const float64 imaginaryError = gpuImaginary - field.Imaginary;
+            CHECK(math::Sqrt(realError * realError + imaginaryError * imaginaryError) <
+                  RELATIVE_TOLERANCE * magnitude + ABSOLUTE_FLOOR);
+        }
         if (field.Imaginary != 0)
         {
             ++diffractingCount;
@@ -948,6 +964,8 @@ TEST_CASE("Relayed wave connections match the CPU oracle on GPU",
         CheckChainParity(scene, sweep, ChainOperator::UtdEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
         CheckChainParity(scene, sweep, ChainOperator::FraunhoferEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
         CheckChainParity(scene, sweep, ChainOperator::AngularSpectrum, LATTICE_WAVELENGTH_WORLD);
+        // Each leg holds one edge, so the multiple-edge operator relays the single-edge field.
+        CheckChainParity(scene, sweep, ChainOperator::UtdMultipleEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
     }
     SECTION("A knife edge inside a glass slab")
     {
@@ -962,6 +980,54 @@ TEST_CASE("Relayed wave connections match the CPU oracle on GPU",
         CheckChainParity(scene, sweep, ChainOperator::UtdEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
         CheckChainParity(scene, sweep, ChainOperator::FraunhoferEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
         CheckChainParity(scene, sweep, ChainOperator::AngularSpectrum, LATTICE_WAVELENGTH_WORLD);
+        // Each leg holds one edge, so the multiple-edge operator relays the single-edge field.
+        CheckChainParity(scene, sweep, ChainOperator::UtdMultipleEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
+    }
+}
+
+TEST_CASE("Multiple-edge UTD connections match the CPU oracle on GPU",
+          "[renderer][gpu][reference-compute][wave-utd-multiple][parity]")
+{
+    // Knife-edge screens across z covering heights below their edges (wave_multiple_diffraction_tests.cpp), at the
+    // 5 mm design wavelength. Shifting the source and receiver together along y moves the connection from the double
+    // shadow, where only chains reach the receiver, into the lit region; shifts along x slide along the edges.
+    namespace internal = ludus::graphics::renderer::internal;
+    constexpr float64 EDGE_WAVELENGTH_WORLD = 0.005;
+    constexpr float64 FAR_WORLD = 2;
+    internal::ReferenceSceneData scene;
+    ChainSweep sweep;
+    const auto addScreen = [&scene](float64 depthWorld, float64 edgeWorld) {
+        AddParityTriangle(scene,
+                          {-FAR_WORLD, -FAR_WORLD, depthWorld},
+                          {FAR_WORLD, -FAR_WORLD, depthWorld},
+                          {FAR_WORLD, edgeWorld, depthWorld});
+        AddParityTriangle(scene,
+                          {-FAR_WORLD, -FAR_WORLD, depthWorld},
+                          {FAR_WORLD, edgeWorld, depthWorld},
+                          {-FAR_WORLD, edgeWorld, depthWorld});
+    };
+    SECTION("Two knife edges")
+    {
+        addScreen(1, 0.15);
+        addScreen(2, 0.15);
+        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+        sweep.VerticesWorld = {{{0, 0, 0}, {0, 0, 3}}};
+        sweep.LegCount = 1;
+        sweep.FirstShiftWorld = {0.01, 0.005, 0};
+        sweep.StepWorld = {-0.0015, 0.0193, 0};
+        CheckChainParity(scene, sweep, ChainOperator::UtdMultipleEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
+    }
+    SECTION("Three knife edges")
+    {
+        addScreen(1, 0.13);
+        addScreen(2, 0.18);
+        addScreen(3, 0.13);
+        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+        sweep.VerticesWorld = {{{0, 0, 0}, {0, 0, 4}}};
+        sweep.LegCount = 1;
+        sweep.FirstShiftWorld = {0.01, -0.02, 0};
+        sweep.StepWorld = {-0.0015, 0.0171, 0};
+        CheckChainParity(scene, sweep, ChainOperator::UtdMultipleEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
     }
 }
 
@@ -1069,6 +1135,9 @@ bool RunDistantSweep(const ludus::graphics::renderer::internal::ReferenceSceneDa
                 break;
             case ChainOperator::FraunhoferEdgeDiffraction:
                 status = internal::EvaluateFraunhoferChainConnection(scene, chain, wavelength, field);
+                break;
+            case ChainOperator::UtdMultipleEdgeDiffraction:
+                status = internal::EvaluateUtdMultipleEdgeChainConnection(scene, chain, wavelength, field);
                 break;
         }
         REQUIRE(status == RasterStatus::Ready);

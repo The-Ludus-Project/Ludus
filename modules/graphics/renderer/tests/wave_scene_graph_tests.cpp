@@ -62,6 +62,10 @@ enum class WaveConnection : uint8
     UtdEdgeDiffraction,
     /// The same template cooked with WT_OPTICAL_CONNECTION 2.
     FraunhoferEdgeDiffraction,
+    /// The same template cooked with WT_OPTICAL_CONNECTION 3.
+    UtdMultipleEdgeDiffraction,
+    /// The same template cooked with WT_OPTICAL_CONNECTION 3 and WT_BIDIRECTIONAL 1, which it does not compile.
+    BidirectionalUtdMultipleEdgeDiffraction,
     /// The shipped angular-spectrum lattice, cooked with WT_BIDIRECTIONAL 1.
     BidirectionalAngularSpectrum,
 };
@@ -79,6 +83,16 @@ void LoadPackage(WaveConnection connection, renderer::RenderGraphPackage& outPac
     {
         directoryPath = LUDUS_WAVE_SCENE_FRAUNHOFER_TEMPLATE_DIRECTORY;
         packageName = "wave_scene_fraunhofer_graph.lurgrt";
+    }
+    else if (connection == WaveConnection::UtdMultipleEdgeDiffraction)
+    {
+        directoryPath = LUDUS_WAVE_SCENE_UTD_MULTIPLE_TEMPLATE_DIRECTORY;
+        packageName = "wave_scene_utd_multiple_graph.lurgrt";
+    }
+    else if (connection == WaveConnection::BidirectionalUtdMultipleEdgeDiffraction)
+    {
+        directoryPath = LUDUS_WAVE_SCENE_UTD_MULTIPLE_BIDIRECTIONAL_TEMPLATE_DIRECTORY;
+        packageName = "wave_scene_utd_multiple_bidirectional_graph.lurgrt";
     }
     else if (connection == WaveConnection::BidirectionalAngularSpectrum)
     {
@@ -152,7 +166,8 @@ void RunSceneWaveCapture(const WaveDevice& device,
                          uint32 samples,
                          Array<math::Vector3>& outPixels,
                          uint32 width,
-                         uint32 height)
+                         uint32 height,
+                         renderer::RenderGraphRayFailures* outFailuresOrNull = nullptr)
 {
     const renderer::RenderGraphPlan& plan = device.Plan;
     renderer::RenderGraphCapture capture;
@@ -202,7 +217,18 @@ void RunSceneWaveCapture(const WaveDevice& device,
             capture.GetProblem(),
             elapsedNanoseconds,
             COLD_CAPTURE_TIMEOUT_NANOSECONDS);
+    if (outFailuresOrNull != nullptr && capture.GetPhase() == renderer::RenderGraphCapturePhase::Failed)
+    {
+        // A capture whose pixels latched failures ends Failed; the caller checks the reasons it latched.
+        REQUIRE(capture.GetProblem() == renderer::RenderGraphCaptureProblem::LatchedPixels);
+        *outFailuresOrNull = failures;
+        return;
+    }
     REQUIRE(capture.GetPhase() == renderer::RenderGraphCapturePhase::Complete);
+    if (outFailuresOrNull != nullptr)
+    {
+        *outFailuresOrNull = failures;
+    }
     const BorrowedView<const renderer::RenderGraphCapturePixel> pixels = capture.GetPixels();
     REQUIRE(pixels.GetSize() == usize{width} * height);
     REQUIRE(outPixels.TryResize(pixels.GetSize()) == true);
@@ -564,6 +590,115 @@ TEST_CASE("Scene wave graph with Fraunhofer edge diffraction lights, blocks and 
           "[renderer][gpu][wave-tracing][wave-fraunhofer][graph]")
 {
     CheckEdgeConnectionGraph(WaveConnection::FraunhoferEdgeDiffraction);
+}
+
+TEST_CASE("Scene wave graph with multiple-edge UTD lights, blocks and diffracts from the current World",
+          "[renderer][gpu][wave-tracing][wave-utd-multiple][graph]")
+{
+    // One screen holds one edge, so the chained operator meets the single-edge bounds.
+    CheckEdgeConnectionGraph(WaveConnection::UtdMultipleEdgeDiffraction);
+}
+
+namespace
+{
+/// Capture the transmission pass of the receiver behind two half screens, at z = 2.6 and z = 1.8 between the point
+/// light at z = 3 and the receiver at z = 1, outside the capture camera's depth range of z 1 to 1.5. Both cover
+/// x <= edgeWorld, so for receivers near x = 0 the straight ray and each single-diffraction path are blocked.
+void CaptureDoubleScreenTransmission(const WaveDevice& device,
+                                     float32 edgeWorld,
+                                     Array<math::Vector3>& outPixels,
+                                     renderer::RenderGraphRayFailures* outFailuresOrNull = nullptr)
+{
+    constexpr usize DOUBLE_SCREEN_TABLE_COUNT = 3;
+    constexpr uint32 TRANSMISSION_PASS = 3;
+    const StaticArray<math::Vector3, QUAD_VERTICES> receiverWorld{{{-1, -1, 1}, {1, -1, 1}, {-1, 1, 1}, {1, 1, 1}}};
+    const StaticArray<math::Vector3, QUAD_VERTICES> nearScreenWorld{
+        {{-1, -1, 2.6F}, {edgeWorld, -1, 2.6F}, {-1, 1, 2.6F}, {edgeWorld, 1, 2.6F}}};
+    const StaticArray<math::Vector3, QUAD_VERTICES> farScreenWorld{
+        {{-1, -1, 1.8F}, {edgeWorld, -1, 1.8F}, {-1, 1, 1.8F}, {edgeWorld, 1, 1.8F}}};
+    const StaticArray<uint32, QUAD_INDICES> indices{{0, 1, 2, 1, 3, 2}};
+    StaticArray<renderer::RenderGraphMesh, DOUBLE_SCREEN_TABLE_COUNT> meshes;
+    meshes[0].Geometry = {receiverWorld.GetData(), receiverWorld.GetSize(), indices.GetData(), indices.GetSize()};
+    meshes[1].Geometry = {nearScreenWorld.GetData(), nearScreenWorld.GetSize(), indices.GetData(), indices.GetSize()};
+    meshes[2].Geometry = {farScreenWorld.GetData(), farScreenWorld.GetSize(), indices.GetData(), indices.GetSize()};
+    StaticArray<renderer::RenderGraphItem, DOUBLE_SCREEN_TABLE_COUNT> items;
+    for (uint32 index = 0; index < DOUBLE_SCREEN_TABLE_COUNT; ++index)
+    {
+        items[index].SourceId = index + 1;
+        items[index].MeshIndex = index;
+        items[index].Material.Color = {1, 1, 1, 1};
+    }
+    StaticArray<renderer::ViewDescription, CAMERA_COUNT> cameras;
+    cameras[0].OrthographicCamera = true;
+    cameras[0].WorldToClip.Columns[0].X = 10000;
+    cameras[0].WorldToClip.Columns[1].Y = 10000;
+    cameras[0].WorldToClip.Columns[2].Z = -2;
+    cameras[0].WorldToClip.Columns[3].Z = 3;
+    renderer::DirectLight source;
+    source.SourceId = 123;
+    source.Kind = renderer::LightKind::Point;
+    source.Position = {0, 0, 3};
+    source.Range = 10;
+    source.Intensity = 10;
+    renderer::SceneShaderInputs inputs;
+    inputs.Lights = {&source, 1};
+    RunSceneWaveCapture(device,
+                        {meshes.GetData(), meshes.GetSize()},
+                        {items.GetData(), items.GetSize()},
+                        {cameras.GetData(), CAMERA_COUNT},
+                        inputs,
+                        TRANSMISSION_PASS,
+                        1,
+                        outPixels,
+                        EXTENT,
+                        EXTENT,
+                        outFailuresOrNull);
+}
+} // namespace
+
+TEST_CASE("Scene wave graph with multiple-edge UTD lights the double shadow behind two screens",
+          "[renderer][gpu][wave-tracing][wave-utd-multiple][graph]")
+{
+    // The edges lie 0.5 mm past the axis, inside the connection's envelope (about 1.3 mm at the light). The single-edge
+    // template leaves the receiver exactly dark; the chained one transmits the double-diffraction power. The paraxial
+    // double Fresnel integral (wave_knife_edge_reference.h) gives 6.8e-4 to 3.6e-3 of the unobstructed power over the
+    // receiver's 0.2 mm span and 380-780 nm; each pixel takes one wavelength. wave_multiple_diffraction_tests.cpp holds
+    // the operator itself against that integral.
+    constexpr float32 EDGE_WORLD = 0.0005F;
+    constexpr float32 MINIMUM_POWER = 0.0005F;
+    constexpr float32 MAXIMUM_POWER = 0.005F;
+    WaveDevice single;
+    CreateWaveDevice(single, WaveConnection::UtdEdgeDiffraction);
+    Array<math::Vector3> dark;
+    CaptureDoubleScreenTransmission(single, EDGE_WORLD, dark);
+    WaveDevice multiple;
+    CreateWaveDevice(multiple, WaveConnection::UtdMultipleEdgeDiffraction);
+    Array<math::Vector3> lit;
+    CaptureDoubleScreenTransmission(multiple, EDGE_WORLD, lit);
+    float32 largest = 0;
+    for (usize index = 0; index < lit.GetSize(); ++index)
+    {
+        CAPTURE(index, dark[index].X, lit[index].X);
+        CHECK(dark[index].X == 0);
+        CHECK(lit[index].X >= MINIMUM_POWER);
+        CHECK(lit[index].X <= MAXIMUM_POWER);
+        largest = math::Max(largest, lit[index].X);
+    }
+    UNSCOPED_INFO("largest double-shadow transmission " << largest);
+}
+
+TEST_CASE("Scene wave graph reports multiple-edge UTD with bidirectional sampling as an unsupported combination",
+          "[renderer][gpu][wave-tracing][wave-utd-multiple][graph]")
+{
+    // The combination's merged ray kernel would exceed the 2 MiB package limit, so the template does not compile the
+    // chained operator with WT_BIDIRECTIONAL 1 and every optical connection reports the settings to change.
+    WaveDevice device;
+    CreateWaveDevice(device, WaveConnection::BidirectionalUtdMultipleEdgeDiffraction);
+    Array<math::Vector3> pixels;
+    renderer::RenderGraphRayFailures failures;
+    CaptureDoubleScreenTransmission(device, 0.0005F, pixels, &failures);
+    CHECK(failures.TotalPixels == usize{EXTENT} * EXTENT);
+    CHECK(failures.MainReason == static_cast<uint32>(renderer::RenderGraphFailureReason::WaveOperatorSettings));
 }
 
 TEST_CASE("Scene wave graph lights, blocks and diffracts a directional light from the current World",

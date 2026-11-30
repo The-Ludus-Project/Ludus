@@ -60,6 +60,11 @@ enum class ReferenceOpticalConnection : ludus::foundation::uint8
     /// al.'s closed-form Fraunhofer edge waves under the same Gaussian beam as AngularSpectrum. Corners are included;
     /// each edge diffracts once, and only where the source and receiver see its stationary point.
     FraunhoferEdgeDiffraction,
+    /// UtdEdgeDiffraction plus, coherently, the fields of two or three edges that diffract in a row along a
+    /// connection, each in a later interaction region than the one before (the edge-to-edge cascade of Kouyoumjian and
+    /// Pathak's coefficient, with diffraction points that satisfy Keller's law at every edge). A connection whose
+    /// candidate edges exceed eight, or lie in more than three successive regions, records OpticalRegionCapacity.
+    UtdMultipleEdgeDiffraction,
 };
 /// Spectrum of an optical reference capture (positive OpticalWavelengthWorld). Both choices estimate the integral that
 /// render-graph-authoring.md declares for them, in "Spectral optical connections"; the CPU oracle and GPU compute
@@ -378,9 +383,9 @@ struct ReferenceCaptureDescription final
     /// the job and resets accumulation. Values outside the enumeration are rejected.
     ReferenceMaterialProfile MaterialProfile = ReferenceMaterialProfile::SingleScattering;
     /// Field operator of the optical connections that a positive OpticalWavelengthWorld, declared next, enables.
-    /// Recorded in the integral key: changing it replaces the job and resets accumulation. UtdEdgeDiffraction or
-    /// FraunhoferEdgeDiffraction with a zero wavelength, and values outside the enumeration, are rejected as
-    /// InvalidDescription.
+    /// Recorded in the integral key: changing it replaces the job and resets accumulation. UtdEdgeDiffraction,
+    /// FraunhoferEdgeDiffraction or UtdMultipleEdgeDiffraction with a zero wavelength, and values outside the
+    /// enumeration, are rejected as InvalidDescription.
     ReferenceOpticalConnection OpticalConnection = ReferenceOpticalConnection::AngularSpectrum;
     /// Spectrum of the optical connections that a positive OpticalWavelengthWorld enables. Recorded in the integral
     /// key: changing it replaces the job and resets accumulation. Visible with a zero wavelength, and values outside
@@ -491,7 +496,8 @@ enum class ReferenceFailure : ludus::foundation::uint8
     InvalidSceneLayout,
     /// The GPU traversal exhausted its bounded pending-node stack.
     TraversalCapacityExceeded,
-    /// An optical interaction region contains too many triangles; no partial connection was published.
+    /// An optical interaction region contains too many triangles, or a UtdMultipleEdgeDiffraction leg holds more than
+    /// eight candidate edges or candidates in more than three regions; no partial connection was published.
     OpticalRegionCapacity,
     /// Optical propagation or ballistic escape exhausted the bounded interaction steps.
     OpticalPropagationCapacity,

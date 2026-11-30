@@ -363,6 +363,7 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_fraunhofer_diffraction_tests.cpp
         tests/wave_relay_tests.cpp
         tests/wave_distant_source_tests.cpp
+        tests/wave_multiple_diffraction_tests.cpp
         tests/atmosphere_environment_tests.cpp
         tests/world_feature_tests.cpp
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>"
@@ -1056,12 +1057,12 @@ if(TARGET ludus_renderer_render_tests)
         MANIFEST "${wave_scene_staged}/main.lushader.json" RUNTIME_PACKAGE)
     cmake_path(GET wave_scene_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_directory)
     target_compile_definitions(ludus_wave_graph_tests PRIVATE LUDUS_WAVE_SCENE_TEMPLATE_DIRECTORY="${wave_scene_directory}")
-    # The same template with WT_OPTICAL_CONNECTION set to each edge operator, so the graph tests run the UTD (1)
-    # and Fraunhofer (2) edge connections.
+    # The same template with WT_OPTICAL_CONNECTION set to each edge operator, so the graph tests run the UTD (1),
+    # Fraunhofer (2) and multiple-edge UTD (3) edge connections.
     set(wave_scene_template "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/wave_tracing")
     file(READ "${wave_scene_template}/main.lushader.json.in" wave_scene_manifest)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${wave_scene_template}/main.lushader.json.in")
-    foreach(wave_scene_variant IN ITEMS "utd;1;UTD" "fraunhofer;2;FRAUNHOFER")
+    foreach(wave_scene_variant IN ITEMS "utd;1;UTD" "fraunhofer;2;FRAUNHOFER" "utd_multiple;3;UTD_MULTIPLE")
         list(GET wave_scene_variant 0 wave_scene_variant_name)
         list(GET wave_scene_variant 1 wave_scene_variant_value)
         list(GET wave_scene_variant 2 wave_scene_variant_macro)
@@ -1099,6 +1100,24 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET wave_scene_bidirectional_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_bidirectional_directory)
     target_compile_definitions(ludus_wave_graph_tests PRIVATE
         LUDUS_WAVE_SCENE_BIDIRECTIONAL_TEMPLATE_DIRECTORY="${wave_scene_bidirectional_directory}")
+    # WT_BIDIRECTIONAL 1 with WT_OPTICAL_CONNECTION 3, which the template reports as unsupported instead of compiling.
+    set(wave_scene_multiple_bidirectional_staged
+        "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_utd_multiple_bidirectional_graph")
+    ludus_stage_render_graph_inputs("${wave_scene_template}" "${wave_scene_multiple_bidirectional_staged}")
+    string(REGEX REPLACE "(\"WT_OPTICAL_CONNECTION\"[^}]*\"value\": )0" "\\13"
+        wave_scene_multiple_bidirectional_manifest "${wave_scene_bidirectional_manifest}")
+    if(wave_scene_multiple_bidirectional_manifest STREQUAL wave_scene_bidirectional_manifest)
+        message(FATAL_ERROR "The wave-tracing template no longer declares WT_OPTICAL_CONNECTION with value 0; "
+            "update the multiple-edge bidirectional graph variant in ${CMAKE_CURRENT_LIST_FILE}.")
+    endif()
+    file(CONFIGURE OUTPUT "${wave_scene_multiple_bidirectional_staged}/main.lushader.json"
+        CONTENT "${wave_scene_multiple_bidirectional_manifest}" @ONLY)
+    ludus_compile_render_graph(TARGET ludus_wave_graph_tests NAME wave_scene_utd_multiple_bidirectional_graph
+        MANIFEST "${wave_scene_multiple_bidirectional_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET wave_scene_utd_multiple_bidirectional_graph_RUNTIME_PACKAGE PARENT_PATH
+        wave_scene_multiple_bidirectional_directory)
+    target_compile_definitions(ludus_wave_graph_tests PRIVATE
+        LUDUS_WAVE_SCENE_UTD_MULTIPLE_BIDIRECTIONAL_TEMPLATE_DIRECTORY="${wave_scene_multiple_bidirectional_directory}")
     # Every template correctness case gets its own bounded acceptance deadline.
     catch_discover_tests(ludus_wave_graph_tests TEST_SPEC "~[.]" TEST_PREFIX "ludus_wave_graph_pixels: "
         TEST_LIST LUDUS_WAVE_GRAPH_CASES EXTRA_ARGS --durations yes

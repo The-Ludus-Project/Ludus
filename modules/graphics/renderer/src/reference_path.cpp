@@ -548,6 +548,16 @@ rhi::RasterStatus EvaluateOpticalLightConnection(const ReferenceJob& job,
                                                         opticalWavelengthWorld,
                                                         field);
     }
+    else if (connection == ReferenceOpticalConnection::UtdMultipleEdgeDiffraction)
+    {
+        opticalStatus = EvaluateUtdMultipleEdgeConnectionToReceiver(job.Scene,
+                                                                    opticalSourceWorld,
+                                                                    opticalReceiverWorld,
+                                                                    opticalDirectionWorld,
+                                                                    static_cast<float64>(distance),
+                                                                    opticalWavelengthWorld,
+                                                                    field);
+    }
     else if (connection == ReferenceOpticalConnection::FraunhoferEdgeDiffraction)
     {
         opticalStatus = EvaluateFraunhoferConnectionToReceiver(job.Scene,
@@ -583,6 +593,8 @@ rhi::RasterStatus EvaluateOpticalChain(const ReferenceJob& job,
             return EvaluateUtdChainConnection(job.Scene, chain, wavelengthWorld, outField);
         case ReferenceOpticalConnection::FraunhoferEdgeDiffraction:
             return EvaluateFraunhoferChainConnection(job.Scene, chain, wavelengthWorld, outField);
+        case ReferenceOpticalConnection::UtdMultipleEdgeDiffraction:
+            return EvaluateUtdMultipleEdgeChainConnection(job.Scene, chain, wavelengthWorld, outField);
         case ReferenceOpticalConnection::AngularSpectrum:
             break;
     }
