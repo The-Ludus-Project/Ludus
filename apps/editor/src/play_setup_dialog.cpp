@@ -36,7 +36,8 @@ PlaySetupDialog::PlaySetupDialog(const PlaySetupContext& context,
     : QDialog(parentOrNull), mContext(context), mSaved(saved), mNotice(new QLabel(this)), mWorldLabel(new QLabel(this)),
       mSpawn(new QComboBox(this)), mShowSpawn(new QPushButton(QStringLiteral("Show in World"), this)),
       mProblem(new QLabel(this)), mPlaceSpawn(new QPushButton(QStringLiteral("Place Player Spawn"), this)),
-      mAccept(nullptr)
+      mAccept(new QPushButton(purpose == Purpose::Settings ? QStringLiteral("Save") : QStringLiteral("Set Up && Play"),
+                              this))
 {
     setObjectName(QStringLiteral("playSetup"));
     setWindowTitle(purpose == Purpose::Settings ? QStringLiteral("Play Settings") : QStringLiteral("Set Up Play"));
@@ -112,9 +113,7 @@ PlaySetupDialog::PlaySetupDialog(const PlaySetupContext& context,
     layout->addLayout(problemRow);
 
     QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
-    mAccept =
-        buttons->addButton(purpose == Purpose::Settings ? QStringLiteral("Save") : QStringLiteral("Set Up && Play"),
-                           QDialogButtonBox::AcceptRole);
+    buttons->addButton(mAccept, QDialogButtonBox::AcceptRole);
     mAccept->setObjectName(QStringLiteral("playSetupAccept"));
     mAccept->setDefault(true);
     mAccept->setToolTip(QStringLiteral("Save these choices in %1 beside the project file, so Play and Release "

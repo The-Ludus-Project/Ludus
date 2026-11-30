@@ -403,6 +403,7 @@ bool ReadProjectInput(const QString& root, const QString& path, int64 maximum, Q
     return false;
 }
 } // namespace
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool LoadSavedProjectWorld(const QString& root,
                            const QString& relativeWorld,
                            WorldDocument& outWorld,
@@ -580,7 +581,7 @@ bool ExportCookedWorldScene(const QString& root,
     }
     if (outSceneOrNull != nullptr)
     {
-        *outSceneOrNull = composed;
+        *outSceneOrNull = foundation::Move(composed);
     }
     outError.clear();
     return true;

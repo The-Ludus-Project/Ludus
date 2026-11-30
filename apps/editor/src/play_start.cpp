@@ -4,6 +4,8 @@
 #include "internal/editor_file_write.h"
 #include "internal/world_document.h"
 
+#include <ludus/foundation/base/core.h>
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -154,7 +156,7 @@ bool ParsePlayStartSettings(const QByteArray& bytes, PlayStartSettings& outSetti
         return false;
     }
     settings.Renderer = PlayRenderer::Raster;
-    outSettings = settings;
+    outSettings = foundation::Move(settings);
     outError.clear();
     return true;
 }

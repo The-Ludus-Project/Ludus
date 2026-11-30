@@ -5831,6 +5831,7 @@ PlayWindow WorldWorkspace::PreparePlay(PlayMode mode, QString& outAddress)
     outAddress = foundation::Move(started.Address);
     return PlayWindow::InViewport;
 }
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool WorldWorkspace::getSavedBuiltInPlayWorld(QString& outWorld, QString& outError) const
 {
     if (Document_.HasBuiltInSchema() == false || Dirty() == true || QFileInfo(Path_).isFile() == false)
@@ -5847,6 +5848,7 @@ bool WorldWorkspace::getSavedBuiltInPlayWorld(QString& outWorld, QString& outErr
     outWorld = relative;
     return true;
 }
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool WorldWorkspace::CheckBuiltInPlaySpawn(const QString& spawn, QString& outWorld, QString& outError) const
 {
     QString relative;
@@ -5861,7 +5863,7 @@ bool WorldWorkspace::CheckBuiltInPlaySpawn(const QString& spawn, QString& outWor
                        .arg(spawn);
         return false;
     }
-    outWorld = relative;
+    outWorld = foundation::Move(relative);
     return true;
 }
 bool WorldWorkspace::PlacePlayerSpawn()
@@ -5912,7 +5914,7 @@ bool WorldWorkspace::GetBuiltInPlaySelection(QString& outWorld, QString& outSpaw
                                             : QStringLiteral("Select the First Person Player to use as the spawn.");
         return false;
     }
-    outWorld = relative;
+    outWorld = foundation::Move(relative);
     outSpawn = spawn;
     return true;
 }
