@@ -5,21 +5,26 @@
 #include "internal/main_window.h"
 #include "internal/play_setup_dialog.h"
 #include "internal/play_start.h"
+#include "internal/playable_world.h"
 #include "internal/world_document.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/identity/uuid.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/platform/entropy.h>
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonObject>
 #include <QLabel>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -457,6 +462,46 @@ TEST_CASE("Play without a custom game sets up the saved start, and Play opens it
     CHECK(isSeen == false);
     CHECK(QFileInfo(world->Path()).canonicalFilePath() ==
           QFileInfo(QDir(dir.path()).filePath(ROOM_WORLD)).canonicalFilePath());
+
+    // Save and Play saves an edited Starting World before it starts, even when the World is busy after the edit.
+    constexpr foundation::math::Vector3d MOVED_EYE_WORLD{1.5, 1.6, -2.0};
+    REQUIRE(world->MovePlayerSpawn(keys.front(), MOVED_EYE_WORLD) == true);
+    REQUIRE(world->Dirty() == true);
+    bool isSaveOffered = false;
+    QTimer::singleShot(0, qApp, [&isSaveOffered]() {
+        QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        isSaveOffered = boxOrNull != nullptr && boxOrNull->objectName() == QStringLiteral("playSaveWorld");
+        if (boxOrNull == nullptr)
+        {
+            return;
+        }
+        for (QAbstractButton* button : boxOrNull->buttons())
+        {
+            if (button->text() == QStringLiteral("Save and Play"))
+            {
+                button->click();
+            }
+        }
+    });
+    play->trigger();
+    CHECK(isSaveOffered == true);
+    QLabel* status = window.findChild<QLabel*>(QStringLiteral("workspaceStatus"));
+    REQUIRE(status != nullptr);
+    REQUIRE(QTest::qWaitFor(
+                [&] {
+                    return world->Dirty() == false &&
+                           status->text() != QStringLiteral("Saving the World, then starting Play...");
+                },
+                PROJECT_WAIT_MILLISECONDS) == true);
+    WorldDocument savedWorld;
+    REQUIRE(LoadSavedProjectWorld(dir.path(), ROOM_WORLD, savedWorld, error) == true);
+    const QJsonObject transform = savedWorld.Entity(keys.front())
+                                      .value(QStringLiteral("components"))
+                                      .toObject()
+                                      .value(QStringLiteral("transform"))
+                                      .toObject();
+    CHECK(transform.value(QStringLiteral("x")).toDouble() == MOVED_EYE_WORLD.X);
+    CHECK(transform.value(QStringLiteral("z")).toDouble() == MOVED_EYE_WORLD.Z);
     world->StopPreview();
 #endif
 }

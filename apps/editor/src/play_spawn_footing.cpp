@@ -64,14 +64,25 @@ bool TryStandAt(first_person::WalkingController& inoutWalk,
     return true;
 }
 
-/// Search rings of growing radius around eyeWorld, each from the spawn's height upward, for a clear standing place.
+/// Search rings of growing radius around eyeWorld, each from the spawn's height upward, for the clear standing place
+/// nearest to the authored eye. Distance includes the drop to the floor, so a place through a thin wall onto lower
+/// ground loses to an equally close one on the spawn's own floor. A ring wider than the best distance cannot hold a
+/// nearer place, which ends the search.
 bool FindClearEye(first_person::WalkingController& inoutWalk,
                   math::Vector3d eyeWorld,
-                  math::Vector3d& outEyeWorld) noexcept
+                  math::Vector3d& outEyeWorld,
+                  float64& outDistanceMetres) noexcept
 {
+    bool hasFound = false;
+    float64 bestDistance = 0;
+    math::Vector3d bestEyeWorld{};
     for (usize ring = 0; ring <= SEARCH_RING_COUNT; ++ring)
     {
         const float64 radius = static_cast<float64>(ring) * SEARCH_STEP_METRES;
+        if (hasFound == true && radius >= bestDistance)
+        {
+            break;
+        }
         const usize directionCount = ring == 0 ? 1 : SEARCH_DIRECTION_COUNT;
         for (usize rise = 0; rise <= SEARCH_RISE_COUNT; ++rise)
         {
@@ -82,14 +93,27 @@ bool FindClearEye(first_person::WalkingController& inoutWalk,
                 const math::Vector3d candidateWorld{eyeWorld.X + radius * math::Cos(angle),
                                                     eyeWorld.Y + static_cast<float64>(rise) * SEARCH_STEP_METRES,
                                                     eyeWorld.Z + radius * math::Sin(angle)};
-                if (TryStandAt(inoutWalk, candidateWorld, outEyeWorld) == true)
+                math::Vector3d standingWorld;
+                if (TryStandAt(inoutWalk, candidateWorld, standingWorld) == false)
                 {
-                    return true;
+                    continue;
+                }
+                const float64 distance = math::Length(standingWorld - eyeWorld);
+                if (hasFound == false || distance < bestDistance)
+                {
+                    hasFound = true;
+                    bestDistance = distance;
+                    bestEyeWorld = standingWorld;
                 }
             }
         }
     }
-    return false;
+    if (hasFound == true)
+    {
+        outEyeWorld = bestEyeWorld;
+        outDistanceMetres = bestDistance;
+    }
+    return hasFound;
 }
 } // namespace
 
@@ -132,11 +156,7 @@ SpawnFooting CheckSpawnFooting(const RenderScene& scene, math::Vector3d eyeWorld
             footing.Problem = SpawnFootingProblem::CollisionUnavailable;
             return footing;
     }
-    footing.HasClearEye = FindClearEye(walk, eyeWorld, footing.ClearEyeWorld);
-    if (footing.HasClearEye == true)
-    {
-        footing.ClearEyeDistanceMetres = math::Length(footing.ClearEyeWorld - eyeWorld);
-    }
+    footing.HasClearEye = FindClearEye(walk, eyeWorld, footing.ClearEyeWorld, footing.ClearEyeDistanceMetres);
     return footing;
 }
 } // namespace ludus::editor

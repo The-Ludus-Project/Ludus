@@ -279,13 +279,20 @@ with the reason.
 `ludus.project.json`. Commit this file with the project. Later, **Play** opens the
 Starting World if another World is open, asking about that World's unsaved
 changes first. If the Starting World has unsaved changes, **Save and Play** saves
-it first; **Cancel** starts nothing. The game then starts from the saved spawn
+it first; **Cancel** starts nothing. An imported World can still be checking its
+scene assets after an edit; **Save and Play** waits for that check and the save,
+then starts the game. If the World cannot be saved, Play does not start and the
+status bar says so. The game then starts from the saved spawn
 in the place the **Play mode** box chooses. If the saved World or spawn no longer
 exists, **Set Up Play** opens again with the reason above the choices.
 
 Before preparing the World, Play checks that the player can stand at the spawn.
 It uses the player's own collision box and walkable-slope rule against the
-**Static Collider** surfaces the World viewport shows. When the player would start
+**Static Collider** surfaces the World viewport shows. The check runs in the
+background while the status bar reads **Checking that the player can stand at its
+spawn...**; a large World such as Sponza takes a few seconds to prepare its
+colliders. Choosing Play again or editing the World meanwhile discards the result.
+When the player would start
 inside a surface or has nothing to stand on, **Player Spawn Needs a Repair** says
 why and offers the repairs it found:
 

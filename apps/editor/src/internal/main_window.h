@@ -77,6 +77,7 @@ class TimingPanel;
 class ProfilingPanel;
 class WorldWorkspace;
 struct PlayStartSettings;
+struct SpawnFooting;
 enum class PlayMode : foundation::uint8;
 class MainWindow : public QMainWindow
 {
@@ -154,11 +155,21 @@ private:
     /// @param shouldWaitForViewport True when Play just opened the World: a game in the viewport starts once the
     /// viewport runs. Otherwise a viewport that is not running refuses at once with its separate-window offer.
     void launchBuiltInWorld(PlayMode mode, const QString& spawn, bool shouldWaitForViewport);
-    /// Check that the player can stand at spawn in the open World before Play prepares it. When it cannot,
-    /// explain why in the Play surface and offer Move Spawn, Make Solid or Show in World; a repair is one undoable
-    /// World edit and never saves.
-    /// @return True when Play may continue: the spawn is clear, or the check cannot run until preparation.
-    [[nodiscard]] bool confirmPlaySpawnFooting(const QString& spawn);
+    /// Check off the GUI thread that the player can stand at the launch's spawn, then prepare Play when the spawn
+    /// is clear, the check cannot run, or the browser build has no worker. A newer Play request, a World switch or
+    /// an edit while the check runs drops its result.
+    void checkSpawnThenPlay(PlayMode mode, const ToolLaunch& launch, foundation::uint64 generation);
+    /// Prepare the World viewport or window for the launch and start the PlayWorld job.
+    void prepareBuiltInPlay(PlayMode mode, ToolLaunch launch);
+    /// Explain a spawn the player cannot stand at in the Play surface and offer Move Spawn, Make Solid or Show in
+    /// World. A repair is one undoable World edit and never saves.
+    /// @return True when Play may continue: the footing has no problem.
+    [[nodiscard]] bool confirmPlaySpawnFooting(const QString& spawn, const SpawnFooting& footing);
+    /// Save the open World and start the built-in player from spawn once the save has written it. An imported World
+    /// can be busy re-checking its scene after an edit and defers its save until asset validation finishes; both are
+    /// waited for. A newer Play request, a World or project switch, or a refused save stops the wait.
+    /// @param shouldWaitForViewport As for launchBuiltInWorld: true when Play just opened the World.
+    void playAfterSave(PlayMode mode, const QString& spawn, bool shouldWaitForViewport);
     /// Show the World document and open the project-relative World in it, asking about unsaved changes first.
     [[nodiscard]] bool openProjectWorld(const QString& relativeWorld);
     void BuildUi();
