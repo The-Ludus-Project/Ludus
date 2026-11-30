@@ -1241,10 +1241,10 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: Fraunhofer edge diffractio
 TEST_CASE("GPU-compute raw AOVs match the CPU oracle: bidirectional angular-spectrum scene connections",
           "[renderer][gpu][reference-compute][wave-bidirectional]")
 {
-    // Light-vertex connections from the emissive triangle, the point, spot and area lights; the directional light and
-    // the environment source no light subpath. On the hosted macOS runner's paravirtual GPU one path traces one closest
-    // and one visibility query fewer than the float64 oracle with identical radiance (batch 46221709158); an Apple
-    // M-series GPU matches.
+    // Light-vertex connections from the emissive triangle, the point, spot and area lights, and from the light disks
+    // of the directional light and the constant environment, which this light sampling draws with the other lights.
+    // On the hosted macOS runner's paravirtual GPU one path traces one closest and one visibility query fewer than the
+    // float64 oracle with identical radiance (batch 46221709158); an Apple M-series GPU matches.
     CheckReferenceRawAovs(
     {
         .Name = "bidirectional angular-spectrum scene connections",
@@ -1257,6 +1257,28 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: bidirectional angular-spec
         .OpticalWavelengthWorld = 0.001F,
         .OpticalPathSampling = rr::ReferenceOpticalPathSampling::Bidirectional,
         .IsFarConventional = false,
+        .HasBoundaryOutlier = true,
+    });
+}
+
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: bidirectional directional lights and environment map",
+          "[renderer][gpu][reference-compute][wave-bidirectional][wave-distant]")
+{
+    // Light subpaths from the light disks of two directional lights and of an importance-sampled environment map,
+    // beside the finite lights' and the emissive triangle's.
+    CheckReferenceRawAovs(
+    {
+        .Name = "bidirectional directional lights and environment map",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2283,
+        .LightCount = 4,
+        .HasEnvironmentMap = true,
+        .OpticalWavelengthWorld = 0.001F,
+        .OpticalPathSampling = rr::ReferenceOpticalPathSampling::Bidirectional,
+        .IsFarConventional = false,
+        .HasSecondDirectionalLight = true,
         .HasBoundaryOutlier = true,
     });
 }
@@ -3750,6 +3772,184 @@ TEST_CASE("Bidirectional light-vertex connections estimate the camera-only integ
     CHECK(computeInfo.InvalidContributions == 0);
     CHECK(comparison.MaximumRadiance <= 2e-3F);
     CHECK(math::Sqrt(comparison.SquaredRadiance) <= 1e-3F);
+    static_cast<void>(checkAgreement(gpu, GPU_ROWS, "GPU compute"));
+}
+
+TEST_CASE("Distant light subpaths estimate the camera-only integral through a diffracting slit",
+          "[renderer][gpu][reference-compute][wave-bidirectional][wave-distant][wave-utd]")
+{
+    // The integral of render-graph-authoring.md, "Distant and environment emission": a directional light with a small
+    // disk, or a constant environment, shines through a 10 cm slit onto a white floor, which lights a white wall seen
+    // by an orthographic camera. Camera subpaths reach the floor by BSDF sampling and connect it to the light by
+    // next-event estimation from its virtual source plane; the bidirectional capture also starts light rays on the
+    // light disk across each sampled direction, lands them on the floor and connects them to the wall. The scene is
+    // small, so the disk's area density on the floor is comparable with the wall's BSDF density there and both
+    // strategies carry weight. The paired differences of the indirect light have zero mean, within four standard
+    // errors in every column and over the image, on the CPU oracle and on the GPU.
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    const bool isEnvironment = GENERATE(false, true);
+    CAPTURE(isEnvironment);
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    Session gpu;
+    const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
+    if (enabled == S::Unsupported)
+    {
+        SKIP("Compute storage is unavailable on this device");
+    }
+    REQUIRE(enabled == S::Ready);
+    Session cpu;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, cpu) == S::Ready);
+    namespace format = ludus::content::scene_format;
+    constexpr float32 HALF_EXTENT_WORLD = 0.5F;
+    constexpr float32 SLIT_HALF_WIDTH_WORLD = 0.05F;
+    constexpr float32 WALL_DEPTH_WORLD = 1;
+    constexpr float32 FLOOR_HEIGHT_WORLD = -0.3F;
+    constexpr float32 WHITE_ALBEDO = 0.8F;
+    constexpr usize QUAD_COUNT = 4;
+    StaticArray<QuadItem, QUAD_COUNT> quads{};
+    quads[0].CornersWorld = {{{-HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {-HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, WALL_DEPTH_WORLD}}};
+    quads[1].CornersWorld = {{{-HALF_EXTENT_WORLD, FLOOR_HEIGHT_WORLD, 0},
+                              {-HALF_EXTENT_WORLD, FLOOR_HEIGHT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, FLOOR_HEIGHT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, FLOOR_HEIGHT_WORLD, 0}}};
+    for (usize index = 0; index < 2; ++index)
+    {
+        quads[index].Model = format::MaterialModel::Diffuse;
+        quads[index].BaseColor = {WHITE_ALBEDO, WHITE_ALBEDO, WHITE_ALBEDO};
+    }
+    // A black screen with a vertical slit at z = 0.
+    for (usize side = 0; side < 2; ++side)
+    {
+        const float32 innerWorld = side == 0 ? -SLIT_HALF_WIDTH_WORLD : SLIT_HALF_WIDTH_WORLD;
+        const float32 outerWorld = side == 0 ? -HALF_EXTENT_WORLD : HALF_EXTENT_WORLD;
+        const float32 leftWorld = math::Min(innerWorld, outerWorld);
+        const float32 rightWorld = math::Max(innerWorld, outerWorld);
+        QuadItem& screen = quads[2 + side];
+        screen.CornersWorld = {{{leftWorld, -HALF_EXTENT_WORLD, 0},
+                                {leftWorld, HALF_EXTENT_WORLD, 0},
+                                {rightWorld, HALF_EXTENT_WORLD, 0},
+                                {rightWorld, -HALF_EXTENT_WORLD, 0}}};
+        screen.Model = format::MaterialModel::Diffuse;
+        screen.BaseColor = {};
+    }
+    REQUIRE(cpu.Renderer.Release(cpu.Snapshot) == S::Ready);
+    REQUIRE(gpu.Renderer.Release(gpu.Snapshot) == S::Ready);
+    REQUIRE(BuildQuadSnapshot(cpu.Renderer, cpu.Program, quads.GetData(), QUAD_COUNT, cpu.Snapshot) == S::Ready);
+    REQUIRE(BuildQuadSnapshot(gpu.Renderer, gpu.Program, quads.GetData(), QUAD_COUNT, gpu.Snapshot) == S::Ready);
+    // The light travels along +z and down through the slit onto the floor, which it reaches for z in [0, 1].
+    rr::DirectLight light;
+    light.SourceId = 1;
+    light.Kind = rr::LightKind::Directional;
+    light.Direction = {0, -0.6F, 0.8F};
+    light.Intensity = 3;
+    constexpr float32 SUN_DISK_RADIUS_RADIANS = 0.05F;
+    light.AngularRadiusRadians = SUN_DISK_RADIUS_RADIANS;
+    constexpr float32 ENVIRONMENT_RADIANCE = 0.5F;
+    rr::ReferenceCaptureDescription capture;
+    constexpr uint32 COLUMNS = 16;
+    constexpr uint32 CPU_ROWS = 8;
+    constexpr uint32 GPU_ROWS = 64;
+    constexpr uint32 SAMPLES = 256;
+    capture.Width = COLUMNS;
+    capture.Height = CPU_ROWS;
+    capture.TargetSamples = SAMPLES;
+    // Two rough vertices: the wall, then the floor that the light segment ends on.
+    capture.MaxDepth = 2;
+    capture.RouletteDepth = 2;
+    capture.Seed = 2283;
+    capture.Environment = isEnvironment == true
+                              ? math::Vector3{ENVIRONMENT_RADIANCE, ENVIRONMENT_RADIANCE, ENVIRONMENT_RADIANCE}
+                              : math::Vector3{};
+    capture.Lights = isEnvironment == true ? nullptr : &light;
+    capture.LightCount = isEnvironment == true ? 0 : 1;
+    constexpr float32 CAMERA_DEPTH_WORLD = 0.3F;
+    constexpr float32 HALF_WIDTH_WORLD = 0.18F;
+    constexpr float32 HALF_HEIGHT_WORLD = 0.0625F;
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[0].X = 1 / HALF_WIDTH_WORLD;
+    capture.WorldToClip.Columns[1].Y = 1 / HALF_HEIGHT_WORLD;
+    capture.WorldToClip.Columns[3].Z = -CAMERA_DEPTH_WORLD;
+    capture.CameraPosition = {0, 0, CAMERA_DEPTH_WORLD};
+    // Design scale, as in the finite-light slit: the 5 mm wavelength keeps UTD fringe phases exact in binary32.
+    constexpr float32 OPTICAL_WAVELENGTH_WORLD = 0.005F;
+    capture.OpticalWavelengthWorld = OPTICAL_WAVELENGTH_WORLD;
+    capture.OpticalConnection = rr::ReferenceOpticalConnection::UtdEdgeDiffraction;
+    rr::ReferenceCaptureDescription bidirectional = capture;
+    bidirectional.OpticalPathSampling = rr::ReferenceOpticalPathSampling::Bidirectional;
+    constexpr float64 STANDARD_ERRORS = 4;
+    const auto checkAgreement = [&](Session& inoutSession, uint32 rows, const char* name) {
+        CAPTURE(name, rows);
+        rr::ReferenceCaptureDescription cameraDescription = capture;
+        rr::ReferenceCaptureDescription bidirectionalDescription = bidirectional;
+        cameraDescription.Height = rows;
+        bidirectionalDescription.Height = rows;
+        Array<rr::ReferencePixel> cameraPixels;
+        Array<rr::ReferencePixel> bidirectionalPixels;
+        rr::ReferenceCaptureInfo cameraInfo;
+        rr::ReferenceCaptureInfo bidirectionalInfo;
+        Capture(inoutSession, cameraDescription, surface, cameraPixels, cameraInfo);
+        Capture(inoutSession, bidirectionalDescription, surface, bidirectionalPixels, bidirectionalInfo);
+        CHECK(cameraInfo.InvalidContributions == 0);
+        CHECK(bidirectionalInfo.InvalidContributions == 0);
+        // The light vertices traced light rays; next-event estimation at the wall, the first vertex, is unchanged.
+        CAPTURE(cameraInfo.ClosestQueries, bidirectionalInfo.ClosestQueries);
+        CHECK(bidirectionalInfo.ClosestQueries > cameraInfo.ClosestQueries);
+        usize differingDirect = 0;
+        for (usize pixel = 0; pixel < cameraPixels.GetSize(); ++pixel)
+        {
+            differingDirect +=
+                AreBitsEqual(cameraPixels[pixel].Direct, bidirectionalPixels[pixel].Direct) == true ? 0 : 1;
+        }
+        CHECK(differingDirect == 0);
+        const PairedStatistics statistics =
+            ComputePairedIndirectStatistics(cameraPixels, bidirectionalPixels, { .Columns = COLUMNS, .Rows = rows });
+        for (uint32 column = 0; column < COLUMNS; ++column)
+        {
+            INFO("column " << column << " difference " << statistics.ColumnDifferences[column] << " +- "
+                           << statistics.ColumnStandardErrors[column]);
+            CHECK(math::Abs(statistics.ColumnDifferences[column]) <=
+                  STANDARD_ERRORS * statistics.ColumnStandardErrors[column]);
+        }
+        INFO("image indirect " << statistics.ImageMean << " difference " << statistics.ImageDifference << " +- "
+                               << statistics.ImageStandardError);
+        CHECK(statistics.ImageMean > 0);
+        CHECK(math::Abs(statistics.ImageDifference) <= STANDARD_ERRORS * statistics.ImageStandardError);
+        return bidirectionalPixels;
+    };
+    const Array<rr::ReferencePixel> oracle = checkAgreement(cpu, CPU_ROWS, "CPU oracle");
+    // The GPU follows the CPU oracle's samples and paths on the short capture.
+    Array<rr::ReferencePixel> compute;
+    rr::ReferenceCaptureInfo computeInfo;
+    rr::ReferenceCaptureDescription parity = bidirectional;
+    parity.Height = CPU_ROWS;
+    Capture(gpu, parity, surface, compute, computeInfo);
+    const Comparison comparison = Compare(oracle, compute, parity.TargetSamples);
+    CAPTURE(comparison.MaximumDirect, comparison.MaximumIndirect, math::Sqrt(comparison.SquaredRadiance));
+    CHECK(computeInfo.InvalidContributions == 0);
+    // The light subpaths add only indirect light. The environment's direct light on the wall, which the camera-subpath
+    // capture computes bit for bit alike, differs by up to 3.4e-3 between binary32 and float64 UTD connections past the
+    // slit edges.
+    constexpr float32 INDIRECT_PARITY_TOLERANCE = 2e-3F;
+    constexpr float32 DIRECT_PARITY_TOLERANCE = 4e-3F;
+    constexpr float32 RMS_PARITY_TOLERANCE = 1e-3F;
+    CHECK(comparison.MaximumIndirect <= INDIRECT_PARITY_TOLERANCE);
+    CHECK(comparison.MaximumDirect <= DIRECT_PARITY_TOLERANCE);
+    CHECK(math::Sqrt(comparison.SquaredRadiance) <= RMS_PARITY_TOLERANCE);
     static_cast<void>(checkAgreement(gpu, GPU_ROWS, "GPU compute"));
 }
 

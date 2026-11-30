@@ -1238,15 +1238,15 @@ ReferenceLightChoice SelectReferenceLight(uint32 pixel, uint32 sample, uint32 de
 }
 // Uniform direction in the disk of a directional light of positive angular radius; reference_path.cpp
 // SampleDirectionalDisk owns the derivation, the PBRT 4e §A.5.4 attribution and the same operation order. The
-// incident radiance carries E * 2 / (1 + cos r), so the disk keeps the light's illuminance at normal incidence.
+// incident radiance carries E * 2 / (1 + cos r), so the disk keeps the light's illuminance at normal incidence. The
+// direction draws dimensions `first` and `first + 1`.
 void SampleDirectionalDisk(uint32 pixel,
                            uint32 sample,
-                           uint32 depth,
+                           uint32 first,
                            float32 angularRadius,
                            inout ReferenceIncidentLight inoutResult)
 {
     float32x3 axisWorld = inoutResult.DirectionWorld;
-    uint32 first = LUDUS_REFERENCE_DIRECTIONAL_DISK_FIRST_DIMENSION + LUDUS_REFERENCE_DIRECTIONAL_DISK_DIMENSIONS * depth;
     float32 firstSample = RandomValue(pixel, sample, first);
     float32 secondSample = RandomValue(pixel, sample, first + 1);
     float32 halfSine = sin(0.5 * angularRadius);
@@ -1261,8 +1261,10 @@ void SampleDirectionalDisk(uint32 pixel,
         axisXWorld * (sine * cos(angle)) + axisYWorld * (sine * sin(angle)) + axisWorld * (1 - oneMinusCos);
     inoutResult.Radiance *= 2 / (2 - oneMinusCosMaximum);
 }
-ReferenceIncidentLight
-    EvaluateAnalyticIncidentLight(uint32 pixel, uint32 sample, uint32 depth, uint32 lightIndex, float32x3 positionWorld)
+// EvaluateAnalyticIncidentLight with a directional light's disk direction drawn from dimensions diskFirstDimension and
+// the next (EvaluateDirectionalIncidentLight in reference_path.cpp); the direction does not depend on positionWorld.
+ReferenceIncidentLight EvaluateAnalyticIncidentLightAt(
+    uint32 pixel, uint32 sample, uint32 diskFirstDimension, uint32 lightIndex, float32x3 positionWorld)
 {
     ReferenceIncidentLight result = 0;
     uint32 light = SurfaceLayout.y + lightIndex * LUDUS_GPU_PREVIEW_LIGHT_WORDS;
@@ -1279,7 +1281,7 @@ ReferenceIncidentLight
         result.DistanceWorld = Options.x;
         float32 angularRadius = SceneValue(light + LUDUS_GRAPH_LIGHT_SOURCE_WORD).w;
         if (angularRadius > 0)
-            SampleDirectionalDisk(pixel, sample, depth, angularRadius, inout result);
+            SampleDirectionalDisk(pixel, sample, diskFirstDimension, angularRadius, inout result);
         return result;
     }
     float32x3 deltaWorld = positionAndRangeWorld.xyz - positionWorld;
@@ -1317,6 +1319,16 @@ ReferenceIncidentLight
     }
     result.Radiance *= window * window * angular / max(square, NEAR_LIGHT_SQUARED_DISTANCE_FLOOR);
     return result;
+}
+ReferenceIncidentLight
+    EvaluateAnalyticIncidentLight(uint32 pixel, uint32 sample, uint32 depth, uint32 lightIndex, float32x3 positionWorld)
+{
+    return EvaluateAnalyticIncidentLightAt(
+        pixel,
+        sample,
+        LUDUS_REFERENCE_DIRECTIONAL_DISK_FIRST_DIMENSION + LUDUS_REFERENCE_DIRECTIONAL_DISK_DIMENSIONS * depth,
+        lightIndex,
+        positionWorld);
 }
 // Barycentric (u, v) of the area-uniform point that the two unit draws select on a triangle.
 float32x2 SampleTriangleBarycentric(float32 first, float32 second)
@@ -1361,14 +1373,19 @@ ReferenceIncidentLight
             RandomValue(pixel, sample, GetBounceDimension(depth, LUDUS_PATH_RANDOM_INCIDENT_SECOND_SLOT))),
         positionWorld);
 }
-ReferenceIncidentLight SampleEnvironmentIncidentLight(uint32 pixel, uint32 sample, uint32 depth)
+// The environment's incident proposal for the unit draws `first` and `second`, independent of the receiver.
+ReferenceIncidentLight SampleEnvironmentIncidentLightAt(float32 first, float32 second)
 {
     ReferenceIncidentLight result = 0;
-    float32 first = RandomValue(pixel, sample, GetBounceDimension(depth, LUDUS_PATH_RANDOM_INCIDENT_FIRST_SLOT));
-    float32 second = RandomValue(pixel, sample, GetBounceDimension(depth, LUDUS_PATH_RANDOM_INCIDENT_SECOND_SLOT));
     SampleEnvironmentWorld(first, second, out result.DirectionWorld, out result.Radiance, out result.EnvironmentPdfSolidAngle);
     result.DistanceWorld = Options.x;
     return result;
+}
+ReferenceIncidentLight SampleEnvironmentIncidentLight(uint32 pixel, uint32 sample, uint32 depth)
+{
+    return SampleEnvironmentIncidentLightAt(
+        RandomValue(pixel, sample, GetBounceDimension(depth, LUDUS_PATH_RANDOM_INCIDENT_FIRST_SLOT)),
+        RandomValue(pixel, sample, GetBounceDimension(depth, LUDUS_PATH_RANDOM_INCIDENT_SECOND_SLOT)));
 }
 ReferenceIncidentLight
     SampleReferenceIncidentLight(uint32 pixel, uint32 sample, uint32 depth, ReferenceLightChoice choice, float32x3 positionWorld)
@@ -2228,23 +2245,69 @@ uint32 GetLightVertexDimension(uint32 depth, uint32 slot)
 {
     return LUDUS_REFERENCE_LIGHT_VERTEX_FIRST_DIMENSION + LUDUS_REFERENCE_LIGHT_VERTEX_DIMENSIONS * depth + slot;
 }
+// Depth of a distant light's disk beyond the scene sphere's centre, in sphere radii (LIGHT_DISK_DEPTH_RADII).
+static const float32 LIGHT_DISK_DEPTH_RADII = 2;
 // ReferenceLightEndpoint: the start y0 of a light subpath.
 struct LightEndpoint
 {
     float32x3 PositionWorld;
-    float32x3 NormalWorld; // Oriented geometric normal of an emissive triangle; unused for an analytic light.
-    uint32 Triangle; // Emissive triangle, or NO_TRIANGLE for an analytic light.
+    float32x3 NormalWorld; // Oriented geometric normal of an emissive triangle; unused for an analytic or distant light.
+    float32x3 DirectionWorld; // A distant light's light-ray direction, away from the light.
+    float32 DiskArea; // Area of a distant light's disk.
+    uint32 Triangle; // Emissive triangle, or NO_TRIANGLE for an analytic or distant light.
     bool IsTwoSided;
+    bool IsDistant;
 };
 LightEndpoint MakeProposalEndpoint(LightProposal proposal)
 {
-    LightEndpoint result = void;
+    LightEndpoint result = 0;
     result.PositionWorld = proposal.PositionWorld;
     result.NormalWorld = proposal.NormalWorld;
     result.Triangle = proposal.EndpointTriangle;
     result.IsTwoSided =
         proposal.EndpointTriangle != NO_TRIANGLE && IsEmissionTwoSided(GetInstance(proposal.EndpointTriangle)) == true;
     return result;
+}
+// TryPlaceDistantLightEndpoint: the light disk across towardLightWorld, of the radius of the sphere bounding the BVH
+// root, LIGHT_DISK_DEPTH_RADII radii beyond its centre. With isProjected the origin is receiverWorld's projection onto
+// the disk; otherwise the uniform disk point of diskSample. False without hierarchy or for a degenerate sphere.
+bool TryPlaceDistantLightEndpoint(float32x3 towardLightWorld,
+                                  float32x2 diskSample,
+                                  bool isProjected,
+                                  float32x3 receiverWorld,
+                                  inout LightEndpoint inoutEndpoint)
+{
+    if (Counts.y == 0)
+        return false;
+    float32x3 lowerWorld = SceneValue(Offsets.x).xyz;
+    float32x3 upperWorld = SceneValue(Offsets.x + 1).xyz;
+    float32x3 centreWorld = (lowerWorld + upperWorld) * 0.5;
+    float32 radius = length(upperWorld - centreWorld);
+    if (IsFiniteVector(centreWorld) == false || IsFiniteBits(radius) == false || radius <= 0)
+        return false;
+    float32x3 diskCentreWorld = centreWorld + towardLightWorld * (LIGHT_DISK_DEPTH_RADII * radius);
+    LightEndpoint endpoint = 0;
+    endpoint.Triangle = NO_TRIANGLE;
+    if (isProjected == true)
+        endpoint.PositionWorld =
+            receiverWorld + towardLightWorld * dot(diskCentreWorld - receiverWorld, towardLightWorld);
+    else
+    {
+        float32x3 tangentWorld = NormalizeOrZero(cross(
+            abs(towardLightWorld.z) < BASIS_POLE_COSINE ? float32x3(0, 0, 1) : float32x3(0, 1, 0), towardLightWorld));
+        float32x3 bitangentWorld = cross(towardLightWorld, tangentWorld);
+        float32 diskRadius = radius * sqrt(diskSample.x);
+        float32 angle = 2 * PI * diskSample.y;
+        endpoint.PositionWorld = diskCentreWorld + tangentWorld * (diskRadius * cos(angle)) +
+            bitangentWorld * (diskRadius * sin(angle));
+    }
+    endpoint.DirectionWorld = -towardLightWorld;
+    endpoint.DiskArea = PI * radius * radius;
+    endpoint.IsDistant = true;
+    if (IsFiniteVector(endpoint.PositionWorld) == false)
+        return false;
+    inoutEndpoint = endpoint;
+    return true;
 }
 float32 EvaluateLightDirectionPdf(LightEndpoint endpoint, float32x3 directionWorld)
 {
@@ -2274,13 +2337,18 @@ LightVertexDensities EvaluateLightVertexDensities(LightEndpoint endpoint,
     float32x3 cameraDeltaWorld = vertexWorld - cameraVertexWorld;
     float32 lightDistanceSquared = dot(lightDeltaWorld, lightDeltaWorld);
     float32 cameraDistanceSquared = dot(cameraDeltaWorld, cameraDeltaWorld);
-    if (lightDistanceSquared <= 0 || cameraDistanceSquared <= 0 || IsFiniteBits(lightDistanceSquared) == false ||
-        IsFiniteBits(cameraDistanceSquared) == false)
+    if ((endpoint.IsDistant == false && (lightDistanceSquared <= 0 || IsFiniteBits(lightDistanceSquared) == false)) ||
+        cameraDistanceSquared <= 0 || IsFiniteBits(cameraDistanceSquared) == false)
         return result;
-    float32x3 lightDirectionWorld = lightDeltaWorld / sqrt(lightDistanceSquared);
     float32x3 cameraDirectionWorld = cameraDeltaWorld / sqrt(cameraDistanceSquared);
-    result.Light = EvaluateLightDirectionPdf(endpoint, lightDirectionWorld) *
-        abs(dot(vertexNormalWorld, lightDirectionWorld)) / lightDistanceSquared;
+    if (endpoint.IsDistant == true)
+        result.Light = abs(dot(vertexNormalWorld, endpoint.DirectionWorld)) / endpoint.DiskArea;
+    else
+    {
+        float32x3 lightDirectionWorld = lightDeltaWorld / sqrt(lightDistanceSquared);
+        result.Light = EvaluateLightDirectionPdf(endpoint, lightDirectionWorld) *
+            abs(dot(vertexNormalWorld, lightDirectionWorld)) / lightDistanceSquared;
+    }
     result.Camera = max(bsdfPdf, 0) * abs(dot(vertexNormalWorld, cameraDirectionWorld)) / cameraDistanceSquared;
     return result;
 }
@@ -2313,7 +2381,8 @@ bool TraceLightRay(
     return true;
 }
 // ComputeNextEventWeight: the next-event weight at the rough vertex on `triangle` against the light-vertex strategy of
-// the rough camera vertex before it, which reaches this path only when the light ray towards the vertex lands on it.
+// the rough camera vertex before it, which reaches this path only when the light ray towards the vertex lands on it. A
+// distant light's light ray starts at the vertex's projection onto its disk.
 bool ComputeNextEventWeight(inout PathSample inoutPath,
                             uint32 depth,
                             LightProposal proposal,
@@ -2326,16 +2395,25 @@ bool ComputeNextEventWeight(inout PathSample inoutPath,
                             out float32 outWeight)
 {
     outWeight = 1;
-    if (depth == 0 || isPreviousSpecular == true || proposal.HasLightEndpoint == false)
+    if (depth == 0 || isPreviousSpecular == true ||
+        (proposal.HasLightEndpoint == false && proposal.HasFiniteEndpoint == true))
         return true;
     LightEndpoint endpoint = MakeProposalEndpoint(proposal);
+    if (proposal.HasFiniteEndpoint == false &&
+        TryPlaceDistantLightEndpoint(proposal.DirectionWorld, float32x2(0, 0), true, positionWorld, inout endpoint) ==
+            false)
+        return true;
     LightVertexDensities densities =
         EvaluateLightVertexDensities(endpoint, positionWorld, scatteringNormalWorld, previousPositionWorld, previousPdf);
     if (densities.Light <= 0)
         return true;
     Hit hit;
-    if (TraceLightRay(
-        inout inoutPath, depth, endpoint, NormalizeOrZero(positionWorld - endpoint.PositionWorld), out hit) == false)
+    if (TraceLightRay(inout inoutPath,
+                      depth,
+                      endpoint,
+                      endpoint.IsDistant == true ? endpoint.DirectionWorld
+                                                 : NormalizeOrZero(positionWorld - endpoint.PositionWorld),
+                      out hit) == false)
         return false;
     if (hit.Triangle == triangle)
         outWeight = PowerWeight(densities.Camera, densities.Light);
@@ -2369,32 +2447,55 @@ bool ConnectLightVertex(inout PathSample inoutPath,
         MarkInvalid(inout inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_LIGHT_SAMPLE);
         return false;
     }
-    LightEndpoint endpoint = 0;
-    endpoint.Triangle = NO_TRIANGLE;
-    float32x2 barycentric = 0;
-    uint32 analyticLight = SurfaceLayout.y + choice.Index * LUDUS_GPU_PREVIEW_LIGHT_WORDS;
-    if (choice.Kind == ReferenceLightChoiceKind::Triangle)
-    {
-        endpoint.Triangle = GetEmitterTriangle(choice.Index);
-        barycentric = SampleTriangleBarycentric(
-            RandomValue(pixel, sample, GetLightVertexDimension(depth, LUDUS_REFERENCE_LIGHT_VERTEX_POSITION_FIRST_SLOT)),
-            RandomValue(pixel,
-                        sample,
-                        GetLightVertexDimension(depth, LUDUS_REFERENCE_LIGHT_VERTEX_POSITION_SECOND_SLOT)));
-        endpoint.PositionWorld = GetPositionWorld(endpoint.Triangle, barycentric.x, barycentric.y);
-        endpoint.NormalWorld = GetOrientedGeometricNormalWorld(endpoint.Triangle, barycentric.x, barycentric.y);
-        endpoint.IsTwoSided = IsEmissionTwoSided(GetInstance(endpoint.Triangle));
-    }
-    else if (choice.Kind == ReferenceLightChoiceKind::Analytic &&
-             uint32(SceneValue(analyticLight).w) != DIRECTIONAL_LIGHT)
-        endpoint.PositionWorld = SceneValue(analyticLight + 1).xyz;
-    else
-        return true; // The environment sources no light subpath.
-    // Cosine-weighted about the emitting side of a triangle, uniform over the sphere for an analytic light.
     float32 first =
         RandomValue(pixel, sample, GetLightVertexDimension(depth, LUDUS_REFERENCE_LIGHT_VERTEX_DIRECTION_FIRST_SLOT));
     float32 second =
         RandomValue(pixel, sample, GetLightVertexDimension(depth, LUDUS_REFERENCE_LIGHT_VERTEX_DIRECTION_SECOND_SLOT));
+    float32x2 positionSample = float32x2(
+        RandomValue(pixel, sample, GetLightVertexDimension(depth, LUDUS_REFERENCE_LIGHT_VERTEX_POSITION_FIRST_SLOT)),
+        RandomValue(pixel, sample, GetLightVertexDimension(depth, LUDUS_REFERENCE_LIGHT_VERTEX_POSITION_SECOND_SLOT)));
+    LightEndpoint endpoint = 0;
+    endpoint.Triangle = NO_TRIANGLE;
+    float32x2 barycentric = 0;
+    // A distant light's incident proposal, the same at every receiver.
+    ReferenceIncidentLight distant = 0;
+    uint32 analyticLight = SurfaceLayout.y + choice.Index * LUDUS_GPU_PREVIEW_LIGHT_WORDS;
+    // Optical captures admit only UniformArea light sampling, whose draw includes the directional lights.
+    bool isDirectional =
+        choice.Kind == ReferenceLightChoiceKind::Analytic && uint32(SceneValue(analyticLight).w) == DIRECTIONAL_LIGHT;
+    if (choice.Kind == ReferenceLightChoiceKind::Triangle)
+    {
+        endpoint.Triangle = GetEmitterTriangle(choice.Index);
+        barycentric = SampleTriangleBarycentric(positionSample.x, positionSample.y);
+        endpoint.PositionWorld = GetPositionWorld(endpoint.Triangle, barycentric.x, barycentric.y);
+        endpoint.NormalWorld = GetOrientedGeometricNormalWorld(endpoint.Triangle, barycentric.x, barycentric.y);
+        endpoint.IsTwoSided = IsEmissionTwoSided(GetInstance(endpoint.Triangle));
+    }
+    else if (choice.Kind == ReferenceLightChoiceKind::Analytic && isDirectional == false)
+        endpoint.PositionWorld = SceneValue(analyticLight + 1).xyz;
+    else if (choice.Kind == ReferenceLightChoiceKind::Environment || isDirectional == true)
+    {
+        distant = isDirectional == true
+            ? EvaluateAnalyticIncidentLightAt(
+                  pixel,
+                  sample,
+                  GetLightVertexDimension(depth, LUDUS_REFERENCE_LIGHT_VERTEX_DIRECTION_FIRST_SLOT),
+                  choice.Index,
+                  float32x3(0, 0, 0))
+            : SampleEnvironmentIncidentLightAt(first, second);
+        if (IsValidContribution(distant.Radiance) == false)
+        {
+            MarkInvalid(inout inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_LIGHT_SAMPLE);
+            return false;
+        }
+        if (HasPositiveComponent(distant.Radiance) == false ||
+            TryPlaceDistantLightEndpoint(
+                distant.DirectionWorld, positionSample, false, float32x3(0, 0, 0), inout endpoint) == false)
+            return true;
+    }
+    else
+        return true;
+    // Cosine-weighted about the emitting side of a triangle, uniform over the sphere for an analytic light.
     float32x3 axisWorld = float32x3(0, 0, 1);
     float32 axial = 1 - 2 * first;
     if (endpoint.Triangle != NO_TRIANGLE)
@@ -2410,8 +2511,10 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     float32x3 tangentWorld = NormalizeOrZero(
         cross(abs(axisWorld.z) < BASIS_POLE_COSINE ? float32x3(0, 0, 1) : float32x3(0, 1, 0), axisWorld));
     float32x3 bitangentWorld = cross(axisWorld, tangentWorld);
-    float32x3 lightDirectionWorld = NormalizeOrZero(tangentWorld * (radial * cos(angle)) +
-                                                    bitangentWorld * (radial * sin(angle)) + axisWorld * axial);
+    float32x3 lightDirectionWorld = endpoint.IsDistant == true
+        ? endpoint.DirectionWorld
+        : NormalizeOrZero(tangentWorld * (radial * cos(angle)) + bitangentWorld * (radial * sin(angle)) +
+                          axisWorld * axial);
     Hit hit;
     if (TraceLightRay(inout inoutPath, depth, endpoint, lightDirectionWorld, out hit) == false)
         return false;
@@ -2448,11 +2551,11 @@ bool ConnectLightVertex(inout PathSample inoutPath,
         return false;
     if (IsDielectricModel(vertexBsdf.Model) == true)
         return true; // Coherent relays through glass stay with the camera strategies.
-    // Next-event estimation's proposal at y1 for the same endpoint.
-    ReferenceIncidentLight incident =
-        endpoint.Triangle != NO_TRIANGLE
+    // Next-event estimation's proposal at y1 for the same endpoint or direction.
+    ReferenceIncidentLight incident = endpoint.Triangle != NO_TRIANGLE
         ? EvaluateTriangleIncidentLight(choice.Index, barycentric, vertexWorld)
-        : EvaluateAnalyticIncidentLight(pixel, sample, depth, choice.Index, vertexWorld);
+        : (endpoint.IsDistant == true ? distant
+                                      : EvaluateAnalyticIncidentLight(pixel, sample, depth, choice.Index, vertexWorld));
     LightProposal proposal = MakeLightProposal(choice, incident, vertexWorld, lightCount);
     if (IsFiniteBits(proposal.Pdf) == false || proposal.Pdf < 0 || IsValidContribution(proposal.Radiance) == false)
     {
