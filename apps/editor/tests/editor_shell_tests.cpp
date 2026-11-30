@@ -1756,9 +1756,19 @@ TEST_CASE("Every toolbar command has an icon, primary ones beside the label, and
     QToolBar* session = window.findChild<QToolBar*>(QStringLiteral("sessionToolbar"));
     REQUIRE(session != nullptr);
     // Commands that start something or choose a destination carry their label...
-    for (const char* label : {"Build Game", "Live Play", "Launch", "Debug", "Stop"})
+#if defined(Q_OS_MACOS)
+    // A project without a custom game plays its Starting World with the built-in player on macOS.
+    const QString playLabel = QStringLiteral("Play");
+#else
+    const QString playLabel = QStringLiteral("Live Play");
+#endif
+    for (const QString& label : {QStringLiteral("Build Game"),
+                                 playLabel,
+                                 QStringLiteral("Launch"),
+                                 QStringLiteral("Debug"),
+                                 QStringLiteral("Stop")})
     {
-        checkButton(game, QString::fromLatin1(label), Qt::ToolButtonTextBesideIcon);
+        checkButton(game, label, Qt::ToolButtonTextBesideIcon);
     }
     checkButton(session, QStringLiteral("Reload Code"), Qt::ToolButtonTextBesideIcon);
     for (const char* label : {"Open", "Save"})
@@ -1811,6 +1821,14 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
         }
         return names;
     };
+#if defined(Q_OS_MACOS)
+    // A project without a custom game plays its Starting World with the built-in player on macOS.
+    const QString playLabel = QStringLiteral("Play");
+    const QString playHint = QStringLiteral("Starting World");
+#else
+    const QString playLabel = QStringLiteral("Live Play");
+    const QString playHint = QStringLiteral("reload");
+#endif
     // History is its own group, after File.
     CHECK(labels(standard) == QStringList{QStringLiteral("Open"),
                                           QStringLiteral("Save"),
@@ -1821,7 +1839,7 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
     // is called Build or Run, and the render graph's build is Compile Shaders.
     CHECK(labels(game) == QStringList{QStringLiteral("Build Game"),
                                       QStringLiteral("|"),
-                                      QStringLiteral("Live Play"),
+                                      playLabel,
                                       QStringLiteral("Launch"),
                                       QStringLiteral("Debug"),
                                       QStringLiteral("Stop")});
@@ -1832,7 +1850,7 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
         INFO(action->iconText().toStdString());
         CHECK((action->isSeparator() == true || action->toolTip() != action->iconText()) == true);
     }
-    CHECK(Action(window, QStringLiteral("play.start"))->toolTip().contains(QStringLiteral("reload")) == true);
+    CHECK(Action(window, QStringLiteral("play.start"))->toolTip().contains(playHint) == true);
     CHECK(Action(window, QStringLiteral("buildLaunchAction"))->toolTip().contains(QStringLiteral("own program")) ==
           true);
     // No game is running: the session group, and every command in it, is hidden. It is the last toolbar, so its

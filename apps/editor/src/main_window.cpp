@@ -130,7 +130,9 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
       mResetLayoutAction(CreateEditorCommand(WINDOW_RESET_LAYOUT_COMMAND, this)),
       mFocusViewportAction(CreateEditorCommand(VIEW_FOCUS_VIEWPORT_COMMAND, this)),
       mCodeViewportAction(CreateEditorCommand(VIEW_CODE_VIEWPORT_COMMAND, this)),
-      mFastForwardAction(new QAction(QStringLiteral("Fast-forward"), this))
+      mFastForwardAction(new QAction(QStringLiteral("Fast-forward"), this)),
+      mPlaySettingsAction(new QAction(QStringLiteral("Play Settings..."), this)),
+      mPlaySelectedSpawnAction(new QAction(QStringLiteral("Play From Selected Spawn"), this))
 {
     setWindowTitle(QStringLiteral("Ludus Editor"));
     setWindowIcon(MakeApplicationIcon());
@@ -242,33 +244,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
 #if defined(Q_OS_MACOS)
         if (World_->Document().HasBuiltInSchema() == true)
         {
-            ToolLaunch launch;
-            QString error;
-            launch.EditorExecutable = QCoreApplication::applicationFilePath();
-            launch.BuiltInPlayer =
-                QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ludus_first_person_player"));
-            if (Controller_->CanPlayWorld() == false)
-            {
-                StatusLabel_->setText(QStringLiteral("Finish the active job and save Project settings before Play."));
-                return;
-            }
-            if (QFileInfo(launch.BuiltInPlayer).isExecutable() == false)
-            {
-                StatusLabel_->setText(QStringLiteral("Install an Editor build with the Metal first-person player."));
-                return;
-            }
-            if (World_->GetBuiltInPlaySelection(launch.WorldPath, launch.SpawnEntity, error) == false)
-            {
-                StatusLabel_->setText(error);
-                return;
-            }
-            const PlayWindow window = World_->PreparePlay(mode, launch.HostedWindowAddress);
-            if (window == PlayWindow::Unavailable)
-            {
-                StatusLabel_->setText(World_->GetPlayUnavailableText());
-                return;
-            }
-            launchAfterPreview(LaunchAction::BuiltInWorld, {}, false, launch.HostedWindowAddress, launch);
+            launchBuiltInWorld(mode, {}, false);
             return;
         }
 #endif
@@ -613,6 +589,7 @@ void MainWindow::BuildMenus()
                             QStringLiteral(" Uses the saved macOS Debug or Development profile."));
     BuildDebugAction_->setToolTip(QStringLiteral("RAD debugging is available on Linux x64 only."));
 #endif
+    mLivePlayToolTip = PlayAction_->toolTip();
     BuildReloadAction_ = playMenu->addAction(QStringLiteral("Build and Reload Code"));
     BuildReloadAction_->setObjectName(QStringLiteral("play.reload"));
     BuildReloadAction_->setIconText(QStringLiteral("Reload Code"));
@@ -658,7 +635,28 @@ void MainWindow::BuildMenus()
 #if defined(Q_OS_WASM)
         Controller_->Play();
 #else
-        launchAfterPreview(LaunchAction::Play);
+        if (hasCustomGamePlay() == true)
+        {
+            launchAfterPreview(LaunchAction::Play);
+            return;
+        }
+        playProject();
+#endif
+    });
+    // Project Play without a custom game: change the saved start, or try a spawn without changing it.
+    playMenu->insertAction(BuildReloadAction_, mPlaySelectedSpawnAction);
+    playMenu->insertAction(BuildReloadAction_, mPlaySettingsAction);
+    playMenu->insertSeparator(BuildReloadAction_);
+    mPlaySettingsAction->setObjectName(QStringLiteral("play.settings"));
+    mPlaySettingsAction->setToolTip(QStringLiteral("Choose the Starting World, spawn and renderer that Play uses. "
+                                                   "The choice is saved with the project."));
+    mPlaySelectedSpawnAction->setObjectName(QStringLiteral("play.selectedSpawn"));
+    mPlaySelectedSpawnAction->setToolTip(QStringLiteral("Play the open saved World from the selected First Person "
+                                                        "Player. The project's saved start does not change."));
+    connect(mPlaySettingsAction, &QAction::triggered, this, [this]() { runPlaySetup(false, {}); });
+    connect(mPlaySelectedSpawnAction, &QAction::triggered, this, [this]() {
+#if defined(Q_OS_MACOS)
+        launchBuiltInWorld(World_->GetPlayMode(), {}, false);
 #endif
     });
     connect(BuildReloadAction_, &QAction::triggered, this, [this]() {
@@ -971,6 +969,8 @@ void MainWindow::launchAfterPreview(LaunchAction action,
 
 void MainWindow::stopRun()
 {
+    // Stop also retires a project Play still waiting for its World viewport.
+    ++mPlayWaitGeneration;
     if (mIsPlayRunInViewport == false || World_->IsPlayingInViewport() == false ||
         Controller_->State().OperationPhase != Phase::Running)
     {
@@ -1572,7 +1572,32 @@ void MainWindow::RenderFields()
 void MainWindow::RenderCapabilities()
 {
     const Capabilities caps = Controller_->Caps();
+#if defined(Q_OS_WASM)
     PlayAction_->setEnabled(Controller_->CanPlay() && AudioLaunchPending_ == false);
+#else
+    // A custom GameHost game keeps Live Play; every other project plays its Starting World (macOS Metal only).
+    const bool isCustomGame = hasCustomGamePlay() == true;
+    const bool canPlayBuiltIn = canPlayBuiltInWorld() == true && AudioLaunchPending_ == false;
+    PlayAction_->setEnabled(isCustomGame == true ? Controller_->CanPlay() && AudioLaunchPending_ == false
+                                                 : canPlayBuiltIn == true);
+    if (isCustomGame == true || canPlayBuiltInWorld() == false)
+    {
+        PlayAction_->setText(QStringLiteral("Build and Start &Live Play"));
+        PlayAction_->setIconText(QStringLiteral("Live Play"));
+        PlayAction_->setToolTip(mLivePlayToolTip);
+    }
+    else
+    {
+        PlayAction_->setText(QStringLiteral("&Play"));
+        PlayAction_->setIconText(QStringLiteral("Play"));
+        PlayAction_->setToolTip(QStringLiteral("Play the project's Starting World with the built-in first-person "
+                                               "player. The first Play asks where the player starts."));
+    }
+    mPlaySettingsAction->setEnabled(Controller_->State().Document == DocumentState::ProjectLoaded &&
+                                    isCustomGame == false);
+    // The open World's own problems (unsaved, no spawn selected) are reported when it is chosen.
+    mPlaySelectedSpawnAction->setEnabled(canPlayBuiltIn == true && isCustomGame == false);
+#endif
     BuildReloadAction_->setEnabled(Controller_->CanBuildReload());
     const auto play = Controller_->PlayState().Phase;
     const bool debuggerStopped = Controller_->PlayState().DebuggerStopped;

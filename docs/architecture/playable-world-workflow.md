@@ -250,6 +250,66 @@ moved instance, mapped material textures, lighting, spawn identity and collider 
 through the runtime decoder. The installed-SDK game and relocated Release qualification
 use the separate [cooked glTF acceptance issue](https://github.com/The-Ludus-Project/Ludus/issues/1399).
 
+## Set up Play for a project
+
+In a project without a custom Live Play game (no `ludus.play.json`), the toolbar
+**Play** action (**Play → Play**, **F6**) plays the project's **Starting World**
+with the built-in first-person player on macOS. A project with a custom game
+keeps **Live Play** on the same action.
+
+The first Play opens **Set Up Play**. It reads saved Worlds and never edits one.
+
+- **Starting World** starts as the open World. **Choose World...** picks another
+  saved `.world.json` file inside the project.
+- **How the player moves** is **First Person**, the only controller so far.
+- **Player Spawn** lists the World's First Person Players. A sole spawn is
+  chosen for you; the saved spawn or the selected entity comes first when the
+  World has several. **Show in World** opens the World and selects the spawn
+  while the dialog stays open.
+- **Renderer** is **Engine Raster**. The project's own render graph is unchanged.
+
+When the choices cannot start the game, the dialog says why and how to fix it.
+A World without a First Person Player offers **Place Player Spawn**. It opens the
+World and adds a player at the World's start view as an undoable edit. Move it
+where the game should start, save the World and choose **Play** again. A World
+with a project schema, a file outside the project or a missing file is refused
+with the reason.
+
+**Set Up & Play** writes the choices to `ludus.start.json` beside
+`ludus.project.json`. Commit this file with the project. Later, **Play** opens the
+Starting World if another World is open, asking about that World's unsaved
+changes first. If the Starting World has unsaved changes, **Save and Play** saves
+it first; **Cancel** starts nothing. The game then starts from the saved spawn
+in the place the **Play mode** box chooses. If the saved World or spawn no longer
+exists, **Set Up Play** opens again with the reason above the choices.
+
+**Play → Play Settings...** changes the saved start without playing. **Play →
+Play From Selected Spawn** plays the open saved World from its selected First
+Person Player once and leaves the saved start unchanged.
+
+```json
+{
+  "version": 1,
+  "world": "assets/sponza.world.json",
+  "controller": "firstPerson",
+  "spawn": "2911fff3-b0ce-4bc9-8198-7ad63787bb9a",
+  "renderer": "raster"
+}
+```
+
+`world` is a project-relative path with `/` separators that ends in
+`.world.json` and has no `.` or `..` segment. `spawn` is the First Person
+Player's entity key, up to 128 bytes. `controller` and `renderer` accept only
+the values shown. The file is at most 16 KiB. The editor rejects unknown fields
+and other versions and names the field to repair. A separate file keeps the
+`ludus.project.json` contract unchanged for tools that reject unknown descriptor
+fields.
+
+Current limits: Set Up Play does not yet check whether a spawn is inside
+geometry or above a floor. Play starts saved Worlds only, and the setup choices
+are not yet on a **Project Settings → Play** page. Preparation progress and
+cancellation use the existing Play job's Output and **Stop**.
+
 ## Play a saved World on macOS
 
 Add a **First Person Player** and mark the floor and walls that should block

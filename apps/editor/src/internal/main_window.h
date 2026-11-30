@@ -76,6 +76,8 @@ class StatusChip;
 class TimingPanel;
 class ProfilingPanel;
 class WorldWorkspace;
+struct PlayStartSettings;
+enum class PlayMode : foundation::uint8;
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -134,6 +136,26 @@ private:
                             const ToolLaunch& worldLaunch = {});
     /// Stop: a game playing in the viewport first gets a window close, then the supervisor's stop.
     void stopRun();
+    /// True when the project has a custom GameHost game (`ludus.play.json`); its Live Play keeps the Play action.
+    [[nodiscard]] bool hasCustomGamePlay() const;
+    /// True when this editor can start the built-in first-person player for the open project now.
+    [[nodiscard]] bool canPlayBuiltInWorld() const;
+    /// The Play action without a custom game: play the saved Play start, or open Set Up Play to make one.
+    void playProject();
+    /// Open Set Up Play (shouldPlay) or Play Settings and act on how it closed.
+    /// @param notice Why the saved Play start could not be used, shown above the choices; may be empty.
+    void runPlaySetup(bool shouldPlay, const QString& notice);
+    /// Open the Starting World if needed and play it from the saved spawn.
+    /// @return False with outProblem when the saved start no longer matches the project (Set Up Play then
+    /// explains it); true when the game was requested or the author cancelled a confirmation.
+    [[nodiscard]] bool playFromStart(const PlayStartSettings& settings, QString& outProblem);
+    /// Start the built-in player for the open World: from the given spawn, or from the selected or sole spawn
+    /// when spawn is empty.
+    /// @param shouldWaitForViewport True when Play just opened the World: a game in the viewport starts once the
+    /// viewport runs. Otherwise a viewport that is not running refuses at once with its separate-window offer.
+    void launchBuiltInWorld(PlayMode mode, const QString& spawn, bool shouldWaitForViewport);
+    /// Show the World document and open the project-relative World in it, asking about unsaved changes first.
+    [[nodiscard]] bool openProjectWorld(const QString& relativeWorld);
     void BuildUi();
     void BuildMenus();
     void InitializeWorkspace();
@@ -471,6 +493,14 @@ private:
     QAction* StepAction_ = nullptr;
     QAction* ResumeAction_ = nullptr;
     QAction* const mFastForwardAction;
+    /// Play > Play Settings...: Set Up Play without starting the game.
+    QAction* const mPlaySettingsAction;
+    /// Play > Play From Selected Spawn: play the open World from its selected spawn once, leaving the saved start.
+    QAction* const mPlaySelectedSpawnAction;
+    /// Identifies the newest project Play waiting for the World viewport; a newer request or Stop retires older ones.
+    uint64 mPlayWaitGeneration = 0;
+    /// The Live Play tooltip, restored when a project with a custom game opens after a built-in one.
+    QString mLivePlayToolTip;
     QAction* RefreshPropertiesAction_ = nullptr;
     QAction* UndoSessionAction_ = nullptr;
     QAction* RedoSessionAction_ = nullptr;

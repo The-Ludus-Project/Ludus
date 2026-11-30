@@ -22,6 +22,12 @@ struct RenderScene;
                                         QString& outError,
                                         QStringList* warningsOrNull = nullptr);
 
+/// Read a saved project World with its schema: the project's `authoring/world.schema.json`, or the bundled
+/// default schema when the project has none. Reads only bounded files inside root. GUI or worker thread.
+/// @return True with outWorld replaced; false with outWorld unchanged and outError naming the file to repair.
+[[nodiscard]] bool
+LoadSavedProjectWorld(const QString& root, const QString& relativeWorld, WorldDocument& outWorld, QString& outError);
+
 /// Headless equivalent for a saved project World. All paths except relativeWorld are native.
 [[nodiscard]] bool PrepareSavedPlayableWorld(const QString& root,
                                              const QString& relativeWorld,

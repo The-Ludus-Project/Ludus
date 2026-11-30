@@ -8,6 +8,8 @@
 #include "internal/world_document.h"
 #include "internal/world_terrain.h"
 
+#include <ludus/foundation/base/core.h>
+
 #include <ludus/content/scene_cook/scene_assets.h>
 
 #include <ludus/content/scene_format/playable_world.h>
@@ -401,6 +403,34 @@ bool ReadProjectInput(const QString& root, const QString& path, int64 maximum, Q
     return false;
 }
 } // namespace
+bool LoadSavedProjectWorld(const QString& root,
+                           const QString& relativeWorld,
+                           WorldDocument& outWorld,
+                           QString& outError)
+{
+    // Resolve the root itself (for example macOS /var -> /private/var), so a project reached through a linked
+    // parent folder reads; links inside the project are still refused by ReadProjectInput.
+    const QString canonicalRoot = QFileInfo(root).canonicalFilePath();
+    const QString projectRoot = canonicalRoot.isEmpty() == true ? root : canonicalRoot;
+    const QString path = QDir(projectRoot).filePath(relativeWorld);
+    const QString schemaPath = QDir(projectRoot).filePath(QStringLiteral("authoring/world.schema.json"));
+    const QFileInfo schemaFile(schemaPath);
+    QByteArray schema;
+    QByteArray bytes;
+    WorldDocument world;
+    const bool hasSchema = schemaFile.exists() == true || schemaFile.isSymLink() == true;
+    if ((hasSchema == true
+             ? ReadProjectInput(projectRoot, schemaPath, WorldDocument::MAX_SCHEMA_BYTES, schema, outError)
+             : ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, outError)) == false ||
+        world.LoadSchema(schema, outError) == false ||
+        ReadProjectInput(projectRoot, path, WorldDocument::MAX_BYTES, bytes, outError) == false ||
+        world.Load(bytes, outError) == false)
+    {
+        return false;
+    }
+    outWorld = foundation::Move(world);
+    return true;
+}
 bool PrepareSavedPlayableWorld(const QString& root,
                                const QString& relativeWorld,
                                const QString& renderer,
@@ -408,18 +438,8 @@ bool PrepareSavedPlayableWorld(const QString& root,
                                QString& outError,
                                QStringList* warningsOrNull)
 {
-    const QString path = QDir(root).filePath(relativeWorld);
-    const QString schemaPath = QDir(root).filePath(QStringLiteral("authoring/world.schema.json"));
-    const QFileInfo schemaFile(schemaPath);
-    QByteArray schema;
-    QByteArray bytes;
     WorldDocument world;
-    const bool hasSchema = schemaFile.exists() == true || schemaFile.isSymLink() == true;
-    if ((hasSchema == true ? ReadProjectInput(root, schemaPath, WorldDocument::MAX_SCHEMA_BYTES, schema, outError)
-                           : ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, outError)) == false ||
-        world.LoadSchema(schema, outError) == false ||
-        ReadProjectInput(root, path, WorldDocument::MAX_BYTES, bytes, outError) == false ||
-        world.Load(bytes, outError) == false)
+    if (LoadSavedProjectWorld(root, relativeWorld, world, outError) == false)
     {
         return false;
     }

@@ -4146,6 +4146,9 @@ and saveable; **Resume viewport** retries.
 
 ### Save, recovery and Play
 
+A project without a custom game plays its saved Starting World from the toolbar
+**Play** action; see [Set up Play for a project](../architecture/playable-world-workflow.md#set-up-play-for-a-project).
+
 **Save World** uses the same cooperative lock, baseline conflict checks, atomic
 replacement and explicit recovery described in [Gameplay world authoring](#gameplay-world-authoring).
 The sample player reads that exact World file. The World viewport renders a
