@@ -87,6 +87,22 @@ QString GetStartPath(const QString& root)
     return QDir(root).filePath(QString::fromLatin1(PLAY_START_FILE_NAME));
 }
 
+/// The editor state Set Up Play opens with: the project root, the open World (if any), its selection and whether
+/// it has unsaved changes.
+PlaySetupContext MakeContext(const QString& root,
+                             const QString& openWorld = {},
+                             const QString& selectedEntity = {},
+                             bool isOpenWorldDirty = false)
+{
+    return
+    {
+        .Root = root,
+        .OpenWorld = openWorld,
+        .SelectedEntity = selectedEntity,
+        .IsOpenWorldDirty = isOpenWorldDirty,
+    };
+}
+
 /// Run check on the modal dialog the next exec() opens, then close it. A missing dialog fails the case instead of
 /// leaving a later modal loop waiting for input that never comes.
 template <typename Check>
@@ -235,7 +251,7 @@ TEST_CASE("Set Up Play prefills a sole spawn and saves the choice", "[editor][pl
     QTemporaryDir dir;
     REQUIRE(dir.isValid() == true);
     const QStringList keys = WriteWorld(dir.path(), ROOM_WORLD, 1);
-    PlaySetupDialog dialog({ .Root = dir.path(), .OpenWorld = ROOM_WORLD }, {}, PlaySetupDialog::Purpose::SetUpAndPlay);
+    PlaySetupDialog dialog(MakeContext(dir.path(), ROOM_WORLD), {}, PlaySetupDialog::Purpose::SetUpAndPlay);
     QComboBox* spawn = dialog.findChild<QComboBox*>(QStringLiteral("playSetupSpawn"));
     QPushButton* accept = dialog.findChild<QPushButton*>(QStringLiteral("playSetupAccept"));
     QPushButton* place = dialog.findChild<QPushButton*>(QStringLiteral("playSetupPlaceSpawn"));
@@ -258,7 +274,7 @@ TEST_CASE("Set Up Play prefills a sole spawn and saves the choice", "[editor][pl
     CHECK(saved == MakeSettings(ROOM_WORLD, keys.front()));
 
     // Play Settings offers the same choices with Save, starting from the saved start.
-    PlaySetupDialog settings({ .Root = dir.path() }, saved, PlaySetupDialog::Purpose::Settings);
+    PlaySetupDialog settings(MakeContext(dir.path()), saved, PlaySetupDialog::Purpose::Settings);
     CHECK(settings.windowTitle() == QStringLiteral("Play Settings"));
     CHECK(settings.findChild<QPushButton*>(QStringLiteral("playSetupAccept"))->text() == QStringLiteral("Save"));
     CHECK(settings.GetSettings() == saved);
@@ -269,7 +285,7 @@ TEST_CASE("Set Up Play asks which of several spawns starts the game", "[editor][
     QTemporaryDir dir;
     REQUIRE(dir.isValid() == true);
     const QStringList keys = WriteWorld(dir.path(), ROOM_WORLD, 2);
-    PlaySetupDialog dialog({ .Root = dir.path(), .OpenWorld = ROOM_WORLD }, {}, PlaySetupDialog::Purpose::SetUpAndPlay);
+    PlaySetupDialog dialog(MakeContext(dir.path(), ROOM_WORLD), {}, PlaySetupDialog::Purpose::SetUpAndPlay);
     QComboBox* spawn = dialog.findChild<QComboBox*>(QStringLiteral("playSetupSpawn"));
     QPushButton* accept = dialog.findChild<QPushButton*>(QStringLiteral("playSetupAccept"));
     QPushButton* show = dialog.findChild<QPushButton*>(QStringLiteral("playSetupShowSpawn"));
@@ -296,15 +312,13 @@ TEST_CASE("Set Up Play asks which of several spawns starts the game", "[editor][
     CHECK(dialog.GetOutcome() == PlaySetupOutcome::Cancelled);
 
     // The open World's selection and the saved spawn preselect a row; a vanished saved spawn says so.
-    PlaySetupDialog selected({ .Root = dir.path(), .OpenWorld = ROOM_WORLD, .SelectedEntity = keys[1] },
-                             {},
-                             PlaySetupDialog::Purpose::SetUpAndPlay);
+    PlaySetupDialog selected(MakeContext(dir.path(), ROOM_WORLD, keys[1]), {}, PlaySetupDialog::Purpose::SetUpAndPlay);
     CHECK(selected.GetSettings().Spawn == keys[1]);
-    PlaySetupDialog saved({ .Root = dir.path(), .SelectedEntity = keys[1] },
+    PlaySetupDialog saved(MakeContext(dir.path(), {}, keys[1]),
                           MakeSettings(ROOM_WORLD, keys[0]),
                           PlaySetupDialog::Purpose::Settings);
     CHECK(saved.GetSettings().Spawn == keys[0]);
-    PlaySetupDialog vanished({ .Root = dir.path() },
+    PlaySetupDialog vanished(MakeContext(dir.path()),
                              MakeSettings(ROOM_WORLD, QStringLiteral("gone")),
                              PlaySetupDialog::Purpose::SetUpAndPlay);
     CHECK(vanished.CanAccept() == false);
@@ -316,9 +330,7 @@ TEST_CASE("Set Up Play explains each World it cannot start and offers Place Play
     QTemporaryDir dir;
     REQUIRE(dir.isValid() == true);
     static_cast<void>(WriteWorld(dir.path(), ROOM_WORLD, 0));
-    PlaySetupDialog dialog({ .Root = dir.path(), .OpenWorld = ROOM_WORLD, .IsOpenWorldDirty = true },
-                           {},
-                           PlaySetupDialog::Purpose::SetUpAndPlay);
+    PlaySetupDialog dialog(MakeContext(dir.path(), ROOM_WORLD, {}, true), {}, PlaySetupDialog::Purpose::SetUpAndPlay);
     QPushButton* place = dialog.findChild<QPushButton*>(QStringLiteral("playSetupPlaceSpawn"));
     REQUIRE(place != nullptr);
     CHECK(dialog.CanAccept() == false);
@@ -341,9 +353,7 @@ TEST_CASE("Set Up Play explains each World it cannot start and offers Place Play
 
     // An unsaved open World is not a blocker; the dialog says Play will offer to save it.
     static_cast<void>(WriteWorld(dir.path(), ROOM_WORLD, 1));
-    PlaySetupDialog dirty({ .Root = dir.path(), .OpenWorld = ROOM_WORLD, .IsOpenWorldDirty = true },
-                          {},
-                          PlaySetupDialog::Purpose::SetUpAndPlay);
+    PlaySetupDialog dirty(MakeContext(dir.path(), ROOM_WORLD, {}, true), {}, PlaySetupDialog::Purpose::SetUpAndPlay);
     CHECK(dirty.CanAccept() == true);
     CHECK(dirty.GetProblemText().contains(QStringLiteral("unsaved changes")) == true);
     dirty.SetNotice(QStringLiteral("The saved start was damaged."));

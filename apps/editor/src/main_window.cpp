@@ -654,10 +654,9 @@ void MainWindow::BuildMenus()
     mPlaySelectedSpawnAction->setToolTip(QStringLiteral("Play the open saved World from the selected First Person "
                                                         "Player. The project's saved start does not change."));
     connect(mPlaySettingsAction, &QAction::triggered, this, [this]() { runPlaySetup(false, {}); });
+    // Enabled only where the built-in player runs; launchBuiltInWorld reports anything else that blocks it.
     connect(mPlaySelectedSpawnAction, &QAction::triggered, this, [this]() {
-#if defined(Q_OS_MACOS)
         launchBuiltInWorld(World_->GetPlayMode(), {}, false);
-#endif
     });
     connect(BuildReloadAction_, &QAction::triggered, this, [this]() {
         if (Scripts_->ConfirmDiscard())
