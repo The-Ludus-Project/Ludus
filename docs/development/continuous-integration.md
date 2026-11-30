@@ -739,7 +739,15 @@ sanitizers. The CPU/GPU reference oracle cases (`ludus_renderer_reference: …`)
 their own **macOS GPU reference oracle** job beside them: in one job they were 30 of
 its 89 minutes, one at a time on one GPU (batch 44859003421). That job configures the
 same tree, restores the native job's compiler cache without saving it, and builds
-only `ludus_renderer_render_tests`, so `ci.yml` holds at most three ARM runners. A new
+only `ludus_renderer_render_tests`, so `ci.yml` holds at most three ARM runners.
+The hosted runner's paravirtual GPU sometimes fails pipeline creation for a large
+reference kernel with "Compilation failed [CompilerError 2]", the compiler service's
+internal error. The Metal backend attempts each compiler step four times with a
+growing wait, but a process can still lose all four (batch 46340216577). The job
+therefore runs its cases through `scripts/python/ctest_rerun_compiler_failures.py`:
+a failed case whose output has that error line runs once more in a new process, with
+a warning annotation. Every other failure is final, and a case that fails again fails
+the job. A new
 native job reaches batches only after promotion, so `ci_scope.py` lists it in
 `PENDING_PROMOTION_JOBS` until `main` defines it; a test reports when to remove it.
 The nightly analyzer uses an explicit status

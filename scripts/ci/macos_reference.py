@@ -18,8 +18,12 @@ out/host-tools/venv/bin/cmake -S . -B out/build/macos-clang-development \
   -DLUDUS_BUILD_WORLD_DEMO=ON -DLUDUS_BUILD_SHADER_WORKER=ON -DLUDUS_EDITOR_CRASH_CAPTURE_TESTS=ON
 out/host-tools/venv/bin/cmake --build --preset macos-clang-development --target ludus_renderer_render_tests
 """),
+    # A case whose output shows a Metal "CompilerError 2" pipeline failure runs once more in a new
+    # process; every other failure is final (scripts/python/ctest_rerun_compiler_failures.py).
     Check('reference-tests', 'Test CPU and GPU reference transport on Metal', needs=('build',),
-          run=r"""out/host-tools/venv/bin/ctest --preset macos-clang-development --tests-regex '^ludus_renderer_reference: ' --no-tests=error --output-junit "$RUNNER_TEMP/macos-reference-tests.xml"
+          run=r"""python3 scripts/python/ctest_rerun_compiler_failures.py --ctest out/host-tools/venv/bin/ctest \
+  --junit "$RUNNER_TEMP/macos-reference-tests.xml" --rerun-junit "$RUNNER_TEMP/macos-reference-rerun-tests.xml" \
+  --tests-regex '^ludus_renderer_reference: ' -- --preset macos-clang-development
 """),
     Check('timeout-headroom', 'Report CTest timeout headroom', needs=('build',),
           run=r"""python3 scripts/python/ctest_headroom.py out/build/macos-clang-development --ctest out/host-tools/venv/bin/ctest --junit "$RUNNER_TEMP/macos-reference-tests.xml" --title "macOS GPU reference tests: CTest timeout headroom"
