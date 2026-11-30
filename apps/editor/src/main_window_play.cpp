@@ -12,6 +12,7 @@
 #include "internal/play_spawn_footing.h"
 #include "internal/play_start.h"
 #include "internal/playable_world.h"
+#include "internal/render_scene.h"
 #include "internal/tool_process.h"
 #include "internal/world_document.h"
 #include "internal/world_workspace.h"
@@ -24,18 +25,24 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTimer>
 
+#if !defined(Q_OS_WASM)
+#    include <QFutureWatcher>
+#    include <QtConcurrent/QtConcurrentRun>
+#endif
+
 namespace ludus::editor
 {
 namespace
 {
-/// How often project Play checks whether a World it just opened has its viewport running.
-constexpr int PLAY_VIEWPORT_POLL_MILLISECONDS = 100;
+/// How often project Play checks on a World it waits for: a viewport starting or a deferred save writing.
+constexpr int PLAY_WAIT_POLL_MILLISECONDS = 100;
 /// How long project Play waits for that viewport before asking it to host the game anyway. A viewport that is
 /// still not running then refuses with its reason and the Play in a separate window offer.
 constexpr foundation::int64 PLAY_VIEWPORT_WAIT_MILLISECONDS = 30'000;
@@ -243,13 +250,60 @@ bool MainWindow::playFromStart(const PlayStartSettings& settings, QString& outPr
         QPushButton* cancel = box.addButton(QMessageBox::Cancel);
         box.setDefaultButton(cancel);
         static_cast<void>(box.exec());
-        if (box.clickedButton() != save || World_->Save() == false)
+        if (box.clickedButton() == save)
         {
-            return true;
+            playAfterSave(World_->GetPlayMode(), settings.Spawn, isOpen == false);
         }
+        return true;
     }
     launchBuiltInWorld(World_->GetPlayMode(), settings.Spawn, isOpen == false);
     return true;
+}
+
+void MainWindow::playAfterSave(PlayMode mode, const QString& spawn, bool shouldWaitForViewport)
+{
+    StatusLabel_->setText(QStringLiteral("Saving the World, then starting Play..."));
+    const foundation::uint64 generation = ++mPlayWaitGeneration;
+    const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
+    const QString world = World_->Path();
+    QTimer* timer = new QTimer(this);
+    timer->setInterval(PLAY_WAIT_POLL_MILLISECONDS);
+    // An edit such as a spawn repair keeps an imported World busy re-checking its scene for a while, and its save
+    // then waits for asset validation; follow both before starting the game.
+    connect(
+        timer,
+        &QTimer::timeout,
+        this,
+        [this, timer, generation, epoch, world, mode, spawn, shouldWaitForViewport, isSaveRequested = false]() mutable {
+            const bool isCurrent = generation == mPlayWaitGeneration && epoch == Controller_->State().ProjectEpoch &&
+                                   World_->Path() == world;
+            if (isCurrent == true && (World_->CanSave() == false || World_->IsSavePending() == true))
+            {
+                return;
+            }
+            if (isCurrent == true && World_->Dirty() == true && isSaveRequested == false)
+            {
+                isSaveRequested = true;
+                if (World_->Save() == true)
+                {
+                    return;
+                }
+            }
+            timer->stop();
+            timer->deleteLater();
+            if (isCurrent == false)
+            {
+                return;
+            }
+            if (World_->Dirty() == true)
+            {
+                StatusLabel_->setText(QStringLiteral("The World was not saved, so Play did not start. Repair what "
+                                                     "the World reports, save it, then choose Play again."));
+                return;
+            }
+            launchBuiltInWorld(mode, spawn, shouldWaitForViewport);
+        });
+    timer->start();
 }
 
 bool MainWindow::openProjectWorld(const QString& relativeWorld)
@@ -263,10 +317,65 @@ bool MainWindow::openProjectWorld(const QString& relativeWorld)
     return World_->ConfirmDiscard() == true && World_->Open(path) == true;
 }
 
-bool MainWindow::confirmPlaySpawnFooting(const QString& spawn)
+void MainWindow::checkSpawnThenPlay(PlayMode mode, const ToolLaunch& launch, foundation::uint64 generation)
 {
-    SpawnFooting footing;
-    if (World_->CheckPlaySpawnFooting(spawn, footing) == false || footing.Problem == SpawnFootingProblem::None)
+#if !defined(Q_OS_WASM)
+    RenderScene scene;
+    foundation::math::Vector3d eyeWorld;
+    if (World_->GetPlaySpawnCheck(launch.SpawnEntity, scene, eyeWorld) == true)
+    {
+        // Cooking the Static Collider surfaces of a large World takes seconds; keep the editor responsive.
+        StatusLabel_->setText(QStringLiteral("Checking that the player can stand at its spawn..."));
+        const QString world = World_->Path();
+        // The draft shares its storage, so keeping it to compare afterwards costs no copy.
+        const QJsonObject draft = World_->Document().Draft();
+        QFutureWatcher<SpawnFooting>* watcher = new QFutureWatcher<SpawnFooting>(this);
+        connect(watcher,
+                &QFutureWatcherBase::finished,
+                this,
+                [this, watcher, mode, launch, generation, world, draft]() {
+                    const SpawnFooting footing = watcher->result();
+                    watcher->deleteLater();
+                    if (generation != mPlayWaitGeneration)
+                    {
+                        return;
+                    }
+                    if (World_->Path() != world || World_->Dirty() == true || World_->Document().Draft() != draft)
+                    {
+                        StatusLabel_->setText(QStringLiteral("The World changed while Play checked the spawn. Save "
+                                                             "it and choose Play again."));
+                        return;
+                    }
+                    // The check is over; what follows reports its own outcome.
+                    StatusLabel_->clear();
+                    if (confirmPlaySpawnFooting(launch.SpawnEntity, footing) == true)
+                    {
+                        prepareBuiltInPlay(mode, launch);
+                    }
+                });
+        watcher->setFuture(QtConcurrent::run([scene, eyeWorld]() { return CheckSpawnFooting(scene, eyeWorld); }));
+        return;
+    }
+#else
+    static_cast<void>(generation);
+#endif
+    prepareBuiltInPlay(mode, launch);
+}
+
+void MainWindow::prepareBuiltInPlay(PlayMode mode, ToolLaunch launch)
+{
+    const PlayWindow window = World_->PreparePlay(mode, launch.HostedWindowAddress);
+    if (window == PlayWindow::Unavailable)
+    {
+        StatusLabel_->setText(World_->GetPlayUnavailableText());
+        return;
+    }
+    launchAfterPreview(LaunchAction::BuiltInWorld, {}, false, launch.HostedWindowAddress, launch);
+}
+
+bool MainWindow::confirmPlaySpawnFooting(const QString& spawn, const SpawnFooting& footing)
+{
+    if (footing.Problem == SpawnFootingProblem::None)
     {
         return true;
     }
@@ -352,13 +461,14 @@ bool MainWindow::confirmPlaySpawnFooting(const QString& spawn)
     box.setDefaultButton(cancel);
     static_cast<void>(box.exec());
     const QAbstractButton* clicked = box.clickedButton();
+    const QString repaired = QStringLiteral("Save the World, then choose Play to start from the repaired spawn.");
     if (clicked != nullptr && clicked == moveOrNull)
     {
-        static_cast<void>(World_->MovePlayerSpawn(spawn, footing.ClearEyeWorld));
+        StatusLabel_->setText(World_->MovePlayerSpawn(spawn, footing.ClearEyeWorld) == true ? repaired : text);
     }
     else if (clicked != nullptr && clicked == solidOrNull)
     {
-        static_cast<void>(World_->MakeEntitySolid(footing.FloorObjectId));
+        StatusLabel_->setText(World_->MakeEntitySolid(footing.FloorObjectId) == true ? repaired : text);
     }
     else if (clicked == show)
     {
@@ -407,18 +517,12 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
         launch.SpawnEntity = spawn;
     }
     const foundation::uint64 generation = ++mPlayWaitGeneration;
-    auto start = [this, mode, launch, generation]() mutable {
-        if (generation != mPlayWaitGeneration || confirmPlaySpawnFooting(launch.SpawnEntity) == false)
+    auto start = [this, mode, launch, generation]() {
+        if (generation != mPlayWaitGeneration)
         {
             return;
         }
-        const PlayWindow window = World_->PreparePlay(mode, launch.HostedWindowAddress);
-        if (window == PlayWindow::Unavailable)
-        {
-            StatusLabel_->setText(World_->GetPlayUnavailableText());
-            return;
-        }
-        launchAfterPreview(LaunchAction::BuiltInWorld, {}, false, launch.HostedWindowAddress, launch);
+        checkSpawnThenPlay(mode, launch, generation);
     };
     if (shouldWaitForViewport == false || mode == PlayMode::SeparateWindow || World_->PreviewRunning() == true)
     {
@@ -432,7 +536,7 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     QElapsedTimer waited;
     waited.start();
     QTimer* timer = new QTimer(this);
-    timer->setInterval(PLAY_VIEWPORT_POLL_MILLISECONDS);
+    timer->setInterval(PLAY_WAIT_POLL_MILLISECONDS);
     connect(timer, &QTimer::timeout, this, [this, timer, waited, world, epoch, generation, start]() mutable {
         const bool isCurrent =
             generation == mPlayWaitGeneration && epoch == Controller_->State().ProjectEpoch && World_->Path() == world;

@@ -51,7 +51,7 @@ struct PlayViewportStartResult;
 class RenderPanel;
 class RenderPreview;
 class RendererWorkspace;
-struct SpawnFooting;
+struct RenderScene;
 class LevelWorkspace;
 class InspectorLabelColumn;
 class InspectorSection;
@@ -122,6 +122,12 @@ public:
     {
         return Pending_ || Unsaved_ || Document_.Dirty();
     }
+    /// Whether a save accepted by Save() still waits for the imported scene's asset validation before it writes the
+    /// World. Dirty() turns false once the deferred save writes; it stays true if that save fails.
+    [[nodiscard]] LUDUS_INLINE bool IsSavePending() const noexcept
+    {
+        return SavePending_;
+    }
     [[nodiscard]] bool CanSave() const noexcept
     {
         return Document_.Loaded() && SceneBusy() == false;
@@ -165,12 +171,14 @@ public:
     /// Add Object > First Person Player does. False, with the reason in the status, when the World cannot be
     /// edited or is not a default World; the World is then unchanged.
     [[nodiscard]] bool PlacePlayerSpawn();
-    /// Check that the built-in player can stand at First Person Player spawn, against the Static Collider surfaces
-    /// the running World viewport published (CheckSpawnFooting).
-    /// @param outFooting The problem and its repairs; set only when the check ran.
+    /// Copy what CheckSpawnFooting needs to test First Person Player spawn: the running World viewport's published
+    /// scene, with its Static Collider surfaces, and the spawn's eye in world metres. The copy shares the scene's
+    /// storage, so a worker thread may check it while the viewport moves on.
     /// @return False when the check cannot run now: no running viewport, colliders the viewport has not yet
-    /// published, or no readable spawn. Preparation still refuses an unusable spawn then.
-    [[nodiscard]] bool CheckPlaySpawnFooting(const QString& spawn, SpawnFooting& outFooting);
+    /// published, or no readable spawn. Preparation still refuses an unusable spawn then. Outputs are set only on
+    /// success.
+    [[nodiscard]] bool
+    GetPlaySpawnCheck(const QString& spawn, RenderScene& outScene, foundation::math::Vector3d& outEyeWorld);
     /// Move First Person Player spawn so its eye is at eyeWorld (world metres), keeping its rotation, as one
     /// undoable "Move Player Spawn" edit, and select it. False, with the reason in the status, leaves the World
     /// unchanged.

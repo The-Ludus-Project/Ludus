@@ -1,7 +1,6 @@
 #include "internal/builtin_world.h"
 #include "internal/inspector_fields.h"
 #include "internal/level_workspace.h"
-#include "internal/play_spawn_footing.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_panel.h"
 #include "internal/render_preview.h"
@@ -225,7 +224,7 @@ void WorldWorkspace::exploreFirstPerson()
     Changed(QStringLiteral("Hold right mouse to look, WASD to walk, Shift to run, and Space to jump. "
                            "Escape returns to the editor view."));
 }
-bool WorldWorkspace::CheckPlaySpawnFooting(const QString& spawn, SpawnFooting& outFooting)
+bool WorldWorkspace::GetPlaySpawnCheck(const QString& spawn, RenderScene& outScene, math::Vector3d& outEyeWorld)
 {
     gameplay::camera::CameraSample pose;
     float32 speed = 0;
@@ -241,7 +240,8 @@ bool WorldWorkspace::CheckPlaySpawnFooting(const QString& spawn, SpawnFooting& o
     {
         return false;
     }
-    outFooting = CheckSpawnFooting(preview.Scene(), pose.Pose.Position);
+    outScene = preview.Scene();
+    outEyeWorld = pose.Pose.Position;
     return true;
 }
 bool WorldWorkspace::MovePlayerSpawn(const QString& spawn, math::Vector3d eyeWorld)
