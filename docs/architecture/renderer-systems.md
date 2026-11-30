@@ -3901,6 +3901,44 @@ final gather) took the same warm wall time with fast and safe math, within run
 noise. Those cases include CPU oracle work, so they are not a GPU benchmark.
 Measure performance-sensitive compute work before it opts back into fast math.
 
+### Metal compute compile memory
+
+The Metal backend also compiles every compute library for size
+(`MTLLibraryOptimizationLevelSize`); `ConfigureMetalComputeLibrary` in the RHI's
+`metal_compile_options.h` sets both choices. macOS's jetsam table
+(`com.apple.jetsamproperties.Mac.plist`) gives `com.apple.MTLCompilerService` a
+500 MB soft memory limit, which jetsam enforces under memory pressure. A process
+above it can be killed partway through a compile, and Metal then reports
+"Compilation failed [CompilerError 2]", the compiler service's internal error.
+
+The reference optical kernel reached that limit. On an Apple M5, its pipeline
+compile peaked at 451-538 MB in the compiler service at the default level, against
+270-388 MB for the geometric reference kernel. On hosted 7 GB macOS runners, the
+macOS GPU reference oracle lost optical pipelines on every attempt, and again in a
+new process (batch 46349958975, 11 cases). A failed attempt took about as long as a
+successful compile.
+
+| Kernel (Apple M5) | Default level | Size |
+| --- | --- | --- |
+| Optical pipeline compile, peak compiler service memory | 451-538 MB | 339-370 MB |
+| Optical pipeline compile time | 10-16 s | 7-10 s |
+| Optical GPU binary (binary archive) | 4.0 MB | 2.6 MB |
+| Optical transport, `cornell:striped` 128 x 128, 16 spp, 550 nm | 190-201 ms per dispatch | 174-199 ms |
+| Geometric transport, `cornell:striped` 256 x 256, 64 spp | 12.1-12.3 ms per dispatch | 10.8-12.9 ms |
+
+Size changes output bits: the `ludus_reference_benchmark` checksums differ from
+the default level's, with the same path query counts. Every compute library uses
+the same level, so bitwise comparisons between kernels and repeated captures stay
+meaningful. With size, all 128 reference oracle and wave graph cases, including
+the 16-round bit-for-bit repetition test, passed on an Apple M5. The render-graph
+ray, template and frame cases gave the same results as at the default level: five
+cases that failed or timed out on that loaded Mac failed the same way at both
+levels. Source size alone does not predict
+compile memory: larger merged render-graph kernels compile within the limit.
+Measure a large new compute kernel's compile peak, for example by sampling the
+compiler service's resident memory during a cold pipeline creation, before
+relying on the margin.
+
 ### Traversal capability and backend boundary
 
 Start with opaque triangle acceleration structures and shader ray queries on

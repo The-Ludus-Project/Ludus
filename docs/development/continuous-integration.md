@@ -740,9 +740,11 @@ their own **macOS GPU reference oracle** job beside them: in one job they were 3
 its 89 minutes, one at a time on one GPU (batch 44859003421). That job configures the
 same tree, restores the native job's compiler cache without saving it, and builds
 only `ludus_renderer_render_tests`, so `ci.yml` holds at most three ARM runners.
-The hosted runner's paravirtual GPU sometimes fails pipeline creation for a large
-reference kernel with "Compilation failed [CompilerError 2]", the compiler service's
-internal error. The Metal backend attempts each compiler step four times with a
+The hosted runner sometimes fails pipeline creation for a large reference kernel
+with "Compilation failed [CompilerError 2]", the compiler service's internal error.
+The compiler service has a 500 MB soft memory limit, and the Metal backend compiles
+compute libraries for size to stay under it; see
+[Metal compute compile memory](../architecture/renderer-systems.md#metal-compute-compile-memory). The Metal backend attempts each compiler step four times with a
 growing wait, but a process can still lose all four (batch 46340216577). The job
 therefore runs its cases through `scripts/python/ctest_rerun_compiler_failures.py`,
 as the macOS native job runs its tests: a failed case whose output has that error line
