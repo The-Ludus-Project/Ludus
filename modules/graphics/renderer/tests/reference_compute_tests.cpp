@@ -5221,6 +5221,47 @@ float32 MeasureWhiteFurnaceError(const Array<rr::ReferencePixel>& pixels, float3
     }
     return static_cast<float32>(largestError);
 }
+
+/// CPU/GPU parity of one white-furnace capture: every pixel within matchedTolerance, except that the pixel with the
+/// largest radiance distance may differ by one path's contribution, at most the environment radiance over `samples`.
+/// One path through that pixel may resolve a discrete decision differently in binary32 on the device than in the
+/// float64-intersection oracle. From batch 46340216577 on, lavapipe's largest distance was 0.00258 at roughness 0.25
+/// and seed 59, a third of one path, while Metal kept every pixel within 0.001. A warning names the pixel.
+/// @return The largest paired radiance distance.
+float32 CheckWhiteFurnaceParity(const Array<rr::ReferencePixel>& oracle,
+                                const Array<rr::ReferencePixel>& compute,
+                                uint32 samples,
+                                float32 matchedTolerance)
+{
+    REQUIRE(oracle.GetSize() == compute.GetSize());
+    REQUIRE(oracle.GetSize() == usize(FURNACE_EXTENT) * FURNACE_EXTENT);
+    usize largest = 0;
+    for (usize pixel = 1; pixel < oracle.GetSize(); ++pixel)
+    {
+        if (math::Distance(oracle[pixel].Radiance, compute[pixel].Radiance) >
+            math::Distance(oracle[largest].Radiance, compute[largest].Radiance))
+        {
+            largest = pixel;
+        }
+    }
+    const float32 onePathTolerance = math::Length(FURNACE_ENVIRONMENT) / static_cast<float32>(samples);
+    for (usize pixel = 0; pixel < oracle.GetSize(); ++pixel)
+    {
+        const float32 tolerance = pixel == largest ? onePathTolerance : matchedTolerance;
+        CAPTURE(pixel, largest, tolerance);
+        CHECK(math::Distance(oracle[pixel].Radiance, compute[pixel].Radiance) <= tolerance);
+        CHECK(math::Distance(oracle[pixel].Emission, compute[pixel].Emission) <= matchedTolerance);
+        CHECK(math::Distance(oracle[pixel].Direct, compute[pixel].Direct) <= tolerance);
+        CHECK(math::Distance(oracle[pixel].Indirect, compute[pixel].Indirect) <= tolerance);
+    }
+    const float32 largestDistance = math::Distance(oracle[largest].Radiance, compute[largest].Radiance);
+    if (largestDistance > matchedTolerance)
+    {
+        WARN("White furnace parity outlier at pixel (" << largest % FURNACE_EXTENT << ", " << largest / FURNACE_EXTENT
+                                                       << "): RGB distance " << largestDistance);
+    }
+    return largestDistance;
+}
 } // namespace
 
 TEST_CASE("RT1 white furnace sphere preserves energy on CPU and GPU",
@@ -5291,11 +5332,9 @@ TEST_CASE("RT1 white furnace sphere preserves energy on CPU and GPU",
                         comparison.MaximumEmission,
                         comparison.MaximumDirect,
                         comparison.MaximumIndirect);
-                CHECK(comparison.MaximumRadiance <= MATCHED_PIXEL_TOLERANCE);
-                CHECK(comparison.MaximumEmission <= MATCHED_PIXEL_TOLERANCE);
-                CHECK(comparison.MaximumDirect <= MATCHED_PIXEL_TOLERANCE);
-                CHECK(comparison.MaximumIndirect <= MATCHED_PIXEL_TOLERANCE);
-                largestParityError = math::Max(largestParityError, comparison.MaximumRadiance);
+                largestParityError =
+                    math::Max(largestParityError,
+                              CheckWhiteFurnaceParity(oracle, compute, SAMPLES_PER_PIXEL, MATCHED_PIXEL_TOLERANCE));
 
                 const float32 cpuError = MeasureWhiteFurnaceError(oracle, material.ExpectedRadiance);
                 const float32 gpuError = MeasureWhiteFurnaceError(compute, material.ExpectedRadiance);

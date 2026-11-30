@@ -11,11 +11,14 @@ loses a different optical case, and the same kernels compile in the other cases'
 processes.
 
 This runner runs ctest once with --output-junit. When tests fail, it reads their
-captured output from that report. A failed test whose output contains the Metal
-backend's CompilerError 2 error line runs once more in a new ctest process, through
---tests-from-file. Every other failure is final, so a parity or assertion failure is
-never retried. A rerun is reported as a GitHub warning annotation, and the step
-fails unless every first-run failure was such a compiler failure and its rerun passed.
+captured output from that report. A failed test runs once more in a new ctest process,
+through --tests-from-file, only when its output contains the Metal backend's
+CompilerError 2 error line and exactly one failed Catch2 assertion: the REQUIRE that
+the compiler failure aborted. Every other failure is final, so a parity or assertion
+failure is never retried, even beside a compiler failure (batch 46349958975's
+spectral Fraunhofer case failed its parity bounds before losing its second kernel).
+A rerun is reported as a GitHub warning annotation, and the step fails unless every
+first-run failure was such a compiler failure and its rerun passed.
 """
 
 from __future__ import annotations
@@ -33,6 +36,8 @@ ANNOTATION_TITLE = "Metal compiler service"
 # whose NSError code is 2, MTLLibraryErrorInternal. Like ShouldRetryMetalCompile, it accepts any
 # domain: the hosted runner reports "[LUDUS:Error] [RHI] Metal: Compilation failed [CompilerError 2] (...)".
 COMPILER_FAILURE = re.compile(r"\[LUDUS:Error\] \[RHI\] Metal: [^\n]*\[[A-Za-z]+ 2\]")
+# Catch2's console reporter heads each failed assertion "<file>:<line>: FAILED:".
+FAILED_ASSERTION = re.compile(r": FAILED:$", re.MULTILINE)
 FAILED_STATUS = "fail"
 
 
@@ -58,11 +63,11 @@ def read_failures(path: Path) -> List[Tuple[str, str]]:
 
 
 def split_failures(failures: Sequence[Tuple[str, str]]) -> Tuple[List[str], List[str]]:
-    """Split failed tests into those that lost a compiler step to CompilerError 2 and all others."""
+    """Split failed tests into those that failed only by losing a compiler step to CompilerError 2 and all others."""
     retryable = []
     final = []
     for name, output in failures:
-        if COMPILER_FAILURE.search(output) is not None:
+        if COMPILER_FAILURE.search(output) is not None and len(FAILED_ASSERTION.findall(output)) == 1:
             retryable.append(name)
         else:
             final.append(name)
@@ -83,13 +88,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ctest", required=True, help="ctest executable")
     parser.add_argument("--junit", type=Path, required=True, help="first run's --output-junit file")
     parser.add_argument("--rerun-junit", type=Path, required=True, help="rerun's --output-junit file")
-    parser.add_argument("--tests-regex", required=True, help="first run's --tests-regex")
-    parser.add_argument("arguments", nargs=argparse.REMAINDER, help="further ctest arguments, after --")
+    parser.add_argument("--tests-regex", help="first run's --tests-regex")
+    parser.add_argument("--label-regex", help="first run's --label-regex")
+    parser.add_argument("--exclude-regex", help="first run's --exclude-regex")
+    parser.add_argument("arguments", nargs=argparse.REMAINDER, help="further ctest arguments for both runs, after --")
     options = parser.parse_args(argv)
+    if options.tests_regex is None and options.label_regex is None:
+        parser.error("select the first run's tests with --tests-regex or --label-regex")
     shared = [argument for argument in options.arguments if argument != "--"]
+    selection = []
+    for flag, value in (("--tests-regex", options.tests_regex), ("--label-regex", options.label_regex),
+                        ("--exclude-regex", options.exclude_regex)):
+        if value is not None:
+            selection += [flag, value]
 
-    first = run_ctest(options.ctest, [*shared, "--tests-regex", options.tests_regex, "--no-tests=error",
-                                      "--output-junit", str(options.junit)])
+    first = run_ctest(options.ctest, [*shared, *selection, "--no-tests=error", "--output-junit", str(options.junit)])
     if first == 0:
         return 0
     try:
@@ -101,7 +114,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         annotate("error", f"ctest exited {first} but {options.junit} reports no failed test")
         return first
     for name in final:
-        print(f"Not rerun (no Metal CompilerError 2 in its output): {name}", flush=True)
+        print(f"Not rerun (not only a Metal CompilerError 2 failure): {name}", flush=True)
     if len(retryable) == 0:
         return first
 

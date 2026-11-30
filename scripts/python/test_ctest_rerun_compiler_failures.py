@@ -16,6 +16,9 @@ COMPILER_LINE = ("[LUDUS:Error] [RHI] Metal: Compilation failed [CompilerError 2
                  "(/Users/runner/work/Ludus/Ludus/modules/graphics/rhi/src/rhi_metal.mm:205)")
 SOURCE_LINE = "[LUDUS:Error] [RHI] Metal: program_source:1:1: error: unknown type name [MTLLibraryErrorDomain 3] (x)"
 PARITY_LINE = "reference_compute_tests.cpp:936: FAILED:\n  CHECK( comparison.MaximumRadiance <= PIXEL_TOLERANCE )"
+# The REQUIRE that a lost pipeline aborts, as Catch2 reports it after the backend's error line.
+PREPARE_LINE = "reference_compute_tests.cpp:1009: FAILED:\n  REQUIRE( Prepare(device) == S::Ready )\nwith expansion:\n  3 == 0"
+COMPILER_FAILURE = COMPILER_LINE + "\n" + PREPARE_LINE
 
 # A fake ctest: it records its arguments and writes the JUnit report its run is scripted to produce.
 # Each run pops the next entry of the plan: [exit code, {test name: (status, output)}].
@@ -66,19 +69,29 @@ class ReportTests(unittest.TestCase):
                 read_failures(Path(directory) / "missing.xml")
 
     def test_only_compiler_service_failures_are_retryable(self):
-        failures = [(OPTICAL, "Filters: x\n" + COMPILER_LINE + "\nFAILED: REQUIRE( enabled == S::Ready )"),
-                    ("other domain", "[LUDUS:Error] [RHI] Metal: Compilation failed [MTLLibraryErrorDomain 2] (x)"),
-                    ("source error", SOURCE_LINE),
+        failures = [(OPTICAL, "Filters: x\n" + COMPILER_FAILURE),
+                    ("other domain", "[LUDUS:Error] [RHI] Metal: Compilation failed [MTLLibraryErrorDomain 2] (x)\n" +
+                     PREPARE_LINE),
+                    ("source error", SOURCE_LINE + "\n" + PREPARE_LINE),
                     ("warning only", "[LUDUS:Warning] [RHI] Metal: the compiler service failed internally "
                                      "creating a compute pipeline (attempt 1 of 4); trying again\n" + PARITY_LINE),
                     (FRAUNHOFER, PARITY_LINE),
-                    ("another code", "[LUDUS:Error] [RHI] Metal: Compilation failed [CompilerError 22] (x)")]
-        self.assertEqual(split_failures(failures),
-                         ([OPTICAL, "other domain"], ["source error", "warning only", FRAUNHOFER, "another code"]))
+                    ("another code", "[LUDUS:Error] [RHI] Metal: Compilation failed [CompilerError 22] (x)\n" +
+                     PREPARE_LINE),
+                    ("no assertion", COMPILER_LINE)]
+        self.assertEqual(split_failures(failures), ([OPTICAL, "other domain"],
+                                                    ["source error", "warning only", FRAUNHOFER, "another code",
+                                                     "no assertion"]))
+
+    def test_a_parity_failure_beside_a_compiler_failure_is_final(self):
+        # Batch 46349958975: the LUSL kernel's capture missed its outlier bound, then the Slang original's
+        # pipeline was lost. Rerunning could pass the case without ever comparing that capture again.
+        output = PARITY_LINE + "\n" + PARITY_LINE + "\n" + COMPILER_FAILURE
+        self.assertEqual(split_failures([(FRAUNHOFER, output)]), ([], [FRAUNHOFER]))
 
 
 class RunnerTests(unittest.TestCase):
-    def run_plan(self, plan):
+    def run_plan(self, plan, selection=("--tests-regex", "^ludus_renderer_reference: ")):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             state = root / "state.json"
@@ -89,7 +102,7 @@ class RunnerTests(unittest.TestCase):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = rerun.main(["--ctest", str(ctest), "--junit", str(root / "first.xml"),
-                                   "--rerun-junit", str(root / "rerun.xml"), "--tests-regex", "^ludus_renderer_reference: ",
+                                   "--rerun-junit", str(root / "rerun.xml"), *selection,
                                    "--", "--preset", "macos-clang-development"])
             calls = json.loads(state.read_text(encoding="utf-8"))["calls"]
             listing = root / "rerun.tests.txt"
@@ -103,8 +116,23 @@ class RunnerTests(unittest.TestCase):
                                   "--no-tests=error", "--output-junit", calls[0][-1]]])
         self.assertIsNone(listed)
 
+    def test_label_selection_applies_to_the_first_run_only(self):
+        selection = ("--label-regex", "platform|macos", "--exclude-regex", "^ludus_renderer_reference: ")
+        code, calls, listed, _ = self.run_plan([[8, {PRISM: ["fail", COMPILER_FAILURE]}], [0, {PRISM: ["run", "ok"]}]],
+                                               selection)
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[0][:6], ["--preset", "macos-clang-development", *selection])
+        self.assertEqual(calls[1][:3], ["--preset", "macos-clang-development", "--tests-from-file"])
+        self.assertNotIn("--label-regex", calls[1])
+        self.assertNotIn("--exclude-regex", calls[1])
+        self.assertEqual(listed, [PRISM])
+
+    def test_a_first_run_needs_a_selection(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            rerun.main(["--ctest", "ctest", "--junit", "a.xml", "--rerun-junit", "b.xml", "--exclude-regex", "x"])
+
     def test_a_compiler_failure_passes_after_one_rerun_of_that_test(self):
-        code, calls, listed, output = self.run_plan([[8, {OPTICAL: ["fail", COMPILER_LINE], PRISM: ["run", "ok"]}],
+        code, calls, listed, output = self.run_plan([[8, {OPTICAL: ["fail", COMPILER_FAILURE], PRISM: ["run", "ok"]}],
                                                      [0, {OPTICAL: ["run", "ok"]}]])
         self.assertEqual(code, 0)
         self.assertEqual(len(calls), 2)
@@ -114,7 +142,8 @@ class RunnerTests(unittest.TestCase):
         self.assertIn(f"::warning title=Metal compiler service::{OPTICAL} lost a pipeline", output)
 
     def test_a_compiler_failure_that_repeats_fails(self):
-        code, calls, _, output = self.run_plan([[8, {PRISM: ["fail", COMPILER_LINE]}], [8, {PRISM: ["fail", COMPILER_LINE]}]])
+        code, calls, _, output = self.run_plan([[8, {PRISM: ["fail", COMPILER_FAILURE]}],
+                                                [8, {PRISM: ["fail", COMPILER_FAILURE]}]])
         self.assertEqual(code, 8)
         self.assertEqual(len(calls), 2)
         self.assertIn("::error title=Metal compiler service::a test failed again", output)
@@ -124,7 +153,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 8)
         self.assertEqual(len(calls), 1)
         self.assertIsNone(listed)
-        code, calls, listed, _ = self.run_plan([[8, {FRAUNHOFER: ["fail", PARITY_LINE], OPTICAL: ["fail", COMPILER_LINE]}],
+        code, calls, listed, _ = self.run_plan([[8, {FRAUNHOFER: ["fail", PARITY_LINE], OPTICAL: ["fail", COMPILER_FAILURE]}],
                                                 [0, {OPTICAL: ["run", "ok"]}]])
         self.assertEqual(code, 8)
         self.assertEqual(listed, [OPTICAL])

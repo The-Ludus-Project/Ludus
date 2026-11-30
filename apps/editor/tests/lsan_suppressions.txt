@@ -1,0 +1,9 @@
+# LeakSanitizer suppressions for the editor tests on Linux (apps/editor/CMakeLists.txt).
+#
+# fontconfig stores a heap pattern's element array as an offset from the pattern
+# (FcPattern::elts_offset), not as a pointer. LeakSanitizer finds no pointer to the
+# array, so the elements of a pattern Qt still caches at exit (QFontEngineMultiFontConfig's
+# fallback match patterns) are reported as a direct leak, and their values as indirect
+# leaks (batch 46349958975, ASan and UBSan 2/4). Every reported stack runs through
+# fontconfig's FcFontRenderPrepare, which builds the matched pattern.
+leak:FcFontRenderPrepare

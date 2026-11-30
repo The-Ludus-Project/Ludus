@@ -744,10 +744,11 @@ The hosted runner's paravirtual GPU sometimes fails pipeline creation for a larg
 reference kernel with "Compilation failed [CompilerError 2]", the compiler service's
 internal error. The Metal backend attempts each compiler step four times with a
 growing wait, but a process can still lose all four (batch 46340216577). The job
-therefore runs its cases through `scripts/python/ctest_rerun_compiler_failures.py`:
-a failed case whose output has that error line runs once more in a new process, with
-a warning annotation. Every other failure is final, and a case that fails again fails
-the job. A new
+therefore runs its cases through `scripts/python/ctest_rerun_compiler_failures.py`,
+as the macOS native job runs its tests: a failed case whose output has that error line
+and exactly one failed assertion, the one the compiler failure aborted, runs once more
+in a new process, with a warning annotation. Every other failure is final, including a
+parity failure beside a compiler failure, and a case that fails again fails the job. A new
 native job reaches batches only after promotion, so `ci_scope.py` lists it in
 `PENDING_PROMOTION_JOBS` until `main` defines it; a test reports when to remove it.
 The nightly analyzer uses an explicit status
