@@ -4221,8 +4221,20 @@ input.
 
 An override that generation cannot honour, such as a position inside the
 keep-out around a spawn point, exit or collision box, makes the candidate
-unpublishable. The conflict list then names the placement and the reason. Select
-it, then edit or remove its override and stage again.
+unpublishable. The conflict list then names the placement and the reason.
+Selecting a conflict selects its placement, so you can edit or remove its
+override there and stage again.
+
+An override belongs to its placement's identity (room, layer, cell and
+candidate), not to its row number. When an edit to another layer moves the
+placement in the list, the override follows it. When an edit removes the
+identity itself, the override is orphaned. This happens when a keep-out now
+covers the placement, when the layer has fewer candidates per cell, or when the
+layer was deleted. The conflict names the missing placement and why it is no
+longer generated. A deleted layer appears by its number, such as **layer 2
+(removed)**. The override is never moved to a similar placement nearby, and the
+accepted placements stay until you publish. Only **Remove Override** is
+available for an orphan whose layer was deleted.
 
 Applying or removing an override and publishing are World edits: **Undo**
 reverts them, and **Save World** writes the room's overrides and accepted
@@ -4247,8 +4259,10 @@ status names what the game places for each room:
   and save to replace them.
 
 The offscreen regression cases cover the stale refusal, the conflict list,
-retry, rejection, an unhonourable override, and saving, undoing and reopening
-the accepted placements that the World demo then places:
+retry, rejection, an unhonourable override, saving, undoing and reopening the
+accepted placements that the World demo then places, and an override that
+follows its placement through an edit to another layer and is then orphaned and
+removed:
 
 ```bash
 QT_QPA_PLATFORM=offscreen out/build/macos-clang-debug/apps/editor/ludus_editor_tests '[scatter]'

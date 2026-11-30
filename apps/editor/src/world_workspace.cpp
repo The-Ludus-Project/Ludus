@@ -5650,6 +5650,8 @@ bool WorldWorkspace::Apply()
     // Update labels in place so Save preserves the focused field's text buffer.
     mEntitySearch->UpdateLabels(Document_);
     renderLights();
+    // An applied scatter recipe or entity edit changes the open room, so the Scatter tab stages from the draft.
+    renderScatter();
     for (auto* field : Fields_)
     {
         auto* choice = qobject_cast<QComboBox*>(field);
