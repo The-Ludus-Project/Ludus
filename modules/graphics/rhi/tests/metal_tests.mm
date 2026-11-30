@@ -14,6 +14,7 @@
 #include <ludus/platform/base/window.h>
 #include <ludus/platform/native_window.h>
 
+#include "internal/metal_compile_options.h"
 #include "internal/metal_compile_retry.h"
 #include "internal/readback.h"
 
@@ -910,6 +911,24 @@ bool IsParavirtualLibraryTrace(NSString* bundle, const rhi::AdapterInfo& adapter
     return true;
 }
 } // namespace
+
+TEST_CASE("Metal compiles compute libraries for size with safe math", "[rhi][macos]")
+{
+    // Both compute library paths (raster compute stages and the native ray library) configure their options here.
+    // Size keeps the reference optical kernel's compile under the compiler service's 500 MB soft memory limit.
+    MTLCompileOptions* options = [MTLCompileOptions new];
+    REQUIRE(options.optimizationLevel == MTLLibraryOptimizationLevelDefault);
+    ludus::graphics::rhi::internal::ConfigureMetalComputeLibrary(options);
+    CHECK(options.optimizationLevel == MTLLibraryOptimizationLevelSize);
+    if (@available(macOS 15.0, *)) // ludus-style: magic-number Metal mathMode availability version
+    {
+        CHECK(options.mathMode == MTLMathModeSafe);
+    }
+    else
+    {
+        CHECK(options.fastMathEnabled == NO);
+    }
+}
 
 TEST_CASE("Metal retries a compiler step only after an internal compiler failure", "[rhi][macos]")
 {
