@@ -154,6 +154,11 @@ private:
     /// @param shouldWaitForViewport True when Play just opened the World: a game in the viewport starts once the
     /// viewport runs. Otherwise a viewport that is not running refuses at once with its separate-window offer.
     void launchBuiltInWorld(PlayMode mode, const QString& spawn, bool shouldWaitForViewport);
+    /// Check that the player can stand at spawn in the open World before Play prepares it. When it cannot,
+    /// explain why in the Play surface and offer Move Spawn, Make Solid or Show in World; a repair is one undoable
+    /// World edit and never saves.
+    /// @return True when Play may continue: the spawn is clear, or the check cannot run until preparation.
+    [[nodiscard]] bool confirmPlaySpawnFooting(const QString& spawn);
     /// Show the World document and open the project-relative World in it, asking about unsaved changes first.
     [[nodiscard]] bool openProjectWorld(const QString& relativeWorld);
     void BuildUi();

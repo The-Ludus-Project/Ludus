@@ -8,15 +8,18 @@ namespace ludus::editor
 {
 using namespace foundation;
 
-first_person::WalkingController::StartStatus
-StartWorldWalk(const RenderScene& scene, math::Vector3d eyeWorld, first_person::WalkingController& inoutWalk) noexcept
+namespace
 {
-    using StartStatus = first_person::WalkingController::StartStatus;
+using StartStatus = first_person::WalkingController::StartStatus;
+
+/// Borrow the scene's Static Collider meshes; the scene keeps their storage alive.
+StartStatus CollectStaticColliders(const RenderScene& scene,
+                                   Array<first_person::StaticColliderInstance>& outInstances) noexcept
+{
     if (scene.Definition != nullptr && scene.Definition->Meshes.GetSize() != static_cast<usize>(scene.Meshes.size()))
     {
         return StartStatus::GeometryUnavailable;
     }
-    Array<first_person::StaticColliderInstance> instances;
     for (const PreviewObject& object : scene.Objects)
     {
         if (scene.StaticColliderEntityIds.contains(object.Id) == false)
@@ -33,11 +36,35 @@ StartWorldWalk(const RenderScene& scene, math::Vector3d eyeWorld, first_person::
             .TriangleIndices = GetRenderSceneMeshIndices(scene, object.Mesh),
             .MeshToWorld = object.Transform,
         };
-        if (instances.TryAdd(instance) == false)
+        if (outInstances.TryAdd(instance) == false)
         {
             return StartStatus::GeometryUnavailable;
         }
     }
+    return StartStatus::Ready;
+}
+} // namespace
+
+StartStatus
+StartWorldWalk(const RenderScene& scene, math::Vector3d eyeWorld, first_person::WalkingController& inoutWalk) noexcept
+{
+    Array<first_person::StaticColliderInstance> instances;
+    const StartStatus collected = CollectStaticColliders(scene, instances);
+    if (collected != StartStatus::Ready)
+    {
+        return collected;
+    }
     return inoutWalk.Start({instances.GetData(), instances.GetSize()}, eyeWorld);
+}
+
+StartStatus CookWorldWalk(const RenderScene& scene, first_person::WalkingController& inoutWalk) noexcept
+{
+    Array<first_person::StaticColliderInstance> instances;
+    const StartStatus collected = CollectStaticColliders(scene, instances);
+    if (collected != StartStatus::Ready)
+    {
+        return collected;
+    }
+    return inoutWalk.Cook({instances.GetData(), instances.GetSize()});
 }
 } // namespace ludus::editor

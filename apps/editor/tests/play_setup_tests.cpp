@@ -364,10 +364,12 @@ TEST_CASE("World Play checks the saved spawn and places a new one as an undoable
 {
     QTemporaryDir dir;
     REQUIRE(dir.isValid() == true);
-    const QStringList keys = WriteWorld(dir.path(), ROOM_WORLD, 1);
+    // The workspace opens Worlds by canonical path; macOS temporary folders sit behind the /var link.
+    const QString root = QFileInfo(dir.path()).canonicalFilePath();
+    const QStringList keys = WriteWorld(root, ROOM_WORLD, 1);
     WorldWorkspace view;
-    view.SetProject(dir.path(), 1);
-    REQUIRE(view.Open(QDir(dir.path()).filePath(ROOM_WORLD)) == true);
+    view.SetProject(root, 1);
+    REQUIRE(view.Open(QDir(root).filePath(ROOM_WORLD)) == true);
     QString world;
     QString error;
     CHECK(view.CheckBuiltInPlaySpawn(keys.front(), world, error) == true);

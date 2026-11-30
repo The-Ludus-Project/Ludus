@@ -283,6 +283,24 @@ it first; **Cancel** starts nothing. The game then starts from the saved spawn
 in the place the **Play mode** box chooses. If the saved World or spawn no longer
 exists, **Set Up Play** opens again with the reason above the choices.
 
+Before preparing the World, Play checks that the player can stand at the spawn.
+It uses the player's own collision box and walkable-slope rule against the
+**Static Collider** surfaces the World viewport shows. When the player would start
+inside a surface or has nothing to stand on, **Player Spawn Needs a Repair** says
+why and offers the repairs it found:
+
+- **Move Spawn** moves the First Person Player to the nearest clear place standing
+  on a floor, up to 3 m away and 2 m higher. The message names the distance and
+  the new position.
+- **Make Solid** adds **Static Collider** to the visible surface straight below
+  the spawn, when that surface has none. No other mesh changes.
+- **Show in World** selects the spawn so you can move it yourself.
+
+Each repair is one World edit that **Undo** reverts. Play starts nothing and
+writes no file until you save the World and choose **Play** again. The check
+runs when the World viewport is running and shows the saved colliders; otherwise
+preparation still refuses a blocked spawn and **Output** names the repair.
+
 **Play → Play Settings...** changes the saved start without playing. **Play →
 Play From Selected Spawn** plays the open saved World from its selected First
 Person Player once and leaves the saved start unchanged.
@@ -305,8 +323,8 @@ and other versions and names the field to repair. A separate file keeps the
 `ludus.project.json` contract unchanged for tools that reject unknown descriptor
 fields.
 
-Current limits: Set Up Play does not yet check whether a spawn is inside
-geometry or above a floor. Play starts saved Worlds only, and the setup choices
+Current limits: the spawn check does not yet preview the player's collision box
+in the viewport. Play starts saved Worlds only, and the setup choices
 are not yet on a **Project Settings → Play** page. Preparation progress and
 cancellation use the existing Play job's Output and **Stop**.
 

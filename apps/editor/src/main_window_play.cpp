@@ -9,6 +9,7 @@
 #include "internal/document_well.h"
 #include "internal/main_window.h"
 #include "internal/play_setup_dialog.h"
+#include "internal/play_spawn_footing.h"
 #include "internal/play_start.h"
 #include "internal/playable_world.h"
 #include "internal/tool_process.h"
@@ -17,11 +18,14 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/physics/collision/triangle_mesh.h>
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QLabel>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTimer>
@@ -55,6 +59,43 @@ QString GetWorldName(const QString& relativeWorld)
     QString name = QFileInfo(relativeWorld).fileName();
     name.chop(QStringLiteral(".world.json").size());
     return name.isEmpty() == true ? relativeWorld : name;
+}
+
+/// The entity's display name, or its key when it has none.
+QString GetEntityName(const WorldDocument& world, const QString& entity)
+{
+    const QString name = world.Entity(entity).value(QStringLiteral("name")).toString();
+    return name.isEmpty() == true ? entity : name;
+}
+
+/// Why Static Collider surfaces cannot be prepared for Play, with the fix.
+QString DescribeCollisionProblem(first_person::WalkingController::StartStatus status)
+{
+    using StartStatus = first_person::WalkingController::StartStatus;
+    constexpr foundation::float64 METRES_PER_KILOMETRE = 1000;
+    const foundation::float64 rangeKilometres =
+        static_cast<foundation::float64>(physics::collision::MAX_COORDINATE_METERS) / METRES_PER_KILOMETRE;
+    switch (status)
+    {
+        case StartStatus::GeometryTooLarge:
+            return QStringLiteral("The Static Collider surfaces have more than %1 triangles. Remove Static Collider "
+                                  "from surfaces the player never touches.")
+                .arg(QLocale().toString(physics::collision::MAX_TRIANGLE_MESH_TRIANGLES));
+        case StartStatus::GeometryOutOfRange:
+            return QStringLiteral("Static Collider geometry must lie within %1 km of the World origin. Move distant "
+                                  "collider entities closer or remove their Static Collider.")
+                .arg(rangeKilometres);
+        case StartStatus::SpawnOutOfRange:
+            return QStringLiteral("Move the First Person Player within %1 km of the World origin.")
+                .arg(rangeKilometres);
+        case StartStatus::Ready:
+        case StartStatus::NoGeometry:
+        case StartStatus::GeometryUnavailable:
+        case StartStatus::SpawnObstructed:
+            break;
+    }
+    return QStringLiteral("The World's collision geometry cannot be prepared. Remove Static Collider from unneeded "
+                          "surfaces or reimport invalid geometry.");
 }
 } // namespace
 
@@ -222,6 +263,115 @@ bool MainWindow::openProjectWorld(const QString& relativeWorld)
     return World_->ConfirmDiscard() == true && World_->Open(path) == true;
 }
 
+bool MainWindow::confirmPlaySpawnFooting(const QString& spawn)
+{
+    SpawnFooting footing;
+    if (World_->CheckPlaySpawnFooting(spawn, footing) == false || footing.Problem == SpawnFootingProblem::None)
+    {
+        return true;
+    }
+    const WorldDocument& world = World_->Document();
+    const QString spawnName = GetEntityName(world, spawn);
+    const QString worldName = GetWorldName(World_->Path());
+    const bool canMakeSolid =
+        footing.FloorObjectId.isEmpty() == false && CanAttachWorldStaticCollider(world.Entity(footing.FloorObjectId));
+    QString text;
+    switch (footing.Problem)
+    {
+        case SpawnFootingProblem::Obstructed:
+            text = QStringLiteral("%1 overlaps a Static Collider surface in %2, so the player would start stuck "
+                                  "inside it.")
+                       .arg(spawnName, worldName);
+            break;
+        case SpawnFootingProblem::NoFloor:
+            text = QStringLiteral("Nothing the player can stand on lies below %1 in %2, so the player would fall.")
+                       .arg(spawnName, worldName);
+            break;
+        case SpawnFootingProblem::NoColliders:
+            text = QStringLiteral("No entity in %1 has Static Collider, so nothing holds the player up at %2.")
+                       .arg(worldName, spawnName);
+            break;
+        case SpawnFootingProblem::CollisionUnavailable:
+            text = DescribeCollisionProblem(footing.Collision);
+            break;
+        case SpawnFootingProblem::None:
+            return true;
+    }
+    QStringList repairs;
+    if (footing.HasClearEye == true)
+    {
+        repairs.append(QStringLiteral("Move Spawn moves %1 %2 m to (%3, %4, %5), standing on the floor.")
+                           .arg(spawnName)
+                           .arg(footing.ClearEyeDistanceMetres, 0, 'f', 2)
+                           .arg(footing.ClearEyeWorld.X, 0, 'f', 2)
+                           .arg(footing.ClearEyeWorld.Y, 0, 'f', 2)
+                           .arg(footing.ClearEyeWorld.Z, 0, 'f', 2));
+    }
+    if (canMakeSolid == true)
+    {
+        repairs.append(QStringLiteral("Make Solid adds Static Collider to %1, the surface below the spawn.")
+                           .arg(GetEntityName(world, footing.FloorObjectId)));
+    }
+    if (footing.Problem == SpawnFootingProblem::NoColliders && canMakeSolid == false)
+    {
+        repairs.append(QStringLiteral("Add Static Collider to the floor and walls the player should touch."));
+    }
+    else if (repairs.isEmpty() == true && footing.Problem != SpawnFootingProblem::CollisionUnavailable)
+    {
+        repairs.append(QStringLiteral("No clear place with a floor lies within %1 m. Show in World selects the spawn "
+                                      "so you can move it.")
+                           .arg(SPAWN_FOOTING_SEARCH_RADIUS_METRES));
+    }
+    if (footing.HasClearEye == true || canMakeSolid == true)
+    {
+        repairs.append(QStringLiteral("The repair is one World edit that Undo reverts. Save the World, then choose "
+                                      "Play again."));
+    }
+    QMessageBox box(QMessageBox::Warning,
+                    QStringLiteral("Player Spawn Needs a Repair"),
+                    text,
+                    QMessageBox::NoButton,
+                    this);
+    box.setObjectName(QStringLiteral("playSpawnRepair"));
+    box.setInformativeText(repairs.join(QLatin1Char(' ')));
+    QPushButton* moveOrNull = nullptr;
+    QPushButton* solidOrNull = nullptr;
+    if (footing.HasClearEye == true)
+    {
+        moveOrNull = box.addButton(QStringLiteral("Move Spawn"), QMessageBox::AcceptRole);
+        moveOrNull->setObjectName(QStringLiteral("playSpawnMove"));
+    }
+    if (canMakeSolid == true)
+    {
+        solidOrNull = box.addButton(QStringLiteral("Make Solid"), QMessageBox::AcceptRole);
+        solidOrNull->setObjectName(QStringLiteral("playSpawnMakeSolid"));
+    }
+    QPushButton* show = box.addButton(QStringLiteral("Show in World"), QMessageBox::ActionRole);
+    show->setObjectName(QStringLiteral("playSpawnShow"));
+    QPushButton* cancel = box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(cancel);
+    static_cast<void>(box.exec());
+    const QAbstractButton* clicked = box.clickedButton();
+    if (clicked != nullptr && clicked == moveOrNull)
+    {
+        static_cast<void>(World_->MovePlayerSpawn(spawn, footing.ClearEyeWorld));
+    }
+    else if (clicked != nullptr && clicked == solidOrNull)
+    {
+        static_cast<void>(World_->MakeEntitySolid(footing.FloorObjectId));
+    }
+    else if (clicked == show)
+    {
+        static_cast<void>(World_->SelectEntity(spawn));
+        StatusLabel_->setText(text);
+    }
+    else
+    {
+        StatusLabel_->setText(text);
+    }
+    return false;
+}
+
 void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool shouldWaitForViewport)
 {
     ToolLaunch launch;
@@ -258,7 +408,7 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     }
     const foundation::uint64 generation = ++mPlayWaitGeneration;
     auto start = [this, mode, launch, generation]() mutable {
-        if (generation != mPlayWaitGeneration)
+        if (generation != mPlayWaitGeneration || confirmPlaySpawnFooting(launch.SpawnEntity) == false)
         {
             return;
         }

@@ -336,8 +336,10 @@ GetRenderSceneMeshIndices(const RenderScene& scene, foundation::int32 meshIndex)
                                                 foundation::float64& outDistance) noexcept;
 /// Nearest hit of a world ray with the scene's visible objects, brute force over every triangle; for one-off editor
 /// queries, not per frame. outDistanceWorld is in units of the ray direction's length.
-/// @return False when nothing is hit; outDistanceWorld is then unchanged.
+/// @param outObjectIndexOrNull When not null, receives the index in scene.Objects of the object hit.
+/// @return False when nothing is hit; outDistanceWorld and *outObjectIndexOrNull are then unchanged.
 [[nodiscard]] bool TryTraceRenderSceneRay(const RenderScene& scene,
                                           const foundation::math::Ray3& rayWorld,
-                                          foundation::float64& outDistanceWorld) noexcept;
+                                          foundation::float64& outDistanceWorld,
+                                          foundation::usize* outObjectIndexOrNull = nullptr) noexcept;
 } // namespace ludus::editor
