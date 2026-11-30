@@ -225,6 +225,9 @@ GraphComparisonPanel::GraphComparisonPanel(QWidget& inoutParent)
     QHBoxLayout* images = new QHBoxLayout(pair);
     images->setContentsMargins(0, 0, 0, 0);
     images->setSpacing(0);
+    mBaselineView->setObjectName(QStringLiteral("graphComparisonBaselineImage"));
+    mCandidateView->setObjectName(QStringLiteral("graphComparisonGraphImage"));
+    mDifferenceView->setObjectName(QStringLiteral("graphComparisonDifferenceImage"));
     mBaselineView->setAccessibleName(QStringLiteral("Comparison baseline"));
     mCandidateView->setAccessibleName(QStringLiteral("Selected graph output"));
     mDifferenceView->setAccessibleName(QStringLiteral("Signed difference, graph minus baseline"));

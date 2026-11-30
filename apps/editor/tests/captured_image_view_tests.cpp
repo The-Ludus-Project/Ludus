@@ -90,12 +90,14 @@ TEST_CASE("Captured image view copies and saves the full-resolution image", "[ed
     CHECK(QFile::exists(missing) == false);
 }
 
-TEST_CASE("Reference capture window shows each image tab in a captured image view", "[editor][reference-capture]")
+TEST_CASE("Reference capture window shows each image in a captured image view", "[editor][reference-capture]")
 {
     ReferenceCaptureWindow window(nullptr);
+    // The reference capture and the graph comparison's baseline, graph output and difference images.
     for (const QString& name : {QStringLiteral("referenceImage"),
-                                QStringLiteral("referenceRasterImage"),
-                                QStringLiteral("referenceDifferenceImage")})
+                                QStringLiteral("graphComparisonBaselineImage"),
+                                QStringLiteral("graphComparisonGraphImage"),
+                                QStringLiteral("graphComparisonDifferenceImage")})
     {
         CapturedImageView* view = window.findChild<CapturedImageView*>(name);
         REQUIRE(view != nullptr);
