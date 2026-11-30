@@ -947,7 +947,7 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     math(EXPR render_graph_dxil_last_shard "${render_graph_dxil_shard_count} - 1")
     foreach(shard_index RANGE 0 ${render_graph_dxil_last_shard})
         add_test(NAME ludus_render_graph_dxil_tests_${shard_index} COMMAND ludus_render_graph_dxil_tests
-            "~[skin-parity]" --shard-count ${render_graph_dxil_shard_count} --shard-index ${shard_index}
+            "~[skin-parity]~[deferred-shadow-parity]" --shard-count ${render_graph_dxil_shard_count} --shard-index ${shard_index}
             --durations yes)
         set_tests_properties(ludus_render_graph_dxil_tests_${shard_index} PROPERTIES
             LABELS "unit;render-graph;dxil;gpu" TIMEOUT ${render_graph_dxil_timeout_seconds})
@@ -959,6 +959,18 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
         --durations yes)
     set_tests_properties(ludus_render_graph_dxil_skin_parity PROPERTIES
         LABELS "unit;render-graph;dxil;gpu" TIMEOUT ${render_graph_dxil_timeout_seconds})
+    # The deferred shadow case draws its ten sections' scenes from both the LUSL and the Slang-original default
+    # graph and compares their frames: 22 runs of about 21 s each on WARP. In batch 46321644760 it took 478 s, and
+    # with its contiguous neighbours its shard (482 s in the batch before) passed 600 s. It runs alone with its own
+    # deadline; sanitized builds skip the Slang half.
+    set(render_graph_dxil_deferred_shadow_timeout_seconds 900)
+    if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
+        set(render_graph_dxil_deferred_shadow_timeout_seconds 1200)
+    endif()
+    add_test(NAME ludus_render_graph_dxil_deferred_shadow_parity COMMAND ludus_render_graph_dxil_tests
+        "[deferred-shadow-parity]" --durations yes)
+    set_tests_properties(ludus_render_graph_dxil_deferred_shadow_parity PROPERTIES
+        LABELS "unit;render-graph;dxil;gpu" TIMEOUT ${render_graph_dxil_deferred_shadow_timeout_seconds})
     if(TARGET ludus-shader-worker)
         add_test(NAME ludus_shader_reload_gpu COMMAND "${Python3_EXECUTABLE}"
             "${PROJECT_SOURCE_DIR}/tools/shader-worker/test_worker.py"
