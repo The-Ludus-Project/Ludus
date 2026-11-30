@@ -435,8 +435,8 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
             CHECK(fixture.Pixels[GetPixel(WIDTH / 2, HEIGHT / 2) + 2] > 10);
             CHECK(fixture.Graph.GetAllocationReport().DeferredAttachmentBytes == uint64{WIDTH / 2} * (HEIGHT / 2) * 36);
         }
-        // Mask state must affect material/depth coverage together. The optional
-        // opaque-only prepass rejects this table before it can publish solid holes.
+        // Mask state must affect material/depth coverage together. The optional depth prepass
+        // shares the material's coverage (1393b6229), so it cuts the same holes as the profiles without it.
         CAPTURE(profile);
         lights[LIGHT_COUNT - 1].SourceId = LIGHT_COUNT;
         lights[LIGHT_COUNT - 1].Color = {0, 0, 1};
@@ -452,21 +452,13 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
             material.ColorTexture =
                 {coverage.GetData(), coverage.GetSize(), coverage.GetSize(), 1, 1, rhi::RasterFormat::Rgba8Srgb};
         }
-        if (shouldUsePrepass == true)
+        REQUIRE(update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.Graph.GetDrawableSceneRevision() > retainedRevision);
+        render();
+        CHECK(fixture.Pixels != retained);
+        for (usize channel = 0; channel < 3; ++channel)
         {
-            CHECK(update() == rhi::RasterStatus::Unsupported);
-            CHECK(fixture.Graph.GetDrawableSceneRevision() == retainedRevision);
-            render();
-            CHECK(fixture.Pixels == retained);
-        }
-        else
-        {
-            REQUIRE(update() == rhi::RasterStatus::Ready);
-            render();
-            for (usize channel = 0; channel < 3; ++channel)
-            {
-                CHECK(fixture.Pixels[GetPixel(WIDTH / 2, HEIGHT / 2) + channel] == fixture.Pixels[channel]);
-            }
+            CHECK(fixture.Pixels[GetPixel(WIDTH / 2, HEIGHT / 2) + channel] == fixture.Pixels[channel]);
         }
         coverage[3] = 255;
         for (renderer::SceneShaderMaterial& material : materials)
@@ -2419,7 +2411,7 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
 } // namespace
 
 TEST_CASE("default deferred lighting casts directional and mesh-light shadows",
-          "[mesh-area][mesh-light-shadows][directional-shadows][gpu]")
+          "[mesh-area][mesh-light-shadows][directional-shadows][gpu][deferred-shadow-parity]")
 {
     // LUSL L5d wave 2: the scenes also draw with the default graph cooked from the Slang originals of its lit and
     // deferred recipes, whose every frame must match the LUSL recipes' bytes.

@@ -41,8 +41,8 @@
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
+#include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/render_graph_capture.hpp>
-#include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/platform/entropy.h>
 #include <ludus/runtime/resources/scene.h>
@@ -908,12 +908,16 @@ QString AuthorProviderWorld(const QDir& root)
     return worldPath;
 }
 
-/// The compute ray-tracing template intersects World triangles in GPU compute, so it needs compute, not the native
-/// inline ray queries that SelectRenderGraphRenderer requires. Hosted lavapipe and macOS VM runners have none.
+/// True when the device can run the World graph capture, as the other graph-capture tests require: a renderer other
+/// than Raster under automatic selection, which needs native inline ray queries. GPU compute alone is not enough.
+/// With only a compute check (#2571), batch 46321644760 failed the capture's Load with "The render graph failed while
+/// capturing (Unsupported)" on Linux lavapipe and the macOS VM runner.
 bool CanCaptureGraph(const CaptureDevice& device)
 {
-    rhi::ComputeCapabilities capabilities;
-    return rhi::GetComputeCapabilities(device.Device, capabilities) == rhi::RasterStatus::Ready;
+    renderer::RenderGraphRenderer automatic;
+    return renderer::SelectRenderGraphRenderer(device.Device, renderer::RenderGraphPreference::Automatic, automatic) ==
+               rhi::RasterStatus::Ready &&
+           automatic != renderer::RenderGraphRenderer::Raster;
 }
 
 /// Write the World's capture view for the standalone app: "LUVIEW01", then little-endian uint32 depth convention
@@ -964,7 +968,7 @@ TEST_CASE("World registers a project Oren-Nayar provider and renders it beside a
     }
     if (CanCaptureGraph(device) == false)
     {
-        SKIP("The compute ray-tracing template needs GPU compute");
+        SKIP("The World graph capture needs native ray queries on this host");
     }
     AnalyticImage analytic;
     renderer::ViewDescription graphView;
