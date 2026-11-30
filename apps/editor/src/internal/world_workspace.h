@@ -230,6 +230,9 @@ public:
     /// Select one entity of the open World by ID, as a hierarchy click does.
     /// @return False when the World has no such entity (for example an imported scene object).
     [[nodiscard]] bool SelectEntity(const QString& id);
+    /// Select a World entity and open its Material section, preserving any pending inspector edits.
+    /// Returns a message for the requesting surface if navigation is unavailable.
+    [[nodiscard]] QString RevealPowerMaterial(const QString& entityId);
     /// Move the entity inspector (name, component fields, Add Component, Apply and Reset)
     /// out of this view into newParent, for a shell Properties tool window. The panel keeps
     /// editing this workspace's draft; this workspace keeps owning its state. Call once.
@@ -254,6 +257,7 @@ public:
     void SetEntropySource(const foundation::identity::EntropySource& entropy) noexcept;
 Q_SIGNALS:
     void DocumentChanged();
+    void MaterialPropertiesRequested();
     void PreviewStarting();
     /// Play saved World was chosen, or the separate-window offer after a refusal.
     /// @param mode Where the game should open.
@@ -374,9 +378,9 @@ private:
     /// Offer Make Coated Diffuse and Make Coated Conductor on an ordinary resolved slot: create and assign an ordered
     /// dielectric coat over a diffuse substrate (its base colour), or metallic paint (the coat over a conductor of
     /// its base colour), through the material-definition path that a coating instance then edits.
-    void addCoatedMaterialControls(QFormLayout& inoutRows,
-                                   const resources::SceneMaterial* materialOrNull,
-                                   const QJsonObject& placement);
+    void addMaterialModelControls(QFormLayout& inoutRows,
+                                  const resources::SceneMaterial* materialOrNull,
+                                  const QJsonObject& placement);
     /// Offer component in the Add Component menu.
     void addComponentChoice(const QString& label, const QString& component);
     /// Give a long Add Component menu its search field, once every choice is in.

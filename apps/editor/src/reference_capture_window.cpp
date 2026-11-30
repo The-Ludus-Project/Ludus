@@ -269,7 +269,9 @@ struct ReferenceCaptureWindow::PowerCapturePair final
 };
 #endif
 
-ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* parentOrNull)
+ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
+                                               QWidget* parentOrNull,
+                                               [[maybe_unused]] WorldWorkspace* workspaceOrNull)
     : QWidget(parentOrNull, Qt::Window), mPreview(preview), mLongSide(new QSpinBox(this)), mSamples(new QSpinBox(this)),
       mSamplePreset(new QComboBox(this)), mSamplePresetDescription(new QLabel(this)), mGraphSamples(new QSpinBox(this)),
       mMaxDepth(new QSpinBox(this)), mTraversal(new QComboBox(this)),
@@ -495,8 +497,8 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
         QStringLiteral("Surface light comparison"));
     workflows->setTabToolTip(surfaceLightIndex,
                              QStringLiteral("Compare light reaching a surface with and without one mesh."));
-    const int32 worldIndex =
-        workflows->addTab(CreateWorldPowerBudgetView(preview, workflows), QStringLiteral("World power"));
+    const int32 worldIndex = workflows->addTab(CreateWorldPowerBudgetView(preview, workspaceOrNull, workflows),
+                                               QStringLiteral("World power"));
     workflows->setTabToolTip(worldIndex, QStringLiteral("Measure where light goes in the loaded World."));
     layout->addWidget(workflows);
 #else

@@ -12,6 +12,9 @@
 #include "internal/viewport_screenshot.h"
 #include "internal/viewport_size.h"
 #include "internal/viewport_statistics.h"
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+#    include "internal/world_workspace.h"
+#endif
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/math/scalar.hpp>
@@ -968,6 +971,9 @@ struct PreviewViewport::State final
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
     /// Reference capture window of this viewport, created on first use and owned by the widget.
     QPointer<ReferenceCaptureWindow> ReferenceWindow;
+#    if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    QPointer<WorldWorkspace> World;
+#    endif
 #endif
 #if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
     BrowserViewport* BrowserOrNull = nullptr;
@@ -2316,7 +2322,11 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     connect(reference, &QAction::triggered, this, [this, preview]() {
         if (mState->ReferenceWindow.isNull() == true)
         {
+#    if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+            mState->ReferenceWindow = new ReferenceCaptureWindow(preview, this, mState->World.data());
+#    else
             mState->ReferenceWindow = new ReferenceCaptureWindow(preview, this);
+#    endif
         }
 #    if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
         // The project graph may have been adopted after the window was created.
@@ -2544,6 +2554,13 @@ PreviewViewport::~PreviewViewport()
     mState->destroyWindow();
 #endif
 }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+void PreviewViewport::SetWorldWorkspace(WorldWorkspace& inoutWorkspace)
+{
+    mState->World = &inoutWorkspace;
+}
+#endif
+
 void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)

@@ -353,9 +353,9 @@ WorldMaterialCreationDialog::WorldMaterialCreationDialog(const MaterialCreationR
                                ? request.SourceId
                                : QStringLiteral("%1 · %2").arg(request.SourceName, request.SourceId);
     const QString draftModel = request.Draft.value(QString::fromLatin1(CREATED_MATERIAL_MODEL_KEY)).toString();
+    const bool isDiffuseDraft = draftModel == QString::fromLatin1(CREATED_MATERIAL_DIFFUSE);
     const bool isCoatedDraft = draftModel == QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE);
     const bool isPaintDraft = draftModel == QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR);
-    // A coated draft layers a coat over a resolved slot; the other drafts replace an unsupported import.
     const QString summary =
         isPaintDraft == true
             ? QStringLiteral("Material: %1\nCreate metallic paint: an ordered dielectric coat over a rough conductor. "
@@ -366,6 +366,10 @@ WorldMaterialCreationDialog::WorldMaterialCreationDialog(const MaterialCreationR
             ? QStringLiteral("Material: %1\nCreate an ordered dielectric coat over a diffuse substrate (its base "
                              "colour). The created material replaces it for %2 World slots and for future imports of "
                              "this source material. Edit the coat parameters in the Material document.")
+        : isDiffuseDraft == true
+            ? QStringLiteral("Material: %1\nUse Diffuse scattering and the base colour below for %2 World slots "
+                             "and future imports of this material. Diffuse removes the specular reflection. "
+                             "The source asset remains available and Undo restores the previous material.")
             : QStringLiteral("Imported material: %1\nIts source model has no Ludus shading implementation. The created "
                              "material replaces it for %2 World slots and for future imports of this source material. "
                              "The source file keeps its unsupported inputs for reimport.");

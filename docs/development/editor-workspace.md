@@ -3884,9 +3884,16 @@ World. The table shows each backend's emitted, absorbed and escaped
 scene-linear flux and percentages of emission. If a backend is unavailable,
 its column gives the reason. World changes clear the measurement.
 
-Use up to 256 nondegenerate triangles with untextured, opaque **Diffuse**
-materials, one- or two-sided emissive meshes and a black environment. Disable
-analytic lights, panel luminaires, atmosphere and absorbing media. Emission
+Use up to 256 nondegenerate triangles with opaque **Diffuse** materials of
+constant base colour, one- or two-sided emissive meshes and a black environment.
+Uniform base-colour textures, including the white swatches created by scene
+import, are measured automatically. If validation stops on a material,
+**Open Material** selects the affected object and opens its Material properties.
+For eligible metallic-roughness materials, **Make Diffuse…** previews the
+base colour and affected World slots before applying an undoable change.
+For a varying base-colour map, change the source material and reimport it.
+
+Disable analytic lights, panel luminaires, atmosphere and absorbing media. Emission
 integrates the resolved source radiance over each emitting side, using
 \(\pi A L_e\). For absorption, probes integrate incident radiance over
 each side of each triangle and weight by the material's RGB absorptance.

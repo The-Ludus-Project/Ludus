@@ -5798,6 +5798,105 @@ TEST_CASE("An open World publishes newly imported diffuse conductor Mix geometry
     workspace.StopPreview();
 }
 
+TEST_CASE("World power opens the offending material and confirms conversion before editing", "[editor][world-power]")
+{
+    namespace format = ludus::content::scene_format;
+    QTemporaryDir directory;
+    WorldWorkspace workspace;
+    if (PreviewViewport::CanPresent() == true)
+    {
+        workspace.show();
+    }
+    const QString existing = OpenPlacementWorld(directory, workspace);
+    WaitForValidatedScene(workspace);
+    const QString source = directory.filePath(QStringLiteral("wall.luscene.json"));
+    Write(source, QByteArrayLiteral(R"({
+        "format":"ludus.scene","version":1,"name":"Wall scene",
+        "materials":[{"name":"Paint","model":"metallic_roughness","base_color":[0.8,0.8,0.8],"roughness":1}],
+        "objects":[{"name":"White wall","material":"Paint",
+                    "positions":[[2,0,0],[3,0,0],[2,1,0]],"polygons":[[0,1,2]]}]
+    })"));
+    REQUIRE(workspace.ImportScene(source) == true);
+    WaitForValidatedScene(workspace);
+    QString wall;
+    for (const PreviewObject& object : GetLevel(workspace).PreviewScene().Objects)
+    {
+        if (object.Id != existing)
+        {
+            wall = object.Id;
+        }
+    }
+    REQUIRE(wall.isEmpty() == false);
+    const auto getModel = [&workspace, &wall]() {
+        const ludus::resources::SceneMaterial* materialOrNull =
+            GetSceneObjectMaterialOrNull(GetLevel(workspace).PreviewScene(), wall);
+        REQUIRE(materialOrNull != nullptr);
+        return materialOrNull->Scattering.Model;
+    };
+    REQUIRE(getModel() == format::MaterialModel::MetallicRoughness);
+    REQUIRE(workspace.SelectEntity(existing) == true);
+    QSignalSpy propertiesOpened(&workspace, &WorldWorkspace::MaterialPropertiesRequested);
+    REQUIRE(workspace.RevealPowerMaterial(wall).isEmpty() == true);
+    CHECK(workspace.GetSelectedEntity() == wall);
+    CHECK(propertiesOpened.count() == 1);
+    QPushButton* repairOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldMakeDiffuse"));
+    REQUIRE(repairOrNull != nullptr);
+    REQUIRE(repairOrNull->isEnabled() == true);
+    bool shouldApply = false;
+    SECTION("Cancel leaves the selected material alone") {}
+    SECTION("Apply converts the material in one undoable edit")
+    {
+        shouldApply = true;
+    }
+    QTimer::singleShot(0, [shouldApply]() {
+        QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        CHECK(dialogOrNull != nullptr);
+        if (dialogOrNull == nullptr)
+        {
+            return;
+        }
+        const QComboBox* modelOrNull =
+            dialogOrNull->findChild<QComboBox*>(QStringLiteral("worldMaterialCreationModel"));
+        CHECK(modelOrNull != nullptr);
+        if (modelOrNull != nullptr)
+        {
+            CHECK(modelOrNull->currentData().toString() == QStringLiteral("diffuse"));
+        }
+        QDialogButtonBox* buttonsOrNull = dialogOrNull->findChild<QDialogButtonBox*>();
+        CHECK(buttonsOrNull != nullptr);
+        if (buttonsOrNull != nullptr)
+        {
+            CHECK(buttonsOrNull->button(QDialogButtonBox::Cancel)->isDefault() == true);
+        }
+        if (shouldApply == true)
+        {
+            QPushButton* confirmOrNull =
+                dialogOrNull->findChild<QPushButton*>(QStringLiteral("worldConfirmMaterialCreation"));
+            CHECK(confirmOrNull != nullptr);
+            if (confirmOrNull != nullptr)
+            {
+                confirmOrNull->click();
+            }
+            CHECK(dialogOrNull->result() == QDialog::Accepted);
+        }
+        if (dialogOrNull->isVisible() == true)
+        {
+            dialogOrNull->reject();
+        }
+    });
+    repairOrNull->click();
+    WaitForValidatedScene(workspace);
+    if (shouldApply == true)
+    {
+        CHECK(getModel() == format::MaterialModel::Diffuse);
+        REQUIRE(workspace.CanUndo() == true);
+        workspace.Undo();
+        WaitForValidatedScene(workspace);
+    }
+    CHECK(getModel() == format::MaterialModel::MetallicRoughness);
+    workspace.StopPreview();
+}
+
 TEST_CASE("World assigns a project BRDF and saves a slot roughness edit", "[editor][world][project-brdf]")
 {
     namespace format = ludus::content::scene_format;

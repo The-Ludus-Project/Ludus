@@ -40,6 +40,7 @@ namespace ludus::editor
 class PreviewShaderReload;
 class RayPathInspection;
 class RendererWorkspace;
+class WorldWorkspace;
 /// How the viewport shows engine frames in this process.
 enum class ViewportPresentation : foundation::uint8
 {
@@ -133,6 +134,10 @@ public:
     /// output menu likewise presents the preview's raster frames in that shading until a graph
     /// output is chosen again.
     void UseProjectGraph(RendererWorkspace& inoutWorkspace);
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    /// Supply material navigation for the viewport's World power tab.
+    void SetWorldWorkspace(WorldWorkspace& inoutWorkspace);
+#endif
     /// Whether this viewport presents a ray path inspection (raster frames and frozen paths).
     [[nodiscard]] LUDUS_INLINE bool IsInspectingRayPaths() const noexcept
     {

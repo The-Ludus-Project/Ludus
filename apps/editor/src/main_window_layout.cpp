@@ -553,6 +553,10 @@ void MainWindow::BuildUi()
     noPropertiesPage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     mProperties->addWidget(noPropertiesPage);
     mProperties->addWidget(World_->TakePropertiesPanel(mProperties));
+    connect(World_, &WorldWorkspace::MaterialPropertiesRequested, this, [this]() {
+        static_cast<void>(mDocuments->OpenDocument(World_));
+        showToolWindow(mPropertiesDock);
+    });
     mProperties->addWidget(Renderer_->TakeInspectorPanel(mProperties));
     mProperties->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     // The inspector wraps and stacks its rows down to this width; narrower, it would have to clip them.

@@ -103,7 +103,9 @@ QString DescribeCapabilities(format::MaterialCapabilityBits capabilities)
     names.front()[0] = names.front()[0].toUpper();
     return names.join(QStringLiteral(", "));
 }
-QString GetModelName(format::MaterialModel model)
+} // namespace
+
+QString DescribeMaterialModel(format::MaterialModel model)
 {
     switch (model)
     {
@@ -138,6 +140,8 @@ QString GetModelName(format::MaterialModel model)
     }
     return QStringLiteral("Unknown (%1)").arg(static_cast<uint32>(model));
 }
+namespace
+{
 /// A small copy of a texture's first mip for a row; null when the texture is missing or malformed.
 QImage MakeThumbnail(const resources::SceneDefinition& definition, uint32 texture)
 {
@@ -487,7 +491,7 @@ bool DescribeSceneObjectMaterial(const RenderScene& scene,
     rows.append({QStringLiteral("Name"),
                  name.empty() == true ? GetFallbackMaterialName(surface + 1)
                                       : QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()))});
-    rows.append({QStringLiteral("Model"), GetModelName(material.Scattering.Model)});
+    rows.append({QStringLiteral("Model"), DescribeMaterialModel(material.Scattering.Model)});
     if (material.Scattering.Model == format::MaterialModel::Unresolved)
     {
         outRows = foundation::Move(rows);

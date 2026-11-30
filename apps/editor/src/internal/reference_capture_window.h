@@ -31,6 +31,7 @@ class QStackedLayout;
 
 namespace ludus::editor
 {
+class WorldWorkspace;
 class CapturedImageView;
 class CelestialTimeLapseWindow;
 class GraphComparisonPanel;
@@ -95,7 +96,9 @@ class ReferenceCaptureWindow final : public QWidget
     Q_OBJECT
 public:
     /// preview is borrowed; the window releases its captures when the preview stops its device.
-    explicit ReferenceCaptureWindow(RenderPreview* preview, QWidget* parentOrNull = nullptr);
+    explicit ReferenceCaptureWindow(RenderPreview* preview,
+                                    QWidget* parentOrNull = nullptr,
+                                    [[maybe_unused]] WorldWorkspace* workspaceOrNull = nullptr);
     ~ReferenceCaptureWindow() override;
 
     /// Borrow the viewport's project renderer, whose live graph producer supplies the package, output and
