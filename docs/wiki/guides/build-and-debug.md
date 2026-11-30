@@ -19,6 +19,9 @@ launching an operation that requires a clean project.
 - **Live Play** (**Play → Build and Start Live Play**) builds a reloadable module
   and plays it in the supported GameHost session, where you can pause, step,
   inspect and reload code.
+- **Play** (**Play → Play**) replaces **Live Play** in a project without a
+  GameHost game on macOS. It plays the project's Starting World with the built-in
+  first-person player; see [Set up Play for a project](../../architecture/playable-world-workflow.md#set-up-play-for-a-project).
 - **Stop** cancels/stops owned work and waits for cleanup.
 - **Compile Shaders** compiles the render graph's shaders only; it does not build
   game code.

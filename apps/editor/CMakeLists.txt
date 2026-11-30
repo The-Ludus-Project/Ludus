@@ -945,6 +945,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/document_commands.cpp
     src/main_window_layout.cpp
     src/main_window_tools.cpp
+    src/main_window_play.cpp
     src/main_window_project_files.cpp
     src/internal/recent_project_delegate.h
     src/recent_project_delegate.cpp
@@ -959,6 +960,10 @@ ludus_editor_add_objects(ludus_editor_application
     src/timing_panel.cpp
     src/project_setup_dialog.cpp
     src/project_creation_dialog.cpp
+    src/internal/play_start.h
+    src/play_start.cpp
+    src/internal/play_setup_dialog.h
+    src/play_setup_dialog.cpp
     src/editor_style.cpp
     src/internal/editor_style.h
     src/workspace_style.cpp
@@ -1484,6 +1489,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/content_import_gate_tests.cpp
         tests/content_browser_tests.cpp
         tests/project_setup_dialog_tests.cpp
+        tests/play_setup_tests.cpp
         tests/browser_folder_tests.cpp
         tests/engine_pin_tests.cpp
         tests/project_lifecycle_tests.cpp

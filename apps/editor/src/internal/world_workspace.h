@@ -1,6 +1,6 @@
 #pragma once
 
-#include <ludus/foundation/base/types.h>
+#include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/identity/uuid.hpp>
 #include <ludus/platform/entropy.h>
@@ -154,6 +154,15 @@ public:
     [[nodiscard]] QString GetPlayUnavailableText() const;
     /// Resolve the selected spawn or the sole spawn in the current saved built-in World.
     [[nodiscard]] bool GetBuiltInPlaySelection(QString& outWorld, QString& outSpawn, QString& outError) const;
+    /// Check that the open built-in World is saved inside the project and has the First Person Player spawn.
+    /// @param spawn Entity key of the spawn the project's Play start names.
+    /// @param outWorld The World's project-relative path; set only on success.
+    /// @param outError How to repair the World or the Play start; set only on failure.
+    [[nodiscard]] bool CheckBuiltInPlaySpawn(const QString& spawn, QString& outWorld, QString& outError) const;
+    /// Add a First Person Player at the World's start view as one undoable edit and select it, as
+    /// Add Object > First Person Player does. False, with the reason in the status, when the World cannot be
+    /// edited or is not a default World; the World is then unchanged.
+    [[nodiscard]] bool PlacePlayerSpawn();
     /// Label the World viewport while a game runs in its own window, or remove the label.
     void SetPlayingElsewhere(bool isPlayingElsewhere);
     /// Return the viewport to editing and close the game's window, if a game plays in it.
@@ -197,6 +206,11 @@ public:
     [[nodiscard]] const WorldDocument& Document() const noexcept
     {
         return Document_;
+    }
+    /// The entity key of the current selection in the open World; empty when nothing is selected.
+    [[nodiscard]] LUDUS_INLINE const QString& GetSelectedEntity() const noexcept
+    {
+        return Selected_;
     }
     /// Select one entity of the open World by ID, as a hierarchy click does.
     /// @return False when the World has no such entity (for example an imported scene object).
@@ -490,6 +504,8 @@ private:
     foundation::identity::EntropySource mEntropy = platform::GetSystemEntropySource();
     QPushButton* PlayButton_ = nullptr;
     QPushButton* mExploreFirstPersonButton;
+    /// The open World's project-relative path when it is a saved built-in World inside the project.
+    [[nodiscard]] bool getSavedBuiltInPlayWorld(QString& outWorld, QString& outError) const;
     void showPlayUnavailable(const QString& reason);
     void hidePlayUnavailable();
     QComboBox* mPlayModeBox;

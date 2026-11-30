@@ -6021,7 +6021,7 @@ PlayWindow WorldWorkspace::PreparePlay(PlayMode mode, QString& outAddress)
     return PlayWindow::InViewport;
 }
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-bool WorldWorkspace::GetBuiltInPlaySelection(QString& outWorld, QString& outSpawn, QString& outError) const
+bool WorldWorkspace::getSavedBuiltInPlayWorld(QString& outWorld, QString& outError) const
 {
     if (Document_.HasBuiltInSchema() == false || Dirty() == true || QFileInfo(Path_).isFile() == false)
     {
@@ -6032,6 +6032,57 @@ bool WorldWorkspace::GetBuiltInPlaySelection(QString& outWorld, QString& outSpaw
     if (QDir::isAbsolutePath(relative) == true || relative.startsWith(QStringLiteral("../")) == true)
     {
         outError = QStringLiteral("Save the World inside the project to play it.");
+        return false;
+    }
+    outWorld = relative;
+    return true;
+}
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+bool WorldWorkspace::CheckBuiltInPlaySpawn(const QString& spawn, QString& outWorld, QString& outError) const
+{
+    QString relative;
+    if (getSavedBuiltInPlayWorld(relative, outError) == false)
+    {
+        return false;
+    }
+    if (HasWorldFirstPersonPlayer(Document_, spawn) == false)
+    {
+        outError = QStringLiteral("This World has no First Person Player %1. Choose Play Settings... in the Play "
+                                  "menu to choose the spawn.")
+                       .arg(spawn);
+        return false;
+    }
+    outWorld = foundation::Move(relative);
+    return true;
+}
+bool WorldWorkspace::PlacePlayerSpawn()
+{
+    if (Document_.Loaded() == false || mAddEntity->isEnabled() == false || IsBuiltInWorld(Document_) == false)
+    {
+        Changed(QStringLiteral("Open a default World that can be edited, then place the First Person Player."));
+        return false;
+    }
+    QString id;
+    QString error;
+    if (CreateWorldObject(Document_, mEntropy, QStringLiteral("First Person Player"), id, error) == false)
+    {
+        Changed(error);
+        return false;
+    }
+    Selected_ = id;
+    mSelectedEntities = {id};
+    Render();
+    Snapshot();
+    Changed(QStringLiteral("First Person Player placed at the World's start view. Move it where the game should "
+                           "start, save the World, then choose Play. Undo is available."));
+    return true;
+}
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+bool WorldWorkspace::GetBuiltInPlaySelection(QString& outWorld, QString& outSpawn, QString& outError) const
+{
+    QString relative;
+    if (getSavedBuiltInPlayWorld(relative, outError) == false)
+    {
         return false;
     }
     QStringList spawns;
@@ -6052,7 +6103,7 @@ bool WorldWorkspace::GetBuiltInPlaySelection(QString& outWorld, QString& outSpaw
                                             : QStringLiteral("Select the First Person Player to use as the spawn.");
         return false;
     }
-    outWorld = relative;
+    outWorld = foundation::Move(relative);
     outSpawn = spawn;
     return true;
 }
