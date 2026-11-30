@@ -1,6 +1,7 @@
 #include <ludus/content/procedural/core/generation_cache.h>
 
 #include <ludus/foundation/base/checked_integer.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 
 namespace ludus::content::procedural
 {
@@ -9,17 +10,29 @@ namespace
 /// "LGCE" read as a little-endian word: Ludus generation cache entry.
 constexpr uint32 GENERATION_CACHE_ENTRY_MAGIC = 0x4543474CU;
 
-// Frames a payload: magic, entry version, key, schema, payload length, payload digest, payload.
+// Frames a payload: magic, entry version, key, schema, then for a version-2 entry the dependency count and each
+// dependency's asset ID and revision, then payload length, payload digest, payload.
 [[nodiscard]] bool TryFrameEntry(const GenerationDigest& key,
                                  uint32 schema,
+                                 foundation::BorrowedView<const GenerationAssetDependency> dependencies,
                                  foundation::BorrowedView<const uint8> payload,
                                  GenerationByteWriter& outWriter) noexcept
 {
     outWriter.Clear();
     outWriter.WriteUInt32(GENERATION_CACHE_ENTRY_MAGIC);
-    outWriter.WriteUInt32(GENERATION_CACHE_ENTRY_VERSION);
+    outWriter.WriteUInt32(dependencies.IsEmpty() == true ? GENERATION_CACHE_ENTRY_VERSION
+                                                         : GENERATION_CACHE_DEPENDENCY_ENTRY_VERSION);
     outWriter.WriteDigest(key);
     outWriter.WriteUInt32(schema);
+    if (dependencies.IsEmpty() == false)
+    {
+        outWriter.WriteUInt32(static_cast<uint32>(dependencies.GetSize()));
+        for (const GenerationAssetDependency& dependency : dependencies)
+        {
+            outWriter.WriteUInt32(dependency.Asset);
+            outWriter.WriteDigest(dependency.Revision);
+        }
+    }
     outWriter.WriteUInt64(payload.GetSize());
     outWriter.WriteDigest(ComputeGenerationDigest(payload));
     for (const uint8 byte : payload)
@@ -107,6 +120,19 @@ GenerationCacheOutcome TryFindGenerationProduct(GenerationCacheStore& inoutStore
                                                 uint32 schema,
                                                 foundation::Array<uint8>& outPayload) noexcept
 {
+    return TryFindGenerationProduct(inoutStore, key, schema, {}, outPayload);
+}
+
+GenerationCacheOutcome TryFindGenerationProduct(GenerationCacheStore& inoutStore,
+                                                const GenerationDigest& key,
+                                                uint32 schema,
+                                                foundation::BorrowedView<const GenerationAssetDependency> dependencies,
+                                                foundation::Array<uint8>& outPayload) noexcept
+{
+    if (dependencies.IsValid() == false || dependencies.GetSize() > MAX_GENERATION_ASSET_DEPENDENCIES)
+    {
+        return GenerationCacheOutcome::Corrupt;
+    }
     foundation::Array<uint8> entry;
     const GenerationStoreRead read = inoutStore.TryRead(key, entry);
     if (read == GenerationStoreRead::Absent)
@@ -127,10 +153,25 @@ GenerationCacheOutcome TryFindGenerationProduct(GenerationCacheStore& inoutStore
     const uint32 version = reader.ReadUInt32();
     const GenerationDigest storedKey = reader.ReadDigest();
     const uint32 storedSchema = reader.ReadUInt32();
+    // A version-1 entry records no dependencies; a version-2 entry records at least one.
+    foundation::StaticArray<GenerationAssetDependency, MAX_GENERATION_ASSET_DEPENDENCIES> stored{};
+    usize storedCount = 0;
+    bool isFramed = version == GENERATION_CACHE_ENTRY_VERSION;
+    if (version == GENERATION_CACHE_DEPENDENCY_ENTRY_VERSION)
+    {
+        const uint32 count = reader.ReadUInt32();
+        isFramed = count > 0 && count <= MAX_GENERATION_ASSET_DEPENDENCIES;
+        storedCount = isFramed == true ? count : 0;
+        for (usize i = 0; i < storedCount; ++i)
+        {
+            stored[i].Asset = reader.ReadUInt32();
+            stored[i].Revision = reader.ReadDigest();
+        }
+    }
     const uint64 payloadSize = reader.ReadUInt64();
     const GenerationDigest payloadDigest = reader.ReadDigest();
-    if (reader.HasFailed() == true || magic != GENERATION_CACHE_ENTRY_MAGIC ||
-        version != GENERATION_CACHE_ENTRY_VERSION || storedKey != key || payloadSize != reader.GetRemainingSize())
+    if (reader.HasFailed() == true || magic != GENERATION_CACHE_ENTRY_MAGIC || isFramed == false || storedKey != key ||
+        payloadSize != reader.GetRemainingSize())
     {
         inoutStore.Remove(key);
         return GenerationCacheOutcome::Corrupt;
@@ -148,6 +189,16 @@ GenerationCacheOutcome TryFindGenerationProduct(GenerationCacheStore& inoutStore
         inoutStore.Remove(key);
         return GenerationCacheOutcome::SchemaMismatch;
     }
+    bool isSameClosure = storedCount == dependencies.GetSize();
+    for (usize i = 0; isSameClosure == true && i < storedCount; ++i)
+    {
+        isSameClosure = stored[i] == dependencies[i];
+    }
+    if (isSameClosure == false)
+    {
+        inoutStore.Remove(key);
+        return GenerationCacheOutcome::DependencyMismatch;
+    }
     foundation::Array<uint8> result;
     if (result.TryAddRange(payload) == false)
     {
@@ -162,12 +213,22 @@ bool TryStoreGenerationProduct(GenerationCacheStore& inoutStore,
                                uint32 schema,
                                foundation::BorrowedView<const uint8> payload) noexcept
 {
-    if (payload.IsValid() == false)
+    return TryStoreGenerationProduct(inoutStore, key, schema, {}, payload);
+}
+
+bool TryStoreGenerationProduct(GenerationCacheStore& inoutStore,
+                               const GenerationDigest& key,
+                               uint32 schema,
+                               foundation::BorrowedView<const GenerationAssetDependency> dependencies,
+                               foundation::BorrowedView<const uint8> payload) noexcept
+{
+    if (payload.IsValid() == false || dependencies.IsValid() == false ||
+        dependencies.GetSize() > MAX_GENERATION_ASSET_DEPENDENCIES)
     {
         return false;
     }
     GenerationByteWriter writer;
-    if (TryFrameEntry(key, schema, payload, writer) == false)
+    if (TryFrameEntry(key, schema, dependencies, payload, writer) == false)
     {
         return false;
     }

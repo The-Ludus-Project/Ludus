@@ -24,7 +24,51 @@ void WriteStageIdentity(const GenerationStage& stage, GenerationByteWriter& outW
     }
 }
 
-[[nodiscard]] bool TryComputePlanDigest(BorrowedView<const GenerationStage> plan, GenerationDigest& outDigest) noexcept
+/// A stage's declared dependency closure: each connected asset's ID and the digest of its connected bytes.
+using AssetDependencies = foundation::StaticArray<GenerationAssetDependency, MAX_GENERATION_ASSET_DEPENDENCIES>;
+
+/// Digest a validated stage's connected assets into its dependency closure, in declared order.
+void ComputeAssetDependencies(const GenerationStage& stage, AssetDependencies& outDependencies) noexcept
+{
+    for (usize i = 0; i < stage.Assets.GetSize(); ++i)
+    {
+        outDependencies[i].Asset = stage.Assets[i].Asset;
+        outDependencies[i].Revision = ComputeGenerationDigest(stage.Assets[i].Bytes);
+    }
+}
+
+/// The dependency closure's count and each asset's ID and revision, as the plan digest and stage keys encode it.
+void WriteAssetDependencies(BorrowedView<const GenerationAssetDependency> dependencies,
+                            GenerationByteWriter& outWriter) noexcept
+{
+    outWriter.WriteUInt32(static_cast<uint32>(dependencies.GetSize()));
+    for (const GenerationAssetDependency& dependency : dependencies)
+    {
+        outWriter.WriteUInt32(dependency.Asset);
+        outWriter.WriteDigest(dependency.Revision);
+    }
+}
+
+/// Whether a stage's asset connections fit the dependency closure: within the count bound, with valid byte views.
+[[nodiscard]] bool HasDigestibleAssets(const GenerationStage& stage) noexcept
+{
+    if (stage.Assets.GetSize() > MAX_GENERATION_ASSET_DEPENDENCIES)
+    {
+        return false;
+    }
+    for (const GenerationAssetInput& connection : stage.Assets)
+    {
+        if (connection.Bytes.IsValid() == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Digest a plan; InvalidInput when a stage's assets cannot be digested, OutOfMemory when encoding fails.
+[[nodiscard]] GenerationStatus TryComputePlanDigest(BorrowedView<const GenerationStage> plan,
+                                                    GenerationDigest& outDigest) noexcept
 {
     GenerationByteWriter writer;
     writer.WriteUInt32(GENERATION_STAGE_KEY_VERSION);
@@ -37,13 +81,20 @@ void WriteStageIdentity(const GenerationStage& stage, GenerationByteWriter& outW
         {
             writer.WriteUInt64(input);
         }
+        if (HasDigestibleAssets(stage) == false)
+        {
+            return GenerationStatus::InvalidInput;
+        }
+        AssetDependencies dependencies{};
+        ComputeAssetDependencies(stage, dependencies);
+        WriteAssetDependencies({dependencies.GetData(), stage.Assets.GetSize()}, writer);
     }
     if (writer.HasFailed() == true)
     {
-        return false;
+        return GenerationStatus::OutOfMemory;
     }
     outDigest = writer.ComputeDigest();
-    return true;
+    return GenerationStatus::Success;
 }
 
 [[nodiscard]] const GenerationProduct*
@@ -118,9 +169,29 @@ GenerationStatus ValidateGenerationPlan(BorrowedView<const GenerationStage> plan
             return GenerationStatus::InvalidInput;
         }
         if (stage.Parameters.GetSize() > MAX_GENERATION_STAGE_PARAMETER_BYTES ||
-            stage.Inputs.GetSize() > MAX_GENERATION_STAGE_INPUTS)
+            stage.Inputs.GetSize() > MAX_GENERATION_STAGE_INPUTS ||
+            stage.Assets.GetSize() > MAX_GENERATION_ASSET_DEPENDENCIES)
         {
             return GenerationStatus::CapacityExceeded;
+        }
+        for (usize asset = 0; asset < stage.Assets.GetSize(); ++asset)
+        {
+            const GenerationAssetInput& connection = stage.Assets[asset];
+            if (connection.Bytes.IsValid() == false)
+            {
+                return GenerationStatus::InvalidInput;
+            }
+            if (connection.Bytes.GetSize() > MAX_GENERATION_ASSET_BYTES)
+            {
+                return GenerationStatus::CapacityExceeded;
+            }
+            for (usize earlier = 0; earlier < asset; ++earlier)
+            {
+                if (stage.Assets[earlier].Asset == connection.Asset)
+                {
+                    return GenerationStatus::InvalidInput;
+                }
+            }
         }
         for (const usize input : stage.Inputs)
         {
@@ -176,8 +247,11 @@ GenerationStatus GenerationCoordinator::TryBeginCandidate(BorrowedView<const Gen
     GenerationCandidate candidate;
     candidate.BaseRevision = mAcceptedRevision;
     candidate.Status = ValidateGenerationPlan(plan);
-    if (candidate.Status == GenerationStatus::Success &&
-        (TryComputePlanDigest(plan, candidate.Plan) == false || candidate.Products.TryResize(plan.GetSize()) == false))
+    if (candidate.Status == GenerationStatus::Success)
+    {
+        candidate.Status = TryComputePlanDigest(plan, candidate.Plan);
+    }
+    if (candidate.Status == GenerationStatus::Success && candidate.Products.TryResize(plan.GetSize()) == false)
     {
         candidate.Status = GenerationStatus::OutOfMemory;
     }
@@ -246,9 +320,10 @@ GenerationStatus GenerationCoordinator::requestStages(BorrowedView<const Generat
     {
         return GenerationStatus::InvalidInput;
     }
-    if (TryComputePlanDigest(plan, planDigest) == false)
+    const GenerationStatus digestStatus = TryComputePlanDigest(plan, planDigest);
+    if (digestStatus != GenerationStatus::Success)
     {
-        return GenerationStatus::OutOfMemory;
+        return digestStatus;
     }
     if (planDigest != inoutCandidate.Plan)
     {
@@ -306,6 +381,14 @@ GenerationStatus GenerationCoordinator::evaluateStage(const GenerationStage& sta
         mWriter.WriteUInt32(input.Stage);
         mWriter.WriteDigest(input.Output);
     }
+    // The declared dependency closure follows only when the stage connects assets, so asset-free keys are unchanged.
+    AssetDependencies dependencies{};
+    ComputeAssetDependencies(stage, dependencies);
+    const BorrowedView<const GenerationAssetDependency> closure{dependencies.GetData(), stage.Assets.GetSize()};
+    if (closure.IsEmpty() == false)
+    {
+        WriteAssetDependencies(closure, mWriter);
+    }
     if (mWriter.HasFailed() == true)
     {
         return GenerationStatus::OutOfMemory;
@@ -317,8 +400,10 @@ GenerationStatus GenerationCoordinator::evaluateStage(const GenerationStage& sta
     record.Scope = stage.Scope;
     record.Stage = stage.Stage;
     record.Key = mWriter.ComputeDigest();
+    record.Dependencies = dependencies;
+    record.DependencyCount = closure.GetSize();
     Array<uint8> bytes;
-    record.Cache = TryFindGenerationProduct(mCacheStore, record.Key, stage.Schema, bytes);
+    record.Cache = TryFindGenerationProduct(mCacheStore, record.Key, stage.Schema, closure, bytes);
     if (record.Cache == GenerationCacheOutcome::Hit &&
         kernel.IsValidProduct(stage, inputs, {bytes.GetData(), bytes.GetSize()}) == false)
     {
@@ -347,7 +432,7 @@ GenerationStatus GenerationCoordinator::evaluateStage(const GenerationStage& sta
             return status;
         }
         record.Outcome = GenerationStageOutcome::Executed;
-        record.IsStored = TryStoreGenerationProduct(mCacheStore, record.Key, stage.Schema, mWriter.GetBytes());
+        record.IsStored = TryStoreGenerationProduct(mCacheStore, record.Key, stage.Schema, closure, mWriter.GetBytes());
     }
     record.Output = ComputeGenerationDigest({bytes.GetData(), bytes.GetSize()});
     GenerationProduct& product = inoutCandidate.Products[index];

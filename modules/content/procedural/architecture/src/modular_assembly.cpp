@@ -111,11 +111,25 @@ GenerationStatus ModuleCatalogKernel::TryExecute(const GenerationStage& stage,
                                                  GenerationInputProducts inputs,
                                                  GenerationByteWriter& outProduct) noexcept
 {
-    GenerationByteReader reader({stage.Parameters.GetData(), stage.Parameters.GetSize()});
-    if (inputs.IsEmpty() == false || TryReadModules(reader, mModules) == false || reader.IsAtEnd() == false ||
-        IsValidLibrary({mModules.GetData(), mModules.GetSize()}) == false)
+    if (inputs.IsEmpty() == false)
     {
         return GenerationStatus::InvalidInput;
+    }
+    if (stage.Assets.GetSize() == 1 && stage.Parameters.IsEmpty() == true)
+    {
+        if (TryReadModuleLibraryAsset(stage.Assets[0].Bytes, mModules) == false)
+        {
+            return GenerationStatus::InvalidInput;
+        }
+    }
+    else
+    {
+        GenerationByteReader reader({stage.Parameters.GetData(), stage.Parameters.GetSize()});
+        if (stage.Assets.IsEmpty() == false || TryReadModules(reader, mModules) == false || reader.IsAtEnd() == false ||
+            IsValidLibrary({mModules.GetData(), mModules.GetSize()}) == false)
+        {
+            return GenerationStatus::InvalidInput;
+        }
     }
     foundation::Sort(
         mModules.GetData(),
@@ -324,6 +338,37 @@ GenerationStatus TryAddModuleCatalogStage(const ModuleCatalogInput& input,
     return GenerationStatus::Success;
 }
 
+GenerationStatus TryAddModuleLibraryCatalogStage(const ModuleLibraryCatalogInput& input,
+                                                 ModuleCatalogKernel& inoutKernel,
+                                                 Array<GenerationStage>& inoutPlan,
+                                                 usize& outIndex) noexcept
+{
+    Array<AssemblyModule> modules;
+    if (TryReadModuleLibraryAsset(input.Library, modules) == false)
+    {
+        return GenerationStatus::InvalidInput;
+    }
+    if (input.Library.GetSize() > MAX_GENERATION_ASSET_BYTES)
+    {
+        return GenerationStatus::CapacityExceeded;
+    }
+    GenerationStage stage;
+    stage.Scope = input.Scope;
+    stage.Stage = input.Stage;
+    stage.Operator = MODULE_CATALOG_OPERATOR;
+    stage.OperatorVersion = MODULAR_ASSEMBLY_VERSION;
+    stage.Schema = MODULE_CATALOG_PRODUCT_SCHEMA;
+    stage.KernelOrNull = &inoutKernel;
+    const usize index = inoutPlan.GetSize();
+    if (stage.Assets.TryAdd(GenerationAssetInput{ .Asset = input.Asset, .Bytes = input.Library }) == false ||
+        inoutPlan.TryAdd(foundation::Move(stage)) == false)
+    {
+        return GenerationStatus::OutOfMemory;
+    }
+    outIndex = index;
+    return GenerationStatus::Success;
+}
+
 GenerationStatus TryAddSpanAssemblyStage(const SpanAssemblyInput& input,
                                          usize catalogIndex,
                                          SpanAssemblyKernel& inoutKernel,
@@ -354,6 +399,47 @@ GenerationStatus TryAddSpanAssemblyStage(const SpanAssemblyInput& input,
         return GenerationStatus::OutOfMemory;
     }
     return GenerationStatus::Success;
+}
+
+bool TryWriteModuleLibraryAsset(BorrowedView<const AssemblyModule> modules, Array<uint8>& outBytes) noexcept
+{
+    if (IsValidLibrary(modules) == false)
+    {
+        return false;
+    }
+    GenerationByteWriter writer;
+    writer.WriteUInt32(MODULE_LIBRARY_ASSET_VERSION);
+    writer.WriteUInt32(static_cast<uint32>(modules.GetSize()));
+    for (const AssemblyModule& module : modules)
+    {
+        WriteModule(module, writer);
+    }
+    Array<uint8> bytes;
+    if (writer.HasFailed() == true || bytes.TryAddRange(writer.GetBytes()) == false)
+    {
+        return false;
+    }
+    outBytes = foundation::Move(bytes);
+    return true;
+}
+
+bool TryReadModuleLibraryAsset(BorrowedView<const uint8> bytes, Array<AssemblyModule>& outModules) noexcept
+{
+    if (bytes.IsValid() == false)
+    {
+        return false;
+    }
+    Array<AssemblyModule> modules;
+    GenerationByteReader reader(bytes);
+    const uint32 version = reader.ReadUInt32();
+    if (reader.HasFailed() == true || version != MODULE_LIBRARY_ASSET_VERSION ||
+        TryReadModules(reader, modules) == false || reader.IsAtEnd() == false ||
+        IsValidLibrary({modules.GetData(), modules.GetSize()}) == false)
+    {
+        return false;
+    }
+    outModules = foundation::Move(modules);
+    return true;
 }
 
 bool TryReadModuleCatalog(BorrowedView<const uint8> product, Array<AssemblyModule>& outModules) noexcept
