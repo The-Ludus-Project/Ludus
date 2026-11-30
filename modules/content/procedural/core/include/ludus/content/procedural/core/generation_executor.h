@@ -37,6 +37,21 @@ inline constexpr usize MAX_GENERATION_PLAN_STAGES = 1024;
 inline constexpr usize MAX_GENERATION_STAGE_INPUTS = 8;
 /// Most canonical parameter bytes of one stage.
 inline constexpr usize MAX_GENERATION_STAGE_PARAMETER_BYTES = usize{1} << 20U;
+/// Most bytes of one asset connected to a stage.
+inline constexpr usize MAX_GENERATION_ASSET_BYTES = usize{1} << 20U;
+
+/// @brief An asset connected to a stage: its owner-defined ID and the bytes of the revision connected now.
+///
+/// The coordinator digests the bytes itself, so the stage key and the cache entry's recorded dependencies always
+/// name the content the kernel reads, whatever revision the owner believes is connected.
+struct GenerationAssetInput final
+{
+    /// Owner-defined persistent asset ID, unique among the stage's assets.
+    uint32 Asset = 0;
+    /// The connected revision's canonical bytes, at most MAX_GENERATION_ASSET_BYTES. Borrowed; must outlive every
+    /// request using the plan and stay unchanged while a candidate begun with it is pending.
+    foundation::BorrowedView<const uint8> Bytes;
+};
 
 /// The products of a stage's inputs, in the stage's declared input order. Each view borrows a ready product.
 using GenerationInputProducts = foundation::BorrowedView<const foundation::BorrowedView<const uint8>>;
@@ -45,9 +60,10 @@ struct GenerationStage;
 
 /// @brief The pure function behind one or more stages of a plan, implemented by a domain.
 ///
-/// A kernel derives its output only from the stage's parameter bytes and its input products, the exact inputs of
-/// the stage's cache key, so a cached product can never disagree with what the kernel would generate. It reads no
-/// files, clock, world state or global random stream. A kernel may keep reusable scratch storage; the coordinator
+/// A kernel derives its output only from the stage's parameter bytes, its input products and the bytes of its
+/// connected assets (GenerationStage::Assets), the exact inputs of the stage's cache key, so a cached product can
+/// never disagree with what the kernel would generate. It reads no files, clock, world state or global random stream;
+/// an asset reaches it only through a declared connection. A kernel may keep reusable scratch storage; the coordinator
 /// calls it from one thread at a time.
 class GenerationStageKernel
 {
@@ -82,8 +98,11 @@ protected:
 /// @brief One pure stage of a plan.
 ///
 /// The stage key is the digest of GENERATION_STAGE_KEY_VERSION, the operator and its version, the product schema,
-/// the scope and stage IDs, the parameter bytes, and the scope, stage and output digest of each input product. An
-/// upstream edit that reproduces the same product bytes therefore leaves every downstream key unchanged.
+/// the scope and stage IDs, the parameter bytes, and the scope, stage and output digest of each input product. A
+/// stage with connected assets appends their count and each asset's ID and content digest, its declared dependency
+/// closure; a stage without assets has the same key as before assets existed. An upstream edit that reproduces the
+/// same product bytes therefore leaves every downstream key unchanged, and an edit to an asset the stage does not
+/// connect leaves its key unchanged.
 struct GenerationStage final
 {
     /// Owner-defined scope ID, for example a room ordinal or a shared scope; requests select stages by scope.
@@ -100,6 +119,9 @@ struct GenerationStage final
     foundation::Array<uint8> Parameters;
     /// Plan indices of the upstream stages whose products this stage reads, each lower than this stage's index.
     foundation::Array<usize> Inputs;
+    /// The assets the kernel reads, in the kernel's declared order, at most MAX_GENERATION_ASSET_DEPENDENCIES with
+    /// distinct IDs. Switching a connection to another asset or revision is a plan edit.
+    foundation::Array<GenerationAssetInput> Assets;
     /// The kernel; borrowed and must outlive every request using the plan. A null kernel makes the plan invalid.
     GenerationStageKernel* KernelOrNull = nullptr;
 };
@@ -142,7 +164,8 @@ struct GenerationCandidate final
     GenerationStatus Status = GenerationStatus::NotReady;
     /// The accepted revision the candidate was begun against.
     uint64 BaseRevision = 0;
-    /// Digest of the plan's stage identities, parameters and input indices; requests must present the same plan.
+    /// Digest of the plan's stage identities, parameters, input indices and connected asset IDs and content digests;
+    /// requests must present the same plan, so an asset edit while the candidate is pending is refused.
     GenerationDigest Plan;
     /// One product per plan stage, in plan order.
     foundation::Array<GenerationProduct> Products;
@@ -167,7 +190,8 @@ struct GenerationManifest final
     [[nodiscard]] const GenerationProduct* FindProduct(uint32 scope, uint32 stage) const noexcept;
 };
 
-/// @brief Check a plan's bounds, topological order, unique (scope, stage) pairs and kernels.
+/// @brief Check a plan's bounds, topological order, unique (scope, stage) pairs, kernels and asset connections:
+///        valid asset byte views within MAX_GENERATION_ASSET_BYTES and distinct asset IDs per stage.
 /// @return Success; InvalidInput for an empty or malformed plan; CapacityExceeded over a MAX_GENERATION_* bound.
 [[nodiscard]] GenerationStatus ValidateGenerationPlan(foundation::BorrowedView<const GenerationStage> plan) noexcept;
 
@@ -199,9 +223,10 @@ public:
     /// @brief Make one scope's products ready: evaluate its pending stages and their pending upstream closure.
     ///
     /// Stages outside the closure stay pending, and stages already ready are not evaluated again. Each evaluated
-    /// stage reads a validated cache entry when its key matches one and otherwise runs its kernel and stores the
-    /// product; a corrupt entry is discarded and rebuilt, and a refused store write never changes a product. Every
-    /// evaluation is recorded in the trace.
+    /// stage reads a validated cache entry when its key matches one and the entry records exactly the stage's
+    /// connected assets, and otherwise runs its kernel and stores the product with those dependencies; a corrupt or
+    /// mismatched entry is discarded and rebuilt, and a refused store write never changes a product. Every evaluation
+    /// is recorded in the trace with the dependencies it was validated against.
     /// @param plan The plan the candidate was begun with.
     /// @param scope The requested scope.
     /// @param inoutTrace Receives one record per evaluated stage.

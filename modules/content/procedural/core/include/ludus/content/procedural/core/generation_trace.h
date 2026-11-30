@@ -11,6 +11,7 @@
 #include <ludus/content/procedural/core/generation_cache.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 
 namespace ludus::content::procedural
 {
@@ -63,6 +64,11 @@ struct GenerationStageRecord final
     GenerationCacheOutcome Cache = GenerationCacheOutcome::Absent;
     /// Whether an executed product was stored in the cache.
     bool IsStored = false;
+    /// The stage's declared dependency closure: its connected assets' IDs and content digests, in declared order.
+    /// A cache hit was validated against them; an executed product was stored with them.
+    foundation::StaticArray<GenerationAssetDependency, MAX_GENERATION_ASSET_DEPENDENCIES> Dependencies{};
+    /// Entries of Dependencies in use.
+    usize DependencyCount = 0;
 };
 
 /// @brief A bounded, append-only record of stage evaluations.

@@ -432,6 +432,10 @@ WorldScatterPanel::WorldScatterPanel(QWidget* parentOrNull) : QWidget(parentOrNu
     connect(mApplyOverrideOrNull, &QPushButton::clicked, this, &WorldScatterPanel::applyOverride);
     connect(mRemoveOverrideOrNull, &QPushButton::clicked, this, &WorldScatterPanel::removeOverride);
     connect(mPlacementsOrNull, &QTreeWidget::itemSelectionChanged, this, &WorldScatterPanel::selectionChanged);
+    connect(mConflictListOrNull,
+            &QTreeWidget::itemSelectionChanged,
+            this,
+            &WorldScatterPanel::conflictSelectionChanged);
     showStatus(QStringLiteral("Open a World-demo room with scatter to generate it."));
     refresh();
 }
@@ -590,6 +594,8 @@ QString WorldScatterPanel::describeLayer(uint16 room, foundation::uint8 layer) c
                 return ToText(scatter.Layers[authored].Id.View());
             }
         }
+        // The accepted placements and the overrides keep the layer's authored number after its recipe is gone.
+        return QStringLiteral("layer %1 (removed)").arg(static_cast<int32>(layer));
     }
     return QStringLiteral("layer %1").arg(static_cast<int32>(layer));
 }
@@ -781,6 +787,27 @@ void WorldScatterPanel::selectionChanged()
     updateOverrideEditor();
 }
 
+void WorldScatterPanel::conflictSelectionChanged()
+{
+    const QTreeWidgetItem* conflictOrNull = mConflictListOrNull->currentItem();
+    if (conflictOrNull == nullptr || conflictOrNull->isSelected() == false)
+    {
+        return;
+    }
+    // A conflict's placement has a row when it is accepted or overridden; a removed lock may have none.
+    const qulonglong packed = conflictOrNull->data(CONFLICT_PLACEMENT_COLUMN, Qt::UserRole).toULongLong();
+    for (int32 row = 0; row < mPlacementsOrNull->topLevelItemCount(); ++row)
+    {
+        QTreeWidgetItem* item = mPlacementsOrNull->topLevelItem(row);
+        if (item->data(PLACEMENT_COLUMN, Qt::UserRole).toULongLong() == packed)
+        {
+            mPlacementsOrNull->setCurrentItem(item);
+            mPlacementsOrNull->scrollToItem(item);
+            return;
+        }
+    }
+}
+
 void WorldScatterPanel::refresh()
 {
     refreshPlacements();
@@ -891,6 +918,9 @@ void WorldScatterPanel::refreshConflicts()
         {
             QTreeWidgetItem* item = new QTreeWidgetItem(mConflictListOrNull);
             item->setText(CONFLICT_PLACEMENT_COLUMN, DescribePlacement(conflict.Identity));
+            item->setData(CONFLICT_PLACEMENT_COLUMN,
+                          Qt::UserRole,
+                          QVariant::fromValue<qulonglong>(procedural::PackScatterScope(conflict.Identity)));
             item->setText(CONFLICT_PROPERTY_COLUMN, GetScatterPropertyLabel(conflict.Property));
             item->setText(CONFLICT_AUTHORED_COLUMN,
                           DescribeScatterValue(conflict.Property, conflict.HasAuthored, conflict.Authored));
@@ -914,6 +944,9 @@ void WorldScatterPanel::refreshConflicts()
         {
             QTreeWidgetItem* item = new QTreeWidgetItem(mConflictListOrNull);
             item->setText(CONFLICT_PLACEMENT_COLUMN, DescribePlacement(conflict.Lock.Identity));
+            item->setData(CONFLICT_PLACEMENT_COLUMN,
+                          Qt::UserRole,
+                          QVariant::fromValue<qulonglong>(procedural::PackScatterScope(conflict.Lock.Identity)));
             item->setText(CONFLICT_PROPERTY_COLUMN, QStringLiteral("Override not honoured"));
             item->setText(CONFLICT_AUTHORED_COLUMN,
                           DescribeScatterValue(ScatterOverrideProperty::Presence, true, conflict.Lock));
@@ -923,9 +956,9 @@ void WorldScatterPanel::refreshConflicts()
                               : DescribeScatterValue(ScatterOverrideProperty::Presence, true, conflict.Generated));
             item->setToolTip(CONFLICT_CANDIDATE_COLUMN, DescribeScatterLockConflict(conflict));
         }
-        mConflictMessageOrNull->setText(QStringLiteral("The candidate cannot honour %1 override(s). Select each "
-                                                       "placement, then edit or remove its override and stage again; "
-                                                       "or reject the proposal.")
+        mConflictMessageOrNull->setText(QStringLiteral("The candidate cannot honour %1 override(s). Select a "
+                                                       "conflict to select its placement, then edit or remove its "
+                                                       "override and stage again; or reject the proposal.")
                                             .arg(mSession.GetCandidate().Conflicts.GetSize()));
     }
     mRetryOrNull->setVisible(mIsStaleRefusal == true);
@@ -942,15 +975,33 @@ void WorldScatterPanel::updateOverrideEditor()
         shownOrNull = findShownPlacementOrNull(identity);
         layerOrNull = mSession.FindLayerOrNull(identity.Room, identity.Layer);
     }
-    const bool canEdit = shownOrNull != nullptr && layerOrNull != nullptr && canOverrideRoom(identity.Room) == true;
-    mOverrideOrNull->setEnabled(canEdit == true);
-    mRemoveOverrideOrNull->setEnabled(canEdit == true && mSession.FindOverrideOrNull(identity) != nullptr);
+    const bool canOverride = shownOrNull != nullptr && canOverrideRoom(identity.Room) == true;
+    const bool canEdit = canOverride == true && layerOrNull != nullptr;
+    // An override whose layer left the recipe cannot be edited, but removing it is the repair.
+    const bool canRemove = canOverride == true && mSession.FindOverrideOrNull(identity) != nullptr;
+    mOverrideOrNull->setEnabled(canRemove == true || canEdit == true);
+    mRemoveOverrideOrNull->setEnabled(canRemove == true);
+    mApplyOverrideOrNull->setEnabled(canEdit == true);
+    for (QSpinBox* field : {mPositionXOrNull, mPositionYOrNull, mVariantOrNull, mRotationOrNull, mScaleOrNull})
+    {
+        field->setEnabled(canEdit == true);
+    }
     if (canEdit == false)
     {
-        mOverrideOrNull->setTitle(
-            shownOrNull != nullptr && canOverrideRoom(identity.Room) == false
-                ? QStringLiteral("Override: open %1's World to override it").arg(describeRoom(identity.Room))
-                : QStringLiteral("Override"));
+        if (shownOrNull != nullptr && canOverrideRoom(identity.Room) == false)
+        {
+            mOverrideOrNull->setTitle(
+                QStringLiteral("Override: open %1's World to override it").arg(describeRoom(identity.Room)));
+        }
+        else if (canRemove == true)
+        {
+            mOverrideOrNull->setTitle(QStringLiteral("Override: %1 is no longer in the recipe; remove its override")
+                                          .arg(DescribePlacement(identity)));
+        }
+        else
+        {
+            mOverrideOrNull->setTitle(QStringLiteral("Override"));
+        }
         return;
     }
     mOverrideOrNull->setTitle(QStringLiteral("Override: %1").arg(DescribePlacement(identity)));

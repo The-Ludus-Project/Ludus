@@ -124,6 +124,81 @@ TEST_CASE("the generation cache validates hits and names every miss", "[procedur
     }
 }
 
+TEST_CASE("the generation cache reuses an entry only for the asset dependencies it records",
+          "[procedural][core][cache]")
+{
+    MemoryGenerationCacheStore store(ROOMY_LIMITS);
+    const GenerationDigest key = MakeKey(20);
+    Array<uint8> payload;
+    payload.Resize(16, 5);
+    const GenerationAssetDependency closure[] = {{ .Asset = 1, .Revision = MakeKey(100) },
+                                                 { .Asset = 2, .Revision = MakeKey(200) }};
+    const BorrowedView<const GenerationAssetDependency> recorded(closure);
+    REQUIRE(TryStoreGenerationProduct(store, key, PRODUCT_SCHEMA, recorded, ViewOf(payload)) == true);
+    Array<uint8> found;
+    REQUIRE(TryFindGenerationProduct(store, key, PRODUCT_SCHEMA, recorded, found) == GenerationCacheOutcome::Hit);
+    REQUIRE(found == payload);
+
+    SECTION("another revision of a dependency is a named miss and removed")
+    {
+        const GenerationAssetDependency edited[] = {closure[0], { .Asset = 2, .Revision = MakeKey(201) }};
+        REQUIRE(TryFindGenerationProduct(store,
+                                         key,
+                                         PRODUCT_SCHEMA,
+                                         BorrowedView<const GenerationAssetDependency>(edited),
+                                         found) == GenerationCacheOutcome::DependencyMismatch);
+        REQUIRE(store.GetEntryCount() == 0);
+    }
+    SECTION("the same dependencies in another order are a named miss")
+    {
+        const GenerationAssetDependency reordered[] = {closure[1], closure[0]};
+        REQUIRE(TryFindGenerationProduct(store,
+                                         key,
+                                         PRODUCT_SCHEMA,
+                                         BorrowedView<const GenerationAssetDependency>(reordered),
+                                         found) == GenerationCacheOutcome::DependencyMismatch);
+    }
+    SECTION("a stage without assets does not reuse a product that has dependencies")
+    {
+        REQUIRE(TryFindGenerationProduct(store, key, PRODUCT_SCHEMA, found) ==
+                GenerationCacheOutcome::DependencyMismatch);
+    }
+    SECTION("a stage with assets does not reuse a product stored without dependencies")
+    {
+        REQUIRE(TryStoreGenerationProduct(store, key, PRODUCT_SCHEMA, ViewOf(payload)) == true);
+        REQUIRE(TryFindGenerationProduct(store, key, PRODUCT_SCHEMA, recorded, found) ==
+                GenerationCacheOutcome::DependencyMismatch);
+    }
+    SECTION("a recorded dependency count outside its bounds is corrupt")
+    {
+        // The count follows the magic, version, key and schema.
+        const usize countOffset = sizeof(uint32) + sizeof(uint32) + GENERATION_DIGEST_BYTES + sizeof(uint32);
+        BorrowedView<uint8> entry = store.FindEntryBytes(key);
+        entry[countOffset] = 0;
+        REQUIRE(TryFindGenerationProduct(store, key, PRODUCT_SCHEMA, recorded, found) ==
+                GenerationCacheOutcome::Corrupt);
+        REQUIRE(TryStoreGenerationProduct(store, key, PRODUCT_SCHEMA, recorded, ViewOf(payload)) == true);
+        entry = store.FindEntryBytes(key);
+        entry[countOffset] = static_cast<uint8>(MAX_GENERATION_ASSET_DEPENDENCIES + 1);
+        REQUIRE(TryFindGenerationProduct(store, key, PRODUCT_SCHEMA, recorded, found) ==
+                GenerationCacheOutcome::Corrupt);
+    }
+    SECTION("more dependencies than an entry records are refused")
+    {
+        GenerationAssetDependency many[MAX_GENERATION_ASSET_DEPENDENCIES + 1] = {};
+        REQUIRE(TryStoreGenerationProduct(store,
+                                          MakeKey(21),
+                                          PRODUCT_SCHEMA,
+                                          BorrowedView<const GenerationAssetDependency>(many),
+                                          ViewOf(payload)) == false);
+        REQUIRE(TryFindGenerationProduct(store,
+                                         key,
+                                         PRODUCT_SCHEMA,
+                                         BorrowedView<const GenerationAssetDependency>(many),
+                                         found) == GenerationCacheOutcome::Corrupt);
+    }
+}
+
 TEST_CASE("the memory cache store refuses writes beyond its budgets", "[procedural][core][cache]")
 {
     MemoryGenerationCacheStore store(GenerationCacheLimits{1, 100});

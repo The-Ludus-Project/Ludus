@@ -1,6 +1,7 @@
 // Demand-driven generation executor contracts: plan validation, per-scope requests
-// that leave other scopes pending, keys over input product digests, plan binding,
-// latched failure, stale candidates and kernel-rejected cache entries. See
+// that leave other scopes pending, keys over input product and connected asset
+// digests, plan binding, latched failure, stale candidates and kernel-rejected
+// cache entries. See
 // docs/architecture/procedural-content-generation.md#p1-staged-scatter-generation.
 
 #include <ludus/content/procedural/core/generation_executor.h>
@@ -24,8 +25,8 @@ constexpr uint32 STAGE = 1;
 /// A parameter value the toy kernel refuses, to exercise stage failure.
 constexpr uint32 FAILING_VALUE = 0xDEADU;
 
-/// Product = the stage's value plus the sum of its input products. Parameters are the value and an ignored label,
-/// so a label edit changes the stage key but not the product.
+/// Product = the stage's value plus the sum of its input products and of each connected asset's first byte.
+/// Parameters are the value and an ignored label, so a label edit changes the stage key but not the product.
 class SumKernel final : public GenerationStageKernel
 {
 public:
@@ -44,6 +45,10 @@ public:
         {
             GenerationByteReader reader(input);
             sum += reader.ReadUInt32();
+        }
+        for (const GenerationAssetInput& asset : stage.Assets)
+        {
+            sum += asset.Bytes.IsEmpty() == true ? 0 : asset.Bytes[0];
         }
         outProduct.WriteUInt32(sum);
         return GenerationStatus::Success;
@@ -117,6 +122,20 @@ struct BranchPlan final
     return reader.ReadUInt32();
 }
 
+/// The outcome of the one recorded evaluation of a scope's stage.
+[[nodiscard]] GenerationStageOutcome FindRecordOutcome(const GenerationTrace& trace, uint32 scope)
+{
+    for (const GenerationStageRecord& record : trace.GetRecords())
+    {
+        if (record.Scope == scope)
+        {
+            return record.Outcome;
+        }
+    }
+    FAIL("no trace record for the scope");
+    return GenerationStageOutcome::Failed;
+}
+
 [[nodiscard]] usize CountOutcome(const GenerationTrace& trace, GenerationStageOutcome outcome)
 {
     usize count = 0;
@@ -172,6 +191,33 @@ TEST_CASE("generation plans are validated before a candidate begins", "[procedur
         {
             plan.Stages[2].Inputs.Add(0);
         }
+        REQUIRE(coordinator.TryBeginCandidate(plan.GetView(), candidate) == GenerationStatus::CapacityExceeded);
+    }
+    const uint8 assetBytes[] = {1};
+    SECTION("too many connected assets")
+    {
+        for (uint32 asset = 0; asset <= MAX_GENERATION_ASSET_DEPENDENCIES; ++asset)
+        {
+            plan.Stages[1].Assets.Add({ .Asset = asset, .Bytes = BorrowedView<const uint8>(assetBytes) });
+        }
+        REQUIRE(coordinator.TryBeginCandidate(plan.GetView(), candidate) == GenerationStatus::CapacityExceeded);
+    }
+    SECTION("a repeated asset")
+    {
+        plan.Stages[1].Assets.Add({ .Asset = 3, .Bytes = BorrowedView<const uint8>(assetBytes) });
+        plan.Stages[1].Assets.Add({ .Asset = 3, .Bytes = BorrowedView<const uint8>(assetBytes) });
+        REQUIRE(coordinator.TryBeginCandidate(plan.GetView(), candidate) == GenerationStatus::InvalidInput);
+    }
+    SECTION("an asset without storage")
+    {
+        plan.Stages[1].Assets.Add({ .Asset = 3, .Bytes = BorrowedView<const uint8>(nullptr, 1) });
+        REQUIRE(coordinator.TryBeginCandidate(plan.GetView(), candidate) == GenerationStatus::InvalidInput);
+    }
+    SECTION("an asset over the byte bound")
+    {
+        Array<uint8> large;
+        large.Resize(MAX_GENERATION_ASSET_BYTES + 1, 0);
+        plan.Stages[1].Assets.Add({ .Asset = 3, .Bytes = {large.GetData(), large.GetSize()} });
         REQUIRE(coordinator.TryBeginCandidate(plan.GetView(), candidate) == GenerationStatus::CapacityExceeded);
     }
     REQUIRE(candidate.Products.IsEmpty() == true);
@@ -253,6 +299,70 @@ TEST_CASE("a scope request evaluates only its upstream closure", "[procedural][c
         REQUIRE(coordinator.TryRequestAll(plan.GetView(), trace, next) == GenerationStatus::Success);
         REQUIRE(CountOutcome(trace, GenerationStageOutcome::Executed) == 3);
         REQUIRE(ReadValue(*next.FindProduct(SCOPE_B, STAGE)) == 22);
+    }
+}
+
+TEST_CASE("a stage key covers only its connected assets, which a pending candidate cannot see change",
+          "[procedural][core][executor]")
+{
+    SumKernel kernel;
+    BranchPlan plan(kernel);
+    uint8 connected[] = {3};
+    const uint8 dormant[] = {9};
+    plan.Stages[1].Assets.Add({ .Asset = 1, .Bytes = BorrowedView<const uint8>(connected) });
+    MemoryGenerationCacheStore store(ROOMY_LIMITS);
+    GenerationCoordinator coordinator(store);
+    GenerationTrace trace(TRACE_CAPACITY);
+    const auto run = [&]() {
+        GenerationCandidate candidate;
+        trace.Clear();
+        REQUIRE(coordinator.TryBeginCandidate(plan.GetView(), candidate) == GenerationStatus::Success);
+        REQUIRE(coordinator.TryRequestAll(plan.GetView(), trace, candidate) == GenerationStatus::Success);
+        REQUIRE(coordinator.TryPublish(candidate) == GenerationStatus::Success);
+    };
+    run();
+    REQUIRE(ReadValue(*coordinator.GetAccepted().FindProduct(SCOPE_A, STAGE)) == 14);
+    // The record names the dependency closure the product was stored with; asset-free stages record none.
+    const GenerationStageRecord first = trace.GetRecords()[1];
+    REQUIRE(first.DependencyCount == 1);
+    REQUIRE(first.Dependencies[0].Asset == 1);
+    REQUIRE(first.Dependencies[0].Revision == ComputeGenerationDigest(BorrowedView<const uint8>(connected)));
+    REQUIRE(first.IsStored == true);
+    REQUIRE(trace.GetRecords()[0].DependencyCount == 0);
+    REQUIRE(trace.GetRecords()[2].DependencyCount == 0);
+
+    SECTION("an asset connected to another stage leaves this stage's key unchanged")
+    {
+        plan.Stages[2].Assets.Add({ .Asset = 2, .Bytes = BorrowedView<const uint8>(dormant) });
+        run();
+        REQUIRE(FindRecordOutcome(trace, SCOPE_A) == GenerationStageOutcome::CacheHit);
+        REQUIRE(trace.GetRecords()[1].Dependencies[0] == first.Dependencies[0]);
+        // Connecting the asset to B is a plan edit: B now depends on it and runs.
+        REQUIRE(FindRecordOutcome(trace, SCOPE_B) == GenerationStageOutcome::Executed);
+    }
+    SECTION("a connected asset edit invalidates the stage, and its old revision is reused when it returns")
+    {
+        connected[0] = 4;
+        run();
+        REQUIRE(FindRecordOutcome(trace, SHARED_SCOPE) == GenerationStageOutcome::CacheHit);
+        REQUIRE(FindRecordOutcome(trace, SCOPE_A) == GenerationStageOutcome::Executed);
+        REQUIRE(trace.GetRecords()[1].Cache == GenerationCacheOutcome::Absent);
+        REQUIRE(trace.GetRecords()[1].Key != first.Key);
+        REQUIRE(FindRecordOutcome(trace, SCOPE_B) == GenerationStageOutcome::CacheHit);
+        REQUIRE(ReadValue(*coordinator.GetAccepted().FindProduct(SCOPE_A, STAGE)) == 15);
+        connected[0] = 3;
+        run();
+        REQUIRE(FindRecordOutcome(trace, SCOPE_A) == GenerationStageOutcome::CacheHit);
+        REQUIRE(trace.GetRecords()[1].Key == first.Key);
+    }
+    SECTION("a pending candidate refuses a request after its connected asset changes")
+    {
+        GenerationCandidate candidate;
+        REQUIRE(coordinator.TryBeginCandidate(plan.GetView(), candidate) == GenerationStatus::Success);
+        connected[0] = 5;
+        REQUIRE(coordinator.TryRequestAll(plan.GetView(), trace, candidate) == GenerationStatus::InvalidInput);
+        REQUIRE(candidate.FindProduct(SCOPE_A, STAGE)->State == GenerationProductState::Pending);
+        REQUIRE(ReadValue(*coordinator.GetAccepted().FindProduct(SCOPE_A, STAGE)) == 14);
     }
 }
 

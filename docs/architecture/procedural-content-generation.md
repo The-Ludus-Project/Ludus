@@ -948,8 +948,8 @@ adapter.
 Each has a scope and stage ID, a persistent operator ID and version, a product
 schema, canonical parameter bytes, the plan indices of its upstream inputs and a
 `GenerationStageKernel`. A kernel derives its product only from the stage's
-parameters and its input products, which are exactly the inputs of the stage
-key. A cached product therefore cannot disagree with what the kernel would
+parameters, its input products and its connected assets, which are exactly the
+inputs of the stage key. A cached product therefore cannot disagree with what the kernel would
 generate. The key is the digest of the key version, operator and version,
 schema, scope, stage, parameters, and each input's scope, stage and output
 digest. Keys cover input product digests rather than input parameters. An
@@ -958,6 +958,22 @@ module library, reruns the upstream stage and leaves every dependent cached.
 `ValidateGenerationPlan` checks bounds, that each input precedes its consumer,
 unique scope and stage pairs and present kernels. Operator IDs are allocated
 across domains: scatter layers use 1, module catalogs 2 and span assemblies 3.
+
+**Asset connections.** A stage can also read assets through explicit
+connections (`GenerationStage::Assets`). Each connection names an owner-defined
+asset ID and borrows the bytes of the revision connected now. The coordinator
+digests those bytes itself. The stage's declared dependency closure is each
+connected asset's ID and content digest, in the kernel's declared order. A stage
+with connections appends that closure to its key. A stage without them keeps the
+key it had before connections existed. Switching a connection to another asset,
+or connecting another revision, changes the key. An edit to an asset that the
+stage does not connect leaves the key unchanged, so that stage's work stays
+reusable. The plan digest covers every connection's content digest. A connected
+asset edited while a candidate is pending makes the next request fail as
+`InvalidInput`, so the edited bytes cannot reach that candidate.
+`ValidateGenerationPlan` limits each stage to `MAX_GENERATION_ASSET_DEPENDENCIES`
+connections with distinct IDs and `MAX_GENERATION_ASSET_BYTES` each. A kernel
+reads an asset only through a connection, never by looking it up.
 
 **Scatter stages.** A request (`ScatterGenerationInput`) carries the world
 seed, the scatter domains and one or more scopes in ascending room order. Each
@@ -978,7 +994,11 @@ adapter that closes residual spans. A span assembly stage
 (`TryAddSpanAssemblyStage`) reads one catalog product and a scope's local spans.
 It closes every span exactly with the fewest adapters, then the fewest modules.
 From the span's start, each slot takes the lowest-ID module that still allows
-an optimal closure of the remainder. A span with no exact closure fails the
+an optimal closure of the remainder. A catalog can instead read its library from
+a connected module library asset (`TryAddModuleLibraryCatalogStage`). The asset
+is version `MODULE_LIBRARY_ASSET_VERSION`, a count, then the module records in
+authored order (`TryWriteModuleLibraryAsset`), and it produces the same catalog
+as the same modules given as parameters. A span with no exact closure fails the
 stage with `ConstraintFailed`. Every instance has a persistent identity: its
 scope, span ID and slot. Several assemblies can share one catalog stage. The
 repeat split of Müller, Wonka, Haegler, Ulmer and Van Gool's
@@ -1004,7 +1024,19 @@ modification times.
 `MemoryGenerationCacheStore` is the in-process store with fixed entry and byte
 budgets; it refuses a write over budget rather than evicting. Each entry carries
 its framing version, key, schema, payload length and payload digest, and every
-hit verifies all of them. The stage kernel then checks the payload's content.
+hit verifies all of them. A product of a stage with asset connections is stored
+with version-2 framing, which also records its dependency closure. A hit also
+requires the recorded closure to equal the stage's current one, in order.
+Otherwise the entry is removed and rebuilt, and the trace names the miss
+`DependencyMismatch`. An entry without a closure never serves a stage that has
+connections, and the reverse. The key already covers the closure; checking the
+recorded closure as well means a foreign or mis-stored entry under that key is
+not reused for the wrong revision. Roger Hoover's
+[Alphonse: Incremental Computation as a Programming Abstraction](https://research.ibm.com/publications/alphonse-incremental-computation-as-a-programming-abstraction),
+PLDI '92, pp. 261–272, records the dependencies a computation used and checks
+them before reusing its result. Ludus applies this to dependencies that stages
+declare, rather than ones found by tracing kernels. The stage kernel then checks
+the payload's content.
 The scatter kernel checks the room, layer, candidate, variant and scale ranges,
 plus strict canonical order. The assembly kernel checks that every span closes
 with catalog modules at contiguous offsets. An entry that fails any check is
@@ -1028,7 +1060,8 @@ refuses a concurrent writer instead of coordinating it.
 
 **Trace.** Each stage evaluation records its scope, stage, key, output digest,
 whether it was a cache hit, executed or failed, the cache outcome that names
-every miss, and whether the product was stored. The trace is bounded and counts
+every miss, whether the product was stored, and the dependency closure it was
+validated against or stored with. The trace is bounded and counts
 the records it drops; it never changes generation.
 
 **Candidates and publication.** `GenerationCoordinator::TryPublish` accepts a
@@ -1134,6 +1167,23 @@ again. Undoing a publication restores the World's previous record. The session
 can reinstate those placements only when the current overrides regenerate them,
 and otherwise reports them as out of date.
 
+**Overrides follow persistent identity.** An override names its placement by
+persistent identity (room, layer, cell and candidate), never by its index in
+the output. When another layer's edit moves the placement in the output, the
+override still applies to it, and only the edited layer runs again. When the
+placement's identity is no longer generated, for example because a keep-out now
+covers it, its candidate index left the layer or its layer was removed, the
+override is orphaned. The candidate then fails with `ConstraintFailed` and names
+the identity and the stage that excluded it. A similar placement nearby keeps
+its own generated values: the override is never transferred to another identity,
+however close or alike. The accepted manifest stays until the author edits or
+removes the orphaned override and publishes. Cascaval et al.'s
+[*A Lineage-Based Referencing DSL for Computer-Aided Design*](https://dcascaval.github.io/lineage-based-cad-referencing-pldi23.pdf)
+(PLDI 2023, sections 1-2) keeps geometric references meaningful across model
+edits through feature-creation lineage. Ludus applies the same principle to
+overrides through stage provenance and persistent identities, and it reports an
+orphan instead of guessing a replacement target.
+
 **Explanations.** `TryCompareScatterManifests` compares an accepted manifest with
 a candidate by persistent placement identity. It reports Removed, Changed and
 Added entries. For a removed placement it reports the first responsible stage
@@ -1203,6 +1253,20 @@ session seeds, generate a room whose record has overrides but no accepted
 placements, refuse placements outside their cell or variant range, and reject
 malformed digests, repeated overrides and unknown members.
 
+The lineage fixture saves a rotation override of a first-room stone that has a
+nearby stone of the same variant. A third shrub candidate per cell moves the
+stone in the output while its identity remains. Restaging runs only the shrubs,
+with the stones a cache hit, and the override still applies to the stone's
+identity. The result equals a clean cook. Two edits then orphan the override:
+moving the guard onto the stone, which makes a keep-out there, or deleting the
+stones layer. The Scatter tab names the missing placement with its room and
+layer, marked as removed in the second case, together with the excluding rule.
+The accepted manifest stays, and the nearby stone keeps its own values.
+Selecting the conflict selects the placement, and removing its override there
+repairs the candidate. After publishing and saving, the accepted manifest, the
+saved World and the World demo's placements equal a clean cook of the saved
+rooms.
+
 The demand fixture extends the two rooms into one plan. A shared module catalog
 stage feeds a span assembly in each room, beside the rooms' scatter layers, and
 room B's spans are its separately editable local input. After an edit to B's
@@ -1222,3 +1286,28 @@ instance identity is unchanged, and a third session is all hits. Executor,
 assembly and store tests cover plan validation, latched failures, stale
 candidates, span closure, invalid libraries and spans, and damaged records and
 objects.
+
+The asset dependency fixture connects the demand fixture's shared catalog to
+library A or library B. The rooms' scatter layers read no asset and are the
+reuse control. Each step publishes and is checked against a clean full cook,
+product by product. The scatter placements keep their identities and values
+throughout.
+
+1. With A connected, every stage runs.
+2. Switching to B runs the catalog and both assemblies, and records B's
+   revision as the validated closure.
+3. Editing A while B is connected reuses every product.
+4. Editing B runs the catalog and both assemblies again.
+5. Reconnecting A connects its edited revision. The catalog key differs from the
+   warm one and the catalog runs; the product of A's first revision is never
+   reused.
+6. Restoring A's first revision reuses the warm products exactly.
+
+Reordering a connected library runs the catalog without changing its product,
+so both assemblies are reused. An entry stored under the catalog's key with
+library B's closure, or with none, is reported as `DependencyMismatch` and
+rebuilt, and both assemblies are reused. An in-place edit of the connected
+library under a pending candidate is refused, and the accepted manifest is
+unchanged. The World demo does not consume modular assembly yet, so this
+fixture's output has no World-to-SDK handoff. The installed-SDK check is
+deferred until the World demo consumes an assembly.

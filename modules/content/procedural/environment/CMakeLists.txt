@@ -20,7 +20,8 @@ install(TARGETS ludus_procedural_environment EXPORT LudusTargets
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
-    add_executable(ludus_procedural_environment_tests tests/scatter_tests.cpp tests/scatter_generation_tests.cpp)
+    add_executable(ludus_procedural_environment_tests
+        tests/scatter_tests.cpp tests/scatter_generation_tests.cpp tests/generation_dependency_tests.cpp)
     # The demand fixture composes scatter with modular assembly over one shared catalog.
     target_link_libraries(ludus_procedural_environment_tests
         PRIVATE Ludus::ProceduralEnvironment Ludus::ProceduralArchitecture Ludus::FoundationThreading

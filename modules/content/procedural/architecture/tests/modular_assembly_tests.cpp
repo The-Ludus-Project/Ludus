@@ -212,3 +212,90 @@ TEST_CASE("a well-framed assembly that does not close its spans is rebuilt", "[p
     REQUIRE(run.Trace.GetRecords()[1].Outcome == GenerationStageOutcome::Executed);
     REQUIRE(run.Candidate.FindProduct(ROOM_SCOPE, ASSEMBLY_STAGE)->Bytes == expected.Bytes);
 }
+
+TEST_CASE("a catalog read from a module library asset equals one read from parameters", "[procedural][assembly]")
+{
+    Array<uint8> library;
+    REQUIRE(TryWriteModuleLibraryAsset(BorrowedView<const AssemblyModule>(LIBRARY), library) == true);
+    Array<AssemblyModule> modules;
+    REQUIRE(TryReadModuleLibraryAsset({library.GetData(), library.GetSize()}, modules) == true);
+    REQUIRE(modules.GetSize() == sizeof(LIBRARY) / sizeof(LIBRARY[0]));
+    for (usize i = 0; i < modules.GetSize(); ++i)
+    {
+        // The asset keeps the authored order; the catalog sorts.
+        REQUIRE(modules[i].Id == LIBRARY[i].Id);
+        REQUIRE(modules[i].Width == LIBRARY[i].Width);
+        REQUIRE(modules[i].Role == LIBRARY[i].Role);
+    }
+
+    AssemblyRun fromParameters;
+    REQUIRE(fromParameters.Run(BorrowedView<const AssemblyModule>(LIBRARY), BorrowedView<const AssemblySpan>(SPANS)) ==
+            GenerationStatus::Success);
+    ModuleCatalogKernel catalogKernel;
+    SpanAssemblyKernel assemblyKernel;
+    Array<GenerationStage> plan;
+    usize catalog = 0;
+    constexpr uint32 LIBRARY_ASSET = 7;
+    REQUIRE(TryAddModuleLibraryCatalogStage(
+                {SHARED_SCOPE, CATALOG_STAGE, LIBRARY_ASSET, {library.GetData(), library.GetSize()}},
+                catalogKernel,
+                plan,
+                catalog) == GenerationStatus::Success);
+    REQUIRE(plan[catalog].Parameters.IsEmpty() == true);
+    REQUIRE(plan[catalog].Assets.GetSize() == 1);
+    REQUIRE(TryAddSpanAssemblyStage({ROOM_SCOPE, ASSEMBLY_STAGE, BorrowedView<const AssemblySpan>(SPANS)},
+                                    catalog,
+                                    assemblyKernel,
+                                    plan) == GenerationStatus::Success);
+    MemoryGenerationCacheStore store(CACHE_LIMITS);
+    GenerationCoordinator coordinator(store);
+    GenerationTrace trace(TRACE_CAPACITY);
+    GenerationCandidate candidate;
+    REQUIRE(coordinator.TryBeginCandidate({plan.GetData(), plan.GetSize()}, candidate) == GenerationStatus::Success);
+    REQUIRE(coordinator.TryRequestAll({plan.GetData(), plan.GetSize()}, trace, candidate) == GenerationStatus::Success);
+    // The products match, while the catalog's key differs: it covers the asset, not parameters.
+    const GenerationProduct& expectedCatalog = *fromParameters.Candidate.FindProduct(SHARED_SCOPE, CATALOG_STAGE);
+    const GenerationProduct& actualCatalog = *candidate.FindProduct(SHARED_SCOPE, CATALOG_STAGE);
+    REQUIRE(actualCatalog.Bytes == expectedCatalog.Bytes);
+    REQUIRE(actualCatalog.Key != expectedCatalog.Key);
+    REQUIRE(candidate.FindProduct(ROOM_SCOPE, ASSEMBLY_STAGE)->Bytes ==
+            fromParameters.Candidate.FindProduct(ROOM_SCOPE, ASSEMBLY_STAGE)->Bytes);
+}
+
+TEST_CASE("an invalid module library asset is refused before planning", "[procedural][assembly]")
+{
+    Array<uint8> library;
+    REQUIRE(TryWriteModuleLibraryAsset(BorrowedView<const AssemblyModule>(LIBRARY), library) == true);
+    Array<AssemblyModule> modules;
+    ModuleCatalogKernel kernel;
+    Array<GenerationStage> plan;
+    usize catalog = 0;
+    SECTION("another version")
+    {
+        library[0] = static_cast<uint8>(MODULE_LIBRARY_ASSET_VERSION + 1);
+    }
+    SECTION("a truncated record")
+    {
+        library.Resize(library.GetSize() - 1);
+    }
+    SECTION("a library without a repeat module")
+    {
+        const AssemblyModule adapters[] = {{NARROW_ADAPTER, 10, AssemblyModuleRole::Adapter}};
+        REQUIRE(TryWriteModuleLibraryAsset(BorrowedView<const AssemblyModule>(adapters), library) == false);
+        GenerationByteWriter writer;
+        writer.WriteUInt32(MODULE_LIBRARY_ASSET_VERSION);
+        writer.WriteUInt32(1);
+        writer.WriteUInt16(NARROW_ADAPTER);
+        writer.WriteUInt16(10);
+        writer.WriteUInt8(static_cast<uint8>(AssemblyModuleRole::Adapter));
+        library.Clear();
+        library.AddRange(writer.GetBytes());
+    }
+    REQUIRE(TryReadModuleLibraryAsset({library.GetData(), library.GetSize()}, modules) == false);
+    REQUIRE(modules.IsEmpty() == true);
+    REQUIRE(TryAddModuleLibraryCatalogStage({SHARED_SCOPE, CATALOG_STAGE, 1, {library.GetData(), library.GetSize()}},
+                                            kernel,
+                                            plan,
+                                            catalog) == GenerationStatus::InvalidInput);
+    REQUIRE(plan.IsEmpty() == true);
+}

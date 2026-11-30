@@ -18,6 +18,7 @@ TEST_MODULES = (
     "test_pull_request_tests",
     "test_ctest_headroom",
     "test_ctest_shard",
+    "test_ctest_rerun_compiler_failures",
     "test_ci_checks",
     # The host luslc that browser builds and their CI jobs lower LUSL shaders with.
     "test_host_luslc",
