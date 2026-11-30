@@ -1,7 +1,9 @@
 #include "internal/world_power_budget.h"
 
+#include "internal/material_inspection.h"
 #include "internal/render_scene.h"
 
+#include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -14,6 +16,7 @@
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/rhi/raster.h>
 
+#include <QHash>
 #include <QVector>
 
 namespace ludus::editor
@@ -31,6 +34,7 @@ constexpr uint32 PROBE_ROW_WIDTH = 128;
 constexpr float32 SPHERE_PADDING_SCALE = 1.025F;
 constexpr float32 ORIGIN_ROUNDING_SCALE = 0.000001F;
 constexpr math::Vector3d UNIT_REFLECTANCE{1, 1, 1};
+constexpr float32 MAX_RGBA8_CHANNEL_CODE = 255;
 
 struct PowerTriangle final
 {
@@ -47,12 +51,132 @@ bool IsNonnegative(math::Vector3 value) noexcept
     return math::IsFinite(value) == true && value.X >= 0 && value.Y >= 0 && value.Z >= 0;
 }
 
+QString FormatPowerRgb(math::Vector3 value)
+{
+    return QStringLiteral("(%1, %2, %3)")
+        .arg(static_cast<float64>(value.X))
+        .arg(static_cast<float64>(value.Y))
+        .arg(static_cast<float64>(value.Z));
+}
+
+// An opaque surface's RGB sample is constant under filtering and addressing
+// when every texel has the same RGB. Alpha is unused for opaque surfaces.
+bool TryReadConstantWorldPowerColor(const PreviewTexture& texture, math::Vector3& outColor)
+{
+    const QImage& pixels = texture.Pixels;
+    const uint8* firstPixel = pixels.constScanLine(0);
+    for (int32 row = 0; row < pixels.height(); ++row)
+    {
+        const uint8* pixel = pixels.constScanLine(row);
+        for (int32 column = 0; column < pixels.width(); ++column)
+        {
+            if (pixel[0] != firstPixel[0] || pixel[1] != firstPixel[1] || pixel[2] != firstPixel[2])
+            {
+                return false;
+            }
+            pixel += format::TEXEL_BYTES;
+        }
+    }
+    const math::Vector3 encoded{static_cast<float32>(firstPixel[0]) / MAX_RGBA8_CHANNEL_CODE,
+                                static_cast<float32>(firstPixel[1]) / MAX_RGBA8_CHANNEL_CODE,
+                                static_cast<float32>(firstPixel[2]) / MAX_RGBA8_CHANNEL_CODE};
+    outColor =
+        texture.IsLinear == true
+            ? encoded
+            : math::Vector3{math::DecodeSrgb(encoded.X), math::DecodeSrgb(encoded.Y), math::DecodeSrgb(encoded.Z)};
+    return true;
+}
+
+QString ResolveWorldPowerReflectance(const RenderScene& scene,
+                                     const PreviewObject& object,
+                                     QHash<int32, math::Vector3>& inoutConstantBaseColors,
+                                     math::Vector3& outReflectance)
+{
+    if (object.Surface < 0 || object.Surface >= scene.Surfaces.size())
+    {
+        return QStringLiteral("Material assignment is missing. Assign an opaque Diffuse material.");
+    }
+    const PreviewSurface& surface = scene.Surfaces[object.Surface];
+    if (surface.HasUnresolvedMaterial == true)
+    {
+        return QStringLiteral("The imported material is unresolved. Map it to an opaque Diffuse material "
+                              "or create a Diffuse material from the import.");
+    }
+    if (surface.Scattering.Model != format::MaterialModel::Diffuse)
+    {
+        return surface.Scattering.Model == format::MaterialModel::MetallicRoughness
+                   ? QStringLiteral("Material Model is Metallic-roughness. Choose Make Diffuse in Material "
+                                    "properties if available, or assign a Diffuse material in the source asset.")
+                   : QStringLiteral("Material Model is %1. Assign a Diffuse material in the source asset.")
+                         .arg(DescribeMaterialModel(surface.Scattering.Model));
+    }
+    if (surface.IsAlphaMasked == true)
+    {
+        return QStringLiteral("Alpha mode is Masked. Set Alpha mode to Opaque in the source material and reimport.");
+    }
+    if (surface.SurfaceTexture >= 0)
+    {
+        return QStringLiteral(
+            "A Surface map is assigned. Remove the surface map from the source material and reimport.");
+    }
+    if (surface.EmissionTexture >= 0)
+    {
+        return QStringLiteral("An Emission map is assigned. Use constant Emission RGB in the source material, "
+                              "remove the emission map, and reimport.");
+    }
+    const int32 texture = surface.Texture >= 0 ? surface.Texture : object.Texture;
+    math::Vector3 baseColor{1, 1, 1};
+    if (texture >= 0)
+    {
+        if (texture >= scene.Textures.size())
+        {
+            return QStringLiteral("The Base colour map reference is missing. Repair the map reference in the source "
+                                  "material and reimport.");
+        }
+        if (inoutConstantBaseColors.contains(texture) == true)
+        {
+            baseColor = inoutConstantBaseColors.value(texture);
+        }
+        else
+        {
+            const PreviewTexture& baseTexture = scene.Textures[texture];
+            if (baseTexture.Pixels.isNull() == true || baseTexture.Pixels.format() != QImage::Format_RGBA8888)
+            {
+                return QStringLiteral(
+                    "The Base colour map could not be read as RGBA8. Repair the source map and reimport.");
+            }
+            if (TryReadConstantWorldPowerColor(baseTexture, baseColor) == false)
+            {
+                return QStringLiteral("The Base colour map varies across the surface. Set a constant Base colour "
+                                      "in the source material, remove the map, and reimport.");
+            }
+            inoutConstantBaseColors.insert(texture, baseColor);
+        }
+    }
+    const math::Vector3 reflectance{surface.Tint.X * object.Tint.X * baseColor.X,
+                                    surface.Tint.Y * object.Tint.Y * baseColor.Y,
+                                    surface.Tint.Z * object.Tint.Z * baseColor.Z};
+    if (IsNonnegative(reflectance) == false || reflectance.X > 1 || reflectance.Y > 1 || reflectance.Z > 1)
+    {
+        return QStringLiteral("Effective Reflectance RGB is %1. Set Base colour and object tint so each linear "
+                              "channel is finite and within [0, 1].")
+            .arg(FormatPowerRgb(reflectance));
+    }
+    if (IsNonnegative(surface.Emission) == false)
+    {
+        return QStringLiteral("Emission RGB is %1. Set each channel to a finite value of zero or greater.")
+            .arg(FormatPowerRgb(surface.Emission));
+    }
+    outReflectance = reflectance;
+    return {};
+}
+
 math::Vector3d WidenColor(math::Vector3 value) noexcept
 {
     return {static_cast<float64>(value.X), static_cast<float64>(value.Y), static_cast<float64>(value.Z)};
 }
 
-QString BuildPowerTriangles(const RenderScene& scene, QVector<PowerTriangle>& outTriangles)
+QString BuildPowerTriangles(const RenderScene& scene, QVector<PowerTriangle>& outTriangles, QString* outObjectIdOrNull)
 {
     if (scene.Identity.isEmpty() == true)
     {
@@ -73,25 +197,21 @@ QString BuildPowerTriangles(const RenderScene& scene, QVector<PowerTriangle>& ou
         return QStringLiteral("Disable the absorbing medium. This budget measures absorption at opaque surfaces.");
     }
 
+    QHash<int32, math::Vector3> constantBaseColors;
     for (const PreviewObject& object : scene.Objects)
     {
         const QString objectName = object.Name.isEmpty() == true ? object.Id : object.Name;
-        if (object.Surface < 0 || object.Surface >= scene.Surfaces.size())
+        math::Vector3 reflectance;
+        const QString problem = ResolveWorldPowerReflectance(scene, object, constantBaseColors, reflectance);
+        if (problem.isEmpty() == false)
         {
-            return QStringLiteral("Assign an opaque Diffuse material to %1, then measure again.").arg(objectName);
+            if (outObjectIdOrNull != nullptr)
+            {
+                *outObjectIdOrNull = object.Id;
+            }
+            return QStringLiteral("“%1” — %2").arg(objectName, problem);
         }
         const PreviewSurface& surface = scene.Surfaces[object.Surface];
-        const math::Vector3 reflectance{surface.Tint.X * object.Tint.X,
-                                        surface.Tint.Y * object.Tint.Y,
-                                        surface.Tint.Z * object.Tint.Z};
-        if (surface.HasUnresolvedMaterial == true || surface.Scattering.Model != format::MaterialModel::Diffuse ||
-            surface.Texture >= 0 || object.Texture >= 0 || surface.SurfaceTexture >= 0 ||
-            surface.EmissionTexture >= 0 || surface.IsAlphaMasked == true || IsNonnegative(reflectance) == false ||
-            reflectance.X > 1 || reflectance.Y > 1 || reflectance.Z > 1 || IsNonnegative(surface.Emission) == false)
-        {
-            return QStringLiteral("Use an untextured, opaque Diffuse material on %1 with reflectance in [0, 1].")
-                .arg(objectName);
-        }
 
         if (object.Mesh < 0 || object.Mesh >= scene.Meshes.size() ||
             (scene.Definition != nullptr && static_cast<usize>(object.Mesh) >= scene.Definition->Meshes.GetSize()))
@@ -266,14 +386,21 @@ bool AppendAbsorptionProbes(const PowerTriangle& triangle,
 }
 } // namespace
 
-QString BuildWorldPowerProbes(const RenderScene& scene, uint32 probeDensity, WorldPowerProbes& outProbes)
+QString BuildWorldPowerProbes(const RenderScene& scene,
+                              uint32 probeDensity,
+                              WorldPowerProbes& outProbes,
+                              QString* outObjectIdOrNull)
 {
+    if (outObjectIdOrNull != nullptr)
+    {
+        outObjectIdOrNull->clear();
+    }
     if (probeDensity == 0 || probeDensity > MAX_WORLD_POWER_PROBE_DENSITY)
     {
         return QStringLiteral("Choose a supported probe density and measure again.");
     }
     QVector<PowerTriangle> triangles;
-    const QString error = BuildPowerTriangles(scene, triangles);
+    const QString error = BuildPowerTriangles(scene, triangles, outObjectIdOrNull);
     if (error.isEmpty() == false)
     {
         return error;

@@ -21,6 +21,9 @@ struct RenderScene;
 
 [[nodiscard]] QJsonObject MakeProjectBrdfRoughnessProperty();
 
+/// Material model label shared by the inspector and diagnostics.
+[[nodiscard]] QString DescribeMaterialModel(content::scene_format::MaterialModel model);
+
 /// One editable field of a World coating instance: a scalar member of the coat or conductor, or one RGB channel of
 /// the conductor's index or extinction. Key names the member of the slot's "coating" object; a channel field reads
 /// and writes element Channel of the array stored under Key. The scene cook reads the same names.

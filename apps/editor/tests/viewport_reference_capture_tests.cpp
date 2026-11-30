@@ -1450,6 +1450,15 @@ RenderScene MakePowerFixture()
     return scene;
 }
 
+void AddPowerFixtureBaseColorMap(RenderScene& inoutScene, QColor color)
+{
+    PreviewTexture texture;
+    texture.Pixels = QImage(4, 4, QImage::Format_RGBA8888);
+    texture.Pixels.fill(color);
+    inoutScene.Textures.append(texture);
+    inoutScene.Surfaces[0].Texture = 0;
+}
+
 RenderScene MakeReceiverPickScene()
 {
     RenderScene scene = MakePowerFixture();
@@ -1537,6 +1546,78 @@ TEST_CASE("World power probes integrate source flux and reject unsupported input
         scene.Surfaces[0].Scattering.Model = ludus::content::scene_format::MaterialModel::Dielectric;
         CHECK(BuildWorldPowerProbes(scene, 1, probes).contains(QStringLiteral("emitter")) == true);
     }
+    SECTION("uniform import swatches contribute their decoded RGB without editing the World")
+    {
+        scene.Objects[0].Name = QStringLiteral("White wall");
+        scene.Surfaces[0].Tint = {0.8F, 0.8F, 0.8F, 1};
+        AddPowerFixtureBaseColorMap(scene, QColor(128, 255, 255));
+        // Opaque transport ignores the map's alpha.
+        scene.Textures[0].Pixels.setPixelColor(0, 0, QColor(128, 255, 255, 0));
+        QString objectId = QStringLiteral("previous error");
+        REQUIRE(BuildWorldPowerProbes(scene, 1, probes, &objectId).isEmpty() == true);
+        CHECK(objectId.isEmpty() == true);
+        const math::Vector3d weight = probes.Weights[probes.EscapeRayCount];
+        const float64 expectedRed = 1 - static_cast<float64>(0.8F * math::DecodeSrgb(128.0F / 255.0F));
+        CHECK(weight.X / weight.Y == Catch::Approx(expectedRed / (1 - static_cast<float64>(0.8F))));
+        CHECK(weight.Y == weight.Z);
+        CHECK(scene.Surfaces[0].Texture == 0);
+    }
+    SECTION("material diagnostics name the object, rejected property, and repair")
+    {
+        scene.Objects[0].Name = QStringLiteral("White wall");
+        QString property;
+        QString repair;
+        SECTION("varying colour map")
+        {
+            AddPowerFixtureBaseColorMap(scene, Qt::white);
+            scene.Textures[0].Pixels.setPixelColor(1, 0, Qt::black);
+            property = QStringLiteral("Base colour map varies");
+            repair = QStringLiteral("remove the map, and reimport");
+        }
+        SECTION("material model")
+        {
+            scene.Surfaces[0].Scattering.Model = ludus::content::scene_format::MaterialModel::Dielectric;
+            property = QStringLiteral("Model is Dielectric");
+            repair = QStringLiteral("Assign a Diffuse material");
+        }
+        SECTION("masked alpha")
+        {
+            scene.Surfaces[0].IsAlphaMasked = true;
+            property = QStringLiteral("Alpha mode is Masked");
+            repair = QStringLiteral("Set Alpha mode to Opaque");
+        }
+        SECTION("surface map")
+        {
+            scene.Surfaces[0].SurfaceTexture = 0;
+            property = QStringLiteral("Surface map is assigned");
+            repair = QStringLiteral("Remove the surface map");
+        }
+        SECTION("emission map")
+        {
+            scene.Surfaces[0].EmissionTexture = 0;
+            property = QStringLiteral("Emission map is assigned");
+            repair = QStringLiteral("Use constant Emission RGB");
+        }
+        SECTION("invalid tint")
+        {
+            scene.Objects[0].Tint.X = 2;
+            property = QStringLiteral("Reflectance RGB is (2, 1, 1)");
+            repair = QStringLiteral("within [0, 1]");
+        }
+        SECTION("invalid emission")
+        {
+            scene.Surfaces[0].Emission.X = -1;
+            property = QStringLiteral("Emission RGB is (-1, 1, 1)");
+            repair = QStringLiteral("zero or greater");
+        }
+        QString objectId;
+        const QString problem = BuildWorldPowerProbes(scene, 1, probes, &objectId);
+        CHECK(objectId == QStringLiteral("emitter"));
+        CHECK(problem.contains(QStringLiteral("White wall")) == true);
+        CHECK(problem.contains(property) == true);
+        CHECK(problem.contains(repair) == true);
+        CHECK(probes.Rays.GetSize() == 0);
+    }
 }
 
 namespace
@@ -1551,6 +1632,16 @@ void PublishPowerFixtureDefinition(RenderScene& inoutScene)
     REQUIRE(definition->Meshes.TryResize(static_cast<usize>(inoutScene.Meshes.size())) == true);
     REQUIRE(definition->Objects.TryResize(static_cast<usize>(inoutScene.Objects.size())) == true);
     REQUIRE(definition->Materials.TryResize(static_cast<usize>(inoutScene.Surfaces.size())) == true);
+    for (const PreviewTexture& source : inoutScene.Textures)
+    {
+        ludus::resources::SceneTexture texture;
+        texture.Width = static_cast<uint32>(source.Pixels.width());
+        texture.Height = static_cast<uint32>(source.Pixels.height());
+        texture.IsLinear = source.IsLinear;
+        REQUIRE(texture.Pixels.TryAddRange(
+                    {source.Pixels.constBits(), static_cast<usize>(source.Pixels.sizeInBytes())}) == true);
+        REQUIRE(definition->Textures.TryAdd(Move(texture)) == true);
+    }
     for (qsizetype index = 0; index < inoutScene.Meshes.size(); ++index)
     {
         const PreviewMesh& source = inoutScene.Meshes[index];
@@ -1569,6 +1660,10 @@ void PublishPowerFixtureDefinition(RenderScene& inoutScene)
         definition->Materials[static_cast<usize>(index)].Emission = surface.Emission;
         definition->Materials[static_cast<usize>(index)].IsEmissionTwoSided = surface.IsEmissionTwoSided;
         definition->Materials[static_cast<usize>(index)].Scattering = surface.Scattering;
+        if (surface.Texture >= 0)
+        {
+            definition->Materials[static_cast<usize>(index)].Texture = static_cast<uint32>(surface.Texture);
+        }
         const PreviewObject& object = inoutScene.Objects[index];
         SceneObject& placed = definition->Objects[static_cast<usize>(index)];
         placed.SourceId = static_cast<uint64>(index) + 1;
@@ -1587,6 +1682,7 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
 {
     rhi::Shutdown();
     RenderScene scene = MakePowerFixture();
+    AddPowerFixtureBaseColorMap(scene, Qt::white);
     bool isEnclosed = false;
     SECTION("an open emitter lets its power escape") {}
     SECTION("an enclosed emitter sends its power to black walls")
@@ -1605,7 +1701,8 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
     {
         SKIP("no offscreen viewport GPU adapter");
     }
-    ReferenceCaptureWindow window(&preview);
+    WorldWorkspace workspace;
+    ReferenceCaptureWindow window(&preview, nullptr, &workspace);
     QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
     REQUIRE(tabsOrNull != nullptr);
     QWidget* tabOrNull = tabsOrNull->findChild<QWidget*>(QStringLiteral("worldPowerBudgetTab"));
@@ -1675,6 +1772,21 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
     CHECK(resultsOrNull->isHidden() == true);
     measureOrNull->click();
     CHECK(statusOrNull->text().contains(QStringLiteral("Disable analytic lights")) == true);
+
+    scene.Identity = QByteArrayLiteral("world-power-bad-model");
+    scene.AuthoredLights.Count = 0;
+    scene.Objects[0].Name = QStringLiteral("White wall");
+    scene.Surfaces[0].Scattering.Model = ludus::content::scene_format::MaterialModel::Dielectric;
+    PublishPowerFixtureDefinition(scene);
+    REQUIRE(preview.SetScene(scene) == true);
+    measureOrNull->click();
+    CHECK(statusOrNull->text().contains(QStringLiteral("“White wall” — Material Model is Dielectric")) == true);
+    QPushButton* openMaterialOrNull = tabOrNull->findChild<QPushButton*>(QStringLiteral("openWorldPowerMaterial"));
+    REQUIRE(openMaterialOrNull != nullptr);
+    REQUIRE(openMaterialOrNull->isHidden() == false);
+    openMaterialOrNull->click();
+    CHECK(statusOrNull->text().contains(QStringLiteral("Material Model is Dielectric")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("generated or has been removed")) == true);
     preview.Stop();
 }
 

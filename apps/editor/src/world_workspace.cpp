@@ -1,4 +1,5 @@
 #include "internal/world_workspace.h"
+
 #include "design_tokens.h"
 #include "internal/builtin_world.h"
 #include "internal/import_report.h"
@@ -35,6 +36,7 @@
 #include "internal/world_scatter_panel.h"
 #include "internal/world_terrain.h"
 
+#include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/core.h>
 
@@ -1202,6 +1204,10 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     Scene_ = new LevelWorkspace(tooling, this);
     Scene_->hide();
     Viewport_ = Scene_->TakeViewport(split);
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    Render_->GetViewport().SetWorldWorkspace(*this);
+    Scene_->GetViewport().SetWorldWorkspace(*this);
+#endif
     Viewport_->setObjectName(QStringLiteral("worldSceneViewport"));
     Viewport_->hide();
     connect(Scene_, &LevelWorkspace::OperationFinished, this, &WorldWorkspace::SceneCompleted);
@@ -2798,20 +2804,20 @@ void WorldWorkspace::addMaterialGroup()
         connect(restore, &QPushButton::clicked, this, &WorldWorkspace::restoreInheritedCoating);
         rows->addRow(restore);
     }
-    addCoatedMaterialControls(*rows, materialOrNull, scene);
+    addMaterialModelControls(*rows, materialOrNull, scene);
     addHairCardControls(*rows, materialOrNull, scene);
     addSkinControls(*rows, materialOrNull, scene);
     addProjectBrdfControls(*rows, materialOrNull, scene);
     Inspector_->addWidget(section);
 }
 
-void WorldWorkspace::addCoatedMaterialControls(QFormLayout& inoutRows,
-                                               const resources::SceneMaterial* materialOrNull,
-                                               const QJsonObject& placement)
+void WorldWorkspace::addMaterialModelControls(QFormLayout& inoutRows,
+                                              const resources::SceneMaterial* materialOrNull,
+                                              const QJsonObject& placement)
 {
     using content::scene_format::MaterialModel;
     QWidget* group = inoutRows.parentWidget();
-    // Offer the layered materials only on an ordinary resolved reflection slot that is not already coated and
+    // Offer material conversions only on an ordinary resolved reflection slot that is not already coated and
     // carries no override that would lose data. A project BRDF, hair card or skin slot returns to its material first;
     // an unresolved slot uses Create material from import instead.
     if (materialOrNull == nullptr || placement.contains(QStringLiteral("project_brdf")) == true ||
@@ -2826,6 +2832,18 @@ void WorldWorkspace::addCoatedMaterialControls(QFormLayout& inoutRows,
     if (source.isEmpty() == true || Document_.GetSceneMaterialDefinition(source).isEmpty() == false)
     {
         return;
+    }
+    if (materialOrNull->Scattering.Model == MaterialModel::MetallicRoughness &&
+        materialOrNull->IsAlphaMasked == false && materialOrNull->SurfaceTexture == content::scene_format::NO_TEXTURE &&
+        materialOrNull->EmissionTexture == content::scene_format::NO_TEXTURE)
+    {
+        QPushButton* makeDiffuse = new QPushButton(QStringLiteral("Make Diffuse…"), group);
+        makeDiffuse->setObjectName(QStringLiteral("worldMakeDiffuse"));
+        makeDiffuse->setEnabled(Pending_ == false && SceneBusy() == false);
+        connect(makeDiffuse, &QPushButton::clicked, this, [this, source]() {
+            createImportedMaterial(source, QString::fromLatin1(CREATED_MATERIAL_DIFFUSE));
+        });
+        inoutRows.addRow(makeDiffuse);
     }
     QPushButton* assign = new QPushButton(QStringLiteral("Make Coated Diffuse…"), group);
     assign->setObjectName(QStringLiteral("worldMakeCoatedDiffuse"));
@@ -3517,6 +3535,10 @@ void WorldWorkspace::createImportedMaterial(const QString& source, const QString
                         : preferredModel == QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR)
                             ? MakeCoatedConductorMaterialDraft(*materialOrNull)
                             : MakeCreatedMaterialDraft(*materialOrNull);
+        if (preferredModel == QString::fromLatin1(CREATED_MATERIAL_DIFFUSE))
+        {
+            request.Draft.insert(QString::fromLatin1(CREATED_MATERIAL_MODEL_KEY), preferredModel);
+        }
     }
     for (const QJsonValue value : Document_.Draft().value(QStringLiteral("entities")).toArray())
     {
@@ -5617,6 +5639,32 @@ bool WorldWorkspace::SelectEntity(const QString& id)
     Changed();
     return true;
 }
+QString WorldWorkspace::RevealPowerMaterial(const QString& entityId)
+{
+    if (Pending_ == true || SceneBusy() == true)
+    {
+        return QStringLiteral(
+            "Apply or reset the pending World edits and wait for preparation, then open the material.");
+    }
+    if (SelectEntity(entityId) == false)
+    {
+        return QStringLiteral("This renderable is generated or has been removed. Open the World and check its source.");
+    }
+    InspectorSection* materialOrNull = mPropertiesPanel->findChild<InspectorSection*>(QStringLiteral("worldMaterial"));
+    if (materialOrNull == nullptr)
+    {
+        return QStringLiteral("This entity has no material slot. Open its World components or edit the source asset.");
+    }
+    Q_EMIT MaterialPropertiesRequested();
+    materialOrNull->SetCollapsed(false);
+    QScrollArea* scroll = mPropertiesPanel->findChild<QScrollArea*>(QStringLiteral("worldInspectorScroll"));
+    LUDUS_REQUIRE(scroll != nullptr);
+    scroll->ensureWidgetVisible(materialOrNull);
+    window()->raise();
+    window()->activateWindow();
+    return {};
+}
+
 void WorldWorkspace::requestApply()
 {
     if (DraftPreview_ == true && Pending_ == true && SceneBusy() == true)

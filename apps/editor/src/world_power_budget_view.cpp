@@ -5,6 +5,7 @@
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/viewport_reference_capture.h"
+#include "internal/world_workspace.h"
 
 #include <QByteArray>
 #include <QGridLayout>
@@ -73,11 +74,12 @@ PowerReadout CreatePowerReadout(QGridLayout& inoutTable, QWidget* parent, int32 
 class WorldPowerBudgetView final : public QWidget
 {
 public:
-    WorldPowerBudgetView(RenderPreview* previewOrNull, QWidget* parentOrNull)
-        : QWidget(parentOrNull), mPreview(previewOrNull),
+    WorldPowerBudgetView(RenderPreview* previewOrNull, WorldWorkspace* workspaceOrNull, QWidget* parentOrNull)
+        : QWidget(parentOrNull), mPreview(previewOrNull), mWorkspace(workspaceOrNull),
           mMeasure(new QPushButton(QStringLiteral("Measure World power"), this)),
           mCancel(new QPushButton(QStringLiteral("Cancel"), this)), mDepth(new QSpinBox(this)),
-          mDensity(new QSpinBox(this)), mStatus(new QLabel(this)), mResults(new QWidget(this))
+          mDensity(new QSpinBox(this)), mStatus(new QLabel(this)),
+          mOpenMaterial(new QPushButton(QStringLiteral("Open Material"), this)), mResults(new QWidget(this))
     {
         setObjectName(QStringLiteral("worldPowerBudgetTab"));
         QWidget* column = new QWidget(this);
@@ -95,7 +97,7 @@ public:
         description->setWordWrap(true);
         layout->addWidget(description);
         QLabel* requirements =
-            new QLabel(QStringLiteral("Use a small World with opaque, untextured Diffuse materials, "
+            new QLabel(QStringLiteral("Use a small World with opaque Diffuse materials, constant base colours, "
                                       "emissive meshes and a black environment. Turn off other lights, "
                                       "the atmosphere and any absorbing medium."),
                        column);
@@ -129,7 +131,11 @@ public:
         mStatus->setObjectName(QStringLiteral("worldPowerStatus"));
         mStatus->setTextFormat(Qt::PlainText);
         mStatus->setWordWrap(true);
+        mStatus->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
         layout->addWidget(mStatus);
+        mOpenMaterial->setObjectName(QStringLiteral("openWorldPowerMaterial"));
+        mOpenMaterial->hide();
+        layout->addWidget(mOpenMaterial, 0, Qt::AlignLeft);
         mResults->setObjectName(QStringLiteral("worldPowerResults"));
         mResults->hide();
         QVBoxLayout* resultsLayout = new QVBoxLayout(mResults);
@@ -171,6 +177,7 @@ public:
             connect(previewOrNull, &QObject::destroyed, this, &WorldPowerBudgetView::updateWorld);
         }
         connect(mMeasure, &QPushButton::clicked, this, &WorldPowerBudgetView::startMeasurement);
+        connect(mOpenMaterial, &QPushButton::clicked, this, &WorldPowerBudgetView::openMaterial);
         connect(mCancel, &QPushButton::clicked, this, [this]() {
             stopMeasurement();
             mStatus->setText(QStringLiteral("Measurement cancelled."));
@@ -193,6 +200,8 @@ private:
         mDepth->setEnabled(mIsMeasuring == false);
         mDensity->setEnabled(mIsMeasuring == false);
         mCancel->setVisible(mIsMeasuring == true);
+        mOpenMaterial->setVisible(mMeasure->isEnabled() == true && mWorkspace.isNull() == false &&
+                                  mProblemObjectId.isEmpty() == false);
     }
 
     void clearReadout(const PowerReadout& readout)
@@ -216,6 +225,8 @@ private:
             clearReadout(mGpu);
             mResults->hide();
             mStatus->clear();
+            mProblemObjectId.clear();
+            mMaterialProblem.clear();
         }
         updateControls();
         if (mPreview.isNull() == true || mPreview->HasDevice() == false)
@@ -242,10 +253,13 @@ private:
         clearReadout(mGpu);
         mResults->hide();
         const RenderScene& scene = mPreview->Scene();
-        const QString error = BuildWorldPowerProbes(scene, static_cast<uint32>(mDensity->value()), mProbes);
+        const QString error =
+            BuildWorldPowerProbes(scene, static_cast<uint32>(mDensity->value()), mProbes, &mProblemObjectId);
+        mMaterialProblem = error;
         if (error.isEmpty() == false)
         {
             mStatus->setText(error);
+            updateControls();
             return;
         }
         mIsMeasuring = true;
@@ -256,6 +270,21 @@ private:
         startBackend();
         mService.start();
         updateControls();
+    }
+
+    void openMaterial()
+    {
+        if (mWorkspace.isNull() == true || mProblemObjectId.isEmpty() == true)
+        {
+            return;
+        }
+        const QString navigationError = mWorkspace->RevealPowerMaterial(mProblemObjectId);
+        if (mMaterialProblem.isEmpty() == false)
+        {
+            mStatus->setText(navigationError.isEmpty() == true
+                                 ? mMaterialProblem
+                                 : mMaterialProblem + QLatin1Char('\n') + navigationError);
+        }
     }
 
     const PowerReadout& getReadout() const noexcept
@@ -384,11 +413,13 @@ private:
     }
 
     QPointer<RenderPreview> mPreview;
+    QPointer<WorldWorkspace> mWorkspace;
     QPushButton* mMeasure;
     QPushButton* mCancel;
     QSpinBox* mDepth;
     QSpinBox* mDensity;
     QLabel* mStatus;
+    QPushButton* mOpenMaterial;
     QWidget* mResults;
     PowerReadout mCpu{};
     PowerReadout mGpu{};
@@ -396,13 +427,16 @@ private:
     ViewportReferenceCapture mCapture;
     WorldPowerProbes mProbes;
     QByteArray mWorldIdentity;
+    QString mProblemObjectId;
+    QString mMaterialProblem;
     renderer::ReferenceTraversal mTraversal = renderer::ReferenceTraversal::CpuOracle;
     bool mIsMeasuring = false;
 };
 } // namespace
 
-QWidget* CreateWorldPowerBudgetView(RenderPreview* previewOrNull, QWidget* parentOrNull)
+QWidget*
+CreateWorldPowerBudgetView(RenderPreview* previewOrNull, WorldWorkspace* workspaceOrNull, QWidget* parentOrNull)
 {
-    return new WorldPowerBudgetView(previewOrNull, parentOrNull);
+    return new WorldPowerBudgetView(previewOrNull, workspaceOrNull, parentOrNull);
 }
 } // namespace ludus::editor
