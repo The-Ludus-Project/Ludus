@@ -315,6 +315,48 @@ TryGetScatterCells(const ScatterRecipe& recipe, usize layerIndex, ScatterCellRan
                                                foundation::BorrowedView<ScatterPlacement> storage,
                                                usize& outCount) noexcept;
 
+/// @brief How many of a range's candidates each scatter rule decided, by the rule TryExplainScatterCandidate names.
+///
+/// Every candidate falls in exactly one count besides Candidates and AcceptedLocks, so Candidates equals Accepted +
+/// LockOutsideRecipe + OutsideRegion + KeepOut + Conflict.
+struct ScatterDecisionCounts final
+{
+    /// Candidates enumerated: the range's cells times the layer's candidates per cell.
+    uint64 Candidates = 0;
+    /// Accepted candidates, which are the placements written, including locked ones.
+    uint64 Accepted = 0;
+    /// Accepted candidates that carry an author lock's values.
+    uint64 AcceptedLocks = 0;
+    /// Locked candidates whose lock lies outside the layer (recipe stage, ScatterDecisionRule::LockOutsideRecipe).
+    uint64 LockOutsideRecipe = 0;
+    /// Candidates outside the region (eligibility stage, ScatterDecisionRule::OutsideRegion).
+    uint64 OutsideRegion = 0;
+    /// Candidates inside a keep-out (eligibility stage, ScatterDecisionRule::KeepOut).
+    uint64 KeepOut = 0;
+    /// Eligible candidates outranked by a conflicting one (thinning stage, ScatterDecisionRule::Conflict).
+    uint64 Conflict = 0;
+    /// Field-wise equality.
+    [[nodiscard]] bool operator==(const ScatterDecisionCounts&) const noexcept = default;
+};
+
+/// @brief Generate a range as the overload above does, and count every candidate by the rule that decided it.
+/// @param recipe A recipe that passes ValidateScatterRecipe.
+/// @param keys Keys from TryMakeScatterKeys.
+/// @param layerIndex Index into recipe.Layers.
+/// @param cells A nonempty range inside TryGetScatterCells.
+/// @param storage Receives the placements; must hold TryCountScatterCandidates elements.
+/// @param outCount Number of placements written, on success; unchanged on failure.
+/// @param outCounts Written on success; unchanged on failure. Counts of several ranges add up to those of their
+///        union.
+/// @return As the overload above.
+[[nodiscard]] ScatterStatus TryGenerateScatter(const ScatterRecipe& recipe,
+                                               const ScatterKeys& keys,
+                                               usize layerIndex,
+                                               ScatterCellRange cells,
+                                               foundation::BorrowedView<ScatterPlacement> storage,
+                                               usize& outCount,
+                                               ScatterDecisionCounts& outCounts) noexcept;
+
 /// @brief The first stage of the scatter rule that decided a candidate.
 enum class ScatterDecisionStage : uint8
 {

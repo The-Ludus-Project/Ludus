@@ -831,3 +831,139 @@ TEST_CASE("A saved scatter override follows its placement identity and is named 
     RequireSameManifest(clean, session.GetAccepted());
     RequireGameMatches(PlaceInGame(ReadFile(path)), GetRoomPlacements(clean, FIRST_ROOM));
 }
+
+namespace
+{
+/// The quality list's row of a room's layer, as the list names it.
+QTreeWidgetItem* FindQualityRow(const QTreeWidget& quality, const QString& layer)
+{
+    for (int32 row = 0; row < quality.topLevelItemCount(); ++row)
+    {
+        if (quality.topLevelItem(row)->text(0) == layer)
+        {
+            return quality.topLevelItem(row);
+        }
+    }
+    FAIL("no quality row for the layer");
+    return nullptr;
+}
+
+const procedural::ScatterQualityComparison&
+FindQuality(const ScatterGenerationSession& session, uint16 room, ludus::foundation::uint8 layer)
+{
+    for (const procedural::ScatterQualityComparison& comparison : session.GetQuality())
+    {
+        if (comparison.Room == room && comparison.Layer == layer)
+        {
+            return comparison;
+        }
+    }
+    FAIL("no quality comparison for the layer");
+    return session.GetQuality()[0];
+}
+} // namespace
+
+TEST_CASE("Scatter tab sets each layer's decision counts beside the candidate's and names a changed placement's rule",
+          "[editor][world][world-demo][scatter]")
+{
+    QTemporaryDir directory;
+    const QString path = WriteRooms(directory);
+    WorldWorkspace view;
+    view.SetProject(directory.path(), 1);
+    REQUIRE(view.Open(path));
+    WorldScatterPanel& panel = *view.findChild<WorldScatterPanel*>();
+    const ScatterGenerationSession& session = panel.GetSession();
+    QTreeWidget* quality = Find<QTreeWidget>(panel, QStringLiteral("scatterQuality"));
+    Click(panel, QStringLiteral("scatterStage"));
+    REQUIRE(session.GetCandidate().Revision == 1);
+    Click(panel, QStringLiteral("scatterPublish"));
+    REQUIRE(session.GetAcceptedRevision() == 1);
+    // Without a pending candidate there is nothing to compare.
+    REQUIRE(quality->isHidden() == true);
+    const ScatterManifest accepted = session.GetAccepted();
+    const ludus::world_demo::Level level = session.GetLevel(0);
+    const ScatterPlacement* targetOrNull = nullptr;
+    for (const ScatterPlacement& placement : accepted.Placements)
+    {
+        if (placement.Identity.Room == FIRST_ROOM && placement.Identity.Layer == STONE_LAYER)
+        {
+            targetOrNull = &placement;
+            break;
+        }
+    }
+    REQUIRE(targetOrNull != nullptr);
+    const ScatterPlacement target = *targetOrNull;
+
+    // Moving a guard onto a stone makes a keep-out there; the candidate counts it, layer by layer.
+    ApplyField(view,
+               {
+                   .Entity = QStringLiteral("guard-a"),
+                   .Key = QStringLiteral("transform/x"),
+                   .Value = ToMetres(target.LatticeX, level),
+               });
+    ApplyField(view,
+               {
+                   .Entity = QStringLiteral("guard-a"),
+                   .Key = QStringLiteral("transform/y"),
+                   .Value = ToMetres(target.LatticeY, level),
+               });
+    Click(panel, QStringLiteral("scatterStage"));
+    REQUIRE(session.GetCandidate().Status == procedural::GenerationStatus::Success);
+    REQUIRE(session.GetCandidate().Revision == 2);
+    REQUIRE(quality->isHidden() == false);
+    REQUIRE(static_cast<usize>(quality->topLevelItemCount()) == session.GetQuality().GetSize());
+
+    const procedural::ScatterQualityComparison& stones = FindQuality(session, FIRST_ROOM, STONE_LAYER);
+    REQUIRE(stones.Accepted.Source == procedural::ScatterEvidenceSource::Executed);
+    REQUIRE(stones.Accepted.Revision == 1);
+    REQUIRE(stones.Candidate.Source == procedural::ScatterEvidenceSource::Executed);
+    REQUIRE(stones.Candidate.Revision == 2);
+    // The guard leaves its old keep-out as it enters the new one, so the counts by rule need not move; the changed
+    // identities show where the layer's quality changed.
+    REQUIRE(stones.IdentityCount > 0);
+    REQUIRE(stones.Candidate.Counts.Candidates == stones.Accepted.Counts.Candidates);
+    QTreeWidgetItem* stoneRow = FindQualityRow(*quality, QStringLiteral("first-room · stones"));
+    CHECK(stoneRow->text(1) == DescribeScatterEvidence(stones.Accepted));
+    CHECK(stoneRow->text(1).endsWith(QStringLiteral("— ran in candidate 1")));
+    CHECK(stoneRow->text(2) == DescribeScatterEvidence(stones.Candidate));
+    CHECK(stoneRow->text(2).endsWith(QStringLiteral("— ran in candidate 2")));
+    // The second room's layers are reused from the first run, which the list names as their origin.
+    const procedural::ScatterQualityComparison& sibling = FindQuality(session, SECOND_ROOM, 1);
+    REQUIRE(sibling.Candidate.Source == procedural::ScatterEvidenceSource::Reused);
+    const ludus::world_demo::Level& second = session.GetLevel(1);
+    REQUIRE(second.Scatter.Layers[0].Layer == sibling.Layer);
+    const QString siblingLayer = QString::fromUtf8(second.Scatter.Layers[0].Id.View().data(),
+                                                   static_cast<qsizetype>(second.Scatter.Layers[0].Id.View().size()));
+    CHECK(FindQualityRow(*quality, QStringLiteral("second-room · ") + siblingLayer)
+              ->text(2)
+              .endsWith(QStringLiteral("— reused from candidate 1")));
+
+    // The removed stone is listed under its layer with the stage and rule that removed it.
+    const qulonglong packed = procedural::PackScatterScope(target.Identity);
+    QTreeWidgetItem* changedOrNull = nullptr;
+    for (int32 child = 0; child < stoneRow->childCount(); ++child)
+    {
+        if (stoneRow->child(child)->data(0, Qt::UserRole).toULongLong() == packed)
+        {
+            changedOrNull = stoneRow->child(child);
+        }
+    }
+    REQUIRE(changedOrNull != nullptr);
+    CHECK(changedOrNull->text(0) == panel.DescribePlacement(target.Identity));
+    CHECK(changedOrNull->text(1).startsWith(QStringLiteral("Removed at the eligibility stage: inside keep-out")));
+    // Selecting it shows its rule and selects its placement.
+    quality->setCurrentItem(changedOrNull);
+    const QLabel* detail = Find<QLabel>(panel, QStringLiteral("scatterQualityDetail"));
+    CHECK(detail->text() == panel.DescribePlacement(target.Identity) + QStringLiteral(": ") + changedOrNull->text(1));
+    QTreeWidget* placements = Find<QTreeWidget>(panel, QStringLiteral("scatterPlacements"));
+    REQUIRE(placements->currentItem() != nullptr);
+    CHECK(placements->currentItem()->data(0, Qt::UserRole).toULongLong() == packed);
+
+    // Rejecting keeps the accepted placements, which the saved World still holds and the game places.
+    Click(panel, QStringLiteral("scatterReject"));
+    REQUIRE(quality->isHidden() == true);
+    REQUIRE(session.GetAcceptedRevision() == 1);
+    RequireSameManifest(accepted, session.GetAccepted());
+    REQUIRE(view.Save());
+    RequireGameMatches(PlaceInGame(ReadFile(path)), GetRoomPlacements(accepted, FIRST_ROOM));
+}

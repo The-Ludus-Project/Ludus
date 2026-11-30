@@ -33,12 +33,16 @@ using procedural::GenerationStageRecord;
 using procedural::GenerationStatus;
 using procedural::ScatterChange;
 using procedural::ScatterChangeKind;
+using procedural::ScatterDecisionCounts;
 using procedural::ScatterDecisionRule;
+using procedural::ScatterEvidenceSource;
 using procedural::ScatterIdentity;
+using procedural::ScatterLayerEvidence;
 using procedural::ScatterLockConflict;
 using procedural::ScatterOverrideConflict;
 using procedural::ScatterOverrideProperty;
 using procedural::ScatterPlacement;
+using procedural::ScatterQualityComparison;
 
 /// Placement list columns.
 constexpr int32 PLACEMENT_COLUMN = 0;
@@ -53,6 +57,11 @@ constexpr int32 CONFLICT_PROPERTY_COLUMN = 1;
 constexpr int32 CONFLICT_AUTHORED_COLUMN = 2;
 constexpr int32 CONFLICT_CANDIDATE_COLUMN = 3;
 /// Trace list columns.
+/// Layer quality list columns; a layer's child rows show a changed placement, its change and its rule.
+constexpr int32 QUALITY_LAYER_COLUMN = 0;
+constexpr int32 QUALITY_ACCEPTED_COLUMN = 1;
+constexpr int32 QUALITY_CANDIDATE_COLUMN = 2;
+
 constexpr int32 TRACE_ROOM_COLUMN = 0;
 constexpr int32 TRACE_LAYER_COLUMN = 1;
 constexpr int32 TRACE_OUTCOME_COLUMN = 2;
@@ -238,6 +247,37 @@ QString DescribeScatterLockConflict(const ScatterLockConflict& conflict)
     return QStringLiteral("Not generated");
 }
 
+QString DescribeScatterCounts(const ScatterDecisionCounts& counts)
+{
+    return QStringLiteral("%1 accepted (%2 locked); excluded: %3 keep-out, %4 thinned, %5 outside region, %6 lock "
+                          "outside recipe")
+        .arg(counts.Accepted)
+        .arg(counts.AcceptedLocks)
+        .arg(counts.KeepOut)
+        .arg(counts.Conflict)
+        .arg(counts.OutsideRegion)
+        .arg(counts.LockOutsideRecipe);
+}
+
+QString DescribeScatterEvidence(const ScatterLayerEvidence& evidence)
+{
+    switch (evidence.Source)
+    {
+        case ScatterEvidenceSource::Executed:
+            return QStringLiteral("%1 — ran in candidate %2")
+                .arg(DescribeScatterCounts(evidence.Counts))
+                .arg(evidence.Revision);
+        case ScatterEvidenceSource::Reused:
+            return QStringLiteral("%1 — reused from candidate %2")
+                .arg(DescribeScatterCounts(evidence.Counts))
+                .arg(evidence.Revision);
+        case ScatterEvidenceSource::Missing:
+            break;
+    }
+    return QStringLiteral("Not recorded: this layer came from a cache entry no stage of this session ran. Edit the "
+                          "layer and stage it to count it.");
+}
+
 QJsonValue MakeScatterGenerationJson(const world_demo::RoomScatterGeneration& record)
 {
     if (record.OverrideCount == 0 && record.HasAccepted == false)
@@ -415,6 +455,25 @@ WorldScatterPanel::WorldScatterPanel(QWidget* parentOrNull) : QWidget(parentOrNu
     mCandidateOrNull->setWordWrap(true);
     mCandidateOrNull->setProperty("visualRole", QStringLiteral("secondary"));
     layout->addWidget(mCandidateOrNull);
+    mQualityOrNull = new QTreeWidget(this);
+    mQualityOrNull->setObjectName(QStringLiteral("scatterQuality"));
+    mQualityOrNull->setAccessibleName(QStringLiteral("Scatter layer quality"));
+    mQualityOrNull->setHeaderLabels({QStringLiteral("Layer"), QStringLiteral("Accepted"), QStringLiteral("Candidate")});
+    mQualityOrNull->setToolTip(QStringLiteral("Each layer's candidates by the rule that decided them, accepted beside "
+                                              "the candidate. Expand a layer to see its changed placements; select "
+                                              "one to see the rule responsible."));
+    mQualityOrNull->setAllColumnsShowFocus(true);
+    mQualityOrNull->setTextElideMode(Qt::ElideMiddle);
+    mQualityOrNull->setMinimumHeight(MIN_LIST_HEIGHT);
+    mQualityOrNull->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    layout->addWidget(mQualityOrNull);
+    mQualityDetailOrNull = new QLabel(this);
+    mQualityDetailOrNull->setObjectName(QStringLiteral("scatterQualityDetail"));
+    mQualityDetailOrNull->setTextFormat(Qt::PlainText);
+    mQualityDetailOrNull->setWordWrap(true);
+    mQualityDetailOrNull->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    mQualityDetailOrNull->setProperty("visualRole", QStringLiteral("secondary"));
+    layout->addWidget(mQualityDetailOrNull);
     mTraceOrNull = new QTreeWidget(this);
     mTraceOrNull->setObjectName(QStringLiteral("scatterTrace"));
     mTraceOrNull->setAccessibleName(QStringLiteral("Scatter stage evaluations"));
@@ -436,6 +495,7 @@ WorldScatterPanel::WorldScatterPanel(QWidget* parentOrNull) : QWidget(parentOrNu
             &QTreeWidget::itemSelectionChanged,
             this,
             &WorldScatterPanel::conflictSelectionChanged);
+    connect(mQualityOrNull, &QTreeWidget::itemSelectionChanged, this, &WorldScatterPanel::qualitySelectionChanged);
     showStatus(QStringLiteral("Open a World-demo room with scatter to generate it."));
     refresh();
 }
@@ -812,6 +872,7 @@ void WorldScatterPanel::refresh()
 {
     refreshPlacements();
     refreshCandidate();
+    refreshQuality();
     refreshConflicts();
     const bool hasRooms = mSession.GetRoomCount() > 0;
     const bool hasPending = mSession.HasPendingCandidate();
@@ -904,6 +965,127 @@ void WorldScatterPanel::refreshCandidate()
                           : (record.Outcome == GenerationStageOutcome::Executed ? QStringLiteral("Executed")
                                                                                 : QStringLiteral("Failed")));
     }
+}
+
+void WorldScatterPanel::refreshQuality()
+{
+    const QSignalBlocker blocker(mQualityOrNull);
+    mQualityOrNull->clear();
+    mQualityDetailOrNull->clear();
+    const foundation::BorrowedView<const ScatterQualityComparison> quality = mSession.GetQuality();
+    mQualityOrNull->setVisible(quality.IsEmpty() == false);
+    mQualityDetailOrNull->setVisible(quality.IsEmpty() == false);
+    if (quality.IsEmpty() == true)
+    {
+        return;
+    }
+    mQualityDetailOrNull->setText(QStringLiteral("Select a changed placement to see the stage and rule responsible."));
+    const foundation::BorrowedView<const ScatterChange> changes = mSession.GetChanges();
+    for (const ScatterQualityComparison& comparison : quality)
+    {
+        QTreeWidgetItem* layer = new QTreeWidgetItem(mQualityOrNull);
+        layer->setText(QUALITY_LAYER_COLUMN,
+                       QStringLiteral("%1 · %2").arg(describeRoom(comparison.Room),
+                                                     describeLayer(comparison.Room, comparison.Layer)));
+        layer->setText(QUALITY_ACCEPTED_COLUMN,
+                       comparison.HasAccepted == true ? DescribeScatterEvidence(comparison.Accepted)
+                                                      : QStringLiteral("Not in the accepted placements"));
+        layer->setText(QUALITY_CANDIDATE_COLUMN,
+                       comparison.HasCandidate == true ? DescribeScatterEvidence(comparison.Candidate)
+                                                       : QStringLiteral("Not in the candidate"));
+        for (int32 column : {QUALITY_ACCEPTED_COLUMN, QUALITY_CANDIDATE_COLUMN})
+        {
+            layer->setToolTip(column, layer->text(column));
+        }
+        for (usize i = 0; i < comparison.IdentityCount; ++i)
+        {
+            const ScatterIdentity identity = comparison.Identities[i];
+            for (const ScatterChange& change : changes)
+            {
+                if (change.Identity == identity)
+                {
+                    QTreeWidgetItem* changed = new QTreeWidgetItem(layer);
+                    changed->setText(QUALITY_LAYER_COLUMN, DescribePlacement(identity));
+                    changed->setText(QUALITY_ACCEPTED_COLUMN, describeChange(change));
+                    changed->setData(QUALITY_LAYER_COLUMN,
+                                     Qt::UserRole,
+                                     QVariant::fromValue<qulonglong>(procedural::PackScatterScope(identity)));
+                    break;
+                }
+            }
+        }
+        if (comparison.OmittedIdentityCount > 0)
+        {
+            QTreeWidgetItem* more = new QTreeWidgetItem(layer);
+            more->setText(QUALITY_LAYER_COLUMN,
+                          QStringLiteral("%1 more changed placement(s); the placement list shows them all")
+                              .arg(comparison.OmittedIdentityCount));
+            more->setFlags(more->flags() & ~Qt::ItemIsSelectable);
+        }
+        layer->setExpanded(comparison.IdentityCount > 0);
+    }
+}
+
+void WorldScatterPanel::qualitySelectionChanged()
+{
+    const QTreeWidgetItem* itemOrNull = mQualityOrNull->currentItem();
+    if (itemOrNull == nullptr || itemOrNull->parent() == nullptr || itemOrNull->isSelected() == false)
+    {
+        return;
+    }
+    mQualityDetailOrNull->setText(QStringLiteral("%1: %2").arg(itemOrNull->text(QUALITY_LAYER_COLUMN),
+                                                               itemOrNull->text(QUALITY_ACCEPTED_COLUMN)));
+    // A removed or changed placement is accepted and has a row; an added one appears only after publication.
+    const qulonglong packed = itemOrNull->data(QUALITY_LAYER_COLUMN, Qt::UserRole).toULongLong();
+    for (int32 row = 0; row < mPlacementsOrNull->topLevelItemCount(); ++row)
+    {
+        QTreeWidgetItem* item = mPlacementsOrNull->topLevelItem(row);
+        if (item->data(PLACEMENT_COLUMN, Qt::UserRole).toULongLong() == packed)
+        {
+            mPlacementsOrNull->setCurrentItem(item);
+            mPlacementsOrNull->scrollToItem(item);
+            return;
+        }
+    }
+}
+
+QString WorldScatterPanel::describeChange(const ScatterChange& change) const
+{
+    if (change.Kind == ScatterChangeKind::Added)
+    {
+        return QStringLiteral("Added: accepted by every stage of the candidate");
+    }
+    if (change.Kind == ScatterChangeKind::Changed)
+    {
+        return QStringLiteral("Changed: kept with other values");
+    }
+    switch (change.Decision.Rule)
+    {
+        case ScatterDecisionRule::KeepOut:
+            return QStringLiteral("Removed at the eligibility stage: inside keep-out %1 (a spawn point, exit or "
+                                  "collision box)")
+                .arg(change.Decision.KeepOut);
+        case ScatterDecisionRule::OutsideRegion:
+            return QStringLiteral("Removed at the eligibility stage: outside the scatter region");
+        case ScatterDecisionRule::Conflict:
+            return QStringLiteral("Removed at the thinning stage: too close to %1%2")
+                .arg(DescribePlacement(change.Decision.Outranking),
+                     mSession.FindOverrideOrNull(change.Decision.Outranking) != nullptr
+                         ? QStringLiteral(", an override, which outranks every generated placement")
+                         : QStringLiteral(", which ranks higher"));
+        case ScatterDecisionRule::CandidateIndex:
+        case ScatterDecisionRule::CellOutsideRegion:
+        case ScatterDecisionRule::LockOutsideRecipe:
+            return QStringLiteral("Removed at the recipe stage: no longer a candidate of its layer, or its override "
+                                  "lies outside the layer");
+        case ScatterDecisionRule::ScopeRemoved:
+            return QStringLiteral("Removed: its room is no longer generated");
+        case ScatterDecisionRule::LayerRemoved:
+            return QStringLiteral("Removed: its layer was removed");
+        case ScatterDecisionRule::Accepted:
+            break;
+    }
+    return QStringLiteral("Removed");
 }
 
 void WorldScatterPanel::refreshConflicts()

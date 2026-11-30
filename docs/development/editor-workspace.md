@@ -4318,6 +4318,21 @@ longer generated. A deleted layer appears by its number, such as **layer 2
 accepted placements stay until you publish. Only **Remove Override** is
 available for an orphan whose layer was deleted.
 
+While a candidate is pending, the layer quality list sets each layer's
+accepted counts beside the candidate's. Each layer shows how many candidates it
+accepted, and how many it locked, and how many the keep-outs, thinning, the
+region and out-of-range overrides excluded. Two candidates with the same number
+of placements can differ here. For example, a keep-out over a placement can let
+the placement it outranked survive. Each count names the staging run that
+recorded it, such as **ran in candidate 3** or **reused from candidate 1**. A
+layer read from a cache entry that no stage of this session ran shows **Not
+recorded**. Edit and stage that layer to count it. Expand a layer to see its
+changed placements; the list shows up to eight and counts the rest. Selecting
+one shows the stage and rule that removed, added or changed it, such as
+**Removed at the eligibility stage: inside keep-out 2**. It also selects the
+placement in the placement list. **Reject** keeps the accepted placements, and
+the game still places those.
+
 Applying or removing an override and publishing are World edits: **Undo**
 reverts them, and **Save World** writes the room's overrides and accepted
 placements into the World's `scatter_generation` member. Play and the World
@@ -4342,9 +4357,9 @@ status names what the game places for each room:
 
 The offscreen regression cases cover the stale refusal, the conflict list,
 retry, rejection, an unhonourable override, saving, undoing and reopening the
-accepted placements that the World demo then places, and an override that
+accepted placements that the World demo then places, an override that
 follows its placement through an edit to another layer and is then orphaned and
-removed:
+removed, and the layer quality list after a guard is moved onto a placement:
 
 ```bash
 QT_QPA_PLATFORM=offscreen out/build/macos-clang-debug/apps/editor/ludus_editor_tests '[scatter]'
