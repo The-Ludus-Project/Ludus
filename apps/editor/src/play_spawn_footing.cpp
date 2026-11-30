@@ -1,0 +1,142 @@
+// Set Up Play's spawn check: whether the built-in player can stand at a First Person Player, and the nearest clear
+// standing place when it cannot. It uses the player's own WalkingController against the World viewport's published
+// Static Collider instances, so the editor and the player agree on obstruction and walkable floors.
+// See docs/architecture/playable-world-workflow.md#set-up-play-for-a-project.
+
+#include "internal/play_spawn_footing.h"
+
+#include "internal/render_scene.h"
+#include "internal/viewport_walk_collision.h"
+#include "internal/world_terrain.h"
+
+#include <ludus/foundation/base/core.h>
+
+#include <ludus/foundation/math/geometry.hpp>
+#include <ludus/foundation/math/scalar.hpp>
+
+namespace ludus::editor
+{
+using namespace foundation;
+
+namespace
+{
+using StartStatus = first_person::WalkingController::StartStatus;
+
+/// Spacing of the candidate grid around a blocked spawn, in metres: finer than the player's 0.48 m wide box.
+constexpr float64 SEARCH_STEP_METRES = 0.25;
+/// Horizontal rings searched around the spawn, out to SPAWN_FOOTING_SEARCH_RADIUS_METRES.
+constexpr usize SEARCH_RING_COUNT = static_cast<usize>(SPAWN_FOOTING_SEARCH_RADIUS_METRES / SEARCH_STEP_METRES);
+/// Heights searched above each horizontal candidate: up to 2 m, enough to lift a spawn out of a floor or step.
+constexpr usize SEARCH_RISE_COUNT = 8;
+/// Directions tried on each ring.
+constexpr usize SEARCH_DIRECTION_COUNT = 16;
+/// The farthest a repaired spawn may drop to its floor, in metres, so it stays beside the authored place.
+constexpr float64 MAX_REPAIR_DROP_METRES = 4;
+
+/// The visible object straight below eyeWorld, when it is not already a Static Collider; empty otherwise.
+QString FindFloorObject(const RenderScene& scene, math::Vector3d eyeWorld)
+{
+    const math::Ray3 downWorld{
+        {static_cast<float32>(eyeWorld.X), static_cast<float32>(eyeWorld.Y), static_cast<float32>(eyeWorld.Z)},
+        {0, -1, 0}};
+    float64 distance = 0;
+    usize objectIndex = 0;
+    if (TryTraceRenderSceneRay(scene, downWorld, distance, &objectIndex) == false)
+    {
+        return {};
+    }
+    const QString& id = scene.Objects[static_cast<qsizetype>(objectIndex)].Id;
+    return scene.StaticColliderEntityIds.contains(id) == true || IsTerrainWaterObjectId(id) == true ? QString() : id;
+}
+
+/// Whether the player at candidateEyeWorld is clear and lands on a floor close below; outEyeWorld then stands on it.
+bool TryStandAt(first_person::WalkingController& inoutWalk,
+                math::Vector3d candidateEyeWorld,
+                math::Vector3d& outEyeWorld) noexcept
+{
+    float64 drop = 0;
+    if (inoutWalk.Place(candidateEyeWorld) != StartStatus::Ready || inoutWalk.FindFloorBelow(drop) == false ||
+        drop > MAX_REPAIR_DROP_METRES)
+    {
+        return false;
+    }
+    outEyeWorld = {candidateEyeWorld.X, candidateEyeWorld.Y - drop, candidateEyeWorld.Z};
+    return true;
+}
+
+/// Search rings of growing radius around eyeWorld, each from the spawn's height upward, for a clear standing place.
+bool FindClearEye(first_person::WalkingController& inoutWalk,
+                  math::Vector3d eyeWorld,
+                  math::Vector3d& outEyeWorld) noexcept
+{
+    for (usize ring = 0; ring <= SEARCH_RING_COUNT; ++ring)
+    {
+        const float64 radius = static_cast<float64>(ring) * SEARCH_STEP_METRES;
+        const usize directionCount = ring == 0 ? 1 : SEARCH_DIRECTION_COUNT;
+        for (usize rise = 0; rise <= SEARCH_RISE_COUNT; ++rise)
+        {
+            for (usize direction = 0; direction < directionCount; ++direction)
+            {
+                const float64 angle =
+                    math::kTau * static_cast<float64>(direction) / static_cast<float64>(SEARCH_DIRECTION_COUNT);
+                const math::Vector3d candidateWorld{eyeWorld.X + radius * math::Cos(angle),
+                                                    eyeWorld.Y + static_cast<float64>(rise) * SEARCH_STEP_METRES,
+                                                    eyeWorld.Z + radius * math::Sin(angle)};
+                if (TryStandAt(inoutWalk, candidateWorld, outEyeWorld) == true)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+} // namespace
+
+SpawnFooting CheckSpawnFooting(const RenderScene& scene, math::Vector3d eyeWorld)
+{
+    SpawnFooting footing;
+    first_person::WalkingController walk;
+    footing.Collision = CookWorldWalk(scene, walk);
+    if (footing.Collision == StartStatus::NoGeometry)
+    {
+        footing.Problem = SpawnFootingProblem::NoColliders;
+        footing.FloorObjectId = FindFloorObject(scene, eyeWorld);
+        return footing;
+    }
+    if (footing.Collision != StartStatus::Ready)
+    {
+        footing.Problem = SpawnFootingProblem::CollisionUnavailable;
+        return footing;
+    }
+    footing.Collision = walk.Place(eyeWorld);
+    float64 drop = 0;
+    switch (footing.Collision)
+    {
+        case StartStatus::Ready:
+            if (walk.FindFloorBelow(drop) == true)
+            {
+                return footing;
+            }
+            footing.Problem = SpawnFootingProblem::NoFloor;
+            footing.FloorObjectId = FindFloorObject(scene, eyeWorld);
+            break;
+        case StartStatus::SpawnObstructed:
+            footing.Problem = SpawnFootingProblem::Obstructed;
+            break;
+        case StartStatus::NoGeometry:
+        case StartStatus::GeometryUnavailable:
+        case StartStatus::GeometryTooLarge:
+        case StartStatus::GeometryOutOfRange:
+        case StartStatus::SpawnOutOfRange:
+            footing.Problem = SpawnFootingProblem::CollisionUnavailable;
+            return footing;
+    }
+    footing.HasClearEye = FindClearEye(walk, eyeWorld, footing.ClearEyeWorld);
+    if (footing.HasClearEye == true)
+    {
+        footing.ClearEyeDistanceMetres = math::Length(footing.ClearEyeWorld - eyeWorld);
+    }
+    return footing;
+}
+} // namespace ludus::editor

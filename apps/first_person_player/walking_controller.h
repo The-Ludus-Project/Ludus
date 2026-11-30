@@ -42,6 +42,17 @@ public:
     /// Cook the borrowed instances and start at the eye position in world metres. Failure preserves the current walk.
     [[nodiscard]] StartStatus Start(foundation::BorrowedView<const StaticColliderInstance> instances,
                                     foundation::math::Vector3d eyeWorld) noexcept;
+    /// Cook the borrowed instances without placing the player, so Place can test spawn candidates against one cook.
+    /// Ready leaves the player at the World origin until Place succeeds. Failure preserves the current walk.
+    [[nodiscard]] StartStatus Cook(foundation::BorrowedView<const StaticColliderInstance> instances) noexcept;
+    /// Restart the cooked walk at the eye position in world metres. Returns NoGeometry before a successful Start or
+    /// Cook, SpawnOutOfRange or SpawnObstructed for an inadmissible position. Failure preserves the current walk.
+    [[nodiscard]] StartStatus Place(foundation::math::Vector3d eyeWorld) noexcept;
+    /// Find the walkable floor the player lands on when falling straight down from its current position.
+    /// @param outDropMetres Receives the fall height in metres, stopping clear of the floor; unchanged on false.
+    /// @return False when nothing is below, the first surface below is too steep to stand on, or the walk has not
+    /// started.
+    [[nodiscard]] bool FindFloorBelow(foundation::float64& outDropMetres) const noexcept;
     void Reset() noexcept;
     /// Advance by a bounded interval in seconds. A horizontal velocity is in metres per second.
     [[nodiscard]] foundation::math::Vector3d

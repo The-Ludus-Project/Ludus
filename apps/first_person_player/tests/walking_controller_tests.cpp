@@ -96,3 +96,40 @@ TEST_CASE("Rejected collision and spawn inputs preserve the accepted walk", "[fi
     CHECK(walk.Advance({}, 0, false) == acceptedEyeWorld);
     CHECK(walk.Advance(WALK_VELOCITY_WORLD, FRAME_SECONDS, false).X > acceptedEyeWorld.X);
 }
+
+TEST_CASE("One cook tests several spawns and finds the floor each one lands on", "[first-person]")
+{
+    constexpr float64 RAISED_METRES = 3;
+    constexpr float64 OFF_FLOOR_X_METRES = 12;
+    constexpr float64 UNCHANGED_DROP = -1;
+    const StaticColliderInstance room[]{MakeFloor(), MakeWall()};
+    WalkingController walk;
+    float64 drop = UNCHANGED_DROP;
+    CHECK(walk.Place(SPAWN_EYE_WORLD) == WalkingController::StartStatus::NoGeometry);
+    CHECK(walk.FindFloorBelow(drop) == false);
+    REQUIRE(walk.Cook(room) == WalkingController::StartStatus::Ready);
+
+    CHECK(walk.Place({WALL_DISTANCE_METRES, EYE_HEIGHT_METRES, 0}) == WalkingController::StartStatus::SpawnObstructed);
+    REQUIRE(walk.Place(SPAWN_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    REQUIRE(walk.FindFloorBelow(drop) == true);
+    CHECK(drop == Catch::Approx(0).margin(CONTACT_MARGIN_METRES));
+
+    REQUIRE(walk.Place({0, EYE_HEIGHT_METRES + RAISED_METRES, 0}) == WalkingController::StartStatus::Ready);
+    REQUIRE(walk.FindFloorBelow(drop) == true);
+    CHECK(drop == Catch::Approx(RAISED_METRES).margin(CONTACT_MARGIN_METRES));
+
+    // Past the floor's edge nothing is below, and the drop keeps its value.
+    REQUIRE(walk.Place({OFF_FLOOR_X_METRES, EYE_HEIGHT_METRES, 0}) == WalkingController::StartStatus::Ready);
+    drop = UNCHANGED_DROP;
+    CHECK(walk.FindFloorBelow(drop) == false);
+    CHECK(drop == UNCHANGED_DROP);
+
+    // A placed spawn walks like a started one: landing from the raised place stops on the floor.
+    REQUIRE(walk.Place({0, EYE_HEIGHT_METRES + RAISED_METRES, 0}) == WalkingController::StartStatus::Ready);
+    Vector3d eyeWorld;
+    for (usize frame = 0; frame < WALK_FRAME_COUNT; ++frame)
+    {
+        eyeWorld = walk.Advance({}, FRAME_SECONDS, false);
+    }
+    CHECK(eyeWorld.Y == Catch::Approx(EYE_HEIGHT_METRES).margin(CONTACT_MARGIN_METRES));
+}

@@ -127,6 +127,23 @@ WalkingController::StartStatus WalkingController::Start(BorrowedView<const Stati
                                                         math::Vector3d eyeWorld) noexcept
 {
     WalkingController candidate;
+    const StartStatus cooked = candidate.Cook(instances);
+    if (cooked != StartStatus::Ready)
+    {
+        return cooked;
+    }
+    const StartStatus placed = candidate.Place(eyeWorld);
+    if (placed != StartStatus::Ready)
+    {
+        return placed;
+    }
+    *this = Move(candidate);
+    return StartStatus::Ready;
+}
+
+WalkingController::StartStatus WalkingController::Cook(BorrowedView<const StaticColliderInstance> instances) noexcept
+{
+    WalkingController candidate;
     const StartStatus built = candidate.build(instances);
     if (built != StartStatus::Ready)
     {
@@ -136,23 +153,54 @@ WalkingController::StartStatus WalkingController::Start(BorrowedView<const Stati
     {
         return StartStatus::NoGeometry;
     }
-    candidate.mCenterWorld = eyeWorld - CENTER_TO_EYE_METRES;
+    *this = Move(candidate);
+    return StartStatus::Ready;
+}
+
+WalkingController::StartStatus WalkingController::Place(math::Vector3d eyeWorld) noexcept
+{
+    if (hasGeometry() == false)
+    {
+        return StartStatus::NoGeometry;
+    }
     if (math::IsFinite(eyeWorld) == false)
     {
         return StartStatus::SpawnObstructed;
     }
-    if (IsWithinQueryEnvelope(candidate.mCenterWorld) == false)
+    const math::Vector3d centerWorld = eyeWorld - CENTER_TO_EYE_METRES;
+    if (IsWithinQueryEnvelope(centerWorld) == false)
     {
         return StartStatus::SpawnOutOfRange;
     }
-    if (candidate.cast(candidate.mCenterWorld, {}).IsPenetrating == true)
+    if (cast(centerWorld, {}).IsPenetrating == true)
     {
         return StartStatus::SpawnObstructed;
     }
-    candidate.mSpawnCenterWorld = candidate.mCenterWorld;
-    candidate.mIsGrounded = candidate.cast(candidate.mCenterWorld, {0, -GROUND_SNAP_METRES, 0}).IsWalkable;
-    *this = Move(candidate);
+    mCenterWorld = centerWorld;
+    mSpawnCenterWorld = centerWorld;
+    mVerticalSpeed = 0;
+    mPendingSeconds = 0;
+    mShouldJump = false;
+    mIsGrounded = cast(mCenterWorld, {0, -GROUND_SNAP_METRES, 0}).IsWalkable;
     return StartStatus::Ready;
+}
+
+bool WalkingController::FindFloorBelow(float64& outDropMetres) const noexcept
+{
+    // Fall to where the body's base reaches the lowest collider point, as far as a fall can land on anything.
+    const float64 fallMetres = mCenterWorld.Y - BODY_HALF_EXTENT_METRES.Y - mLowestWorldY + GROUND_SNAP_METRES;
+    if (hasGeometry() == false || fallMetres <= 0 || math::IsFinite(fallMetres) == false)
+    {
+        return false;
+    }
+    const math::Vector3d fallWorld{0, -fallMetres, 0};
+    const Hit hit = cast(mCenterWorld, fallWorld);
+    if (hit.HasContact == false || hit.IsWalkable == false || hit.IsPenetrating == true)
+    {
+        return false;
+    }
+    outDropMetres = fallMetres * ComputeSafeFraction(fallWorld, hit.Fraction);
+    return true;
 }
 
 void WalkingController::Reset() noexcept

@@ -1755,13 +1755,18 @@ uint64 ComputeRenderSceneSourceId(const QString& entityKey)
 {
     return ComputeSourceId(entityKey);
 }
-bool TryTraceRenderSceneRay(const RenderScene& scene, const math::Ray3& rayWorld, float64& outDistanceWorld) noexcept
+bool TryTraceRenderSceneRay(const RenderScene& scene,
+                            const math::Ray3& rayWorld,
+                            float64& outDistanceWorld,
+                            usize* outObjectIndexOrNull) noexcept
 {
     constexpr usize TRIANGLE_CORNERS = 3;
     bool hasHit = false;
     float64 nearest = 0;
-    for (const PreviewObject& object : scene.Objects)
+    usize nearestObject = 0;
+    for (usize objectIndex = 0; objectIndex < static_cast<usize>(scene.Objects.size()); ++objectIndex)
     {
+        const PreviewObject& object = scene.Objects[static_cast<qsizetype>(objectIndex)];
         math::Affine3 worldToMesh;
         if (object.Mesh < 0 || object.Mesh >= scene.Meshes.size() ||
             math::TryInverse(object.Transform, worldToMesh) != math::MathStatus::Success)
@@ -1789,6 +1794,7 @@ bool TryTraceRenderSceneRay(const RenderScene& scene, const math::Ray3& rayWorld
                 (hasHit == false || distance < nearest))
             {
                 nearest = distance;
+                nearestObject = objectIndex;
                 hasHit = true;
             }
         }
@@ -1796,6 +1802,10 @@ bool TryTraceRenderSceneRay(const RenderScene& scene, const math::Ray3& rayWorld
     if (hasHit == true)
     {
         outDistanceWorld = nearest;
+        if (outObjectIndexOrNull != nullptr)
+        {
+            *outObjectIndexOrNull = nearestObject;
+        }
     }
     return hasHit;
 }

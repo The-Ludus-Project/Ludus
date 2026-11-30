@@ -233,6 +233,8 @@ set(editor_viewport_sources
     src/viewport_overlay_layer.cpp
     src/viewport_navigation.cpp
     src/viewport_walk_collision.cpp
+    src/internal/play_spawn_footing.h
+    src/play_spawn_footing.cpp
     src/internal/orientation_widget.h
     src/orientation_widget.cpp
     src/viewport_play_input.cpp
@@ -1495,6 +1497,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/content_browser_tests.cpp
         tests/project_setup_dialog_tests.cpp
         tests/play_setup_tests.cpp
+        tests/play_spawn_footing_tests.cpp
         tests/browser_folder_tests.cpp
         tests/engine_pin_tests.cpp
         tests/project_lifecycle_tests.cpp

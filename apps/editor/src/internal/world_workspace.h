@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/identity/uuid.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/platform/entropy.h>
 
 #include "design_tokens.h"
@@ -50,6 +51,7 @@ struct PlayViewportStartResult;
 class RenderPanel;
 class RenderPreview;
 class RendererWorkspace;
+struct SpawnFooting;
 class LevelWorkspace;
 class InspectorLabelColumn;
 class InspectorSection;
@@ -163,6 +165,19 @@ public:
     /// Add Object > First Person Player does. False, with the reason in the status, when the World cannot be
     /// edited or is not a default World; the World is then unchanged.
     [[nodiscard]] bool PlacePlayerSpawn();
+    /// Check that the built-in player can stand at First Person Player spawn, against the Static Collider surfaces
+    /// the running World viewport published (CheckSpawnFooting).
+    /// @param outFooting The problem and its repairs; set only when the check ran.
+    /// @return False when the check cannot run now: no running viewport, colliders the viewport has not yet
+    /// published, or no readable spawn. Preparation still refuses an unusable spawn then.
+    [[nodiscard]] bool CheckPlaySpawnFooting(const QString& spawn, SpawnFooting& outFooting);
+    /// Move First Person Player spawn so its eye is at eyeWorld (world metres), keeping its rotation, as one
+    /// undoable "Move Player Spawn" edit, and select it. False, with the reason in the status, leaves the World
+    /// unchanged.
+    [[nodiscard]] bool MovePlayerSpawn(const QString& spawn, foundation::math::Vector3d eyeWorld);
+    /// Add Static Collider to entity as one undoable edit so the player can stand on it, and select it. False, with
+    /// the reason in the status, leaves the World unchanged.
+    [[nodiscard]] bool MakeEntitySolid(const QString& entity);
     /// Label the World viewport while a game runs in its own window, or remove the label.
     void SetPlayingElsewhere(bool isPlayingElsewhere);
     /// Return the viewport to editing and close the game's window, if a game plays in it.

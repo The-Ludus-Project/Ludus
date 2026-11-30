@@ -1,6 +1,7 @@
 #include "internal/builtin_world.h"
 #include "internal/inspector_fields.h"
 #include "internal/level_workspace.h"
+#include "internal/play_spawn_footing.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_panel.h"
 #include "internal/render_preview.h"
@@ -224,6 +225,80 @@ void WorldWorkspace::exploreFirstPerson()
     Changed(QStringLiteral("Hold right mouse to look, WASD to walk, Shift to run, and Space to jump. "
                            "Escape returns to the editor view."));
 }
+bool WorldWorkspace::CheckPlaySpawnFooting(const QString& spawn, SpawnFooting& outFooting)
+{
+    gameplay::camera::CameraSample pose;
+    float32 speed = 0;
+    QString error;
+    if (PreviewViewport::CanPresent() == false || Pending_ == true || SceneBusy() == true ||
+        ReadWorldFirstPersonPlayer(Document_, spawn, pose, speed, error) == false)
+    {
+        return false;
+    }
+    const RenderPreview& preview = GetRenderPreview();
+    if (preview.Running() == false ||
+        preview.Scene().StaticColliderEntityIds != GetWorldStaticColliderEntityIds(Document_))
+    {
+        return false;
+    }
+    outFooting = CheckSpawnFooting(preview.Scene(), pose.Pose.Position);
+    return true;
+}
+bool WorldWorkspace::MovePlayerSpawn(const QString& spawn, math::Vector3d eyeWorld)
+{
+    const QJsonObject entity = Document_.Entity(spawn);
+    if (Pending_ == true || SceneBusy() == true || mAddEntity->isEnabled() == false ||
+        HasWorldFirstPersonPlayer(Document_, spawn) == false || math::IsFinite(eyeWorld) == false)
+    {
+        Changed(QStringLiteral("The First Person Player cannot be moved now; open its World and try Play again."));
+        return false;
+    }
+    QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    QJsonObject transform = components.value(QStringLiteral("transform")).toObject();
+    transform.insert(QStringLiteral("x"), eyeWorld.X);
+    transform.insert(QStringLiteral("y"), eyeWorld.Y);
+    transform.insert(QStringLiteral("z"), eyeWorld.Z);
+    components.insert(QStringLiteral("transform"), transform);
+    QString error;
+    if (Document_.Edit(spawn,
+                       components,
+                       entity.value(QStringLiteral("name")).toString(),
+                       error,
+                       nullptr,
+                       "Move Player Spawn") == false)
+    {
+        Changed(error);
+        return false;
+    }
+    Selected_ = spawn;
+    mSelectedEntities = {spawn};
+    Render();
+    Snapshot();
+    Changed(QStringLiteral("Moved the First Person Player to a clear place on the floor. Undo is available."));
+    return true;
+}
+bool WorldWorkspace::MakeEntitySolid(const QString& entity)
+{
+    QString error;
+    if (Pending_ == true || SceneBusy() == true || mAddEntity->isEnabled() == false ||
+        CanAttachWorldStaticCollider(Document_.Entity(entity)) == false)
+    {
+        Changed(QStringLiteral("Static Collider cannot be added to that entity now; select it in the World and add "
+                               "Static Collider from Add Component."));
+        return false;
+    }
+    if (Document_.AttachToEntities({entity}, error, GetStaticColliderComponentId()) == false)
+    {
+        Changed(error);
+        return false;
+    }
+    Selected_ = entity;
+    mSelectedEntities = {entity};
+    Render();
+    Snapshot();
+    Changed(QStringLiteral("Static Collider added, so the player can stand on it. Undo is available."));
+    return true;
+}
 const char* WorldWorkspace::getPlacementEditName() const
 {
     // The gizmo tool names the edit, so Undo reads "Undo Rotate Entity" rather than a generic transform.
@@ -391,7 +466,8 @@ void WorldWorkspace::commitProbeSize(const QString& id, int32 axis, float64 size
         probe.insert(GetGiProbeLayoutKey(), GetGiProbeLayoutWord(GiProbeLayout::Volume));
         components.insert(probeComponent, probe);
         SynchronizeWorldGiProbeLayout(previousComponents, components);
-        const QString entityId = id;
+        // Keep a copy: id may refer to the selection, which can change while the confirmation below is open.
+        const QString entityId = id; // NOLINT(performance-unnecessary-copy-initialization)
         const uint64 documentGeneration = DocumentGeneration_;
         QMessageBox confirmation(
             QMessageBox::Question,
