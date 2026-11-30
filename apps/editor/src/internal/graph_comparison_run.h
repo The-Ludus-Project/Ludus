@@ -17,7 +17,7 @@ namespace ludus::editor
 class RendererWorkspace;
 class RenderPreview;
 
-/// Maximum rows authored by Compare graphs and admitted by its saved run viewer.
+/// Maximum rows authored by the capture comparison and admitted by its saved run viewer.
 inline constexpr foundation::int32 MAXIMUM_GRAPH_COMPARISON_CANDIDATES = 16;
 
 /// One candidate route and its requested budget. Zero expected bounces means no target was specified.
@@ -51,6 +51,8 @@ public:
     [[nodiscard]] const QString& GetStatus() const noexcept;
     [[nodiscard]] const QString& GetDirectory() const noexcept;
     [[nodiscard]] const QJsonArray& GetResults() const noexcept;
+    /// True when the latest manifest was committed to the results directory.
+    [[nodiscard]] bool HasWrittenManifest() const noexcept;
 
 private:
     enum class Phase : foundation::uint8
@@ -99,5 +101,6 @@ private:
     qsizetype mCandidateIndex = 0;
     Phase mPhase = Phase::Idle;
     bool mHasRequestedCandidate = false;
+    bool mHasWrittenManifest = false;
 };
 } // namespace ludus::editor

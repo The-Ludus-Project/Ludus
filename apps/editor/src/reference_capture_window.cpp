@@ -8,7 +8,7 @@
 #include "internal/render_scene.h"
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/celestial_time_lapse_window.h"
-#    include "internal/graph_comparison_window.h"
+#    include "internal/graph_comparison_panel.h"
 #    include "internal/preview_viewport.h"
 #    include "internal/reference_power_view.h"
 #    include "internal/render_graph_capture_profile.h"
@@ -45,6 +45,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -57,6 +58,7 @@
 #include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QSpinBox>
+#include <QStackedLayout>
 #include <QStandardItemModel>
 #include <QStringList>
 #include <QTabWidget>
@@ -272,15 +274,18 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
       mSamplePreset(new QComboBox(this)), mSamplePresetDescription(new QLabel(this)), mGraphSamples(new QSpinBox(this)),
       mMaxDepth(new QSpinBox(this)), mTraversal(new QComboBox(this)),
       mCenterRays(new QCheckBox(QStringLiteral("Trace pixel centres"), this)),
-      mCompare(new QCheckBox(QStringLiteral("Compare with the render graph"), this)),
-      mCaptureButton(new QPushButton(QStringLiteral("Capture viewport"), this)),
+      mCaptureButton(new QPushButton(QStringLiteral("Capture"), this)),
       mStopButton(new QPushButton(QStringLiteral("Stop"), this)),
       mSaveButton(new QPushButton(QStringLiteral("Save…"), this)), mProgress(new QProgressBar(this)),
-      mStatus(new QLabel(this)), mComparisonText(new QLabel(this)), mImages(new QTabWidget(this)),
-      mImageView(new CapturedImageView(QStringLiteral("reference"), this)),
-      mRasterView(new CapturedImageView(QStringLiteral("raster"), this)),
-      mDifferenceView(new CapturedImageView(QStringLiteral("difference"), this)), mSource(new QComboBox(this)),
-      mGraph(new ElidedLabel(QString(), this)), mGraphProblem(new QLabel(this)), mGraphTarget(new QComboBox(this))
+      mStatus(new QLabel(this)), mComparisonText(new QLabel(this)),
+      mImageView(new CapturedImageView(QStringLiteral("reference"), this)), mSource(new QComboBox(this)),
+      mGraph(new ElidedLabel(QString(), this)), mGraphProblem(new QLabel(this)), mGraphTarget(new QComboBox(this)),
+      mSettingsForm(new QFormLayout)
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+      ,
+      mComparisonPanel(new GraphComparisonPanel(*this)),
+      mCompareWith(new QPushButton(QStringLiteral("Compare with…"), this)), mResultLayout(new QStackedLayout)
+#endif
 {
     setObjectName(QStringLiteral("referenceCaptureWindow"));
     setWindowTitle(QStringLiteral("Reference capture"));
@@ -321,8 +326,6 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     mCenterRays->setToolTip(QStringLiteral("Trace each camera ray through its pixel's centre, as a render graph does, "
                                            "instead of a random point in the pixel. Edges then alias as the graph's "
                                            "do, so a comparison measures shading rather than antialiasing."));
-    mCompare->setObjectName(QStringLiteral("referenceCompare"));
-    mCompare->setChecked(true);
     mSource->setObjectName(QStringLiteral("referenceSource"));
     mSource->insertItem(CAPTURE_SOURCE_REFERENCE_INDEX, QStringLiteral("RT1 reference"));
     mSource->insertItem(CAPTURE_SOURCE_GRAPH_INDEX, QStringLiteral("Render graph"));
@@ -331,7 +334,7 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
                                        "linear mean of its Accumulate."));
     // Settings sit in one column of aligned labels and fields that fill it on every platform; macOS would keep each
     // field at its own width and leave a ragged edge.
-    QFormLayout* form = new QFormLayout;
+    QFormLayout* form = mSettingsForm;
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     form->setRowWrapPolicy(QFormLayout::DontWrapRows);
     form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
@@ -351,6 +354,34 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     form->addRow(QStringLiteral("Graph"), mGraphTarget);
     form->addRow(QString(), mGraph);
     form->addRow(QString(), mGraphProblem);
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mCompareWith->setObjectName(QStringLiteral("referenceCompareWith"));
+    mCompareWith->setFlat(true);
+    mCompareWith->setProperty("visualRole", QStringLiteral("ghost"));
+    QWidget* comparisonSettings = new QWidget(this);
+    QVBoxLayout* comparisonLayout = new QVBoxLayout(comparisonSettings);
+    comparisonLayout->setContentsMargins(0, 0, 0, 0);
+    comparisonLayout->setSpacing(0);
+    comparisonLayout->addWidget(mCompareWith, 0, Qt::AlignLeft);
+    comparisonLayout->addWidget(mComparisonPanel);
+    form->addRow(comparisonSettings);
+    connect(mCompareWith, &QPushButton::clicked, this, &ReferenceCaptureWindow::expandGraphComparison);
+    connect(mComparisonPanel, &GraphComparisonPanel::ConfigurationChanged, this, [this]() {
+        requestCaptureProfile();
+        updateControls();
+        updateStatus();
+        if (mComparisonPanel->IsConfigured() == false)
+        {
+            mCompareWith->setFocus(Qt::OtherFocusReason);
+        }
+    });
+    connect(mComparisonPanel, &GraphComparisonPanel::RunChanged, this, [this]() {
+        mMessage = mComparisonPanel->GetStatus();
+        updateControls();
+        updateStatus();
+    });
+    connect(mComparisonPanel, &GraphComparisonPanel::Finished, this, [this]() { Q_EMIT CaptureFinished(); });
+#endif
     form->addRow(QStringLiteral("Long side"), mLongSide);
     form->addRow(QStringLiteral("Sample preset"), mSamplePreset);
     form->addRow(mSamplePresetDescription);
@@ -360,7 +391,6 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     form->addRow(QStringLiteral("Max depth"), mMaxDepth);
     form->addRow(QStringLiteral("Traversal"), mTraversal);
     form->addRow(mCenterRays);
-    form->addRow(mCompare);
 
     mCaptureButton->setObjectName(QStringLiteral("referenceCapture"));
     mCaptureButton->setProperty("visualRole", QStringLiteral("primary"));
@@ -378,12 +408,6 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     buttons->addWidget(mStopButton);
     QHBoxLayout* resultButtons = new QHBoxLayout;
     resultButtons->setSpacing(design::SPACING_SMALL);
-#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    mCompareGraphsOrNull = new QPushButton(QStringLiteral("Compare graphs…"), this);
-    mCompareGraphsOrNull->setObjectName(QStringLiteral("referenceCompareGraphs"));
-    resultButtons->addWidget(mCompareGraphsOrNull);
-    connect(mCompareGraphsOrNull, &QPushButton::clicked, this, &ReferenceCaptureWindow::openGraphComparison);
-#endif
     resultButtons->addStretch(1);
     resultButtons->addWidget(mSaveButton);
 
@@ -399,20 +423,7 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     FitCaptureMessage(*mComparisonText);
     mImageView->setObjectName(QStringLiteral("referenceImage"));
     mImageView->setAccessibleName(QStringLiteral("Reference image"));
-    mRasterView->setObjectName(QStringLiteral("referenceRasterImage"));
-    mRasterView->setAccessibleName(QStringLiteral("Render graph image"));
-    mRasterView->setToolTip(QStringLiteral("The viewport's render graph output at the reference camera: a converged "
-                                           "capture of an accumulating graph, or one frame of a raster graph."));
-    mDifferenceView->setObjectName(QStringLiteral("referenceDifferenceImage"));
-    mDifferenceView->setAccessibleName(QStringLiteral("Render graph minus reference difference image"));
-    mDifferenceView->setToolTip(
-        QStringLiteral("Red: the render graph image is brighter than the reference. Blue: it is "
-                       "darker. Black: they agree. Grey: no reference sample yet."));
-    mImages->setObjectName(QStringLiteral("referenceImages"));
-    mImages->addTab(mImageView, QStringLiteral("Reference"));
-    mImages->addTab(mRasterView, QStringLiteral("Render graph"));
-    mImages->addTab(mDifferenceView, QStringLiteral("Difference"));
-    mImages->setMinimumSize(PREVIEW_MINIMUM_WIDTH, PREVIEW_MINIMUM_HEIGHT);
+    mImageView->setMinimumSize(PREVIEW_MINIMUM_WIDTH, PREVIEW_MINIMUM_HEIGHT);
 
     // Settings, actions and what the capture is doing read top to bottom in a column at the leading edge; the
     // images take the rest of the window. A short window scrolls the column rather than squeezing it.
@@ -428,9 +439,6 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     settingsLayout->addWidget(capturePurpose);
     settingsLayout->addSpacing(design::SPACING_SMALL);
     settingsLayout->addLayout(form);
-    settingsLayout->addSpacing(design::SPACING_SMALL);
-    settingsLayout->addLayout(buttons);
-    settingsLayout->addLayout(resultButtons);
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     mTimeLapseButtonOrNull = new QPushButton(QStringLiteral("Time-lapse…"), this);
     mTimeLapseButtonOrNull->setObjectName(QStringLiteral("referenceTimeLapse"));
@@ -451,14 +459,28 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     settingsScroll->setFixedWidth(SETTINGS_COLUMN_WIDTH);
 
     QWidget* capturePage = new QWidget(this);
-    QHBoxLayout* captureLayout = new QHBoxLayout(capturePage);
+    QGridLayout* captureLayout = new QGridLayout(capturePage);
     captureLayout->setContentsMargins(design::SPACING_MEDIUM,
                                       design::SPACING_MEDIUM,
                                       design::SPACING_MEDIUM,
                                       design::SPACING_MEDIUM);
-    captureLayout->setSpacing(design::SPACING_LARGE);
-    captureLayout->addWidget(settingsScroll);
-    captureLayout->addWidget(mImages, 1);
+    captureLayout->setHorizontalSpacing(design::SPACING_LARGE);
+    captureLayout->setVerticalSpacing(design::SPACING_SMALL);
+    captureLayout->setColumnStretch(1, 1);
+    captureLayout->setRowStretch(0, 1);
+    captureLayout->addWidget(settingsScroll, 0, 0);
+    QVBoxLayout* actions = new QVBoxLayout;
+    actions->setSpacing(design::SPACING_SMALL);
+    actions->addLayout(buttons);
+    actions->addLayout(resultButtons);
+    captureLayout->addLayout(actions, 1, 0);
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mResultLayout->addWidget(mImageView);
+    mResultLayout->addWidget(mComparisonPanel->GetResultView());
+    captureLayout->addLayout(mResultLayout, 0, 1, 2, 1);
+#else
+    captureLayout->addWidget(mImageView, 0, 1, 2, 1);
+#endif
 
     QVBoxLayout* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -487,13 +509,14 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
     connect(mCaptureButton, &QPushButton::clicked, this, [this]() { static_cast<void>(StartCapture()); });
     connect(mStopButton, &QPushButton::clicked, this, &ReferenceCaptureWindow::StopCapture);
     connect(mSaveButton, &QPushButton::clicked, this, &ReferenceCaptureWindow::saveWithDialog);
-    for (CapturedImageView* view : {mImageView, mRasterView, mDifferenceView})
-    {
-        connect(view, &CapturedImageView::SaveReported, this, [this](const QString& message) {
-            mMessage = message;
-            updateStatus();
-        });
-    }
+    const auto reportImageSave = [this](const QString& message) {
+        mMessage = message;
+        updateStatus();
+    };
+    connect(mImageView, &CapturedImageView::SaveReported, this, reportImageSave);
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    connect(mComparisonPanel, &GraphComparisonPanel::ImageSaveReported, this, reportImageSave);
+#endif
     const auto applySamplePreset = [this](int32 index) {
         const int32 samples = mSamplePreset->itemData(index).toInt();
         if (samples > 0)
@@ -521,23 +544,13 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
         mSamplePreset->setCurrentIndex(CUSTOM_SAMPLE_PRESET_INDEX);
     });
     applySamplePreset(mSamplePreset->currentIndex());
-    connect(mSource, &QComboBox::currentIndexChanged, this, [this, form]() {
-        const bool isReference = isGraphSource() == false;
-        form->setRowVisible(mSamplePreset, isReference);
-        form->setRowVisible(mSamplePresetDescription, isReference);
-        form->setRowVisible(mSamples, isReference);
-        form->setRowVisible(mGraphSamples, isReference == false);
+    connect(mSource, &QComboBox::currentIndexChanged, this, [this]() {
         requestCaptureProfile();
         updateControls();
         updateStatus();
     });
     connect(mGraphTarget, &QComboBox::currentIndexChanged, this, [this]() {
         updateGraphDescription();
-        requestCaptureProfile();
-        updateControls();
-        updateStatus();
-    });
-    connect(mCompare, &QCheckBox::toggled, this, [this]() {
         requestCaptureProfile();
         updateControls();
         updateStatus();
@@ -549,6 +562,9 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview, QWidget* 
         connect(mPreview, &RenderPreview::Stopped, this, &ReferenceCaptureWindow::updateTraversalAvailability);
         // Both captures' renderers live on the preview's device and must go before it.
         connect(mPreview, &RenderPreview::DeviceStopping, this, [this]() {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+            mComparisonPanel->Stop();
+#endif
             if (mServiceTimer.isActive() == true || mCapture.GetPhase() != ViewportReferencePhase::Idle ||
                 isRasterRendering() == true)
             {
@@ -579,11 +595,8 @@ ReferenceCaptureWindow::~ReferenceCaptureWindow()
         disconnect(mTimeLapse, nullptr, this, nullptr);
         delete mTimeLapse.data();
     }
-    if (mGraphComparison.isNull() == false)
-    {
-        disconnect(mGraphComparison, nullptr, this, nullptr);
-        delete mGraphComparison.data();
-    }
+    disconnect(mComparisonPanel, nullptr, this, nullptr);
+    mComparisonPanel->Stop();
 #endif
     stopService();
     releaseCaptures();
@@ -799,45 +812,60 @@ void ReferenceCaptureWindow::showEvent(QShowEvent* event)
 }
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-void ReferenceCaptureWindow::openGraphComparison()
+void ReferenceCaptureWindow::expandGraphComparison()
 {
-    if (mGraphComparison.isNull() == false)
+    if (mProjectWorkspace.isNull() == false && mIsComparisonAvailable == true)
     {
-        mGraphComparison->raise();
-        mGraphComparison->activateWindow();
-        return;
+        RenderGraphCaptureTarget selected;
+        const bool hasSelectedTarget = getLibraryTarget(selected);
+        mComparisonPanel->Expand(*mProjectWorkspace, hasSelectedTarget == true ? &selected : nullptr);
     }
-    if (mProjectWorkspace.isNull() == true || mPreview.isNull() == true || mServiceTimer.isActive() == true)
+}
+
+bool ReferenceCaptureWindow::isPairedComparisonConfigured() const
+{
+    RenderGraphCaptureTarget selected;
+    const bool hasSelectedTarget = getLibraryTarget(selected);
+    return mComparisonPanel->UsesPairedCapture(hasSelectedTarget == true ? &selected : nullptr);
+}
+
+bool ReferenceCaptureWindow::startGraphComparison()
+{
+    if (mPreview.isNull() == true || mProjectWorkspace.isNull() == true)
     {
-        return;
+        mMessage = QStringLiteral("Open a World with a ready project render graph and capture again.");
+        updateStatus();
+        return false;
     }
     updateTraversalAvailability();
-    ViewportReferenceSettings settings;
-    settings.LongSide = static_cast<uint32>(mLongSide->value());
-    settings.Samples = static_cast<uint32>(mSamples->value());
-    settings.MaxDepth = static_cast<uint32>(mMaxDepth->value());
-    settings.Traversal = static_cast<renderer::ReferenceTraversal>(mTraversal->currentIndex());
-    settings.ShouldCenterRays = mCenterRays->isChecked();
-    mGraphComparison = new GraphComparisonWindow(*mPreview, *mProjectWorkspace, settings, mHasSelectedTraversal, this);
-    connect(mGraphComparison, &QObject::destroyed, this, [this]() {
-        mGraphComparison.clear();
-        updateControls();
-        requestCaptureProfile();
-    });
-    mGraphComparison->show();
+    QString error;
+    if (mComparisonPanel->Start(*mPreview, *mProjectWorkspace, getReferenceSettings(), error) == false)
+    {
+        mMessage = error;
+        updateStatus();
+        return false;
+    }
+    mIsComparing = false;
+    mIsCapturingGraph = false;
+    resetCaptureResult();
+    mHasBatchComparisonResult = true;
+    mResultLayout->setCurrentWidget(mComparisonPanel->GetResultView());
+    mMessage = mComparisonPanel->GetStatus();
     updateControls();
+    updateStatus();
+    return true;
 }
 #endif
 
 void ReferenceCaptureWindow::requestCaptureProfile()
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    if (mGraphComparison.isNull() == false)
+    if (mComparisonPanel->IsRunning() == true)
     {
         return;
     }
     const bool isGraphSelected =
-        isGraphSource() == true || (mIsComparisonAvailable == true && mCompare->isChecked() == true);
+        mComparisonPanel->IsConfigured() == true ? isPairedComparisonConfigured() : isGraphSource();
     if (isVisible() == false || isGraphSelected == false || mCaptureProfile.isNull() == true ||
         mProjectGraph.isNull() == true || isRasterRendering() == true)
     {
@@ -879,7 +907,7 @@ bool ReferenceCaptureWindow::isAwaitingCaptureProfile() const noexcept
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     const bool isGraphSelected =
-        isGraphSource() == true || (mIsComparisonAvailable == true && mCompare->isChecked() == true);
+        mComparisonPanel->IsConfigured() == true ? isPairedComparisonConfigured() : isGraphSource();
     RenderGraphCaptureTarget library;
     if (getLibraryTarget(library) == true)
     {
@@ -897,7 +925,7 @@ QString ReferenceCaptureWindow::describeCaptureProfile() const
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     const bool isGraphSelected =
-        isGraphSource() == true || (mIsComparisonAvailable == true && mCompare->isChecked() == true);
+        mComparisonPanel->IsConfigured() == true ? isPairedComparisonConfigured() : isGraphSource();
     RenderGraphCaptureTarget library;
     if (isGraphSelected == true && getLibraryTarget(library) == true && mLibraryCapture.isNull() == false)
     {
@@ -987,11 +1015,11 @@ void ReferenceCaptureWindow::updateComparisonAvailability()
     {
         mSource->setCurrentIndex(CAPTURE_SOURCE_REFERENCE_INDEX);
     }
-    mCompare->setToolTip(
-        isAvailable == true
-            ? QStringLiteral("Also render the viewport's project render graph, with its output and Force raster "
-                             "choice, at the same camera and extent, and report raster-minus-reference error.")
-            : QStringLiteral("Comparison needs the native editor's project render graph viewport."));
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mCompareWith->setToolTip(isAvailable == true
+                                 ? QStringLiteral("Compare graph outputs against one shared baseline.")
+                                 : QStringLiteral("Open a World with a project render graph to compare outputs."));
+#endif
     updateControls();
 }
 
@@ -1141,7 +1169,7 @@ void ReferenceCaptureWindow::openTimeLapse()
         mTimeLapse->activateWindow();
         return;
     }
-    if (mServiceTimer.isActive() == true || mGraphComparison.isNull() == false)
+    if (mServiceTimer.isActive() == true || mComparisonPanel->IsRunning() == true)
     {
         return;
     }
@@ -1283,7 +1311,7 @@ bool ReferenceCaptureWindow::startGraphSource()
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 bool ReferenceCaptureWindow::canStartPowerCapture(QString& outError)
 {
-    if (mServiceTimer.isActive() == true || mGraphComparison.isNull() == false || mTimeLapse.isNull() == false)
+    if (mServiceTimer.isActive() == true || mComparisonPanel->IsRunning() == true || mTimeLapse.isNull() == false)
     {
         outError = QStringLiteral("Finish or stop the capture already running, then capture this input.");
         return false;
@@ -1558,9 +1586,17 @@ bool ReferenceCaptureWindow::StartCapture()
     {
         return false;
     }
+    if (mComparisonPanel->IsRunning() == true || mTimeLapse.isNull() == false || mServiceTimer.isActive() == true)
+    {
+        return false;
+    }
     mPowerCapturePair.Reset();
+    if (mComparisonPanel->IsConfigured() == true)
+    {
+        return isPairedComparisonConfigured() == true ? startCapture(true) : startGraphComparison();
+    }
 #endif
-    return startCapture(true);
+    return startCapture(false);
 }
 
 void ReferenceCaptureWindow::resetCaptureResult()
@@ -1574,6 +1610,10 @@ void ReferenceCaptureWindow::resetCaptureResult()
     mDifferenceImage = {};
     mHasComparison = false;
     mComparisonError.clear();
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mHasBatchComparisonResult = false;
+    mResultLayout->setCurrentWidget(mImageView);
+#endif
     showImages();
 }
 
@@ -1591,7 +1631,7 @@ ViewportReferenceSettings ReferenceCaptureWindow::getReferenceSettings() const
 bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    if (mGraphComparison.isNull() == false || mTimeLapse.isNull() == false)
+    if (mComparisonPanel->IsRunning() == true || mTimeLapse.isNull() == false)
     {
         return false;
     }
@@ -1606,7 +1646,9 @@ bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
         updateStatus();
         return false;
     }
-    mIsCapturingGraph = isGraphSource();
+    mIsCapturingGraph = shouldCompare == false && isGraphSource();
+    mImageView->setAccessibleName(mIsCapturingGraph == true ? QStringLiteral("Render graph image")
+                                                            : QStringLiteral("Reference image"));
     // Every image of this capture is displayed as the viewport output was when it started.
     renderer::ViewDescription exposureView;
     prepareCaptureView(exposureView);
@@ -1623,7 +1665,7 @@ bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
     ViewportReferenceSettings settings = getReferenceSettings();
     const QSize requestedExtent = ComputeReferenceExtent(mPreview->GetDrawableSize(), settings.LongSide);
     QSize extent = requestedExtent;
-    mIsComparing = shouldCompare == true && mIsComparisonAvailable == true && mCompare->isChecked() == true;
+    mIsComparing = shouldCompare == true && mIsComparisonAvailable == true;
     // The comparison side fixes the extent first: a graph may render at a scaled resolution, and the
     // reference must cover exactly the pixels it is compared with. A converged graph capture is preferred;
     // an output it cannot capture (raster, no Accumulate, Force raster) falls back to one raster frame.
@@ -1668,6 +1710,13 @@ bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
         updateStatus();
         return false;
     }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mIsComparing == true)
+    {
+        mComparisonPanel->SetPairedImages({}, {}, {});
+        mResultLayout->setCurrentWidget(mComparisonPanel->GetResultView());
+    }
+#endif
     mMessage = QStringLiteral("%1 × %2, %3 requested samples/pixel, depth %4, %5%6.")
                    .arg(extent.width())
                    .arg(extent.height())
@@ -1701,6 +1750,13 @@ bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
 
 void ReferenceCaptureWindow::StopCapture()
 {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mComparisonPanel->IsRunning() == true)
+    {
+        mComparisonPanel->Stop();
+        return;
+    }
+#endif
     if (mCapture.GetPhase() == ViewportReferencePhase::Idle && isRasterRendering() == false)
     {
         return;
@@ -1998,55 +2054,81 @@ void ReferenceCaptureWindow::updateComparison()
 void ReferenceCaptureWindow::showImages()
 {
     mImageView->SetImage(mImage);
-    mRasterView->SetImage(mRasterImage);
-    mDifferenceView->SetImage(mDifferenceImage);
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mIsComparing == true)
+    {
+        mComparisonPanel->SetPairedImages(mImage, mRasterImage, mDifferenceImage);
+    }
+#endif
 }
 
 void ReferenceCaptureWindow::updateControls()
 {
     const ViewportReferencePhase phase = mCapture.GetPhase();
-    const bool isRunning = phase == ViewportReferencePhase::Preparing || phase == ViewportReferencePhase::Tracing ||
-                           isRasterRendering() == true;
-    graphics::renderer::ReferenceCaptureInfo info;
-    bool hasSamples = mCapture.GetInfo(info) == true;
+    bool isRunning = phase == ViewportReferencePhase::Preparing || phase == ViewportReferencePhase::Tracing ||
+                     isRasterRendering() == true;
+    bool isComparisonConfigured = false;
+    bool hasFileBaseline = false;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    hasSamples = mIsCapturingGraph == true
-                     ? mGraphCapture.IsRunning() == false && mGraphCapture.GetPixels().IsEmpty() == false
-                     : hasSamples;
+    isRunning = isRunning == true || mComparisonPanel->IsRunning() == true;
+    isComparisonConfigured = mComparisonPanel->IsConfigured();
+    hasFileBaseline = mComparisonPanel->HasFileBaseline();
 #endif
-    const bool isReference = isGraphSource() == false;
-    // The Render graph source explains a route it cannot capture before the click rather than after it.
+    graphics::renderer::ReferenceCaptureInfo info;
+    bool canSaveCapture = mCapture.GetInfo(info) == true;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    canSaveCapture = mIsCapturingGraph == true
+                         ? mGraphCapture.IsRunning() == false && mGraphCapture.GetPixels().IsEmpty() == false
+                         : canSaveCapture;
+#endif
+    const bool isGraphSelected = isComparisonConfigured == false && isGraphSource() == true;
+    const bool isReference = isGraphSelected == false && hasFileBaseline == false;
     const bool canCaptureGraph = mGraphCaptureProblem.isEmpty() == true;
-    mCaptureButton->setEnabled(isRunning == false && isAwaitingCaptureProfile() == false &&
-                               (isReference == true || canCaptureGraph == true));
-    mGraphProblem->setVisible(isReference == false && canCaptureGraph == false);
-    mStopButton->setEnabled(isRunning == true);
-    mSaveButton->setEnabled(hasSamples == true);
+    const bool canCaptureSource =
+        isComparisonConfigured == true ? mIsComparisonAvailable : isGraphSelected == false || canCaptureGraph == true;
+    mCaptureButton->setEnabled(isRunning == false && isAwaitingCaptureProfile() == false && canCaptureSource == true);
+    mSettingsForm->setRowVisible(mSource, isComparisonConfigured == false);
+    mSettingsForm->setRowVisible(mGraphTarget, isGraphSelected);
+    mSettingsForm->setRowVisible(mGraph, isGraphSelected);
+    mSettingsForm->setRowVisible(mGraphProblem, isGraphSelected == true && canCaptureGraph == false);
+    mSettingsForm->setRowVisible(mLongSide, hasFileBaseline == false);
+    mSettingsForm->setRowVisible(mSamplePreset, isReference);
+    mSettingsForm->setRowVisible(mSamplePresetDescription, isReference);
+    mSettingsForm->setRowVisible(mSamples, isReference);
+    mSettingsForm->setRowVisible(mMaxDepth, isReference);
+    mSettingsForm->setRowVisible(mTraversal, isReference);
+    mSettingsForm->setRowVisible(mCenterRays, isReference);
+    mSettingsForm->setRowVisible(mGraphSamples, isGraphSelected);
+    mStopButton->setEnabled(isRunning);
     mSource->setEnabled(isRunning == false);
+    mGraphTarget->setEnabled(isRunning == false);
     mLongSide->setEnabled(isRunning == false);
     mSamples->setEnabled(isRunning == false);
     mSamplePreset->setEnabled(isRunning == false);
     mGraphSamples->setEnabled(isRunning == false);
-    // Depth, traversal, centre rays and comparison describe the RT1 reference; a graph capture runs the graph as
-    // authored.
     mMaxDepth->setEnabled(isRunning == false && isReference == true);
     mTraversal->setEnabled(isRunning == false && isReference == true);
     mCenterRays->setEnabled(isRunning == false && isReference == true);
-    mCompare->setEnabled(isRunning == false && isReference == true && mIsComparisonAvailable == true);
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    const bool hasOtherCapture = mGraphComparison.isNull() == false || mTimeLapse.isNull() == false;
-    mCompareGraphsOrNull->setEnabled(isRunning == false && mIsComparisonAvailable == true && hasOtherCapture == false);
+    mCompareWith->setVisible(isComparisonConfigured == false);
+    mCompareWith->setEnabled(isRunning == false && mIsComparisonAvailable == true && mTimeLapse.isNull() == true);
+    mComparisonPanel->setEnabled(isRunning == false && mTimeLapse.isNull() == true);
     if (mTimeLapseButtonOrNull != nullptr)
     {
-        mTimeLapseButtonOrNull->setEnabled(isRunning == false && mGraphComparison.isNull() == true &&
-                                           isAwaitingCaptureProfile() == false &&
-                                           (isReference == true || canCaptureGraph == true));
+        mTimeLapseButtonOrNull->setVisible(isComparisonConfigured == false);
+        mTimeLapseButtonOrNull->setEnabled(isRunning == false && isAwaitingCaptureProfile() == false &&
+                                           canCaptureSource == true);
     }
-    if (hasOtherCapture == true)
+    if (mTimeLapse.isNull() == false)
     {
         mCaptureButton->setEnabled(false);
     }
+    if (mHasBatchComparisonResult == true)
+    {
+        canSaveCapture = mComparisonPanel->CanSave();
+    }
 #endif
+    mSaveButton->setEnabled(canSaveCapture);
     updateProgress(isRunning);
 }
 
@@ -2195,6 +2277,25 @@ void ReferenceCaptureWindow::updateStatus()
 
 void ReferenceCaptureWindow::saveWithDialog()
 {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mHasBatchComparisonResult == true)
+    {
+        const QString parent = QFileDialog::getExistingDirectory(this, QStringLiteral("Save comparison results in"));
+        if (parent.isEmpty() == false)
+        {
+            QString directory;
+            QString error;
+            const bool hasSaved = mComparisonPanel->Save(parent, directory, error);
+            mMessage = hasSaved == true
+                           ? QStringLiteral(
+                                 "Saved comparison to %1. Open its comparison.json from Tools → Open saved comparison.")
+                                 .arg(QDir::toNativeSeparators(directory))
+                           : error;
+            updateStatus();
+        }
+        return;
+    }
+#endif
     const QString path = mIsCapturingGraph == true
                              ? QFileDialog::getSaveFileName(this,
                                                             QStringLiteral("Save render graph capture"),

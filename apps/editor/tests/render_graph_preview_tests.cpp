@@ -10,6 +10,7 @@
 #include "internal/builtin_world.h"
 #include "internal/controller.h"
 #include "internal/error_list.h"
+#include "internal/graph_comparison_panel.h"
 #include "internal/graph_comparison_run.h"
 #include "internal/graph_display_frames.h"
 #include "internal/level_workspace.h"
@@ -45,6 +46,7 @@
 #include "orbital_atmosphere_probes.hpp"
 #include "renderer_composite.h"
 #include "scene_fixture.h"
+#include "viewport_fixture.h"
 
 #include <ludus/foundation/base/types.h>
 
@@ -117,6 +119,7 @@
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QSignalSpy>
+#include <QSpinBox>
 #include <QStandardItemModel>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -4147,13 +4150,13 @@ TEST_CASE("RT1 failure unlocks the window before its raster comparison finishes"
     graphOrNull->SetForceRaster(true);
     ReferenceCaptureWindow window(&preview);
     window.SetProjectGraph(&workspace);
-    QCheckBox* compareOrNull = window.findChild<QCheckBox*>(QStringLiteral("referenceCompare"));
+    QPushButton* compareOrNull = window.findChild<QPushButton*>(QStringLiteral("referenceCompareWith"));
     QPushButton* captureOrNull = window.findChild<QPushButton*>(QStringLiteral("referenceCapture"));
     QPushButton* stopOrNull = window.findChild<QPushButton*>(QStringLiteral("referenceStop"));
     REQUIRE(compareOrNull != nullptr);
     REQUIRE(captureOrNull != nullptr);
     REQUIRE(stopOrNull != nullptr);
-    compareOrNull->setChecked(true);
+    compareOrNull->click();
     QSignalSpy finished(&window, &ReferenceCaptureWindow::CaptureFinished);
     const bool hasStarted = window.StartCapture();
     INFO(window.GetStatusText().toStdString());
@@ -4170,7 +4173,7 @@ TEST_CASE("RT1 failure unlocks the window before its raster comparison finishes"
     CHECK(comparisonOrNull->text().contains(QStringLiteral("before the comparison finished")) == true);
     CHECK(captureOrNull->isEnabled() == true);
     CHECK(stopOrNull->isEnabled() == false);
-    CHECK(compareOrNull->isEnabled() == true);
+    CHECK(window.findChild<QWidget*>(QStringLiteral("graphComparisonPanel"))->isEnabled() == true);
     CHECK(preview.HasActiveGpuCapture() == false);
 }
 
@@ -4264,17 +4267,21 @@ TEST_CASE("Reference capture window offers the render graph source once the view
     // The open window followed the viewport without SetProjectGraph being called again.
     CHECK(sources->item(CAPTURE_SOURCE_GRAPH_INDEX)->isEnabled() == true);
     CHECK(window.GetGraphText() == QStringLiteral("Engine default renderer · Final output"));
-    QPushButton* compareGraphsOrNull = window.findChild<QPushButton*>(QStringLiteral("referenceCompareGraphs"));
-    REQUIRE(compareGraphsOrNull != nullptr);
-    CHECK(compareGraphsOrNull->isEnabled() == true);
-    compareGraphsOrNull->click();
-    QWidget* comparisonWindowOrNull = window.findChild<QWidget*>(QStringLiteral("graphComparisonWindow"));
-    REQUIRE(comparisonWindowOrNull != nullptr);
-    QComboBox* traversalOrNull =
-        comparisonWindowOrNull->findChild<QComboBox*>(QStringLiteral("graphComparisonReferenceTraversal"));
-    REQUIRE(traversalOrNull != nullptr);
-    CHECK(traversalOrNull->isEnabled() == true);
-    const QStandardItemModel* traversalsOrNull = qobject_cast<const QStandardItemModel*>(traversalOrNull->model());
+    QPushButton* compareOrNull = window.findChild<QPushButton*>(QStringLiteral("referenceCompareWith"));
+    QPushButton* captureOrNull = window.findChild<QPushButton*>(QStringLiteral("referenceCapture"));
+    GraphComparisonPanel* panelOrNull = window.findChild<GraphComparisonPanel*>(QStringLiteral("graphComparisonPanel"));
+    REQUIRE(compareOrNull != nullptr);
+    REQUIRE(captureOrNull != nullptr);
+    REQUIRE(panelOrNull != nullptr);
+    window.show();
+    CHECK(compareOrNull->isEnabled() == true);
+    CHECK(compareOrNull->property("visualRole").toString() == QStringLiteral("ghost"));
+    CHECK(panelOrNull->isHidden() == true);
+    CHECK(window.findChildren<QPushButton*>(QStringLiteral("referenceCapture")).size() == 1);
+    CHECK(captureOrNull->text() == QStringLiteral("Capture"));
+    source->setCurrentIndex(CAPTURE_SOURCE_REFERENCE_INDEX);
+    const QStandardItemModel* traversalsOrNull =
+        qobject_cast<const QStandardItemModel*>(referenceTraversalOrNull->model());
     REQUIRE(traversalsOrNull != nullptr);
     constexpr int32 COMPUTE_INDEX = static_cast<int32>(renderer::ReferenceTraversal::GpuCompute);
     rhi::ComputeCapabilities capabilities;
@@ -4283,29 +4290,66 @@ TEST_CASE("Reference capture window offers the render graph source once the view
     REQUIRE(traversalsOrNull->item(COMPUTE_INDEX) != nullptr);
     CHECK(traversalsOrNull->item(COMPUTE_INDEX)->isEnabled() == hasCompute);
     const QString defaultTraversal = hasCompute == true ? QStringLiteral("GPU compute") : QStringLiteral("CPU oracle");
-    CHECK(traversalOrNull->currentText() == defaultTraversal);
     CHECK(referenceTraversalOrNull->currentText() == defaultTraversal);
-    comparisonWindowOrNull->close();
-    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-
     if (hasCompute == true)
     {
         QTest::keyClick(referenceTraversalOrNull, Qt::Key_Up);
         REQUIRE(referenceTraversalOrNull->currentText() == QStringLiteral("CPU oracle"));
-        compareGraphsOrNull->click();
-        comparisonWindowOrNull = window.findChild<QWidget*>(QStringLiteral("graphComparisonWindow"));
-        REQUIRE(comparisonWindowOrNull != nullptr);
-        traversalOrNull =
-            comparisonWindowOrNull->findChild<QComboBox*>(QStringLiteral("graphComparisonReferenceTraversal"));
-        REQUIRE(traversalOrNull != nullptr);
-        CHECK(traversalOrNull->currentText() == QStringLiteral("CPU oracle"));
-        comparisonWindowOrNull->close();
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
+    // The demo World above exercises graph publication. Use the authored-lighting fixture for RT1.
+    RenderScene litScene;
+    tests::MakeLitScene(project.filePath(QStringLiteral("lit-capture-fixture")), litScene);
+    REQUIRE(world.GetRenderPreview().SetScene(litScene) == true);
+    QSpinBox* longSideOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceLongSide"));
+    QSpinBox* samplesOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceSamples"));
+    REQUIRE(longSideOrNull != nullptr);
+    REQUIRE(samplesOrNull != nullptr);
+    constexpr int32 TEST_EXTENT = 64;
+    longSideOrNull->setValue(TEST_EXTENT);
+    samplesOrNull->setValue(1);
+    QCoreApplication::processEvents();
+    QSignalSpy finished(&window, &ReferenceCaptureWindow::CaptureFinished);
+    QSignalSpy clicked(captureOrNull, &QPushButton::clicked);
+    REQUIRE(captureOrNull->isEnabled() == true);
+    QTest::mouseClick(captureOrNull, Qt::LeftButton);
+    REQUIRE(clicked.size() == 1);
+    INFO(window.GetStatusText().toStdString());
+    REQUIRE(world.GetRenderPreview().HasActiveGpuCapture() == true);
+    REQUIRE(finished.wait(TIMEOUT_MILLISECONDS) == true);
+    INFO(window.GetStatusText().toStdString());
+    CHECK(window.GetCapture().GetPhase() == ViewportReferencePhase::Complete);
+    CHECK(window.GetImage().isNull() == false);
+    CHECK(window.HasComparison() == false);
+    CHECK(window.GetGraphCapture().GetPhase() == renderer::RenderGraphCapturePhase::Idle);
+    CHECK(window.GetRasterImage().isNull() == true);
+    CHECK(window.GetDifferenceImage().isNull() == true);
+    CHECK(finished.size() == 1);
+
+    QTest::mouseClick(compareOrNull, Qt::LeftButton);
+    CHECK(panelOrNull->isVisibleTo(&window) == true);
+    CHECK(panelOrNull->isWindow() == false);
+    CHECK(compareOrNull->isHidden() == true);
+    CHECK(referenceTraversalOrNull->currentText() == QStringLiteral("CPU oracle"));
+    CHECK(world.GetRenderPreview().HasActiveGpuCapture() == false);
+    QPushButton* addOrNull = panelOrNull->findChild<QPushButton*>(QStringLiteral("graphComparisonAddOutput"));
+    REQUIRE(addOrNull != nullptr);
+    addOrNull->click();
+    const QList<QPushButton*> remove =
+        panelOrNull->findChildren<QPushButton*>(QStringLiteral("graphComparisonRemoveOutput"));
+    REQUIRE(remove.size() == 2);
+    for (QPushButton* button : remove)
+    {
+        button->click();
+    }
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(panelOrNull->isHidden() == true);
+    CHECK(compareOrNull->isHidden() == false);
+    CHECK(source->currentIndex() == CAPTURE_SOURCE_REFERENCE_INDEX);
+    CHECK(window.GetImage().isNull() == false);
+    CHECK(captureOrNull->isEnabled() == true);
 
     // Two routes share one externally supplied baseline. Move the live camera after Start:
     // both private producers must still render the same frozen view.
-    constexpr int32 TEST_EXTENT = 64;
     QImage baseline(TEST_EXTENT, TEST_EXTENT, QImage::Format_RGB32);
     baseline.fill(Qt::black);
     GraphComparisonCandidate viewportCandidate;
@@ -4355,6 +4399,41 @@ TEST_CASE("Reference capture window offers the render graph source once the view
     const QImage second(QDir(results.path()).filePath(secondName));
     REQUIRE(first.isNull() == false);
     CHECK(first == second);
+
+    // The inline draft uses the same Capture action and can be saved after the run.
+    compareOrNull->click();
+    addOrNull->click();
+    const QList<QComboBox*> outputs = panelOrNull->findChildren<QComboBox*>(QStringLiteral("graphComparisonTarget"));
+    REQUIRE(outputs.size() == 2);
+    for (QComboBox* output : outputs)
+    {
+        output->setCurrentIndex(CAPTURE_GRAPH_VIEWPORT_INDEX);
+    }
+    finished.clear();
+    REQUIRE(captureOrNull->isEnabled() == true);
+    captureOrNull->click();
+    REQUIRE(panelOrNull->IsRunning() == true);
+    CHECK(panelOrNull->CanSave() == false);
+    REQUIRE(finished.wait(TIMEOUT_MILLISECONDS) == true);
+    INFO(window.GetStatusText().toStdString());
+    CHECK(panelOrNull->GetResultView()->isVisibleTo(&window) == true);
+    REQUIRE(panelOrNull->CanSave() == true);
+    QString savedDirectory;
+    REQUIRE(panelOrNull->Save(results.path(), savedDirectory, error) == true);
+    QFile savedManifest(QDir(savedDirectory).filePath(QStringLiteral("comparison.json")));
+    REQUIRE(savedManifest.open(QIODevice::ReadOnly) == true);
+    const QJsonArray savedRows =
+        QJsonDocument::fromJson(savedManifest.readAll()).object().value(QStringLiteral("results")).toArray();
+    REQUIRE(savedRows.size() == 2);
+    for (const QJsonValueConstRef value : savedRows)
+    {
+        const QJsonObject row = value.toObject();
+        INFO(QJsonDocument(row).toJson().toStdString());
+        CHECK(row.value(QStringLiteral("state")).toString() == QStringLiteral("complete"));
+        const QString difference = row.value(QStringLiteral("difference")).toString();
+        CHECK(difference.isEmpty() == false);
+        CHECK(QFileInfo::exists(QDir(savedDirectory).filePath(difference)) == true);
+    }
     world.StopPreview();
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();

@@ -7,6 +7,7 @@
 #    include "internal/world_power_budget.h"
 #    include <ludus/content/render_graph_format/capture.h>
 #endif
+#include "internal/captured_image_view.h"
 #include "internal/level_workspace.h"
 #include "internal/light_switches.h"
 #include "internal/material_inspection.h"
@@ -2358,7 +2359,6 @@ TEST_CASE("Reference capture window offers the render graph source only with a p
     CHECK(depth->isEnabled() == false);
     CHECK(centerRays->isEnabled() == false);
     CHECK(window.findChild<QComboBox*>(QStringLiteral("referenceTraversal"))->isEnabled() == false);
-    CHECK(window.findChild<QCheckBox*>(QStringLiteral("referenceCompare"))->isEnabled() == false);
 }
 
 TEST_CASE("RT1 sample presets edit only the next reference target", "[editor][reference-capture]")
@@ -2552,7 +2552,7 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
     ReferenceCaptureWindow window(nullptr);
     ApplyWorkspaceStyle(&window);
     QScrollArea* settings = window.findChild<QScrollArea*>(QStringLiteral("referenceSettingsScroll"));
-    QWidget* images = window.findChild<QTabWidget*>(QStringLiteral("referenceImages"));
+    QWidget* images = window.findChild<CapturedImageView*>(QStringLiteral("referenceImage"));
     QLabel* graph = window.findChild<QLabel*>(QStringLiteral("referenceGraph"));
     QComboBox* graphTarget = window.findChild<QComboBox*>(QStringLiteral("referenceGraphTarget"));
     QLabel* status = window.findChild<QLabel*>(QStringLiteral("referenceStatus"));
@@ -2569,6 +2569,7 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
     // Nothing has run, so an empty bar would only take room.
     CHECK(progress->isHidden() == true);
     // Without a project graph the line stays short and the tooltip says why.
+    CHECK(graphTarget->isHidden() == true);
     CHECK(window.GetGraphText() == QStringLiteral("None. RT1 reference only"));
     CHECK(graph->toolTip().startsWith(QStringLiteral("This viewport has no project render graph")) == true);
 
@@ -2598,8 +2599,9 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
         CHECK(preview.right() < window.width());
         CHECK(preview.bottom() < window.height());
         CHECK(column.top() == preview.top());
-        // The summary is one line under the Graph choice, never wrapped to push the form down.
-        CHECK(graph->height() < 2 * graph->fontMetrics().lineSpacing());
+        CHECK(capture->visibleRegion().contains(capture->rect().center()) == true);
+        // RT1 exposes only its own source controls.
+        CHECK(graph->isHidden() == true);
         // Every field and label sits whole inside the column; the form's labels share one leading edge.
         QWidget* content = settings->widget();
         REQUIRE(content != nullptr);
@@ -2708,18 +2710,17 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
 #endif
 }
 
-TEST_CASE("Reference capture window names the compared image after the render graph, not raster",
-          "[editor][reference-capture]")
+TEST_CASE("Reference capture exposes one preview for a single image", "[editor][reference-capture]")
 {
     ReferenceCaptureWindow window(nullptr);
-    QTabWidget* images = window.findChild<QTabWidget*>(QStringLiteral("referenceImages"));
-    REQUIRE(images != nullptr);
-    REQUIRE(images->count() == 3);
-    // The viewport may draw any render graph, including an accumulating ray-traced one.
-    CHECK(images->tabText(0) == QStringLiteral("Reference"));
-    CHECK(images->tabText(1) == QStringLiteral("Render graph"));
-    CHECK(images->tabText(2) == QStringLiteral("Difference"));
-    CHECK(images->widget(1)->accessibleName() == QStringLiteral("Render graph image"));
+    CapturedImageView* imageOrNull = window.findChild<CapturedImageView*>(QStringLiteral("referenceImage"));
+    REQUIRE(imageOrNull != nullptr);
+    CHECK(imageOrNull->accessibleName() == QStringLiteral("Reference image"));
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    QWidget* comparisonOrNull = window.findChild<QWidget*>(QStringLiteral("graphComparisonResults"));
+    REQUIRE(comparisonOrNull != nullptr);
+    CHECK(comparisonOrNull->isHidden() == true);
+#endif
 }
 
 namespace ludus::editor::tests
@@ -2884,7 +2885,7 @@ TEST_CASE("Supplied World completes reference capture with all reference modes",
         QSpinBox* samplesOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceSamples"));
         QSpinBox* depthOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceMaxDepth"));
         QComboBox* traversalOrNull = window.findChild<QComboBox*>(QStringLiteral("referenceTraversal"));
-        QCheckBox* compareOrNull = window.findChild<QCheckBox*>(QStringLiteral("referenceCompare"));
+        QPushButton* compareOrNull = window.findChild<QPushButton*>(QStringLiteral("referenceCompareWith"));
         REQUIRE(longSideOrNull != nullptr);
         REQUIRE(samplesOrNull != nullptr);
         REQUIRE(depthOrNull != nullptr);
@@ -2900,7 +2901,7 @@ TEST_CASE("Supplied World completes reference capture with all reference modes",
         REQUIRE(traversalIndex < traversalOrNull->count());
         SelectTraversal(window, static_cast<renderer::ReferenceTraversal>(traversalIndex));
         REQUIRE(compareOrNull->isEnabled() == true);
-        compareOrNull->setChecked(true);
+        compareOrNull->click();
         QSignalSpy finished(&window, &ReferenceCaptureWindow::CaptureFinished);
         REQUIRE(window.StartCapture() == true);
         const bool hasFinished = finished.wait(static_cast<int32>(SUPPLIED_CAPTURE_TIMEOUT_MILLISECONDS));

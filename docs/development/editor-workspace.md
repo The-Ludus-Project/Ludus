@@ -3633,7 +3633,9 @@ camera. Its **Source** is **RT1 reference** by default, which
 path-traces the camera with the renderer's RT1 progressive reference integrator.
 Use the result as ground truth for the raster image. Set the image's long side
 (the short side follows the viewport's aspect), the maximum scattering depth and
-the traversal. Then choose a **Sample preset** and select **Capture viewport**.
+the traversal. Choose a **Sample preset** and select **Capture** to render one
+image. Select **Render graph** as the source to capture one graph output. Use
+**Compare with…** to add a comparison to the same capture.
 
 - **Quick inspection** is the default at 16 samples per pixel. Use it to check
   broad lighting and material changes with a shorter wait.
@@ -3646,9 +3648,10 @@ the traversal. Then choose a **Sample preset** and select **Capture viewport**.
 only the next RT1 sample target. The **Render graph** source has its own sample
 control. See [Capture the render graph](#capture-the-render-graph).
 
-The settings, the capture buttons, progress and status sit in one column at the
-window's leading edge; the Reference, Render graph and Difference images take the
-rest. A short window scrolls the column. The graph summary under **Graph** is one
+The settings, progress and status sit in one column at the window's leading
+edge. The image preview takes the rest. A short window scrolls the settings and
+keeps **Capture**, **Stop** and **Save…** visible underneath. The graph summary
+under **Graph** is one
 line, and its tooltip has the full text. The progress bar stays hidden until a
 capture runs. It moves without showing a fraction while the scene is prepared,
 then fills as samples per pixel arrive.
@@ -3768,7 +3771,7 @@ graph: the viewport keeps drawing its fast output. The window builds a separate
 capture package for that output from the viewport's current generation, the same
 saved sources the viewport draws, with a generated root that feeds the library its
 scene, camera and colour target and routes the chosen output through Accumulate
-and ToneMap. **Capture viewport** waits while it builds, and the status line says
+and ToneMap. **Capture** waits while it builds, and the status line says
 so. The first build of a generation compiles the package's shaders; later captures
 of that generation reuse it. The package lives under
 `out/render-graph/<graph>/library-captures/`, and the viewport's own package is
@@ -3787,7 +3790,7 @@ Accumulate's own 32-bit mean and per-pixel sample counts, not the displayed or
 - **Force raster** draws the engine's default raster graph.
 
 The window explains which applies before you capture. Under **Graph** it says
-why the selected output cannot be captured, and **Capture viewport** stays
+why the selected output cannot be captured, and **Capture** stays
 disabled for the **Render graph** source until you change the configuration or
 output in the viewport toolbar, or turn **Force raster** off. The check uses the
 graph the viewport has finished loading, so it says nothing while a configuration
@@ -3800,7 +3803,7 @@ When the graph declares a larger
 (`capture_visibility_queries`), the capture uses the graph's capture profile. The
 window builds it while it is open with **Render graph** or a comparison selected,
 from the drawing generation's saved sources, and reuses it until the graph is
-rebuilt. **Capture viewport** waits while it builds, and the status line says
+rebuilt. **Capture** waits while it builds, and the status line says
 which package the capture uses. Without saved sources, as for the engine's
 prebuilt default, the capture uses the viewport's runtime package.
 
@@ -3902,9 +3905,15 @@ displayed total uses Rec. 709 weighting.
 
 #### Compare with the viewport's render graph
 
-In the native editor, **Compare with the render graph** is on by default. Each
-capture then also renders the World viewport's current render graph: the same package, raster fallback, output target and **Force raster**
-choice the viewport shows. It uses a private producer on the same device, with
+In the native editor, select **Compare with…** to expand **Baseline** and
+**Graph outputs** in Capture images. The comparison starts with an RT1 baseline
+and one graph output. If you selected a graph output for a single capture, it
+becomes the first output. Remove the last output to return to single capture.
+
+With an RT1 baseline, the viewport output and automatic graph settings, select
+**Capture** to render the reference and compare it with the World viewport's
+current graph. This uses the viewport's package, raster fallback, output target
+and **Force raster** choice. It uses a private producer on the same device, with
 the same frozen camera. When the output can be
 [captured](#capture-the-render-graph), the graph side runs to the same samples per
 pixel as the reference and is compared in linear space, and **Save…** also writes
@@ -3917,8 +3926,9 @@ uses. It is not the built-in Lit renderer. The editor's default graph draws
 flat colours, so compare a project graph to measure lighting. The browser editor
 has no project graph viewport and offers only the reference.
 
-The window shows the **Reference**, **Render graph** and **Difference** images,
-and a summary that updates as samples accumulate. **Render graph** is the
+The preview shows the baseline and graph output in **Side by side**, and
+**Difference** shows the signed error. The summary updates as samples
+accumulate. The graph image is the
 viewport's graph output at the reference camera, whichever graph that is: a
 converged capture of an accumulating graph, or one frame of a raster graph. The
 summary says which. The render graph side uses the viewport's exposure, but not
@@ -3963,35 +3973,36 @@ claim that Monte Carlo noise has converged.
 
 #### Compare several render graphs
 
-In the native **Reference capture** window, choose **Compare graphs…**.
-Add candidate rows for the viewport output, saved root configurations and
-their colour exports, or saved library configuration outputs. Build and preview
+In **Capture images**, expand **Compare with…** and choose **Add graph output**
+for every additional output. Use the viewport output, saved root configurations
+and their colour exports, or saved library configuration outputs. Build and preview
 the saved graph first so its published generation contains those variants.
-The active viewport row uses its current output and renderer choice at the start
-of the run. For an ordinary raster output, choose **Display frame**. Accumulating
-ray outputs use **Accumulate**, which records the linear mean and exact counts.
-
-Set the graph defaults and use a row override where needed. The capture applies
+The viewport row uses its current output and renderer choice at the start of
+the run. **Automatic** chooses the capture mode for the viewport output.
+Open **Graph settings** to choose **Display frame** for a raster output that
+supports it or **Accumulate** for a ray output. **Accumulate** records the
+linear mean and exact counts. Set graph defaults and use a row override where
+needed. The capture applies
 the sample target to each accumulating graph and records any graph-authored
 warm-up separately. Expected bounces are recorded for matching authored variants.
 The shader controls the actual bounce limit, which is reported as unknown.
-RT1 uses its own sample, depth and traversal fields. **RT1 traversal** starts
-with the choice from Reference Capture. The default is **GPU compute** when
-available and **CPU oracle** otherwise. You can select any supported traversal.
-The results manifest records the traversal, and the pixel-sampling option comes
-from Reference Capture.
+RT1 uses the sample, depth, traversal and pixel-sampling settings in Capture
+images. The default traversal is **GPU compute** when available and **CPU
+oracle** otherwise. The results manifest records these settings.
 
-**Run and save…** freezes the current World and camera for the whole run,
-renders one baseline and then runs each candidate with a private producer. The
-selected row shows the baseline, candidate, signed difference and metrics side
-by side. A graph whose output extent differs from the frozen extent fails its
+**Capture** freezes the current World and camera for the whole run, renders one
+baseline and then runs each output with a private producer. Select an output in
+the preview to see it beside the baseline. **Difference** shows its signed
+error and the summary reports its metrics. A graph whose output extent differs from the frozen extent fails its
 row. Choose an export with view scale one to compare it at the same resolution.
-For a pre-rendered baseline, choose **Choose display baseline…**. Its dimensions
+For a pre-rendered baseline, choose **Choose display image…** under **Baseline**.
+Its dimensions
 set the capture extent and the comparison uses sRGB display values. For a saved
 linear baseline, use the offline command below.
 
-The new results folder contains the baseline, individual PNGs and linear
-captures when available, and `comparison.json` with the frozen scene and camera,
+After the run finishes or stops, select **Save…** and choose a location. The new
+results folder contains the baseline, individual PNGs and linear captures when
+available, and `comparison.json` with the frozen scene and camera,
 graph routes, actual sample evidence and metrics. Each render, difference and
 linear capture shares a filename stem with the row number, graph, configuration
 and output. For example, row 1 of SliceSampling's Default configuration can
@@ -4004,9 +4015,8 @@ diagnostic. **Stop** keeps completed rows and the last readable partial capture.
 
 #### Reopen a saved graph comparison
 
-Choose **Tools → Open saved comparison…** or use the **Open saved
-comparison…** button in **Compare graphs…**. Select the `comparison.json` from
-a Compare graphs results folder. Keep the manifest and its PNGs together.
+Choose **Tools → Open saved comparison…** and select the `comparison.json` from
+a saved comparison results folder. Keep the manifest and its PNGs together.
 The viewer keeps the shared baseline beside the scrollable series, with every
 candidate's render, saved difference, error metrics and status in run order.
 Failed and skipped rows remain visible. Choose **Open full image** to inspect an
@@ -4019,9 +4029,8 @@ or GPU device.
 #### Compare saved captures or image files
 
 Use `scripts/compare-render` to reopen a comparison or measure two images
-outside the editor. For a graph against RT1, choose the **Graph** in
-**Reference…**, select **RT1 reference** as the source, enable the comparison
-and use **Save…**. A graph with linear accumulation saves both
+outside the editor. To compare the viewport output against RT1, choose
+**Compare with…** in **Reference…**, then select **Capture** and **Save…**. A graph with linear accumulation saves both
 `<base>.luhdr` and `<base>.graph.lurgcap` from the same frozen camera.
 For display-only output, compare the saved reference PNG and
 `<base>.raster.png`, or use any two supported image files.

@@ -589,7 +589,7 @@ void GraphComparisonRun::finishRun(const QString& state, const QString& message)
         mPreview->EndGpuCapture();
         mPreview.clear();
     }
-    mStatus = QStringLiteral("%1 Results: %2").arg(message, QDir::toNativeSeparators(mDirectory));
+    mStatus = message;
     writeManifest(state);
     mScene = {};
 }
@@ -647,7 +647,9 @@ void GraphComparisonRun::writeManifest(const QString& state)
     };
     QSaveFile file(QDir(mDirectory).filePath(QStringLiteral("comparison.json")));
     const QByteArray bytes = QJsonDocument(manifest).toJson();
-    if (file.open(QIODevice::WriteOnly) == false || file.write(bytes) != bytes.size() || file.commit() == false)
+    mHasWrittenManifest =
+        file.open(QIODevice::WriteOnly) == true && file.write(bytes) == bytes.size() && file.commit() == true;
+    if (mHasWrittenManifest == false)
     {
         mStatus += QStringLiteral(" Could not write %1: %2. Choose a writable results folder.")
                        .arg(file.fileName(), file.errorString());
@@ -696,5 +698,10 @@ const QString& GraphComparisonRun::GetDirectory() const noexcept
 const QJsonArray& GraphComparisonRun::GetResults() const noexcept
 {
     return mResults;
+}
+
+bool GraphComparisonRun::HasWrittenManifest() const noexcept
+{
+    return mHasWrittenManifest;
 }
 } // namespace ludus::editor

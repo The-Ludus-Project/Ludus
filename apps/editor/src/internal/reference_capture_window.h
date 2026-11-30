@@ -22,17 +22,18 @@
 
 class QCheckBox;
 class QComboBox;
+class QFormLayout;
 class QLabel;
 class QProgressBar;
 class QPushButton;
 class QSpinBox;
-class QTabWidget;
+class QStackedLayout;
 
 namespace ludus::editor
 {
 class CapturedImageView;
 class CelestialTimeLapseWindow;
-class GraphComparisonWindow;
+class GraphComparisonPanel;
 class RenderGraphCaptureProfile;
 class RenderGraphLibraryCapture;
 class RenderGraphPreview;
@@ -105,9 +106,9 @@ public:
     /// capture profile of the current generation (RendererWorkspace::GetCaptureProfileOrNull), so a graph
     /// capture links the graph's capture budget; Capture waits while the profile builds.
     void SetProjectGraph(RendererWorkspace* workspaceOrNull);
-    /// Start a capture with the settings shown in the window. False reports why in the status.
+    /// Start a single capture or the configured inline comparison. False reports why in the status.
     bool StartCapture();
-    /// Cancel the running captures, keeping nothing.
+    /// Cancel a single capture or stop a multi-output comparison, preserving its completed results.
     void StopCapture();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     /// Start a single linear capture from the current World and Capture images settings.
@@ -238,14 +239,15 @@ private:
     /// Display transform of every image of the running or last capture, frozen when it started.
     ViewportDisplayTransform mDisplay{};
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    void openGraphComparison();
+    void expandGraphComparison();
+    [[nodiscard]] bool isPairedComparisonConfigured() const;
+    [[nodiscard]] bool startGraphComparison();
     void openTimeLapse();
     [[nodiscard]] bool
     resolveGraphSource(ViewportRasterSource& outSource, QString& outProfilePath, QString& outError) const;
     QPointer<CelestialTimeLapseWindow> mTimeLapse;
     QPushButton* mTimeLapseButtonOrNull = nullptr;
-    QPointer<GraphComparisonWindow> mGraphComparison;
-    QPushButton* mCompareGraphsOrNull = nullptr;
+    bool mHasBatchComparisonResult = false;
     QPointer<RendererWorkspace> mProjectWorkspace;
     QPointer<RenderGraphPreview> mProjectGraph;
     QPointer<RenderGraphCaptureProfile> mCaptureProfile;
@@ -296,23 +298,23 @@ private:
     QSpinBox* const mMaxDepth;
     QComboBox* const mTraversal;
     QCheckBox* const mCenterRays;
-    QCheckBox* const mCompare;
     QPushButton* const mCaptureButton;
     QPushButton* const mStopButton;
     QPushButton* const mSaveButton;
     QProgressBar* const mProgress;
     QLabel* const mStatus;
     QLabel* const mComparisonText;
-    QTabWidget* const mImages;
-    // Right-click copies or saves the full-resolution image of each tab.
+    // Right-click copies or saves the full-resolution image.
     CapturedImageView* const mImageView;
-    CapturedImageView* const mRasterView;
-    CapturedImageView* const mDifferenceView;
     QComboBox* const mSource;
     QLabel* const mGraph;
     QLabel* const mGraphProblem;
     QComboBox* const mGraphTarget;
+    QFormLayout* const mSettingsForm;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    GraphComparisonPanel* const mComparisonPanel;
+    QPushButton* const mCompareWith;
+    QStackedLayout* const mResultLayout;
     struct PowerCapturePair;
     foundation::UniquePtr<PowerCapturePair> mPowerCapturePair;
     [[nodiscard]] bool canStartPowerCapture(QString& outError);

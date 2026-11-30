@@ -605,7 +605,7 @@ submission: one `RenderGraph::Render`, one command buffer.
   or a comparison selected, and again when the viewport's generation changes.
   - It reads the generation identity from the runtime package, decoding it again
     only when the file changes.
-  - **Capture viewport** waits while the profile builds, so the frozen camera is
+  - **Capture** waits while the profile builds, so the frozen camera is
     the one current when the capture starts, not one from before a long compile.
   - `ViewportGraphCapture::Load` decodes the ready profile with
     `DecodeCaptureProfile` in place of the runtime package. The profile shares the
