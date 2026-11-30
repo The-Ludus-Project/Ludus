@@ -1280,6 +1280,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # 90 s limit; instrumented macOS runs grow with the same suite.
         set(code_editor_timeout 180)
     endif()
+    if(LUDUS_ENABLE_ASAN AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # LeakSanitizer cannot follow fontconfig's offset-encoded pattern elements (see the file).
+        list(APPEND editor_test_environment
+            "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan_suppressions.txt")
+    endif()
     set(content_editor_timeout 60)
     set(graph_configuration_timeout 180)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)

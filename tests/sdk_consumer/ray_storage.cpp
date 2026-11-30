@@ -173,9 +173,16 @@ int Run(std::string_view directory, std::string_view filename)
     camera.OrthographicCamera = true;
     renderer::SceneShaderInputs scene;
     renderer::RenderGraphReport report;
-    const Status updated =
-        activation
-            .Update({}, {}, {&camera, 1}, 1, renderer::RenderGraphCoveragePolicy::RejectIncomplete, report, &scene);
+    // The scene has no instances. Name the single-table overload: an empty {} also converts to the per-generation
+    // RenderGraphGenerationItems.
+    const BorrowedView<const renderer::RenderGraphItem> noItems{};
+    const Status updated = activation.Update({},
+                                             noItems,
+                                             {&camera, 1},
+                                             1,
+                                             renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                             report,
+                                             &scene);
     if (WaitUntilReady("publishing the scene", updated, [&] { return activation.Poll(); }) == false)
     {
         return 1;

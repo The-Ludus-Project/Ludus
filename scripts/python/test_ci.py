@@ -1606,9 +1606,12 @@ class MacosReferencePlanTests(unittest.TestCase):
                      ci_checks.load_plan(self.ROOT / "scripts/ci/macos_reference.py")}
         self.assertIn(f"--exclude-regex {self.PREFIX}", native["native-tests"].run)
         self.assertIn(f"--tests-regex {self.PREFIX}", reference["reference-tests"].run)
-        # Only a Metal compiler-service failure reruns, once, in a new process.
-        self.assertIn("scripts/python/ctest_rerun_compiler_failures.py", reference["reference-tests"].run)
-        self.assertIn('--junit "$RUNNER_TEMP/macos-reference-tests.xml"', reference["reference-tests"].run)
+        # Only a Metal compiler-service failure reruns, once, in a new process, in both jobs. The junit
+        # report keeps the path the timeout headroom check reads.
+        for check, junit in ((reference["reference-tests"], "macos-reference-tests.xml"),
+                             (native["native-tests"], "macos-native-tests.xml")):
+            self.assertIn("scripts/python/ctest_rerun_compiler_failures.py", check.run)
+            self.assertIn(f'--junit "$RUNNER_TEMP/{junit}"', check.run)
         self.assertEqual(list(reference)[0], "build")
         self.assertIn("--target ludus_renderer_render_tests", reference["build"].run)
         # Same configure as the native job, so both use one compiler cache.

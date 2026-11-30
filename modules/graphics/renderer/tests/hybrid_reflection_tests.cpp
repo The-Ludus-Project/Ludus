@@ -1222,7 +1222,11 @@ TEST_CASE("Hybrid reflections rebuild first hits of a camera far from the world 
     CheckGroundWithoutFailures(DISTANT_GROUND_OFFSET_WORLD);
 }
 
-TEST_CASE("RT2 raster fallback has no reflection of offscreen geometry", "[render-graph][gpu][hybrid-reflections]")
+// The float64 reflection oracle makes this the slowest [render-graph] case: 29 s of 39 s for all 38 on an Apple M5
+// (Debug), and with the other frame cases it overran the 180 s ASan deadline on lavapipe (batch 46429621684, ASan 1/4).
+// Tagged [reference-compute], it runs as a discovered reference case with its own deadline.
+TEST_CASE("RT2 raster fallback has no reflection of offscreen geometry",
+          "[render-graph][gpu][hybrid-reflections][reference-compute]")
 {
     // Vulkan can run the automatic fallback with native queries unrequested. Metal may still expose them,
     // so exercise the documented ForceRaster selection on that backend.
