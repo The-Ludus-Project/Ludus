@@ -3813,7 +3813,7 @@ neighbor path with balance MIS. The last column of an odd-width target
 uses fresh slicing. Edit the analytic fixture in
 `main_shaders/rough_pair_transport.slang` in the generated package.
 
-Use **Capture viewport** in the **Reference** window to read the linear estimate for either graph
+Use **Capture** in the **Reference** window to read the linear estimate for either graph
 configuration. The [CPU/GPU benchmark](benchmark-scenes.md#coupled-two-rough-reflection-sampler)
 shares the transport code. Its equal-time measurements use a workgroup
 cache. The authored graph uses two ordered passes and a graph Buffer, so
@@ -6118,7 +6118,7 @@ uses linear radiance. Accumulating already mapped colors is rejected.
 Choose the curve early using a representative view of the saved World. Make
 two saved graph configurations that differ only in the curve. Give both the
 same authored exposure, output and extent. In
-[Compare graphs…](editor-workspace.md#compare-several-render-graphs), add both
+[Compare with…](editor-workspace.md#compare-several-render-graphs), add both
 saved configurations and choose **Display frame** for raster output. The run
 freezes the World and camera. Inspect both PNGs for shadow detail, midtone
 contrast and the colour and detail of bright surfaces. If brightness dominates
