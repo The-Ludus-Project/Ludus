@@ -1134,6 +1134,23 @@ again. Undoing a publication restores the World's previous record. The session
 can reinstate those placements only when the current overrides regenerate them,
 and otherwise reports them as out of date.
 
+**Overrides follow persistent identity.** An override names its placement by
+persistent identity (room, layer, cell and candidate), never by its index in
+the output. When another layer's edit moves the placement in the output, the
+override still applies to it, and only the edited layer runs again. When the
+placement's identity is no longer generated, for example because a keep-out now
+covers it, its candidate index left the layer or its layer was removed, the
+override is orphaned. The candidate then fails with `ConstraintFailed` and names
+the identity and the stage that excluded it. A similar placement nearby keeps
+its own generated values: the override is never transferred to another identity,
+however close or alike. The accepted manifest stays until the author edits or
+removes the orphaned override and publishes. Cascaval et al.'s
+[*A Lineage-Based Referencing DSL for Computer-Aided Design*](https://dcascaval.github.io/lineage-based-cad-referencing-pldi23.pdf)
+(PLDI 2023, sections 1-2) keeps geometric references meaningful across model
+edits through feature-creation lineage. Ludus applies the same principle to
+overrides through stage provenance and persistent identities, and it reports an
+orphan instead of guessing a replacement target.
+
 **Explanations.** `TryCompareScatterManifests` compares an accepted manifest with
 a candidate by persistent placement identity. It reports Removed, Changed and
 Added entries. For a removed placement it reports the first responsible stage
@@ -1202,6 +1219,20 @@ World demo cases place a saved record with an overridden rotation in two
 session seeds, generate a room whose record has overrides but no accepted
 placements, refuse placements outside their cell or variant range, and reject
 malformed digests, repeated overrides and unknown members.
+
+The lineage fixture saves a rotation override of a first-room stone that has a
+nearby stone of the same variant. A third shrub candidate per cell moves the
+stone in the output while its identity remains. Restaging runs only the shrubs,
+with the stones a cache hit, and the override still applies to the stone's
+identity. The result equals a clean cook. Two edits then orphan the override:
+moving the guard onto the stone, which makes a keep-out there, or deleting the
+stones layer. The Scatter tab names the missing placement with its room and
+layer, marked as removed in the second case, together with the excluding rule.
+The accepted manifest stays, and the nearby stone keeps its own values.
+Selecting the conflict selects the placement, and removing its override there
+repairs the candidate. After publishing and saving, the accepted manifest, the
+saved World and the World demo's placements equal a clean cook of the saved
+rooms.
 
 The demand fixture extends the two rooms into one plan. A shared module catalog
 stage feeds a span assembly in each room, beside the rooms' scatter layers, and

@@ -1,6 +1,10 @@
 // The World workspace's Scatter tab (Generation P1): an override edited while a candidate is pending is refused as
 // stale, named by placement and property, and repaired by keeping the authored value or rejecting the proposal
-// (docs/development/editor-workspace.md#repair-a-stale-scatter-candidate).
+// (docs/development/editor-workspace.md#repair-a-stale-scatter-candidate). A saved override follows its
+// placement's persistent identity, not its position in the output, and an override whose identity is no longer
+// generated is named and removed from the tab; the lineage check follows Cascaval et al., "A Lineage-Based
+// Referencing DSL for Computer-Aided Design", PLDI 2023, sections 1-2
+// (https://dcascaval.github.io/lineage-based-cad-referencing-pldi23.pdf).
 
 #include "internal/world.h"
 #include "internal/world_demo_adapter.h"
@@ -9,19 +13,26 @@
 
 #include <ludus/content/procedural/environment/scatter_generation.h>
 
+#include <QAction>
+#include <QApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QTreeWidget>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <memory>
 
 using namespace ludus::editor;
 namespace
@@ -488,4 +499,335 @@ TEST_CASE("Scatter overrides and accepted placements are saved with the World, r
         REQUIRE(session.GetSavedState(0) == SavedScatterState::Current);
         REQUIRE(AreEqual(*session.GetAccepted().FindPlacement(authored.Identity), authored) == true);
     }
+}
+
+namespace
+{
+using ludus::foundation::int64;
+
+/// The stones layer of the built-in first room: one stone variant, one candidate per cell.
+constexpr ludus::foundation::uint8 STONE_LAYER = 2;
+/// Significant digits that print a float64 exactly.
+constexpr int32 EXACT_DIGITS = 17;
+
+/// Select these entities in the World's entity list, as clicks do.
+void SelectEntities(WorldWorkspace& inoutView, const QStringList& ids)
+{
+    QTreeWidget* list = Find<QTreeWidget>(inoutView, QStringLiteral("worldEntities"));
+    list->clearSelection();
+    for (int32 row = 0; row < list->topLevelItemCount(); ++row)
+    {
+        QTreeWidgetItem* item = list->topLevelItem(row);
+        if (ids.contains(item->data(0, Qt::UserRole).toString()) == true)
+        {
+            list->setCurrentItem(item, 0, QItemSelectionModel::Select);
+        }
+    }
+    REQUIRE(list->selectedItems().size() == ids.size());
+}
+
+/// One typed entity inspector field edit.
+struct FieldEdit final
+{
+    /// The edited entity's ID.
+    QString Entity;
+    /// The field's component and field, as in `transform/x`.
+    QString Key;
+    /// The typed text.
+    QString Value;
+};
+
+/// Type a value into an entity inspector field and apply it as one World edit.
+void ApplyField(WorldWorkspace& inoutView, const FieldEdit& edit)
+{
+    SelectEntities(inoutView, {edit.Entity});
+    QLineEdit* field = Find<QLineEdit>(*inoutView.window(), QStringLiteral("worldField:") + edit.Key);
+    field->setFocus();
+    field->selectAll();
+    QTest::keyClicks(field, edit.Value);
+    REQUIRE(inoutView.Apply() == true);
+}
+
+/// The index of a placement in a manifest's output, which a saved override must not depend on.
+usize FindOrdinal(const ScatterManifest& manifest, ScatterIdentity identity)
+{
+    for (usize i = 0; i < manifest.Placements.GetSize(); ++i)
+    {
+        if (manifest.Placements[i].Identity == identity)
+        {
+            return i;
+        }
+    }
+    FAIL("Missing scatter placement");
+    return 0;
+}
+
+/// @brief A clean cook of the rooms: a new session, with an empty cache, generating every room's current recipe
+///        and saved overrides, without the saved accepted placements.
+ScatterManifest CookClean(const QVector<ludus::world_demo::Level>& levels)
+{
+    QVector<ludus::world_demo::Level> inputs = levels;
+    for (ludus::world_demo::Level& level : inputs)
+    {
+        level.ScatterGeneration.HasAccepted = false;
+        level.ScatterGeneration.PlacementCount = 0;
+    }
+    const std::unique_ptr<ScatterGenerationSession> clean = std::make_unique<ScatterGenerationSession>();
+    usize failed = 0;
+    REQUIRE(clean->TrySetRooms({inputs.constData(), static_cast<usize>(inputs.size())}, failed) == true);
+    REQUIRE(clean->Stage() == procedural::GenerationStatus::Success);
+    for (const procedural::GenerationStageRecord& record : clean->GetTrace())
+    {
+        REQUIRE(record.Outcome == procedural::GenerationStageOutcome::Executed);
+    }
+    REQUIRE(clean->Publish() == procedural::GenerationStatus::Success);
+    return clean->GetAccepted();
+}
+
+/// The session's rooms with their current records, as a clean cook reads them.
+QVector<ludus::world_demo::Level> GetSessionLevels(const ScatterGenerationSession& session)
+{
+    QVector<ludus::world_demo::Level> levels;
+    for (usize index = 0; index < session.GetRoomCount(); ++index)
+    {
+        ludus::world_demo::Level level = session.GetLevel(index);
+        ludus::world_demo::RoomScatterGeneration record;
+        REQUIRE(session.GetRoomRecord(index, record) == true);
+        level.HasScatterGeneration = true;
+        level.ScatterGeneration = record;
+        levels.append(level);
+    }
+    return levels;
+}
+
+/// The saved Worlds of both rooms, as the game and a clean cook read them.
+QVector<ludus::world_demo::Level> ReadSavedLevels(const QString& firstPath)
+{
+    QVector<ludus::world_demo::Level> levels;
+    const QDir folder = QFileInfo(firstPath).dir();
+    for (const QString& name : {QStringLiteral("first-room.world.json"), QStringLiteral("second-room.world.json")})
+    {
+        const QByteArray bytes = ReadFile(folder.filePath(name));
+        ludus::world_demo::Level level;
+        REQUIRE(ludus::world_demo::ReadLevel({bytes.constData(), static_cast<usize>(bytes.size())}, level).Error ==
+                ludus::world_demo::LevelError::None);
+        levels.append(level);
+    }
+    return levels;
+}
+
+/// Whether a lattice point lies in a rectangle; the rectangle's maximum edges are exclusive.
+bool Contains(const procedural::ScatterRectangle& rectangle, int32 x, int32 y)
+{
+    return x >= rectangle.MinimumX && x < rectangle.MaximumX && y >= rectangle.MinimumY && y < rectangle.MaximumY;
+}
+
+/// The keep-out, in lattice units, that the entity would make if it stood at the placement, widened by one unit.
+procedural::ScatterRectangle MakeKeepOutAt(const ScatterPlacement& placement,
+                                           const ludus::world_demo::Level& level,
+                                           const ludus::world_demo::Recipe& entity)
+{
+    const ludus::foundation::float64 unitsPerMetre =
+        static_cast<ludus::foundation::float64>(level.Scatter.UnitsPerMetre);
+    const int32 halfX = static_cast<int32>((static_cast<ludus::foundation::float64>(
+                                               entity.HalfExtent.X * entity.Scale.X + level.Scatter.KeepOutMargin)) *
+                                           unitsPerMetre) +
+                        1;
+    const int32 halfY = static_cast<int32>((static_cast<ludus::foundation::float64>(
+                                               entity.HalfExtent.Y * entity.Scale.Y + level.Scatter.KeepOutMargin)) *
+                                           unitsPerMetre) +
+                        1;
+    return
+    {
+        .MinimumX = placement.LatticeX - halfX,
+        .MinimumY = placement.LatticeY - halfY,
+        .MaximumX = placement.LatticeX + halfX + 1,
+        .MaximumY = placement.LatticeY + halfY + 1,
+    };
+}
+
+/// A level entity by its ID.
+const ludus::world_demo::Recipe& FindEntity(const ludus::world_demo::Level& level, std::string_view id)
+{
+    for (usize i = 0; i < level.EntityCount; ++i)
+    {
+        if (level.Entities[i].Id.View() == id)
+        {
+            return level.Entities[i];
+        }
+    }
+    FAIL("Missing level entity");
+    return level.Entities[0];
+}
+
+/// A lattice coordinate in the metres a transform field takes.
+QString ToMetres(int32 lattice, const ludus::world_demo::Level& level)
+{
+    return QString::number(static_cast<ludus::foundation::float64>(lattice) /
+                               static_cast<ludus::foundation::float64>(level.Scatter.UnitsPerMetre),
+                           'g',
+                           EXACT_DIGITS);
+}
+} // namespace
+
+TEST_CASE("A saved scatter override follows its placement identity and is named and removed when it is orphaned",
+          "[editor][world][world-demo][scatter]")
+{
+    QTemporaryDir directory;
+    const QString path = WriteRooms(directory);
+    WorldWorkspace view;
+    view.SetProject(directory.path(), 1);
+    REQUIRE(view.Open(path));
+    WorldScatterPanel& panel = *view.findChild<WorldScatterPanel*>();
+    const ScatterGenerationSession& session = panel.GetSession();
+    Click(panel, QStringLiteral("scatterStage"));
+    Click(panel, QStringLiteral("scatterPublish"));
+    const ludus::world_demo::Level level = session.GetLevel(0);
+    const ludus::world_demo::Recipe& guard = FindEntity(level, "guard-a");
+
+    // A first-room stone and the nearest other stone, which a keep-out around the first, as the guard makes, leaves
+    // free: the same species and variant, so only its identity tells the two apart.
+    const ScatterPlacement* targetOrNull = nullptr;
+    const ScatterPlacement* similarOrNull = nullptr;
+    for (const ScatterPlacement& candidate : session.GetAccepted().Placements)
+    {
+        if (candidate.Identity.Room != FIRST_ROOM || candidate.Identity.Layer != STONE_LAYER)
+        {
+            continue;
+        }
+        const procedural::ScatterRectangle keepOut = MakeKeepOutAt(candidate, level, guard);
+        const ScatterPlacement* nearestOrNull = nullptr;
+        int64 nearest = 0;
+        for (const ScatterPlacement& other : session.GetAccepted().Placements)
+        {
+            const int64 dx = static_cast<int64>(other.LatticeX) - candidate.LatticeX;
+            const int64 dy = static_cast<int64>(other.LatticeY) - candidate.LatticeY;
+            if (other.Identity.Room == FIRST_ROOM && other.Identity.Layer == STONE_LAYER &&
+                (other.Identity == candidate.Identity) == false && other.Variant == candidate.Variant &&
+                (nearestOrNull == nullptr || dx * dx + dy * dy < nearest))
+            {
+                nearestOrNull = &other;
+                nearest = dx * dx + dy * dy;
+            }
+        }
+        if (nearestOrNull != nullptr && Contains(keepOut, nearestOrNull->LatticeX, nearestOrNull->LatticeY) == false)
+        {
+            targetOrNull = &candidate;
+            similarOrNull = nearestOrNull;
+            break;
+        }
+    }
+    REQUIRE(targetOrNull != nullptr);
+    const ScatterPlacement target = *targetOrNull;
+    const ScatterPlacement similar = *similarOrNull;
+
+    // Save a quarter-turn override of the target and publish it.
+    SelectPlacement(panel, target.Identity);
+    ScatterPlacement authored = target;
+    authored.Rotation = static_cast<uint16>((target.Rotation + QUARTER_TURN) % ROTATION_UNITS);
+    Find<QSpinBox>(panel, QStringLiteral("scatterOverride:rotation"))->setValue(authored.Rotation);
+    Click(panel, QStringLiteral("scatterApplyOverride"));
+    Click(panel, QStringLiteral("scatterStage"));
+    Click(panel, QStringLiteral("scatterPublish"));
+    REQUIRE(session.GetAcceptedRevision() == 2);
+    const usize ordinal = FindOrdinal(session.GetAccepted(), target.Identity);
+
+    // A third shrub candidate per cell changes the shrubs, which precede the stones in the output: the target moves
+    // in the output, its layer is reused from the cache, and the override still applies to its identity.
+    ApplyField(view,
+               {
+                   .Entity = QStringLiteral("shrubs"),
+                   .Key = QStringLiteral("scatter_layer/candidates"),
+                   .Value = QStringLiteral("3"),
+               });
+    REQUIRE(session.GetSavedState(0) == SavedScatterState::Unpublished);
+    Click(panel, QStringLiteral("scatterStage"));
+    REQUIRE(session.GetCandidate().Status == procedural::GenerationStatus::Success);
+    CHECK(GetTraceOutcomes(panel, QStringLiteral("first-room")) ==
+          QStringList{QStringLiteral("shrubs: Executed"), QStringLiteral("stones: Cache hit")});
+    Click(panel, QStringLiteral("scatterPublish"));
+    REQUIRE(session.GetAcceptedRevision() == 3);
+    REQUIRE(session.GetSavedState(0) == SavedScatterState::Current);
+    CHECK(FindOrdinal(session.GetAccepted(), target.Identity) != ordinal);
+    REQUIRE(AreEqual(*session.GetAccepted().FindPlacement(target.Identity), authored) == true);
+    REQUIRE(AreEqual(*session.GetAccepted().FindPlacement(similar.Identity), similar) == true);
+    RequireSameManifest(CookClean(GetSessionLevels(session)), session.GetAccepted());
+    const ScatterManifest accepted = session.GetAccepted();
+
+    QTreeWidget* conflictList = Find<QTreeWidget>(panel, QStringLiteral("scatterConflictList"));
+    QTreeWidget* placements = Find<QTreeWidget>(panel, QStringLiteral("scatterPlacements"));
+    SECTION("a keep-out over the placement orphans its override, and the similar stone keeps its own values")
+    {
+        // Moving the guard onto the target makes a keep-out there: the room no longer generates its identity.
+        ApplyField(view,
+                   {
+                       .Entity = QStringLiteral("guard-a"),
+                       .Key = QStringLiteral("transform/x"),
+                       .Value = ToMetres(target.LatticeX, level),
+                   });
+        ApplyField(view,
+                   {
+                       .Entity = QStringLiteral("guard-a"),
+                       .Key = QStringLiteral("transform/y"),
+                       .Value = ToMetres(target.LatticeY, level),
+                   });
+        Click(panel, QStringLiteral("scatterStage"));
+        REQUIRE(session.GetCandidate().Status == procedural::GenerationStatus::ConstraintFailed);
+        REQUIRE(conflictList->topLevelItemCount() == 1);
+        CHECK(conflictList->topLevelItem(0)->text(0) == panel.DescribePlacement(target.Identity));
+        CHECK(conflictList->topLevelItem(0)->text(0).startsWith(QStringLiteral("first-room · stones · cell")));
+        CHECK(conflictList->topLevelItem(0)->text(3).startsWith(QStringLiteral("Inside keep-out")));
+        // The similar stone is generated with its own values; it does not receive the orphaned rotation.
+        const ScatterPlacement* stagedOrNull = session.GetCandidate().Manifest.FindPlacement(similar.Identity);
+        REQUIRE(stagedOrNull != nullptr);
+        CHECK(AreEqual(*stagedOrNull, similar) == true);
+        CHECK(session.GetCandidate().Manifest.FindPlacement(target.Identity) == nullptr);
+    }
+    SECTION("removing its layer orphans the override, which can still be removed")
+    {
+        SelectEntities(view, {QStringLiteral("stones"), QStringLiteral("stone")});
+        QTimer::singleShot(0, []() {
+            QMessageBox* confirmation = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            REQUIRE(confirmation != nullptr);
+            confirmation->button(QMessageBox::Yes)->click();
+        });
+        Find<QAction>(view, QStringLiteral("worldDelete"))->trigger();
+        REQUIRE(session.FindLayerOrNull(FIRST_ROOM, STONE_LAYER) == nullptr);
+        // The saved stones no longer fit the recipe, so the game would refuse the room until it is published.
+        CHECK(session.GetSavedState(0) == SavedScatterState::Unloadable);
+        Click(panel, QStringLiteral("scatterStage"));
+        REQUIRE(session.GetCandidate().Status == procedural::GenerationStatus::ConstraintFailed);
+        REQUIRE(conflictList->topLevelItemCount() == 1);
+        CHECK(conflictList->topLevelItem(0)->text(0) == panel.DescribePlacement(target.Identity));
+        CHECK(
+            conflictList->topLevelItem(0)->text(0).startsWith(QStringLiteral("first-room · layer 2 (removed) · cell")));
+        CHECK(conflictList->topLevelItem(0)->text(3) == QStringLiteral("Its layer was removed"));
+        CHECK(session.GetCandidate().Manifest.FindPlacement(similar.Identity) == nullptr);
+    }
+    // The accepted placements stay until a valid publication.
+    REQUIRE(session.GetAcceptedRevision() == 3);
+    RequireSameManifest(accepted, session.GetAccepted());
+
+    // Selecting the conflict selects its placement; removing the override there is the repair.
+    conflictList->setCurrentItem(conflictList->topLevelItem(0));
+    REQUIRE(placements->currentItem() != nullptr);
+    CHECK(placements->currentItem()->data(0, Qt::UserRole).toULongLong() ==
+          procedural::PackScatterScope(target.Identity));
+    CHECK(Find<QPushButton>(panel, QStringLiteral("scatterApplyOverride"))->isEnabled() ==
+          (session.FindLayerOrNull(FIRST_ROOM, STONE_LAYER) != nullptr));
+    Click(panel, QStringLiteral("scatterRemoveOverride"));
+    REQUIRE(session.FindOverrideOrNull(target.Identity) == nullptr);
+    Click(panel, QStringLiteral("scatterStage"));
+    REQUIRE(session.GetCandidate().Status == procedural::GenerationStatus::Success);
+    Click(panel, QStringLiteral("scatterPublish"));
+    REQUIRE(session.GetAcceptedRevision() == 4);
+    REQUIRE(session.GetSavedState(0) == SavedScatterState::Current);
+    REQUIRE(view.Save());
+
+    // The published manifest, the saved World and the game's placements all equal a clean cook of the saved rooms.
+    const QVector<ludus::world_demo::Level> saved = ReadSavedLevels(path);
+    REQUIRE(saved[0].ScatterGeneration.OverrideCount == 0);
+    const ScatterManifest clean = CookClean(saved);
+    RequireSameManifest(clean, session.GetAccepted());
+    RequireGameMatches(PlaceInGame(ReadFile(path)), GetRoomPlacements(clean, FIRST_ROOM));
 }

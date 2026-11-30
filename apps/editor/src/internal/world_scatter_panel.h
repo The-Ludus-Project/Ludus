@@ -108,6 +108,8 @@ private:
     void applyOverride();
     void removeOverride();
     void selectionChanged();
+    /// Select the placement of the selected conflict, so its override can be edited or removed.
+    void conflictSelectionChanged();
     /// Rebuild every list and label from the session, keeping the selected placement.
     void refresh();
     void refreshPlacements();
