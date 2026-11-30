@@ -1,10 +1,11 @@
 #pragma once
 
 // The fixed-seed two-scope generation fixture of slice P1, shared by the scatter
-// coordinator tests, the demand-driven request tests and the persistent cache
-// recovery tests. Rooms A and B each have scatter layers and a span assembly; both
-// assemblies read one shared module catalog stage, and B's spans are its separately
-// editable local input.
+// coordinator tests, the demand-driven request tests, the asset dependency tests
+// and the persistent cache recovery tests. Rooms A and B each have scatter layers
+// and a span assembly; both assemblies read one shared module catalog stage, and
+// B's spans are its separately editable local input. The catalog reads its modules
+// from parameters, or from one of two module library assets it can be connected to.
 
 #include <ludus/content/procedural/architecture/modular_assembly.h>
 #include <ludus/content/procedural/environment/scatter_generation.h>
@@ -26,6 +27,9 @@ inline constexpr uint32 SHARED_SCOPE = 100;
 inline constexpr uint32 CATALOG_STAGE = 1;
 /// Assembly stage ID in each room, above every scatter layer ID.
 inline constexpr uint32 ASSEMBLY_STAGE = 0x100;
+/// The two module library assets the shared catalog can connect; zero connects neither.
+inline constexpr uint32 LIBRARY_A = 1;
+inline constexpr uint32 LIBRARY_B = 2;
 
 inline constexpr ScatterVariant TREE_VARIANTS[] = {{10U}, {20U}};
 inline constexpr ScatterVariant STONE_VARIANTS[] = {{5U}};
@@ -75,6 +79,13 @@ struct DemandFixture final
         RoomASpans[1] = {2, 305};
         RoomBSpans[0] = {1, 400};
         RoomBSpans[1] = {2, 130};
+        REQUIRE(TryWriteModuleLibraryAsset(foundation::BorrowedView<const AssemblyModule>(Modules), LibraryA) == true);
+        const AssemblyModule libraryB[] = {
+            {1, 40, AssemblyModuleRole::Repeat},
+            {3, 25, AssemblyModuleRole::Repeat},
+            {12, 5, AssemblyModuleRole::Adapter},
+        };
+        REQUIRE(TryWriteModuleLibraryAsset(foundation::BorrowedView<const AssemblyModule>(libraryB), LibraryB) == true);
     }
     DemandFixture(const DemandFixture&) = delete;
     DemandFixture& operator=(const DemandFixture&) = delete;
@@ -84,11 +95,23 @@ struct DemandFixture final
     {
         Plan.Clear();
         usize catalog = 0;
-        REQUIRE(TryAddModuleCatalogStage(
-                    {SHARED_SCOPE, CATALOG_STAGE, foundation::BorrowedView<const AssemblyModule>(Modules)},
-                    CatalogKernel,
-                    Plan,
-                    catalog) == GenerationStatus::Success);
+        if (ConnectedLibrary == 0)
+        {
+            REQUIRE(TryAddModuleCatalogStage(
+                        {SHARED_SCOPE, CATALOG_STAGE, foundation::BorrowedView<const AssemblyModule>(Modules)},
+                        CatalogKernel,
+                        Plan,
+                        catalog) == GenerationStatus::Success);
+        }
+        else
+        {
+            const foundation::Array<uint8>& library = ConnectedLibrary == LIBRARY_A ? LibraryA : LibraryB;
+            REQUIRE(TryAddModuleLibraryCatalogStage(
+                        {SHARED_SCOPE, CATALOG_STAGE, ConnectedLibrary, {library.GetData(), library.GetSize()}},
+                        CatalogKernel,
+                        Plan,
+                        catalog) == GenerationStatus::Success);
+        }
         REQUIRE(TryAddScatterStages(Scatter.Input, ScatterKernel, Plan) == GenerationStatus::Success);
         REQUIRE(
             TryAddSpanAssemblyStage({ROOM_A, ASSEMBLY_STAGE, foundation::BorrowedView<const AssemblySpan>(RoomASpans)},
@@ -110,6 +133,11 @@ struct DemandFixture final
     AssemblyModule Modules[4] = {};
     AssemblySpan RoomASpans[2] = {};
     AssemblySpan RoomBSpans[2] = {};
+    /// The library asset the catalog reads, LIBRARY_A or LIBRARY_B; zero reads Modules from parameters.
+    uint32 ConnectedLibrary = 0;
+    /// Current revisions of the two library assets; an edit rewrites one in place.
+    foundation::Array<uint8> LibraryA;
+    foundation::Array<uint8> LibraryB;
     ModuleCatalogKernel CatalogKernel;
     ScatterLayerKernel ScatterKernel;
     SpanAssemblyKernel AssemblyKernel;

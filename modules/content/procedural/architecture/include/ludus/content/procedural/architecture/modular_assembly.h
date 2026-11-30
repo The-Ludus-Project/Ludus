@@ -1,8 +1,9 @@
 #pragma once
 
 // Modular assembly stages: the second consumer of the procedural generation
-// executor of slice P1. A module catalog stage turns an authored module library
-// into a canonical catalog product; a span assembly stage reads that product and
+// executor of slice P1. A module catalog stage turns an authored module library,
+// given as parameters or as a connected module library asset, into a canonical
+// catalog product; a span assembly stage reads that product and
 // closes each of a scope's spans exactly with repeat modules and authored adapters,
 // giving every module instance a persistent (scope, span, slot) identity. Both are
 // pure GenerationStageKernel functions of their parameters and input products.
@@ -45,6 +46,8 @@ inline constexpr uint16 MAX_ASSEMBLY_MODULE_WIDTH = 1024;
 inline constexpr usize MAX_ASSEMBLY_SPANS = 64;
 /// Longest span, in lattice units; bounds the closure search and the instances of one span.
 inline constexpr uint32 MAX_ASSEMBLY_SPAN_LENGTH = 4096;
+/// Version of the module library asset encoding: the version, a count, then 5-byte module records in authored order.
+inline constexpr uint32 MODULE_LIBRARY_ASSET_VERSION = 1;
 
 /// @brief How a span assembly may use a module.
 enum class AssemblyModuleRole : uint8
@@ -111,6 +114,23 @@ struct ModuleCatalogInput final
     foundation::BorrowedView<const AssemblyModule> Modules;
 };
 
+/// @brief A module catalog stage whose library is a connected asset rather than parameters.
+///
+/// Connecting another asset, or another revision of the same asset, is a plan edit; the stage key covers the
+/// connected bytes' digest, so an edit to an asset that is not connected never invalidates the stage.
+struct ModuleLibraryCatalogInput final
+{
+    /// Scope of the stage; often a scope shared by several assemblies.
+    uint32 Scope = 0;
+    /// Persistent stage ID within the scope.
+    uint32 Stage = 0;
+    /// Owner-defined persistent ID of the connected asset.
+    uint32 Asset = 0;
+    /// The connected revision's bytes, as TryWriteModuleLibraryAsset writes them. Borrowed; must outlive every
+    /// request using the plan.
+    foundation::BorrowedView<const uint8> Library;
+};
+
 /// @brief One scope's span assembly: its local spans, closed with a catalog stage's modules.
 struct SpanAssemblyInput final
 {
@@ -123,6 +143,9 @@ struct SpanAssemblyInput final
 };
 
 /// @brief The kernel of module catalog stages: validates the authored modules and sorts them by ID.
+///
+/// A stage with one connected asset and no parameters reads its library from the asset; any other stage reads it
+/// from its parameters.
 ///
 /// Holds reusable scratch storage. Single-owner; not thread-safe.
 class ModuleCatalogKernel final : public GenerationStageKernel
@@ -195,6 +218,18 @@ private:
                                                         foundation::Array<GenerationStage>& inoutPlan,
                                                         usize& outIndex) noexcept;
 
+/// @brief Append a module catalog stage that reads its library from a connected module library asset.
+/// @param input The connection; its library is validated by this call.
+/// @param inoutKernel The stage's kernel; borrowed and must outlive every request using the plan.
+/// @param inoutPlan Receives the stage; unchanged on failure.
+/// @param outIndex The stage's plan index, for TryAddSpanAssemblyStage; unchanged on failure.
+/// @return Success; InvalidInput when the library is not a valid asset; CapacityExceeded over
+///         MAX_GENERATION_ASSET_BYTES; or OutOfMemory.
+[[nodiscard]] GenerationStatus TryAddModuleLibraryCatalogStage(const ModuleLibraryCatalogInput& input,
+                                                               ModuleCatalogKernel& inoutKernel,
+                                                               foundation::Array<GenerationStage>& inoutPlan,
+                                                               usize& outIndex) noexcept;
+
 /// @brief Append a span assembly stage that reads a catalog stage's product to a plan.
 /// @param input The scope's spans; validated by this call.
 /// @param catalogIndex Plan index of a module catalog stage already in the plan.
@@ -205,6 +240,21 @@ private:
                                                        usize catalogIndex,
                                                        SpanAssemblyKernel& inoutKernel,
                                                        foundation::Array<GenerationStage>& inoutPlan) noexcept;
+
+/// @brief Encode an authored module library as a module library asset.
+/// @param modules 1 through MAX_ASSEMBLY_MODULES modules with unique IDs and at least one Repeat, in authored order;
+///        reordering them changes the asset's bytes but not a catalog product read from it.
+/// @param outBytes Replaced on success; unchanged on failure.
+/// @return False when the library is invalid or allocation fails.
+[[nodiscard]] bool TryWriteModuleLibraryAsset(foundation::BorrowedView<const AssemblyModule> modules,
+                                              foundation::Array<uint8>& outBytes) noexcept;
+
+/// @brief Decode a module library asset.
+/// @param bytes The asset's bytes.
+/// @param outModules Replaced on success with the modules in authored order; unchanged on failure.
+/// @return False when the bytes are not a valid version-MODULE_LIBRARY_ASSET_VERSION library or allocation fails.
+[[nodiscard]] bool TryReadModuleLibraryAsset(foundation::BorrowedView<const uint8> bytes,
+                                             foundation::Array<AssemblyModule>& outModules) noexcept;
 
 /// @brief Decode a module catalog product.
 /// @param product The product's canonical bytes.
