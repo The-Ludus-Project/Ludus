@@ -1201,6 +1201,45 @@ operation that produced it. Ludus adapts that idea: it uses persistent placement
 identities and re-evaluates the deterministic kernel rather than reading an
 edit history.
 
+**Placement quality.** A placement count alone hides which rule kept or excluded
+each candidate. `TryGenerateScatter` can count a range's candidates by deciding
+rule (`ScatterDecisionCounts`):
+
+- accepted, and accepted with a lock
+- a lock outside the recipe (recipe stage)
+- outside the region or inside a keep-out (eligibility stage)
+- outranked by a conflicting candidate (thinning stage)
+
+The counts partition the candidates and agree with `TryExplainScatterCandidate`
+for every candidate. `ScatterGenerationCoordinator::TryStage` gives each run the
+next candidate revision. For each manifest layer it reports a
+`ScatterLayerEvidence`: the room, the layer (its stage), the stage key (the
+digest of its inputs), the counts and their source.
+
+- **Executed:** the layer ran in this run.
+- **Reused:** the layer came from the cache, and an earlier run of this
+  coordinator recorded counts under the same key. The evidence names that run's
+  revision as its origin.
+- **Missing:** the layer came from a cache entry for which the coordinator has
+  no counts. Examples are a reopened persistent cache, another coordinator's
+  work, or a full evidence bound of `MAX_SCATTER_EVIDENCE_ENTRIES` keys.
+
+Evidence is advisory and never changes a product, key or manifest. Publication
+keeps the accepted manifest's evidence (`GetAcceptedEvidence`).
+`TryCompareScatterQuality` sets each layer's accepted evidence beside the
+candidate's. It also lists the first `MAX_SCATTER_QUALITY_IDENTITIES` of the
+layer's changed placement identities, so the comparison stays bounded, and
+counts the rest. The Editor's Scatter tab shows the comparison, and selecting a
+changed identity shows its rule. Christian Bors, Theresia Gschwandtner and
+Silvia Miksch's
+[Capturing and Visualizing Provenance From Data Wrangling](https://www.cvast.tuwien.ac.at/sites/default/files/2019-09/CG%26ASI-2019-04-0039.R2_Bors.pdf)
+(IEEE Computer Graphics and Applications, 2019, pp. 61–75) attach data-quality
+measures to transformation states. VisTrails
+([Tackling the Provenance Challenge One Layer at a Time](https://onlinelibrary.wiley.com/doi/full/10.1002/cpe.1237))
+links derived products to the workflow versions that produced them. Ludus
+applies both ideas to one measurable property of its deterministic scatter
+stages.
+
 **Acceptance so far.** The kernel tests check every candidate of the golden
 recipe: its explanation agrees with generation, and every rule occurs. The
 coordinator tests use a fixed-seed fixture with two independently keyed rooms.
@@ -1311,3 +1350,30 @@ library under a pending candidate is refused, and the accepted manifest is
 unchanged. The World demo does not consume modular assembly yet, so this
 fixture's output has no World-to-SDK handoff. The installed-SDK check is
 deferred until the World demo consumes an assembly.
+
+The quality fixture stages two revisions of the two-scope fixture against the
+same accepted manifest, each with the same placement count. Both are checked
+against a clean cook. In both, the layers the edit does not reach are reused
+from the first run with its counts, and rejecting the candidate keeps the
+accepted manifest and its evidence.
+
+- **Keep-out:** a one-unit keep-out over an accepted tree removes it, and the
+  tree it outranked survives. Room A's tree layer then counts one more keep-out
+  exclusion and one fewer thinning conflict. Its changed identities are exactly
+  those two trees, and the removal is explained by the keep-out.
+- **Lock:** a lock on the thinned tree makes it outrank its neighbour. The
+  counts by exclusion rule are unchanged and only the accepted lock count rises,
+  so the changed identities show the exchange.
+
+Restaging the accepted input reuses every layer with the first run's revision.
+A second coordinator over the same warm cache reports every layer as Missing.
+After its publication, an executed layer compares against that Missing accepted
+evidence. A scale edit lists eight changed trees and counts the rest. The kernel
+test checks that the counts agree with every candidate's explanation, for
+unlocked and locked layers, and that two ranges' counts add up to those of their
+union. The Editor case moves a guard onto an accepted stone. The Scatter tab
+then shows each layer's accepted counts as run in candidate 1 and the
+candidate's as run in candidate 2, or reused from candidate 1 for the other
+room. It lists the stone under its layer with the eligibility rule that removed
+it and selects it in the placement list. After rejecting, saving and reading
+the World, the World demo places the accepted placements.

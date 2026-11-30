@@ -8,8 +8,18 @@
 // satisfies every author lock, was staged against the current accepted revision and
 // from the current authored input. Comparison explains each removed placement by its
 // first responsible stage and input, and a pending candidate's override conflicts are
-// reported by placement and property.
+// reported by placement and property. Each layer's candidates are counted by the rule
+// that decided them, and those counts are kept as evidence of the staging run that
+// executed the layer, so a reused layer reports its originating run.
 // Contracts: docs/architecture/procedural-content-generation.md#p1-staged-scatter-generation.
+
+// Thanks to Christian Bors, Theresia Gschwandtner and Silvia Miksch, "Capturing
+// and Visualizing Provenance From Data Wrangling", IEEE Computer Graphics and
+// Applications, 2019, pp. 61-75,
+// https://www.cvast.tuwien.ac.at/sites/default/files/2019-09/CG%26ASI-2019-04-0039.R2_Bors.pdf,
+// who attach data-quality measures to each state of a transformation history.
+// Ludus attaches decision counts to each layer stage result instead of to a
+// table state, and links a reused result to the staging run that produced it.
 
 #include <ludus/foundation/base/core.h>
 
@@ -20,6 +30,8 @@
 #include <ludus/content/procedural/environment/scatter.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/sorted_map.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 
 namespace ludus::content::procedural
 {
@@ -37,6 +49,10 @@ inline constexpr usize MAX_SCATTER_GENERATION_SCOPES = 64;
 inline constexpr usize MAX_SCATTER_SCOPE_LOCKS = MAX_SCATTER_LAYER_LOCKS;
 /// Most candidates one layer may evaluate; bounds the scratch a layer stage reserves.
 inline constexpr usize MAX_SCATTER_LAYER_CANDIDATES = 1U << 20U;
+/// Most layer stage results whose decision counts one coordinator keeps as evidence.
+inline constexpr usize MAX_SCATTER_EVIDENCE_ENTRIES = 1024;
+/// Most changed placement identities one quality comparison lists per layer; the rest are counted.
+inline constexpr usize MAX_SCATTER_QUALITY_IDENTITIES = 8;
 
 /// @brief One independently keyed scope: a room's recipe and its author locks.
 struct ScatterScope final
@@ -110,6 +126,36 @@ struct ScatterLockConflict final
     ScatterPlacement Generated;
 };
 
+/// @brief Where a layer's decision counts come from.
+enum class ScatterEvidenceSource : uint8
+{
+    /// The layer ran in this staging run, which recorded its counts.
+    Executed,
+    /// The layer came from the cache; its counts are those an earlier staging run recorded for the same stage key.
+    Reused,
+    /// The layer came from the cache and the coordinator holds no counts for its key, for example after a session
+    /// reopened a persistent cache or the evidence bound was reached.
+    Missing,
+};
+
+/// @brief The decision counts of one layer stage result, linked to the stage, scope, input and staging run.
+struct ScatterLayerEvidence final
+{
+    /// The scope's room.
+    uint16 Room = 0;
+    /// The layer's authored ID: the stage.
+    uint8 Layer = 0;
+    /// The layer stage's cache key: the digest of every input the layer depends on.
+    GenerationDigest Key;
+    /// Where Counts come from.
+    ScatterEvidenceSource Source = ScatterEvidenceSource::Missing;
+    /// The candidate revision (ScatterCandidate::Revision) of the staging run that executed the layer and recorded
+    /// Counts; zero when Missing.
+    uint64 Revision = 0;
+    /// The layer's candidates by deciding rule; zero when Missing.
+    ScatterDecisionCounts Counts;
+};
+
 /// @brief A staged generation result awaiting publication or rejection.
 struct ScatterCandidate final
 {
@@ -127,6 +173,10 @@ struct ScatterCandidate final
     foundation::Array<ScatterLockConflict> Conflicts;
     /// The staged layer stage products that publication accepts with the manifest; empty when Manifest is.
     GenerationCandidate Generation;
+    /// This staging run's revision: one more than the coordinator's previous run, starting at 1.
+    uint64 Revision = 0;
+    /// Decision counts of each manifest layer, in Manifest.Layers order; empty when Manifest is.
+    foundation::Array<ScatterLayerEvidence> Evidence;
 };
 
 /// @brief How a placement differs between two manifests.
@@ -149,6 +199,30 @@ struct ScatterChange final
     ScatterIdentity Identity;
     /// For Removed, the first stage and the input or rule that excluded the placement; otherwise accepted.
     ScatterDecision Decision;
+};
+
+/// @brief One layer's decision counts in the accepted manifest beside a candidate's, with the identities that changed.
+struct ScatterQualityComparison final
+{
+    /// The scope's room.
+    uint16 Room = 0;
+    /// The layer's authored ID.
+    uint8 Layer = 0;
+    /// Whether the accepted manifest has the layer.
+    bool HasAccepted = false;
+    /// The accepted layer's evidence, when HasAccepted.
+    ScatterLayerEvidence Accepted;
+    /// Whether the candidate has the layer.
+    bool HasCandidate = false;
+    /// The candidate layer's evidence, when HasCandidate.
+    ScatterLayerEvidence Candidate;
+    /// The first IdentityCount changes of the layer, in comparison order; their kinds and decisions are in the
+    /// changes compared.
+    foundation::StaticArray<ScatterIdentity, MAX_SCATTER_QUALITY_IDENTITIES> Identities{};
+    /// Entries of Identities in use.
+    usize IdentityCount = 0;
+    /// Changes of the layer beyond MAX_SCATTER_QUALITY_IDENTITIES.
+    usize OmittedIdentityCount = 0;
 };
 
 /// @brief The overridden property of a placement on which a pending candidate and the authored locks disagree.
@@ -194,6 +268,17 @@ struct ScatterOverrideConflict final
 class ScatterLayerKernel final : public GenerationStageKernel
 {
 public:
+    /// @brief The decision counts of one layer the kernel generated.
+    struct ExecutedCounts final
+    {
+        /// The stage's room.
+        uint16 Room = 0;
+        /// The stage's layer.
+        uint8 Layer = 0;
+        /// Its candidates by deciding rule.
+        ScatterDecisionCounts Counts;
+    };
+
     /// @copydoc GenerationStageKernel::TryExecute
     /// @return Success; InvalidInput for malformed parameters; CapacityExceeded when the layer exceeds
     ///         MAX_SCATTER_LAYER_CANDIDATES; OutOfMemory; or SearchExhausted when a bounded draw is exhausted.
@@ -206,6 +291,20 @@ public:
                                       GenerationInputProducts inputs,
                                       foundation::BorrowedView<const uint8> product) noexcept override;
 
+    /// @brief The counts of each layer TryExecute generated since ClearExecutedCounts, in execution order.
+    ///
+    /// Recording never fails generation: counts that cannot be stored are dropped. Valid until the next TryExecute
+    /// or ClearExecutedCounts.
+    [[nodiscard]] LUDUS_INLINE foundation::BorrowedView<const ExecutedCounts> GetExecutedCounts() const noexcept
+    {
+        return {mExecutedCounts.GetData(), mExecutedCounts.GetSize()};
+    }
+    /// Forget the recorded counts.
+    LUDUS_INLINE void ClearExecutedCounts() noexcept
+    {
+        mExecutedCounts.Clear();
+    }
+
 private:
     [[nodiscard]] bool tryDecodeParameters(const GenerationStage& stage) noexcept;
 
@@ -217,6 +316,7 @@ private:
     ScatterKeys mKeys;
     foundation::Array<ScatterPlacement> mScratch;
     foundation::Array<ScatterPlacement> mPlacements;
+    foundation::Array<ExecutedCounts> mExecutedCounts;
 };
 
 /// @brief Append one stage per layer of every scope of a request to a plan, in scope then recipe layer order.
@@ -259,7 +359,9 @@ public:
     ///
     /// Each layer product is read from the cache when its key matches a validated entry and generated otherwise;
     /// a corrupt entry is discarded and rebuilt. A failure to store a product never changes the result. Every layer
-    /// evaluation is recorded in the trace.
+    /// evaluation is recorded in the trace. The run takes the next candidate revision. Each executed layer's
+    /// decision counts are kept as evidence under its stage key, up to MAX_SCATTER_EVIDENCE_ENTRIES keys; a reused
+    /// layer reports the evidence kept for its key, or Missing. Evidence never changes the manifest.
     /// @param input The request; validated by this call.
     /// @param inoutTrace Receives one record per evaluated layer.
     /// @param outCandidate Replaced on every call; its Status equals the return value.
@@ -296,11 +398,31 @@ public:
     {
         return mGeneration.GetAcceptedRevision();
     }
+    /// The accepted manifest's layer evidence, as its candidate reported it; valid until the next successful
+    /// TryPublish.
+    [[nodiscard]] LUDUS_INLINE foundation::BorrowedView<const ScatterLayerEvidence> GetAcceptedEvidence() const noexcept
+    {
+        return {mAcceptedEvidence.GetData(), mAcceptedEvidence.GetSize()};
+    }
 
 private:
+    /// Evidence kept for one layer stage key.
+    struct KeptEvidence final
+    {
+        /// The candidate revision of the run that last executed the key's layer.
+        uint64 Revision = 0;
+        /// That run's counts, which are a function of the key's inputs.
+        ScatterDecisionCounts Counts;
+    };
+
+    [[nodiscard]] GenerationStatus tryCollectEvidence(ScatterCandidate& inoutCandidate) noexcept;
+
     GenerationCoordinator mGeneration;
     ScatterLayerKernel mKernel;
     ScatterManifest mAccepted;
+    foundation::Array<ScatterLayerEvidence> mAcceptedEvidence;
+    foundation::SortedMap<GenerationDigest, KeptEvidence, GenerationDigestLess> mEvidence;
+    uint64 mCandidateRevision = 0;
 };
 
 /// @brief Digest a request's canonical encoding: seed, domains, and each scope's room, region, keep-outs, layers and
@@ -353,4 +475,20 @@ TryFindScatterOverrideConflicts(const ScatterCandidate& candidate,
                                                           const ScatterManifest& candidate,
                                                           const ScatterGenerationInput& candidateInput,
                                                           foundation::Array<ScatterChange>& outChanges) noexcept;
+
+/// @brief Set each layer's accepted decision counts beside the candidate's, with the identities that changed in it.
+///
+/// One comparison per layer: the candidate's layers in order, then accepted layers the candidate lacks. Each lists
+/// the first MAX_SCATTER_QUALITY_IDENTITIES changes of its room and layer, in the order of `changes`, and counts the
+/// rest. Two layers with equal placement counts can differ in their counts by reason and in their identities.
+/// @param accepted The accepted manifest's evidence (ScatterGenerationCoordinator::GetAcceptedEvidence).
+/// @param candidate The candidate's evidence (ScatterCandidate::Evidence).
+/// @param changes TryCompareScatterManifests of the same accepted manifest and candidate.
+/// @param outComparisons Replaced on success; unchanged on failure.
+/// @return Success; InvalidInput for an invalid view; or OutOfMemory.
+[[nodiscard]] GenerationStatus
+TryCompareScatterQuality(foundation::BorrowedView<const ScatterLayerEvidence> accepted,
+                         foundation::BorrowedView<const ScatterLayerEvidence> candidate,
+                         foundation::BorrowedView<const ScatterChange> changes,
+                         foundation::Array<ScatterQualityComparison>& outComparisons) noexcept;
 } // namespace ludus::content::procedural

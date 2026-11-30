@@ -455,6 +455,7 @@ GenerationStatus ScatterGenerationSession::Stage() noexcept
 {
     mOverrideConflicts.Clear();
     mChanges.Clear();
+    mQuality.Clear();
     mTrace.Clear();
     const GenerationStatus input = tryBuildInput();
     if (input != GenerationStatus::Success)
@@ -469,6 +470,14 @@ GenerationStatus ScatterGenerationSession::Stage() noexcept
     {
         // The comparison only explains the candidate; without it the candidate is still pending.
         mChanges.Clear();
+    }
+    if (HasPendingCandidate() == true && procedural::TryCompareScatterQuality(mCoordinator.GetAcceptedEvidence(),
+                                                                              mCandidate.Evidence.AsView(),
+                                                                              mChanges.AsView(),
+                                                                              mQuality) != GenerationStatus::Success)
+    {
+        // Like the changes, quality only explains the candidate.
+        mQuality.Clear();
     }
     return status;
 }
@@ -489,6 +498,7 @@ GenerationStatus ScatterGenerationSession::Publish() noexcept
     if (status == GenerationStatus::Success)
     {
         mChanges.Clear();
+        mQuality.Clear();
         recordAcceptedInputs();
     }
     else if (status == GenerationStatus::StaleCandidate &&
@@ -514,6 +524,7 @@ void ScatterGenerationSession::Reject() noexcept
 {
     mCoordinator.Reject(mCandidate);
     mChanges.Clear();
+    mQuality.Clear();
     mOverrideConflicts.Clear();
 }
 

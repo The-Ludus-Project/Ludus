@@ -780,3 +780,115 @@ TEST_CASE("Scatter locks enter thinning and their explanations agree with genera
         REQUIRE(validation.Index == 0);
     }
 }
+
+namespace
+{
+/// Tally every candidate of a range by the rule TryExplainScatterCandidate names.
+[[nodiscard]] ScatterDecisionCounts
+CountByExplanation(const ScatterRecipe& recipe, const ScatterKeys& keys, usize layer, ScatterCellRange cells)
+{
+    ScatterDecisionCounts counts;
+    const ScatterLayer& recipeLayer = recipe.Layers[layer];
+    for (int32 y = cells.MinimumY; y < cells.MaximumY; ++y)
+    {
+        for (int32 x = cells.MinimumX; x < cells.MaximumX; ++x)
+        {
+            for (uint16 k = 0; k < recipeLayer.CandidatesPerCell; ++k)
+            {
+                const ScatterIdentity identity{recipe.Room,
+                                               recipeLayer.Id,
+                                               static_cast<uint8>(k),
+                                               static_cast<int16>(x),
+                                               static_cast<int16>(y)};
+                ScatterDecision decision;
+                REQUIRE(TryExplainScatterCandidate(recipe, keys, layer, identity, decision) == ScatterStatus::Success);
+                ++counts.Candidates;
+                switch (decision.Rule)
+                {
+                    case ScatterDecisionRule::Accepted:
+                        ++counts.Accepted;
+                        counts.AcceptedLocks += decision.IsLocked == true ? 1 : 0;
+                        break;
+                    case ScatterDecisionRule::LockOutsideRecipe:
+                        ++counts.LockOutsideRecipe;
+                        break;
+                    case ScatterDecisionRule::OutsideRegion:
+                        ++counts.OutsideRegion;
+                        break;
+                    case ScatterDecisionRule::KeepOut:
+                        ++counts.KeepOut;
+                        break;
+                    case ScatterDecisionRule::Conflict:
+                        ++counts.Conflict;
+                        break;
+                    case ScatterDecisionRule::CandidateIndex:
+                    case ScatterDecisionRule::CellOutsideRegion:
+                    case ScatterDecisionRule::ScopeRemoved:
+                    case ScatterDecisionRule::LayerRemoved:
+                        FAIL("generation never enumerates a candidate outside its layer");
+                        break;
+                }
+            }
+        }
+    }
+    return counts;
+}
+
+/// Generate a range and return its decision counts, checking that they partition its candidates.
+[[nodiscard]] ScatterDecisionCounts
+GenerateCounted(const ScatterRecipe& recipe, const ScatterKeys& keys, usize layer, ScatterCellRange cells)
+{
+    static Result result;
+    ScatterDecisionCounts counts;
+    REQUIRE(TryGenerateScatter(recipe,
+                               keys,
+                               layer,
+                               cells,
+                               BorrowedView<ScatterPlacement>(result.Placements, MAX_TEST_PLACEMENTS),
+                               result.Count,
+                               counts) == ScatterStatus::Success);
+    REQUIRE(counts.Accepted == result.Count);
+    REQUIRE(counts.Candidates ==
+            counts.Accepted + counts.LockOutsideRecipe + counts.OutsideRegion + counts.KeepOut + counts.Conflict);
+    return counts;
+}
+} // namespace
+
+TEST_CASE("Scatter decision counts agree with the explanation of every candidate", "[procedural][scatter][explain]")
+{
+    Fixture fixture;
+    for (usize layer = 0; layer < fixture.Recipe.Layers.GetSize(); ++layer)
+    {
+        const ScatterCellRange cells = GetCells(fixture.Recipe, layer);
+        const ScatterDecisionCounts counts = GenerateCounted(fixture.Recipe, fixture.Keys, layer, cells);
+        REQUIRE(counts == CountByExplanation(fixture.Recipe, fixture.Keys, layer, cells));
+        REQUIRE(counts.KeepOut > 0);
+        REQUIRE(counts.Conflict > 0);
+
+        // Counts of two ranges add up to those of their union.
+        ScatterCellRange lower = cells;
+        ScatterCellRange upper = cells;
+        lower.MaximumY = cells.MinimumY + ((cells.MaximumY - cells.MinimumY) / 2);
+        upper.MinimumY = lower.MaximumY;
+        const ScatterDecisionCounts first = GenerateCounted(fixture.Recipe, fixture.Keys, layer, lower);
+        const ScatterDecisionCounts second = GenerateCounted(fixture.Recipe, fixture.Keys, layer, upper);
+        REQUIRE(first.Candidates + second.Candidates == counts.Candidates);
+        REQUIRE(first.Accepted + second.Accepted == counts.Accepted);
+        REQUIRE(first.OutsideRegion + second.OutsideRegion == counts.OutsideRegion);
+        REQUIRE(first.KeepOut + second.KeepOut == counts.KeepOut);
+        REQUIRE(first.Conflict + second.Conflict == counts.Conflict);
+    }
+
+    // Honoured locks are counted as accepted locks; a lock outside its cell by the recipe stage.
+    const ScatterCellRange cells = GetCells(fixture.Recipe, 0);
+    static Result base;
+    REQUIRE(Generate(fixture.Recipe, fixture.Keys, 0, cells, base) == ScatterStatus::Success);
+    REQUIRE(base.Count >= 2);
+    ScatterPlacement locks[2] = {base.Placements[0], base.Placements[1]};
+    locks[1].LatticeX = (static_cast<int32>(locks[1].Identity.CellX) + 1) * fixture.Layers[0].CellSize;
+    fixture.Layers[0].Locks = BorrowedView<const ScatterPlacement>(locks);
+    const ScatterDecisionCounts locked = GenerateCounted(fixture.Recipe, fixture.Keys, 0, cells);
+    REQUIRE(locked == CountByExplanation(fixture.Recipe, fixture.Keys, 0, cells));
+    REQUIRE(locked.AcceptedLocks == 1);
+    REQUIRE(locked.LockOutsideRecipe == 1);
+}

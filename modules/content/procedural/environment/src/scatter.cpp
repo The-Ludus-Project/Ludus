@@ -496,6 +496,18 @@ ScatterStatus TryGenerateScatter(const ScatterRecipe& recipe,
                                  foundation::BorrowedView<ScatterPlacement> storage,
                                  usize& outCount) noexcept
 {
+    ScatterDecisionCounts counts;
+    return TryGenerateScatter(recipe, keys, layerIndex, cells, storage, outCount, counts);
+}
+
+ScatterStatus TryGenerateScatter(const ScatterRecipe& recipe,
+                                 const ScatterKeys& keys,
+                                 usize layerIndex,
+                                 ScatterCellRange cells,
+                                 foundation::BorrowedView<ScatterPlacement> storage,
+                                 usize& outCount,
+                                 ScatterDecisionCounts& outCounts) noexcept
+{
     usize capacity = 0;
     const ScatterStatus countStatus = TryCountScatterCandidates(recipe, layerIndex, cells, capacity);
     if (countStatus != ScatterStatus::Success)
@@ -515,6 +527,8 @@ ScatterStatus TryGenerateScatter(const ScatterRecipe& recipe,
         return ScatterStatus::InvalidRecipe;
     }
     usize count = 0;
+    ScatterDecisionCounts counts;
+    counts.Candidates = capacity;
     for (int32 y = cells.MinimumY; y < cells.MaximumY; ++y)
     {
         for (int32 x = cells.MinimumX; x < cells.MaximumX; ++x)
@@ -535,6 +549,12 @@ ScatterStatus TryGenerateScatter(const ScatterRecipe& recipe,
                 }
                 if (candidate.IsEligible == false)
                 {
+                    // The decision stages of TryExplainScatterCandidate, in its order.
+                    counts.LockOutsideRecipe += candidate.IsLockOutsideRecipe == true ? 1 : 0;
+                    counts.OutsideRegion +=
+                        candidate.IsLockOutsideRecipe == false && candidate.IsInsideRegion == false ? 1 : 0;
+                    counts.KeepOut +=
+                        candidate.IsLockOutsideRecipe == false && candidate.IsInsideRegion == true ? 1 : 0;
                     continue;
                 }
                 bool isAccepted = false;
@@ -554,10 +574,13 @@ ScatterStatus TryGenerateScatter(const ScatterRecipe& recipe,
                 }
                 if (isAccepted == false)
                 {
+                    ++counts.Conflict;
                     continue;
                 }
+                ++counts.Accepted;
                 if (candidate.LockOrNull != nullptr)
                 {
+                    ++counts.AcceptedLocks;
                     storage[count] = *candidate.LockOrNull;
                     ++count;
                     continue;
@@ -587,6 +610,7 @@ ScatterStatus TryGenerateScatter(const ScatterRecipe& recipe,
         }
     }
     outCount = count;
+    outCounts = counts;
     return ScatterStatus::Success;
 }
 

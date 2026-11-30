@@ -46,6 +46,11 @@ namespace ludus::editor
                                            const content::procedural::ScatterPlacement& placement);
 /// Why a lock could not be honoured, from the decision that removed its candidate.
 [[nodiscard]] QString DescribeScatterLockConflict(const content::procedural::ScatterLockConflict& conflict);
+/// A layer's candidates by deciding rule, as the quality list shows them: "40 accepted (1 locked); excluded: …".
+[[nodiscard]] QString DescribeScatterCounts(const content::procedural::ScatterDecisionCounts& counts);
+/// @brief A layer's evidence as the quality list shows it: its counts and the staging run that recorded them, or
+///        that no run of this session recorded them.
+[[nodiscard]] QString DescribeScatterEvidence(const content::procedural::ScatterLayerEvidence& evidence);
 /// @brief The World's `scatter_generation` member for a room's record, in the layout world_demo::ReadWorldLevel
 ///        reads; undefined when the record has neither overrides nor accepted placements.
 [[nodiscard]] QJsonValue MakeScatterGenerationJson(const world_demo::RoomScatterGeneration& record);
@@ -110,11 +115,15 @@ private:
     void selectionChanged();
     /// Select the placement of the selected conflict, so its override can be edited or removed.
     void conflictSelectionChanged();
+    /// Show the source rule of the selected changed placement, and select its placement row when it has one.
+    void qualitySelectionChanged();
     /// Rebuild every list and label from the session, keeping the selected placement.
     void refresh();
     void refreshPlacements();
     void refreshCandidate();
     void refreshConflicts();
+    /// Rebuild the layer quality list: accepted beside candidate counts and each layer's changed placements.
+    void refreshQuality();
     void updateOverrideEditor();
     void showStatus(const QString& message);
     void refreshSavedState();
@@ -122,6 +131,8 @@ private:
     [[nodiscard]] bool canOverrideRoom(foundation::uint16 room) const;
     [[nodiscard]] QString describeRoom(foundation::uint16 room) const;
     [[nodiscard]] QString describeLayer(foundation::uint16 room, foundation::uint8 layer) const;
+    /// How the candidate differs at a placement and the stage and rule responsible, for the quality list.
+    [[nodiscard]] QString describeChange(const content::procedural::ScatterChange& change) const;
     [[nodiscard]] bool getSelectedIdentity(content::procedural::ScatterIdentity& outIdentity) const;
     [[nodiscard]] const content::procedural::ScatterPlacement*
     findShownPlacementOrNull(content::procedural::ScatterIdentity identity) const;
@@ -146,6 +157,8 @@ private:
     QPushButton* mApplyOverrideOrNull = nullptr;
     QPushButton* mRemoveOverrideOrNull = nullptr;
     QLabel* mCandidateOrNull = nullptr;
+    QTreeWidget* mQualityOrNull = nullptr;
+    QLabel* mQualityDetailOrNull = nullptr;
     QTreeWidget* mTraceOrNull = nullptr;
     QFrame* mConflictsOrNull = nullptr;
     QLabel* mConflictMessageOrNull = nullptr;

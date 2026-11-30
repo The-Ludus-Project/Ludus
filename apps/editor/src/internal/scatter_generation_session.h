@@ -145,6 +145,13 @@ public:
     {
         return mChanges.AsView();
     }
+    /// @brief Each layer's decision counts in the accepted manifest beside the pending candidate's, with the identities
+    ///        that changed in it (content::procedural::TryCompareScatterQuality); empty without a pending candidate.
+    [[nodiscard]] LUDUS_INLINE foundation::BorrowedView<const content::procedural::ScatterQualityComparison>
+    GetQuality() const noexcept
+    {
+        return mQuality.AsView();
+    }
     /// The override conflicts of the last refused publication; empty after a stage, rejection or publication.
     [[nodiscard]] LUDUS_INLINE foundation::BorrowedView<const content::procedural::ScatterOverrideConflict>
     GetOverrideConflicts() const noexcept
@@ -207,6 +214,7 @@ private:
     content::procedural::GenerationTrace mTrace;
     content::procedural::ScatterCandidate mCandidate;
     foundation::Array<content::procedural::ScatterChange> mChanges;
+    foundation::Array<content::procedural::ScatterQualityComparison> mQuality;
     foundation::Array<content::procedural::ScatterOverrideConflict> mOverrideConflicts;
 };
 } // namespace ludus::editor

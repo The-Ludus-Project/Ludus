@@ -331,7 +331,8 @@ void WriteInput(const ScatterGenerationInput& input,
                                                 const ScatterKeys& keys,
                                                 usize layerIndex,
                                                 Array<ScatterPlacement>& inoutScratch,
-                                                Array<ScatterPlacement>& inoutPlacements) noexcept
+                                                Array<ScatterPlacement>& inoutPlacements,
+                                                ScatterDecisionCounts& outCounts) noexcept
 {
     ScatterCellRange cells;
     usize candidateCount = 0;
@@ -353,7 +354,8 @@ void WriteInput(const ScatterGenerationInput& input,
         return GenerationStatus::OutOfMemory;
     }
     usize count = 0;
-    status = TryGenerateScatter(recipe, keys, layerIndex, cells, {inoutScratch.GetData(), candidateCount}, count);
+    status =
+        TryGenerateScatter(recipe, keys, layerIndex, cells, {inoutScratch.GetData(), candidateCount}, count, outCounts);
     if (status != ScatterStatus::Success)
     {
         return ToGenerationStatus(status);
@@ -596,13 +598,22 @@ GenerationStatus ScatterLayerKernel::TryExecute(const GenerationStage& stage,
         return GenerationStatus::InvalidInput;
     }
     mPlacements.Clear();
-    const GenerationStatus status = TryGenerateLayer(mRecipe, mKeys, 0, mScratch, mPlacements);
+    ExecutedCounts executed;
+    executed.Room = mRecipe.Room;
+    executed.Layer = mLayer.Id;
+    const GenerationStatus status = TryGenerateLayer(mRecipe, mKeys, 0, mScratch, mPlacements, executed.Counts);
     if (status != GenerationStatus::Success)
     {
         return status;
     }
     WriteLayerProduct({mPlacements.GetData(), mPlacements.GetSize()}, outProduct);
-    return outProduct.HasFailed() == true ? GenerationStatus::OutOfMemory : GenerationStatus::Success;
+    if (outProduct.HasFailed() == true)
+    {
+        return GenerationStatus::OutOfMemory;
+    }
+    // Evidence is advisory: counts that cannot be stored are dropped, never failing the stage.
+    static_cast<void>(mExecutedCounts.TryAdd(executed));
+    return GenerationStatus::Success;
 }
 
 bool ScatterLayerKernel::IsValidProduct(const GenerationStage& stage,
@@ -702,6 +713,8 @@ GenerationStatus ScatterGenerationCoordinator::TryStage(const ScatterGenerationI
     {
         candidate.Status = mGeneration.TryBeginCandidate(planView, candidate.Generation);
     }
+    candidate.Revision = ++mCandidateRevision;
+    mKernel.ClearExecutedCounts();
     if (candidate.Status == GenerationStatus::Success)
     {
         candidate.Status = mGeneration.TryRequestAll(planView, inoutTrace, candidate.Generation);
@@ -720,6 +733,10 @@ GenerationStatus ScatterGenerationCoordinator::TryStage(const ScatterGenerationI
     }
     if (candidate.Status == GenerationStatus::Success)
     {
+        candidate.Status = tryCollectEvidence(candidate);
+    }
+    if (candidate.Status == GenerationStatus::Success)
+    {
         candidate.Status = TryCheckLocks(input, keys, candidate);
     }
     if (candidate.Status != GenerationStatus::Success && candidate.Status != GenerationStatus::ConstraintFailed)
@@ -728,6 +745,7 @@ GenerationStatus ScatterGenerationCoordinator::TryStage(const ScatterGenerationI
         candidate.Input = GenerationDigest{};
         candidate.Locks.Clear();
         candidate.Conflicts.Clear();
+        candidate.Evidence.Clear();
         mGeneration.Reject(candidate.Generation);
     }
     outCandidate = foundation::Move(candidate);
@@ -757,7 +775,63 @@ GenerationStatus ScatterGenerationCoordinator::TryPublish(const ScatterGeneratio
         return status;
     }
     mAccepted = foundation::Move(inoutCandidate.Manifest);
+    mAcceptedEvidence = foundation::Move(inoutCandidate.Evidence);
     Reject(inoutCandidate);
+    return GenerationStatus::Success;
+}
+
+GenerationStatus ScatterGenerationCoordinator::tryCollectEvidence(ScatterCandidate& inoutCandidate) noexcept
+{
+    const BorrowedView<const ScatterLayerKernel::ExecutedCounts> executed = mKernel.GetExecutedCounts();
+    Array<ScatterLayerEvidence> evidence;
+    if (evidence.TryResize(inoutCandidate.Manifest.Layers.GetSize()) == false)
+    {
+        return GenerationStatus::OutOfMemory;
+    }
+    for (usize i = 0; i < evidence.GetSize(); ++i)
+    {
+        const ScatterManifestLayer& layer = inoutCandidate.Manifest.Layers[i];
+        ScatterLayerEvidence& entry = evidence[i];
+        entry.Room = layer.Room;
+        entry.Layer = layer.Layer;
+        entry.Key = layer.Key;
+        const ScatterLayerKernel::ExecutedCounts* ranOrNull = nullptr;
+        for (const ScatterLayerKernel::ExecutedCounts& counts : executed)
+        {
+            if (counts.Room == layer.Room && counts.Layer == layer.Layer)
+            {
+                ranOrNull = &counts;
+            }
+        }
+        if (ranOrNull != nullptr)
+        {
+            entry.Source = ScatterEvidenceSource::Executed;
+            entry.Revision = inoutCandidate.Revision;
+            entry.Counts = ranOrNull->Counts;
+            KeptEvidence* keptOrNull = mEvidence.Find(layer.Key);
+            if (keptOrNull != nullptr)
+            {
+                // The key's counts are a function of its inputs; the newest run is recorded as its origin.
+                *keptOrNull = KeptEvidence{ .Revision = entry.Revision, .Counts = entry.Counts };
+            }
+            else if (mEvidence.GetSize() < MAX_SCATTER_EVIDENCE_ENTRIES)
+            {
+                // Evidence is advisory: a key that cannot be kept is reported as Missing when reused.
+                static_cast<void>(
+                    mEvidence.TryAddInPlace(layer.Key,
+                                            KeptEvidence{ .Revision = entry.Revision, .Counts = entry.Counts }));
+            }
+            continue;
+        }
+        const KeptEvidence* keptOrNull = mEvidence.Find(layer.Key);
+        if (keptOrNull != nullptr)
+        {
+            entry.Source = ScatterEvidenceSource::Reused;
+            entry.Revision = keptOrNull->Revision;
+            entry.Counts = keptOrNull->Counts;
+        }
+    }
+    inoutCandidate.Evidence = foundation::Move(evidence);
     return GenerationStatus::Success;
 }
 
@@ -821,6 +895,81 @@ GenerationStatus TryCompareScatterManifests(const ScatterManifest& accepted,
         }
     }
     outChanges = foundation::Move(changes);
+    return GenerationStatus::Success;
+}
+
+GenerationStatus TryCompareScatterQuality(BorrowedView<const ScatterLayerEvidence> accepted,
+                                          BorrowedView<const ScatterLayerEvidence> candidate,
+                                          BorrowedView<const ScatterChange> changes,
+                                          Array<ScatterQualityComparison>& outComparisons) noexcept
+{
+    if (accepted.IsValid() == false || candidate.IsValid() == false || changes.IsValid() == false)
+    {
+        return GenerationStatus::InvalidInput;
+    }
+    Array<ScatterQualityComparison> comparisons;
+    if (comparisons.TryEnsureCapacity(candidate.GetSize() + accepted.GetSize()) == false)
+    {
+        return GenerationStatus::OutOfMemory;
+    }
+    const auto findIn = [](BorrowedView<const ScatterLayerEvidence> layers,
+                           uint16 room,
+                           uint8 layer) noexcept -> const ScatterLayerEvidence* {
+        for (const ScatterLayerEvidence& entry : layers)
+        {
+            if (entry.Room == room && entry.Layer == layer)
+            {
+                return &entry;
+            }
+        }
+        return nullptr;
+    };
+    const auto addComparison = [&](uint16 room, uint8 layer) noexcept {
+        ScatterQualityComparison comparison;
+        comparison.Room = room;
+        comparison.Layer = layer;
+        const ScatterLayerEvidence* acceptedOrNull = findIn(accepted, room, layer);
+        const ScatterLayerEvidence* candidateOrNull = findIn(candidate, room, layer);
+        comparison.HasAccepted = acceptedOrNull != nullptr;
+        comparison.HasCandidate = candidateOrNull != nullptr;
+        if (acceptedOrNull != nullptr)
+        {
+            comparison.Accepted = *acceptedOrNull;
+        }
+        if (candidateOrNull != nullptr)
+        {
+            comparison.Candidate = *candidateOrNull;
+        }
+        for (const ScatterChange& change : changes)
+        {
+            if (change.Identity.Room != room || change.Identity.Layer != layer)
+            {
+                continue;
+            }
+            if (comparison.IdentityCount < MAX_SCATTER_QUALITY_IDENTITIES)
+            {
+                comparison.Identities[comparison.IdentityCount] = change.Identity;
+                ++comparison.IdentityCount;
+            }
+            else
+            {
+                ++comparison.OmittedIdentityCount;
+            }
+        }
+        comparisons.Add(comparison);
+    };
+    for (const ScatterLayerEvidence& entry : candidate)
+    {
+        addComparison(entry.Room, entry.Layer);
+    }
+    for (const ScatterLayerEvidence& entry : accepted)
+    {
+        if (findIn(candidate, entry.Room, entry.Layer) == nullptr)
+        {
+            addComparison(entry.Room, entry.Layer);
+        }
+    }
+    outComparisons = foundation::Move(comparisons);
     return GenerationStatus::Success;
 }
 
