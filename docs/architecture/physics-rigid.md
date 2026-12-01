@@ -1,16 +1,16 @@
 # Physics rigid module
 
-`Ludus::PhysicsRigid` (`modules/physics/rigid/`) holds the first two slices of
-physics gate P2 in the [physics systems architecture](physics-systems.md#delivery-gates),
-tracked as P2.1 and P2.2. A rigid world owns exactly one
+`Ludus::PhysicsRigid` (`modules/physics/rigid/`) holds the first three slices
+of physics gate P2 in the [physics systems architecture](physics-systems.md#delivery-gates),
+tracked as P2.1, P2.2 and P2.3. A rigid world owns exactly one
 [collision world](physics-collision.md#geometry-store-and-collision-world) and
 adds static, kinematic and dynamic bodies to it. Bodies have mass frames, a
 fixed tick with substeps, ordered force, impulse and kinematic-target commands,
 interpolation poses and plain-value state export. Each tick also generates the
-bodies' [contacts](#contacts), matches them to the previous tick's and exports
-them. **Nothing responds to contacts yet**: bodies fall, spin and follow
-kinematic targets through each other. The solver and continuous collision are
-the later P2 slices.
+bodies' [contacts](#contacts), matches them to the previous tick's, and
+[solves](#contact-solver) them with a warm-started soft-constraint solver with
+friction and restitution: bodies rest, stack, slide and bounce. Continuous
+collision and sleeping are the later P2 slices.
 
 The module depends on FoundationBase, FoundationContainers, FoundationIdentity,
 FoundationMath and PhysicsCollision. It contains no third-party physics code,
@@ -27,6 +27,7 @@ Public headers:
 | `<ludus/physics/rigid/body.h>` | `BodyHandle`, `MotionType`, `MassSource`, body and collider descriptions, `BodyState` and `BodyMassInfo` |
 | `<ludus/physics/rigid/commands.h>` | `CommandKey`, force, impulse and kinematic-target commands, and `CommandResult` |
 | `<ludus/physics/rigid/contacts.h>` | `ContactTable`, `ContactRetirement`, `ContactDiagnostics`, `ContactPointState` and `ContactExportResult` |
+| `<ludus/physics/rigid/solver.h>` | `ContactResponse`, `SurfaceMaterial`, `ContactSolverSettings`, `SolverDiagnostics` and the solver limits |
 | `<ludus/physics/rigid/rigid_world.h>` | `RigidWorldSettings`, `WorldPhase`, `StepResult`, diagnostics and `RigidWorld` |
 
 The Doxygen comments beside each declaration are the API contract. This page
@@ -280,8 +281,8 @@ handle per collider slot, so it cannot overflow.
 
 A solver starts each tick from the impulses of the last one, which is only
 sound while a contact point is still the same point. Each point is therefore
-identified, and its record carries a `PersistedTickCount` and impulse slots
-that stay zero until the solver arrives.
+identified, and its record carries a `PersistedTickCount` and the solver's
+cached normal and friction impulses.
 
 A point's identity is the pair of collider incarnations (slot and generation),
 their shapes, the mesh triangle, and the two
@@ -307,8 +308,9 @@ the first that applies:
 Shapes and contact settings cannot change after creation in this slice, so
 `GeometryChanged` and `SettingsChanged` are checked but not yet reachable.
 Colliders with different materials are different colliders, so a patch never
-mixes materials. Friction and restitution values, and what a cached impulse is
-worth after a change, belong to the solver.
+mixes materials. Changing a material's friction value, rather than a collider's
+material identifier, does not retire the cache: the solver
+[clamps](#warm-starting) the cached friction impulse to the new bound.
 
 ### Diagnostics and export
 
@@ -332,16 +334,194 @@ counts are zero.
 
 `TryExportContacts` writes one plain-value `ContactPointState` per point of the
 last completed tick: both bodies and colliders, the patch index and normal,
-position, separation, features, triangle, `PersistedTickCount` and
-`IsApproximate`. Points come in pair order, then patch, then point. A buffer
-that is too small still reports `PointCount`. The contacts are those detected
-at the start of that tick, from the poses the tick before published.
+position, separation, features, triangle, `PersistedTickCount`,
+`IsApproximate`, and the solver's impulses and mixed material (see
+[impulses in the export](#impulses-in-the-export)). Points come in pair order,
+then patch, then point. A buffer that is too small still reports `PointCount`.
+The contacts are those detected at the start of that tick, from the poses the
+tick before published. `ContactExportResult::TickSeconds` is that tick's
+duration.
+
+## Contact solver
+
+A world whose `Solver.Response` is `ContactResponse::Solve` (the default)
+responds to its contacts. Solving needs two more reserved tables, which are
+zero exactly when contacts are not solved:
+
+```cpp
+world.TryInitialize(store,
+                    {
+                        .MaxBodies = 64,
+                        .MaxColliders = 64,
+                        .MaxPendingCommands = 256,
+                        .MaxContactPairs = 256,
+                        .MaxContactPoints = 1024,
+                        .MaxSolverRows = 1024 * rigid::CONTACT_POINT_ROW_COUNT,
+                        .MaxIslands = 64,
+                        .MaxSurfaceMaterials = 8,
+                    });
+world.TrySetSurfaceMaterial(ice, { .Friction = 0.05 });
+world.TrySetMaterialPairOverride(rubber, asphalt, { .Friction = 1.1, .Restitution = 0.3 });
+```
+
+`ContactResponse::DetectOnly` keeps generation, matching and export but lets
+bodies pass through each other, for contact research and for the contact tests.
+
+### Soft Step
+
+The solver is the warm-started sequential-impulse solver with soft
+constraints, substeps and relaxation that Erin Catto's
+[Solver2D](https://box2d.org/posts/2024/02/solver2d/) names Soft Step. Each
+tick:
+
+1. **Prepare** every contact point once: anchors from both centers of mass,
+   effective masses of its normal row and two friction rows, the mixed
+   material, the friction basis, the approach speed for restitution, and the
+   [warm-start](#warm-starting) impulses.
+2. For each of `SubstepCount` substeps of length `h`:
+   1. integrate velocities (gravity, forces, torque, gyroscopic term);
+   2. warm start: apply every point's accumulated impulses;
+   3. solve `IterationCount` times with the soft position bias;
+   4. integrate poses;
+   5. relax `RelaxIterationCount` times without the bias.
+3. Apply restitution once, then store the impulses and publish.
+
+Rows hold fixed anchors for the tick; the current separation of a point is
+recomputed from both bodies' motion since the tick began. Each manifold solves
+its normal rows first, so the friction rows are bounded by this pass's normal
+impulses.
+
+| Row | Bound | Target |
+| --- | --- | --- |
+| Normal | accumulated impulse `>= 0` | separating contacts (`s > 0`) may close at `s / h`; penetrating ones are pushed out softly, at most `MaxCorrectionSpeedMetersPerSecond` |
+| Friction (two per point) | the friction vector lies on the disk of radius `mu * normal impulse` | zero tangential relative velocity, no bias |
+
+### Tuning in hertz
+
+Stiffness is a frequency and a damping ratio, converted relative to the
+substep: with `omega = 2 pi f`, the bias rate is `omega / (2 zeta + h omega)`
+and the mass and impulse scales follow from `h omega (2 zeta + h omega)`. The
+effective frequency is `min(ContactHertz, 0.25 / h)`, doubled for contacts
+against a static or kinematic body; `SolverDiagnostics` reports both.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `ContactHertz` | 30 Hz | Contact stiffness |
+| `ContactDampingRatio` | 10 | Strongly overdamped: push out without bouncing |
+| `MaxCorrectionSpeedMetersPerSecond` | 3 m/s | Fastest push-out |
+| `AllowedPenetrationMeters` | 0 m | Depth held rigidly without push-out |
+| `RestitutionThresholdMetersPerSecond` | 1 m/s | Slower approaches never bounce |
+| `IterationCount`, `RelaxIterationCount` | 1, 1 | Passes per substep |
+
+A soft contact under steady load rests slightly inside: about `L g / omega^2`
+deep, where `L` is the load relative to the row's effective mass. A cube on a
+floor rests 0.07 mm deep; a column of cubes compresses at every interface (see
+[evidence](#evidence)). A nonzero `AllowedPenetrationMeters` holds penetration
+up to that depth rigidly; within it a soft row without bias would sag under a
+steady load. The default is zero because a stack whose interfaces cross that
+boundary rocks.
+
+### Friction and materials
+
+Friction is one Coulomb coefficient for sticking and sliding. The first
+friction row of a patch follows the patch's sliding direction once it slides
+faster than 1 mm/s; slower patches use a fixed orthonormal basis of the normal
+(Duff and colleagues, 2017). The two rows have different effective masses, so
+a fixed basis would turn the clamped friction vector away from the motion: an
+incline test measured friction about 9% weaker than declared before the
+alignment.
+
+Materials are identifiers on colliders (`BodyColliderDescription::Material`).
+`TrySetSurfaceMaterial` gives an identifier its friction and restitution; an
+identifier without an entry uses `Solver.DefaultMaterial` (friction 0.6,
+restitution 0). A pair mixes to the geometric mean of the frictions, so an
+authored zero-friction surface stays slippery, and the larger restitution.
+`TrySetMaterialPairOverride` replaces the mix for one pair in either order,
+and `TryGetMixedMaterial` reports what the solver will use. Both tables are
+sorted, reserved at initialization and changed only on the owner thread.
+
+### Warm starting
+
+A point warm starts only from a cached point that
+[persisted](#persistent-contacts). The cached friction impulse is a world
+vector: it is projected onto the current friction basis, which drops any part
+along the current normal, and clamped to `mu * cached normal impulse` with the
+current material. `SolverDiagnostics::ClampedWarmStartCount` counts the
+clamps, for example after a lower friction is set.
+
+### Restitution
+
+After the substeps, a point bounces when its normal approach speed at
+preparation exceeded `RestitutionThresholdMetersPerSecond` and it pushed during
+the tick. The target separating speed is `e` times the approach speed.
+Restitution only pushes: a point already separating faster keeps its velocity.
+Resting contacts never bounce on their own corrections.
+
+### Islands, rows and capacity
+
+Islands are the dynamic bodies connected through contacts; static and
+kinematic bodies do not connect them, and every dynamic body is in exactly one
+island, singletons included. Islands are numbered by their smallest body slot
+and manifolds are solved island by island, in pair order within an island.
+Each contact point needs `CONTACT_POINT_ROW_COUNT` (3) rows.
+
+Rows and islands are counted in the `Detect` phase from the tick's contacts,
+after pairs and points and before any command is applied. Exhaustion behaves
+exactly like [contact exhaustion](#detection-before-anything-changes): `Step`
+returns `CapacityExceeded` with `ExhaustedTable` `Rows` or `Islands` and the
+`RequiredCount`; the tick, poses, velocities, pending commands, held forces and
+the published contacts and solver diagnostics are unchanged.
+
+| Capacity | Limit |
+| --- | --- |
+| `MaxSolverRows` | `MAX_RIGID_WORLD_SOLVER_ROWS` (2^26) |
+| `MaxIslands` | `MAX_RIGID_WORLD_BODIES` (2^20) |
+| `MaxSurfaceMaterials` | `MAX_SURFACE_MATERIALS` (2^16) |
+| `MaxMaterialPairOverrides` | `MAX_MATERIAL_PAIR_OVERRIDES` (2^16) |
+
+### Impulses in the export
+
+Every `ContactPointState` reports what the second body received; the first
+received the opposite. A positive normal impulse pushes the bodies apart.
+
+| Field | Meaning |
+| --- | --- |
+| `NormalImpulse`, `TangentImpulseWorld` | Net impulse applied during the tick, N s: every application counts once, including each substep's warm start, the solve and relaxation corrections and restitution |
+| `CachedNormalImpulse`, `CachedTangentImpulseWorld` | The accumulated impulse of the last substep, which the next tick warm starts from; never sum these |
+| `Friction`, `Restitution` | The mixed material that bounded the point |
+
+Dividing an applied impulse by `TickSeconds` gives the mean force over the
+tick: summed over a resting cube's corners it is the cube's weight. How four
+coplanar supports share a load is not determined for a rigid body; their sum
+and moment are. Each point's applied friction stays within `Friction` times
+its applied normal impulse.
+
+### Solver diagnostics
+
+`GetSolverDiagnostics` describes the last solved tick: substep duration,
+effective stiffness, island, manifold, point and row counts, warm-started,
+clamped and restitution points, and high-water marks of rows and islands. It
+also reports **residuals**: after the last relaxation pass and before
+restitution, each row's projected impulse correction under the relaxation
+pass's own math and current bounds, evaluated without applying it. Maximum and
+root mean square are reported separately for normal and friction rows, with
+`SeparatingNormalRowCount` (normal rows at zero) and
+`SaturatedFrictionRowCount` (friction rows on the Coulomb bound). A saturated
+row with a zero residual is feasibly saturated; a nonzero residual is a
+correction the row still asks for.
+
+A private, opt-in trace for tests and the P5 benchmark
+(`src/internal/rigid_world_solver.h`, never installed) records the serial
+manifold order, island membership, which endpoints each manifold writes, and
+the rows at a chosen substep and pass, into caller storage. Attaching it changes
+neither tick hashes nor allocations. The per-manifold kernels are separate from
+the serial phase drivers, so a benchmark can run them in another order.
 
 ## Phases and failures
 
 ```text
 Idle -> Detect -> Commit -> Simulate -> Publish -> Idle
-           \-> Idle (capacity)   \-> Faulted
+           \-> Idle (contact, row or island capacity)   \-> Faulted
 ```
 
 Callers observe `Uninitialized`, `Idle` or `Faulted`; the other phases exist
@@ -354,22 +534,23 @@ that apply without contacts behave as follows:
 | Invalid input, handle or phase; unsupported capability | No mutation, output unchanged, the failing field named by the status |
 | Initialization or admission capacity or allocation failure | `TryInitialize` installs nothing; a full body, collider, lease or command table creates or admits nothing |
 | `Step` preflight failure | `InvalidPhase` (uninitialized, or a collision read view active) or `Faulted`: the tick does not advance, commands stay pending, published state is unchanged |
-| Contact capacity exhausted after detection | `CapacityExceeded` with the exhausted table and its required count: the tick does not advance; no pose, velocity or cached contact changes; commands stay pending and forces stay held |
+| Contact, row or island capacity exhausted after detection | `CapacityExceeded` with the exhausted table and its required count: the tick does not advance; no pose, velocity or cached contact changes; commands stay pending and forces stay held |
 | Successful step | The tick advances exactly once, forces are consumed, the epoch advances and results are published |
-| Nonfinite state or a COM outside the coordinate envelope after advancement begins | `Faulted`: state may be partially advanced, no tick or results are published, and every later mutation, command and step is rejected with `Faulted` |
+| Nonfinite state or a COM outside the coordinate envelope after advancement begins | `Faulted`: state may be partially advanced, no tick or results are published, and every later mutation, command and step is rejected with `Faulted`. Velocities are checked after each substep's solve, before a nonfinite impulse reaches a pose |
 
 A faulted world still answers `TryGetBodyState`, `TryExportBodyStates` and
 `GetDiagnostics`, which reports the `FaultReason` and the first faulted body;
 destroy it and rebuild from a last complete checkpoint. The architecture's
 capacity row says that commands already committed for the tick stay applied.
-This world detects [before it commits](#detection-before-anything-changes), so
-at exhaustion nothing has been committed and the commands simply stay pending.
-Row and island capacities arrive with the solver, and incomplete event output
-with events.
+This world detects and counts rows and islands
+[before it commits](#detection-before-anything-changes), so at exhaustion
+nothing has been committed and the commands simply stay pending. Incomplete
+event output arrives with events.
 
 Every table is reserved at initialization from `RigidWorldSettings`: body slots,
 collider attachments, pending commands, results, two generations of contact
-pairs, patches and points, and the candidate scratch. Body creation, command
+pairs, patches and points, the candidate scratch, the solver's body, manifold,
+point and island tables, and the material tables. Body creation, command
 admission, `Step` with its contact detection, export and teleport never
 allocate; the allocation tests
 replace the global allocator to fail every initialization allocation in turn and
@@ -438,17 +619,66 @@ The contact suite checks:
   corners sliding off a floor's edge (`FeatureChanged` for those two, the
   other two persist) and a sphere passing another (`NormalChanged`).
 
+The solver suite, `rigid_solver_tests.cpp`, checks:
+
+- **Rest:** a cube dropped 10 cm onto a floor at 4 and 8 substeps rests within
+  1 mm/s, its corners' summed normal impulse equals `m g T` within 0.1%, the
+  net friction impulse is zero, and the cache holds a substep's share.
+- **Incline:** with `mu = 0.5`, a 2 x 0.5 x 2 m block stays put 5 degrees
+  below `atan(mu)`; 8 degrees above it accelerates at `g (sin - mu cos)`
+  within 2% (measured 1.526 against 1.525 m/s^2), with every friction row on
+  its bound and the tick's friction impulse equal to `mu` times the normal
+  impulse; without friction it accelerates at `g sin` within 1%. Lowering the
+  friction of a resting block clamps all four cached impulses and it slides.
+- **Stack:** five cubes at 4 and 8 substeps move less than 0.1 mm per tick
+  over the fifth second, stay within 1 mm of their column, and the floor
+  carries the stack's weight within 1%.
+- **Stress:** a cube 100 times heavier than the cube under it, and a column
+  of twelve cubes, settle at 8 substeps, or at 4 substeps with 4 iterations.
+  Measured on macOS arm64 after 10 s:
+
+  | Case | Settings | Deepest contact | Top drift | Late top speed |
+  | --- | --- | --- | --- | --- |
+  | Mass ratio 100 | 4 substeps, 1 iteration (default) | 3.2 cm | 11.6 cm sideways | 0.28 m/s, still sliding |
+  | Mass ratio 100 | 8 substeps, 1 iteration | 2.8 cm | 0.8 cm | below 1e-7 m/s |
+  | Mass ratio 100 | 4 substeps, 4 iterations | 2.8 cm | 1.8 cm | below 1e-10 m/s |
+  | Twelve cubes | 4 substeps, 1 iteration (default) | 6.2 mm | 4.7 cm | 7 cm/s, rocking |
+  | Twelve cubes | 8 substeps, 1 iteration | 6.2 mm | 1.2 cm | 5 mm/s |
+  | Twelve cubes | 4 substeps, 4 iterations | 6.1 mm | 0.4 cm | 2 mm/s |
+
+  The column is 3.7 cm shorter than its rigid height: eleven soft interfaces
+  each rest `L g / omega^2` deep.
+- **Restitution:** a ball with `e = 0.5` dropped 2 m rebounds at half its
+  impact speed, within a tick of gravity; one approaching below the threshold
+  never bounces.
+- **Materials and settings:** mixing, overrides in either order, capacity and
+  every validation failure; a stiffness above a quarter of the substep rate is
+  clamped.
+- **Capacity:** rows and then islands too small for two resting cubes report
+  the table and count twice in a row with nothing changed, including the
+  published impulses; after one cube is removed the tick runs once with its
+  pending force.
+- **Fault and replay:** a nonfinite cached impulse faults the world with
+  `NonFiniteState`. Two runs of a scene with a stack, a sphere, a turned cube
+  and repeated impulses produce identical tick hashes over 120 ticks, with and
+  without the private trace, and identical contact identities and order.
+- **Trace:** a sliding block and a separate two-cube stack form two islands in
+  slot order; the block's friction rows are on their bound; a short buffer
+  reports an incomplete trace.
+
 The command and world suites cover every applicable failure row, and
 `ludus_physics_rigid_allocation_tests` covers allocation injection and the
-zero-allocation tick, with contact detection, matching and export inside it.
+zero-allocation tick, with contact detection, matching, solving, material
+changes, the private trace and export inside it.
 
 ## Limits of this slice
 
-Contacts are generated and cached but not solved: no contact response,
-friction, restitution, constraints, sleeping, continuous collision, fixed
-axes, damping, shape replacement or momentum-preserving mass changes. Contact
-candidates use poses widened by the contact offset, not velocities; fast
-bodies are continuous collision's job. Static bodies do not wake anything,
+No joints, sleeping, continuous collision, rolling or spinning friction,
+anisotropic friction, surface velocity, fixed axes, damping, shape replacement
+or momentum-preserving mass changes. The solver is serial. Tall stacks and
+large mass ratios need more substeps or iterations than the defaults (see the
+stress measurements). Contact candidates use poses widened by the contact
+offset, not velocities; fast bodies are continuous collision's job. Static bodies do not wake anything,
 because nothing sleeps yet. The
 first-order splitting of velocity and orientation updates bounds how well the
 direction of angular momentum is kept; the scene above records it.
@@ -472,6 +702,17 @@ direction of angular momentum is kept; the scene above records it.
 - Coherence only while the contact geometry persists: David Baraff,
   [Curved Surfaces and Coherence for Non-Penetrating Rigid Body Simulation](https://www.cs.cmu.edu/~baraff/papers/sig90.pdf),
   *Computer Graphics* (SIGGRAPH '90) 24(4), 1990, pages 19-28.
+- The Soft Step solver structure and soft-constraint coefficients: Erin Catto,
+  [Solver2D](https://box2d.org/posts/2024/02/solver2d/), 2024, and
+  [Soft Constraints](https://box2d.org/files/ErinCatto_SoftConstraints_GDC2011.pdf),
+  Game Developers Conference 2011. Ludus adopts the structure and conversion,
+  not the code or tuning, and adds two friction rows on the Coulomb disk,
+  velocity-aligned friction, rigid rows within an allowed penetration and
+  push-only restitution.
+- The friction basis of a normal: Tom Duff, James Burgess, Per Christensen,
+  Christophe Hery, Andrew Kensler, Max Liani and Ryusuke Villemin,
+  [Building an Orthonormal Basis, Revisited](https://jcgt.org/published/0006/01/01/),
+  *Journal of Computer Graphics Techniques* 6(1), 2017.
 - The implicit gyroscopic Newton solve: Erin Catto,
   [Numerical Methods](https://box2d.org/files/ErinCatto_NumericalMethods_GDC2015.pdf),
   Game Developers Conference 2015.

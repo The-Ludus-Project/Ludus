@@ -10,6 +10,7 @@
 
 #include "internal/rigid_world_contacts.h"
 #include "internal/rigid_world_motion.h"
+#include "internal/rigid_world_solver.h"
 
 #include "internal/rigid_math.h"
 
@@ -197,7 +198,8 @@ math::Vector3d IntegrateAngularVelocity(const BodySlot& slot,
     return next;
 }
 
-void IntegrateDynamicSubstep(BodySlot& inoutSlot, math::Vector3d gravityWorld, float64 seconds) noexcept
+/// Velocity half of a dynamic substep: gravity, force, torque and the gyroscopic term.
+void IntegrateDynamicVelocity(BodySlot& inoutSlot, math::Vector3d gravityWorld, float64 seconds) noexcept
 {
     const math::Vector3d acceleration =
         gravityWorld * inoutSlot.GravityScale + inoutSlot.ForceWorld * inoutSlot.InverseMass;
@@ -210,12 +212,10 @@ void IntegrateDynamicSubstep(BodySlot& inoutSlot, math::Vector3d gravityWorld, f
                                  internal::Rotate(inverse, inoutSlot.TorqueWorld),
                                  seconds);
     inoutSlot.AngularVelocityWorld = internal::Rotate(orientation, angularCom);
-    inoutSlot.CenterOfMassWorld = inoutSlot.CenterOfMassWorld + inoutSlot.LinearVelocityWorld * seconds;
-    inoutSlot.CenterOfMassOrientationWorld =
-        RigidWorldMotion::ToValue(internal::IntegrateRotation(orientation, inoutSlot.AngularVelocityWorld, seconds));
 }
 
-void IntegrateKinematicSubstep(BodySlot& inoutSlot, float64 seconds) noexcept
+/// Pose half of a dynamic or kinematic substep: the COM moves by the velocity and turns by the exact rotation.
+void IntegratePose(BodySlot& inoutSlot, float64 seconds) noexcept
 {
     inoutSlot.CenterOfMassWorld = inoutSlot.CenterOfMassWorld + inoutSlot.LinearVelocityWorld * seconds;
     inoutSlot.CenterOfMassOrientationWorld = RigidWorldMotion::ToValue(
@@ -224,6 +224,34 @@ void IntegrateKinematicSubstep(BodySlot& inoutSlot, float64 seconds) noexcept
                                     seconds));
 }
 } // namespace
+
+bool RigidWorldMotion::CheckFault(RigidWorld& inoutWorld, StepResult& inoutResult) noexcept
+{
+    RigidWorld& world = inoutWorld;
+    for (uint32 slotIndex = 0; slotIndex < world.mBodies.GetSize(); ++slotIndex)
+    {
+        const BodySlot& slot = world.mBodies[slotIndex];
+        if (slot.IsLive == false || slot.Motion == MotionType::Static)
+        {
+            continue;
+        }
+        const FaultReason fault = CheckState(slot);
+        if (fault == FaultReason::None)
+        {
+            continue;
+        }
+        world.mPhase = WorldPhase::Faulted;
+        world.mFault = fault;
+        world.mFaultBody = { .Owner = world.mOwner, .Slot = slotIndex, .Generation = slot.Generation };
+        world.mResultCount = 0;
+        inoutResult.Result = Status::Faulted;
+        inoutResult.Phase = WorldPhase::Faulted;
+        inoutResult.Fault = fault;
+        inoutResult.FaultBody = world.mFaultBody;
+        return true;
+    }
+    return false;
+}
 
 StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
 {
@@ -254,11 +282,22 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
     // Detection comes before any mutation. It reads the poses the last tick published and writes only scratch, so
     // a tick whose contacts do not fit the reserved tables ends here with no pose, velocity, command or cached
     // contact changed. Commit changes velocities only, and contact geometry depends on poses alone.
+    // The solver's rows and islands are counted in the same phase, from the same contacts, so their exhaustion is
+    // reported before anything changes too.
     const bool hasContacts = world.mSettings.MaxContactPairs > 0;
+    const bool isSolving = RigidWorldSolver::IsSolving(world);
     if (hasContacts == true)
     {
         world.mPhase = WorldPhase::Detect;
-        const Status detection = RigidWorldContacts::Detect(world, tick);
+        Status detection = RigidWorldContacts::Detect(world, tick);
+        if (detection == Status::Success && isSolving == true)
+        {
+            detection = RigidWorldSolver::Plan(world);
+        }
+        if (detection == Status::Success)
+        {
+            RigidWorldContacts::Match(world);
+        }
         world.mPhase = WorldPhase::Idle;
         if (detection != Status::Success)
         {
@@ -365,40 +404,70 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
     }
     world.mPendingCount -= committed;
 
+    // Soft Step: each substep integrates velocities, warm starts, solves with the soft bias, integrates poses and
+    // relaxes without the bias; restitution follows the last substep. Without contacts to solve, each body's
+    // sequence of operations is the integrator's alone.
     world.mPhase = WorldPhase::Simulate;
     const uint32 substepCount = world.mSettings.SubstepCount;
     const float64 substepSeconds = tickSeconds / static_cast<float64>(substepCount);
-    for (uint32 slotIndex = 0; slotIndex < world.mBodies.GetSize(); ++slotIndex)
+    const ContactSolverSettings& solver = world.mSettings.Solver;
+    if (isSolving == true)
     {
-        BodySlot& slot = world.mBodies[slotIndex];
-        if (slot.IsLive == false || slot.Motion == MotionType::Static)
+        RigidWorldSolver::Prepare(world);
+    }
+    for (uint32 substep = 0; substep < substepCount; ++substep)
+    {
+        for (BodySlot& slot : world.mBodies)
         {
-            continue;
+            if (slot.IsLive == true && slot.Motion == MotionType::Dynamic)
+            {
+                IntegrateDynamicVelocity(slot, world.mSettings.GravityWorld, substepSeconds);
+            }
         }
-        for (uint32 substep = 0; substep < substepCount; ++substep)
+        if (isSolving == true)
         {
-            if (slot.Motion == MotionType::Dynamic)
+            RigidWorldSolver::WarmStart(world);
+            for (uint32 iteration = 0; iteration < solver.IterationCount; ++iteration)
             {
-                IntegrateDynamicSubstep(slot, world.mSettings.GravityWorld, substepSeconds);
+                RigidWorldSolver::SolvePass(world, true);
             }
-            else
+            RigidWorldSolver::SampleTrace(world, substep, internal::SolverPhase::Solve);
+            // A nonfinite impulse must fault before it reaches a pose, whose rotation it would make unnormalizable.
+            if (CheckFault(world, result) == true)
             {
-                IntegrateKinematicSubstep(slot, substepSeconds);
-            }
-            const FaultReason fault = CheckState(slot);
-            if (fault != FaultReason::None)
-            {
-                world.mPhase = WorldPhase::Faulted;
-                world.mFault = fault;
-                world.mFaultBody = { .Owner = world.mOwner, .Slot = slotIndex, .Generation = slot.Generation };
-                world.mResultCount = 0;
-                result.Result = Status::Faulted;
-                result.Phase = WorldPhase::Faulted;
-                result.Fault = fault;
-                result.FaultBody = world.mFaultBody;
                 return result;
             }
         }
+        for (BodySlot& slot : world.mBodies)
+        {
+            if (slot.IsLive == true && slot.Motion != MotionType::Static)
+            {
+                IntegratePose(slot, substepSeconds);
+            }
+        }
+        if (isSolving == true)
+        {
+            RigidWorldSolver::UpdateBodyDeltas(world);
+            for (uint32 iteration = 0; iteration < solver.RelaxIterationCount; ++iteration)
+            {
+                RigidWorldSolver::SolvePass(world, false);
+            }
+            RigidWorldSolver::SampleTrace(world, substep, internal::SolverPhase::Relax);
+        }
+        if (CheckFault(world, result) == true)
+        {
+            return result;
+        }
+    }
+    if (isSolving == true)
+    {
+        const SolverDiagnostics residuals = RigidWorldSolver::EvaluateResiduals(world);
+        RigidWorldSolver::ApplyRestitution(world);
+        if (CheckFault(world, result) == true)
+        {
+            return result;
+        }
+        RigidWorldSolver::Finish(world, tick, residuals);
     }
 
     world.mPhase = WorldPhase::Publish;

@@ -47,6 +47,11 @@ public:
     /// Move every attached collider of a slot to its body's published pose.
     [[nodiscard]] static Status PoseColliders(RigidWorld& inoutWorld, const BodySlot& slot) noexcept;
 
+    /// @brief Enter Faulted for the first moving body, in slot order, whose state is not finite or whose COM left the
+    /// coordinate envelope, and describe the fault in `inoutResult`.
+    /// @return Whether the world faulted.
+    [[nodiscard]] static bool CheckFault(RigidWorld& inoutWorld, StepResult& inoutResult) noexcept;
+
     /// One complete RigidWorld::Step.
     [[nodiscard]] static StepResult Step(RigidWorld& inoutWorld) noexcept;
 };

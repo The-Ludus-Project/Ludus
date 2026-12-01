@@ -19,10 +19,16 @@
 #include <ludus/physics/rigid/commands.h>
 #include <ludus/physics/rigid/contacts.h>
 #include <ludus/physics/rigid/mass_properties.h>
+#include <ludus/physics/rigid/solver.h>
 #include <ludus/physics/rigid/status.h>
 
 namespace ludus::physics::rigid
 {
+namespace internal
+{
+struct SolverTrace;
+} // namespace internal
+
 /// Default tick duration, seconds: a starting point for tuning, not a recommendation.
 inline constexpr float64 DEFAULT_TICK_SECONDS = 1.0 / 60.0;
 
@@ -64,6 +70,18 @@ struct RigidWorldSettings final
     uint32 MaxContactPoints = 0;
     /// Largest gap between two surfaces that still makes a contact, in [0, collision::MAX_CONTACT_OFFSET_METERS].
     float64 ContactOffsetMeters = collision::DEFAULT_CONTACT_OFFSET_METERS;
+    /// Scalar solver rows in one tick, CONTACT_POINT_ROW_COUNT per contact point, in [1, MAX_RIGID_WORLD_SOLVER_ROWS]
+    /// when the world solves contacts (MaxContactPairs nonzero and Solver.Response is ContactResponse::Solve), and
+    /// zero otherwise.
+    uint32 MaxSolverRows = 0;
+    /// Islands in one tick, in [1, MAX_RIGID_WORLD_BODIES] when the world solves contacts and zero otherwise. Every
+    /// dynamic body is in exactly one island, so a scene of separate dynamic bodies needs one island each.
+    uint32 MaxIslands = 0;
+    /// Surface material entries that TrySetSurfaceMaterial can hold, in [0, MAX_SURFACE_MATERIALS].
+    uint32 MaxSurfaceMaterials = 0;
+    /// Material pair overrides that TrySetMaterialPairOverride can hold, in [0, MAX_MATERIAL_PAIR_OVERRIDES].
+    uint32 MaxMaterialPairOverrides = 0;
+    ContactSolverSettings Solver{}; ///< Contact response and soft-constraint tuning; see ContactSolverSettings.
 };
 
 /// @brief Phase of a RigidWorld. Callers observe Uninitialized, Idle or Faulted; the others exist during Step.
@@ -90,11 +108,11 @@ enum class FaultReason : uint8
 /// @brief Outcome of one RigidWorld::Step call.
 ///
 /// Result is Success when the tick advanced exactly once. A preflight failure (Phase Idle) leaves the tick, the
-/// pending commands and every published value unchanged. So does contact capacity exhaustion (Result
-/// CapacityExceeded, Phase Idle), which names the exhausted table and the count it would have needed: contacts are
-/// detected and counted before any command is applied or any body moves, so no pose, velocity, command or cached
-/// contact has changed. A fault (Result Faulted, Phase Faulted) leaves state partially advanced and publishes no
-/// tick.
+/// pending commands and every published value unchanged. So does contact or solver capacity exhaustion (Result
+/// CapacityExceeded, Phase Idle), which names the exhausted table and the count it would have needed: contacts,
+/// solver rows and islands are counted before any command is applied or any body moves, so no pose, velocity,
+/// command or cached contact has changed. A fault (Result Faulted, Phase Faulted) leaves state partially advanced and
+/// publishes no tick.
 struct StepResult final
 {
     Status Result = Status::Success;       ///< Success, InvalidPhase, CapacityExceeded, or Faulted.
@@ -138,14 +156,15 @@ struct BodyExportResult final
 
 /// @brief Static, kinematic and dynamic bodies over one owned CollisionWorld, advanced by a fixed tick.
 ///
-/// The world reserves every body, collider, command, result and contact slot when it is initialized, so creating
-/// bodies, admitting commands and stepping never allocate. Contacts are generated, matched to the previous tick's
-/// and exported, but nothing responds to them in this gate: bodies fall, spin and follow kinematic targets through
-/// each other until the solver arrives. Each body's attached colliders follow it in the collision world.
+/// The world reserves every body, collider, command, result, contact, solver row, island and material slot when it
+/// is initialized, so creating bodies, admitting commands and stepping never allocate. Contacts are generated,
+/// matched to the previous tick's, solved by a warm-started soft-constraint solver with friction and restitution,
+/// and exported with the impulses they applied. Each body's attached colliders follow it in the collision world.
 ///
-/// One Step advances one tick: preflight, then Detect (generate this tick's contacts from the published poses and
-/// check them against the reserved capacities), Commit (apply that tick's commands in key order), Simulate
-/// (integrate SubstepCount substeps) and Publish (poses, colliders, results, contacts). Dynamic bodies integrate their
+/// One Step advances one tick: preflight, then Detect (generate this tick's contacts from the published poses, build
+/// islands and check contacts, rows and islands against the reserved capacities), Commit (apply that tick's commands
+/// in key order), Simulate (SubstepCount substeps of velocity integration, warm start, solve, pose integration and
+/// relaxation, then restitution) and Publish (poses, colliders, results, contacts). Dynamic bodies integrate their
 /// COM pose with semi-implicit Euler and an implicit gyroscopic term; body poses are recovered through
 /// BodyFromCenterOfMass.
 ///
@@ -229,10 +248,37 @@ public:
     /// failures for the target.
     [[nodiscard]] Status TrySetKinematicTarget(const KinematicTargetCommand& command) noexcept;
 
+    /// @brief Set the friction and restitution of a surface material identifier, replacing an earlier entry.
+    ///
+    /// Colliders name materials by BodyColliderDescription::Material; an identifier without an entry uses
+    /// ContactSolverSettings::DefaultMaterial. A change applies from the next Step. It does not retire cached
+    /// contacts: their cached friction impulses are clamped to the new friction bound before warm starting.
+    /// @return Success; InvalidPhase; Faulted; NonFiniteInput or OutOfRange for a coefficient; or CapacityExceeded
+    /// when a new identifier does not fit MaxSurfaceMaterials. Unchanged on failure.
+    [[nodiscard]] Status TrySetSurfaceMaterial(uint32 material, const SurfaceMaterial& surface) noexcept;
+
+    /// @brief Set the mixed friction and restitution used between two material identifiers, in either order.
+    ///
+    /// An override replaces the default mixing for that pair: the geometric mean of the two frictions and the
+    /// larger restitution. A pair may name one identifier twice. Applies from the next Step, as for
+    /// TrySetSurfaceMaterial.
+    /// @return As for TrySetSurfaceMaterial, with CapacityExceeded for MaxMaterialPairOverrides.
+    [[nodiscard]] Status
+    TrySetMaterialPairOverride(uint32 firstMaterial, uint32 secondMaterial, const SurfaceMaterial& mixed) noexcept;
+
+    /// @brief Resolve the friction and restitution the solver uses between two material identifiers.
+    /// @param firstMaterial One material identifier.
+    /// @param secondMaterial The other; the order does not matter.
+    /// @param outMixed Receives the pair override, or the mixed surface materials; unchanged on failure.
+    /// @return Success, or InvalidPhase when uninitialized.
+    [[nodiscard]] Status
+    TryGetMixedMaterial(uint32 firstMaterial, uint32 secondMaterial, SurfaceMaterial& outMixed) const noexcept;
+
     /// @brief Advance exactly one tick, or report why not.
     /// @return See StepResult. Preflight fails with InvalidPhase when uninitialized or a collision read view is
     /// active, and with Faulted for a faulted world. Contact detection fails with CapacityExceeded when the tick's
-    /// contacts exceed MaxContactPairs or MaxContactPoints.
+    /// contacts exceed MaxContactPairs or MaxContactPoints, or when solving them needs more than MaxSolverRows rows
+    /// or MaxIslands islands.
     [[nodiscard]] StepResult Step() noexcept;
 
     /// @brief Read one body's plain-value state. Permitted while Faulted, for diagnostics.
@@ -287,6 +333,13 @@ public:
     [[nodiscard]] LUDUS_INLINE const ContactDiagnostics& GetContactDiagnostics() const noexcept
     {
         return mContactDiagnostics;
+    }
+
+    /// Diagnostics of the contact solver's last completed tick: counts, residuals, saturation and high-water marks.
+    /// Permitted in every phase.
+    [[nodiscard]] LUDUS_INLINE const SolverDiagnostics& GetSolverDiagnostics() const noexcept
+    {
+        return mSolverDiagnostics;
     }
 
     /// Results of the last successful tick's commands, in application order; valid until the next mutation or Step.
@@ -413,6 +466,7 @@ private:
         uint32 FirstPoint = 0;                    ///< Index of the patch's first point.
         uint32 PointCount = 0;                    ///< Points of the patch.
         bool IsApproximate = false;               ///< The penetration search stopped at a bound.
+        SurfaceMaterial Mixed{};                  ///< Mixed material the solver used; zero until solved.
     };
 
     /// One contact point with the state a solver carries from tick to tick.
@@ -421,8 +475,11 @@ private:
         collision::ContactPoint Point{}; ///< Position, separation, features and triangle.
         uint32 PersistedTickCount = 0;   ///< Consecutive earlier ticks the point was matched.
         float64 NormalImpulse = 0.0;     ///< Cached normal impulse, newton seconds; zero until a solver writes it.
-        /// Cached friction impulses along the solver's two tangents; zero until a solver writes them.
-        foundation::StaticArray<float64, 2> TangentImpulses{};
+        /// Cached friction impulse in world axes, perpendicular to the normal it was solved with; zero until solved.
+        /// A world vector rather than components, because the friction basis follows the sliding direction.
+        foundation::math::Vector3d TangentImpulseWorld{};
+        float64 AppliedNormalImpulse = 0.0;                      ///< Net normal impulse of the tick, newton seconds.
+        foundation::math::Vector3d AppliedTangentImpulseWorld{}; ///< Net friction impulse of the tick, world axes.
         bool IsMatched = false; ///< Scratch of cache matching: a current point has claimed this cached point.
     };
 
@@ -451,6 +508,84 @@ private:
         collision::RigidPose TargetPose{};             ///< Body-frame target of a kinematic target.
     };
 
+    /// Axes of a spatial vector.
+    static constexpr usize SPATIAL_AXIS_COUNT = 3;
+
+    /// Solver state of one body slot for the tick being solved.
+    struct SolverBody final
+    {
+        foundation::math::Vector3d StartCenterOfMassWorld{}; ///< COM at the start of the tick.
+        RotationValue StartOrientationWorld{};               ///< COM-frame orientation at the start of the tick.
+        foundation::math::Vector3d DeltaPositionWorld{};     ///< COM displacement since the start of the tick.
+        RotationValue DeltaRotationWorld{};                  ///< Rotation since the start of the tick.
+        /// Columns of the world inverse inertia at the start of the tick; zero without mass.
+        foundation::StaticArray<foundation::math::Vector3d, SPATIAL_AXIS_COUNT> InverseInertiaWorld{};
+        float64 InverseMass = 0.0; ///< Reciprocal mass; zero without mass.
+        uint32 Parent = 0;         ///< Union-find parent slot while islands are built.
+        uint32 Island = 0;         ///< Island of a dynamic body.
+        bool IsDynamic = false;    ///< Whether impulses change the body's velocity.
+    };
+
+    /// One contact patch prepared for the solver, in serial traversal order.
+    struct SolverManifold final
+    {
+        uint32 Pair = 0;                          ///< Index of the pair in the scratch contact generation.
+        uint32 Patch = 0;                         ///< Index of the patch in the scratch contact generation.
+        uint32 FirstBody = 0;                     ///< Body slot of the pair's first collider.
+        uint32 SecondBody = 0;                    ///< Body slot of the pair's second collider.
+        uint32 Island = 0;                        ///< Island the manifold belongs to.
+        uint32 FirstPoint = 0;                    ///< Index of the manifold's first solver point.
+        uint32 PointCount = 0;                    ///< Solver points of the manifold.
+        SurfaceMaterial Mixed{};                  ///< Mixed friction and restitution.
+        foundation::math::Vector3d NormalWorld{}; ///< Unit normal from the first body toward the second.
+        foundation::StaticArray<foundation::math::Vector3d, 2> TangentsWorld{}; ///< Friction basis.
+        bool IsAgainstInfiniteMass = false; ///< One side is static or kinematic: stiffer softness applies.
+    };
+
+    /// One contact point prepared for the solver: its normal row and two friction rows.
+    struct SolverPoint final
+    {
+        uint32 ContactPoint = 0;                             ///< Index of the point in the scratch contact generation.
+        uint32 Manifold = 0;                                 ///< Traversal index of the point's manifold.
+        foundation::math::Vector3d AnchorFirstWorld{};       ///< Contact point relative to the first body's COM.
+        foundation::math::Vector3d AnchorSecondWorld{};      ///< Contact point relative to the second body's COM.
+        float64 AdjustedSeparationMeters = 0.0;              ///< Separation minus the anchors' offset along the normal.
+        float64 NormalMass = 0.0;                            ///< Effective mass of the normal row.
+        foundation::StaticArray<float64, 2> TangentMasses{}; ///< Effective masses of the friction rows.
+        float64 RelativeNormalSpeed = 0.0;                   ///< Normal relative velocity before the first substep.
+        float64 MaxNormalImpulse = 0.0;                      ///< Largest accumulated normal impulse of the tick.
+        float64 NormalImpulse = 0.0;                         ///< Accumulated normal impulse.
+        foundation::StaticArray<float64, 2> TangentImpulses{};   ///< Accumulated friction impulses.
+        float64 AppliedNormalImpulse = 0.0;                      ///< Net normal impulse applied this tick.
+        foundation::math::Vector3d AppliedTangentImpulseWorld{}; ///< Net friction impulse applied this tick.
+        bool IsWarmStarted = false;      ///< The point began the tick with a nonzero cached impulse.
+        bool IsWarmStartClamped = false; ///< Its cached friction impulse was clamped to the current bound.
+        bool HasRestitution = false;     ///< It received a restitution impulse.
+    };
+
+    /// One island's span of manifolds in traversal order.
+    struct IslandRecord final
+    {
+        uint32 FirstManifold = 0; ///< Index of the island's first manifold.
+        uint32 ManifoldCount = 0; ///< Manifolds of the island.
+        uint32 BodyCount = 0;     ///< Dynamic bodies of the island.
+    };
+
+    /// One surface material entry; entries are sorted by identifier.
+    struct MaterialEntry final
+    {
+        uint32 Material = 0;       ///< Material identifier.
+        SurfaceMaterial Surface{}; ///< Its friction and restitution.
+    };
+
+    /// One material pair override; entries are sorted by (Lower, Higher).
+    struct MaterialPairEntry final
+    {
+        uint32 Lower = 0;        ///< The smaller identifier.
+        uint32 Higher = 0;       ///< The larger identifier.
+        SurfaceMaterial Mixed{}; ///< Friction and restitution used between them.
+    };
+
     /// A body's attached colliders: the collision slot of the first and how many follow through Attachment::Next.
     struct ColliderChain final
     {
@@ -460,6 +595,7 @@ private:
 
     friend class RigidWorldMotion;
     friend class RigidWorldContacts;
+    friend class RigidWorldSolver;
 
     [[nodiscard]] BodySlot* findLive(BodyHandle body) noexcept;
     [[nodiscard]] const BodySlot* findLive(BodyHandle body) const noexcept;
@@ -480,6 +616,19 @@ private:
     foundation::StaticArray<ContactTables, 2> mContactTables{};
     foundation::Array<collision::ColliderHandle> mContactCandidates; ///< Candidate scratch: one per collider slot.
     ContactDiagnostics mContactDiagnostics{};
+    foundation::Array<SolverBody> mSolverBodies;         ///< One per body slot.
+    foundation::Array<SolverManifold> mSolverManifolds;  ///< The first mSolverManifoldCount are in traversal order.
+    foundation::Array<SolverPoint> mSolverPoints;        ///< The first mSolverPointCount entries are live.
+    foundation::Array<IslandRecord> mIslands;            ///< The first mIslandCount entries are live.
+    foundation::Array<MaterialEntry> mMaterials;         ///< The first mMaterialCount entries, sorted.
+    foundation::Array<MaterialPairEntry> mMaterialPairs; ///< The first mMaterialPairCount entries, sorted.
+    SolverDiagnostics mSolverDiagnostics{};
+    internal::SolverTrace* mSolverTraceOrNull = nullptr; ///< Opt-in private trace of the serial solver.
+    usize mSolverManifoldCount = 0;
+    usize mSolverPointCount = 0;
+    usize mIslandCount = 0;
+    usize mMaterialCount = 0;
+    usize mMaterialPairCount = 0;
     uint64 mContactTick = 0;             ///< The tick the published contacts were detected for.
     uint32 mPublishedContacts = 0;       ///< Index of the published generation in mContactTables.
     uint32 mContactSettingsRevision = 0; ///< Advanced by every change of the contact settings.

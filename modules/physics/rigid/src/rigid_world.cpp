@@ -3,6 +3,7 @@
 #include "internal/mass_frame.h"
 #include "internal/rigid_math.h"
 #include "internal/rigid_world_motion.h"
+#include "internal/rigid_world_solver.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -53,6 +54,69 @@ bool IsKnownFrame(CommandFrame frame) noexcept
     return frame == CommandFrame::World || frame == CommandFrame::Body;
 }
 
+/// Number of floating-point solver tunings ValidateSolverSettings checks.
+constexpr usize SOLVER_TUNING_COUNT = 5;
+
+/// Admitted interval of a solver tuning: [Minimum, Maximum], or (Minimum, Maximum] when IsMinimumOpen.
+struct TuningRange final
+{
+    float64 Minimum = 0.0;
+    float64 Maximum = 0.0;
+    bool IsMinimumOpen = false;
+};
+
+Status ValidateTuning(float64 value, const TuningRange& range) noexcept
+{
+    if (math::IsFinite(value) == false)
+    {
+        return Status::NonFiniteInput;
+    }
+    const bool isBelow = range.IsMinimumOpen == true ? value <= range.Minimum : value < range.Minimum;
+    return isBelow == true || value > range.Maximum ? Status::OutOfRange : Status::Success;
+}
+
+Status ValidateSolverSettings(const RigidWorldSettings& settings) noexcept
+{
+    const ContactSolverSettings& solver = settings.Solver;
+    if (solver.Response != ContactResponse::Solve && solver.Response != ContactResponse::DetectOnly)
+    {
+        return Status::InvalidArgument;
+    }
+    // Rows and islands are reserved exactly when contacts are solved.
+    const bool isSolving = settings.MaxContactPairs > 0 && solver.Response == ContactResponse::Solve;
+    if (isSolving != (settings.MaxSolverRows > 0) || isSolving != (settings.MaxIslands > 0) ||
+        solver.IterationCount == 0 || solver.RelaxIterationCount == 0)
+    {
+        return Status::InvalidArgument;
+    }
+    if (settings.MaxSolverRows > MAX_RIGID_WORLD_SOLVER_ROWS || settings.MaxIslands > MAX_RIGID_WORLD_BODIES ||
+        settings.MaxSurfaceMaterials > MAX_SURFACE_MATERIALS ||
+        settings.MaxMaterialPairOverrides > MAX_MATERIAL_PAIR_OVERRIDES)
+    {
+        return Status::CapacityExceeded;
+    }
+    if (solver.IterationCount > MAX_SOLVER_ITERATION_COUNT || solver.RelaxIterationCount > MAX_SOLVER_ITERATION_COUNT)
+    {
+        return Status::OutOfRange;
+    }
+    const StaticArray<Status, SOLVER_TUNING_COUNT> tunings{
+        ValidateTuning(solver.ContactHertz, { .Maximum = MAX_CONTACT_HERTZ, .IsMinimumOpen = true }),
+        ValidateTuning(solver.ContactDampingRatio, { .Maximum = MAX_CONTACT_DAMPING_RATIO }),
+        ValidateTuning(solver.MaxCorrectionSpeedMetersPerSecond,
+                       { .Maximum = MAX_LINEAR_SPEED_METERS_PER_SECOND, .IsMinimumOpen = true }),
+        ValidateTuning(solver.AllowedPenetrationMeters, { .Maximum = MAX_ALLOWED_PENETRATION_METERS }),
+        ValidateTuning(solver.RestitutionThresholdMetersPerSecond, { .Maximum = MAX_LINEAR_SPEED_METERS_PER_SECOND }),
+    };
+    for (const Status tuning : tunings)
+    {
+        if (tuning != Status::Success)
+        {
+            return tuning;
+        }
+    }
+    return internal::ValidateSurfaceMaterial(solver.DefaultMaterial);
+}
+
 Status ValidateSettings(const RigidWorldSettings& settings) noexcept
 {
     if (settings.MaxBodies == 0 || settings.MaxColliders == 0 || settings.MaxPendingCommands == 0 ||
@@ -92,6 +156,11 @@ Status ValidateSettings(const RigidWorldSettings& settings) noexcept
     if (settings.ContactOffsetMeters < 0.0 || settings.ContactOffsetMeters > collision::MAX_CONTACT_OFFSET_METERS)
     {
         return Status::OutOfRange;
+    }
+    const Status solver = ValidateSolverSettings(settings);
+    if (solver != Status::Success)
+    {
+        return solver;
     }
     return internal::ValidateBounded(settings.GravityWorld, MAX_GRAVITY_COMPONENT_METERS_PER_SECOND_SQUARED);
 }
@@ -216,6 +285,24 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
     {
         return Status::AllocationFailure;
     }
+    // Solver scratch: one body record per slot, one manifold per patch (a patch holds at least one point), one point
+    // record per CONTACT_POINT_ROW_COUNT rows, and the islands. Materials are reserved even without contacts.
+    foundation::Array<SolverBody> solverBodies;
+    foundation::Array<SolverManifold> solverManifolds;
+    foundation::Array<SolverPoint> solverPoints;
+    foundation::Array<IslandRecord> islands;
+    foundation::Array<MaterialEntry> materials;
+    foundation::Array<MaterialPairEntry> materialPairs;
+    const bool isSolving = settings.MaxSolverRows > 0;
+    if ((isSolving == true && (solverBodies.TryResize(settings.MaxBodies) == false ||
+                               solverManifolds.TryResize(settings.MaxContactPoints) == false ||
+                               solverPoints.TryResize(settings.MaxSolverRows / CONTACT_POINT_ROW_COUNT) == false ||
+                               islands.TryResize(settings.MaxIslands) == false)) ||
+        materials.TryResize(settings.MaxSurfaceMaterials) == false ||
+        materialPairs.TryResize(settings.MaxMaterialPairOverrides) == false)
+    {
+        return Status::AllocationFailure;
+    }
     for (uint32 index = 0; index < settings.MaxBodies; ++index)
     {
         freeBodies[index] = settings.MaxBodies - 1 - index;
@@ -238,6 +325,12 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
     mResults = foundation::Move(results);
     mContactTables = foundation::Move(contactTables);
     mContactCandidates = foundation::Move(contactCandidates);
+    mSolverBodies = foundation::Move(solverBodies);
+    mSolverManifolds = foundation::Move(solverManifolds);
+    mSolverPoints = foundation::Move(solverPoints);
+    mIslands = foundation::Move(islands);
+    mMaterials = foundation::Move(materials);
+    mMaterialPairs = foundation::Move(materialPairs);
     mFreeBodyCount = settings.MaxBodies;
     mStoreOrNull = &inoutStore;
     mSettings = settings;

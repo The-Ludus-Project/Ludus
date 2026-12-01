@@ -3,6 +3,8 @@
 // FoundationMemory's container domain reaches through the aligned nothrow operator new; sanitizer builds use the
 // ordinary suite because sanitizer runtimes replace the same functions.
 
+#include "../src/internal/rigid_world_solver.h"
+
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/array.hpp>
@@ -166,6 +168,10 @@ TEST_CASE("Rigid world initialization fails every allocation without installing 
         .MaxPendingCommands = CAPACITY,
         .MaxContactPairs = CAPACITY,
         .MaxContactPoints = CAPACITY,
+        .MaxSolverRows = CAPACITY * CONTACT_POINT_ROW_COUNT,
+        .MaxIslands = CAPACITY,
+        .MaxSurfaceMaterials = CAPACITY,
+        .MaxMaterialPairOverrides = CAPACITY,
     };
     RigidWorld world;
     int64 failedAllocation = 0;
@@ -182,9 +188,9 @@ TEST_CASE("Rigid world initialization fails every allocation without installing 
         REQUIRE(world.IsInitialized() == false);
         REQUIRE(world.GetCollisionWorld().IsInitialized() == false);
     }
-    // Five body and command tables, two generations of three contact tables, the candidate scratch, and the
-    // collision world's four.
-    CHECK(failedAllocation >= 12);
+    // Five body and command tables, two generations of three contact tables, the candidate scratch, four solver
+    // tables, two material tables, and the collision world's four.
+    CHECK(failedAllocation >= 18);
     CHECK(world.GetPhase() == WorldPhase::Idle);
 }
 
@@ -205,10 +211,27 @@ TEST_CASE("Bodies, commands, active ticks and export allocate nothing", "[rigid]
                                     .MaxPendingCommands = CAPACITY,
                                     .MaxContactPairs = CAPACITY,
                                     .MaxContactPoints = CONTACT_POINT_CAPACITY,
+                                    .MaxSolverRows = CONTACT_POINT_CAPACITY * CONTACT_POINT_ROW_COUNT,
+                                    .MaxIslands = CAPACITY,
+                                    .MaxSurfaceMaterials = CAPACITY,
+                                    .MaxMaterialPairOverrides = CAPACITY,
                                 }) == Status::Success);
+    // The private solver trace records into caller storage; attaching it must not allocate either.
+    StaticArray<internal::SolverTraceManifold, CONTACT_POINT_CAPACITY> traceManifolds{};
+    StaticArray<internal::SolverTraceIsland, CAPACITY> traceIslands{};
+    StaticArray<internal::SolverTraceRow, static_cast<usize>(CONTACT_POINT_CAPACITY) * CONTACT_POINT_ROW_COUNT>
+        traceRows{};
+    internal::SolverTrace trace
+    {
+        .ManifoldBuffer =
+            BorrowedView<internal::SolverTraceManifold>(traceManifolds.GetData(), traceManifolds.GetSize()),
+        .IslandBuffer = BorrowedView<internal::SolverTraceIsland>(traceIslands.GetData(), traceIslands.GetSize()),
+        .RowBuffer = BorrowedView<internal::SolverTraceRow>(traceRows.GetData(), traceRows.GetSize()),
+    };
+    RigidWorldSolver::SetTrace(world, &trace);
     const StaticArray<BodyColliderDescription, 2> colliders{
-        BodyColliderDescription{ .Shape = box },
-        BodyColliderDescription{ .Shape = hullShape, .Pose = { .PositionBody = {1.0, 0.0, 0.0} } },
+        BodyColliderDescription{ .Shape = box, .Material = 1 },
+        BodyColliderDescription{ .Shape = hullShape, .Pose = { .PositionBody = {1.0, 0.0, 0.0} }, .Material = 2 },
     };
     StaticArray<BodyState, CAPACITY> states{};
     StaticArray<ContactPointState, CONTACT_POINT_CAPACITY> contactPoints{};
@@ -216,6 +239,8 @@ TEST_CASE("Bodies, commands, active ticks and export allocate nothing", "[rigid]
 
     gCounters = {};
     isTrackingAllocations = true;
+    const Status material = world.TrySetSurfaceMaterial(1, { .Friction = 0.4, .Restitution = 0.5 });
+    const Status pairOverride = world.TrySetMaterialPairOverride(2, 1, { .Friction = 0.1 });
     BodyHandle dynamic;
     const Status createdDynamic = world.TryCreateBody(
         {
@@ -269,8 +294,13 @@ TEST_CASE("Bodies, commands, active ticks and export allocate nothing", "[rigid]
     const Status destroyed = world.TryDestroyBody(kinematic);
     isTrackingAllocations = false;
 
+    RigidWorldSolver::SetTrace(world, nullptr);
     REQUIRE(createdDynamic == Status::Success);
     REQUIRE(createdKinematic == Status::Success);
+    CHECK(material == Status::Success);
+    CHECK(pairOverride == Status::Success);
+    CHECK(world.GetSolverDiagnostics().HasSolved == true);
+    CHECK(trace.ManifoldCount > 0);
     CHECK(isEveryStepSuccessful == true);
     CHECK(contactPointTotal > 0);
     CHECK(teleported == Status::Success);
