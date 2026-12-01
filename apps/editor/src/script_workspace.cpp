@@ -122,8 +122,10 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     layout->addWidget(Text_);
     Assistance_ = new ScriptLanguageService(*Text_,
                                             *SourceController_,
-                                            Controller_->Tooling().PythonPath,
-                                            Controller_->Tooling().ToolingRoot);
+                                            {
+                                                .PythonPath = Controller_->Tooling().PythonPath,
+                                                .ToolingRoot = Controller_->Tooling().ToolingRoot,
+                                            });
     LanguageTools_ = new QToolButton(this);
     LanguageTools_->setText(QStringLiteral("Luau tools"));
     actions->addWidget(LanguageTools_);

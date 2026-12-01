@@ -5,6 +5,7 @@
 
 #include <QFileSystemWatcher>
 #include <QPointer>
+#include <QString>
 #include <QTemporaryDir>
 
 QT_BEGIN_NAMESPACE
@@ -17,6 +18,12 @@ QT_END_NAMESPACE
 
 namespace ludus::editor
 {
+struct ScriptLanguageTooling final
+{
+    QString PythonPath;
+    QString ToolingRoot;
+};
+
 /// Native language assistance for one bound Scripts editor. Temporary definitions
 /// are derived from the selected contract without cooking or changing a project.
 class ScriptLanguageService final : public QObject
@@ -24,8 +31,7 @@ class ScriptLanguageService final : public QObject
 public:
     ScriptLanguageService(CodeEditor& inoutEditor,
                           CodeDocumentController& inoutDocument,
-                          const QString& python,
-                          const QString& toolingRoot);
+                          const ScriptLanguageTooling& tooling);
     ~ScriptLanguageService() override;
 
     void SetSource(const QString& package, const QString& contract, const QString& file);
@@ -40,11 +46,9 @@ private:
     void fail(const QString& message);
     void report(const QString& message);
     void stopPreparation();
-    [[nodiscard]] QString findTool(const QString& name, const QString& version) const;
 
     CodeEditor& mEditor;
-    QString mPython;
-    QString mToolingRoot;
+    ScriptLanguageTooling mTooling;
     CodeAssistance mAssistance;
     CodeFormatter mFormatter;
     QTemporaryDir mTemporary;

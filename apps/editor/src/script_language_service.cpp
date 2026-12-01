@@ -28,14 +28,38 @@ namespace
 using namespace foundation;
 
 constexpr isize MAX_CONTEXT_BYTES = isize{256} * 1024;
-const QString SERVER = QStringLiteral("luau-lsp");
-const QString FORMATTER = QStringLiteral("stylua");
+struct ScriptEditorTool final
+{
+    QString Name;
+    const char* Version;
+};
+
+const ScriptEditorTool SERVER{QStringLiteral("luau-lsp"), formatter_config::LUAU_LSP_VERSION};
+const ScriptEditorTool FORMATTER{QStringLiteral("stylua"), formatter_config::STYLUA_VERSION};
 const QString EXAMPLE = QStringLiteral("architecture/behavior-s4.md#runtime-ownership-and-effects");
 const QString SOURCE_REPAIR = QStringLiteral(" Check the project contract and retry completion.");
 
 QString GetSetting(const QString& name)
 {
     return QStringLiteral("codeEditor/") + name;
+}
+
+QString FindScriptEditorTool(const QString& toolingRoot, const ScriptEditorTool& tool)
+{
+    QString chosen = QSettings().value(GetSetting(tool.Name)).toString();
+    if (chosen.isEmpty() == false)
+    {
+        return chosen;
+    }
+#if defined(Q_OS_WIN)
+    const QString filename = tool.Name + QStringLiteral(".exe");
+#else
+    const QString& filename = tool.Name;
+#endif
+    const QString path =
+        QDir(toolingRoot)
+            .filePath(QStringLiteral("out/script-editor/%1/%2").arg(QString::fromLatin1(tool.Version), filename));
+    return QFileInfo(path).isExecutable() == true ? path : QString{};
 }
 
 QByteArray ReadBoundedFile(const QString& path)
@@ -52,10 +76,8 @@ QByteArray ReadBoundedFile(const QString& path)
 
 ScriptLanguageService::ScriptLanguageService(CodeEditor& inoutEditor,
                                              CodeDocumentController& inoutDocument,
-                                             const QString& python,
-                                             const QString& toolingRoot)
-    : mEditor(inoutEditor), mPython(python), mToolingRoot(toolingRoot), mAssistance(inoutEditor, inoutDocument),
-      mFormatter(inoutDocument)
+                                             const ScriptLanguageTooling& tooling)
+    : mEditor(inoutEditor), mTooling(tooling), mAssistance(inoutEditor, inoutDocument), mFormatter(inoutDocument)
 {
     connect(&mAssistance, &CodeAssistance::ContextRequested, this, &ScriptLanguageService::prepare);
     connect(&mAssistance, &CodeAssistance::StatusChanged, this, &ScriptLanguageService::report);
@@ -64,7 +86,7 @@ ScriptLanguageService::ScriptLanguageService(CodeEditor& inoutEditor,
         report(message);
     });
     connect(&mEditor, &CodeEditor::FormatRequested, this, [this]() {
-        const QString program = findTool(FORMATTER, QString::fromLatin1(formatter_config::STYLUA_VERSION));
+        const QString program = FindScriptEditorTool(mTooling.ToolingRoot, FORMATTER);
         if (mFile.isEmpty() == false && mFormatter.Start(MakeLuauFormatter(program, mFile)) == false)
         {
             report(mFormatter.GetMessage());
@@ -120,14 +142,14 @@ ScriptLanguageService::ScriptLanguageService(CodeEditor& inoutEditor,
             mOutput.clear();
             mPreparation = Preparation::Definitions;
             QStringList arguments{
-                QDir(mToolingRoot).filePath(QStringLiteral("scripts/python/ludus_tools/behavior_cook.py")),
+                QDir(mTooling.ToolingRoot).filePath(QStringLiteral("scripts/python/ludus_tools/behavior_cook.py")),
                 QStringLiteral("--editor-definitions"),
                 mContract};
             if (mProfile.isEmpty() == false)
             {
                 arguments.append({QStringLiteral("--profile"), mProfile});
             }
-            mProcess.start(mPython, arguments);
+            mProcess.start(mTooling.PythonPath, arguments);
             return;
         }
         if (QCryptographicHash::hash(ReadBoundedFile(mContract), QCryptographicHash::Sha256) != mContractHash)
@@ -233,22 +255,6 @@ void ScriptLanguageService::stopPreparation()
     mOutput.clear();
 }
 
-QString ScriptLanguageService::findTool(const QString& name, const QString& version) const
-{
-    const QString chosen = QSettings().value(GetSetting(name)).toString();
-    if (chosen.isEmpty() == false)
-    {
-        return chosen;
-    }
-#if defined(Q_OS_WIN)
-    const QString filename = name + QStringLiteral(".exe");
-#else
-    const QString filename = name;
-#endif
-    const QString path = QDir(mToolingRoot).filePath(QStringLiteral("out/script-editor/%1/%2").arg(version, filename));
-    return QFileInfo(path).isExecutable() == true ? path : QString{};
-}
-
 void ScriptLanguageService::prepare()
 {
 #if defined(Q_OS_WASM)
@@ -264,7 +270,7 @@ void ScriptLanguageService::prepare()
         fail(QStringLiteral("Luau assistance needs a readable behavior contract.") + SOURCE_REPAIR);
         return;
     }
-    const QString server = findTool(SERVER, QString::fromLatin1(formatter_config::LUAU_LSP_VERSION));
+    const QString server = FindScriptEditorTool(mTooling.ToolingRoot, SERVER);
     if (server.isEmpty() == true)
     {
         fail(GetLuauServerProfile().StartRepair);
@@ -310,7 +316,7 @@ void ScriptLanguageService::publishContext()
     constexpr isize MAX_PACKAGE_PROGRAMS = 8;
     if (programs.size() <= MAX_PACKAGE_PROGRAMS)
     {
-        for (const QJsonValue& entry : programs)
+        for (const QJsonValue entry : programs)
         {
             const QJsonObject program = entry.toObject();
             const QString relative = program.value(QStringLiteral("source")).toString();
@@ -342,7 +348,7 @@ void ScriptLanguageService::publishContext()
             if (sourcePath == mFile)
             {
                 const QJsonArray imports = program.value(QStringLiteral("imports")).toArray();
-                for (const QJsonValue& dependency : imports)
+                for (const QJsonValue dependency : imports)
                 {
                     const QString identity = dependency.toString();
                     if (ASSET_ID.match(identity).hasMatch() == true)
@@ -396,8 +402,8 @@ void ScriptLanguageService::ShowTools(QWidget& inoutParent)
     const QAction* selectedOrNull = menu.exec(QCursor::pos());
     if (selectedOrNull == resetAction)
     {
-        QSettings().remove(GetSetting(SERVER));
-        QSettings().remove(GetSetting(FORMATTER));
+        QSettings().remove(GetSetting(SERVER.Name));
+        QSettings().remove(GetSetting(FORMATTER.Name));
         InvalidateContract();
     }
     else if (selectedOrNull == serverAction || selectedOrNull == formatterAction)
@@ -405,7 +411,7 @@ void ScriptLanguageService::ShowTools(QWidget& inoutParent)
         const QString path = QFileDialog::getOpenFileName(&inoutParent, selectedOrNull->text());
         if (path.isEmpty() == false)
         {
-            QSettings().setValue(GetSetting(selectedOrNull == serverAction ? SERVER : FORMATTER), path);
+            QSettings().setValue(GetSetting(selectedOrNull == serverAction ? SERVER.Name : FORMATTER.Name), path);
             InvalidateContract();
         }
     }
@@ -427,7 +433,7 @@ void ScriptLanguageService::ShowBindingExample(QWidget& inoutParent, const QStri
     }
     const QString page = EXAMPLE.section(QLatin1Char('#'), 0, 0);
     const QString installed = QDir(sdk).filePath(QStringLiteral("share/Ludus/docs/") + page);
-    const QString checkout = QDir(mToolingRoot).filePath(QStringLiteral("docs/") + page);
+    const QString checkout = QDir(mTooling.ToolingRoot).filePath(QStringLiteral("docs/") + page);
     const QByteArray markdown =
         ReadBoundedFile(sdk.isEmpty() == false && QFileInfo(installed).isFile() == true ? installed : checkout);
     if (markdown.isEmpty() == true)
