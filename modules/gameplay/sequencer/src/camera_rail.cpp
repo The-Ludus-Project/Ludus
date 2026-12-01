@@ -33,12 +33,16 @@ SequenceStatus GetSequenceStatus(geometry::GeometryStatus status) noexcept
     }
 }
 
-geometry::TrackTime GetShotTime(SequenceTime time, uint64 startTick, uint32 ticksPerSecond) noexcept
+geometry::TrackTime
+GetShotTime(SequenceTime time, const SequenceCameraInterval& interval, uint32 ticksPerSecond) noexcept
 {
-    const uint64 elapsedTicks = time.Tick - startTick;
-    const float64 fraction = static_cast<float64>(time.Numerator) / time.Denominator;
-    return {static_cast<float64>(elapsedTicks / ticksPerSecond) +
-            (static_cast<float64>(elapsedTicks % ticksPerSecond) + fraction) / ticksPerSecond};
+    const uint64 elapsedTicks = time.Tick - interval.StartTick;
+    // Keep the whole seconds separate from the exact remainder until conversion to the scalar track's clock.
+    const uint64 elapsedSeconds = elapsedTicks / ticksPerSecond;
+    const uint64 remainingTicks = elapsedTicks % ticksPerSecond;
+    const float64 fractionalTick = static_cast<float64>(time.Numerator) / time.Denominator;
+    const float64 fractionalSecond = (static_cast<float64>(remainingTicks) + fractionalTick) / ticksPerSecond;
+    return {static_cast<float64>(elapsedSeconds) + fractionalSecond};
 }
 
 SequenceStatus TryEvaluateDistance(const SequenceRailShot& shot,
@@ -242,8 +246,7 @@ SequenceStatus TryEvaluateSequenceRailCamera(const PreparedSequencePlan& plan,
             {
                 return SequenceStatus::ConflictingWriter;
             }
-            const geometry::TrackTime localTime =
-                GetShotTime(time, intervals[intervalIndex].StartTick, plan.GetTicksPerSecond());
+            const geometry::TrackTime localTime = GetShotTime(time, intervals[intervalIndex], plan.GetTicksPerSecond());
             status = TryApplyRail(railOrNull->mPath.GetView(),
                                   railOrNull->mDistance.GetView(),
                                   railOrNull->mFrames.GetView(),

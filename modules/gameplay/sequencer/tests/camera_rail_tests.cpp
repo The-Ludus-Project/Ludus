@@ -19,7 +19,7 @@ namespace math = foundation::math;
 namespace
 {
 constexpr uint64 EPOCH = uint64{1} << 55;
-constexpr foundation::uint32 TICKS_PER_SECOND = 8;
+constexpr uint64 TICKS_PER_SECOND = 8;
 constexpr uint64 FIRST_CAMERA = 1;
 constexpr uint64 SECOND_CAMERA = 2;
 constexpr uint64 PATH_REVISION = 41;
@@ -127,7 +127,7 @@ void PreparePlan(foundation::BorrowedView<const SequenceRotationKey> rotationKey
     }};
     const SequenceDefinition definition
     {
-        .TicksPerSecond = TICKS_PER_SECOND,
+        .TicksPerSecond = static_cast<foundation::uint32>(TICKS_PER_SECOND),
         .PlaybackStartTick = EPOCH,
         .PlaybackEndTick = end,
         .Bindings = bindings,
@@ -184,10 +184,16 @@ math::Vector3 RotateWorldReference(math::Vector3 value, math::Vector3 unitAxisWo
            unitAxisWorld * (math::Dot(unitAxisWorld, value) * (1.0F - cosine));
 }
 
-void CheckAxes(math::Quaternion orientation, math::Vector3 forwardWorld, math::Vector3 upWorld)
+struct ExpectedCameraAxes final
 {
-    CHECK(math::Length(math::Rotate(orientation, FORWARD_LOCAL) - forwardWorld) < ROTATION_TOLERANCE);
-    CHECK(math::Length(math::Rotate(orientation, UP_LOCAL) - upWorld) < ROTATION_TOLERANCE);
+    math::Vector3 ForwardWorld;
+    math::Vector3 UpWorld;
+};
+
+void CheckAxes(math::Quaternion orientation, const ExpectedCameraAxes& expected)
+{
+    CHECK(math::Length(math::Rotate(orientation, FORWARD_LOCAL) - expected.ForwardWorld) < ROTATION_TOLERANCE);
+    CHECK(math::Length(math::Rotate(orientation, UP_LOCAL) - expected.UpWorld) < ROTATION_TOLERANCE);
 }
 
 math::Vector3 EstimateAngularVelocityWorld(math::Quaternion before, math::Quaternion after, float64 seconds)
@@ -322,8 +328,9 @@ TEST_CASE("Rail rotation follows physical shortest arcs with a world angular-vel
         const math::Vector3 forwardWorld =
             RotateWorldReference(isIncoming ? startForwardWorld : middleForwardWorld, axisWorld, turn);
         const math::Vector3 upWorld = RotateWorldReference(isIncoming ? startUpWorld : middleUpWorld, axisWorld, turn);
-        CheckAxes(orientation, forwardWorld, upWorld);
-        CheckAxes(alternate, forwardWorld, upWorld);
+        const ExpectedCameraAxes expected{ .ForwardWorld = forwardWorld, .UpWorld = upWorld };
+        CheckAxes(orientation, expected);
+        CheckAxes(alternate, expected);
     }
     const SequenceTime middle{EPOCH + TICKS_PER_SECOND};
     const SequenceRailCameraSample before = Evaluate(plan, shot, {middle.Tick - 1, 7, 8});
@@ -357,8 +364,9 @@ TEST_CASE("Rail rotation chooses the same exact half-turn arc for either quatern
     PrepareRail(PATH_REVISION, WORLD_ORIGIN_X, rail);
     const SequenceRailShot shot{ .RailOrNull = &rail, .Speed = 1 };
     const SequenceTime middle{EPOCH + TICKS_PER_SECOND / 2};
-    CheckAxes(Evaluate(negative, shot, middle).Camera.Pose.Orientation, {-1, 0, 0}, {0, 1, 0});
-    CheckAxes(Evaluate(positive, shot, middle).Camera.Pose.Orientation, {-1, 0, 0}, {0, 1, 0});
+    const ExpectedCameraAxes expected{ .ForwardWorld = {-1, 0, 0}, .UpWorld = {0, 1, 0} };
+    CheckAxes(Evaluate(negative, shot, middle).Camera.Pose.Orientation, expected);
+    CheckAxes(Evaluate(positive, shot, middle).Camera.Pose.Orientation, expected);
 }
 
 TEST_CASE("Rail shots cut and loop in exact sequence time and retain distinct rail revisions",
@@ -446,8 +454,13 @@ TEST_CASE("Rail frame orientation uses geometric forward and authored roll", "[s
         .ShouldUseTransportedFrame = true,
         .RollOrNull = &roll,
     };
-    CheckAxes(Evaluate(plan, shot, {EPOCH}).Camera.Pose.Orientation, {1, 0, 0}, {0, 1, 0});
-    CheckAxes(Evaluate(plan, shot, {EPOCH + 2 * TICKS_PER_SECOND}).Camera.Pose.Orientation, {1, 0, 0}, {0, 0, 1});
+    CheckAxes(Evaluate(plan, shot, {EPOCH}).Camera.Pose.Orientation,
+              {
+                  .ForwardWorld = {1, 0, 0},
+                  .UpWorld = {0, 1, 0},
+              });
+    CheckAxes(Evaluate(plan, shot, {EPOCH + 2 * TICKS_PER_SECOND}).Camera.Pose.Orientation,
+              { .ForwardWorld = {1, 0, 0}, .UpWorld = {0, 0, 1} });
     SequenceRailShot travelling = shot;
     travelling.Speed = 1;
     const ludus::gameplay::camera::CameraPose pose =
