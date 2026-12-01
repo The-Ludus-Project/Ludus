@@ -3429,7 +3429,8 @@ void RendererWorkspace::AcceptResult(const RenderGraphJobResult& result)
     // A result for another project, request or closed document never publishes.
     const bool isSupersededRevision =
         (result.Request.Action == QStringLiteral("dump") || result.HasSourceSites() == true) &&
-        isCurrentDiagnosticRevision(result.Request) == false;
+        (isCurrentDiagnosticRevision(result.Request) == false ||
+         result.Request.InputIdentity != getBuildIdentity(result.Request.Source));
     if (isSupersededRevision == true || result.Request.Request != mActiveRequest ||
         result.Request.ProjectEpoch != mEpoch || mDocument.IsLoaded() == false)
     {

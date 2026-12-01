@@ -339,7 +339,8 @@ QList<ErrorListEntry> MakeRenderGraphErrorEntries(const RenderGraphJobResult& re
                 isDuplicate = true;
                 break;
             }
-            if (existing.Severity != entry.Severity || existing.Code != entry.Code ||
+            // Independently authored occurrences can produce identical mismatch messages.
+            if (entry.Sites.isEmpty() == false || existing.Severity != entry.Severity || existing.Code != entry.Code ||
                 existing.Description != entry.Description || existing.File != entry.File ||
                 existing.Location != entry.Location || existing.Origin != entry.Origin)
             {

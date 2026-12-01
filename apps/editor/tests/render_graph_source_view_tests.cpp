@@ -335,6 +335,13 @@ TEST_CASE("Graph Source follows the exact mismatch snapshot through repair, undo
     REQUIRE(workspace.GetDocument().SetText(file, repaired + QByteArrayLiteral(" ")) == RenderGraphDocumentStatus::Ok);
     REQUIRE(finished.wait(VALIDATION_TIMEOUT_MILLISECONDS) == true);
     CHECK(workspace.GetLastResult().Request.Request == accepted);
+    QComboBox* configurationOrNull = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphConfiguration"));
+    REQUIRE(configurationOrNull != nullptr);
+    REQUIRE(workspace.Validate() == true);
+    configurationOrNull->setCurrentText(QStringLiteral("Alternate"));
+    REQUIRE(configurationOrNull->currentText() == QStringLiteral("Alternate"));
+    REQUIRE(finished.wait(VALIDATION_TIMEOUT_MILLISECONDS) == true);
+    CHECK(workspace.GetLastResult().Request.Request == accepted);
     RendererWorkspace reopened(ToolingPaths{});
     reopened.SetProject(project.path(), 2);
     REQUIRE(reopened.OpenGraph(graph) == true);
@@ -380,4 +387,15 @@ TEST_CASE("Error List groups invalid port types and activates the selected occur
     CHECK(list.GetCount(ErrorListSeverity::Error) == 1);
     REQUIRE(list.GetEntries().first().Sites.size() == 1);
     CHECK(list.GetEntries().first().Sites.first().Label.contains(QStringLiteral("Second")) == true);
+
+    QJsonObject first = result.Diagnostics.first().toObject();
+    first.remove(QStringLiteral("group"));
+    QJsonObject second = first;
+    QJsonObject otherSite = first.value(QStringLiteral("sites")).toArray().first().toObject();
+    otherSite.insert(QStringLiteral("path"), QStringLiteral("/configurations/1/inputs/1/type"));
+    second.insert(QStringLiteral("sites"), QJsonArray{otherSite});
+    result.Diagnostics = QJsonArray{first, second};
+    list.ReplaceEntries(ErrorListProducer::RenderGraph, MakeRenderGraphErrorEntries(result));
+    REQUIRE(list.GetVisibleCount() == 2);
+    CHECK(list.GetEntries().last().Sites.first().Row == 1);
 }
