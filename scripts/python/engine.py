@@ -1896,6 +1896,13 @@ def run_init_steps(args: argparse.Namespace, root: Path, versions: dict[str, dic
         prepare_conan_artifacts(root, versions, presets, locked=args.locked, after_host_tools=start_preview_tools)
         from init_denoiser import setup_denoiser
         setup_denoiser(args, root, versions, sys.modules[__name__])
+        if getattr(args, "with_scripting", False):
+            from init_script_editor import setup_script_editor
+            init_progress.begin("script_editor_tools")
+            try:
+                setup_script_editor(root, versions["script_editor"])
+            except (OSError, ValueError) as error:
+                raise EngineError(f"Could not install the pinned Luau editor tools: {error}") from error
         return run_remaining_init_steps(args, root, preset, presets, run_validation, painter, preparation)
     finally:
         if preparation is not None:
@@ -3309,6 +3316,8 @@ def make_parser() -> argparse.ArgumentParser:
         group.add_argument("--with-" + name, dest=dest, action="store_true", help="enable " + label)
         group.add_argument("--no-" + name, dest=dest, action="store_false", help="disable " + label)
         init_parser.set_defaults(**{dest: None})
+    init_parser.add_argument("--with-scripting", action="store_true",
+                             help="install the pinned Luau editor tooling")
     init_parser.add_argument("--run-tests", action="store_true", help="build and execute native tests after setup (implies --with-tests)")
     init_parser.add_argument("--all-presets", action="store_true", help="prepare Conan files for all native presets (contributor default)")
     init_parser.add_argument("--preset-only", action="store_true", help="prepare only the selected preset")

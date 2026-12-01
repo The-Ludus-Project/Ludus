@@ -1210,3 +1210,34 @@ them through the engine context (asset and entity references from the content
 catalog in Luau and JSON), which is the M7 milestone, so they are left to M7.
 User-defined snippets are not part of this batch either.
 
+### M5 hosted door acceptance
+
+The generated `Api.RequestDoorOpen` member points to the existing
+[behavior SDK example](behavior-s4.md#runtime-ownership-and-effects). The
+binding reference is attached to the sample schema digest. A project with a
+different digest cannot inherit that example by using the same operation name.
+The SDK installs the same Markdown page so the reference opens without a
+network connection.
+
+The first-use comparison asks an author to make the authored Luau handler use
+`config.Threshold` for the threshold and command power. Start each path from
+a fresh copy of the hosted sample. In one path, open the example from the
+binding's completion documentation. In the other, leave the Editor and locate
+the same section in the offline SDK guide. Ask the author to return to the
+reference from the edited call, cook the script and reload it in Play. For each
+path, record wrong substitutions, prompts or help needed, and cook and reload
+outcomes. The author comparison remains pending.
+
+The macOS Qt smoke run completed the typed member, opened the offline example,
+and formatted the draft with StyLua. A separate cook with the pinned analyzer
+and compiler deliberately swapped the entity and power arguments. The analyzer
+mapped the type error to `encounter.luau:6` and preserved the previous cooked
+generation. Adapting the call and threshold from the guide cooked successfully
+and published a new generation. This exercise stops at publication. The Linux
+hosted Play reload and the first-use comparison still need acceptance results.
+
+The automated Editor checks use the `[luau-lsp]` filter with the pinned tools
+installed and `LUDUS_EDITOR_SCRIPT_TEST_PYTHON` set to the managed Python. The
+installed-SDK `[.script-journey]` case exercises cook diagnostic navigation and
+reload with the paired compiler and analyzer.
+

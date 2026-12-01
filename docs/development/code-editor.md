@@ -75,7 +75,8 @@ breadcrumbs become actionable when results for that revision are ready.
 Slang and LUSL sources in a render-graph package use a language server: the
 pinned `slangd` for Slang and `luslc lsp` for LUSL. This covers package shaders
 opened in **Code** and in the graph's Source pane. Ludus never runs a server
-named by project settings. Luau and C/C++ servers arrive in later milestones.
+named by project settings. The Scripts work area also supports Luau. C/C++
+language services arrive in a later milestone.
 The browser editor has no language server and reports these commands as
 unavailable.
 
@@ -114,6 +115,30 @@ The pinned servers support only part of the command table:
 | Rename Symbol, code actions, server folding ranges | No | No |
 
 The unsupported commands work with any server that offers them.
+
+### Luau in Scripts
+
+Run `./init.sh --with-scripting` to install the pinned `luau-lsp` and StyLua
+for the native Editor. Use **Luau tools** to choose local copies of the same
+versions. Open a project with `ludus.scripts.json`, then select a Luau source
+under **Scripts**. The first completion or semantic navigation request prepares
+the current contract. The definitions use the same schema generator as behavior
+cooking. Editing the package or contract invalidates the current analysis context.
+
+Use **Completion** inside an `api.` call for generated operations. A literal
+`require` offers identities declared in the current program's imports. The
+cooker checks the import closure, and entity arguments use the project's
+`EntityRef` type. In the hosted door sample, request completion for
+`RequestDoorOpen`, put the caret on the binding, and choose **Binding example**
+to read the [canonical SDK example](../architecture/behavior-s4.md#runtime-ownership-and-effects)
+inside the Editor. It is also included in the offline Behavior SDK. The
+example is offered for the hosted sample's matching contract.
+
+Use **Format Document** to run StyLua on the draft. Undo reverts the formatting
+as one edit. Save, then choose **Cook scripts** to run the SDK's paired analyzer
+and compiler. Mapped cook errors appear in the Error List and as build markers in Scripts. Live
+`luau-lsp` analysis is a separate layer. A successful cook is ready for
+**Build / Reload** to activate during Play.
 
 ### Commands
 
