@@ -1593,7 +1593,8 @@ def new_workspace(destination, *, output="presentation", renderer_static=False, 
     compute-ray-tracing,
     simple-compute-ray-tracing,
     veach-guibas-mis, line-sampling, ris-projected-solid-angle, salesin-jarosz-lines,
-    polygonal-light-sampling, slice-sampling-luminaire, rough-pair-slice, steinberg-plt, steinberg-physical-optics, wave-tracing, restir-gi,
+    polygonal-light-sampling, slice-sampling-luminaire, rough-pair-slice, steinberg-plt, steinberg-physical-optics,
+    wave-tracing, wave-transport-comparison, restir-gi,
     rao-blackwell-mh, conditional-restir or one-more-vertex-nee. Offscreen
     Renderer raster creation copies the engine default package, including its shaders and shared
     view-relative RenderSize controls. Other Renderer templates also use offscreen output.

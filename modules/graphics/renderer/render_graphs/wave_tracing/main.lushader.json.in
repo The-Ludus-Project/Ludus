@@ -120,6 +120,24 @@
       "bindings": []
     },
     {
+      "id": "ShadeGeometricRgb",
+      "stage": "compute",
+      "source": "main_shaders/shade.slang",
+      "function": "ShadeGeometricRgb",
+      "input": "RayLaunch",
+      "output": "Radiance",
+      "bindings": []
+    },
+    {
+      "id": "ShadeSingleWavelengthWave",
+      "stage": "compute",
+      "source": "main_shaders/shade.slang",
+      "function": "ShadeSingleWavelengthWave",
+      "input": "RayLaunch",
+      "output": "Radiance",
+      "bindings": []
+    },
+    {
       "id": "MeasureTransmission",
       "stage": "compute",
       "source": "main_shaders/shade.slang",

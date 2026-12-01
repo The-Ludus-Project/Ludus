@@ -30,6 +30,7 @@ TEMPLATES = {
     'steinberg-physical-optics': ('steinberg_physical_optics', 'Steinberg practical physical optics',
                                   'native-ray-tracing'),
     'wave-tracing': ('wave_tracing', 'Wave tracing scene optical transport', 'compute-ray-tracing'),
+    'wave-transport-comparison': ('wave_tracing', 'Geometric and wave comparison', 'compute-ray-tracing'),
     'rao-blackwell-mh': ('rao_blackwell_mh', 'Rao-Blackwellized MH', 'compute-ray-tracing'),
     'guided-restir-fg-plus': ('guided_restir_fg_plus', 'Guided ReSTIR FG+', 'compute-ray-tracing'),
     'conditional-restir': ('conditional_restir', 'Conditional ReSTIR', 'native-ray-tracing'),
@@ -58,7 +59,7 @@ def template_files(identity, profiles, graph):
     snapshot = build.Snapshot(source)
     # Two starters compose the same visibility producer and raster shader sources.
     stem = 'resolve' if identity == 'opaque-material-resolve' else 'main'
-    root_graph = stem + '.lurender.json'
+    root_graph = 'comparison.lurender.json' if identity == 'wave-transport-comparison' else stem + '.lurender.json'
     root_manifest = stem + '.lushader.json.in'
     text = snapshot.load(root_manifest).decode('utf-8')
     text = text.replace('@LUDUS_DEFAULT_RENDER_GRAPH_PROFILES@', json.dumps(list(profiles)))

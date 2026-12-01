@@ -11695,6 +11695,29 @@ length. Directional lights and the environment use the same operators from a
 outdoor scene lit by the sun or the sky also diffracts. Directional lights and the
 environment source no [light subpaths](#bidirectional-optical-connections).
 
+### Compare geometric and single-wavelength rendering
+
+Create a graph with **Geometric and wave comparison** in the template picker and
+select it as the World's renderer. In the viewport's configuration menu, choose
+**Geometric (RGB)** or **Wave (single wavelength)**. Both use the World's current
+camera, lights, materials and accumulation settings. Each runs one shading pass.
+Both modes use camera-path light sampling by default.
+
+The equivalent CLI template is `wave-transport-comparison`.
+
+- **Geometric (RGB)** uses straight-ray visibility and authored RGB light and
+  material values.
+- **Wave (single wavelength)** evaluates each optical connection at
+  `WT_WAVELENGTH_NANOMETERS`. The selected operator combines the fields for the
+  connection before computing its power. That power scales the authored RGB
+  shading, so a neutral light and screen make a grayscale comparison.
+
+When you import a Wave Tracing subgraph into a custom graph, open its **Details**
+and choose **Light transport**. `ShadeGeometricRgb` and
+`ShadeSingleWavelengthWave` are the two comparison programs. The existing
+`ShadeWave` selection follows the graph's `WT_SPECTRUM` setting. On import, the
+editor prefixes these program names with the template's package-specific name.
+
 ### Declared scalar connection integral
 
 For a finite light-to-surface connection of length `L`, wavelength `lambda` and

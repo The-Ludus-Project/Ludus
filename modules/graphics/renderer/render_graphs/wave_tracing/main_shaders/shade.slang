@@ -402,7 +402,6 @@ float3 ConnectWaveLightVertex(SceneContext scene,
                               uint depth,
                               float wavelengthNanometers,
                               float wavelengthWorld,
-                              uint mode,
                               inout RayQueryContext queries)
 {
     uint dimension = WAVE_LIGHT_VERTEX_DIMENSION_FIRST + depth * WAVE_RANDOM_VERTEX_STRIDE;
@@ -526,11 +525,20 @@ float3 ConnectWaveLightVertex(SceneContext scene,
     connection.HasSample = true;
     if (TestVisibility(scene, queries, receiver, connection) != SceneQuery::Miss)
         return float3(0);
-    float transmission = mode == 1 ? (TestVisibility(scene, queries, vertex, light) == SceneQuery::Miss ? 1 : 0)
-                                   : EvaluateOpticalVisibility(scene, vertex, light, wavelengthWorld, queries);
+    float transmission = EvaluateOpticalVisibility(scene, vertex, light, wavelengthWorld, queries);
     return contribution * transmission;
 }
-float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, uint mode)
+enum WaveSurfaceOutput : uint
+{
+    Optical,
+    Geometric,
+    Transmission,
+};
+float3 TraceOpticalSurfacePath(SceneContext scene,
+                               RayLaunch launch,
+                               inout RayQueryContext queries,
+                               WaveSurfaceOutput output,
+                               float wavelengthNanometers)
 {
     if (RequireSceneBsdf(scene, SceneBsdfRequirement::Transport, queries) == false)
         return float3(0);
@@ -541,22 +549,22 @@ float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQu
         return float3(0);
     }
     Ray ray = MakeCameraRay(launch, record.JitterPixel);
-    float wavelengthNanometers = SampleWaveWavelengthNanometers(launch);
     float wavelengthWorld = GetOpticalWavelengthWorld(wavelengthNanometers);
     if (record.IsHit == false)
-        return mode == 2 ? float3(0)
-                         : ResolveWaveSpectrum(wavelengthNanometers,
-                                               ProjectWaveSpectrum(wavelengthNanometers,
-                                                                   EvaluateEnvironment(scene, ray.DirectionWorld)));
+        return output == WaveSurfaceOutput::Transmission
+                   ? float3(0)
+                   : ResolveWaveSpectrum(
+                         wavelengthNanometers,
+                         ProjectWaveSpectrum(wavelengthNanometers, EvaluateEnvironment(scene, ray.DirectionWorld)));
     if (WT_PATH_VERTICES == 0 || WT_PATH_VERTICES > WAVE_VERTEX_LIMIT)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SURFACE_BUDGET);
         return float3(0);
     }
-    // Every strategy must be able to run, so that the weights of the others stay exact. Only the optical output (mode
-    // 0) traces light vertices: the Geometric output estimates its integral by camera subpaths, and a second copy of
+    // Every strategy must be able to run, so that the weights of the others stay exact. Only the optical output
+    // traces light vertices: the Geometric output estimates its integral by camera subpaths, and a second copy of
     // the light-vertex code would push the merged ray kernel past the 2 MiB SPIR-V artifact limit.
-    bool isBidirectional = WT_BIDIRECTIONAL == WAVE_BIDIRECTIONAL && mode == 0;
+    bool isBidirectional = WT_BIDIRECTIONAL == WAVE_BIDIRECTIONAL && output == WaveSurfaceOutput::Optical;
     if (isBidirectional == true &&
         WAVE_BIDIRECTIONAL_VISIBILITY_QUERIES_PER_VERTEX * WT_PATH_VERTICES - WAVE_LIGHT_VERTEX_QUERIES >
             queries.MaximumVisibilityQueries)
@@ -569,8 +577,9 @@ float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQu
     hit.DistanceWorld = record.DistanceWorld;
     hit.IsFrontFace = record.IsFrontFace;
     float3 radiance =
-        mode == 2 ? float3(0)
-                  : ProjectWaveSpectrum(wavelengthNanometers, EvaluateEmission(scene, hit, -ray.DirectionWorld));
+        output == WaveSurfaceOutput::Transmission
+            ? float3(0)
+            : ProjectWaveSpectrum(wavelengthNanometers, EvaluateEmission(scene, hit, -ray.DirectionWorld));
     float3 throughput = float3(1);
     WaveRelay relay = BeginWaveRelay(ray.OriginWorld);
     // The rough vertex before this one and its BSDF density for the direction that reached this one, for the
@@ -619,10 +628,10 @@ float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQu
                                      MakeWaveMaterialRandom(launch, depth),
                                      value,
                                      pdf);
-                float transmission = mode == 1
+                float transmission = output == WaveSurfaceOutput::Geometric
                                          ? (TestVisibility(scene, queries, hit, light) == SceneQuery::Miss ? 1 : 0)
                                          : EvaluateOpticalVisibility(scene, hit, light, wavelengthWorld, queries);
-                if (mode == 2)
+                if (output == WaveSurfaceOutput::Transmission)
                     return float3(transmission);
                 float weight = isBidirectional == true && hasRoughPrevious == true
                                    ? ComputeWaveNextEventWeight(scene,
@@ -638,7 +647,7 @@ float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQu
                             (cosine * transmission * weight / probability);
             }
         }
-        if (mode == 2 || depth + 1 == WT_PATH_VERTICES)
+        if (output == WaveSurfaceOutput::Transmission || depth + 1 == WT_PATH_VERTICES)
             break;
         if (isBidirectional == true && isDielectric == false)
             radiance += throughput * ConnectWaveLightVertex(scene,
@@ -650,7 +659,6 @@ float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQu
                                                             depth,
                                                             wavelengthNanometers,
                                                             wavelengthWorld,
-                                                            mode,
                                                             queries);
         float3 samples = float3(SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST),
                                 SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST + 1),
@@ -700,7 +708,7 @@ float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQu
             if (any(emission > 0) == true)
             {
                 float transmission =
-                    mode == 1
+                    output == WaveSurfaceOutput::Geometric
                         ? 1
                         : EvaluateRelayedVisibility(scene, relay, sourceWorld, isEnvironment, wavelengthWorld, queries);
                 radiance += throughput * emission * transmission;
@@ -719,13 +727,36 @@ float3 TraceOpticalSurfacePath(SceneContext scene, RayLaunch launch, inout RayQu
 }
 float3 ShadeWave(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    return TraceOpticalSurfacePath(scene, launch, queries, 0);
+    return TraceOpticalSurfacePath(scene,
+                                   launch,
+                                   queries,
+                                   WaveSurfaceOutput::Optical,
+                                   SampleWaveWavelengthNanometers(launch));
 }
 float3 ShadeGeometric(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    return TraceOpticalSurfacePath(scene, launch, queries, 1);
+    return TraceOpticalSurfacePath(scene,
+                                   launch,
+                                   queries,
+                                   WaveSurfaceOutput::Geometric,
+                                   SampleWaveWavelengthNanometers(launch));
 }
 float3 MeasureTransmission(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    return TraceOpticalSurfacePath(scene, launch, queries, 2);
+    return TraceOpticalSurfacePath(scene,
+                                   launch,
+                                   queries,
+                                   WaveSurfaceOutput::Transmission,
+                                   SampleWaveWavelengthNanometers(launch));
+}
+
+/// RGB control using the same camera, geometry, light sampling and surface evaluation as the single-wavelength path.
+float3 ShadeGeometricRgb(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+{
+    return TraceOpticalSurfacePath(scene, launch, queries, WaveSurfaceOutput::Geometric, 0);
+}
+/// Uses the authored comparison wavelength for coherent connections and resolves their power into the RGB image.
+float3 ShadeSingleWavelengthWave(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+{
+    return TraceOpticalSurfacePath(scene, launch, queries, WaveSurfaceOutput::Optical, 0);
 }

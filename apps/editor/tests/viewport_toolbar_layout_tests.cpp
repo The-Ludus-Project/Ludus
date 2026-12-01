@@ -217,6 +217,47 @@ TEST_CASE("Viewport toolbar keeps every label whole and apart at every width", "
     CHECK(configurations->toolTip().isEmpty() == false);
 }
 
+TEST_CASE("The World viewport switches between geometric RGB and single-wavelength wave transport",
+          "[editor][render-graph][wave-transport-comparison]")
+{
+#if defined(Q_OS_WIN)
+    SKIP("The comparison graph requires Metal or Vulkan and the Windows picker targets DXIL.");
+#endif
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    RendererWorkspace workspace({QStringLiteral(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    RenderPreview source;
+    PreviewViewport viewport(&source, static_cast<QWidget*>(nullptr), false);
+    viewport.UseProjectGraph(workspace);
+    workspace.SetPreviewSource(&source);
+    workspace.SetProject(project.path(), 1);
+    workspace.SetLivePreview(false);
+    QComboBox* choicesOrNull = viewport.findChild<QComboBox*>(QStringLiteral("worldGraphConfigurations"));
+    if (choicesOrNull == nullptr)
+    {
+        SKIP("This build has no native project graph preview");
+    }
+    constexpr int32 CREATE_TIMEOUT_MILLISECONDS = 60000;
+    QSignalSpy finished(&workspace, &RendererWorkspace::JobFinished);
+    REQUIRE(workspace.CreateGraph(QStringLiteral("Transport"), QStringLiteral("wave-transport-comparison")) == true);
+    REQUIRE(finished.wait(CREATE_TIMEOUT_MILLISECONDS) == true);
+    INFO(workspace.GetStatusText().toStdString());
+    REQUIRE(workspace.GetStatusText().startsWith(QStringLiteral("Created ")) == true);
+    QComboBox& choices = *choicesOrNull;
+    REQUIRE(choices.accessibleName() == QStringLiteral("Light transport"));
+    CHECK(choices.count() == 2);
+    CHECK(choices.currentText() == QStringLiteral("Geometric (RGB)"));
+    const int32 wave = choices.findText(QStringLiteral("Wave (single wavelength)"));
+    REQUIRE(wave >= 0);
+    choices.setCurrentIndex(wave);
+    CHECK(workspace.GetConfiguration() == QStringLiteral("SingleWavelengthWave"));
+    CHECK(choices.currentText() == QStringLiteral("Wave (single wavelength)"));
+    const int32 geometric = choices.findText(QStringLiteral("Geometric (RGB)"));
+    REQUIRE(geometric >= 0);
+    choices.setCurrentIndex(geometric);
+    CHECK(workspace.GetConfiguration() == QStringLiteral("GeometricRgb"));
+}
+
 TEST_CASE("A fitted combo box grows and shrinks with its current choice", "[editor][viewport][toolbar][layout]")
 {
     const QString shortChoice = QStringLiteral("Final output");

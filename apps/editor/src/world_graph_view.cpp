@@ -227,22 +227,50 @@ WorldGraphControls WorldGraphView::TakeControls(QWidget* parent, RenderPreview& 
     QComboBox* configurations = new QComboBox(controls);
     configurations->setObjectName(QStringLiteral("worldGraphConfigurations"));
     configurations->setProperty("visualRole", QStringLiteral("ghost"));
-    configurations->setAccessibleName(QStringLiteral("Render graph configuration"));
-    configurations->setToolTip(QStringLiteral("Render graph configuration this viewport builds. Shown when the "
-                                              "project graph defines more than one."));
     const auto refresh = [this, configurations]() {
         const QSignalBlocker blocker(configurations);
         configurations->clear();
-        configurations->addItems(mWorkspace.GetConfigurations());
-        configurations->setCurrentText(mWorkspace.GetConfiguration());
+        const QStringList identities = mWorkspace.GetConfigurations();
+        const QString geometric = QStringLiteral("GeometricRgb");
+        const QString wave = QStringLiteral("SingleWavelengthWave");
+        const bool hasTransportComparison = identities.contains(geometric) == true && identities.contains(wave) == true;
+        configurations->setAccessibleName(hasTransportComparison == true
+                                              ? QStringLiteral("Light transport")
+                                              : QStringLiteral("Render graph configuration"));
+        configurations->setToolTip(
+            hasTransportComparison == true
+                ? QStringLiteral("Compare geometric shadows and single-wavelength diffraction in the same scene.")
+                : QStringLiteral("Render graph configuration this viewport builds. Shown when the "
+                                 "project graph defines more than one."));
+        for (const QString& identity : identities)
+        {
+            QString label = identity;
+            if (hasTransportComparison == true && identity == geometric)
+            {
+                label = QStringLiteral("Geometric (RGB)");
+            }
+            else if (hasTransportComparison == true && identity == wave)
+            {
+                label = QStringLiteral("Wave (single wavelength)");
+            }
+            configurations->addItem(label, identity);
+        }
+        const foundation::int32 selected = configurations->findData(mWorkspace.GetConfiguration());
+        if (selected >= 0)
+        {
+            configurations->setCurrentIndex(selected);
+        }
         // A single configuration offers no choice, and none leaves nothing to show.
         configurations->setVisible(configurations->count() > 1);
         FitComboBoxToCurrentText(*configurations);
     };
     connect(&mWorkspace, &RendererWorkspace::DocumentChanged, this, refresh);
     refresh();
-    connect(configurations, &QComboBox::currentTextChanged, this, [this](const QString& configuration) {
-        mWorkspace.SetConfiguration(configuration);
+    connect(configurations, &QComboBox::currentIndexChanged, this, [this, configurations](foundation::int32 index) {
+        if (index >= 0)
+        {
+            mWorkspace.SetConfiguration(configurations->itemData(index).toString());
+        }
     });
     mTargets->setParent(controls);
     mTargets->show();

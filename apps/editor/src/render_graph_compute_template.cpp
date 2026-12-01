@@ -43,6 +43,19 @@ QString GetComputeProgramName(const ComputeTemplate& selected, const QString& id
     return selected.ProgramPrefix + identity;
 }
 
+QJsonObject RenameComputeProgramOption(QJsonObject option, const ComputeTemplate& selected)
+{
+    QJsonArray values;
+    for (const QJsonValueConstRef value : option.value(QStringLiteral("values")).toArray())
+    {
+        values.append(GetComputeProgramName(selected, value.toString()));
+    }
+    option.insert(QStringLiteral("values"), values);
+    option.insert(QStringLiteral("default"),
+                  GetComputeProgramName(selected, option.value(QStringLiteral("default")).toString()));
+    return option;
+}
+
 // Capture the kernels and their literal local includes without replacing authored bytes.
 RenderGraphDocumentStatus CopyComputeSources(RenderGraphSnapshot& inoutSnapshot,
                                              const ComputeTemplate& selected,
@@ -344,6 +357,7 @@ RenderGraphDocumentStatus PrepareSceneComputeTemplateConfiguration(
     QJsonObject record = records.first().toObject();
     record.insert(QStringLiteral("id"), configuration);
     QJsonArray nodes = record.value(QStringLiteral("nodes")).toArray();
+    QSet<QString> programOptionTargets;
     for (qsizetype index = 0; index < nodes.size(); ++index)
     {
         QJsonObject node = nodes.at(index).toObject();
@@ -360,9 +374,39 @@ RenderGraphDocumentStatus PrepareSceneComputeTemplateConfiguration(
             shaders.replace(shader, entry);
         }
         node.insert(QStringLiteral("shaders"), shaders);
+        QJsonArray options = node.value(QStringLiteral("options")).toArray();
+        for (qsizetype optionIndex = 0; optionIndex < options.size(); ++optionIndex)
+        {
+            const QJsonObject option = options.at(optionIndex).toObject();
+            const QString target = option.value(QStringLiteral("target")).toString();
+            if (target.startsWith(QStringLiteral("shaders.")) == true &&
+                target.endsWith(QStringLiteral(".program")) == true)
+            {
+                programOptionTargets.insert(node.value(QStringLiteral("id")).toString() + QLatin1Char('.') +
+                                            option.value(QStringLiteral("id")).toString());
+                options.replace(optionIndex, RenameComputeProgramOption(option, selected));
+            }
+        }
+        if (options.isEmpty() == false)
+        {
+            node.insert(QStringLiteral("options"), options);
+        }
         nodes.replace(index, node);
     }
     record.insert(QStringLiteral("nodes"), nodes);
+    QJsonArray options = record.value(QStringLiteral("options")).toArray();
+    for (qsizetype optionIndex = 0; optionIndex < options.size(); ++optionIndex)
+    {
+        const QJsonObject option = options.at(optionIndex).toObject();
+        if (programOptionTargets.contains(option.value(QStringLiteral("target")).toString()) == true)
+        {
+            options.replace(optionIndex, RenameComputeProgramOption(option, selected));
+        }
+    }
+    if (options.isEmpty() == false)
+    {
+        record.insert(QStringLiteral("options"), options);
+    }
     if (destinationIndex < 0)
     {
         configurations.append(record);

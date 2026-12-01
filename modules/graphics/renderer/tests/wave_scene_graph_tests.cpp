@@ -53,7 +53,7 @@ struct Session final
         rhi::Shutdown();
     }
 };
-/// Connection operator of the cooked template a test captures.
+/// Cooked wave template variant selected by each test.
 enum class WaveConnection : uint8
 {
     /// The shipped default: the angular-spectrum lattice.
@@ -68,6 +68,10 @@ enum class WaveConnection : uint8
     BidirectionalUtdMultipleEdgeDiffraction,
     /// The shipped angular-spectrum lattice, cooked with WT_BIDIRECTIONAL 1.
     BidirectionalAngularSpectrum,
+    /// The geometric RGB control of the Wave Tracing template.
+    GeometricRgbComparison,
+    /// The fixed-wavelength optical control of the Wave Tracing template.
+    SingleWavelengthComparison,
 };
 void LoadPackage(WaveConnection connection, renderer::RenderGraphPackage& outPackage)
 {
@@ -98,6 +102,16 @@ void LoadPackage(WaveConnection connection, renderer::RenderGraphPackage& outPac
     {
         directoryPath = LUDUS_WAVE_SCENE_BIDIRECTIONAL_TEMPLATE_DIRECTORY;
         packageName = "wave_scene_bidirectional_graph.lurgrt";
+    }
+    else if (connection == WaveConnection::GeometricRgbComparison)
+    {
+        directoryPath = LUDUS_WAVE_SCENE_GEOMETRIC_RGB_DIRECTORY;
+        packageName = "wave_scene_geometric_rgb.lurgrt";
+    }
+    else if (connection == WaveConnection::SingleWavelengthComparison)
+    {
+        directoryPath = LUDUS_WAVE_SCENE_SINGLE_WAVELENGTH_DIRECTORY;
+        packageName = "wave_scene_single_wavelength.lurgrt";
     }
     REQUIRE(directory.Open(directoryPath).Succeeded() == true);
     filesystem::File file;
@@ -154,7 +168,9 @@ void CreateWaveDevice(WaveDevice& outDevice, WaveConnection connection = WaveCon
     outDevice.Programs = outDevice.Package.GetPrograms(ludus::shaders::renderer_composite::Vertex(),
                                                        ludus::shaders::renderer_composite::Fragment());
     REQUIRE(renderer::RequiresHardwareRayTracing(outDevice.Plan) == false);
-    REQUIRE(outDevice.Plan.Passes.GetSize() == EXPORT_PASSES + 1);
+    const bool isComparison = connection == WaveConnection::GeometricRgbComparison ||
+                              connection == WaveConnection::SingleWavelengthComparison;
+    REQUIRE(outDevice.Plan.Passes.GetSize() == (isComparison == true ? 2 : EXPORT_PASSES + 1));
 }
 /// Capture one exported pass of a World and return each pixel's mean over `samples` samples per pixel.
 void RunSceneWaveCapture(const WaveDevice& device,
@@ -537,6 +553,34 @@ TEST_CASE("Scene wave graph diffracts beyond a half screen from the current Worl
           "[renderer][gpu][wave-tracing][graph]")
 {
     CheckSceneWaveGraph(2);
+}
+
+TEST_CASE("The two Wave Tracing viewport configurations render the same half-screen scene",
+          "[renderer][gpu][wave-tracing][graph][wave-transport-comparison]")
+{
+    const WaveConnection connection =
+        GENERATE(WaveConnection::GeometricRgbComparison, WaveConnection::SingleWavelengthComparison);
+    WaveDevice device;
+    CreateWaveDevice(device, connection);
+    constexpr uint32 HALF_SCREEN = 2;
+    constexpr uint32 COMPARISON_PASS = 1;
+    Array<math::Vector3> pixels;
+    CaptureSceneWavePass(device, HALF_SCREEN, nullptr, COMPARISON_PASS, pixels, EXTENT, EXTENT);
+    for (usize index = 0; index < pixels.GetSize(); ++index)
+    {
+        const math::Vector3 value = pixels[index];
+        CAPTURE(connection, index, value.X, value.Y, value.Z);
+        CHECK(math::IsFinite(value) == true);
+        const bool isInGeometricShadow = index % EXTENT < EXTENT / 2;
+        if (connection == WaveConnection::GeometricRgbComparison && isInGeometricShadow == true)
+        {
+            CHECK(SumChannels(value) == 0);
+        }
+        else
+        {
+            CHECK(SumChannels(value) > 0);
+        }
+    }
 }
 
 namespace
