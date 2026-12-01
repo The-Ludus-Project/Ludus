@@ -1,4 +1,5 @@
 #pragma once
+#include "sampling_frame.slang"
 #include "transport.slang"
 
 // Samples, reservoirs and their resampling for the ReSTIR GI template.
@@ -327,20 +328,6 @@ bool AreReceiversSimilar(RayLaunch launch, Receiver current, Receiver other)
     float otherDepth = ComputeViewDepth(launch, other.Hit.PositionWorld);
     return dot(current.NormalWorld, other.NormalWorld) >= SIMILARITY_NORMAL_COSINE &&
            abs(otherDepth - currentDepth) <= SIMILARITY_DEPTH_FRACTION * currentDepth;
-}
-
-/// Orthonormal tangents of a unit normal.
-/// Thanks to Tom Duff, James Burgess, Per Christensen, Christophe Hery, Andrew Kensler, Max Liani and Ryusuke
-/// Villemin, "Building an Orthonormal Basis, Revisited", JCGT 6(1), 2017, https://jcgt.org/published/0006/01/01/ ,
-/// whose branchless construction this is.
-void MakeTangentFrame(float3 normalWorld, out float3 outTangentWorld, out float3 outBitangentWorld)
-{
-    float orientation = normalWorld.z >= 0 ? 1.0f : -1.0f;
-    float a = -1.0f / (orientation + normalWorld.z);
-    float b = normalWorld.x * normalWorld.y * a;
-    outTangentWorld =
-        float3(1.0f + orientation * normalWorld.x * normalWorld.x * a, orientation * b, -orientation * normalWorld.x);
-    outBitangentWorld = float3(b, orientation + normalWorld.y * normalWorld.y * a, -normalWorld.y);
 }
 
 /// Section 4.1's source distribution at a visible point: the uniform or cosine-weighted hemisphere around its
