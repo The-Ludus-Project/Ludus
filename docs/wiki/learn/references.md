@@ -204,10 +204,11 @@ starter. [Unreal Engine 4 Rendering Part 1: Introduction, Engine Setup](https://
    **Raster**. With its **Default** configuration selected, run **Build & Preview**
    and copy the baseline report from
    `out/render-graph/graphs/<name>/main/build/build-report.json`. [Create a saved graph and import it](../../development/render-graph-authoring.md#create-a-saved-graph-and-import-it)
-2. Start a **CPU** recording. In `main_shaders/color.slang`, change the RGB of
-   the `BaseColor` returned by `MaterialMain`, keeping alpha and coverage intact.
-   Build again from the same graph and wait for the mesh color to change. In
-   Perfetto, follow the edit's candidate to its first Qt paint. [Trace a shader edit to its first paint](../../development/editor-workspace.md#trace-a-shader-edit-to-its-first-paint)
+2. Start a **CPU** or **Both** recording. In `main_shaders/color.slang`, edit
+   `MaterialMain` to change only `BaseColor.rgb` in the returned `SurfaceSample`.
+   Preserve both `BaseColor.a` and the separate `Alpha` field to keep coverage
+   fixed. Run **Build & Preview** again and wait for the mesh color to change.
+   In Perfetto, follow the edit's candidate to its first Qt paint. [Trace a shader edit to its first paint](../../development/editor-workspace.md#trace-a-shader-edit-to-its-first-paint)
 3. Compare the two reports' `inventory.artifacts` by profile and stage. Check
    which stage keys changed and which were reused or read from cache. Use the
    trace for elapsed time to paint and the inventory for compile work. Restore
