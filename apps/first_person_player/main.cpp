@@ -1,8 +1,10 @@
 #include "player_renderer.h"
+#include "player_view.h"
 #include <ludus/foundation/filesystem/filesystem.hpp>
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
+#include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/projection.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -242,10 +244,7 @@ bool Play(const PlayableSnapshot& snapshot,
             math::Matrix4 viewToClip;
             constexpr float32 NEAR_METRES = 0.05F;
             constexpr float32 FAR_METRES = 10000.0F;
-            if (math::TryLookAt(view.CameraPosition,
-                                view.CameraPosition + view.CameraForward,
-                                math::Rotate(orientation, {0, 1, 0}),
-                                worldToView) != math::MathStatus::Success ||
+            if (TryBuildPlayerWorldToView(view.CameraPosition, orientation, worldToView) != math::MathStatus::Success ||
                 math::TryPerspectiveReverseZ(snapshot.Scene.VerticalFov,
                                              static_cast<float32>(width) / static_cast<float32>(height),
                                              NEAR_METRES,

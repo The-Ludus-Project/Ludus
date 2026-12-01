@@ -20,6 +20,13 @@ if(LUDUS_BUILD_TESTS)
     ludus_enable_test_exceptions(ludus_first_person_walking_tests)
     add_test(NAME ludus_first_person_walking_tests COMMAND ludus_first_person_walking_tests)
     set_tests_properties(ludus_first_person_walking_tests PROPERTIES LABELS "unit;collision")
+
+    add_executable(ludus_first_person_view_tests tests/player_view_tests.cpp)
+    target_link_libraries(ludus_first_person_view_tests PRIVATE Ludus::FoundationMath Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_first_person_view_tests)
+    ludus_enable_test_exceptions(ludus_first_person_view_tests)
+    add_test(NAME ludus_first_person_view_tests COMMAND ludus_first_person_view_tests)
+    set_tests_properties(ludus_first_person_view_tests PROPERTIES LABELS "unit")
 endif()
 
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
