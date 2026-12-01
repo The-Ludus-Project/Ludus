@@ -487,8 +487,12 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     ToolLaunch launch;
     QString error;
     launch.EditorExecutable = QCoreApplication::applicationFilePath();
-    launch.BuiltInPlayer =
-        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ludus_first_person_player"));
+    launch.BuiltInPlayer = Controller_->Tooling().BuiltInPlayerPath;
+    if (launch.BuiltInPlayer.isEmpty() == true)
+    {
+        launch.BuiltInPlayer =
+            QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ludus_first_person_player"));
+    }
     if (Controller_->CanPlayWorld() == false)
     {
         StatusLabel_->setText(QStringLiteral("Finish the active job and save Project settings before Play."));

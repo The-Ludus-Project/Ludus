@@ -6197,6 +6197,10 @@ bool WorldWorkspace::PreviewRunning() const noexcept
 {
     return Render_->Preview().Running() || Scene_->PreviewRunning();
 }
+bool WorldWorkspace::IsPreviewRunningOrStarting() const noexcept
+{
+    return PreviewRunning() == true || Render_->IsStarting() == true;
+}
 void WorldWorkspace::ResumePreview()
 {
     if (Document_.Loaded() == false || SceneBusy())

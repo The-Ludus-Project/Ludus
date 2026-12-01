@@ -910,7 +910,8 @@ void MainWindow::launchAfterPreview(LaunchAction action,
     if (mIsPlayRunInViewport == false)
     {
         // A game in its own window must not share the World viewport's device admission.
-        ResumeViewport_ = World_->PreviewRunning();
+        // A viewport still resuming from the previous session resumes after this one too.
+        ResumeViewport_ = World_->IsPreviewRunningOrStarting();
         ResumeViewportEpoch_ = Controller_->State().ProjectEpoch;
         World_->StopPreview();
         World_->SetPlayingElsewhere(true);
