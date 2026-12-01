@@ -91,6 +91,7 @@ ludus_render_graph_pipeline_tests
 ludus_resources_audio_tests
 ludus_resources_tests
 ludus_runtime_game_api_tests
+ludus_runtime_sequence_capture_tests
 ludus_scene_cook_tests
 ludus_scene_format_tests
 ludus_scene_source_tests
