@@ -3944,8 +3944,8 @@ TEST_CASE("Distant light subpaths estimate the camera-only integral through a di
     // The light subpaths add only indirect light. The environment's direct light on the wall, which the camera-subpath
     // capture computes bit for bit alike, differs between binary32 and float64 UTD connections past the slit edges in
     // about a quarter of the pixels, not in one outlier. The largest pixel and the RMS differ by 3.4e-3 and 8.5e-4 on
-    // an Apple M5, and by just over 4.0e-3 and 9.4e-4 on the hosted macOS runner (batch 46571495813); the bounds keep
-    // about a quarter above the runner's.
+    // an Apple M5, and by just over 4.0e-3 and 9.4e-4 on the hosted macOS runner (batch 46571495813); the bounds sit
+    // about 25% and 33% above the runner's.
     constexpr float32 INDIRECT_PARITY_TOLERANCE = 2e-3F;
     constexpr float32 DIRECT_PARITY_TOLERANCE = 5e-3F;
     constexpr float32 RMS_PARITY_TOLERANCE = 1.25e-3F;
