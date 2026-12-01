@@ -347,6 +347,16 @@ void MainWindow::activateErrorEntry(const ErrorListEntry& entry)
         showToolWindow(mRenderPreviewDock);
         return;
     }
+    if (entry.Producer == ErrorListProducer::ScriptCook)
+    {
+        static_cast<void>(mDocuments->OpenDocument(Scripts_));
+        if (Scripts_->ActivateCookDiagnostic(entry.SourceIndex) == false)
+        {
+            statusBar()->showMessage(QStringLiteral("Save the source and cook again to refresh this location."),
+                                     STATUS_MESSAGE_MILLISECONDS);
+        }
+        return;
+    }
     if (entry.Producer == ErrorListProducer::Analysis)
     {
         static_cast<void>(mDocuments->OpenDocument(Renderer_));

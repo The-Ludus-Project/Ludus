@@ -174,7 +174,18 @@ class Inventory:
         self.bytes += size
         self.entries[name] = {"sha256": checksum.hexdigest(), "bytes": size}
 
-    def directory(self, source, name, destination=None):
+    def native_alias(self, source, name, destination):
+        self.add(name)
+        target = os.readlink(source)
+        sibling = relative_path(target)
+        require(len(sibling.parts) == 1 and (source.parent / sibling).is_file() and
+                not (source.parent / sibling).is_symlink(), 'Path',
+                f'Metal trace alias {name} must name a regular file beside it.')
+        self.entries[name] = {'alias': target}
+        if destination is not None:
+            destination.symlink_to(target)
+
+    def directory(self, source, name, destination=None, *, allow_metal_aliases=False):
         self.add(name)
         require(stat.S_ISDIR(source.lstat().st_mode), "Path", f"Expected a directory at {source}.")
         self.entries[name] = None
@@ -183,8 +194,11 @@ class Inventory:
         for child in source.iterdir():
             child_name = name + "/" + child.name
             target = destination / child.name if destination is not None else None
-            if stat.S_ISDIR(child.lstat().st_mode):
-                self.directory(child, child_name, target)
+            mode = child.lstat().st_mode
+            if stat.S_ISDIR(mode):
+                self.directory(child, child_name, target, allow_metal_aliases=allow_metal_aliases)
+            elif allow_metal_aliases and stat.S_ISLNK(mode):
+                self.native_alias(child, child_name, target)
             else:
                 self.file(child, child_name, target)
 
@@ -192,7 +206,12 @@ class Inventory:
 def scan_native(path, tool, destination=None):
     inventory = Inventory()
     require(path.is_dir() and not path.is_symlink(), "Missing", f"Missing native capture directory {path}.")
-    inventory.directory(path, path.name, destination)
+    inventory.directory(path, path.name, destination, allow_metal_aliases=tool == 'Metal')
+    for name, entry in inventory.entries.items():
+        if entry and 'alias' in entry:
+            sibling = str(PurePosixPath(name).with_name(entry['alias']))
+            require(sibling in inventory.entries and 'bytes' in (inventory.entries[sibling] or {}), 'Path',
+                    f'Metal trace alias {name} must match the stored filename exactly.')
     require(inventory.bytes > 0, "Missing", "The native capture has no recorded data.")
     if tool == "RenderDoc":
         replays = [name for name, entry in inventory.entries.items()
@@ -368,5 +387,6 @@ def summarize(bundle, receipt):
                bundle["evidenceFiles"][shader["artifact"]]["sha256"]} for shader in receipt["shaders"]]
     return {"id": bundle["id"], "capture": bundle["native"], "viewerArtifact": bundle["viewerArtifact"],
             "fileBytes": bundle["fileBytes"], "producer": receipt["producer"] if receipt is not None else None,
+            "producerReceiptSha256": bundle["producerSha256"],
             "mapping": "producer-recorded" if any(shader["source"] or shader["debug"] for shader in shaders)
                        else "unavailable", "shaders": shaders}

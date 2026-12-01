@@ -16,6 +16,7 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTextDocument>
 #include <QUrl>
@@ -520,6 +521,11 @@ void CodeAssistance::receiveHover(int32 request, const QJsonValue& value)
     mEditor.ShowHover(position, ReadHoverText(value.toObject().value(QStringLiteral("contents"))));
 }
 
+void CodeAssistance::SetProjectModules(const QMap<QString, QString>& modules)
+{
+    mProjectModules = modules;
+}
+
 void CodeAssistance::ClearContext()
 {
     mClient.Stop();
@@ -537,6 +543,7 @@ void CodeAssistance::ClearContext()
     mPrefix.clear();
     mSuffix.clear();
     mNavigationSources.clear();
+    mProjectModules.clear();
 }
 
 void CodeAssistance::SetContext(const QString& server,
@@ -729,7 +736,7 @@ void CodeAssistance::requestCurrent()
     mRequest = mClient.Request(kind, parameters);
     if (mRequest == 0 && mHasIntent == true)
     {
-        Q_EMIT StatusChanged(QStringLiteral("Starting Slang shader assistance…"));
+        Q_EMIT StatusChanged(QStringLiteral("Starting %1…").arg(mProfile->AssistanceNoun));
     }
 }
 
@@ -816,10 +823,30 @@ void CodeAssistance::receive(int32 request, const QJsonValue& value)
         return;
     }
     const QJsonObject list = value.toObject();
-    const QJsonArray items = value.isArray() == true ? value.toArray() : list.value(QStringLiteral("items")).toArray();
+    QJsonArray items = value.isArray() == true ? value.toArray() : list.value(QStringLiteral("items")).toArray();
     const QJsonObject defaults = list.value(QStringLiteral("itemDefaults")).toObject();
     const QString text = mEditor.toPlainText();
     const QString word = text.mid(mWordStart, mCaret - mWordStart);
+    bool isProjectModuleLiteral = false;
+    if (mProjectModules.isEmpty() == false && mWordStart > 0)
+    {
+        const qsizetype lineStart = text.lastIndexOf(QLatin1Char('\n'), mWordStart - 1) + 1;
+        const QString preceding = text.mid(lineStart, mWordStart - lineStart);
+        static const QRegularExpression REQUIRE_LITERAL(QStringLiteral(R"(\brequire\s*(?:\(\s*)?['"]$)"));
+        isProjectModuleLiteral = REQUIRE_LITERAL.match(preceding).hasMatch();
+        if (isProjectModuleLiteral == true)
+        {
+            items = {};
+            for (QMap<QString, QString>::const_iterator entry = mProjectModules.cbegin();
+                 entry != mProjectModules.cend();
+                 ++entry)
+            {
+                items.append(QJsonObject{{QStringLiteral("label"), entry.key()},
+                                         {QStringLiteral("documentation"), entry.value()},
+                                         {QStringLiteral("detail"), QStringLiteral("Declared script module")}});
+            }
+        }
+    }
     // Server items, built-in snippets and words from open buffers are merged and
     // ranked by the command palette's fuzzy matcher (CE10). After a `.` only the
     // server knows the members, so the other sources stay out.
@@ -872,7 +899,7 @@ void CodeAssistance::receive(int32 request, const QJsonValue& value)
         });
     }
     const bool isMemberAccess = mWordStart > 0 && text.at(mWordStart - 1) == QLatin1Char('.');
-    if (isMemberAccess == false)
+    if (isMemberAccess == false && isProjectModuleLiteral == false)
     {
         constexpr int32 SNIPPET_FORMAT = 2;
         const qsizetype lineStart = text.lastIndexOf(QLatin1Char('\n'), qMax(0, mWordStart - 1)) + 1;

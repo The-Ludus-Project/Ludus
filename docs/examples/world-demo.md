@@ -546,6 +546,43 @@ installed public headers and libraries. To run it independently, configure
 SDK, build it and run the same CTest entry.
 
 
+### Native two-cell traversal
+
+Build `ludus_world_cell_replay` and run
+`ctest --test-dir <build> -R '^ludus_world_cell_replay$' -V`. The installed SDK
+consumer under `tests/sdk_consumer/gameplay_agents` builds the same headless
+fixture. Its cook extracts the player spawn, guard and target identities, floor
+bounds and one scatter colour from each authored room into six entries in
+`world-cells.lupak`. Neither room supplies two detail levels for one object.
+
+A traversal keeps one World and one player record. The guard resolves the
+player by authored name. Each package read carries its World, destination,
+revision and request generation. The replay controls when the simulation
+receives those bytes. A teleport publishes the spawn and collision together
+between ticks. Cell-local queries then see the destination and the player
+record acquires its new membership. Render and job readers can still hold the
+source snapshot. Both must release it before the fixture admits another cell.
+
+The 60 Hz simulation runs under synthetic 30 and 144 Hz presentation. Completion
+times below are scheduled inputs. Each row uses the same two-cell storage budget.
+Times are simulation ticks and byte counts cover uncompressed package entries.
+
+| Crossing | Request B | Required data ready | Teleport and queries see B | Wait at doorway | Peak accepted payload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Warm, at doorway | 5 | 6 | 6 | 1 | 252 B |
+| Warm, three-tick look-ahead | 2 | 3 | 5 | 0 | 252 B |
+| Cold, at doorway | 5 | 9 | 9 | 4 | 252 B |
+| Cold, three-tick look-ahead | 2 | 6 | 6 | 1 | 252 B |
+
+Reversing at tick 4 discards 126 bytes of speculative work. Approaching again
+at tick 7 reaches the doorway at tick 10. With look-ahead, warm entry commits
+at tick 10 and cold entry commits at tick 11. Without look-ahead those ticks
+are 11 and 14, with zero discarded bytes. On reentry the camera faces away and
+the replay skips the optional colour read. Delayed collision still holds the
+player in the source room. The output also reports the two live cell objects'
+combined size for the current ABI. Pack metadata, I/O scratch and the replay's
+completion buffers are outside that residency measurement.
+
 ### Record GPU passes from the Editor
 
 When the Editor plays the game in its World viewport (**Play saved World** with

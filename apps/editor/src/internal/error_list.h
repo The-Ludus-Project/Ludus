@@ -41,6 +41,8 @@ enum class ErrorListProducer : foundation::uint8
     RenderGraph,
     RenderPreview,
     Build,
+    /// Authoritative diagnostics from the current behavior cook.
+    ScriptCook,
     /// A language server's live analysis of the open source (code editor M4,
     /// CE10). Shown with the Analysis origin, apart from the authoritative build
     /// rows, and never brings the list forward while the author types.

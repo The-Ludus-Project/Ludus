@@ -39,5 +39,57 @@
         }
       }
     }
+  },
+  "script_editor": {
+    "luau-lsp": {
+      "version": "1.70.1",
+      "archives": {
+        "darwin_amd64": {
+          "url": "https://github.com/JohnnyMorganz/luau-lsp/releases/download/1.70.1/luau-lsp-macos.zip",
+          "sha256": "7d3936e8dec6dc77547abd061d2e950da392562a5f94858b880f23dba50d84cd"
+        },
+        "darwin_arm64": {
+          "url": "https://github.com/JohnnyMorganz/luau-lsp/releases/download/1.70.1/luau-lsp-macos.zip",
+          "sha256": "7d3936e8dec6dc77547abd061d2e950da392562a5f94858b880f23dba50d84cd"
+        },
+        "linux_amd64": {
+          "url": "https://github.com/JohnnyMorganz/luau-lsp/releases/download/1.70.1/luau-lsp-linux-x86_64.zip",
+          "sha256": "1a2ea1ae4f98f8946cefd970a4b54853e11ab4775e6932faa7f60cf920346567"
+        },
+        "linux_arm64": {
+          "url": "https://github.com/JohnnyMorganz/luau-lsp/releases/download/1.70.1/luau-lsp-linux-arm64.zip",
+          "sha256": "6062345b95124ca937b8c324b74bc3fddb1d6919ba133c58f8b17945ce1acbc2"
+        },
+        "windows_amd64": {
+          "url": "https://github.com/JohnnyMorganz/luau-lsp/releases/download/1.70.1/luau-lsp-win64.zip",
+          "sha256": "64225b9738102a30de6ee09fb28e5a3827edc402ecf2a6364af570312468159f"
+        }
+      }
+    },
+    "stylua": {
+      "version": "2.6.0",
+      "archives": {
+        "darwin_amd64": {
+          "url": "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-macos-x86_64.zip",
+          "sha256": "90779aa873837b2dff8eb3361bd27950303914c24265a59cae0a0d0629d71585"
+        },
+        "darwin_arm64": {
+          "url": "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-macos-aarch64.zip",
+          "sha256": "dab9b66d340ca5ffc8225211f1dcf89b84783e09b8cbec8c518497eba81f3c42"
+        },
+        "linux_amd64": {
+          "url": "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-linux-x86_64.zip",
+          "sha256": "a485f72bbfa22e4642e77a84b5edc2611a5cab7477b34e2e709dd8f78e919895"
+        },
+        "linux_arm64": {
+          "url": "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-linux-aarch64.zip",
+          "sha256": "8e67539e5fdf7a81cd03cf592b0df18d3bb96ee17a5ea5d9bf67b86387b903b0"
+        },
+        "windows_amd64": {
+          "url": "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-windows-x86_64.zip",
+          "sha256": "fd13b4014e3b779c244bbc03f2c282e357f15bc526de6a6fa5ecbc447538313c"
+        }
+      }
+    }
   }
 }

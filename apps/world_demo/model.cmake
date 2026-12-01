@@ -50,6 +50,26 @@ function(ludus_add_world_agent_replay)
     set_tests_properties(ludus_world_agent_replay PROPERTIES LABELS "unit;world-demo;gameplay" TIMEOUT 30)
 endfunction()
 
+# Native gameplay G3 fixture, shared by source and installed SDK builds.
+function(ludus_add_world_cell_replay)
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    set(source "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+    set(pack "${CMAKE_CURRENT_BINARY_DIR}/world-cells.lupak")
+    add_custom_command(OUTPUT "${pack}"
+        COMMAND "${Python3_EXECUTABLE}" "${source}/cells/cook.py" "${source}/levels" "${pack}"
+        DEPENDS "${source}/cells/cook.py" "${source}/../../scripts/python/pack_builder.py"
+            "${source}/levels/first-room.world.json" "${source}/levels/second-room.world.json"
+        VERBATIM)
+    add_executable(ludus_world_cell_replay "${source}/cells/residency.cpp" "${source}/tests/cell_replay.cpp" "${pack}")
+    target_include_directories(ludus_world_cell_replay PRIVATE "${source}")
+    target_link_libraries(ludus_world_cell_replay PRIVATE ludus_world_level Ludus::FoundationMemory Ludus::FoundationFilesystem)
+    if(COMMAND ludus_apply_project_defaults)
+        ludus_apply_project_defaults(ludus_world_cell_replay)
+    endif()
+    add_test(NAME ludus_world_cell_replay COMMAND ludus_world_cell_replay "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(ludus_world_cell_replay PROPERTIES LABELS "unit;world-demo;gameplay" TIMEOUT 30)
+endfunction()
+
 function(ludus_add_world_checkpoint_replay)
     set(source "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     add_executable(ludus_world_checkpoint_replay "${source}/tests/checkpoint_replay.cpp")
