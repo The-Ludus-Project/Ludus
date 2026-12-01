@@ -5,10 +5,12 @@
 // builds use the ordinary suite because sanitizer runtimes replace the same functions.
 
 #include "clip_fixtures.hpp"
+#include "codec_fixtures.hpp"
 #include "skeleton_fixtures.hpp"
 
 #include <ludus/animation/clip.hpp>
 #include <ludus/animation/clip_player.hpp>
+#include <ludus/animation/compressed_clip.hpp>
 #include <ludus/animation/inspection.hpp>
 #include <ludus/animation/pose.hpp>
 #include <ludus/animation/skeleton.hpp>
@@ -299,4 +301,74 @@ TEST_CASE("Clip sampling, activation, advances and seeks never allocate", "[anim
     REQUIRE(seekStatus == AnimationStatus::Success);
     REQUIRE(sampleStatus == AnimationStatus::Success);
     REQUIRE(rootStatus == AnimationStatus::Success);
+}
+
+TEST_CASE("Every compressed clip and decoder preparation allocation failure preserves its output", "[animation][alloc]")
+{
+    // Cooking runs with allocation injection off: ACL's compressor cannot recover from it.
+    const RigJoints joints = MakeRigJoints();
+    const Skeleton rig = PrepareRig(joints);
+    const RigClipSource activeSource = MakeRigClipSource(joints, AuthoredMotion::Active);
+    const RigClipSource idleSource = MakeRigClipSource(joints, AuthoredMotion::MostlyIdle);
+    const Clip active = PrepareRigClip(activeSource, rig, ClipWrapMode::Clamp, CODEC_CLIP_DURATION_SECONDS);
+    const Clip idle = PrepareRigClip(idleSource, rig, ClipWrapMode::Clamp, CODEC_CLIP_DURATION_SECONDS);
+    const foundation::Array<foundation::uint8> activePackage = CookPackage(active, rig);
+    const foundation::Array<foundation::uint8> idlePackage = CookPackage(idle, rig);
+
+    CompressedClip compressed = AdmitPackage(activePackage, rig);
+    const usize activePayloadBytes = compressed.GetPayloadBytes();
+    RequireEveryAllocationFailureIsRecoverable(
+        [&]() { return TryPrepareCompressedClip({idlePackage.GetData(), idlePackage.GetSize()}, rig, {}, compressed); },
+        [&]() {
+            REQUIRE(compressed.GetSourceFingerprint() == active.GetFingerprint());
+            REQUIRE(compressed.GetPayloadBytes() == activePayloadBytes);
+        });
+    REQUIRE(compressed.GetSourceFingerprint() == idle.GetFingerprint());
+
+    CompressedClipDecoder decoder;
+    REQUIRE(TryPrepareCompressedClipDecoder(1, decoder) == AnimationStatus::Success);
+    RequireEveryAllocationFailureIsRecoverable(
+        [&]() { return TryPrepareCompressedClipDecoder(RIG_TRACK_COUNT, decoder); },
+        [&]() { REQUIRE(decoder.GetTrackCapacity() == 1); });
+    REQUIRE(decoder.GetTrackCapacity() == RIG_TRACK_COUNT);
+}
+
+TEST_CASE("Compressed seeks, sequential decode and single-track decode never allocate", "[animation][alloc]")
+{
+    const RigJoints joints = MakeRigJoints();
+    const Skeleton rig = PrepareRig(joints);
+    const RigClipSource activeSource = MakeRigClipSource(joints, AuthoredMotion::Active);
+    const RigClipSource idleSource = MakeRigClipSource(joints, AuthoredMotion::MostlyIdle);
+    const Clip active = PrepareRigClip(activeSource, rig, ClipWrapMode::Loop, CODEC_CLIP_DURATION_SECONDS + 0.01);
+    const Clip idle = PrepareRigClip(idleSource, rig, ClipWrapMode::Clamp, CODEC_CLIP_DURATION_SECONDS);
+    const foundation::Array<foundation::uint8> activePackage = CookPackage(active, rig);
+    const foundation::Array<foundation::uint8> idlePackage = CookPackage(idle, rig);
+    const CompressedClip activeCompressed = AdmitPackage(activePackage, rig);
+    const CompressedClip idleCompressed = AdmitPackage(idlePackage, rig);
+    CompressedClipDecoder decoder;
+    REQUIRE(TryPrepareCompressedClipDecoder(RIG_TRACK_COUNT, decoder) == AnimationStatus::Success);
+    LocalPose pose;
+    REQUIRE(TryPrepareLocalPose(rig, pose) == AnimationStatus::Success);
+
+    usize failures = 0;
+    math::TransformTRS hand{};
+    const ludus::foundation::int64 allocations = CountAllocations([&]() {
+        // Sequential playback at 60 Hz, random seeks across both clips (rebinding the decoder),
+        // the loop endpoint gap and single-track decode of the hand.
+        for (uint32 step = 0; step < CODEC_CLIP_SAMPLE_COUNT; ++step)
+        {
+            const float64 time = static_cast<float64>(step) / CODEC_CLIP_RATE_HERTZ;
+            failures += decoder.TrySampleClip(activeCompressed, time, pose) == AnimationStatus::Success ? 0 : 1;
+        }
+        for (const float64 time : {3.2, 0.4, 4.005, 1.7, 0.0, 4.01})
+        {
+            failures += decoder.TrySampleClip(activeCompressed, time, pose) == AnimationStatus::Success ? 0 : 1;
+            failures +=
+                decoder.TrySampleClip(idleCompressed, time > 4 ? 4 : time, pose) == AnimationStatus::Success ? 0 : 1;
+            failures +=
+                decoder.TrySampleJoint(activeCompressed, time, RIG_HAND, hand) == AnimationStatus::Success ? 0 : 1;
+        }
+    });
+    REQUIRE(allocations == 0);
+    REQUIRE(failures == 0);
 }

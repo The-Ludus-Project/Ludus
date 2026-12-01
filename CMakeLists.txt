@@ -371,6 +371,9 @@ add_subdirectory(modules/foundation/geometry)
 add_subdirectory(modules/gameplay/camera)
 add_subdirectory(modules/gameplay/sequencer)
 # Animation depends on Base, Containers, Hash and Math only and builds for native and web.
+# Its private ACL decoder and the AnimationCook compressor include the vendored, hash-locked
+# ACL 2.1.0 and RTM 2.2.0 headers.
+add_subdirectory(third_party/acl)
 add_subdirectory(modules/animation)
 add_subdirectory(modules/physics/fluid)
 # PhysicsCollision depends on Base, Containers, Identity and Math only and builds for native and web.
