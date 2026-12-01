@@ -188,9 +188,19 @@ def check_resource_trials(root):
         resources = [evidence.document(output.file('texture-version.json', 'resource')) for output in (before, after)]
         require((resources[0]['sha256'] != resources[1]['sha256']) == changed, 'Unexpected recorded texture identity')
         manifests = [evidence.document(output.bundle / capture.BUNDLE_NAME) for output in (before, after)]
+        payloads = []
+        for manifest in manifests:
+            indexed = {}
+            for path, entry in manifest['nativeFiles'].items():
+                if entry and 'sha256' in entry:
+                    indexed.setdefault((entry['sha256'], entry['bytes']), []).append(path)
+            payloads.append(indexed)
+        common = [dict(sha256=key[0], storedBytes=key[1], before=payloads[0][key], after=payloads[1][key])
+                  for key in sorted(payloads[0].keys() & payloads[1].keys()) if key[1] > 0]
         results[trial] = dict(captures=[before.capture['id'], after.capture['id']], resources=resources,
             bundleBytes=[value['fileBytes'] for value in manifests],
             nativeAliases=[sum(bool(entry and 'alias' in entry) for entry in value['nativeFiles'].values()) for value in manifests],
+            repeatedNativePayloads=common,
             processSeconds=evidence.document(after.file('timing.json', 'diagnostic'))['captureProcessSeconds'])
     (root / 'resource-updates.json').write_bytes(capture.encode(results))
 

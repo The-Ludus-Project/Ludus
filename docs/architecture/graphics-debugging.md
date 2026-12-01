@@ -871,8 +871,9 @@ PYTHONPATH="$PWD/scripts/python:$PWD/tests/sdk_consumer/masked_prepass" \
 and depth samples, the resolve's read of EmissionCoverage and the matching
 display export. The texture trials retain both native frames with the updated
 mask or unchanged control. `resource-updates.json` records frame identities,
-attachment bytes, native alias counts and process wall time. The report and
-index can be reviewed with the debugger closed. Viewer source stepping and
+attachment bytes, native alias counts, repeated native payload hashes and
+process wall time. The report and index can be reviewed with the debugger
+closed. Viewer source stepping and
 reviewer tasks still require separate observations.
 
 `disclosure.json` inventories synthetic markers in the native bytes and the

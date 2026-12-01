@@ -58,11 +58,16 @@ def replay(output):
 
         material_values = samples(emission, 3)
         depth_values = samples(depth, 1)
-        require(any(usage.eventId == resolve[0] and usage.usage == rd.ResourceUsage.PS_Resource
-                    for usage in controller.GetUsage(emission)), 'Resolve did not sample the material output')
+        for resource, field in ((emission, 'EmissionCoverage'), (depth, 'geometry depth')):
+            require(any(usage.eventId == resolve[0] and usage.usage == rd.ResourceUsage.PS_Resource
+                        for usage in controller.GetUsage(resource)), f'Resolve did not sample {field}')
         controller.SetFrameEvent(resolve[0], True)
         state = controller.GetPipelineState()
-        require(state.GetDepthTarget().resource == depth, 'Resolve used a different depth attachment')
+        depth_export = state.GetDepthTarget().resource
+        require(depth_export in textures and textures[depth_export].format.Name() == 'D32', 'Missing resolve depth export')
+        require(all(abs(current[0] - source[0]) <= DEPTH_TOLERANCE
+                    for current, source in zip(samples(depth_export, 1), depth_values)),
+                'Resolve exported different depth samples')
         display = state.GetOutputTargets()[0].resource
         require(display in textures and names.get(display, '').startswith('RenderGraph/Resource/'),
                 'Missing named display export')
@@ -73,6 +78,7 @@ def replay(output):
         return dict(captureId=output.capture['id'], materialEvent=material[-1], resolveEvent=resolve[0],
                     emissionResource=str(emission), emissionName=names.get(emission), materialSamples=material_values,
                     depthResource=str(depth), depthName=names.get(depth), depthSamples=depth_values,
+                    depthExport=str(depth_export), depthExportName=names.get(depth_export),
                     displayResource=str(display), displayName=names.get(display), displaySha256=capture.digest(rgb))
     finally:
         if controller is not None:
