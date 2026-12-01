@@ -1,8 +1,9 @@
-#include "restir_gi_sampling_frame.h"
-#include "restir_gi_sampling_frame_layout.h"
+#include "orthonormal_basis_gpu.h"
+#include "orthonormal_basis_gpu_layout.h"
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/orthonormal_basis.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/threading/thread.hpp>
@@ -26,7 +27,7 @@ struct SamplingFrameProbe final
     math::Vector4 TangentWorld;
     math::Vector4 BitangentWorld;
 };
-static_assert(sizeof(SamplingFrameProbe) == LUDUS_RESTIR_GI_FRAME_VECTORS_PER_PROBE * sizeof(math::Vector4));
+static_assert(sizeof(SamplingFrameProbe) == LUDUS_ORTHONORMAL_BASIS_VECTORS_PER_PROBE * sizeof(math::Vector4));
 
 constexpr uint32 PROBE_COUNT = 8;
 using SamplingFrameProbes = StaticArray<SamplingFrameProbe, PROBE_COUNT>;
@@ -106,7 +107,7 @@ void RunSamplingFrameProbe(SamplingFrameProbes& inoutProbes)
                                          },
                                          contents,
                                          buffer)) == true);
-    const rhi::RasterShaderDescription shader = ludus::shaders::restir_gi_sampling_frame::Compute();
+    const rhi::RasterShaderDescription shader = ludus::shaders::orthonormal_basis_gpu::Compute();
     rhi::RasterShaderHandle shaderHandle;
     rhi::BindingLayoutHandle layout;
     REQUIRE(IsAccepted(rhi::CreateRasterShader(device, shader, shaderHandle)) == true);
@@ -137,7 +138,7 @@ void RunSamplingFrameProbe(SamplingFrameProbes& inoutProbes)
                             rhi::RasterVisibility::Compute};
     const rhi::ComputeDispatch dispatch{ .Pipeline = pipeline, .Bindings = bindings, .Groups = {PROBE_COUNT, 1, 1} };
     rhi::GraphPassDescription pass;
-    pass.Name = "ReSTIR GI sampling frame probe";
+    pass.Name = "Orthonormal basis probe";
     pass.Uses = &use;
     pass.UseCount = 1;
     pass.SideEffect = true;
@@ -161,8 +162,8 @@ void RunSamplingFrameProbe(SamplingFrameProbes& inoutProbes)
 }
 } // namespace
 
-TEST_CASE("ReSTIR GI hemisphere sampling frames remain orthonormal and right-handed at the poles",
-          "[renderer][gpu][reference-compute][restir-gi-sampling-frame]")
+TEST_CASE("GPU orthonormal bases remain orthonormal, right-handed and match the CPU at the poles",
+          "[renderer][gpu][reference-compute][orthonormal-basis][restir-gi-sampling-frame]")
 {
     // Duff et al., Section 2. Preserve their rounded binary32 inputs: re-normalizing can hide the loss of precision.
     const math::Vector4 lostOrthogonalityWorld{0.00038527316F, 0.00038460016F, -0.99999988079F, 0};
@@ -198,5 +199,9 @@ TEST_CASE("ReSTIR GI hemisphere sampling frames remain orthonormal and right-han
         CHECK(math::Abs(math::Dot(normalWorld, bitangentWorld)) < FRAME_TOLERANCE);
         CHECK(math::Abs(math::Dot(tangentWorld, bitangentWorld)) < FRAME_TOLERANCE);
         CHECK(math::Abs(math::Dot(math::Cross(tangentWorld, bitangentWorld), normalWorld) - 1) < FRAME_TOLERANCE);
+        // The shader is FoundationMath's port: it matches the CPU reference within binary32 rounding.
+        const math::OrthonormalBasis cpuBasisWorld = math::MakeOrthonormalBasis(normalWorld);
+        CHECK(math::Length(tangentWorld - cpuBasisWorld.Tangent) < FRAME_TOLERANCE);
+        CHECK(math::Length(bitangentWorld - cpuBasisWorld.Bitangent) < FRAME_TOLERANCE);
     }
 }

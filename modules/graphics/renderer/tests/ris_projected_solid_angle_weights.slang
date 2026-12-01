@@ -1,4 +1,5 @@
 #include "linearly_transformed_cosine.slang"
+#include "multiple_importance.slang"
 #include "raster_bindings.slang"
 #include "ris_projected_solid_angle_weights_layout.h"
 
@@ -78,13 +79,14 @@ ComputeMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     Results[base + LUDUS_RIS_WEIGHTS_CLAMPED_RECORD] = PackFloats(weights.x, weights.y, densities.x, densities.y);
     Results[base + LUDUS_RIS_WEIGHTS_CLAMPED_INPUT_RECORD] = PackFloats(coefficients.x, coefficients.y, visibility, 0);
 
-    // The light-group/BSDF split.
+    // The light-group/BSDF split, with FoundationMath's power heuristic as the template uses it.
     float lightDensity = DrawNonnegative(random);
     float bsdfDensity = DrawNonnegative(random);
-    Results[base + LUDUS_RIS_WEIGHTS_POWER_RECORD] = PackFloats(ComputePowerHeuristicWeight(lightDensity, bsdfDensity),
-                                                                ComputePowerHeuristicWeight(bsdfDensity, lightDensity),
-                                                                lightDensity,
-                                                                bsdfDensity);
+    Results[base + LUDUS_RIS_WEIGHTS_POWER_RECORD] =
+        PackFloats(ComputeMultipleImportancePowerWeight(lightDensity, bsdfDensity),
+                   ComputeMultipleImportancePowerWeight(bsdfDensity, lightDensity),
+                   lightDensity,
+                   bsdfDensity);
 
     // The surrogate density, with Z-hat = 0 for every second invocation.
     float emissiveCategoryProbability = DrawUniform(random);

@@ -7,7 +7,7 @@ float3 ShadeConditionalRestir(SceneContext scene, RayLaunch launch, inout RayQue
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
-    Reservoir reservoir = LoadReservoir(GetPixelIndex(launch), false);
+    Reservoir reservoir = LoadReservoir(GetRayLaunchPixelIndex(launch), false);
     if (IsCurrentRecord(reservoir, scene, launch, queries) == false)
         return float3(0);
     SurfaceHit primary;

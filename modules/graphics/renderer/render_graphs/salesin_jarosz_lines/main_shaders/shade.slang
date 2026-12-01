@@ -45,31 +45,16 @@ bool TryLoadShadingPoint(SceneContext scene,
 {
     outPoint = (ShadingPoint)0;
     outRadiance = float3(0);
-    HitRecord record;
-    if (HasHitRecordCapacity(launch) == false || TryLoadHitRecord(scene, launch, record) == false)
-    {
-        FailSceneQuery(queries,
-                       HasHitRecordCapacity(launch) == false ? LUDUS_SCENE_FAILURE_STORAGE_CAPACITY
-                                                             : LUDUS_SCENE_FAILURE_STORED_RECORD);
+    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, outPoint.Hit);
+    if (recordStatus == SceneQuery::Failure)
         return false;
-    }
     // The primary pass traced this exact ray: same launch, camera and stored jitter.
-    Ray cameraRay = MakeCameraRay(launch, record.JitterPixel);
-    if (record.IsHit == false)
+    Ray cameraRay = outPoint.Hit.IncomingRay;
+    if (recordStatus == SceneQuery::Miss)
     {
         outRadiance = EvaluateEnvironment(scene, cameraRay.DirectionWorld);
         return false;
     }
-    outPoint.Hit = GetSurfaceHit(scene, record.TriangleIndex, record.Barycentric);
-    if (outPoint.Hit.IsValid == false)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
-        return false;
-    }
-    // GetSurfaceHit issues no ray; restore what TraceClosest reported, as LoadVisibilitySurface does.
-    outPoint.Hit.IncomingRay = cameraRay;
-    outPoint.Hit.DistanceWorld = record.DistanceWorld;
-    outPoint.Hit.IsFrontFace = record.IsFrontFace;
     // Smooth glass is followed to the first surface the estimators can shade (FollowSpecularChain, up to
     // SCENE_SPECULAR_CHAIN_EVENTS surface queries); every pass draws the same chain.
     SpecularChain chain =
@@ -249,17 +234,6 @@ float3 SampleBsdfStrategy(SceneContext scene,
     return bsdfValue * incidentRadiance * (cosSurface * weight / bsdfDensity);
 }
 
-/// Reject a nonfinite or negative estimate as a shader failure.
-float3 FinishRadiance(float3 radiance, inout RayQueryContext queries)
-{
-    if (all(isfinite(radiance)) == false || any(radiance < 0) == true)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_RADIANCE);
-        return float3(0);
-    }
-    return radiance;
-}
-
 /// Emission plus BSDF, line U and line V samples, MIS-weighted. Weighted estimates are summed.
 float3 ShadeMultipleImportance(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
@@ -272,7 +246,7 @@ float3 ShadeMultipleImportance(SceneContext scene, RayLaunch launch, inout RayQu
     radiance +=
         shadingPoint.Throughput * SampleLineStrategy(scene, launch, shadingPoint, LineDirection::V, true, queries);
     radiance += shadingPoint.Throughput * SampleBsdfStrategy(scene, launch, shadingPoint, true, queries);
-    return FinishRadiance(radiance, queries);
+    return ValidateSceneRadiance(radiance, queries);
 }
 
 /// Emission plus line U and line V samples, each weighted against the other.
@@ -286,7 +260,7 @@ float3 ShadeLineSampling(SceneContext scene, RayLaunch launch, inout RayQueryCon
         shadingPoint.Throughput * SampleLineStrategy(scene, launch, shadingPoint, LineDirection::U, false, queries);
     radiance +=
         shadingPoint.Throughput * SampleLineStrategy(scene, launch, shadingPoint, LineDirection::V, false, queries);
-    return FinishRadiance(radiance, queries);
+    return ValidateSceneRadiance(radiance, queries);
 }
 
 /// Emission plus BSDF and area point samples, each weighted against the other.
@@ -298,5 +272,5 @@ float3 ShadePointSampling(SceneContext scene, RayLaunch launch, inout RayQueryCo
         return radiance;
     radiance += shadingPoint.Throughput * SamplePointStrategy(scene, launch, shadingPoint, queries);
     radiance += shadingPoint.Throughput * SampleBsdfStrategy(scene, launch, shadingPoint, false, queries);
-    return FinishRadiance(radiance, queries);
+    return ValidateSceneRadiance(radiance, queries);
 }

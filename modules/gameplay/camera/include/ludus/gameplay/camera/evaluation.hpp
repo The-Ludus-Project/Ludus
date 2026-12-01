@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/gameplay/camera/camera.hpp>
+#include <ludus/gameplay/camera/collision.hpp>
 #include <ludus/gameplay/camera/control.hpp>
 
 namespace ludus::gameplay::camera
@@ -23,7 +24,8 @@ inline constexpr foundation::float32 DEFAULT_ORBIT_ARM_LENGTH = 4.0F;
 
 /// Third-person placement. The eye is `pivot + Rotate(look, ShoulderOffset + (0, 0, ArmLength))`, so the arm
 /// extends along camera local +Z (behind the view) and the pivot stays on the view axis when the shoulder offset
-/// is zero. C1 has no collision: C2 shortens the arm against geometry.
+/// is zero. Placement itself is unconstrained; CameraRigDefinition::Collision lets the director shorten the arm
+/// against geometry.
 struct CameraOrbitParameters final
 {
     /// World-axis offset from the target position to the orbit pivot, in world units.
@@ -68,6 +70,9 @@ struct CameraRigDefinition final
     CameraOrbitParameters Orbit{};
     /// Presentation lag for follow and orbit rigs advanced with TryAdvanceCameraRig.
     CameraDampingParameters Damping{};
+    /// C2 collision response the director applies to this rig's publications; disabled by default. Evaluation
+    /// and TryAdvanceCameraRig ignore it and return the unconstrained desired shot.
+    CameraCollisionParameters Collision{};
     /// Exact memberwise comparison.
     [[nodiscard]] friend constexpr bool operator==(const CameraRigDefinition&, const CameraRigDefinition&) = default;
 };
@@ -109,7 +114,7 @@ struct CameraTrace final
     CameraRecipe Recipe = CameraRecipe::Fixed;
     /// Zero for fixed, otherwise the resolved binding identity.
     foundation::uint64 BindingId = 0;
-    /// Validated desired placement before damping (no constraints before C2).
+    /// Validated desired placement before damping; collision is applied later by the director.
     CameraPose Desired{};
     /// Complete accepted sample.
     CameraSample Published{};
@@ -120,8 +125,8 @@ struct CameraTrace final
 };
 
 /// Check a definition before it is stored or evaluated: a valid authored pose and lens, a nonzero revision,
-/// finite nonnegative damping, and the recipe's own constraints (orthographic identity-rotation follow, finite
-/// orbit offsets and a valid pitch range). No allocation.
+/// finite nonnegative damping, valid collision parameters, and the recipe's own constraints (orthographic
+/// identity-rotation follow, finite orbit offsets and a valid pitch range). No allocation.
 [[nodiscard]] CameraStatus ValidateCameraRigDefinition(const CameraRigDefinition& definition) noexcept;
 
 /// Evaluate the undamped desired shot of a fixed, XY orthographic follow or orbit rig, without allocations.

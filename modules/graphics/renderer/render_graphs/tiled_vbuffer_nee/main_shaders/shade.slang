@@ -12,23 +12,6 @@
 
 static const float TILED_NEE_MAXIMUM_TRACE_DISTANCE_WORLD = 3.402823466e38f;
 
-/// Power heuristic for the strategy that drew the sample, robust to large PDF ratios.
-float ComputePowerHeuristic(float sampledPdf, float otherPdf)
-{
-    if (sampledPdf <= 0.0f)
-    {
-        return 0.0f;
-    }
-    if (otherPdf <= 0.0f)
-    {
-        return 1.0f;
-    }
-    const float maximumPdf = max(sampledPdf, otherPdf);
-    const float sampled = sampledPdf / maximumPdf;
-    const float other = otherPdf / maximumPdf;
-    return (sampled * sampled) / (sampled * sampled + other * other);
-}
-
 /// Convert both densities to one measure, scaled by a factor of at most one, then weight.
 float ComputeMisWeight(float lightPdfArea,
                        float bsdfPdfSolidAngle,
@@ -43,7 +26,9 @@ float ComputeMisWeight(float lightPdfArea,
         lightPdf = lightPdfArea * (distanceSquaredWorld / cosEmitter);
         bsdfPdf = bsdfPdfSolidAngle;
     }
-    return isLightSample == true ? ComputePowerHeuristic(lightPdf, bsdfPdf) : ComputePowerHeuristic(bsdfPdf, lightPdf);
+    // FoundationMath's power heuristic rescales both densities, so large PDF ratios neither overflow nor flush.
+    return isLightSample == true ? ComputeMultipleImportancePowerWeight(lightPdf, bsdfPdf)
+                                 : ComputeMultipleImportancePowerWeight(bsdfPdf, lightPdf);
 }
 
 /// Choose a triangle of the emitter in proportion to its area, consuming one stream dimension.
