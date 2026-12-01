@@ -27,7 +27,7 @@ namespace
 {
 using namespace foundation;
 
-constexpr isize MAX_CONTEXT_BYTES = 256 * 1024;
+constexpr isize MAX_CONTEXT_BYTES = isize{256} * 1024;
 const QString SERVER = QStringLiteral("luau-lsp");
 const QString FORMATTER = QStringLiteral("stylua");
 const QString EXAMPLE = QStringLiteral("architecture/behavior-s4.md#runtime-ownership-and-effects");

@@ -759,7 +759,7 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
         case ProtocolEvent::Type::Output:
             if (event.Job == ScriptCookJob_ && event.Stream == ProtocolEvent::OutputStreamTag::Stderr)
             {
-                constexpr qsizetype MAX_SCRIPT_COOK_OUTPUT_UNITS = 256 * 1024;
+                constexpr qsizetype MAX_SCRIPT_COOK_OUTPUT_UNITS = qsizetype{256} * 1024;
                 ScriptCookOutput_ += event.Text.left(MAX_SCRIPT_COOK_OUTPUT_UNITS - ScriptCookOutput_.size());
             }
             Log_.Append(event.Stream == ProtocolEvent::OutputStreamTag::Stderr ? OutputStream::Stderr
