@@ -348,8 +348,10 @@ const acl::compressed_tracks& GetCompressedTracks(const detail::CompressedClipSt
     return *tracksOrNull;
 }
 
-// ACL dispatches to its writer by these exact member names and signatures (track_writer.h).
-// NOLINTBEGIN(readability-identifier-naming)
+// ACL dispatches to its writer statically, by these exact member names and signatures
+// (track_writer.h): the members deliberately hide track_writer's defaults, and ACL discards none
+// of their results.
+// NOLINTBEGIN(readability-identifier-naming,bugprone-derived-method-shadowing-base-method,modernize-use-nodiscard)
 
 /// Track writer that keeps ACL's values in the decoder scratch, indexed by output track, and
 /// supplies the cooked defaults for every omitted subtrack.
@@ -418,7 +420,7 @@ private:
     const math::TransformTRS* mDefaults;
     math::TransformTRS* mOutput;
 };
-// NOLINTEND(readability-identifier-naming)
+// NOLINTEND(readability-identifier-naming,bugprone-derived-method-shadowing-base-method,modernize-use-nodiscard)
 
 bool IsSampleTimeValid(const detail::CompressedClipStorage& storage, float64 timeSeconds) noexcept
 {
@@ -729,10 +731,11 @@ AnimationStatus CompressedClipDecoder::TrySampleClip(const CompressedClip& clip,
     return AnimationStatus::Success;
 }
 
-AnimationStatus CompressedClipDecoder::TrySampleJoint(const CompressedClip& clip,
-                                                      float64 sampleTimeSeconds,
-                                                      uint32 jointIndex,
-                                                      math::TransformTRS& outValue) noexcept
+AnimationStatus CompressedClipDecoder::TrySampleJoint(
+    const CompressedClip& clip,
+    float64 sampleTimeSeconds, // NOLINT(bugprone-easily-swappable-parameters): seconds, index
+    uint32 jointIndex,
+    math::TransformTRS& outValue) noexcept
 {
     if (clip.IsPrepared() == false || IsPrepared() == false || clip.GetTrackCount() > GetTrackCapacity())
     {

@@ -50,8 +50,12 @@ constexpr usize FIXED_HEADERS_BYTES = TRANSFORM_HEADER_OFFSET + sizeof(acl_impl:
 static_assert(sizeof(acl_impl::raw_buffer_header) == 2 * sizeof(uint32), "ACL 2.1.0 raw buffer header layout");
 static_assert(offsetof(acl_impl::tracks_header, version) == sizeof(uint32), "ACL 2.1.0 tracks header layout");
 static_assert(offsetof(acl_impl::tracks_header, num_tracks) == 2 * sizeof(uint32), "ACL 2.1.0 tracks header layout");
-static_assert(offsetof(acl_impl::tracks_header, misc_packed) == 5 * sizeof(uint32), "ACL 2.1.0 tracks header layout");
-static_assert(sizeof(acl_impl::tracks_header) == 6 * sizeof(uint32), "ACL 2.1.0 tracks header layout");
+/// Tag, version word, track and sample counts, sample rate and packed flags.
+constexpr usize TRACKS_HEADER_WORD_COUNT = 6;
+static_assert(offsetof(acl_impl::tracks_header, misc_packed) == (TRACKS_HEADER_WORD_COUNT - 1) * sizeof(uint32),
+              "ACL 2.1.0 tracks header layout");
+static_assert(sizeof(acl_impl::tracks_header) == TRACKS_HEADER_WORD_COUNT * sizeof(uint32),
+              "ACL 2.1.0 tracks header layout");
 /// Eight counts then five 32-bit offsets.
 constexpr usize TRANSFORM_HEADER_FIELD_COUNT = 13;
 static_assert(sizeof(acl_impl::transform_tracks_header) == TRANSFORM_HEADER_FIELD_COUNT * sizeof(uint32),
@@ -111,7 +115,7 @@ static_assert(acl::get_range_reduction_rotation_size(acl::rotation_format8::quat
 constexpr uint32 COMPONENTS_PER_SUB_TRACK = 3;
 /// Segment range entry of one variable sub-track: one byte per minimum and extent component.
 constexpr usize SEGMENT_RANGE_ENTRY_BYTES =
-    acl::k_segment_range_reduction_num_bytes_per_component * 2 * COMPONENTS_PER_SUB_TRACK;
+    static_cast<usize>(acl::k_segment_range_reduction_num_bytes_per_component) * 2 * COMPONENTS_PER_SUB_TRACK;
 /// Animated rotations are padded to groups of four in the per-track format and segment range data.
 constexpr uint32 ROTATION_GROUP_SIZE = 4;
 /// Per-track format byte for raw 32-bit components (write_stream_data.h remaps 32 to 31).
@@ -152,12 +156,12 @@ public:
 
     [[nodiscard]] bool TryReadUint16(usize offset, uint16& outValue) const noexcept
     {
-        return offset <= mBytes.GetSize() && foundation::TryReadLittleEndian(Tail(offset), outValue) == true;
+        return offset <= mBytes.GetSize() && foundation::TryReadLittleEndian(tail(offset), outValue) == true;
     }
 
     [[nodiscard]] bool TryReadUint32(usize offset, uint32& outValue) const noexcept
     {
-        return offset <= mBytes.GetSize() && foundation::TryReadLittleEndian(Tail(offset), outValue) == true;
+        return offset <= mBytes.GetSize() && foundation::TryReadLittleEndian(tail(offset), outValue) == true;
     }
 
     [[nodiscard]] usize GetSize() const noexcept
@@ -171,7 +175,7 @@ public:
     }
 
 private:
-    [[nodiscard]] foundation::BorrowedView<const uint8> Tail(usize offset) const noexcept
+    [[nodiscard]] foundation::BorrowedView<const uint8> tail(usize offset) const noexcept
     {
         return {mBytes.GetDataOrNull() + offset, mBytes.GetSize() - offset};
     }
@@ -187,10 +191,11 @@ struct SubTrackCounts final
 };
 
 /// Parse one kind's packed sub-track types; unused trailing bits must be zero and code 3 is invalid.
-bool TryCountSubTracks(const PayloadReader& reader,
-                       usize entriesOffset,
-                       uint32 trackCount,
-                       SubTrackCounts& outCounts) noexcept
+bool TryCountSubTracks(
+    const PayloadReader& reader,
+    usize entriesOffset, // NOLINT(bugprone-easily-swappable-parameters): a byte offset and a track count
+    uint32 trackCount,
+    SubTrackCounts& outCounts) noexcept
 {
     SubTrackCounts counts{};
     const uint32 entryCount = (trackCount + SUB_TRACKS_PER_ENTRY - 1) / SUB_TRACKS_PER_ENTRY;
@@ -250,6 +255,7 @@ bool TryGetComponentBits(uint8 formatByte, uint32& outBits) noexcept
 }
 
 /// Sum component bits over count format bytes starting at offset.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a byte offset and a byte count
 bool TrySumFormatBits(const PayloadReader& reader, usize offset, uint32 count, uint64& outBits) noexcept
 {
     uint64 bits = 0;
@@ -434,12 +440,13 @@ bool TryValidateTransformHeader(const PayloadReader& reader, bool hasScale, Tran
 }
 
 /// Validate one segment header and its data; outEnd receives the absolute end of its data.
-bool TryValidateSegment(const PayloadReader& reader,
-                        const TransformLayout& layout,
-                        uint32 segment,
-                        uint32 segmentSamples,
-                        usize dataOffset,
-                        usize& outEnd) noexcept
+bool TryValidateSegment(
+    const PayloadReader& reader,
+    const TransformLayout& layout,
+    uint32 segment, // NOLINT(bugprone-easily-swappable-parameters): index, sample count, byte offset
+    uint32 segmentSamples,
+    usize dataOffset,
+    usize& outEnd) noexcept
 {
     uint32 header[SEGMENT_HEADER_FIELD_COUNT] = {};
     const usize headerOffset = layout.SegmentHeadersOffset + segment * sizeof(acl_impl::segment_header);

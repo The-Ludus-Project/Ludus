@@ -163,10 +163,11 @@ public:
     /// @param jointIndex Skeleton joint index, below the skeleton's joint count.
     /// @param outValue Replaced only on Success with a normalized rotation.
     /// @return Success, InvalidArgument, OutOfRange (joint index) or InvalidTransform. Allocation-free.
-    [[nodiscard]] AnimationStatus TrySampleJoint(const CompressedClip& clip,
-                                                 foundation::float64 sampleTimeSeconds,
-                                                 foundation::uint32 jointIndex,
-                                                 foundation::math::TransformTRS& outValue) noexcept;
+    [[nodiscard]] AnimationStatus TrySampleJoint(
+        const CompressedClip& clip,
+        foundation::float64 sampleTimeSeconds, // NOLINT(bugprone-easily-swappable-parameters): seconds, index
+        foundation::uint32 jointIndex,
+        foundation::math::TransformTRS& outValue) noexcept;
 
 private:
     friend AnimationStatus TryPrepareCompressedClipDecoder(foundation::uint32 trackCapacity,

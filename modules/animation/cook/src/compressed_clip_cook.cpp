@@ -22,6 +22,7 @@
 #include <acl/core/iallocator.h>
 
 #include <bit>
+#include <cstring>
 #include <new>
 
 namespace ludus::animation::cook
@@ -48,6 +49,7 @@ class CookAllocator final : public acl::iallocator
 public:
     // ACL calls its allocator through these exact virtual member names.
     // NOLINTBEGIN(readability-identifier-naming)
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): ACL's virtual signature
     void* allocate(usize size, usize alignment) override
     {
         if (alignment > CODEC_ALLOCATION_ALIGNMENT)
@@ -252,11 +254,7 @@ void WritePackage(const Clip& clip,
     }
     // The array was zero-filled, so the alignment padding is already zero.
     const usize payloadOffset = format::GetCompressedClipPayloadOffset(trackCount);
-    const uint8* payloadBytes = static_cast<const uint8*>(static_cast<const void*>(&payload));
-    for (usize index = 0; index < payload.get_size(); ++index)
-    {
-        inoutPackage[payloadOffset + index] = payloadBytes[index];
-    }
+    std::memcpy(inoutPackage.GetData() + payloadOffset, &payload, payload.get_size());
 }
 
 /// Release ACL's output buffer through the allocator that produced it.

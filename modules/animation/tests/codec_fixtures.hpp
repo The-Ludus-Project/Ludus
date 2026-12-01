@@ -301,7 +301,10 @@ inline JointMotion GetJointMotion(uint32 joint)
 
 /// The authored (analytic) local value of a joint: its rest value with the pattern's offsets.
 inline math::TransformTRS
-EvaluateAuthoredJoint(const RigJoints& joints, AuthoredMotion motion, uint32 joint, float64 timeSeconds)
+EvaluateAuthoredJoint(const RigJoints& joints,
+                      AuthoredMotion motion,
+                      uint32 joint, // NOLINT(bugprone-easily-swappable-parameters): index, seconds
+                      float64 timeSeconds)
 {
     const JointMotion pattern = GetJointMotion(joint);
     const math::TransformTRS& rest = joints[joint].RestLocal;
