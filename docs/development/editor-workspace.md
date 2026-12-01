@@ -3907,9 +3907,25 @@ residual can include power from paths beyond the bounce limit. The finite
 direction and area samples introduce additional uncertainty in either
 direction. At 1× density the audit uses 8,192 boundary probes, 128 probes per
 absorbing triangle side, and eight transport samples per probe. Increase
-**Probe density** to refine the surface and boundary estimates. Compare both columns and repeat at a larger bounce depth when
-investigating a deficit. The flux uses the scene's linear scale and the
-displayed total uses Rec. 709 weighting.
+**Probe density** to refine the surface and boundary estimates. The flux uses
+the scene's linear scale and the displayed total uses Rec. 709 weighting.
+
+When either completed estimate has a residual larger than 10% of emitted
+power in either direction, the editor automatically samples 4,096 rays
+from the emissive meshes. It estimates the share of emitted power absorbed
+on first contact, escaping directly or continuing after reflection, and
+names the largest first-contact absorber. The check compares those direct
+absorption and escape estimates with the probe totals using a
+three-percentage-point margin for sampling uncertainty. Eventual absorption
+and escape can only increase as reflected light continues through the World.
+
+The editor reports a **Measurement discrepancy** when a probe estimate falls
+below either bound or the probes account for more than 110% of emitted power.
+CPU and GPU probes can agree and still miss power from a small emitter.
+If the direct check cannot explain the residual, the result is inconclusive.
+Increase **Bounce depth** to investigate later reflections or **Probe density**
+to investigate sampling error. **Scene setup** messages identify a property or
+input that must change for this measurement to run.
 
 #### Compare with the viewport's render graph
 
