@@ -5,6 +5,7 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
+#include <ludus/foundation/math/multiple_importance.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/stochastic_pairwise_mis.hpp>
 #include <ludus/foundation/math/weighted_reservoir.hpp>
@@ -521,6 +522,75 @@ inline void AddPairwiseCases(ParityCorpus& inoutCorpus) noexcept
     }
 }
 
+inline void AddMultipleImportanceCase(ParityCorpus& inoutCorpus,
+                                      const math::MultipleImportanceRule& rule,
+                                      float32 sampledDensity,
+                                      float32 otherDensity0,
+                                      float32 otherDensity1) noexcept
+{
+    const float32 pair = math::ComputeMultipleImportanceWeight(rule, sampledDensity, otherDensity0);
+    const float32 triple = math::ComputeMultipleImportanceWeight(rule, sampledDensity, otherDensity0, otherDensity1);
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_MULTIPLE_IMPORTANCE,
+        .Key =
+            math::RandomKey{uint64{GetPairwiseBits(sampledDensity)} | (uint64{GetPairwiseBits(otherDensity0)} << 32)},
+        .Bound = GetPairwiseBits(otherDensity1),
+        .Operand = {{static_cast<uint32>(rule.Heuristic),
+                     GetPairwiseBits(rule.Exponent),
+                     GetPairwiseBits(rule.CutoffThreshold),
+                     0}},
+        .Expected = {{GetPairwiseBits(pair),
+                      GetPairwiseBits(triple),
+                      math::MULTIPLE_IMPORTANCE_VERSION,
+                      math::IsMultipleImportanceRuleValid(rule) == true ? 1U : 0U}},
+    });
+}
+// Every heuristic over densities from zero through 2^100, plus a negative and a NaN density and invalid
+// rules. The power heuristic uses beta = 2, which both implementations square exactly; pow itself may
+// round differently on a GPU.
+inline void AddMultipleImportanceCases(ParityCorpus& inoutCorpus) noexcept
+{
+    constexpr usize DENSITY_COUNT = 6;
+    const StaticArray<float32, DENSITY_COUNT> densities{{0, .001F, 1, 8, 0x1p100F, -1}};
+    constexpr float32 CUTOFF_THRESHOLD = .1F;
+    constexpr usize RULE_COUNT = 4;
+    const StaticArray<math::MultipleImportanceRule, RULE_COUNT> rules{{
+        math::MakeMultipleImportanceRule(math::MultipleImportanceHeuristic::Balance),
+        math::MakeMultipleImportanceRule(math::MultipleImportanceHeuristic::Power),
+        { .Heuristic = math::MultipleImportanceHeuristic::Cutoff, .Exponent = 0, .CutoffThreshold = CUTOFF_THRESHOLD },
+        math::MakeMultipleImportanceRule(math::MultipleImportanceHeuristic::Maximum),
+    }};
+    for (const math::MultipleImportanceRule& rule : rules)
+    {
+        for (const float32 sampled : densities)
+        {
+            for (const float32 other : densities)
+            {
+                AddMultipleImportanceCase(inoutCorpus, rule, sampled, other, 1);
+            }
+        }
+    }
+    float32 notANumber = 0;
+    constexpr uint32 NAN_BITS = 0x7fc00000;
+    std::memcpy(&notANumber, &NAN_BITS, sizeof(notANumber));
+    AddMultipleImportanceCase(inoutCorpus, rules[0], notANumber, 1, 1);
+    AddMultipleImportanceCase(inoutCorpus, rules[0], 1, 1, notANumber);
+    constexpr float32 INVALID_THRESHOLD = 2;
+    AddMultipleImportanceCase(
+        inoutCorpus,
+        { .Heuristic = math::MultipleImportanceHeuristic::Power, .Exponent = 0, .CutoffThreshold = 0 },
+        1,
+        1,
+        1);
+    AddMultipleImportanceCase(
+        inoutCorpus,
+        { .Heuristic = math::MultipleImportanceHeuristic::Cutoff, .Exponent = 0, .CutoffThreshold = INVALID_THRESHOLD },
+        1,
+        1,
+        1);
+}
+
 [[nodiscard]] inline bool TryBuildCorpus(ParityCorpus& outCorpus) noexcept
 {
     // Random123 tests/kat_vectors, revision 9545ff6413f258be2f04c1d319d99aaef7521150, the same
@@ -715,6 +785,7 @@ inline void AddPairwiseCases(ParityCorpus& inoutCorpus) noexcept
         return false;
     }
     AddPairwiseCases(outCorpus);
+    AddMultipleImportanceCases(outCorpus);
     outCorpus.PadToGroup();
     return outCorpus.HasFailedAllocation() == false;
 }

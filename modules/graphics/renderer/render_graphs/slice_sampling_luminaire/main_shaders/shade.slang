@@ -69,36 +69,20 @@ bool TryLoadShadingPoint(SceneContext scene,
 {
     outPoint = (ShadingPoint)0;
     outRadiance = float3(0);
-    if (HasHitRecordCapacity(launch) == false)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
+    // A failed primary query is recorded too, so every comparison pass shows the error color for this sample.
+    if (isPrimary == true &&
+        TraceAndStorePrimaryHit(GraphBuffer0, scene, launch, queries, PRIMARY_RANDOM_DIMENSION_FIRST) ==
+            SceneQuery::Failure)
         return false;
-    }
-    if (isPrimary == true && TraceAndStoreHitRecord(scene, launch, queries) == SceneQuery::Failure)
-        return false;
-    HitRecord record;
-    if (TryLoadHitRecord(scene, launch, record) == false)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORED_RECORD);
-        return false;
-    }
     // The first pass traced this exact ray: same launch, camera and stored jitter.
-    Ray cameraRay = MakeCameraRay(launch, record.JitterPixel);
-    if (record.IsHit == false)
+    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, outPoint.Hit);
+    if (recordStatus == SceneQuery::Failure)
+        return false;
+    if (recordStatus == SceneQuery::Miss)
     {
-        outRadiance = EvaluateEnvironment(scene, cameraRay.DirectionWorld);
+        outRadiance = EvaluateEnvironment(scene, outPoint.Hit.IncomingRay.DirectionWorld);
         return false;
     }
-    outPoint.Hit = GetSurfaceHit(scene, record.TriangleIndex, record.Barycentric);
-    if (outPoint.Hit.IsValid == false)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
-        return false;
-    }
-    // GetSurfaceHit issues no ray; restore what TraceClosest reported, as LoadVisibilitySurface does.
-    outPoint.Hit.IncomingRay = cameraRay;
-    outPoint.Hit.DistanceWorld = record.DistanceWorld;
-    outPoint.Hit.IsFrontFace = record.IsFrontFace;
     // Smooth glass is followed to the first surface the estimators can shade (FollowSpecularChain, up to
     // SCENE_SPECULAR_CHAIN_EVENTS surface queries); every pass draws the same chain.
     SpecularChain chain =

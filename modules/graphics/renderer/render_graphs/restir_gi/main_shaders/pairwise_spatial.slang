@@ -7,7 +7,7 @@ float3 ResamplePairwiseGi(SceneContext scene, RayLaunch launch, inout RayQueryCo
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
-    uint pixel = GetPixelIndex(launch);
+    uint pixel = GetRayLaunchPixelIndex(launch);
     Reservoir current = LoadReservoir(FIRST_BUFFER, pixel);
     Reservoir result = MakeEmptyReservoir(scene, launch);
     if (IsWrittenThisFrame(current, scene, launch, 1) == false)

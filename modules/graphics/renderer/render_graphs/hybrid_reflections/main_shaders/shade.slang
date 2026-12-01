@@ -20,13 +20,6 @@ static const uint SHADE_INCIDENT_DIMENSION_FIRST = 0;
 /// Reflection rays are not clipped to the camera range: a reflected surface may lie behind the camera.
 static const float REFLECTION_MAXIMUM_DISTANCE_WORLD = 3.402823466e38f;
 
-/// True for the directional, point and spot kinds, which the catalog lists before mesh emitters.
-bool IsAnalyticLight(LightInfo light)
-{
-    return light.Kind == SceneLightKind::Directional || light.Kind == SceneLightKind::Point ||
-           light.Kind == SceneLightKind::Spot;
-}
-
 /// Direct light from the analytic lights in catalog order. The first MAXIMUM_SHADOW_RAYS_PER_SURFACE lights that can
 /// reach the surface are ray shadowed; any further contributing light is added unshadowed. Returns false after a
 /// query failure.
@@ -43,7 +36,7 @@ bool TryShadeAnalyticLights(SceneContext scene,
     const uint lightCount = GetLightCount(scene);
     for (uint lightIndex = 0; lightIndex < lightCount; ++lightIndex)
     {
-        if (IsAnalyticLight(GetLightInfo(scene, lightIndex)) == false)
+        if (IsSceneAnalyticLight(GetLightInfo(scene, lightIndex)) == false)
             break;
         const IncidentLightSample light =
             SampleIncidentLight(scene, lightIndex, hit, launch, SHADE_INCIDENT_DIMENSION_FIRST, inoutQueries);

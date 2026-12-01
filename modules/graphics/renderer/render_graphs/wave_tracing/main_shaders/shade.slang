@@ -542,15 +542,13 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
 {
     if (RequireSceneBsdf(scene, SceneBsdfRequirement::Transport, queries) == false)
         return float3(0);
-    HitRecord record;
-    if (HasHitRecordCapacity(launch) == false || TryLoadHitRecord(scene, launch, record) == false)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORED_RECORD);
+    SurfaceHit hit;
+    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, hit);
+    if (recordStatus == SceneQuery::Failure)
         return float3(0);
-    }
-    Ray ray = MakeCameraRay(launch, record.JitterPixel);
+    Ray ray = hit.IncomingRay;
     float wavelengthWorld = GetOpticalWavelengthWorld(wavelengthNanometers);
-    if (record.IsHit == false)
+    if (recordStatus == SceneQuery::Miss)
         return output == WaveSurfaceOutput::Transmission
                    ? float3(0)
                    : ResolveWaveSpectrum(
@@ -572,10 +570,6 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET);
         return float3(0);
     }
-    SurfaceHit hit = GetSurfaceHit(scene, record.TriangleIndex, record.Barycentric);
-    hit.IncomingRay = ray;
-    hit.DistanceWorld = record.DistanceWorld;
-    hit.IsFrontFace = record.IsFrontFace;
     float3 radiance =
         output == WaveSurfaceOutput::Transmission
             ? float3(0)
