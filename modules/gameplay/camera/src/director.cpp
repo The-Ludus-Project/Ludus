@@ -547,6 +547,46 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
         }
     }
 
+    const CameraCollisionParameters& collision = incoming.Request.Definition.Collision;
+    CameraCollisionResult collisionResult;
+    if (collision.IsEnabled == true)
+    {
+        if (input.CollisionQueriesOrNull == nullptr)
+        {
+            return CameraStatus::QueryUnavailable;
+        }
+        if (cut != CameraCutReason::None)
+        {
+            // A cut has no continuous path from the last safe eye: re-prime the collision history too.
+            history.Collision = {};
+        }
+        const CameraStatus collisionStatus = TrySolveCameraCollision(
+            {
+                .AnchorWorld = pivot,
+                .Desired = result.Pose,
+                .Lens = result.Lens,
+                .ViewportAspect = input.ViewportAspect,
+                .DeltaSeconds = applied,
+                .Parameters = collision,
+            },
+            *input.CollisionQueriesOrNull,
+            history.Collision,
+            collisionResult);
+        if (collisionStatus != CameraStatus::Success)
+        {
+            return collisionStatus;
+        }
+        result.Pose = collisionResult.Pose;
+        if (cut == CameraCutReason::None && collisionResult.IsCut == true)
+        {
+            cut = CameraCutReason::CollisionCorrection;
+        }
+    }
+    else
+    {
+        history.Collision = {};
+    }
+
     const uint64 revision = history.DiscontinuityRevision + (cut != CameraCutReason::None ? 1 : 0);
     result.OutputId = mSettings.OutputId;
     result.DefinitionRevision = incoming.Request.Definition.Revision;
@@ -581,6 +621,8 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
         .AppliedDeltaSeconds = applied,
         .DiscardedDeltaSeconds = input.DeltaSeconds - applied,
         .Incoming = incomingTrace,
+        .IsCollisionSolved = collision.IsEnabled,
+        .Collision = collisionResult,
         .Outgoing = isBlending == true ? history.Previous.Sample : CameraSample{},
         .Published = result,
     };
