@@ -258,8 +258,10 @@ template <usize N>
     }
     return "Unknown";
 }
-/// Terminated, valid UTF-8 caller text without control characters, so it needs no JSON escape
-/// and stays within its share of the manifest. The bytes after the terminator are not read.
+/// Terminated, valid UTF-8 caller text without control characters. Rejecting control characters
+/// rules out the six-byte "\u00XX" escape, so the manifest writer escapes at most quotes and
+/// backslashes and each field stays within its share of MANIFEST_BYTES. The bytes after the
+/// terminator are not read.
 template <usize N>
 [[nodiscard]] bool IsValidTargetText(const foundation::StaticArray<char, N>& text) noexcept
 {
