@@ -8,15 +8,20 @@
 #include "internal/world_workspace.h"
 
 #include <QByteArray>
+#include <QFutureWatcher>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QtConcurrentRun>
+
+#include <optional>
 
 namespace ludus::editor
 {
@@ -25,7 +30,6 @@ namespace
 {
 namespace renderer = graphics::renderer;
 
-constexpr math::Vector3d REC709_LUMINANCE{0.2126, 0.7152, 0.0722};
 constexpr int32 PERCENT_SCALE = 100;
 constexpr int32 FLUX_DIGITS = 8;
 constexpr int32 PERCENT_DIGITS = 2;
@@ -35,7 +39,7 @@ constexpr int32 WORLD_POWER_CONTENT_MAXIMUM_WIDTH = 720;
 
 QString FormatPower(math::Vector3d flux, float64 emitted)
 {
-    const float64 power = math::Dot(flux, REC709_LUMINANCE);
+    const float64 power = math::Dot(flux, WORLD_POWER_REC709_WEIGHTS);
     const QString value = QString::number(power, 'g', FLUX_DIGITS);
     return emitted > 0 ? QStringLiteral("%1 (%2%)")
                              .arg(value, QString::number(PERCENT_SCALE * power / emitted, 'f', PERCENT_DIGITS))
@@ -49,6 +53,7 @@ struct PowerReadout final
     QLabel* Absorbed;
     QLabel* Escaped;
     QLabel* Residual;
+    std::optional<WorldPowerFlux> Flux;
 };
 
 PowerReadout CreatePowerReadout(QGridLayout& inoutTable, QWidget* parent, int32 column)
@@ -57,7 +62,8 @@ PowerReadout CreatePowerReadout(QGridLayout& inoutTable, QWidget* parent, int32 
                         new QLabel(parent),
                         new QLabel(parent),
                         new QLabel(parent),
-                        new QLabel(parent)};
+                        new QLabel(parent),
+                        std::nullopt};
     result.Status->setWordWrap(true);
     result.Status->setTextFormat(Qt::PlainText);
     inoutTable.addWidget(result.Emitted, 1, column);
@@ -69,6 +75,56 @@ PowerReadout CreatePowerReadout(QGridLayout& inoutTable, QWidget* parent, int32 
     inoutTable.addWidget(result.Residual, RESIDUAL_ROW, column);
     inoutTable.addWidget(result.Status, STATUS_ROW, column);
     return result;
+}
+
+QString FormatFraction(float64 fraction)
+{
+    constexpr int32 DIRECT_PERCENT_DIGITS = 1;
+    return QStringLiteral("%1%").arg(QString::number(PERCENT_SCALE * fraction, 'f', DIRECT_PERCENT_DIGITS));
+}
+
+float64 ComputeResidualFraction(const WorldPowerFlux& flux)
+{
+    return math::Dot(flux.Emitted - flux.Absorbed - flux.Escaped, WORLD_POWER_REC709_WEIGHTS) /
+           math::Dot(flux.Emitted, WORLD_POWER_REC709_WEIGHTS);
+}
+
+bool HasLargeResidual(const std::optional<WorldPowerFlux>& flux)
+{
+    return flux.has_value() == true && math::Abs(ComputeResidualFraction(*flux)) > WORLD_POWER_LARGE_RESIDUAL_FRACTION;
+}
+
+QString DescribePowerDiscrepancy(const std::optional<WorldPowerFlux>& flux, const WorldPowerEmitterReport& report)
+{
+    if (flux.has_value() == false)
+    {
+        return {};
+    }
+    const float64 emitted = math::Dot(flux->Emitted, WORLD_POWER_REC709_WEIGHTS);
+    const float64 absorption = math::Dot(flux->Absorbed, WORLD_POWER_REC709_WEIGHTS) / emitted;
+    const float64 escape = math::Dot(flux->Escaped, WORLD_POWER_REC709_WEIGHTS) / emitted;
+    QStringList findings;
+    if (ComputeResidualFraction(*flux) < -WORLD_POWER_LARGE_RESIDUAL_FRACTION)
+    {
+        findings.append(QStringLiteral("account for more power than the World emitted"));
+    }
+    const bool isAbsorptionUndercounted =
+        report.IsAvailable == true && absorption + WORLD_POWER_DIRECT_CHECK_MARGIN < report.DirectAbsorbedFraction;
+    const bool isEscapeUndercounted =
+        report.IsAvailable == true && escape + WORLD_POWER_DIRECT_CHECK_MARGIN < report.DirectEscapedFraction;
+    if (isAbsorptionUndercounted == true && isEscapeUndercounted == true)
+    {
+        findings.append(QStringLiteral("undercount absorption and escape"));
+    }
+    else if (isAbsorptionUndercounted == true)
+    {
+        findings.append(QStringLiteral("undercount absorption"));
+    }
+    else if (isEscapeUndercounted == true)
+    {
+        findings.append(QStringLiteral("undercount escape"));
+    }
+    return findings.join(QStringLiteral(" and "));
 }
 
 class WorldPowerBudgetView final : public QWidget
@@ -204,13 +260,14 @@ private:
                                   mProblemObjectId.isEmpty() == false);
     }
 
-    void clearReadout(const PowerReadout& readout)
+    void clearReadout(PowerReadout& inoutReadout)
     {
-        readout.Status->clear();
-        readout.Emitted->clear();
-        readout.Absorbed->clear();
-        readout.Escaped->clear();
-        readout.Residual->clear();
+        inoutReadout.Status->clear();
+        inoutReadout.Emitted->clear();
+        inoutReadout.Absorbed->clear();
+        inoutReadout.Escaped->clear();
+        inoutReadout.Residual->clear();
+        inoutReadout.Flux.reset();
     }
 
     void updateWorld()
@@ -287,7 +344,7 @@ private:
         }
     }
 
-    const PowerReadout& getReadout() const noexcept
+    PowerReadout& getReadout() noexcept
     {
         return mTraversal == renderer::ReferenceTraversal::CpuOracle ? mCpu : mGpu;
     }
@@ -321,7 +378,7 @@ private:
 
     void publishBackend()
     {
-        const PowerReadout& readout = getReadout();
+        PowerReadout& readout = getReadout();
         Array<renderer::ReferencePixel> pixels;
         QString error;
         if (mCapture.CopyPixels(pixels, error) == false)
@@ -336,7 +393,8 @@ private:
                 QStringLiteral("Probe capture returned incomplete or invalid radiance. Measure again."));
             return;
         }
-        const float64 total = math::Dot(flux.Emitted, REC709_LUMINANCE);
+        readout.Flux = flux;
+        const float64 total = math::Dot(flux.Emitted, WORLD_POWER_REC709_WEIGHTS);
         readout.Emitted->setText(FormatPower(flux.Emitted, total));
         readout.Absorbed->setText(FormatPower(flux.Absorbed, total));
         readout.Escaped->setText(FormatPower(flux.Escaped, total));
@@ -382,8 +440,94 @@ private:
             startBackend();
             return;
         }
+        if (HasLargeResidual(mCpu.Flux) == true || HasLargeResidual(mGpu.Flux) == true)
+        {
+            startEmitterCheck();
+            return;
+        }
         stopMeasurement();
-        mStatus->setText(QStringLiteral("Measurement finished. Check each backend’s status."));
+        mStatus->setText(mCpu.Flux.has_value() == true && mGpu.Flux.has_value() == true
+                             ? QStringLiteral("Both measurements finished with a residual within %1 of emitted power.")
+                                   .arg(FormatFraction(WORLD_POWER_LARGE_RESIDUAL_FRACTION))
+                             : QStringLiteral("Measurement incomplete. Check each backend’s status."));
+    }
+
+    void startEmitterCheck()
+    {
+        mService.stop();
+        WorldPowerGeometry geometry = foundation::Move(mProbes.Geometry);
+        mProbes = {};
+        mStatus->setText(QStringLiteral("Large residual. Checking rays launched directly from the emitters…"));
+        QFutureWatcher<WorldPowerEmitterReport>* watcher = new QFutureWatcher<WorldPowerEmitterReport>(this);
+        mEmitterCheckOrNull = watcher;
+        connect(watcher, &QFutureWatcher<WorldPowerEmitterReport>::finished, this, [this, watcher]() {
+            if (mEmitterCheckOrNull == watcher)
+            {
+                publishEmitterCheck(watcher->result());
+                stopMeasurement();
+            }
+        });
+        watcher->setFuture(
+            QtConcurrent::run([geometry = foundation::Move(geometry)]() { return CheckWorldPowerEmitters(geometry); }));
+        mPreview->EndGpuCapture();
+    }
+
+    void publishEmitterCheck(const WorldPowerEmitterReport& report)
+    {
+        const QString cpuFinding = DescribePowerDiscrepancy(mCpu.Flux, report);
+        const QString gpuFinding = DescribePowerDiscrepancy(mGpu.Flux, report);
+        const bool hasDiscrepancy = cpuFinding.isEmpty() == false || gpuFinding.isEmpty() == false;
+        QStringList result;
+        if (hasDiscrepancy == true)
+        {
+            result.append(QStringLiteral("Measurement discrepancy."));
+            if (cpuFinding == gpuFinding)
+            {
+                result.append(QStringLiteral("The CPU and GPU probes %1.").arg(cpuFinding));
+            }
+            else if (cpuFinding.isEmpty() == true)
+            {
+                result.append(QStringLiteral("The GPU probes %1.").arg(gpuFinding));
+            }
+            else if (gpuFinding.isEmpty() == true)
+            {
+                result.append(QStringLiteral("The CPU probes %1.").arg(cpuFinding));
+            }
+            else
+            {
+                result.append(QStringLiteral("The CPU probes %1. The GPU probes %2.").arg(cpuFinding, gpuFinding));
+            }
+        }
+        if (report.IsAvailable == false)
+        {
+            result.append(QStringLiteral("The emitter check could not trace the scene geometry. Check mesh transforms "
+                                         "and World scale, then measure again."));
+        }
+        else
+        {
+            if (hasDiscrepancy == false)
+            {
+                result.append(QStringLiteral("Large residual. The emitter check found no direct-light discrepancy. "
+                                             "The cause remains inconclusive."));
+            }
+            if (report.StrongestAbsorber.isEmpty() == false)
+            {
+                result.append(QStringLiteral("“%1” absorbs about %2 of emitted power on first contact.")
+                                  .arg(report.StrongestAbsorber, FormatFraction(report.StrongestAbsorbedFraction)));
+            }
+            const float64 remaining = math::Max(0.0, 1 - report.DirectAbsorbedFraction - report.DirectEscapedFraction);
+            result.append(QStringLiteral("Emitter check found %1 absorbed on first contact, %2 escaping directly "
+                                         "and %3 continuing after reflection.")
+                              .arg(FormatFraction(report.DirectAbsorbedFraction),
+                                   FormatFraction(report.DirectEscapedFraction),
+                                   FormatFraction(remaining)));
+            result.append(hasDiscrepancy == true
+                              ? QStringLiteral("Increase Probe density and measure again to see whether the "
+                                               "whole-World estimates improve.")
+                              : QStringLiteral("Increase Bounce depth to check for late bounces, or Probe density "
+                                               "to check for sampling error."));
+        }
+        mStatus->setText(result.join(QLatin1Char('\n')));
     }
 
     void stopMeasurement()
@@ -396,7 +540,13 @@ private:
         mCapture.Release();
         mProbes = {};
         mIsMeasuring = false;
-        if (mPreview.isNull() == false)
+        if (mEmitterCheckOrNull != nullptr)
+        {
+            mEmitterCheckOrNull->disconnect(this);
+            mEmitterCheckOrNull->deleteLater();
+            mEmitterCheckOrNull = nullptr;
+        }
+        else if (mPreview.isNull() == false)
         {
             mPreview->EndGpuCapture();
         }
@@ -423,6 +573,7 @@ private:
     QWidget* mResults;
     PowerReadout mCpu{};
     PowerReadout mGpu{};
+    QFutureWatcher<WorldPowerEmitterReport>* mEmitterCheckOrNull = nullptr;
     QTimer mService;
     ViewportReferenceCapture mCapture;
     WorldPowerProbes mProbes;

@@ -11695,6 +11695,38 @@ length. Directional lights and the environment use the same operators from a
 outdoor scene lit by the sun or the sky also diffracts. Directional lights and the
 environment source no [light subpaths](#bidirectional-optical-connections).
 
+### Switch between RGB and wave rendering
+
+In the World viewport, the **Render mode** menu offers **RGB** and **Wave** when
+the active graph declares both modes. The selection renders the current World
+with that graph's corresponding configuration. Graphs without this declaration
+use their ordinary configuration menu.
+
+The **Ray tracing with wave optics** template (`wave-ray-tracing` in the CLI)
+provides both modes for the same camera, lights and materials:
+
+- **RGB** uses straight-ray visibility and authored RGB light and material values.
+- **Wave** evaluates each optical connection at `WT_WAVELENGTH_NANOMETERS`. The
+  selected operator adds the fields for the connection before computing its
+  power, which scales the authored RGB shading.
+
+To expose the same control in an existing graph, add a `light_transport` object
+to its root `.lurender.json`. Map each mode to a different configuration in the
+same file. The names below are examples.
+
+```json
+"light_transport": {
+  "rgb": "DirectLighting",
+  "wave": "CoherentLighting"
+}
+```
+
+Each configuration supplies its own transport. If you import a Wave Tracing
+subgraph, its **Light transport** option offers `ShadeGeometricRgb` and
+`ShadeSingleWavelengthWave` for those configurations. `ShadeWave` follows
+`WT_SPECTRUM`. The editor prefixes imported program names to fit the destination
+package.
+
 ### Declared scalar connection integral
 
 For a finite light-to-surface connection of length `L`, wavelength `lambda` and

@@ -667,6 +667,7 @@ def build_parser() -> argparse.ArgumentParser:
                                                    "ris-projected-solid-angle", "salesin-jarosz-lines",
                                                    "polygonal-light-sampling", "slice-sampling-luminaire", "rough-pair-slice",
                                                    "steinberg-plt", "steinberg-physical-optics", "wave-tracing",
+                                                   "wave-ray-tracing",
                                                    "restir-gi", "rao-blackwell-mh", "guided-restir-fg-plus", "conditional-restir",
                                                    "one-more-vertex-nee", "light-transformer"),
                            default="raster",

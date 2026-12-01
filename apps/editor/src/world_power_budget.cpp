@@ -36,16 +36,6 @@ constexpr float32 ORIGIN_ROUNDING_SCALE = 0.000001F;
 constexpr math::Vector3d UNIT_REFLECTANCE{1, 1, 1};
 constexpr float32 MAX_RGBA8_CHANNEL_CODE = 255;
 
-struct PowerTriangle final
-{
-    StaticArray<math::Vector3, renderer::AREA_TRIANGLE_CORNERS> CornersWorld;
-    math::Vector3 NormalWorld;
-    math::Vector3d Reflectance;
-    math::Vector3d Emission;
-    float64 AreaWorld = 0;
-    bool IsEmissionTwoSided = false;
-};
-
 bool IsNonnegative(math::Vector3 value) noexcept
 {
     return math::IsFinite(value) == true && value.X >= 0 && value.Y >= 0 && value.Z >= 0;
@@ -176,7 +166,7 @@ math::Vector3d WidenColor(math::Vector3 value) noexcept
     return {static_cast<float64>(value.X), static_cast<float64>(value.Y), static_cast<float64>(value.Z)};
 }
 
-QString BuildPowerTriangles(const RenderScene& scene, QVector<PowerTriangle>& outTriangles, QString* outObjectIdOrNull)
+QString BuildPowerTriangles(const RenderScene& scene, WorldPowerGeometry& outGeometry, QString* outObjectIdOrNull)
 {
     if (scene.Identity.isEmpty() == true)
     {
@@ -197,6 +187,7 @@ QString BuildPowerTriangles(const RenderScene& scene, QVector<PowerTriangle>& ou
         return QStringLiteral("Disable the absorbing medium. This budget measures absorption at opaque surfaces.");
     }
 
+    QVector<WorldPowerTriangle>& triangles = outGeometry.Triangles;
     QHash<int32, math::Vector3> constantBaseColors;
     for (const PreviewObject& object : scene.Objects)
     {
@@ -224,11 +215,13 @@ QString BuildPowerTriangles(const RenderScene& scene, QVector<PowerTriangle>& ou
         {
             return QStringLiteral("Replace the incomplete triangle list of %1, then measure again.").arg(objectName);
         }
-        const qsizetype first = outTriangles.size();
+        const qsizetype first = triangles.size();
+        const qsizetype objectIndex = outGeometry.ObjectNames.size();
+        outGeometry.ObjectNames.append(objectName);
         float64 totalAreaWorld = 0;
         for (usize index = 0; index < indices.GetSize(); index += renderer::AREA_TRIANGLE_CORNERS)
         {
-            PowerTriangle triangle;
+            WorldPowerTriangle triangle;
             for (usize corner = 0; corner < renderer::AREA_TRIANGLE_CORNERS; ++corner)
             {
                 const uint32 vertex = indices[index + corner];
@@ -237,7 +230,11 @@ QString BuildPowerTriangles(const RenderScene& scene, QVector<PowerTriangle>& ou
                     return QStringLiteral("Repair the out-of-range mesh index of %1, then measure again.")
                         .arg(objectName);
                 }
-                triangle.CornersWorld[corner] = math::TransformPoint(object.Transform, positions[vertex]);
+                const math::Vector3 cornerWorld = math::TransformPoint(object.Transform, positions[vertex]);
+                triangle.CornersWorld[corner] = cornerWorld;
+                triangle.OriginErrorWorld.X += math::Abs(cornerWorld.X) * ORIGIN_ROUNDING_SCALE;
+                triangle.OriginErrorWorld.Y += math::Abs(cornerWorld.Y) * ORIGIN_ROUNDING_SCALE;
+                triangle.OriginErrorWorld.Z += math::Abs(cornerWorld.Z) * ORIGIN_ROUNDING_SCALE;
             }
             const math::Vector3 areaVectorWorld = math::Cross(triangle.CornersWorld[1] - triangle.CornersWorld[0],
                                                               triangle.CornersWorld[2] - triangle.CornersWorld[0]);
@@ -257,15 +254,16 @@ QString BuildPowerTriangles(const RenderScene& scene, QVector<PowerTriangle>& ou
                 return QStringLiteral("Repair invalid triangle geometry or the transform of %1, then measure again.")
                     .arg(objectName);
             }
-            if (outTriangles.size() == MAX_TRIANGLES)
+            if (triangles.size() == MAX_TRIANGLES)
             {
                 return QStringLiteral(
                            "The World exceeds %1 nondegenerate triangles. Use a simplified fixture and measure again.")
                     .arg(MAX_TRIANGLES);
             }
+            triangle.ObjectIndex = objectIndex;
             triangle.Reflectance = WidenColor(reflectance);
             triangle.IsEmissionTwoSided = surface.IsEmissionTwoSided;
-            outTriangles.append(triangle);
+            triangles.append(triangle);
             totalAreaWorld += triangle.AreaWorld;
         }
         if (totalAreaWorld == 0)
@@ -291,9 +289,9 @@ QString BuildPowerTriangles(const RenderScene& scene, QVector<PowerTriangle>& ou
         {
             return QStringLiteral("Check the emission color, flux and area of %1, then measure again.").arg(objectName);
         }
-        for (qsizetype triangleIndex = first; triangleIndex < outTriangles.size(); ++triangleIndex)
+        for (qsizetype triangleIndex = first; triangleIndex < triangles.size(); ++triangleIndex)
         {
-            PowerTriangle& triangle = outTriangles[triangleIndex];
+            WorldPowerTriangle& triangle = triangles[triangleIndex];
             triangle.Emission = WidenColor(radiance) * (math::kPi * triangle.AreaWorld);
         }
     }
@@ -315,6 +313,21 @@ math::Vector3 SamplePowerDirection(math::Vector3 normalWorld, math::RandomStream
     const float32 azimuth = math::kTauF * inoutStream.NextFloat01();
     return tangentWorld * (radius * math::Cos(azimuth)) + bitangentWorld * (radius * math::Sin(azimuth)) +
            normalWorld * math::Sqrt(1 - radiusSquared);
+}
+
+bool TrySamplePowerSurfaceRay(const WorldPowerTriangle& triangle,
+                              math::Vector3 normalWorld,
+                              math::RandomStream& inoutStream,
+                              math::Ray3& outRayWorld) noexcept
+{
+    const float32 root = math::Sqrt(inoutStream.NextFloat01());
+    const float32 alongEdge = inoutStream.NextFloat01();
+    const math::Vector3 pointWorld = triangle.CornersWorld[0] * (1 - root) +
+                                     triangle.CornersWorld[1] * (root * (1 - alongEdge)) +
+                                     triangle.CornersWorld[2] * (root * alongEdge);
+    outRayWorld.Direction = SamplePowerDirection(normalWorld, inoutStream);
+    return math::TryOffsetRayOrigin({pointWorld, triangle.OriginErrorWorld, normalWorld, outRayWorld.Direction},
+                                    outRayWorld.Origin) == math::MathStatus::Success;
 }
 
 bool AppendEscapeProbes(const math::Aabb3& boundsWorld, uint32 count, WorldPowerProbes& inoutProbes)
@@ -343,7 +356,7 @@ bool AppendEscapeProbes(const math::Aabb3& boundsWorld, uint32 count, WorldPower
     return true;
 }
 
-bool AppendAbsorptionProbes(const PowerTriangle& triangle,
+bool AppendAbsorptionProbes(const WorldPowerTriangle& triangle,
                             uint32 countPerSide,
                             math::RandomStream& inoutStream,
                             WorldPowerProbes& inoutProbes)
@@ -354,28 +367,13 @@ bool AppendAbsorptionProbes(const PowerTriangle& triangle,
     {
         return true;
     }
-    math::Vector3 errorWorld;
-    for (const math::Vector3 cornerWorld : triangle.CornersWorld)
-    {
-        errorWorld.X += math::Abs(cornerWorld.X) * ORIGIN_ROUNDING_SCALE;
-        errorWorld.Y += math::Abs(cornerWorld.Y) * ORIGIN_ROUNDING_SCALE;
-        errorWorld.Z += math::Abs(cornerWorld.Z) * ORIGIN_ROUNDING_SCALE;
-    }
-    const math::Vector3 cornerWorld = triangle.CornersWorld[0];
     for (const math::Vector3 normalWorld : {triangle.NormalWorld, -triangle.NormalWorld})
     {
         for (uint32 index = 0; index < countPerSide; ++index)
         {
-            const float32 root = math::Sqrt(inoutStream.NextFloat01());
-            const float32 alongEdge = inoutStream.NextFloat01();
-            const math::Vector3 pointWorld = cornerWorld * (1 - root) +
-                                             triangle.CornersWorld[1] * (root * (1 - alongEdge)) +
-                                             triangle.CornersWorld[2] * (root * alongEdge);
-            const math::Vector3 directionWorld = SamplePowerDirection(normalWorld, inoutStream);
-            math::Vector3 originWorld;
-            if (math::TryOffsetRayOrigin({pointWorld, errorWorld, normalWorld, directionWorld}, originWorld) !=
-                    math::MathStatus::Success ||
-                inoutProbes.Rays.TryAdd({originWorld, directionWorld}) == false ||
+            math::Ray3 rayWorld;
+            if (TrySamplePowerSurfaceRay(triangle, normalWorld, inoutStream, rayWorld) == false ||
+                inoutProbes.Rays.TryAdd({rayWorld.Origin, rayWorld.Direction}) == false ||
                 inoutProbes.Weights.TryAdd(weight) == false)
             {
                 return false;
@@ -399,27 +397,34 @@ QString BuildWorldPowerProbes(const RenderScene& scene,
     {
         return QStringLiteral("Choose a supported probe density and measure again.");
     }
-    QVector<PowerTriangle> triangles;
-    const QString error = BuildPowerTriangles(scene, triangles, outObjectIdOrNull);
+    WorldPowerProbes probes;
+    const QString error = BuildPowerTriangles(scene, probes.Geometry, outObjectIdOrNull);
     if (error.isEmpty() == false)
     {
-        return error;
+        return QStringLiteral("Scene setup. %1").arg(error);
     }
     math::Aabb3 boundsWorld;
-    if (triangles.isEmpty() == true || scene.TryGetBounds({}, boundsWorld) == false)
+    if (probes.Geometry.Triangles.isEmpty() == true || scene.TryGetBounds({}, boundsWorld) == false)
     {
         return QStringLiteral("Add a nondegenerate diffuse mesh with emission, then measure again.");
     }
-    WorldPowerProbes probes;
+    for (const WorldPowerTriangle& triangle : probes.Geometry.Triangles)
+    {
+        probes.Emitted = probes.Emitted + triangle.Emission * (triangle.IsEmissionTwoSided == true ? 2 : 1);
+    }
+    if (math::Dot(probes.Emitted, WORLD_POWER_REC709_WEIGHTS) <= 0)
+    {
+        return QStringLiteral("Scene setup. No placed mesh emits light. Set positive Emission on an opaque "
+                              "Diffuse mesh or enable an existing emissive mesh, then measure again.");
+    }
     if (AppendEscapeProbes(boundsWorld, ESCAPE_RAY_COUNT * probeDensity, probes) == false)
     {
         return QStringLiteral("Could not allocate reference escape probes. Close other captures and try again.");
     }
     math::RandomStream stream;
     static_cast<void>(stream.TryReseed(1, 0));
-    for (const PowerTriangle& triangle : triangles)
+    for (const WorldPowerTriangle& triangle : probes.Geometry.Triangles)
     {
-        probes.Emitted = probes.Emitted + triangle.Emission * (triangle.IsEmissionTwoSided == true ? 2 : 1);
         if (AppendAbsorptionProbes(triangle, ABSORPTION_RAYS_PER_SIDE * probeDensity, stream, probes) == false)
         {
             return QStringLiteral("Could not place reference absorption probes. Check World bounds and try again.");
@@ -428,6 +433,98 @@ QString BuildWorldPowerProbes(const RenderScene& scene,
     probes.RowWidth = PROBE_ROW_WIDTH;
     outProbes = foundation::Move(probes);
     return {};
+}
+
+WorldPowerEmitterReport CheckWorldPowerEmitters(const WorldPowerGeometry& geometry)
+{
+    struct Emitter final
+    {
+        const WorldPowerTriangle* Triangle;
+        float64 OneSidedPower;
+        float64 CumulativePower;
+    };
+    QVector<Emitter> emitters;
+    float64 emitted = 0;
+    for (const WorldPowerTriangle& triangle : geometry.Triangles)
+    {
+        const float64 power = math::Dot(triangle.Emission, WORLD_POWER_REC709_WEIGHTS);
+        if (power > 0)
+        {
+            emitted += power * (triangle.IsEmissionTwoSided == true ? 2 : 1);
+            emitters.append({&triangle, power, emitted});
+        }
+    }
+    if (emitted <= 0 || math::IsFinite(emitted) == false)
+    {
+        return {};
+    }
+
+    // Each sample contributes a fraction in [0, 1]. The comparison margin
+    // covers random error in the two direct-light estimates (Hoeffding bound).
+    constexpr uint32 EMITTER_RAY_COUNT = 4096;
+    constexpr uint64 EMITTER_RANDOM_SEED = 157;
+    constexpr float64 RAY_FRACTION = 1.0 / EMITTER_RAY_COUNT;
+    math::RandomStream stream;
+    static_cast<void>(stream.TryReseed(EMITTER_RANDOM_SEED, 0));
+    WorldPowerEmitterReport report;
+    QVector<float64> absorbedByObject(geometry.ObjectNames.size(), 0);
+    for (uint32 index = 0; index < EMITTER_RAY_COUNT; ++index)
+    {
+        const float64 draw = static_cast<float64>(stream.NextFloat01()) * emitted;
+        qsizetype emitterIndex = 0;
+        while (emitterIndex + 1 < emitters.size() && draw >= emitters[emitterIndex].CumulativePower)
+        {
+            ++emitterIndex;
+        }
+        const Emitter& emitter = emitters[emitterIndex];
+        const WorldPowerTriangle& source = *emitter.Triangle;
+        const bool isBackSide = source.IsEmissionTwoSided == true && stream.NextFloat01() < 0.5F;
+        const math::Vector3 normalWorld = isBackSide == true ? -source.NormalWorld : source.NormalWorld;
+        math::Ray3 rayWorld;
+        if (TrySamplePowerSurfaceRay(source, normalWorld, stream, rayWorld) == false)
+        {
+            return {};
+        }
+        const WorldPowerTriangle* hitOrNull = nullptr;
+        float64 closestDistanceWorld = 0;
+        for (const WorldPowerTriangle& triangle : geometry.Triangles)
+        {
+            if (&triangle == &source)
+            {
+                continue;
+            }
+            float64 distanceWorld = 0;
+            if (IntersectRenderSceneTriangle(rayWorld,
+                                             triangle.CornersWorld[0],
+                                             triangle.CornersWorld[1],
+                                             triangle.CornersWorld[2],
+                                             distanceWorld) == true &&
+                (hitOrNull == nullptr || distanceWorld < closestDistanceWorld))
+            {
+                hitOrNull = &triangle;
+                closestDistanceWorld = distanceWorld;
+            }
+        }
+        if (hitOrNull == nullptr)
+        {
+            report.DirectEscapedFraction += RAY_FRACTION;
+            continue;
+        }
+        const math::Vector3d absorbed = math::Hadamard(source.Emission, UNIT_REFLECTANCE - hitOrNull->Reflectance);
+        const float64 fraction = math::Dot(absorbed, WORLD_POWER_REC709_WEIGHTS) / emitter.OneSidedPower * RAY_FRACTION;
+        report.DirectAbsorbedFraction += fraction;
+        absorbedByObject[hitOrNull->ObjectIndex] += fraction;
+    }
+    for (qsizetype index = 0; index < absorbedByObject.size(); ++index)
+    {
+        if (absorbedByObject[index] > report.StrongestAbsorbedFraction)
+        {
+            report.StrongestAbsorbedFraction = absorbedByObject[index];
+            report.StrongestAbsorber = geometry.ObjectNames[index];
+        }
+    }
+    report.IsAvailable = true;
+    return report;
 }
 
 bool IntegrateWorldPower(const WorldPowerProbes& probes,

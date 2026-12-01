@@ -181,6 +181,15 @@
     },
     {
       "kind": "graph",
+      "identity": "wave-ray-tracing",
+      "label": "Ray tracing with wave optics",
+      "category": "ray-traced",
+      "requirements": ["compute-ray-tracing"],
+      "keywords": ["rgb", "wave", "diffraction", "fringe", "single wavelength", "optics"],
+      "description": "Switch between geometric RGB and single-wavelength wave optics in the World viewport. Both modes use the same scene and camera. Requires Metal or Vulkan compute."
+    },
+    {
+      "kind": "graph",
       "identity": "wave-tracing",
       "label": "Wave tracing — scene optical transport",
       "category": "ray-traced",

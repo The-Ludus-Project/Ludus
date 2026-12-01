@@ -1494,6 +1494,37 @@ void AddPowerFixtureEnclosure(RenderScene& inoutScene, math::Vector4 reflectance
 }
 } // namespace
 
+TEST_CASE("The World power emitter check attributes direct absorption in emitted colour", "[editor][world-power]")
+{
+    RenderScene scene = MakePowerFixture();
+    bool isEnclosed = false;
+    SECTION("an unobstructed source escapes directly") {}
+    SECTION("a reflective enclosure absorbs only the nonreflected fraction on first contact")
+    {
+        isEnclosed = true;
+        scene.Surfaces[0].Emission = {1, 0, 0};
+        scene.Surfaces[0].IsEmissionTwoSided = true;
+        AddPowerFixtureEnclosure(scene, {0.25F, 1, 1, 1});
+    }
+    WorldPowerProbes probes;
+    REQUIRE(BuildWorldPowerProbes(scene, 1, probes).isEmpty() == true);
+    const WorldPowerEmitterReport report = CheckWorldPowerEmitters(probes.Geometry);
+    REQUIRE(report.IsAvailable == true);
+    if (isEnclosed == true)
+    {
+        CHECK(report.DirectEscapedFraction == 0);
+        CHECK(report.DirectAbsorbedFraction == Catch::Approx(0.75));
+        CHECK(report.StrongestAbsorber == QStringLiteral("enclosure"));
+        CHECK(report.StrongestAbsorbedFraction == Catch::Approx(0.75));
+    }
+    else
+    {
+        CHECK(report.DirectEscapedFraction == 1);
+        CHECK(report.DirectAbsorbedFraction == 0);
+        CHECK(report.StrongestAbsorber.isEmpty() == true);
+    }
+}
+
 TEST_CASE("World power probes integrate source flux and reject unsupported input", "[editor][world-power]")
 {
     RenderScene scene = MakePowerFixture();
@@ -1535,6 +1566,13 @@ TEST_CASE("World power probes integrate source flux and reject unsupported input
         CHECK(flux.Emitted.X == Catch::Approx(expected));
         CHECK(flux.Escaped == math::Vector3d{});
         CHECK(flux.Absorbed.X > flux.Emitted.X);
+    }
+    SECTION("a World without mesh emission identifies the missing scene input")
+    {
+        scene.Surfaces[0].Emission = {};
+        const QString error = BuildWorldPowerProbes(scene, 1, probes);
+        CHECK(error.startsWith(QStringLiteral("Scene setup.")) == true);
+        CHECK(error.contains(QStringLiteral("No placed mesh emits light")) == true);
     }
     SECTION("directional and other analytic lights require repair")
     {
@@ -1756,6 +1794,8 @@ TEST_CASE("The World power tab measures both RT1 tracers and clears stale result
     }
     else
     {
+        CHECK(statusOrNull->text().contains(QStringLiteral("within 10.0%")) == true);
+        CHECK(statusOrNull->text().contains(QStringLiteral("Emitter check")) == false);
         CHECK(cpuEscape == Catch::Approx(emitted).epsilon(0.08));
         CHECK(gpuEscape == Catch::Approx(cpuEscape).epsilon(0.001));
         CHECK(cpuAbsorbed == 0);

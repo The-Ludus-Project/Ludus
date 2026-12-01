@@ -414,6 +414,11 @@ TEST_CASE("World power measures the imported single slit with both reference tra
     REQUIRE(error.isEmpty() == true);
     // The one-sided 3 cm square emits 10,000 radiance per channel.
     CHECK(probes.Emitted.X == Catch::Approx(9 * math::kPi));
+    const WorldPowerEmitterReport report = CheckWorldPowerEmitters(probes.Geometry);
+    REQUIRE(report.IsAvailable == true);
+    CHECK(report.StrongestAbsorber == QStringLiteral("Slit screen"));
+    // Integrating the Lambertian form factor for the screen's four rectangles gives 87.995%.
+    CHECK(report.StrongestAbsorbedFraction == Catch::Approx(0.87995).margin(WORLD_POWER_DIRECT_CHECK_MARGIN));
 
     RenderPreview preview;
     REQUIRE(preview.SetScene(scene) == true);
@@ -444,7 +449,11 @@ TEST_CASE("World power measures the imported single slit with both reference tra
     };
     const QString cpuStatus = readLabel(QStringLiteral("cpuWorldPowerStatus"));
     const QString gpuStatus = readLabel(QStringLiteral("gpuWorldPowerStatus"));
-    INFO(readLabel(QStringLiteral("worldPowerStatus")).toStdString());
+    const QString diagnostic = readLabel(QStringLiteral("worldPowerStatus"));
+    INFO(diagnostic.toStdString());
+    CHECK(diagnostic.startsWith(QStringLiteral("Measurement discrepancy.")) == true);
+    CHECK(diagnostic.contains(QStringLiteral("Slit screen")) == true);
+    CHECK(diagnostic.contains(QStringLiteral("CPU and GPU probes undercount absorption")) == true);
     INFO(cpuStatus.toStdString());
     INFO(gpuStatus.toStdString());
     REQUIRE(cpuStatus.startsWith(QStringLiteral("Complete")) == true);
