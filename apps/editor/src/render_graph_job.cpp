@@ -31,6 +31,18 @@ int32 RenderGraphJobResult::GetDiagnosticCount() const
     return static_cast<int32>(Diagnostics.size()) + (hasBatch == true ? 0 : 1);
 }
 
+bool RenderGraphJobResult::HasSourceSites() const
+{
+    for (const QJsonValueConstRef diagnostic : Diagnostics)
+    {
+        if (diagnostic.toObject().contains(QStringLiteral("sites")) == true)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 QJsonObject RenderGraphJobResult::GetDiagnostic(int32 row) const
 {
     if (row < 0 || row >= GetDiagnosticCount())

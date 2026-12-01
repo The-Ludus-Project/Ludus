@@ -836,6 +836,39 @@ Each phase is independently useful. Do not wait for a universal parser,
 reflection registry, language server, job system, new string library, or
 binary asset format to improve today's bounded JSON diagnostics.
 
+### P3 render-graph authoring trial
+
+The [render-graph diagnostics guide](../development/render-graph-authoring.md#locate-the-authored-json-value)
+describes the first Source consumer. Its regression fixture is
+`apps/editor/tests/fixtures/source-provenance.lurender.json`. Copy it over
+`main.lurender.json` in a disposable copy of the offscreen RG2 test package.
+The two configurations repeat their node and port names. Only the producer
+assignment feeding `Alternate/raster.scene` is incompatible. Repair that value
+in Source and validate again. The editor regression checks undo, redo, saved
+bytes, reopening and delayed completion. The CLI regression builds and cooks
+the same fixture before and after repair.
+
+The first-time-author comparison requires participants. Use the pre-P3 editor
+for the baseline and the Sites-enabled editor for the comparison. For each
+author, swap which configuration contains the failing assignment in the second
+copy. Alternate the order of editors across authors. Ask the author to identify
+the wire, explain the mismatch and repair it. Record the configuration and
+field identified, first edit, assistance and elapsed time until strict validation
+succeeds.
+
+For the shared-producer trial, start with the repaired root. Change the
+`ColorAndDepth` library output port `color` from `ColorTexture` to
+`DepthTexture`. The two Export nodes in Alternate both consume that output. Start at a downstream diagnostic and record whether the author
+edits a wire before finding the producer. After the repair, compare both root
+configurations' connections and run the runtime cook.
+
+For the repeated-schema trial, give three configurations an unused interface
+input. Use an invalid type in two and a legal alternate in the third. Compare
+the flat baseline and the grouped list in alternating order. Record time to find
+both occurrences, wrong-configuration edits and assistance. Repair one and
+verify the remaining path against the CLI report. Participant measurements
+remain pending in [issue #1283](https://github.com/The-Ludus-Project/Ludus/issues/1283).
+
 ### Continuing improvement after P0-P5
 
 Complete and validate the initial P0-P5 delivery plan before beginning the

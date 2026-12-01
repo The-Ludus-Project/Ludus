@@ -8,6 +8,7 @@
 #include <ludus/graphics/renderer/world_feature.hpp>
 
 #include <QAbstractItemView>
+#include <QAction>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QItemSelectionModel>
@@ -15,6 +16,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QLatin1StringView>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QRegularExpression>
 #include <QRegularExpressionMatch>
@@ -58,7 +60,9 @@ constexpr foundation::int32 MINIMUM_TABLE_ROWS = 2;
     return left.Severity == right.Severity && left.Producer == right.Producer && left.Code == right.Code &&
            left.Description == right.Description && left.File == right.File && left.Location == right.Location &&
            left.Origin == right.Origin && left.SourceIndex == right.SourceIndex && left.Details == right.Details &&
-           left.Backends == right.Backends && left.Count == right.Count;
+           left.Backends == right.Backends && left.Count == right.Count &&
+           left.StructuralField == right.StructuralField && left.Sites == right.Sites &&
+           left.Occurrences == right.Occurrences;
 }
 
 [[nodiscard]] ErrorListSeverity ParseSeverity(const QString& text)
@@ -128,6 +132,10 @@ constexpr foundation::int32 MINIMUM_TABLE_ROWS = 2;
 /// Full text for the collapsed Details pane; empty when the row says everything it knows.
 [[nodiscard]] QString DescribeDetails(const ErrorListEntry& entry)
 {
+    if (entry.Sites.isEmpty() == false)
+    {
+        return entry.Details;
+    }
     if (entry.Details.isEmpty() == false)
     {
         return entry.Description + QStringLiteral("\n\n") + entry.Details;
@@ -289,10 +297,48 @@ QList<ErrorListEntry> MakeRenderGraphErrorEntries(const RenderGraphJobResult& re
             .Backends = target.isEmpty() == true ? QStringList{} : QStringList{target},
             .Count = 1,
         };
+        const QJsonArray sites = diagnostic.value(QStringLiteral("sites")).toArray();
+        if (sites.isEmpty() == false)
+        {
+            entry.Request = result.Request.Request;
+            entry.StructuralField = diagnostic.value(QStringLiteral("group")).toString();
+            entry.Details = description;
+            entry.Description = diagnostic.value(QStringLiteral("message")).toString();
+            const QString configuration = location.value(QStringLiteral("configuration")).toString();
+            for (foundation::int32 index = 0; index < sites.size(); ++index)
+            {
+                const QJsonObject site = sites.at(index).toObject();
+                const foundation::int32 line = site.value(QStringLiteral("line")).toInt();
+                const QString position = line > 0 ? DescribePosition(line, site.value(QStringLiteral("column")).toInt())
+                                                  : QStringLiteral("range unknown");
+                const QString label = QStringLiteral("%1 · %2 · %3%4 (%5)")
+                                          .arg(configuration,
+                                               site.value(QStringLiteral("label")).toString(),
+                                               site.value(QStringLiteral("source")).toString(),
+                                               site.value(QStringLiteral("path")).toString(),
+                                               position);
+                entry.Sites.append({label, row, index, line > 0});
+            }
+        }
         // The same problem reported again, usually by another backend, is one row.
         bool isDuplicate = false;
         for (ErrorListEntry& existing : entries)
         {
+            // Thanks to Xiong et al., "JsonCurer", TVCG 30(6), pp. 3008-3021,
+            // doi:10.1109/TVCG.2024.3388556. Aggregate established schema errors by field,
+            // retaining each occurrence's original validator row and source path.
+            if (entry.StructuralField.isEmpty() == false && existing.StructuralField == entry.StructuralField &&
+                existing.Code == entry.Code && existing.File == entry.File && existing.Severity == entry.Severity)
+            {
+                ++existing.Occurrences;
+                existing.Description = QStringLiteral("%1 occurrences of an invalid %2")
+                                           .arg(existing.Occurrences)
+                                           .arg(entry.StructuralField);
+                existing.Details += QStringLiteral("\n\n") + entry.Details;
+                existing.Sites.append(entry.Sites);
+                isDuplicate = true;
+                break;
+            }
             if (existing.Severity != entry.Severity || existing.Code != entry.Code ||
                 existing.Description != entry.Description || existing.File != entry.File ||
                 existing.Location != entry.Location || existing.Origin != entry.Origin)
@@ -526,7 +572,7 @@ foundation::int32 ErrorList::GetCount(ErrorListSeverity severity) const
     foundation::int32 count = 0;
     for (const ErrorListEntry& entry : mEntries)
     {
-        count += entry.Severity == severity ? 1 : 0;
+        count += entry.Severity == severity ? entry.Occurrences : 0;
     }
     return count;
 }
@@ -559,6 +605,16 @@ bool ErrorList::ActivateVisibleRow(foundation::int32 row)
     }
     const foundation::int32 index = itemOrNull->data(ENTRY_ROLE).toInt();
     mTable->selectRow(row);
+    if (mEntries.at(index).Occurrences > 1)
+    {
+        QToolButton* buttonOrNull = qobject_cast<QToolButton*>(mTable->cellWidget(row, LOCATION_COLUMN));
+        if (buttonOrNull == nullptr)
+        {
+            return false;
+        }
+        buttonOrNull->menu()->popup(buttonOrNull->mapToGlobal(buttonOrNull->rect().bottomLeft()));
+        return true;
+    }
     Q_EMIT EntryActivated(mEntries.at(index));
     return true;
 }
@@ -663,6 +719,27 @@ void ErrorList::render()
                                  ? QStringLiteral("Line and column %1").arg(entry.Location)
                                  : entry.Location);
         mTable->setItem(row, LOCATION_COLUMN, location);
+        if (entry.Sites.isEmpty() == false)
+        {
+            QToolButton* button = new QToolButton(mTable);
+            button->setText(QStringLiteral("Sites (%1)").arg(entry.Sites.size()));
+            button->setAccessibleName(QStringLiteral("Authored source locations"));
+            button->setPopupMode(QToolButton::InstantPopup);
+            QMenu* menu = new QMenu(button);
+            for (const ErrorListSourceSite& site : entry.Sites)
+            {
+                QAction* action = menu->addAction(site.Label);
+                action->setEnabled(site.HasRange);
+                connect(action, &QAction::triggered, this, [this, entry, site]() {
+                    ErrorListEntry selected = entry;
+                    selected.SourceIndex = site.Row;
+                    selected.SourceSite = site.Site;
+                    Q_EMIT EntryActivated(selected);
+                });
+            }
+            button->setMenu(menu);
+            mTable->setCellWidget(row, LOCATION_COLUMN, button);
+        }
         const QString origin =
             entry.Backends.isEmpty() == true
                 ? entry.Origin
