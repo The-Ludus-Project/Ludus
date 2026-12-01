@@ -6,6 +6,22 @@ build environment** and therefore remain incomplete. Per `tasks.md`, no
 completion box is checked without attached evidence, and offscreen/unit success
 never substitutes for interactive Wayland or installed-SDK acceptance.
 
+## Project Settings external-save walkthrough
+
+On 2026-12-01 one author used the existing native macOS editor with a disposable
+project. The author first saved a rename, then changed the name again and edited
+the executable target. An external writer changed the target and one launch
+argument. In the conflict dialog the author read the saved target `demo`, disk
+target `demo_release`, and draft target `demo_preview` and identified the overlap.
+The author asked which recovery button would keep the draft. After guidance to
+choose Cancel, they confirmed the name `Studio session` and target
+`demo_preview` stayed visible. A byte comparison confirmed the descriptor still
+matched the external revision.
+
+This was a visual reading. Screen-reader identification and the timed exploratory
+project-switch session remain open. The revised actions are
+**Cancel (Keep Draft)** and **Reload from Disk**.
+
 ## Starting revision
 
 - Branch: `main`, baseline commit `3ac97af` ("docs(editor): specify first

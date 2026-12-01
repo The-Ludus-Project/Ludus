@@ -6,9 +6,9 @@ workspace and bounded Qt/Wasm document preview remain the implemented baseline.
 The native macOS/Windows editor, Qt-free document core, scene viewport and
 contracts below require implementation and acceptance. The
 [initial S2 slice](../development/editor-workspace.md#initial-s2-document-interactions)
-implements a Qt-free bounded history primitive and adapts the current Qt project
-settings form; descriptor validation and persistence have not yet moved into
-the portable core. This does not complete milestone M1.
+includes Qt-free bounded history, descriptor validation and a save decision shared
+by Project Settings and World. The Qt adapter owns canonical serialization,
+cooperative locking and atomic file replacement. M1 platform qualification remains open.
 
 ## Decision and priorities
 

@@ -32,5 +32,10 @@
     "file": "invalid_bad_target.json",
     "valid": false,
     "code": "InvalidProject"
+  },
+  {
+    "file": "invalid_duplicate_field.json",
+    "valid": false,
+    "code": "InvalidProject"
   }
 ]

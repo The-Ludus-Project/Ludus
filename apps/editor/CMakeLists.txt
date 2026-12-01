@@ -480,18 +480,6 @@ endforeach()
 configure_file(src/internal/render_graph_plan_policy.h.in
     "${graph_layout_directory}/render_graph_plan_policy.h" @ONLY)
 
-# The installed tooling owns the version-2 native profile vocabulary.
-set(native_profile_policy "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/native.py")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${native_profile_policy}")
-execute_process(COMMAND "${Python3_EXECUTABLE}" -c
-    "import sys; sys.path.insert(0, sys.argv[1]); from ludus_tools.native import PRESET_FLAVOR; print(' '.join(PRESET_FLAVOR))"
-    "${PROJECT_SOURCE_DIR}/scripts/python"
-    RESULT_VARIABLE native_profile_status OUTPUT_VARIABLE native_project_profiles
-    ERROR_VARIABLE native_profile_error OUTPUT_STRIP_TRAILING_WHITESPACE)
-if(NOT native_profile_status EQUAL 0 OR native_project_profiles STREQUAL "")
-    message(FATAL_ERROR "Cannot read native project profiles: ${native_profile_error}")
-endif()
-
 # One atomic publication boundary shared by editor source and graph saves.
 add_library(ludus_editor_file_write STATIC src/editor_file_write.cpp)
 target_include_directories(ludus_editor_file_write PRIVATE src)
@@ -526,14 +514,14 @@ add_library(ludus_editor_core STATIC
 )
 set_target_properties(ludus_editor_core PROPERTIES AUTOMOC ON)
 target_include_directories(ludus_editor_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_compile_definitions(ludus_editor_core PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
-    "LUDUS_EDITOR_NATIVE_PROJECT_PROFILES=\"${native_project_profiles}\"")
+target_compile_definitions(ludus_editor_core PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
 target_link_libraries(ludus_editor_core
     PUBLIC
         Qt6::Core
     PRIVATE
         Ludus::FoundationBase
         Ludus::FoundationLogging
+        ludus_editor_document_core
         Ludus::AudioContent
         ludus_editor_file_write
 )
@@ -902,6 +890,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
+    src/world_parent_conflict.cpp
     src/world_document.cpp
     src/internal/world_coverage.h
     src/world_coverage.cpp
