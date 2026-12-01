@@ -15,6 +15,7 @@
 #include <ludus/physics/collision/collision_world.h>
 #include <ludus/physics/collision/contacts.h>
 #include <ludus/physics/rigid/body.h>
+#include <ludus/physics/rigid/solver.h>
 #include <ludus/physics/rigid/status.h>
 
 namespace ludus::physics::rigid
@@ -24,12 +25,16 @@ inline constexpr uint32 MAX_RIGID_WORLD_CONTACT_PAIRS = 1U << 22U;
 /// Largest number of contact points a world admits.
 inline constexpr uint32 MAX_RIGID_WORLD_CONTACT_POINTS = 1U << 24U;
 
-/// @brief A contact table whose reserved capacity one tick's contacts can exceed.
+/// @brief A contact or solver table whose reserved capacity one tick's contacts can exceed.
+///
+/// Tables are checked in this order after detection, before any command is applied or any body moves.
 enum class ContactTable : uint8
 {
-    None,   ///< No table was exhausted.
-    Pairs,  ///< Collider pairs that hold at least one contact point; reserved by MaxContactPairs.
-    Points, ///< Contact points after reduction; reserved by MaxContactPoints.
+    None,    ///< No table was exhausted.
+    Pairs,   ///< Collider pairs that hold at least one contact point; reserved by MaxContactPairs.
+    Points,  ///< Contact points after reduction; reserved by MaxContactPoints.
+    Rows,    ///< Scalar solver rows, CONTACT_POINT_ROW_COUNT per point; reserved by MaxSolverRows.
+    Islands, ///< Islands of dynamic bodies connected through contacts; reserved by MaxIslands.
 };
 
 /// @brief Why a cached contact point of the previous tick was not carried into the current one.
@@ -99,6 +104,13 @@ struct ContactDiagnostics final
 ///
 /// Contacts are detected at the start of a tick, from the poses the previous tick published. The first collider
 /// of a pair is the one with the lower collider slot.
+///
+/// Impulse convention: an impulse value is the impulse the *second* body received, in newton seconds; the first
+/// body received its opposite. A positive NormalImpulse pushes the bodies apart along NormalWorld. The applied
+/// values are net totals over the tick: every velocity application counts exactly once, including the warm start
+/// of every substep, the solve and relaxation corrections and restitution. Their average force over the tick is the
+/// value divided by ContactExportResult::TickSeconds. The cached values are the solver's accumulated impulses of
+/// the last substep, which the next tick warm starts from; do not sum them across ticks or substeps.
 struct ContactPointState final
 {
     BodyHandle FirstBody{};                     ///< Body of the first collider.
@@ -117,6 +129,18 @@ struct ContactPointState final
     /// Consecutive earlier ticks in which this point was matched to its cached predecessor; zero for a new point.
     uint32 PersistedTickCount = 0;
     bool IsApproximate = false; ///< The point's patch has collision::ContactPatch::IsApproximate set.
+    /// Net normal impulse applied during the tick, newton seconds; zero when contacts are not solved.
+    float64 NormalImpulse = 0.0;
+    /// Net friction impulse applied during the tick, newton seconds, in world axes; perpendicular to NormalWorld.
+    foundation::math::Vector3d TangentImpulseWorld{};
+    /// Accumulated normal impulse of the last substep, kept for warm starting the next tick, newton seconds.
+    float64 CachedNormalImpulse = 0.0;
+    /// Accumulated friction impulse of the last substep, kept for warm starting, newton seconds, in world axes.
+    foundation::math::Vector3d CachedTangentImpulseWorld{};
+    /// Mixed friction coefficient of the pair when the contact was detected, also under ContactResponse::DetectOnly;
+    /// when solved, it bounded the friction rows.
+    float64 Friction = 0.0;
+    float64 Restitution = 0.0; ///< Mixed restitution coefficient of the pair when the contact was detected.
 };
 
 /// @brief Completion of a contact export.
@@ -125,11 +149,12 @@ struct ContactPointState final
 /// is full. IsComplete is true exactly when every point was written.
 struct ContactExportResult final
 {
-    usize PointCount = 0;   ///< Contact points of the last completed tick.
-    usize WrittenCount = 0; ///< Records written, a prefix of the buffer.
-    bool IsComplete = true; ///< Whether WrittenCount equals PointCount.
-    usize PairCount = 0;    ///< Pairs with contacts.
-    usize PatchCount = 0;   ///< Patches over all pairs.
-    uint64 Tick = 0;        ///< The tick the contacts were detected for; meaningful once a tick has completed.
+    usize PointCount = 0;      ///< Contact points of the last completed tick.
+    usize WrittenCount = 0;    ///< Records written, a prefix of the buffer.
+    bool IsComplete = true;    ///< Whether WrittenCount equals PointCount.
+    usize PairCount = 0;       ///< Pairs with contacts.
+    usize PatchCount = 0;      ///< Patches over all pairs.
+    uint64 Tick = 0;           ///< The tick the contacts were detected for; meaningful once a tick has completed.
+    float64 TickSeconds = 0.0; ///< Duration of that tick, seconds: divide an applied impulse by it for mean force.
 };
 } // namespace ludus::physics::rigid
