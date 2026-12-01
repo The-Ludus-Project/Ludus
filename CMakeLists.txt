@@ -534,6 +534,12 @@ else()
     # session. The editor never links it; a project-owned host executable does.
     add_subdirectory(modules/runtime/game_host)
 
+    # SQ1 sequence capture runner and its raster producer; the CLI compiles renderer shaders.
+    add_subdirectory(modules/runtime/sequence_capture)
+    if(LUDUS_SLANG_COMPILER AND NOT WIN32)
+        add_subdirectory(tools/sequence-capture)
+    endif()
+
     # Startup-only development diagnostic integration (depends on Base; Base does
     # not depend on it). Provides InitializeDiagnosticSession and the Python helper.
     # Its report transport uses POSIX sockets, so Windows builds it only on request
@@ -698,6 +704,11 @@ endif()
 if(TARGET Ludus::GameHost)
     ludus_sdk_register_component(GameHost)
     ludus_sdk_register_feature(GameHost)
+endif()
+
+if(TARGET Ludus::RuntimeSequenceCapture)
+    ludus_sdk_register_component(RuntimeSequenceCapture)
+    ludus_sdk_register_feature(RuntimeSequenceCapture)
 endif()
 
 if(LUDUS_BUILD_SHADER_WORKER)
