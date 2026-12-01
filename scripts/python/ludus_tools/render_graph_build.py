@@ -975,6 +975,8 @@ def compile_program(program, schemas, closure, snapshot, work, helper, tools, ta
     command = [sys.executable, str(helper / 'compile_shader.py'), '--source', str(source / 'wrapper.slang'),
                '--output', str(output), '--name', 'rgEntry', '--compiler', str(tools['tool/slangc']),
                '--lock', str(helper / 'shader_toolchain.json'), '--graph-stage', program['stage'], '--graph-target', target]
+    if program.get('shader_debug'):
+        command += ['--shader-debug']
     if program.get('forward_wrapper'):
         command += ['--graph-forward-material']
     if program.get('native_ray_pipeline'):
@@ -1380,7 +1382,7 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
 
 def build_package(manifest, output, *, helper, compiler, validator=None, spirv_cross=None, root=None, cancel=None, worker_socket=None,
                   ray_path_capture=False, capture_profile=False, luslc=None, lusl_style=None, dxc=None,
-                  trace_shader_stages=False, bounds_checks=False, saved_buffer_layouts=()):
+                  trace_shader_stages=False, bounds_checks=False, saved_buffer_layouts=(), shader_debug=False):
     """Build every authored technique/profile and atomically publish current.json.
 
     Sources/tools must remain identical to their captured snapshot at publication.
@@ -1398,6 +1400,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
     luslc lowers `.lusl` program sources (default: $LUDUS_LUSLC, then the SDK's bin/luslc), and
     lusl_style is their style setting, strict unless $LUDUS_LUSL_STYLE says otherwise.
     bounds_checks enables ray invocation diagnostics for checked LUSL indices.
+    shader_debug requests standard target debug information at default optimization.
+    A debug request changes the artifact identity even when a target emits identical bytes.
     saved_buffer_layouts identifies LUSL Buffer headers lowered in the verified source generation.
     dxc names the directory holding the pinned dxcompiler.dll and dxil.dll; a dxil profile
     requires it and a Windows host.
@@ -1491,6 +1495,9 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             if webgpu_record_programs:
                 webgpu_record_programs.update((ray.IMAGE_VERTEX_ID, ray.IMAGE_FRAGMENT_ID))
             for pid, program in sorted(programs.items()):
+                if shader_debug:
+                    # The program descriptor contributes to every stage cache key.
+                    program = {**program, 'shader_debug': True}
                 closure = closures[pid]
                 configuration_reads = language.configuration_reads(snapshot, closure)
                 for target in sorted(value['profiles']):

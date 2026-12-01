@@ -741,8 +741,69 @@ capture status, reveal artifacts and open in viewer. Persist tool paths and
 machine choices only in local ignored settings. Reuse existing process argv,
 environment and working-directory handling; never assemble a shell command from
 project data. Explicit invalid preferences fail instead of selecting another
-tool. SDK applications and future CLI controls use the same request contract;
-this proposal does not claim new commands already exist.
+tool. SDK applications use the same request contract. The installed CLI can
+export and verify a completed capture from either producer.
+
+### Export and verify a detached capture
+
+The installed CLI can launch a capture-aware SDK executable with one request.
+The executable accepts `--capture-next-frame <directory>` after its own
+arguments, calls the RHI capture API, and exits after publishing one completed
+manifest or reporting a failure. `--tool metal` enables Metal capture before
+device creation. `--tool external` keeps the launch environment as supplied
+by the caller, for example when the process is already launched under a
+debugger. Use explicit executable and argument paths.
+
+```sh
+ludus capture run --tool metal out/capture-request ./build/my-capture-aware-app
+```
+
+Wait for the capture report to reach `Complete` and pass its published
+`.manifest.json` to the host tooling. The output directory must be new and its
+parent must exist. Use a location under the project's ignored `out/` tree.
+
+```sh
+ludus capture pack out/captures/ludus-capture-1-1.manifest.json out/frame-bundle
+ludus --json capture verify out/frame-bundle
+```
+
+Move the whole export directory to another machine or SDK installation. Verify
+it there, then open the returned `viewerArtifact` in a supported version of Xcode
+or RenderDoc. The verifier reads only the detached directory. It checks the
+original manifest, the native capture tree, the producer receipt when included,
+and every declared attachment before reporting the viewer path. Source mapping is
+reported as unavailable when the bundle has no matching producer-recorded source
+or debug file. Viewer replay, authored source display, executable stepping and
+local values each require direct qualification on that viewer.
+
+SDK producers can pass `--evidence <producer.json>` to bind the exact shader and
+input files to the frame. The version 1 `ludus-graphics-capture-evidence` receipt
+records `capture.manifestSha256` (original manifest bytes) and
+`capture.artifactSha256` (native inventory encoded as sorted compact UTF-8 JSON
+with a final newline). The host module `ludus_tools.graphics_capture.capture_binding`
+computes the pair after native completion. The receipt adds `producer.role` and
+`producer.revision`, a `files` list with `kind`, relative `path` and lowercase
+`sha256`, and a `shaders` list with `program`, `stage`, `entry` and the matching
+`artifact`, `debug`, and `source` paths. Use explicit `null` for unavailable debug
+files or source. Record actual published artifact hashes on the producer path and
+retain matching source or symbols during capture. Resolving current source from a
+logical program ID after a reload can select the wrong revision. A wrong receipt,
+missing attachment, or different file digest fails verification.
+
+The export copies the native capture and exactly the declared attachments. Inspect
+`bundle.json` and the `evidence` inventory before sending an export outside the
+project. A native capture can carry resource pixels, shader text or paths inside
+its own format. The Ludus inventory does not interpret or redact those bytes.
+Omitting the receipt omits its attachments. Native capture bytes stay identical.
+
+The installed Metal SDK consumer stages its executable in a separate working
+directory and uses the capture report to match generated Metal shader bytes and
+the authored LUSL digest to the completed shader trace. Its test removes the
+staged process and original native trace before verifying the export. The shader
+bundle includes SDK identity and the wall time of two separate process launches
+with matching frame sequences, including capture and a capture-free control.
+These measurements include startup and native finalization. They do not measure
+the GPU cost of ordinary frames or the isolated compiler debug-information cost.
 
 ## Shader artifacts and performance interpretation
 
@@ -765,6 +826,15 @@ information from the shader build. The
 [G5 DXIL qualification](https://github.com/The-Ludus-Project/Ludus/issues/1260)
 tracks authored LUSL source mapping for the Editor and installed-SDK player.
 [Microsoft PIX shader PDB resolution](https://devblogs.microsoft.com/pix/using-automatic-shader-pdb-resolution-in-pix/)
+
+For a render graph, use `ludus render-graph build --shader-debug` with a separate
+build output directory. Each `stage.json` records the requested debug-information
+level and optimization setting. The Slang CLI and native worker use standard
+debug information for that request and retain the same default optimization
+level as the ordinary build. The request participates in the artifact cache
+identity. Use the published stage digest and matching files when building the
+producer receipt. A debug-information request does not guarantee the target
+emitted symbols or that the viewer can step authored LUSL. [Slang command-line options](https://docs.shader-slang.org/en/stable/external/slang/docs/command-line-slangc-reference.html)
 
 Frame debuggers can perturb scheduling and replay workloads. Reproduce an image
 defect there; validate performance conclusions on representative optimized runs

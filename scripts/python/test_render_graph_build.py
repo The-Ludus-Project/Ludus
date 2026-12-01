@@ -111,6 +111,7 @@ class BuildTests(unittest.TestCase):
         self.compiler.write_text('test tool identity')
         self.output = self.root / 'build'
         self.calls = []
+        self.debug_options = []
         self.invalid_layout = False
         self.invalid_links = False
         self.invalid_dependency = False
@@ -135,6 +136,7 @@ class BuildTests(unittest.TestCase):
         source = Path(arg('--source'))
         code = source.read_text()
         self.calls.append((target, stage, code))
+        self.debug_options.append('--shader-debug' in command)
         output = Path(arg('--output'))
         output.mkdir()
         entries, raw = [], []
@@ -157,6 +159,20 @@ class BuildTests(unittest.TestCase):
         (output / 'stage.d').write_text('artifact: ' + dependency.replace(' ', '\\ ') + '\n')
         if self.after_compile:
             self.after_compile()
+
+    def test_debug_toggle_recompiles_only_the_debug_generation(self):
+        ordinary = self.run_build()
+        ordinary_options = self.debug_options.copy()
+        self.debug_options.clear()
+        debug = self.run_build(shader_debug=True)
+        self.assertTrue(ordinary_options and not any(ordinary_options))
+        self.assertEqual(self.debug_options, [True] * len(ordinary_options))
+        self.assertNotEqual(debug['generation'], ordinary['generation'])
+        self.debug_options.clear()
+        reverted = self.run_build()
+        self.assertEqual(reverted['generation'], ordinary['generation'])
+        self.assertEqual(reverted['cache_misses'], 0)
+        self.assertEqual(self.debug_options, [])
 
     def run_build(self, **kwargs):
         return build.build_package(self.manifest, self.output, helper=self.helper, compiler=self.compiler, **kwargs)
@@ -1289,6 +1305,23 @@ class BuildTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('LUDUS_RG1_SLANG'), 'set LUDUS_RG1_SLANG for pinned compiler acceptance')
 class CompilerAcceptance(unittest.TestCase):
+    def test_real_metal_debug_request_preserves_the_ordinary_artifact(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            options = self._compiler_options(root)
+            manifest = build.new_build_sources(graph.new_workspace(root / 'source'), profiles=('metal',))
+            output = root / 'build'
+            ordinary = build.build_package(manifest, output, **options)
+            debug = build.build_package(manifest, output, shader_debug=True, **options)
+            restored = build.build_package(manifest, output, **options)
+            self.assertEqual(ordinary['generation'], restored['generation'])
+            self.assertNotEqual(ordinary['generation'], debug['generation'])
+            self.assertEqual(0, restored['cache_misses'])
+            for report, level in ((ordinary, 'none'), (debug, 'standard')):
+                for program in build.verify_package(Path(report['package']))['programs']:
+                    self.assertEqual({'debug_information': level, 'optimization': 'default'},
+                                     program['descriptor']['compiler_options'])
+
     def test_shared_masked_coverage_invalidates_both_fragment_stages(self):
         fixtures = ROOT / 'tests/sdk_consumer/rg2'
         profiles = os.environ.get('LUDUS_RG1_TARGETS', 'metal,wgsl').split(',')
