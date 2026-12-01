@@ -2457,6 +2457,7 @@ TEST_CASE("ReSTIR GI configuration imports its passes, shader closure and settin
                                   QStringLiteral("restir_gi/main_shaders/spatial.slang"),
                                   QStringLiteral("restir_gi/main_shaders/shade.slang"),
                                   QStringLiteral("restir_gi/main_shaders/reservoir.slang"),
+                                  QStringLiteral("restir_gi/main_shaders/sampling_frame.slang"),
                                   QStringLiteral("restir_gi/main_shaders/transport.slang")})
     {
         INFO(source.toStdString());
