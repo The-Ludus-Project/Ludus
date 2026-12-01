@@ -2,6 +2,8 @@
 
 #include "internal/project_descriptor_limits.h"
 
+#include <ludus/foundation/base/target.hpp>
+
 namespace ludus::editor
 {
 namespace
@@ -89,7 +91,7 @@ bool IsRelativePath(std::string_view value) noexcept
     {
         return false;
     }
-#if defined(_WIN32)
+#if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
     if (value.starts_with('\\') == true || (value.size() >= 2 && value[1] == ':'))
     {
         return false;

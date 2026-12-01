@@ -8968,6 +8968,20 @@ TEST_CASE("World conflict identifies two independently valid parent edits that f
         CHECK(draft.Draft() == baseline.Draft());
         REQUIRE(draft.Redo() == true);
         CHECK(draft.Draft() == before);
+
+        REQUIRE(draft.Load(external, error) == true);
+        CHECK(draft.Dirty() == false);
+        const QJsonObject child = draft.Entity(first);
+        REQUIRE(draft.Edit(first,
+                           child.value(QStringLiteral("components")).toObject(),
+                           QStringLiteral("Compatible edit"),
+                           error) == true);
+        WorldDocument reopened = baseline;
+        REQUIRE(reopened.Load(draft.Encode(), error) == true);
+        CHECK(reopened.Entity(first).value(QStringLiteral("name")).toString() == QStringLiteral("Compatible edit"));
+        CHECK(reopened.ScenePlacement(reopened.Entity(first)).value(QStringLiteral("parent")).toString().isEmpty() ==
+              true);
+        CHECK(reopened.ScenePlacement(reopened.Entity(second)).value(QStringLiteral("parent")).toString() == first);
     }
     SECTION("Disk changes an independent name")
     {

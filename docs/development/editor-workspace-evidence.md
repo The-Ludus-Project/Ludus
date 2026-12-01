@@ -22,6 +22,12 @@ This was a visual reading. Screen-reader identification and the timed explorator
 project-switch session remain open. The revised actions are
 **Cancel (Keep Draft)** and **Reload from Disk**.
 
+The Qt-free fixture passed all 18 shared version-1 and version-2 descriptors
+on native macOS and under Node with Emscripten 4.0.23. Each accepted descriptor
+also exercised a stale save and a successful save. Two native headless tests
+passed 16 assertions across descriptor publication, an unreadable, changed,
+missing or newly occupied destination, and a failed write.
+
 ## Starting revision
 
 - Branch: `main`, baseline commit `3ac97af` ("docs(editor): specify first
