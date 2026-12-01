@@ -95,24 +95,31 @@ bool CheckRegrowth(Session& inoutSession, uint8 ticks)
     return world.RunTick({}) == Status::Success && shrub.IsHarvested == false && shrub.RegrowOrdinal == 2;
 }
 
-bool CheckFixture(const Checkpoint& source, const Checkpoint& canonical, uint8 ticks)
+struct FixtureExpectation final
+{
+    const Checkpoint& Canonical;
+    uint8 RemainingTicks;
+};
+
+bool CheckFixture(const Checkpoint& source, const FixtureExpectation& expected)
 {
     Session session;
     if (session.TryRestoreCheckpoint(source) != RandomCheckpointStatus::Success ||
-        HasState(session, true, ticks, 0, 1) == false)
+        HasState(session, true, expected.RemainingTicks, 0, 1) == false)
     {
         return false;
     }
     Checkpoint encoded{};
     usize written = 0;
-    if (session.TrySaveCheckpoint(encoded, written) != RandomCheckpointStatus::Success || written != canonical.size() ||
-        encoded != canonical)
+    if (session.TrySaveCheckpoint(encoded, written) != RandomCheckpointStatus::Success ||
+        written != expected.Canonical.size() || encoded != expected.Canonical)
     {
         return false;
     }
     Session reread;
     return reread.TryRestoreCheckpoint(encoded) == RandomCheckpointStatus::Success &&
-           CheckRegrowth(reread, ticks) == true && CheckRegrowth(session, ticks) == true;
+           CheckRegrowth(reread, expected.RemainingTicks) == true &&
+           CheckRegrowth(session, expected.RemainingTicks) == true;
 }
 
 // Thanks to Claessen and Hughes, “QuickCheck”, ICFP 2000, and Baudry et al., “Generative AI to
@@ -182,8 +189,10 @@ int main(int argumentCount, char** arguments)
         std::cerr << "Cannot read 102-byte LWDS fixtures from " << directory << '\n';
         return 1;
     }
-    if (CheckFixture(old, due, 0) == false || CheckFixture(due, due, 0) == false ||
-        CheckFixture(fresh, fresh, 60) == false || CheckRejection(old, 1, 3) == false ||
+    const FixtureExpectation dueState{ .Canonical = due, .RemainingTicks = 0 };
+    const FixtureExpectation freshState{ .Canonical = fresh, .RemainingTicks = 60 };
+    if (CheckFixture(old, dueState) == false || CheckFixture(due, dueState) == false ||
+        CheckFixture(fresh, freshState) == false || CheckRejection(old, 1, 3) == false ||
         CheckRejection(due, 2, 4) == false)
     {
         std::cerr << "LWDS v1/v2 fixed checkpoint compatibility failed\n";
