@@ -25,10 +25,10 @@ usize GetPayloadCapacity(const ReplicationBudget& budget, const ReplicationTraff
 
 bool SendLifecycle(const ReplicationRegistry& registry,
                    const ReplicationSender& sender,
+                   usize capacity,
                    const ObjectViewKey& key,
                    ReplicationKind kind,
                    uint16 type,
-                   usize capacity,
                    ReplicationTraffic& inoutTraffic) noexcept
 {
     Payload payload{};
@@ -43,11 +43,11 @@ bool SendLifecycle(const ReplicationRegistry& registry,
 
 bool SendState(const ReplicationRegistry& registry,
                const ReplicationSender& sender,
+               usize capacity,
                const ReplicationSchema& schema,
                const StateRecord& record,
                ReplicationKind kind,
                uint32 tick,
-               usize capacity,
                ReplicationTraffic& inoutTraffic) noexcept
 {
     Payload payload{};
@@ -264,7 +264,7 @@ void ReplicationServer::sendControl(Peer& inoutPeer,
         const ObjectViewKey key{id, view.View};
         if (view.shouldHide == true)
         {
-            if (SendLifecycle(mRegistry, sender, key, ReplicationKind::Hide, 0, capacity, inoutTraffic) == true)
+            if (SendLifecycle(mRegistry, sender, capacity, key, ReplicationKind::Hide, 0, inoutTraffic) == true)
             {
                 view = {};
             }
@@ -275,10 +275,10 @@ void ReplicationServer::sendControl(Peer& inoutPeer,
             if (object.Type != 0 && IsReplicationRelevant(object.Rule, object.Relevance, inoutPeer.Relevance) == true &&
                 SendLifecycle(mRegistry,
                               sender,
+                              capacity,
                               nextKey,
                               ReplicationKind::Spawn,
                               object.Type,
-                              capacity,
                               inoutTraffic) == true)
             {
                 view.Generation = object.Generation;
@@ -303,11 +303,11 @@ void ReplicationServer::sendControl(Peer& inoutPeer,
                         isKeyframe == true ? ReplicationKind::Keyframe : ReplicationKind::Required;
                     if (SendState(mRegistry,
                                   sender,
+                                  capacity,
                                   *schemaOrNull,
                                   {key, object.Type, baseline, mask, object.State},
                                   kind,
                                   tick,
-                                  capacity,
                                   inoutTraffic) == true)
                     {
                         view.LastRequired = object.State;
@@ -401,8 +401,8 @@ void ReplicationServer::sendSnapshot(Peer& inoutPeer,
 }
 
 ReplicationTraffic ReplicationServer::SendTick(usize peerIndex,
-                                               uint32 tick,
                                                const ReplicationBudget& budget,
+                                               uint32 tick,
                                                const ReplicationSender& sender) noexcept
 {
     ReplicationTraffic traffic;

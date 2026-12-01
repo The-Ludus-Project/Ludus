@@ -93,8 +93,8 @@ bool ExerciseInstalledReplication() noexcept
         {
             return false;
         }
-        const ReplicationTraffic firstTraffic = server.SendTick(0, tick, {}, {&firstTrace, TraceReplication});
-        const ReplicationTraffic secondTraffic = server.SendTick(1, tick, {}, {&secondTrace, TraceReplication});
+        const ReplicationTraffic firstTraffic = server.SendTick(0, {}, tick, {&firstTrace, TraceReplication});
+        const ReplicationTraffic secondTraffic = server.SendTick(1, {}, tick, {&secondTrace, TraceReplication});
         if (firstTraffic.Messages != 1 || secondTraffic.Messages != 1 || firstTraffic.Bytes <= MESSAGE_HEADER_BYTES ||
             secondTraffic.Bytes <= MESSAGE_HEADER_BYTES)
         {
@@ -128,8 +128,8 @@ bool ExerciseInstalledReplication() noexcept
     constexpr uint32 REPLACEMENT_BASELINE_TICK = REENTRY_BASELINE_TICK + REPLACEMENT_LIFECYCLE_TICKS;
     for (uint32 tick = REENTRY_BASELINE_TICK + 1; tick <= REPLACEMENT_BASELINE_TICK; ++tick)
     {
-        const ReplicationTraffic firstTraffic = server.SendTick(0, tick, {}, {&firstTrace, TraceReplication});
-        const ReplicationTraffic secondTraffic = server.SendTick(1, tick, {}, {&secondTrace, TraceReplication});
+        const ReplicationTraffic firstTraffic = server.SendTick(0, {}, tick, {&firstTrace, TraceReplication});
+        const ReplicationTraffic secondTraffic = server.SendTick(1, {}, tick, {&secondTrace, TraceReplication});
         ReplicationSample former;
         if (firstTraffic.Messages != 1 || secondTraffic.Messages != 1 || first.Read(object, former) == true ||
             second.Read(object, former) == true)

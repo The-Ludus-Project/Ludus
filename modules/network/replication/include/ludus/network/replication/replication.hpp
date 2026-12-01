@@ -24,7 +24,7 @@ inline constexpr usize RELEVANCE_AXIS_COUNT = 3;
 /// Minimum ticks between requests from a client for the same object and view.
 inline constexpr uint32 REPLICATION_RETRY_TICKS = 3;
 /// Application kind values are offsets from the first kind reserved by the caller.
-enum class ReplicationKind : uint16
+enum class ReplicationKind : uint8
 {
     Spawn,       ///< Reliable declaration of an object generation, schema and relevance view.
     Hide,        ///< Reliable end of the view, including authoritative despawn.
@@ -166,7 +166,7 @@ public:
     /// Queue a peer's work once per strictly increasing nonzero simulation tick.
     /// Backpressure retains unsent durable work. Returns the traffic accepted by sender.
     [[nodiscard]] ReplicationTraffic
-    SendTick(usize peerIndex, uint32 tick, const ReplicationBudget& budget, const ReplicationSender& sender) noexcept;
+    SendTick(usize peerIndex, const ReplicationBudget& budget, uint32 tick, const ReplicationSender& sender) noexcept;
 
 private:
     /// @cond INTERNAL

@@ -64,13 +64,17 @@ struct Trace final
     StaticArray<usize, MAX_REPLICATION_OBJECTS> Hides{};
 };
 
+struct SimulatedLinks final
+{
+    LinkSimulator& Ingress;
+    LinkSimulator& Egress;
+};
+
 class TraceTransport final : public SessionTransport
 {
 public:
-    TraceTransport(const ReplicationRegistry& registry,
-                   LinkSimulator& inoutIngress,
-                   LinkSimulator& inoutEgress) noexcept
-        : mRegistry(registry), mIngress(inoutIngress), mEgress(inoutEgress)
+    TraceTransport(const ReplicationRegistry& registry, SimulatedLinks links) noexcept
+        : mRegistry(registry), mLinks(links)
     {
     }
 
@@ -79,7 +83,7 @@ public:
         return mIsClosed == true ? TransportState::Closed : TransportState::Authenticated;
     }
 
-    BorrowedView<const char> GetPeerIdentity() const noexcept override
+    [[nodiscard]] BorrowedView<const char> GetPeerIdentity() const noexcept override
     {
         return {"headless", sizeof("headless") - 1};
     }
@@ -173,7 +177,7 @@ public:
 
     TransportResult Receive(ReceivedFrame& outFrame) noexcept override
     {
-        LinkStatus result = mIngress.Receive(NowMicroseconds, outFrame.Message);
+        LinkStatus result = mLinks.Ingress.Receive(NowMicroseconds, outFrame.Message);
         if (result == LinkStatus::Empty && SnapshotIngressOrNull != nullptr)
         {
             result = SnapshotIngressOrNull->Receive(NowMicroseconds, outFrame.Message);
@@ -199,7 +203,7 @@ public:
     void ReleaseHeld()
     {
         REQUIRE(Held.Size != 0);
-        REQUIRE(mEgress.Send(NowMicroseconds, Held.GetBytes()) == LinkStatus::Ok);
+        REQUIRE(mLinks.Egress.Send(NowMicroseconds, Held.GetBytes()) == LinkStatus::Ok);
     }
 
     LinkSimulator* SnapshotIngressOrNull = nullptr;
@@ -218,7 +222,7 @@ private:
     TransportResult sendBytes(Channel lane, BorrowedView<const uint8> bytes) noexcept
     {
         LinkSimulator& link =
-            lane == Channel::Snapshot && SnapshotEgressOrNull != nullptr ? *SnapshotEgressOrNull : mEgress;
+            lane == Channel::Snapshot && SnapshotEgressOrNull != nullptr ? *SnapshotEgressOrNull : mLinks.Egress;
         const LinkStatus result = link.Send(NowMicroseconds, MakeSpan(bytes));
         if (result == LinkStatus::Ok || result == LinkStatus::Dropped)
         {
@@ -228,8 +232,7 @@ private:
     }
 
     const ReplicationRegistry& mRegistry;
-    LinkSimulator& mIngress;
-    LinkSimulator& mEgress;
+    SimulatedLinks mLinks;
     bool mIsClosed = false;
 };
 
@@ -274,8 +277,12 @@ bool QueueMessage(void* contextOrNull, Channel lane, uint16 kind, BorrowedView<c
 struct ClientPeer final
 {
     ClientPeer(const ReplicationRegistry& registry, ReplicationServer& inoutServer, usize index)
-        : Replica(registry), Context{inoutServer, index}, Outbound(registry, ToServer, ToClient),
-          Inbound(registry, ToClient, ToServer)
+        : Replica(registry), Context{inoutServer, index}, Outbound(registry,
+                                                                   {
+                                                                       .Ingress = ToServer,
+                                                                       .Egress = ToClient,
+                                                                   }),
+          Inbound(registry, { .Ingress = ToClient, .Egress = ToServer })
     {
         const SessionSettings settings
         {
@@ -311,7 +318,7 @@ struct ClientPeer final
             negotiated.PayloadBytes = Server.GetPayloadCapacity();
         }
         const ReplicationTraffic queued =
-            Context.Server.SendTick(Context.Index, tick, negotiated, {&Server, QueueMessage});
+            Context.Server.SendTick(Context.Index, negotiated, tick, {&Server, QueueMessage});
         Server.Pump(now);
         REQUIRE(queued.Messages <= budget.Messages);
         REQUIRE(queued.Bytes <= budget.Bytes);
