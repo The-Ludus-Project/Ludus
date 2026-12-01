@@ -88,6 +88,7 @@ struct LoggerState
 
     std::atomic<State> Lifecycle{State::Uninitialized};
     std::atomic<LogLevel> GlobalLevel{LogLevel::Info};
+    std::atomic<LogLevel> BreadcrumbLevel{LogLevel::Warning};
     std::atomic<LogMode> EffectiveMode{LogMode::Synchronous};
 
     internal::CategoryRegistry Categories;
@@ -203,7 +204,7 @@ void dispatchAdmitted(LogLevel level,
     // Producer-side breadcrumb capture for selected severities (Warning+, spec
     // CD6): copy recent context NOW, on the producer, so it survives even if the
     // record is later dropped or a (future) worker is parked (requirements R34).
-    if (level >= LogLevel::Warning)
+    if (level >= s.BreadcrumbLevel.load(std::memory_order_relaxed))
     {
         s.Breadcrumbs.Push(seq, internal::GetMonotonicTicks(), category.Id, level, message);
     }
@@ -462,6 +463,7 @@ LogInitResult LogSystem::Initialize(const LogConfig& config)
     }
 
     s.GlobalLevel.store(config.GlobalLevel, std::memory_order_relaxed);
+    s.BreadcrumbLevel.store(config.BreadcrumbLevel, std::memory_order_relaxed);
     s.Categories.Clear();
     s.ConsoleHealthy.store(true, std::memory_order_relaxed);
     s.FileHealthy.store(true, std::memory_order_relaxed);
@@ -721,6 +723,11 @@ DeliveryResult SubmitDirectText(LogLevel level,
 usize SnapshotBreadcrumbs(internal::BreadcrumbRing::Entry* out, usize capacity) noexcept
 {
     return state().Breadcrumbs.Snapshot(out, capacity);
+}
+
+BreadcrumbStorage GetBreadcrumbStorage() noexcept
+{
+    return state().Breadcrumbs.GetStorage();
 }
 
 } // namespace ludus::foundation::logging

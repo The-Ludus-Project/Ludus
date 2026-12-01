@@ -136,8 +136,8 @@ Native macOS editor builds enable `LUDUS_EDITOR_CRASH_CAPTURE` by default. The
 editor registers with an external Crashpad handler **before QApplication starts**,
 so direct executable, Finder, IDE and `scripts/editor` launches share capture.
 Labmates do not need a special launcher, environment variables or Sentry accounts.
-The handler is built and copied to
-`ludus_editor.app/Contents/MacOS/ludus_crash_handler`; nothing downloads at launch.
+The handler, Crashpad's handler with the Ludus diagnostics postprocessor, is built and
+copied to `ludus_editor.app/Contents/MacOS/ludus_crash_handler`; nothing downloads at launch.
 Missing-handler or database failures produce a visible startup warning without
 preventing editor use.
 
@@ -210,7 +210,9 @@ modified-source status, build flavor and CPU architecture. Mach-O UUIDs identify
 the actual binaries; matching commits alone do not establish matching builds.
 
 Process memory can expose paths or research data. Project documents, screenshots
-and session logs are **not** attached. Keep the Sentry project private, select
+and session logs are **not** attached. Each report carries a bounded
+[crash diagnostics manifest](#crash-diagnostics-manifest) with the assertion
+context and recent log breadcrumbs, after the allowlist and redaction below. Keep the Sentry project private, select
 appropriate service retention/access controls, and keep dumps out of public
 GitHub issues. Local logs are retained separately in `logs/`: 4 MiB segments,
 32 MiB inactive-session budget and 14-day age cap. Active sessions can exceed
@@ -223,6 +225,96 @@ does not establish server ingestion. Uploaded counts reflect acknowledgements.
 The upstream hourly limiter is disabled because it permanently skips additional
 reports; service quotas govern admission. No paid overage or account upgrade is
 configured by the editor.
+
+#### Crash diagnostics manifest
+
+A report adds the committed fatal-assertion context and recent log breadcrumbs to
+the minidump when they are available. The failing process does no extra work at
+the fault. At healthy startup the Editor publishes a small locator annotation:
+the addresses of FoundationBase's
+[fatal packet](../architecture/assertions.md#13-crash-packets-stack-traces-and-termination)
+(`ludus/foundation/base/fatal_packet.hpp`) and FoundationLogging's breadcrumb ring
+(`ludus/foundation/logging/breadcrumb_storage.hpp`), its build identity and a
+clock anchor. After a crash, `ludus_crash_handler` suspends the process and reads
+both regions from that frozen snapshot. It checks their layout versions and ready
+flags, applies the rules below, and writes two attachments:
+
+| Attachment | Purpose |
+| --- | --- |
+| `ludus-crash-diagnostics.json` | Versioned manifest. User-submitted reports ([#2104](https://github.com/The-Ludus-Project/Ludus/issues/2104)) reuse its fields and limits. |
+| `__sentry-event` | The same fields as a MessagePack event. Sentry merges it into the minidump event as tags, `ludus_assertion` and `ludus_diagnostics` contexts, and breadcrumbs. |
+
+Crashpad stores the attachments with the report. It uploads them, compressed, only
+under the same consent and destination as the minidump. If the handler cannot read
+the evidence or write a file, it removes the attachment and leaves the minidump
+unchanged. A child process that publishes no locator gets a manifest that marks
+every section `unavailable`.
+
+The `apps/editor` `crash_diagnostics` module owns the contract. Manifest version
+1 contains only these sections:
+
+| Section | Fields | States and reasons |
+| --- | --- | --- |
+| `build` | `component`, `revision`, `flavor`, `source_modified` | `available` from the locator. `partial` uses the assertion report's revision and flavor. `unavailable` otherwise. |
+| `assertion` | `kind`, `thread`, `file`, `line`, `expression`, `function`, `message`, `truncated`, `redactions` | `available` when the complete region is committed. `partial` (`interrupted`) keeps only the minimal site. `unavailable` reasons: `no-assertion` (a native fault outside the assertion path), `uncaptured`, `layout-mismatch` and `unreadable`. |
+| `breadcrumbs` | `retained`, `omitted_by_limit`, `omitted_by_size`, `interrupted`, `omitted_text`, `items` | `partial` with `count-limit`, `size-limit` or `interrupted`. `empty` and `unavailable` are also used. Interrupted slot writes are counted and never read. |
+| `attribution` | `operation`, `attempt`, `phases`, `other_attempts`, `missing` | See operation breadcrumbs below. |
+
+Each breadcrumb item has `sequence`, `unix_ms`, `level`, `category` and `text`,
+plus `operation`, `attempt` and `phase` for an operation record. `text` is `omitted`
+when the record contained free text and `none` when it did not.
+
+Limits: 16 KiB per serialized attachment, the newest 32 breadcrumbs, 512 bytes of
+assertion message and 256 bytes for each of file, function and expression. When
+an attachment would exceed its size, the oldest breadcrumbs are dropped first and
+counted. Truncated assertion fields are listed in `truncated`. The ring holds 256
+records of at most 200 bytes. The Editor copies Info and higher severities into it
+(`LogConfig::BreadcrumbLevel`); other applications keep the Warning default.
+
+Redaction and allowlist rules:
+
+- Breadcrumb free text is never included. A record keeps only its level, its
+  category (unknown categories become `other`) and time. An operation record also
+  keeps its allowlisted operation, attempt and phase. Fragments that are harmless
+  alone cannot then combine into a project name or workspace path.
+- The assertion message is the only free text. Quoted spans become `'<redacted>'`,
+  and paths, URLs and e-mail addresses become `<path>`, `<url>` and `<email>`. A
+  leading `key=` is kept. Invalid UTF-8 becomes U+FFFD. Do not format project
+  content into assertion messages: unquoted words cannot be recognized as private.
+- An absolute source file keeps only its file name. Build identity fields with
+  characters other than letters, digits and `._+-` become `<invalid>`.
+- Full logs, project files and screenshots are never read.
+
+Operation breadcrumbs connect a crash to the attempt that caused it. `ToolProcess`
+logs `operation=<id> attempt=<job> phase=<started|progress|finished|failed|cancelled>`
+in the `Editor.Operation` category for each tool job. An assertion message can
+name the same `operation=<id> attempt=<n>` tokens. Attribution then matches
+structured fields, never timing or status text, so two overlapping attempts
+remain distinguishable. `available` means retained breadcrumbs of the asserted
+attempt exist. `partial` adds `attempt-start` to `missing` when the limit removed
+that attempt's `started` record, so a maintainer can see that the reproduction
+starting point is unavailable. `unavailable` lists `assertion`,
+`assertion-attempt` or `attempt-breadcrumbs`.
+
+`ludus_editor_crash_diagnostics_tests` checks these rules on synthetic frozen
+bytes. Each case inspects the final manifest as a recipient would:
+
+- A combined-records case splits a private project label and workspace path across
+  two breadcrumbs and the assertion message. The manifest omits every fragment.
+  It keeps the operation, failure site and build identity, and an ordinary crash
+  control keeps its breadcrumbs.
+- An overlapping-attempts case interleaves `build` attempts 7 and 8 with identical
+  status text and asserts in attempt 8. The manifest attributes it to attempt 8
+  and lists 7 under `other_attempts`. In its truncated control the limit removes
+  every attempt-8 record. The manifest then reports `attempt-breadcrumbs` missing
+  and keeps the assertion.
+- A triage case gives a maintainer the subsystem from `file` and the phase to
+  reproduce from `phases`. In its capped variant only the `started` phase is lost,
+  and the manifest reports `attempt-start`.
+
+The native `ludus_editor_crash_capture` test checks the uploaded attachments from
+the real handler for an assertion, a native fault, a process without a locator and
+an unwritable diagnostics directory.
 
 #### Retain and upload matching symbols
 
@@ -284,7 +376,8 @@ Enable `LUDUS_EDITOR_CRASH_CAPTURE_TESTS=ON`, build
 `ludus_editor_crash_probe`, then run CTest's `ludus_editor_crash_capture` test.
 It crashes only subprocess fixtures against the real handler and a local HTTP
 receiver, checking pre-Qt startup, consent-off persistence, later submission,
-acknowledgements, missing-handler failure and DSN validation. Preferences and
+acknowledgements, missing-handler failure, DSN validation and the
+[diagnostics attachments](#crash-diagnostics-manifest). Preferences and
 reports stay in private temporary directories. Real-account ingestion and
 symbolization additionally require the maintainer's Sentry project and symbol
 upload authorization.

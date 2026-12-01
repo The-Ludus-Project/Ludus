@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import queue
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,56 @@ import unittest
 
 PROBE = Path(sys.argv.pop(1)).resolve()
 HANDLER = Path(sys.argv.pop(1)).resolve()
+
+MANIFEST_PART = "ludus-crash-diagnostics.json"
+EVENT_PART = "__sentry-event"
+# Fragments of the synthetic private project label and workspace that the probe's breadcrumbs and assertion carry.
+PRIVATE_FRAGMENTS = (b"Kestrel", b"kestrel", b"Vale", b"synthetic-researcher", b"Studio", b"/Users")
+
+
+def parse_multipart(content_type, body):
+    """Return {field name: bytes} for a multipart/form-data upload, byte for byte."""
+    boundary = b"--" + content_type.split("boundary=", 1)[1].strip('"').encode()
+    parts = {}
+    for chunk in body.split(boundary)[1:]:
+        if chunk.startswith(b"--"):
+            break
+        headers, _separator, payload = chunk.partition(b"\r\n\r\n")
+        name = headers.split(b'name="', 1)[1].split(b'"', 1)[0].decode()
+        parts[name] = payload[:-2] if payload.endswith(b"\r\n") else payload
+    return parts
+
+
+def unpack(data, offset=0):
+    """Decode the MessagePack subset the crash handler writes (maps, arrays, str, uint64, float64)."""
+    tag = data[offset]
+    if tag <= 0x7F:
+        return tag, offset + 1
+    if 0x80 <= tag <= 0x8F or tag == 0xDE:
+        count, offset = (tag & 0x0F, offset + 1) if tag != 0xDE else (struct.unpack_from(">H", data, offset + 1)[0],
+                                                                     offset + 3)
+        result = {}
+        for _ in range(count):
+            key, offset = unpack(data, offset)
+            result[key], offset = unpack(data, offset)
+        return result, offset
+    if 0x90 <= tag <= 0x9F or tag == 0xDC:
+        count, offset = (tag & 0x0F, offset + 1) if tag != 0xDC else (struct.unpack_from(">H", data, offset + 1)[0],
+                                                                     offset + 3)
+        result = []
+        for _ in range(count):
+            value, offset = unpack(data, offset)
+            result.append(value)
+        return result, offset
+    if 0xA0 <= tag <= 0xBF or tag == 0xDA:
+        size, offset = (tag & 0x1F, offset + 1) if tag != 0xDA else (struct.unpack_from(">H", data, offset + 1)[0],
+                                                                    offset + 3)
+        return data[offset:offset + size].decode("utf-8"), offset + size
+    if tag == 0xCF:
+        return struct.unpack_from(">Q", data, offset + 1)[0], offset + 9
+    if tag == 0xCB:
+        return struct.unpack_from(">d", data, offset + 1)[0], offset + 9
+    raise ValueError(f"unexpected MessagePack tag {tag:#x}")
 
 
 class Receiver(http.server.BaseHTTPRequestHandler):
@@ -43,7 +94,7 @@ class Receiver(http.server.BaseHTTPRequestHandler):
             body = self.rfile.read(int(self.headers["Content-Length"]))
         if self.headers.get("Content-Encoding") == "gzip":
             body = gzip.decompress(body)
-        self.events.put((self.path, body))
+        self.events.put((self.path, body, self.headers.get("Content-Type", "")))
         self.send_response(self.status_code)
         self.end_headers()
         self.wfile.write(b"0123456789abcdef0123456789abcdef")
@@ -116,7 +167,7 @@ class CrashCaptureTests(unittest.TestCase):
         dump = next(self.database.rglob("*.dmp"))
         self.assertEqual(dump.read_bytes()[:4], b"MDMP")
         self.launch(True, crash=False)
-        path, body = Receiver.events.get(timeout=15)
+        path, body, _content_type = Receiver.events.get(timeout=15)
         self.assertIn("/api/42/minidump/", path)
         self.assertIn(b"upload_file_minidump", body)
         self.assertIn(b"MDMP", body)
@@ -140,8 +191,79 @@ class CrashCaptureTests(unittest.TestCase):
         self.assertTrue(Receiver.events.empty())
 
         self.launch(True, crash=False)
-        _path, body = Receiver.events.get(timeout=15)
+        _path, body, content_type = Receiver.events.get(timeout=15)
         self.assertIn(b"upload_file_minidump", body)
+        self.wait_for(lambda: self.counts()["uploaded"] == 1)
+
+        # The handler's postprocessor attached the assertion context and breadcrumbs, applying the allowlist and
+        # redaction, and the attachments waited for consent like the minidump.
+        parts = parse_multipart(content_type, body)
+        self.assertEqual(parts["upload_file_minidump"][:4], b"MDMP")
+        manifest = json.loads(parts[MANIFEST_PART])
+        self.assertEqual((manifest["format"], manifest["version"]), ("ludus.crash-diagnostics", 1))
+        self.assertEqual(manifest["build"]["component"], "editor")
+        self.assertTrue(manifest["build"]["revision"])
+        assertion = manifest["assertion"]
+        self.assertEqual((assertion["state"], assertion["kind"], assertion["expression"]),
+                         ("available", "REQUIRE", "false"))
+        self.assertTrue(assertion["file"].endswith("crash_capture_probe.cpp"), assertion["file"])
+        self.assertGreater(assertion["line"], 0)
+        self.assertEqual(assertion["message"], "operation=build attempt=8 lost output for '<redacted>' in <path>")
+        attribution = manifest["attribution"]
+        self.assertEqual((attribution["state"], attribution["operation"], attribution["attempt"]),
+                         ("available", "build", 8))
+        self.assertEqual((attribution["phases"], attribution["other_attempts"]), (["started", "progress"], [7]))
+        operations = [(item["attempt"], item["phase"]) for item in manifest["breadcrumbs"]["items"]
+                      if "operation" in item]
+        self.assertEqual(operations, [(7, "started"), (8, "started"), (7, "progress"), (8, "progress"),
+                                      (7, "finished")])
+        for fragment in PRIVATE_FRAGMENTS + (b"Compiling shaders",):
+            self.assertNotIn(fragment, parts[MANIFEST_PART])
+            self.assertNotIn(fragment, parts[EVENT_PART])
+        event, size = unpack(parts[EVENT_PART])
+        self.assertEqual(size, len(parts[EVENT_PART]))
+        self.assertEqual(event["contexts"]["ludus_assertion"]["kind"], "REQUIRE")
+        self.assertEqual(event["tags"]["ludus.assertion"], "available")
+        self.assertEqual(event["contexts"]["ludus_diagnostics"]["attempt"], 8)
+        crumbs = event["breadcrumbs"]["values"]
+        self.assertEqual(crumbs[-1]["data"], {"sequence": crumbs[-1]["data"]["sequence"], "text": "none",
+                                              "operation": "build", "attempt": 7, "phase": "finished"})
+        self.assertGreater(crumbs[-1]["timestamp"], 1.7e9)
+
+    def test_native_fault_marks_assertion_context_unavailable(self):
+        child = self.launch(True)
+        child.communicate(timeout=15)
+        self.assertEqual(child.returncode, -signal.SIGABRT)
+        _path, body, content_type = Receiver.events.get(timeout=15)
+        parts = parse_multipart(content_type, body)
+        self.assertEqual(parts["upload_file_minidump"][:4], b"MDMP")
+        manifest = json.loads(parts[MANIFEST_PART])
+        self.assertEqual(manifest["assertion"], {"state": "unavailable", "reason": "no-assertion"})
+        self.assertEqual(manifest["breadcrumbs"]["state"], "available")
+        self.assertEqual(manifest["attribution"]["missing"], ["assertion"])
+        self.assertEqual(len([item for item in manifest["breadcrumbs"]["items"] if "operation" in item]), 5)
+
+    def test_process_without_locator_reports_unavailable_diagnostics(self):
+        child = self.launch(True, action="unlocated")
+        child.communicate(timeout=15)
+        self.assertEqual(child.returncode, -signal.SIGABRT)
+        _path, body, content_type = Receiver.events.get(timeout=15)
+        manifest = json.loads(parse_multipart(content_type, body)[MANIFEST_PART])
+        self.assertEqual(manifest["build"], {"state": "unavailable"})
+        self.assertEqual(manifest["assertion"], {"state": "unavailable", "reason": "uncaptured"})
+        self.assertEqual(manifest["breadcrumbs"]["reason"], "uncaptured")
+
+    def test_unwritable_diagnostics_leave_the_minidump_usable(self):
+        # A file where the attachment directory belongs makes every postprocessor write fail.
+        (self.database / "diagnostics").write_bytes(b"not a directory")
+        child = self.launch(True, action="assert")
+        child.communicate(timeout=15)
+        self.assertEqual(child.returncode, -signal.SIGABRT)
+        _path, body, content_type = Receiver.events.get(timeout=15)
+        parts = parse_multipart(content_type, body)
+        self.assertEqual(parts["upload_file_minidump"][:4], b"MDMP")
+        self.assertNotIn(MANIFEST_PART, parts)
+        self.assertNotIn(EVENT_PART, parts)
         self.wait_for(lambda: self.counts()["uploaded"] == 1)
 
     def test_missing_handler_fails_without_crashing_fixture(self):

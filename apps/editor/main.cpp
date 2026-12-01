@@ -122,6 +122,8 @@ int main(int argc, char** argv)
 
     namespace logging = ludus::foundation::logging;
     logging::LogConfig logConfig;
+    // Keep Info operation records (ToolProcess) as breadcrumbs for crash reports, not only warnings.
+    logConfig.BreadcrumbLevel = logging::LogLevel::Info;
 #if defined(LUDUS_EDITOR_CRASH_CAPTURE)
     const QByteArray logDirectory = ludus::editor::GetEditorLogDirectory().toUtf8();
     logConfig.Directory =

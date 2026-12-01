@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/base/types.h>
 
 namespace ludus::editor
@@ -7,10 +8,14 @@ namespace ludus::editor
 /// Private native adapter. All strings are borrowed for the call; initialization copies them.
 /// Call once on the main thread before QApplication. It captures locally even without an endpoint.
 /// Failure leaves the editor usable. It installs OS crash capture, not C++ exception handling.
+/// `locator` is an encoded crash_diagnostics::Locator, copied into process-lifetime storage and published to the
+/// handler as an annotation; an empty view publishes none. The handler's postprocessor writes the report's
+/// diagnostic attachments under `<databasePath>/diagnostics`; a missing locator or directory only removes them.
 bool StartCrashCapture(const char* handlerPath,
                        const char* databasePath,
                        const char* uploadUrl,
                        const char* eventJson,
+                       foundation::BorrowedView<const foundation::uint8> locator,
                        bool canUpload) noexcept;
 /// Change the database's upload permission from healthy main-thread code. An in-flight request may finish.
 bool SetCrashUploadsEnabled(const char* databasePath, bool canUpload) noexcept;

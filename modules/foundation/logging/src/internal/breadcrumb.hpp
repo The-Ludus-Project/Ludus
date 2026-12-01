@@ -1,9 +1,11 @@
 #pragma once
 
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/logging/breadcrumb_storage.hpp>
 #include <ludus/foundation/logging/level.hpp>
 
 #include <atomic>
+#include <cstddef>
 #include <cstring>
 #include <string_view>
 
@@ -157,10 +159,30 @@ public:
         return count;
     }
 
+    // Out-of-process collectors read the slots through breadcrumb_storage.hpp.
+    [[nodiscard]] BreadcrumbStorage GetStorage() const noexcept
+    {
+        return { .Address = mSlots, .Size = sizeof(mSlots) };
+    }
+
 private:
     std::atomic<usize> mNext{0};
     Slot mSlots[kCapacity];
 };
+
+// The published reader layout is the contract; keep the slot declaration aligned to it.
+static_assert(BreadcrumbRing::kCapacity == BREADCRUMB_SLOT_COUNT);
+static_assert(BreadcrumbRing::kMessageCap == BREADCRUMB_MESSAGE_CAPACITY);
+static_assert(sizeof(std::atomic<uint64>) == sizeof(uint64) && sizeof(std::atomic<uint32>) == sizeof(uint32) &&
+              sizeof(std::atomic<uint16>) == sizeof(uint16) && sizeof(std::atomic<LogLevel>) == sizeof(uint8));
+static_assert(offsetof(BreadcrumbRing::Slot, Generation) == BREADCRUMB_GENERATION_OFFSET);
+static_assert(offsetof(BreadcrumbRing::Slot, Sequence) == BREADCRUMB_SEQUENCE_OFFSET);
+static_assert(offsetof(BreadcrumbRing::Slot, MonotonicTicks) == BREADCRUMB_TICKS_OFFSET);
+static_assert(offsetof(BreadcrumbRing::Slot, CategoryId) == BREADCRUMB_CATEGORY_OFFSET);
+static_assert(offsetof(BreadcrumbRing::Slot, Level) == BREADCRUMB_LEVEL_OFFSET);
+static_assert(offsetof(BreadcrumbRing::Slot, MessageLen) == BREADCRUMB_MESSAGE_SIZE_OFFSET);
+static_assert(offsetof(BreadcrumbRing::Slot, MessageWords) == BREADCRUMB_MESSAGE_OFFSET);
+static_assert(sizeof(BreadcrumbRing::Slot) == BREADCRUMB_SLOT_SIZE);
 
 } // namespace ludus::foundation::logging::internal
 

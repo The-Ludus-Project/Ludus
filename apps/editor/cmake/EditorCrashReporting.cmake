@@ -32,15 +32,28 @@ function(ludus_editor_add_crash_capture)
     target_include_directories(ludus_editor_crash_capture PRIVATE
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src")
     target_link_libraries(ludus_editor_crash_capture PRIVATE
-        crashpad::client crashpad::interface Ludus::FoundationBase "-framework Foundation")
+        crashpad::client crashpad::interface Ludus::FoundationBase "-framework Foundation"
+        ludus_editor_crash_diagnostics)
     ludus_apply_project_defaults(ludus_editor_crash_capture)
+    # Upstream's handler plus the out-of-process diagnostics postprocessor (src/crash_handler_main.cpp). It is
+    # bundled as ludus_crash_handler in place of crashpad_handler and links the same upstream libraries.
+    add_executable(ludus_crash_handler "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/crash_handler_main.cpp")
+    set_target_properties(ludus_crash_handler PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/crash-handler")
+    target_include_directories(ludus_crash_handler PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src")
+    target_link_libraries(ludus_crash_handler PRIVATE
+        crashpad::interface crashpad_handler_lib crashpad_client crashpad_getopt crashpad_minidump
+        crashpad_snapshot crashpad_tools crashpad_util mini_chromium
+        ludus_editor_crash_diagnostics Ludus::FoundationBase Ludus::FoundationContainers Ludus::FoundationLogging)
+    target_compile_options(ludus_crash_handler PRIVATE -g)
+    ludus_apply_project_defaults(ludus_crash_handler)
 endfunction()
 
 function(ludus_editor_bundle_crash_capture target)
     target_link_libraries(${target} PRIVATE ludus_editor_crash_capture)
-    add_dependencies(${target} crashpad_handler)
+    add_dependencies(${target} ludus_crash_handler)
     add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:crashpad_handler>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:ludus_crash_handler>"
             "$<TARGET_FILE_DIR:${target}>/ludus_crash_handler"
         VERBATIM)
     # Preserve the upstream notices, including mini_chromium's ICU routines and

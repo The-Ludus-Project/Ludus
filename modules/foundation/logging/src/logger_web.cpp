@@ -75,6 +75,7 @@ struct BrowserLogger
     bool Dispatching = false;
     bool ConsoleEnabled = false;
     LogLevel GlobalLevel = LogLevel::Info;
+    LogLevel BreadcrumbLevel = LogLevel::Warning;
     internal::CategoryRegistry Categories;
     internal::BreadcrumbRing Breadcrumbs;
     LogStatistics Statistics;
@@ -102,7 +103,7 @@ void Dispatch(LogLevel level,
     BrowserLogger& state = State();
     const uint64 sequence = ++state.Statistics.Submitted;
     message = message.substr(0, MAX_MESSAGE_BYTES);
-    if (level >= LogLevel::Warning)
+    if (level >= state.BreadcrumbLevel)
     {
         state.Breadcrumbs.Push(sequence, NowTicks(), category.Id, level, message);
     }
@@ -175,6 +176,7 @@ LogInitResult LogSystem::Initialize(const LogConfig& config)
     }
     state.Categories.Clear();
     state.GlobalLevel = config.GlobalLevel;
+    state.BreadcrumbLevel = config.BreadcrumbLevel;
     state.ConsoleEnabled = config.EnableConsole;
     state.Health = {};
     state.Health.FileHealthy = config.EnableFile == false;
@@ -300,5 +302,10 @@ DeliveryResult SubmitDirectText(LogLevel level,
 usize SnapshotBreadcrumbs(internal::BreadcrumbRing::Entry* out, usize capacity) noexcept
 {
     return State().Breadcrumbs.Snapshot(out, capacity);
+}
+
+BreadcrumbStorage GetBreadcrumbStorage() noexcept
+{
+    return State().Breadcrumbs.GetStorage();
 }
 } // namespace ludus::foundation::logging

@@ -501,6 +501,21 @@ ludus_apply_project_defaults(ludus_editor_file_write)
 # The transition function, project store, tool-process protocol framing and log
 # buffer live in a library so offscreen tests can exercise them without creating
 # widgets or launching tools. All headers are private (src/internal).
+# Crash diagnostics: evidence decoding, field allowlist, redaction and limits shared by the external crash
+# handler's postprocessor, the tool-operation breadcrumbs and user-submitted reports. Qt-free so the handler,
+# which links no Qt, can use it. See docs/development/diagnostics.md#crash-diagnostics-manifest.
+add_library(ludus_editor_crash_diagnostics STATIC src/internal/crash_diagnostics.h src/crash_diagnostics.cpp)
+target_include_directories(ludus_editor_crash_diagnostics PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(ludus_editor_crash_diagnostics
+    PUBLIC
+        Ludus::FoundationBase
+        Ludus::FoundationContainers
+        Ludus::FoundationStrings
+    PRIVATE
+        Ludus::FoundationLogging
+)
+ludus_apply_project_defaults(ludus_editor_crash_diagnostics)
+
 add_library(ludus_editor_core STATIC
     src/browser_player.cpp
     src/internal/browser_viewport_backend.h
@@ -533,6 +548,7 @@ target_link_libraries(ludus_editor_core
         Ludus::FoundationLogging
         Ludus::AudioContent
         ludus_editor_file_write
+        ludus_editor_crash_diagnostics
 )
 ludus_apply_project_defaults(ludus_editor_core)
 
@@ -1228,7 +1244,7 @@ if(LUDUS_EDITOR_CRASH_CAPTURE)
     ludus_editor_add_objects(ludus_editor_crash_reporting src/internal/crash_reporting.h src/crash_reporting.cpp)
     target_include_directories(ludus_editor_crash_reporting PRIVATE "${editor_crash_config_directory}")
     target_link_libraries(ludus_editor_crash_reporting PUBLIC Qt6::Widgets Ludus::FoundationContainers
-        ludus_editor_crash_capture)
+        ludus_editor_crash_capture ludus_editor_crash_diagnostics Ludus::FoundationLogging Ludus::FoundationTime)
     target_compile_options(ludus_editor_crash_reporting PRIVATE -g)
     target_link_libraries(ludus_editor PRIVATE ludus_editor_crash_reporting)
     # Small production-path crash probe; enabled independently of the full Catch2 test graph.
@@ -1243,7 +1259,7 @@ if(LUDUS_EDITOR_CRASH_CAPTURE)
         ludus_editor_bundle_crash_capture(ludus_editor_crash_probe)
         add_test(NAME ludus_editor_crash_capture
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_crash_capture.py"
-                "$<TARGET_FILE:ludus_editor_crash_probe>" "$<TARGET_FILE:crashpad_handler>")
+                "$<TARGET_FILE:ludus_editor_crash_probe>" "$<TARGET_FILE:ludus_crash_handler>")
         set_tests_properties(ludus_editor_crash_capture PROPERTIES LABELS "editor;crash;native" TIMEOUT 180)
     endif()
 endif()
@@ -2037,6 +2053,17 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_render_graph_live_build_tests COMMAND ludus_render_graph_live_build_tests)
     set_tests_properties(ludus_render_graph_live_build_tests PROPERTIES LABELS "editor;shader" TIMEOUT 30
         ENVIRONMENT "${editor_test_environment}")
+
+    # Crash diagnostics postprocessor: frozen-evidence decoding, allowlist, redaction and limits. Qt-free and
+    # quick on every platform, although only the macOS Editor captures crashes today.
+    add_executable(ludus_editor_crash_diagnostics_tests tests/crash_diagnostics_tests.cpp)
+    target_include_directories(ludus_editor_crash_diagnostics_tests PRIVATE src)
+    target_link_libraries(ludus_editor_crash_diagnostics_tests PRIVATE ludus_editor_crash_diagnostics
+        Ludus::FoundationLogging Ludus::FoundationStrings Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_editor_crash_diagnostics_tests)
+    ludus_enable_test_exceptions(ludus_editor_crash_diagnostics_tests)
+    add_test(NAME ludus_editor_crash_diagnostics_tests COMMAND ludus_editor_crash_diagnostics_tests)
+    set_tests_properties(ludus_editor_crash_diagnostics_tests PROPERTIES LABELS "unit;editor;crash" TIMEOUT 30)
 
     # Editor-private curve/surface adapter tests (curves and surfaces G5). The
     # adapters are Qt-free logic, so these run headless without a GPU/compositor.

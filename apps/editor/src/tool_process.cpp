@@ -1,5 +1,7 @@
 #include "internal/tool_process.h"
 
+#include "internal/crash_diagnostics.h"
+
 #include <ludus/foundation/logging/category.hpp>
 #include <ludus/foundation/logging/log.hpp>
 
@@ -14,6 +16,29 @@ namespace ludus::editor
 namespace
 {
 LUDUS_DEFINE_LOG_CATEGORY(LOG_EDITOR, "Editor");
+// Structured operation breadcrumbs (crash_diagnostics.h). Crash reports keep their operation, attempt and phase.
+LUDUS_DEFINE_LOG_CATEGORY(LOG_EDITOR_OPERATION, "Editor.Operation");
+
+// Record one phase of a tool job as a log breadcrumb. The job id is the attempt that tells overlapping runs of
+// one operation apart in a crash report.
+void RecordOperationBreadcrumb(ToolOperation operation, uint64 job, crash_diagnostics::OperationPhase phase)
+{
+    crash_diagnostics::OperationRecordText text;
+    if (crash_diagnostics::FormatOperationRecord(ToolOperationName(operation), job, phase, text) == true)
+    {
+        LUDUS_LOG_TEXT(LOG_EDITOR_OPERATION, Info, text.GetView());
+    }
+}
+
+crash_diagnostics::OperationPhase GetResultPhase(ResultCode code) noexcept
+{
+    if (code == ResultCode::Ok)
+    {
+        return crash_diagnostics::OperationPhase::Finished;
+    }
+    return code == ResultCode::Cancelled ? crash_diagnostics::OperationPhase::Cancelled
+                                         : crash_diagnostics::OperationPhase::Failed;
+}
 
 // Combined UTF-8 text of one engine_pin report (editor_tool.ENGINE_PIN_MAX_BYTES).
 constexpr usize MAX_ENGINE_PIN_TEXT_BYTES = usize{8} * 1024u;
@@ -105,6 +130,7 @@ bool ToolProcess::Start(const ToolLaunch& launch)
     Process_.setProgram(launch.PythonPath);
     Process_.setArguments(args);
     ReadyTimer_.start();
+    RecordOperationBreadcrumb(Launch_.Operation, Job_, crash_diagnostics::OperationPhase::Started);
     Process_.start();
     return true;
 }
@@ -336,6 +362,7 @@ bool ToolProcess::DispatchFrame(const QByteArray& line)
     if (type == QStringLiteral("phase"))
     {
         event.Kind = ProtocolEvent::Type::Phase;
+        RecordOperationBreadcrumb(Launch_.Operation, Job_, crash_diagnostics::OperationPhase::Progress);
         Q_EMIT Event(event);
         return true;
     }
@@ -500,6 +527,7 @@ bool ToolProcess::DispatchFrame(const QByteArray& line)
             }
         }
         TerminalDelivered_ = true;
+        RecordOperationBreadcrumb(Launch_.Operation, Job_, GetResultPhase(event.Code));
         Q_EMIT Event(event);
         return true;
     }
@@ -516,6 +544,7 @@ void ToolProcess::FailProtocol(const QString& message)
         return;
     }
     LUDUS_LOG_TEXT(LOG_EDITOR, Error, "editor protocol error");
+    RecordOperationBreadcrumb(Launch_.Operation, Job_, crash_diagnostics::OperationPhase::Failed);
     ProtocolEvent event;
     event.Kind = ProtocolEvent::Type::Error;
     event.Job = Job_;
@@ -540,6 +569,7 @@ void ToolProcess::OnErrorOccurred(QProcess::ProcessError error)
 {
     if (error == QProcess::FailedToStart)
     {
+        RecordOperationBreadcrumb(Launch_.Operation, Job_, crash_diagnostics::OperationPhase::Failed);
         ProtocolEvent event;
         event.Kind = ProtocolEvent::Type::Error;
         event.Job = Job_;
@@ -560,6 +590,7 @@ void ToolProcess::OnFinished(int exitCode, QProcess::ExitStatus status)
     // Missing result or abnormal bridge exit is never success.
     if (TerminalDelivered_ == false)
     {
+        RecordOperationBreadcrumb(Launch_.Operation, Job_, crash_diagnostics::OperationPhase::Failed);
         ProtocolEvent event;
         event.Kind = ProtocolEvent::Type::Error;
         event.Job = Job_;

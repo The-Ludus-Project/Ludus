@@ -1,5 +1,7 @@
 #pragma once
 
+#include "internal/crash_diagnostics.h"
+
 #include <QString>
 
 QT_BEGIN_NAMESPACE
@@ -24,4 +26,7 @@ QString GetEditorLogDirectory();
 QString MakeSentryMinidumpUrl(const QString& dsn);
 /// Consent is bound to the exact destination the user approved, including across app updates.
 bool HasEditorCrashUploadConsent(const QSettings& settings, const QString& dsn);
+/// Encode where this process's fatal packet and log breadcrumbs live, with its build identity and a clock anchor.
+/// Startup only; the handler reads the evidence itself from a suspended process.
+void MakeEditorCrashLocator(crash_diagnostics::LocatorBytes& outBytes) noexcept;
 } // namespace ludus::editor

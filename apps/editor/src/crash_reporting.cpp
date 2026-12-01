@@ -3,12 +3,16 @@
 #include "internal/crash_capture.h"
 #include "ludus_editor_crash_config.h"
 
+#include <ludus/foundation/base/fatal_packet.hpp>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/logging/breadcrumb_storage.hpp>
+#include <ludus/foundation/time/time.hpp>
 
 #include <QByteArray>
 #include <QCheckBox>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -131,6 +135,28 @@ bool HasEditorCrashUploadConsent(const QSettings& settings, const QString& dsn)
            settings.value(APPROVED_DSN_KEY).toString() == dsn;
 }
 
+void MakeEditorCrashLocator(crash_diagnostics::LocatorBytes& outBytes) noexcept
+{
+    constexpr foundation::uint64 MICROSECONDS_PER_MILLISECOND = 1000u;
+    const foundation::diagnostics::FatalPacketStorage packet = foundation::diagnostics::GetFatalPacketStorage();
+    const foundation::logging::BreadcrumbStorage breadcrumbs = foundation::logging::GetBreadcrumbStorage();
+    crash_diagnostics::Locator locator;
+    locator.FatalPacketAddress = reinterpret_cast<foundation::uintptr>(packet.Address);
+    locator.FatalPacketSize = packet.Size;
+    locator.BreadcrumbAddress = reinterpret_cast<foundation::uintptr>(breadcrumbs.Address);
+    locator.BreadcrumbSize = breadcrumbs.Size;
+    // Sample both clocks together so breadcrumb monotonic timestamps convert to wall-clock time.
+    locator.StartTicks = foundation::time::NowTicks();
+    const qint64 unixMilliseconds = QDateTime::currentMSecsSinceEpoch();
+    locator.StartUnixMicroseconds =
+        unixMilliseconds > 0 ? static_cast<foundation::uint64>(unixMilliseconds) * MICROSECONDS_PER_MILLISECOND : 0u;
+    locator.IsSourceModified = crash_config::IS_SOURCE_MODIFIED;
+    (void)locator.Component.TryAssign("editor");
+    (void)locator.Revision.TryAssign(crash_config::REVISION);
+    (void)locator.Flavor.TryAssign(crash_config::BUILD_FLAVOR);
+    crash_diagnostics::EncodeLocator(locator, outBytes);
+}
+
 void InitializeEditorCrashReporting() noexcept
 {
     const QSettings settings(SETTINGS_ORGANIZATION, SETTINGS_APPLICATION);
@@ -180,10 +206,13 @@ void InitializeEditorCrashReporting(const QSettings& settings) noexcept
         {QStringLiteral("tags"), tags},
     };
     const QByteArray eventJson = QJsonDocument(event).toJson(QJsonDocument::Compact);
+    crash_diagnostics::LocatorBytes locator{};
+    MakeEditorCrashLocator(locator);
     if (StartCrashCapture(handler.toUtf8().constData(),
                           databasePath.toUtf8().constData(),
                           endpoint.toUtf8().constData(),
                           eventJson.constData(),
+                          locator,
                           canUpload) == false)
     {
         captureProblem = QStringLiteral("The external crash handler could not start. The editor can still be used.");
