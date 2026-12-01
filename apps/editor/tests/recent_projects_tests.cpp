@@ -51,6 +51,27 @@ ToolingPaths NoTooling()
 {
     return {};
 }
+
+/// The Missing group row of the Start Page list, or null when there are no missing projects.
+QListWidgetItem* FindMissingGroup(const QListWidget& list)
+{
+    for (int row = 0; row < list.count(); ++row)
+    {
+        if (list.item(row)->data(RECENT_PROJECT_IS_MISSING_GROUP_ROLE).toBool() == true)
+        {
+            return list.item(row);
+        }
+    }
+    return nullptr;
+}
+
+/// Click the Missing group row, as a person does to open or close it.
+void ClickMissingGroup(QListWidget& inoutList)
+{
+    QListWidgetItem* group = FindMissingGroup(inoutList);
+    REQUIRE(group != nullptr);
+    QTest::mouseClick(inoutList.viewport(), Qt::LeftButton, Qt::NoModifier, inoutList.visualItemRect(group).center());
+}
 } // namespace
 
 TEST_CASE("Editor branding is embedded and decodes without external artwork files", "[editor][brand]")
@@ -266,8 +287,14 @@ TEST_CASE("Missing recent projects report an error and clearing history leaves p
     REQUIRE(list != nullptr);
     REQUIRE(open != nullptr);
     REQUIRE(clear != nullptr);
-    REQUIRE(list->count() == 1);
-    CHECK(list->item(0)->text().contains(QStringLiteral("(missing)")));
+    // The missing project sits under its group row, which starts closed.
+    window.show();
+    REQUIRE(list->count() == 2);
+    CHECK(list->item(1)->isHidden() == true);
+    ClickMissingGroup(*list);
+    REQUIRE(list->item(1)->isHidden() == false);
+    CHECK(list->item(1)->text().contains(QStringLiteral("(missing)")));
+    list->setCurrentRow(1);
     open->click();
     CHECK(controller.State().Document == DocumentState::NoProject);
     CHECK(controller.State().Result.Kind == Outcome::Failed);
@@ -301,14 +328,16 @@ TEST_CASE("A missing recent project is dimmed and can be removed without touchin
     QPushButton* remove = window.findChild<QPushButton*>(QStringLiteral("removeRecentProjectButton"));
     REQUIRE(list != nullptr);
     REQUIRE(remove != nullptr);
-    REQUIRE(list->count() == 2);
-    // The missing project is the most recent, yet it follows the one that can open, in its own section.
+    window.show();
+    // The missing project is the most recent, yet it follows the one that can open, under its own group row.
+    REQUIRE(list->count() == 3);
     const QListWidgetItem* present = list->item(0);
-    const QListWidgetItem* missing = list->item(1);
+    const QListWidgetItem* missing = list->item(2);
+    ClickMissingGroup(*list);
     CHECK(missing->text().contains(QStringLiteral("(missing)")));
     CHECK(missing->foreground().color() == window.palette().color(QPalette::Disabled, QPalette::Text));
     CHECK(present->foreground().style() == Qt::NoBrush);
-    list->setCurrentRow(1);
+    list->setCurrentRow(2);
     REQUIRE(remove->isEnabled() == true);
     remove->click();
     REQUIRE(list->count() == 1);
@@ -320,7 +349,7 @@ TEST_CASE("A missing recent project is dimmed and can be removed without touchin
     CHECK(restored.Entries().first().DescriptorPath == QDir::cleanPath(kept));
 }
 
-TEST_CASE("Recent projects lead with their names and group missing ones under a section that clears at once",
+TEST_CASE("Recent projects lead with their names and group missing ones under one closed row that clears at once",
           "[editor][recent]")
 {
     QTemporaryDir directory;
@@ -340,33 +369,76 @@ TEST_CASE("Recent projects lead with their names and group missing ones under a 
     REQUIRE(QFile::remove(secondGone));
     EditorController controller(NoTooling(), nullptr, history);
     MainWindow window(&controller);
+    window.show();
     QListWidget* list = window.findChild<QListWidget*>(QStringLiteral("recentProjectsList"));
     QPushButton* removeMissing = window.findChild<QPushButton*>(QStringLiteral("removeMissingRecentProjectsButton"));
+    QPushButton* openSelected = window.findChild<QPushButton*>(QStringLiteral("openRecentProjectButton"));
     REQUIRE(list != nullptr);
     REQUIRE(removeMissing != nullptr);
+    REQUIRE(openSelected != nullptr);
     CHECK(qobject_cast<RecentProjectDelegate*>(list->itemDelegate()) != nullptr);
-    REQUIRE(list->count() == 3);
+    REQUIRE(list->count() == 4);
 
-    // The project that opens leads; the missing ones keep their most-recent order after it.
+    // The project that opens leads, then one group row; the missing ones keep their most-recent order below it.
     CHECK(list->item(0)->data(RECENT_PROJECT_NAME_ROLE).toString() == QStringLiteral("Kept"));
     CHECK(list->item(0)->data(RECENT_PROJECT_IS_MISSING_ROLE).toBool() == false);
-    CHECK(list->item(0)->data(RECENT_PROJECT_STARTS_MISSING_SECTION_ROLE).toBool() == false);
-    CHECK(list->item(1)->data(RECENT_PROJECT_NAME_ROLE).toString() == QStringLiteral("Second Gone"));
-    CHECK(list->item(1)->data(RECENT_PROJECT_IS_MISSING_ROLE).toBool() == true);
-    CHECK(list->item(1)->data(RECENT_PROJECT_STARTS_MISSING_SECTION_ROLE).toBool() == true);
-    CHECK(list->item(2)->data(RECENT_PROJECT_NAME_ROLE).toString() == QStringLiteral("First Gone"));
-    CHECK(list->item(2)->data(RECENT_PROJECT_STARTS_MISSING_SECTION_ROLE).toBool() == false);
+    CHECK(list->item(0)->data(RECENT_PROJECT_IS_MISSING_GROUP_ROLE).toBool() == false);
+    QListWidgetItem* group = FindMissingGroup(*list);
+    REQUIRE(group == list->item(1));
+    CHECK(group->text() == GetMissingRecentProjectsGroupLabel(2));
+    CHECK(group->text() == QStringLiteral("Missing (2)"));
+    CHECK(list->item(2)->data(RECENT_PROJECT_NAME_ROLE).toString() == QStringLiteral("Second Gone"));
+    CHECK(list->item(2)->data(RECENT_PROJECT_IS_MISSING_ROLE).toBool() == true);
+    CHECK(list->item(3)->data(RECENT_PROJECT_NAME_ROLE).toString() == QStringLiteral("First Gone"));
 
-    // The heading rides on the first missing row, which is taller by it; the rows keep one line for the name and one
-    // for the path.
+    // The group starts closed: the missing rows are not listed, but the group row and Remove Missing are.
+    CHECK(group->data(RECENT_PROJECT_IS_MISSING_GROUP_OPEN_ROLE).toBool() == false);
+    CHECK(group->toolTip() == GetMissingRecentProjectsGroupToolTip(false));
+    CHECK(list->item(0)->isHidden() == false);
+    CHECK(group->isHidden() == false);
+    CHECK(list->item(2)->isHidden() == true);
+    CHECK(list->item(3)->isHidden() == true);
+    CHECK(removeMissing->isHidden() == false);
+    CHECK(removeMissing->text() == QStringLiteral("Remove Missing (2)"));
+
+    // The group row is a label, not a project: Open Selected and Remove from List ignore it.
+    list->setCurrentItem(group);
+    CHECK(openSelected->isEnabled() == false);
+    CHECK(window.findChild<QPushButton*>(QStringLiteral("removeRecentProjectButton"))->isEnabled() == false);
+    list->setCurrentRow(0);
+    CHECK(openSelected->isEnabled() == true);
+
+    // Rows keep one line for the name and one for the path; the group row is one caption line.
     QStyleOptionViewItem option;
     option.initFrom(list);
     const QSize presentSize = list->itemDelegate()->sizeHint(option, list->model()->index(0, 0));
-    const QSize headingSize = list->itemDelegate()->sizeHint(option, list->model()->index(1, 0));
+    const QSize groupSize = list->itemDelegate()->sizeHint(option, list->model()->index(1, 0));
     const QSize missingSize = list->itemDelegate()->sizeHint(option, list->model()->index(2, 0));
     CHECK(presentSize.height() == missingSize.height());
-    CHECK(headingSize.height() > missingSize.height());
+    CHECK(groupSize.height() < missingSize.height());
     CHECK(presentSize.height() >= QFontMetrics(list->font()).height() * 2);
+
+    // A click opens the group, each missing row keeps its chip, and a second click closes it again.
+    ClickMissingGroup(*list);
+    CHECK(group->data(RECENT_PROJECT_IS_MISSING_GROUP_OPEN_ROLE).toBool() == true);
+    CHECK(group->toolTip() == GetMissingRecentProjectsGroupToolTip(true));
+    CHECK(list->item(2)->isHidden() == false);
+    CHECK(list->item(3)->isHidden() == false);
+    CHECK(list->item(2)->data(RECENT_PROJECT_IS_MISSING_ROLE).toBool() == true);
+    QPixmap openGroup(list->viewport()->size());
+    list->viewport()->render(&openGroup);
+    CHECK(openGroup.isNull() == false);
+    list->setCurrentRow(3);
+    ClickMissingGroup(*list);
+    CHECK(list->item(2)->isHidden() == true);
+    CHECK(list->item(3)->isHidden() == true);
+    // A project that was current when the group closed gives way to the group row, so nothing hidden stays selected.
+    CHECK(list->currentItem() == group);
+    CHECK(openSelected->isEnabled() == false);
+    // Enter opens it from the keyboard.
+    list->setCurrentItem(group);
+    QTest::keyClick(list, Qt::Key_Return);
+    CHECK(list->item(2)->isHidden() == false);
 
     // The File menu keeps the plain most-recent order.
     QMenu* recentMenu = window.findChild<QMenu*>(QStringLiteral("recentProjectsMenu"));
@@ -374,11 +446,13 @@ TEST_CASE("Recent projects lead with their names and group missing ones under a 
     REQUIRE(recentMenu->actions().size() == 3);
     CHECK(recentMenu->actions().first()->data().toString() == QDir::cleanPath(secondGone));
 
+    // Remove Missing forgets them without opening the group first.
+    ClickMissingGroup(*list);
     REQUIRE(removeMissing->isHidden() == false);
-    CHECK(removeMissing->text() == QStringLiteral("Remove Missing (2)"));
     REQUIRE(removeMissing->isEnabled() == true);
     removeMissing->click();
     REQUIRE(list->count() == 1);
+    CHECK(FindMissingGroup(*list) == nullptr);
     CHECK(list->item(0)->data(Qt::UserRole).toString() == QDir::cleanPath(kept));
     CHECK(removeMissing->isHidden() == true);
     CHECK(QFile::exists(kept));

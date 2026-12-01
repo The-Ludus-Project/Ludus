@@ -3567,7 +3567,11 @@ Status RenderGraph::pollPreparation() noexcept
                      state.Programs.NativeRayStages.Artifact.HasNativeRayStages == true
                          ? &state.Programs.NativeRayStages
                          : nullptr,
-                     state.Programs.RecordReaderMask != 0 ? &state.Programs.RecordReadCompute : nullptr});
+                     state.Programs.RecordReaderMask != 0 ? &state.Programs.RecordReadCompute : nullptr,
+                     {state.Programs.ProgramComputeArtifacts.GetData(),
+                      state.Programs.ProgramComputeArtifacts.GetSize()},
+                     state.Programs.ProgramComputeMask,
+                     state.Programs.RecordReaderMask});
                 if (IsAccepted(status) == false)
                 {
                     return status;

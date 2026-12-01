@@ -13,7 +13,7 @@ float3 ResampleTemporal(SceneContext scene, RayLaunch launch, inout RayQueryCont
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
-    const uint pixel = GetPixelIndex(launch);
+    const uint pixel = GetRayLaunchPixelIndex(launch);
     SampleRecord initial = LoadSampleRecord(pixel);
     Reservoir result = MakeEmptyReservoir(scene, launch);
     if (initial.SampleIndex != launch.SampleIndex || initial.HasFailed == true)

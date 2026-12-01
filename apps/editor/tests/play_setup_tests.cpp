@@ -6,12 +6,14 @@
 #include "internal/play_setup_dialog.h"
 #include "internal/play_start.h"
 #include "internal/playable_world.h"
+#include "internal/render_preview.h"
 #include "internal/world_document.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/identity/uuid.hpp>
+#include <ludus/foundation/math/geometry.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/platform/entropy.h>
 
@@ -22,15 +24,18 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 namespace ludus::editor::tests
@@ -126,6 +131,222 @@ void OnNextModal(bool& outIsSeen, Check check)
         }
     });
 }
+
+#if defined(Q_OS_MACOS)
+/// The bound only decides when a hung project open, save or Play job fails.
+constexpr int SESSION_WAIT_MILLISECONDS = 30'000;
+/// The standing eye of a player whose 1.75 m box rests on the floor at y = 0.
+constexpr foundation::float64 STANDING_EYE_METRES = 1.6;
+/// The Static Collider floor scales the 1 m Plane to this width and depth.
+constexpr foundation::float64 FLOOR_SIZE_METRES = 10;
+/// The two spawns and the place the first one moves to, all on the floor.
+constexpr foundation::math::Vector3d FIRST_EYE_WORLD{-2, STANDING_EYE_METRES, 0};
+constexpr foundation::math::Vector3d SECOND_EYE_WORLD{2, STANDING_EYE_METRES, 0};
+constexpr foundation::math::Vector3d MOVED_FIRST_EYE_WORLD{0, STANDING_EYE_METRES, -3};
+/// The exit code the fixture player reports when it fails.
+constexpr int FAILED_PLAYER_EXIT_CODE = 7;
+
+void WriteProjectDescriptor(const QString& path)
+{
+    WriteFile(path,
+              "{\n  \"version\": 1,\n  \"name\": \"demo\",\n  \"provider\": \"cmake\",\n  \"source_dir\": \".\",\n"
+              "  \"preset\": \"linux-clang-debug\",\n  \"target\": \"app\",\n"
+              "  \"run\": {\n    \"cwd\": \".\",\n    \"args\": []\n  }\n}\n");
+}
+
+/// Set an entity's Transform position and its horizontal (X and Z) scale, keeping its vertical scale, other
+/// components and name. The fixture's floor is a flat Plane, so only its width and depth need scaling.
+void PlaceEntity(WorldDocument& inoutWorld,
+                 const QString& entity,
+                 const foundation::math::Vector3d& positionWorld,
+                 foundation::float64 horizontalScale)
+{
+    const QJsonObject record = inoutWorld.Entity(entity);
+    QJsonObject components = record.value(QStringLiteral("components")).toObject();
+    QJsonObject transform = components.value(QStringLiteral("transform")).toObject();
+    transform.insert(QStringLiteral("x"), positionWorld.X);
+    transform.insert(QStringLiteral("y"), positionWorld.Y);
+    transform.insert(QStringLiteral("z"), positionWorld.Z);
+    transform.insert(QStringLiteral("sx"), horizontalScale);
+    transform.insert(QStringLiteral("sz"), horizontalScale);
+    components.insert(QStringLiteral("transform"), transform);
+    QString error;
+    REQUIRE(inoutWorld.Edit(entity, components, record.value(QStringLiteral("name")).toString(), error) == true);
+}
+
+/// The entity keys of a playable room: a Static Collider floor and two First Person Players standing on it.
+struct PlayableRoom
+{
+    QString Floor;
+    QString FirstSpawn;
+    QString SecondSpawn;
+};
+
+PlayableRoom WritePlayableRoom(const QString& root, const QString& relative)
+{
+    QByteArray schema;
+    QString error;
+    WorldDocument world;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    const foundation::identity::EntropySource entropy = platform::GetSystemEntropySource();
+    PlayableRoom room;
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Plane"), room.Floor, error) == true);
+    PlaceEntity(world, room.Floor, {}, FLOOR_SIZE_METRES);
+    REQUIRE(world.Attach(room.Floor, error, GetStaticColliderComponentId()) == true);
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("First Person Player"), room.FirstSpawn, error) == true);
+    PlaceEntity(world, room.FirstSpawn, FIRST_EYE_WORLD, 1);
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("First Person Player"), room.SecondSpawn, error) == true);
+    PlaceEntity(world, room.SecondSpawn, SECOND_EYE_WORLD, 1);
+    const QString path = QDir(root).filePath(relative);
+    REQUIRE(QDir().mkpath(QFileInfo(path).absolutePath()) == true);
+    WriteFile(path, world.Encode());
+    return room;
+}
+
+/// A tool adapter that answers every job at once except play_world. For play_world it records the request and the
+/// saved World the player would start, reports the player running, and waits for Stop. With a `fail` file beside
+/// it, the player fails instead with the exit code the file holds, as a crashed or refused player does.
+ToolingPaths WritePlayAdapter(const QString& directory)
+{
+    const QString adapter = QDir(directory).filePath(QStringLiteral("play_adapter.py"));
+    WriteFile(adapter, QByteArrayLiteral(R"py(import json, os, sys
+from pathlib import Path
+here = Path(__file__).resolve().parent
+request = {}
+def send(kind, **fields):
+    fields.update(protocol=1, type=kind)
+    if kind != 'ready': fields['job'] = request['job']
+    print(json.dumps(fields), flush=True)
+def finish(outcome, stage, code, message, exit_code):
+    send('result', outcome=outcome, stage=stage, code=code, message=message, cleanup_confirmed=True,
+         exit_code=exit_code, signal=None)
+send('ready')
+request = json.loads(sys.stdin.readline())
+if request['operation'] != 'play_world':
+    finish('success', 'configuring', 'Ok', 'fixture ready', None)
+    sys.exit(0)
+project = Path(request['project']).parent
+saved = (project / request['world']).read_text()
+with (here / 'launches.jsonl').open('a') as log:
+    log.write(json.dumps(dict(world=request['world'], spawn=request['spawn'], saved=saved)) + '\n')
+for stage in ('configuring', 'launching', 'running'):
+    send('phase', stage=stage)
+send('runtime_started', pid=os.getpid(), executable='/fixture/ludus_first_person_player', cwd=str(project),
+     args=['world.luplay', request['spawn']])
+if (here / 'fail').exists():
+    finish('failed', 'running', 'RuntimeFailed', 'The first-person player could not continue.',
+           int((here / 'fail').read_text()))
+    sys.exit(0)
+for line in sys.stdin:
+    if json.loads(line).get('type') == 'cancel': break
+finish('cancelled', 'stopping', 'Cancelled', 'runtime stopped', 0)
+)py"));
+    ToolingPaths tooling;
+    tooling.PythonPath = QStringLiteral(LUDUS_TEST_PYTHON);
+    tooling.AdapterPath = adapter;
+    tooling.ToolingRoot = directory;
+    // The fixture adapter starts no player, but Play checks that one is installed before it asks for the job.
+    tooling.BuiltInPlayerPath = QDir(directory).filePath(QStringLiteral("ludus_first_person_player"));
+    WriteFile(tooling.BuiltInPlayerPath, QByteArrayLiteral("#!/bin/sh\nexit 1\n"));
+    REQUIRE(QFile::setPermissions(tooling.BuiltInPlayerPath,
+                                  QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner) == true);
+    return tooling;
+}
+
+/// One play_world request the fixture adapter received, with the spawn position of the World it saw on disk.
+struct RecordedLaunch
+{
+    QString World;
+    QString Spawn;
+    foundation::math::Vector3d SpawnEyeWorld;
+};
+
+QList<RecordedLaunch> ReadLaunches(const QString& directory)
+{
+    QList<RecordedLaunch> launches;
+    QFile file(QDir(directory).filePath(QStringLiteral("launches.jsonl")));
+    if (file.open(QIODevice::ReadOnly) == false)
+    {
+        return launches;
+    }
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    for (const QByteArray& line : file.readAll().split('\n'))
+    {
+        if (line.isEmpty() == true)
+        {
+            continue;
+        }
+        const QJsonObject record = QJsonDocument::fromJson(line).object();
+        WorldDocument saved;
+        REQUIRE(saved.LoadSchema(schema, error) == true);
+        REQUIRE(saved.Load(record.value(QStringLiteral("saved")).toString().toUtf8(), error) == true);
+        const QString spawn = record.value(QStringLiteral("spawn")).toString();
+        const QJsonObject transform = saved.Entity(spawn)
+                                          .value(QStringLiteral("components"))
+                                          .toObject()
+                                          .value(QStringLiteral("transform"))
+                                          .toObject();
+        launches.append(
+        {
+            .World = record.value(QStringLiteral("world")).toString(),
+            .Spawn = spawn,
+            .SpawnEyeWorld = {transform.value(QStringLiteral("x")).toDouble(),
+                              transform.value(QStringLiteral("y")).toDouble(),
+                              transform.value(QStringLiteral("z")).toDouble()},
+        });
+    }
+    return launches;
+}
+
+/// Wait until the opened project's setup check has answered and Play is available.
+bool AwaitProjectReady(const EditorController& controller, const QAction& play)
+{
+    return QTest::qWaitFor(
+        [&controller, &play] {
+            return play.isEnabled() == true && controller.State().OperationPhase == Phase::Idle &&
+                   controller.State().Result.Kind != Outcome::None;
+        },
+        SESSION_WAIT_MILLISECONDS);
+}
+
+QAction* FindStopAction(const MainWindow& window)
+{
+    for (QAction* action : window.findChildren<QAction*>())
+    {
+        if (action->text() == QStringLiteral("&Stop"))
+        {
+            return action;
+        }
+    }
+    return nullptr;
+}
+
+/// Click the button named text on the next message box named objectName; outIsSeen says whether it appeared.
+void ClickOnNextMessageBox(bool& outIsSeen, const QString& objectName, const QString& text)
+{
+    QTimer::singleShot(0, qApp, [&outIsSeen, objectName, text]() {
+        QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        outIsSeen = boxOrNull != nullptr && boxOrNull->objectName() == objectName;
+        if (boxOrNull == nullptr)
+        {
+            return;
+        }
+        for (QAbstractButton* button : boxOrNull->buttons())
+        {
+            if (button->text() == text)
+            {
+                button->click();
+                return;
+            }
+        }
+        boxOrNull->reject();
+    });
+}
+#endif
 } // namespace
 
 TEST_CASE("The Play start file round-trips in its documented form", "[editor][play][play-start]")
@@ -502,6 +723,197 @@ TEST_CASE("Play without a custom game sets up the saved start, and Play opens it
                                       .toObject();
     CHECK(transform.value(QStringLiteral("x")).toDouble() == MOVED_EYE_WORLD.X);
     CHECK(transform.value(QStringLiteral("z")).toDouble() == MOVED_EYE_WORLD.Z);
+    world->StopPreview();
+#endif
+}
+
+TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports a failed player and survives a reopen",
+          "[editor][play][play-session]")
+{
+#if !defined(Q_OS_MACOS)
+    SKIP("The built-in first-person player runs on macOS.");
+#else
+    QTemporaryDir dir;
+    QTemporaryDir tools;
+    REQUIRE(dir.isValid() == true);
+    REQUIRE(tools.isValid() == true);
+    // The workspace opens Worlds by canonical path; macOS temporary folders sit behind the /var link.
+    const QString root = QFileInfo(dir.path()).canonicalFilePath();
+    const QString descriptor = QDir(root).filePath(QStringLiteral("ludus.project.json"));
+    const QString worldPath = QDir(root).filePath(ROOM_WORLD);
+    WriteProjectDescriptor(descriptor);
+    const PlayableRoom room = WritePlayableRoom(root, ROOM_WORLD);
+    QString error;
+    REQUIRE(WritePlayStartSettings(root, MakeSettings(ROOM_WORLD, room.FirstSpawn), error) == true);
+    const ToolingPaths tooling = WritePlayAdapter(tools.path());
+    const QString recent = tools.filePath(QStringLiteral("recent.json"));
+    const QString layout = tools.filePath(QStringLiteral("workspace.json"));
+
+    {
+        EditorController controller(tooling, nullptr, recent);
+        MainWindow window(&controller, nullptr, layout);
+        controller.OpenProject(descriptor);
+        QAction* play = window.findChild<QAction*>(QStringLiteral("play.start"));
+        QAction* settings = window.findChild<QAction*>(QStringLiteral("play.settings"));
+        QAction* stop = FindStopAction(window);
+        WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+        QLabel* status = window.findChild<QLabel*>(QStringLiteral("workspaceStatus"));
+        REQUIRE(play != nullptr);
+        REQUIRE(settings != nullptr);
+        REQUIRE(stop != nullptr);
+        REQUIRE(world != nullptr);
+        REQUIRE(status != nullptr);
+        REQUIRE(AwaitProjectReady(controller, *play) == true);
+        // A game in its own window takes no viewport device, so the case needs no GPU display.
+        const PlayMode previousMode = world->GetPlayMode();
+        world->SetPlayMode(PlayMode::SeparateWindow);
+        const QScopeGuard restoreMode([world, previousMode]() { world->SetPlayMode(previousMode); });
+        REQUIRE(world->Open(worldPath) == true);
+
+        // A session that never reaches the phase reports what the window said instead. An ended session also
+        // waits for Play: the job stays active until its adapter process exits, just after its result arrives.
+        const auto awaitPhase = [&controller, status, play](Phase phase) {
+            const bool isReached = QTest::qWaitFor(
+                [&controller, phase, play] {
+                    return controller.State().OperationPhase == phase &&
+                           (phase != Phase::Idle || play->isEnabled() == true);
+                },
+                SESSION_WAIT_MILLISECONDS);
+            UNSCOPED_INFO("Status: " << status->text().toStdString()
+                                     << "\nLast result: " << controller.State().Result.Message.toStdString());
+            return isReached;
+        };
+        // Select something other than the spawn and move the editor camera off its default, as an author would.
+        REQUIRE(world->SelectEntity(room.Floor) == true);
+        RenderPreview& preview = world->GetRenderPreview();
+        constexpr foundation::float32 FRAMED_HALF_METRES = 1;
+        REQUIRE(preview.FrameBounds(
+        {
+            .Min = {-FRAMED_HALF_METRES, 0, -FRAMED_HALF_METRES},
+            .Max = {FRAMED_HALF_METRES, FRAMED_HALF_METRES, FRAMED_HALF_METRES},
+        }) == true);
+        const gameplay::camera::CameraPose editorPose = preview.GetVisibleCameraSample().Pose;
+        // Play pauses a running World viewport for a game in its own window; Stop resumes it.
+        REQUIRE(QTest::qWaitFor([world] { return world->PreviewRunning(); }, SESSION_WAIT_MILLISECONDS) == true);
+        const QByteArray savedBytes = [&worldPath]() {
+            QFile file(worldPath);
+            REQUIRE(file.open(QIODevice::ReadOnly) == true);
+            return file.readAll();
+        }();
+        // After a session ends, the World viewport shows the editor's view again and Play is available.
+        const auto checkEditorViewRestored = [&](const char* step) {
+            INFO(step);
+            CHECK(QTest::qWaitFor([world] { return world->PreviewRunning(); }, SESSION_WAIT_MILLISECONDS) == true);
+            CHECK(world->GetRenderPreview().GetVisibleCameraSample().Pose == editorPose);
+            CHECK(play->isEnabled() == true);
+        };
+
+        // Play starts the saved spawn, not the selection; Stop returns the editor camera and selection.
+        play->trigger();
+        REQUIRE(awaitPhase(Phase::Running) == true);
+        CHECK(world->GetSelectedEntity() == room.Floor);
+        stop->trigger();
+        REQUIRE(awaitPhase(Phase::Idle) == true);
+        CHECK(controller.State().Result.Kind == Outcome::Cancelled);
+        CHECK(world->GetSelectedEntity() == room.Floor);
+        checkEditorViewRestored("after the first Stop");
+        QList<RecordedLaunch> launches = ReadLaunches(tools.path());
+        REQUIRE(launches.size() == 1);
+        CHECK(launches.back().World == ROOM_WORLD);
+        CHECK(launches.back().Spawn == room.FirstSpawn);
+        CHECK(launches.back().SpawnEyeWorld == FIRST_EYE_WORLD);
+
+        // Moving the spawn and playing again saves the World first; the game starts from the new place.
+        REQUIRE(world->MovePlayerSpawn(room.FirstSpawn, MOVED_FIRST_EYE_WORLD) == true);
+        REQUIRE(world->SelectEntity(room.Floor) == true);
+        bool isSaveOffered = false;
+        ClickOnNextMessageBox(isSaveOffered, QStringLiteral("playSaveWorld"), QStringLiteral("Save and Play"));
+        play->trigger();
+        CHECK(isSaveOffered == true);
+        REQUIRE(awaitPhase(Phase::Running) == true);
+        CHECK(world->Dirty() == false);
+        stop->trigger();
+        REQUIRE(awaitPhase(Phase::Idle) == true);
+        CHECK(world->GetSelectedEntity() == room.Floor);
+        checkEditorViewRestored("after Save and Play");
+        launches = ReadLaunches(tools.path());
+        REQUIRE(launches.size() == 2);
+        CHECK(launches.back().Spawn == room.FirstSpawn);
+        CHECK(launches.back().SpawnEyeWorld == MOVED_FIRST_EYE_WORLD);
+
+        // Play Settings chooses the second spawn; the next Play starts there.
+        bool isSeen = false;
+        OnNextModal(isSeen, [&room](PlaySetupDialog& inoutDialog) {
+            QComboBox* spawn = inoutDialog.findChild<QComboBox*>(QStringLiteral("playSetupSpawn"));
+            spawn->setCurrentIndex(spawn->findData(room.SecondSpawn));
+            inoutDialog.findChild<QPushButton*>(QStringLiteral("playSetupAccept"))->click();
+        });
+        settings->trigger();
+        REQUIRE(isSeen == true);
+        play->trigger();
+        REQUIRE(awaitPhase(Phase::Running) == true);
+        stop->trigger();
+        REQUIRE(awaitPhase(Phase::Idle) == true);
+        launches = ReadLaunches(tools.path());
+        REQUIRE(launches.size() == 3);
+        CHECK(launches.back().Spawn == room.SecondSpawn);
+        CHECK(launches.back().SpawnEyeWorld == SECOND_EYE_WORLD);
+
+        // A player that fails ends the session with its reason, leaves the World as saved and can play again.
+        // Play starts again at once, while the viewport is still resuming from the last session; the viewport
+        // still resumes once this session ends.
+        QFile savedWorld(worldPath);
+        REQUIRE(savedWorld.open(QIODevice::ReadOnly) == true);
+        const QByteArray beforeFailure = savedWorld.readAll();
+        savedWorld.close();
+        CHECK(beforeFailure != savedBytes);
+        WriteFile(tools.filePath(QStringLiteral("fail")), QByteArray::number(FAILED_PLAYER_EXIT_CODE));
+        play->trigger();
+        REQUIRE(QTest::qWaitFor([&] { return ReadLaunches(tools.path()).size() == 4; }, SESSION_WAIT_MILLISECONDS) ==
+                true);
+        REQUIRE(awaitPhase(Phase::Idle) == true);
+        CHECK(controller.State().Result.Kind == Outcome::Failed);
+        CHECK(controller.State().Result.Code == ResultCode::RuntimeFailed);
+        CHECK(controller.State().Result.ExitCode == FAILED_PLAYER_EXIT_CODE);
+        CHECK(status->toolTip().contains(QStringLiteral("The first-person player could not continue.")) == true);
+        CHECK(world->Dirty() == false);
+        CHECK(world->GetSelectedEntity() == room.Floor);
+        checkEditorViewRestored("after the player failed");
+        REQUIRE(savedWorld.open(QIODevice::ReadOnly) == true);
+        CHECK(savedWorld.readAll() == beforeFailure);
+        savedWorld.close();
+        REQUIRE(QFile::remove(tools.filePath(QStringLiteral("fail"))) == true);
+        world->StopPreview();
+    }
+
+    // Reopening the project keeps the Play choice: Play opens the Starting World and starts the second spawn.
+    EditorController controller(tooling, nullptr, recent);
+    MainWindow window(&controller, nullptr, layout);
+    controller.OpenProject(descriptor);
+    QAction* play = window.findChild<QAction*>(QStringLiteral("play.start"));
+    QAction* stop = FindStopAction(window);
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    REQUIRE(play != nullptr);
+    REQUIRE(stop != nullptr);
+    REQUIRE(world != nullptr);
+    REQUIRE(AwaitProjectReady(controller, *play) == true);
+    const PlayMode previousMode = world->GetPlayMode();
+    world->SetPlayMode(PlayMode::SeparateWindow);
+    const QScopeGuard restoreMode([world, previousMode]() { world->SetPlayMode(previousMode); });
+    bool isSeen = false;
+    OnNextModal(isSeen, [](PlaySetupDialog& /*inoutDialog*/) {});
+    play->trigger();
+    CHECK(isSeen == false);
+    REQUIRE(QTest::qWaitFor([&controller] { return controller.State().OperationPhase == Phase::Running; },
+                            SESSION_WAIT_MILLISECONDS) == true);
+    CHECK(world->Path() == worldPath);
+    stop->trigger();
+    REQUIRE(QTest::qWaitFor([&controller] { return controller.State().OperationPhase == Phase::Idle; },
+                            SESSION_WAIT_MILLISECONDS) == true);
+    const QList<RecordedLaunch> launches = ReadLaunches(tools.path());
+    REQUIRE(launches.size() == 5);
+    CHECK(launches.back().Spawn == room.SecondSpawn);
+    CHECK(launches.back().SpawnEyeWorld == SECOND_EYE_WORLD);
     world->StopPreview();
 #endif
 }

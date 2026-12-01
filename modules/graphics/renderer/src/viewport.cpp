@@ -289,6 +289,10 @@ Status RasterViewport::Update(Snapshot snapshot, const ViewDescription& view, Vi
     report = candidateReport;
     return status;
 }
+bool RasterViewport::HasPendingView() const noexcept
+{
+    return mState.Get() != nullptr && mState->HasPendingView == true;
+}
 Status RasterViewport::Render(rhi::SurfaceHandle surface, rhi::SubmissionToken& completion) noexcept
 {
     if (completion.IsNull() == false)

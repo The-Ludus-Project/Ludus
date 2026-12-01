@@ -582,7 +582,11 @@ Status AppendGpuGraph(rhi::DeviceHandle device,
     }
     const uint32 dispatchWidth = isBufferDispatch == true ? GetSceneWorkRowWidth(job.WorkItemCount) : job.Width;
     const uint32 dispatchRows = isBufferDispatch == true ? GetSceneWorkRowCount(job.WorkItemCount) : rows;
-    const rhi::ComputePipelineHandle pipeline = job.IsRecordReadCompute == true      ? state.RecordReadComputePipeline
+    const bool hasProgramKernel = job.HasNativeRayInvocation == false &&
+                                  job.RayProgram < content::render_graph_format::MAX_RAY_PROGRAMS &&
+                                  (state.ProgramComputeMask & (uint32{1} << job.RayProgram)) != 0;
+    const rhi::ComputePipelineHandle pipeline = hasProgramKernel == true ? state.ProgramComputePipelines[job.RayProgram]
+                                                : job.IsRecordReadCompute == true    ? state.RecordReadComputePipeline
                                                 : job.HasNativeRayInvocation == true ? state.NativeRayPipeline
                                                                                      : state.ComputePipeline;
     const rhi::ComputeDispatch dispatch{pipeline,

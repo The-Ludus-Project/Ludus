@@ -4,7 +4,9 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <ludus/content/content.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/foundation/time/timers.hpp>
@@ -26,6 +28,7 @@ namespace
 {
 using namespace ludus::foundation;
 namespace rhi = ludus::graphics::rhi;
+namespace content = ludus::content;
 
 constexpr uint32 WIDTH = 96;
 constexpr uint32 HEIGHT = 64;
@@ -37,6 +40,7 @@ constexpr uint64 POLL_MILLISECONDS = 10;
 /// Exit status when the process must be relaunched with MTL_CAPTURE_ENABLED=1.
 constexpr int RESTART_REQUIRED_EXIT = 3;
 constexpr int EXPECTED_ARGUMENT_COUNT = 2;
+constexpr int CAPTURE_ARGUMENT_COUNT = 3;
 constexpr std::string_view TEXTURE_NAME = "Fixture/OffscreenColor";
 constexpr std::string_view TARGET_NAME = "metal_capture fixture";
 constexpr std::string_view VIEW_SCOPE = "Fixture/View";
@@ -60,6 +64,23 @@ void WriteLine(std::string_view key, std::string_view value) noexcept
     std::fputc('=', stdout);
     std::fwrite(value.data(), 1, value.size(), stdout);
     std::fputc('\n', stdout);
+}
+
+void WriteShaderDigest(std::string_view key, std::string_view source) noexcept
+{
+    constexpr usize HEX_DIGITS_PER_BYTE = 2;
+    constexpr uint8 NIBBLE_SHIFT = 4;
+    constexpr uint8 NIBBLE_MASK = 0x0F;
+    constexpr std::string_view HEX = "0123456789abcdef";
+    const content::Digest digest = content::Hash({reinterpret_cast<const uint8*>(source.data()), source.size()});
+    StaticArray<char, sizeof(digest.Data) * HEX_DIGITS_PER_BYTE> text{};
+    usize index = 0;
+    for (const uint8 byte : digest.Data)
+    {
+        text[index++] = HEX[byte >> NIBBLE_SHIFT];
+        text[index++] = HEX[byte & NIBBLE_MASK];
+    }
+    WriteLine(key, {text.GetData(), text.GetSize()});
 }
 [[nodiscard]] std::string_view GetErrorName(rhi::GraphicsCaptureError error) noexcept
 {
@@ -250,24 +271,42 @@ CaptureFrame(Fixture& inoutFixture, BorrowedView<const char> destination, bool i
     WriteLine("toolVersion", report.ToolVersion.GetData());
     WriteLine("shaderSource", report.ShaderSource.GetData());
     WriteLine("diagnostic", report.Diagnostic.GetData());
+    if (isComplete == true && isRasterFrame == false)
+    {
+        WriteShaderDigest("vertexSha256", ludus::shaders::diagnostic::Vertex().Msl);
+        WriteShaderDigest("fragmentSha256", ludus::shaders::diagnostic::Fragment().Msl);
+        WriteLine("authoredSha256", LUDUS_CAPTURE_AUTHORED_SHA256);
+    }
     return isComplete == true;
 }
 } // namespace
 
 int main(int argumentCount, char** arguments)
 {
-    if (argumentCount != EXPECTED_ARGUMENT_COUNT)
+    const bool shouldCaptureOne =
+        argumentCount == CAPTURE_ARGUMENT_COUNT && std::string_view(arguments[1]) == "--capture-next-frame";
+    if (argumentCount != EXPECTED_ARGUMENT_COUNT && shouldCaptureOne == false)
     {
-        WriteLine("usage", "ludus_metal_capture_consumer <existing-empty-directory>");
+        WriteLine("usage",
+                  "ludus_metal_capture_consumer [--capture-next-frame] <existing-empty-directory | --no-capture>");
         return 1;
     }
-    const BorrowedView<const char> destination(arguments[1], std::strlen(arguments[1]));
+    const char* destinationText = arguments[argumentCount - 1];
+    const BorrowedView<const char> destination(destinationText, std::strlen(destinationText));
     Fixture fixture;
     if (fixture.Create() == false)
     {
         WriteLine("result", "device or resource creation failed");
         fixture.Destroy();
         return 1;
+    }
+    if (std::string_view(arguments[1]) == "--no-capture")
+    {
+        const bool isRendered = fixture.RenderFrame(false) == true && fixture.SkipFrame() == true &&
+                                fixture.RenderFrame(false) == true && fixture.SkipFrame() == true &&
+                                fixture.RenderFrame(true) == true && fixture.RenderFrame(true) == true;
+        fixture.Destroy();
+        return isRendered == true ? 0 : 1;
     }
     rhi::GraphicsCaptureCapabilities capabilities;
     if (rhi::GetGraphicsCaptureCapabilities(fixture.GetDevice(), capabilities) != rhi::GraphicsCaptureError::None)
@@ -286,7 +325,8 @@ int main(int argumentCount, char** arguments)
     // The first frame is drawn before any request, so it is never part of a capture. The first
     // capture holds the shader frame and the second the raster frame.
     bool isCaptured = capabilities.CanCaptureFrame == true && fixture.RenderFrame(false) == true;
-    for (uint32 i = 0; i < CAPTURE_COUNT && isCaptured == true; ++i)
+    const uint32 captureCount = shouldCaptureOne == true ? 1 : CAPTURE_COUNT;
+    for (uint32 i = 0; i < captureCount && isCaptured == true; ++i)
     {
         isCaptured = CaptureFrame(fixture, destination, i != 0);
     }

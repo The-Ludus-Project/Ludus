@@ -67,14 +67,12 @@ gate across required devices. Avoid treating a triangle as full engine support.
 
 ## M0: establish contracts before platform branches diverge
 
-- [ ] Record real device/OS identities and available graphics capabilities;
-  select minimum deployment OS/API levels after probes, not from device names.
-  The [device inventory probe](#acceptance-probes) defines what to record.
-- [ ] Pin mobile toolchain/dependency versions and qualify C++23 support.
-  The upstream LLVM 23 rule ([ADR 0025](../decisions/0025-llvm-toolchain-pin.md))
-  must not silently become AppleClang/NDK support. The
-  [toolchain policy proposal](#toolchain-policy-proposal) awaits probe evidence;
-  reference LLVM 23 format/tidy checks and existing native/browser gates remain.
+- [x] Record device and OS identities, available graphics capabilities and the
+  compile targets exercised by the [acceptance probes](#acceptance-probes).
+- [x] Pin the M0 toolchains and qualify C++23 support. The
+  [toolchain policy](#toolchain-policy-proposal) applies the upstream LLVM 23
+  rule ([ADR 0025](../decisions/0025-llvm-toolchain-pin.md)) to both tracks.
+  Reference LLVM 23 format/tidy checks and existing native/browser gates remain.
 - [x] Separate macOS host cookers/shader tools from target libraries; never run
   an ARM64 mobile executable as a build-time tool. Conan profiles, imported
   libraries, Objective-C++ flags and licenses are audited in the
@@ -90,39 +88,39 @@ gate across required devices. Avoid treating a triangle as full engine support.
 - [x] Agree frame scheduling, monotonic clock behavior and resume delta policy.
   Suspension must not produce a giant simulation step or busy render loop:
   [frame scheduling and time](../architecture/mobile-application-lifecycle.md#frame-scheduling-and-time).
-- [ ] Create independently selectable configure/build/test profiles for Apple
+- [x] Create independently selectable configure/build/test profiles for Apple
   devices and Android ARM64. Test execution needs a device runner and must never
   accidentally execute target binaries on the Mac. Simulator/emulator profiles
-  are optional and independently named/qualified. The
-  [target profiles](#target-profiles) fix names and rules; presets come with the probes.
+  are optional and independently named and qualified. The
+  [target profiles](#target-profiles) define the presets that build the M0 probes.
 
-Exit: both SDK probes compile/link on their real target toolchains; proposed
-toolchain policy, contracts and checklist rows have owners and concrete blockers.
+Exit: both SDK probes compile and link, development signing and required-device
+inventory are recorded, and the toolchain policy and contracts have owners.
 
 ## M0 record
 
 Audited `develop` at `b6c7a6d8c` on 2026-11-19 for
 [#1229](https://github.com/The-Ludus-Project/Ludus/issues/1229). The contracts
-are frozen in their owners; the probes, presets and the toolchain decision are
-still open, and so is the M0 exit gate.
+are frozen in their owners. The [milestone tracker](#milestone-tracker) records
+the device, signing and toolchain results.
 
 ### Target profiles
 
 | Profile | Target triple | SDK / sysroot | Compiler and linker | Test runner | Status |
 | --- | --- | --- | --- | --- | --- |
-| iOS device (required) | `arm64-apple-ios<minimum>` | Xcode `iphoneos` SDK | Pinned Clang 23 and Xcode `ld` (proposed) | Physical device through `devicectl` | proposed |
-| iOS Simulator (optional) | `arm64-apple-ios<minimum>-simulator` | Xcode `iphonesimulator` SDK | Same as device | Simulator | proposed; never replaces device evidence |
-| Android device (required) | `aarch64-linux-android<api>` | NDK sysroot | Pinned Clang/LLD 23 (proposed) | Physical device through `adb` | proposed |
-| Android emulator (optional) | `aarch64-linux-android<api>` | NDK sysroot | Same as device | ARM64 emulator image, also the 16 KB page-size check | proposed |
+| iOS device (required) | `arm64-apple-ios17.0` | Xcode `iphoneos` SDK | Upstream Clang 23 and Xcode `ld` | Physical device through `devicectl` | M0 compile, link, signing and inventory passed |
+| iOS Simulator (optional) | `arm64-apple-ios17.0-simulator` | Xcode `iphonesimulator` SDK | Same as device | Simulator | M0 compile and link passed |
+| Android device (required) | `aarch64-linux-android29` | NDK sysroot | Upstream Clang and LLD 23 | Physical device through `adb` | M0 compile, link, signing and USB test passed |
+| Android emulator (optional) | `aarch64-linux-android29` | NDK sysroot | Same as device | ARM64 emulator image | 16 KiB runtime check pending for M5 |
 
 - **Preset names** follow `<platform>-clang-<flavor>`: `ios-clang-debug`,
   `ios-clang-development`, `ios-clang-release`, `ios-simulator-clang-development`,
   `android-clang-debug`, `android-clang-development`, `android-clang-release`
   and `android-emulator-clang-development`. Each has its own configure, build
   and test preset and its own build tree.
-- **Minimum OS/API.** Choose the lowest version that the pinned SDK supports,
-  every required device runs, and that provides each API the contracts use,
-  with probe evidence. Device names do not decide it. Record the choice here.
+- **Minimum deployment targets for the probes.** Use iOS 17.0 and Android API
+  29, which passed compile and link with the pinned toolchains. M1 checks the
+  APIs required by each boot path, and M5 qualifies runtime support floors.
 - **Host tools.** Shader compilers, cookers and packaging tools are built and
   run from a separate macOS host tree and reached through an explicit host-tools
   prefix. Target trees never build or run them.
@@ -135,9 +133,9 @@ still open, and so is the M0 exit gate.
   generator. On Android, Gradle packages the prebuilt `.so` files and the Java
   shell as `jniLibs`, so AGP's NDK toolchain never compiles engine code.
 
-### Toolchain policy proposal
+### Toolchain policy {#toolchain-policy-proposal}
 
-**Recommended (option A): one LLVM major.** Compile every target C, C++ and
+**Adopted policy (option A): one LLVM major.** Compile every target C, C++ and
 Objective-C++ source with the pinned upstream Clang 23 against the vendor
 sysroot: `-target` with `-isysroot` from Xcode for Apple, and `--target` with
 `--sysroot` from the NDK for Android. Link Android with LLD 23 and Apple with
@@ -152,15 +150,10 @@ Xcode's `ld`, as macOS builds already do. Reasons:
 - Warning, exception (`-fno-exceptions`) and tidy behavior stay identical to
   the qualified desktop builds.
 
-Risks the probes must settle:
-
-- The NDK's libc++ headers match the NDK's own Clang, not Clang 23. Building
-  Ludus TUs that use C++23 language features and the ADR 0003 allowlist
-  against those headers must succeed warning-clean.
-- Upstream Clang must accept the current iOS SDK headers, including Objective-C
-  module maps, and Xcode's linker must accept its objects.
-- Sanitizer runtimes for the mobile targets come from the vendor toolchains,
-  not from Homebrew LLVM. Their availability is an M5 finding.
+The M0 probes compiled warning-clean with upstream Clang 23.1.3 against the
+NDK libc++ headers and the Xcode SDKs, including the ARC UIKit translation
+unit. Upstream LLD and Xcode `ld` linked the respective outputs. Mobile vendor
+sanitizer runtime availability remains an M5 check.
 
 **Fallback (option B), per platform:** use the vendor compiler (AppleClang from
 Xcode, or the NDK's Clang) for that platform only. This requires an ADR 0025
@@ -169,11 +162,11 @@ compiler major, and its own C++23 qualification. Format and tidy stay on the
 pinned LLVM 23 in either case. Choose option B only when option A fails a probe,
 and record that failure.
 
-The provisional Android setup pins for the M0 probes live in
-`config/android_toolchain.json`. The probe compile API remains separate from
-the installed SDK platform. Add AGP, Gradle and GameActivity pins when M1
-introduces an app. The Apple pins (Xcode version and build, iOS SDK, minimum OS)
-remain pending. Record the toolchain decision after collecting probe evidence.
+The Apple M0 reference pin is Xcode **27.2 (27B52)** with the **27.2
+(24B8118)** device and Simulator SDKs and `ld` **27106.1**. The Android M0
+setup pins live in `config/android_toolchain.json`, including NDK
+**29.0.14206865**. The Android compile API is separate from the installed
+SDK platform. Add AGP, Gradle and GameActivity pins when M1 introduces an app.
 
 ### Dependency inventory
 
@@ -208,9 +201,11 @@ tracker below; raw output stays private.
   with `-fno-exceptions`, a C++23 FoundationBase-style TU and an ARC
   Objective-C++ TU for both device and simulator. Record the linker version and
   which libc++ headers and runtime were used.
-- **Apple signing:** whether a development signing identity and team exist.
-  Record only yes or no, never a name or ID. Whether a development
-  provisioning profile can sign the probe app.
+- **Apple signing:** record whether a development identity and team are
+  available, whether a current development profile covers the required Apple
+  devices, and whether that profile can sign the probe app. Record yes/no
+  results and public model identifiers. Keep the profile and signing identifiers
+  local.
 - **Android toolchain:** versions of command-line tools, platform, build-tools,
   NDK, AGP, Gradle and JDK. Compile and link the same C++23 TU plus a JNI TU with
   option A, and also with the NDK's Clang for comparison. Confirm 16 KB `LOAD`
@@ -229,12 +224,10 @@ tracker below; raw output stays private.
 
 | Blocker | Owner | Next action |
 | --- | --- | --- |
-| Apple toolchain pins are provisional | Maintainer | Use the Apple toolchain probe record and complete the signing and device checks to finalize the toolchain choice |
-| Apple signing material | Maintainer | Create an Apple development team identity locally and run the Apple signing probe |
 | FoundationBase rejects `iOS` and `Android` | Both tracks | Add explicit target runtime boundaries in M1 |
 | Platform falls back to headless on `iOS` and `Android` | Both tracks | Add UIKit and Android selections that reject a silent null backend in M1 |
 | RHI's `APPLE` branch links AppKit | Apple track | Separate macOS and iOS selection in M2 |
-| Conan pulls volk on iOS and lacks mobile profiles | Shared | Add profiles and target-correct requirements with the probes |
+| Conan pulls volk on iOS and lacks mobile profiles | Shared | Add profiles and target-correct requirements for the M1 runtime |
 | Vulkan retirement needs `VK_EXT_swapchain_maintenance1` | Android track | The Galaxy advertises the extension. Verify its feature bit and present-fence behavior in M2 |
 
 ## M1 and M2: boot and present independently
@@ -389,13 +382,17 @@ acceptance. Deferred features remain visible after a platform is admitted.
 
 On the Mac, `./init.sh --with-ios` prepares Xcode, the iOS SDKs and device
 tools, then runs the Apple toolchain probe against the selected Xcode and Clang.
-The probe tests compatibility using the provisional deployment target while
-the Xcode and SDK version pins are pending. See
+The probe tests the selected Xcode and SDKs at the iOS 17.0 deployment target.
+The [toolchain policy](#toolchain-policy-proposal) records the M0 reference
+versions. See
 [One-command onboarding](building.md#one-command-onboarding) for setup options
 and failure reporting. To repeat the check independently, run
 `./scripts/mobile-probe apple-toolchain`. Run
 `./scripts/mobile-probe apple-signing` after configuring local development signing
-in Xcode.
+in Xcode. The signing probe can report `canSignProbeApp: unknown` for an
+app-specific development profile. Check that the signed bundle embeds a current
+development profile that allows both devices and that `codesign --verify --strict`
+passes on the bundle.
 
 ### Prepare the Android tools
 
@@ -464,9 +461,9 @@ still holds a private token. Review a record before linking it from the tracker.
   pinned Clang (option A) and again with the NDK's own Clang for comparison,
   linking with 16 KB `max-page-size` and reading the `LOAD` alignment with
   `llvm-readelf -l`.
-- **Provisional levels.** `--ios-minimum` (default 17.0) and `--android-api`
-  (default 29) only select what to compile for. Each record says whether the value
-  was a default. Record the chosen minimums under Target profiles after the probes.
+- **Compile targets.** `--ios-minimum` (default 17.0) and `--android-api`
+  (default 29) override the compile target for a probe run. Each record says
+  whether the value was a default.
 - **Devices.** Connect the iPhone 16 Pro and 11-inch iPad Pro (M4) by USB,
   unlock them, and accept the trust prompt. Run `./scripts/mobile-probe devices`.
   The probe reads Apple devices with `devicectl` and Android devices with
@@ -504,7 +501,7 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 
 | Gate | Shared | iPhone 16 Pro | iPad Pro M4 | Galaxy Flip |
 | --- | --- | --- | --- | --- |
-| M0 | in validation: Apple and Android SDK compile/link probes passed. Shared toolchain decision pending ([#1229](https://github.com/The-Ludus-Project/Ludus/issues/1229), [#2186](https://github.com/The-Ludus-Project/Ludus/pull/2186)) | blocked: signing and device inventory pending | blocked: signing and device inventory pending | passed: [Android M0 evidence](#android-m0-evidence) |
+| M0 | passed: [upstream LLVM 23 toolchain policy](#toolchain-policy-proposal), [#1229](https://github.com/The-Ludus-Project/Ludus/issues/1229) | passed: [inventory and provisioning](#apple-m0-evidence) | passed: [inventory and provisioning](#apple-m0-evidence) | passed: [Android M0 evidence](#android-m0-evidence) |
 | M1 | not started | not started | not started | not started |
 | M2 | not started | not started | not started | not started |
 | M3 | not started | not started | not started | not started |
@@ -512,12 +509,31 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 | M5 | not started | not started | not started | not started |
 | M6 | not started | not started | not started | not started |
 
+### Apple M0 evidence
+
+On 2026-12-01, upstream Clang 23.1.3 compiled the C++23 Foundation and ARC
+Objective-C++ UIKit probes for both ARM64 iOS and ARM64 Simulator at the
+deployment target of iOS 17.0. Xcode 27.2 (27B52) supplied both
+27.2 SDKs (24B8118), `ld` 27106.1 and the libc++ link stubs. Compilation used
+the upstream toolchain's libc++ headers. Both Development presets configured
+and built the probes with CMake 3.29.6 and Ninja.
+
+Xcode reported the physical iPhone 16 Pro (`iPhone17,1`) and 11-inch iPad Pro
+(M4, `iPad16,3`), both on 27.2.1 (24B156). The maintainer launched the temporary
+Xcode signing app on both devices and observed it exit. The embedded development
+profile was current and covered both devices. The same profile and its authorized
+Apple Development identity signed the upstream-Clang Ludus probe, which passed
+`codesign --verify --strict`. Apple page size, Metal GPU family and booting the
+Ludus game host are M1 checks. The live macOS administrator prompt from
+[#2197](https://github.com/The-Ludus-Project/Ludus/pull/2197) is a separate setup
+verification.
+
 ### Android M0 evidence
 
 On 2026-11-22, the Apple silicon host used SDK command-line tools 21.0,
 platform-tools 37.0.3, SDK Platform 36, Build Tools 36.0.0, NDK 29.0.14206865 and
 Temurin 21.0.13.1. `./scripts/mobile-probe android-toolchain` passed at the
-provisional minimum API 29. Upstream Clang and LLD 23.1.3 compiled and linked
+deployment API 29. Upstream Clang and LLD 23.1.3 compiled and linked
 the C++23 and JNI probes against the NDK sysroot. The NDK's Clang passed the
 comparison too. Both builds produced ELF libraries whose `LOAD` segments were
 aligned to 16 KiB. The Android signing probe passed using a local debug keystore.
@@ -541,7 +557,7 @@ record format. `reuse candidate` still requires target compilation and testing.
 | Subsystem | Workstream owner | Apple status | Android status | Next action / gate |
 | --- | --- | --- | --- | --- |
 | Target identity | Shared | reuse candidate | reuse candidate | Real SDK/ABI probes, M0 |
-| Toolchain/dependencies | Shared with both tracks | needs port | needs port | Run the [acceptance probes](#acceptance-probes) and settle the [toolchain proposal](#toolchain-policy-proposal), M0 |
+| Toolchain/dependencies | Shared with both tracks | M0 toolchain passed | M0 toolchain passed | Apply the [toolchain policy](#toolchain-policy-proposal) to the M1 target dependency profiles |
 | FoundationBase runtime | Both platform tracks | needs port | needs port | Replace rejection with explicit target runtime, M1 |
 | Memory/containers | Shared | unreviewed | unreviewed | Alignment/allocation/atomics tests, M1/M4 |
 | Time/threading | Shared | unreviewed | unreviewed | Suspend/resume policy in the [lifecycle contract](../architecture/mobile-application-lifecycle.md#frame-scheduling-and-time); target clock/jobs, M1/M4 |

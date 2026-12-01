@@ -48,7 +48,8 @@ constexpr float64 OVERLAP = 0.01;
 /// Height of a unit cube's centre that sinks it OVERLAP meters into a floor whose top is at y = 0.
 constexpr float64 RESTING_HEIGHT = CUBE_HALF - OVERLAP;
 
-/// A world without gravity, so bodies stay where a test puts them, and shapes to put in it. The floor shapes have
+/// A world without gravity that detects contacts without solving them, so bodies stay where a test puts them, and
+/// shapes to put in it. The floor shapes have
 /// their top at y = 0 when a floor body stands at the origin.
 struct ContactFixture final
 {
@@ -80,6 +81,7 @@ struct ContactFixture final
                                         .GravityWorld = {},
                                         .MaxContactPairs = maxContactPairs,
                                         .MaxContactPoints = maxContactPoints,
+                                        .Solver = { .Response = ContactResponse::DetectOnly },
                                     }) == Status::Success);
     }
 
@@ -800,6 +802,7 @@ TEST_CASE("Contact settings are validated and a world without contact capacity d
         .MaxPendingCommands = TEST_COMMAND_CAPACITY,
         .MaxContactPairs = PAIR_CAPACITY,
         .MaxContactPoints = POINT_CAPACITY,
+        .Solver = { .Response = ContactResponse::DetectOnly },
     };
     const auto initialize = [&](const RigidWorldSettings& settings) {
         RigidWorld world;

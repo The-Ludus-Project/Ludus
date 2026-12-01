@@ -35,6 +35,7 @@
 #include <QPushButton>
 #include <QRect>
 #include <QSet>
+#include <QSettings>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -416,6 +417,7 @@ TEST_CASE("Compact statistics drop p95 and max, and the collapsed chip is one sh
     const QString summary = FormatViewportStatisticsSummary(statistics);
     CHECK(summary.contains(QLatin1Char('\n')) == false);
     CHECK(summary.startsWith(QStringLiteral("Stats · CPU ")) == true);
+    SetViewportStatisticsOverlayCollapsed(false);
     const QString expanded = MakeStatisticsOverlayText(compact, summary);
     SetViewportStatisticsOverlayCollapsed(true);
     const QString collapsed = MakeStatisticsOverlayText(compact, summary);
@@ -424,6 +426,21 @@ TEST_CASE("Compact statistics drop p95 and max, and the collapsed chip is one sh
     CHECK(collapsed == QStringLiteral("▸ ") + summary);
     CHECK(collapsed.size() < expanded.size());
     CHECK(IsViewportStatisticsOverlayCollapsed() == false);
+}
+
+TEST_CASE("The statistics overlay starts as a one-line chip until a person opens it", "[editor][viewport][statistics]")
+{
+    QSettings().remove(VIEWPORT_STATISTICS_COLLAPSED_SETTINGS_KEY);
+    CHECK(IS_VIEWPORT_STATISTICS_COLLAPSED_BY_DEFAULT == true);
+    CHECK(IsViewportStatisticsOverlayCollapsed() == true);
+    const QString summary = QStringLiteral("Stats · CPU 2.00 ms");
+    const QString compact = QStringLiteral("GPU: 0.25 ms\nEditor CPU per frame: 2.00 ms");
+    CHECK(MakeStatisticsOverlayText(compact, summary) == QStringLiteral("▸ ") + summary);
+    // Opening it is remembered, and so is closing it again.
+    SetViewportStatisticsOverlayCollapsed(false);
+    CHECK(IsViewportStatisticsOverlayCollapsed() == false);
+    CHECK(MakeStatisticsOverlayText(compact, summary).startsWith(QStringLiteral("▾ Stats")) == true);
+    QSettings().remove(VIEWPORT_STATISTICS_COLLAPSED_SETTINGS_KEY);
 }
 
 TEST_CASE("Viewport statistics show GPU n/a when timestamps are unavailable", "[editor][viewport][statistics]")

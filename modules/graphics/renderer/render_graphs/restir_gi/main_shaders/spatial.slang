@@ -14,7 +14,7 @@ float3 ResampleSpatial(SceneContext scene, RayLaunch launch, inout RayQueryConte
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
-    const uint pixel = GetPixelIndex(launch);
+    const uint pixel = GetRayLaunchPixelIndex(launch);
     Reservoir temporal = LoadReservoir(FIRST_BUFFER, pixel);
     Reservoir result = MakeEmptyReservoir(scene, launch);
     if (IsWrittenThisFrame(temporal, scene, launch, RESTIR_GI_TEMPORAL_MAX_M) == false)

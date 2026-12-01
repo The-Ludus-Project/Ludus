@@ -110,9 +110,11 @@ TEST_CASE("import previews list source and cooked counts, budget and fallbacks",
     CHECK(text.contains(QStringLiteral("MATERIALS_MERGED ×6: merged into slot 0")) == true);
     CHECK(text.contains(QStringLiteral("DIRECTIVE_IGNORED")) == false); // Informational only.
     CHECK(text.contains(QStringLiteral("unsupported PixelFilter")) == true);
+    CHECK(text.contains(QStringLiteral("Cooked material texture payload")) == false);
 
     const QString stored = DescribeImportReport(MakeBestEffortReport(false));
     CHECK(stored.contains(QStringLiteral("2.0 MiB of 64.0 MiB")) == true);
+    CHECK(stored.contains(QStringLiteral("Cooked material texture payload")) == false);
 
     // glTF and OBJ imports share the best-effort report schema and name their profile.
     QJsonObject gltf = MakeBestEffortReport(false);
@@ -173,7 +175,11 @@ TEST_CASE("Level preview of a general pbrt scene writes nothing, then imports wi
     const QJsonObject preview = workspace.ImportPreview();
     INFO(workspace.StatusText().toStdString());
     REQUIRE(preview.value(QStringLiteral("profile")).toString() == QStringLiteral("pbrt-best-effort-v1"));
-    CHECK(preview.value(QStringLiteral("report")).toObject().value(QStringLiteral("dry_run")).toBool() == true);
+    const QJsonObject previewReport = preview.value(QStringLiteral("report")).toObject();
+    CHECK(previewReport.value(QStringLiteral("dry_run")).toBool() == true);
+    CHECK(previewReport.value(QStringLiteral("cooked"))
+              .toObject()
+              .contains(QStringLiteral("material_texture_payload_bytes")) == false);
     CHECK(QFileInfo::exists(QDir(root).filePath(QStringLiteral("assets"))) == false);
 
     REQUIRE(workspace.Import(scene) == true);
@@ -181,8 +187,11 @@ TEST_CASE("Level preview of a general pbrt scene writes nothing, then imports wi
     INFO(workspace.StatusText().toStdString());
     CHECK(workspace.Document().value(QStringLiteral("objects")).toArray().isEmpty() == false);
     REQUIRE(workspace.ImportReports().isEmpty() == false);
-    CHECK(DescribeImportReports(QJsonObject{{QStringLiteral("import_reports"), workspace.ImportReports()}})
-              .contains(QStringLiteral("ENVIRONMENT_FALLBACK")) == true);
+    const QString report =
+        DescribeImportReports(QJsonObject{{QStringLiteral("import_reports"), workspace.ImportReports()}});
+    CHECK(report.contains(QStringLiteral("ENVIRONMENT_FALLBACK")) == true);
+    // The diffuse surface and emitter have distinct 4 x 4 RGBA8 swatches.
+    CHECK(report.contains(QStringLiteral("Cooked material texture payload: 128 bytes")) == true);
 }
 
 TEST_CASE("A failed Level preview leaves no preview", "[editor][import]")

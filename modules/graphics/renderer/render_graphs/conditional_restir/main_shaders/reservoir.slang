@@ -69,23 +69,19 @@ struct Prefix
     bool IsValid;
 };
 
-uint GetPixelIndex(RayLaunch launch)
-{
-    return launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
-}
-
 RandomAddress MakePassAddress(RayLaunch launch, uint dimension)
 {
-    return MakeRandomAddress(uint2(GetPixelIndex(launch), GetGraphPassIndex()), launch.SampleIndex, dimension);
+    return MakeRandomAddress(uint2(GetRayLaunchPixelIndex(launch), GetGraphPassIndex()), launch.SampleIndex, dimension);
 }
 
 CoatingRandomContext MakeMaterialRandom(RayLaunch launch, uint event)
 {
     CoatingRandomContext result;
     result.Key = launch.Seed;
-    result.Address = MakeRandomAddress(uint2(GetPixelIndex(launch), GetGraphPassIndex() ^ MATERIAL_RANDOM_SCOPE),
-                                       launch.SampleIndex,
-                                       event);
+    result.Address =
+        MakeRandomAddress(uint2(GetRayLaunchPixelIndex(launch), GetGraphPassIndex() ^ MATERIAL_RANDOM_SCOPE),
+                          launch.SampleIndex,
+                          event);
     return result;
 }
 
@@ -173,7 +169,7 @@ Reservoir LoadReservoir(uint pixel, bool isSecond)
 
 void StoreReservoir(RayLaunch launch, bool isSecond, Reservoir reservoir, RayQueryContext queries)
 {
-    uint pixel = GetPixelIndex(launch);
+    uint pixel = GetRayLaunchPixelIndex(launch);
     StoreWord(pixel,
               0,
               isSecond,

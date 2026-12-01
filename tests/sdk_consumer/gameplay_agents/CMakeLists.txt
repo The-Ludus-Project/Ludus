@@ -1,0 +1,14 @@
+cmake_minimum_required(VERSION 3.29)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(LudusSdkAgentReplay LANGUAGES CXX)
+    set(CMAKE_CXX_STANDARD 23)
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+    set(CMAKE_CXX_EXTENSIONS OFF)
+    include(CTest)
+    find_package(Ludus REQUIRED CONFIG COMPONENTS GameplayWorld GameplayCamera ProceduralEnvironment)
+endif()
+
+include("../../../apps/world_demo/model.cmake")
+ludus_add_world_demo_model()
+ludus_add_world_agent_replay()

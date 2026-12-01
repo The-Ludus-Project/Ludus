@@ -15,6 +15,18 @@ from ludus_tools.errors import ToolingError
 
 # scene_shader.slang's SCENE_SPECULAR_CHAIN_EVENTS: templates that follow smooth glass budget one surface query each.
 SPECULAR_CHAIN_EVENTS = 8
+# Engine-owned primary hit records that the compute ray-tracing templates share (scene interface).
+PRIMARY_HIT_RECORD = (Path(__file__).resolve().parents[2] /
+                      'modules/graphics/renderer/shaders/primary_hit_record.slang')
+
+
+def read_dimension_definitions(header):
+    """Random-dimension constants of a template header, with the engine's primary hit constants they name."""
+    import re
+    pattern = r'static const uint ([A-Z0-9_]+) =\s*([^;]+);'
+    definitions = dict(re.findall(pattern, PRIMARY_HIT_RECORD.read_text()))
+    definitions.update(re.findall(pattern, header))
+    return definitions
 
 
 class TemplateLightSamplingTests(unittest.TestCase):
@@ -751,9 +763,12 @@ class ComputeRayTracingTemplateTests(unittest.TestCase):
 
         library = json.loads(root.with_name('library.lurender.json').read_text())
         hits = next(node for node in library['configurations'][0]['nodes'] if node['kind'] == 'Buffer')
-        self.assertEqual(constant('HIT_RECORD_WORDS', header) * ray.BUFFER_WORD_BYTES, hits['bytes_per_pixel'])
+        records = PRIMARY_HIT_RECORD.read_text()
+        self.assertEqual(constant('PRIMARY_HIT_RECORD_WORDS', records) * ray.BUFFER_WORD_BYTES, hits['bytes_per_pixel'])
+        self.assertEqual(constant('PRIMARY_HIT_RECORD_WORD_BYTES', records), ray.BUFFER_WORD_BYTES)
         self.assertEqual(constant('PRIMARY_RANDOM_DIMENSION_FIRST', header), 0)
-        self.assertEqual(constant('PRIMARY_RANDOM_DIMENSION_COUNT', header), 2)
+        self.assertEqual(constant('PRIMARY_HIT_RANDOM_DIMENSION_COUNT', records), 2)
+        self.assertIn('PRIMARY_RANDOM_DIMENSION_COUNT = PRIMARY_HIT_RANDOM_DIMENSION_COUNT;', header)
         self.assertIn('SHADE_RANDOM_DIMENSION_FIRST = PRIMARY_RANDOM_DIMENSION_FIRST + PRIMARY_RANDOM_DIMENSION_COUNT',
                       header)
         self.assertIn('SHADE_INCIDENT_DIMENSION_FIRST = SHADE_RANDOM_DIMENSION_FIRST + 1;', header)
@@ -762,9 +777,13 @@ class ComputeRayTracingTemplateTests(unittest.TestCase):
             header, r'SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST =\s+'
                     r'SHADE_INCIDENT_DIMENSION_FIRST \+ SCENE_INCIDENT_LIGHT_DIMENSION_COUNT;')
         # Zeroed memory must never decode as triangle 0.
-        self.assertIn('record.TriangleIndex + 1', header)
+        self.assertIn('record.TriangleIndex + 1', records)
         for name in ('Laine', 'Karras', 'Aila', 'HPG 2013', 'Burns', 'Hunt', 'JCGT 2(2), 2013'):
             self.assertIn(name, header)
+            self.assertIn(name, records)
+        # The record layout and its codec are the engine's, never a package copy.
+        for function in ('StoreHitRecord', 'TryLoadHitRecord', 'HasHitRecordCapacity', 'struct HitRecord'):
+            self.assertNotIn(function, header)
         for kernel in ('primary', 'shade'):
             source = root.with_name('main_shaders').joinpath(f'{kernel}.slang').read_text()
             self.assertIn('#include "hit_record.slang"', source)
@@ -797,7 +816,8 @@ class ComputeRayTracingTemplateTests(unittest.TestCase):
         manifest = json.loads(files['main.lushader.json'])
         self.assertEqual(manifest['profiles'], ['spirv'])
         build.validate_manifest(manifest)
-        self.assertIn('StoreHitRecord', files['main_shaders/hit_record.slang'])
+        self.assertIn('PRIMARY_RANDOM_DIMENSION_FIRST', files['main_shaders/hit_record.slang'])
+        self.assertIn('TraceAndStorePrimaryHit', files['main_shaders/primary.slang'])
 
     def test_raster_fallback_programs_match_the_restir_template(self):
         from ludus_tools import render_graph_templates as templates
@@ -877,9 +897,14 @@ class VeachGuibasMisTemplateTests(unittest.TestCase):
         self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, false, queries)', shade)
         for name in ('Veach', 'Guibas', 'SIGGRAPH 1995', '10.1145/218380.218498'):
             self.assertIn(name, weights)
-        self.assertIn('enum MisHeuristic : uint', weights)
+        # The heuristics are FoundationMath's, not a package copy.
+        self.assertIn('ComputeMultipleImportanceWeight', weights)
+        self.assertNotIn('enum MisHeuristic', weights)
+        # The setting's values are the engine enumerators'.
+        engine_weights = (Path(__file__).resolve().parents[2] /
+                          'modules/foundation/math/shaders/multiple_importance.slang').read_text()
         for heuristic in ('Balance = 0', 'Power = 1', 'Cutoff = 2', 'Maximum = 3'):
-            self.assertIn(heuristic, weights)
+            self.assertIn(heuristic, engine_weights)
         manifest = json.loads(root.with_name('main.lushader.json').read_text())
         settings = {setting['id']: setting for setting in manifest['settings']}
         self.assertEqual(settings['MIS_HEURISTIC']['value'], 1)
@@ -890,7 +915,7 @@ class VeachGuibasMisTemplateTests(unittest.TestCase):
         # All three shade passes read one disjoint random range: light selection, shape, BSDF direction.
         header = shaders.joinpath('hit_record.slang').read_text()
         constant = lambda name: int(re.search(rf'static const uint {name} = (\d+);', header).group(1))
-        self.assertEqual(constant('PRIMARY_RANDOM_DIMENSION_COUNT'), 2)
+        self.assertIn('PRIMARY_RANDOM_DIMENSION_COUNT = PRIMARY_HIT_RANDOM_DIMENSION_COUNT;', header)
         self.assertEqual(constant('SHADE_RANDOM_DIMENSION_COUNT'), 7)
         self.assertIn('SHADE_LIGHT_SELECTION_DIMENSION = SHADE_RANDOM_DIMENSION_FIRST;', header)
         self.assertIn('SHADE_LIGHT_SHAPE_DIMENSION_FIRST = SHADE_LIGHT_SELECTION_DIMENSION + 1;', header)
@@ -986,7 +1011,7 @@ class SteinbergPltTemplateTests(unittest.TestCase):
         self.assertIn('Wyman', sensor.read_text())
         header = shaders.joinpath('hit_record.slang').read_text()
         constant = lambda name: int(re.search(rf'static const uint {name} = (\d+);', header).group(1))
-        self.assertEqual(constant('PRIMARY_RANDOM_DIMENSION_COUNT'), 2)
+        self.assertIn('PRIMARY_RANDOM_DIMENSION_COUNT = PRIMARY_HIT_RANDOM_DIMENSION_COUNT;', header)
         self.assertEqual(constant('SHADE_RANDOM_DIMENSION_COUNT'), 7)
         self.assertIn('SHADE_FACET_QUADRATURE_DIMENSION = SHADE_TRACED_DIRECTION_DIMENSION + 1;', header)
         for kernel in ('primary', 'shade'):
@@ -1060,7 +1085,6 @@ class SteinbergPhysicalOpticsTemplateTests(unittest.TestCase):
                           ('ShadeRadiometric', 'ShadeRadiometric'), ('MeasureCoherence', 'MeasureCoherence')])
 
     def test_settings_use_the_paper_defaults_and_shaders_cite_it(self):
-        import re
         root = self.create()
         shaders = root.with_name('main_shaders')
         manifest = json.loads(root.with_name('main.lushader.json').read_text())
@@ -1080,8 +1104,7 @@ class SteinbergPhysicalOpticsTemplateTests(unittest.TestCase):
             for name in ('Shlomi Steinberg', 'Pradeep Sen', 'Ling-Qi Yan', '10.1145/3528223.3530119'):
                 self.assertIn(name, text)
         header = shaders.joinpath('hit_record.slang').read_text()
-        constant = lambda name: int(re.search(rf'static const uint {name} = (\d+);', header).group(1))
-        self.assertEqual(constant('PRIMARY_RANDOM_DIMENSION_COUNT'), 2)
+        self.assertIn('PRIMARY_RANDOM_DIMENSION_COUNT = PRIMARY_HIT_RANDOM_DIMENSION_COUNT;', header)
         self.assertIn('SHADE_VERTEX_DIMENSION_COUNT = SHADE_VERTEX_WINDOW_DIMENSION + 1;', header)
         for kernel in ('primary', 'shade'):
             source = shaders.joinpath(f'{kernel}.slang').read_text()
@@ -1232,6 +1255,9 @@ class RestirGiTemplateTests(unittest.TestCase):
             files = render_graph_templates.template_files('restir-gi', ('spirv',), graph)
         build.validate_manifest(json.loads(files['main.lushader.json']))
         self.assertIn('ComputeReconnectionJacobian', files['main_shaders/reservoir.slang'])
+        # The hemisphere sampling frame is FoundationMath's, not a package copy.
+        self.assertIn('MakeOrthonormalBasis', files['main_shaders/reservoir.slang'])
+        self.assertNotIn('main_shaders/sampling_frame.slang', files)
         self.assertIn('EstimateRadianceOut', files['main_shaders/transport.slang'])
         arguments = build_parser().parse_args(['render-graph', 'new', 'graphs/Indirect', '--template', 'restir-gi',
                                                '--output', 'offscreen', '--renderer-static', '--profiles', 'metal'])
@@ -1298,7 +1324,7 @@ class LineSamplingTemplateTests(unittest.TestCase):
         # Both shade passes read the line U layout: selection, three shape coordinates, position.
         header = shaders.joinpath('hit_record.slang').read_text()
         constant = lambda name: int(re.search(rf'static const uint {name} = (\d+);', header).group(1))
-        self.assertEqual(constant('PRIMARY_RANDOM_DIMENSION_COUNT'), 2)
+        self.assertIn('PRIMARY_RANDOM_DIMENSION_COUNT = PRIMARY_HIT_RANDOM_DIMENSION_COUNT;', header)
         self.assertEqual(constant('SHADE_RANDOM_DIMENSION_COUNT'), 5)
         self.assertIn('SHADE_LINE_U_POSITION_DIMENSION = SHADE_LINE_U_DIMENSION_FIRST + 4;', header)
         for kernel in ('primary', 'shade', 'line_sampling'):
@@ -1400,7 +1426,7 @@ class RisProjectedSolidAngleTemplateTests(unittest.TestCase):
                      'EvaluateEmission', 'GetSurfaceHit', 'EvaluateIncidentEnvironmentPdfSolidAngle',
                      'EvaluateEmissiveTriangleSelectionPmf', 'TrySampleProjectedSolidAnglePolygon',
                      'TrySampleLinearlyTransformedCosinePolygon', 'ComputeClampedOptimalMisWeights',
-                     'ComputePowerHeuristicWeight', 'EvaluateSurrogateTriangleProbability'):
+                     'ComputeMultipleImportancePowerWeight', 'EvaluateSurrogateTriangleProbability'):
             self.assertIn(call, shade)
         for call in ('SelectEmissiveTriangle', 'GetTriangle', 'TryAddReservoirCandidate',
                      'TryComputeReservoirContributionWeight'):
@@ -1434,7 +1460,7 @@ class RisProjectedSolidAngleTemplateTests(unittest.TestCase):
         root = self.create()
         shaders = root.with_name('main_shaders')
         header = shaders.joinpath('hit_record.slang').read_text()
-        definitions = dict(re.findall(r'static const uint ([A-Z_]+) =\s*([^;]+);', header))
+        definitions = read_dimension_definitions(header)
 
         def evaluate(name):
             expression = definitions[name]
@@ -1642,7 +1668,7 @@ class SalesinJaroszLinesTemplateTests(unittest.TestCase):
         shaders = root.with_name('main_shaders')
         header = shaders.joinpath('hit_record.slang').read_text()
         constant = lambda name: int(re.search(rf'static const uint {name} = (\d+);', header).group(1))
-        self.assertEqual(constant('PRIMARY_RANDOM_DIMENSION_COUNT'), 2)
+        self.assertIn('PRIMARY_RANDOM_DIMENSION_COUNT = PRIMARY_HIT_RANDOM_DIMENSION_COUNT;', header)
         self.assertEqual(constant('SHADE_RANDOM_DIMENSION_COUNT'), 13)
         # Dimensions 2-6 line U, 7-11 line V, 12-14 BSDF; the area point reuses line U's 2-5.
         for line in ('SHADE_LINE_U_DIMENSION_FIRST = SHADE_RANDOM_DIMENSION_FIRST;',
@@ -1675,9 +1701,14 @@ class SalesinJaroszLinesTemplateTests(unittest.TestCase):
         self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, true, queries)', shade)
         self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, false, queries)', shade)
         self.assertIn('float ComputeMisWeight(float sampledDensity, float otherDensity0, float otherDensity1)', weights)
-        self.assertIn('enum MisHeuristic : uint', weights)
+        # The heuristics are FoundationMath's, not a package copy.
+        self.assertIn('ComputeMultipleImportanceWeight', weights)
+        self.assertNotIn('enum MisHeuristic', weights)
+        # The setting's values are the engine enumerators'.
+        engine_weights = (Path(__file__).resolve().parents[2] /
+                          'modules/foundation/math/shaders/multiple_importance.slang').read_text()
         for heuristic in ('Balance = 0', 'Power = 1'):
-            self.assertIn(heuristic, weights)
+            self.assertIn(heuristic, engine_weights)
         self.assertNotIn('MIS_CUTOFF_THRESHOLD', weights)
         for name in ('Veach', 'Guibas', 'SIGGRAPH 1995', '10.1145/218380.218498', 'Salesin', 'Jarosz',
                      '10.1111/cgf.13779'):
@@ -1809,7 +1840,8 @@ class PolygonalLightSamplingTemplateTests(unittest.TestCase):
         shade = shaders.joinpath('shade.slang').read_text()
         light = shaders.joinpath('polygonal_light.slang').read_text()
         for call in ('GetLightCount', 'GetLightInfo', 'SampleIncidentLight', 'GetEmitterTriangle', 'GetMaterial',
-                     'GetSurfaceHit', 'EvaluateEmission', 'TestVisibility', 'TraceAndStoreHitRecord', 'TryLoadHitRecord'):
+                     'GetSurfaceHit', 'EvaluateEmission', 'TestVisibility', 'TraceAndStorePrimaryHit',
+                     'LoadPrimaryHitSurface'):
             self.assertIn(call, shade)
         for call in ('LookupSpecularLtc', 'ComputeSpecularLtcAlbedo', 'TryMakeLinearlyTransformedCosine',
                      'TryPrepareProjectedSolidAnglePolygon', 'TryPrepareLinearlyTransformedCosinePolygon',
@@ -1833,7 +1865,7 @@ class PolygonalLightSamplingTemplateTests(unittest.TestCase):
         root = self.create()
         shaders = root.with_name('main_shaders')
         header = shaders.joinpath('hit_record.slang').read_text()
-        definitions = dict(re.findall(r'static const uint ([A-Z0-9_]+) =\s*([^;]+);', header))
+        definitions = read_dimension_definitions(header)
 
         def evaluate(name):
             expression = definitions[name]
@@ -1969,8 +2001,8 @@ class SliceSamplingLuminaireTemplateTests(unittest.TestCase):
         shade = shaders.joinpath('shade.slang').read_text()
         sampling = shaders.joinpath('slice_sampling.slang').read_text()
         luminaire = shaders.joinpath('luminaire.slang').read_text()
-        for call in ('GetSurfaceHit', 'EvaluateMaterial', 'EvaluateEmission', 'EvaluateStandardBsdf', 'TestVisibility',
-                     'TraceAndStoreHitRecord', 'TryLoadHitRecord', 'GetLuminaireCount', 'GetLuminaireInfo'):
+        for call in ('EvaluateMaterial', 'EvaluateEmission', 'EvaluateStandardBsdf', 'TestVisibility',
+                     'TraceAndStorePrimaryHit', 'LoadPrimaryHitSurface', 'GetLuminaireCount', 'GetLuminaireInfo'):
             self.assertIn(call, shade)
         for constant in ('LUMINAIRE_CENTER_WORLD', 'LUMINAIRE_NORMAL_WORLD', 'LUMINAIRE_RADIANCE_SCALE'):
             self.assertNotIn(constant, luminaire + sampling + shade)
@@ -1993,7 +2025,7 @@ class SliceSamplingLuminaireTemplateTests(unittest.TestCase):
         root = self.create()
         shaders = root.with_name('main_shaders')
         header = shaders.joinpath('hit_record.slang').read_text()
-        definitions = dict(re.findall(r'static const uint ([A-Z0-9_]+) =\s*([^;]+);', header))
+        definitions = read_dimension_definitions(header)
 
         def evaluate(name):
             expression = definitions[name]

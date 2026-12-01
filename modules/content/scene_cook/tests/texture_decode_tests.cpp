@@ -49,6 +49,17 @@ std::string_view GetView(const ludus::foundation::Array<ludus::foundation::core:
     return {reinterpret_cast<const char*>(bytes.GetData()), bytes.GetSize()};
 }
 
+void CheckReportedMaterialTexturePayload(const BestEffortResult& result, const ludus::resources::SceneDefinition& scene)
+{
+    usize bytes = 0;
+    for (const ludus::resources::SceneTexture& texture : scene.Textures)
+    {
+        bytes += texture.Pixels.GetSize();
+    }
+    const std::string expected = "\"material_texture_payload_bytes\": " + std::to_string(bytes) + ",\n";
+    CHECK(GetView(result.Report).find(expected) != std::string_view::npos);
+}
+
 void CopyTexture(const ScratchDirectory& scratch, std::string_view fixture, std::string_view name)
 {
     CopyRegularFile(GetFixture(fixture), JoinPath(scratch.GetPath("textures"), name));
@@ -530,6 +541,7 @@ TEST_CASE("Texture halving and surface repacking cook identical outputs for ever
     REQUIRE(ludus::resources::SceneDefinition::Decode(serial.Bundle.GetData(), serial.Bundle.GetSize(), decoded) ==
             ludus::resources::Status::Ok);
     CHECK(decoded.Textures.GetSize() == 9);
+    CheckReportedMaterialTexturePayload(serial, decoded);
     const uint32 wideWidth = format::MAX_TEXTURE_DIMENSION * 2 + 3;
     const uint32 tallHeight = format::MAX_TEXTURE_DIMENSION + 7;
     const uint32 normalWidth = format::MAX_TEXTURE_DIMENSION + 5;
@@ -633,6 +645,12 @@ TEST_CASE("A shared roughness and metallic texture is reported for each term", "
     CHECK(unreadable.find(R"("file": "textures/missing.png")") != std::string_view::npos);
     CHECK(unreadable.find(R"("count": 2,)") != std::string_view::npos);
     CHECK(serial.Summary.CookedTextures == 3); // One shared white swatch and two different surface maps.
+    ludus::resources::SceneDefinition decoded;
+    REQUIRE(ludus::resources::SceneDefinition::Decode(serial.Bundle.GetData(), serial.Bundle.GetSize(), decoded) ==
+            ludus::resources::Status::Ok);
+    REQUIRE(decoded.Materials.GetSize() == 2);
+    CHECK(decoded.Materials[0].Texture == decoded.Materials[1].Texture);
+    CheckReportedMaterialTexturePayload(serial, decoded);
 }
 
 TEST_CASE("Texture decode queue matches inline decoding in and out of planned order", "[scene_cook][threading]")

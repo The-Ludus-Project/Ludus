@@ -1924,7 +1924,11 @@ TEST_CASE("Compute ray-tracing template is created from the editor picker", "[ed
     CHECK(library.contains("RayTracingPipeline") == false);
     CHECK(library.contains("bytes_per_pixel") == true);
     CHECK(document.GetDraft(ROOT_GRAPH).contains("Accumulate") == true);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/hit_record.slang")).contains("HIT_RECORD_WORDS") == true);
+    // The record layout is the engine's primary_hit_record.slang; the package keeps its random dimensions.
+    CHECK(
+        document.GetDraft(QStringLiteral("main_shaders/hit_record.slang")).contains("PRIMARY_RANDOM_DIMENSION_FIRST") ==
+        true);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/primary.slang")).contains("TraceAndStorePrimaryHit") == true);
     const QJsonObject technique = FindRayTechnique(document.GetDraft(COMPUTE_MANIFEST));
     // Node-owned scene compute passes need no default callbacks.
     CHECK(technique.contains(QStringLiteral("ray_generation")) == false);
@@ -2202,6 +2206,12 @@ TEST_CASE("Wave tracing template is created from the editor picker with wave, ge
     }
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("WT_WAVELENGTH_NANOMETERS") == true);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("WT_SPECTRUM") == true);
+    // Each pass cooks its own kernel, so the shade program alone stays under the 2 MiB artifact limit.
+    CHECK(FindRayTechnique(document.GetDraft(COMPUTE_MANIFEST))
+              .value(QStringLiteral("scene_interface"))
+              .toObject()
+              .value(QStringLiteral("kernel_linking"))
+              .toString() == QStringLiteral("PerProgram"));
     RequireValidation(workspace);
 }
 
@@ -2226,6 +2236,12 @@ TEST_CASE("Wave tracing imports transport choices with the copied shader program
                               QStringLiteral("WaveTracingShadeSingleWavelengthWave")};
     REQUIRE(variants == expected);
     CHECK(option.value(QStringLiteral("default")) == expected.first());
+    // The import switches the package's shared ray technique to one kernel per program; its other budgets stay.
+    CHECK(FindRayTechnique(document.GetDraft(COMPUTE_MANIFEST))
+              .value(QStringLiteral("scene_interface"))
+              .toObject()
+              .value(QStringLiteral("kernel_linking"))
+              .toString() == QStringLiteral("PerProgram"));
     ReplaceRasterSubgraph(document, QStringLiteral("Optics"));
     REQUIRE(workspace.Save() == true);
     RequireValidation(workspace);

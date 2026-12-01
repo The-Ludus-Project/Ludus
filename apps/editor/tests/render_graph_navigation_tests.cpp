@@ -1,6 +1,7 @@
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_navigation.h"
 #include "internal/renderer_workspace.h"
+#include "internal/theme_colour.h"
 #include "mouse_fixture.h"
 
 #include <ludus/foundation/base/types.h>
@@ -572,7 +573,7 @@ QGraphicsSimpleTextItem& FindTitle(const RenderGraphCanvas& canvas, const QStrin
 }
 } // namespace
 
-TEST_CASE("a long card title stays on one line and reads from its start", "[editor][render-graph][navigation][title]")
+TEST_CASE("a long card title wraps at a word and reads from its start", "[editor][render-graph][navigation][title]")
 {
     constexpr float64 OVERVIEW_ZOOM = 0.5;
     const QString identity = QStringLiteral("computeRayTracingAccumulatedHistory");
@@ -589,19 +590,51 @@ TEST_CASE("a long card title stays on one line and reads from its start", "[edit
     QCoreApplication::processEvents();
     const QString overview = FindTitle(canvas, identity).text();
     INFO(overview.toStdString());
-    // One line, shortened only at its end ("computeRayTr…"): never wrapped into clipped word pieces, never shortened
-    // from the middle.
-    CHECK(overview.contains(QLatin1Char('\n')) == false);
-    CHECK(overview.startsWith(QStringLiteral("compute")) == true);
-    CHECK(overview.endsWith(QChar(0x2026)) == true);
-    CHECK(identity.startsWith(overview.chopped(1)) == true);
+    // The overview card is tall, so the name takes a second line. The first line ends where a word ends
+    // ("compute" / "RayTracing…"), never inside one, and only the last line is shortened, at its end.
+    const QStringList overviewLines = overview.split(QLatin1Char('\n'));
+    REQUIRE(overviewLines.size() == 2);
+    CHECK(overviewLines.first().isEmpty() == false);
+    CHECK(identity.startsWith(overviewLines.first()) == true);
+    CHECK(identity.mid(overviewLines.first().size(), 1).at(0).isUpper() == true);
+    CHECK(overviewLines.last().endsWith(QChar(0x2026)) == true);
+    QString flattened = overview;
+    flattened.remove(QLatin1Char('\n'));
+    CHECK(identity.startsWith(flattened.chopped(1)) == true);
     REQUIRE(canvas.RestoreViewState({{}, canvas.GetNodePosition(identity), 1, {}, {}}) == true);
     QCoreApplication::processEvents();
     const QString detailed = FindTitle(canvas, identity).text();
     INFO(detailed.toStdString());
-    // The detailed header has one line; it keeps the start and shortens only the end.
+    // The detailed header is one line tall, so it stays one line: it keeps the start and shortens only the end.
     CHECK(detailed.contains(QLatin1Char('\n')) == false);
     CHECK(detailed.startsWith(QStringLiteral("computeRay")) == true);
+}
+
+TEST_CASE("a dimmed card keeps its text at full strength, and a trace still fades it",
+          "[editor][render-graph][navigation][title][contrast]")
+{
+    QTemporaryDir project;
+    RenderGraphDocument document;
+    REQUIRE(document.Load(MakePackage(project), GetRootFile()) == RenderGraphDocumentStatus::Ok);
+    RenderGraphCanvas canvas(document);
+    ShowCanvas(canvas);
+    // "unused" is on an inactive branch: its fill and header are dimmed, but its title is not, so it stays legible
+    // (a dimmed title used to turn grey on the coloured header).
+    QGraphicsRectItem& inactive = FindFrame(canvas, QStringLiteral("unused"));
+    QGraphicsSimpleTextItem& inactiveTitle = FindTitle(canvas, QStringLiteral("unused"));
+    CHECK(inactive.opacity() < 1);
+    CHECK(inactiveTitle.opacity() == 1);
+    CHECK(inactiveTitle.flags().testFlag(QGraphicsItem::ItemIgnoresParentOpacity) == true);
+    CHECK(inactiveTitle.brush().color() == GetCanvasColour(design::ThemeColour::TextGraphCard));
+    // A card on the traced path is not dimmed at all, and one off it fades with its text: it is background.
+    RenderGraphNavigation* navigation = canvas.findChild<RenderGraphNavigation*>();
+    REQUIRE(navigation != nullptr);
+    canvas.SelectNode(QStringLiteral("output"));
+    FindAction(canvas, QStringLiteral("renderGraphTraceUpstream")).trigger();
+    CHECK(FindTitle(canvas, QStringLiteral("texture")).opacity() == 1);
+    CHECK(FindTitle(canvas, QStringLiteral("unused")).opacity() < 1);
+    FindAction(canvas, QStringLiteral("renderGraphClearTrace")).trigger();
+    CHECK(FindTitle(canvas, QStringLiteral("unused")).opacity() == 1);
 }
 
 TEST_CASE("a dense graph's resting wires recede and a focused card's wires stand out",

@@ -12,12 +12,19 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLabel>
+#include <QLineEdit>
 #include <QTemporaryDir>
 #include <QTest>
 
 using namespace ludus::editor;
 
 #if !defined(Q_OS_WASM)
+namespace
+{
+/// Narrow enough that a long context name does not fit the field (pixels).
+constexpr int NARROW_CONTEXT_WIDTH = 120;
+} // namespace
+
 TEST_CASE("Shader context preparation sees the unsaved package and reports missing slangd locally",
           "[editor][render-graph][assistance]")
 {
@@ -86,6 +93,19 @@ TEST_CASE("Shader context preparation sees the unsaved package and reports missi
         QTest::qWaitFor([statusOrNull]() { return statusOrNull->text().contains(QStringLiteral("slangd")); }, 15000));
     REQUIRE(contextsOrNull->count() > 0);
     REQUIRE(contextsOrNull->currentText().contains(QStringLiteral("Color")));
+    // A name wider than the field reads from its start, not from its end ("uteWithNamedTextures1"), and the whole
+    // name is in the tooltip.
+    QLineEdit* fieldOrNull = contextsOrNull->lineEdit();
+    REQUIRE(fieldOrNull != nullptr);
+    CHECK(fieldOrNull->isReadOnly() == true);
+    CHECK(contextsOrNull->toolTip().startsWith(contextsOrNull->currentText()) == true);
+    contextsOrNull->setItemText(
+        contextsOrNull->currentIndex(),
+        QStringLiteral("ComputeWithNamedTextures1 \u00b7 RaoBlackwellMhSampler \u00b7 ComputeWithNamedTextures1"));
+    contextsOrNull->resize(NARROW_CONTEXT_WIDTH, contextsOrNull->sizeHint().height());
+    contextsOrNull->show();
+    QTest::qWait(0);
+    CHECK(fieldOrNull->cursorPosition() == 0);
     REQUIRE(contextsOrNull->toolTip().contains(QStringLiteral("main.lushader.json")));
     REQUIRE(graph.GetDraft(sourceFile) == draft);
     QFile disk(QDir(package).filePath(sourceFile));

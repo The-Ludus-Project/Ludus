@@ -356,7 +356,9 @@ def parse_runtime(data):
         has_workgroup = ((version >= 21 and role in (8, 11, execution.PERSISTENT_RAY_STAGE_ROLE)) or
                          (version >= 42 and role == execution.NATIVE_RAY_STAGE_ROLE) or
                          (version >= execution.RECORD_READER_PACKAGE_VERSION and
-                          role == execution.role('RecordReadCompute', 'compute')))
+                          role == execution.role('RecordReadCompute', 'compute')) or
+                         (version >= execution.PROGRAM_COMPUTE_PACKAGE_VERSION and
+                          role >= execution.role(execution.RAY_PROGRAM_COMPUTES[0], 'compute')))
         workgroup = take(3) if has_workgroup else (64, 1, 1)
         stage_inputs = [take(2) for _ in range(inputs)]
         names = []
@@ -400,6 +402,7 @@ def parse_runtime(data):
         if version >= execution.SAMPLED_TEXTURES_PACKAGE_VERSION else [])
     result['shader_texture_clear_masks'] = (
         [take(1)[0] for _ in range(passes)] if version >= execution.SHADER_TEXTURE_CLEAR_PACKAGE_VERSION else [])
+    result['program_compute_mask'] = take(1)[0] if version >= execution.PROGRAM_COMPUTE_PACKAGE_VERSION else 0
     assert offset == len(data)
     return result
 

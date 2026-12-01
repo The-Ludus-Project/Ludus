@@ -37,6 +37,7 @@ constexpr uint32 COVERAGE_FIRST_CASE = 16;
 constexpr uint32 COVERAGE_CONTROL_FIRST_CASE = COVERAGE_FIRST_CASE + 2;
 constexpr uint32 DETACHED_OWNER_CASE = COVERAGE_CONTROL_FIRST_CASE + 2;
 constexpr uint32 CASE_COUNT = DETACHED_OWNER_CASE + 1;
+constexpr usize ALPHA_CHANNEL = 3;
 rhi::DeviceHandle gDevice;
 rhi::SurfaceHandle gSurface;
 rhi::DeviceProfile gProfile;
@@ -378,18 +379,34 @@ bool VerifyCoveragePixel(usize x, const uint8* pixel) noexcept
 {
     constexpr usize UNCOVERED_COLUMNS = 2;
     constexpr usize FULL_COVERAGE_START = 6;
-    constexpr uint8 FULL_RED = 255;
-    const uint8 red = pixel[0];
+    constexpr int32 FULL_CHANNEL = 255;
+    constexpr int32 DOUBLED_ALPHA_TOLERANCE = 2;
+    const int32 red = pixel[0];
+    const int32 alpha = pixel[ALPHA_CHANNEL];
     if (pixel[1] != 0 || pixel[2] != 0)
     {
         return false;
     }
-    if (gMsaa == false || gCase >= COVERAGE_CONTROL_FIRST_CASE || x >= FULL_COVERAGE_START)
+    if (x >= FULL_COVERAGE_START)
     {
-        return red == FULL_RED;
+        return red == FULL_CHANNEL && alpha == FULL_CHANNEL;
     }
-    // Endpoint coverage is guaranteed. Intermediate masks are implementation-dependent.
-    return x < UNCOVERED_COLUMNS ? red == 0 : red > 0 && red < FULL_RED;
+    const bool isCoverageEnabled = gMsaa == true && gCase < COVERAGE_CONTROL_FIRST_CASE;
+    if (x < UNCOVERED_COLUMNS)
+    {
+        return red == (isCoverageEnabled == true ? 0 : FULL_CHANNEL) && alpha == 0;
+    }
+    const bool hasExpectedRed = isCoverageEnabled == true ? red > 0 && red < FULL_CHANNEL : red == FULL_CHANNEL;
+    if (hasExpectedRed == false)
+    {
+        return false;
+    }
+    // Thanks to Andrew Glassner, "Interpreting Alpha", JCGT 4(2), §6:
+    // https://jcgt.org/published/0004/02/03/paper.pdf#page=12
+    // Use red to measure the covered fraction, regardless of the sample locations.
+    // Resolved alpha is half that fraction, within UNorm storage and resolve rounding.
+    const int32 doubledAlphaError = 2 * alpha - red;
+    return doubledAlphaError >= -DOUBLED_ALPHA_TOLERANCE && doubledAlphaError <= DOUBLED_ALPHA_TOLERANCE;
 }
 bool Verify() noexcept
 {
@@ -406,7 +423,11 @@ bool Verify() noexcept
         {
             if (VerifyCoveragePixel((i / CHANNELS) % WIDTH, &pixels[i]) == false)
             {
-                LUDUS_LOG_ERROR(LOG_R10, "R10 alpha-to-coverage byte {} has red {}", i, pixels[i]);
+                LUDUS_LOG_ERROR(LOG_R10,
+                                "R10 alpha-to-coverage pixel {} has red {} and alpha {}",
+                                i / CHANNELS,
+                                pixels[i],
+                                pixels[i + ALPHA_CHANNEL]);
                 return false;
             }
         }
@@ -472,6 +493,10 @@ bool DrawCase(bool graph) noexcept
                                          {
                                              .View = gAttachments[isMultisampled ? 3 : 1],
                                          }};
+    if (isCoverageCase == true)
+    {
+        colors[0].Clear[ALPHA_CHANNEL] = 0;
+    }
     if (isMultisampled)
     {
         colors[0].Resolve = gAttachments[4];

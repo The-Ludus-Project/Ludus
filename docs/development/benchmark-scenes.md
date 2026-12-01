@@ -784,6 +784,7 @@ reservoirs would require their own reuse estimator and validation.
 | Time and pacing | Pause, single-step, slow motion and injected stalls | Fixed-tick accumulation, interpolation, timers, catch-up and dropped-time policy. |
 | Platform and input | Resize, focus changes, fullscreen and device reconnects | Window lifecycle, DPI, input cancellation, device state and presentation recovery. |
 | Editor and content | Import, edit, undo, save, reload, build and run | Document state, dependencies, persistence, setup repair and SDK integration. |
+| Sequence capture | Corridor camera traversal, 96 frames at 24 fps with an exact-frame cut, delayed preparation and readback | Rational frame times, analytic camera poses, committed-frame manifest, landmark projection across the cut and subset/full parity. [Run a sequence capture](../architecture/sequencer-cinematics.md#run-a-sequence-capture). |
 
 ## Adding and running a case
 

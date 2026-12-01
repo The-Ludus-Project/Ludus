@@ -912,7 +912,8 @@ void MainWindow::launchAfterPreview(LaunchAction action,
     if (mIsPlayRunInViewport == false)
     {
         // A game in its own window must not share the World viewport's device admission.
-        ResumeViewport_ = World_->PreviewRunning();
+        // A viewport still resuming from the previous session resumes after this one too.
+        ResumeViewport_ = World_->IsPreviewRunningOrStarting();
         ResumeViewportEpoch_ = Controller_->State().ProjectEpoch;
         World_->StopPreview();
         World_->SetPlayingElsewhere(true);
@@ -1436,6 +1437,13 @@ void MainWindow::RenderRecentProjects()
     {
         const RecentProject& project = listed.at(row);
         const bool isMissing = row >= missingStart;
+        if (row == missingStart)
+        {
+            // One quiet row opens and closes every missing project below it.
+            QListWidgetItem* group =
+                new QListWidgetItem(GetMissingRecentProjectsGroupLabel(missing.size()), RecentList_);
+            group->setData(RECENT_PROJECT_IS_MISSING_GROUP_ROLE, true);
+        }
         const QString qualified = qualifiers.at(row).isEmpty() == true
                                       ? project.Name
                                       : project.Name + GetDocumentQualifierSeparator() + qualifiers.at(row);
@@ -1447,7 +1455,6 @@ void MainWindow::RenderRecentProjects()
         item->setData(RECENT_PROJECT_NAME_ROLE, project.Name);
         item->setData(RECENT_PROJECT_QUALIFIER_ROLE, qualifiers.at(row));
         item->setData(RECENT_PROJECT_IS_MISSING_ROLE, isMissing);
-        item->setData(RECENT_PROJECT_STARTS_MISSING_SECTION_ROLE, row == missingStart);
         item->setToolTip(isMissing ? QStringLiteral("%1\nThis project's file is missing. Remove it from the list.")
                                          .arg(project.DescriptorPath)
                                    : project.DescriptorPath);
@@ -1477,13 +1484,53 @@ void MainWindow::RenderRecentProjects()
     }
     mRecentRemoveMissingButtonOrNull->setText(QStringLiteral("Remove Missing (%1)").arg(missing.size()));
     mRecentRemoveMissingButtonOrNull->setVisible(missing.isEmpty() == false);
+    setMissingRecentProjectsOpen(mIsMissingRecentProjectsOpen);
     if (RecentList_->currentItem() == nullptr && RecentList_->count() != 0)
     {
         RecentList_->setCurrentRow(0);
     }
-    RecentOpenButton_->setEnabled(Controller_->Caps().CanOpen && RecentList_->currentItem() != nullptr);
-    mRecentRemoveButtonOrNull->setEnabled(Controller_->Caps().CanOpen && RecentList_->currentItem() != nullptr);
+    RecentOpenButton_->setEnabled(Controller_->Caps().CanOpen && hasSelectedRecentProject());
+    mRecentRemoveButtonOrNull->setEnabled(Controller_->Caps().CanOpen && hasSelectedRecentProject());
     mRecentRemoveMissingButtonOrNull->setEnabled(Controller_->Caps().CanOpen);
+}
+
+bool MainWindow::hasSelectedRecentProject() const
+{
+    const QListWidgetItem* itemOrNull = RecentList_->currentItem();
+    return itemOrNull != nullptr && itemOrNull->data(RECENT_PROJECT_IS_MISSING_GROUP_ROLE).toBool() == false;
+}
+
+void MainWindow::setMissingRecentProjectsOpen(bool isOpen)
+{
+    mIsMissingRecentProjectsOpen = isOpen;
+    QListWidgetItem* groupOrNull = nullptr;
+    for (int row = 0; row < RecentList_->count(); ++row)
+    {
+        QListWidgetItem* item = RecentList_->item(row);
+        if (item->data(RECENT_PROJECT_IS_MISSING_GROUP_ROLE).toBool() == true)
+        {
+            groupOrNull = item;
+        }
+        else if (item->data(RECENT_PROJECT_IS_MISSING_ROLE).toBool() == true)
+        {
+            item->setHidden(isOpen == false);
+        }
+    }
+    if (groupOrNull == nullptr)
+    {
+        return;
+    }
+    groupOrNull->setData(RECENT_PROJECT_IS_MISSING_GROUP_OPEN_ROLE, isOpen);
+    groupOrNull->setToolTip(GetMissingRecentProjectsGroupToolTip(isOpen));
+    // A hidden project cannot stay current: the group row that hid it takes its place.
+    const QListWidgetItem* currentOrNull = RecentList_->currentItem();
+    if (currentOrNull != nullptr && currentOrNull->isHidden() == true)
+    {
+        const QSignalBlocker blocker(RecentList_);
+        RecentList_->setCurrentItem(groupOrNull);
+    }
+    RecentOpenButton_->setEnabled(Controller_->Caps().CanOpen && hasSelectedRecentProject());
+    mRecentRemoveButtonOrNull->setEnabled(Controller_->Caps().CanOpen && hasSelectedRecentProject());
 }
 
 void MainWindow::RenderFields()
@@ -1679,10 +1726,9 @@ void MainWindow::RenderCapabilities()
     RecentMenu_->setEnabled(caps.CanOpen && Content_->Importing() == false &&
                             Controller_->RecentProjects().isEmpty() == false);
     RecentList_->setEnabled(caps.CanOpen && Content_->Importing() == false);
-    RecentOpenButton_->setEnabled(caps.CanOpen && Content_->Importing() == false &&
-                                  RecentList_->currentItem() != nullptr);
+    RecentOpenButton_->setEnabled(caps.CanOpen && Content_->Importing() == false && hasSelectedRecentProject() == true);
     mRecentRemoveButtonOrNull->setEnabled(caps.CanOpen && Content_->Importing() == false &&
-                                          RecentList_->currentItem() != nullptr);
+                                          hasSelectedRecentProject() == true);
     mRecentRemoveMissingButtonOrNull->setEnabled(caps.CanOpen && Content_->Importing() == false);
     BrowseProjectButton_->setEnabled(caps.CanOpen && Content_->Importing() == false);
     ClearRecentAction_->setEnabled(caps.CanOpen && Controller_->RecentProjects().isEmpty() == false);

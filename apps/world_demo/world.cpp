@@ -1,4 +1,5 @@
 #include "internal/world.h"
+#include "internal/agent_scenario.h"
 #include "internal/random_domains.h"
 #include "internal/room_catalog.h"
 #include "internal/room_scatter.h"
@@ -1213,7 +1214,7 @@ Status GameWorld::Commit() noexcept
     commitHarvestAndRegrow();
     return Status::Success;
 }
-Status GameWorld::RunTick(TickInput input) noexcept
+Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexcept
 {
     LUDUS_PROFILE_SCOPE(WorldTick);
     if (IsBuilt() == false || mPhase != Phase::Idle)
@@ -1229,6 +1230,15 @@ Status GameWorld::RunTick(TickInput input) noexcept
     {
         mPhase = Phase::Faulted;
         return Status::IdentityExhausted;
+    }
+    if (scenarioOrNull != nullptr)
+    {
+        const Status agentStatus = scenarioOrNull->RunTick(*this);
+        if (agentStatus != Status::Success)
+        {
+            mPhase = Phase::Faulted;
+            return agentStatus;
+        }
     }
     auto& trace = mTrace[mTraceNext];
     trace = { .Tick = mTick + 1, .Input = input, .Completions = mCompletionCount };
@@ -1757,8 +1767,11 @@ void TickDriver::recordFrame(foundation::time::Duration interval) noexcept
     (void)foundation::time::TryAdd(mClamped, mFrameSample.Discarded, mClamped);
     (void)foundation::time::TryAdd(mExcluded, excluded, mExcluded);
 }
-Status
-TickDriver::Advance(GameWorld& inoutWorld, foundation::time::Timestamp now, TickInput input, bool isVisible) noexcept
+Status TickDriver::Advance(GameWorld& inoutWorld,
+                           foundation::time::Timestamp now,
+                           TickInput input,
+                           bool isVisible,
+                           AgentScenario* scenarioOrNull) noexcept
 {
     using foundation::time::Duration;
     using foundation::time::TimeStatus;
@@ -1801,7 +1814,7 @@ TickDriver::Advance(GameWorld& inoutWorld, foundation::time::Timestamp now, Tick
     uint32 count = 0;
     while (mTickPhase >= PHASE_UNITS_PER_TICK && count < mPolicy.MaximumCatchUpTicks)
     {
-        const Status status = inoutWorld.RunTick(mInput.Consume());
+        const Status status = inoutWorld.RunTick(mInput.Consume(), scenarioOrNull);
         if (status != Status::Success)
         {
             // The world did not publish the failed tick; the session stops with its debt dropped.

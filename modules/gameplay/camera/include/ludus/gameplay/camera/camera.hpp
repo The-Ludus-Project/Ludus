@@ -24,6 +24,10 @@ enum class CameraStatus : foundation::uint8
     StaleHandle,
     /// A director has neither a base rig nor an active override to publish.
     NoSelection,
+    /// A required collision query was not supplied, failed or was incomplete; safety cannot be established.
+    QueryUnavailable,
+    /// Collision found no safe candidate and no revalidated held pose; the game selects a fallback view.
+    NoValidPose,
 };
 
 /// Rigid camera pose: right handed, +Y up, local forward -Z; no scale/shear.
