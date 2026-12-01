@@ -490,6 +490,12 @@ the actual captured extent. Do not bypass the renderer's depth convention adapte
 The camera is rigid: animated scale on a parent cannot enter its orientation or
 projection. Initial sequence cameras are unparented world poses.
 
+The runtime [prepared rail adapter](camera-systems.md#rail-cameras-and-cinematic-tracks)
+can sample the same camera selection, lens and keyed orientation while supplying
+position from a prepared geometry revision. The caller supplies the rail and its
+timing for each selection interval. Source and cooked sequence documents continue
+to represent the typed position, orientation and lens channel keys above.
+
 Looking along a path is optional and uses Geometry's prepared transported frames
 with authored roll and named cusp/up/closed-loop policies. Keyed orientations
 are the baseline. Never differentiate noisy samples and improvise a global up

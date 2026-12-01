@@ -147,6 +147,8 @@ public:
     [[nodiscard]] bool IsPrepared() const noexcept;                  ///< Whether an accepted revision is owned.
     [[nodiscard]] foundation::usize GetObjectCount() const noexcept; ///< Object groups, or zero when unprepared.
     [[nodiscard]] foundation::usize GetCameraCount() const noexcept; ///< Camera groups, or zero when unprepared.
+    /// Whether the named camera has an authored position writer. False for an absent camera or plan.
+    [[nodiscard]] bool HasCameraPositionKeys(foundation::uint64 bindingId) const noexcept;
     [[nodiscard]] foundation::usize
     GetPreparedBytes() const noexcept; ///< Owned payload bytes, excluding allocator metadata.
 
