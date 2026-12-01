@@ -598,6 +598,20 @@ reassembling a World returns these reports as `import_reports`, and the
 **Import report** toggle beside the World path opens them in the scrollable
 inspector. Reports start collapsed so their length does not squeeze the viewport
 or hierarchy controls.
+
+Full best-effort cooks report `cooked.material_texture_payload_bytes` in JSON
+and **Cooked material texture payload** in World. This is the sum of the
+stored RGBA8 pixel bytes after packing and downscaling. Each texture record
+counts once, including generated swatches. The total excludes HDR environment
+pixels and bundle record overhead. Use it to compare cooked material variants.
+Use [runtime profiling](runtime-profiling.md#check-a-gpu-budget-on-target-hardware)
+for target-device evidence. Dry runs defer image decoding, so the total first
+appears after a successful full cook. Earlier saved reports acquire the value
+on reimport.
+
+Farhan Noor describes using regular asset audits to find expensive textures and
+material sets during production. [Telltale's move to PBS, Game Developer, 2017](https://www.gamedeveloper.com/production/telltale-s-move-to-pbs-shifting-technologies-and-practices#:~:text=Prior%20to%20Batman)
+
 Reference imports have no such report; their approximations still appear as
 warnings.
 
