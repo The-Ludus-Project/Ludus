@@ -4911,6 +4911,16 @@ Text that does not fit is cut where it costs the least, and never silently:
   have the whole path.
 - **Combo boxes** draw their current text with the same elision, never a cut
   mid-word, and ask for a width that holds their longest item.
+  The Code tab's Shader context field reads from the start of the name and ends
+  in an ellipsis while it is not in use, whatever the name's length; focusing it
+  shows the text itself, from its start, to select and copy. Its tooltip holds
+  the whole name.
+- **Help captions** under a Properties section header (the Aperture's "Opaque
+  flat screen with a centred slit…") are cut after a whole word, never inside
+  one; **More** opens the whole text in place and **Less** folds it back.
+- **Focus on a Project Explorer row** (and the other rows drawn by
+  `PathItemDelegate`) is one ring around the whole row, icon and text inside it,
+  not around the text alone, which put the ring on the first letter.
 - **Tool window tab bars** show each window's icon and title while they fit. When
   the dock is too narrow for every title, the tab bar switches to icons only; every
   tab keeps its full title as its tooltip.

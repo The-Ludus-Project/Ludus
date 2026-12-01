@@ -42,6 +42,32 @@ constexpr int32 LABEL_KEPT_CHARACTERS = 3;
 const char* const LABEL_COLUMN_PROPERTY = "inspectorLabelColumn";
 const char* const INSPECTOR_FORM_PROPERTY = "isInspectorForm";
 
+/// Draws back the cut of elided (text shortened at its end with an ellipsis) to the end of the last whole word, so
+/// the text never stops inside one. A single word wider than the room keeps its character cut.
+QString ElideAtWordBoundary(const QString& text, const QString& elided)
+{
+    const QString ellipsis = QStringLiteral("…");
+    const isize keptLength = elided.size() - ellipsis.size();
+    if (elided.endsWith(ellipsis) == false || keptLength <= 0)
+    {
+        return elided;
+    }
+    const bool isWordEnd = text.at(keptLength).isSpace() == true || text.at(keptLength - 1).isSpace() == true;
+    isize cut = keptLength;
+    if (isWordEnd == false)
+    {
+        while (cut > 0 && text.at(cut - 1).isSpace() == false)
+        {
+            --cut;
+        }
+    }
+    while (cut > 0 && (text.at(cut - 1).isSpace() == true || text.at(cut - 1) == QLatin1Char(',')))
+    {
+        --cut;
+    }
+    return cut == 0 ? elided : text.left(cut) + ellipsis;
+}
+
 QString GetCollapsedSettingsKey(const QString& stateKey)
 {
     return QStringLiteral("inspector/collapsedSections/") + stateKey;
@@ -62,9 +88,22 @@ bool InspectorLabel::IsElided() const
 
 QString InspectorLabel::GetShownText() const
 {
-    return fontMetrics().elidedText(text(),
-                                    Qt::ElideRight,
-                                    contentsRect().width() - 2 * margin() - std::max(indent(), 0));
+    const int32 width = contentsRect().width() - 2 * margin() - std::max(indent(), 0);
+    const QString elided = fontMetrics().elidedText(text(), Qt::ElideRight, width);
+    if (mShouldElideAtWordBoundary == false || elided == text())
+    {
+        return elided;
+    }
+    return ElideAtWordBoundary(text(), elided);
+}
+
+void InspectorLabel::SetShouldElideAtWordBoundary(bool isEnabled)
+{
+    if (mShouldElideAtWordBoundary != isEnabled)
+    {
+        mShouldElideAtWordBoundary = isEnabled;
+        update();
+    }
 }
 
 QSize InspectorLabel::sizeHint() const
@@ -200,6 +239,7 @@ InspectorSection::InspectorSection(const QString& title, const QString& stateKey
     mHelp->setObjectName(QStringLiteral("inspectorSectionHelp"));
     mHelp->setFont(MakeTypeFont(font(), TypeRole::Caption));
     mHelp->setForegroundRole(QPalette::PlaceholderText);
+    mHelp->SetShouldElideAtWordBoundary(true);
     mHelp->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     mHelp->setTextInteractionFlags(Qt::TextSelectableByMouse);
     mHelp->installEventFilter(this);
