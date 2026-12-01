@@ -32,7 +32,7 @@ struct WorldPowerTriangle final
 {
     foundation::StaticArray<foundation::math::Vector3, graphics::renderer::AREA_TRIANGLE_CORNERS> CornersWorld;
     foundation::math::Vector3 NormalWorld;
-    foundation::math::Vector3 OriginErrorWorld;
+    foundation::math::Vector3 OriginErrorWorld{};
     foundation::math::Vector3d Reflectance;
     foundation::math::Vector3d Emission;
     foundation::float64 AreaWorld = 0;

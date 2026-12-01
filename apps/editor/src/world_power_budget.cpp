@@ -19,8 +19,6 @@
 #include <QHash>
 #include <QVector>
 
-#include <algorithm>
-
 namespace ludus::editor
 {
 using namespace foundation;
@@ -473,11 +471,12 @@ WorldPowerEmitterReport CheckWorldPowerEmitters(const WorldPowerGeometry& geomet
     for (uint32 index = 0; index < EMITTER_RAY_COUNT; ++index)
     {
         const float64 draw = static_cast<float64>(stream.NextFloat01()) * emitted;
-        const Emitter& emitter = *std::upper_bound(
-            emitters.cbegin(),
-            emitters.cend(),
-            draw,
-            [](float64 value, const Emitter& candidate) noexcept { return value < candidate.CumulativePower; });
+        qsizetype emitterIndex = 0;
+        while (emitterIndex + 1 < emitters.size() && draw >= emitters[emitterIndex].CumulativePower)
+        {
+            ++emitterIndex;
+        }
+        const Emitter& emitter = emitters[emitterIndex];
         const WorldPowerTriangle& source = *emitter.Triangle;
         const bool isBackSide = source.IsEmissionTwoSided == true && stream.NextFloat01() < 0.5F;
         const math::Vector3 normalWorld = isBackSide == true ? -source.NormalWorld : source.NormalWorld;
