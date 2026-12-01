@@ -716,6 +716,24 @@ classifies finiteness on bits for Metal fast math. Other exponents call `pow`,
 which GPUs may round differently from the CPU; the random-parity corpus compares
 the other heuristics bit for bit on every GPU backend.
 
+## Orthonormal basis
+
+`orthonormal_basis.hpp` and the installed `orthonormal_basis.slang` complete a
+finite unit normal to a right-handed basis. C++ `MakeOrthonormalBasis(normal)`
+returns an `OrthonormalBasis` with `Cross(Tangent, Bitangent) == normal`; the
+shader writes the same axes through `out` parameters. It is
+the branchless construction of Duff et al., ["Building an Orthonormal Basis,
+Revisited"](https://jcgt.org/published/0006/01/01/) (JCGT 6(1), 2017, Listing 3),
+which removes the cancellation of Frisvad's formula near the negative z pole.
+Negative zero counts as nonnegative. The basis switches hemispheres across
+`z = 0`, so a sample mapping built on it changes there; it is exact at both poles.
+Render-graph scene programs receive the shader port through the scene interface;
+the ReSTIR GI template samples its source hemisphere with it. The CPU tests and a
+GPU regression (`orthonormal_basis_gpu_tests.cpp`) check unit length,
+orthogonality and handedness within 2e-6 on the paper's binary32
+counterexamples, both poles and both sides of the sign boundary, and the GPU
+output against the CPU reference.
+
 ## Scalar inference helpers
 
 `TryConvertToFloat32` checks a binary64 input against the finite binary32 range

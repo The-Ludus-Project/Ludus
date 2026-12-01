@@ -5,6 +5,7 @@
 #include "metropolis.slang"
 #include "metropolis_layout.h"
 #include "multiple_importance.slang"
+#include "orthonormal_basis.slang"
 #include "photon_layout.h"
 #include "stochastic_pairwise_mis.slang"
 // Public logical scene shader interface v1. Packed buffers and traversal remain Renderer-owned.

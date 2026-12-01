@@ -1255,8 +1255,9 @@ class RestirGiTemplateTests(unittest.TestCase):
             files = render_graph_templates.template_files('restir-gi', ('spirv',), graph)
         build.validate_manifest(json.loads(files['main.lushader.json']))
         self.assertIn('ComputeReconnectionJacobian', files['main_shaders/reservoir.slang'])
-        self.assertIn('#include "sampling_frame.slang"', files['main_shaders/reservoir.slang'])
-        self.assertIn('MakeTangentFrame', files['main_shaders/sampling_frame.slang'])
+        # The hemisphere sampling frame is FoundationMath's, not a package copy.
+        self.assertIn('MakeOrthonormalBasis', files['main_shaders/reservoir.slang'])
+        self.assertNotIn('main_shaders/sampling_frame.slang', files)
         self.assertIn('EstimateRadianceOut', files['main_shaders/transport.slang'])
         arguments = build_parser().parse_args(['render-graph', 'new', 'graphs/Indirect', '--template', 'restir-gi',
                                                '--output', 'offscreen', '--renderer-static', '--profiles', 'metal'])

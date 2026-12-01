@@ -1,5 +1,4 @@
 #pragma once
-#include "sampling_frame.slang"
 #include "transport.slang"
 
 // Samples, reservoirs and their resampling for the ReSTIR GI template.
@@ -331,7 +330,7 @@ float SampleSourceDirection(Receiver receiver, float2 random, out float3 outDire
 {
     float3 tangentWorld;
     float3 bitangentWorld;
-    MakeTangentFrame(receiver.NormalWorld, tangentWorld, bitangentWorld);
+    MakeOrthonormalBasis(receiver.NormalWorld, tangentWorld, bitangentWorld);
     bool isCosineWeighted =
         GiSourceDistribution(RESTIR_GI_SOURCE_DISTRIBUTION) == GiSourceDistribution::CosineHemisphere;
     float cosTheta = isCosineWeighted == true ? sqrt(1 - random.x) : random.x;

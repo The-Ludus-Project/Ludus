@@ -389,7 +389,8 @@ function(ludus_editor_add_shader_api target)
     qt_add_resources(${target} ludus_resampling_shader_api
         PREFIX "/shader-api" BASE "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
         FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang"
-              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang")
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang"
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang")
 endfunction()
 
 # Lucide icon files (ISC, see icons/LICENSE) parsed by src/editor_icons.cpp.

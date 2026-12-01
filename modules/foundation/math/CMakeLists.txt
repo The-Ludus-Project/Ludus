@@ -36,6 +36,7 @@ target_sources(
         src/weighted_reservoir.cpp
         src/stochastic_pairwise_mis.cpp
         src/multiple_importance.cpp
+        src/orthonormal_basis.cpp
         src/metropolis.cpp
         src/shading_normal.cpp
         src/elliptical_cone.cpp
@@ -71,6 +72,7 @@ target_sources(
             include/ludus/foundation/math/weighted_reservoir.hpp
             include/ludus/foundation/math/stochastic_pairwise_mis.hpp
             include/ludus/foundation/math/multiple_importance.hpp
+            include/ludus/foundation/math/orthonormal_basis.hpp
             include/ludus/foundation/math/metropolis.hpp
             include/ludus/foundation/math/shading_normal.hpp
             include/ludus/foundation/math/elliptical_cone.hpp
@@ -143,6 +145,7 @@ if(LUDUS_BUILD_TESTS)
             tests/weighted_reservoir_tests.cpp
             tests/stochastic_pairwise_mis_tests.cpp
             tests/multiple_importance_tests.cpp
+            tests/orthonormal_basis_tests.cpp
             tests/metropolis_tests.cpp
             tests/shading_normal_tests.cpp
             tests/elliptical_cone_tests.cpp
@@ -191,4 +194,4 @@ if(LUDUS_BUILD_TESTS)
     endif()
 endif()
 
-install(FILES shaders/elliptical_cone.slang shaders/math.slang shaders/math.luslh shaders/gaussian.slang shaders/projected_solid_angle.slang shaders/linearly_transformed_cosine.slang shaders/weighted_reservoir.slang shaders/metropolis.slang shaders/shading_normal.slang shaders/stochastic_pairwise_mis.slang shaders/multiple_importance.slang DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
+install(FILES shaders/elliptical_cone.slang shaders/math.slang shaders/math.luslh shaders/gaussian.slang shaders/projected_solid_angle.slang shaders/linearly_transformed_cosine.slang shaders/weighted_reservoir.slang shaders/metropolis.slang shaders/shading_normal.slang shaders/stochastic_pairwise_mis.slang shaders/multiple_importance.slang shaders/orthonormal_basis.slang DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
