@@ -97,9 +97,10 @@ private:
 ///
 /// Every check runs on the borrowed bytes before anything is allocated or any byte reaches ACL:
 ///
-/// - The package size is at least a header and at most limits.MaxPackageBytes, the magic,
-///   format version, codec and codec version match the pinned ACL 2.1.0 payload, reserved
-///   fields are zero and the declared payload ends the package exactly (MalformedPackage).
+/// - A null view with a nonzero size is rejected (InvalidArgument), and a package larger than
+///   limits.MaxPackageBytes (BudgetExceeded). An empty view, one shorter than the header, a
+///   wrong magic, format version, codec or codec version, nonzero reserved fields, or a declared
+///   payload that does not end the package exactly is MalformedPackage.
 /// - The payload is structurally valid for the decoder settings Ludus compiles: its declared
 ///   size and hash, its single transform algorithm, formats and flags, and every internal
 ///   offset, segment and bit rate the decoder reads lie inside the payload (MalformedPackage).

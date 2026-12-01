@@ -330,6 +330,14 @@ TEST_CASE("Malformed packages are rejected before decode and preserve the publis
         }
         REQUIRE(published.GetSourceFingerprint() == source);
     }
+    SECTION("Empty and null views")
+    {
+        REQUIRE(TryPrepareCompressedClip({}, codec.Rig, {}, published) == AnimationStatus::MalformedPackage);
+        REQUIRE(TryPrepareCompressedClip({nullptr, 0}, codec.Rig, {}, published) == AnimationStatus::MalformedPackage);
+        REQUIRE(TryPrepareCompressedClip({nullptr, codec.Package.GetSize()}, codec.Rig, {}, published) ==
+                AnimationStatus::InvalidArgument);
+        REQUIRE(published.GetSourceFingerprint() == source);
+    }
     SECTION("Header identity")
     {
         foundation::Array<uint8> magic = CopyBytes(codec.Package);

@@ -100,12 +100,16 @@ namespace
 class PackageReader final
 {
 public:
-    explicit PackageReader(foundation::BorrowedView<const uint8> bytes) noexcept : mBytes(bytes) {}
+    /// @pre bytes has a non-null data pointer; callers reject empty and null views first.
+    explicit PackageReader(foundation::BorrowedView<const uint8> bytes) noexcept : mBytes(bytes)
+    {
+        LUDUS_ASSERT(bytes.GetDataOrNull() != nullptr);
+    }
 
     template <typename ValueType>
     [[nodiscard]] bool TryRead(ValueType& outValue) noexcept
     {
-        if (mOffset > mBytes.GetSize())
+        if (mBytes.GetDataOrNull() == nullptr || mOffset > mBytes.GetSize())
         {
             return false;
         }
@@ -561,6 +565,11 @@ AnimationStatus TryPrepareCompressedClip(foundation::BorrowedView<const uint8> p
     if (package.GetSize() > limits.MaxPackageBytes)
     {
         return AnimationStatus::BudgetExceeded;
+    }
+    // An empty (possibly null) view or one shorter than the header never reaches the reader.
+    if (package.GetDataOrNull() == nullptr || package.GetSize() < format::COMPRESSED_CLIP_HEADER_BYTES)
+    {
+        return AnimationStatus::MalformedPackage;
     }
     PackageReader reader(package);
     format::CompressedClipHeader header{};
