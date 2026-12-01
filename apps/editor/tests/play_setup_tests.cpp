@@ -154,11 +154,12 @@ void WriteProjectDescriptor(const QString& path)
               "  \"run\": {\n    \"cwd\": \".\",\n    \"args\": []\n  }\n}\n");
 }
 
-/// Replace an entity's Transform position and scale, keeping its other components and name.
+/// Set an entity's Transform position and its horizontal (X and Z) scale, keeping its vertical scale, other
+/// components and name. The fixture's floor is a flat Plane, so only its width and depth need scaling.
 void PlaceEntity(WorldDocument& inoutWorld,
                  const QString& entity,
                  const foundation::math::Vector3d& positionWorld,
-                 foundation::float64 scale)
+                 foundation::float64 horizontalScale)
 {
     const QJsonObject record = inoutWorld.Entity(entity);
     QJsonObject components = record.value(QStringLiteral("components")).toObject();
@@ -166,8 +167,8 @@ void PlaceEntity(WorldDocument& inoutWorld,
     transform.insert(QStringLiteral("x"), positionWorld.X);
     transform.insert(QStringLiteral("y"), positionWorld.Y);
     transform.insert(QStringLiteral("z"), positionWorld.Z);
-    transform.insert(QStringLiteral("sx"), scale);
-    transform.insert(QStringLiteral("sz"), scale);
+    transform.insert(QStringLiteral("sx"), horizontalScale);
+    transform.insert(QStringLiteral("sz"), horizontalScale);
     components.insert(QStringLiteral("transform"), transform);
     QString error;
     REQUIRE(inoutWorld.Edit(entity, components, record.value(QStringLiteral("name")).toString(), error) == true);
@@ -769,11 +770,15 @@ TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports
         const QScopeGuard restoreMode([world, previousMode]() { world->SetPlayMode(previousMode); });
         REQUIRE(world->Open(worldPath) == true);
 
-        // A session that never reaches the phase reports what the window said instead.
-        const auto awaitPhase = [&controller, status](Phase phase) {
-            const bool isReached =
-                QTest::qWaitFor([&controller, phase] { return controller.State().OperationPhase == phase; },
-                                SESSION_WAIT_MILLISECONDS);
+        // A session that never reaches the phase reports what the window said instead. An ended session also
+        // waits for Play: the job stays active until its adapter process exits, just after its result arrives.
+        const auto awaitPhase = [&controller, status, play](Phase phase) {
+            const bool isReached = QTest::qWaitFor(
+                [&controller, phase, play] {
+                    return controller.State().OperationPhase == phase &&
+                           (phase != Phase::Idle || play->isEnabled() == true);
+                },
+                SESSION_WAIT_MILLISECONDS);
             UNSCOPED_INFO("Status: " << status->text().toStdString()
                                      << "\nLast result: " << controller.State().Result.Message.toStdString());
             return isReached;
