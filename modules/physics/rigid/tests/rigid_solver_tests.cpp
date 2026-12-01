@@ -661,6 +661,43 @@ TEST_CASE("Surface materials mix by geometric mean and maximum, with pair overri
     CHECK(uninitialized.TryGetMixedMaterial(1, 2, mixed) == Status::InvalidPhase);
 }
 
+TEST_CASE("The export reports the current material mix whether or not contacts are solved", "[rigid][solver][material]")
+{
+    constexpr uint32 GRIPPY = 5;
+    constexpr uint32 BOUNCY = 6;
+    const bool isSolving = GENERATE(true, false);
+    INFO((isSolving == true ? "solving" : "detect only"));
+    SolverFixture fixture(
+    {
+        .MaxSolverRows = isSolving == true ? POINT_CAPACITY * CONTACT_POINT_ROW_COUNT : 0U,
+        .MaxIslands = isSolving == true ? BODY_CAPACITY : 0U,
+        .Solver = { .Response = isSolving == true ? ContactResponse::Solve : ContactResponse::DetectOnly },
+    });
+    REQUIRE(fixture.World.TrySetSurfaceMaterial(GRIPPY, { .Friction = 0.9 }) == Status::Success);
+    REQUIRE(fixture.World.TrySetSurfaceMaterial(BOUNCY, { .Friction = 0.4, .Restitution = 0.8 }) == Status::Success);
+    fixture.Create(MotionType::Static, fixture.FloorBox, {0.0, -0.5, 0.0}, {}, GRIPPY);
+    fixture.Create(MotionType::Dynamic, fixture.Cube, {0.0, CUBE_HALF, 0.0}, {}, BOUNCY);
+    fixture.StepOrFail();
+    Array<ContactPointState> points = fixture.ExportContacts();
+    REQUIRE(points.IsEmpty() == false);
+    for (const ContactPointState& point : points)
+    {
+        CHECK(math::Abs(point.Friction - math::Sqrt(0.9 * 0.4)) < 1.0e-15);
+        CHECK(point.Restitution == 0.8);
+    }
+    // A pair override set between ticks applies to the next tick's contacts.
+    REQUIRE(fixture.World.TrySetMaterialPairOverride(BOUNCY, GRIPPY, { .Friction = 0.2, .Restitution = 0.1 }) ==
+            Status::Success);
+    fixture.StepOrFail();
+    points = fixture.ExportContacts();
+    REQUIRE(points.IsEmpty() == false);
+    for (const ContactPointState& point : points)
+    {
+        CHECK(point.Friction == 0.2);
+        CHECK(point.Restitution == 0.1);
+    }
+}
+
 TEST_CASE("Solver settings are validated", "[rigid][solver]")
 {
     collision::GeometryStore store;

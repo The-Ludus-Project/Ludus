@@ -431,10 +431,9 @@ void RigidWorldSolver::PrepareManifold(RigidWorld& inoutWorld, uint32 manifoldIn
     RigidWorld& world = inoutWorld;
     ContactTables& current = getScratchTables(world);
     SolverManifold& manifold = world.mSolverManifolds[manifoldIndex];
-    const RigidWorld::ContactPairRecord& pair = current.Pairs[manifold.Pair];
-    RigidWorld::ContactPatchRecord& patch = current.Patches[manifold.Patch];
-    manifold.Mixed = ResolveMaterial(world, pair.First.Material, pair.Second.Material);
-    patch.Mixed = manifold.Mixed;
+    const RigidWorld::ContactPatchRecord& patch = current.Patches[manifold.Patch];
+    // Detection resolved the material mix of the patch; the materials cannot change within the Step.
+    manifold.Mixed = patch.Mixed;
     manifold.NormalWorld = patch.NormalWorld;
     const SolverBody& firstSolver = world.mSolverBodies[manifold.FirstBody];
     const SolverBody& secondSolver = world.mSolverBodies[manifold.SecondBody];

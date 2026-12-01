@@ -13,6 +13,8 @@
 
 #include "internal/rigid_world_contacts.h"
 
+#include "internal/rigid_world_solver.h"
+
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -70,10 +72,14 @@ void RigidWorldContacts::appendPair(const RigidWorld& world,
                                     const collision::ContactPairContacts& contacts,
                                     ContactTables& inoutTables) noexcept
 {
+    const ContactSide firstSide = describeSide(world, first);
+    const ContactSide secondSide = describeSide(world, second);
+    // Every patch records the material mix in force when it was detected, whether or not the world solves it.
+    const SurfaceMaterial mixed = RigidWorldSolver::ResolveMaterial(world, firstSide.Material, secondSide.Material);
     inoutTables.Pairs[inoutTables.PairCount++] =
     {
-        .First = describeSide(world, first),
-        .Second = describeSide(world, second),
+        .First = firstSide,
+        .Second = secondSide,
         .SettingsRevision = world.mContactSettingsRevision,
         .FirstPatch = static_cast<uint32>(inoutTables.PatchCount),
         .PatchCount = contacts.PatchCount,
@@ -87,6 +93,7 @@ void RigidWorldContacts::appendPair(const RigidWorld& world,
             .FirstPoint = static_cast<uint32>(inoutTables.PointCount),
             .PointCount = patch.PointCount,
             .IsApproximate = patch.IsApproximate,
+            .Mixed = mixed,
         };
         for (uint32 pointIndex = 0; pointIndex < patch.PointCount; ++pointIndex)
         {

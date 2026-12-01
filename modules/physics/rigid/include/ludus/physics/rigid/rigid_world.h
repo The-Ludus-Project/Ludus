@@ -466,7 +466,7 @@ private:
         uint32 FirstPoint = 0;                    ///< Index of the patch's first point.
         uint32 PointCount = 0;                    ///< Points of the patch.
         bool IsApproximate = false;               ///< The penetration search stopped at a bound.
-        SurfaceMaterial Mixed{};                  ///< Mixed material the solver used; zero until solved.
+        SurfaceMaterial Mixed{};                  ///< Mixed material of the pair when it was detected.
     };
 
     /// One contact point with the state a solver carries from tick to tick.

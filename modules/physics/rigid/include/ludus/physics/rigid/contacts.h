@@ -137,8 +137,10 @@ struct ContactPointState final
     float64 CachedNormalImpulse = 0.0;
     /// Accumulated friction impulse of the last substep, kept for warm starting, newton seconds, in world axes.
     foundation::math::Vector3d CachedTangentImpulseWorld{};
-    float64 Friction = 0.0;    ///< Mixed friction coefficient of the pair that bounded the friction rows.
-    float64 Restitution = 0.0; ///< Mixed restitution coefficient of the pair.
+    /// Mixed friction coefficient of the pair when the contact was detected, also under ContactResponse::DetectOnly;
+    /// when solved, it bounded the friction rows.
+    float64 Friction = 0.0;
+    float64 Restitution = 0.0; ///< Mixed restitution coefficient of the pair when the contact was detected.
 };
 
 /// @brief Completion of a contact export.

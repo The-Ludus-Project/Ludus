@@ -335,7 +335,7 @@ counts are zero.
 `TryExportContacts` writes one plain-value `ContactPointState` per point of the
 last completed tick: both bodies and colliders, the patch index and normal,
 position, separation, features, triangle, `PersistedTickCount`,
-`IsApproximate`, and the solver's impulses and mixed material (see
+`IsApproximate`, the pair's mixed material, and the solver's impulses (see
 [impulses in the export](#impulses-in-the-export)). Points come in pair order,
 then patch, then point. A buffer that is too small still reports `PointCount`.
 The contacts are those detected at the start of that tick, from the poses the
@@ -488,7 +488,7 @@ received the opposite. A positive normal impulse pushes the bodies apart.
 | --- | --- |
 | `NormalImpulse`, `TangentImpulseWorld` | Net impulse applied during the tick, N s: every application counts once, including each substep's warm start, the solve and relaxation corrections and restitution |
 | `CachedNormalImpulse`, `CachedTangentImpulseWorld` | The accumulated impulse of the last substep, which the next tick warm starts from; never sum these |
-| `Friction`, `Restitution` | The mixed material that bounded the point |
+| `Friction`, `Restitution` | The pair's mixed material when the contact was detected, also under `DetectOnly`; when solved, it bounded the point |
 
 Dividing an applied impulse by `TickSeconds` gives the mean force over the
 tick: summed over a resting cube's corners it is the cube's weight. How four
@@ -652,8 +652,9 @@ The solver suite, `rigid_solver_tests.cpp`, checks:
   impact speed, within a tick of gravity; one approaching below the threshold
   never bounces.
 - **Materials and settings:** mixing, overrides in either order, capacity and
-  every validation failure; a stiffness above a quarter of the substep rate is
-  clamped.
+  every validation failure; the export reports the current mix with and
+  without solving, including an override set between ticks; a stiffness above
+  a quarter of the substep rate is clamped.
 - **Capacity:** rows and then islands too small for two resting cubes report
   the table and count twice in a row with nothing changed, including the
   published impulses; after one cube is removed the tick runs once with its
