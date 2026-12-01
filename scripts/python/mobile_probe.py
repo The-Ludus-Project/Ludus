@@ -366,9 +366,9 @@ def apple_toolchain(host: Host, options: argparse.Namespace) -> dict:
             "Run ./init.sh, or pass --clang or set LUDUS_MOBILE_CLANG to the pinned clang++.",
         )
     record["clang"] = {"major": pinned, "version": host.run([clang, "--version"]).output.splitlines()[0]}
-    linker = host.run(["xcrun", "ld", "-version_details"])
-    version_line = next((line for line in (linker.output.splitlines() or [""]) if "PROGRAM" in line or "ld" in line.lower()), "")
-    record["linker"] = {"tool": "Xcode ld", "version": sanitize_text(version_line.strip())}
+    linker = host.run(["xcrun", "--sdk", "iphoneos", "ld", "-v"])
+    linker_version = re.search(r"\bPROJECT:ld(?:64)?-([\d.]+)", linker.output)
+    record["linker"] = {"tool": "Xcode ld", "version": linker_version.group(1) if linker_version else "unknown"}
 
     private_values: tuple[str, ...] = ()
     steps: list[dict] = []

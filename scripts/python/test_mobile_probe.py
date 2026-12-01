@@ -193,6 +193,8 @@ class MissingToolTests(unittest.TestCase):
                 return Result(0, "Xcode 16.2\nBuild version 16C5032a\n")
             if command[0] == "xcode-select":
                 return Result(0, "/x\n")
+            if command == ["xcrun", "--sdk", "iphoneos", "ld", "-v"]:
+                return Result(0, "@(#)PROGRAM:ld PROJECT:ld-27106.1\n")
             if command[0] == "xcrun":
                 if "--show-sdk-path" in command:
                     return Result(0, "/Applications/Xcode.app/SDKs/iPhoneOS.sdk\n")
@@ -205,6 +207,7 @@ class MissingToolTests(unittest.TestCase):
 
         record = mobile_probe.run_probe("apple-toolchain", FakeHost(self.home, answers), options(clang=str(clang)))
         self.assertEqual(record["status"], mobile_probe.STATUS_FAILED)
+        self.assertEqual(record["linker"]["version"], "27106.1")
         text = json.dumps(record)
         self.assertNotIn("/Users/jane", text)
         self.assertNotIn("/Applications", text)

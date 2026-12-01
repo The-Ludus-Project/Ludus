@@ -90,11 +90,11 @@ gate across required devices. Avoid treating a triangle as full engine support.
 - [x] Agree frame scheduling, monotonic clock behavior and resume delta policy.
   Suspension must not produce a giant simulation step or busy render loop:
   [frame scheduling and time](../architecture/mobile-application-lifecycle.md#frame-scheduling-and-time).
-- [ ] Create independently selectable configure/build/test profiles for Apple
+- [x] Create independently selectable configure/build/test profiles for Apple
   devices and Android ARM64. Test execution needs a device runner and must never
   accidentally execute target binaries on the Mac. Simulator/emulator profiles
-  are optional and independently named/qualified. The
-  [target profiles](#target-profiles) fix names and rules; presets come with the probes.
+  are optional and independently named and qualified. The
+  [target profiles](#target-profiles) define the presets that build the M0 probes.
 
 Exit: both SDK probes compile/link on their real target toolchains; proposed
 toolchain policy, contracts and checklist rows have owners and concrete blockers.
@@ -103,8 +103,8 @@ toolchain policy, contracts and checklist rows have owners and concrete blockers
 
 Audited `develop` at `b6c7a6d8c` on 2026-11-19 for
 [#1229](https://github.com/The-Ludus-Project/Ludus/issues/1229). The contracts
-are frozen in their owners; the probes, presets and the toolchain decision are
-still open, and so is the M0 exit gate.
+are frozen in their owners. See the [milestone tracker](#milestone-tracker) for
+the probe results and the remaining M0 acceptance work.
 
 ### Target profiles
 
@@ -504,13 +504,29 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 
 | Gate | Shared | iPhone 16 Pro | iPad Pro M4 | Galaxy Flip |
 | --- | --- | --- | --- | --- |
-| M0 | in validation: Apple and Android SDK compile/link probes passed. Shared toolchain decision pending ([#1229](https://github.com/The-Ludus-Project/Ludus/issues/1229), [#2186](https://github.com/The-Ludus-Project/Ludus/pull/2186)) | blocked: signing and device inventory pending | blocked: signing and device inventory pending | passed: [Android M0 evidence](#android-m0-evidence) |
+| M0 | in validation: [Apple](#apple-m0-evidence) and [Android](#android-m0-evidence) SDK compile/link probes passed with upstream LLVM 23. Shared toolchain decision pending ([#1229](https://github.com/The-Ludus-Project/Ludus/issues/1229)) | blocked: [inventory and local signature verified](#apple-m0-evidence), development provisioning pending | blocked: development provisioning and device inventory pending | passed: [Android M0 evidence](#android-m0-evidence) |
 | M1 | not started | not started | not started | not started |
 | M2 | not started | not started | not started | not started |
 | M3 | not started | not started | not started | not started |
 | M4 | not started | not started | not started | not started |
 | M5 | not started | not started | not started | not started |
 | M6 | not started | not started | not started | not started |
+
+### Apple M0 evidence
+
+On 2026-12-01, upstream Clang 23.1.3 compiled the C++23 Foundation and ARC
+Objective-C++ UIKit probes for both ARM64 iOS and ARM64 Simulator at the
+provisional deployment target of iOS 17.0. Xcode 27.2 (27B52) supplied both
+27.2 SDKs (24B8118), `ld` 27106.1 and the libc++ link stubs. Compilation used
+the upstream toolchain's libc++ headers. Both Development presets configured
+and built the probes with CMake 3.29.6 and Ninja.
+
+Xcode reported the physical iPhone 16 Pro (`iPhone17,1`) on iOS 27.2.1
+(24B156). The Mac verified an Apple Development signature on a local copy of
+the Ludus iOS probe bundle. The signing probe found zero valid development
+provisioning profiles. Development provisioning and the iPad inventory remain
+pending. The M1 on-device probe measures Apple device page size and Metal GPU
+family.
 
 ### Android M0 evidence
 
