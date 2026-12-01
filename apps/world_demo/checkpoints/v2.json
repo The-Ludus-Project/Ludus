@@ -1,0 +1,6 @@
+{
+  "schema": "LWDS.tombstone",
+  "version": 2,
+  "fields": [[1, "Scope", "uint64"], [2, "Variant", "uint8"], [4, "RegrowClock", "uint8"]],
+  "reserved": [3]
+}

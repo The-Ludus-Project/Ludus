@@ -2823,6 +2823,8 @@ def command_install_sdk(args: argparse.Namespace) -> int:
     result = run([consumer_build / "ludus_sdk_consumer"], cwd=root, env=tool_env(root), capture=True)
     print(result.stdout, end="")
     run([consumer_build / "gameplay_agents" / "ludus_world_agent_replay"], cwd=root, env=tool_env(root))
+    run([consumer_build / "gameplay_agents" / "ludus_world_checkpoint_replay",
+         root / "apps/world_demo/tests/checkpoints"], cwd=root, env=tool_env(root))
     manifest = json.loads((prefix / "share" / "Ludus" / "LudusSdkManifest.json").read_text())
     runtime_policy = (f"flavor={manifest['build_flavor']} asserts={manifest['enable_asserts']} "
                       f"policy-version={manifest['assert_policy_version']} check-break={manifest['break_on_check']}")
