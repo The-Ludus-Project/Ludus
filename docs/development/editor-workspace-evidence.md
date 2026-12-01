@@ -28,6 +28,14 @@ also exercised a stale save and a successful save. Two native headless tests
 passed 16 assertions across descriptor publication, an unreadable, changed,
 missing or newly occupied destination, and a failed write.
 
+The World model fixture passed 32 assertions for two opposing parent changes,
+a disjoint rename, Undo and Redo, and reloading the external hierarchy before
+reapplying a compatible rename. Five saved launch cases used the native World
+Demo headless path with its windowed entry disabled in the local harness. A
+working-directory edit and a level-argument edit each launched a valid World
+alone. Combining them selected a missing file. Saving the compatible pair
+reproduced the expected 12-tick replay hash.
+
 ## Starting revision
 
 - Branch: `main`, baseline commit `3ac97af` ("docs(editor): specify first

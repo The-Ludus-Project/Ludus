@@ -204,7 +204,7 @@ TEST_CASE("Project Settings inspects external saves before choosing recovery", "
         REQUIRE(choicesOrNull->currentItem() != nullptr);
         CHECK(fieldsOrNull->toPlainText().contains(QStringLiteral("name — Saved baseline  \"demo\"")) == true);
         CHECK(fieldsOrNull->toPlainText().contains(QStringLiteral("name — Pending draft  \"my draft\"")) == true);
-        choicesOrNull->setFocus();
+        REQUIRE(QTest::qWaitFor([choicesOrNull]() { return choicesOrNull->hasFocus(); }));
         if (hasValidInspection == true)
         {
             CHECK(choicesOrNull->currentItem()->text() == QStringLiteral("name (changed on disk and in draft)"));

@@ -103,9 +103,11 @@ def parse_descriptor_bytes(data: bytes) -> Descriptor:
         raise ProjectError("InvalidProject", "descriptor contains a NUL byte")
 
     def unique_fields(pairs: list[tuple[str, object]]) -> dict:
-        fields = dict(pairs)
-        if len(fields) != len(pairs):
-            raise ProjectError("InvalidProject", "duplicate descriptor field; keep a single value")
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ProjectError("InvalidProject", f"Duplicate descriptor field {key!r}. Keep a single value.")
+            fields[key] = value
         return fields
 
     try:

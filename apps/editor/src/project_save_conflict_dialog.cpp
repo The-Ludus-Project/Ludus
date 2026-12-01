@@ -186,11 +186,18 @@ bool ConfirmProjectConflictReload(QWidget& inoutParent,
     reload->setObjectName(QStringLiteral("projectSaveConflictReload"));
     QPushButton* cancel = buttons->button(QDialogButtonBox::Cancel);
     cancel->setText(QStringLiteral("Cancel (Keep Draft)"));
+    layout->addWidget(buttons);
     cancel->setDefault(true);
-    cancel->setFocus();
+    if (fields->count() > 0)
+    {
+        fields->setFocus();
+    }
+    else
+    {
+        cancel->setFocus();
+    }
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    layout->addWidget(buttons);
     return dialog.exec() == QDialog::Accepted;
 }
 } // namespace ludus::editor
