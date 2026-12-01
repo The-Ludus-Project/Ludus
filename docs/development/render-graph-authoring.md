@@ -12898,10 +12898,13 @@ L(lambda) = sum over paths of (product of U[f_i](lambda)) * U[L_e](lambda) * |u(
   normalized so that a unit equal-energy spectrum reads white. It is the
   [spectral camera](#what-the-passes-compute) of the Steinberg templates, from one
   owner (`spectral_sensor.slang`, with the CPU twin `spectral_sensor.cpp`).
-- `U[x](lambda)` uplifts an authored linear RGB value `x` to a three-band spectrum
-  that the sensor reads back as `x`. The emission spectrum `U[L_e]` of every light and
-  emissive surface is the uplift of its authored RGB; the scene format declares no
-  other emission spectra. Each `f_i` is a path vertex's classical BSDF weight or a
+- `U[x](lambda)` uplifts an authored linear RGB value `x` to a three-band spectrum.
+  The sensor reads back `x` within numerical precision when all three computed band
+  values are nonnegative. Uplift clips negative bands to zero, so saturated inputs
+  can shift. For example, pure red reads back with some green. Each light and
+  emissive surface uses the uplift of its authored RGB as its emission spectrum
+  `U[L_e]`. The scene format declares no other emission spectra.
+  Each `f_i` is a path vertex's classical BSDF weight or a
   glass event's Fresnel weight, evaluated in RGB and uplifted at `lambda`. Products of
   uplifted factors are spectral products, so multiple bounces between coloured
   surfaces differ from the RGB profile's channel products.
@@ -12926,9 +12929,10 @@ Rough vertices, the camera path, light selection and the connection operators ar
 unchanged. Only their inputs are spectral. Directional lights and the environment
 connect at the path's wavelength too, from their
 [distant-source plane](#distant-and-environment-emission). The **Geometric** output samples the same wavelengths with binary
-visibility. Where every factor but one is white (flat), its expectation equals the
-RGB profile's. The **Transmission** output averages the connection power over the
-sampled wavelengths.
+visibility. For wavelength-independent paths and weights with a single nonwhite
+factor, its expectation agrees with the RGB profile when that factor's uplift
+round-trips through the sensor. The **Transmission** output averages the
+connection power over the sampled wavelengths.
 The implementation is original. It departs from the paper in three ways:
 
 - **One wavelength per path.** Hero wavelength sampling would multiply the cost of
