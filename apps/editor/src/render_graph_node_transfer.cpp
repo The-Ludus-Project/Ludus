@@ -348,6 +348,13 @@ RenderGraphDocument::RemoveConfiguration(const QString& file, const QString& con
     }
     configurations.removeAt(index);
     graph.insert(QStringLiteral("configurations"), configurations);
+    const QString transportField = QStringLiteral("light_transport");
+    const QJsonObject transport = graph.value(transportField).toObject();
+    if (transport.value(QStringLiteral("rgb")) == configuration ||
+        transport.value(QStringLiteral("wave")) == configuration)
+    {
+        graph.remove(transportField);
+    }
     if (graph.value(QStringLiteral("default")).toString() == configuration)
     {
         graph.insert(QStringLiteral("default"), configurations.first().toObject().value(QStringLiteral("id")));

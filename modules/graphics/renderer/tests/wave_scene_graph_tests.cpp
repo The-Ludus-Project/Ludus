@@ -556,7 +556,7 @@ TEST_CASE("Scene wave graph diffracts beyond a half screen from the current Worl
 }
 
 TEST_CASE("The two Wave Tracing viewport configurations render the same half-screen scene",
-          "[renderer][gpu][wave-tracing][graph][wave-transport-comparison]")
+          "[renderer][gpu][wave-tracing][graph][wave-ray-tracing]")
 {
     const WaveConnection connection =
         GENERATE(WaveConnection::GeometricRgbComparison, WaveConnection::SingleWavelengthComparison);

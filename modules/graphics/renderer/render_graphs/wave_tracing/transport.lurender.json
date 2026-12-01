@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "id": "WaveTransportComparison",
+  "id": "WaveRayTracing",
   "default": "GeometricRgb",
   "configurations": [
     {
@@ -199,5 +199,9 @@
         }
       ]
     }
-  ]
+  ],
+  "light_transport": {
+    "rgb": "GeometricRgb",
+    "wave": "SingleWavelengthWave"
+  }
 }

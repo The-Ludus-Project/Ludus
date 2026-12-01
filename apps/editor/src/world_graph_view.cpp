@@ -20,6 +20,7 @@
 #include <QDoubleSpinBox>
 #include <QHBoxLayout>
 #include <QHash>
+#include <QJsonObject>
 #include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
@@ -231,27 +232,34 @@ WorldGraphControls WorldGraphView::TakeControls(QWidget* parent, RenderPreview& 
         const QSignalBlocker blocker(configurations);
         configurations->clear();
         const QStringList identities = mWorkspace.GetConfigurations();
-        const QString geometric = QStringLiteral("GeometricRgb");
-        const QString wave = QStringLiteral("SingleWavelengthWave");
-        const bool hasTransportComparison = identities.contains(geometric) == true && identities.contains(wave) == true;
-        configurations->setAccessibleName(hasTransportComparison == true
-                                              ? QStringLiteral("Light transport")
-                                              : QStringLiteral("Render graph configuration"));
+        RenderGraphDocument& document = mWorkspace.GetDocument();
+        QJsonObject graph;
+        QJsonObject transport;
+        if (identities.size() > 1 && document.GetGraph(document.GetRootGraph(), graph) == true)
+        {
+            transport = graph.value(QStringLiteral("light_transport")).toObject();
+        }
+        const QString rgb = transport.value(QStringLiteral("rgb")).toString();
+        const QString wave = transport.value(QStringLiteral("wave")).toString();
+        const bool hasTransportModes =
+            rgb != wave && identities.contains(rgb) == true && identities.contains(wave) == true;
+        configurations->setAccessibleName(hasTransportModes == true ? QStringLiteral("Render mode")
+                                                                    : QStringLiteral("Render graph configuration"));
         configurations->setToolTip(
-            hasTransportComparison == true
-                ? QStringLiteral("Compare geometric shadows and single-wavelength diffraction in the same scene.")
+            hasTransportModes == true
+                ? QStringLiteral("Choose RGB or wave light transport for this graph.")
                 : QStringLiteral("Render graph configuration this viewport builds. Shown when the "
                                  "project graph defines more than one."));
         for (const QString& identity : identities)
         {
             QString label = identity;
-            if (hasTransportComparison == true && identity == geometric)
+            if (hasTransportModes == true && identity == rgb)
             {
-                label = QStringLiteral("Geometric (RGB)");
+                label = QStringLiteral("RGB");
             }
-            else if (hasTransportComparison == true && identity == wave)
+            else if (hasTransportModes == true && identity == wave)
             {
-                label = QStringLiteral("Wave (single wavelength)");
+                label = QStringLiteral("Wave");
             }
             configurations->addItem(label, identity);
         }

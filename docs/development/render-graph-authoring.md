@@ -11695,28 +11695,37 @@ length. Directional lights and the environment use the same operators from a
 outdoor scene lit by the sun or the sky also diffracts. Directional lights and the
 environment source no [light subpaths](#bidirectional-optical-connections).
 
-### Compare geometric and single-wavelength rendering
+### Switch between RGB and wave rendering
 
-Create a graph with **Geometric and wave comparison** in the template picker and
-select it as the World's renderer. In the viewport's configuration menu, choose
-**Geometric (RGB)** or **Wave (single wavelength)**. Both use the World's current
-camera, lights, materials and accumulation settings. Each runs one shading pass.
-Both modes use camera-path light sampling by default.
+In the World viewport, the **Render mode** menu offers **RGB** and **Wave** when
+the active graph declares both modes. The selection renders the current World
+with that graph's corresponding configuration. Graphs without this declaration
+use their ordinary configuration menu.
 
-The equivalent CLI template is `wave-transport-comparison`.
+The **Ray tracing with wave optics** template (`wave-ray-tracing` in the CLI)
+provides both modes for the same camera, lights and materials:
 
-- **Geometric (RGB)** uses straight-ray visibility and authored RGB light and
-  material values.
-- **Wave (single wavelength)** evaluates each optical connection at
-  `WT_WAVELENGTH_NANOMETERS`. The selected operator combines the fields for the
-  connection before computing its power. That power scales the authored RGB
-  shading, so a neutral light and screen make a grayscale comparison.
+- **RGB** uses straight-ray visibility and authored RGB light and material values.
+- **Wave** evaluates each optical connection at `WT_WAVELENGTH_NANOMETERS`. The
+  selected operator adds the fields for the connection before computing its
+  power, which scales the authored RGB shading.
 
-When you import a Wave Tracing subgraph into a custom graph, open its **Details**
-and choose **Light transport**. `ShadeGeometricRgb` and
-`ShadeSingleWavelengthWave` are the two comparison programs. The existing
-`ShadeWave` selection follows the graph's `WT_SPECTRUM` setting. On import, the
-editor prefixes these program names with the template's package-specific name.
+To expose the same control in an existing graph, add a `light_transport` object
+to its root `.lurender.json`. Map each mode to a different configuration in the
+same file. The names below are examples.
+
+```json
+"light_transport": {
+  "rgb": "DirectLighting",
+  "wave": "CoherentLighting"
+}
+```
+
+Each configuration supplies its own transport. If you import a Wave Tracing
+subgraph, its **Light transport** option offers `ShadeGeometricRgb` and
+`ShadeSingleWavelengthWave` for those configurations. `ShadeWave` follows
+`WT_SPECTRUM`. The editor prefixes imported program names to fit the destination
+package.
 
 ### Declared scalar connection integral
 

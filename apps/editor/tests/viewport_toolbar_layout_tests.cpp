@@ -10,7 +10,9 @@
 #include <QAction>
 #include <QComboBox>
 #include <QDir>
+#include <QFile>
 #include <QImage>
+#include <QJsonObject>
 #include <QList>
 #include <QMenu>
 #include <QObject>
@@ -218,7 +220,7 @@ TEST_CASE("Viewport toolbar keeps every label whole and apart at every width", "
 }
 
 TEST_CASE("The World viewport switches between geometric RGB and single-wavelength wave transport",
-          "[editor][render-graph][wave-transport-comparison]")
+          "[editor][render-graph][wave-ray-tracing]")
 {
 #if defined(Q_OS_WIN)
     SKIP("The comparison graph requires Metal or Vulkan and the Windows picker targets DXIL.");
@@ -239,23 +241,45 @@ TEST_CASE("The World viewport switches between geometric RGB and single-waveleng
     }
     constexpr int32 CREATE_TIMEOUT_MILLISECONDS = 60000;
     QSignalSpy finished(&workspace, &RendererWorkspace::JobFinished);
-    REQUIRE(workspace.CreateGraph(QStringLiteral("Transport"), QStringLiteral("wave-transport-comparison")) == true);
+    CHECK(choicesOrNull->accessibleName() == QStringLiteral("Render graph configuration"));
+    REQUIRE(workspace.CreateGraph(QStringLiteral("Transport"), QStringLiteral("wave-ray-tracing")) == true);
     REQUIRE(finished.wait(CREATE_TIMEOUT_MILLISECONDS) == true);
     INFO(workspace.GetStatusText().toStdString());
     REQUIRE(workspace.GetStatusText().startsWith(QStringLiteral("Created ")) == true);
+    RenderGraphDocument& document = workspace.GetDocument();
+    const QString root = document.GetRootGraph();
+    const QString rootPath = QDir(document.GetPackageRoot()).filePath(root);
+    QByteArray graph = document.GetSaved(root);
+    graph.replace(R"("GeometricRgb")", R"("StudioLighting")");
+    graph.replace(R"("SingleWavelengthWave")", R"("DiffractedLighting")");
+    QFile sourceFile(rootPath);
+    REQUIRE(sourceFile.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+    REQUIRE(sourceFile.write(graph) == graph.size());
+    sourceFile.close();
+    REQUIRE(workspace.ReloadSourcesFromDisk() == true);
     QComboBox& choices = *choicesOrNull;
-    REQUIRE(choices.accessibleName() == QStringLiteral("Light transport"));
+    REQUIRE(choices.accessibleName() == QStringLiteral("Render mode"));
     CHECK(choices.count() == 2);
-    CHECK(choices.currentText() == QStringLiteral("Geometric (RGB)"));
-    const int32 wave = choices.findText(QStringLiteral("Wave (single wavelength)"));
+    CHECK(choices.currentText() == QStringLiteral("RGB"));
+    const int32 wave = choices.findText(QStringLiteral("Wave"));
     REQUIRE(wave >= 0);
     choices.setCurrentIndex(wave);
-    CHECK(workspace.GetConfiguration() == QStringLiteral("SingleWavelengthWave"));
-    CHECK(choices.currentText() == QStringLiteral("Wave (single wavelength)"));
-    const int32 geometric = choices.findText(QStringLiteral("Geometric (RGB)"));
+    CHECK(workspace.GetConfiguration() == QStringLiteral("DiffractedLighting"));
+    CHECK(choices.currentText() == QStringLiteral("Wave"));
+    const int32 geometric = choices.findText(QStringLiteral("RGB"));
     REQUIRE(geometric >= 0);
     choices.setCurrentIndex(geometric);
-    CHECK(workspace.GetConfiguration() == QStringLiteral("GeometricRgb"));
+    CHECK(workspace.GetConfiguration() == QStringLiteral("StudioLighting"));
+    QString error;
+    REQUIRE(document.RemoveConfiguration(root, QStringLiteral("DiffractedLighting"), error) ==
+            RenderGraphDocumentStatus::Ok);
+    QJsonObject updated;
+    REQUIRE(document.GetGraph(root, updated) == true);
+    CHECK(updated.contains(QStringLiteral("light_transport")) == false);
+    workspace.Undo();
+    REQUIRE(document.GetGraph(root, updated) == true);
+    CHECK(updated.value(QStringLiteral("light_transport")).toObject().value(QStringLiteral("wave")) ==
+          QStringLiteral("DiffractedLighting"));
 }
 
 TEST_CASE("A fitted combo box grows and shrinks with its current choice", "[editor][viewport][toolbar][layout]")

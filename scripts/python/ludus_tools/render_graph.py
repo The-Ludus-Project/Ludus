@@ -271,7 +271,7 @@ def _validate_node(node, where):
 
 
 def _validate_document(value, where):
-    _keys(value, ("version", "id", "default", "configurations"), where)
+    _keys(value, ("version", "id", "default", "configurations"), where, ("light_transport",))
     _require(type(value["version"]) is int and value["version"] in (1, 2),
              "Version", where, "render graph document version 1 or 2 required")
     _identifier(value["id"], where)
@@ -319,6 +319,14 @@ def _validate_document(value, where):
                 for coordinate in ("x", "y"):
                     _integer(item[coordinate], -layout_policy.MAX_COORDINATE, layout_policy.MAX_COORDINATE, location)
     _require(value["default"] in claimed, "Configuration", where, "default configuration is missing")
+    if "light_transport" in value:
+        location = where + ".light_transport"
+        transport = value["light_transport"]
+        _keys(transport, ("rgb", "wave"), location)
+        for configuration in transport.values():
+            _identifier(configuration, location)
+        _require(transport["rgb"] != transport["wave"] and all(name in claimed for name in transport.values()),
+                 "Configuration", location, "assign RGB and Wave to two distinct configurations in this graph")
 
 
 def canonical_asset(value):
@@ -1594,7 +1602,7 @@ def new_workspace(destination, *, output="presentation", renderer_static=False, 
     simple-compute-ray-tracing,
     veach-guibas-mis, line-sampling, ris-projected-solid-angle, salesin-jarosz-lines,
     polygonal-light-sampling, slice-sampling-luminaire, rough-pair-slice, steinberg-plt, steinberg-physical-optics,
-    wave-tracing, wave-transport-comparison, restir-gi,
+    wave-tracing, wave-ray-tracing, restir-gi,
     rao-blackwell-mh, conditional-restir or one-more-vertex-nee. Offscreen
     Renderer raster creation copies the engine default package, including its shaders and shared
     view-relative RenderSize controls. Other Renderer templates also use offscreen output.
