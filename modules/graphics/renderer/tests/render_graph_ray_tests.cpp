@@ -17,6 +17,7 @@
 #include "rg2_line_visibility_loop.h"
 #include "rg2_ltc_table.h"
 #include "rg2_ordered_ray.h"
+#include "rg2_ordered_ray_per_program.h"
 #include "rg2_polygonal_light_sampling_template.h"
 #include "rg2_raytracing.h"
 #include "rg2_restir_di.h"
@@ -1306,10 +1307,47 @@ TEST_CASE("Measure engine-only ray navigation and image output at 640 by 480", "
          << cameraUpdateNanoseconds / CAMERA_ITERATIONS / NANOSECONDS_PER_MILLISECOND);
 }
 
+TEST_CASE("Per-program ray kernels decode only with a mask that names exactly their programs",
+          "[render-graph][activation][ray-history]")
+{
+    const Array<uint8> valid =
+        ReadPackageBytes({LUDUS_RG3_ORDERED_RAY_PER_PROGRAM_DIRECTORY, "rg2_ordered_ray_per_program.lurgrt"});
+    constexpr usize VERSION_OFFSET = sizeof(uint32);
+    REQUIRE(valid.GetSize() > VERSION_OFFSET + sizeof(uint32));
+    uint32 version = 0;
+    REQUIRE(TryReadLittleEndian({valid.GetData() + VERSION_OFFSET, sizeof(uint32)}, version) == true);
+    REQUIRE(version == format::PROGRAM_COMPUTE_PACKAGE_VERSION);
+    // The cooker writes the program compute mask as the package's last word.
+    const usize maskOffset = valid.GetSize() - sizeof(uint32);
+    const auto decode = [&valid, maskOffset](uint32 mask, uint32 packageVersion) {
+        Array<uint8> bytes = Array<uint8>::FromRange(valid.AsView());
+        REQUIRE(TryWriteLittleEndian(mask, {bytes.GetData() + maskOffset, sizeof(uint32)}) == true);
+        REQUIRE(TryWriteLittleEndian(packageVersion, {bytes.GetData() + VERSION_OFFSET, sizeof(uint32)}) == true);
+        renderer::RenderGraphPackage package;
+        return package.Decode({bytes.GetData(), bytes.GetSize()});
+    };
+    constexpr uint32 PROGRAM_KERNEL_MASK = 0b110;
+    CHECK(decode(PROGRAM_KERNEL_MASK, version) == renderer::RenderGraphPackageStatus::Ready);
+    // Every set bit needs a kernel, every kernel needs its bit, and a version 50 package needs a nonzero mask.
+    CHECK(decode(0, version) == renderer::RenderGraphPackageStatus::Malformed);
+    CHECK(decode(0b010, version) == renderer::RenderGraphPackageStatus::Malformed);
+    CHECK(decode(0b111, version) == renderer::RenderGraphPackageStatus::Malformed);
+    CHECK(decode(0b1110, version) == renderer::RenderGraphPackageStatus::Malformed);
+    // Earlier versions have no per-program roles.
+    CHECK(decode(PROGRAM_KERNEL_MASK, format::NAMED_UNIFORM_PACKAGE_VERSION) ==
+          renderer::RenderGraphPackageStatus::Malformed);
+}
+
 TEST_CASE("Ordered ray callbacks share zeroed storage across passes and frames", "[render-graph][gpu][ray-history]")
 {
     bool hasMixedInvocations = false;
+    bool hasProgramKernels = false;
     SECTION("compute invocations") {}
+    // scene_interface.kernel_linking "PerProgram" must render the merged kernel's pixels.
+    SECTION("one compute kernel per ray program")
+    {
+        hasProgramKernels = true;
+    }
 #if defined(__APPLE__)
     SECTION("native stages, inline query compute and software compute")
     {
@@ -1317,13 +1355,18 @@ TEST_CASE("Ordered ray callbacks share zeroed storage across passes and frames",
     }
 #endif
     GraphGpuFixture fixture(hasMixedInvocations);
-    const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(
+    PackageLocation location{LUDUS_RG3_ORDERED_RAY_DIRECTORY, "rg2_ordered_ray.lurgrt"};
+    if (hasProgramKernels == true)
+    {
+        location = {LUDUS_RG3_ORDERED_RAY_PER_PROGRAM_DIRECTORY, "rg2_ordered_ray_per_program.lurgrt"};
+    }
 #if defined(__APPLE__)
-        hasMixedInvocations == true
-            ? PackageLocation{LUDUS_RG3_MIXED_INVOCATION_DIRECTORY, "rg2_mixed_invocation.lurgrt"}
-            :
+    if (hasMixedInvocations == true)
+    {
+        location = {LUDUS_RG3_MIXED_INVOCATION_DIRECTORY, "rg2_mixed_invocation.lurgrt"};
+    }
 #endif
-            PackageLocation{LUDUS_RG3_ORDERED_RAY_DIRECTORY, "rg2_ordered_ray.lurgrt"});
+    const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(location);
     const renderer::RenderGraphPrograms decoded =
         package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
     const renderer::RenderGraphPrograms compiled =
@@ -1331,14 +1374,35 @@ TEST_CASE("Ordered ray callbacks share zeroed storage across passes and frames",
         hasMixedInvocations == true
             ? packages::rg2_mixed_invocation::MakePrograms(shaders::renderer_composite::Vertex(),
                                                            shaders::renderer_composite::Fragment())
-            :
+        :
 #endif
-            packages::rg2_ordered_ray::MakePrograms(shaders::renderer_composite::Vertex(),
-                                                    shaders::renderer_composite::Fragment());
+        hasProgramKernels == true
+            ? packages::rg2_ordered_ray_per_program::MakePrograms(shaders::renderer_composite::Vertex(),
+                                                                  shaders::renderer_composite::Fragment())
+            : packages::rg2_ordered_ray::MakePrograms(shaders::renderer_composite::Vertex(),
+                                                      shaders::renderer_composite::Fragment());
     CHECK(decoded.NativeRayStages.Artifact.HasNativeRayStages == hasMixedInvocations);
     REQUIRE(decoded.HasPersistentRayBuffers == true);
     REQUIRE(decoded.HasSceneShaderInterface == true);
     CheckSameStage(decoded.RayCompute, compiled.RayCompute);
+    // Programs 1 and 2 of the three ordered passes get their own kernels; program 0 stays in RayCompute.
+    constexpr uint32 PROGRAM_KERNEL_MASK = 0b110;
+    REQUIRE(decoded.ProgramComputeMask == (hasProgramKernels == true ? PROGRAM_KERNEL_MASK : 0));
+    REQUIRE(compiled.ProgramComputeMask == decoded.ProgramComputeMask);
+    for (usize program = 0; program < decoded.ProgramComputeArtifacts.GetSize(); ++program)
+    {
+        const rhi::ShaderDescription& runtime = decoded.ProgramComputeArtifacts[program];
+        const rhi::ShaderDescription& header = compiled.ProgramComputeArtifacts[program];
+        const bool hasKernel = ((decoded.ProgramComputeMask >> program) & 1U) != 0;
+        CHECK((runtime.Msl.empty() == false || runtime.Spirv.IsEmpty() == false) == hasKernel);
+        CHECK(runtime.Msl == header.Msl);
+        CHECK(runtime.MslEntry == header.MslEntry);
+        REQUIRE(runtime.Spirv.GetSize() == header.Spirv.GetSize());
+        for (usize word = 0; word < header.Spirv.GetSize(); ++word)
+        {
+            REQUIRE(runtime.Spirv[word] == header.Spirv[word]);
+        }
+    }
     constexpr usize GENERATION_COUNT = 2;
     for (usize generation = 0; generation < GENERATION_COUNT; ++generation)
     {

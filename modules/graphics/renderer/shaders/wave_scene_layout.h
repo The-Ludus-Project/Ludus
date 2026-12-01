@@ -17,6 +17,6 @@
 #define LUDUS_SCENE_FAILURE_WAVE_CONNECTION 25           // Invalid scalar paraxial geometry or wavelength.
 #define LUDUS_SCENE_FAILURE_WAVE_PROPAGATION_CAPACITY 26 // Too many successive optical interaction regions.
 #define LUDUS_SCENE_FAILURE_WAVE_INTERFACE 29 // A relayed connection's dielectric media disagree or exceed its legs.
-// The wave-tracing template's WT_OPTICAL_CONNECTION 3 (multiple-edge UTD) with WT_BIDIRECTIONAL 1, whose merged ray
-// kernel would exceed the 2 MiB package limit.
+// The wave-tracing template's WT_OPTICAL_CONNECTION 3 (multiple-edge UTD) with WT_BIDIRECTIONAL 1, which the template
+// does not compile yet (issue 2283).
 #define LUDUS_SCENE_FAILURE_WAVE_OPERATOR_SETTINGS 30

@@ -180,6 +180,14 @@ SCENE_QUERY_LIMITS = {
 # the pass's ray traversal. The packed BVH is the default; the linear scan remains for comparison.
 LINE_TRAVERSALS = ('ComputeBvh', 'TriangleLoop')
 DEFAULT_LINE_TRAVERSAL = 'ComputeBvh'
+# scene_interface.kernel_linking: Merged links every ray program of a configuration's ordered scene sequence into
+# one compute artifact; PerProgram cooks one artifact per program, so each stays under the 2 MiB artifact bound
+# (MAX_ARTIFACT_BYTES in runtime_package.h) with only its own callbacks.
+# docs/development/render-graph-authoring.md#link-one-kernel-per-ray-program.
+KERNEL_LINKINGS = ('Merged', 'PerProgram')
+DEFAULT_KERNEL_LINKING = 'Merged'
+# Suffix of a per-program kernel's identity; the program's Pass::RayProgram index follows it.
+PROGRAM_COMPUTE_SUFFIX = 'Program'
 
 COMPUTE_ID = 'GraphRayCompute'
 VISIBILITY_COMPUTE_ID = 'GraphVisibilityRayCompute'
@@ -202,6 +210,11 @@ POLYGONAL_LIGHT_HELPERS = ('projected_solid_angle.slang', 'linearly_transformed_
                            'shading_normal.slang', 'ltc_table.slang', 'ltc_table_layout.h')
 POLYGONAL_LIGHT_INCLUDES = ('projected_solid_angle.slang', 'linearly_transformed_cosine.slang', 'weighted_reservoir.slang',
                             'shading_normal.slang', 'ltc_table.slang')
+
+
+def links_per_program(technique):
+    """Whether the ray technique cooks one compute artifact per ray program (scene_interface.kernel_linking)."""
+    return technique.get('scene_interface', {}).get('kernel_linking', DEFAULT_KERNEL_LINKING) == 'PerProgram'
 
 
 def resolve_state(state):
@@ -431,6 +444,7 @@ def group_profiles(plans, technique, build):
     groups = {}
     isolate_lighting = (technique.get('scene_interface', {}).get('polygonal_light_sampling', False) and
                         any(requires_native_pipeline(plan) for plan in plans))
+    per_program = links_per_program(technique)
     explicit_workgroups = {tuple(operation['pipeline']['state']['group_size'])
                            for plan in plans for operation in plan['passes']
                            if operation['kind'] == 'RayTracing' and
@@ -464,6 +478,11 @@ def group_profiles(plans, technique, build):
         variants = {get_callback_variant(operation['pipeline']) for operation in operations}
         native_operations = {get_callback_variant(operation['pipeline']): operation for operation in operations
                              if invocation.resolve_type(operation['pipeline']) == invocation.HARDWARE_PIPELINE}
+        if per_program and native_operations:
+            reject_native_invocation(next(iter(native_operations.values())), [],
+                                     'links its ray stages into one native Metal pipeline, which '
+                                     'scene_interface.kernel_linking "PerProgram" does not split. Select Compute '
+                                     'pipeline in Invocation settings, or set kernel_linking to "Merged".', build)
         native_uses = [use for operation in operations for use in operation.get('persistent_buffers', [])
                        if 'binding_slot' in use]
         uses_native_records = bool(native_uses)
@@ -494,9 +513,11 @@ def group_profiles(plans, technique, build):
                           'or use only compute invocations in this configuration')
         # With optional lighting helpers, share an artifact only between configurations
         # that use the same callbacks. Reflection can then omit the table per configuration.
+        # Per-program kernels do the same, so a configuration's package carries only its own programs.
         callbacks = ((tuple(sorted(variants)), tuple(sorted(native_operations)), plan['configuration'])
                      if uses_native_records else
-                     (tuple(sorted(variants)), tuple(sorted(native_operations))) if isolate_lighting else ())
+                     (tuple(sorted(variants)), tuple(sorted(native_operations))) if isolate_lighting or per_program
+                     else ())
         group = groups.setdefault((has_visibility, has_native_queries, sampled_texture_count, has_storage_texture, named_texture_count, callbacks),
                                   {'variants': set(), 'native_operations': {}, 'configurations': [],
                                    'persistent': False, 'structured_buffers': False})
@@ -556,6 +577,7 @@ def group_profiles(plans, technique, build):
                        'sampled_texture_count': sampled_texture_count,
                        'storage_texture': has_storage_texture, 'named_texture_count': named_texture_count,
                        'persistent': group['persistent'] or len(group['variants']) > 1,
+                       'per_program': per_program and len(group['variants']) > 1,
                        'compute': compute_identity})
     return result
 
@@ -1140,7 +1162,9 @@ def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, c
         for index, variant in enumerate(variants):
             source = get_custom_traversal_source(variant)
             if source:
-                prefix += (f'case {index}: return GraphTraversal{custom_sources.index(source)}::TraceWorld('
+                # A kernel holding a subset of the programs dispatches each by its Pass::RayProgram index.
+                slot = dispatch_slots[variant] if dispatch_slots is not None else index
+                prefix += (f'case {slot}: return GraphTraversal{custom_sources.index(source)}::TraceWorld('
                            'originWorld, directionWorld, nearDistanceWorld, farDistanceWorld, isVisibility);\n')
         prefix += ('default: Hit hit = (Hit)0; hit.Triangle = LUDUS_GPU_PREVIEW_FAILED_TRIANGLE; '
                    'return hit; }\n}\n')

@@ -10,7 +10,8 @@
 namespace ludus::graphics::rhi
 {
 struct RasterShaderDescription;
-}
+struct ShaderDescription;
+} // namespace ludus::graphics::rhi
 
 namespace ludus::graphics::renderer
 {
@@ -47,6 +48,18 @@ struct GpuPreviewOptions final
     /// Optional ordered compute kernel with read-only access to the shared graph record.
     /// Borrowed during Enable. Its record stride and workgroup must match the writer.
     const rhi::RasterShaderDescription* RecordReadComputeOrNull = nullptr;
+    /// Optional per-program kernels indexed by GpuPreviewGraphInvocation::Program, borrowed during Enable like the
+    /// compute description. Entry k is read when bit k of ProgramComputeMask is set; it must hold at least
+    /// content::render_graph_format::MAX_RAY_PROGRAMS entries then. Each kernel replaces only the artifact of the
+    /// compute description, or of RecordReadComputeOrNull when RecordReaderMask also has bit k, keeping that
+    /// description's bindings and workgroup. Enable creates one compute pipeline per set bit before reporting Ready.
+    // Keep partial aggregate callers warning-clean when these optional fields are omitted.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    foundation::BorrowedView<const rhi::ShaderDescription> ProgramComputeArtifacts{};
+    /// Programs whose invocations dispatch their own kernel from ProgramComputeArtifacts; zero for merged kernels.
+    foundation::uint32 ProgramComputeMask = 0;
+    /// Programs whose per-program kernel reads the shared graph record and so uses the RecordReadComputeOrNull layout.
+    foundation::uint32 RecordReaderMask = 0;
 };
 /// Renderer-owned immutable GPU scene and progressive accumulation. Copies borrow;
 /// Release cancels future dispatches, while acquired output frames retain the job.

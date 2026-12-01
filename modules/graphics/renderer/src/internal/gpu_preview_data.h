@@ -161,6 +161,9 @@ struct GpuPreviewRecord final
     bool HasNativeRayInvocation = false;
     bool IsRecordReadCompute = false;
     bool HasExplicitImageLaunch = false;
+    /// GpuPreviewGraphInvocation::Program; selects a per-program kernel when GpuPreviewState::ProgramComputeMask has
+    /// it.
+    uint32 RayProgram = 0;
     uint32 WorkItemCount = 0;
     uint64 Generation = 1;
     bool Used = false;
@@ -261,6 +264,15 @@ struct GpuPreviewState final
     rhi::ComputePipelineHandle RecordReadComputePipeline{};
     bool HasRecordReadComputeShader = false;
     bool HasCreatedRecordReadComputePipeline = false;
+    /// Per-program kernels (GpuPreviewOptions::ProgramComputeArtifacts), indexed by Pass::RayProgram.
+    StaticArray<rhi::RasterShaderHandle, content::render_graph_format::MAX_RAY_PROGRAMS> ProgramComputeShaders{};
+    StaticArray<rhi::ComputePipelineHandle, content::render_graph_format::MAX_RAY_PROGRAMS> ProgramComputePipelines{};
+    /// Programs with their own kernel; each set bit has a created shader.
+    uint32 ProgramComputeMask = 0;
+    /// Programs among ProgramComputeMask whose kernel uses RecordReadLayout.
+    uint32 ProgramReaderMask = 0;
+    /// Programs whose compute pipeline creation was accepted.
+    uint32 ProgramPipelineMask = 0;
     bool HasNativeRayShader = false;
     bool HasCreatedNativeRayPipeline = false;
     bool HasCreatedRecordReadLayout = false;

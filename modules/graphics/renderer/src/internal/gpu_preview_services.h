@@ -1197,6 +1197,11 @@ void Renderer::State::ClearGpuPreview() noexcept
     static_cast<void>(rhi::Destroy(Device, state.NativeRayShader));
     static_cast<void>(rhi::Destroy(Device, state.RecordReadComputePipeline));
     static_cast<void>(rhi::Destroy(Device, state.RecordReadComputeShader));
+    for (usize program = 0; program < content::render_graph_format::MAX_RAY_PROGRAMS; ++program)
+    {
+        static_cast<void>(rhi::Destroy(Device, state.ProgramComputePipelines[program]));
+        static_cast<void>(rhi::Destroy(Device, state.ProgramComputeShaders[program]));
+    }
     static_cast<void>(rhi::Destroy(Device, state.ImagePipeline));
     static_cast<void>(rhi::Destroy(Device, state.ComputeLayout));
     static_cast<void>(rhi::Destroy(Device, state.RecordReadLayout));
@@ -1486,6 +1491,7 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
     }
     state->Options.NativeRayStagesOrNull = nullptr;
     state->Options.RecordReadComputeOrNull = nullptr;
+    state->Options.ProgramComputeArtifacts = {};
     state->Options.StorageBuffers = {state->StorageDescriptions.GetData(), options.StorageBuffers.GetSize()};
     state->WorkgroupWidth = compute.WorkgroupSize[0];
     state->WorkgroupHeight = compute.WorkgroupSize[1];
@@ -1563,6 +1569,48 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
             mState->ClearGpuPreview();
             mState->ClearReference();
             return status;
+        }
+    }
+    if (options.ProgramComputeMask != 0)
+    {
+        // Each per-program kernel replaces only the artifact of the writer or reader description it shares a layout
+        // with.
+        constexpr uint32 MAX_PROGRAM_COMPUTE_MASK = (uint32{1} << content::render_graph_format::MAX_RAY_PROGRAMS) - 1;
+        if (options.ProgramComputeMask > MAX_PROGRAM_COMPUTE_MASK ||
+            options.ProgramComputeArtifacts.GetSize() < content::render_graph_format::MAX_RAY_PROGRAMS ||
+            ((options.RecordReaderMask & options.ProgramComputeMask) != 0 &&
+             options.RecordReadComputeOrNull == nullptr))
+        {
+            mState->ClearGpuPreview();
+            mState->ClearReference();
+            return Status::InvalidDescription;
+        }
+        for (usize program = 0; program < content::render_graph_format::MAX_RAY_PROGRAMS; ++program)
+        {
+            const uint32 bit = uint32{1} << program;
+            if ((options.ProgramComputeMask & bit) == 0)
+            {
+                continue;
+            }
+            const bool isReader = (options.RecordReaderMask & bit) != 0;
+            rhi::RasterShaderDescription description = isReader == true ? *options.RecordReadComputeOrNull : compute;
+            description.Artifact = options.ProgramComputeArtifacts[program];
+            if (description.Artifact.Stage != rhi::ShaderStage::Compute ||
+                description.Artifact.HasNativeRayStages == true)
+            {
+                mState->ClearGpuPreview();
+                mState->ClearReference();
+                return Status::InvalidDescription;
+            }
+            status = rhi::CreateRasterShader(mState->Device, description, target.ProgramComputeShaders[program]);
+            if (Accepted(status) == false)
+            {
+                mState->ClearGpuPreview();
+                mState->ClearReference();
+                return status;
+            }
+            target.ProgramComputeMask |= bit;
+            target.ProgramReaderMask |= isReader == true ? bit : 0;
         }
     }
     status = rhi::CreateRasterShader(mState->Device, compute, target.ComputeShader);
@@ -1662,6 +1710,19 @@ Status Renderer::PollGpuPreview() noexcept
                         break;
                     }
                 }
+                status = Status::Ready;
+                for (usize program = 0; status == Status::Ready && program < state.ProgramComputeShaders.GetSize();
+                     ++program)
+                {
+                    if ((state.ProgramComputeMask & (uint32{1} << program)) != 0)
+                    {
+                        status = rhi::GetStatus(mState->Device, state.ProgramComputeShaders[program]);
+                    }
+                }
+                if (status != Status::Ready)
+                {
+                    break;
+                }
                 status = rhi::GetStatus(mState->Device, state.ComputeShader);
                 if (status == Status::Ready)
                 {
@@ -1721,6 +1782,28 @@ Status Renderer::PollGpuPreview() noexcept
                 }
                 break;
             case 3:
+                status = Status::Ready;
+                for (usize program = 0; status == Status::Ready && program < state.ProgramComputeShaders.GetSize();
+                     ++program)
+                {
+                    const uint32 bit = uint32{1} << program;
+                    if ((state.ProgramComputeMask & bit) == 0)
+                    {
+                        continue;
+                    }
+                    bool isCreated = (state.ProgramPipelineMask & bit) != 0;
+                    status = PrepareGpuPreviewComputeVariant(
+                        mState->Device,
+                        state.ProgramComputeShaders[program],
+                        (state.ProgramReaderMask & bit) != 0 ? state.RecordReadLayout : state.ComputeLayout,
+                        state.ProgramComputePipelines[program],
+                        isCreated);
+                    state.ProgramPipelineMask |= isCreated == true ? bit : 0;
+                }
+                if (status != Status::Ready)
+                {
+                    break;
+                }
                 if (state.HasRecordReadComputeShader == true)
                 {
                     status = PrepareGpuPreviewComputeVariant(mState->Device,
@@ -2493,6 +2576,7 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     uniform.Options.Y = invocationOrNull != nullptr ? invocationOrNull->ToneMappingExposure : state.Options.Exposure;
     job.HasNativeRayInvocation = invocationOrNull != nullptr && invocationOrNull->HasNativeRayInvocation == true;
     job.IsRecordReadCompute = invocationOrNull != nullptr && invocationOrNull->IsRecordReadCompute == true;
+    job.RayProgram = invocationOrNull != nullptr ? invocationOrNull->Program : 0;
     job.DenoisingQuality = invocationOrNull != nullptr ? invocationOrNull->DenoisingQuality : 0;
     job.RayPathCapture = hasRayPathCapture == true ? invocationOrNull->RayPathCapture : GpuPreviewGraphBuffer{};
     uniform.Sampling[2] |= job.DenoisingQuality != 0 ? LUDUS_GPU_PREVIEW_DENOISING_FLAG : 0;

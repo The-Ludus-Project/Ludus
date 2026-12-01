@@ -1307,8 +1307,12 @@ numerator preserves fixed extents. Versions 2 and 3 decode as fixed-size plans.
 Version 3 appends a bounded UTF-8 name for each executable authored pass, shared
 by native GPU annotations and Perfetto counters. Version 2 remains readable with
 fallback labels. Names are debug metadata, not source expressions; they are
-validated and copied without invoking a runtime graph parser. The byte layout
-and limits are owned by `render_graph_format/runtime_package.h`.
+validated and copied without invoking a runtime graph parser. Version 50 carries
+one compute kernel per ray program when the ray technique sets
+`scene_interface.kernel_linking` to `"PerProgram"`, so each kernel stays under the
+2 MiB artifact limit with only its own callbacks; see
+[Link one kernel per ray program](../development/render-graph-authoring.md#link-one-kernel-per-ray-program).
+The byte layout and limits are owned by `render_graph_format/runtime_package.h`.
 
 RG3b is delivered in the editor's Render Graph document, with its node inspector in
 the Properties tool window and its preview in the Render Preview tool window. The

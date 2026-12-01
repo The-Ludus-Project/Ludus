@@ -122,8 +122,10 @@ EvaluateTemplateWaveChain(SceneContext scene, WaveConnectionChain chain, float w
                                      wavelengthWorld,
                                      WaveConnectionOperator::FraunhoferEdgeDiffraction,
                                      inoutField);
-    // Multiple-edge UTD with WT_BIDIRECTIONAL 1 would put the merged ray kernel's SPIR-V over the runtime package's
-    // 2 MiB artifact limit, so that combination is not compiled and reports LUDUS_SCENE_FAILURE_WAVE_OPERATOR_SETTINGS.
+    // Multiple-edge UTD with WT_BIDIRECTIONAL 1 is not compiled yet and reports
+    // LUDUS_SCENE_FAILURE_WAVE_OPERATOR_SETTINGS. Merged, its ray kernel exceeded the runtime package's 2 MiB artifact
+    // limit; with one kernel per program (scene_interface.kernel_linking) its shade kernel fits, and admitting it
+    // belongs to issue 2283.
     if (connection == WaveConnectionOperator::UtdMultipleEdgeDiffraction && WT_BIDIRECTIONAL == WAVE_BIDIRECTIONAL)
         return WaveQuery::Unsupported;
     if (connection == WaveConnectionOperator::UtdMultipleEdgeDiffraction)
@@ -147,7 +149,7 @@ float EvaluateOpticalVisibility(SceneContext scene,
     }
     queries.VisibilityQueries += 1;
     Ray shadow = SpawnSurfaceRay(receiver, light.DirectionWorld, 0);
-    // One chain and one operator call for every light keeps the merged ray kernel's SPIR-V under the runtime package's
+    // One chain and one operator call for every light keeps the shade kernel's SPIR-V well under the runtime package's
     // 2 MiB artifact limit. A directional light or the environment connects from its virtual source plane beyond the
     // scene (render-graph-authoring.md, "Distant and environment emission").
     WaveConnectionChain chain;
@@ -562,8 +564,8 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
         return float3(0);
     }
     // Every strategy must be able to run, so that the weights of the others stay exact. Only the optical output
-    // traces light vertices: the Geometric output estimates its integral by camera subpaths, and a second copy of
-    // the light-vertex code would push the merged ray kernel past the 2 MiB SPIR-V artifact limit.
+    // traces light vertices: the Geometric output estimates its integral by camera subpaths, which also keeps the
+    // light-vertex code out of the ShadeGeometric kernel.
     bool isBidirectional = WT_BIDIRECTIONAL == WAVE_BIDIRECTIONAL && output == WaveSurfaceOutput::Optical;
     if (isBidirectional == true &&
         WAVE_BIDIRECTIONAL_VISIBILITY_QUERIES_PER_VERTEX * WT_PATH_VERTICES - WAVE_LIGHT_VERTEX_QUERIES >

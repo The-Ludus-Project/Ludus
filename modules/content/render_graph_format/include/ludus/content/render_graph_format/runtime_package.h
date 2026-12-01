@@ -75,6 +75,12 @@
 /// that same binding. A zero stride leaves the older word-buffer layout in effect.
 /// Version 45 adds a read-only compute stage role and writes its callback mask after the stride.
 /// Its reader and writer stages may carry one program per ordered-scene compute target.
+/// Version 50 appends a uint32 program compute mask after the shader texture clear masks. Bit k means passes with
+/// Pass::RayProgram k dispatch the kernel in role RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST + k instead of the persistent
+/// compute kernel, or of the record reader kernel when the record reader mask also has bit k; that kernel shares the
+/// replaced kernel's bindings and workgroup. The cooker writes version 50 only for a nonzero mask
+/// (scene_interface.kernel_linking "PerProgram"); see docs/development/render-graph-authoring.md, "Link one kernel
+/// per ray program".
 namespace ludus::content::render_graph_format
 {
 /// "LURG" read as a little-endian uint32.
@@ -180,6 +186,8 @@ inline constexpr foundation::uint32 SHADER_TEXTURE_CLEAR_PACKAGE_VERSION = 48;
 /// CPU-visible interface with no per-draw uniform schemas. The cooker writes it for packages with uniform values;
 /// earlier packages report their interface identity in its place.
 inline constexpr foundation::uint32 NAMED_UNIFORM_PACKAGE_VERSION = 49;
+/// First package carrying per-program compute kernels and their mask after the shader texture clear masks.
+inline constexpr foundation::uint32 PROGRAM_COMPUTE_PACKAGE_VERSION = 50;
 /// First package carrying explicit OIDN denoising quality per ray pass.
 inline constexpr foundation::uint32 DENOISING_PACKAGE_VERSION = 16;
 /// First package carrying the renderer-owned bilinear image operation.
@@ -266,8 +274,11 @@ inline constexpr foundation::usize DEFERRED_PROBE_GBUFFER_STAGE_ROLE = FORWARD_R
 inline constexpr foundation::usize DEFERRED_SURFACE_CHART_GBUFFER_STAGE_ROLE = DEFERRED_PROBE_GBUFFER_STAGE_ROLE + 1;
 /// Ordered compute kernel whose shared graph record binding is read-only.
 inline constexpr foundation::usize RECORD_READ_COMPUTE_STAGE_ROLE = DEFERRED_SURFACE_CHART_GBUFFER_STAGE_ROLE + 1;
+/// First per-program compute kernel role; role RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST + k holds the kernel of
+/// Pass::RayProgram k when bit k of the version 50 program compute mask is set.
+inline constexpr foundation::usize RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST = RECORD_READ_COMPUTE_STAGE_ROLE + 1;
 /// Total number of admitted shader roles.
-inline constexpr foundation::usize STAGE_ROLE_COUNT = RECORD_READ_COMPUTE_STAGE_ROLE + 1;
+inline constexpr foundation::usize STAGE_ROLE_COUNT = RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST + MAX_RAY_PROGRAMS;
 /// Return a raster pair's vertex (stage 0) or fragment (stage 1) role.
 /// @pre technique is a bounded raster role and stage is below TECHNIQUE_STAGE_COUNT.
 [[nodiscard]] LUDUS_INLINE constexpr foundation::usize GetRasterStageRole(Technique technique,
