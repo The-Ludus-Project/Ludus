@@ -156,7 +156,21 @@
           "invocation": {
             "dimensions": "ColorTarget",
             "traversal": "ComputeBvh"
-          }
+          },
+          "options": [
+            {
+              "id": "LightTransport",
+              "label": "Light transport",
+              "type": "Enum",
+              "target": "shaders.compute.program",
+              "values": [
+                "ShadeWave",
+                "ShadeGeometricRgb",
+                "ShadeSingleWavelengthWave"
+              ],
+              "default": "ShadeWave"
+            }
+          ]
         },
         {
           "extent": "RenderSize",
@@ -378,6 +392,20 @@
         {
           "from": "renderSize.size",
           "to": "transmission.size"
+        }
+      ],
+      "options": [
+        {
+          "id": "LightTransport",
+          "label": "Light transport",
+          "type": "Enum",
+          "target": "shadeWave.LightTransport",
+          "values": [
+            "ShadeWave",
+            "ShadeGeometricRgb",
+            "ShadeSingleWavelengthWave"
+          ],
+          "default": "ShadeWave"
         }
       ]
     }

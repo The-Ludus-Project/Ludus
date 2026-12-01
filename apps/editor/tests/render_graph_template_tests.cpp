@@ -2205,6 +2205,32 @@ TEST_CASE("Wave tracing template is created from the editor picker with wave, ge
     RequireValidation(workspace);
 }
 
+TEST_CASE("Wave tracing imports transport choices with the copied shader program identities",
+          "[editor][render-graph][wave-tracing-configuration]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    RendererWorkspace workspace({FindTemplatePython(), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.SetProject(project.path(), 1);
+    workspace.SetLivePreview(false);
+    CustomizeTemplateBase(workspace);
+    RenderGraphDocument& document = workspace.GetDocument();
+    REQUIRE(workspace.ApplyConfigurationTemplate(QStringLiteral("Optics"), QStringLiteral("wave-tracing")) == true);
+    QJsonObject library;
+    REQUIRE(document.GetGraph(QStringLiteral("Optics.lurender.json"), library) == true);
+    const QJsonObject configuration = library.value(QStringLiteral("configurations")).toArray().first().toObject();
+    const QJsonObject option = configuration.value(QStringLiteral("options")).toArray().first().toObject();
+    const QJsonArray variants = option.value(QStringLiteral("values")).toArray();
+    const QJsonArray expected{QStringLiteral("WaveTracingShadeWave"),
+                              QStringLiteral("WaveTracingShadeGeometricRgb"),
+                              QStringLiteral("WaveTracingShadeSingleWavelengthWave")};
+    REQUIRE(variants == expected);
+    CHECK(option.value(QStringLiteral("default")) == expected.first());
+    ReplaceRasterSubgraph(document, QStringLiteral("Optics"));
+    REQUIRE(workspace.Save() == true);
+    RequireValidation(workspace);
+}
+
 TEST_CASE("Steinberg physical-optics configuration imports its passes, shader closure and settings on the root canvas",
           "[editor][render-graph][steinberg-physical-optics-configuration]")
 {

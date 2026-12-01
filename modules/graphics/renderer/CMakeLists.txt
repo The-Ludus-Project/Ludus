@@ -1065,6 +1065,20 @@ if(TARGET ludus_renderer_render_tests)
         MANIFEST "${wave_scene_staged}/main.lushader.json" RUNTIME_PACKAGE)
     cmake_path(GET wave_scene_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_directory)
     target_compile_definitions(ludus_wave_graph_tests PRIVATE LUDUS_WAVE_SCENE_TEMPLATE_DIRECTORY="${wave_scene_directory}")
+    set(wave_scene_transport_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_transport")
+    ludus_stage_render_graph_fixture("${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/wave_tracing"
+        "${wave_scene_transport_staged}")
+    configure_file(render_graphs/wave_tracing/transport.lurender.json
+        "${wave_scene_transport_staged}/main.lurender.json" COPYONLY)
+    ludus_compile_render_graph(TARGET ludus_wave_graph_tests NAME wave_scene_geometric_rgb
+        MANIFEST "${wave_scene_transport_staged}/main.lushader.json" CONFIGURATION GeometricRgb RUNTIME_PACKAGE)
+    ludus_compile_render_graph(TARGET ludus_wave_graph_tests NAME wave_scene_single_wavelength
+        MANIFEST "${wave_scene_transport_staged}/main.lushader.json" CONFIGURATION SingleWavelengthWave RUNTIME_PACKAGE)
+    cmake_path(GET wave_scene_geometric_rgb_RUNTIME_PACKAGE PARENT_PATH wave_scene_geometric_rgb_directory)
+    cmake_path(GET wave_scene_single_wavelength_RUNTIME_PACKAGE PARENT_PATH wave_scene_single_wavelength_directory)
+    target_compile_definitions(ludus_wave_graph_tests PRIVATE
+        LUDUS_WAVE_SCENE_GEOMETRIC_RGB_DIRECTORY="${wave_scene_geometric_rgb_directory}"
+        LUDUS_WAVE_SCENE_SINGLE_WAVELENGTH_DIRECTORY="${wave_scene_single_wavelength_directory}")
     # The same template with WT_OPTICAL_CONNECTION set to each edge operator, so the graph tests run the UTD (1),
     # Fraunhofer (2) and multiple-edge UTD (3) edge connections.
     set(wave_scene_template "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/wave_tracing")

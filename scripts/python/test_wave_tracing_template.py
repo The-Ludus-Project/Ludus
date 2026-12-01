@@ -37,6 +37,54 @@ class WaveTracingTemplateTests(unittest.TestCase):
             self.assertIn('EvaluateWaveChainConnection', shade)
             self.assertIn('EvaluateWaveEdgeChain', shade)
 
+    def test_comparison_configurations_select_one_transport_on_the_same_graph(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = graph.new_workspace(Path(temporary) / 'Wave', output='offscreen', renderer_static=True,
+                                       profiles=('metal',), template='wave-ray-tracing')
+            document = json.loads(root.read_text())
+            self.assertEqual(document['default'], 'GeometricRgb')
+            self.assertEqual(document['light_transport'],
+                             {'rgb': 'GeometricRgb', 'wave': 'SingleWavelengthWave'})
+            self.assertEqual([configuration['id'] for configuration in document['configurations']],
+                             ['GeometricRgb', 'SingleWavelengthWave'])
+            manifest = json.loads(root.with_name('main.lushader.json').read_text())
+            programs = {program['id']: program for program in manifest['programs']}
+            for configuration, shader in (
+                ('GeometricRgb', 'ShadeGeometricRgb'),
+                ('SingleWavelengthWave', 'ShadeSingleWavelengthWave'),
+            ):
+                with self.subTest(configuration=configuration):
+                    plan = graph.compile_graph(root, configuration=configuration)
+                    passes = [operation for operation in plan['passes'] if operation['kind'] == 'RayTracing']
+                    self.assertEqual([operation['pipeline']['shaders'][0]['program'] for operation in passes],
+                                     ['Primary', shader])
+                    self.assertEqual(programs[shader]['function'], shader)
+                    self.assertFalse(ray.requires_native_queries(plan))
+                    self.assertEqual(len([operation for operation in plan['passes']
+                                          if 'tone_mapping' in operation]), 1)
+
+    def test_transport_declaration_accepts_authored_configuration_ids_and_rejects_invalid_pairs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = graph.new_workspace(Path(temporary) / 'Wave', output='offscreen', renderer_static=True,
+                                       profiles=('metal',), template='wave-ray-tracing')
+            asset = json.loads(root.read_text())
+            authored_modes = {'rgb': 'StudioLighting', 'wave': 'DiffractedLighting'}
+            for mode, identity in authored_modes.items():
+                previous = asset['light_transport'][mode]
+                next(item for item in asset['configurations'] if item['id'] == previous)['id'] = identity
+            asset['default'] = authored_modes['rgb']
+            asset['light_transport'] = authored_modes
+            root.write_bytes(graph.canonical_asset(asset))
+            for identity in authored_modes.values():
+                self.assertEqual(graph.compile_graph(root, configuration=identity)['configuration'], identity)
+            for invalid in ({'rgb': 'StudioLighting'}, {'rgb': 'StudioLighting', 'wave': 'StudioLighting'},
+                            {'rgb': 'StudioLighting', 'wave': 'Missing'}):
+                with self.subTest(invalid=invalid), self.assertRaises(ToolingError):
+                    graph.canonical_asset({**asset, 'light_transport': invalid})
+            del asset['light_transport']
+            root.write_bytes(graph.canonical_asset(asset))
+            self.assertEqual(graph.compile_graph(root)['configuration'], 'StudioLighting')
+
     def test_editor_catalog_snippet_names_the_actual_library_configuration(self):
         root = Path(__file__).resolve().parents[2]
         entries = json.loads((root / 'apps/editor/resources/render_graph_templates.json').read_text())['templates']
@@ -46,6 +94,9 @@ class WaveTracingTemplateTests(unittest.TestCase):
         library = json.loads((root / 'modules/graphics/renderer/render_graphs/wave_tracing/library.lurender.json').read_text())
         self.assertIn(snippet['defaultConfiguration'], [configuration['id'] for configuration in library['configurations']])
         self.assertEqual(snippet['requirements'], ['compute-ray-tracing'])
+        comparison = next(entry for entry in entries if entry['identity'] == 'wave-ray-tracing')
+        self.assertEqual(comparison['kind'], 'graph')
+        self.assertEqual(comparison['requirements'], ['compute-ray-tracing'])
 
     def test_relocated_sdk_has_complete_editable_shader_closure(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -56,6 +107,9 @@ class WaveTracingTemplateTests(unittest.TestCase):
             shutil.copytree(source, installed / 'templates/wave_tracing')
             with patch.object(templates, '__file__', str(module)):
                 files = templates.template_files('wave-tracing', ('spirv',), graph)
+                comparison = templates.template_files('wave-ray-tracing', ('spirv',), graph)
+            self.assertEqual(json.loads(comparison['main.lurender.json'])['default'], 'GeometricRgb')
+            self.assertEqual(comparison['main_shaders/shade.slang'], files['main_shaders/shade.slang'])
             self.assertIn('main_shaders/shade.slang', files)
             self.assertNotIn('main_shaders/wave.slang', files)
             build.validate_manifest(json.loads(files['main.lushader.json']))
