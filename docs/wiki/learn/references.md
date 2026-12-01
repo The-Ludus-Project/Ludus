@@ -200,9 +200,10 @@ triggered by a shader edit and how a frame capture helps inspect the result.
 Use one lit mesh and a fixed camera to try that workflow with Ludus's Raster
 starter. [Unreal Engine 4 Rendering Part 1: Introduction, Engine Setup](https://medium.com/@lordned/unreal-engine-4-rendering-overview-part-1-c47f2da65346)
 
-1. Create a project-owned graph from the **Raster** template. With its **Default**
-   configuration selected, run **Build & Preview** and save the baseline
-   `build-report.json` for comparison. [Preview a cooked generation](../../development/render-graph-authoring.md#preview-a-cooked-generation)
+1. In a native game project, use **File → New Render Graph** and choose
+   **Raster**. With its **Default** configuration selected, run **Build & Preview**
+   and copy the baseline report from
+   `out/render-graph/graphs/<name>/main/build/build-report.json`. [Create a saved graph and import it](../../development/render-graph-authoring.md#create-a-saved-graph-and-import-it)
 2. Start a **CPU** recording. In `main_shaders/color.slang`, change the RGB of
    the `BaseColor` returned by `MaterialMain`, keeping alpha and coverage intact.
    Build again from the same graph and wait for the mesh color to change. In
