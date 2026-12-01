@@ -20,7 +20,7 @@ namespace ludus::gameplay::camera::physics
 /// blocker identity. World units are PhysicsCollision meters, so camera coordinates and distances inherit its
 /// admitted envelope (MAX_COORDINATE_METERS, MAX_QUERY_DISTANCE_METERS). A rejected argument maps to
 /// CameraQueryStatus::InvalidInput and every other backend failure (inactive view, stale query shape, a cast that
-/// did not converge) to Unavailable; outputs are then unchanged.
+/// did not converge, an incomplete overlap answer) to Unavailable; outputs are then unchanged.
 ///
 /// The adapter borrows the read view and the filter's ignored-collider view; both must stay alive and unchanged
 /// while it is used. Construct one per update, after the colliders are posed for that presentation, and release

@@ -344,6 +344,9 @@ bool ExerciseInstalledCameraCollision() noexcept
     {
         return false;
     }
+    // One adapter per update: bind the reacquired view and the moved scene's revision.
+    const physics::CollisionWorldCameraQueries movedQueries(view, {}, 2);
+    frame.CollisionQueriesOrNull = &movedQueries;
     const CameraSample accepted = sample;
     frame.CurrentTick = 2;
     const bool isRejected = director.TryUpdate(frame, sample, &trace) == CameraStatus::NoValidPose;

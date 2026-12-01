@@ -97,11 +97,16 @@ CameraQueryStatus CollisionWorldCameraQueries::TryOverlapSphere(const CameraSphe
     {
         return status;
     }
-    // An Any query finds at most one overlap and the buffer holds one, so the answer is always complete.
+    // An Any query with a one-record buffer should always complete. A truncated answer, or an overlap without its
+    // record, is never trusted as clear (CameraCollisionQueries contract): report it unavailable instead.
+    if (found.IsComplete == false || (found.HasOverlap == true && found.WrittenCount == 0))
+    {
+        return CameraQueryStatus::Unavailable;
+    }
     outResult =
     {
         .IsOverlapping = found.HasOverlap,
-        .BlockerId = found.HasOverlap == true && found.WrittenCount != 0 ? records[0].Binding : 0,
+        .BlockerId = found.HasOverlap == true ? records[0].Binding : 0,
     };
     return CameraQueryStatus::Success;
 }
