@@ -31,6 +31,7 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextEdit>
@@ -503,10 +504,12 @@ bool ScriptWorkspace::ActivateCookDiagnostic(foundation::int32 index)
                 return false;
             }
             const foundation::int32 targetLine = diagnostic.value(QStringLiteral("line")).toInt();
+            const foundation::int32 targetColumn = diagnostic.value(QStringLiteral("column")).toInt();
             for (foundation::int32 marker = 0; marker < Text_->GetDiagnosticCount(); ++marker)
             {
                 const QTextCursor cursor = Text_->GetDiagnosticRange(marker);
-                if (cursor.blockNumber() + 1 == targetLine)
+                const qsizetype column = cursor.block().text().left(cursor.positionInBlock()).toUcs4().size() + 1;
+                if (cursor.blockNumber() + 1 == targetLine && (targetColumn == 0 || targetColumn == column))
                 {
                     Text_->RevealTextCursor(cursor);
                     Text_->setFocus();

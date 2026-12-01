@@ -145,7 +145,10 @@ ScriptLanguageService::ScriptLanguageService(CodeEditor& inoutEditor,
             fail(QStringLiteral("Could not prepare the Luau declarations.") + SOURCE_REPAIR);
             return;
         }
-        QFile::remove(mDefinitionsPath);
+        if (mDefinitionsPath.isEmpty() == false)
+        {
+            QFile::remove(mDefinitionsPath);
+        }
         mDefinitionsPath = candidate;
         mExample = context.value(QStringLiteral("example")).toString();
         mDeadline.stop();
@@ -204,8 +207,11 @@ void ScriptLanguageService::InvalidateContract()
 {
     stopPreparation();
     mAssistance.ClearContext();
-    QFile::remove(mDefinitionsPath);
-    mDefinitionsPath.clear();
+    if (mDefinitionsPath.isEmpty() == false)
+    {
+        QFile::remove(mDefinitionsPath);
+        mDefinitionsPath.clear();
+    }
     mContractHash.clear();
     mExample.clear();
     if (mGuideOrNull.isNull() == false)
