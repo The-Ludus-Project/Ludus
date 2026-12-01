@@ -39,6 +39,9 @@ struct ToolingPaths
     QString PythonPath;  // absolute managed interpreter
     QString AdapterPath; // absolute editor_tool.py
     QString ToolingRoot; // absolute tooling checkout
+    /// Absolute path of the built-in first-person player that Play starts for a World. Empty selects the player
+    /// installed beside the editor executable; tests name a player of their own.
+    QString BuiltInPlayerPath;
 };
 
 struct ProjectCreationOptions

@@ -397,6 +397,11 @@ bool RenderPanel::IsPlayingElsewhere() const noexcept
 {
     return mIsPlayingElsewhere;
 }
+bool RenderPanel::IsStarting() const noexcept
+{
+    const bool isCurrentJobLaunching = Job_ != nullptr && Job_->Generation() == Generation_ && Job_->Launch() == true;
+    return isCurrentJobLaunching == true || (Again_ == true && QueuedLaunch_ == true);
+}
 void RenderPanel::updatePlay()
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
