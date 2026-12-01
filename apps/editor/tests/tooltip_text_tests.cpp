@@ -134,6 +134,7 @@ TEST_CASE("The statistics overlay tooltip is only the click hint", "[editor][too
     statistics.GpuState = ViewportGpuTimeState::Available;
     statistics.GpuMilliseconds.Add(31.01);
     statistics.CpuMilliseconds.Add(50.0);
+    SetViewportStatisticsOverlayCollapsed(false);
     HudGridLabel label(nullptr);
     label.SetStatisticsText(FormatCompactViewportStatistics(statistics), FormatViewportStatisticsSummary(statistics));
     CHECK(label.toolTip() == QStringLiteral("Click to collapse"));

@@ -429,6 +429,10 @@ an entry or choose **Open Selected**. The editor remembers ten successful opens
 across restarts, including command-line and newly created projects. Missing paths
 are labelled; a failed open preserves the current project. **Clear Recent Projects**
 clears history without deleting projects. Recents no longer reserve a dock column.
+On the Start Page, projects that cannot open sit under one quiet **Missing (N)** row
+that starts closed, so stale paths never push a working project down the list. Click
+it, or press Enter on it, to list them (each keeps its Missing chip); **Remove Missing**
+stays beside the list and forgets them all without opening the group.
 
 History is local to the user, in `$XDG_CONFIG_HOME/Ludus/Editor/recent-projects.json`
 (normally `~/.config/Ludus/Editor/recent-projects.json` on Linux). An absolute
@@ -3381,7 +3385,9 @@ overlapping fragments. The debug view is saved like the other modes. Older
 preferences open in Solid.
 
 The **Stats** toolbar toggle overlays averaged frame statistics in the
-viewport's top-left corner. Each row is a quiet label and a right-aligned value in
+viewport's top-left corner. It starts as a one-line chip ("Stats · CPU 2.1 ms") so the
+picture stays clear; click the chip to open the grid below, and click its header to
+close it again. The choice is remembered. Each row is a quiet label and a right-aligned value in
 body type with tabular figures (`viewport_hud_text`), so numbers line up without a
 monospace font:
 
@@ -4886,9 +4892,10 @@ Text that does not fit is cut where it costs the least, and never silently:
   else its path. The folder is cut first, at its end ("main · Hybrid…"); a name
   that is still too wide is elided at its end too, so it reads from its start
   like the sorted list ("SliceSamplingCo…"). Group rows and the project row
-  follow the same rule. The tooltip and the search use the whole relative path.
-  The Project Explorer opens at 18% of the window's width (220 to 360 px), so a
-  1470 px MacBook Air window gives it about 265 px.
+  follow the same rule. The tooltip and the search use the whole relative path;
+  a row that is cut starts its tooltip with the whole name.
+  The Project Explorer opens at 18% of the window's width (19% from 1400 px wide; 220
+  to 360 px), so a 1470 px MacBook Air window gives it about 280 px.
 - **Filter chips** (Content) keep their order; the chips the dock's width cannot
   hold move into a **More** menu at the end of the row, which reads as on while a
   filter it holds is on. The row of actions under the list stays one line so the

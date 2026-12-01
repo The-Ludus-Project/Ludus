@@ -507,7 +507,9 @@ QString FormatViewportStatisticsSummary(const ViewportStatistics& statistics)
 }
 bool IsViewportStatisticsOverlayCollapsed()
 {
-    return QSettings().value(VIEWPORT_STATISTICS_COLLAPSED_SETTINGS_KEY, false).toBool();
+    return QSettings()
+        .value(VIEWPORT_STATISTICS_COLLAPSED_SETTINGS_KEY, IS_VIEWPORT_STATISTICS_COLLAPSED_BY_DEFAULT)
+        .toBool();
 }
 void SetViewportStatisticsOverlayCollapsed(bool isCollapsed)
 {
