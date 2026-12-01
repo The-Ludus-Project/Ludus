@@ -1,5 +1,5 @@
 #pragma once
-#include "../internal/level.h"
+#include "internal/level.h"
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/filesystem/pack.hpp>
