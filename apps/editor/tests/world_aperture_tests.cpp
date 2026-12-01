@@ -307,15 +307,19 @@ TEST_CASE("Importing the single slit makes its opening editable in the World", "
     CHECK(workspace.Document().Entity(key).contains(QStringLiteral("scene")) == false);
     const auto getHalfOpening = [&level, &key]() {
         const RenderScene& scene = level.PreviewScene();
+        REQUIRE(scene.Definition != nullptr);
         for (const PreviewObject& object : scene.Objects)
         {
             if (object.Id == key)
             {
                 REQUIRE(object.Surface >= 0);
+                REQUIRE(object.Surface < scene.Surfaces.size());
                 const PreviewSurface& surface = scene.Surfaces[object.Surface];
                 CHECK(surface.Scattering.Model == content::scene_format::MaterialModel::Diffuse);
                 CHECK(surface.IsAlphaMasked == false);
                 CHECK(surface.FlatTint == math::Vector4{0, 0, 0, 1});
+                REQUIRE(object.Mesh >= 0);
+                REQUIRE(static_cast<usize>(object.Mesh) < scene.Definition->Meshes.GetSize());
                 const resources::SceneMesh& mesh = scene.Definition->Meshes[static_cast<usize>(object.Mesh)];
                 float32 halfOpening = 1e9F;
                 for (const math::Vector3& position : mesh.Positions)
@@ -381,7 +385,9 @@ TEST_CASE("World power measures the imported single slit with both reference tra
     const RenderScene& importedScene = imported.PreviewScene();
     for (const PreviewObject& object : importedScene.Objects)
     {
-        if (object.Surface >= 0 && importedScene.Surfaces[object.Surface].Emission != math::Vector3{})
+        REQUIRE(object.Surface >= 0);
+        REQUIRE(object.Surface < importedScene.Surfaces.size());
+        if (importedScene.Surfaces[object.Surface].Emission != math::Vector3{})
         {
             emitterMaterial = world.GetMaterialResourceId(world.ScenePlacement(world.Entity(object.Id)));
         }
