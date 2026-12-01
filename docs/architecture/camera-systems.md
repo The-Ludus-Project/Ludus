@@ -1110,8 +1110,9 @@ offset):
 If every candidate fails, the last safe eye is revalidated with an overlap test
 and held (`HeldPose`); otherwise the update fails with `NoValidPose`. The
 orientation is never changed: shortening toward the anchor keeps the anchor at the
-same image position, so the C1 control aim is preserved. Authored region bounds,
-wall sliding and target visibility are not part of this slice.
+same image position, so the C1 control aim is preserved. Authored region bounds
+(issue #2625), wall sliding (issue #2624) and target visibility (issue #2622) are
+not part of this slice.
 
 **Publication.** The constrained pose is published, captured by interrupted
 blends and retained as the last safe eye. A collision cut increments the revision

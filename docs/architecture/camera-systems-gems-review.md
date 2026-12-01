@@ -376,6 +376,7 @@ Recorded December 1, 2026 for issue #1184 as the C2 comparison baseline.
 6. **Decision.** Keep bounded local recovery for C2: it never stalled at the
    corner, so the two-segment probe from Christie and Olivier's survey (EG 2006
    STAR) is not triggered by this evidence. Deferred: reducing cuts by sliding or a
-   bounded detour when a blocker covers the retained eye, and the optional
-   visibility comparisons (Halper, Helbing and Strothotte, EG 2001; Christie and
-   Olivier, SIGGRAPH Asia 2009 course), which need the C5 target-visibility stage.
+   bounded detour when a blocker covers the retained eye (issue #2624), and the
+   optional visibility comparisons (Christie and Olivier, SIGGRAPH Asia 2009 course,
+   issue #2622; Halper, Helbing and Strothotte, EG 2001, issue #2623), which need
+   the target-visibility stage.
