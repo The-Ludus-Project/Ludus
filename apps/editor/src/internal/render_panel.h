@@ -40,6 +40,8 @@ public:
     /// Shows a failed scene import in the viewport when there is no previous frame to keep.
     void ShowSceneFailure(const QString& error);
     [[nodiscard]] bool Refresh(bool launch);
+    /// Whether a load the viewport is waiting for will start it once validated, such as a resume after Play.
+    [[nodiscard]] bool IsStarting() const noexcept;
     void Stop() noexcept;
     void WorldChanged();
     void PreviewDraft(const WorldDocument& draft, bool shouldStart = false);

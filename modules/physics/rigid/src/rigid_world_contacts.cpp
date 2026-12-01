@@ -13,6 +13,8 @@
 
 #include "internal/rigid_world_contacts.h"
 
+#include "internal/rigid_world_solver.h"
+
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -70,10 +72,14 @@ void RigidWorldContacts::appendPair(const RigidWorld& world,
                                     const collision::ContactPairContacts& contacts,
                                     ContactTables& inoutTables) noexcept
 {
+    const ContactSide firstSide = describeSide(world, first);
+    const ContactSide secondSide = describeSide(world, second);
+    // Every patch records the material mix in force when it was detected, whether or not the world solves it.
+    const SurfaceMaterial mixed = RigidWorldSolver::ResolveMaterial(world, firstSide.Material, secondSide.Material);
     inoutTables.Pairs[inoutTables.PairCount++] =
     {
-        .First = describeSide(world, first),
-        .Second = describeSide(world, second),
+        .First = firstSide,
+        .Second = secondSide,
         .SettingsRevision = world.mContactSettingsRevision,
         .FirstPatch = static_cast<uint32>(inoutTables.PatchCount),
         .PatchCount = contacts.PatchCount,
@@ -87,6 +93,7 @@ void RigidWorldContacts::appendPair(const RigidWorld& world,
             .FirstPoint = static_cast<uint32>(inoutTables.PointCount),
             .PointCount = patch.PointCount,
             .IsApproximate = patch.IsApproximate,
+            .Mixed = mixed,
         };
         for (uint32 pointIndex = 0; pointIndex < patch.PointCount; ++pointIndex)
         {
@@ -153,7 +160,8 @@ void RigidWorldContacts::matchPair(ContactTables& inoutPrevious,
                     }
                     point.PersistedTickCount = cached.PersistedTickCount + 1;
                     point.NormalImpulse = cached.NormalImpulse;
-                    point.TangentImpulses = cached.TangentImpulses;
+                    // The solver projects the cached friction impulse onto the current tangent plane and clamps it.
+                    point.TangentImpulseWorld = cached.TangentImpulseWorld;
                     ++inoutDiagnostics.PersistedPointCount;
                 }
             }
@@ -257,7 +265,6 @@ void RigidWorldContacts::matchCache(ContactTables& inoutPrevious,
 Status RigidWorldContacts::Detect(RigidWorld& inoutWorld, uint64 tick) noexcept
 {
     RigidWorld& world = inoutWorld;
-    ContactTables& previous = world.mContactTables[world.mPublishedContacts];
     ContactTables& current = world.mContactTables[1 - world.mPublishedContacts];
     current.PairCount = 0;
     current.PatchCount = 0;
@@ -380,9 +387,16 @@ Status RigidWorldContacts::Detect(RigidWorld& inoutWorld, uint64 tick) noexcept
         [](const ContactPairRecord& first, const ContactPairRecord& second) {
             return IsBefore(first.First.Collider, first.Second.Collider, second.First.Collider, second.Second.Collider);
         });
-    matchCache(previous, current, diagnostics);
     world.mContactDiagnostics = diagnostics;
     return Status::Success;
+}
+
+void RigidWorldContacts::Match(RigidWorld& inoutWorld) noexcept
+{
+    RigidWorld& world = inoutWorld;
+    matchCache(world.mContactTables[world.mPublishedContacts],
+               world.mContactTables[1 - world.mPublishedContacts],
+               world.mContactDiagnostics);
 }
 
 void RigidWorldContacts::Publish(RigidWorld& inoutWorld, uint64 tick) noexcept
@@ -409,6 +423,7 @@ Status RigidWorld::TryExportContacts(foundation::BorrowedView<ContactPointState>
         .PairCount = tables.PairCount,
         .PatchCount = tables.PatchCount,
         .Tick = mContactTick,
+        .TickSeconds = mSettings.TickSeconds,
     };
     uint32 exportedPatch = 0;
     for (usize pairIndex = 0; pairIndex < tables.PairCount; ++pairIndex)
@@ -436,6 +451,12 @@ Status RigidWorld::TryExportContacts(foundation::BorrowedView<ContactPointState>
                     .TriangleIndex = point.Point.TriangleIndex,
                     .PersistedTickCount = point.PersistedTickCount,
                     .IsApproximate = patch.IsApproximate,
+                    .NormalImpulse = point.AppliedNormalImpulse,
+                    .TangentImpulseWorld = point.AppliedTangentImpulseWorld,
+                    .CachedNormalImpulse = point.NormalImpulse,
+                    .CachedTangentImpulseWorld = point.TangentImpulseWorld,
+                    .Friction = patch.Mixed.Friction,
+                    .Restitution = patch.Mixed.Restitution,
                 };
             }
             ++exportedPatch;

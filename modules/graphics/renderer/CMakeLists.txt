@@ -430,7 +430,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
         set(renderer_test_raster_timeout_seconds 180)
     endif()
-    set_source_files_properties(tests/reference_compute_tests.cpp tests/metropolis_parity_tests.cpp
+    set_source_files_properties(tests/reference_compute_tests.cpp tests/metropolis_parity_tests.cpp tests/restir_gi_sampling_frame_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp
         PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
@@ -576,6 +576,13 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                  "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/graphics/renderer"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/restir_di/main_shaders/initial_emitter_sampling.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/graphics/renderer/scene_shader_layout.h")
+    target_sources(ludus_renderer_render_tests PRIVATE tests/restir_gi_sampling_frame_tests.cpp)
+    set(restir_gi_shaders "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/restir_gi/main_shaders")
+    ludus_compile_shader(TARGET ludus_renderer_render_tests NAME restir_gi_sampling_frame
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/restir_gi_sampling_frame.slang" COMPUTE ComputeMain
+        INCLUDES "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders" "${restir_gi_shaders}"
+        DEPENDS "${restir_gi_shaders}/sampling_frame.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/restir_gi_sampling_frame_layout.h")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME pairwise_reuse
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/pairwise_reuse.slang" COMPUTE ComputeMain
         INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"

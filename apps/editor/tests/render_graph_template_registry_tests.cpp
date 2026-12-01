@@ -101,6 +101,7 @@ TEST_CASE("the built-in template catalog keeps the editor's existing template li
                                                QStringLiteral("rough-pair-slice"),
                                                QStringLiteral("steinberg-plt"),
                                                QStringLiteral("steinberg-physical-optics"),
+                                               QStringLiteral("wave-ray-tracing"),
                                                QStringLiteral("wave-tracing"),
                                                QStringLiteral("rao-blackwell-mh"),
                                                QStringLiteral("light-transformer"),
@@ -146,6 +147,7 @@ TEST_CASE("the built-in template catalog keeps the editor's existing template li
                graph.Identity == QStringLiteral("slice-sampling-luminaire") ||
                graph.Identity == QStringLiteral("rough-pair-slice") ||
                graph.Identity == QStringLiteral("rao-blackwell-mh") ||
+               graph.Identity == QStringLiteral("wave-ray-tracing") ||
                graph.Identity == QStringLiteral("wave-tracing") ||
                graph.Identity == QStringLiteral("guided-restir-fg-plus") ||
                graph.Identity == QStringLiteral("one-more-vertex-nee") ||

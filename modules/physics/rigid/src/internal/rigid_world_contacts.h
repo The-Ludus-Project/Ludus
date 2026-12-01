@@ -12,12 +12,16 @@ namespace ludus::physics::rigid
 class RigidWorldContacts final
 {
 public:
-    /// @brief Generate the tick's contacts into the scratch generation and match them to the published one.
+    /// @brief Generate the tick's contacts into the scratch generation, sorted by pair.
     ///
     /// Reads committed poses only and changes neither bodies, commands nor the published contacts. Returns Success
-    /// with the scratch generation ready to publish; CapacityExceeded with the exhausted table and its required
+    /// with the scratch generation ready to match; CapacityExceeded with the exhausted table and its required
     /// count in the world's contact diagnostics; or the failure of a collision query.
     [[nodiscard]] static Status Detect(RigidWorld& inoutWorld, uint64 tick) noexcept;
+
+    /// Match the scratch generation to the published one, carrying cached impulses and counting cache outcomes in
+    /// the world's contact diagnostics. Called once every capacity check of the tick has passed.
+    static void Match(RigidWorld& inoutWorld) noexcept;
 
     /// Publish the scratch generation Detect filled: called once the tick has succeeded.
     static void Publish(RigidWorld& inoutWorld, uint64 tick) noexcept;

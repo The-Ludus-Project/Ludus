@@ -3,10 +3,12 @@
 Status: proposed architecture for Ludus, October 11, 2026, against checkout
 `ab49fe8`. Repository capability descriptions below refer to that historical
 snapshot; implementation must reconcile them with the current module contracts.
-This proposal defines runtime and content contracts. Slice A0 is implemented as
-`Ludus::Animation` in `modules/animation`; see
-[A0 skeleton and pose foundation](#a0-skeleton-and-pose-foundation). There is
-still no codec dependency, clip sampler, mesh renderer, or editor. The
+This proposal defines runtime and content contracts. Slices A0 to A2 are
+implemented in `modules/animation`; see
+[A0 skeleton and pose foundation](#a0-skeleton-and-pose-foundation),
+[A1 reference sampler and playback](#a1-reference-sampler-and-playback) and
+[A2 ACL cooker and runtime decoder](#a2-acl-cooker-and-runtime-decoder). There
+is still no blend, mesh renderer, or editor. The
 [Gems review](skeletal-animation-gems-review.md) records the initial design,
 consulted chapters, and revisions incorporated here.
 
@@ -1025,9 +1027,9 @@ evaluation paths allocate nothing.
 
 A0 limits:
 
-- The package is an in-memory cooked record view. A serialized package format,
-  `Ludus::AnimationContent`, a cook tool and debug joint names come with the cook
-  pipeline (A2).
+- The package is an in-memory cooked record view. A2 serializes compressed pose
+  tracks (LACL). A serialized skeleton package, `Ludus::AnimationContent`, a cook
+  command and debug joint names remain cook-pipeline work.
 - Component validity covers the whole pose. Subtree invalidation comes with
   modifiers (A3 and A4).
 - Clips, sampling and time stamps begin in A1.
@@ -1149,13 +1151,207 @@ nothing.
 
 A1 limits:
 
-- Clips are in-memory reference packages. Compression, a serialized format and
-  default-pose binding policies come with the ACL cooker (A2).
+- Clips are in-memory reference packages. A2 adds compressed pose tracks and
+  their default-pose binding; events and trajectories stay in the reference clip.
 - One player drives one clip. Blends, layers, sync groups and marker-based phase
   matching come with A3. Event overflow always rejects the step; a cosmetic
   drop-with-counter policy needs a project setting first.
 - The trajectory is cooked input. Extraction from a motion-root joint belongs
   to the cook pipeline. Motion warping and distance matching come later.
+
+### A2 ACL cooker and runtime decoder
+
+A2 compresses clip pose tracks with Animation Compression Library (ACL) and
+decodes them inside `Ludus::Animation`. Three targets share the work:
+
+| Target | Role |
+| --- | --- |
+| `Ludus::AnimationFormat` (`modules/animation/format`) | Header-only LACL package contract, owned by neither cooker nor runtime |
+| `Ludus::AnimationCook` (`modules/animation/cook`) | Offline compressor: reference `Clip` to LACL bytes |
+| `Ludus::Animation` (`compressed_clip.hpp`) | Package admission and the private ACL decoder adapter |
+
+Use it in this order:
+
+1. Prepare a reference clip with `TryPrepareClip`, as in A1.
+2. In a cook process, call `cook::TryCookCompressedClip` to produce an LACL
+   package.
+3. At load, call `TryPrepareCompressedClip` with the package bytes and the
+   skeleton. It validates the bytes and publishes an immutable
+   `CompressedClip`.
+4. Give each caller its own `CompressedClipDecoder` from
+   `TryPrepareCompressedClipDecoder`. Two instances never share a decoder.
+5. When the character is visible, call `CompressedClipDecoder::TrySampleClip`
+   at the player's time, or `TrySampleJoint` for one joint. Then run A0 forward
+   kinematics.
+
+The package holds only pose tracks. Events and the root trajectory stay in a
+control `Clip`, which may have zero pose tracks. `ClipPlayer` advances that clip
+exactly as in A1, so skipping visual decode cannot change control state.
+
+**Pinned codec.** ACL 2.1.0 (commit `414689d`) and the Realtime Math (RTM)
+2.2.0 commit it pins (`d7982f2`) are vendored under `third_party/acl` and
+`third_party/rtm`. Each `SOURCE-LOCK.json` records the archive and a SHA-256
+for every file. CMake verifies every file offline and rejects a header the lock
+does not list. ACL's `includes/acl/io` directory (SJSON clip I/O) is omitted.
+Both libraries are header-only and private: no ACL or RTM type reaches an
+installed header, and their licenses are installed with the SDK. ACL assertions
+stay compiled out, because the adapters validate every input first. The decoder
+compiles only transform tracks, drop-W variable rotations, variable
+translations and scales, and exactly the ACL 2.1.0 payload version. It leaves
+the thread's floating-point environment untouched.
+
+**LACL package.** A package is little-endian:
+
+1. A 104-byte header: magic, format and codec versions, the skeleton
+   compatibility identity, the source clip fingerprint, the clip identity and
+   timeline, and the recorded cook settings.
+2. One 48-byte record per output track: the joint identity and the exact ACL
+   default value.
+3. Zero padding to 16 bytes, then the ACL payload, which ends the package.
+
+`ludus/animation/format/compressed_clip.h` documents every field.
+
+**Admission.** `TryPrepareCompressedClip` checks the borrowed bytes before it
+copies anything or calls ACL. It rejects these inputs:
+
+- A short or oversized package, a wrong magic or version, nonzero reserved
+  bytes, or a payload that does not end the package exactly
+  (`MalformedPackage`; oversized is `BudgetExceeded`).
+- An invalid timeline under A1's rules (`InvalidArgument`).
+- A different skeleton (`IncompatibleSkeleton`).
+- A track that names an absent or repeated joint (`InvalidJointId`).
+- A track default that differs from that joint's rest value in any bit
+  (`IncompatibleSkeleton`). ACL omits a subtrack whose samples equal its
+  default, so a different default would decode wrong values.
+- An ACL payload that is not exactly what ACL 2.1.0's writer produces for these
+  settings (`MalformedPackage`).
+
+ACL's own `compressed_tracks::is_valid` bounds no internal offset. The Ludus
+check recomputes the writer's layout from the header counts and the packed
+sub-track types. Every region offset, segment header, per-track bit rate,
+segment size and the trailing load padding must match it. The decoder's
+approximate segment search is also simulated for every key frame. The tests
+cover every truncation and changed declared sizes. They move internal offsets
+out of range with the payload hash recomputed. They also flip each byte of the
+headers, tables and clip ranges, with a valid hash, three ways. Every change is
+rejected or keeps the layout and decodes inside the buffer. A failure preserves
+the published generation.
+
+**Sampling.** The decoder maps time like the reference sampler:
+
+- Before the last sample, both use the same time, narrowed to `float32` at the
+  decoder boundary.
+- In an endpoint gap, a looping clip interpolates towards sample 0 through
+  ACL's wrap policy, and a clamped clip holds its last sample.
+
+ACL interpolates rotations with normalized linear interpolation. The
+reference uses `SlerpShortest`, and the measured error includes that
+difference. A custom ACL track writer stores each output track in the
+decoder's scratch and supplies the cooked default by output track. Untracked
+joints receive their rest value. Every decoded track is validated before the
+pose changes. Single-track decode uses ACL's scalar path and full-pose decode
+its four-lane path. They agree within `1e-6` per component; the tests saw at
+most `6e-8`.
+
+**Allocation.** Package and decoder preparation allocate fallibly. Seeking,
+sequential playback, single-track decode and rebinding a decoder to another
+clip allocate nothing. `ludus_animation_allocation_tests` verifies both. ACL
+2.1.0's compressor writes through its allocations without checking them, so the
+cooker stops its process with `LUDUS_FATAL` when a codec allocation fails. Run
+cooks in an isolated process and discard the candidate on failure. The cooker
+allocates its own output fallibly.
+
+**Cooker.** Every skeleton joint enters ACL's hierarchy, so the error metric
+sees each tracked joint's ancestors. Untracked joints hold their rest value and
+are stripped from the output. Output tracks keep the clip's track order. Each
+track's ACL default is its joint's rest value. The error metric is affine
+(ACL's matrix 3x4 metric, which keeps shear) whenever a rest or sampled scale is
+nonuniform, and rigid otherwise. Loop optimization and keyframe stripping are
+off, so every authored sample time survives. The cooker admits its own package
+through `TryPrepareCompressedClip` before it returns it. The defaults are
+0.1 mm precision at a 3 cm virtual shell with ACL's Medium level. Distances are
+in meters and are converted with `Skeleton::GetMetersPerUnit`.
+
+#### A2 qualification
+
+`ludus_animation_codec_qualification_tests` cooks four clips on one rig. The
+rig has 12 joints, including a hand socket and a toe, in meters. Every clip
+lasts 4 s, at 60 Hz (241 samples), with 11 tracks:
+
+- **Active:** sustained 2 Hz articulated motion.
+- **Mostly idle:** a 0.5 s swing between two exact rest holds of 1.75 s.
+- **Smooth:** 0.5 Hz sinusoidal rotation, translation and uniform scale.
+- **Reversal:** the smooth clip's ranges as a triangle wave, with sharp
+  reversals between keys.
+
+The test probes 8 points per sample interval. It adds probes 1/960 to 1/120 s
+on both sides of every hold boundary and reversal. The worst hand-socket and
+toe error against the A1 reference must stay within 0.5 mm. The decoded point
+velocity, by central difference over 1/960 s, must never point against the
+reference where the reference moves faster than 5 cm/s. Its speed error must
+stay within 0.5 m/s.
+
+These rows use the default cook. They were measured on an Apple M5 in a macOS
+Release build on one thread. The host was under heavy concurrent load (load
+average above 40), and a second run varied individual timings up to 10x, so
+treat timings as orders of magnitude. The uncompressed reference is 106,040
+bytes per clip.
+
+| Clip | Package bytes (ACL payload) | Cook ms | Full pose µs seek / sequential | Single track µs seek / sequential | Hand / toe error vs A1 (mm) | Hand / toe error vs authored (mm), A1 alone in brackets | Hand / toe speed error vs A1 (m/s) | Direction flips vs A1 |
+| --- | ---: | ---: | --- | --- | --- | --- | --- | ---: |
+| Active | 17,191 (16,551) | 8.8 | 0.63 / 0.61 | 0.18 / 0.14 | 0.096 / 0.095 | 4.06 / 7.13 (4.03 / 7.09) | 0.015 / 0.019 | 0 |
+| Mostly idle | 5,723 (5,083) | 4.0 | 0.58 / 0.60 | 0.12 / 0.13 | 0.079 / 0.101 | 4.11 / 7.66 (4.10 / 7.67) | 0.015 / 0.017 | 0 |
+| Smooth | 14,879 (14,239) | 14.5 | 0.74 / 0.72 | 0.17 / 0.13 | 0.095 / 0.089 | 0.29 / 0.48 (0.25 / 0.44) | 0.009 / 0.008 | 0 |
+| Reversal | 14,967 (14,327) | 5.7 | 0.77 / 0.65 | 0.14 / 0.18 | 0.094 / 0.099 | 7.99 / 10.66 (7.99 / 10.65) | 0.007 / 0.009 | 0 |
+
+Combined, the active and mostly idle clips cook to 22,914 bytes, 10.8% of their
+212,080-byte reference. Unlike the mostly idle characters in Nicholas
+Frechette's UE 4.15 test, the idle clip here is the cheaper one. ACL stores its
+exact holds as default and constant subtracks, so it cooks to 33% of the active
+clip. ACL's High level at the same 0.1 mm budget saves 120 bytes in total: 92
+from the active clip and 28 from the idle one. That is 0.5%, the worst error
+changes by about 0.01 mm, and cook time is similar, so the default stays
+Medium. Choose project profiles from rows like these on the target content.
+
+The reversal pair isolates sampling from compression. Against the A1 reference,
+the codec adds at most 0.1 mm and never reverses a point's direction, on either
+clip. Against the authored motion, the reversal clip is off by up to 10.7 mm,
+with 8 reversed directions. The A1 reference already has that error before
+compression: 60 Hz linear keys cannot place a reversal between two keys. More
+codec work would not remove it; a higher authoring rate would. The same holds
+for the speed error against the authored motion (up to 1.9 m/s at reversals).
+The pinned ACL met its budget on every clip, so the nonuniform knot experiment
+noted on the issue has no trigger yet.
+
+The native suites run on macOS here and on Linux in CI. The Wasm path builds
+`tests/sdk_consumer/animation_web` against the installed web SDK and runs it in
+Node. It cooks, admits, plays sequentially, seeks and decodes single tracks
+with exceptions disabled. The browser CI job runs it; it measures correctness,
+not Wasm timing.
+
+Thanks to Nicholas Frechette and the ACL contributors for the codec and its
+documentation. These sources informed the qualification:
+
+- Nicholas Frechette,
+  [*Animation Compression Library: Unreal 4 Integration*](https://nfrechette.github.io/2017/10/05/acl_in_ue4/),
+  section "The data". It motivates reporting clip rows before totals.
+- Jason Goodhue,
+  [*Velocity-based compression of 3D rotation, translation, and scale animations for AAA video games*](https://www.jp.square-enix.com/tech/library/pdf/Abstract_author_vers_20200817_SIGGRAPH2020_Goodhue.pdf),
+  SIGGRAPH 2020 Talks, sections 2 to 6. It motivates the reversal pair.
+- Hiroaki Mukai,
+  [*Latent Nonuniform Splines for Animation Approximation*](https://www.jp.square-enix.com/tech/library/pdf/sa2012brief.pdf),
+  SIGGRAPH Asia 2012 Technical Briefs, sections 2 and 3. It frames the
+  untriggered knot experiment.
+
+A2 limits:
+
+- The admitted payload profile has no additive clips, no database or streaming,
+  no keyframe stripping, no loop optimization and no ACL metadata.
+- Settings are per clip. Per-joint precision overrides and named Hero,
+  Standard and Crowd profiles come with project content.
+- A serialized control clip (events and trajectory), `Ludus::AnimationContent`
+  generations and a cook command remain cook-pipeline work. Masked and range
+  decode crossovers are measured with A3's masks.
 
 ## Research venues and adoption policy
 

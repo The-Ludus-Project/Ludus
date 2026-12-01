@@ -360,6 +360,13 @@ click to capture the pointer and use **Shift+F1** to return it to the Editor.
 the Editor offers **Play in a separate window**. If preparation or launch
 fails, **Output** names the content or spawn to repair.
 
+When the game exits, whether through **Stop** or a player failure, the World
+viewport shows the edit view again with the same editor camera and selection.
+A game in its own window pauses the viewport while it runs. The viewport
+resumes afterwards, even when Play started again before it finished resuming
+from the previous session. Each Play starts the saved Play start and its
+spawn, including after the project is reopened.
+
 To run a previously prepared snapshot directly, use the spawn entity key from
 its manifest.
 

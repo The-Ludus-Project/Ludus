@@ -51,6 +51,15 @@ MAX_ACQUISITION_RETRIES = 2
 RETRY_DELAY_SECONDS = 5 * 60
 # Below the retry job's 360-minute limit, so it reports instead of timing out.
 RETRY_LIMIT_SECONDS = 330 * 60
+# GitHub's API occasionally answers a read with a server error or drops the
+# connection; one such answer must not end a watcher or runner retry (batch
+# 46701580536's retry stopped on a single 502). Only reads are repeated, because
+# repeating a write could apply it twice. Thanks to GitHub, "Troubleshooting
+# the REST API": retry a 5xx server error after waiting.
+# https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api
+TRANSIENT_HTTP_STATUSES = frozenset({500, 502, 503, 504})
+MAX_READ_ATTEMPTS = 4
+READ_RETRY_DELAY_SECONDS = 10
 # Repository-owned cache key families. Each key ends in input hashes and, for
 # compiler caches, the commit that saved it; older entries of a family on the
 # batch's ref can never be restored again once a newer one exists.
@@ -77,11 +86,12 @@ def validate_sha(value: str) -> str:
 
 
 class GitHub:
-    def __init__(self, repository: str, token: str):
+    def __init__(self, repository: str, token: str, *, sleep=time.sleep):
         if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) is None or not token:
             raise BatchError("A GitHub repository and token are required.")
         self.repository = repository
         self.token = token
+        self.sleep = sleep
 
     def request(self, path: str, method: str = "GET", data: dict | None = None):
         # Thanks to GitHub, "REST API endpoints for Git references": only an
@@ -93,13 +103,24 @@ class GitHub:
             headers={"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
                      "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json"},
         )
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                payload = response.read(2 * 1024 * 1024 + 1)
-        except urllib.error.HTTPError as error:
-            if error.code == 404 and method == "GET" and path == f"git/ref/heads/{ATTEMPT_BRANCH}":
-                return None
-            raise BatchError(f"GitHub {method} {path} failed with HTTP {error.code}.") from None
+        attempts = MAX_READ_ATTEMPTS if method == "GET" else 1
+        for attempt in range(1, attempts + 1):
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    payload = response.read(2 * 1024 * 1024 + 1)
+                break
+            except urllib.error.HTTPError as error:
+                if error.code == 404 and method == "GET" and path == f"git/ref/heads/{ATTEMPT_BRANCH}":
+                    return None
+                if error.code not in TRANSIENT_HTTP_STATUSES or attempt == attempts:
+                    raise BatchError(f"GitHub {method} {path} failed with HTTP {error.code}.") from None
+                reason = f"HTTP {error.code}"
+            except (urllib.error.URLError, TimeoutError) as error:
+                if attempt == attempts:
+                    raise BatchError(f"GitHub {method} {path} failed: {error}.") from None
+                reason = str(error)
+            print(f"GitHub {method} {path} answered {reason}; retrying ({attempt}/{attempts - 1}).", file=sys.stderr)
+            self.sleep(READ_RETRY_DELAY_SECONDS * attempt)
         if len(payload) > 2 * 1024 * 1024:
             raise BatchError("GitHub response exceeded the bounded metadata limit.")
         # DELETE answers 204 No Content; any other empty body is malformed and fails closed.

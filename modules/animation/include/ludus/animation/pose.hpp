@@ -12,6 +12,7 @@
 namespace ludus::animation
 {
 class Clip;
+class CompressedClipDecoder;
 
 namespace detail
 {
@@ -61,6 +62,7 @@ private:
     friend AnimationStatus TryPrepareLocalPose(const Skeleton& skeleton, LocalPose& outPose) noexcept;
     friend AnimationStatus
     TrySampleClip(const Clip& clip, foundation::float64 sampleTimeSeconds, LocalPose& inoutPose) noexcept;
+    friend class CompressedClipDecoder;
     foundation::UniquePtr<detail::LocalPoseStorage> mStorage;
 };
 
