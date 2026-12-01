@@ -966,8 +966,22 @@ void CapturePrism(const WaveDevice& device,
 
 namespace
 {
-/// Capture the optical export of a white wall lit by a lamp directly and through a white floor.
-void CaptureLitCorner(WaveConnection connection, uint32 extent, uint32 samples, Array<math::Vector3>& outPixels)
+/// The light of CaptureLitCorner.
+enum class CornerLight : uint8
+{
+    /// A small two-sided lamp above the floor.
+    Lamp,
+    /// A directional light shining down onto the floor and the wall; the lamp is dark.
+    Directional,
+    /// A constant environment; the lamp is dark.
+    Environment,
+};
+/// Capture the optical export of a white wall lit by `light` directly and through a white floor.
+void CaptureLitCorner(WaveConnection connection,
+                      uint32 extent,
+                      uint32 samples,
+                      Array<math::Vector3>& outPixels,
+                      CornerLight light = CornerLight::Lamp)
 {
     // The camera looks down from its near plane at z = 1.5 onto the wall at z = 1.1, before its far plane at z = 1.
     // The floor at y = -0.3 rises from the wall to z = 2.1, and the small two-sided lamp hangs above it at y = 0.3,
@@ -1006,7 +1020,8 @@ void CaptureLitCorner(WaveConnection connection, uint32 extent, uint32 samples, 
     }
     materials[2].BaseColor = {0, 0, 0};
     materials[2].Scattering.Model = MaterialModel::Diffuse;
-    materials[2].Emission = {LAMP_RADIANCE, LAMP_RADIANCE, LAMP_RADIANCE};
+    const float32 lampRadiance = light == CornerLight::Lamp ? LAMP_RADIANCE : 0;
+    materials[2].Emission = {lampRadiance, lampRadiance, lampRadiance};
     materials[2].IsEmissionTwoSided = true;
     const StaticArray<uint32, CORNER_TABLE_COUNT> materialIndices{{0, 1, 2}};
     StaticArray<renderer::RenderGraphItem, CORNER_TABLE_COUNT> items;
@@ -1025,6 +1040,21 @@ void CaptureLitCorner(WaveConnection connection, uint32 extent, uint32 samples, 
     cameras[0].WorldToClip.Columns[3].Z = 3;
     renderer::SceneShaderInputs inputs;
     inputs.Materials = {materials.GetData(), materials.GetSize()};
+    // Down and towards the wall, so the light reaches the floor and the wall's lit face.
+    renderer::DirectLight sun;
+    sun.SourceId = uint64{CORNER_TABLE_COUNT} + 1;
+    sun.Kind = renderer::LightKind::Directional;
+    sun.Direction = {0, -0.6F, -0.8F};
+    sun.Intensity = 1;
+    if (light == CornerLight::Directional)
+    {
+        inputs.Lights = {&sun, 1};
+    }
+    constexpr float32 ENVIRONMENT_RADIANCE = 0.5F;
+    if (light == CornerLight::Environment)
+    {
+        inputs.Environment = {ENVIRONMENT_RADIANCE, ENVIRONMENT_RADIANCE, ENVIRONMENT_RADIANCE};
+    }
     WaveDevice device;
     CreateWaveDevice(device, connection);
     RunSceneWaveCapture(device,
@@ -1040,20 +1070,21 @@ void CaptureLitCorner(WaveConnection connection, uint32 extent, uint32 samples, 
 }
 } // namespace
 
-TEST_CASE("Scene wave graph's bidirectional light vertices estimate the camera-subpath integral",
-          "[renderer][gpu][wave-tracing][wave-bidirectional][graph]")
+namespace
 {
-    // The shipped template and its WT_BIDIRECTIONAL 1 cook estimate one declared integral (render-graph-authoring.md,
-    // "Bidirectional optical connections"). Their camera subpaths share random dimensions, so each pixel's difference
-    // carries only the light-vertex strategy and the next-event weights; over the image those differences have zero
-    // mean within four standard errors. Every pixel sees the same wall point, so pixels are independent samples.
+/// The shipped template and its WT_BIDIRECTIONAL 1 cook estimate one declared integral (render-graph-authoring.md,
+/// "Bidirectional optical connections"). Their camera subpaths share random dimensions, so each pixel's difference
+/// carries only the light-vertex strategy and the next-event weights; over the image those differences have zero mean
+/// within four standard errors. Every pixel sees the same wall point, so pixels are independent samples.
+void CheckCornerAgreement(CornerLight light)
+{
     constexpr uint32 CORNER_EXTENT = 16;
     constexpr uint32 CORNER_SAMPLES = 64;
     constexpr float64 STANDARD_ERRORS = 4;
     Array<math::Vector3> camera;
     Array<math::Vector3> bidirectional;
-    CaptureLitCorner(WaveConnection::AngularSpectrum, CORNER_EXTENT, CORNER_SAMPLES, camera);
-    CaptureLitCorner(WaveConnection::BidirectionalAngularSpectrum, CORNER_EXTENT, CORNER_SAMPLES, bidirectional);
+    CaptureLitCorner(WaveConnection::AngularSpectrum, CORNER_EXTENT, CORNER_SAMPLES, camera, light);
+    CaptureLitCorner(WaveConnection::BidirectionalAngularSpectrum, CORNER_EXTENT, CORNER_SAMPLES, bidirectional, light);
     REQUIRE(camera.GetSize() == bidirectional.GetSize());
     float64 sum = 0;
     float64 squares = 0;
@@ -1079,6 +1110,23 @@ TEST_CASE("Scene wave graph's bidirectional light vertices estimate the camera-s
     // The light vertices contributed: most pixels' estimates changed.
     CHECK(differing * 2 > camera.GetSize());
     CHECK(math::Abs(mean) <= STANDARD_ERRORS * standardError);
+}
+} // namespace
+
+TEST_CASE("Scene wave graph's bidirectional light vertices estimate the camera-subpath integral",
+          "[renderer][gpu][wave-tracing][wave-bidirectional][graph]")
+{
+    CheckCornerAgreement(CornerLight::Lamp);
+}
+
+TEST_CASE("Scene wave graph's distant light subpaths estimate the camera-subpath integral",
+          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-distant][graph]")
+{
+    // Light subpaths of a directional light and of the environment start on the light disk across their sampled
+    // direction (render-graph-authoring.md, "Distant and environment emission").
+    const CornerLight light = GENERATE(CornerLight::Directional, CornerLight::Environment);
+    CAPTURE(static_cast<uint32>(light));
+    CheckCornerAgreement(light);
 }
 
 TEST_CASE("Scene wave graph disperses white light through a flint prism by each wavelength's index",

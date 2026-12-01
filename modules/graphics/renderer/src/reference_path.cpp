@@ -275,14 +275,15 @@ constexpr float32 DISK_FRAME_POLE_COSINE = 0.999F;
 // carries L / pdf = E * 2 / (1 + cos r), so the estimate keeps E as r changes and reduces to the delta light at r = 0.
 // 1 - cos theta is drawn directly so sin theta keeps its precision for the sun's 0.0047 radian disk.
 // renderer_reference.slang SampleDirectionalDisk evaluates the same operations.
+// The disk direction draws dimensions `first` and `first + 1`: next-event estimation's directional disk dimensions of
+// the path's depth, or a light vertex's direction dimensions.
 void SampleDirectionalDisk(const ReferenceJob& job,
                            const ReferencePath& path,
                            const DirectLight& light,
+                           uint32 first,
                            ReferenceIncidentLight& inoutResult) noexcept
 {
     const math::Vector3 axisWorld = -light.Direction;
-    const uint32 first = LUDUS_REFERENCE_DIRECTIONAL_DISK_FIRST_DIMENSION +
-                         LUDUS_REFERENCE_DIRECTIONAL_DISK_DIMENSIONS * static_cast<uint32>(path.Depth);
     const float32 firstSample = ReferenceRandom(job, path, static_cast<uint16>(first));
     const float32 secondSample = ReferenceRandom(job, path, static_cast<uint16>(first + 1));
     const float32 halfSine = math::Sin(0.5F * light.AngularRadiusRadians);
@@ -300,6 +301,25 @@ void SampleDirectionalDisk(const ReferenceJob& job,
         axisXWorld * (sine * math::Cos(angle)) + axisYWorld * (sine * math::Sin(angle)) + axisWorld * (1 - oneMinusCos);
     inoutResult.Radiance = inoutResult.Radiance * (2 / (2 - oneMinusCosMaximum));
 }
+// The incident proposal of directional light `light`, whose disk direction draws dimensions diskFirstDimension and the
+// next. It does not depend on the receiver.
+ReferenceIncidentLight EvaluateDirectionalIncidentLight(const ReferenceJob& job,
+                                                        const ReferencePath& path,
+                                                        const DirectLight& light,
+                                                        uint32 diskFirstDimension) noexcept
+{
+    ReferenceIncidentLight result;
+    // A disk is still estimated only by light sampling: no BSDF-sampled path reaches it, so it takes no MIS weight.
+    result.IsDelta = true;
+    result.Radiance = light.Color * light.Intensity;
+    result.DirectionWorld = -light.Direction;
+    result.Distance = job.Description.SecondaryDistance;
+    if (light.AngularRadiusRadians > 0)
+    {
+        SampleDirectionalDisk(job, path, light, diskFirstDimension, result);
+    }
+    return result;
+}
 ReferenceIncidentLight EvaluateAnalyticIncidentLight(const ReferenceJob& job,
                                                      const ReferencePath& path,
                                                      const DirectLight& light,
@@ -311,12 +331,12 @@ ReferenceIncidentLight EvaluateAnalyticIncidentLight(const ReferenceJob& job,
     result.Radiance = light.Color * light.Intensity;
     if (light.Kind == LightKind::Directional)
     {
-        result.DirectionWorld = -light.Direction;
-        result.Distance = job.Description.SecondaryDistance;
-        if (light.AngularRadiusRadians > 0)
-        {
-            SampleDirectionalDisk(job, path, light, result);
-        }
+        result = EvaluateDirectionalIncidentLight(job,
+                                                  path,
+                                                  light,
+                                                  LUDUS_REFERENCE_DIRECTIONAL_DISK_FIRST_DIMENSION +
+                                                      LUDUS_REFERENCE_DIRECTIONAL_DISK_DIMENSIONS *
+                                                          static_cast<uint32>(path.Depth));
     }
     else
     {
@@ -406,12 +426,11 @@ ReferenceIncidentLight SampleTriangleIncidentLight(const ReferenceJob& job,
             ReferenceRandom(job, path, Dimension(job, path, LUDUS_PATH_RANDOM_INCIDENT_SECOND_SLOT))),
         receiverWorld);
 }
-ReferenceIncidentLight SampleEnvironmentIncidentLight(const ReferenceJob& job, const ReferencePath& path) noexcept
+// The environment's incident proposal for the unit draws `first` and `second`. It does not depend on the receiver.
+ReferenceIncidentLight SampleEnvironmentIncidentLightAt(const ReferenceJob& job, float32 first, float32 second) noexcept
 {
     ReferenceIncidentLight result;
     result.Distance = job.Description.SecondaryDistance;
-    const float32 first = ReferenceRandom(job, path, Dimension(job, path, LUDUS_PATH_RANDOM_INCIDENT_FIRST_SLOT));
-    const float32 second = ReferenceRandom(job, path, Dimension(job, path, LUDUS_PATH_RANDOM_INCIDENT_SECOND_SLOT));
     if (job.EnvironmentOrNull != nullptr)
     {
         const EnvironmentSample sample = SampleEnvironment(*job.EnvironmentOrNull, first, second);
@@ -427,6 +446,13 @@ ReferenceIncidentLight SampleEnvironmentIncidentLight(const ReferenceJob& job, c
     result.Radiance = job.Description.Environment;
     result.EnvironmentPdfSolidAngle = 1 / (SPHERE_SOLID_ANGLE_FACTOR * math::kPiF);
     return result;
+}
+ReferenceIncidentLight SampleEnvironmentIncidentLight(const ReferenceJob& job, const ReferencePath& path) noexcept
+{
+    return SampleEnvironmentIncidentLightAt(
+        job,
+        ReferenceRandom(job, path, Dimension(job, path, LUDUS_PATH_RANDOM_INCIDENT_FIRST_SLOT)),
+        ReferenceRandom(job, path, Dimension(job, path, LUDUS_PATH_RANDOM_INCIDENT_SECOND_SLOT)));
 }
 ReferenceIncidentLight SampleReferenceIncidentLight(const ReferenceJob& job,
                                                     const ReferencePath& path,
@@ -747,27 +773,105 @@ uint16 LightVertexDimension(const ReferencePath& path, uint32 slot) noexcept
     return static_cast<uint16>(LUDUS_REFERENCE_LIGHT_VERTEX_FIRST_DIMENSION +
                                LUDUS_REFERENCE_LIGHT_VERTEX_DIMENSIONS * path.Depth + slot);
 }
+// Whether `choice` selects a directional light. Optical captures admit only ReferenceLightSampling::UniformArea, whose
+// light draw includes the directional lights, so next-event estimation and light subpaths select them alike.
+bool IsDirectionalChoice(const ReferenceJob& job, const ReferenceLightChoice& choice) noexcept
+{
+    return choice.Kind == ReferenceLightChoiceKind::Analytic &&
+           GetOrderedReferenceLight(job, choice.Index).Kind == LightKind::Directional;
+}
 constexpr usize NO_REFERENCE_TRIANGLE = ~usize{0};
-// The start y0 of a light subpath: a point on an emissive triangle or the position of a finite analytic light.
+// Depth of a distant light's subpath disk beyond the scene sphere's centre, in sphere radii: one radius clear of the
+// sphere, so that no triangle lies on the disk's plane.
+constexpr float32 LIGHT_DISK_DEPTH_RADII = 2;
+// The start y0 of a light subpath: a point on an emissive triangle, the position of a finite analytic light, or a point
+// on a distant light's disk.
 struct ReferenceLightEndpoint final
 {
     math::Vector3 PositionWorld{};
-    /// Oriented geometric normal of an emissive triangle; unused for an analytic light.
+    /// Oriented geometric normal of an emissive triangle; unused for an analytic or distant light.
     math::Vector3 NormalWorld{};
-    /// Emissive triangle in job.Scene.Triangles, or NO_REFERENCE_TRIANGLE for an analytic light.
+    /// A distant light's light-ray direction, away from the light; unused for a finite light.
+    math::Vector3 DirectionWorld{};
+    /// Area of a distant light's disk; unused for a finite light.
+    float32 DiskArea = 0;
+    /// Emissive triangle in job.Scene.Triangles, or NO_REFERENCE_TRIANGLE for an analytic or distant light.
     usize TriangleIndex = NO_REFERENCE_TRIANGLE;
     bool IsTwoSided = false;
+    bool IsDistant = false;
     bool HasEndpoint = false;
 };
-// The endpoint of a next-event proposal that a light subpath could also start from. Directional lights and the
-// environment have none.
+// Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, Physically Based Rendering, 3rd ed., section 16.1.2
+// ("Sampling Light Rays": distant and infinite area lights),
+// https://pbr-book.org/3ed-2018/Light_Transport_III_Bidirectional_Methods/The_Path-Space_Measurement_Equation#SamplingLightRays
+// : a distant light emits along its sampled direction from a disk of the scene's bounding-sphere radius R across that
+// direction, with positional density 1 / (pi R^2), so the light ray's first surface y1 has the area density
+// |cos| / (pi R^2). Here the direction keeps next-event estimation's distribution, so its density cancels between the
+// strategies; the disk's placement and the landing test are original.
+// The light disk across the direction `towardLightWorld` of a distant light: radius R of the sphere bounding the scene
+// hierarchy's root (TryMakeDistantWaveSourceDistance bounds the optical source plane by the same sphere), centred on
+// the sphere's centre moved LIGHT_DISK_DEPTH_RADII radii towards the light. Its light rays travel against
+// towardLightWorld. False, leaving outEndpoint unchanged, without hierarchy or for a degenerate or non-finite sphere.
+// The receiver's projection onto the disk, receiverWorld + towardLightWorld * t, is the origin that lands on it.
+bool TryPlaceDistantLightEndpoint(const ReferenceJob& job,
+                                  math::Vector3 towardLightWorld,
+                                  math::Vector2 diskSample,
+                                  const math::Vector3* receiverWorldOrNull,
+                                  ReferenceLightEndpoint& outEndpoint) noexcept
+{
+    if (job.Scene.Nodes.IsEmpty() == true)
+    {
+        return false;
+    }
+    const math::Vector3 lowerWorld = job.Scene.Nodes[0].Bounds.Min;
+    const math::Vector3 upperWorld = job.Scene.Nodes[0].Bounds.Max;
+    const math::Vector3 centreWorld = (lowerWorld + upperWorld) * 0.5F;
+    const float32 radius = math::Length(upperWorld - centreWorld);
+    if (math::IsFinite(centreWorld) == false || math::IsFinite(radius) == false || radius <= 0)
+    {
+        return false;
+    }
+    const math::Vector3 diskCentreWorld = centreWorld + towardLightWorld * (LIGHT_DISK_DEPTH_RADII * radius);
+    ReferenceLightEndpoint endpoint;
+    if (receiverWorldOrNull != nullptr)
+    {
+        const math::Vector3 receiverWorld = *receiverWorldOrNull;
+        endpoint.PositionWorld =
+            receiverWorld + towardLightWorld * math::Dot(diskCentreWorld - receiverWorld, towardLightWorld);
+    }
+    else
+    {
+        // Uniform over the disk: radius R sqrt(u), angle 2 pi v, in the disk frame of SampleDirectionalDisk.
+        const math::Vector3 tangentWorld = ReferenceNormalize(math::Cross(
+            math::Abs(towardLightWorld.Z) < DISK_FRAME_POLE_COSINE ? math::Vector3{0, 0, 1} : math::Vector3{0, 1, 0},
+            towardLightWorld));
+        const math::Vector3 bitangentWorld = math::Cross(towardLightWorld, tangentWorld);
+        const float32 diskRadius = radius * math::Sqrt(diskSample.X);
+        const float32 angle = math::kTauF * diskSample.Y;
+        endpoint.PositionWorld = diskCentreWorld + tangentWorld * (diskRadius * math::Cos(angle)) +
+                                 bitangentWorld * (diskRadius * math::Sin(angle));
+    }
+    endpoint.DirectionWorld = -towardLightWorld;
+    endpoint.DiskArea = math::kPiF * radius * radius;
+    endpoint.IsDistant = true;
+    endpoint.HasEndpoint = math::IsFinite(endpoint.PositionWorld);
+    outEndpoint = endpoint;
+    return endpoint.HasEndpoint;
+}
+// The endpoint of a next-event proposal at receiverWorld that a light subpath could also start from: a finite light's
+// position, or for a directional light or the environment the receiver's projection onto its light disk.
 ReferenceLightEndpoint MakeLightEndpoint(const ReferenceJob& job,
                                          const ReferenceLightChoice& choice,
-                                         const ReferenceIncidentLight& proposal) noexcept
+                                         const ReferenceIncidentLight& proposal,
+                                         math::Vector3 receiverWorld) noexcept
 {
     ReferenceLightEndpoint result;
     if (proposal.HasFiniteEndpoint == false)
     {
+        if (choice.Kind == ReferenceLightChoiceKind::Environment || IsDirectionalChoice(job, choice) == true)
+        {
+            static_cast<void>(TryPlaceDistantLightEndpoint(job, proposal.DirectionWorld, {}, &receiverWorld, result));
+        }
         return result;
     }
     if (choice.Kind == ReferenceLightChoiceKind::Triangle)
@@ -777,8 +881,7 @@ ReferenceLightEndpoint MakeLightEndpoint(const ReferenceJob& job,
         result.IsTwoSided = job.Scene.Instances[triangle.Instance].Surface->IsEmissionTwoSided;
         result.NormalWorld = proposal.NormalWorld;
     }
-    else if (choice.Kind != ReferenceLightChoiceKind::Analytic ||
-             GetOrderedReferenceLight(job, choice.Index).Kind == LightKind::Directional)
+    else if (choice.Kind != ReferenceLightChoiceKind::Analytic)
     {
         return result;
     }
@@ -786,7 +889,7 @@ ReferenceLightEndpoint MakeLightEndpoint(const ReferenceJob& job,
     result.HasEndpoint = true;
     return result;
 }
-// Density per steradian of the light subpath's direction from `endpoint`: cosine-weighted about an emissive
+// Density per steradian of the light subpath's direction from a finite `endpoint`: cosine-weighted about an emissive
 // triangle's normal, on its emitting side (each side of a two-sided emitter with probability one half), and uniform
 // over the sphere for an analytic light.
 float32 EvaluateLightDirectionPdf(const ReferenceLightEndpoint& endpoint, math::Vector3 directionWorld) noexcept
@@ -803,7 +906,8 @@ float32 EvaluateLightDirectionPdf(const ReferenceLightEndpoint& endpoint, math::
     return cosine > 0 ? cosine / math::kPiF : 0;
 }
 // Area densities of the light segment's rough vertex y1 under the two strategies, the factors in which their path
-// densities differ: the camera's BSDF draw at x (density `bsdfPdf` per steradian), and the light ray from y0.
+// densities differ: the camera's BSDF draw at x (density `bsdfPdf` per steradian), and the light ray from y0. A distant
+// light's direction has the same density under both strategies, so only its disk's area density remains.
 struct ReferenceLightVertexDensities final
 {
     float32 Camera = 0;
@@ -830,15 +934,22 @@ ReferenceLightVertexDensities EvaluateLightVertexDensities(const ReferenceLightE
     const math::Vector3 cameraDeltaWorld = vertexWorld - cameraVertexWorld;
     const float32 lightDistanceSquared = math::Dot(lightDeltaWorld, lightDeltaWorld);
     const float32 cameraDistanceSquared = math::Dot(cameraDeltaWorld, cameraDeltaWorld);
-    if (lightDistanceSquared <= 0 || cameraDistanceSquared <= 0 || math::IsFinite(lightDistanceSquared) == false ||
-        math::IsFinite(cameraDistanceSquared) == false)
+    if ((endpoint.IsDistant == false && (lightDistanceSquared <= 0 || math::IsFinite(lightDistanceSquared) == false)) ||
+        cameraDistanceSquared <= 0 || math::IsFinite(cameraDistanceSquared) == false)
     {
         return result;
     }
-    const math::Vector3 lightDirectionWorld = lightDeltaWorld / math::Sqrt(lightDistanceSquared);
     const math::Vector3 cameraDirectionWorld = cameraDeltaWorld / math::Sqrt(cameraDistanceSquared);
-    result.Light = EvaluateLightDirectionPdf(endpoint, lightDirectionWorld) *
-                   math::Abs(math::Dot(vertexNormalWorld, lightDirectionWorld)) / lightDistanceSquared;
+    if (endpoint.IsDistant == true)
+    {
+        result.Light = math::Abs(math::Dot(vertexNormalWorld, endpoint.DirectionWorld)) / endpoint.DiskArea;
+    }
+    else
+    {
+        const math::Vector3 lightDirectionWorld = lightDeltaWorld / math::Sqrt(lightDistanceSquared);
+        result.Light = EvaluateLightDirectionPdf(endpoint, lightDirectionWorld) *
+                       math::Abs(math::Dot(vertexNormalWorld, lightDirectionWorld)) / lightDistanceSquared;
+    }
     result.Camera =
         math::Max(bsdfPdf, 0.F) * math::Abs(math::Dot(vertexNormalWorld, cameraDirectionWorld)) / cameraDistanceSquared;
     return result;
@@ -887,7 +998,8 @@ usize GetHitTriangle(const ReferenceJob& job, const rhi::RayResult& hit) noexcep
 // Next-event weight at rough vertex `receiverWorld` on triangle `receiverTriangle` against the light-vertex strategy,
 // which the camera vertex before it (the path's previous point, sampled by its rough BSDF) could have connected
 // through. That strategy reaches this path only when the light ray from the endpoint towards the receiver lands on
-// its triangle first, which one closest-hit query decides.
+// its triangle first, which one closest-hit query decides. A distant light's light ray starts at the receiver's
+// projection onto its disk.
 rhi::RasterStatus ComputeNextEventWeight(const ReferenceJob& job,
                                          ReferenceCaptureInfo& inoutInfo,
                                          const ReferencePath& path,
@@ -903,7 +1015,7 @@ rhi::RasterStatus ComputeNextEventWeight(const ReferenceJob& job,
     {
         return rhi::RasterStatus::Ready;
     }
-    const ReferenceLightEndpoint endpoint = MakeLightEndpoint(job, choice, proposal);
+    const ReferenceLightEndpoint endpoint = MakeLightEndpoint(job, choice, proposal, receiverWorld);
     if (endpoint.HasEndpoint == false)
     {
         return rhi::RasterStatus::Ready;
@@ -925,7 +1037,8 @@ rhi::RasterStatus ComputeNextEventWeight(const ReferenceJob& job,
                       inoutInfo,
                       path,
                       endpoint,
-                      ReferenceNormalize(receiverWorld - endpoint.PositionWorld),
+                      endpoint.IsDistant == true ? endpoint.DirectionWorld
+                                                 : ReferenceNormalize(receiverWorld - endpoint.PositionWorld),
                       hit) != rhi::RasterStatus::Ready)
     {
         return rhi::RasterStatus::Failed;
@@ -1387,7 +1500,9 @@ rhi::RasterStatus ScatterReferenceSubsurface(const ReferenceJob& job,
 // The light-vertex strategy at rough camera vertex `receiver`: a light subpath y0 -> y1 drawn from the light vertex
 // dimensions, its rough vertex y1 connected to the receiver by a binary visibility segment. The integrand is next-event
 // estimation's at y1, optical light connection included, so the contribution is that estimate's value divided by the
-// light ray's area density at y1 instead of the camera's, weighted against it by the power heuristic.
+// light ray's area density at y1 instead of the camera's, weighted against it by the power heuristic. A directional
+// light or the environment starts its subpath on its light disk (TryPlaceDistantLightEndpoint), along a direction that
+// next-event estimation's distribution draws from the light vertex's direction dimensions.
 rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
                                      ReferenceCaptureInfo& inoutInfo,
                                      ReferencePath& inoutPath,
@@ -1408,33 +1523,55 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
     {
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidLightSample);
     }
-    ReferenceLightEndpoint endpoint;
-    math::Vector2 barycentric;
-    if (choice.Kind == ReferenceLightChoiceKind::Triangle)
-    {
-        endpoint.TriangleIndex = job.Scene.Emitters[choice.Index];
-        const ReferenceTriangle& emitter = job.Scene.Triangles[endpoint.TriangleIndex];
-        barycentric = SampleTriangleBarycentric(
-            ReferenceRandom(job, path, LightVertexDimension(path, LUDUS_REFERENCE_LIGHT_VERTEX_POSITION_FIRST_SLOT)),
-            ReferenceRandom(job, path, LightVertexDimension(path, LUDUS_REFERENCE_LIGHT_VERTEX_POSITION_SECOND_SLOT)));
-        endpoint.PositionWorld = Position(emitter, barycentric.X, barycentric.Y);
-        endpoint.NormalWorld = OrientReferenceGeometricNormal(emitter, barycentric.X, barycentric.Y);
-        endpoint.IsTwoSided = job.Scene.Instances[emitter.Instance].Surface->IsEmissionTwoSided;
-    }
-    else if (choice.Kind == ReferenceLightChoiceKind::Analytic &&
-             GetOrderedReferenceLight(job, choice.Index).Kind != LightKind::Directional)
-    {
-        endpoint.PositionWorld = GetOrderedReferenceLight(job, choice.Index).Position;
-    }
-    else
-    {
-        return rhi::RasterStatus::Ready; // The environment sources no light subpath.
-    }
-    // Cosine-weighted about the emitting side of a triangle, uniform over the sphere for an analytic light.
+    const bool isDirectional = IsDirectionalChoice(job, choice);
     const float32 first =
         ReferenceRandom(job, path, LightVertexDimension(path, LUDUS_REFERENCE_LIGHT_VERTEX_DIRECTION_FIRST_SLOT));
     const float32 second =
         ReferenceRandom(job, path, LightVertexDimension(path, LUDUS_REFERENCE_LIGHT_VERTEX_DIRECTION_SECOND_SLOT));
+    const math::Vector2 positionSample{
+        ReferenceRandom(job, path, LightVertexDimension(path, LUDUS_REFERENCE_LIGHT_VERTEX_POSITION_FIRST_SLOT)),
+        ReferenceRandom(job, path, LightVertexDimension(path, LUDUS_REFERENCE_LIGHT_VERTEX_POSITION_SECOND_SLOT))};
+    ReferenceLightEndpoint endpoint;
+    math::Vector2 barycentric;
+    // A distant light's incident proposal, the same at every receiver.
+    ReferenceIncidentLight distant;
+    if (choice.Kind == ReferenceLightChoiceKind::Triangle)
+    {
+        endpoint.TriangleIndex = job.Scene.Emitters[choice.Index];
+        const ReferenceTriangle& emitter = job.Scene.Triangles[endpoint.TriangleIndex];
+        barycentric = SampleTriangleBarycentric(positionSample.X, positionSample.Y);
+        endpoint.PositionWorld = Position(emitter, barycentric.X, barycentric.Y);
+        endpoint.NormalWorld = OrientReferenceGeometricNormal(emitter, barycentric.X, barycentric.Y);
+        endpoint.IsTwoSided = job.Scene.Instances[emitter.Instance].Surface->IsEmissionTwoSided;
+    }
+    else if (choice.Kind == ReferenceLightChoiceKind::Analytic && isDirectional == false)
+    {
+        endpoint.PositionWorld = GetOrderedReferenceLight(job, choice.Index).Position;
+    }
+    else if (choice.Kind == ReferenceLightChoiceKind::Environment || isDirectional == true)
+    {
+        distant = isDirectional == true
+                      ? EvaluateDirectionalIncidentLight(
+                            job,
+                            path,
+                            GetOrderedReferenceLight(job, choice.Index),
+                            LightVertexDimension(path, LUDUS_REFERENCE_LIGHT_VERTEX_DIRECTION_FIRST_SLOT))
+                      : SampleEnvironmentIncidentLightAt(job, first, second);
+        if (ValidContribution(distant.Radiance) == false)
+        {
+            return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidLightSample);
+        }
+        if (Positive(distant.Radiance) == false ||
+            TryPlaceDistantLightEndpoint(job, distant.DirectionWorld, positionSample, nullptr, endpoint) == false)
+        {
+            return rhi::RasterStatus::Ready;
+        }
+    }
+    else
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    // Cosine-weighted about the emitting side of a triangle, uniform over the sphere for an analytic light.
     math::Vector3 axisWorld{0, 0, 1};
     float32 axial = 1 - 2 * first;
     if (endpoint.TriangleIndex != NO_REFERENCE_TRIANGLE)
@@ -1452,8 +1589,11 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
         math::Cross(math::Abs(axisWorld.Z) < DISK_FRAME_POLE_COSINE ? math::Vector3{0, 0, 1} : math::Vector3{0, 1, 0},
                     axisWorld));
     const math::Vector3 bitangentWorld = math::Cross(axisWorld, tangentWorld);
-    const math::Vector3 lightDirectionWorld = ReferenceNormalize(
-        tangentWorld * (radial * math::Cos(angle)) + bitangentWorld * (radial * math::Sin(angle)) + axisWorld * axial);
+    const math::Vector3 lightDirectionWorld =
+        endpoint.IsDistant == true
+            ? endpoint.DirectionWorld
+            : ReferenceNormalize(tangentWorld * (radial * math::Cos(angle)) +
+                                 bitangentWorld * (radial * math::Sin(angle)) + axisWorld * axial);
     rhi::RayResult hit;
     if (TraceLightRay(job, inoutInfo, path, endpoint, lightDirectionWorld, hit) != rhi::RasterStatus::Ready)
     {
@@ -1509,11 +1649,15 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
     {
         return rhi::RasterStatus::Ready; // Coherent relays through glass stay with the camera strategies.
     }
-    // Next-event estimation's proposal at y1 for the same endpoint.
+    // Next-event estimation's proposal at y1 for the same endpoint or direction.
     const ReferenceIncidentLight incident =
         endpoint.TriangleIndex != NO_REFERENCE_TRIANGLE
             ? EvaluateTriangleIncidentLight(job, choice.Index, barycentric, vertexWorld)
-            : EvaluateAnalyticIncidentLight(job, path, GetOrderedReferenceLight(job, choice.Index), vertexWorld);
+            : (endpoint.IsDistant == true ? distant
+                                          : EvaluateAnalyticIncidentLight(job,
+                                                                          path,
+                                                                          GetOrderedReferenceLight(job, choice.Index),
+                                                                          vertexWorld));
     const float32 lightProbability = EvaluateSampledLightProbability(job, choice, incident, vertexWorld, lights);
     if (math::IsFinite(lightProbability) == false || lightProbability < 0 ||
         ValidContribution(incident.Radiance) == false)
@@ -1600,7 +1744,10 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
     ReferenceLightSegment segment;
     float32 transmission = 0;
     if (ResolveLightSegment(inoutInfo, path, triangle, vertexWorld, incident, segment) != rhi::RasterStatus::Ready ||
-        EvaluateOpticalLightConnection(job, inoutInfo, path, segment, transmission) != rhi::RasterStatus::Ready)
+        (incident.HasFiniteEndpoint == true
+             ? EvaluateOpticalLightConnection(job, inoutInfo, path, segment, transmission)
+             : EvaluateOpticalDistantConnection(job, inoutInfo, path, segment, transmission)) !=
+            rhi::RasterStatus::Ready)
     {
         return rhi::RasterStatus::Failed;
     }

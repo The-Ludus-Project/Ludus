@@ -19,10 +19,12 @@
 // that beam back as an emitter's connection is relayed.
 // WT_BIDIRECTIONAL 1 adds the light-vertex strategy of the reference capture's ReferenceOpticalPathSampling::
 // Bidirectional (reference_path.cpp owns its sources: Veach's thesis, Chapters 9-10, pbrt-v3 section 16.3, and
-// Steinberg and Pharr's Section 6.1): at every rough vertex a light ray from a point on the selected finite light lands
-// on a rough surface, which connects to the vertex by binary visibility. Its light segment keeps the optical connection
-// that next-event estimation at that surface evaluates, so both strategies estimate the declared integral, and the
-// power heuristic combines them (render-graph-authoring.md, "Bidirectional optical connections").
+// Steinberg and Pharr's Section 6.1): at every rough vertex a light ray from a point on the selected light lands on a
+// rough surface, which connects to the vertex by binary visibility. A directional light or the environment starts its
+// light ray on a disk across the sampled direction that covers the scene's bounding sphere. Its light segment keeps the
+// optical connection that next-event estimation at that surface evaluates, so both strategies estimate the declared
+// integral, and the power heuristic combines them (render-graph-authoring.md, "Bidirectional optical connections" and
+// "Distant and environment emission").
 static const float WAVE_METRES_PER_NANOMETRE = 0.000000001;
 static const float WAVE_MAXIMUM_TRACE_DISTANCE_WORLD = 2000000;
 static const uint WAVE_VERTEX_LIMIT = 8;
@@ -36,7 +38,8 @@ static const uint WAVE_SPECTRUM_VISIBLE = 1;
 static const uint WAVE_WAVELENGTH_DIMENSION =
     SHADE_RANDOM_DIMENSION_FIRST + WAVE_VERTEX_LIMIT * WAVE_RANDOM_VERTEX_STRIDE;
 /// WT_BIDIRECTIONAL 1: each vertex's light subpath draws after the wavelength, one stride per vertex: the light
-/// selection, three shape dimensions, two direction dimensions and the side of a two-sided emitter.
+/// selection, three shape dimensions, two direction dimensions (a distant light's disk point) and the side of a
+/// two-sided emitter.
 static const uint WAVE_BIDIRECTIONAL = 1;
 static const uint WAVE_LIGHT_VERTEX_DIMENSION_FIRST = WAVE_WAVELENGTH_DIMENSION + 1;
 static const uint WAVE_LIGHT_VERTEX_SHAPE_FIRST = 1;
@@ -48,6 +51,9 @@ static const uint WAVE_BIDIRECTIONAL_VISIBILITY_QUERIES_PER_VERTEX = 3;
 static const uint WAVE_LIGHT_VERTEX_QUERIES = 2;
 static const float WAVE_SPHERE_SOLID_ANGLE_FACTOR = 4;
 static const float WAVE_FRAME_POLE_COSINE = 0.999;
+/// Depth of a distant light's disk beyond the scene sphere's centre, in sphere radii (reference_path.cpp
+/// LIGHT_DISK_DEPTH_RADII): one radius clear of the sphere.
+static const float WAVE_LIGHT_DISK_DEPTH_RADII = 2;
 
 /// The path's sampled vacuum wavelength in nanometres, or zero for monochromatic RGB transport.
 float SampleWaveWavelengthNanometers(RayLaunch launch)
@@ -214,13 +220,17 @@ float EvaluateRelayedVisibility(SceneContext scene,
     }
     return dot(field, field);
 }
-/// The start y0 of a light subpath: a point on a mesh light or the position of a finite analytic light.
+/// The start y0 of a light subpath: a point on a mesh light, the position of a finite analytic light, or a point on a
+/// distant light's disk.
 struct WaveLightEndpoint
 {
     float3 PositionWorld;
-    float3 NormalWorld; ///< Emitting-side normal of a mesh light; unused for an analytic light.
-    uint TriangleIndex; ///< SCENE_INVALID_INDEX for an analytic light.
+    float3 NormalWorld;    ///< Emitting-side normal of a mesh light; unused for an analytic or distant light.
+    float3 DirectionWorld; ///< A distant light's light-ray direction, away from the light.
+    float DiskArea;        ///< Area of a distant light's disk.
+    uint TriangleIndex;    ///< SCENE_INVALID_INDEX for an analytic or distant light.
     bool IsTwoSided;
+    bool IsDistant;
     bool HasEndpoint;
 };
 WaveLightEndpoint MakeWaveLightEndpoint(SceneContext scene, IncidentLightSample light)
@@ -244,6 +254,40 @@ WaveLightEndpoint MakeWaveLightEndpoint(SceneContext scene, IncidentLightSample 
     result.HasEndpoint = true;
     return result;
 }
+/// A distant light's endpoint for its incident direction towardLightWorld (TryPlaceDistantLightEndpoint in
+/// reference_path.cpp): on the disk of the radius of the sphere bounding the hierarchy's root, across that direction
+/// and WAVE_LIGHT_DISK_DEPTH_RADII radii beyond the sphere's centre; with isProjected receiverWorld's projection onto
+/// the disk, otherwise the uniform disk point of diskSample. No endpoint without hierarchy or for a degenerate sphere.
+WaveLightEndpoint MakeWaveDistantEndpoint(SceneContext scene,
+                                          float3 towardLightWorld,
+                                          float2 diskSample,
+                                          bool isProjected,
+                                          float3 receiverWorld)
+{
+    WaveLightEndpoint result = (WaveLightEndpoint)0;
+    result.TriangleIndex = SCENE_INVALID_INDEX;
+    if (GetGeometryHierarchyNodeCount(scene) == 0)
+        return result;
+    GeometryHierarchyNode root = GetGeometryHierarchyNode(scene, 0);
+    float3 centreWorld = (root.MinimumWorld + root.MaximumWorld) * 0.5;
+    float radius = length(root.MaximumWorld - centreWorld);
+    if (root.IsValid == false || all(isfinite(centreWorld)) == false || isfinite(radius) == false || radius <= 0)
+        return result;
+    float3 diskCentreWorld = centreWorld + towardLightWorld * (WAVE_LIGHT_DISK_DEPTH_RADII * radius);
+    float3 tangentWorld = NormalizeOrZero(
+        cross(abs(towardLightWorld.z) < WAVE_FRAME_POLE_COSINE ? float3(0, 0, 1) : float3(0, 1, 0), towardLightWorld));
+    float diskRadius = radius * sqrt(diskSample.x);
+    float angle = 2 * PI * diskSample.y;
+    result.PositionWorld =
+        isProjected == true ? receiverWorld + towardLightWorld * dot(diskCentreWorld - receiverWorld, towardLightWorld)
+                            : diskCentreWorld + tangentWorld * (diskRadius * cos(angle)) +
+                                  cross(towardLightWorld, tangentWorld) * (diskRadius * sin(angle));
+    result.DirectionWorld = -towardLightWorld;
+    result.DiskArea = PI * radius * radius;
+    result.IsDistant = true;
+    result.HasEndpoint = all(isfinite(result.PositionWorld));
+    return result;
+}
 /// Density per steradian of the light ray's direction: cosine-weighted about a mesh light's emitting side (either side
 /// with probability one half when two-sided), uniform over the sphere for an analytic light.
 float EvaluateWaveLightDirectionPdf(WaveLightEndpoint endpoint, float3 directionWorld)
@@ -256,7 +300,8 @@ float EvaluateWaveLightDirectionPdf(WaveLightEndpoint endpoint, float3 direction
     return cosine > 0 ? cosine / PI : 0;
 }
 /// Area densities at the light segment's rough vertex y1: the camera's BSDF draw from x (bsdfPdf per steradian) in x,
-/// the light ray from y0 in y.
+/// the light ray from y0 in y. A distant light's direction has one density under both strategies, so only its disk's
+/// area density remains.
 float2 EvaluateWaveLightVertexDensities(WaveLightEndpoint endpoint,
                                         float3 vertexWorld,
                                         float3 vertexNormalWorld,
@@ -267,14 +312,18 @@ float2 EvaluateWaveLightVertexDensities(WaveLightEndpoint endpoint,
     float3 cameraDeltaWorld = vertexWorld - cameraVertexWorld;
     float lightDistanceSquared = dot(lightDeltaWorld, lightDeltaWorld);
     float cameraDistanceSquared = dot(cameraDeltaWorld, cameraDeltaWorld);
-    if (lightDistanceSquared <= 0 || cameraDistanceSquared <= 0 || isfinite(lightDistanceSquared) == false ||
-        isfinite(cameraDistanceSquared) == false)
+    if ((endpoint.IsDistant == false && (lightDistanceSquared <= 0 || isfinite(lightDistanceSquared) == false)) ||
+        cameraDistanceSquared <= 0 || isfinite(cameraDistanceSquared) == false)
         return float2(0);
-    float3 lightDirectionWorld = lightDeltaWorld / sqrt(lightDistanceSquared);
+    float3 lightDirectionWorld =
+        endpoint.IsDistant == true ? endpoint.DirectionWorld : lightDeltaWorld / sqrt(lightDistanceSquared);
     float3 cameraDirectionWorld = cameraDeltaWorld / sqrt(cameraDistanceSquared);
+    float lightDensity = endpoint.IsDistant == true
+                             ? abs(dot(vertexNormalWorld, lightDirectionWorld)) / endpoint.DiskArea
+                             : EvaluateWaveLightDirectionPdf(endpoint, lightDirectionWorld) *
+                                   abs(dot(vertexNormalWorld, lightDirectionWorld)) / lightDistanceSquared;
     return float2(max(bsdfPdf, 0) * abs(dot(vertexNormalWorld, cameraDirectionWorld)) / cameraDistanceSquared,
-                  EvaluateWaveLightDirectionPdf(endpoint, lightDirectionWorld) *
-                      abs(dot(vertexNormalWorld, lightDirectionWorld)) / lightDistanceSquared);
+                  lightDensity);
 }
 /// Power heuristic of the density `pdf` against `other`.
 float ComputeWavePowerWeight(float pdf, float other)
@@ -305,7 +354,8 @@ SceneQuery TraceWaveLightRay(SceneContext scene,
     return TraceClosest(scene, queries, ray, outHit);
 }
 /// Next-event weight at the rough vertex `receiver` against the light-vertex strategy of the rough vertex at
-/// previousWorld, which reaches this path only when the light ray towards the receiver lands on its triangle.
+/// previousWorld, which reaches this path only when the light ray towards the receiver lands on its triangle. A distant
+/// light's light ray starts at the receiver's projection onto its disk.
 float ComputeWaveNextEventWeight(SceneContext scene,
                                  SurfaceHit receiver,
                                  float3 receiverNormalWorld,
@@ -315,6 +365,8 @@ float ComputeWaveNextEventWeight(SceneContext scene,
                                  inout RayQueryContext queries)
 {
     WaveLightEndpoint endpoint = MakeWaveLightEndpoint(scene, light);
+    if (light.HasSample == true && light.HasFiniteEndpoint == false)
+        endpoint = MakeWaveDistantEndpoint(scene, light.DirectionWorld, float2(0), true, receiver.PositionWorld);
     if (endpoint.HasEndpoint == false)
         return 1;
     float2 densities = EvaluateWaveLightVertexDensities(endpoint,
@@ -325,18 +377,22 @@ float ComputeWaveNextEventWeight(SceneContext scene,
     if (densities.y <= 0)
         return 1;
     SurfaceHit landing;
-    SceneQuery query = TraceWaveLightRay(scene,
-                                         endpoint,
-                                         NormalizeOrZero(receiver.PositionWorld - endpoint.PositionWorld),
-                                         queries,
-                                         landing);
+    SceneQuery query =
+        TraceWaveLightRay(scene,
+                          endpoint,
+                          endpoint.IsDistant == true ? endpoint.DirectionWorld
+                                                     : NormalizeOrZero(receiver.PositionWorld - endpoint.PositionWorld),
+                          queries,
+                          landing);
     return query == SceneQuery::Surface && landing.TriangleIndex == receiver.TriangleIndex
                ? ComputeWavePowerWeight(densities.x, densities.y)
                : 1;
 }
 /// The light-vertex strategy at the rough vertex `receiver` (material with its viewer-side shading normal): a light
 /// subpath y0 -> y1 connects its rough vertex y1 to the receiver by binary visibility, with next-event estimation's
-/// light connection at y1. Returns the spectral contribution before the path throughput.
+/// light connection at y1. A directional light or the environment starts y0 on its disk across the direction that
+/// SampleLight drew, which next-event estimation at y1 draws from the same dimensions. Returns the spectral
+/// contribution before the path throughput.
 float3 ConnectWaveLightVertex(SceneContext scene,
                               RayLaunch launch,
                               SurfaceHit receiver,
@@ -360,11 +416,16 @@ float3 ConnectWaveLightVertex(SceneContext scene,
     if (sample.Selection.HasSample == false)
         return float3(0);
     WaveLightEndpoint endpoint = MakeWaveLightEndpoint(scene, sample.Incident);
-    if (endpoint.HasEndpoint == false)
-        return float3(0); // Infinite lights source no light subpath.
-    // Cosine-weighted about the emitting side of a mesh light, uniform over the sphere for an analytic light.
+    // Cosine-weighted about the emitting side of a mesh light, uniform over the sphere for an analytic light; a distant
+    // light's disk point.
     float first = SampleUniformFloat01(launch, dimension + WAVE_LIGHT_VERTEX_DIRECTION_FIRST);
     float second = SampleUniformFloat01(launch, dimension + WAVE_LIGHT_VERTEX_DIRECTION_FIRST + 1);
+    if (sample.Incident.HasSample == true && sample.Incident.HasFiniteEndpoint == false &&
+        any(sample.Incident.IncidentCoefficient > 0) == true)
+        endpoint =
+            MakeWaveDistantEndpoint(scene, sample.Incident.DirectionWorld, float2(first, second), false, float3(0));
+    if (endpoint.HasEndpoint == false)
+        return float3(0);
     float3 axisWorld = float3(0, 0, 1);
     float axial = 1 - 2 * first;
     if (endpoint.TriangleIndex != SCENE_INVALID_INDEX)
@@ -379,8 +440,10 @@ float3 ConnectWaveLightVertex(SceneContext scene,
     float3 tangentWorld = NormalizeOrZero(
         cross(abs(axisWorld.z) < WAVE_FRAME_POLE_COSINE ? float3(0, 0, 1) : float3(0, 1, 0), axisWorld));
     float3 bitangentWorld = cross(axisWorld, tangentWorld);
-    float3 lightDirectionWorld = NormalizeOrZero(tangentWorld * (radial * cos(angle)) +
-                                                 bitangentWorld * (radial * sin(angle)) + axisWorld * axial);
+    float3 lightDirectionWorld = endpoint.IsDistant == true
+                                     ? endpoint.DirectionWorld
+                                     : NormalizeOrZero(tangentWorld * (radial * cos(angle)) +
+                                                       bitangentWorld * (radial * sin(angle)) + axisWorld * axial);
     SurfaceHit vertex;
     if (TraceWaveLightRay(scene, endpoint, lightDirectionWorld, queries, vertex) != SceneQuery::Surface)
         return float3(0);
@@ -407,7 +470,8 @@ float3 ConnectWaveLightVertex(SceneContext scene,
     float3 vertexGeometricNormalWorld = dot(vertex.GeometricNormalWorld, vertexViewWorld) < 0
                                             ? -vertex.GeometricNormalWorld
                                             : vertex.GeometricNormalWorld;
-    // Next-event estimation's proposal at y1 for the same light and shape dimensions, hence the same endpoint.
+    // Next-event estimation's proposal at y1 for the same light and shape dimensions, hence the same endpoint or, for a
+    // distant light, the same direction.
     IncidentLightSample light = SampleIncidentLight(scene,
                                                     sample.Selection.LightIndex,
                                                     vertex,

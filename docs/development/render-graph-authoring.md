@@ -12421,16 +12421,49 @@ environment light through the selected operator. In the template and in captures
 environment seen through glass relays its connection. The environment seen directly
 by the camera, and after a rough vertex, keeps its existing rule: full weight from the
 camera, and omitted after rough scattering (only next-event estimation reaches it).
-Directional lights and the environment source **no light subpaths** with
-`WT_BIDIRECTIONAL` `1` or `ReferenceOpticalPathSampling::Bidirectional`. A distant light
-subpath needs a strategy of its own: a start point on the disk of the bounding sphere
-across the sampled direction, the sun-disk or environment direction shared with
-next-event estimation at the light vertex, and its own landing test and area density
-(`|cos|/(pi*R^2)` at the light vertex). That strategy, in all four transport copies, is
-tracked on [issue 2283](https://github.com/The-Ludus-Project/Ludus/issues/2283). The
-camera strategies remain unbiased for these lights: next-event estimation keeps weight
-one, because no light strategy produces their paths. The kernel budget does not prevent
-it: see the sizes below.
+
+**Distant light subpaths.** With `WT_BIDIRECTIONAL` `1` or
+`ReferenceOpticalPathSampling::Bidirectional`, directional lights and the environment
+also source [light vertices](#bidirectional-optical-connections):
+
+- **Selection and direction.** The light subpath selects the light as next-event
+  estimation does. Optical captures admit only `UniformArea` light sampling, whose draw
+  includes the directional lights. The subpath then draws the direction `t` towards the
+  light from next-event estimation's distribution: a point of a sun's disk, the delta
+  direction of a directional light without a disk, or the environment's direction.
+  Reference captures importance-sample an environment map and sample a constant
+  environment uniformly; the template's scene interface samples the sphere uniformly.
+  These directions do not depend on the receiver, so next-event estimation at the light
+  vertex `y_1` proposes the same `t` with the same density.
+- **Light disk.** Let `C` and `R` be the centre and radius of the sphere bounding the
+  scene hierarchy's root, the sphere that bounds the source plane above. The light ray
+  starts at a uniform point of the disk of radius `R` across `t`, centred at `C + 2*R*t`,
+  one radius clear of the sphere, and travels along `-t` to its first surface `y_1`.
+  Every triangle's projection lies inside the disk.
+- **Area density.** The disk point has density `1/(pi*R^2)`, so `y_1` has the area
+  density `p_light(y_1) = |cos theta_(y_1, t)| / (pi*R^2)` under the light strategy.
+  Next-event estimation's path density holds the same light selection and direction
+  density, which cancel in the power heuristic, so the weights compare `p_light(y_1)`
+  with the camera's `p_camera(y_1)`, as for a finite light.
+- **Landing test.** The light strategy reaches a path only when the light ray lands on
+  `y_1`'s triangle first. Next-event estimation at `y_1` traces the ray from `y_1`'s
+  projection onto the disk, `y_1 + t * dot(C + 2*R*t - y_1, t)`, along `-t`, and takes
+  its power-heuristic weight only when that ray lands on `y_1`'s triangle. Where the ray
+  is blocked, for example in a diffracted shadow that only the optical connection
+  lights, next-event estimation keeps weight one.
+- **Light segment.** The light vertex evaluates the light segment's connection exactly
+  as next-event estimation at `y_1` does: through the distant-source operator from the
+  source plane, not from the disk. The disk only places light rays. Its depth and radius
+  do not enter the field.
+
+The declared integral is unchanged. The strategy, the disk and the landing test are
+original. The disk and its positional density follow the distant-light emission sampling
+of Matt Pharr, Wenzel Jakob and Greg Humphreys,
+[*Physically Based Rendering*, 3rd edition](https://pbr-book.org/3ed-2018/Light_Transport_III_Bidirectional_Methods/The_Path-Space_Measurement_Equation#SamplingLightRays),
+section 16.1.2 ("Sampling Light Rays"). Thank you to the authors. Code:
+`TryPlaceDistantLightEndpoint` and `ConnectLightVertex` (`reference_path.cpp`), with their
+twins in `renderer_reference.slang`, `renderer_reference_transport.luslh` and the
+template's `MakeWaveDistantEndpoint` and `ConnectWaveLightVertex` (`shade.slang`).
 
 The operator is original. Its plane-wave UTD terms are the limit of Kouyoumjian and
 Pathak's spherical-wave coefficient. No noncommercial reference code is incorporated.
@@ -12476,16 +12509,55 @@ Evidence for distant emission, on an Apple M5 with Metal:
   point-light case's knife-edge powers. The lattice only lights, blocks and diffracts,
   as for a point light: its coverage samples quantize the edge to half a cell, about
   `1e-4` m at 550 nm, wider than that receiver's whole pixel span.
+- `reference_compute_tests.cpp` (`[wave-distant][wave-bidirectional]`) checks distant
+  light subpaths in a 1 m scene. A directional light with a 0.05 rad disk, or a constant
+  environment, shines through a 10 cm slit onto a white floor, which lights a white wall,
+  with the UTD operator at the 5 mm design wavelength. The scene is small, so the light
+  disk's density on the floor is comparable with the wall's BSDF density there. Paired
+  with camera-subpath captures that share their samples, the Indirect differences have
+  zero mean within four standard errors in every column and over the image:
+  - Directional: -0.00043 ± 0.00060 of a mean of 0.052 on the CPU oracle (16 by 8
+    pixels, 256 samples), and -0.00012 ± 0.00020 of 0.050 on the GPU (16 by 64 pixels).
+  - Environment: -0.00087 ± 0.0025 of 0.175 on the CPU, and 0.00006 ± 0.00086 of 0.176
+    on the GPU.
+  - Doubling the light disk's density in the light-vertex contribution moves the CPU
+    image by 11.8 (directional) and 16 (environment) standard errors, so light subpaths
+    carry about a fifth and two fifths of the floor's light.
+  - The Direct outputs are bit-identical. CPU oracle and GPU compute captures agree
+    within `5e-6` for the directional light. The environment's Indirect outputs agree
+    within `2e-3`; its Direct outputs differ by up to `3.4e-3`, as the camera-subpath
+    captures do, between binary32 and float64 UTD connections past the slit edges.
+- The raw-AOV scene (`[wave-bidirectional]`) runs bidirectional captures of its
+  directional light and constant environment, and a second case with two directional
+  lights and an importance-sampled environment map (`[wave-distant]`). CPU oracle and
+  GPU compute meet the raw AOV bounds, and the LUSL kernels match their Slang original
+  bit for bit.
+- `wave_scene_graph_tests.cpp` (`[wave-distant][wave-bidirectional]`) renders the
+  template's lit corner with a directional light and with a constant environment. The
+  shipped cook and its `WT_BIDIRECTIONAL` `1` cook agree within four standard errors:
+  0.00001 ± 0.0010 of a mean of 0.77 (directional) and -0.0080 ± 0.0044 of 1.06
+  (environment), over 16 by 16 pixels at 64 samples. Doubling the light disk's density
+  in the light-vertex contribution moves them by 18.8 and 10 standard errors.
 
 Merged ray kernel SPIR-V of the cooked template (`spirv` profile, bytes), against the
 2 MiB (2,097,152-byte) artifact limit:
 
-| Template cook | develop | This profile |
+| Template cook | Distant connections | Distant light subpaths |
 | --- | ---: | ---: |
-| Default (lattice) | 1,344,124 | 1,204,372 |
-| `WT_OPTICAL_CONNECTION` `1` (UTD) | 1,410,804 | 1,302,808 |
-| `WT_OPTICAL_CONNECTION` `2` (Fraunhofer) | 1,392,908 | 1,262,944 |
-| `WT_BIDIRECTIONAL` `1` | 1,884,964 | 1,722,724 |
+| Default (lattice) | 1,309,544 | 1,309,544 |
+| `WT_OPTICAL_CONNECTION` `1` (UTD) | 1,427,872 | 1,427,872 |
+| `WT_OPTICAL_CONNECTION` `2` (Fraunhofer) | 1,368,164 | 1,368,164 |
+| `WT_OPTICAL_CONNECTION` `3` (multiple-edge UTD) | 1,587,552 | 1,587,552 |
+| `WT_BIDIRECTIONAL` `1` | 1,903,164 | 1,916,616 |
+| `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `1` | 2,066,304 | 2,079,756 |
+| `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `2` | 1,986,776 | 2,000,228 |
+
+The first column is develop before distant light subpaths, including the later
+multiple-edge operator; the distant-source operator itself had reduced the default and
+bidirectional cooks from 1,344,124 and 1,884,964 bytes. Distant light subpaths add
+13,452 bytes to each bidirectional cook and nothing to the others. They reuse the light
+vertex's chain, operator call and light ray, so no new operator call site is compiled.
+Bidirectional UTD keeps 17,396 bytes of headroom.
 
 Each light connection builds one chain and calls the out-of-line operator for
 `WT_OPTICAL_CONNECTION` directly. Calling the shared `EvaluateWaveChain` dispatch, which
@@ -12552,8 +12624,9 @@ compensate on their own. They need not see it to sum to one.
 **Scope.** Light subpaths have one rough vertex, and they connect only to rough camera
 vertices, not to the camera: light tracing to the camera would splat into other pixels.
 Deeper light subpaths, relays through glass on the light side and connections at glass
-vertices are not implemented. Directional lights and the environment source no light
-subpath ([distant emission](#distant-and-environment-emission) gives the reason). The first rough vertex's
+vertices are not implemented. Directional lights and the environment start their light
+subpaths on a light disk across the sampled direction
+([distant emission](#distant-and-environment-emission)). The first rough vertex's
 next-event estimate (the Direct output of captures) is unchanged. The strategy adds up
 to three queries per rough vertex: a light ray, its connection's visibility and its
 light segment's connection, plus the landing query of each later next-event estimate.
@@ -12596,7 +12669,8 @@ Evidence for bidirectional connections, on an Apple M5 with Metal:
   AOV bounds.
 - The raw-AOV scene (`[wave-bidirectional]`) runs bidirectional captures with the
   lattice, spectral UTD and Fraunhofer operators. Its emissive triangle, point, spot and
-  area lights source light vertices, and its directional light and environment do not.
+  area lights source light vertices, and so do its directional light and constant
+  environment, from their light disks.
   CPU oracle and GPU compute meet the bounds of the camera-subpath cases, and the LUSL
   kernels match their Slang original bit for bit.
 - The glass-sphere relays (`[wave-relay][wave-bidirectional]`) run a bidirectional
