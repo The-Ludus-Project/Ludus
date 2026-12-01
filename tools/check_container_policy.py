@@ -4,7 +4,7 @@
 Policy owner: docs/architecture/containers.md section 34.3, tracked as milestone
 M1 in docs/architecture/container-systems.md. std::vector is prohibited in all
 first-party code, engine sources and tests alike. The only exceptions are the
-benchmark comparison baselines and the private Crashpad ABI adapter listed in
+benchmark comparison baselines and the private Crashpad ABI adapter and handler listed in
 EXCEPTIONS, and third-party/vendor or
 generated trees, which are never scanned.
 
@@ -30,6 +30,9 @@ SKIPPED_PARTS = {"out", "build", "third_party", "vendor", "generated", "node_mod
 EXCEPTIONS = {
     "apps/editor/src/crash_capture_macos.mm": (
         "private macOS Crashpad ABI adapter; vectors are API arguments/results only, as scoped in ADR 0003"
+    ),
+    "apps/editor/src/crash_handler_main.cpp": (
+        "private macOS Crashpad handler entry; vectors are HandlerMain/snapshot API types only, as scoped in ADR 0003"
     ),
     "modules/foundation/containers/benchmarks/array_bench.cpp": (
         "benchmark baseline that measures Ludus Array/StaticArray against the standard containers"

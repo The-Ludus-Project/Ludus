@@ -1903,6 +1903,9 @@ occurrences are:
    Crashpad's external-handler/database API, as scoped in
    [ADR 0003](../decisions/0003-standard-library-usage-policy.md#ludus-owned-runtime-facilities).
    The adapter does not expose these containers or use them as Ludus storage.
+   The bundled handler's entry point, `apps/editor/src/crash_handler_main.cpp`,
+   has the same scope. It uses the `HandlerMain` source list and the snapshot
+   results of `Modules()` and `AnnotationObjects()`.
    This macOS editor boundary never enters the engine, SDK or browser.
 
 There is **no** "convenience", "cold path", "filesystem-related", "test-only",

@@ -8,13 +8,16 @@
 // writes the attachment files that Crashpad then copies into the report. The failing process does none of this
 // work. Any failure here removes the attachments and leaves the minidump unchanged.
 //
-// The STL types below are Crashpad's API, confined to this executable under ADR 0003's private Crashpad boundary.
+// The std::vector and std::unique_ptr uses below are Crashpad's API types (the HandlerMain source list, snapshot
+// results and the stream-source return value), confined to this executable under ADR 0003's private Crashpad
+// boundary. Ludus-owned data, including file paths, uses Ludus types.
 #include "internal/crash_diagnostics.h"
 
 #include <ludus/foundation/base/fatal_packet.hpp>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/breadcrumb_storage.hpp>
+#include <ludus/foundation/strings/static_string.hpp>
 
 #include <fcntl.h>
 #include <handler/handler_main.h>
@@ -28,11 +31,10 @@
 #include <util/process/process_memory.h>
 
 #include <cerrno>
+#include <climits>
 #include <cstdio>
 #include <memory>
-#include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace
@@ -47,6 +49,9 @@ constexpr usize RING_BYTES =
     ludus::foundation::logging::BREADCRUMB_SLOT_COUNT * ludus::foundation::logging::BREADCRUMB_SLOT_SIZE;
 constexpr uint16 LOCATOR_ANNOTATION_TYPE = 0x8001u; // crashpad::Annotation::UserDefinedType(1)
 constexpr mode_t OWNER_READ_WRITE = S_IRUSR | S_IWUSR;
+constexpr usize MAX_PATH_BYTES = PATH_MAX;
+constexpr std::string_view PARTIAL_SUFFIX = ".partial";
+using PathText = ludus::foundation::StaticString<MAX_PATH_BYTES>;
 
 // The handler serves one exception at a time, so one set of buffers suffices.
 ludus::foundation::StaticArray<uint8, ludus::foundation::diagnostics::FATAL_PACKET_SIZE> packetBytes{};
@@ -54,17 +59,35 @@ ludus::foundation::StaticArray<uint8, RING_BYTES> ringBytes{};
 ludus::foundation::StaticArray<char, crash_diagnostics::MAX_MANIFEST_BYTES> manifestBytes{};
 ludus::foundation::StaticArray<uint8, crash_diagnostics::MAX_EVENT_BYTES> eventBytes{};
 crash_diagnostics::CrashEvidence evidence{};
+// `<database>/diagnostics`, or empty when the handler was started without a database.
+PathText attachmentDirectory;
 
-std::string JoinPath(const std::string& directory, std::string_view name)
+// Join path pieces. Returns false, leaving outPath cleared, when the result does not fit.
+bool JoinPath(std::string_view directory, std::string_view name, std::string_view suffix, PathText& outPath) noexcept
 {
-    return directory + "/" + std::string(name);
+    outPath.Clear();
+    const bool isJoined = outPath.TryAppend(directory) == ludus::foundation::StringStatus::Ok &&
+                          outPath.TryAppend("/") == ludus::foundation::StringStatus::Ok &&
+                          outPath.TryAppend(name) == ludus::foundation::StringStatus::Ok &&
+                          outPath.TryAppend(suffix) == ludus::foundation::StringStatus::Ok;
+    if (isJoined == false)
+    {
+        outPath.Clear();
+    }
+    return isJoined;
 }
 
 // Write through a temporary name and rename, so Crashpad never copies a partial attachment.
-bool WriteAttachment(const std::string& path, const void* data, usize size) noexcept
+bool WriteAttachment(std::string_view name, const void* data, usize size) noexcept
 {
-    const std::string temporary = path + ".partial";
-    const int file = open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, OWNER_READ_WRITE);
+    PathText path;
+    PathText temporary;
+    if (JoinPath(attachmentDirectory.GetView(), name, {}, path) == false ||
+        JoinPath(attachmentDirectory.GetView(), name, PARTIAL_SUFFIX, temporary) == false)
+    {
+        return false;
+    }
+    const int file = open(temporary.GetData(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, OWNER_READ_WRITE);
     if (file < 0)
     {
         return false;
@@ -81,14 +104,14 @@ bool WriteAttachment(const std::string& path, const void* data, usize size) noex
         if (count <= 0)
         {
             close(file);
-            unlink(temporary.c_str());
+            unlink(temporary.GetData());
             return false;
         }
         written += static_cast<usize>(count);
     }
-    if (close(file) != 0 || rename(temporary.c_str(), path.c_str()) != 0)
+    if (close(file) != 0 || rename(temporary.GetData(), path.GetData()) != 0)
     {
-        unlink(temporary.c_str());
+        unlink(temporary.GetData());
         return false;
     }
     return true;
@@ -137,13 +160,20 @@ BorrowedView<const uint8> ReadRegion(const crashpad::ProcessSnapshot& snapshot,
     return {outBytes.GetData(), Capacity};
 }
 
-void Postprocess(const crashpad::ProcessSnapshot& snapshot, const std::string& directory)
+void RemoveAttachment(std::string_view name) noexcept
 {
-    const std::string manifestPath = JoinPath(directory, crash_diagnostics::MANIFEST_FILE_NAME);
-    const std::string eventPath = JoinPath(directory, crash_diagnostics::SENTRY_EVENT_FILE_NAME);
+    PathText path;
+    if (JoinPath(attachmentDirectory.GetView(), name, {}, path) == true)
+    {
+        unlink(path.GetData());
+    }
+}
+
+void Postprocess(const crashpad::ProcessSnapshot& snapshot)
+{
     // Never attach a previous crash's diagnostics to this report.
-    unlink(manifestPath.c_str());
-    unlink(eventPath.c_str());
+    RemoveAttachment(crash_diagnostics::MANIFEST_FILE_NAME);
+    RemoveAttachment(crash_diagnostics::SENTRY_EVENT_FILE_NAME);
 
     evidence = crash_diagnostics::CrashEvidence{};
     evidence.HasLocator = FindLocator(snapshot, evidence.ProcessLocator);
@@ -162,36 +192,33 @@ void Postprocess(const crashpad::ProcessSnapshot& snapshot, const std::string& d
     usize eventSize = 0;
     if (crash_diagnostics::WriteManifest(evidence, manifestBytes, manifestSize) == true)
     {
-        (void)WriteAttachment(manifestPath, manifestBytes.GetData(), manifestSize);
+        (void)WriteAttachment(crash_diagnostics::MANIFEST_FILE_NAME, manifestBytes.GetData(), manifestSize);
     }
     if (crash_diagnostics::WriteSentryEvent(evidence, eventBytes, eventSize) == true)
     {
-        (void)WriteAttachment(eventPath, eventBytes.GetData(), eventSize);
+        (void)WriteAttachment(crash_diagnostics::SENTRY_EVENT_FILE_NAME, eventBytes.GetData(), eventSize);
     }
 }
 
 class CrashDiagnosticsSource final : public crashpad::UserStreamDataSource
 {
 public:
-    explicit CrashDiagnosticsSource(std::string directory) : mDirectory(std::move(directory)) {}
-
     std::unique_ptr<crashpad::MinidumpUserExtensionStreamDataSource>
     ProduceStreamData(crashpad::ProcessSnapshot* processSnapshot) override
     {
-        if (processSnapshot != nullptr && mDirectory.empty() == false)
+        if (processSnapshot != nullptr && attachmentDirectory.GetView().empty() == false)
         {
-            Postprocess(*processSnapshot, mDirectory);
+            Postprocess(*processSnapshot);
         }
         return nullptr; // The minidump itself is unchanged.
     }
-
-private:
-    std::string mDirectory;
 };
 
-// The attachment directory follows the --database option that Crashpad's client always passes.
-std::string FindAttachmentDirectory(int argc, char* argv[])
+// The attachment directory follows the --database option that Crashpad's client always passes. An unusable value
+// leaves outDirectory empty, which disables the postprocessor but not the handler.
+void FindAttachmentDirectory(int argc, char* argv[], PathText& outDirectory) noexcept
 {
+    outDirectory.Clear();
     constexpr std::string_view OPTION = "--database";
     for (int i = 1; i < argc; ++i)
     {
@@ -203,20 +230,22 @@ std::string FindAttachmentDirectory(int argc, char* argv[])
         const std::string_view rest = argument.substr(OPTION.size());
         if (rest.starts_with('=') == true)
         {
-            return JoinPath(std::string(rest.substr(1)), crash_diagnostics::ATTACHMENT_DIRECTORY_NAME);
+            (void)JoinPath(rest.substr(1), crash_diagnostics::ATTACHMENT_DIRECTORY_NAME, {}, outDirectory);
+            return;
         }
         if (rest.empty() == true && i + 1 < argc)
         {
-            return JoinPath(std::string(argv[i + 1]), crash_diagnostics::ATTACHMENT_DIRECTORY_NAME);
+            (void)JoinPath(argv[i + 1], crash_diagnostics::ATTACHMENT_DIRECTORY_NAME, {}, outDirectory);
+            return;
         }
     }
-    return {};
 }
 } // namespace
 
 int main(int argc, char* argv[])
 {
+    FindAttachmentDirectory(argc, argv, attachmentDirectory);
     crashpad::UserStreamDataSources sources;
-    sources.push_back(std::make_unique<CrashDiagnosticsSource>(FindAttachmentDirectory(argc, argv)));
+    sources.push_back(std::make_unique<CrashDiagnosticsSource>());
     return crashpad::HandlerMain(argc, argv, &sources);
 }
