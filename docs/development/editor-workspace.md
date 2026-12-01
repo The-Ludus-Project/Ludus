@@ -208,6 +208,13 @@ and output credit. The controller publishes it only after a successful setup
 result; failure and cancellation show their own outcome. This private protocol
 requires the matching editor/tooling version.
 
+Built-in World Play (`play_world`) sends one `runtime_ready` control event, with
+no fields beyond its job, when the first-person player logs that it presented
+its first frame. The Editor rejects it from any other operation and after the
+terminal result. It moves the Play notice from waiting for the first frame to the
+game's controls; see
+[Follow Play as it starts](../architecture/playable-world-workflow.md#follow-play-as-it-starts).
+
 A setup check also sends one `engine_pin` event (at most 8 KiB) before running:
 the selected engine install compared with the Editor's checkout revision
 (`current`, `stale`, `invalid` or `unknown`). It is accepted only for

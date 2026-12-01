@@ -61,6 +61,8 @@ struct ProtocolEvent
         Targets,
         Output,
         RuntimeStarted,
+        /// The built-in player presented its first frame and takes input (PlayWorld only).
+        RuntimeReady,
         DebuggerStarted,
         Generation,
         SetupDetails,

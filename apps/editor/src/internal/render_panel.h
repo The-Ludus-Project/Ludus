@@ -76,6 +76,9 @@ public:
     void RequestPlayClose() noexcept;
     /// Whether a Play-in-the-viewport session is open.
     [[nodiscard]] bool IsPlaying() const noexcept;
+    /// Whether the viewport shows the playing game's frames: its first frame has arrived and input goes to the
+    /// game. False before then, and whenever no game plays in the viewport.
+    [[nodiscard]] bool IsShowingPlayFrames() const noexcept;
     /// The game playing in this viewport, for hosted recording; null while none plays.
     [[nodiscard]] PlayViewportSource* GetPlaySourceOrNull() const noexcept;
     /// Why the last Play-in-the-viewport session ended because the game's images were refused

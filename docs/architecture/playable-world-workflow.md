@@ -289,9 +289,10 @@ exists, **Set Up Play** opens again with the reason above the choices.
 Before preparing the World, Play checks that the player can stand at the spawn.
 It uses the player's own collision box and walkable-slope rule against the
 **Static Collider** surfaces the World viewport shows. The check runs in the
-background while the status bar reads **Checking that the player can stand at its
-spawn...**; a large World such as Sponza takes a few seconds to prepare its
-colliders. Choosing Play again or editing the World meanwhile discards the result.
+background while the Play notice reads **Play: checking that the player can stand
+at** the spawn; a large World such as Sponza takes a few seconds to prepare its
+colliders. Choosing Play again, **Cancel** or editing the World meanwhile
+discards the result.
 When the player would start
 inside a surface or has nothing to stand on, **Player Spawn Needs a Repair** says
 why and offers the repairs it found:
@@ -332,8 +333,45 @@ fields.
 
 Current limits: the spawn check does not yet preview the player's collision box
 in the viewport. Play starts saved Worlds only, and the setup choices
-are not yet on a **Project Settings → Play** page. Preparation progress and
-cancellation use the existing Play job's Output and **Stop**.
+are not yet on a **Project Settings → Play** page.
+
+## Follow Play as it starts
+
+From the moment you choose **Play** until the game takes input, the Play notice
+under the toolbars names the stage Play has reached and offers **Cancel**. A
+Play skips the stages it does not need.
+
+| Stage | The notice reads | When |
+| --- | --- | --- |
+| Save | **Play: saving** the World, **then starting the saved World...** | **Save and Play** waits for an imported World's scene check and for the save. |
+| Viewport | **Play: starting the** World **viewport so the game can play in it...** | Play opened the Starting World to play the game in its viewport. |
+| Spawn check | **Play: checking that the player can stand at** the spawn **in** the World... | The World viewport shows the World's Static Collider surfaces. |
+| Snapshot | **Play: preparing a snapshot of** the World **for the player...** | The Play job writes the private World snapshot the player reads. |
+| Player | **Play: starting the first-person player...** | The Play job starts the player process. |
+| First frame | **Play: waiting for the game's first frame...** | The player runs but has not shown a frame yet. |
+
+**Cancel** on the notice, **Play → Stop** and **Shift+F6** stop Play at every
+stage. Before the Play job starts, Cancel ends the wait and launches nothing.
+During the job it stops the job and its player, as **Stop** stops a running
+game. Cancel writes nothing: the saved World and project files, the editor
+camera and the selection stay as they were, and a World viewport that Play
+paused shows the editor view again. A World save that **Save and Play** has
+already begun still finishes. **Output** keeps the job's commands and the
+player's messages.
+
+When the game shows its first frame, the notice says how to control it and its
+**Cancel** becomes **Stop**:
+
+- In the viewport, click the viewport, then **WASD** moves, **Space** jumps and
+  the mouse looks around. **Shift+F1** gives the pointer and keyboard back to
+  the Editor.
+- In its own window, click the game window, then **WASD** moves, **Space**
+  jumps and **Enter** turns on mouse look. **Escape** gives the pointer back.
+
+**Stop** on the notice or **Shift+F6** in the Editor ends the game. For a game
+in the viewport, the Editor sees the first frame arrive itself. A game in its own
+window logs `World ready.` when it presents its first frame; the Play job
+forwards that line to Output and reports it to the Editor as `runtime_ready`.
 
 ## Play a saved World on macOS
 

@@ -490,6 +490,9 @@ class RealProcessTests(unittest.TestCase):
                     "assert os.environ['LUDUS_HOSTED_WINDOW'].endswith('/tmp/fixture-window')\n"
                     + ("def stop(*unused): sys.exit(0)\n"
                        "signal.signal(signal.SIGTERM, stop)\n"
+                       # The first-frame line arrives in two reads, as a busy pipe can split it.
+                       "sys.stdout.write('[Player] World'); sys.stdout.flush(); time.sleep(.1)\n"
+                       "print(' ready. WASD moves and Space jumps.', flush=True)\n"
                        f"Path({str(ready)!r}).touch()\n"
                        "while True: time.sleep(.02)\n" if should_stop else "sys.exit(7)\n"))
                 context = self.context(runtime)
@@ -506,7 +509,12 @@ class RealProcessTests(unittest.TestCase):
                     self.assertTrue(ready.exists())
                     client.send({"protocol": 1, "job": request["job"], "type": "cancel"})
                 events = client.events()
-                self.assertTrue(any(event["type"] == "runtime_started" for event in events))
+                types = [event["type"] for event in events]
+                self.assertIn("runtime_started", types)
+                # Only a player that showed its first frame is reported controllable, once, after it started.
+                self.assertEqual(types.count("runtime_ready"), 1 if should_stop else 0)
+                if should_stop:
+                    self.assertLess(types.index("runtime_started"), types.index("runtime_ready"))
                 result = events[-1]
                 self.assertTrue(result["cleanup_confirmed"], result)
                 self.assertEqual(result["code"], "Cancelled" if should_stop else "RuntimeFailed")
@@ -1046,6 +1054,35 @@ class GitHubCiRequestTests(unittest.TestCase):
         for message in ({**self.base(), "github_ci": "yes"}, {**self.base("project_setup"), "github_ci": True}):
             with self.subTest(message=message), self.assertRaises(editor_tool.ProtocolError):
                 editor_tool._validate_request(message)
+
+
+class RuntimeReadyTests(unittest.TestCase):
+    """The built-in player's first-frame line becomes one runtime_ready control event."""
+
+    def watch(self, chunks: list[tuple[str, str]]) -> list[dict]:
+        lines: list[bytes] = []
+        writer = editor_tool.ProtocolWriter("0000000000000001", lines.append)
+        supervisor = editor_tool.Supervisor("0000000000000001", writer, -1, lambda _message: None)
+        supervisor.watch_ready(editor_tool.BUILTIN_PLAYER_READY_MARKER)
+        for stream, text in chunks:
+            supervisor._output("running", stream, text)
+        return [json.loads(line) for line in lines]
+
+    def ready_count(self, events: list[dict]) -> int:
+        return sum(1 for event in events if event["type"] == "runtime_ready")
+
+    def test_marker_split_across_reads_is_reported_once(self) -> None:
+        events = self.watch([("stdout", "[Player] Wor"), ("stdout", "ld rea"), ("stdout", "dy. WASD moves\n"),
+                             ("stdout", "[Player] World ready. again\n")])
+        self.assertEqual(self.ready_count(events), 1)
+        ready = next(event for event in events if event["type"] == "runtime_ready")
+        self.assertEqual(ready["job"], "0000000000000001")
+        # The line itself still reaches Output before the event.
+        self.assertEqual(events[-1]["type"], "output")
+
+    def test_stderr_and_other_text_are_not_readiness(self) -> None:
+        events = self.watch([("stderr", "World ready.\n"), ("stdout", "World is not ready yet\n")])
+        self.assertEqual(self.ready_count(events), 0)
 
 
 class SetupDetailsProtocolTests(unittest.TestCase):

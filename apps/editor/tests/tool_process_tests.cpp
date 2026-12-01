@@ -404,6 +404,31 @@ TEST_CASE("A debugger frame cannot claim game Running or escape its operation", 
     CHECK(rejected);
 }
 
+TEST_CASE("Only built-in World Play reports its first controllable frame", "[editor][tool][play][protocol]")
+{
+    const QString body = QStringLiteral("import json, sys\n"
+                                        "print(json.dumps({'protocol':1,'type':'ready'}), flush=True)\n"
+                                        "r=json.loads(sys.stdin.readline())\n"
+                                        "print(json.dumps({'protocol':1,'job':r['job'],'type':'runtime_ready'}), "
+                                        "flush=True)\n"
+                                        "print(json.dumps({'protocol':1,'job':r['job'],'type':'result',"
+                                        "'outcome':'success','code':'Ok','message':'runtime exited cleanly',"
+                                        "'cleanup_confirmed':True}), flush=True)\n");
+    for (const ToolOperation operation : {ToolOperation::PlayWorld, ToolOperation::BuildRun})
+    {
+        INFO(ToolOperationName(operation));
+        bool isReady = false;
+        bool isRejected = false;
+        for (const ProtocolEvent& event : RunAdapter(body, operation))
+        {
+            isReady = isReady || event.Kind == ProtocolEvent::Type::RuntimeReady;
+            isRejected = isRejected || event.Kind == ProtocolEvent::Type::Error;
+        }
+        CHECK(isReady == (operation == ToolOperation::PlayWorld));
+        CHECK(isRejected == (operation != ToolOperation::PlayWorld));
+    }
+}
+
 TEST_CASE("Setup identity is bounded and belongs to a setup operation", "[editor][project][protocol]")
 {
     const QString prefix = QStringLiteral("import json, sys\n"

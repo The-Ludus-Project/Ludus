@@ -8,6 +8,7 @@
 #include "internal/controller.h"
 #include "internal/document_well.h"
 #include "internal/main_window.h"
+#include "internal/play_progress.h"
 #include "internal/play_setup_dialog.h"
 #include "internal/play_spawn_footing.h"
 #include "internal/play_start.h"
@@ -262,8 +263,10 @@ bool MainWindow::playFromStart(const PlayStartSettings& settings, QString& outPr
 
 void MainWindow::playAfterSave(PlayMode mode, const QString& spawn, bool shouldWaitForViewport)
 {
-    StatusLabel_->setText(QStringLiteral("Saving the World, then starting Play..."));
     const foundation::uint64 generation = ++mPlayWaitGeneration;
+    mPlayWorldName = GetWorldName(World_->Path());
+    mPlaySpawnName = GetEntityName(World_->Document(), spawn);
+    showPlayStage(PlayProgressStage::SavingWorld);
     const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
     const QString world = World_->Path();
     QTimer* timer = new QTimer(this);
@@ -291,12 +294,21 @@ void MainWindow::playAfterSave(PlayMode mode, const QString& spawn, bool shouldW
             }
             timer->stop();
             timer->deleteLater();
+            if (generation != mPlayWaitGeneration)
+            {
+                // A newer Play, Stop or Cancel owns the Play notice now.
+                return;
+            }
             if (isCurrent == false)
             {
+                showPlayStage(PlayProgressStage::Hidden);
+                StatusLabel_->setText(QStringLiteral("Another World or project opened while Play waited to save, so "
+                                                     "Play did not start."));
                 return;
             }
             if (World_->Dirty() == true)
             {
+                showPlayStage(PlayProgressStage::Hidden);
                 StatusLabel_->setText(QStringLiteral("The World was not saved, so Play did not start. Repair what "
                                                      "the World reports, save it, then choose Play again."));
                 return;
@@ -325,7 +337,7 @@ void MainWindow::checkSpawnThenPlay(PlayMode mode, const ToolLaunch& launch, fou
     if (World_->GetPlaySpawnCheck(launch.SpawnEntity, scene, eyeWorld) == true)
     {
         // Cooking the Static Collider surfaces of a large World takes seconds; keep the editor responsive.
-        StatusLabel_->setText(QStringLiteral("Checking that the player can stand at its spawn..."));
+        showPlayStage(PlayProgressStage::CheckingSpawn);
         const QString world = World_->Path();
         // The draft shares its storage, so keeping it to compare afterwards costs no copy.
         const QJsonObject draft = World_->Document().Draft();
@@ -342,12 +354,18 @@ void MainWindow::checkSpawnThenPlay(PlayMode mode, const ToolLaunch& launch, fou
                     }
                     if (World_->Path() != world || World_->Dirty() == true || World_->Document().Draft() != draft)
                     {
+                        showPlayStage(PlayProgressStage::Hidden);
                         StatusLabel_->setText(QStringLiteral("The World changed while Play checked the spawn. Save "
                                                              "it and choose Play again."));
                         return;
                     }
                     // The check is over; what follows reports its own outcome.
                     StatusLabel_->clear();
+                    if (footing.Problem != SpawnFootingProblem::None)
+                    {
+                        // The repair message box is the Play surface now; Play stops here.
+                        showPlayStage(PlayProgressStage::Hidden);
+                    }
                     if (confirmPlaySpawnFooting(launch.SpawnEntity, footing) == true)
                     {
                         prepareBuiltInPlay(mode, launch);
@@ -367,10 +385,15 @@ void MainWindow::prepareBuiltInPlay(PlayMode mode, ToolLaunch launch)
     const PlayWindow window = World_->PreparePlay(mode, launch.HostedWindowAddress);
     if (window == PlayWindow::Unavailable)
     {
+        showPlayStage(PlayProgressStage::Hidden);
         StatusLabel_->setText(World_->GetPlayUnavailableText());
         return;
     }
+    mIsPlayProgressInViewport = window == PlayWindow::InViewport;
+    // The job's first stage writes the World snapshot; the notice follows the job from here (renderPlayProgress).
+    showPlayStage(PlayProgressStage::PreparingWorld);
     launchAfterPreview(LaunchAction::BuiltInWorld, {}, false, launch.HostedWindowAddress, launch);
+    renderPlayProgress();
 }
 
 bool MainWindow::confirmPlaySpawnFooting(const QString& spawn, const SpawnFooting& footing)
@@ -484,6 +507,14 @@ bool MainWindow::confirmPlaySpawnFooting(const QString& spawn, const SpawnFootin
 
 void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool shouldWaitForViewport)
 {
+    // A refusal ends the Play a World save may have started on the notice; a running session keeps its notice.
+    const auto refuse = [this](const QString& reason) {
+        if (IsPlayWaitStage(mPlayProgressOrNull->GetStage()) == true)
+        {
+            showPlayStage(PlayProgressStage::Hidden);
+        }
+        StatusLabel_->setText(reason);
+    };
     ToolLaunch launch;
     QString error;
     launch.EditorExecutable = QCoreApplication::applicationFilePath();
@@ -495,17 +526,17 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     }
     if (Controller_->CanPlayWorld() == false)
     {
-        StatusLabel_->setText(QStringLiteral("Finish the active job and save Project settings before Play."));
+        refuse(QStringLiteral("Finish the active job and save Project settings before Play."));
         return;
     }
     if (World_->Document().Loaded() == false)
     {
-        StatusLabel_->setText(QStringLiteral("Open a saved World and select its First Person Player to play it."));
+        refuse(QStringLiteral("Open a saved World and select its First Person Player to play it."));
         return;
     }
     if (QFileInfo(launch.BuiltInPlayer).isExecutable() == false)
     {
-        StatusLabel_->setText(QStringLiteral("Install an Editor build with the Metal first-person player."));
+        refuse(QStringLiteral("Install an Editor build with the Metal first-person player."));
         return;
     }
     const bool isResolved = spawn.isEmpty() == true
@@ -513,7 +544,7 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
                                 : World_->CheckBuiltInPlaySpawn(spawn, launch.WorldPath, error);
     if (isResolved == false)
     {
-        StatusLabel_->setText(error);
+        refuse(error);
         return;
     }
     if (spawn.isEmpty() == false)
@@ -521,6 +552,9 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
         launch.SpawnEntity = spawn;
     }
     const foundation::uint64 generation = ++mPlayWaitGeneration;
+    mPlayWorldName = GetWorldName(launch.WorldPath);
+    mPlaySpawnName = GetEntityName(World_->Document(), launch.SpawnEntity);
+    mIsPlayProgressInViewport = mode == PlayMode::InViewport;
     auto start = [this, mode, launch, generation]() {
         if (generation != mPlayWaitGeneration)
         {
@@ -534,14 +568,14 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
         return;
     }
     // The World Play just opened is still starting its viewport; host the game once it runs.
-    StatusLabel_->setText(QStringLiteral("Starting the World viewport for Play..."));
+    showPlayStage(PlayProgressStage::WaitingForViewport);
     const QString world = World_->Path();
     const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
     QElapsedTimer waited;
     waited.start();
     QTimer* timer = new QTimer(this);
     timer->setInterval(PLAY_WAIT_POLL_MILLISECONDS);
-    connect(timer, &QTimer::timeout, this, [this, timer, waited, world, epoch, generation, start]() mutable {
+    connect(timer, &QTimer::timeout, this, [this, timer, waited, world, epoch, generation, start, refuse]() mutable {
         const bool isCurrent =
             generation == mPlayWaitGeneration && epoch == Controller_->State().ProjectEpoch && World_->Path() == world;
         if (isCurrent == true && World_->PreviewRunning() == false &&
@@ -555,7 +589,66 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
         {
             start();
         }
+        else if (generation == mPlayWaitGeneration)
+        {
+            refuse(QStringLiteral("Another World or project opened before the World viewport started, so Play did "
+                                  "not start."));
+        }
     });
     timer->start();
+}
+
+void MainWindow::showPlayStage(PlayProgressStage stage)
+{
+    if (stage == mPlayProgressOrNull->GetStage() && stage != PlayProgressStage::Hidden)
+    {
+        return;
+    }
+    mPlayProgressOrNull->ShowStage(stage, mPlayWorldName, mPlaySpawnName, mIsPlayProgressInViewport);
+    // Stop and Cancel retire a Play that is still waiting, before any job exists to stop.
+    RenderCapabilities();
+}
+
+void MainWindow::renderPlayProgress()
+{
+    const PlayProgressStage stage = mPlayProgressOrNull->GetStage();
+    if (stage == PlayProgressStage::Hidden || IsPlayWaitStage(stage) == true || AudioLaunchPending_ == true)
+    {
+        // Nothing to follow yet: the waits report themselves, and the job is not requested until audio stops.
+        return;
+    }
+    const WorkspaceState& state = Controller_->State();
+    if (state.ActiveAction != ActionKind::PlayWorld)
+    {
+        showPlayStage(PlayProgressStage::Hidden);
+        return;
+    }
+    switch (state.OperationPhase)
+    {
+        case Phase::Starting:
+        case Phase::Configuring:
+            showPlayStage(PlayProgressStage::PreparingWorld);
+            return;
+        case Phase::Launching:
+            showPlayStage(PlayProgressStage::StartingPlayer);
+            return;
+        case Phase::Running: {
+            // In the viewport the editor sees the game's first frame itself; a separate window's player reports it.
+            const bool isControllable =
+                mIsPlayProgressInViewport == true ? World_->IsShowingPlayFrames() : Controller_->IsPlayWorldReady();
+            showPlayStage(isControllable == true ? PlayProgressStage::Controllable
+                                                 : PlayProgressStage::WaitingForFirstFrame);
+            return;
+        }
+        case Phase::Idle:
+        case Phase::Building:
+        case Phase::Publishing:
+        case Phase::Debugging:
+        case Phase::Stopping:
+        case Phase::CleanupUnknown:
+            // The session ended, was cancelled or failed; the status bar and Output say how.
+            showPlayStage(PlayProgressStage::Hidden);
+            return;
+    }
 }
 } // namespace ludus::editor

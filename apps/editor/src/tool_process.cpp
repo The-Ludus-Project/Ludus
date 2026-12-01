@@ -452,6 +452,18 @@ bool ToolProcess::DispatchFrame(const QByteArray& line)
         Q_EMIT Event(event);
         return true;
     }
+    if (type == QStringLiteral("runtime_ready"))
+    {
+        // Only the built-in player reports its first controllable frame, and only while its job runs.
+        if (Launch_.Operation != ToolOperation::PlayWorld || TerminalDelivered_)
+        {
+            FailProtocol(QStringLiteral("unexpected runtime readiness"));
+            return false;
+        }
+        event.Kind = ProtocolEvent::Type::RuntimeReady;
+        Q_EMIT Event(event);
+        return true;
+    }
     if (type == QStringLiteral("debugger_started"))
     {
         if (Launch_.Operation != ToolOperation::BuildDebug)

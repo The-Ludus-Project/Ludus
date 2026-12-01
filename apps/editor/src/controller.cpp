@@ -615,6 +615,11 @@ void EditorController::PlayWorld(const ToolLaunch& launch)
     }
 }
 
+bool EditorController::IsPlayWorldReady() const noexcept
+{
+    return mReadyPlayWorldJob != 0 && mReadyPlayWorldJob == State_.ActiveJob;
+}
+
 void EditorController::BuildDebug(const QString& debugger, bool setup)
 {
     if (Caps().CanBuildDebug == false)
@@ -769,6 +774,12 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
             }
             break;
         }
+        case ProtocolEvent::Type::RuntimeReady:
+            if (event.Job == State_.ActiveJob && State_.StopLatched == false)
+            {
+                mReadyPlayWorldJob = event.Job;
+            }
+            break;
         case ProtocolEvent::Type::DebuggerStarted: {
             LastPid_ = event.Pid;
             State_ = ApplyDebuggerStarted(State_, event.Job);

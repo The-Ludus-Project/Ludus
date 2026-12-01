@@ -56,6 +56,10 @@ HOSTED_WINDOW_VARIABLE = "LUDUS_HOSTED_WINDOW"
 # "1:" + 64 hex token digits + ":" + an absolute socket path of at most 103 bytes.
 MAX_HOSTED_WINDOW_BYTES = 256
 HOSTED_WINDOW_ADDRESS = re.compile(r"1:[0-9a-f]{64}:/[^\x00-\x1f]+")
+# The built-in first-person player logs this on stdout once its first frame is presented and it takes input
+# (apps/first_person_player/main.cpp; apps/first_person_player/tests/native_fixture.py checks the real player).
+# Play reports it to the editor as runtime_ready, the first controllable frame.
+BUILTIN_PLAYER_READY_MARKER = "World ready."
 
 # Bounded resource limits (design section 10), conservative initial values.
 OUTPUT_CREDIT_WINDOW = 256 * 1024       # encoded output bytes in flight
@@ -283,6 +287,9 @@ class ProtocolWriter:
     def runtime_started(self, pid: int, executable: str, cwd: str, args: list[str]) -> None:
         self.control({"type": "runtime_started", "pid": pid, "executable": executable,
                       "cwd": cwd, "args": list(args)})
+
+    def runtime_ready(self) -> None:
+        self.control({"type": "runtime_ready"})
 
     def debugger_started(self, pid: int, debugger: str, executable: str) -> None:
         self.control({"type": "debugger_started", "pid": pid, "debugger": debugger,
@@ -739,6 +746,14 @@ class Supervisor:
         self.captured_stdout = ""
         self.capture_stdout = False
         self._stderr_decoders: dict[int, IncrementalDecoder] = {}
+        # A stdout marker reported once as runtime_ready, and the tail kept so a marker split across reads matches.
+        self._ready_marker: Optional[str] = None
+        self._ready_tail = ""
+
+    def watch_ready(self, marker: str) -> None:
+        """Report runtime_ready once when the running child's stdout contains marker."""
+        self._ready_marker = marker
+        self._ready_tail = ""
 
     def _output(self, stage, stream, text):
         if self.capture_stdout and stream == "stdout":
@@ -746,6 +761,15 @@ class Supervisor:
                 raise ProtocolError("captured command output exceeded its bound")
             self.captured_stdout += text
         self._writer.output(stage, stream, text)
+        if self._ready_marker is not None and stream == "stdout":
+            # Output dropped for lack of credit still counts: readiness is a control event.
+            seen = self._ready_tail + text
+            if self._ready_marker in seen:
+                self._ready_marker = None
+                self._ready_tail = ""
+                self._writer.runtime_ready()
+            else:
+                self._ready_tail = seen[-(len(self._ready_marker) - 1):] if len(self._ready_marker) > 1 else ""
 
     def latch_cancel(self) -> None:
         self.cancel_latched = True
@@ -1377,6 +1401,8 @@ class Operation:
         self._stage = "running"
         self._writer.phase("running")
         self._writer.runtime_started(child.pid, str(artifact), str(cwd), arguments)
+        if is_builtin:
+            self._supervisor.watch_ready(BUILTIN_PLAYER_READY_MARKER)
         try:
             report = self._supervisor.run_command("running", child)
         except Cancelled as exc:
