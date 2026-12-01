@@ -570,6 +570,11 @@ uint64 Session::GetEpoch() const noexcept
     return mEpoch;
 }
 
+usize Session::GetPayloadCapacity() const noexcept
+{
+    return mState == SessionState::Active ? mMessageBytes - MESSAGE_HEADER_BYTES : 0;
+}
+
 const SessionCounters& Session::GetCounters() const noexcept
 {
     return mCounters;
