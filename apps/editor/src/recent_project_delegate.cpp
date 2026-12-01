@@ -29,6 +29,11 @@ constexpr int NAME_PATH_GAP = 2;
 /// A qualifier is drawn only when it can show this many ellipsis widths of text.
 constexpr int MINIMUM_QUALIFIER_ELLIPSIS_WIDTHS = 3;
 
+/// Edge length of the disclosure triangle on the missing group row, in logical pixels.
+constexpr int DISCLOSURE_SIZE = design::SPACING_SMALL;
+/// Corners of the disclosure triangle.
+constexpr int TRIANGLE_POINT_COUNT = 3;
+
 struct RowFonts
 {
     QFont Name;
@@ -55,15 +60,63 @@ struct RowFonts
     };
 }
 
-[[nodiscard]] int GetSectionHeadingHeight(const QFont& detail)
+/// Height of the missing group row: one caption line with the list's row padding above and below it.
+[[nodiscard]] int GetGroupRowHeight(const QFont& detail)
 {
-    return design::SPACING_LARGE + QFontMetrics(detail).height() + design::SPACING_EXTRA_SMALL;
+    return QFontMetrics(detail).height() + RECENT_PROJECT_ITEM_PADDING * 2;
 }
 
 [[nodiscard]] QColor GetSecondaryColour(const QStyleOptionViewItem& option, bool isSelected)
 {
     return isSelected == true ? option.palette.color(QPalette::HighlightedText)
                               : option.palette.color(QPalette::PlaceholderText);
+}
+
+/// The missing group row: a disclosure triangle and "Missing (6)" in the caption type, quiet like a section heading,
+/// on the list's own selection and focus panel so the keyboard can reach it.
+void PaintMissingGroup(QPainter& inoutPainter,
+                       const QStyleOptionViewItem& row,
+                       const QModelIndex& index,
+                       const QFont& detail)
+{
+    const QWidget* widgetOrNull = row.widget;
+    const QStyle* style = widgetOrNull != nullptr ? widgetOrNull->style() : QApplication::style();
+    QStyleOptionViewItem panel = row;
+    panel.text.clear();
+    panel.icon = QIcon();
+    style->drawPrimitive(QStyle::PE_PanelItemViewItem, &panel, &inoutPainter, widgetOrNull);
+    const bool isSelected = (row.state & QStyle::State_Selected) != 0;
+    const bool isOpen = index.data(RECENT_PROJECT_IS_MISSING_GROUP_OPEN_ROLE).toBool();
+    const QColor colour = GetSecondaryColour(row, isSelected);
+    const QRect content = row.rect.adjusted(RECENT_PROJECT_ITEM_PADDING, 0, -RECENT_PROJECT_ITEM_PADDING, 0);
+    const QPoint centre(content.left() + DISCLOSURE_SIZE / 2, content.center().y());
+    const qreal half = static_cast<qreal>(DISCLOSURE_SIZE) / 2;
+    const qreal quarter = half / 2;
+    inoutPainter.setRenderHint(QPainter::Antialiasing, true);
+    inoutPainter.setPen(Qt::NoPen);
+    inoutPainter.setBrush(colour);
+    const QPointF middle(centre);
+    if (isOpen == true)
+    {
+        const QPointF triangle[] = {middle + QPointF(-half, -quarter),
+                                    middle + QPointF(half, -quarter),
+                                    middle + QPointF(0, quarter)};
+        inoutPainter.drawPolygon(triangle, TRIANGLE_POINT_COUNT);
+    }
+    else
+    {
+        const QPointF triangle[] = {middle + QPointF(-quarter, -half),
+                                    middle + QPointF(-quarter, half),
+                                    middle + QPointF(quarter, 0)};
+        inoutPainter.drawPolygon(triangle, TRIANGLE_POINT_COUNT);
+    }
+    inoutPainter.setFont(detail);
+    inoutPainter.setPen(colour);
+    const QRect labelRect = content.adjusted(DISCLOSURE_SIZE + design::SPACING_SMALL, 0, 0, 0);
+    inoutPainter.drawText(
+        labelRect,
+        Qt::AlignLeft | Qt::AlignVCenter,
+        QFontMetrics(detail).elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, labelRect.width()));
 }
 } // namespace
 
@@ -123,9 +176,15 @@ QStringList GetRecentProjectQualifiers(const QStringList& names, const QStringLi
     return qualifiers;
 }
 
-QString GetMissingRecentProjectsHeading()
+QString GetMissingRecentProjectsGroupLabel(qsizetype missingCount)
 {
-    return QStringLiteral("Missing — these project files were moved or deleted");
+    return QStringLiteral("Missing (%1)").arg(missingCount);
+}
+
+QString GetMissingRecentProjectsGroupToolTip(bool isOpen)
+{
+    return isOpen == true ? QStringLiteral("Hide the projects whose files were moved or deleted.")
+                          : QStringLiteral("Show the projects whose files were moved or deleted.");
 }
 
 RecentProjectDelegate::RecentProjectDelegate(QObject* parentOrNull) : QStyledItemDelegate(parentOrNull) {}
@@ -142,28 +201,16 @@ void RecentProjectDelegate::paint(QPainter* painter, const QStyleOptionViewItem&
     const bool isMissing = index.data(RECENT_PROJECT_IS_MISSING_ROLE).toBool();
     const bool isSelected = (row.state & QStyle::State_Selected) != 0;
 
-    QRect rowRect = row.rect;
+    const QRect rowRect = row.rect;
     painter->save();
-    if (index.data(RECENT_PROJECT_STARTS_MISSING_SECTION_ROLE).toBool() == true)
+    if (index.data(RECENT_PROJECT_IS_MISSING_GROUP_ROLE).toBool() == true)
     {
-        // The heading is part of the first missing row so the list keeps one item per project.
-        const int headingHeight = GetSectionHeadingHeight(fonts.Detail);
-        const QRect heading(rowRect.left(), rowRect.top(), rowRect.width(), headingHeight);
-        painter->setPen(row.palette.color(QPalette::Mid));
-        const int dividerY = heading.top() + design::SPACING_SMALL;
-        painter->drawLine(heading.left(), dividerY, heading.right(), dividerY);
-        painter->setFont(fonts.Detail);
-        painter->setPen(row.palette.color(QPalette::PlaceholderText));
-        const QRect headingText = heading.adjusted(RECENT_PROJECT_ITEM_PADDING, 0, -RECENT_PROJECT_ITEM_PADDING, 0);
-        painter->drawText(
-            headingText,
-            Qt::AlignLeft | Qt::AlignBottom,
-            detailMetrics.elidedText(GetMissingRecentProjectsHeading(), Qt::ElideRight, headingText.width()));
-        rowRect.setTop(heading.bottom() + 1);
+        PaintMissingGroup(*painter, row, index, fonts.Detail);
+        painter->restore();
+        return;
     }
 
     QStyleOptionViewItem panel = row;
-    panel.rect = rowRect;
     panel.text.clear();
     panel.icon = QIcon();
     style->drawPrimitive(QStyle::PE_PanelItemViewItem, &panel, painter, widgetOrNull);
@@ -250,11 +297,11 @@ QSize RecentProjectDelegate::sizeHint(const QStyleOptionViewItem& option, const 
 {
     const RowFonts fonts = MakeRowFonts(option.font);
     const int textHeight = QFontMetrics(fonts.Name).height() + NAME_PATH_GAP + QFontMetrics(fonts.Detail).height();
-    int height = std::max(textHeight, RECENT_PROJECT_ICON_SIZE) + RECENT_PROJECT_ITEM_PADDING * 2;
-    if (index.data(RECENT_PROJECT_STARTS_MISSING_SECTION_ROLE).toBool() == true)
+    if (index.data(RECENT_PROJECT_IS_MISSING_GROUP_ROLE).toBool() == true)
     {
-        height += GetSectionHeadingHeight(fonts.Detail);
+        return {QStyledItemDelegate::sizeHint(option, index).width(), GetGroupRowHeight(fonts.Detail)};
     }
+    const int height = std::max(textHeight, RECENT_PROJECT_ICON_SIZE) + RECENT_PROJECT_ITEM_PADDING * 2;
     return {QStyledItemDelegate::sizeHint(option, index).width(), height};
 }
 } // namespace ludus::editor

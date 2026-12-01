@@ -261,6 +261,9 @@ private:
                                                            foundation::uint64 nowNanoseconds);
 /// QSettings key that remembers whether the statistics overlay is collapsed.
 inline constexpr QLatin1StringView VIEWPORT_STATISTICS_COLLAPSED_SETTINGS_KEY{"viewport/statisticsOverlayCollapsed"};
+/// Whether the statistics overlay starts as a one-line chip, until a person opens it. The grid covers a good part of
+/// the picture, so it is opt-in; the choice is remembered.
+inline constexpr bool IS_VIEWPORT_STATISTICS_COLLAPSED_BY_DEFAULT = true;
 /// True when the statistics overlay should paint as a one-line chip. Reads the process QSettings.
 [[nodiscard]] bool IsViewportStatisticsOverlayCollapsed();
 /// Remember whether the statistics overlay is collapsed. GUI thread only.

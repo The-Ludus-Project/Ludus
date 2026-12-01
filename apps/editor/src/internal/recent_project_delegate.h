@@ -2,7 +2,8 @@
 
 // The Start page's recent project rows: the project name leads in bold and its descriptor path follows on a quieter
 // line, elided from the middle so the file name stays whole. A project whose file is gone is dimmed and carries a
-// Missing badge; the first such row also draws the quiet heading of the Missing section the list groups them under.
+// Missing badge. Missing projects sit under one quiet group row, "Missing (6)", that opens and closes them, so a
+// stale entry never pushes a working project down the list and six old paths do not fill the page.
 // Projects that share a name (worktrees of one game) follow it with a dimmed folder, " · milestone-2", that tells
 // them apart; see GetRecentProjectQualifiers.
 
@@ -15,10 +16,12 @@ namespace ludus::editor
 inline constexpr int RECENT_PROJECT_NAME_ROLE = Qt::UserRole + 80;
 /// Item data role that is true for a recent project whose descriptor file is missing.
 inline constexpr int RECENT_PROJECT_IS_MISSING_ROLE = Qt::UserRole + 81;
-/// Item data role that is true for the first missing row, which draws the Missing section heading above itself.
-inline constexpr int RECENT_PROJECT_STARTS_MISSING_SECTION_ROLE = Qt::UserRole + 82;
 /// Item data role holding the dimmed folder drawn after a name that other recent projects share (empty for none).
 inline constexpr int RECENT_PROJECT_QUALIFIER_ROLE = Qt::UserRole + 83;
+/// Item data role that is true for the group row that opens and closes the missing projects below it.
+inline constexpr int RECENT_PROJECT_IS_MISSING_GROUP_ROLE = Qt::UserRole + 84;
+/// Item data role that is true while the missing group is open (its projects are listed).
+inline constexpr int RECENT_PROJECT_IS_MISSING_GROUP_OPEN_ROLE = Qt::UserRole + 85;
 
 /// Name-over-path rows for the recent projects list. GUI thread only.
 class RecentProjectDelegate final : public QStyledItemDelegate
@@ -37,6 +40,9 @@ public:
 /// Dolomites); else, when no single folder does, the fewest trailing folders that differ ("repro/Sample").
 [[nodiscard]] QStringList GetRecentProjectQualifiers(const QStringList& names, const QStringList& descriptorPaths);
 
-/// The heading drawn above the first missing recent project.
-[[nodiscard]] QString GetMissingRecentProjectsHeading();
+/// The label of the missing group row: "Missing (6)".
+[[nodiscard]] QString GetMissingRecentProjectsGroupLabel(qsizetype missingCount);
+
+/// What the missing group row's tooltip says, which also explains what a missing project is.
+[[nodiscard]] QString GetMissingRecentProjectsGroupToolTip(bool isOpen);
 } // namespace ludus::editor

@@ -2667,6 +2667,8 @@ TEST_CASE("Graph viewport Stats toggle is visible and persists with navigation",
 {
     constexpr int32 STATISTICS_VIEWPORT_WIDTH = 1200;
     constexpr int32 STATISTICS_VIEWPORT_HEIGHT = 600;
+    // The overlay starts as a chip; this test walks the open grid first.
+    SetViewportStatisticsOverlayCollapsed(false);
     RendererWorkspace workspace({});
     RenderPreview source;
     PreviewViewport viewport(&source);

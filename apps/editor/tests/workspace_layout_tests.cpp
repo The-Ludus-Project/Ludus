@@ -927,3 +927,28 @@ TEST_CASE("The Error List shows severity as an icon and hides an empty Code colu
     REQUIRE(tableOrNull->rowCount() == 1);
     CHECK(tableOrNull->item(0, CODE_COLUMN)->text() == QStringLiteral("RenderGraphPreviewFailed"));
 }
+
+TEST_CASE("The Project Explorer opens a little wider on a MacBook Air and keeps the documents' share",
+          "[editor][layout]")
+{
+    // 19% of a window 1400 px or wider, between 220 and 360 px (18% below that): a 1470 px window gives the
+    // explorer about 280 px, up from about 265, while the documents keep about three fifths beside both tool windows.
+    constexpr int WINDOW_WIDTH = 1470;
+    constexpr int WINDOW_HEIGHT = 920;
+    constexpr int MINIMUM_DEFAULT_EXPLORER_PIXELS = 270;
+    constexpr int MAXIMUM_DEFAULT_EXPLORER_PIXELS = 360;
+    constexpr int DOCUMENT_SHARE_PERCENT = 58;
+    constexpr int PERCENT = 100;
+    QTemporaryDir directory;
+    EditorController controller(ToolingPaths{}, nullptr, directory.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+    window.resize(WINDOW_WIDTH, WINDOW_HEIGHT);
+    window.show();
+    QApplication::processEvents();
+    const QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
+    const QDockWidget* properties = Dock(window, QStringLiteral("propertiesDock"));
+    CHECK(explorer->width() >= MINIMUM_DEFAULT_EXPLORER_PIXELS);
+    CHECK(explorer->width() <= MAXIMUM_DEFAULT_EXPLORER_PIXELS);
+    CHECK((window.width() - explorer->width() - properties->width()) * PERCENT >=
+          window.width() * DOCUMENT_SHARE_PERCENT);
+}

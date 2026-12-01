@@ -244,16 +244,27 @@ bool PathItemDelegate::helpEvent(QHelpEvent* event,
     const QWidget* widget = item.widget;
     const QStyle* style = widget != nullptr ? widget->style() : QApplication::style();
     const QRect textRect = style->subElementRect(QStyle::SE_ItemViewItemText, &item, widget);
-    // The item's own tooltip wins; otherwise a cut text shows itself in full.
+    // The item's own tooltip wins; otherwise a cut text shows itself in full. A document name that is cut puts
+    // its whole name (and qualifier) first, above whatever the item says about it, so the name is always readable.
     const QString own = index.data(Qt::ToolTipRole).toString();
+    const QVariant qualifier = index.data(DOCUMENT_QUALIFIER_ROLE);
+    const QString qualifierText = qualifier.isValid() == true && qualifier.toString().isEmpty() == false
+                                      ? GetDocumentQualifierSeparator() + qualifier.toString()
+                                      : QString();
+    const QString whole = text + qualifierText;
+    const bool isCut = QFontMetrics(item.font).horizontalAdvance(whole) > textRect.width();
     if (own.isEmpty() == false)
     {
-        QToolTip::showText(event->globalPos(), own, view, option.rect);
+        const bool isNameFirst = qualifier.isValid() == true && isCut == true && own != whole;
+        QToolTip::showText(event->globalPos(),
+                           isNameFirst == true ? whole + QLatin1Char('\n') + own : own,
+                           view,
+                           option.rect);
         return true;
     }
-    if (QFontMetrics(item.font).horizontalAdvance(text) > textRect.width())
+    if (isCut == true)
     {
-        QToolTip::showText(event->globalPos(), text, view, option.rect);
+        QToolTip::showText(event->globalPos(), whole, view, option.rect);
         return true;
     }
     QToolTip::hideText();
