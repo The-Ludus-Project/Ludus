@@ -7,8 +7,9 @@ namespace ludus::gameplay::world
 {
 using namespace foundation;
 
-Status ActionWakeIndex::TryInitialize(usize slotCount, uint64 completedTick) noexcept
+Status ActionWakeIndex::TryInitialize(ActionWakeIndexConfiguration configuration) noexcept
 {
+    const usize slotCount = configuration.SlotCount;
     if (slotCount == 0 || mOwner != 0)
     {
         return Status::InvalidConfiguration;
@@ -28,7 +29,7 @@ Status ActionWakeIndex::TryInitialize(usize slotCount, uint64 completedTick) noe
     mEntries = Move(entries);
     mHeap = Move(heap);
     mCaptured = Move(captured);
-    mLastTick = completedTick;
+    mLastTick = configuration.CompletedTick;
     return Status::Success;
 }
 

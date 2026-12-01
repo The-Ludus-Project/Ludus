@@ -14,7 +14,7 @@ TEST_CASE("The wake index preserves stable order across heap updates", "[world][
     constexpr usize CAPACITY = 6;
     constexpr uint64 LAST_TICK = 8;
     ActionWakeIndex index;
-    REQUIRE(index.TryInitialize(CAPACITY) == Status::Success);
+    REQUIRE(index.TryInitialize({ .SlotCount = CAPACITY }) == Status::Success);
     StaticArray<ActionWaitTicket, CAPACITY> tickets{};
     REQUIRE(index.Schedule(0, LAST_TICK, true, tickets[0]) == Status::Success);
     REQUIRE(index.Schedule(1, 2, false, tickets[1]) == Status::Success);
@@ -67,29 +67,30 @@ TEST_CASE("The wake index preserves stable order across heap updates", "[world][
 
 TEST_CASE("Captured tickets cannot cross owners or resume a rearmed slot", "[world][agents]")
 {
+    constexpr uint64 START_TICK = 8;
     ActionWakeIndex index;
     ActionWakeIndex other;
-    REQUIRE(index.TryInitialize(1) == Status::Success);
-    REQUIRE(other.TryInitialize(1) == Status::Success);
+    REQUIRE(index.TryInitialize({ .SlotCount = 1, .CompletedTick = START_TICK }) == Status::Success);
+    REQUIRE(other.TryInitialize({ .SlotCount = 1, .CompletedTick = START_TICK }) == Status::Success);
     ActionWaitTicket oldWait;
     ActionWaitTicket newWait;
     ActionWaitTicket foreignWait;
-    REQUIRE(index.Schedule(0, 2, true, oldWait) == Status::Success);
-    REQUIRE(other.Schedule(0, 2, true, foreignWait) == Status::Success);
+    REQUIRE(index.Schedule(0, START_TICK + 2, true, oldWait) == Status::Success);
+    REQUIRE(other.Schedule(0, START_TICK + 2, true, foreignWait) == Status::Success);
     REQUIRE_FALSE(index.Signal(foreignWait));
     REQUIRE_FALSE(index.Cancel(foreignWait));
     REQUIRE(index.Signal(oldWait));
     BorrowedView<const ActionWake> wakes;
-    REQUIRE(index.Capture(1, wakes) == Status::Success);
+    REQUIRE(index.Capture(START_TICK + 1, wakes) == Status::Success);
     REQUIRE(wakes.GetSize() == 1);
     REQUIRE(index.Consume(wakes[0].Ticket));
-    REQUIRE(index.Schedule(0, 3, true, newWait) == Status::Success);
-    REQUIRE(index.Capture(2, wakes) == Status::Success);
+    REQUIRE(index.Schedule(0, START_TICK + 3, true, newWait) == Status::Success);
+    REQUIRE(index.Capture(START_TICK + 2, wakes) == Status::Success);
     REQUIRE(wakes.IsEmpty());
     REQUIRE_FALSE(index.Cancel(oldWait));
     REQUIRE_FALSE(index.Consume(oldWait));
     REQUIRE_FALSE(index.Signal(oldWait));
-    REQUIRE(index.Capture(3, wakes) == Status::Success);
+    REQUIRE(index.Capture(START_TICK + 3, wakes) == Status::Success);
     REQUIRE(wakes.GetSize() == 1);
     CHECK(wakes[0].Ticket == newWait);
     CHECK(wakes[0].Reason == ActionWakeReason::Deadline);

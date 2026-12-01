@@ -98,7 +98,7 @@ Status AgentScenario::Prepare(const GameWorld& world, AgentScenarioCase scenario
     {
         return Status::InvalidEntity;
     }
-    const Status status = mWakeIndex.TryInitialize(AGENT_COUNT);
+    const Status status = mWakeIndex.TryInitialize({ .SlotCount = AGENT_COUNT });
     if (status != Status::Success)
     {
         return status;

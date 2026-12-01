@@ -40,6 +40,15 @@ struct ActionWake final
     ActionWakeReason Reason = ActionWakeReason::Deadline;
 };
 
+/// Storage and starting tick for a native action wake index.
+struct ActionWakeIndexConfiguration final
+{
+    /// Number of stable action slots to reserve. Must be positive.
+    foundation::usize SlotCount = 0;
+    /// Last completed fixed tick. The first capture uses the following tick.
+    foundation::uint64 CompletedTick = 0;
+};
+
 /// Single-owner fixed-tick index for native action waits. Holds one wait per caller-assigned slot.
 /// The caller owns action state and supplies stable slots in the order it wants equal-tick wakes dispatched.
 /// Initialization reserves all storage. Scheduling, addressed signalling and cancellation cost O(log slots);
@@ -56,10 +65,10 @@ public:
     /// Index lifetime and its outstanding waits have one owner.
     ActionWakeIndex& operator=(const ActionWakeIndex&) = delete;
 
-    /// Reserve slotCount action slots and begin after completedTick.
+    /// Reserve storage for the configured slots and start after the configured completed tick.
     /// Returns InvalidConfiguration for zero slots or an already initialized index, AllocationFailure if storage
     /// cannot be reserved, or IdentityExhausted if an index lifetime cannot be issued. Failure has no effect.
-    [[nodiscard]] Status TryInitialize(foundation::usize slotCount, foundation::uint64 completedTick = 0) noexcept;
+    [[nodiscard]] Status TryInitialize(ActionWakeIndexConfiguration configuration) noexcept;
 
     /// Schedule an empty stable slot at a deadline strictly after the last captured tick. Set canReceiveEvent for
     /// an addressed wait with a timeout. On failure outTicket is unchanged and no wait is scheduled.
