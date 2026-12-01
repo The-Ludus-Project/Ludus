@@ -1244,6 +1244,83 @@ buffer values. They establish the storage/ordering seam for an authored ReSTIR
 implementation; reservoir sampling, temporal reprojection and disocclusion logic
 remain shader policy.
 
+### Link one kernel per ray program
+
+By default the builder links every ray program of an ordered sequence into one
+compute kernel, `GraphRayCompute` or one of its variants, and each pass selects its
+callbacks by its program index. Each cooked artifact is limited to 2 MiB, both by
+the builder ("file byte limit exceeded") and by the runtime package
+(`MAX_ARTIFACT_BYTES` in `runtime_package.h`). SPIR-V reaches the limit first, at
+about 1.6 times the Metal size, and only Linux cooks SPIR-V, so a kernel that cooks
+on a Mac can still fail in Linux CI.
+
+When the merged kernel nears the limit, set `kernel_linking` in the manifest's
+`scene_interface`:
+
+```json
+"scene_interface": {"version": 1, "surface_queries": 4, "visibility_queries": 4,
+                    "kernel_linking": "PerProgram"}
+```
+
+`"Merged"`, the default, keeps the single kernel. `"PerProgram"` cooks one kernel
+for each program of a configuration, holding only that program's callbacks, and
+each pass dispatches its own program's kernel. The ordered sequence, its buffers
+and its hazards are unchanged: each pass was already a separate dispatch.
+
+Programs are counted per configuration. Configurations with the same programs
+share their kernels, and a configuration's runtime package carries only its own.
+A sequence that writes and reads an ordered native record keeps one writer and one
+reader layout, and each program's kernel uses the layout of its access.
+`"PerProgram"` rejects a **Hardware RT pipeline** invocation, whose native Metal
+stages stay one pipeline; select **Compute pipeline** for those passes or keep
+`"Merged"`.
+
+Trade-offs:
+
+- **Artifact size.** Each kernel holds one program's callbacks plus the renderer's
+  scene, material and traversal code. The largest kernel shrinks to the largest
+  single program. The wave-tracing measurements below show the effect.
+- **Package size.** The shared renderer code is cooked once per program, so the
+  total package grows with the number of programs. The runtime package is still
+  limited to 16 MiB.
+- **Pipeline count and preparation.** The graph creates one compute pipeline per
+  program kernel, instead of one, and reports Ready only after all of them are
+  ready. Each kernel compiles separately and in parallel on the shader worker.
+  Configuration switching is unchanged: each configuration is a separately
+  prepared runtime package, so a switch never compiles a pipeline while drawing.
+- **Format.** A package with per-program kernels is runtime package version 50
+  (see [Edit and reload graphs](#edit-and-reload-graphs-rg3)). Older renderers
+  reject it, so recook. Packages with one program, or with `"Merged"`, keep their
+  earlier version and bytes.
+
+The [wave-tracing template](#trace-scene-optical-connections) uses
+`"PerProgram"`. Its single configuration runs four ordered programs:
+`MeasureTransmission`, `Primary`, `ShadeGeometric` and `ShadeWave`. Their SPIR-V
+kernels in bytes, against the 2,097,152-byte limit
+([issue 2626](https://github.com/The-Ludus-Project/Ludus/issues/2626)):
+
+| Template cook | Merged | `MeasureTransmission` | `Primary` | `ShadeGeometric` | `ShadeWave` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default (lattice) | 1,309,544 | 443,960 | 92,216 | 444,632 | 793,896 |
+| `WT_BIDIRECTIONAL` `1` | 1,916,584 | 443,944 | 92,216 | 444,632 | 1,400,412 |
+| `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `1` (UTD) | 2,079,724 | 472,632 | 92,216 | 444,632 | 1,518,740 |
+| `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `2` (Fraunhofer) | 2,000,196 | 452,592 | 92,216 | 444,632 | 1,459,032 |
+| `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `3` (not compiled yet) | over the limit | 526,208 | 92,216 | 444,632 | 1,678,420 |
+
+Bidirectional UTD's largest kernel keeps 578,412 bytes of headroom, against 17,428
+merged. Its SPIR-V runtime package grows from 2,089,348 to 2,538,104 bytes (21%). On
+Metal its largest kernel shrinks from 1,338,747 to 966,141 bytes, and its runtime
+package grows from 1,349,448 to 1,590,000 bytes (18%). The last row was measured with
+the template's gate for that combination removed from a scratch copy.
+
+To measure a kernel's SPIR-V size on a Mac, copy the staged graph inputs
+(`<build>/modules/graphics/renderer/rg2-inputs/<graph>`) and set
+`"profiles": ["spirv"]` in the copied manifest. Cook the copy with
+`cmake/render_graph/build.py`, using the arguments from `build.ninja`, and read the
+`.spv` sizes under the output package's `programs/` directory. The pinned
+`spirv-val` is Linux-only, so for a scratch measurement only, cook with a copied
+helper whose SDK-pin checks are removed.
+
 ### Size an ordered Buffer from a shader struct
 
 On the canvas, open the Buffer's **Edit Node…** dialog or select it in
@@ -9118,6 +9195,15 @@ headers also export `INTERFACE_IDENTITY`, which covers the vertex/instance
 interface and the per-draw uniform schemas with their target layouts. With CMake, add `RUNTIME_PACKAGE` to
 `ludus_compile_render_graph`; it sets `<NAME>_RUNTIME_PACKAGE` to the cooked file.
 
+A graph cooked with [one kernel per ray program](#link-one-kernel-per-ray-program) is
+version 50. It carries each extra program's kernel in its own stage role, one per
+`Pass::RayProgram`, and ends with a mask of those programs. Each extra kernel shares the
+bindings and workgroup of the persistent compute kernel, or of the record reader kernel
+for a reader program. `RenderGraphPrograms::ProgramComputeArtifacts` and
+`ProgramComputeMask` expose them, from decoding and from `emit-runtime` headers alike. The
+decoder rejects a mask bit without a kernel, a kernel without a bit, a bit that no pass
+dispatches and a version 50 package with native ray stages.
+
 At runtime, decode the file into a `RenderGraphPackage` (bytes are copied, so the
 source buffer may be released immediately) and pass it to a
 `RenderGraphActivation` initialized with the host's `INTERFACE_IDENTITY` and the
@@ -12212,10 +12298,14 @@ rebuilt where it is used, so the per-thread table stays small. GPU evidence:
     and 380–780 nm; the test admits `5e-4` to `5e-3`.
   - Cooked with `WT_BIDIRECTIONAL` `1`, every pixel reports `WaveOperatorSettings`.
 
-**Kernel size.** `WT_OPTICAL_CONNECTION` `3` with `WT_BIDIRECTIONAL` `1` is not compiled.
-Its merged ray kernel would exceed the runtime package's 2 MiB artifact limit, and
+**Kernel size.** `WT_OPTICAL_CONNECTION` `3` with `WT_BIDIRECTIONAL` `1` is not compiled
+yet. Its merged ray kernel exceeded the runtime package's 2 MiB artifact limit, and
 out-of-line helpers made Metal graph kernels nondeterministic (PR #2460). That combination
-reports `WaveOperatorSettings`, whose message names the two settings to change. The merged
+reports `WaveOperatorSettings`, whose message names the two settings to change. The
+template now cooks [one kernel per ray program](#link-one-kernel-per-ray-program), and
+that combination's `ShadeWave` kernel measures 1,678,420 bytes of SPIR-V, so admitting it
+is no longer blocked by size
+([issue 2283](https://github.com/The-Ludus-Project/Ludus/issues/2283)). The merged
 ray kernel's sizes in bytes (SPIR-V cooked from a scratch copy, since Linux cooks `spirv`;
 Metal from the Mac cook), against origin/develop:
 
@@ -12232,8 +12322,10 @@ Metal from the Mac cook), against origin/develop:
 
 The limit is 2,097,152 bytes. Ungated, the bidirectional multiple-edge cook exceeded it.
 The UTD cook grows by about 20 KB, because the shared edge driver carries the candidate
-bookkeeping. The largest shipped combination, bidirectional UTD, keeps 30,848 bytes of
-headroom.
+bookkeeping. The largest shipped combination, bidirectional UTD, kept 30,848 bytes of
+headroom in the merged kernel. The table records the merged kernels of that change;
+[Link one kernel per ray program](#link-one-kernel-per-ray-program) gives the current
+per-program sizes.
 
 ### Fraunhofer edge diffraction connections
 
@@ -12661,7 +12753,9 @@ multiple-edge operator; the distant-source operator itself had reduced the defau
 bidirectional cooks from 1,344,124 and 1,884,964 bytes. Distant light subpaths add
 13,452 bytes to each bidirectional cook and nothing to the others. They reuse the light
 vertex's chain, operator call and light ray, so no new operator call site is compiled.
-Bidirectional UTD keeps 17,396 bytes of headroom.
+Bidirectional UTD kept 17,396 bytes of headroom in the merged kernel; with
+[one kernel per ray program](#link-one-kernel-per-ray-program) its largest kernel keeps
+578,412.
 
 Each light connection builds one chain and calls the out-of-line operator for
 `WT_OPTICAL_CONNECTION` directly. Calling the shared `EvaluateWaveChain` dispatch, which
@@ -12736,9 +12830,9 @@ to three queries per rough vertex: a light ray, its connection's visibility and 
 light segment's connection, plus the landing query of each later next-event estimate.
 In the template only the Optical output traces light vertices; Geometric keeps
 camera subpaths, which estimate the same expected image. The light-vertex code adds
-about 0.4 MB to the cooked ray kernel, which merges every output's callbacks, and a
-second copy would push its SPIR-V artifact past the runtime package's 2 MiB artifact
-limit (1.88 MB with one copy, 1.34 MB without). The template's scene interface
+about 0.4 MB to the cooked `ShadeWave` kernel. When the template merged every output's
+callbacks into one kernel, a second copy would have pushed its SPIR-V artifact past the
+runtime package's 2 MiB artifact limit (1.88 MB with one copy, 1.34 MB without). The template's scene interface
 declares 24 surface and 16 visibility queries,
 and `WT_BIDIRECTIONAL` `1` admits at most six `WT_PATH_VERTICES` (three shadow queries
 per vertex), rejecting more with the visibility-budget diagnostic. Light vertices draw

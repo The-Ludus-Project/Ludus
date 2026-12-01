@@ -199,7 +199,8 @@
       "scene_interface": {
         "version": 1,
         "surface_queries": 24,
-        "visibility_queries": 16
+        "visibility_queries": 16,
+        "kernel_linking": "PerProgram"
       }
     }
   ],

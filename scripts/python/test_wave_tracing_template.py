@@ -29,8 +29,10 @@ class WaveTracingTemplateTests(unittest.TestCase):
             manifest = json.loads(root.with_name('main.lushader.json').read_text())
             build.validate_manifest(manifest)
             # The optical profile's light subpaths and their connections need 24 surface and 16 visibility queries.
+            # Each pass gets its own kernel, so the shade program alone stays under the 2 MiB artifact limit (#2626).
             self.assertEqual(next(t for t in manifest['techniques'] if t['id'] == ray.TECHNIQUE)['scene_interface'],
-                             {'version': 1, 'surface_queries': 24, 'visibility_queries': 16})
+                             {'version': 1, 'surface_queries': 24, 'visibility_queries': 16,
+                              'kernel_linking': 'PerProgram'})
             self.assertNotIn('tone_mapping', passes[-1])
             # The shade program connects through the wave operators along a connection chain (#2534).
             shade = root.parent.joinpath('main_shaders/shade.slang').read_text()

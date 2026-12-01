@@ -16,6 +16,8 @@
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/pipeline_preparation.h>
+#include <ludus/graphics/rhi/raster.h>
+#include <ludus/graphics/rhi/render.h>
 
 namespace ludus::graphics::renderer
 {
@@ -127,6 +129,14 @@ struct RenderGraphPrograms final
     rhi::RasterShaderDescription RecordReadCompute{};
     /// Bits indexed by Pass::RayProgram that select RecordReadCompute for compute invocations.
     foundation::uint32 RecordReaderMask = 0;
+    /// Bits indexed by Pass::RayProgram whose compute invocations dispatch their own kernel from
+    /// ProgramComputeArtifacts (scene_interface.kernel_linking "PerProgram"). Zero for merged kernels.
+    foundation::uint32 ProgramComputeMask = 0;
+    /// Separately linked compute artifacts, indexed by Pass::RayProgram and read where ProgramComputeMask has the bit.
+    /// Each replaces only the Artifact of RayCompute, or of RecordReadCompute when RecordReaderMask also has the bit,
+    /// and shares that description's bindings, workgroup and interface. Borrowed like RayCompute's artifact.
+    foundation::StaticArray<rhi::ShaderDescription, content::render_graph_format::MAX_RAY_PROGRAMS>
+        ProgramComputeArtifacts{};
     rhi::RasterShaderDescription RayCompute{};       ///< Linked authored triangle ray functions and BVH traversal.
     rhi::RasterShaderDescription RayImageVertex{};   ///< Renderer-owned GPU-produced pixel presentation.
     rhi::RasterShaderDescription RayImageFragment{}; ///< Renderer-owned color copy; no host pixel transfer.

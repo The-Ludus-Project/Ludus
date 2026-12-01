@@ -68,6 +68,8 @@ MAX_SHADER_INCLUDE_DEPTH = 16
 MAX_PACKAGE_FILES = 8192
 MAX_PACKAGE_INDEX_BYTES = 2 * 1024 * 1024
 MAX_PACKAGE_BYTES = 64 * 1024 * 1024
+# One stage artifact; mirrors MAX_ARTIFACT_BYTES in render_graph_format/runtime_package.h.
+MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
 # Cache-missed stages compile in this many concurrent compiler processes at most (also
 # bounded by half the host's CPU count). Each stage is one mostly single-threaded compiler.
 MAX_PARALLEL_STAGES = 8
@@ -379,7 +381,7 @@ def validate_manifest(value, *, check_ray_targets=True):
             if scene_interface is not None:
                 keys(scene_interface, ('version', 'surface_queries', 'visibility_queries'), 'scene interface',
                      ('payload', 'local_payload_bytes', 'visibility_buffer', 'line_queries', 'line_traversal',
-                      'polygonal_light_sampling', 'capture_visibility_queries'))
+                      'polygonal_light_sampling', 'capture_visibility_queries', 'kernel_linking'))
                 if 'visibility_buffer' in scene_interface:
                     require(type(scene_interface['visibility_buffer']) is bool, 'Schema', 'visibility_buffer', 'Boolean required')
                 # Optional and additive: stages the projected-solid-angle, LTC, reservoir and LTC-table helpers.
@@ -406,6 +408,9 @@ def validate_manifest(value, *, check_ray_targets=True):
                 # Optional: an absent line traversal means the packed BVH walk.
                 if 'line_traversal' in scene_interface:
                     enum(scene_interface['line_traversal'], ray.LINE_TRAVERSALS, 'line_traversal')
+                # Optional: an absent kernel linking means one merged kernel per ray profile.
+                if 'kernel_linking' in scene_interface:
+                    enum(scene_interface['kernel_linking'], ray.KERNEL_LINKINGS, 'kernel_linking')
                 if 'payload' in scene_interface:
                     require(type(scene_interface['payload']) is str and scene_interface['payload'].endswith('.slang'),
                             'Schema', 'payload', 'package-local Slang payload source required')
@@ -1080,7 +1085,15 @@ def compile_stages(jobs, stage, schemas, snapshot, helper, tools, cancel, worker
                 seconds = time.monotonic() - compile_started
                 if should_trace:
                     stage_timings[index] = (queued_at, helper_started, trace_ticks())
-            files = {p.name: digest(read(p, 2 * 1024 * 1024)) for p in artifacts.iterdir() if p.is_file()}
+            if 'ray_wrapper' in program:
+                # Name the linked ray kernel and the setting that splits it, not the scratch file.
+                for path in artifacts.iterdir():
+                    size = path.stat().st_size if path.is_file() else 0
+                    require(size <= MAX_ARTIFACT_BYTES, 'Capacity', program['id'],
+                            f'the {target} ray kernel is {size} bytes, over the {MAX_ARTIFACT_BYTES}-byte artifact '
+                            'limit. Set scene_interface.kernel_linking to "PerProgram" in the shader manifest to '
+                            'cook one kernel per ray program, or move work from this program into another pass.')
+            files = {p.name: digest(read(p, MAX_ARTIFACT_BYTES)) for p in artifacts.iterdir() if p.is_file()}
             return artifacts, result, files, seconds
         except BaseException:
             with failure_lock:
@@ -1319,6 +1332,7 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
                     interface['visibility_queries'] = interface.get('capture_visibility_queries',
                                                                     interface['visibility_queries'])
             compute_variants = profile['variants']
+            record_readers = profile['record_readers']
             dispatch_slots = None
             if profile['native_graph_records']:
                 compute_variants = [variant for variant in profile['variants']
@@ -1326,6 +1340,15 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
                 require(compute_variants, 'Capability', profile['compute'],
                         'connect a scene compute producer to the native structured Buffer')
                 dispatch_slots = {variant: index for index, variant in enumerate(profile['variants'])}
+            # scene_interface.kernel_linking "PerProgram": the writer and reader kernels keep their first program,
+            # and every other program gets its own kernel. Each kernel dispatches by the global Pass::RayProgram.
+            program_variants = {}
+            if profile['per_program']:
+                dispatch_slots = {variant: index for index, variant in enumerate(profile['variants'])}
+                program_variants = {dispatch_slots[variant]: variant
+                                    for variant in (*compute_variants[1:], *record_readers[1:])}
+                compute_variants = compute_variants[:1]
+                record_readers = record_readers[:1]
             expanded = ray.expand_programs(authored_programs, technique, snapshot, helper, sys.modules[__name__],
                                           compute_variants, profile['persistent'], schemas, profile['compute'],
                                           profile['native_ray_queries'], ray_path_capture, workgroup=profile['workgroup'],
@@ -1333,13 +1356,22 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
                                           dispatch_slots=dispatch_slots, luslc=luslc,
                                           lusl_style=lusl_style)
             linked_programs.update(expanded)
-            if profile['record_readers']:
+            if record_readers:
                 profile['record_read_compute'] = profile['compute'] + 'RecordRead'
                 linked_programs.update(ray.expand_programs(authored_programs, technique, snapshot, helper,
-                    sys.modules[__name__], profile['record_readers'], profile['persistent'], schemas,
+                    sys.modules[__name__], record_readers, profile['persistent'], schemas,
                     profile['record_read_compute'], profile['native_ray_queries'], ray_path_capture,
                     workgroup=profile['workgroup'], scene_dispatch=profile['scene_dispatch'],
                     named_resources=named_resources, dispatch_slots=dispatch_slots, luslc=luslc, lusl_style=lusl_style))
+            profile['program_computes'] = {}
+            for index, variant in sorted(program_variants.items()):
+                identity = profile['compute'] + ray.PROGRAM_COMPUTE_SUFFIX + str(index)
+                profile['program_computes'][index] = identity
+                linked_programs.update(ray.expand_programs(authored_programs, technique, snapshot, helper,
+                    sys.modules[__name__], [variant], profile['persistent'], schemas, identity,
+                    profile['native_ray_queries'], ray_path_capture, workgroup=profile['workgroup'],
+                    scene_dispatch=profile['scene_dispatch'], named_resources=named_resources,
+                    dispatch_slots=dispatch_slots, luslc=luslc, lusl_style=lusl_style))
             if profile['native_slots']:
                 ray.validate_native_buffer_layouts(profile['native_operations'], authored_programs,
                                                    named_resources, snapshot, sys.modules[__name__])
@@ -1488,6 +1520,11 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                      for field in ('compute', 'record_read_compute') if field in profile}
             webgpu_record_programs = {profile[field] for profile in ray_profiles if ray.supports_webgpu_records(profile)
                                       for field in ('compute', 'record_read_compute')}
+            # A per-program kernel is cooked for exactly the targets of its profile's first kernel.
+            for profile in ray_profiles:
+                for program_set in (metal_record_programs, webgpu_record_programs):
+                    if profile['compute'] in program_set:
+                        program_set.update(profile.get('program_computes', {}).values())
             if webgpu_record_programs:
                 webgpu_record_programs.update((ray.IMAGE_VERTEX_ID, ray.IMAGE_FRAGMENT_ID))
             for pid, program in sorted(programs.items()):
@@ -1580,6 +1617,10 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                                                    for variant in profile['record_readers'])
                             if profile.get('native_compute') and target == 'metal':
                                 record['native_pipeline'] = entries[(profile['native_compute'], target)]
+                            if profile.get('program_computes'):
+                                # [Pass::RayProgram, stage key] of each program linked apart from the first kernels.
+                                record['program_computes'] = [[index, entries[(identity, target)]] for index, identity
+                                                              in sorted(profile['program_computes'].items())]
                             if profile['light_transformer_programs']:
                                 record['light_transformer_programs'] = profile['light_transformer_programs']
                             record['scene_interface_version'] = technique.get('scene_interface', {}).get('version', 0)

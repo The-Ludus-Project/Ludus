@@ -2206,6 +2206,12 @@ TEST_CASE("Wave tracing template is created from the editor picker with wave, ge
     }
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("WT_WAVELENGTH_NANOMETERS") == true);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("WT_SPECTRUM") == true);
+    // Each pass cooks its own kernel, so the shade program alone stays under the 2 MiB artifact limit.
+    CHECK(FindRayTechnique(document.GetDraft(COMPUTE_MANIFEST))
+              .value(QStringLiteral("scene_interface"))
+              .toObject()
+              .value(QStringLiteral("kernel_linking"))
+              .toString() == QStringLiteral("PerProgram"));
     RequireValidation(workspace);
 }
 
@@ -2230,6 +2236,12 @@ TEST_CASE("Wave tracing imports transport choices with the copied shader program
                               QStringLiteral("WaveTracingShadeSingleWavelengthWave")};
     REQUIRE(variants == expected);
     CHECK(option.value(QStringLiteral("default")) == expected.first());
+    // The import switches the package's shared ray technique to one kernel per program; its other budgets stay.
+    CHECK(FindRayTechnique(document.GetDraft(COMPUTE_MANIFEST))
+              .value(QStringLiteral("scene_interface"))
+              .toObject()
+              .value(QStringLiteral("kernel_linking"))
+              .toString() == QStringLiteral("PerProgram"));
     ReplaceRasterSubgraph(document, QStringLiteral("Optics"));
     REQUIRE(workspace.Save() == true);
     RequireValidation(workspace);

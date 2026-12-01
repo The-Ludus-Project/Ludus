@@ -194,6 +194,9 @@ struct RenderGraphPackage::State final
     uint32 NativeRecordStride = 0;
     uint32 RecordReaderMask = 0;
     bool CanHaveRecordReadCompute = false;
+    /// Version 50 bits indexed by Pass::RayProgram whose passes dispatch their own per-program kernel.
+    uint32 ProgramComputeMask = 0;
+    bool CanHaveProgramCompute = false;
     bool HasForwardStages = false;
     bool CanHaveForwardSurfaceCharts = false;
     bool CanHaveDeferredProbeGBuffer = false;
@@ -247,6 +250,7 @@ struct RenderGraphPackage::State final
     [[nodiscard]] RenderGraphPackageStatus AppendSceneResourceBindings() noexcept;
     RenderGraphPackageStatus DecodeStages(ByteReader& inoutReader, uint32 stageCount) noexcept;
     RenderGraphPackageStatus DecodeRecipeKeys(ByteReader& inoutReader) noexcept;
+    [[nodiscard]] RenderGraphPackageStatus ValidateProgramComputes() const noexcept;
 };
 RenderGraphPackageStatus RenderGraphPackage::State::DecodeRecipeKeys(ByteReader& inoutReader) noexcept
 {
@@ -286,6 +290,62 @@ RenderGraphPackageStatus RenderGraphPackage::State::DecodeRecipeKeys(ByteReader&
     return RenderGraphPackageStatus::Ready;
 }
 
+RenderGraphPackageStatus RenderGraphPackage::State::ValidateProgramComputes() const noexcept
+{
+    // The cooker writes version 50 only for split kernels. Each set bit names a program that an ordered compute pass
+    // dispatches, and its kernel replaces the persistent writer, or the record reader for a reader program, on exactly
+    // that kernel's targets with the same workgroup. Native ray stages keep their merged kernel.
+    constexpr uint32 MAX_PROGRAM_COMPUTE_MASK = (uint32{1} << format::MAX_RAY_PROGRAMS) - 1;
+    if (ProgramComputeMask == 0 || ProgramComputeMask > MAX_PROGRAM_COMPUTE_MASK)
+    {
+        return RenderGraphPackageStatus::Malformed;
+    }
+    for (const StageView& view : Stages[format::NATIVE_RAY_STAGE_ROLE])
+    {
+        if (view.IsPresent == true)
+        {
+            return RenderGraphPackageStatus::Malformed;
+        }
+    }
+    uint32 dispatchedMask = 0;
+    for (usize index = 0; index < Header.PassCount; ++index)
+    {
+        const format::Pass& pass = Passes[index];
+        if (pass.Program == format::Technique::RayTracing && pass.RayProgram < format::MAX_RAY_PROGRAMS)
+        {
+            dispatchedMask |= uint32{1} << pass.RayProgram;
+        }
+    }
+    if ((ProgramComputeMask & dispatchedMask) != ProgramComputeMask)
+    {
+        return RenderGraphPackageStatus::Malformed;
+    }
+    for (usize program = 0; program < format::MAX_RAY_PROGRAMS; ++program)
+    {
+        const bool hasKernel = ((ProgramComputeMask >> program) & 1U) != 0;
+        const bool isReader = ((RecordReaderMask >> program) & 1U) != 0;
+        const usize baseRole = isReader == true ? format::RECORD_READ_COMPUTE_STAGE_ROLE
+                                                : static_cast<usize>(format::StageRole::PersistentRayCompute);
+        bool hasArtifact = false;
+        for (usize target = 0; target < format::SHADER_TARGET_COUNT; ++target)
+        {
+            const StageView& kernel = Stages[format::RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST + program][target];
+            const StageView& base = Stages[baseRole][target];
+            if (kernel.IsPresent != (hasKernel == true && base.IsPresent == true) ||
+                (kernel.IsPresent == true && kernel.WorkgroupSize != base.WorkgroupSize))
+            {
+                return RenderGraphPackageStatus::Malformed;
+            }
+            hasArtifact = hasArtifact == true || kernel.IsPresent == true;
+        }
+        if (hasKernel != hasArtifact)
+        {
+            return RenderGraphPackageStatus::Malformed;
+        }
+    }
+    return RenderGraphPackageStatus::Ready;
+}
+
 RenderGraphPackageStatus RenderGraphPackage::State::DecodeStages(ByteReader& inoutReader, uint32 stageCount) noexcept
 {
     for (uint32 stage = 0; stage < stageCount; ++stage)
@@ -316,6 +376,11 @@ RenderGraphPackageStatus RenderGraphPackage::State::DecodeStages(ByteReader& ino
         }
         const bool isRecordReader = role == format::RECORD_READ_COMPUTE_STAGE_ROLE;
         if (isRecordReader == true && CanHaveRecordReadCompute == false)
+        {
+            return RenderGraphPackageStatus::Malformed;
+        }
+        const bool isProgramCompute = role >= format::RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST;
+        if (isProgramCompute == true && CanHaveProgramCompute == false)
         {
             return RenderGraphPackageStatus::Malformed;
         }
@@ -362,7 +427,8 @@ RenderGraphPackageStatus RenderGraphPackage::State::DecodeStages(ByteReader& ino
         const bool isRayRole =
             (role >= static_cast<uint32>(format::StageRole::RayCompute) && role < format::LEGACY_STAGE_ROLE_COUNT) ||
             role == static_cast<uint32>(format::StageRole::PersistentRayCompute) ||
-            role == format::NATIVE_RAY_STAGE_ROLE || role == format::RECORD_READ_COMPUTE_STAGE_ROLE;
+            role == format::NATIVE_RAY_STAGE_ROLE || role == format::RECORD_READ_COMPUTE_STAGE_ROLE ||
+            isProgramCompute == true;
         const bool isVertex = isForwardRole == true
                                   ? (role == static_cast<uint32>(format::StageRole::ForwardVertex) ||
                                      role == static_cast<uint32>(format::StageRole::LightingVertex) ||
@@ -389,7 +455,7 @@ RenderGraphPackageStatus RenderGraphPackage::State::DecodeStages(ByteReader& ino
         const bool isCompute = role == static_cast<uint32>(format::StageRole::RayCompute) ||
                                role == static_cast<uint32>(format::StageRole::SceneRayCompute) ||
                                role == static_cast<uint32>(format::StageRole::PersistentRayCompute) ||
-                               role == format::RECORD_READ_COMPUTE_STAGE_ROLE ||
+                               role == format::RECORD_READ_COMPUTE_STAGE_ROLE || isProgramCompute == true ||
                                (role == format::NATIVE_RAY_STAGE_ROLE && HasExplicitNativeRayWorkgroup == true);
         StaticArray<uint32, format::RAY_WORKGROUP_DIMENSIONS> workgroup{};
         if (HasExplicitRayWorkgroup == true && isCompute == true)
@@ -1097,7 +1163,8 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     const uint32 magic = reader.ReadWord();
     const uint32 version = reader.ReadWord();
     if (magic != expectedMagic ||
-        (version != format::NAMED_UNIFORM_PACKAGE_VERSION && version != format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION &&
+        (version != format::PROGRAM_COMPUTE_PACKAGE_VERSION && version != format::NAMED_UNIFORM_PACKAGE_VERSION &&
+         version != format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION &&
          version != format::SAMPLED_TEXTURES_PACKAGE_VERSION &&
          version != format::SHADER_TEXTURE_ACCESS_PACKAGE_VERSION && version != format::RECORD_READER_PACKAGE_VERSION &&
          version != format::NATIVE_GRAPH_RECORD_PACKAGE_VERSION && version != format::IMAGE_LAUNCH_PACKAGE_VERSION &&
@@ -1131,6 +1198,7 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     candidate->IsRayPathCapture = expectedMagic == format::RAY_PATH_CAPTURE_PACKAGE_MAGIC;
     candidate->IsCaptureProfile = expectedMagic == format::CAPTURE_PROFILE_PACKAGE_MAGIC;
     candidate->CanHaveRecordReadCompute = version >= format::RECORD_READER_PACKAGE_VERSION;
+    candidate->CanHaveProgramCompute = version >= format::PROGRAM_COMPUTE_PACKAGE_VERSION;
     candidate->CanHaveDirectionalNearCascades = version >= format::DIRECTIONAL_NEAR_PACKAGE_VERSION;
     candidate->HasRelativeSizes = version >= format::VIEW_PACKAGE_VERSION;
     candidate->HasSceneData = version >= format::SCENE_PACKAGE_VERSION;
@@ -1519,6 +1587,15 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
             }
         }
     }
+    if (version >= format::PROGRAM_COMPUTE_PACKAGE_VERSION)
+    {
+        candidate->ProgramComputeMask = reader.ReadWord();
+        status = candidate->ValidateProgramComputes();
+        if (status != RenderGraphPackageStatus::Ready)
+        {
+            return status;
+        }
+    }
     if (reader.IsComplete() == false)
     {
         return RenderGraphPackageStatus::Malformed;
@@ -1705,8 +1782,42 @@ RenderGraphPrograms RenderGraphPackage::GetPrograms(const rhi::RasterShaderDescr
                          &result.DeferredProbeGBufferFragment,
                          &result.DeferredSurfaceChartGBufferFragment}};
     result.RecordReaderMask = state.RecordReaderMask;
+    result.ProgramComputeMask = state.ProgramComputeMask;
     for (usize role = 0; role < format::STAGE_ROLE_COUNT; ++role)
     {
+        if (role >= format::RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST)
+        {
+            // A per-program kernel replaces only the artifact of RayCompute or RecordReadCompute.
+            rhi::ShaderDescription& artifact =
+                result.ProgramComputeArtifacts[role - format::RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST];
+            const StaticArray<State::StageView, format::SHADER_TARGET_COUNT>& views = state.Stages[role];
+            artifact.Stage = rhi::ShaderStage::Compute;
+            const State::StageView& metal = views[static_cast<usize>(format::ShaderTarget::Metal)];
+            const State::StageView& spirv = views[static_cast<usize>(format::ShaderTarget::Spirv)];
+            const State::StageView& wgsl = views[static_cast<usize>(format::ShaderTarget::Wgsl)];
+            const State::StageView& dxil = views[static_cast<usize>(format::ShaderTarget::Dxil)];
+            if (metal.IsPresent == true)
+            {
+                artifact.Msl = metal.Text;
+                artifact.MslEntry = metal.Entry;
+            }
+            if (spirv.IsPresent == true)
+            {
+                artifact.Spirv = {spirv.Words.GetData(), spirv.Words.GetSize()};
+                artifact.SpirvEntry = spirv.Entry;
+            }
+            if (wgsl.IsPresent == true)
+            {
+                artifact.Wgsl = wgsl.Text;
+                artifact.WgslEntry = wgsl.Entry;
+            }
+            if (dxil.IsPresent == true)
+            {
+                artifact.Dxil = {dxil.Binary.data(), dxil.Binary.size()};
+                artifact.DxilEntry = dxil.Entry;
+            }
+            continue;
+        }
         const bool isRecordReader = role == format::RECORD_READ_COMPUTE_STAGE_ROLE;
         rhi::RasterShaderDescription& description =
             isRecordReader == true                      ? result.RecordReadCompute

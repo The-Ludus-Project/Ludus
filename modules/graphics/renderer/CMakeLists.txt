@@ -1470,6 +1470,35 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET rg2_ordered_ray_RUNTIME_PACKAGE PARENT_PATH ordered_ray_package_directory)
     target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
         LUDUS_RG3_ORDERED_RAY_DIRECTORY="${ordered_ray_package_directory}")
+    # The same fixture with scene_interface.kernel_linking "PerProgram", so the ordered-ray GPU test checks that one
+    # kernel per ray program renders the merged kernel's pixels.
+    set(ordered_ray_per_program_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/ordered_ray_per_program")
+    ludus_stage_render_graph_inputs("${ordered_ray_staged}" "${ordered_ray_per_program_staged}" main.lushader.json)
+    file(READ "${ordered_ray_staged}/main.lushader.json" ordered_ray_manifest)
+    string(JSON ordered_ray_technique_count LENGTH "${ordered_ray_manifest}" techniques)
+    math(EXPR ordered_ray_technique_last "${ordered_ray_technique_count} - 1")
+    set(has_ordered_ray_interface FALSE)
+    foreach(technique_index RANGE ${ordered_ray_technique_last})
+        string(JSON interface_type ERROR_VARIABLE interface_error
+            TYPE "${ordered_ray_manifest}" techniques ${technique_index} scene_interface)
+        if(interface_error STREQUAL "NOTFOUND" AND interface_type STREQUAL "OBJECT")
+            string(JSON ordered_ray_manifest SET "${ordered_ray_manifest}"
+                techniques ${technique_index} scene_interface kernel_linking "\"PerProgram\"")
+            set(has_ordered_ray_interface TRUE)
+        endif()
+    endforeach()
+    if(NOT has_ordered_ray_interface)
+        message(FATAL_ERROR "${ordered_ray_staged}/main.lushader.json declares no scene_interface.")
+    endif()
+    # Rewrite the staged manifest only when it changes, so reconfiguring does not rebuild the package.
+    file(WRITE "${ordered_ray_per_program_staged}.lushader.json" "${ordered_ray_manifest}\n")
+    file(COPY_FILE "${ordered_ray_per_program_staged}.lushader.json"
+        "${ordered_ray_per_program_staged}/main.lushader.json" ONLY_IF_DIFFERENT)
+    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_ordered_ray_per_program
+        MANIFEST "${ordered_ray_per_program_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_ordered_ray_per_program_RUNTIME_PACKAGE PARENT_PATH ordered_ray_per_program_package_directory)
+    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+        LUDUS_RG3_ORDERED_RAY_PER_PROGRAM_DIRECTORY="${ordered_ray_per_program_package_directory}")
     if(APPLE)
         set(mixed_invocation_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/mixed_invocation")
         ludus_stage_ray_invocation_fixture("${ordered_ray_staged}" "${mixed_invocation_staged}" Mixed)
