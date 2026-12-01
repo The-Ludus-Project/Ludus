@@ -8,6 +8,10 @@ android {
     namespace 'org.ludus.mobile'
     compileSdk gradle.mobilePins.platform.split('-').last().toInteger()
     buildToolsVersion gradle.mobilePins.buildTools
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
     defaultConfig {
         applicationId 'org.ludus.mobile.smoke'
         minSdk 29
@@ -20,6 +24,8 @@ android {
 }
 dependencies {
     implementation "androidx.games:games-activity:${gradle.mobilePins.gameActivity}"
+    // AppCompat pulls the merged stdlib and older split JDK jars through separate paths.
+    implementation platform("org.jetbrains.kotlin:kotlin-bom:${gradle.mobilePins.kotlinBom}")
     implementation "androidx.appcompat:appcompat:${gradle.mobilePins.appCompat}"
 }
 
