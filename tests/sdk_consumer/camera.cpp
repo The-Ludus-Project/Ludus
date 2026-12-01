@@ -5,9 +5,13 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/gameplay/camera/collision.hpp>
 #include <ludus/gameplay/camera/director.hpp>
 #include <ludus/gameplay/camera/evaluation.hpp>
+#include <ludus/gameplay/camera/physics/collision_world_queries.hpp>
 #include <ludus/graphics/renderer/views.hpp>
+#include <ludus/physics/collision/collision_world.h>
+#include <ludus/physics/collision/geometry_store.h>
 
 bool ExerciseInstalledCamera() noexcept
 {
@@ -275,4 +279,75 @@ bool ExerciseInstalledCameraDirector() noexcept
         }
     }
     return true;
+}
+
+/// C2 through installed targets: an orbit rig behind a PhysicsCollision wall shortens its boom by the near-plane
+/// guard, and an enclosed anchor reports NoValidPose without changing the publication.
+bool ExerciseInstalledCameraCollision() noexcept
+{
+    namespace collision = ludus::physics::collision;
+    using namespace ludus::gameplay::camera;
+    collision::GeometryStore store;
+    collision::CollisionWorld world;
+    collision::ShapeHandle wallShape;
+    collision::ColliderHandle wall;
+    // A slab whose near face is at z = 3, behind a subject at the origin.
+    if (store.TryInitialize({ .MaxShapes = 1 }) != collision::Status::Success ||
+        world.TryInitialize(store, { .MaxColliders = 1 }) != collision::Status::Success ||
+        store.TryAddPrimitive({ .Kind = collision::ConvexShapeKind::Box, .HalfExtentsMeters = {5, 5, 2} }, wallShape) !=
+            collision::Status::Success ||
+        world.TryCreateCollider({ .Shape = wallShape, .Pose = { .PositionWorld = {0, 0, 5} }, .Binding = 42 }, wall) !=
+            collision::Status::Success)
+    {
+        return false;
+    }
+    CameraDirector director;
+    const CameraRigRequest chase
+    {
+        .Definition =
+        {
+            .Recipe = CameraRecipe::Orbit,
+            .Lens = { .Projection = CameraProjection::PerspectiveInfinite, .VerticalFov = 1, .NearPlane = 0.1F },
+            .Orbit = { .PivotOffset = {0, 1.5F, 0}, .ArmLength = 6 },
+            .Collision = { .IsEnabled = true },
+        },
+        .BindingId = PLAYER_BINDING,
+    };
+    const CameraTargetSample targets[] = {{ .Position = {0, 0, 0}, .BindingId = PLAYER_BINDING }};
+    CameraSample sample;
+    CameraDirectorTrace trace;
+    collision::CollisionReadView view;
+    if (director.SetBaseRig(chase) != CameraStatus::Success ||
+        world.TryAcquireReadView(view) != collision::Status::Success)
+    {
+        return false;
+    }
+    const physics::CollisionWorldCameraQueries queries(view, {}, 1);
+    CameraFrameInput frame
+    {
+        .CurrentTick = 1,
+        .DeltaSeconds = 1.0 / 60.0,
+        .Targets = targets,
+        .CollisionQueriesOrNull = &queries,
+        .ViewportAspect = static_cast<float32>(DRAWABLE_WIDTH) / static_cast<float32>(DRAWABLE_HEIGHT),
+    };
+    if (director.TryUpdate(frame, sample, &trace) != CameraStatus::Success || trace.IsCollisionSolved == false ||
+        trace.Collision.IsBoomCompressed == false || trace.Collision.BlockerId != 42 ||
+        sample.Pose.Position.Z + trace.Collision.GuardRadius > 3.0)
+    {
+        return false;
+    }
+    view.Release();
+    // Move the slab over the subject: the anchor and the held eye are both inside, so nothing is published.
+    if (world.TrySetColliderPose(wall, { .PositionWorld = {0, 1.5, 1.5} }) != collision::Status::Success ||
+        world.TryAcquireReadView(view) != collision::Status::Success)
+    {
+        return false;
+    }
+    const CameraSample accepted = sample;
+    frame.CurrentTick = 2;
+    const bool isRejected = director.TryUpdate(frame, sample, &trace) == CameraStatus::NoValidPose;
+    view.Release();
+    return isRejected == true && sample == accepted && director.GetPublished() == accepted &&
+           store.TryRelease(wallShape) == collision::Status::Success;
 }

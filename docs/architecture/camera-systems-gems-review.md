@@ -343,3 +343,39 @@ blends and supported native/browser conditions. Reuse recorded-query replay for
 camera comparisons and separately test real query/backend integration. Improve
 one demonstrated limitation at a time; broader planners and worker/GPU scoring
 remain subject to the architecture's extension policy and measurements.
+
+#### C2 baseline: moving blocker during corner recovery
+
+Recorded December 1, 2026 for issue #1184 as the C2 comparison baseline.
+
+1. **Sources.** Hamazaki et al., *Collision-Free Chase-Camera Movement in a 3D
+   Virtual Environment*, I3D 2009 poster
+   ([PDF](https://web.cs.wpi.edu/~gogo/papers/Hamazaki_ChaseCamera_i3d_2009.pdf)),
+   motivates a chase camera rounding a corner past a moving obstacle; their planner
+   is not adopted. Menzel, Bagschik and Maurer, *Scenarios for Development, Test and
+   Validation of Automated Vehicles*, 2018 ([arXiv](https://arxiv.org/abs/1801.08598)),
+   supplies the scenario-to-parameter-range progression used for the arrival
+   variants. Both were screened for these fixture designs only.
+2. **Question.** Is bounded local recovery (boom sweep, movement sweep, endpoint
+   overlap, three candidates and a held pose) sufficient on a corner route with a
+   moving blocker, or does the route warrant planned recovery?
+3. **Baseline.** The `Chase camera rounds a corner past static and moving blockers`
+   case in `modules/gameplay/camera/physics/tests/collision_world_route_tests.cpp`:
+   60 Hz fixed ticks, orbit arm 4 m with a 0.5 m shoulder, pitch -0.2 rad, 1.2 rad
+   vertical field of view, 16:9, default collision parameters with a 1 m minimum
+   boom and both alternate candidates. Thin corridor walls turn left at tick 90.
+4. **Reproduction.** Run that case with `-s` to print the measurements. Blocker
+   start times come from fixture geometry alone, so boom entry falls at ticks 89,
+   90 and 91.
+5. **Results.** The table under
+   [C2 runtime and usage](camera-systems.md#c2-runtime-and-usage): no failed tick or
+   candidate switch, view regained within 5 ticks of the blocker clearing, and two
+   to four collision cuts (largest single-tick change 1.77 m) while the moving post
+   sweeps over the retained eye. Fewer cuts with a later arrival point to a
+   boundary-dependent cut count rather than an exhausted recovery budget.
+6. **Decision.** Keep bounded local recovery for C2: it never stalled at the
+   corner, so the two-segment probe from Christie and Olivier's survey (EG 2006
+   STAR) is not triggered by this evidence. Deferred: reducing cuts by sliding or a
+   bounded detour when a blocker covers the retained eye, and the optional
+   visibility comparisons (Halper, Helbing and Strothotte, EG 2001; Christie and
+   Olivier, SIGGRAPH Asia 2009 course), which need the C5 target-visibility stage.

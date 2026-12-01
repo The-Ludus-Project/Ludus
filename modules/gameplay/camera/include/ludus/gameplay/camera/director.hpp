@@ -6,6 +6,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
+#include <ludus/gameplay/camera/collision.hpp>
 #include <ludus/gameplay/camera/control.hpp>
 #include <ludus/gameplay/camera/evaluation.hpp>
 
@@ -95,6 +96,8 @@ enum class CameraCutReason : foundation::uint8
     TargetDiscontinuity,
     /// The previous update failed; the history is re-primed instead of treating the gap as continuous.
     Recovery,
+    /// Collision moved the eye without a validated path from the last safe eye (CameraCollisionResult::IsCut).
+    CollisionCorrection,
 };
 
 /// Fixed director configuration.
@@ -126,6 +129,12 @@ struct CameraFrameInput final
     CameraControlView Control{};
     /// Interpolated targets with unique binding identities, borrowed for this call.
     foundation::BorrowedView<const CameraTargetSample> Targets{nullptr, 0};
+    /// Scene queries over this presentation's collision snapshot, borrowed for this call. Required when the
+    /// selected rig enables collision; ignored otherwise.
+    const CameraCollisionQueries* CollisionQueriesOrNull = nullptr;
+    /// Width / height of the widest drawable this output presents; finite positive when the selected rig enables
+    /// collision, where it sizes the near-plane guard.
+    foundation::float32 ViewportAspect = 0.0F;
 };
 
 /// Copied checkpoint of one director update.
@@ -151,6 +160,10 @@ struct CameraDirectorTrace final
     foundation::float64 DiscardedDeltaSeconds = 0.0;
     /// Checkpoint of the incoming (selected) rig.
     CameraTrace Incoming{};
+    /// True when the selected rig enabled collision and Collision holds its solve.
+    bool IsCollisionSolved = false;
+    /// Collision checkpoint; meaningful only when IsCollisionSolved.
+    CameraCollisionResult Collision{};
     /// Outgoing endpoint sample; meaningful only when IsBlending.
     CameraSample Outgoing{};
     /// Complete accepted publication.
@@ -169,9 +182,13 @@ struct CameraDirectorTrace final
 /// projection kind or clip planes cannot blend and cuts. Cuts re-prime histories and increment the published
 /// DiscontinuityRevision (the director owns it; game resets enter through WorldRevision).
 ///
+/// When the selected rig enables collision, the blended pose is constrained by TrySolveCameraCollision with the
+/// blended pivot as the boom anchor, and the constrained pose is what is published, captured by an interrupted
+/// blend and used as the last safe eye. A collision cut increments the revision with
+/// CameraCutReason::CollisionCorrection; every other cut re-primes the collision history.
+///
 /// Updates are transactional: a failure publishes nothing and keeps requests pending, and the next accepted
-/// update cuts with CameraCutReason::Recovery. C1 has no collision or effects: the published sample is the
-/// pre-effects base later phases constrain.
+/// update cuts with CameraCutReason::Recovery. The published sample is the pre-effects base.
 ///
 /// Fixed storage, no allocation, no locks; one owner thread. Request calls take effect at the next update.
 class CameraDirector final
@@ -222,8 +239,10 @@ public:
     /// @param input Timing, control and borrowed targets of this presentation.
     /// @param outSample Replaced only on Success.
     /// @param traceOrNull Optional checkpoint, replaced only on Success.
-    /// @return InvalidInput (malformed input, invalid targets), NoSelection, MissingTarget (the selected rig's
-    /// binding is absent) or OutOfRange. Every failure preserves outputs, requests and history.
+    /// @return InvalidInput (malformed input, invalid targets, or a collision rig without a positive viewport
+    /// aspect), NoSelection, MissingTarget (the selected rig's binding is absent), OutOfRange, QueryUnavailable
+    /// (a collision rig without queries, or a failed query) or NoValidPose (collision found no safe eye). Every
+    /// failure preserves outputs, requests and history.
     /// @note An outgoing endpoint whose target is lost freezes at its last sample instead of failing.
     [[nodiscard]] CameraStatus TryUpdate(const CameraFrameInput& input,
                                          CameraSample& outSample,
@@ -308,6 +327,8 @@ private:
         bool HasRevealTransition = false;
         /// Transition for a rig revealed by a release.
         CameraTransition RevealTransition{};
+        /// Collision history of the published base; unprimed while the selected rig has collision disabled.
+        CameraCollisionState Collision{};
     };
 
     /// Private result of request selection.
