@@ -95,6 +95,12 @@ constexpr foundation::int64 UNRECORDED_SCENE_FORMAT_VERSION = format::VERSION_4;
                                     .arg(FormatMebibytes(bytes),
                                          FormatMebibytes(static_cast<foundation::int64>(limits.BundleBytes))),
                           FormatCount(cooked, QStringLiteral("dropped_placements"))));
+    const foundation::int64 materialTexturePayloadBytes =
+        cooked.value(QStringLiteral("material_texture_payload_bytes")).toInteger(-1);
+    if (isDryRun == false && materialTexturePayloadBytes >= 0)
+    {
+        lines.append(QStringLiteral("Cooked material texture payload: %1 bytes").arg(materialTexturePayloadBytes));
+    }
     QStringList fallbacks;
     for (const QJsonValue value : report.value(QStringLiteral("diagnostics")).toArray())
     {
