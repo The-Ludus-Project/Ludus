@@ -51,7 +51,7 @@ bool ContainsWord(std::string_view words, std::string_view value) noexcept
     return false;
 }
 
-DescriptorReadResult CheckObject(JsonValue object, std::string_view field, std::string_view keys) noexcept
+DescriptorReadResult CheckObject(std::string_view field, JsonValue object, std::string_view keys) noexcept
 {
     if (object.Object() == false)
     {
@@ -136,7 +136,7 @@ bool IsValidToken(std::string_view text, TokenKind kind) noexcept
     return text.empty() == false;
 }
 
-bool IsValidTokenList(JsonValue list, usize maxCount, usize maxBytes, TokenKind kind) noexcept
+bool IsValidTokenList(JsonValue list, usize maxCount, TokenKind kind, usize maxBytes) noexcept
 {
     if (list.Valid() == false)
     {
@@ -167,7 +167,7 @@ bool IsValidTokenList(JsonValue list, usize maxCount, usize maxBytes, TokenKind 
 
 DescriptorReadResult ReadRun(JsonValue run, ProjectDescriptorFields& outFields) noexcept
 {
-    const DescriptorReadResult shape = CheckObject(run, "run", "cwd args");
+    const DescriptorReadResult shape = CheckObject("run", run, "cwd args");
     if (shape.Status != DescriptorReadStatus::Ok)
     {
         return shape;
@@ -201,7 +201,7 @@ DescriptorReadResult ReadRequirements(JsonValue root, ProjectDescriptorFields& i
     const JsonValue engine = root.Get("engine");
     if (inoutFields.IsCmake == true)
     {
-        const DescriptorReadResult shape = CheckObject(engine, "engine", "version components features");
+        const DescriptorReadResult shape = CheckObject("engine", engine, "version components features");
         if (shape.Status != DescriptorReadStatus::Ok)
         {
             return shape;
@@ -215,8 +215,8 @@ DescriptorReadResult ReadRequirements(JsonValue root, ProjectDescriptorFields& i
         inoutFields.Features = engine.Get("features");
         if (IsValidTokenList(inoutFields.Components,
                              limits::MAX_COMPONENT_COUNT,
-                             limits::MAX_COMPONENT_BYTES,
-                             TokenKind::Component) == false)
+                             TokenKind::Component,
+                             limits::MAX_COMPONENT_BYTES) == false)
         {
             return ReportInvalid(
                 "engine.components",
@@ -225,8 +225,8 @@ DescriptorReadResult ReadRequirements(JsonValue root, ProjectDescriptorFields& i
         }
         if (IsValidTokenList(inoutFields.Features,
                              limits::MAX_FEATURE_COUNT,
-                             limits::MAX_FEATURE_BYTES,
-                             TokenKind::Feature) == false)
+                             TokenKind::Feature,
+                             limits::MAX_FEATURE_BYTES) == false)
         {
             return ReportInvalid("engine.features", "Use at most 64 distinct feature tokens, each within 128 bytes.");
         }
@@ -241,7 +241,7 @@ DescriptorReadResult ReadRequirements(JsonValue root, ProjectDescriptorFields& i
     {
         return {};
     }
-    const DescriptorReadResult shape = CheckObject(projectTemplate, "template", "id version");
+    const DescriptorReadResult shape = CheckObject("template", projectTemplate, "id version");
     if (shape.Status != DescriptorReadStatus::Ok)
     {
         return shape;
@@ -278,8 +278,8 @@ DescriptorReadResult ReadProject(JsonValue root, ProjectDescriptorFields& outFie
     }
     outFields.Version = static_cast<foundation::uint32>(version);
     const DescriptorReadResult shape =
-        CheckObject(root,
-                    "project",
+        CheckObject("project",
+                    root,
                     version == 1 ? "version name provider source_dir preset target run"
                                  : "version name provider source_dir preset target run engine template");
     if (shape.Status != DescriptorReadStatus::Ok)
