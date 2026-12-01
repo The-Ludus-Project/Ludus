@@ -107,6 +107,8 @@ struct PreviewObject final
     foundation::math::Vector4 Tint{1, 1, 1, 1};
     /// Authored renderable coverage and per-draw uniform values; Opaque without values when not authored.
     WorldCoverage Coverage;
+    /// This authored object uses the Aperture component's opaque Lambertian screen material.
+    bool IsGeneratedAperture = false;
 };
 struct PreviewCamera final
 {

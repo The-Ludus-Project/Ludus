@@ -3887,7 +3887,8 @@ its column gives the reason. World changes clear the measurement.
 Use up to 256 nondegenerate triangles with opaque **Diffuse** materials of
 constant base colour, one- or two-sided emissive meshes and a black environment.
 Uniform base-colour textures, including the white swatches created by scene
-import, are measured automatically. If validation stops on a material,
+import, are measured automatically. An [Aperture](#apertures) uses its
+component's opaque Diffuse screen material automatically. If validation stops on a material,
 **Open Material** selects the affected object and opens its Material properties.
 For eligible metallic-roughness materials, **Make Diffuse…** previews the
 base colour and affected World slots before applying an undoable change.

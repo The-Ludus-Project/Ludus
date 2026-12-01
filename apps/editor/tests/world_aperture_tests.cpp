@@ -6,6 +6,16 @@
 #include "internal/world_document.h"
 #include "internal/world_workspace.h"
 
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && !defined(Q_OS_WIN)
+#    include "internal/reference_capture_window.h"
+#    include "internal/world_power_budget.h"
+#    include <QLabel>
+#    include <QPushButton>
+#    include <QTabWidget>
+#    include <catch2/catch_approx.hpp>
+#    include <ludus/graphics/rhi/raster.h>
+#endif
+
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/transform.hpp>
 
@@ -89,6 +99,29 @@ QJsonObject GetAperture(const WorldDocument& world, const QString& key)
 {
     return world.Entity(key).value(QStringLiteral("components")).toObject().value(GetApertureComponentId()).toObject();
 }
+
+LevelWorkspace& ImportSingleSlitWorld(WorldWorkspace& inoutWorkspace, const QString& root)
+{
+    const QString sourceDirectory = QDir(root).filePath(QStringLiteral("source"));
+    REQUIRE(QDir().mkpath(sourceDirectory) == true);
+    const QString source = QDir(sourceDirectory).filePath(QStringLiteral("single-slit.luscene.json"));
+    QFile file(source);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    const QByteArray bytes = ReadSingleSlit();
+    REQUIRE(file.write(bytes) == bytes.size());
+    file.close();
+
+    inoutWorkspace.SetProject(root, 1);
+    REQUIRE(inoutWorkspace.Create(QDir(root).filePath(QStringLiteral("slit.world.json"))) == true);
+    LevelWorkspace* levelOrNull = inoutWorkspace.findChild<LevelWorkspace*>();
+    REQUIRE(levelOrNull != nullptr);
+    QSignalSpy finished(levelOrNull, &LevelWorkspace::OperationFinished);
+    REQUIRE(inoutWorkspace.ImportScene(source) == true);
+    REQUIRE(finished.wait(SCENE_TIMEOUT_MILLISECONDS) == true);
+    INFO(levelOrNull->StatusText().toStdString());
+    REQUIRE(finished.last().first().toBool() == true);
+    return *levelOrNull;
+}
 } // namespace
 
 TEST_CASE("Aperture Slit creates a parameterized screen that extraction regenerates", "[editor][world][aperture]")
@@ -107,6 +140,7 @@ TEST_CASE("Aperture Slit creates a parameterized screen that extraction regenera
     RenderScene scene;
     REQUIRE(RenderScene::Load(root.path(), world, scene, error, false) == true);
     REQUIRE(scene.Objects.size() == 1);
+    CHECK(scene.Objects[0].IsGeneratedAperture == true);
     // Beside, above and below the slit: four quads of two triangles.
     const PreviewMesh& mesh = scene.Meshes[scene.Objects[0].Mesh];
     CHECK(mesh.Positions.size() == 16);
@@ -253,28 +287,11 @@ TEST_CASE("Importing the single slit makes its opening editable in the World", "
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
     const QString root = QFileInfo(directory.path()).canonicalFilePath();
-    const QString sourceDirectory = QDir(root).filePath(QStringLiteral("source"));
-    REQUIRE(QDir().mkpath(sourceDirectory) == true);
-    const QString source = QDir(sourceDirectory).filePath(QStringLiteral("single-slit.luscene.json"));
-    {
-        QFile file(source);
-        REQUIRE(file.open(QIODevice::WriteOnly) == true);
-        const QByteArray bytes = ReadSingleSlit();
-        REQUIRE(file.write(bytes) == bytes.size());
-    }
     ToolingPaths tooling;
     tooling.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
     // The import mints one UUID per cooked object, so it needs real entropy rather than the fixed fixture.
     WorldWorkspace workspace(tooling, nullptr);
-    workspace.SetProject(root, 1);
-    REQUIRE(workspace.Create(QDir(root).filePath(QStringLiteral("slit.world.json"))) == true);
-    LevelWorkspace* levelOrNull = workspace.findChild<LevelWorkspace*>();
-    REQUIRE(levelOrNull != nullptr);
-    QSignalSpy finished(levelOrNull, &LevelWorkspace::OperationFinished);
-    REQUIRE(workspace.ImportScene(source) == true);
-    REQUIRE(finished.wait(SCENE_TIMEOUT_MILLISECONDS) == true);
-    INFO(levelOrNull->StatusText().toStdString());
-    REQUIRE(finished.last().first().toBool() == true);
+    LevelWorkspace& level = ImportSingleSlitWorld(workspace, root);
 
     // The wall and light are cooked; the screen is an aperture entity, not cooked geometry.
     QString key;
@@ -288,12 +305,17 @@ TEST_CASE("Importing the single slit makes its opening editable in the World", "
     }
     REQUIRE(key.isEmpty() == false);
     CHECK(workspace.Document().Entity(key).contains(QStringLiteral("scene")) == false);
-    const auto getHalfOpening = [&levelOrNull, &key]() {
-        const RenderScene& scene = levelOrNull->PreviewScene();
+    const auto getHalfOpening = [&level, &key]() {
+        const RenderScene& scene = level.PreviewScene();
         for (const PreviewObject& object : scene.Objects)
         {
             if (object.Id == key)
             {
+                REQUIRE(object.Surface >= 0);
+                const PreviewSurface& surface = scene.Surfaces[object.Surface];
+                CHECK(surface.Scattering.Model == content::scene_format::MaterialModel::Diffuse);
+                CHECK(surface.IsAlphaMasked == false);
+                CHECK(surface.FlatTint == math::Vector4{0, 0, 0, 1});
                 const resources::SceneMesh& mesh = scene.Definition->Meshes[static_cast<usize>(object.Mesh)];
                 float32 halfOpening = 1e9F;
                 for (const math::Vector3& position : mesh.Positions)
@@ -309,7 +331,7 @@ TEST_CASE("Importing the single slit makes its opening editable in the World", "
     CHECK(getHalfOpening() == 0.025F);
 
     // Widen the opening in Properties and apply it: the composed scene presents the new screen.
-    WaitForSettledScene(workspace, *levelOrNull);
+    WaitForSettledScene(workspace, level);
     REQUIRE(workspace.SelectEntity(key) == true);
     QLineEdit* openingOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldField:aperture/opening"));
     REQUIRE(openingOrNull != nullptr);
@@ -328,7 +350,7 @@ TEST_CASE("Importing the single slit makes its opening editable in the World", "
     }
     CHECK(getHalfOpening() == 0.05F);
     // Undo restores the applied opening and its screen.
-    WaitForSettledScene(workspace, *levelOrNull);
+    WaitForSettledScene(workspace, level);
     workspace.Undo();
     CHECK(GetAperture(workspace.Document(), key).value(QStringLiteral("opening")).toDouble() == 0.05);
     timer.restart();
@@ -337,7 +359,104 @@ TEST_CASE("Importing the single slit makes its opening editable in the World", "
         QTest::qWait(10);
     }
     CHECK(getHalfOpening() == 0.025F);
-    WaitForSettledScene(workspace, *levelOrNull);
+    WaitForSettledScene(workspace, level);
     workspace.StopPreview();
 }
+
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && !defined(Q_OS_WIN)
+TEST_CASE("World power measures the imported single slit with both reference tracers",
+          "[editor][world-power][aperture][gpu][reference-compute]")
+{
+    using foundation::float64;
+    graphics::rhi::Shutdown();
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    ToolingPaths tooling;
+    tooling.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    WorldWorkspace workspace(tooling, nullptr);
+    LevelWorkspace& imported = ImportSingleSlitWorld(workspace, root);
+    WorldDocument world = workspace.Document();
+    QString emitterMaterial;
+    const RenderScene& importedScene = imported.PreviewScene();
+    for (const PreviewObject& object : importedScene.Objects)
+    {
+        if (object.Surface >= 0 && importedScene.Surfaces[object.Surface].Emission != math::Vector3{})
+        {
+            emitterMaterial = world.GetMaterialResourceId(world.ScenePlacement(world.Entity(object.Id)));
+        }
+    }
+    REQUIRE(emitterMaterial.isEmpty() == false);
+    // Reproduce a saved single-slit World whose importer-generated light slot was made Diffuse in Properties.
+    QString error;
+    REQUIRE(world.DefineSceneMaterial(emitterMaterial,
+                                      {{QStringLiteral("model"), QStringLiteral("diffuse")},
+                                       {QStringLiteral("base_color"), QJsonArray{1, 1, 1}}},
+                                      error) == true);
+    LevelWorkspace assembled(tooling);
+    assembled.SetProject(root, 1);
+    assembled.SetWorldSnapshot(world);
+    QSignalSpy finished(&assembled, &LevelWorkspace::OperationFinished);
+    REQUIRE(assembled.Assemble(world.SceneLevel()) == true);
+    REQUIRE(finished.wait(SCENE_TIMEOUT_MILLISECONDS) == true);
+    INFO(assembled.StatusText().toStdString());
+    REQUIRE(finished.last().first().toBool() == true);
+    const RenderScene& scene = assembled.PreviewScene();
+    WorldPowerProbes probes;
+    error = BuildWorldPowerProbes(scene, 1, probes);
+    INFO(error.toStdString());
+    REQUIRE(error.isEmpty() == true);
+    // The one-sided 3 cm square emits 10,000 radiance per channel.
+    CHECK(probes.Emitted.X == Catch::Approx(9 * math::kPi));
+
+    RenderPreview preview;
+    REQUIRE(preview.SetScene(scene) == true);
+    preview.Resize(24, 24);
+    REQUIRE(preview.Start() == true);
+    if (preview.AdmitOffscreenDevice() == false)
+    {
+        SKIP("no offscreen viewport GPU adapter");
+    }
+    ReferenceCaptureWindow window(&preview);
+    QTabWidget* tabsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
+    REQUIRE(tabsOrNull != nullptr);
+    QWidget* tabOrNull = tabsOrNull->findChild<QWidget*>(QStringLiteral("worldPowerBudgetTab"));
+    REQUIRE(tabOrNull != nullptr);
+    tabsOrNull->setCurrentWidget(tabOrNull);
+    QPushButton* measureOrNull = tabOrNull->findChild<QPushButton*>(QStringLiteral("measureWorldPower"));
+    REQUIRE(measureOrNull != nullptr);
+    REQUIRE(measureOrNull->isEnabled() == true);
+    measureOrNull->click();
+    constexpr foundation::int64 MILLISECONDS_PER_SECOND = 1000;
+    constexpr foundation::int64 CAPTURE_TIMEOUT_MILLISECONDS =
+        LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS * MILLISECONDS_PER_SECOND;
+    REQUIRE(QTest::qWaitFor([measureOrNull]() { return measureOrNull->isEnabled(); }, CAPTURE_TIMEOUT_MILLISECONDS));
+    const auto readLabel = [tabOrNull](const QString& name) {
+        const QLabel* labelOrNull = tabOrNull->findChild<QLabel*>(name);
+        REQUIRE(labelOrNull != nullptr);
+        return labelOrNull->text();
+    };
+    const QString cpuStatus = readLabel(QStringLiteral("cpuWorldPowerStatus"));
+    const QString gpuStatus = readLabel(QStringLiteral("gpuWorldPowerStatus"));
+    INFO(readLabel(QStringLiteral("worldPowerStatus")).toStdString());
+    INFO(cpuStatus.toStdString());
+    INFO(gpuStatus.toStdString());
+    REQUIRE(cpuStatus.startsWith(QStringLiteral("Complete")) == true);
+    REQUIRE(gpuStatus.startsWith(QStringLiteral("Complete")) == true);
+    const auto readFlux = [&readLabel](const QString& name) {
+        bool hasValue = false;
+        const float64 flux = readLabel(name).section(QLatin1Char(' '), 0, 0).toDouble(&hasValue);
+        CHECK(hasValue == true);
+        return flux;
+    };
+    // Matched rays and source flux allow a numerical parity check independent of estimator variance.
+    const float64 fluxTolerance = probes.Emitted.X * 0.005;
+    CHECK(readFlux(QStringLiteral("gpuWorldPowerAbsorbed")) ==
+          Catch::Approx(readFlux(QStringLiteral("cpuWorldPowerAbsorbed"))).margin(fluxTolerance));
+    CHECK(readFlux(QStringLiteral("gpuWorldPowerEscaped")) ==
+          Catch::Approx(readFlux(QStringLiteral("cpuWorldPowerEscaped"))).margin(fluxTolerance));
+    preview.Stop();
+    workspace.StopPreview();
+}
+#endif
 } // namespace ludus::editor
