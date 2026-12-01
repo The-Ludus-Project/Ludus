@@ -43,7 +43,7 @@ using Status = rhi::RasterStatus;
 constexpr logging::LogCategory SEQUENCE_CAPTURE_LOG{"SequenceCapture"};
 
 /// Process exit codes, documented in the sequencer guide.
-enum class ExitCode : int32
+enum class ExitCode : uint8
 {
     Complete = 0,
     Usage = 1,

@@ -34,7 +34,7 @@ struct SequenceFrameImage final
 {
     /// Top-to-bottom rows of tone-mapped, sRGB-encoded RGBA8 pixels; at least
     /// RowPitch * (Height - 1) + Width * SEQUENCE_CAPTURE_PIXEL_BYTES bytes.
-    foundation::BorrowedView<const foundation::uint8> Pixels{};
+    foundation::BorrowedView<const foundation::uint8> Pixels;
     /// Bytes between rows, at least Width * SEQUENCE_CAPTURE_PIXEL_BYTES.
     foundation::usize RowPitch = 0;
     /// Width in pixels; must equal the plan's width.

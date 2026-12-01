@@ -50,6 +50,7 @@ public:
     usize AbandonCount = 0;
     bool WasBegunWhileBusy = false;
 
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the SequenceFrameRenderer interface's width, height.
     SequenceCaptureStatus Begin(const SequenceCaptureFrame& frame, uint32 width, uint32 height) noexcept override
     {
         WasBegunWhileBusy = WasBegunWhileBusy == true || mIsBusy == true;
@@ -153,6 +154,7 @@ std::string ReadText(const std::string& path)
 }
 
 /// Read pixels back out of the stored-block PNG layout the runner writes.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): width then height, as in every image API here.
 foundation::Array<uint8> DecodeImage(const std::string& path, uint32 width, uint32 height)
 {
     const std::string bytes = ReadText(path);
@@ -474,23 +476,24 @@ TEST_CASE("The PNG encoder writes checksummed chunks around stored rows", "[sequ
     const std::string path = directory.Join("image.png");
     REQUIRE(test_support::WriteFile(path, {encoded.GetData(), encoded.GetSize()}) == true);
     const foundation::Array<uint8> decoded = DecodeImage(path, IMAGE_WIDTH, IMAGE_HEIGHT);
-    const foundation::StaticArray<uint8, IMAGE_WIDTH * IMAGE_HEIGHT * SEQUENCE_CAPTURE_PIXEL_BYTES> expected{
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7,
-        8,
-        9,
-        10,
-        11,
-        12,
-        13,
-        14,
-        15,
-        16,
+    const foundation::StaticArray<uint8, static_cast<usize>(IMAGE_WIDTH) * IMAGE_HEIGHT * SEQUENCE_CAPTURE_PIXEL_BYTES>
+        expected{
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
     };
     REQUIRE(decoded.GetSize() == expected.GetSize());
     for (usize index = 0; index < expected.GetSize(); ++index)

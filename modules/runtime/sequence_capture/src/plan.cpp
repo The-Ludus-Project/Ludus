@@ -50,7 +50,7 @@ sequencer::SequenceFrameSchedule GetSchedule(const SequenceCapturePlan& plan) no
 
 /// Whether ordinal's time lies at or after the exclusive playback end. Ordinals whose time
 /// is not representable lie beyond every representable end.
-bool IsAtOrAfterEnd(const sequencer::SequenceFrameSchedule& schedule, uint64 ordinal, uint64 endTick) noexcept
+bool IsAtOrAfterEnd(uint64 ordinal, const sequencer::SequenceFrameSchedule& schedule, uint64 endTick) noexcept
 {
     sequencer::SequenceTime time;
     if (sequencer::TryGetSequenceFrameTime(schedule, ordinal, time) != sequencer::SequenceStatus::Success)
@@ -67,7 +67,7 @@ uint64 CountPlaybackFrames(const sequencer::SequenceFrameSchedule& schedule, uin
 {
     uint64 below = 0;
     uint64 above = 1;
-    while (IsAtOrAfterEnd(schedule, above, endTick) == false)
+    while (IsAtOrAfterEnd(above, schedule, endTick) == false)
     {
         below = above;
         if (foundation::TryMultiply(above, uint64{2}, above) == false)
@@ -78,7 +78,7 @@ uint64 CountPlaybackFrames(const sequencer::SequenceFrameSchedule& schedule, uin
     while (above - below > 1)
     {
         const uint64 middle = below + (above - below) / 2;
-        if (IsAtOrAfterEnd(schedule, middle, endTick) == true)
+        if (IsAtOrAfterEnd(middle, schedule, endTick) == true)
         {
             above = middle;
         }
