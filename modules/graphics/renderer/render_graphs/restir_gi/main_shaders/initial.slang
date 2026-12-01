@@ -23,6 +23,6 @@ float3 GenerateInitialSample(SceneContext scene, RayLaunch launch, inout RayQuer
     }
     record.HasFailed = queries.HasFailed;
     record.FailureReason = queries.FailureReason;
-    StoreSampleRecord(GetPixelIndex(launch), record);
+    StoreSampleRecord(GetRayLaunchPixelIndex(launch), record);
     return float3(0);
 }

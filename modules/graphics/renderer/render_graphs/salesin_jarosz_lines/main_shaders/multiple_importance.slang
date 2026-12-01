@@ -17,14 +17,9 @@
 // density n_i p_i. All densities must use one measure: the shade passes use solid angle at the
 // receiver, or the discrete selection probability for a delta light. POINT_LINE_MIS_HEURISTIC and
 // POINT_LINE_MIS_POWER_EXPONENT are Graph settings (main.lushader.json); the builder declares them before this
-// source and validates their ranges.
-
-/// The POINT_LINE_MIS_HEURISTIC Graph setting's values.
-enum MisHeuristic : uint
-{
-    Balance = 0, ///< w_i = p_i / sum_k p_k.
-    Power = 1,   ///< w_i = p_i^beta / sum_k p_k^beta with beta = POINT_LINE_MIS_POWER_EXPONENT.
-};
+// source and validates their ranges. POINT_LINE_MIS_HEURISTIC takes FoundationMath's MultipleImportanceHeuristic
+// values (0 balance, 1 power), and the engine's ComputeMultipleImportanceWeight (multiple_importance.slang, included
+// with the scene interface) computes both.
 
 /// Weight of the strategy that drew a sample against the two other strategies that could have drawn
 /// it. A nonfinite or nonpositive sampled density returns 0. A zero other density drops that strategy:
@@ -35,23 +30,8 @@ enum MisHeuristic : uint
 /// strategies' weighted estimates is unbiased; with r == 0 the first two weights sum to one.
 float ComputeMisWeight(float sampledDensity, float otherDensity0, float otherDensity1)
 {
-    if (isfinite(sampledDensity) == false || sampledDensity <= 0)
-        return 0;
-    if (isfinite(otherDensity0) == false || isfinite(otherDensity1) == false)
-        return 0;
-    float other0Density = max(otherDensity0, 0);
-    float other1Density = max(otherDensity1, 0);
-    // Scale every density by the largest, so powers neither overflow nor flush every term to zero.
-    float largestDensity = max(sampledDensity, max(other0Density, other1Density));
-    float sampled = sampledDensity / largestDensity;
-    float other0 = other0Density / largestDensity;
-    float other1 = other1Density / largestDensity;
-    if (MisHeuristic(POINT_LINE_MIS_HEURISTIC) == MisHeuristic::Power)
-    {
-        // A dropped strategy stays dropped without pow(0, beta), which fast math need not keep exact.
-        sampled = pow(sampled, POINT_LINE_MIS_POWER_EXPONENT);
-        other0 = other0 > 0 ? pow(other0, POINT_LINE_MIS_POWER_EXPONENT) : 0;
-        other1 = other1 > 0 ? pow(other1, POINT_LINE_MIS_POWER_EXPONENT) : 0;
-    }
-    return sampled / (sampled + other0 + other1);
+    MultipleImportanceRule rule = MakeMultipleImportanceRule(MultipleImportanceHeuristic(POINT_LINE_MIS_HEURISTIC),
+                                                             POINT_LINE_MIS_POWER_EXPONENT,
+                                                             0);
+    return ComputeMultipleImportanceWeight(rule, sampledDensity, otherDensity0, otherDensity1);
 }
