@@ -32,6 +32,14 @@ if(LUDUS_BUILD_TESTS)
     ludus_enable_test_exceptions(ludus_animation_tests)
     add_test(NAME ludus_animation_tests COMMAND ludus_animation_tests)
     set_tests_properties(ludus_animation_tests PROPERTIES LABELS "unit;animation")
+    # A2 qualification: per-clip size, cook and decode time and reconstructed motion error.
+    add_executable(ludus_animation_codec_qualification_tests tests/codec_qualification_tests.cpp)
+    target_link_libraries(ludus_animation_codec_qualification_tests PRIVATE Ludus::Animation Ludus::AnimationCook
+        Ludus::FoundationTime Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_animation_codec_qualification_tests)
+    ludus_enable_test_exceptions(ludus_animation_codec_qualification_tests)
+    add_test(NAME ludus_animation_codec_qualification_tests COMMAND ludus_animation_codec_qualification_tests)
+    set_tests_properties(ludus_animation_codec_qualification_tests PROPERTIES LABELS "unit;animation;qualification")
 endif()
 # Replaces global operator new to fail chosen allocations; sanitizer runtimes
 # replace it too, so sanitizer builds rely on the ordinary suite.

@@ -51,6 +51,7 @@ bool ExerciseInstalledCamera() noexcept;
 bool ExerciseInstalledCameraDirector() noexcept;
 bool ExerciseInstalledSequencer() noexcept;
 bool ExerciseInstalledAnimation() noexcept;
+bool ExerciseInstalledAnimationCodec() noexcept;
 bool ExerciseInstalledDenoiser() noexcept;
 
 static_assert(ludus::foundation::kTarget.PointerBits == sizeof(void*) * 8);
@@ -271,6 +272,10 @@ int main()
     if (ExerciseInstalledAnimation() == false)
     {
         return 107;
+    }
+    if (ExerciseInstalledAnimationCodec() == false)
+    {
+        return 111;
     }
     if (ExerciseInstalledDenoiser() == false)
     {

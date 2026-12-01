@@ -168,7 +168,9 @@ inline foundation::Array<float64> GetReversalTimes()
 {
     foundation::Array<float64> times;
     // Peaks of the triangle wave occur where its phase fraction is 0 or 0.5.
-    for (int64 half = -1; half < 2 * static_cast<int64>(CODEC_CLIP_DURATION_SECONDS * SLOW_FREQUENCY_HERTZ) + 2; ++half)
+    for (foundation::int64 half = -1;
+         half < 2 * static_cast<foundation::int64>(CODEC_CLIP_DURATION_SECONDS * SLOW_FREQUENCY_HERTZ) + 2;
+         ++half)
     {
         const float64 time = (0.5 * static_cast<float64>(half) - 0.25) / SLOW_FREQUENCY_HERTZ - REVERSAL_PHASE_SECONDS;
         if (time > 0 && time < CODEC_CLIP_DURATION_SECONDS)
