@@ -3,6 +3,7 @@
 import importlib.util
 from pathlib import Path
 import struct
+import tempfile
 import unittest
 
 FIXTURE = Path(__file__).resolve().parents[2] / 'tests/sdk_consumer/shader_debug/qualify.py'
@@ -12,6 +13,20 @@ SPEC.loader.exec_module(qualify)
 
 
 class ShaderDebugEvidenceTests(unittest.TestCase):
+    def test_trace_manifest_requires_exactly_one_completed_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory)
+            first = trace / 'first.manifest.json'
+            second = trace / 'second.manifest.json'
+            with self.assertRaisesRegex(RuntimeError, r'found 0 \(none\)') as missing:
+                qualify.find_trace_manifest(trace)
+            self.assertIn(str(trace), str(missing.exception))
+            first.touch()
+            self.assertEqual(qualify.find_trace_manifest(trace), first)
+            second.touch()
+            with self.assertRaisesRegex(RuntimeError, r'found 2 \(first\.manifest\.json, second\.manifest\.json\)'):
+                qualify.find_trace_manifest(trace)
+
     def test_instruction_scope_must_name_the_authored_file(self):
         metadata = '''!1 = !DIFile(filename: "qualified.lusl", directory: "virtual")
 !2 = !DIFile(filename: "generated.hlsl", directory: "virtual")

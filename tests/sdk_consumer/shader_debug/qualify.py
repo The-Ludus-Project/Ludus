@@ -30,6 +30,15 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def find_trace_manifest(trace_directory):
+    manifests = sorted(trace_directory.glob('*.manifest.json'))
+    found = ', '.join(path.name for path in manifests) or 'none'
+    require(len(manifests) == 1,
+            f'Expected one *.manifest.json in {trace_directory}, found {len(manifests)} ({found}). '
+            'Use a trace directory from a single completed capture.')
+    return manifests[0]
+
+
 def worker_variants(worker, source, target, lock):
     requests = []
     for identity, (_, debug) in enumerate(OPTIONS, 1):
@@ -149,7 +158,7 @@ def qualify_listing(target, artifact, directory, result, dxc, spirv_dis):
 
 def pack_trace(directory, variant, artifact):
     trace_directory = directory / 'trace'
-    manifest, = trace_directory.glob('*.manifest.json')
+    manifest = find_trace_manifest(trace_directory)
     receipt = directory / 'producer.json'
     names = [(artifact.name, 'artifact'), (SOURCE.name, 'source'), ('listing.txt', 'diagnostic'), ('result.json', 'diagnostic')]
     receipt.write_bytes(capture.encode({'format': capture.RECEIPT_FORMAT, 'version': 1,

@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from qualify import ROOT, SOURCE, capture, require, worker_variants
+from qualify import ROOT, SOURCE, capture, find_trace_manifest, require, worker_variants
 from ludus_tools.errors import ToolingError
 
 LAYER = 'VK_LAYER_KHRONOS_validation'
@@ -26,8 +26,7 @@ def run_instrumented(executable, root, artifact, environment):
     return completed.returncode, completed.stdout + b'\n' + completed.stderr
 
 
-def attach(ordinary, output, document, logs):
-    manifest, = (ordinary / 'trace').glob('*.manifest.json')
+def attach(ordinary, manifest, output, document, logs):
     _, original = capture.load_document(ordinary / 'producer.json')
     require(original['capture'] == capture.capture_binding(manifest), 'The ordinary capture no longer matches its receipt.')
     _, native = capture.load_document(manifest)
@@ -64,6 +63,7 @@ def main():
     args = parser.parse_args()
     require(sys.platform.startswith('linux'), 'A Linux Vulkan host is required.')
     root, ordinary = args.output.resolve(), args.ordinary.resolve()
+    manifest = find_trace_manifest(ordinary / 'trace')
     root.mkdir()
     release_bytes = (ordinary / 'shader.spv').read_bytes()
     report = {'status': 'disabled' if args.disabled else 'unavailable', 'controlArtifactSha256': capture.digest(release_bytes),
@@ -78,12 +78,12 @@ def main():
     if summary.returncode != 0 or LAYER.encode() not in summary.stdout:
         report['layerStatus'] = 'unavailable'
         report['settings'] = {}
-        attach(ordinary, root, report, logs)
+        attach(ordinary, manifest, root, report, logs)
         return 0 if args.disabled else 3
     if args.disabled:
         report['layerStatus'] = 'available but disabled'
         report['settings'] = {}
-        attach(ordinary, root, report, logs)
+        attach(ordinary, manifest, root, report, logs)
         return 0
 
     # Thanks to KhronosGroup/Vulkan-ValidationLayers, "Updating from
@@ -117,7 +117,7 @@ def main():
     found = bool(OUT_OF_RANGE.search(fault_log.decode('utf-8', errors='replace')))
     control_clean = not OUT_OF_RANGE.search(control_log.decode('utf-8', errors='replace')) and control_exit == 0
     report['status'] = 'verified' if found and control_clean else 'expected diagnostic unavailable'
-    attach(ordinary, root, report, logs)
+    attach(ordinary, manifest, root, report, logs)
     return 0 if report['status'] == 'verified' else 1
 
 
