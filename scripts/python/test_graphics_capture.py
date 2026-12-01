@@ -108,6 +108,23 @@ class GraphicsCaptureTests(unittest.TestCase):
         self.assertEqual(tampered.returncode, 1)
         self.assertEqual(json.loads(tampered.stdout)["error"]["code"], "GraphicsCaptureMismatch")
 
+    @unittest.skipUnless(sys.platform != 'win32', 'Metal trace aliases require a filesystem with symbolic links')
+    def test_metal_exports_only_regular_sibling_aliases(self):
+        manifest, _ = self.producer('metal', b'A', tool='Metal')
+        trace = manifest.parent / 'frame.gputrace'
+        alias = trace / 'texture'
+        alias.symlink_to('store0')
+        exported = self.root / 'export'
+        original = capture.pack(manifest, exported)
+        packed_alias = exported / 'native/frame.gputrace/texture'
+        self.assertTrue(packed_alias.is_symlink())
+        self.assertEqual(packed_alias.read_bytes(), (trace / 'store0').read_bytes())
+        self.assertEqual(capture.verify(exported), original)
+        alias.unlink()
+        alias.symlink_to(manifest)
+        with self.assertRaisesRegex(ToolingError, 'portable relative path'):
+            capture.pack(manifest, self.root / 'bad-export')
+
     def test_cli_launch_passes_literal_arguments_and_reads_the_producer_manifest(self):
         manifest, _ = self.producer("recorded", b"A")
         destination = self.root / "new capture"
