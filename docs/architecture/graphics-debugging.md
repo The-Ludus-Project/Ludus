@@ -795,6 +795,9 @@ The export copies the native capture and exactly the declared attachments. Inspe
 project. A native capture can carry resource pixels, shader text or paths inside
 its own format. The Ludus inventory does not interpret or redact those bytes.
 Omitting the receipt omits its attachments. Native capture bytes stay identical.
+Metal trace aliases are retained when they name a regular file beside the alias.
+The bundle inventory records the alias target and charges only the stored payload
+bytes. Evidence attachments still require regular files.
 
 The installed Metal SDK consumer stages its executable in a separate working
 directory and uses the capture report to match generated Metal shader bytes and
@@ -804,6 +807,81 @@ bundle includes SDK identity and the wall time of two separate process launches
 with matching frame sequences, including capture and a capture-free control.
 These measurements include startup and native finalization. They do not measure
 the GPU cost of ordinary frames or the isolated compiler debug-information cost.
+
+### Review the clustered-deferred exposure and texture fixture
+
+Configure and build `tests/sdk_consumer/masked_prepass` as a standalone installed
+SDK consumer with the [native SDK flags above](#delivered-g2-metal-adapter).
+Its ordinary CTest checks Default/ZPrepass parity. For the opt-in capture trial,
+pass the configured consumer build directory, the installed SDK's
+`share/Ludus/LudusSdkManifest.json`, and a fresh export directory to the runner.
+
+```sh
+python tests/sdk_consumer/masked_prepass/verify_exposure.py \
+  out/build/masked-consumer "$SDK/share/Ludus/LudusSdkManifest.json" out/exposure-review
+ludus capture lookup out/exposure-review/index.json --camera center
+ludus capture lookup out/exposure-review/index.json --exposure 1
+ludus capture still-inspect out/exposure-review out/exposure-review/exposure.ppm
+ludus capture compare out/exposure-review center-low center-high output.json \
+  --sample 40 32 --reproduce --note out/exposure-review/investigation.json \
+  --report out/exposure-review/review.html
+```
+
+The fixture stages the executable before launching it and removes the producer
+directory before offline review. The two authored Default graph copies use the
+same Reinhard curve and differ only in exposure. The index binds one frozen
+fixture scene and graph family to four outputs. The capture bundle records the
+actual native frame, cooked graph, the configured native program artifacts,
+camera, mask bytes and their version, and the display output. Restore an omitted
+index combination by restoring its bundle and original output reference.
+
+The P6 RGB still embeds a small reference to the exact output and capture. If
+its comment is stripped, supply `--sidecar out/exposure-review/exposure.still.json`
+to `still-inspect`. The extent, encoding and RGB samples must still agree with
+the recorded output. A swapped reference fails. Keep the reference and still in
+the evidence directory beside the immutable capture exports.
+
+The report compares the selected green channel in scene-linear units after
+exposure and before display encoding. The fixture recovers those values from
+the 8-bit readback by inverting the recorded transform. The deciding control is
+a separately recorded tone-map bypass frame. Native replay is needed to inspect
+the actual G-buffer and depth attachment at the captured resolve. The report
+uses a fixed range of four times the recorded tolerance (±0.1 here). A manual
+`--range` is displayed in scene-linear units, and omitting it restores the
+recorded shared range. Reversing the pair reverses the sign. White marks zero,
+striped colour marks clipping, and grey checkerboard marks unavailable samples.
+
+To create a fresh capture of the recorded configuration from a clean consumer
+build against the same SDK, run the same fixture with a fresh output path and
+`--reproduce-from out/exposure-review/center-high`. The runner checks the saved
+SDK, camera, exposure, fixture, graph and shader identities before comparing the
+recaptured numeric sample. Missing recipe inputs leave the claim unresolved.
+
+On Linux, pass the RenderDoc launcher with repeated `--launcher=...` arguments,
+or start the standalone producer under the existing [G3 launch setup](#delivered-g3-renderdoc-contract-and-replay).
+Use the same scope and attachment inspection model as G3 for off-tree replay:
+
+```sh
+PYTHONPATH="$PWD/scripts/python:$PWD/tests/sdk_consumer/masked_prepass" \
+  LUDUS_RENDERDOC_CAPTURE_DIRECTORY="$PWD/out/exposure-review" \
+  qrenderdoc --python tests/sdk_consumer/masked_prepass/verify_exposure_replay.py
+```
+
+`renderdoc-replay.json` records actual draw events, the EmissionCoverage slot
+and depth samples, the resolve's read of EmissionCoverage and the matching
+display export. The texture trials retain both native frames with the updated
+mask or unchanged control. `resource-updates.json` records frame identities,
+attachment bytes, native alias counts and process wall time. The report and
+index can be reviewed with the debugger closed. Viewer source stepping and
+reviewer tasks still require separate observations.
+
+`disclosure.json` inventories synthetic markers in the native bytes and the
+declared attachments. The fixture keeps a copy of the exact native trace with
+the producer receipt omitted. A missing raw byte match inside a proprietary
+trace leaves that marker unverified. For the internal project handoff and the
+minimal external reproducer, record what the reviewer expects to be visible
+before opening each export. Inspect the actual native viewer and record source
+visibility, resource pixels, and replay independently for both exports.
 
 ## Shader artifacts and performance interpretation
 
@@ -835,6 +913,58 @@ level as the ordinary build. The request participates in the artifact cache
 identity. Use the published stage digest and matching files when building the
 producer receipt. A debug-information request does not guarantee the target
 emitted symbols or that the viewer can step authored LUSL. [Slang command-line options](https://docs.shader-slang.org/en/stable/external/slang/docs/command-line-slangc-reference.html)
+
+#### Qualify the SDK shader debug fixture
+
+Build `tests/sdk_consumer/shader_debug` as a standalone project against the
+installed SDK. Run `qualify.py` with the pinned `ludus-shader-worker`, the built
+fixture executable and a fresh output directory. On Windows x64 pass
+`--target dxil --dxc-dump PATH_TO_DXC_EXE`, where the compiler executable is
+beside the pinned `dxcompiler.dll` and `dxil.dll`. On macOS pass
+`--target metal --metal-capture` to retain three detached native captures.
+
+All three builds use the same worker and default optimization policy. The SDK
+fixture stages its executable separately and verifies two GPU invocations
+produce 5 and 13 for inputs 3 and 5. The fixture source has a live input, an
+unused local, and two authored call sites of one helper. The report records the
+emitted listing, debug chunks, statement and source-text evidence separately
+from viewer observations. The Windows check requires a signed executable DXIL
+container for every variant, an embedded ILDB only in the debug variant and an
+authored file and executable statement location in the debug listing.
+
+In Xcode or PIX, select both invocations in the matching capture. Record source
+text visibility, the live and eliminated local values, and whether the selected
+statement was executed or skipped. Inspect the listing for an explicit branch
+and the two call sites before interpreting a stepping result. Record an intact
+branch or an indistinguishable inline context as a qualification limit. Repeat
+from the Editor or hosted producer when its capture path is available. The SDK
+executable takes a precompiled artifact and does not link the shader worker.
+
+### Preserve Vulkan validation evidence separately from replay
+
+On an admitted Linux/Vulkan profile build `tests/sdk_consumer/shader_debug`
+against the staged SDK. Run `qualify.py` under the G3 launch setup with
+`--target spirv --spirv-dis PATH_TO_SPIRV_DIS --renderdoc-capture`. Then launch
+the diagnostic trial from a separate shell session with the ordinary
+debug-off variant directory as its capture input:
+
+```sh
+python tests/sdk_consumer/shader_debug/validate_vulkan.py \
+  "$WORKER" "$PRODUCER" out/shader-debug/off out/vulkan-validation \
+  --vulkaninfo "$VULKANINFO"
+```
+
+The trial requests GPU-assisted validation for separate child processes. The
+valid shader uses a bound two-word range. The diagnostic shader attempts one
+third-word write through that range while the same owned buffer has four words
+of backing storage. The report retains separate valid and diagnostic logs,
+the `vulkaninfo` loader, device and layer inventory, the instrumentation
+settings, and both shader digests. The capture manifest supplies its adapter,
+driver and original native frame identity. `--disabled` records a disabled
+control. An unavailable layer or missing expected diagnostic stays explicit.
+The exporter binds this evidence to the original ordinary trace. Open that
+trace separately to verify replay and source provenance without validation
+instrumentation. [Khronos GPU-assisted validation configuration](https://github.com/KhronosGroup/Vulkan-ValidationLayers/blob/main/docs/gpu_validation.md)
 
 Frame debuggers can perturb scheduling and replay workloads. Reproduce an image
 defect there; validate performance conclusions on representative optimized runs
