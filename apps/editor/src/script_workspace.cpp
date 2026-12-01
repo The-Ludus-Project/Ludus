@@ -3,6 +3,7 @@
 #include "internal/code_editor.h"
 #include "internal/editor_file_write.h"
 #include "internal/item_selection.h"
+#include "internal/script_language_service.h"
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/sort.hpp>
@@ -33,6 +34,7 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextEdit>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace ludus::editor
@@ -117,6 +119,27 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     Text_->SetLanguage(CodeLanguage::Luau);
     SourceController_ = new CodeDocumentController(*Text_, this);
     layout->addWidget(Text_);
+    Assistance_ = new ScriptLanguageService(*Text_,
+                                            *SourceController_,
+                                            Controller_->Tooling().PythonPath,
+                                            Controller_->Tooling().ToolingRoot);
+    LanguageTools_ = new QToolButton(this);
+    LanguageTools_->setText(QStringLiteral("Luau tools"));
+    actions->addWidget(LanguageTools_);
+    connect(LanguageTools_, &QToolButton::clicked, this, [this]() { Assistance_->ShowTools(*LanguageTools_); });
+    QPushButton* example = button(QStringLiteral("Binding example"), [this]() {
+        Assistance_->ShowBindingExample(*this, Controller_->State().EnginePin.Installation);
+    });
+    example->setObjectName(QStringLiteral("scriptBindingExample"));
+    QLabel* languageStatus = new QLabel(this);
+    languageStatus->setObjectName(QStringLiteral("scriptLanguageStatus"));
+    languageStatus->setWordWrap(true);
+    layout->addWidget(languageStatus);
+    connect(Text_, &CodeEditor::LanguageServerStatusChanged, this, [this, languageStatus]() {
+        languageStatus->setText(Text_->GetLanguageServerStatus());
+        languageStatus->setVisible(languageStatus->text().isEmpty() == false);
+    });
+    languageStatus->hide();
     Nodes_ = new QTableWidget(this);
     ConfigureItemSelection(*Nodes_);
     Nodes_->setObjectName(QStringLiteral("scriptNodes"));
@@ -180,15 +203,49 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
         if (Rendering_ == false && Graph_ == false)
         {
             Dirty_ = SourceDocument_.IsDirty();
+            refreshCookDiagnostics();
             RenderGraph();
             Refresh();
         }
     });
     connect(Nodes_, &QTableWidget::cellChanged, this, &ScriptWorkspace::ChangeNode);
+    connect(&Text_->GetNavigation(), &CodeNavigation::FileRequested, this, [this](const QString& path) {
+        const QString package = Within(Root_, Sidecar_.value(QStringLiteral("package")).toString());
+        const QString directory = QFileInfo(package).absolutePath();
+        for (foundation::int32 index = 0; index < Assets_->count(); ++index)
+        {
+            const QJsonObject program = Assets_->itemData(index).toJsonObject();
+            if (Within(directory, program.value(QStringLiteral("source")).toString()) == path)
+            {
+                Assets_->setCurrentIndex(index);
+                return;
+            }
+        }
+    });
     connect(Controller_, &EditorController::StateChanged, this, &ScriptWorkspace::Refresh);
+    connect(Controller_,
+            &EditorController::ScriptCookDiagnosticsReady,
+            this,
+            [this](const QString& diagnostics, bool isSuccessful) {
+                CookDiagnostics_.clear();
+                const QString marker = QStringLiteral("LUDUS_BEHAVIOR_DIAGNOSTIC ");
+                for (const QString& line : diagnostics.split(QLatin1Char('\n')))
+                {
+                    if (line.startsWith(marker) == true)
+                    {
+                        CookDiagnostics_.append(Object(line.mid(marker.size()).toUtf8()));
+                    }
+                }
+                if (isSuccessful == true)
+                {
+                    Assistance_->InvalidateContract();
+                }
+                refreshCookDiagnostics();
+            });
 }
 ScriptWorkspace::~ScriptWorkspace()
 {
+    delete Assistance_;
     delete SourceController_;
     SourceController_ = nullptr;
 }
@@ -200,6 +257,7 @@ void ScriptWorkspace::SetProject(const QString& root, const QString& source, con
         if (Preset_ != preset)
         {
             Preset_ = preset;
+            Assistance_->InvalidateContract();
             HighlightStop_.clear();
             Refresh();
         }
@@ -214,6 +272,8 @@ void ScriptWorkspace::SetProject(const QString& root, const QString& source, con
     Disk_.clear();
     Baseline_.clear();
     Dirty_ = false;
+    CookDiagnostics_.clear();
+    Q_EMIT CookDiagnosticsChanged();
     Sidecar_ = Object(Read(QDir(root).filePath(QStringLiteral("ludus.scripts.json"))));
     const auto name = Sidecar_.value(QStringLiteral("name")).toString();
     const bool isNameValid =
@@ -277,6 +337,22 @@ void ScriptWorkspace::OpenSelected()
     // Load the draft into the script host and let the controller project it into
     // the shared CodeEditor. The baseline is the on-disk content, so the host's
     // dirty rule matches the former Text_/Baseline_ comparison.
+    const QString contract = Within(Root_, Sidecar_.value(QStringLiteral("contract")).toString());
+    const QString source = Graph_ == false ? Path_ : QString{};
+    Assistance_->SetSource(package, contract, source);
+    LanguageTools_->setEnabled(source.isEmpty() == false && CodeFormatter::IsAvailable() == true);
+    QStringList sources;
+    for (foundation::int32 index = 0; index < Assets_->count(); ++index)
+    {
+        const QJsonObject program = Assets_->itemData(index).toJsonObject();
+        const QString file =
+            Within(QFileInfo(package).absolutePath(), program.value(QStringLiteral("source")).toString());
+        if (file.isEmpty() == false)
+        {
+            sources.append(file);
+        }
+    }
+    Text_->GetNavigation().BeginSource(package, source, sources);
     SourceDocument_.SetBaseline(Disk_);
     Baseline_ = Disk_;
     // The controller edits source text through the host; a graph asset uses the
@@ -291,8 +367,10 @@ void ScriptWorkspace::OpenSelected()
     {
         Text_->setPlainText(QString::fromUtf8(Disk_));
     }
+    Text_->GetNavigation().EndSource();
     Text_->SetHistoryAvailability(SourceDocument_.CanUndo(), SourceDocument_.CanRedo());
     Text_->setReadOnly(Graph_ || Path_.isEmpty());
+    refreshCookDiagnostics();
     Rendering_ = false;
     RenderGraph();
     Refresh();
@@ -325,6 +403,7 @@ void ScriptWorkspace::History(bool redo)
             Rendering_ = false;
             Text_->SetHistoryAvailability(SourceDocument_.CanUndo(), SourceDocument_.CanRedo());
             Dirty_ = SourceDocument_.IsDirty();
+            refreshCookDiagnostics();
             Refresh();
         }
         return;
@@ -344,6 +423,129 @@ void ScriptWorkspace::History(bool redo)
     RenderGraph();
     Refresh();
 }
+QList<ErrorListEntry> ScriptWorkspace::GetCookEntries() const
+{
+    QList<ErrorListEntry> entries;
+    for (foundation::int32 index = 0; index < CookDiagnostics_.size(); ++index)
+    {
+        const QJsonObject& diagnostic = CookDiagnostics_.at(index);
+        const QString file = diagnostic.value(QStringLiteral("file")).toString();
+        const QString message = diagnostic.value(QStringLiteral("message")).toString();
+        const foundation::int32 line = diagnostic.value(QStringLiteral("line")).toInt();
+        if (file.isEmpty() == true || message.isEmpty() == true || line < 1)
+        {
+            continue;
+        }
+        const QString node = diagnostic.value(QStringLiteral("node")).toString();
+        const foundation::int32 column = diagnostic.value(QStringLiteral("column")).toInt();
+        const QString location = node.isEmpty() == false ? node
+                                                         : (column > 0 ? QStringLiteral("%1:%2").arg(line).arg(column)
+                                                                       : QString::number(line));
+        entries.append(
+        {
+            .Severity = ErrorListSeverity::Error,
+            .Producer = ErrorListProducer::ScriptCook,
+            .Code = {},
+            .Description = message,
+            .File = file,
+            .Location = location,
+            .Origin = QStringLiteral("Build (Behavior cook)"),
+            .SourceIndex = index,
+            .Details = {},
+            .Backends = {},
+        });
+    }
+    return entries;
+}
+
+bool ScriptWorkspace::ActivateCookDiagnostic(foundation::int32 index)
+{
+    if (index < 0 || index >= CookDiagnostics_.size())
+    {
+        return false;
+    }
+    const QJsonObject& diagnostic = CookDiagnostics_.at(index);
+    const QString relative = diagnostic.value(QStringLiteral("file")).toString();
+    const QString package = Within(Root_, Sidecar_.value(QStringLiteral("package")).toString());
+    const QString target = Within(QFileInfo(package).absolutePath(), relative);
+    if (target.isEmpty() == true)
+    {
+        return false;
+    }
+    for (foundation::int32 row = 0; row < Assets_->count(); ++row)
+    {
+        const QJsonObject program = Assets_->itemData(row).toJsonObject();
+        if (program.value(QStringLiteral("graph")).toString() == relative)
+        {
+            Assets_->setCurrentIndex(row);
+            const QString node = diagnostic.value(QStringLiteral("node")).toString();
+            if (Path_ != target || Dirty_ == true || node.isEmpty() == true)
+            {
+                return false;
+            }
+            for (foundation::int32 nodeRow = 0; nodeRow < Nodes_->rowCount(); ++nodeRow)
+            {
+                const QTableWidgetItem* itemOrNull = Nodes_->item(nodeRow, 0);
+                if (itemOrNull != nullptr && itemOrNull->text() == node)
+                {
+                    Nodes_->setCurrentCell(nodeRow, 0);
+                    Nodes_->setFocus();
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (program.value(QStringLiteral("source")).toString() == relative)
+        {
+            Assets_->setCurrentIndex(row);
+            if (Path_ != target || Dirty_ == true)
+            {
+                return false;
+            }
+            const foundation::int32 targetLine = diagnostic.value(QStringLiteral("line")).toInt();
+            for (foundation::int32 marker = 0; marker < Text_->GetDiagnosticCount(); ++marker)
+            {
+                const QTextCursor cursor = Text_->GetDiagnosticRange(marker);
+                if (cursor.blockNumber() + 1 == targetLine)
+                {
+                    Text_->RevealTextCursor(cursor);
+                    Text_->setFocus();
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
+void ScriptWorkspace::refreshCookDiagnostics()
+{
+    QList<CodeDiagnostic> markers;
+    if (Graph_ == false && Path_.isEmpty() == false)
+    {
+        const QString package = Within(Root_, Sidecar_.value(QStringLiteral("package")).toString());
+        const QDir directory(QFileInfo(package).absolutePath());
+        const QByteArray normalized = QByteArray(Disk_).replace("\r\n", "\n").replace("\r", "\n");
+        const QString hash =
+            QString::fromLatin1(QCryptographicHash::hash(normalized, QCryptographicHash::Sha256).toHex());
+        for (const QJsonObject& diagnostic : CookDiagnostics_)
+        {
+            const QString file = Within(directory.path(), diagnostic.value(QStringLiteral("file")).toString());
+            if (file == Path_ && diagnostic.value(QStringLiteral("source")).toString() == hash)
+            {
+                markers.append(
+                {
+                    .Line = diagnostic.value(QStringLiteral("line")).toInt(),
+                    .Column = diagnostic.value(QStringLiteral("column")).toInt(),
+                    .Message = diagnostic.value(QStringLiteral("message")).toString(),
+                });
+            }
+        }
+    }
+    Text_->SetDiagnostics(markers, Dirty_ == false);
+}
+
 void ScriptWorkspace::RenderGraph()
 {
     Text_->setVisible(Graph_ == false);
@@ -488,6 +690,7 @@ bool ScriptWorkspace::Save()
         Text_->SetHistoryAvailability(SourceDocument_.CanUndo(), SourceDocument_.CanRedo());
     }
     Dirty_ = false;
+    refreshCookDiagnostics();
     Refresh();
     return true;
 }
@@ -703,6 +906,13 @@ void ScriptWorkspace::Highlight()
 }
 void ScriptWorkspace::Refresh()
 {
+    const QString selected = Controller_->State().EnginePin.Installation;
+    const QString sdk =
+        selected.isEmpty() == true
+            ? QDir(Controller_->Tooling().ToolingRoot).filePath(QStringLiteral("out/install/") + Preset_)
+            : selected;
+    const QString profile = QDir(sdk).filePath(QStringLiteral("share/Ludus/behavior/profile.json"));
+    Assistance_->SetTargetProfile(QFileInfo(profile).isFile() == true ? profile : QString{});
     const auto output = QDir(Source_).filePath(QStringLiteral("out/build/") + Preset_ + QLatin1Char('/') +
                                                Sidecar_.value(QStringLiteral("name")).toString());
     const auto pointer = Object(Read(QDir(output).filePath(QStringLiteral("current.json"))));

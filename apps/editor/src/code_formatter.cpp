@@ -95,9 +95,13 @@ bool ParseToolVersion(const QString& token, ToolVersion& outVersion)
 // which could accept 123.1.30 for 23.1.3. As in the init tool checks
 // (scripts/python/engine.py), the pin is a minimum within its LLVM major, so
 // the reference hosts' newer point releases of that major remain usable.
-bool HasCompatibleVersion(const QByteArray& bytes, const QString& minimum)
+bool HasCompatibleVersion(const QByteArray& bytes, const QString& minimum, bool isWholeText)
 {
     const QString text = QString::fromUtf8(bytes);
+    if (isWholeText == true)
+    {
+        return text.trimmed() == QStringLiteral("stylua ") + minimum;
+    }
     const QString label = QStringLiteral("clang-format version ");
     const isize start = text.indexOf(label);
     ToolVersion required;
@@ -205,7 +209,7 @@ bool CodeFormatter::Start(const CodeFormatterTool& tool)
 {
     if (IsAvailable() == false || IsRunning() == true || mDocument.IsBound() == false || tool.Program.isEmpty() == true)
     {
-        mMessage = QStringLiteral("Formatting is unavailable; choose the pinned clang-format executable.");
+        mMessage = QStringLiteral("Formatting is unavailable; choose the pinned formatter executable.");
         return false;
     }
     if (tool.TimeoutMilliseconds <= 0)
@@ -303,11 +307,13 @@ void CodeFormatter::processFinished(int32 exitCode, bool hasCrashed)
     }
     if (mPhase == Phase::Version)
     {
-        if (HasCompatibleVersion(mOutput, mTool.MinimumVersion) == false)
+        if (HasCompatibleVersion(mOutput, mTool.MinimumVersion, mTool.IsWholeText) == false)
         {
             finish(false,
-                   QStringLiteral("Formatting requires clang-format ") + mTool.MinimumVersion +
-                       QStringLiteral(" or a newer release of the same major version."));
+                   mTool.IsWholeText == true
+                       ? QStringLiteral("Choose the pinned StyLua %1 executable.").arg(mTool.MinimumVersion)
+                       : QStringLiteral("Formatting requires clang-format ") + mTool.MinimumVersion +
+                             QStringLiteral(" or a newer release of the same major version."));
             return;
         }
         mOutput.clear();
@@ -316,6 +322,11 @@ void CodeFormatter::processFinished(int32 exitCode, bool hasCrashed)
 #if !defined(Q_OS_WASM)
         mProcess.start(mTool.Program, mTool.PrefixArguments + mTool.Arguments);
 #endif
+        return;
+    }
+    if (mTool.IsWholeText == true)
+    {
+        decodeWholeText();
         return;
     }
     mReader.clear();
@@ -420,6 +431,86 @@ void CodeFormatter::decodeSlice()
         return;
     }
     mResult.Text.append(mCapture.Text.constData() + mCopiedBytes, static_cast<isize>(suffix));
+    publish();
+}
+
+void CodeFormatter::decodeWholeText()
+{
+    if (static_cast<usize>(mOutput.size()) > mCapture.LimitBytes || QString::fromUtf8(mOutput).toUtf8() != mOutput ||
+        (mOutput.isEmpty() == true && mCapture.Text.trimmed().isEmpty() == false))
+    {
+        finish(false, QStringLiteral("StyLua returned invalid or oversized output; source was retained."));
+        return;
+    }
+    mResult.Text = mOutput;
+    const QByteArrayView before(mCapture.Text);
+    const QByteArrayView after(mOutput);
+    // Split a change at matching line positions where possible. Each changed
+    // span keeps its common prefix and suffix, including untouched indentation.
+    const auto appendDifference = [this](QByteArrayView original, QByteArrayView formatted, isize offset) {
+        if (original == formatted)
+        {
+            return;
+        }
+        isize start = 0;
+        isize end = original.size();
+        isize formattedEnd = formatted.size();
+        while (start < end && start < formattedEnd && original[start] == formatted[start])
+        {
+            ++start;
+        }
+        while (end > start && formattedEnd > start && original[end - 1] == formatted[formattedEnd - 1])
+        {
+            --end;
+            --formattedEnd;
+        }
+        const auto isBoundary = [](QByteArrayView text, isize index) {
+            constexpr uint8 UTF8_CONTINUATION_MASK = 0xc0;
+            constexpr uint8 UTF8_CONTINUATION_TAG = 0x80;
+            return index == 0 || index == text.size() ||
+                   ((static_cast<uint8>(text[index]) & UTF8_CONTINUATION_MASK) != UTF8_CONTINUATION_TAG &&
+                    (text[index - 1] != '\r' || text[index] != '\n'));
+        };
+        while (isBoundary(original, start) == false || isBoundary(formatted, start) == false)
+        {
+            --start;
+        }
+        while (isBoundary(original, end) == false || isBoundary(formatted, formattedEnd) == false)
+        {
+            ++end;
+            ++formattedEnd;
+        }
+        mResult.Replacements.append({static_cast<usize>(offset + start),
+                                     static_cast<usize>(end - start),
+                                     formatted.sliced(start, formattedEnd - start).toByteArray()});
+    };
+    constexpr isize MAX_FORMAT_LINE_EDITS = 256;
+    if (mCapture.Text.count('\n') == mOutput.count('\n') && mCapture.Text.count('\n') < MAX_FORMAT_LINE_EDITS)
+    {
+        isize startBefore = 0;
+        isize startAfter = 0;
+        while (startBefore < before.size() || startAfter < after.size())
+        {
+            const isize nextBefore = before.indexOf('\n', startBefore);
+            const isize nextAfter = after.indexOf('\n', startAfter);
+            const isize endBefore = nextBefore < 0 ? before.size() : nextBefore + 1;
+            const isize endAfter = nextAfter < 0 ? after.size() : nextAfter + 1;
+            appendDifference(before.sliced(startBefore, endBefore - startBefore),
+                             after.sliced(startAfter, endAfter - startAfter),
+                             startBefore);
+            startBefore = endBefore;
+            startAfter = endAfter;
+        }
+    }
+    else
+    {
+        appendDifference(before, after, 0);
+    }
+    publish();
+}
+
+void CodeFormatter::publish()
+{
     const CodeTextSelection before = mDocument.CaptureSelection();
     const CodeTextSelection after = mResult.MapSelection(before);
     // Publish the formatter's own replacement ranges as one edit set (CE05):
@@ -464,6 +555,23 @@ CodeFormatterTool MakeShaderFormatter(const QString& program, const QString& sou
              QStringLiteral("--output-replacements-xml")},
             QString::fromLatin1(formatter_config::VERSION),
             {}};
+}
+
+CodeFormatterTool MakeLuauFormatter(const QString& program, const QString& sourcePath)
+{
+    return
+    {
+        .Program = program,
+        .Arguments = {QStringLiteral("--syntax"),
+                      QStringLiteral("Luau"),
+                      QStringLiteral("--verify"),
+                      QStringLiteral("--stdin-filepath"),
+                      sourcePath,
+                      QStringLiteral("-")},
+        .MinimumVersion = QString::fromLatin1(formatter_config::STYLUA_VERSION),
+        .PrefixArguments = {},
+        .IsWholeText = true,
+    };
 }
 
 QString FindShaderFormatter()

@@ -1905,6 +1905,12 @@ def run_init_steps(args: argparse.Namespace, root: Path, versions: dict[str, dic
 def run_remaining_init_steps(args: argparse.Namespace, root: Path, preset: str, presets: Sequence[str],
                              run_validation: bool, painter: init_terminal.Painter, preparation) -> int:
     init_progress.begin("cmake_caches")
+    if getattr(args, "with_scripting", False):
+        from init_script_editor import setup_script_editor
+        try:
+            setup_script_editor(root, load_tool_versions(root)["script_editor"])
+        except (OSError, ValueError) as error:
+            raise EngineError(f"Could not install the pinned Luau editor tools: {error}") from error
     repair_existing_cmake_caches(root, presets)
     if args.with_rad_debugger:
         init_progress.begin("rad")
@@ -3308,6 +3314,8 @@ def make_parser() -> argparse.ArgumentParser:
         group.add_argument("--with-" + name, dest=dest, action="store_true", help="enable " + label)
         group.add_argument("--no-" + name, dest=dest, action="store_false", help="disable " + label)
         init_parser.set_defaults(**{dest: None})
+    init_parser.add_argument("--with-scripting", action="store_true",
+                             help="install the pinned Luau editor tooling")
     init_parser.add_argument("--run-tests", action="store_true", help="build and execute native tests after setup (implies --with-tests)")
     init_parser.add_argument("--all-presets", action="store_true", help="prepare Conan files for all native presets (contributor default)")
     init_parser.add_argument("--preset-only", action="store_true", help="prepare only the selected preset")

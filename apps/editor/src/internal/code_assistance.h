@@ -42,6 +42,7 @@ public:
     /// Apply renames that reach other files through `hostOrNull`, which must
     /// outlive this object (code editor M4, CE11). Without a host, a rename that
     /// would change another file is refused and only the edited source changes.
+    void SetProjectModules(const QMap<QString, QString>& modules);
     void SetWorkspaceEditHost(CodeWorkspaceEditHost* hostOrNull) noexcept;
     /// Rename Symbol at the caret: prepare the context, ask the server where the
     /// symbol is, then show the editor's rename box.
@@ -167,6 +168,7 @@ private:
     QString mSuffix;
     QString mUnit;
     CodeNavigationSources mNavigationSources;
+    QMap<QString, QString> mProjectModules;
     QList<CodeNavigationTarget> mNavigationTargets;
     QList<Completion> mCompletions;
     QJsonArray mSignatures;
