@@ -544,6 +544,24 @@ foundation::BorrowedView<const ClipEventRecord> Clip::GetEvents() const noexcept
     return {mStorage->Events.GetData(), mStorage->Events.GetSize()};
 }
 
+foundation::BorrowedView<const uint64> Clip::GetTrackJointIds() const noexcept
+{
+    if (mStorage.Get() == nullptr)
+    {
+        return {};
+    }
+    return {mStorage->TrackJointIds.GetData(), mStorage->TrackJointIds.GetSize()};
+}
+
+foundation::BorrowedView<const math::TransformTRS> Clip::GetSamples() const noexcept
+{
+    if (mStorage.Get() == nullptr)
+    {
+        return {};
+    }
+    return {mStorage->Samples.GetData(), mStorage->Samples.GetSize()};
+}
+
 AnimationStatus
 TryPrepareClip(const ClipPackage& package, const Skeleton& skeleton, const ClipLimits& limits, Clip& outClip) noexcept
 {

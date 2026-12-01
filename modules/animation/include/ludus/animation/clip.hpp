@@ -190,6 +190,18 @@ public:
     /// until it is moved, replaced or destroyed.
     [[nodiscard]] foundation::BorrowedView<const ClipEventRecord> GetEvents() const noexcept;
 
+    /// @brief Skeleton joint identity animated by each track, in track order; empty when unprepared.
+    ///
+    /// Borrowed from this owner: valid until it is moved, replaced or destroyed.
+    [[nodiscard]] foundation::BorrowedView<const foundation::uint64> GetTrackJointIds() const noexcept;
+
+    /// @brief Normalized parent-local samples, sample-major: GetSamples()[sample * trackCount + track].
+    ///
+    /// These are the values the reference sampler interpolates; offline cookers read them to
+    /// compress the clip. Empty when unprepared. Borrowed from this owner: valid until it is
+    /// moved, replaced or destroyed.
+    [[nodiscard]] foundation::BorrowedView<const foundation::math::TransformTRS> GetSamples() const noexcept;
+
 private:
     friend AnimationStatus TryPrepareClip(const ClipPackage& package,
                                           const Skeleton& skeleton,
