@@ -1,8 +1,9 @@
 # Networking architecture
 
 N0 and N1 provide the portable protocol core. N2 adds a build-tree session
-and an opt-in native transport qualification. Replication, prediction and
-browser interop have separate acceptance gates.
+and an opt-in native transport qualification. N3 adds portable replication and
+headless multi-client qualification. Prediction and browser transport interop
+have separate acceptance gates.
 
 ## Goals and initial design
 
@@ -53,10 +54,12 @@ and negotiation and send-stall deadlines. The native adapter owns connection
 liveness and lifetime. Neither target depends on game objects. The N2 session
 and backend stay in the build tree while their API is qualified.
 
-`NetworkReplication` will map registered game schemas and network object IDs to
-application messages. An explicit bridge reads/writes game components at tick
-boundaries. Transport callbacks never mutate the world. FoundationBase, Input,
-Platform and GameplayWorld do not acquire reverse dependencies on networking.
+`Ludus::NetworkReplication` maps registered game schemas and network object IDs
+to application messages, using NetworkCore, FoundationContainers and FoundationHash. The
+installed target is transport independent. Game code gathers accepted state and
+reads replicas at tick boundaries. Session callbacks update replication storage
+on the owner's thread. FoundationBase, Input, Platform and GameplayWorld do not
+acquire reverse dependencies on networking.
 
 ## Transport decision and alternatives
 
@@ -120,7 +123,7 @@ operations. Diagnostic counters identify the exact admission/drop stage.
 
 | Lane | Future delivery policy | Application behavior |
 | --- | --- | --- |
-| Control | Reliable ordered | Negotiation, spawn/despawn, ownership; bounded timeout |
+| Control | Reliable ordered | Negotiation, spawn/despawn, keyframes, required state and repair with a bounded timeout |
 | Input | Unreliable | Tick-tagged commands with a small redundant history; server deduplicates |
 | Snapshot | Unreliable sequenced | Newest complete snapshot replaces obsolete unsent work |
 | Bulk | Reliable ordered, separate stream/lane | Low-priority join state; explicit quotas and cancellation |
@@ -186,28 +189,93 @@ replacement means last enqueued; the session producer must enqueue snapshots in
 increasing simulation-tick order (monotonically increasing tick/sequence). There is
 no session negotiation or stale-snapshot admission check inside this queue.
 
-## Replication and latency hiding (planned)
+<a id="replication-and-latency-hiding-planned"></a>
+## Replication and latency hiding
 
-An explicit schema descriptor owns a stable type/kind ID, version/hash, encode,
-decode, quantization rules, dirty masks, relevance and priority. Game code marks
-changes or supplies a replication view. No implicit side-effecting assignment and
-no process-global reflected object registry. Network IDs include an object
-generation independent of local ECS storage. Spawn/despawn state and ownership
-are server-authoritative; late packets cannot resurrect a recycled object ID.
+### N3 replication contract
 
-Separate spawn readiness from state arrival. Buffer only a bounded amount of
-pre-spawn data; attach a dependency epoch/tick and request resynchronization when
-it cannot be satisfied. Connection negotiation checks application protocol,
-schema set, required features and content version before entering Active.
-The SDK/compiler identity is not the network protocol identity: compatible
-native/browser builds may exchange the same explicit wire schemas.
+Create a `ReplicationRegistry` with a contiguous range of seven application
+kinds and a schema list sorted by type ID. Schemas explicitly specify a stable
+type ID, version and up to eight unsigned quantized field widths from 1 to 32
+bits. The game converts between simulation values and those fields and advances
+the schema version when units, rounding or interpretation change. The registry
+copies the descriptors and fingerprints the replication wire version, kind
+range and schemas. Pass that fingerprint into Session negotiation, combined
+with any other application schemas. The SDK/compiler identity is independent
+of the network protocol identity.
 
-Start with explicit relevance sets. Add a uniform spatial grid, owner/team
-filters and dormant-object dirty tracking when the benchmark justifies them.
-Gather/quantize common state once per tick; retain per-peer visibility, baselines
-and priority debt separately. Apply a hard byte budget, then deadline/importance
-and accumulated priority so rarely changing relevant objects still update.
-Do not introduce distributed ownership or region sharding in the first server.
+The simulation owner updates the authoritative state of objects and peers
+before sending a tick to any peer. On authenticated admission, start the peer's
+server slot and reset the client replica. Partition and group membership come
+from authored server state. Client camera and rendering state have no role in
+selection. Gameplay-critical objects go to every active peer on reliable
+Control. Cosmetic objects can be always relevant, selected by intersecting
+authored memberships, or selected by an inclusive box around the accepted
+peer coordinates. Each object/peer pair is checked against the same tick's fresh
+positions. Overlapping memberships select the peer once and preserve the view as
+long as any membership remains shared.
+
+A server-allocated slot and generation name an object across local ECS changes.
+Each relevance entry also has a view identifier, equal to the tick of its
+reliable Spawn. A reliable Hide ends that view on relevance exit or despawn.
+Slot reuse increments the generation. A retired view or generation cannot be
+recreated by state messages. Run one strictly increasing nonzero 32-bit
+simulation tick stream for the lifetime of the replication server and reset the
+replication server and Sessions before its counter wraps.
+
+Spawn declares the schema. The following Control keyframe gives the complete
+current state. The client exposes an object only after it accepts that
+keyframe. A state record names the generation, view, schema, baseline tick and
+field mask. Before acknowledgement, the server includes all fields but the
+receiver still requires the named baseline. After acknowledgement, the mask
+contains fields that differ from that baseline. Every delta reconstructs from
+the same frozen baseline and can survive an intervening lost or replaced
+snapshot, including changes that return a field to its baseline value. Control
+updates carry current required state, and each peer queues at most one
+independently reconstructable cosmetic batch to Snapshot per tick. A packet
+with a malformed record is discarded before it can change any replica.
+
+A missing or newer unknown baseline prevents dependent state from publishing.
+The client queues up to one acknowledgement and one keyframe request per
+increasing local tick. A request can retry every three local ticks per
+object/view. The server accepts at most one request per peer between server
+ticks. The server repairs with a current keyframe on Control and leaves
+unrelated peer baselines untouched. Route only authenticated feedback to the
+server and never accept object state from clients. States and feedback for a
+previous Session epoch are rejected by Session.
+
+Use Session's negotiated application capacity for `ReplicationBudget::PayloadBytes`.
+The default server budget is eight messages and 9,600 application bytes per peer
+and tick, including LNET envelopes. Provide enough payload space for a full
+record. One record with eight 32-bit fields needs 54 payload bytes in a cosmetic
+batch. Reliable lifecycle and required state get queue space first. Failed reliable admission leaves the operation pending and later
+ticks may gather newer state before it is queued. Per-peer cursors rotate
+through budget-limited Control and Snapshot work. Allocate enough budget for
+the offered load to leave space for cosmetic batches. The fixed implementation
+supports at most 16 peers, 64 live objects, 16 schemas and 64 authored groups.
+Workload qualification and browser transport interoperability have separate
+acceptance gates.
+
+Drive the headless fixture from a configured build tree:
+
+```sh
+cmake --build <build-directory> --target ludus_network_replication_tests
+ctest --test-dir <build-directory> --output-on-failure -R '^ludus_network_replication_tests$'
+```
+
+The fixture traces the existing LNET envelopes through two Sessions. It compares
+authored rooms with always-relevant delivery, checks proximity and overlapping
+group recipients against independent results, and delays old snapshots through
+reentry and slot reuse. It also withholds a peer's initial keyframe and first
+repair reply, compares request bytes and convergence against a no-loss run,
+and verifies the other peer's stream continues. A seeded Snapshot-only loss,
+duplication and jitter replay exercises recovery without changing the reliable
+Control contract. Run the fixture executable with `--success` to see the byte
+counts and local timing observations. The installed SDK consumer checks
+overlap, partial exit, reentry and slot reuse through the public codec
+and replication APIs.
+
+### Prediction and interpolation (planned)
 
 Clients send intent and tick IDs, never authoritative transforms, damage or money.
 Predict only explicitly registered local simulation. Keep bounded input/state
@@ -222,9 +290,7 @@ buffer and bounded extrapolation. Teleports/ownership changes reset interpolatio
 [Fiedler's interpolation](https://www.gafferongames.com/post/snapshot_interpolation/)
 and [state synchronization](https://www.gafferongames.com/post/state_synchronization/)
 provide useful distinct tradeoffs; select per game instead of combining modes
-implicitly. Acknowledged quantized baselines gate delta compression. Missing
-baseline produces an explicit keyframe request; reliable spawn metadata does not
-block unrelated snapshot traffic. Server rewind for hits is bounded by server
+implicitly. Server rewind for hits is bounded by server
 history and authoritative eligibility; client timestamps never choose unlimited
 rewind or advance simulation time.
 
@@ -322,8 +388,9 @@ FIFO wrap, ownership, seeded faults and an integrated send/receive path. Install
 SDK tests exercise exported symbols and public headers. Native debug/development,
 ASan/UBSan, pinned format/tidy, standalone headers and web compilation gate review.
 
-Later slices add fuzz corpora, long adversarial soak tests, browser interop,
-and load and performance tests. Report p50/p95/p99 tick/poll/decode costs,
+N3 adds malformed snapshot and seeded headless replay coverage. Later slices
+extend fuzz corpora, long adversarial soak tests, browser interop and load
+measurements. Report p50/p95/p99 tick/poll/decode costs,
 bytes per client/tick, queue age, correction rate and allocations under defined
 loss/jitter/bandwidth profiles. Do not claim optimization from loopback throughput
 alone. Embedded N1 storage allocates no heap on hot paths; memory footprint must
@@ -337,7 +404,7 @@ move this storage behind explicit allocator-backed session ownership.
 | N0 | Architecture, decision record, Gems review | Clear authority/ownership/budgets | Implemented |
 | N1 | Portable codec/window/queue/fault simulator and SDK export | Native, sanitizers, static analysis, SDK and web core builds | Implemented; validation reported in PR |
 | N2 | Session + pinned native transport spike | Two real endpoints, authenticated admission, reconnect, loss/backpressure | Opt-in qualification |
-| N3 | Explicit schemas + spawn/despawn + relevance + keyframes | Multi-client headless demo, object generation and baseline tests | Planned |
+| N3 | Explicit schemas + spawn/despawn + relevance + keyframes | Multi-client headless demo, object generation and baseline tests | Implemented with validation recorded in the PR |
 | N4 | Input prediction/reconciliation + interpolation + bounded rewind | Loss/jitter journeys with bounded history and correction measurements | Planned |
 | N5 | Browser transport/server interop + inspector/load tooling | Browser/native interop and defined 16/128-peer performance gates | Planned |
 
