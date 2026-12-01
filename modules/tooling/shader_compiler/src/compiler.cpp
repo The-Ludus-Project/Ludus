@@ -439,15 +439,17 @@ struct Compiler::State final
         description.targetCount =
             profile == SessionProfile::Portable ? static_cast<SlangInt>(PORTABLE_TARGET_COUNT) : 1;
         description.fileSystem = Filesystem.get();
-        slang::CompilerOptionEntry debugInformation{};
-        debugInformation.name = slang::CompilerOptionName::DebugInformation;
-        debugInformation.value.kind = slang::CompilerOptionValueKind::Int;
-        debugInformation.value.intValue0 = SLANG_DEBUG_INFO_LEVEL_STANDARD;
-        if (request.ShouldEmitDebugInformation == true)
-        {
-            description.compilerOptionEntries = &debugInformation;
-            description.compilerOptionEntryCount = 1;
-        }
+        constexpr usize SESSION_OPTION_COUNT = 2;
+        StaticArray<slang::CompilerOptionEntry, SESSION_OPTION_COUNT> sessionOptions{};
+        sessionOptions[0].name = slang::CompilerOptionName::Optimization;
+        sessionOptions[0].value.kind = slang::CompilerOptionValueKind::Int;
+        sessionOptions[0].value.intValue0 = SLANG_OPTIMIZATION_LEVEL_DEFAULT;
+        sessionOptions[1].name = slang::CompilerOptionName::DebugInformation;
+        sessionOptions[1].value.kind = slang::CompilerOptionValueKind::Int;
+        sessionOptions[1].value.intValue0 =
+            request.ShouldEmitDebugInformation == true ? SLANG_DEBUG_INFO_LEVEL_STANDARD : SLANG_DEBUG_INFO_LEVEL_NONE;
+        description.compilerOptionEntries = sessionOptions.GetData();
+        description.compilerOptionEntryCount = SESSION_OPTION_COUNT;
         Profile = profile;
         HasDebugInformation = request.ShouldEmitDebugInformation;
         return SLANG_SUCCEEDED(Global->createSession(description, Session.writeRef())) ? Status::Ready
