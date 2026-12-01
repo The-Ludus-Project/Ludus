@@ -794,6 +794,14 @@ no runner** fails with a capacity error; dispatch the coordinator with **retry**
 once capacity returns. Like every coordinator edit, the retry starts only after
 it reaches `main`.
 
+The coordinator's API reads, which the retry, the failure watcher and the batch
+outcome share, repeat a request that GitHub answers with HTTP 500, 502, 503 or 504
+or that loses its connection, up to four attempts with a growing wait
+(`MAX_READ_ATTEMPTS` in `scripts/python/batch_ci.py`). Batch 46701580536's retry
+stopped on a single 502 while listing jobs. Writes such as a job re-run are never
+repeated, because a repeat could apply them twice, and other client errors fail at
+once.
+
 In a timing replay of [batch 43134442495](https://github.com/The-Ludus-Project/Ludus/actions/runs/43134442495),
 early Linux wiki alone brings capture-to-promotion from 2h 38m 11s to 2h 22m 35s.
 Starting Intel documentation and Windows threading at capture brings that
