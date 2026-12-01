@@ -592,7 +592,7 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 | Gate | Shared | iPhone 16 Pro | iPad Pro M4 | Galaxy Flip |
 | --- | --- | --- | --- | --- |
 | M0 | passed: [upstream LLVM 23 toolchain policy](#toolchain-policy-proposal), [#1229](https://github.com/The-Ludus-Project/Ludus/issues/1229) | passed: [inventory and provisioning](#apple-m0-evidence) | passed: [inventory and provisioning](#apple-m0-evidence) | passed: [Android M0 evidence](#android-m0-evidence) |
-| M1 | in progress: [static host and evidence procedure](#build-and-run-the-m1-smoke-host) | in progress | in progress | in progress |
+| M1 | in progress: [static host and evidence procedure](#build-and-run-the-m1-smoke-host), [implementation PR](https://github.com/The-Ludus-Project/Ludus/pull/2658) | awaiting physical launcher runs | awaiting physical launcher runs | passed: [healthy and control records](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7329223485) |
 | M2 | not started | not started | not started | not started |
 | M3 | not started | not started | not started | not started |
 | M4 | not started | not started | not started | not started |
