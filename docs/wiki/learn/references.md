@@ -193,6 +193,29 @@ in a Ludus World and a separate SDK app. [Rendering and Shaders Overview](https:
    `--flat`. This app owns its fullscreen shader and chooses its display mode
    through a run argument. [Separate materials from lighting](../../examples/cornell-box.md#3-separate-materials-from-lighting)
 
+### Follow one shader edit to the viewport
+
+Matt Hoffman's UE4 introduction explains how a small project limits the work
+triggered by a shader edit and how a frame capture helps inspect the result.
+Use one lit mesh and a fixed camera to try that workflow with Ludus's Raster
+starter. [Unreal Engine 4 Rendering Part 1: Introduction, Engine Setup](https://medium.com/@lordned/unreal-engine-4-rendering-overview-part-1-c47f2da65346)
+
+1. Create a project-owned graph from the **Raster** template. With its **Default**
+   configuration selected, run **Build & Preview** and save the baseline
+   `build-report.json` for comparison. [Preview a cooked generation](../../development/render-graph-authoring.md#preview-a-cooked-generation)
+2. Start a **CPU** recording. In `main_shaders/color.slang`, change the RGB of
+   the `BaseColor` returned by `MaterialMain`, keeping alpha and coverage intact.
+   Build again from the same graph and wait for the mesh color to change. In
+   Perfetto, follow the edit's candidate to its first Qt paint. [Trace a shader edit to its first paint](../../development/editor-workspace.md#trace-a-shader-edit-to-its-first-paint)
+3. Compare the two reports' `inventory.artifacts` by profile and stage. Check
+   which stage keys changed and which were reused or read from cache. Use the
+   trace for elapsed time to paint and the inventory for compile work. Restore
+   the shader and check that the original color returns. [Attribute shader variant costs](../../development/render-graph-authoring.md#attribute-shader-variant-costs)
+
+On Linux/Vulkan, follow the recorded **Default** and **ZPrepass** replays to see
+how the material draw and its depth attachment appear in a native capture.
+[RenderDoc replay evidence](../../architecture/graphics-debugging.md#g3-measured-headless-replay-evidence)
+
 ## Explore the larger local catalog
 
 The [ranked editor reading guide](../../architecture/editor-reference-reading-guide.md)
