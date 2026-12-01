@@ -1499,6 +1499,7 @@ bool RenderScene::Load(const QString& root,
                     }
                     object.Mesh = static_cast<int32>(candidate.Meshes.size());
                     object.Tint = GetApertureReflectance(aperture);
+                    object.IsGeneratedAperture = true;
                     assetsIdentity += QJsonDocument(QJsonObject{{QStringLiteral("aperture"), aperture},
                                                                 {QStringLiteral("mesh"), mesh.Id}})
                                           .toJson(QJsonDocument::Compact);
@@ -2395,6 +2396,10 @@ bool ComposeWorldScene(const RenderScene& authored,
         resources::SceneMaterial material;
         material.HasSourceMaterial = true;
         material.Reflectance = {1, 1, 1};
+        if (object.IsGeneratedAperture == true)
+        {
+            material.Scattering.Model = format::MaterialModel::Diffuse;
+        }
         WriteSourceMaterialExtension(stream, material);
     }
     usize vertexCount = 0;
