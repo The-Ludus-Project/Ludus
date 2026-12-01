@@ -234,6 +234,13 @@ QColor GetLabelColour()
     return GetCanvasColour(design::ThemeColour::TextHud);
 }
 
+/// Text drawn on a card: its title on the coloured header, its port names and captions on the body. One token that
+/// holds WCAG AA on every card tint, and that a dimmed card keeps (see SetNodeOpacity).
+QColor GetCardLabelColour()
+{
+    return GetCanvasColour(design::ThemeColour::TextGraphCard);
+}
+
 class LinkHintItem final : public QGraphicsTextItem
 {
 protected:
@@ -244,10 +251,54 @@ protected:
     }
 };
 
-/// A node title is "name : kind" on one line. When both do not fit, the name stays and the kind goes (it is in the
-/// tooltip and the inspector). A name that still does not fit is shortened at its end, so it always reads from its
-/// start ("RaoBlackw…", never "Rao Blac Mh" wrapped and clipped); the tooltip holds the full title.
-QString FitNodeTitle(const QFontMetricsF& metrics, const QString& title, float64 availableWidth)
+/// Where a name may break between its lines: after a separator, or before a capital that follows a lower-case
+/// letter or a digit ("RaoBlackwellMh" breaks as "Rao" / "BlackwellMh"). Zero is never a break.
+bool IsTitleBreak(const QString& name, qsizetype index)
+{
+    if (index <= 0 || index >= name.size())
+    {
+        return false;
+    }
+    const QChar before = name.at(index - 1);
+    const QChar after = name.at(index);
+    return before == QLatin1Char('_') || before == QLatin1Char('-') || before == QLatin1Char('.') ||
+           before == QLatin1Char(' ') ||
+           (after.isUpper() == true && (before.isLower() == true || before.isDigit() == true));
+}
+
+/// A name too long for one line, put on up to maximumLines lines. Every line but the last is as long as fits and ends
+/// at a break (or, for a word with no break, where it no longer fits); the last is shortened at its end. The name
+/// always reads from its start.
+QString WrapNodeName(const QFontMetricsF& metrics, const QString& name, float64 availableWidth, qsizetype maximumLines)
+{
+    QString remaining = name;
+    QStringList lines;
+    while (lines.size() + 1 < maximumLines && metrics.horizontalAdvance(remaining) > availableWidth)
+    {
+        qsizetype fitting = 0;
+        while (fitting < remaining.size() && metrics.horizontalAdvance(remaining.left(fitting + 1)) <= availableWidth)
+        {
+            ++fitting;
+        }
+        fitting = qMax<qsizetype>(fitting, 1);
+        qsizetype lineEnd = fitting;
+        while (lineEnd > 0 && IsTitleBreak(remaining, lineEnd) == false)
+        {
+            --lineEnd;
+        }
+        lineEnd = lineEnd > 0 ? lineEnd : fitting;
+        lines.append(remaining.left(lineEnd).trimmed());
+        remaining = remaining.mid(lineEnd).trimmed();
+    }
+    lines.append(metrics.elidedText(remaining, Qt::ElideRight, availableWidth));
+    return lines.join(QLatin1Char('\n'));
+}
+
+/// A node title is "name : kind". When both do not fit on one line, the name stays and the kind goes (it is in the
+/// tooltip and the inspector). A name that still does not fit goes on a second line when the card has room for one
+/// (maximumLines), and is shortened at its end only after that, so it always reads from its start
+/// ("RaoBlackw…", never a clipped middle); the tooltip holds the full title.
+QString FitNodeTitle(const QFontMetricsF& metrics, const QString& title, float64 availableWidth, qsizetype maximumLines)
 {
     if (metrics.horizontalAdvance(title) <= availableWidth)
     {
@@ -255,7 +306,7 @@ QString FitNodeTitle(const QFontMetricsF& metrics, const QString& title, float64
     }
     const qsizetype separator = title.indexOf(QStringLiteral(" : "));
     const QString name = separator > 0 ? title.left(separator) : title;
-    return metrics.elidedText(name, Qt::ElideRight, availableWidth);
+    return WrapNodeName(metrics, name, availableWidth, qMax<qsizetype>(maximumLines, 1));
 }
 
 enum class CanvasLabelRole : uint8
@@ -264,12 +315,25 @@ enum class CanvasLabelRole : uint8
     Annotation,
 };
 
-// Compensate small labels in screen pixels while keeping their node-local geometry stable. Every label is one line.
+/// Titles may use at most this many lines, and only when the card's coloured header is tall enough for them.
+constexpr qsizetype MAXIMUM_TITLE_LINES = 2;
+
+/// How many lines of the title font, kept legible at viewScale, fit in a header this tall (scene units).
+qsizetype GetTitleLineCapacity(const QFont& font, float64 viewScale, float64 headerHeight)
+{
+    const float64 lineHeight = QFontMetricsF(font).height() *
+                               math::Max(1.0, MINIMUM_TITLE_PIXEL_HEIGHT / (QFontMetricsF(font).height() * viewScale));
+    return std::clamp(static_cast<qsizetype>(headerHeight / lineHeight), qsizetype{1}, MAXIMUM_TITLE_LINES);
+}
+
+// Compensate small labels in screen pixels while keeping their node-local geometry stable. Annotations are one line;
+// a title may take up to maximumLines.
 void SetScaledLabel(QGraphicsSimpleTextItem& inoutLabel,
                     const QString& text,
                     float64 viewScale,
                     CanvasLabelRole role,
-                    float64 availableWidth)
+                    float64 availableWidth,
+                    qsizetype maximumLines = 1)
 {
     const float64 minimumPixelHeight =
         role == CanvasLabelRole::Title ? MINIMUM_TITLE_PIXEL_HEIGHT : MINIMUM_LABEL_PIXEL_HEIGHT;
@@ -278,7 +342,7 @@ void SetScaledLabel(QGraphicsSimpleTextItem& inoutLabel,
     inoutLabel.setScale(labelScale);
     const QFontMetricsF metrics(inoutLabel.font());
     inoutLabel.setText(role == CanvasLabelRole::Title
-                           ? FitNodeTitle(metrics, text, availableWidth / labelScale)
+                           ? FitNodeTitle(metrics, text, availableWidth / labelScale, maximumLines)
                            : metrics.elidedText(text, Qt::ElideRight, availableWidth / labelScale));
 }
 
@@ -381,17 +445,17 @@ QColor GetDomainColor(RenderGraphDomain domain)
     switch (domain)
     {
         case RenderGraphDomain::SceneView:
-            return {58, 110, 165};
+            return GetCanvasColour(design::ThemeColour::GraphSceneView);
         case RenderGraphDomain::Execution:
-            return {172, 92, 46};
+            return GetCanvasColour(design::ThemeColour::GraphExecution);
         case RenderGraphDomain::Resource:
-            return {70, 132, 84};
+            return GetCanvasColour(design::ThemeColour::GraphResource);
         case RenderGraphDomain::Subgraph:
-            return {122, 84, 160};
+            return GetCanvasColour(design::ThemeColour::GraphSubgraph);
         case RenderGraphDomain::Interface:
-            return {96, 96, 96};
+            return GetCanvasColour(design::ThemeColour::GraphInterface);
     }
-    return {96, 96, 96};
+    return GetCanvasColour(design::ThemeColour::GraphInterface);
 }
 
 QColor GetTypeColor(const QString& type)
@@ -942,6 +1006,32 @@ struct RenderGraphCanvas::NodeView final
     bool HasPlanActivity = false;
     float64 ActivityOpacity = 1;
     bool IsMovable = true;
+
+    /// Dims the card for its state (inactive, disabled, pruned from the plan) and for a trace that does not pass
+    /// through it. The state only fades the card's fill and header: its text ignores that and keeps full strength, so
+    /// a dimmed card is still readable. The trace fades everything, since a card off the traced path is background.
+    void SetOpacity(float64 stateOpacity, float64 traceOpacity)
+    {
+        Frame->setOpacity(stateOpacity * traceOpacity);
+        const auto setLabelOpacity = [traceOpacity](QGraphicsSimpleTextItem* labelOrNull) {
+            if (labelOrNull != nullptr)
+            {
+                labelOrNull->setFlag(QGraphicsItem::ItemIgnoresParentOpacity);
+                labelOrNull->setOpacity(traceOpacity);
+            }
+        };
+        setLabelOpacity(TitleLabelOrNull);
+        setLabelOpacity(ActivityLabelOrNull);
+        setLabelOpacity(SizeLabelOrNull);
+        for (QGraphicsSimpleTextItem* labelOrNull : std::as_const(InputLabels))
+        {
+            setLabelOpacity(labelOrNull);
+        }
+        for (QGraphicsSimpleTextItem* labelOrNull : std::as_const(OutputLabels))
+        {
+            setLabelOpacity(labelOrNull);
+        }
+    }
 };
 
 namespace
@@ -1654,14 +1744,15 @@ void RenderGraphCanvas::updateSemanticZoom(bool shouldForce)
             // Without port labels the card body has nothing to show, so in the overview the coloured header fills
             // the whole card and its one-line title centres in it, shortened at its end when it is too long; with
             // port rows showing, the title keeps to the header strip.
+            const float64 headerHeight = hasPortLabels == true ? HEADER_HEIGHT : view->Frame->rect().height();
             SetScaledLabel(title,
                            hasDetails == true ? view->Title
                                               : (view->Id == GetOutputsNode() ? QStringLiteral("outputs") : view->Id),
                            viewScale,
                            CanvasLabelRole::Title,
-                           NODE_WIDTH - 2 * NODE_PADDING);
+                           NODE_WIDTH - 2 * NODE_PADDING,
+                           GetTitleLineCapacity(title.font(), viewScale, headerHeight));
             const float64 titleHeight = title.boundingRect().height() * title.scale();
-            const float64 headerHeight = hasPortLabels == true ? HEADER_HEIGHT : view->Frame->rect().height();
             if (view->HeaderOrNull != nullptr)
             {
                 view->HeaderOrNull->setRect(0, 0, NODE_WIDTH, headerHeight);
@@ -1873,9 +1964,9 @@ void RenderGraphCanvas::Rebuild()
         QFont font = label->font();
         font.setBold(true);
         label->setFont(font);
-        label->setText(FitNodeTitle(QFontMetricsF(font), title, NODE_WIDTH - 2 * NODE_PADDING));
+        label->setText(FitNodeTitle(QFontMetricsF(font), title, NODE_WIDTH - 2 * NODE_PADDING, 1));
         label->setToolTip(title);
-        label->setBrush(Qt::white);
+        label->setBrush(GetCardLabelColour());
         label->setPos(NODE_PADDING, (HEADER_HEIGHT - label->boundingRect().height()) / 2);
         const auto addPort = [&view](const RenderGraphPort& port, qsizetype row, bool isOutput) {
             const float64 y = HEADER_HEIGHT + (static_cast<float64>(row) + 0.5) * PORT_SPACING;
@@ -1897,7 +1988,7 @@ void RenderGraphCanvas::Rebuild()
             QFont small = name->font();
             small.setPointSize(LABEL_POINT_SIZE);
             name->setFont(small);
-            name->setBrush(GetLabelColour());
+            name->setBrush(GetCardLabelColour());
             name->setToolTip(connector->toolTip());
             const float64 labelX =
                 isOutput == true ? NODE_WIDTH - PORT_RADIUS - 4 - name->boundingRect().width() : PORT_RADIUS + 4;
@@ -1935,7 +2026,7 @@ void RenderGraphCanvas::Rebuild()
             QFont small = annotation->font();
             small.setPointSize(LABEL_POINT_SIZE);
             annotation->setFont(small);
-            annotation->setBrush(GetLabelColour());
+            annotation->setBrush(GetCardLabelColour());
         }
         view->ActivityLabelOrNull->setPos(NODE_PADDING, height - FEEDBACK_HEIGHT);
         view->SizeLabelOrNull->setPos(NODE_PADDING, height - FEEDBACK_HEIGHT);
@@ -2132,7 +2223,7 @@ void RenderGraphCanvas::refreshFeedback()
                                         isInterface == false
                                     ? INACTIVE_OPACITY
                                     : 1;
-        view->Frame->setOpacity(view->ActivityOpacity);
+        view->SetOpacity(view->ActivityOpacity, 1);
         if (view->HeaderOrNull != nullptr)
         {
             view->HeaderOrNull->setBrush(view->IsUnavailable == true ? GetDomainColor(RenderGraphDomain::Interface)
@@ -2795,9 +2886,8 @@ void RenderGraphCanvas::updateConnectionHighlight()
         const float64 activityOpacity = mExecutionPlanOrNull->IsEnabled() == true && view->HasPlanActivity == true
                                             ? view->PlanOpacity
                                             : view->ActivityOpacity;
-        view->Frame->setOpacity(activityOpacity * (hasTrace == true && trace.Nodes.contains(view->Id) == false
-                                                       ? UNRELATED_NODE_OPACITY
-                                                       : 1));
+        view->SetOpacity(activityOpacity,
+                         hasTrace == true && trace.Nodes.contains(view->Id) == false ? UNRELATED_NODE_OPACITY : 1);
         QPen framePen(isHighlighted == true ? GetSelectionColour() : GetNodeBorder(),
                       isHighlighted == true ? FOCUSED_EDGE_WIDTH : NODE_BORDER_WIDTH);
         if (view->IsUnavailable == true)
