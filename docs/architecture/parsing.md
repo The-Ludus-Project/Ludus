@@ -848,23 +848,30 @@ in Source and validate again. The editor regression checks undo, redo, saved
 bytes, reopening and delayed completion. The CLI regression builds and cooks
 the same fixture before and after repair.
 
-The first-time-author comparison requires participants. Use the pre-P3 editor
-for the baseline and the Sites-enabled editor for the comparison. For each
-author, swap which configuration contains the failing assignment in the second
-copy. Alternate the order of editors across authors. Ask the author to identify
-the wire, explain the mismatch and repair it. Record the configuration and
-field identified, first edit, assistance and elapsed time until strict validation
-succeeds.
+For the first-time-author wording trial, capture the strict JSON report and
+keep the code, details and both **Sites** destinations available in both trials.
+In the baseline report, replace only the mismatch message with the previous
+wording, such as “camera.view (View) cannot connect to raster.scene (Scene).
+Connect a Scene output to this input, or change the input type in Edit Node.”
+Use the validator's new message in the other report. Swap which configuration
+contains the failing assignment in the second copy and alternate presentation
+order across authors. Ask each author to identify the wire, explain the mismatch
+and repair it. Record the configuration and field identified, first edit,
+assistance and elapsed time until strict validation succeeds.
 
 For the shared-producer trial, start with the repaired root. Change the
 `ColorAndDepth` library output port `color` from `ColorTexture` to
-`DepthTexture`. The two Export nodes in Alternate both consume that output. Start at a downstream diagnostic and record whether the author
-edits a wire before finding the producer. After the repair, compare both root
+`DepthTexture`. The two Export nodes in Alternate both consume that output.
+Start at a downstream diagnostic. Compare the pre-P3 workflow with the
+producer-declaration link and record whether the author edits a wire before
+finding the producer. After the repair, compare both root
 configurations' connections and run the runtime cook.
 
 For the repeated-schema trial, give three configurations an unused interface
-input. Use an invalid type in two and a legal alternate in the third. Compare
-the flat baseline and the grouped list in alternating order. Record time to find
+input. Use an invalid type in two and a legal alternate in the third. For the
+flat baseline, omit the presentation field `group` from a copy of the strict
+report. Display its original records and sites in the same Error List. Alternate
+the flat and grouped lists across authors. Record time to find
 both occurrences, wrong-configuration edits and assistance. Repair one and
 verify the remaining path against the CLI report. Participant measurements
 remain pending in [issue #1283](https://github.com/The-Ludus-Project/Ludus/issues/1283).
