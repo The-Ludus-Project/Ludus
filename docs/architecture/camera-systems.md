@@ -569,34 +569,67 @@ The [sequencer and cinematic capture design](sequencer-cinematics.md) owns
 object/camera track authoring, exact sequence timing and image-sequence export.
 The camera contract below supplies its pose/lens evaluation boundary.
 
-The camera consumes a prepared path through an optional adapter. Baseline fixed,
-follow and orbit rigs do not depend on the proposed FoundationGeometry module.
-When that module exists, reuse its [path preparation and distance map](curves-surfaces.md)
-instead of implementing a second spline/arc-length library in GameplayCamera.
-Retain immutable prepared data through each evaluation and track its revision.
+`Ludus::GameplaySequencer` exposes the adapter in
+`ludus/gameplay/sequencer/camera_rail.hpp`. Baseline fixed, follow and orbit rigs
+in `Ludus::GameplayCamera` remain independent of FoundationGeometry. Pass a
+World-space `PreparedPath` to `TryPrepareCameraRail`. The rail owns that path,
+the [FoundationGeometry distance map](curves-surfaces.md), and optional
+transported frames from the same revision. An unsuccessful bake preserves both
+the input path and the accepted rail. Keep an old rail owner alive and unmoved
+until its readers have finished, and publish a new owner separately.
 
-Choose a domain explicitly: authored time for timed scenes, distance for travel
-at a prescribed speed, or an authored time-to-distance track. Uniform parameter
-increments do not imply constant speed. Position, orientation, roll and lens have
-separate tracks sampled at the same sequence time. Looking along the tangent is
-an explicit mode, using a prepared transported frame with authored up/roll;
-straight segments, inflections, cusps, reversal and closed-loop twist need the
-geometry service's named policies. Stateless fixed-up look-at is insufficient.
+Pass one optional `SequenceRailShot` per camera-selection interval to
+`TryEvaluateSequenceRailCamera`. An interval without a rail uses the ordinary
+authored position, orientation and lens tracks. For a rail, either supply initial
+distance and speed in World units or supply a prepared scalar time-to-distance
+track. Timing keys are in seconds relative to the interval start. They hold
+their endpoints and can use FoundationGeometry Step, Linear or authored
+Hermite interpolation. Equal incoming and outgoing Hermite slopes give the
+same one-sided speed at an interior key. The timing track supplies a distance
+before applying the rail's Reject, Clamp or closed-path Wrap policy. The
+adapter reports that requested distance and speed, including when the spatial
+policy clamps the result. Uniform spline parameter steps generally vary in
+distance. A rail and position keys on the selected binding are conflicting
+writers.
 
-Initial orientation keys use hemisphere-corrected shortest-path quaternion
-interpolation, with continuity limited to what it actually provides. Intentional
-long rotations require winding metadata/additional keys. A later smooth quaternion
-track must declare continuity, derivative behavior, loop/endpoint conditions and
-singularity handling. Do not implement componentwise quaternion cubics or adopt
-the historical rational mapping with an unbounded random singularity search.
+Lens and keyed orientation use the sequence clock. For tangent aiming,
+prepare transported frames with an explicit seed up and geometry policies.
+The camera's local -Z follows the geometric tangent, including during reverse
+travel. An optional roll track rotates about that tangent and uses the same
+interval-local seconds as distance. Frame preparation and evaluation apply
+FoundationGeometry's policies for straight segments, inflections, cusps,
+reversals and closed-loop twist.
 
-A cut divides tracks into independent continuous segments. A seek evaluates from
-absolute time or a checkpoint with reset history; it never simulates thousands
-of missed frames. Position spline C2 continuity alone says nothing about lens,
-orientation or a time remapping's acceleration. Blends between tracks have their
-own continuity contract. Cinematic collision is an authored choice: prevent,
-report only, or ignore when the sequence deliberately passes through geometry.
-Gameplay physical safety remains the default for player-controlled views.
+Keyed orientation uses the sequencer's hemisphere-corrected shortest-arc
+SLERP. When the endpoint dot product is exactly zero, the first nonzero X, Y
+or Z component of the relative rotation selects the positive axis in the
+starting camera's frame. Negating either quaternion representation preserves
+the physical path. Piecewise SLERP keeps the orientation continuous across
+linear keys. Its angular velocity can change abruptly there. Intentional
+long turns require additional keys. A named shot with a smooth-turn
+requirement would need explicit interpolation, endpoint and continuity
+contracts.
+
+Cuts select the next interval at its exact start tick and restart the
+interval-local distance and roll clock. Use distinct camera bindings for
+independently keyed orientation or lens across a cut. Seeking samples absolute
+time without replaying missed frames. Optional sequence looping wraps the
+half-open playback range using integer tick arithmetic and preserves its
+fractional tick. The sample exposes the selected interval, loop index and
+rail revision so the caller can reset history after a cut, loop wrap or
+replacement. The caller also signals explicit seeks. This adapter supplies
+authored pose and lens for cinematic use, where a consumer may apply a
+separate collision policy.
+
+The C4 fixture compares constant speed and Hermite pacing on the same
+parabolic rail at integer and fractional sequence times, including both
+sides of timing keys. It independently inverts analytic arc length with a
+0.002 World-unit position tolerance. Its rotation fixture measures incoming
+and outgoing angular velocity in World coordinates and checks each against
+the analytic shortest arc within 0.001 rad/s. The turning axes differ at the
+middle key even though both sides reach the same physical rotation. The
+installed SDK consumer exercises authored timing, a cut and looped seek
+through the exported adapter.
 
 ## Renderer views projection and history
 
@@ -796,7 +829,7 @@ of unimplemented extension interfaces at phase zero.
 | C1 | Orbit/third-person placement, control aim, damping and bounded transitions | Response at multiple rates, selection/override lifecycle, interruption, pause, hitches, target loss and cuts |
 | C2 | Query adapter, boom/movement sweeps, final safety and bounded recovery | Walls/corners/doors, near-plane protection, initial overlap, infeasible regions and failures without publishing invalid poses |
 | C3 | Impulses/comfort, group framing and transactional live parameters | Effects independent of gameplay, no accumulated drift, capacities, final effect safety and editor error feedback |
-| C4 | Prepared rail and cinematic track adapter | Constant-distance travel, quaternion continuity limits, cuts/seeks/loops and immutable revision lifetime |
+| C4 (implemented) | Prepared rail and cinematic track adapter | Constant-distance travel, quaternion continuity limits, cuts/seeks/loops and immutable revision lifetime |
 | C5 | Optional shot-quality search and renderer temporal integration | Stable automatic selection, query accounting, split-screen/history isolation and actual temporal image tests |
 
 Implement and validate this initial architecture first, preserving the scope and
