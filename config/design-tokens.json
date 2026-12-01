@@ -159,6 +159,36 @@
       "light": "#5050b8",
       "use": "Graph canvas: header of a ray tracing pass card, and of a subgraph that traces rays"
     },
+    "text.graphCard": {
+      "dark": "#ffffff",
+      "light": "#ffffff",
+      "use": "Graph canvas: title, port names and captions on a card; holds AA on every card header colour, dimmed or not"
+    },
+    "graph.sceneView": {
+      "dark": "#3a6ea5",
+      "light": "#3a6ea5",
+      "use": "Graph canvas: header of a scene or view card (scene, camera)"
+    },
+    "graph.execution": {
+      "dark": "#ac5c2e",
+      "light": "#ac5c2e",
+      "use": "Graph canvas: header of a card that does other processing (tone map, accumulate, denoise)"
+    },
+    "graph.resource": {
+      "dark": "#3f7d4f",
+      "light": "#3f7d4f",
+      "use": "Graph canvas: header of a resource card (target, buffer, size, export)"
+    },
+    "graph.subgraph": {
+      "dark": "#7a54a0",
+      "light": "#7a54a0",
+      "use": "Graph canvas: header of a subgraph card with no passes inside"
+    },
+    "graph.interface": {
+      "dark": "#606060",
+      "light": "#606060",
+      "use": "Graph canvas: header of a configuration input or output card, and of a card unavailable here"
+    },
     "axis.x": {
       "dark": "#e5645c",
       "light": "#e5645c",
@@ -321,6 +351,11 @@
       "syntax.invalid": "#ff9ca9",
       "graph.raster": "#145052",
       "graph.compute": "#702a50",
+      "graph.sceneView": "#284d73",
+      "graph.execution": "#784020",
+      "graph.resource": "#2c5737",
+      "graph.subgraph": "#553a70",
+      "graph.interface": "#434343",
       "graph.rayTracing": "#3a3a8c"
     },
     "light": {
@@ -368,6 +403,11 @@
       "syntax.invalid": "#9f2945",
       "graph.raster": "#145052",
       "graph.compute": "#702a50",
+      "graph.sceneView": "#284d73",
+      "graph.execution": "#784020",
+      "graph.resource": "#2c5737",
+      "graph.subgraph": "#553a70",
+      "graph.interface": "#434343",
       "graph.rayTracing": "#3a3a8c"
     }
   },
@@ -725,6 +765,14 @@
     {"foreground": "syntax.invalid", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor invalid"},
     {"foreground": "text.hud", "background": "graph.raster", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card title on a raster pass header"},
     {"foreground": "text.hud", "background": "graph.compute", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card title on a compute pass header"},
-    {"foreground": "text.hud", "background": "graph.rayTracing", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card title on a ray tracing pass header"}
+    {"foreground": "text.hud", "background": "graph.rayTracing", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card title on a ray tracing pass header"},
+    {"foreground": "text.graphCard", "background": "graph.raster", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card label on a raster pass header"},
+    {"foreground": "text.graphCard", "background": "graph.compute", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card label on a compute pass header"},
+    {"foreground": "text.graphCard", "background": "graph.rayTracing", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card label on a ray tracing pass header"},
+    {"foreground": "text.graphCard", "background": "graph.sceneView", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card label on a scene or view header"},
+    {"foreground": "text.graphCard", "background": "graph.execution", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card label on a processing header"},
+    {"foreground": "text.graphCard", "background": "graph.resource", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card label on a resource header"},
+    {"foreground": "text.graphCard", "background": "graph.subgraph", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card label on a subgraph header"},
+    {"foreground": "text.graphCard", "background": "graph.interface", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card label on a interface header"}
   ]
 }
