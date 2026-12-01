@@ -2290,7 +2290,7 @@ bool TryPlaceDistantLightEndpoint(float32x3 towardLightWorld,
     endpoint.Triangle = NO_TRIANGLE;
     if (isProjected == true)
         endpoint.PositionWorld =
-            receiverWorld + towardLightWorld * dot(diskCentreWorld - receiverWorld, towardLightWorld);
+        receiverWorld + towardLightWorld * dot(diskCentreWorld - receiverWorld, towardLightWorld);
     else
     {
         float32x3 tangentWorld = NormalizeOrZero(cross(
@@ -2401,7 +2401,7 @@ bool ComputeNextEventWeight(inout PathSample inoutPath,
     LightEndpoint endpoint = MakeProposalEndpoint(proposal);
     if (proposal.HasFiniteEndpoint == false &&
         TryPlaceDistantLightEndpoint(proposal.DirectionWorld, float32x2(0, 0), true, positionWorld, inout endpoint) ==
-            false)
+        false)
         return true;
     LightVertexDensities densities =
         EvaluateLightVertexDensities(endpoint, positionWorld, scatteringNormalWorld, previousPositionWorld, previousPdf);
@@ -2412,7 +2412,7 @@ bool ComputeNextEventWeight(inout PathSample inoutPath,
                       depth,
                       endpoint,
                       endpoint.IsDistant == true ? endpoint.DirectionWorld
-                                                 : NormalizeOrZero(positionWorld - endpoint.PositionWorld),
+                      : NormalizeOrZero(positionWorld - endpoint.PositionWorld),
                       out hit) == false)
         return false;
     if (hit.Triangle == triangle)
@@ -2477,11 +2477,11 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     {
         distant = isDirectional == true
             ? EvaluateAnalyticIncidentLightAt(
-                  pixel,
-                  sample,
-                  GetLightVertexDimension(depth, LUDUS_REFERENCE_LIGHT_VERTEX_DIRECTION_FIRST_SLOT),
-                  choice.Index,
-                  float32x3(0, 0, 0))
+                pixel,
+                sample,
+                GetLightVertexDimension(depth, LUDUS_REFERENCE_LIGHT_VERTEX_DIRECTION_FIRST_SLOT),
+                choice.Index,
+                float32x3(0, 0, 0))
             : SampleEnvironmentIncidentLightAt(first, second);
         if (IsValidContribution(distant.Radiance) == false)
         {
@@ -2555,7 +2555,7 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     ReferenceIncidentLight incident = endpoint.Triangle != NO_TRIANGLE
         ? EvaluateTriangleIncidentLight(choice.Index, barycentric, vertexWorld)
         : (endpoint.IsDistant == true ? distant
-                                      : EvaluateAnalyticIncidentLight(pixel, sample, depth, choice.Index, vertexWorld));
+           : EvaluateAnalyticIncidentLight(pixel, sample, depth, choice.Index, vertexWorld));
     LightProposal proposal = MakeLightProposal(choice, incident, vertexWorld, lightCount);
     if (IsFiniteBits(proposal.Pdf) == false || proposal.Pdf < 0 || IsValidContribution(proposal.Radiance) == false)
     {
