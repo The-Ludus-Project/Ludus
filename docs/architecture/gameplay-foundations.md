@@ -394,6 +394,11 @@ protocol. Pre-reserve eventual completion capacity per admitted request.
 Presentation can drop selected cosmetic effects with a counter. Required flow
 transitions live in session state and cannot vanish in a cosmetic queue.
 Timer due batches sort by deadline/sequence; revalidate cancellation at delivery.
+For native agent waits, the owner supplies stable action slots for equal
+deadlines. Deliver addressed events before due capture, so an event wins a tie
+with its timeout. Consume the captured wait ticket immediately before stepping
+the action. Cancellation invalidates pending and captured tickets, and a re-armed
+wait gets a fresh ticket. The game owns action state, cadence and reservations.
 World replacement invalidates old requests before reclaiming acknowledged work.
 
 Addressed messaging does not imply an independently scheduled actor for every
@@ -783,7 +788,7 @@ the first game's minimum requirements or establish AAA-scale readiness.
 | --- | --- |
 | G0 | Preserve existing world demo; document store roster, phase descriptors and completed-state inspection. |
 | G1 | Typed addressed messages, cancellation scopes and minimal session FSM; prove ordering, queue bounds, pause/step and failed replacement behavior. Implemented in the [world reference](../examples/world-demo.md#addressed-commands-and-session-flow); `FlowChanged` subscriptions and gameplay-produced messages remain open. |
-| G2 | Native agent actions, reservations, cadence and indexed wakeup; run the same scenario at varied presentation rates and serial execution. |
+| G2 | Native actions, game-owned reservations, cadence and indexed wakeup. The [World demo replay](../examples/world-demo.md#native-agent-replay) checks the same ordered outcomes in serial and at varied presentation rates, including cancellation after capture, contested observations and event/timeout races. |
 | G3 | Two streamable cells with dependency validation, persistent references and safe unload; test teleport, late completion, migration and retained render/job leases. |
 | G4 | Native/provider behavior integration using the existing scripting stages; prove command outcomes, fault containment, cancellation and generation retirement. |
 | G5 | Measured storage/parallel/detail extension for a named game workload; publish before/after latency, peak memory and semantic equivalence. |

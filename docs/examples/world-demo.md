@@ -483,6 +483,50 @@ height to keep the authored horizontal bounds visible. The item and view builder
 have no window, device or Qt dependency, so an Editor view of a World-demo World
 can draw the same geometry from the same extraction.
 
+### Native agent replay
+
+The G2 replay loads the first room, adds a second guard and uses the authored
+`exit-a` as a one-owner interaction slot. It drives the same native World through
+direct serial ticks and synthetic 30, 60 and 144 Hz presentation. Each replay
+runs both guard insertion orders and reverses the observations' producer order.
+The authored observation revisions and action keys stay fixed.
+
+Each guard's first decision is due on tick 1. A three-tick cadence puts both
+guards back to sleep until tick 4. They read slot revision 1 on tick 1. On tick 2
+the observations disagree, and revision 3 (available) supersedes revision 2
+(unavailable) before either guard wakes. Both tick-4 decisions read revision 3
+and the unchanged control fact at revision 1. A speculative proposal from tick 1
+is rejected at commit against the new slot revision. Higher authored priority
+wins, then the lower authored action key breaks a tie. Both guards ordinarily
+have priority 1, so guard A wins. With priority 2, guard B wins. If guard A is
+cancelled after due capture and before dispatch, its captured wake becomes stale
+and only guard B can claim the slot. The winner holds the slot through tick 8
+and the game releases the lease on tick 9.
+
+The other cases address guard A's first wait, which has a deadline of tick 4.
+
+| Input | Expected wait decisions and committed command |
+| --- | --- |
+| Event on tick 3 | Event resumes wait 1 on tick 3. Wait 2 starts immediately, stays dormant through the old tick-4 deadline and times out with one command on tick 6. |
+| Event on tick 4 | Addressed delivery precedes due capture. The event wins the tie, resumes wait 1 and commits one command on tick 4. |
+| Event on tick 5 | Wait 1 times out and commits one command on tick 4. The tick-5 event carries the consumed ticket and is stale. |
+| No event | Wait 1 times out and commits one command on tick 4. |
+
+The trace records ordered requests, captured wakes, cancellation, dispatch,
+proposal revisions and reservation results. The runner compares the full trace
+to a fixed expected sequence and inspects the final reservation owner, action
+states, pending wakes, World command outcome and guard health. Runtime
+entity slots and tickets are process-local. The trace uses authored action keys
+and per-action wait numbers for comparison.
+
+With native tests enabled, build the `ludus_world_agent_replay` target and run
+`ctest --test-dir <build> -R '^ludus_world_agent_replay$' -V`. The native SDK
+installation check rebuilds and runs the same game model and replay against the
+installed public headers and libraries. To run it independently, configure
+`tests/sdk_consumer/gameplay_agents` with `CMAKE_PREFIX_PATH` set to the installed
+SDK, build it and run the same CTest entry.
+
+
 ### Record GPU passes from the Editor
 
 When the Editor plays the game in its World viewport (**Play saved World** with

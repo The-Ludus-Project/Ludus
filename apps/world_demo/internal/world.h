@@ -15,6 +15,8 @@
 #include <span>
 namespace ludus::world_demo
 {
+class AgentScenario;
+
 using gameplay::world::EntityId;
 using gameplay::world::Status;
 namespace internal
@@ -328,7 +330,8 @@ public:
     {
         return mBuilt == mLevel.EntityCount && mRegistry.GetWorld() != 0;
     }
-    [[nodiscard]] Status RunTick(TickInput input) noexcept;
+    /// Run one World tick. An attached replay scenario admits its addressed commands before BeginTick capture.
+    [[nodiscard]] Status RunTick(TickInput input, AgentScenario* scenarioOrNull = nullptr) noexcept;
     [[nodiscard]] Status QueueSpawn(Recipe recipe, uint64& request) noexcept;
     [[nodiscard]] Status QueueDestroy(EntityId entity) noexcept;
     [[nodiscard]] Status SubmitCompletion(Completion completion) noexcept;
@@ -624,8 +627,11 @@ public:
     /// discarded and counted, and only the fractional remainder carries to the next frame.
     /// @return A failed tick's status; the driver then enters Faulted and drops its debt. The world's
     /// completed tick advances only for successful ticks, so tick exhaustion stops the session.
-    [[nodiscard]] Status
-    Advance(GameWorld& inoutWorld, foundation::time::Timestamp now, TickInput input, bool isVisible = true) noexcept;
+    [[nodiscard]] Status Advance(GameWorld& inoutWorld,
+                                 foundation::time::Timestamp now,
+                                 TickInput input,
+                                 bool isVisible = true,
+                                 AgentScenario* scenarioOrNull = nullptr) noexcept;
     [[nodiscard]] Status Step(GameWorld& world) noexcept;
     void SetMode(Mode mode) noexcept;
     /// Drop debt, pending input edges and the frame baseline without changing mode.

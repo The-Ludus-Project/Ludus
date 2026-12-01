@@ -67,6 +67,7 @@ endif()
 ludus_generate_reflection(TARGET consumer_reflection SCHEMA reflection_record.schema.json)
 
 if(NOT EMSCRIPTEN)
+    add_subdirectory(gameplay_agents)
     # A relocated SDK must also support codecs inside a private gameplay module.
     add_library(ludus_sdk_reflection_module MODULE reflection_module.cpp)
     target_link_libraries(ludus_sdk_reflection_module PRIVATE consumer_reflection)
