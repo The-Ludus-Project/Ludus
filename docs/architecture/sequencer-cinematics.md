@@ -773,10 +773,10 @@ Mesa lavapipe is enough. The installed SDK puts the command in `bin/`.
 | `--output DIRECTORY` | Existing directory without `run.json`. Create it first; a run never overwrites earlier images. |
 | `--world corridor` | The only World this command renders until the SQ2 scene adapter exists. |
 | `--width`, `--height` | Image extent, default 320 by 180. The encoded image must fit 32 MiB. |
-| `--rate N[/D]` | Output rate, default 24. |
+| `--rate N[/D]` | Output rate, default 24; `N` means `N/1`. Both parts must be positive. |
 | `--first`, `--count` | Absolute ordinal range; a zero or missing count runs to the playback end. |
 | `--preparation-delay-polls`, `--readback-delay-polls` | Test fault injection: hold a prepared view, or a completed readback ticket and its display lease, for that many polls. |
-| `--timeout-seconds` | Cancel when one setup stage or frame makes no progress for this long, default 600. |
+| `--timeout-seconds` | Cancel when one setup stage or frame makes no progress for this long, default 600. At most 18,446,744,073, so the wait fits in nanoseconds. |
 
 Exit codes: 0 complete; 1 usage; 2 invalid or unsupported sequence; 3 no
 usable device, with the backend named and nothing written; 4 output directory

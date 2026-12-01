@@ -317,6 +317,23 @@ class SequenceCaptureAcceptance(unittest.TestCase):
         self.assertIn("Track 11", result.stdout + result.stderr)
         self.assertEqual(list(output.iterdir()), [])
 
+    def test_bare_and_fractional_rates_parse(self) -> None:
+        for rate in ["24", "48/2"]:
+            output = self.make_directory("rate")
+            result = self.run_cli(self.fixtures / "corridor.luseq.json", output, "--rate", rate, "--count", "1")
+            self.assertEqual(result.returncode, 0, rate + result.stdout + result.stderr)
+            self.assertEqual(self.read_manifest(output)["rate"], {"numerator": int(rate.split("/")[0]),
+                                                                  "denominator": int((rate + "/1").split("/")[1])})
+
+    def test_invalid_options_are_usage_errors(self) -> None:
+        # Zero rates and a timeout whose nanoseconds overflow uint64 are refused before any device work.
+        for option, value in [("--rate", "0"), ("--rate", "24/0"), ("--timeout-seconds", "18446744074")]:
+            output = self.make_directory("usage")
+            result = self.run_cli(self.fixtures / "corridor.luseq.json", output, option, value)
+            self.assertEqual(result.returncode, 1, option + value + result.stdout + result.stderr)
+            self.assertIn(f"Option {option} has an invalid value", result.stdout + result.stderr)
+            self.assertEqual(list(output.iterdir()), [])
+
     @unittest.skipUnless(platform.system() == "Linux", "Vulkan driver selection is Linux-specific")
     def test_missing_vulkan_driver_fails_at_startup(self) -> None:
         output = self.make_directory("no-driver")

@@ -129,6 +129,8 @@ struct Options final
     uint32 PreparationDelayPolls = 0;
     uint32 ReadbackDelayPolls = 0;
     uint64 TimeoutSeconds = DEFAULT_TIMEOUT_SECONDS;
+    /// TimeoutSeconds in NowTicks units, checked when parsed so no wait multiplies it again.
+    uint64 TimeoutNanoseconds = DEFAULT_TIMEOUT_SECONDS * time::NANOSECONDS_PER_SECOND;
 };
 
 bool TryParseNumber(std::string_view text, uint64& outValue) noexcept
@@ -142,7 +144,7 @@ bool TryParseNumber(std::string_view text, uint32& outValue) noexcept
     return TryParseNumber(text, value) == true && TryIntegerCast(value, outValue) == true;
 }
 
-/// `N` or `N/D` frames per second.
+/// `N` or `N/D` frames per second, both positive; `N` means N/1.
 bool TryParseRate(std::string_view text, sequencer::SequenceFrameRate& outRate) noexcept
 {
     const usize slash = text.find('/');
@@ -150,7 +152,8 @@ bool TryParseRate(std::string_view text, sequencer::SequenceFrameRate& outRate) 
     const std::string_view numerator = text.substr(0, slash);
     const bool hasDenominator = slash != std::string_view::npos;
     if (TryParseNumber(numerator, rate.Numerator) == false ||
-        (hasDenominator == true && TryParseNumber(text.substr(slash + 1), rate.Denominator) == false))
+        (hasDenominator == true && TryParseNumber(text.substr(slash + 1), rate.Denominator) == false) ||
+        rate.Numerator == 0 || rate.Denominator == 0)
     {
         return false;
     }
@@ -162,8 +165,9 @@ void LogUsage() noexcept
 {
     LUDUS_LOG_ERROR(SEQUENCE_CAPTURE_LOG,
                     "Usage: ludus-sequence-capture --sequence FILE.luseq.json --output EXISTING_EMPTY_DIRECTORY "
-                    "[--world corridor] [--width N] [--height N] [--rate N[/D]] [--first ORDINAL] [--count N] "
-                    "[--preparation-delay-polls N] [--readback-delay-polls N] [--timeout-seconds N]");
+                    "[--world corridor] [--width N] [--height N] [--rate N[/D], both positive] [--first ORDINAL] "
+                    "[--count N] [--preparation-delay-polls N] [--readback-delay-polls N] "
+                    "[--timeout-seconds N, 1 to 18446744073]");
 }
 
 bool TryParseOptions(int argumentCount, char** arguments, Options& outOptions) noexcept
@@ -225,7 +229,10 @@ bool TryParseOptions(int argumentCount, char** arguments, Options& outOptions) n
         }
         else if (name == "--timeout-seconds")
         {
-            isValid = TryParseNumber(value, options.TimeoutSeconds) == true && options.TimeoutSeconds > 0;
+            // Seconds must convert to nanoseconds without overflow, about 584 years at most.
+            isValid =
+                TryParseNumber(value, options.TimeoutSeconds) == true && options.TimeoutSeconds > 0 &&
+                TryMultiply(options.TimeoutSeconds, time::NANOSECONDS_PER_SECOND, options.TimeoutNanoseconds) == true;
         }
         else
         {
@@ -249,10 +256,10 @@ bool TryParseOptions(int argumentCount, char** arguments, Options& outOptions) n
 
 /// Poll a setup step until it leaves Pending/NotReady or the timeout elapses.
 template <typename PollType>
-Status WaitFor(rhi::DeviceHandle device, uint64 timeoutSeconds, PollType poll) noexcept
+Status WaitFor(rhi::DeviceHandle device, uint64 timeoutNanoseconds, PollType poll) noexcept
 {
     const uint64 started = time::NowTicks();
-    while (time::NowTicks() - started < timeoutSeconds * time::NANOSECONDS_PER_SECOND)
+    while (time::NowTicks() - started < timeoutNanoseconds)
     {
         (void)rhi::PollLifetime(device);
         const Status status = poll();
@@ -301,7 +308,7 @@ struct CorridorScene final
     StaticArray<rr::SceneItem, corridor::CORRIDOR_BOX_COUNT> Items{};
 };
 
-Status PrepareRenderer(rhi::DeviceHandle device, uint64 timeoutSeconds, CorridorScene& inoutScene) noexcept
+Status PrepareRenderer(rhi::DeviceHandle device, uint64 timeoutNanoseconds, CorridorScene& inoutScene) noexcept
 {
     rr::Renderer& renderer = inoutScene.Renderer;
     Status status =
@@ -310,7 +317,7 @@ Status PrepareRenderer(rhi::DeviceHandle device, uint64 timeoutSeconds, Corridor
     {
         return status;
     }
-    status = WaitFor(device, timeoutSeconds, [&] { return renderer.Poll(); });
+    status = WaitFor(device, timeoutNanoseconds, [&] { return renderer.Poll(); });
     if (status != Status::Ready)
     {
         return status;
@@ -321,7 +328,7 @@ Status PrepareRenderer(rhi::DeviceHandle device, uint64 timeoutSeconds, Corridor
     {
         return status;
     }
-    status = WaitFor(device, timeoutSeconds, [&] { return renderer.PollViews(); });
+    status = WaitFor(device, timeoutNanoseconds, [&] { return renderer.PollViews(); });
     if (status != Status::Ready)
     {
         return status;
@@ -333,7 +340,7 @@ Status PrepareRenderer(rhi::DeviceHandle device, uint64 timeoutSeconds, Corridor
     {
         return status;
     }
-    status = WaitFor(device, timeoutSeconds, [&] { return renderer.PollLighting(); });
+    status = WaitFor(device, timeoutNanoseconds, [&] { return renderer.PollLighting(); });
     if (status != Status::Ready)
     {
         return status;
@@ -350,7 +357,7 @@ Status PrepareRenderer(rhi::DeviceHandle device, uint64 timeoutSeconds, Corridor
     {
         return status;
     }
-    status = WaitFor(device, timeoutSeconds, [&] { return renderer.GetStatus(inoutScene.Cube); });
+    status = WaitFor(device, timeoutNanoseconds, [&] { return renderer.GetStatus(inoutScene.Cube); });
     if (status != Status::Ready)
     {
         return status;
@@ -435,7 +442,7 @@ ExitCode Capture(const Options& options,
     rhi::DeviceInfo info;
     const uint64 started = time::NowTicks();
     while (rhi::GetDeviceInfo(device, info) == rhi::DeviceStatus::Pending &&
-           time::NowTicks() - started < options.TimeoutSeconds * time::NANOSECONDS_PER_SECOND)
+           time::NowTicks() - started < options.TimeoutNanoseconds)
     {
         threading::YieldThread();
     }
@@ -453,7 +460,7 @@ ExitCode Capture(const Options& options,
     LUDUS_LOG_INFO(SEQUENCE_CAPTURE_LOG, "Rendering on {} adapter {}.", backend, adapter);
 
     CorridorScene scene;
-    const Status prepared = PrepareRenderer(device, options.TimeoutSeconds, scene);
+    const Status prepared = PrepareRenderer(device, options.TimeoutNanoseconds, scene);
     capture::RasterSequenceFrameRenderer frames;
     if (prepared == Status::Ready)
     {
@@ -517,7 +524,7 @@ ExitCode Capture(const Options& options,
                     ordinal = runner.GetNextOrdinal();
                     progress = time::NowTicks();
                 }
-                else if (time::NowTicks() - progress > options.TimeoutSeconds * time::NANOSECONDS_PER_SECOND)
+                else if (time::NowTicks() - progress > options.TimeoutNanoseconds)
                 {
                     (void)runner.Cancel(frames);
                     LUDUS_LOG_ERROR(SEQUENCE_CAPTURE_LOG,
