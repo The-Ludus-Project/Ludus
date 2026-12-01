@@ -46,7 +46,9 @@ float64 GetNormSquared(math::Quaternion orientation) noexcept
     return x * x + y * y + z * z + w * w;
 }
 
-Status ValidatePose(const RigidPose& pose) noexcept
+} // namespace
+
+Status internal::ValidateRigidPose(const RigidPose& pose) noexcept
 {
     if (math::IsFinite(pose.PositionWorld) == false || IsOrientationFinite(pose.OrientationWorld) == false)
     {
@@ -60,6 +62,9 @@ Status ValidatePose(const RigidPose& pose) noexcept
                ? Status::Success
                : Status::OutOfRange;
 }
+
+namespace
+{
 
 bool IsFilterValid(const QueryFilter& filter) noexcept
 {
@@ -1208,7 +1213,7 @@ Status CollisionWorld::TryCreateCollider(const ColliderDescription& description,
                                 : mStoreOrNull->TryGetConvexShape(description.Shape, convex);
     LUDUS_ASSERT(resolved == Status::Success);
     (void)resolved;
-    const Status pose = ValidatePose(description.Pose);
+    const Status pose = internal::ValidateRigidPose(description.Pose);
     if (pose != Status::Success)
     {
         return pose;
@@ -1301,7 +1306,7 @@ Status CollisionWorld::TrySetColliderPose(ColliderHandle collider, const RigidPo
     {
         return Status::InvalidHandle;
     }
-    const Status validation = ValidatePose(pose);
+    const Status validation = internal::ValidateRigidPose(pose);
     if (validation != Status::Success)
     {
         return validation;

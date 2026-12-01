@@ -720,6 +720,27 @@ and the patch merges them.
 Mesh contacts depend on poses only. A shape that has passed through a surface
 is pushed out of its far side; preventing that is continuous collision's job.
 
+### Separation for continuous collision
+
+[Continuous collision](physics-rigid.md#continuous-collision) measures a
+moving collider at poses along its motion without moving it, with two queries
+on a read view:
+
+- `FindSweepCandidates({ .Collider, .ReachMeters })` is `FindContactCandidates`
+  with a reach up to `MAX_QUERY_DISTANCE_METERS` instead of the contact offset:
+  at least the farthest any point of the collider moves during the sweep.
+- `MeasureSeparation({ .Moving, .MovingPoseWorld, .Other, .MaxDistanceMeters })`
+  places a convex collider at a pose of the caller's choosing and measures it
+  against another collider where it is. `SeparationMeters` is a lower bound on
+  the distance between the surfaces: exact for spheres, capsules and hulls and
+  a box against a sphere or capsule, and the largest separating-axis gap for
+  two boxes. A mesh is measured triangle by triangle within the reach, ignoring
+  its internal-edge classification, because a sweep must not miss a seam.
+  `NormalWorld` points from the other collider toward the moving one;
+  `PositionWorld` is midway between the closest surface points. Further apart
+  than `MaxDistanceMeters` reports `IsWithinReach` false with the reach as the
+  separation. A moving mesh is `Unsupported`.
+
 ## Query debug lines
 
 `<ludus/physics/collision/debug_overlay.h>` describes collision state and query

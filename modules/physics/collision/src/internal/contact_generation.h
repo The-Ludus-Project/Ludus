@@ -227,4 +227,19 @@ void CollectMeshContacts(const TriangleMesh& mesh,
                          const ContactShape& convex,
                          float64 contactOffset,
                          PairAccumulator& inoutPair) noexcept;
+
+/// The triangle of a mesh closest to a convex shape, within a reach.
+struct MeshSeparation final
+{
+    bool IsWithinReach = false;                    ///< Whether any triangle is within the reach.
+    Penetration Closest{};                         ///< Normal from the convex shape toward the triangle.
+    uint32 TriangleIndex = INVALID_TRIANGLE_INDEX; ///< Source index of the closest triangle.
+};
+
+/// @brief Find the smallest separation between a convex shape, posed in a mesh's local frame, and the mesh's
+/// triangles within `maxDistance`, ignoring internal-edge classification. Ties keep the first triangle visited.
+void FindMeshSeparation(const TriangleMesh& mesh,
+                        const ContactShape& convex,
+                        float64 maxDistance,
+                        MeshSeparation& outSeparation) noexcept;
 } // namespace ludus::physics::collision::internal
