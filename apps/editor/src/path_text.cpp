@@ -7,6 +7,7 @@
 #include <QPaintEvent>
 #include <QPainter>
 #include <QStyle>
+#include <QStyleOptionFocusRect>
 #include <QStyleOptionViewItem>
 #include <QToolTip>
 
@@ -196,10 +197,26 @@ void PathItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     const QString text = item.text;
     const QWidget* widget = item.widget;
     const QStyle* style = widget != nullptr ? widget->style() : QApplication::style();
+    // The style outlines a focused row around its text, from the first letter, so the ring sits on the label and
+    // clips it. This delegate draws its text itself, so it takes the ring over and wraps the whole row with it: the
+    // icon and the text sit inside, each with the row's own padding.
+    const bool hasFocusRing =
+        item.state.testFlag(QStyle::State_HasFocus) == true && item.state.testFlag(QStyle::State_Enabled) == true;
+    const auto drawFocusRing = [&]() {
+        if (hasFocusRing == true)
+        {
+            QStyleOptionFocusRect ring;
+            ring.QStyleOption::operator=(item);
+            ring.rect = item.rect;
+            style->drawPrimitive(QStyle::PE_FrameFocusRect, &ring, painter, widget);
+        }
+    };
+    item.state.setFlag(QStyle::State_HasFocus, false);
     item.text.clear();
     style->drawControl(QStyle::CE_ItemViewItem, &item, painter, widget);
     if (text.isEmpty() == true)
     {
+        drawFocusRing();
         return;
     }
     const QRect textRect = style->subElementRect(QStyle::SE_ItemViewItemText, &item, widget);
@@ -227,6 +244,7 @@ void PathItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         DrawPathText(*painter, textRect, text, nameColour, GetFolderColour(nameColour));
     }
     painter->restore();
+    drawFocusRing();
 }
 
 bool PathItemDelegate::helpEvent(QHelpEvent* event,

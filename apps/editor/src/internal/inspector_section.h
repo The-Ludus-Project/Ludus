@@ -29,14 +29,25 @@ public:
 
     /// True while the label column is too narrow for the whole text.
     [[nodiscard]] bool IsElided() const;
-    /// The text as drawn: whole, or shortened with an ellipsis at its end.
+    /// The text as drawn: whole, or shortened with an ellipsis at its end (at a word's end when
+    /// SetShouldElideAtWordBoundary asks for it).
     [[nodiscard]] QString GetShownText() const;
+    /// Prose reads better cut after a whole word ("It lies on…") than inside one ("It lie…"); names and
+    /// identifiers keep the character-exact cut, which shows the most of them.
+    void SetShouldElideAtWordBoundary(bool isEnabled);
+    [[nodiscard]] bool GetShouldElideAtWordBoundary() const noexcept
+    {
+        return mShouldElideAtWordBoundary;
+    }
     [[nodiscard]] QSize sizeHint() const override;
     [[nodiscard]] QSize minimumSizeHint() const override;
 
 protected:
     void mouseReleaseEvent(QMouseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
+
+private:
+    bool mShouldElideAtWordBoundary = false;
 };
 
 /// Adds a labelled row to an inspector form: an InspectorLabel in the label column and field beside it. A check box
