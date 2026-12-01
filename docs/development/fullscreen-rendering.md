@@ -2227,8 +2227,13 @@ disabled. Keep color writes enabled and blending disabled. One coverage mask
 gates writes to every attachment and the enabled depth/stencil operations.
 The backend chooses intermediate sample masks, so compare the resolved image
 without assuming exact sample positions. Resolve into a matching single-sample
-attachment. The fragment's alpha is still stored in covered samples. A consumer
-that needs an opaque image should use resolved RGB and write its own output alpha.
+attachment. The fragment's alpha is still stored in covered samples. Over a
+transparent clear, if a fragment writes alpha `a` to a fraction `f` of the samples,
+resolved alpha is approximately `f × a` after format rounding. This is the
+coverage-weighted opacity described by Glassner. A consumer that needs an opaque
+image should use resolved RGB and write its own output alpha. A consumer that
+needs the resolved coverage fraction can write `1` to a separate channel in covered samples and
+resolve that channel over zero. [Andrew Glassner, *Interpreting Alpha*, §6](https://jcgt.org/published/0004/02/03/paper.pdf#page=12)
 
 For cutouts, use the material's alpha cutoff and an edge transition sized by
 the screen-space derivatives of sampled alpha. This leaves opaque interiors at
@@ -2263,8 +2268,9 @@ physical residency remain separate R7 measurements.
 The installed SDK's `tests/sdk_consumer/r10.cpp` journey compares direct and GDI
 pixels for two color outputs, MSAA resolves with discarded sources, selected
 array/cube-face mips, depth/stencil loads, stencil comparison accept/reject, and
-detached attachment owners. It checks alpha-to-coverage endpoints, partial
-coverage and an otherwise identical disabled pipeline through both paths.
+detached attachment owners. It checks zero, partial and full sample coverage
+and the stored alpha against a transparent clear, with an otherwise identical
+disabled pipeline through both paths.
 It performs twenty-one RGBA8 readbacks per backend, with explicit fallback
 cases for unavailable profiles. Native
 tests add malformed range/sample/resolve, typed-binding, undefined-sibling,
