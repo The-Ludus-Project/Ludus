@@ -649,7 +649,32 @@ check the rendered output, the queue, the recorded operations and the
 `Ludus/Frame` region with its authored pass names. External capture of
 standalone presented frames is the D5b workflow. The in-application request
 service and qualification of offscreen and hosted replay are later work.
-[PIX capture instructions](https://devblogs.microsoft.com/pix/taking-a-capture/)
+[Microsoft PIX capture instructions](https://learn.microsoft.com/en-us/windows/pix/get-started/take-captures)
+
+Microsoft documents child-process GPU capture when PIX manages the launch.
+For a Windows hosted Play investigation, begin with a replay of the standalone
+player for the same World, camera and renderer. Then launch the Editor through
+PIX and check whether PIX can capture the GameHost producer and replay its
+shared-target work on the test adapter. Record which executable and process
+produced each capture and identify a game draw absent from the Editor
+compositor's command stream. If PIX cannot capture the producer or replay its
+work, record the failure and use the standalone capture to inspect that draw.
+Qualify the hosted path separately
+under [G4](https://github.com/The-Ludus-Project/Ludus/issues/1259).
+[Microsoft PIX 1711.28 release notes](https://devblogs.microsoft.com/pix/pix-1711-28/) ·
+[Current child-process workflow](https://learn.microsoft.com/en-us/windows/pix/get-started/take-captures#capture-applications-with-launchers-or-multiple-processes)
+
+For the [D7 physical Windows qualification](windows-direct3d12.md#qualification-record),
+use the [packed World demo](../examples/world-demo.md#windows-direct3d-12) on
+the same candidate as the other hardware checks. Save a standalone GPU capture
+that replays and exposes the expected output, queue and pass names. For a
+residency investigation, take a separate
+PIX Timing Capture of the same optimized workload and record the available
+local and non-local memory usage and budgets with the frame-time intervals.
+The RHI allocation ledger reports API-accounted bytes. PIX's memory counters
+have their own scope, so record the counters used and compare changes in the
+same workload when investigating paging or allocation pressure.
+[Microsoft PIX Timing Captures](https://learn.microsoft.com/en-us/windows/pix/timing-captures/timing-captures-overview)
 
 To see the regions, place a trusted, architecture-matched
 `WinPixEventRuntime.dll` beside the executable before launch. The Windows
@@ -732,6 +757,14 @@ optimization policy; performance mode retains representative optimization and
 useful names/symbols. Record the mode and any unavailable source mapping.
 Generated MSL display does not prove original Slang stepping. Verify vertex,
 fragment and compute source visibility, then qualify stepping separately.
+On Windows, match the DXIL and shader debug information to the captured shader
+revision and reopen the capture away from the build tree. Record which source
+PIX displays and which statements it can step through. The executable and game
+DLL PDBs serve the host debugger. Shader source inspection needs debug
+information from the shader build. The
+[G5 DXIL qualification](https://github.com/The-Ludus-Project/Ludus/issues/1260)
+tracks authored LUSL source mapping for the Editor and installed-SDK player.
+[Microsoft PIX shader PDB resolution](https://devblogs.microsoft.com/pix/using-automatic-shader-pdb-resolution-in-pix/)
 
 Frame debuggers can perturb scheduling and replay workloads. Reproduce an image
 defect there; validate performance conclusions on representative optimized runs
