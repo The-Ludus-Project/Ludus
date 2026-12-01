@@ -104,6 +104,11 @@ inline constexpr usize COMPRESSED_CLIP_HEADER_BYTES = 4 * sizeof(uint32) + 6 * s
                                                       sizeof(uint32);
 static_assert(sizeof(CompressedClipHeader) == COMPRESSED_CLIP_HEADER_BYTES, "LACL header has no implicit padding");
 
+/// Number of float32 rotation components in a track record.
+inline constexpr usize COMPRESSED_CLIP_ROTATION_COMPONENTS = 4;
+/// Number of float32 translation or scale components in a track record.
+inline constexpr usize COMPRESSED_CLIP_VECTOR_COMPONENTS = 3;
+
 /// @brief One cooked output track: the joint it animates and the codec default value.
 ///
 /// The cooker passes exactly these values to ACL as the track's default; ACL may omit any
@@ -111,16 +116,14 @@ static_assert(sizeof(CompressedClipHeader) == COMPRESSED_CLIP_HEADER_BYTES, "LAC
 /// default is the joint's skeleton rest value with a normalized rotation.
 struct CompressedClipTrackRecord final
 {
-    uint64 JointId;         ///< Skeleton joint identity; unique within the package.
-    float32 Rotation[4];    ///< Default rotation (x, y, z, w), a unit Hamilton quaternion.
-    float32 Translation[3]; ///< Default parent-local translation (x, y, z) in skeleton units.
-    float32 Scale[3];       ///< Default parent-local scale (x, y, z).
+    uint64 JointId; ///< Skeleton joint identity; unique within the package.
+    float32
+        Rotation[COMPRESSED_CLIP_ROTATION_COMPONENTS]; ///< Default rotation (x, y, z, w), a unit Hamilton quaternion.
+    float32 Translation[COMPRESSED_CLIP_VECTOR_COMPONENTS]; ///< Default parent-local translation (x, y, z) in skeleton
+                                                            ///< units.
+    float32 Scale[COMPRESSED_CLIP_VECTOR_COMPONENTS];       ///< Default parent-local scale (x, y, z).
 };
 
-/// Number of float32 rotation components in a track record.
-inline constexpr usize COMPRESSED_CLIP_ROTATION_COMPONENTS = 4;
-/// Number of float32 translation or scale components in a track record.
-inline constexpr usize COMPRESSED_CLIP_VECTOR_COMPONENTS = 3;
 /// Serialized track record width: joint identity and ten float32 components.
 inline constexpr usize COMPRESSED_CLIP_TRACK_RECORD_BYTES =
     sizeof(uint64) + (COMPRESSED_CLIP_ROTATION_COMPONENTS + 2 * COMPRESSED_CLIP_VECTOR_COMPONENTS) * sizeof(float32);

@@ -353,10 +353,15 @@ const acl::compressed_tracks& GetCompressedTracks(const detail::CompressedClipSt
 
 /// Track writer that keeps ACL's values in the decoder scratch, indexed by output track, and
 /// supplies the cooked defaults for every omitted subtrack.
-struct PoseTrackWriter final : acl::track_writer
+class PoseTrackWriter final : public acl::track_writer
 {
-    const math::TransformTRS* Defaults = nullptr;
-    math::TransformTRS* Output = nullptr;
+public:
+    /// Both arrays hold one entry per output track and outlive the writer.
+    PoseTrackWriter(const math::TransformTRS* defaults, math::TransformTRS* output) noexcept
+        : mDefaults(defaults), mOutput(output)
+    {
+        LUDUS_ASSERT(defaults != nullptr && output != nullptr);
+    }
 
     static constexpr acl::default_sub_track_mode get_default_rotation_mode()
     {
@@ -373,23 +378,23 @@ struct PoseTrackWriter final : acl::track_writer
 
     rtm::quatf RTM_SIMD_CALL get_variable_default_rotation(uint32 track) const
     {
-        const math::Quaternion& value = Defaults[track].Rotation;
+        const math::Quaternion& value = mDefaults[track].Rotation;
         return rtm::quat_set(value.X, value.Y, value.Z, value.W);
     }
     rtm::vector4f RTM_SIMD_CALL get_variable_default_translation(uint32 track) const
     {
-        const math::Vector3& value = Defaults[track].Translation;
+        const math::Vector3& value = mDefaults[track].Translation;
         return rtm::vector_set(value.X, value.Y, value.Z, 0.0F);
     }
     rtm::vector4f RTM_SIMD_CALL get_variable_default_scale(uint32 track) const
     {
-        const math::Vector3& value = Defaults[track].Scale;
+        const math::Vector3& value = mDefaults[track].Scale;
         return rtm::vector_set(value.X, value.Y, value.Z, 0.0F);
     }
 
     void RTM_SIMD_CALL write_rotation(uint32 track, rtm::quatf_arg0 rotation)
     {
-        Output[track].Rotation = {
+        mOutput[track].Rotation = {
             rtm::quat_get_x(rotation),
             rtm::quat_get_y(rotation),
             rtm::quat_get_z(rotation),
@@ -398,7 +403,7 @@ struct PoseTrackWriter final : acl::track_writer
     }
     void RTM_SIMD_CALL write_translation(uint32 track, rtm::vector4f_arg0 translation)
     {
-        Output[track].Translation = {
+        mOutput[track].Translation = {
             rtm::vector_get_x(translation),
             rtm::vector_get_y(translation),
             rtm::vector_get_z(translation),
@@ -406,8 +411,12 @@ struct PoseTrackWriter final : acl::track_writer
     }
     void RTM_SIMD_CALL write_scale(uint32 track, rtm::vector4f_arg0 scale)
     {
-        Output[track].Scale = {rtm::vector_get_x(scale), rtm::vector_get_y(scale), rtm::vector_get_z(scale)};
+        mOutput[track].Scale = {rtm::vector_get_x(scale), rtm::vector_get_y(scale), rtm::vector_get_z(scale)};
     }
+
+private:
+    const math::TransformTRS* mDefaults;
+    math::TransformTRS* mOutput;
 };
 // NOLINTEND(readability-identifier-naming)
 
@@ -697,9 +706,7 @@ AnimationStatus CompressedClipDecoder::TrySampleClip(const CompressedClip& clip,
     {
         return AnimationStatus::InvalidArgument;
     }
-    PoseTrackWriter writer{};
-    writer.Defaults = storage.Defaults.GetData();
-    writer.Output = mStorage->Tracks.GetData();
+    PoseTrackWriter writer(storage.Defaults.GetData(), mStorage->Tracks.GetData());
     mStorage->Context.decompress_tracks(writer);
     // Validate every decoded track before the first write so a failure leaves the pose intact.
     const usize trackCount = storage.TrackJointIds.GetSize();
@@ -750,9 +757,7 @@ AnimationStatus CompressedClipDecoder::TrySampleJoint(const CompressedClip& clip
     {
         return AnimationStatus::InvalidArgument;
     }
-    PoseTrackWriter writer{};
-    writer.Defaults = storage.Defaults.GetData();
-    writer.Output = mStorage->Tracks.GetData();
+    PoseTrackWriter writer(storage.Defaults.GetData(), mStorage->Tracks.GetData());
     mStorage->Context.decompress_track(track, writer);
     const AnimationStatus status = detail::ValidateLocalTransform(mStorage->Tracks[track]);
     if (status != AnimationStatus::Success)
