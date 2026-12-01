@@ -339,6 +339,7 @@ void ScriptWorkspace::OpenSelected()
     // dirty rule matches the former Text_/Baseline_ comparison.
     const QString contract = Within(Root_, Sidecar_.value(QStringLiteral("contract")).toString());
     const QString source = Graph_ == false ? Path_ : QString{};
+    Text_->setReadOnly(source.isEmpty() == true);
     Assistance_->SetSource(package, contract, source);
     LanguageTools_->setEnabled(source.isEmpty() == false && CodeFormatter::IsAvailable() == true);
     QStringList sources;
@@ -369,7 +370,6 @@ void ScriptWorkspace::OpenSelected()
     }
     Text_->GetNavigation().EndSource();
     Text_->SetHistoryAvailability(SourceDocument_.CanUndo(), SourceDocument_.CanRedo());
-    Text_->setReadOnly(Graph_ || Path_.isEmpty());
     refreshCookDiagnostics();
     Rendering_ = false;
     RenderGraph();
