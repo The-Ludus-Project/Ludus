@@ -242,24 +242,6 @@ float2 ComputeClampedOptimalMisWeights(float2 coefficients, float2 densities, fl
     return weighted * visibility + balance * (1 - visibility);
 }
 
-/// Power heuristic (exponent two) weight of the strategy that drew a sample against one other strategy. A nonfinite or
-/// nonpositive sampled density returns 0; a zero other density returns 1 and a nonfinite one returns 0. For finite
-/// positive densities ComputePowerHeuristicWeight(p, q) + ComputePowerHeuristicWeight(q, p) == 1.
-float ComputePowerHeuristicWeight(float sampledDensity, float otherDensity)
-{
-    if (IsFiniteBits(sampledDensity) == false || (sampledDensity > 0) == false)
-        return 0;
-    if ((otherDensity > 0) == false)
-        return 1;
-    if (IsFiniteBits(otherDensity) == false)
-        return 0;
-    // Scale both by the larger density, so squares neither overflow nor flush both terms to zero.
-    float largerDensity = max(sampledDensity, otherDensity);
-    float sampled = sampledDensity / largerDensity;
-    float other = otherDensity / largerDensity;
-    return sampled * sampled / (sampled * sampled + other * other);
-}
-
 /// The surrogate probability P-tilde(t) = P_E min(p-hat(t) / Z-hat, min(1, M p_src(t))) that the resampled light
 /// strategy proposes triangle t; the BSDF-hit MIS density is P-tilde(t) (p_0 + p_1). normalizationEstimate is Z-hat,
 /// the mean of p-hat / p_src over independent normalization candidates. When Z-hat is zero and p-hat is positive the

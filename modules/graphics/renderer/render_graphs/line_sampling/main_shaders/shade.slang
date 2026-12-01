@@ -34,33 +34,18 @@ bool TryLoadShadingPoint(SceneContext scene,
 {
     outPoint = (ShadingPoint)0;
     outIsMiss = false;
-    HitRecord record;
-    if (HasHitRecordCapacity(launch) == false || TryLoadHitRecord(scene, launch, record) == false)
-    {
-        FailSceneQuery(queries,
-                       HasHitRecordCapacity(launch) == false ? LUDUS_SCENE_FAILURE_STORAGE_CAPACITY
-                                                             : LUDUS_SCENE_FAILURE_STORED_RECORD);
+    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, outPoint.Hit);
+    if (recordStatus == SceneQuery::Failure)
         return false;
-    }
     // The primary pass traced this exact ray: same launch, camera and stored jitter.
-    Ray cameraRay = MakeCameraRay(launch, record.JitterPixel);
+    Ray cameraRay = outPoint.Hit.IncomingRay;
     outPoint.ViewDirectionWorld = -cameraRay.DirectionWorld;
-    if (record.IsHit == false)
+    if (recordStatus == SceneQuery::Miss)
     {
         outPoint.Radiance = EvaluateEnvironment(scene, cameraRay.DirectionWorld);
         outIsMiss = true;
         return false;
     }
-    outPoint.Hit = GetSurfaceHit(scene, record.TriangleIndex, record.Barycentric);
-    if (outPoint.Hit.IsValid == false)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
-        return false;
-    }
-    // GetSurfaceHit issues no ray; restore what TraceClosest reported, as LoadVisibilitySurface does.
-    outPoint.Hit.IncomingRay = cameraRay;
-    outPoint.Hit.DistanceWorld = record.DistanceWorld;
-    outPoint.Hit.IsFrontFace = record.IsFrontFace;
     SpecularChain chain =
         FollowSpecularChain(scene, launch, queries, outPoint.Hit, SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST);
     outPoint.Radiance = chain.Radiance;
@@ -81,17 +66,6 @@ bool TryLoadShadingPoint(SceneContext scene,
     }
     outPoint.ShadingNormalWorld = outPoint.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
     return true;
-}
-
-/// Reject a nonfinite or negative estimate as a shader failure.
-float3 FinishRadiance(float3 radiance, inout RayQueryContext queries)
-{
-    if (all(isfinite(radiance)) == false || any(radiance < 0) == true)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_RADIANCE);
-        return float3(0);
-    }
-    return radiance;
 }
 
 /// Emission plus one line sample in direction U.
@@ -120,7 +94,7 @@ float3 ShadeLineSampling(SceneContext scene, RayLaunch launch, inout RayQueryCon
                                          shadingPoint.ViewDirectionWorld,
                                          proposal,
                                          queries);
-    return FinishRadiance(shadingPoint.Radiance + shadingPoint.Throughput * radiance, queries);
+    return ValidateSceneRadiance(shadingPoint.Radiance + shadingPoint.Throughput * radiance, queries);
 }
 
 /// The visible fraction L_visible / c of the U chord that ShadeLineSampling builds, as gray.
@@ -140,5 +114,5 @@ float3 ShadeVisibleFraction(SceneContext scene, RayLaunch launch, inout RayQuery
                  SHADE_LINE_U_POSITION_DIMENSION,
                  queries,
                  proposal);
-    return FinishRadiance(float3(GetVisibleChordFraction(proposal)), queries);
+    return ValidateSceneRadiance(float3(GetVisibleChordFraction(proposal)), queries);
 }

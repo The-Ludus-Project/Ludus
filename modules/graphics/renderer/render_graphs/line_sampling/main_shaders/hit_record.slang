@@ -9,24 +9,16 @@
 // Approach to Deferred Shading", JCGT 2(2), 2013, https://jcgt.org/published/0002/02/04/ :
 // the record stores hit identity (triangle and barycentrics), not shaded attributes.
 //
-// Two uint4 words per pixel in GraphBuffer0 (the 32-byte-per-pixel `hits` Buffer):
-//   word 0: packed triangle + 1 (0 = miss or never written), asuint(DistanceWorld),
-//           asuint(Barycentric.x), asuint(Barycentric.y)
-//   word 1: asuint(jitterPixel.x), asuint(jitterPixel.y), primary SampleIndex, flags
-//           (bit 0: front face; bit 1: the primary query failed)
-// The triangle is the renderer's packed scene index, which is identical in every pass of one
-// sequence. Zeroed memory (a new or resized buffer) decodes as "no hit", never as triangle 0.
-// A shade pass rejects a record whose sample index differs from its own sample.
+// The `hits` Buffer (GraphBuffer0) holds the engine's primary hit records: PRIMARY_HIT_RECORD_BYTES per
+// pixel, written by TraceAndStorePrimaryHit and reloaded by LoadPrimaryHitSurface (primary_hit_record.slang,
+// included with the scene interface). A reader rejects a record of another sample.
 //
 // Random dimensions: each pass draws from its own explicit, disjoint range through the
 // RayLaunch address overloads, so neither depends on the other's automatic stream.
 
-static const uint HIT_RECORD_WORDS = 2;
-static const uint HIT_RECORD_FLAG_FRONT_FACE = 1;
-static const uint HIT_RECORD_FLAG_FAILED = 2;
 // Primary pass: subpixel jitter x, y.
 static const uint PRIMARY_RANDOM_DIMENSION_FIRST = 0;
-static const uint PRIMARY_RANDOM_DIMENSION_COUNT = 2;
+static const uint PRIMARY_RANDOM_DIMENSION_COUNT = PRIMARY_HIT_RANDOM_DIMENSION_COUNT;
 // Shade passes, both with one layout (the line U entries of the point-and-line layout): light
 // selection, the three SampleIncidentLight shape coordinates that place the chord, then the position
 // along the chord's visible intervals. shadeVisibleFraction reads the first four only, so both
@@ -38,71 +30,3 @@ static const uint SHADE_LINE_U_POSITION_DIMENSION = SHADE_LINE_U_DIMENSION_FIRST
 // Shade passes: Fresnel choices of the smooth-glass chain followed from the recorded hit, shared by
 // both passes so they shade the same final surface.
 static const uint SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST = SHADE_RANDOM_DIMENSION_FIRST + SHADE_RANDOM_DIMENSION_COUNT;
-
-struct HitRecord
-{
-    bool IsHit;
-    uint TriangleIndex;
-    float DistanceWorld;
-    float2 Barycentric;
-    float2 JitterPixel;
-    uint SampleIndex;
-    bool IsFrontFace;
-    bool HasFailed;
-};
-
-/// True when GraphBuffer0 holds a record for every pixel of the launch.
-bool HasHitRecordCapacity(RayLaunch launch)
-{
-    uint wordCount;
-    uint stride;
-    GraphBuffer0.GetDimensions(wordCount, stride);
-    uint capacity = wordCount / HIT_RECORD_WORDS;
-    return launch.ExtentPixel.x > 0 && launch.ExtentPixel.y > 0 &&
-           launch.ExtentPixel.x <= capacity / launch.ExtentPixel.y;
-}
-
-uint GetHitRecordBase(RayLaunch launch)
-{
-    return (launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x) * HIT_RECORD_WORDS;
-}
-
-void StoreHitRecord(RayLaunch launch, HitRecord record)
-{
-    uint base = GetHitRecordBase(launch);
-    GraphBuffer0[base] = uint4(record.IsHit == true ? record.TriangleIndex + 1 : 0,
-                               asuint(record.DistanceWorld),
-                               asuint(record.Barycentric.x),
-                               asuint(record.Barycentric.y));
-    GraphBuffer0[base + 1] = uint4(asuint(record.JitterPixel.x),
-                                   asuint(record.JitterPixel.y),
-                                   record.SampleIndex,
-                                   (record.IsFrontFace == true ? HIT_RECORD_FLAG_FRONT_FACE : 0) |
-                                       (record.HasFailed == true ? HIT_RECORD_FLAG_FAILED : 0));
-}
-
-/// Decode this pixel's record. Returns false for a failed primary query, a record that this
-/// frame's primary pass did not write (another sample) or out-of-range fields; a miss is valid.
-bool TryLoadHitRecord(SceneContext scene, RayLaunch launch, out HitRecord outRecord)
-{
-    outRecord = (HitRecord)0;
-    uint base = GetHitRecordBase(launch);
-    uint4 surfaceWord = GraphBuffer0[base];
-    uint4 sampleWord = GraphBuffer0[base + 1];
-    outRecord.IsHit = surfaceWord.x != 0;
-    outRecord.TriangleIndex = outRecord.IsHit == true ? surfaceWord.x - 1 : SCENE_INVALID_INDEX;
-    outRecord.DistanceWorld = asfloat(surfaceWord.y);
-    outRecord.Barycentric = asfloat(surfaceWord.zw);
-    outRecord.JitterPixel = asfloat(sampleWord.xy);
-    outRecord.SampleIndex = sampleWord.z;
-    outRecord.IsFrontFace = (sampleWord.w & HIT_RECORD_FLAG_FRONT_FACE) != 0;
-    outRecord.HasFailed = sampleWord.w != (sampleWord.w & HIT_RECORD_FLAG_FRONT_FACE);
-    if (outRecord.HasFailed == true || outRecord.SampleIndex != launch.SampleIndex ||
-        all(isfinite(outRecord.JitterPixel)) == false || any(outRecord.JitterPixel < 0) == true ||
-        any(outRecord.JitterPixel >= 1) == true)
-        return false;
-    if (outRecord.IsHit == false)
-        return true;
-    return outRecord.TriangleIndex < GetSceneInfo(scene).TriangleCount && isfinite(outRecord.DistanceWorld) == true &&
-           outRecord.DistanceWorld >= 0;
-}

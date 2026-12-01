@@ -49,6 +49,7 @@ ludus_foundation_threading_tests
 ludus_foundation_time_tests
 ludus_game_host_protocol_tests
 ludus_game_host_timing_tests
+ludus_gameplay_camera_physics_tests
 ludus_gameplay_camera_tests
 ludus_gameplay_sequencer_tests
 ludus_gameplay_weather_tests
@@ -92,6 +93,7 @@ ludus_render_graph_pipeline_tests
 ludus_resources_audio_tests
 ludus_resources_tests
 ludus_runtime_game_api_tests
+ludus_runtime_sequence_capture_tests
 ludus_scene_cook_tests
 ludus_scene_format_tests
 ludus_scene_source_tests

@@ -210,6 +210,21 @@ TEST_CASE("Scene shader API exposes shared resampling functions and cell-reader 
     CHECK(reference.contains(QStringLiteral("SampleReuseCellNeighbor<T")) == true);
 }
 
+TEST_CASE("Scene shader API exposes the engine functions templates share", "[editor][shader-api]")
+{
+    const QString reference =
+        DescribeShaderInterface(ReadFixture(QStringLiteral("scene_ray")), QStringLiteral("main_shaders/closest.slang"));
+    CHECK(reference.contains(QStringLiteral("ComputeMultipleImportanceWeight")) == true);
+    CHECK(reference.contains(QStringLiteral("ComputeMultipleImportancePowerWeight")) == true);
+    CHECK(reference.contains(QStringLiteral("MakeMultipleImportanceRule")) == true);
+    CHECK(reference.contains(QStringLiteral("MakeOrthonormalBasis")) == true);
+    CHECK(reference.contains(QStringLiteral("TraceAndStorePrimaryHit")) == true);
+    CHECK(reference.contains(QStringLiteral("LoadPrimaryHitSurface")) == true);
+    CHECK(reference.contains(QStringLiteral("struct PrimaryHitRecord")) == true);
+    CHECK(reference.contains(QStringLiteral("IsSceneAnalyticLight")) == true);
+    CHECK(reference.contains(QStringLiteral("ValidateSceneRadiance")) == true);
+}
+
 TEST_CASE("Scene callback references display the pipeline payload without a project helper", "[editor][shader-api]")
 {
     QJsonObject manifest = QJsonDocument::fromJson(ReadFixture(QStringLiteral("scene_ray"))).object();
