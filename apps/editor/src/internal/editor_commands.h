@@ -136,6 +136,15 @@ inline constexpr EditorCommand PROFILING_RECORD_COMMAND
     .Help = "Record or stop editor CPU scopes, viewport GPU durations, or both in a Perfetto trace.",
     .IsCheckable = true,
 };
+inline constexpr EditorCommand PROFILING_CAPTURE_FRAME_COMMAND
+{
+    .Id = "profiling.captureFrame",
+    .Text = "Capture GPU &Frame",
+    .ToolbarText = "Capture Frame",
+    .Shortcut = "",
+    .Help = "Capture the next GPU frame of the selected target for Xcode or RenderDoc.",
+    .IsCheckable = false,
+};
 inline constexpr EditorCommand VIEW_PROFILING_COMMAND
 {
     .Id = "view.profiling",

@@ -110,6 +110,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
       mRenderPreviewDock(new QDockWidget(QStringLiteral("Render Preview"), this)),
       mProfilingDock(new QDockWidget(QStringLiteral("Profiling"), this)),
       mRecordProfileAction(CreateEditorCommand(PROFILING_RECORD_COMMAND, this)),
+      mCaptureFrameAction(CreateEditorCommand(PROFILING_CAPTURE_FRAME_COMMAND, this)),
       mStandardToolbar(new QToolBar(QStringLiteral("Standard"), this)),
       mRenderGraphToolbar(new QToolBar(QStringLiteral("Render Graph"), this)),
       mSessionToolbar(new QToolBar(QStringLiteral("Live Play Session"), this)),
@@ -831,6 +832,7 @@ void MainWindow::BuildMenus()
     toolsMenu->addAction(mRunInContextAction);
     toolsMenu->addSeparator();
     toolsMenu->addAction(mRecordProfileAction);
+    toolsMenu->addAction(mCaptureFrameAction);
     toolsMenu->addAction(QStringLiteral("Profiling..."), this, [this]() { showToolWindow(mProfilingDock); });
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     toolsMenu->addAction(QStringLiteral("Open saved comparison…"), this, [this]() {

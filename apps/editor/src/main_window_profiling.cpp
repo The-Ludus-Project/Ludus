@@ -28,6 +28,16 @@ void MainWindow::setupProfiling()
     };
     connect(World_, &WorldWorkspace::RenderPreviewChanged, mProfilingPanel, updatePreview);
     connect(&mProfilingPanel->GetController(), &ProfilingController::Changed, World_, updatePreview);
+    // Frame captures follow the same viewport; an armed or active capture keeps its own, and
+    // records the World it was requested for.
+    GraphicsCaptureController& capture = mProfilingPanel->GetCapturePanel().GetController();
+    const auto updateCapturePreview = [this, &capture]() {
+        static_cast<void>(capture.SetPreviewSource(&World_->GetRenderPreview()));
+        capture.SetWorldIdentity(World_->Path());
+    };
+    connect(World_, &WorldWorkspace::RenderPreviewChanged, mProfilingPanel, updateCapturePreview);
+    connect(World_, &WorldWorkspace::DocumentChanged, mProfilingPanel, updateCapturePreview);
+    connect(&capture, &GraphicsCaptureController::Changed, World_, updateCapturePreview);
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     // GPU recordings target the game while one plays in the World viewport; an active
     // recording keeps its game, and the completion notification retries the binding.
@@ -37,7 +47,17 @@ void MainWindow::setupProfiling()
     };
     connect(World_, &WorldWorkspace::PlayInViewportChanged, mProfilingPanel, updateHosted);
     connect(&mProfilingPanel->GetController(), &ProfilingController::Changed, World_, updateHosted);
+    // The capture target list names the game by its process, so a replacement game is a new target.
+    const auto updateCaptureHosted = [this, &capture]() {
+        PlayViewportSource* playOrNull = World_->GetPlaySourceOrNull();
+        capture.SetHostedProducer(playOrNull == nullptr ? 0 : playOrNull->GetProducerProcessId(), {});
+    };
+    connect(World_, &WorldWorkspace::PlayInViewportChanged, mProfilingPanel, updateCaptureHosted);
 #endif
+    connect(mCaptureFrameAction, &QAction::triggered, this, [this]() {
+        showToolWindow(mProfilingDock);
+        mProfilingPanel->GetCapturePanel().TriggerCapture();
+    });
     connect(mRecordProfileAction, &QAction::triggered, this, [this]() { showToolWindow(mProfilingDock); });
 }
 } // namespace ludus::editor

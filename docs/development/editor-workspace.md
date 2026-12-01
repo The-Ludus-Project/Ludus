@@ -1247,6 +1247,60 @@ Qt wall-clock trace. The fixture starts from a cooked generation, so its
 tool-process intervals are absent. The regular CPU or Both recording captures
 the build stages when editing sources in the editor.
 
+## Capture a GPU frame for Xcode or RenderDoc
+
+To inspect one frame's draws, resources and shaders in an external graphics
+debugger, choose **Tools > Capture GPU Frame**, or use the **Frame capture**
+group in the Profiling window (**Tools > Profiling...**).
+
+1. Pick the **Capture target**. **Editor scene viewport** captures the editor's
+   own viewport device. The **Capability** row shows the backend, the capture
+   tool and whether it is ready, before anything is armed. While a game plays in
+   the World viewport, it is listed separately with its process ID.
+2. Select **Capture Frame**. The next frame the viewport draws is captured into
+   a new folder under the project's ignored `out/captures/`. The status shows the
+   captured frame number and the artifact's path, which you can select and copy.
+3. Select **Open in Viewer** to open the capture in the application registered
+   for it: Xcode for a `.gputrace`, RenderDoc for the `.rdc` inside a `.renderdoc`
+   bundle. **Reveal Capture** shows the folder with the artifact and its
+   `.manifest.json`.
+
+The capture tool must be attached when the editor starts. On macOS, quit the
+editor and relaunch it with `MTL_CAPTURE_ENABLED=1` in its environment, for
+example from a terminal:
+
+```bash
+MTL_CAPTURE_ENABLED=1 out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor
+```
+
+On Linux, launch the editor from RenderDoc. Until then the target is listed as
+unavailable and the status says which relaunch it needs.
+
+The manifest names the target: `targetRole`, `targetName`, `producerIdentity`
+(the process ID), `surfaceGeneration` (the viewport's device session) and the
+`world` being edited, beside the requested and captured frames. Two captures of
+targets with the same name are told apart by these fields, without the session
+that made them.
+
+The selection is kept by process and device session. If the viewport's device
+restarts, or the game you picked is replaced by another with the same name,
+**Capture Frame** is disabled and the status says the target was replaced:
+select it again to capture the current one. A capture never moves to another
+target on its own. Until you pick a target, the panel follows the current editor
+viewport.
+
+**Cancel** stops an armed or running capture; a partial artifact, if the tool
+left one, is named in the status. A failed or cancelled capture keeps the
+viewport's last image and the previous completed capture. Capturing and
+**Record Profiling** exclude one another: each is disabled while the other runs.
+
+Capturing a game that plays in the viewport is not available yet. The editor's
+capture shows only the composited image, not the game's draws. Stop Play and run
+the game standalone with capture enabled instead, for example the
+[World-demo game](../examples/world-demo.md) with `MTL_CAPTURE_ENABLED=1`. See
+[Editor, hosted game and SDK workflow](../architecture/graphics-debugging.md#editor-hosted-game-and-sdk-workflow)
+for the contract and what remains.
+
 ## Closing and shortcuts
 
 **File → Close Project** returns to Welcome without quitting. Save/Discard/Cancel

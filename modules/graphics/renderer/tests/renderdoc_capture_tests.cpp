@@ -151,6 +151,7 @@ TEST_CASE("G3 capture pairs verify opaque and masked prepass parity", "[gpu][ren
             {
                 .Destination = {destination.data(), destination.size()},
                 .DeadlineMilliseconds = rhi::MAX_GRAPHICS_CAPTURE_DEADLINE_MILLISECONDS,
+                .Target = {},
             };
             REQUIRE(rhi::RequestGraphicsCapture(fixture.Device, request, identity) == rhi::GraphicsCaptureError::None);
         }

@@ -556,6 +556,8 @@ target_link_libraries(ludus_editor_viewport_trace
 ludus_apply_project_defaults(ludus_editor_viewport_trace)
 
 set(editor_profiling_sources
+    src/internal/graphics_capture_controller.h src/graphics_capture_controller.cpp
+    src/internal/graphics_capture_panel.h src/graphics_capture_panel.cpp
     src/internal/hosted_profiling_session.h src/hosted_profiling_session.cpp
     src/internal/profiling_controller.h src/profiling_controller.cpp
     src/internal/profiling_panel.h src/profiling_panel.cpp
@@ -1431,6 +1433,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     add_executable(ludus_editor_tests
         tests/profiling_tests.cpp
+        tests/graphics_capture_tests.cpp
         tests/viewport_trace_tests.cpp
         tests/import_report_tests.cpp
         tests/playable_world_tests.cpp
@@ -1872,6 +1875,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         add_test(NAME ludus_editor_patch_seam_capture COMMAND ludus_editor_tests "[patch-seam-capture]")
         set_tests_properties(ludus_editor_patch_seam_capture PROPERTIES LABELS "editor;geometry;gpu"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
+        if(APPLE)
+            # G4: Apple inserts its capture layer only when MTL_CAPTURE_ENABLED is set at launch, and
+            # the first trace of a process takes seconds to write.
+            add_test(NAME ludus_editor_graphics_capture COMMAND ludus_editor_tests "[.graphics-capture]")
+            set_tests_properties(ludus_editor_graphics_capture PROPERTIES LABELS "editor;macos;gpu"
+                ENVIRONMENT "${editor_test_environment};MTL_CAPTURE_ENABLED=1" TIMEOUT 180 RESOURCE_LOCK ludus_editor)
+        endif()
         add_test(NAME ludus_editor_reference_emissive_patches COMMAND ludus_editor_tests
             "[reference-compute][emissive-patches]" --durations yes)
         add_test(NAME ludus_editor_reference_oracle_parity COMMAND ludus_editor_tests

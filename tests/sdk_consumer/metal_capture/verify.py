@@ -3,7 +3,7 @@
 
 The fixture first runs without MTL_CAPTURE_ENABLED and must refuse to capture, naming the
 relaunch. It then runs with capture enabled into a fresh directory and must publish two
-verified traces with version 2 manifests. A trace that passes these file checks still has to
+verified traces with version 3 manifests. A trace that passes these file checks still has to
 be opened in Xcode for acceptance; see docs/architecture/graphics-debugging.md, "Metal on
 macOS".
 """
@@ -74,8 +74,12 @@ def load_manifest(manifest_path):
 def check_capture(destination, manifest_path, expected_text):
     manifest = load_manifest(manifest_path)
     require(manifest.get("format") == "ludus-graphics-capture", f"{manifest_path.name}: unexpected format")
-    require(manifest.get("version") == 2, f"{manifest_path.name}: expected manifest version 2")
+    require(manifest.get("version") == 3, f"{manifest_path.name}: expected manifest version 3")
     require(manifest.get("backend") == "Metal", f"{manifest_path.name}: backend is not Metal")
+    require(
+        manifest.get("targetRole") == "Standalone" and manifest.get("targetName") == "metal_capture fixture",
+        f"{manifest_path.name}: the manifest does not name the standalone fixture as its target",
+    )
     require(manifest.get("tool") == "Metal", f"{manifest_path.name}: tool is not Metal")
     require(str(manifest.get("toolVersion", "")).startswith("Metal "), f"{manifest_path.name}: no tool version")
     require(
