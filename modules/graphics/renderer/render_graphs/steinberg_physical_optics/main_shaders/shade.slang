@@ -823,32 +823,17 @@ bool TryLoadShadingPoint(SceneContext scene,
     outPoint = (ShadingPoint)0;
     outRadiance = float3(0);
     outViewWorld = float3(0);
-    HitRecord record;
-    if (HasHitRecordCapacity(launch) == false || TryLoadHitRecord(scene, launch, record) == false)
-    {
-        FailSceneQuery(queries,
-                       HasHitRecordCapacity(launch) == false ? LUDUS_SCENE_FAILURE_STORAGE_CAPACITY
-                                                             : LUDUS_SCENE_FAILURE_STORED_RECORD);
+    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, outPoint.Hit);
+    if (recordStatus == SceneQuery::Failure)
         return false;
-    }
     // The primary pass traced this exact ray: same launch, camera and stored jitter.
-    Ray cameraRay = MakeCameraRay(launch, record.JitterPixel);
+    Ray cameraRay = outPoint.Hit.IncomingRay;
     outViewWorld = -cameraRay.DirectionWorld;
-    if (record.IsHit == false)
+    if (recordStatus == SceneQuery::Miss)
     {
         outRadiance = EvaluateEnvironment(scene, cameraRay.DirectionWorld);
         return false;
     }
-    outPoint.Hit = GetSurfaceHit(scene, record.TriangleIndex, record.Barycentric);
-    if (outPoint.Hit.IsValid == false)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
-        return false;
-    }
-    // GetSurfaceHit issues no ray; restore what TraceClosest reported, as LoadVisibilitySurface does.
-    outPoint.Hit.IncomingRay = cameraRay;
-    outPoint.Hit.DistanceWorld = record.DistanceWorld;
-    outPoint.Hit.IsFrontFace = record.IsFrontFace;
     outPoint.Material = EvaluateMaterial(scene, outPoint.Hit);
     float normalLengthSquared = dot(outPoint.Material.ShadingNormalWorld, outPoint.Material.ShadingNormalWorld);
     if (outPoint.Material.IsValid == false || normalLengthSquared <= 0)
@@ -922,13 +907,6 @@ bool TryMakeShadingVertex(SurfaceHit hit,
     return true;
 }
 
-float ComputePowerHeuristic(float density, float otherDensity)
-{
-    float squared = density * density;
-    float total = squared + otherDensity * otherDensity;
-    return total > 0 ? squared / total : 0;
-}
-
 /// Next-event estimation at path vertex index: one light and its shadow ray. Returns false when the connection cannot
 /// contribute (a delta lobe, no light, no light sample, an occluded or failed query); otherwise outEndpoint is the
 /// light, weighted by the receiving cosine over the light's density and the power heuristic against the lobe's.
@@ -966,9 +944,9 @@ bool TryMakeConnection(SceneContext scene,
         outEndpoint.Kind = LightEndpointKind::Environment;
     float weight = cosine / (vertex.LobeProbability * lightDensity);
     if (light.Measure == IncidentLightMeasure::SolidAngle)
-        weight *=
-            ComputePowerHeuristic(lightDensity,
-                                  EvaluateLobeDensity(vertex, light.DirectionWorld, samplingWavelength, settings));
+        weight *= ComputeMultipleImportancePowerWeight(
+            lightDensity,
+            EvaluateLobeDensity(vertex, light.DirectionWorld, samplingWavelength, settings));
     outEndpoint.Weight = weight;
     // Skip the shadow ray when the connection cannot contribute; an occluded or failed query adds nothing.
     return weight > 0 && TestVisibility(scene, queries, receiver, light) == SceneQuery::Miss;
@@ -1069,7 +1047,7 @@ float3 TracePath(SceneContext scene, RayLaunch launch, bool isWave, inout RayQue
                         continuation.DistanceWorld = next.DistanceWorld;
                     float lightDensity = light.SelectionPmf * light.ConditionalPdfSolidAngle;
                     if (isDelta == false)
-                        continuation.Weight *= ComputePowerHeuristic(lobeDensity, lightDensity);
+                        continuation.Weight *= ComputeMultipleImportancePowerWeight(lobeDensity, lightDensity);
                     hasContinuation = any(continuation.RadianceRgb > 0);
                     canContinue = status == SceneQuery::Surface && index + 1 < vertexLimit;
                 }
@@ -1111,32 +1089,16 @@ float3 TracePath(SceneContext scene, RayLaunch launch, bool isWave, inout RayQue
     return radiance;
 }
 
-/// Binary32 exponent bits; all set for an infinity or a NaN.
-static const uint FLOAT_EXPONENT_MASK = 0x7f800000u;
-
-/// Reject a nonfinite or negative estimate as a shader failure. Metal compiles with fast math, which may fold
-/// isfinite away, so finiteness is tested on the bit pattern.
-float3 FinishRadiance(float3 radiance, inout RayQueryContext queries)
-{
-    uint3 exponents = asuint(radiance) & FLOAT_EXPONENT_MASK;
-    if (any(exponents == FLOAT_EXPONENT_MASK) == true || any(radiance < 0) == true)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_RADIANCE);
-        return float3(0);
-    }
-    return radiance;
-}
-
 /// Wave optics: paths evaluated with beams, coherence and polarization.
 float3 ShadeWave(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    return FinishRadiance(TracePath(scene, launch, true, queries), queries);
+    return ValidateSceneRadiance(TracePath(scene, launch, true, queries), queries);
 }
 
 /// The same paths evaluated radiometrically.
 float3 ShadeRadiometric(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    return FinishRadiance(TracePath(scene, launch, false, queries), queries);
+    return ValidateSceneRadiance(TracePath(scene, launch, false, queries), queries);
 }
 
 /// Characteristic transverse coherence length of the light that the first vertex's connection receives, per
@@ -1171,5 +1133,5 @@ float3 MeasureCoherence(SceneContext scene, RayLaunch launch, inout RayQueryCont
     Beam beam = MakeLightBeam(endpoint, PO_COHERENCE_WAVELENGTH_NANOMETERS, GetOpticsSettings());
     float lengthMicrometers =
         ComputeCoherenceLengthWorld(beam, PO_COHERENCE_WAVELENGTH_NANOMETERS) * MICROMETERS_PER_WORLD_UNIT;
-    return FinishRadiance(float3(lengthMicrometers / PO_COHERENCE_DISPLAY_MICROMETERS), queries);
+    return ValidateSceneRadiance(float3(lengthMicrometers / PO_COHERENCE_DISPLAY_MICROMETERS), queries);
 }

@@ -1924,7 +1924,11 @@ TEST_CASE("Compute ray-tracing template is created from the editor picker", "[ed
     CHECK(library.contains("RayTracingPipeline") == false);
     CHECK(library.contains("bytes_per_pixel") == true);
     CHECK(document.GetDraft(ROOT_GRAPH).contains("Accumulate") == true);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/hit_record.slang")).contains("HIT_RECORD_WORDS") == true);
+    // The record layout is the engine's primary_hit_record.slang; the package keeps its random dimensions.
+    CHECK(
+        document.GetDraft(QStringLiteral("main_shaders/hit_record.slang")).contains("PRIMARY_RANDOM_DIMENSION_FIRST") ==
+        true);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/primary.slang")).contains("TraceAndStorePrimaryHit") == true);
     const QJsonObject technique = FindRayTechnique(document.GetDraft(COMPUTE_MANIFEST));
     // Node-owned scene compute passes need no default callbacks.
     CHECK(technique.contains(QStringLiteral("ray_generation")) == false);

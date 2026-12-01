@@ -48,7 +48,7 @@ void StoreProductionGiHistory(RayLaunch launch, Reservoir reservoir, RayQueryCon
         reservoir.Weight = 0;
         reservoir.CandidateCount = 0;
     }
-    StoreReservoir(FIRST_BUFFER, GetProductionGiAddress(launch, GetPixelIndex(launch), false), reservoir);
+    StoreReservoir(FIRST_BUFFER, GetProductionGiAddress(launch, GetRayLaunchPixelIndex(launch), false), reservoir);
 }
 
 Reservoir LoadProductionGiNeighbor(SceneContext scene, RayLaunch launch, Receiver receiver)
@@ -116,7 +116,7 @@ float3 ShadeProductionGi(SceneContext scene, RayLaunch launch, inout RayQueryCon
             }
             if (IS_RESTIR_GI_TEMPORAL_ENABLED == true)
             {
-                Reservoir temporal = LoadProductionGiHistory(scene, launch, GetPixelIndex(launch));
+                Reservoir temporal = LoadProductionGiHistory(scene, launch, GetRayLaunchPixelIndex(launch));
                 Receiver previousReceiver =
                     LoadReceiver(scene, temporal.ReceiverTriangleIndex, temporal.ReceiverBarycentric);
                 if (AreReceiversSimilar(launch, receiver, previousReceiver) == true)

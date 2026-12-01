@@ -65,31 +65,16 @@ bool TryLoadShadingPoint(SceneContext scene,
 {
     outPoint = (ShadingPoint)0;
     outRadiance = float3(0);
-    HitRecord record;
-    if (HasHitRecordCapacity(launch) == false || TryLoadHitRecord(scene, launch, record) == false)
-    {
-        FailSceneQuery(queries,
-                       HasHitRecordCapacity(launch) == false ? LUDUS_SCENE_FAILURE_STORAGE_CAPACITY
-                                                             : LUDUS_SCENE_FAILURE_STORED_RECORD);
+    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, outPoint.Hit);
+    if (recordStatus == SceneQuery::Failure)
         return false;
-    }
     // The primary pass traced this exact ray: same launch, camera and stored jitter.
-    Ray cameraRay = MakeCameraRay(launch, record.JitterPixel);
-    if (record.IsHit == false)
+    Ray cameraRay = outPoint.Hit.IncomingRay;
+    if (recordStatus == SceneQuery::Miss)
     {
         outRadiance = EvaluateEnvironment(scene, cameraRay.DirectionWorld);
         return false;
     }
-    outPoint.Hit = GetSurfaceHit(scene, record.TriangleIndex, record.Barycentric);
-    if (outPoint.Hit.IsValid == false)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
-        return false;
-    }
-    // GetSurfaceHit issues no ray; restore what TraceClosest reported, as LoadVisibilitySurface does.
-    outPoint.Hit.IncomingRay = cameraRay;
-    outPoint.Hit.DistanceWorld = record.DistanceWorld;
-    outPoint.Hit.IsFrontFace = record.IsFrontFace;
     // Smooth glass is followed to the first surface the estimators can shade (FollowSpecularChain, up to
     // SCENE_SPECULAR_CHAIN_EVENTS surface queries); every pass draws the same chain.
     SpecularChain chain =
@@ -462,17 +447,6 @@ bool TryMakeGratingPoint(ShadingPoint shadingPoint, out GratingPoint outGrating)
     return true;
 }
 
-/// Reject a nonfinite or negative estimate as a shader failure.
-float3 FinishRadiance(float3 radiance, inout RayQueryContext queries)
-{
-    if (all(isfinite(radiance)) == false || any(radiance < 0) == true)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_RADIANCE);
-        return float3(0);
-    }
-    return radiance;
-}
-
 /// Wave optics: emission plus the grating's diffraction of delta and extended sources, or a classical light sample.
 float3 ShadeWave(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
@@ -482,15 +456,15 @@ float3 ShadeWave(SceneContext scene, RayLaunch launch, inout RayQueryContext que
         return radiance;
     GratingPoint grating;
     if (TryMakeGratingPoint(shadingPoint, grating) == false)
-        return FinishRadiance(radiance +
-                                  shadingPoint.Throughput * SampleClassicalLight(scene, launch, shadingPoint, queries),
-                              queries);
+        return ValidateSceneRadiance(radiance + shadingPoint.Throughput *
+                                                    SampleClassicalLight(scene, launch, shadingPoint, queries),
+                                     queries);
     // A grating seen from behind its mean plane reflects nothing toward the viewer.
     if (dot(shadingPoint.ViewDirectionWorld, grating.Frame.NormalWorld) <= 0)
-        return FinishRadiance(radiance, queries);
+        return ValidateSceneRadiance(radiance, queries);
     radiance += shadingPoint.Throughput * EstimateWaveDeltaSource(scene, launch, grating, queries);
     radiance += shadingPoint.Throughput * EstimateWaveTraced(scene, launch, grating, queries);
-    return FinishRadiance(radiance, queries);
+    return ValidateSceneRadiance(radiance, queries);
 }
 
 /// Geometric optics: the same, with the grating's mirror facets instead of its diffraction orders.
@@ -502,14 +476,14 @@ float3 ShadeGeometricOptics(SceneContext scene, RayLaunch launch, inout RayQuery
         return radiance;
     GratingPoint grating;
     if (TryMakeGratingPoint(shadingPoint, grating) == false)
-        return FinishRadiance(radiance +
-                                  shadingPoint.Throughput * SampleClassicalLight(scene, launch, shadingPoint, queries),
-                              queries);
+        return ValidateSceneRadiance(radiance + shadingPoint.Throughput *
+                                                    SampleClassicalLight(scene, launch, shadingPoint, queries),
+                                     queries);
     if (dot(shadingPoint.ViewDirectionWorld, grating.Frame.NormalWorld) <= 0)
-        return FinishRadiance(radiance, queries);
+        return ValidateSceneRadiance(radiance, queries);
     radiance += shadingPoint.Throughput * EstimateGeometricDeltaSource(scene, launch, grating, queries);
     radiance += shadingPoint.Throughput * EstimateGeometricTraced(scene, launch, grating, queries);
-    return FinishRadiance(radiance, queries);
+    return ValidateSceneRadiance(radiance, queries);
 }
 
 /// Coherence radius of the selected light's natural source at the surface, per PLT_COHERENCE_DISPLAY_MICROMETERS.
@@ -553,5 +527,5 @@ float3 MeasureCoherence(SceneContext scene, RayLaunch launch, inout RayQueryCont
         return float3(0);
     float radiusMicrometers =
         ComputeCoherenceRadiusWorld(angularRadius, PLT_COHERENCE_WAVELENGTH_NANOMETERS) * MICROMETERS_PER_WORLD_UNIT;
-    return FinishRadiance(float3(radiusMicrometers / PLT_COHERENCE_DISPLAY_MICROMETERS), queries);
+    return ValidateSceneRadiance(float3(radiusMicrometers / PLT_COHERENCE_DISPLAY_MICROMETERS), queries);
 }

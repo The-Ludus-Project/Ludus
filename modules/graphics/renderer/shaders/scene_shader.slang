@@ -4,6 +4,7 @@
 #include "geometry_sampling_layout.h"
 #include "metropolis.slang"
 #include "metropolis_layout.h"
+#include "multiple_importance.slang"
 #include "photon_layout.h"
 #include "stochastic_pairwise_mis.slang"
 // Public logical scene shader interface v1. Packed buffers and traversal remain Renderer-owned.
@@ -125,6 +126,27 @@ void FailSceneQuery(inout RayQueryContext queries, uint reason)
     if (queries.HasFailed == false)
         queries.FailureReason = reason < LUDUS_SCENE_FAILURE_REASON_COUNT ? reason : LUDUS_SCENE_FAILURE_UNSPECIFIED;
     queries.HasFailed = true;
+}
+
+static const uint SCENE_FLOAT_EXPONENT_MASK = 0x7f800000u;
+/// Return radiance when every component is finite and nonnegative; otherwise latch
+/// LUDUS_SCENE_FAILURE_INVALID_RADIANCE on inoutQueries and return 0. Finiteness is read from the bits,
+/// which Metal fast math keeps.
+float3 ValidateSceneRadiance(float3 radiance, inout RayQueryContext inoutQueries)
+{
+    const uint3 exponent = asuint(radiance) & SCENE_FLOAT_EXPONENT_MASK;
+    if (any(exponent == SCENE_FLOAT_EXPONENT_MASK) == true || any(radiance < 0) == true)
+    {
+        FailSceneQuery(inoutQueries, LUDUS_SCENE_FAILURE_INVALID_RADIANCE);
+        return float3(0);
+    }
+    return radiance;
+}
+
+/// Row-major index of the launch pixel, for graph storage that holds one entry per pixel.
+uint GetRayLaunchPixelIndex(RayLaunch launch)
+{
+    return launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
 }
 struct SurfaceHit
 {
@@ -341,6 +363,13 @@ EmitterBounds GetEmitterBounds(SceneContext scene, uint emitterIndex)
                                  LUDUS_GPU_PREVIEW_EMITTER_BOUNDS_TWO_SIDED) != 0;
     result.IsValid = true;
     return result;
+}
+/// True for the directional, point and spot kinds. The light catalog lists them before mesh emitters
+/// and the environment, so a loop over analytic lights may stop at the first light this rejects.
+bool IsSceneAnalyticLight(LightInfo light)
+{
+    return light.Kind == SceneLightKind::Directional || light.Kind == SceneLightKind::Point ||
+           light.Kind == SceneLightKind::Spot;
 }
 LightInfo GetLightInfo(SceneContext scene, uint lightIndex)
 {
@@ -2171,6 +2200,8 @@ float4 SampleMaterialTexture(SceneContext scene, SurfaceHit hit, float2 texcoord
 }
 
 #include "stochastic_reuse.slang"
+// Per-pixel primary hit records that later scene compute passes reload.
+#include "primary_hit_record.slang"
 // The spectral camera of the spectral templates and the wave-tracing template's spectral profile.
 #include "spectral_sensor.slang"
 

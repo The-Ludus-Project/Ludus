@@ -2933,30 +2933,21 @@ pass.
 
 | Pipeline node | Kernel source | Work | Queries |
 | --- | --- | --- | --- |
-| `primary` | `main_shaders/primary.slang` (`TracePrimaryHit`) | Draw a subpixel jitter, build the ray with `MakeCameraRay`, call `TraceClosest` and write the hit record. Returns `float3(0)`. | One surface query |
-| `shade` | `main_shaders/shade.slang` (`ShadeRecordedHit`) | Validate the record, rebuild the surface with `GetSurfaceHit`, then return the surface emission plus one light sample: `SampleLight` chooses and samples it, `TestVisibility` traces the shadow ray from the surface, and `EvaluateStandardBsdf` weights it. A miss returns `EvaluateEnvironment`. | One visibility query |
+| `primary` | `main_shaders/primary.slang` (`TracePrimaryHit`) | Call `TraceAndStorePrimaryHit`: draw a subpixel jitter, trace the camera ray and write the hit record. Returns `float3(0)`. | One surface query |
+| `shade` | `main_shaders/shade.slang` (`ShadeRecordedHit`) | Rebuild the recorded surface with `LoadPrimaryHitSurface`, then return the surface emission plus one light sample: `SampleLight` chooses and samples it, `TestVisibility` traces the shadow ray from the surface, and `EvaluateStandardBsdf` weights it. A miss returns `EvaluateEnvironment`. | One visibility query |
 
-`main_shaders/hit_record.slang` owns the record layout, two `uint4` words per pixel:
-
-| Word | x | y | z | w |
-| --- | --- | --- | --- | --- |
-| 0 | packed triangle + 1 (0 = miss) | `asuint(DistanceWorld)` | `asuint(Barycentric.x)` | `asuint(Barycentric.y)` |
-| 1 | `asuint(jitter.x)` | `asuint(jitter.y)` | the primary pass's `SampleIndex` | flags: bit 0 front face, bit 1 failed query |
-
-The triangle is the renderer's packed scene index, which names the same triangle in
-every pass of one sequence. It is stored plus one, so a new or resized buffer, which
-starts zeroed, reads as "no hit" rather than as triangle 0. The shade pass rebuilds
-the camera ray from the stored jitter and restores the incoming ray, distance and
-front-face flag on the reconstructed hit, as `LoadVisibilitySurface` does. It shows
-the magenta error color for a record from another sample, a failed primary query,
-an out-of-range triangle, distance or jitter, an invalid material, or nonfinite or
-negative radiance.
+The passes share the engine's [primary hit records](#share-primary-hit-records-between-passes):
+`primary` calls `TraceAndStorePrimaryHit` and `shade` calls `LoadPrimaryHitSurface`,
+which restores the incoming ray, distance and front-face flag on the reconstructed hit.
+The shade pass shows the magenta error color for a record from another sample, a
+failed primary query, an out-of-range triangle, distance or jitter, an invalid
+material, or nonfinite or negative radiance.
 
 Each pass draws from its own explicit [random dimension range](#author-scene-compute-passes)
 with the `RayLaunch` address overloads: `primary` uses `[0, 2)` for the jitter, and
 `shade` uses `[2, 6)` for the light selection and the three light-shape coordinates.
-Neither uses the automatic stream. The constants are next to the record layout; keep
-the ranges disjoint when you add draws.
+Neither uses the automatic stream. The constants are in `main_shaders/hit_record.slang`;
+keep the ranges disjoint when you add draws.
 
 This is a demonstration of the compute split, not a new integrator: one uniformly
 selected light sample per pixel and frame, no BSDF sampling or MIS, and no indirect
@@ -3041,8 +3032,9 @@ follows the direction with `TraceClosest`. It collects emission from the surface
 it hits, or the environment on a miss. For MIS it resolves the hit or environment
 light index and multiplies that source's PMF by the conditional solid-angle
 density at the receiver. `ComputeMisWeight` in
-`main_shaders/multiple_importance.slang` weights each sample against the other
-strategy's density, and the MIS pass sums the two weighted estimates. A directional,
+`main_shaders/multiple_importance.slang` binds the Graph settings to FoundationMath's
+[`ComputeMultipleImportanceWeight`](../modules/foundation/math.md#multiple-importance-sampling-weights)
+and weights each sample against the other strategy's density, and the MIS pass sums the two weighted estimates. A directional,
 point or spot light is a delta light that BSDF sampling never reaches: its light
 sample keeps weight one under MIS, and it is absent from the BSDF-sampling image. An
 emitter or environment outside the light set has light density zero, so a BSDF
@@ -4360,7 +4352,8 @@ point reaches when its radial draw is exactly zero. BSDF sampling still covers
 those points in `color`.
 
 **Weights.** `ComputeMisWeight(sampledDensity, otherDensity0, otherDensity1)` in
-`main_shaders/multiple_importance.slang` is `p_s^β / (p_s^β + p_0^β + p_1^β)`, with
+`main_shaders/multiple_importance.slang` calls FoundationMath's
+[`ComputeMultipleImportanceWeight`](../modules/foundation/math.md#multiple-importance-sampling-weights). It is `p_s^β / (p_s^β + p_0^β + p_1^β)`, with
 β = 1 for the balance heuristic and `POINT_LINE_MIS_POWER_EXPONENT` for the power heuristic. A
 zero other density drops that strategy: `shadeLines` and `shadePoints` pass zero for
 the strategy they omit, and a line strategy has zero density at a point that its
@@ -5064,6 +5057,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | GetMaterial / EvaluateMaterial | Bound constant factors / sampled base color, metallic, roughness, emission and mapped world normal |
 | EvaluateEmission | Emission at a hit or sampled surface, respecting geometric sidedness |
 | GetLightInfo | Checked typed record for directional, point, spot, mesh or aggregate environment source |
+| IsSceneAnalyticLight | True for a directional, point or spot light. The catalog lists them first, so an analytic-light loop may stop at the first light this rejects |
 | GetLuminaireCount / GetLuminaireInfo | The World's [panel luminaires](#sample-a-directional-luminaire-with-slice-sampling) in source-identity order: center, half extent, orthonormal tangent/bitangent/normal frame and beam profile. The current catalog excludes panels while their directional beam proposal is specialized; zero without the lights scene data |
 | GetEmitter / GetEmitterTriangle / GetTriangle | Emitter range/area and checked world geometry for custom proposals |
 | GetGeometryHierarchyNodeCount / GetGeometryHierarchyNode / GetGeometryHierarchyTriangle | Immutable preorder BVH topology, world bounds and checked leaf-order triangle indices; see [geometry sampling](#sample-one-more-vertex-with-a-geometry-hierarchy) |
@@ -5092,6 +5086,8 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | EvaluateStandardBsdf / SampleStandardBsdf | Optional existing scattering-model primitives; no integrator or MIS |
 | SampleStandardBsdfTransport / ComputeStandardBsdfCosine | Continuation with complete weight and specular/transmission flags / matching light cosine, zero for glass |
 | IsDielectricMaterial / IsSpecularMaterial / FollowSpecularChain | Glass tests and the bounded glass camera-path walk to the first shadeable surface |
+| TraceAndStorePrimaryHit / LoadPrimaryHitSurface | Trace and record a jittered camera ray in one pass, and rebuild its surface in a later pass; see [Share primary hit records between passes](#share-primary-hit-records-between-passes) |
+| ComputeMultipleImportanceWeight / ComputeMultipleImportancePowerWeight | FoundationMath's balance, power, cutoff and maximum MIS heuristics for two or three strategies; see [Multiple importance sampling weights](../modules/foundation/math.md#multiple-importance-sampling-weights) |
 
 #### Name results and kinds with the scene enumerations
 
@@ -5131,6 +5127,81 @@ The interface v1 constants `SCENE_QUERY_MISS`, `SCENE_QUERY_SURFACE`,
 existing graphs keep compiling; new code names the enumerators. The material
 wire tags `LUDUS_MATERIAL_MODEL_*` remain `uint` constants shared with C++:
 compare with them if needed, but assign `MaterialModel::` values.
+
+### Share primary hit records between passes
+
+A graph that traces camera rays in one scene compute pass and shades the hits in
+later passes stores one record per pixel in a render-graph `Buffer` of
+`PRIMARY_HIT_RECORD_BYTES` (32) bytes per pixel. The scene interface supplies the
+codec in `primary_hit_record.slang`; pass the bound buffer, for example
+`GraphBuffer0`:
+
+```slang
+// Pass 1: trace and record. Jitter uses dimensions [first, first + PRIMARY_HIT_RANDOM_DIMENSION_COUNT).
+float3 TracePrimaryHit(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+{
+    TraceAndStorePrimaryHit(GraphBuffer0, scene, launch, queries, 0);
+    return float3(0);
+}
+
+// Later passes: rebuild the same surface without a ray.
+SurfaceHit hit;
+SceneQuery status = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, hit);
+if (status == SceneQuery::Miss)
+    return EvaluateEnvironment(scene, hit.IncomingRay.DirectionWorld);
+if (status != SceneQuery::Surface)
+    return float3(0); // Failure: queries.HasFailed is latched
+```
+
+| Word | x | y | z | w |
+| --- | --- | --- | --- | --- |
+| 0 | packed triangle + 1 (0 = miss) | `asuint(DistanceWorld)` | `asuint(Barycentric.x)` | `asuint(Barycentric.y)` |
+| 1 | `asuint(jitter.x)` | `asuint(jitter.y)` | the primary pass's `SampleIndex` | flags: bit 0 front face, bit 1 failed query |
+
+The triangle is the renderer's packed scene index, which names the same triangle in
+every pass of one sequence. It is stored plus one, so a new or resized buffer, which
+starts zeroed, reads as "no hit" rather than as triangle 0. `LoadPrimaryHitSurface`
+rebuilds the camera ray from the stored jitter and restores the incoming ray,
+distance and front-face flag on the reconstructed hit, as `LoadVisibilitySurface`
+does; on a miss `hit.IncomingRay` is still the camera ray. It fails with
+`StorageCapacity` for a buffer smaller than the launch, `StoredRecord` for a record
+from another sample, a failed primary query or an out-of-range triangle, distance or
+jitter, and `SceneData` for an invalid surface. `TraceAndStorePrimaryHit` checks the
+capacity before writing. `PrimaryHitRecord`, `StorePrimaryHitRecord` and
+`TryLoadPrimaryHitRecord` expose the record itself for graphs that need its fields.
+
+### Reuse engine shader functions
+
+Templates are starting points that users copy and edit, so a function that more
+than one graph needs belongs to the engine, not to a template. The scene interface
+already includes `scene_shader.slang`, FoundationMath's
+[MIS weights](../modules/foundation/math.md#multiple-importance-sampling-weights),
+[stochastic pairwise MIS](../modules/foundation/math.md#stochastic-pairwise-mis),
+the [reusable cell sampler](#use-stochastic-pairwise-mis-for-large-spatial-kernels)
+and [primary hit records](#share-primary-hit-records-between-passes). Search them,
+and the [Shader API panel](#author-scene-compute-passes), before writing a helper.
+
+When you write a template or engine shader:
+
+- Keep only the technique in the package: its estimator, its Graph-setting bindings,
+  its random-dimension table and its entry functions.
+- Move a general function (math, sampling, MIS, a record codec, a scene query) to
+  its owner: scalar and sampling math to FoundationMath's `shaders/` with a C++
+  mirror and a CPU/GPU parity case, scene and record helpers to the Renderer's
+  `shaders/`. Document it in the operations table above.
+- Give an engine function a name that no released template defines. Existing
+  projects keep their copied package sources, and a global function with the same
+  signature would fail to compile beside them.
+- Add the file to the helper staging list in `cmake/LudusRenderGraph.cmake`, the
+  Renderer or FoundationMath install list and the editor's Shader API resources.
+
+`scripts/python/render_graph_duplicates.py` runs through `source_policy.py` in the
+Source formatting job. It rejects a function, struct or enum whose definition two
+template packages repeat, ignoring comments and spacing. Entry functions that a
+package manifest names are exempt. An edited or renamed copy is not detected, so
+review still asks whether a helper should be shared. Its baseline,
+`config/render_graph_duplicates.json`, lists the remaining copies; it may only
+shrink, so remove an entry in the change that moves its function to the engine.
 
 ### Find the visible parts of a segment
 

@@ -143,11 +143,6 @@ struct TargetContext
     ShadingPoint Shading;
 };
 
-uint GetPixelIndex(RayLaunch launch)
-{
-    return launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
-}
-
 uint GetBufferWords(bool isSecond)
 {
     uint wordCount;
@@ -601,5 +596,5 @@ void FinishReservoir(bool isSecond, RayLaunch launch, Reservoir reservoir, RayQu
         reservoir.Weight = 0;
         reservoir.CandidateCount = 0;
     }
-    StoreReservoir(isSecond, GetPixelIndex(launch), reservoir);
+    StoreReservoir(isSecond, GetRayLaunchPixelIndex(launch), reservoir);
 }

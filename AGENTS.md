@@ -384,6 +384,29 @@ rejects the explicit `== true`/`== false` style.
   Record existing coverage gaps explicitly rather than treating a preview or a
   CPU-only implementation as a completed pair.
 
+### Shared shader functions for render graphs
+
+- Template render graphs are copied into user projects; keep only their technique
+  in the package: the estimator, Graph-setting bindings, random-dimension table
+  and manifest entry functions. A function, struct or enum that a second graph
+  needs, or that any future graph could use (math, sampling, MIS, record codecs,
+  scene queries), belongs to its engine owner: FoundationMath `shaders/` with a
+  C++ mirror and CPU/GPU parity case, or Renderer `shaders/` exposed through the
+  scene interface. Search those, and the Shader API panel, before writing a helper.
+- When you find a useful helper inside a template, move it to the engine and call
+  it from every package that copies it, in the same change. Name engine functions
+  so they cannot collide with a definition in a released template: existing
+  projects keep their copied sources.
+- Register a new engine shader in the helper staging list
+  (`cmake/LudusRenderGraph.cmake`), its install list and the editor Shader API
+  resources, and document it in
+  [Reuse engine shader functions](docs/development/render-graph-authoring.md#reuse-engine-shader-functions).
+- `scripts/python/render_graph_duplicates.py` (through `source_policy.py`) rejects
+  a definition that two template packages copy. Its baseline,
+  `config/render_graph_duplicates.json`, may only shrink; remove an entry in the
+  change that moves its definition. The gate is lexical: an edited or renamed
+  copy, and a single-package helper that others would reuse, remain review items.
+
 ### Review feedback and viewport acceptance
 
 - Render-graph authoring must be available directly from the graph canvas.

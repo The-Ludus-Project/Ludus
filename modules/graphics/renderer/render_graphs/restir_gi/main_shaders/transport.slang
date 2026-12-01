@@ -10,11 +10,11 @@
 // emission is excluded here, because the shade pass already estimates direct lighting at the visible point.
 // Thanks to Eric Veach and Leonidas J. Guibas, "Optimally Combining Sampling Techniques for Monte Carlo Rendering",
 // SIGGRAPH 1995, pp. 419-428, https://doi.org/10.1145/218380.218498 : light and BSDF sampling are combined with
-// their power heuristic (exponent 2), as in the veach-guibas-mis template. Glass is a delta interface: it takes no
+// their power heuristic (exponent 2, FoundationMath's ComputeMultipleImportanceWeight), as in the veach-guibas-mis
+// template. Glass is a delta interface: it takes no
 // light sample and only continues the path, so emission reached through it takes the full weight.
 
 static const float TRANSPORT_MAXIMUM_TRACE_DISTANCE_WORLD = 3.402823466e38f;
-static const float RESTIR_GI_MIS_POWER_EXPONENT = 2;
 // Rec. 709 luminance, the scalar that the target function of section 4.2 reduces RGB radiance to.
 static const float3 LUMINANCE_WEIGHTS = float3(0.2126f, 0.7152f, 0.0722f);
 
@@ -83,24 +83,6 @@ bool TryMakeShadingPoint(SceneContext scene,
     return true;
 }
 
-/// Power-heuristic weight of the strategy that drew a sample against the other strategy's density for it. A zero
-/// other density (a delta light, or a direction the other strategy never proposes) returns 1; a nonfinite or
-/// nonpositive sampled density returns 0.
-float ComputePowerHeuristic(float sampledDensity, float otherDensity)
-{
-    if (isfinite(sampledDensity) == false || sampledDensity <= 0)
-        return 0;
-    if (otherDensity <= 0)
-        return 1;
-    if (isfinite(otherDensity) == false)
-        return 0;
-    // Scale both by the larger density, so the powers neither overflow nor flush both terms to zero.
-    float largerDensity = max(sampledDensity, otherDensity);
-    float sampled = pow(sampledDensity / largerDensity, RESTIR_GI_MIS_POWER_EXPONENT);
-    float other = pow(otherDensity / largerDensity, RESTIR_GI_MIS_POWER_EXPONENT);
-    return sampled / (sampled + other);
-}
-
 /// Light strategy at one vertex: a uniformly chosen light, a point or direction on it and its shadow ray. With
 /// isMisWeighted the estimate is weighted against BSDF sampling of the same direction.
 float3 SampleLightStrategy(SceneContext scene,
@@ -137,7 +119,7 @@ float3 SampleLightStrategy(SceneContext scene,
     if (cosSurface <= 0 || any(bsdfValue > 0) == false)
         return float3(0);
     float weight = isMisWeighted == true && light.Measure == IncidentLightMeasure::SolidAngle
-                       ? ComputePowerHeuristic(lightDensity, bsdfDensity)
+                       ? ComputeMultipleImportancePowerWeight(lightDensity, bsdfDensity)
                        : 1;
     // Skip the shadow ray when the sample cannot contribute; an occluded or failed query adds nothing.
     if (weight <= 0 || TestVisibility(scene, queries, shadingPoint.Hit, light) != SceneQuery::Miss)
@@ -209,7 +191,7 @@ BsdfStep SampleBsdfStrategy(SceneContext scene,
     // A failed query has latched queries.HasFailed; zero radiance adds nothing.
     if (any(incidentRadiance > 0) == true)
         result.Radiance = result.Throughput * incidentRadiance *
-                          (isSpecular == true ? 1 : ComputePowerHeuristic(bsdfDensity, lightDensity));
+                          (isSpecular == true ? 1 : ComputeMultipleImportancePowerWeight(bsdfDensity, lightDensity));
     return result;
 }
 

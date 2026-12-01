@@ -678,6 +678,44 @@ The complete measure, support and sampling contract is in
 The [render-graph guide](../../development/render-graph-authoring.md#use-stochastic-pairwise-mis-for-large-spatial-kernels)
 covers the supplied adapters and reusable cell sampler.
 
+## Multiple importance sampling weights
+
+`multiple_importance.hpp` and the installed `multiple_importance.slang` compute
+version 1 of the multiple importance sampling (MIS) weights of Veach and Guibas
+(SIGGRAPH 1995, section 4) for two or three strategies. Every render-graph scene
+program receives the shader port through the scene interface, so a template
+selects a heuristic instead of writing its own weight function.
+
+```cpp
+#include <ludus/foundation/math/multiple_importance.hpp>
+
+namespace math = ludus::foundation::math;
+const math::MultipleImportanceRule rule = math::MakeMultipleImportanceRule(math::MultipleImportanceHeuristic::Power);
+const float32 lightWeight = math::ComputeMultipleImportanceWeight(rule, lightDensity, bsdfDensity);
+const float32 bsdfWeight = math::ComputeMultipleImportancePowerWeight(bsdfDensity, lightDensity); // beta = 2
+```
+
+| Heuristic | Value | Weight of strategy `i` |
+| --- | --- | --- |
+| `Balance` | 0 | `p_i / sum_k p_k` |
+| `Power` | 1 | `p_i^beta / sum_k p_k^beta`; `Exponent` is beta, default 2 |
+| `Cutoff` | 2 | Balance among the strategies with `p_k >= alpha * max_k p_k`; `CutoffThreshold` is alpha |
+| `Maximum` | 3 | 1 for the largest density; equal largest densities share it |
+
+The values are stable, so a `UInt32` Graph setting converts directly:
+`MultipleImportanceHeuristic(MIS_HEURISTIC)` in Slang. Densities are effective
+sample densities `n_i p_i` in one measure. A nonfinite or nonpositive sampled
+density, a nonfinite other density or an invalid rule (an exponent that is not
+finite and positive, a threshold outside `[0, 1]`, an unknown heuristic) returns
+0. A zero or negative other density drops that strategy, so pass 0 for a strategy
+a pass lacks or one that never proposes the sample, such as BSDF sampling for a
+delta light. The weights of one sample sum to one within FP32 rounding. Densities
+are divided by the largest before the heuristic, so large ratios neither overflow
+nor flush every term to zero, and beta = 2 squares exactly. The shader port
+classifies finiteness on bits for Metal fast math. Other exponents call `pow`,
+which GPUs may round differently from the CPU; the random-parity corpus compares
+the other heuristics bit for bit on every GPU backend.
+
 ## Scalar inference helpers
 
 `TryConvertToFloat32` checks a binary64 input against the finite binary32 range

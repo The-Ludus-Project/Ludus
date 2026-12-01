@@ -18,13 +18,6 @@ static const uint MAXIMUM_SHADOW_RAYS = 16;
 /// Analytic lights need no random dimensions; the index only satisfies the addressed API.
 static const uint SHADE_INCIDENT_DIMENSION_FIRST = 0;
 
-/// True for the directional, point and spot kinds, which the catalog lists before mesh emitters.
-bool IsAnalyticLight(LightInfo light)
-{
-    return light.Kind == SceneLightKind::Directional || light.Kind == SceneLightKind::Point ||
-           light.Kind == SceneLightKind::Spot;
-}
-
 float3 ShadeShadowedDirect(SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries)
 {
     SurfaceHit hit;
@@ -47,7 +40,7 @@ float3 ShadeShadowedDirect(SceneContext scene, RayLaunch launch, inout RayQueryC
     const uint lightCount = GetLightCount(scene);
     for (uint lightIndex = 0; lightIndex < lightCount; ++lightIndex)
     {
-        if (IsAnalyticLight(GetLightInfo(scene, lightIndex)) == false)
+        if (IsSceneAnalyticLight(GetLightInfo(scene, lightIndex)) == false)
             break;
         const IncidentLightSample light =
             SampleIncidentLight(scene, lightIndex, hit, launch, SHADE_INCIDENT_DIMENSION_FIRST, inoutQueries);

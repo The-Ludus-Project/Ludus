@@ -38,8 +38,10 @@ QString ReadShaderApi(bool isScene)
     QString api = QString::fromUtf8(file.readAll());
     if (isScene == true)
     {
-        const QStringList samplingResources{QStringLiteral(":/shader-api/stochastic_pairwise_mis.slang"),
-                                            QStringLiteral(":/shader-api/stochastic_reuse.slang")};
+        const QStringList samplingResources{QStringLiteral(":/shader-api/multiple_importance.slang"),
+                                            QStringLiteral(":/shader-api/stochastic_pairwise_mis.slang"),
+                                            QStringLiteral(":/shader-api/stochastic_reuse.slang"),
+                                            QStringLiteral(":/shader-api/primary_hit_record.slang")};
         for (const QString& resource : samplingResources)
         {
             QFile sampling(resource);
