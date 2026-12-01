@@ -34,6 +34,7 @@ elseif(ANDROID)
         set(archive "${LUDUS_GAME_ACTIVITY_AAR}")
     else()
         set(archive "${CMAKE_CURRENT_BINARY_DIR}/games-activity-${version}.aar")
+        # EXPECTED_HASH also skips the download when the cached file already matches.
         file(DOWNLOAD "https://dl.google.com/dl/android/maven2/androidx/games/games-activity/${version}/games-activity-${version}.aar"
             "${archive}" EXPECTED_HASH "SHA256=${digest}" TLS_VERIFY ON)
     endif()
@@ -42,7 +43,11 @@ elseif(ANDROID)
     # The pinned prefab declares c++_shared. Package that same NDK runtime for
     # the single JNI library. Standalone device test executables stay static.
     set(ndk_runtime "${CMAKE_SYSROOT}/usr/lib/aarch64-linux-android/libc++_shared.so")
-    set(CMAKE_CXX_STANDARD_LIBRARIES "\"${ndk_runtime}\" ${CMAKE_C_STANDARD_LIBRARIES_INIT}")
+    string(REPLACE "${ludus_android_libcxx}" "${ndk_runtime}" shared_runtime_libraries "${CMAKE_CXX_STANDARD_LIBRARIES}")
+    if(shared_runtime_libraries STREQUAL CMAKE_CXX_STANDARD_LIBRARIES)
+        message(FATAL_ERROR "Use the Ludus Android device toolchain to select the GameActivity C++ runtime.")
+    endif()
+    set(CMAKE_CXX_STANDARD_LIBRARIES "${shared_runtime_libraries}")
     add_library(ludus_mobile SHARED android/host.cpp)
     add_custom_command(TARGET ludus_mobile POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ndk_runtime}" "$<TARGET_FILE_DIR:ludus_mobile>"

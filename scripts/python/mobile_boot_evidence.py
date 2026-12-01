@@ -38,6 +38,8 @@ def read_events(log):
 
 def evaluate(observation, events):
     model = observation["model"]
+    if model not in MODELS:
+        raise ValueError(f"Select a declared physical model: {', '.join(MODELS)}.")
     target = MODELS[model]
     mode = observation["mode"]
     if mode not in ("healthy", "control"):
