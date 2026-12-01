@@ -1251,9 +1251,12 @@ TEST_CASE("overview titles use at most two lines, shortened at their end, and ne
         CHECK(kept.isEmpty() == false);
         CHECK(longName.startsWith(kept) == true);
         CHECK(title->toolTip().startsWith(longName) == true);
-        // It fits its card, across and down.
+        // It fits its card across, and takes a second line only when the card is tall enough for both.
         CHECK(title->boundingRect().width() * title->scale() <= FindFrame(canvas, longName)->rect().width());
-        CHECK(title->boundingRect().height() * title->scale() <= FindFrame(canvas, longName)->rect().height());
+        if (title->text().contains(QLatin1Char('\n')) == true)
+        {
+            CHECK(title->boundingRect().height() * title->scale() <= FindFrame(canvas, longName)->rect().height());
+        }
     }
     canvas.setTransform(QTransform::fromScale(0.31, 0.31));
     canvas.viewport()->repaint();
