@@ -148,7 +148,7 @@ def main(argv: list[str], environment: dict[str, str] | None = None) -> int:
     if options.platform == "ios":
         report(
             "an iOS device cannot run a bare executable; device tests need an app bundle installed "
-            "with devicectl (planned for M1). Use ios-simulator-clang-development for headless runs."
+            "with devicectl. See the M1 smoke host in docs/development/mobile-support-plan.md, or use ios-simulator-clang-development for headless runs."
         )
         return EXIT_UNSUPPORTED
     if options.platform == "ios-simulator":

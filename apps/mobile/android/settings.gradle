@@ -1,0 +1,13 @@
+pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories { google(); mavenCentral() }
+}
+rootProject.name = 'LudusMobileSmoke'
+def pins = new groovy.json.JsonSlurper().parse(file('../../../config/android_toolchain.json'))
+gradle.ext.mobilePins = pins
+if (gradle.gradleVersion != pins.gradle) {
+    throw new GradleException("Use Gradle ${pins.gradle} to build this host.")
+}
