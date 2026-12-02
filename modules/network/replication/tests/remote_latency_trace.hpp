@@ -19,7 +19,7 @@ struct StateApplication final
     uint64 ApplicationTick;
 };
 
-constexpr usize MAX_LATENCY_TRACE_EVENTS = ROUTE_TICKS * 2;
+constexpr usize MAX_LATENCY_TRACE_EVENTS = static_cast<usize>(ROUTE_TICKS) * 2;
 struct SnapshotTrace final
 {
     ReplicationId Id;

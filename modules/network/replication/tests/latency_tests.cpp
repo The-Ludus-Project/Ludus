@@ -64,31 +64,35 @@ struct PredictionMetrics final
     TimingSamples Durations{};
 };
 
+struct PredictionFrame final
+{
+    uint32 ClockTick;
+    uint32 Acknowledgement;
+    PredictionInput LocalIntent;
+    PredictionInput PreviousLocalIntent;
+};
+
 struct PolicyRun final
 {
     InputPrediction Predictor{{nullptr, SimulateMovement}};
     PredictionMetrics Metrics;
 
-    PredictionInput Step(uint32 clockTick,
-                         uint32 acknowledgement,
-                         const ReplicationState& checkpoint,
-                         PredictionInput localIntent,
-                         PredictionInput previousLocalIntent,
-                         bool shouldConfirmChange)
+    PredictionInput Step(const PredictionFrame& frame, const ReplicationState& checkpoint, bool shouldConfirmChange)
     {
         const uint32 previousPosition = Predictor.GetState()[0];
         const uint64 started = NowTicks();
-        const PredictionInput estimate =
-            shouldConfirmChange == true && localIntent != previousLocalIntent ? checkpoint[1] : localIntent;
-        const ReconciliationResult result = Predictor.Reconcile(acknowledgement, checkpoint);
+        const PredictionInput estimate = shouldConfirmChange == true && frame.LocalIntent != frame.PreviousLocalIntent
+                                             ? checkpoint[1]
+                                             : frame.LocalIntent;
+        const ReconciliationResult result = Predictor.Reconcile(frame.Acknowledgement, checkpoint);
         const uint32 correctedPosition = Predictor.GetState()[0];
-        const bool hasPredicted = Predictor.Predict(clockTick, estimate);
+        const bool hasPredicted = Predictor.Predict(frame.ClockTick, estimate);
         const uint64 finished = NowTicks();
         REQUIRE(hasPredicted);
         REQUIRE(result.Status != ReconciliationStatus::HistoryExpired);
         REQUIRE(result.Status != ReconciliationStatus::AwaitingAuthority);
 
-        Metrics.Durations[clockTick - 1] = finished - started;
+        Metrics.Durations[frame.ClockTick - 1] = finished - started;
         Metrics.ResimulatedTicks += result.ResimulatedTicks;
         const uint32 correction = MeasureDistance(previousPosition, correctedPosition);
         Metrics.TotalCorrection += correction;
@@ -124,27 +128,31 @@ void SendWords(LinkSimulator& inoutLink, uint32 tick, Channel lane, uint16 kind,
     REQUIRE((sent == LinkStatus::Ok || sent == LinkStatus::Dropped));
 }
 
-PredictionInput ReceiveDueIntent(LinkSimulator& inoutLink, uint32 tick, PredictionInput held)
+struct AuthoritativeInput final
 {
-    OwnedMessage packet;
-    LinkStatus result;
-    while ((result = inoutLink.Receive(tick, packet)) == LinkStatus::Ok)
+    PredictionInput Intent = STOP;
+
+    void ReceiveDue(LinkSimulator& inoutLink, uint32 tick)
     {
-        MessageView decoded;
-        REQUIRE(DecodeMessage(packet.GetBytes(), decoded) == WireStatus::Ok);
-        uint32 intent = 0;
-        BitReader reader{decoded.Payload};
-        if (decoded.Header.Session == 1 && decoded.Header.Lane == Channel::Input &&
-            decoded.Header.Kind == INTENT_KIND && decoded.Header.Sequence == tick &&
-            reader.ReadBits(TICK_WORD_BITS, intent) == WireStatus::Ok && intent <= MOVE_RIGHT &&
-            decoded.Payload.size() == sizeof(intent))
+        OwnedMessage packet;
+        LinkStatus result;
+        while ((result = inoutLink.Receive(tick, packet)) == LinkStatus::Ok)
         {
-            held = intent;
+            MessageView decoded;
+            REQUIRE(DecodeMessage(packet.GetBytes(), decoded) == WireStatus::Ok);
+            uint32 intent = 0;
+            BitReader reader{decoded.Payload};
+            if (decoded.Header.Session == 1 && decoded.Header.Lane == Channel::Input &&
+                decoded.Header.Kind == INTENT_KIND && decoded.Header.Sequence == tick &&
+                reader.ReadBits(TICK_WORD_BITS, intent) == WireStatus::Ok && intent <= MOVE_RIGHT &&
+                decoded.Payload.size() == sizeof(intent))
+            {
+                Intent = intent;
+            }
         }
+        REQUIRE(result == LinkStatus::Empty);
     }
-    REQUIRE(result == LinkStatus::Empty);
-    return held;
-}
+};
 
 void ReceiveCheckpoints(LinkSimulator& inoutLink,
                         uint32 clockTick,
@@ -208,7 +216,7 @@ TEST_CASE("Owner prediction replays through loss and jitter against a common aut
         .DuplicatePerTenThousand = 800,
         .Seed = 9,
     }) == LinkStatus::Ok);
-    PredictionInput acceptedIntent = STOP;
+    AuthoritativeInput accepted;
     PredictionInput previousLocalIntent = STOP;
     uint32 acknowledgement = 0;
     ReplicationState checkpoint = initial;
@@ -220,17 +228,22 @@ TEST_CASE("Owner prediction replays through loss and jitter against a common aut
         // Thanks to Diler, Dalil and Mota, Hybrid Prediction for Games' Rollback Netcode
         // (SIGGRAPH '22 Posters, sections 3–5, https://doi.org/10.1145/3532719.3543199).
         // Compare repeat-last-input with a one-tick confirmation of a local change.
-        const PredictionInput held =
-            holdLast.Step(tick, acknowledgement, checkpoint, localIntent, previousLocalIntent, false);
-        const PredictionInput estimate =
-            candidate.Step(tick, acknowledgement, checkpoint, localIntent, previousLocalIntent, true);
+        const PredictionFrame frame
+        {
+            .ClockTick = tick,
+            .Acknowledgement = acknowledgement,
+            .LocalIntent = localIntent,
+            .PreviousLocalIntent = previousLocalIntent,
+        };
+        const PredictionInput held = holdLast.Step(frame, checkpoint, false);
+        const PredictionInput estimate = candidate.Step(frame, checkpoint, true);
         previousLocalIntent = localIntent;
 
         SendWords(inputs, tick, Channel::Input, INTENT_KIND, {&localIntent, 1});
-        acceptedIntent = ReceiveDueIntent(inputs, tick, acceptedIntent);
-        server[tick] = SimulateMovement(nullptr, tick, server[tick - 1], acceptedIntent);
-        holdLast.Metrics.InputError += MeasureDistance(held, acceptedIntent);
-        candidate.Metrics.InputError += MeasureDistance(estimate, acceptedIntent);
+        accepted.ReceiveDue(inputs, tick);
+        server[tick] = SimulateMovement(nullptr, tick, server[tick - 1], accepted.Intent);
+        holdLast.Metrics.InputError += MeasureDistance(held, accepted.Intent);
+        candidate.Metrics.InputError += MeasureDistance(estimate, accepted.Intent);
         SendWords(checkpoints, tick, Channel::Snapshot, CHECKPOINT_KIND, {server[tick].GetData(), 2});
     }
     REQUIRE(inputs.GetCounters().Dropped > 0);
