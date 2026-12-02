@@ -1206,6 +1206,27 @@ with a maximum relative discrepancy of 2.05%. Slang and
 wgpu execute different runtime paths from the Editor; these are standalone
 measurements.
 
+An installed-SDK Apple M5 Metal run captured the original graph's
+uniform-area and defensive-slice routes at 128 × 128 and 512 spp per pixel
+for both distances. Each pair shared its package, cooked probe geometry,
+panel, and camera. This run supplied the cooked scene and panel to the native
+SDK capture directly. The Editor World capture path remains a separate check.
+Defensive slice resolved 7.76/27.24 mm penumbrae, with 50% crossings at
+X = −0.20531/−0.21816 m. Uniform sampling had multiple 90% crossings at the
+same budget, so the report leaves its width unresolved. Defensive slice
+reduced pooled RGB L2 error by 0.264 relative to uniform area.
+
+| Distance | Fully lit | Penumbra | Fully blocked |
+| --- | --- | --- | --- |
+| Near | −0.730 | −0.379 | 0 |
+| Far | −0.074 | −0.190 | 0 |
+
+The table shows signed defensive-minus-uniform changes in mean absolute
+RGB L2 error, using one raw capture per route. The matched blocked probes
+had zero absolute RGB error for both routes. This is a one-seed comparison
+against point quadrature. Pixel footprint, sampling uncertainty and eventual
+Editor/SDK parity are tracked separately.
+
 ### Compare emitted-light representations
 
 The small table addresses position within each panel tile and two outgoing
@@ -1240,9 +1261,9 @@ to probe spacing. The 33-probe sweep above resolves the edges more finely.
 | Wavelet | 46.98% | 11.81% | 15.9 / 56.5 mm | 70.9 / 4.5 ms |
 
 All structured representations exceeded the 25% joint held-out error limit.
-The table and wavelet also exceeded the 10% flux limit. These limits gate
-native query time and installed SDK replay for the representations. The
-decoded sparse and wavelet grids each occupied 442,368 bytes. Mean lookup
+The table and wavelet also exceeded the 10% flux limit. The sparse fit needs
+to meet both limits before its native query timing and SDK run. GPU results
+for the table and wavelet remain open. The decoded sparse and wavelet grids each occupied 442,368 bytes. Mean lookup
 cost for a 65,536-query NumPy batch was 2.79, 3.60 and 3.34 µs per query for
 table, sparse and wavelet. The absolute RGB RMSE on dark emission samples
 was 15.06, 9.97 and 10.52, respectively.
@@ -1288,8 +1309,8 @@ trained separately.
 
 The native World image parity and installed SDK replay remain independent
 acceptance steps. The CPU proxy comparisons qualify the bounded fixture and
-declared thresholds only. A proxy that fails its offline held-out budget
-requires further fit work before a native query timing or SDK capture is
-useful. Official retrained PureLight performance and Fast-system bias need the
+declared thresholds. The sparse proxy needs further fit work before native
+query timing or SDK capture. The wavelet comparison still needs matched
+native World and SDK captures. Official retrained PureLight performance and Fast-system bias need the
 original CUDA path. Keep training time separate from steady-state sampling
 time and report the portable model and arithmetic actually exercised.
