@@ -38,6 +38,7 @@
 #include "internal/trace_event.hpp"
 
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/profiling/trace_system.hpp>
 
 #include <atomic>
 #include <mutex>
@@ -60,13 +61,14 @@ extern constinit std::atomic<bool> gCaptureActive;
     return gCaptureActive.load(std::memory_order_relaxed);
 }
 
-// Runtime statistics / health (mirrors the logging LogHealth hooks; §21).
-struct TraceHealth
+// Frame progression belongs to the serialized capture controller. Chunk
+// retention needs only the rolling-mode bit under the recorder mutex.
+struct HitchWindow
 {
-    uint64 EventsRecorded = 0;
-    uint64 EventsDropped = 0; // over-capacity drops (chunk pool exhausted)
-    uint64 ChunksInFlight = 0;
-    uint64 ThreadsRegistered = 0;
+    HitchCaptureOptions Options;
+    uint64 LastFrameId = 0;
+    uint64 LastBoundaryNanoseconds = 0;
+    uint64 TriggerFrameId = 0;
 };
 
 // Thread-local recorder state, one per producing thread. Only its own thread
@@ -109,7 +111,9 @@ public:
     // slab cannot be reserved. Any events left from a previous capture that were
     // not drained are discarded, and previously drained chunk pointers become
     // invalid.
-    bool BeginCapture(usize maxChunks) noexcept;
+    bool BeginCapture(usize maxChunks, const HitchCaptureOptions& hitchOptions = {}) noexcept;
+    [[nodiscard]] HitchFrameResult RecordHitchFrame(uint64 frameId, uint64 boundaryNanoseconds) noexcept;
+    [[nodiscard]] const HitchWindow& GetHitchWindow() const noexcept;
 
     // Disarm capture, wait for producers that are writing an event, and publish
     // every producer's partial chunk to the full list. Safe to call when no
@@ -175,6 +179,8 @@ private:
     void pushFree(TraceChunk* chunk) noexcept;
     void pushFull(TraceChunk* chunk) noexcept;
     [[nodiscard]] TraceChunk* popFree() noexcept;
+    [[nodiscard]] TraceChunk* evictOldestPublished() noexcept;
+    void refreshChunkAvailability() noexcept;
     [[nodiscard]] bool reservePool(usize chunkCount) noexcept;
     void releasePool() noexcept;
 
@@ -205,13 +211,18 @@ private:
     mutable std::mutex mMutex;
     TraceChunk* mFreeHeadOrNull = nullptr;      // guarded by mMutex
     TraceChunk* mFullHeadOrNull = nullptr;      // guarded by mMutex
+    TraceChunk* mFullTailOrNull = nullptr;      // guarded by mMutex
     ThreadRecorder* mProducersOrNull = nullptr; // guarded by mMutex
     TraceChunk* mPoolStorageOrNull = nullptr;   // guarded by mMutex; aligned slab
     usize mPoolCapacity = 0;                    // guarded by mMutex
     usize mPoolBytes = 0;                       // guarded by mMutex
-    // Lock-free hint that lets exhausted producers drop without the mutex. The
-    // mutex-guarded free list remains authoritative.
-    std::atomic<bool> mHasFreeChunks{false};
+    HitchWindow mHitchWindow;
+    bool mIsRolling = false;               // guarded by mMutex
+    uint64 mEventsEvicted = 0;             // guarded by mMutex
+    uint64 mEvictedThroughNanoseconds = 0; // guarded by mMutex
+    // Free or reclaimable published chunks. Exhausted producers can drop
+    // without taking the mutex. The lists remain authoritative.
+    std::atomic<bool> mHasAvailableChunks{false};
     std::atomic<uint64> mEventsRecorded{0};
     std::atomic<uint64> mEventsDropped{0};
     std::atomic<uint32> mNextThreadId{0};

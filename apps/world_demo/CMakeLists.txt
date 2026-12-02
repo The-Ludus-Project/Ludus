@@ -24,6 +24,7 @@ endif()
 
 include(model.cmake)
 ludus_add_world_demo_model()
+ludus_add_world_hitch_replay()
 # One RenderFrame-to-Renderer adapter shared by the player and the Editor's World viewport; no window or device.
 add_library(ludus_world_render_items STATIC render_items.cpp)
 target_include_directories(ludus_world_render_items PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

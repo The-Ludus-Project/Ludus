@@ -45,8 +45,9 @@ struct alignas(64) TraceChunk
     // Producer identity stamped when the chunk is acquired, so the collector can
     // attribute events to a thread without a per-event thread id (§10).
     uint32 ThreadId = 0;
-    uint32 Count = 0;                     // number of valid events (producer-written)
-    TraceChunk* PoolNextOrNull = nullptr; // free/full list linkage, guarded by the recorder mutex
+    uint32 Count = 0;                              // number of valid events (producer-written)
+    TraceChunk* PoolNextOrNull = nullptr;          // free/full list linkage, guarded by the recorder mutex
+    TraceChunk* PublishedPreviousOrNull = nullptr; // newer published chunk; unused by producers
     TraceEvent Events[kEventsPerChunk];
 };
 #if defined(LUDUS_COMPILER_MSVC)
