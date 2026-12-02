@@ -1108,6 +1108,8 @@ struct PreviewViewport::State final
     }
     QQuickItem* ObjectOverlayOrNull = nullptr;
     QQuickWindow* Window = nullptr;
+    /// Schedules a Qt frame for an armed compositor capture; one per window.
+    QMetaObject::Connection CompositorFrameRequest;
     StatisticsItem* StatisticsOrNull = nullptr;
     StatisticsItem* ShaderStatusOrNull = nullptr;
     LegendItem* LegendOrNull = nullptr;
@@ -1399,6 +1401,15 @@ private:
 #    endif
             return;
         }
+        // An armed compositor capture needs a Qt frame even while nothing else changes.
+        QObject::disconnect(CompositorFrameRequest);
+        CompositorFrameRequest =
+            QObject::connect(Preview.data(), &RenderPreview::CompositorFrameRequested, Widget, [this]() {
+                if (Window != nullptr)
+                {
+                    Window->update();
+                }
+            });
         QObject::connect(
             Window,
             &QQuickWindow::sceneGraphInitialized,
@@ -1426,14 +1437,24 @@ private:
                     Device->IsCompatible(*Window, DeviceInfo.Identity) == false)
                 {
                     QTimer::singleShot(0, Widget, [this]() { Preview->Stop(); });
+                    return;
                 }
+                // Qt's compositor now renders on the preview's device, so it can be captured (G4).
+                Preview->SetCompositorAttached(true);
             },
             Qt::DirectConnection);
         QObject::connect(
             Window,
             &QQuickWindow::beforeFrameBegin,
             Widget,
-            [this]() { IsRecording = true; },
+            [this]() {
+                IsRecording = true;
+                // Before Qt creates the frame's command buffers, so a compositor capture covers them.
+                if (Preview.isNull() == false)
+                {
+                    Preview->BeginCompositorFrame();
+                }
+            },
             Qt::DirectConnection);
         QObject::connect(
             Window,
@@ -1441,6 +1462,11 @@ private:
             Widget,
             [this]() {
                 IsRecording = false;
+                // Qt has committed the frame's command buffers.
+                if (Preview.isNull() == false)
+                {
+                    Preview->EndCompositorFrame(true);
+                }
                 PaintTrace.EndPaint();
                 releaseRetired();
             },
@@ -1450,6 +1476,10 @@ private:
             &QQuickWindow::sceneGraphInvalidated,
             Widget,
             [this]() {
+                if (Preview.isNull() == false)
+                {
+                    Preview->SetCompositorAttached(false);
+                }
                 if (IsDestroyingWindow == false && Preview.isNull() == false)
                 {
                     // The Qt source is still alive here; retire RHI before Qt destroys it.
@@ -1641,6 +1671,11 @@ private:
     }
     void destroyWindow()
     {
+        if (Preview.isNull() == false)
+        {
+            Preview->SetCompositorAttached(false);
+        }
+        QObject::disconnect(CompositorFrameRequest);
         RetirementRetry.stop();
         Service.stop();
         PendingPaint.invalidate();

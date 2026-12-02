@@ -1265,7 +1265,8 @@ debugger, choose **Tools > Capture GPU Frame**, or use the **Frame capture**
 group in the Profiling window (**Tools > Profiling...**).
 
 1. Pick the **Capture target**. **Editor scene viewport** captures the editor's
-   own viewport device. The **Capability** row shows the backend, the capture
+   own viewport device, and **Editor compositor** one frame of the editor window
+   (see below). The **Capability** row shows the backend, the capture
    tool and whether it is ready, before anything is armed. While a game plays in
    the World viewport, it is listed separately as **Game playing in the
    viewport**, with its name and process ID (see below).
@@ -1308,6 +1309,17 @@ viewport.
 left one, is named in the status. A failed or cancelled capture keeps the
 viewport's last image and the previous completed capture. Capturing and
 **Record Profiling** exclude one another: each is disabled while the other runs.
+
+### Capture the editor window
+
+**Editor compositor** captures one frame of the editor window as Qt draws it on
+the GPU: the panels, overlays and the viewport image, including a game's image
+while one plays in the viewport. It shows what the editor displayed, not how the
+game drew it; capture **Game playing in the viewport** for the game's own draws.
+It shares the editor viewport's device and tool, so it needs the same launch
+setup. When the viewport is drawn without the GPU (readback), the compositor is
+listed as unavailable with the reason. The manifest names it as
+`EditorCompositor` with the scope `external frame on the device`.
 
 ### Capture the game playing in the viewport
 

@@ -255,6 +255,42 @@ GetGraphicsCaptureCapabilities(DeviceHandle device, GraphicsCaptureCapabilities&
                                                           const GraphicsCaptureRequest& request,
                                                           GraphicsCaptureIdentity& outIdentity) noexcept;
 
+/// @brief Arm a capture of the next external frame on the device (G4 editor compositor).
+///
+/// An external frame is the work another renderer, such as the editor's Qt Quick compositor,
+/// submits on the same native device between BeginExternalCaptureFrame() and
+/// EndExternalCaptureFrame(). The device's own frames neither start, skip nor end this request;
+/// any device frame inside the bracket, and anything else submitted on the device meanwhile, is
+/// part of the capture. Admission, destination, deadline, cancellation and reports follow
+/// RequestGraphicsCapture(); the manifest's captureScope says "external frame on the device", and
+/// the requested and captured frames count external frames.
+/// @param device Ready device session whose native device the external renderer shares.
+/// @param request Copied request; its destination storage is not retained.
+/// @param outIdentity Receives the new identity on None; preserved otherwise.
+/// @return As RequestGraphicsCapture(); InvalidState also inside an open external frame.
+[[nodiscard]] GraphicsCaptureError RequestExternalFrameCapture(DeviceHandle device,
+                                                               const GraphicsCaptureRequest& request,
+                                                               GraphicsCaptureIdentity& outIdentity) noexcept;
+
+/// @brief Mark the start of an external frame and start an armed external-frame capture.
+///
+/// Call for every frame of the external renderer, before it creates the frame's command
+/// buffers, outside a device frame, on the owner thread. Counts the frame; does nothing more
+/// when no external-frame capture is armed. A capture whose deadline passed fails here.
+/// @return None; InvalidTarget or DeviceLost for an unusable device; InvalidState inside a
+/// device frame or an external frame that has not ended.
+[[nodiscard]] GraphicsCaptureError BeginExternalCaptureFrame(DeviceHandle device) noexcept;
+
+/// @brief Mark the end of the external frame begun by BeginExternalCaptureFrame().
+///
+/// Call after the external renderer committed the frame's command buffers. A capture of this
+/// frame stops and finalizes as a device frame's does (on Metal, synchronously).
+/// @param isSubmitted False when the external renderer abandoned the frame, which fails a
+/// capture of it with FrameFailed.
+/// @return None; InvalidTarget or DeviceLost for an unusable device; InvalidState without an
+/// open external frame or inside a device frame.
+[[nodiscard]] GraphicsCaptureError EndExternalCaptureFrame(DeviceHandle device, bool isSubmitted) noexcept;
+
 /// Cancel an active request. Armed requests end at once. A capture in progress is
 /// abandoned after its frame is submitted, and a finalizing capture through the adapter's
 /// synchronous cleanup; either may leave an identified partial artifact. No manifest is
