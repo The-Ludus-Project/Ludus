@@ -12,8 +12,8 @@ backend. Every corpus output matched on both targets, but single injected
 allocation failures crash ICU, select the wrong plural branch with a success
 status, leave sticky errors and leak past `u_cleanup`. L2 must treat an ICU
 allocation failure as fatal; see [allocation-failure findings](#allocation-failure-findings).
-The CAT/XLIFF exit criterion is **not met**: no CAT/TMS product has been chosen,
-so the interchange profile below is a candidate. See [open gates](#open-gates).
+The CAT/XLIFF exit criterion remained open at L0. The
+[L5 interchange test](#cat-interchange-profile) records the later round trip.
 
 The shipped static slice ([Localization](../modules/localization.md),
 `ludus-static-utf8-v1`) is unchanged. Its JSON shape, receipts and limits are the
@@ -396,28 +396,17 @@ catalogs never call ICU and keep their transactional OOM contract. These defects
 should be reported upstream with the fail-point reproductions; a later ICU version must pass this sweep before Ludus
 offers recoverable formatting.
 
-## CAT interchange profile (candidate)
+## CAT interchange profile
 
-Exit requires a confirmed profile with a chosen CAT/TMS product. That product has
-not been chosen, so nothing here is confirmed. The candidate for L5:
-
-- XLIFF 2.1 core, one `<file>` per domain and target locale, one `<unit>` per
-  message with `id` equal to the key. Never split selector branches into units.
-- The complete ICU pattern is the `<source>`/`<target>` text. Arguments and
-  selector syntax are protected either through the product's ICU MessageFormat
-  filter or as `<ph>`/`<pc>` inline codes, whichever the product preserves
-  losslessly. XLIFF 2.1 has no plural/select module.
-- Context, argument schema, source revision and receipt travel as `<notes>` and
-  `mda` metadata; import requires them unchanged, re-runs the profile check and
-  produces a draft.
-
-Confirmation needs a lossless export → product → import round trip of this whole
-corpus, including the nested Arabic and Russian patterns, apostrophe escapes and
-the empty Japanese translation, plus a stale-import conflict.
+The L5 [catalog exchange workflow](../modules/localization.md#exchange-and-review-translations)
+uses XLIFF 2.1 with Translate Toolkit 3.19.1 as its tested interchange path.
+The toolkit test covers the complete corpus, including the nested Arabic and
+Russian patterns, apostrophe escapes, and the empty Japanese translation.
+ICU's parsed spans protect placeholders and selector syntax, while source
+context and receipts travel as named notes.
 
 ## Open gates
 
-- **CAT/TMS profile:** unconfirmed (above).
 - **Platforms:** local native evidence is macOS arm64 Development; wasm32
   evidence runs in the SDK's Node. Ubuntu x86_64 ASan/UBSan evidence from batched
   CI shows the same semantics and allocation-failure classes, with UBSan reports
