@@ -61,6 +61,8 @@ ludus::foundation::StaticArray<uint8, crash_diagnostics::MAX_EVENT_BYTES> eventB
 crash_diagnostics::CrashEvidence evidence{};
 // `<database>/diagnostics`, or empty when the handler was started without a database.
 PathText attachmentDirectory;
+// Release, environment and tags from the `sentry` annotation the client passed to this handler.
+crash_diagnostics::EventIdentity eventIdentity{};
 
 // Join path pieces. Returns false, leaving outPath cleared, when the result does not fit.
 bool JoinPath(std::string_view directory, std::string_view name, std::string_view suffix, PathText& outPath) noexcept
@@ -176,6 +178,7 @@ void Postprocess(const crashpad::ProcessSnapshot& snapshot)
     RemoveAttachment(crash_diagnostics::SENTRY_EVENT_FILE_NAME);
 
     evidence = crash_diagnostics::CrashEvidence{};
+    evidence.Identity = eventIdentity;
     evidence.HasLocator = FindLocator(snapshot, evidence.ProcessLocator);
     BorrowedView<const uint8> packet;
     BorrowedView<const uint8> ring;
@@ -224,28 +227,58 @@ public:
     }
 };
 
+// Read the value of `--<name>=<value>` or `--<name> <value>`. Returns an empty view when the option is absent.
+std::string_view FindOption(int argc, char* argv[], std::string_view option, int& inoutIndex) noexcept
+{
+    for (; inoutIndex < argc; ++inoutIndex)
+    {
+        const std::string_view argument(argv[inoutIndex]);
+        if (argument.starts_with(option) == false)
+        {
+            continue;
+        }
+        const std::string_view rest = argument.substr(option.size());
+        if (rest.starts_with('=') == true)
+        {
+            ++inoutIndex;
+            return rest.substr(1);
+        }
+        if (rest.empty() == true && inoutIndex + 1 < argc)
+        {
+            inoutIndex += 2;
+            return argv[inoutIndex - 1];
+        }
+    }
+    return {};
+}
+
 // The attachment directory follows the --database option that Crashpad's client always passes. An unusable value
 // leaves outDirectory empty, which disables the postprocessor but not the handler.
 void FindAttachmentDirectory(int argc, char* argv[], PathText& outDirectory) noexcept
 {
     outDirectory.Clear();
-    constexpr std::string_view OPTION = "--database";
-    for (int i = 1; i < argc; ++i)
+    int index = 1;
+    const std::string_view database = FindOption(argc, argv, "--database", index);
+    if (database.empty() == false)
     {
-        const std::string_view argument(argv[i]);
-        if (argument.starts_with(OPTION) == false)
+        (void)JoinPath(database, crash_diagnostics::ATTACHMENT_DIRECTORY_NAME, {}, outDirectory);
+    }
+}
+
+// Crashpad's client passes each process annotation as `--annotation=<key>=<value>`. Sentry reads the `sentry` one
+// only when no `__sentry-event` attachment exists, so its identity is carried into that attachment. An absent or
+// unusable annotation leaves outIdentity empty.
+void FindEventIdentity(int argc, char* argv[], crash_diagnostics::EventIdentity& outIdentity) noexcept
+{
+    constexpr std::string_view KEY = "sentry=";
+    outIdentity = crash_diagnostics::EventIdentity{};
+    int index = 1;
+    while (index < argc)
+    {
+        const std::string_view annotation = FindOption(argc, argv, "--annotation", index);
+        if (annotation.starts_with(KEY) == true)
         {
-            continue;
-        }
-        const std::string_view rest = argument.substr(OPTION.size());
-        if (rest.starts_with('=') == true)
-        {
-            (void)JoinPath(rest.substr(1), crash_diagnostics::ATTACHMENT_DIRECTORY_NAME, {}, outDirectory);
-            return;
-        }
-        if (rest.empty() == true && i + 1 < argc)
-        {
-            (void)JoinPath(argv[i + 1], crash_diagnostics::ATTACHMENT_DIRECTORY_NAME, {}, outDirectory);
+            (void)crash_diagnostics::ParseEventIdentity(annotation.substr(KEY.size()), outIdentity);
             return;
         }
     }
@@ -255,6 +288,7 @@ void FindAttachmentDirectory(int argc, char* argv[], PathText& outDirectory) noe
 int main(int argc, char* argv[])
 {
     FindAttachmentDirectory(argc, argv, attachmentDirectory);
+    FindEventIdentity(argc, argv, eventIdentity);
     crashpad::UserStreamDataSources sources;
     sources.push_back(std::make_unique<CrashDiagnosticsSource>());
     return crashpad::HandlerMain(argc, argv, &sources);

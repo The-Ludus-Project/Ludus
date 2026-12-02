@@ -5,6 +5,7 @@
 #include <ludus/foundation/logging/breadcrumb_storage.hpp>
 #include <ludus/foundation/logging/category.hpp>
 #include <ludus/foundation/logging/level.hpp>
+#include <ludus/foundation/parsing/json.hpp>
 
 #include <bit>
 #include <string_view>
@@ -1358,7 +1359,9 @@ private:
     bool mHasOverflowed = false;
 };
 
-void WriteSentryEventPack(const PreparedReport& report, MessagePackWriter& inoutWriter) noexcept
+void WriteSentryEventPack(const PreparedReport& report,
+                          const EventIdentity& identity,
+                          MessagePackWriter& inoutWriter) noexcept
 {
     constexpr foundation::float64 MILLISECONDS_PER_SECOND = 1000.0;
     MessagePackWriter& pack = inoutWriter;
@@ -1368,9 +1371,27 @@ void WriteSentryEventPack(const PreparedReport& report, MessagePackWriter& inout
     constexpr usize BASE_BREADCRUMB_DATA = 2;
     constexpr usize OPERATION_DATA = 3;
     const bool hasAssertion = report.AssertionState != EvidenceState::Unavailable;
-    pack.Map(EVENT_FIELDS);
+    const bool hasRelease = identity.Release.GetView().empty() == false;
+    const bool hasEnvironment = identity.Environment.GetView().empty() == false;
+    pack.Map(EVENT_FIELDS + (hasRelease == true ? 1 : 0) + (hasEnvironment == true ? 1 : 0));
+    // The reporting process's identity first: Sentry ignores its annotation once this attachment exists.
+    if (hasRelease == true)
+    {
+        pack.String("release");
+        pack.String(identity.Release.GetView());
+    }
+    if (hasEnvironment == true)
+    {
+        pack.String("environment");
+        pack.String(identity.Environment.GetView());
+    }
     pack.String("tags");
-    pack.Map(BASE_TAGS + (hasAssertion == true ? 1 : 0));
+    pack.Map(BASE_TAGS + (hasAssertion == true ? 1 : 0) + identity.TagCount);
+    for (usize i = 0; i < identity.TagCount; ++i)
+    {
+        pack.String(identity.Tags[i].Key.GetView());
+        pack.String(identity.Tags[i].Value.GetView());
+    }
     pack.String("ludus.diagnostics");
     pack.String("1");
     pack.String("ludus.assertion");
@@ -1728,6 +1749,58 @@ bool WriteManifest(const CrashEvidence& evidence, BorrowedView<char> output, usi
     return false;
 }
 
+bool ParseEventIdentity(std::string_view annotation, EventIdentity& outIdentity) noexcept
+{
+    constexpr std::string_view RESERVED_TAG_PREFIX = "ludus.";
+    outIdentity = EventIdentity{};
+    if (annotation.size() > MAX_EVENT_ANNOTATION_BYTES)
+    {
+        return false;
+    }
+    foundation::parsing::JsonDocument document;
+    foundation::parsing::ParseError error;
+    if (document.Read(annotation, error) != foundation::parsing::ParseStatus::Ok || document.Root().Object() == false)
+    {
+        return false;
+    }
+    const foundation::parsing::JsonValue root = document.Root();
+    std::string_view text;
+    // A value that does not fit is dropped whole: a truncated release would name a different release.
+    if (root.Get("release").String(text) == true)
+    {
+        (void)outIdentity.Release.TryAssign(text);
+    }
+    if (root.Get("environment").String(text) == true)
+    {
+        (void)outIdentity.Environment.TryAssign(text);
+    }
+    const foundation::parsing::JsonValue tags = root.Get("tags");
+    if (tags.Object() == true)
+    {
+        for (usize i = 0; i < tags.MemberCount() && outIdentity.TagCount < MAX_EVENT_TAGS; ++i)
+        {
+            std::string_view key;
+            foundation::parsing::JsonValue value;
+            if (tags.MemberAt(i, key, value) == false || value.String(text) == false ||
+                key.starts_with(RESERVED_TAG_PREFIX) == true)
+            {
+                continue;
+            }
+            EventTag& tag = outIdentity.Tags[outIdentity.TagCount];
+            if (tag.Key.TryAssign(key) == foundation::StringStatus::Ok &&
+                tag.Value.TryAssign(text) == foundation::StringStatus::Ok)
+            {
+                ++outIdentity.TagCount;
+            }
+            else
+            {
+                tag = EventTag{};
+            }
+        }
+    }
+    return true;
+}
+
 bool WriteSentryEvent(const CrashEvidence& evidence, BorrowedView<uint8> output, usize& outSize) noexcept
 {
     if (output.IsValid() == false || output.GetSize() < MAX_EVENT_BYTES)
@@ -1740,7 +1813,7 @@ bool WriteSentryEvent(const CrashEvidence& evidence, BorrowedView<uint8> output,
     {
         PrepareReport(evidence, first, report);
         MessagePackWriter writer(bounded);
-        WriteSentryEventPack(report, writer);
+        WriteSentryEventPack(report, evidence.Identity, writer);
         if (writer.HasOverflowed() == false)
         {
             outSize = writer.GetSize();

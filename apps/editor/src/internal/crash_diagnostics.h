@@ -51,6 +51,16 @@ inline constexpr usize MAX_OPERATION_BYTES = 32u;
 inline constexpr usize MAX_OTHER_ATTEMPTS = 8u;
 /// Maximum bytes of a formatted operation breadcrumb.
 inline constexpr usize MAX_OPERATION_RECORD_BYTES = 96u;
+/// Maximum bytes of the reporting process's `sentry` annotation that are parsed.
+inline constexpr usize MAX_EVENT_ANNOTATION_BYTES = 4096u;
+/// Maximum annotation tags carried into the Sentry event.
+inline constexpr usize MAX_EVENT_TAGS = 8u;
+/// Maximum bytes of an event release or environment (Sentry's release length limit).
+inline constexpr usize MAX_EVENT_IDENTITY_BYTES = 200u;
+/// Maximum bytes of an event tag key (Sentry's tag key length limit).
+inline constexpr usize MAX_EVENT_TAG_KEY_BYTES = 32u;
+/// Maximum bytes of an event tag value (Sentry's tag value length limit).
+inline constexpr usize MAX_EVENT_TAG_VALUE_BYTES = 200u;
 
 /// Attachment written next to the minidump: the versioned JSON manifest.
 inline constexpr std::string_view MANIFEST_FILE_NAME = "ludus-crash-diagnostics.json";
@@ -182,6 +192,37 @@ using OperationRecordText = foundation::StaticString<MAX_OPERATION_RECORD_BYTES>
 /// True when `operation` is an allowlisted operation identifier.
 [[nodiscard]] bool IsAllowlistedOperation(std::string_view operation) noexcept;
 
+/// Event release or environment text.
+using EventIdentityText = foundation::StaticString<MAX_EVENT_IDENTITY_BYTES>;
+
+/// One event tag carried from the reporting process's annotation.
+struct EventTag
+{
+    foundation::StaticString<MAX_EVENT_TAG_KEY_BYTES> Key;
+    foundation::StaticString<MAX_EVENT_TAG_VALUE_BYTES> Value;
+};
+
+/// @brief Event identity the reporting process gives its handler as the `sentry` Crashpad annotation.
+///
+/// Sentry builds a minidump event from the `__sentry-event` attachment when one is present and then ignores the
+/// annotation, so the handler carries these fields into the attachment.
+struct EventIdentity
+{
+    EventIdentityText Release;
+    EventIdentityText Environment;
+    foundation::StaticArray<EventTag, MAX_EVENT_TAGS> Tags{};
+    usize TagCount = 0;
+};
+
+/// @brief Parse a `sentry` annotation (a JSON object) into the event identity.
+///
+/// Keeps only a string `release`, a string `environment` and string-valued `tags`; other fields are ignored. A field
+/// longer than its limit is dropped rather than truncated, as are tags past MAX_EVENT_TAGS and tags in the reserved
+/// `ludus.` namespace that the handler writes itself.
+/// @return False, leaving outIdentity empty, when the annotation is longer than MAX_EVENT_ANNOTATION_BYTES or is not
+/// a JSON object.
+[[nodiscard]] bool ParseEventIdentity(std::string_view annotation, EventIdentity& outIdentity) noexcept;
+
 /// Everything known about one crash, before redaction and limits.
 struct CrashEvidence
 {
@@ -190,6 +231,8 @@ struct CrashEvidence
     Locator ProcessLocator;
     AssertionRecord Assertion;
     BreadcrumbWindow Breadcrumbs;
+    /// Release, environment and tags for the Sentry event; empty when the handler received no annotation.
+    EventIdentity Identity;
 };
 
 /// Serialize the JSON manifest within MAX_MANIFEST_BYTES. Returns false only if output is smaller than that.
