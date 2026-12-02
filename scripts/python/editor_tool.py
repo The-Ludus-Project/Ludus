@@ -57,6 +57,12 @@ HOSTED_WINDOW_VARIABLE = "LUDUS_HOSTED_WINDOW"
 # "1:" + 64 hex token digits + ":" + an absolute socket path of at most 103 bytes.
 MAX_HOSTED_WINDOW_BYTES = 256
 HOSTED_WINDOW_ADDRESS = re.compile(r"1:[0-9a-f]{64}:/[^\x00-\x1f]+")
+# A game in the editor viewport captures its own frames into the project's out/captures
+# (modules/platform/include/ludus/platform/hosted_capture.h). The editor creates each request's
+# directory there; the game only writes into it.
+HOSTED_CAPTURE_VARIABLE = "LUDUS_HOSTED_CAPTURE_DIRECTORY"
+# Apple's capture layer must be enabled before Metal starts; the editor asks for it per Play.
+METAL_CAPTURE_VARIABLE = "MTL_CAPTURE_ENABLED"
 # The built-in first-person player logs this on stdout once its first frame is presented and it takes input
 # (apps/first_person_player/main.cpp; apps/first_person_player/tests/native_fixture.py checks the real player).
 # Play reports it to the editor as runtime_ready, the first controllable frame.
@@ -674,6 +680,7 @@ def build_plan(context: ToolContext, descriptor: editor_project.Descriptor, proj
     env.pop("BUTLER_API_KEY", None)
     # A channel address belongs to one launch; never inherit one into tool children.
     env.pop(HOSTED_WINDOW_VARIABLE, None)
+    env.pop(HOSTED_CAPTURE_VARIABLE, None)
 
     sdk_identity = resolution.identity if resolution is not None else None
     if sdk_identity is None and env.get("LUDUS_SDK_PREFIX"):
@@ -1364,6 +1371,7 @@ class Operation:
         root = (self._project_path.parent / descriptor.source_dir).resolve()
         env = os.environ.copy()
         env.pop(HOSTED_WINDOW_VARIABLE, None)
+        env.pop(HOSTED_CAPTURE_VARIABLE, None)
         world = self._options["world"]
         spawn = self._options["spawn"]
         with tempfile.TemporaryDirectory(prefix="ludus-play-") as directory:
@@ -1401,8 +1409,18 @@ class Operation:
         runtime_env = env
         hosted_window = self._options.get("hosted_window")
         if hosted_window:
-            # Play in the editor viewport: the game's window is the editor's viewport.
+            # Play in the editor viewport: the game's window is the editor's viewport, and it
+            # captures its own frames into the project's out/captures when the editor asks.
             runtime_env = {**env, HOSTED_WINDOW_VARIABLE: hosted_window}
+            captures = self._project_path.parent / "out" / "captures"
+            try:
+                captures.mkdir(parents=True, exist_ok=True)
+                runtime_env[HOSTED_CAPTURE_VARIABLE] = str(captures.resolve())
+            except OSError:
+                # The game still plays; its capture answers name the missing directory.
+                pass
+            if self._options.get("hosted_capture_layer") is True:
+                runtime_env[METAL_CAPTURE_VARIABLE] = "1"
         try:
             child = OwnedProcess(run_argv, str(cwd), runtime_env)
         except OSError as exc:
@@ -1549,6 +1567,9 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
         if (operation not in ("build_run", "play_world") or not isinstance(hosted, str) or len(hosted.encode()) > MAX_HOSTED_WINDOW_BYTES
                 or HOSTED_WINDOW_ADDRESS.fullmatch(hosted) is None):
             raise ProtocolError("hosted_window must be a game launch channel address")
+    if "hosted_capture_layer" in message:
+        if "hosted_window" not in message or not isinstance(message.get("hosted_capture_layer"), bool):
+            raise ProtocolError("hosted_capture_layer must be a boolean beside hosted_window")
     return job, operation, Path(project), expected
 
 

@@ -1361,9 +1361,34 @@ hosted-window channel. This is the hosted-producer target of the
   a progress report at a full queue is dropped and counted. Queued reports
   survive a disconnection until the endpoint stops.
 
+- **Editor.** The Play launch gives every game in the viewport the project's
+  `out/captures/` as its capture root, and Metal's capture layer
+  (`MTL_CAPTURE_ENABLED=1`) when **Enable GPU capture in Play** is on
+  (`hosted_capture_layer` in the tool request). `PlayViewportSource` is the
+  game's `HostedCaptureTarget`: it delivers reports as it pumps the endpoint
+  and ends the channel after the last one, and gives every accepted game window
+  a new capture session. `HostedCaptureClient`
+  (`apps/editor/src/hosted_capture_client.cpp`) sends a Query to each new
+  session, keeps the answer, and owns request numbers and capture identities,
+  which never repeat in an editor process. `GraphicsCaptureController` lists the
+  game as a HostedProducer target by process and session, creates the request
+  directory and turns the game's reports into its usual states and status.
+- **Replacement.** A capture belongs to the session it was sent to. When that
+  game disconnects, Play stops, or another session replaces it, the capture
+  ends with the reason (ChannelEnded or Replaced) and nothing is sent to the
+  replacement; later reports of it count as late. A game that never reports a
+  terminal state is cancelled and abandoned after its deadline plus five
+  seconds. A game whose Query answers RestartRequired for Metal turns the
+  Play option on for the next launch.
+
 `ludus_platform_hosted_tests` checks the codec, field rules per kind, a window
 without a bridge, report delivery across a disconnection, request ordering,
-late reports and forged answers. On macOS the two-process
+late reports and forged answers. The editor's `[graphics-capture][hosted]` cases
+script the channel: capability listing, a completed capture read from the game's
+manifest, cancellation, a late report, a game replaced or gone while its capture
+is pending, and the automatic Play option. `test_editor_tool.py` checks that only
+a game in the viewport receives the capture root and that the layer flag needs a
+hosted window. On macOS the two-process
 `ludus_rhi_hosted_surface_tests` case captures the RHI test producer with
 Metal's capture layer, checks that the captured Present sequence reached the
 consumer and that the game's manifest names the HostedProducer role, its
