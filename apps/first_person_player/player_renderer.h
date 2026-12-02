@@ -9,7 +9,10 @@ class PlayerRenderer final
 public:
     [[nodiscard]] bool Open(graphics::rhi::DeviceHandle device) noexcept;
     [[nodiscard]] bool Resize(foundation::uint32 width, foundation::uint32 height) noexcept;
-    [[nodiscard]] bool Update(const PlayerScene& scene, const graphics::renderer::ViewDescription& view) noexcept;
+    /// Publish the scene and view to the Raster graph and wait for it. Ready once drawable; CapacityExceeded when the
+    /// World does not fit the device's admission budgets (MakePlayerDeviceDescription); another status otherwise.
+    [[nodiscard]] graphics::rhi::RasterStatus Update(const PlayerScene& scene,
+                                                     const graphics::renderer::ViewDescription& view) noexcept;
     [[nodiscard]] graphics::rhi::RasterStatus Present(graphics::rhi::SurfaceHandle surface) noexcept;
 
     [[nodiscard]] bool

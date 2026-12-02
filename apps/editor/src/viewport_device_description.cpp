@@ -15,9 +15,8 @@ constexpr uint32 VIEWPORT_RESOURCES_PER_KIND = 4096;
 constexpr uint32 VIEWPORT_BINDING_DESCRIPTORS = 32768;
 constexpr uint32 VIEWPORT_DRAWS_PER_FRAME = 32768;
 constexpr uint32 VIEWPORT_DRAWS_PER_PLAN = 1024;
-constexpr usize MEBIBYTE = usize{1024} * 1024;
-constexpr usize VIEWPORT_HOST_BYTES = 512 * MEBIBYTE;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+constexpr usize MEBIBYTE = usize{1024} * 1024;
 // RT1 retains CPU texture data while the live graph and its private comparison upload geometry.
 constexpr usize VIEWPORT_REFERENCE_CAPTURE_HOST_BYTES = 256 * MEBIBYTE;
 #endif
@@ -39,15 +38,15 @@ rhi::DeviceDescription MakeViewportDeviceDescription() noexcept
     description.Storage.DrawsPerFrame = VIEWPORT_DRAWS_PER_FRAME;
     description.Storage.DrawsPerPlan = VIEWPORT_DRAWS_PER_PLAN;
     description.Storage.ResourcesPerGraph = rr::VISIBILITY_GRAPH_RESOURCE_CAPACITY;
-    // Native ray UV metadata and temporary opacity tables overlap across scene replacement.
-    description.Storage.HostBytes = VIEWPORT_HOST_BYTES;
+    // A Raster World's upload; native ray UV metadata and temporary opacity tables overlap within it across scene
+    // replacement. The built-in first-person player admits the same Raster World budgets.
+    description.Storage.HostBytes = rr::RASTER_WORLD_HOST_BYTES;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     description.Storage.HostBytes += VIEWPORT_REFERENCE_CAPTURE_HOST_BYTES;
 #endif
     // Ray previews retain the previous scene during replacement. Raster snapshots,
     // material textures and graph targets have a separate device-wide allowance.
-    constexpr uint64 RASTER_RESOURCE_BYTES = uint64{1} * 1024 * 1024 * 1024;
-    description.Storage.ResourceBytes = uint64{rr::RENDER_GRAPH_RAY_GPU_BYTES} + RASTER_RESOURCE_BYTES;
+    description.Storage.ResourceBytes = uint64{rr::RENDER_GRAPH_RAY_GPU_BYTES} + rr::RASTER_WORLD_RESOURCE_BYTES;
     description.RequiredProfile.Raster.MinBindings = VIEWPORT_MIN_BINDINGS;
     description.RequiredProfile.Raster.MinUniformRange = VIEWPORT_MIN_UNIFORM_RANGE;
     description.RequiredProfile.Raster.MinVertexAttributes = VIEWPORT_MIN_VERTEX_ATTRIBUTES;

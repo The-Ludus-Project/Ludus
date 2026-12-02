@@ -28,6 +28,7 @@
 #include "internal/level_workspace.h"
 #include "internal/material_inspection.h"
 #include "internal/render_panel.h"
+#include "internal/render_preview.h"
 #include "internal/state_view.h"
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_climate.h"
@@ -6327,6 +6328,15 @@ bool WorldWorkspace::IsShowingPlayFrames() const noexcept
 bool WorldWorkspace::PreviewRunning() const noexcept
 {
     return Render_->Preview().Running() || Scene_->PreviewRunning();
+}
+bool WorldWorkspace::IsPlayViewportReady() noexcept
+{
+    // The same choice of viewport as beginPlayInViewport.
+    RenderPreview& preview =
+        Document_.Loaded() == true && Document_.HasBuiltInSchema() == true && Render_->isHidden() == true
+            ? Scene_->GetRenderPreview()
+            : Render_->Preview();
+    return preview.Running() == true && preview.HasDevice() == true;
 }
 bool WorldWorkspace::IsPreviewRunningOrStarting() const noexcept
 {
