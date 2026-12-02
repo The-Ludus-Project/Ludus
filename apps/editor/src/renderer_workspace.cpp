@@ -3640,6 +3640,9 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
     mTree->clear();
     QTreeWidgetItem* currentOrNull = nullptr;
     const QString selectedConfiguration = mConfiguration->currentText();
+    // Rebuild the list silently: a change signal from the half-built list would tell listeners, such as
+    // the World viewport's Render mode menu, that the graph has no configurations. They hear once below.
+    QSignalBlocker configurationBlocker(mConfiguration);
     mConfiguration->clear();
     mConfiguration->addItem(DEFAULT_CONFIGURATION);
     for (const QString& file : mDocument.GetFiles())
@@ -3724,6 +3727,8 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
     }
     const int32 configurationIndex = mConfiguration->findText(selectedConfiguration);
     mConfiguration->setCurrentIndex(configurationIndex >= 0 ? configurationIndex : 0);
+    configurationBlocker.unblock();
+    Q_EMIT DocumentChanged();
     if (currentOrNull != nullptr)
     {
         mTree->setCurrentItem(currentOrNull, 0, QItemSelectionModel::NoUpdate);

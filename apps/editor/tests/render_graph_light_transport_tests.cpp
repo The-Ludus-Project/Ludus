@@ -425,3 +425,32 @@ TEST_CASE("Deleting a mapped configuration reports the cleared render modes",
     workspace.Undo();
     CHECK(ReadTransport(workspace.GetDocument()) == RenderGraphLightTransport{ .Rgb = GEOMETRIC, .Wave = DIFFRACTED });
 }
+
+TEST_CASE("Tree refreshes announce the complete configuration list", "[editor][render-graph][light-transport]")
+{
+    // The World viewport's Render mode menu rebuilds from GetConfigurations() on DocumentChanged and hides
+    // itself when fewer than two remain. A refresh that only re-renders the tree (a selection, or the preview
+    // device's profile when a World opens) must not announce its half-built list, or the menu stays hidden.
+    QTemporaryDir project;
+    RendererWorkspace workspace({});
+    OpenTransportPackage(workspace, project);
+    REQUIRE(workspace.SetLightTransport({ .Rgb = GEOMETRIC, .Wave = DIFFRACTED }) == true);
+    const QStringList expected{DEFAULT, GEOMETRIC, DIFFRACTED};
+    REQUIRE(workspace.GetConfigurations() == expected);
+    QStringList incomplete;
+    int32 announcements = 0;
+    QObject::connect(&workspace, &RendererWorkspace::DocumentChanged, &workspace, [&]() {
+        ++announcements;
+        const QStringList configurations = workspace.GetConfigurations();
+        if (configurations != expected)
+        {
+            incomplete.append(QLatin1Char('[') + configurations.join(QStringLiteral(", ")) + QLatin1Char(']'));
+        }
+    });
+    REQUIRE(workspace.SelectNode(ROOT, DIFFRACTED, {}) == true);
+    REQUIRE(workspace.SelectNode(LIBRARY, DEFAULT, {}) == true);
+    CHECK(announcements > 0);
+    INFO(incomplete.join(QStringLiteral(" ")).toStdString());
+    CHECK(incomplete.isEmpty() == true);
+    CHECK(workspace.GetConfigurations() == expected);
+}
