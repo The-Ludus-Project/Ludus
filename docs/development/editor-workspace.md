@@ -3301,8 +3301,21 @@ near-light and doorway probes. Reducing the chart sample count from 64 to
 16 with the same seed, depth and fixed probe budget also failed at the
 bounce chart. Across five offline pairs, the full worker took 9.2–10.4 ms
 and the draft worker took 8.6–9.5 ms. Each produced 78,592 encoded bytes.
-The draft stayed offline with zero GPU upload bytes. The byte total measures
-encoded output. Transient allocator peak was outside this capture.
+The draft stayed offline with zero GPU uploads. In separate fresh processes
+under Valgrind 3.26, both runs peaked at 1,111,611 live heap bytes. This is the
+process-wide requested heap, including the fixture, Qt and the bake.
+
+```sh
+for quality in full draft; do
+  QT_QPA_PLATFORM=offscreen valgrind --tool=massif --time-unit=B \
+    --peak-inaccuracy=0.0 --massif-out-file="out/world-bake-$quality.massif" \
+    out/build/linux-clang-development/apps/editor/ludus_editor_tests \
+    '[.world-bake-footprint]' --section "$quality"
+done
+```
+
+Take the largest `mem_heap_B` entry from each profile. Use the uninstrumented
+replay for latency measurements.
 
 These results support keeping whole-World rebakes for the measured fixtures.
 The blocking image delay includes substantial work after CPU transport, and

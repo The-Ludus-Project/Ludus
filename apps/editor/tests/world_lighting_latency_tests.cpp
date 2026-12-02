@@ -518,22 +518,26 @@ struct DiffuseThreshold final
     bool IsBakeUseful = false;
 };
 
+usize FindBounceReceiver(const RenderScene& scene)
+{
+    for (qsizetype index = 0; index < scene.Objects.size(); ++index)
+    {
+        if (scene.Objects[index].Name == QStringLiteral("Bounce Receiver"))
+        {
+            return static_cast<usize>(index);
+        }
+    }
+    FAIL("The authored Lighting Room needs its bounce receiver.");
+    return 0;
+}
+
 // Thanks to Cohen, Chen, Wallace and Greenberg, “A Progressive Refinement Approach to Fast Radiosity
 // Image Generation”, SIGGRAPH '88, §§3 and 5. Use error against a converged result to assess the value
 // of the current pending view, with Ludus's own estimator and decoded, scene-linear bake outputs.
 // https://www.cs.cmu.edu/afs/cs/academic/class/15462-s13/www/lec_slides/p75-cohen.pdf
 DiffuseThreshold CompareDiffuse(const RenderScene& scene, const Replay& replay)
 {
-    qsizetype receiver = -1;
-    for (qsizetype index = 0; index < scene.Objects.size(); ++index)
-    {
-        if (scene.Objects[index].Name == QStringLiteral("Bounce Receiver"))
-        {
-            receiver = index;
-            break;
-        }
-    }
-    REQUIRE(receiver >= 0);
+    const usize receiver = FindBounceReceiver(scene);
     preview_lighting::Inputs inputs;
     const QByteArray key = preview_lighting::MakeKey(scene);
     REQUIRE(preview_lighting::BuildInputs(scene, key, inputs, preview_lighting::InputsTarget::Surfaces) ==
@@ -543,8 +547,7 @@ DiffuseThreshold CompareDiffuse(const RenderScene& scene, const Replay& replay)
     DiffuseSignals secondHalf{};
     for (uint32 seed = 1; seed <= REFERENCE_SEEDS; ++seed)
     {
-        const DiffuseSignals samples =
-            MeasureBake(scene, inputs, static_cast<usize>(receiver), REFERENCE_CHART_SAMPLES, seed).Signals;
+        const DiffuseSignals samples = MeasureBake(scene, inputs, receiver, REFERENCE_CHART_SAMPLES, seed).Signals;
         for (usize i = 0; i < samples.GetSize(); ++i)
         {
             reference[i] = reference[i] + samples[i] / static_cast<float32>(REFERENCE_SEEDS);
@@ -558,8 +561,7 @@ DiffuseThreshold CompareDiffuse(const RenderScene& scene, const Replay& replay)
     const DiffuseThreshold threshold =
     {
         .IsRealtimeUseful = ReportError("realtime", {}, reference),
-        .IsBakeUseful =
-            ReportError("production", ReadSignals(*replay.GetBake(), static_cast<usize>(receiver)), reference),
+        .IsBakeUseful = ReportError("production", ReadSignals(*replay.GetBake(), receiver), reference),
     };
     const float64 baked = MeasureMilliseconds(replay.GetTiming().Committed, replay.GetTiming().Baked);
     if (threshold.IsBakeUseful == false || baked > USEFUL_BUDGET_MILLISECONDS)
@@ -567,13 +569,9 @@ DiffuseThreshold CompareDiffuse(const RenderScene& scene, const Replay& replay)
         const renderer::StaticLightingBakeDescription production;
         for (int32 iteration = 0; iteration < WARM_REPLAYS; ++iteration)
         {
-            const BakeMeasurement full = MeasureBake(scene,
-                                                     inputs,
-                                                     static_cast<usize>(receiver),
-                                                     production.SamplesPerTriangle,
-                                                     production.Seed);
-            const BakeMeasurement draft =
-                MeasureBake(scene, inputs, static_cast<usize>(receiver), DRAFT_CHART_SAMPLES, production.Seed);
+            const BakeMeasurement full =
+                MeasureBake(scene, inputs, receiver, production.SamplesPerTriangle, production.Seed);
+            const BakeMeasurement draft = MeasureBake(scene, inputs, receiver, DRAFT_CHART_SAMPLES, production.Seed);
             const bool isDraftUseful = ReportError("draft", draft.Signals, reference);
             qInfo().noquote() << "world-bake draft" << iteration << "full_worker_ms" << full.WorkerMilliseconds
                               << "draft_worker_ms" << draft.WorkerMilliseconds << "encoded_bytes" << full.EncodedBytes
@@ -599,6 +597,29 @@ void RunWarmEdit(WorldFixture& inoutFixture, Replay& inoutReplay, const FieldEdi
     inoutReplay.Accept(inoutFixture.Extract(), edit.Name, committed);
     inoutReplay.WaitForBake();
     inoutReplay.Report(scene, "warm");
+}
+
+TEST_CASE("Lighting Room measures offline full and draft bake heap footprint", "[.world-bake-footprint]")
+{
+    WorldFixture fixture(false);
+    static_cast<void>(fixture.Commit(CHANGE_LIGHT));
+    const RenderScene scene = fixture.Extract();
+    preview_lighting::Inputs inputs;
+    const QByteArray key = preview_lighting::MakeKey(scene);
+    REQUIRE(preview_lighting::BuildInputs(scene, key, inputs, preview_lighting::InputsTarget::Surfaces) ==
+            rhi::RasterStatus::Ready);
+    const renderer::StaticLightingBakeDescription production;
+    uint32 samples = production.SamplesPerTriangle;
+    SECTION("full")
+    {
+        samples = production.SamplesPerTriangle;
+    }
+    SECTION("draft")
+    {
+        samples = DRAFT_CHART_SAMPLES;
+    }
+    const BakeMeasurement measurement = MeasureBake(scene, inputs, FindBounceReceiver(scene), samples, production.Seed);
+    qInfo().noquote() << "world-bake footprint chart_samples" << samples << "encoded_bytes" << measurement.EncodedBytes;
 }
 
 TEST_CASE("Native Lit measures revision-matched whole-World lighting replacements", "[.world-bake-latency]")
