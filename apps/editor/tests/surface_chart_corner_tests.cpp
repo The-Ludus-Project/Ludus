@@ -210,7 +210,9 @@ float32 ReadChartCornerRed(const WorldSurfaceChart& chart, uint32 triangle, uint
     float32 v = 0;
     REQUIRE(format::TryGetBakeChartUv(layout, triangle, corner, u, v) == true);
     const usize texelBytes = rr::GetStaticLightingChartTexelBytes(chart.Format);
-    const usize offset = usize(v * chart.Height) * chart.GetRowBytes() + usize(u * chart.Width) * texelBytes;
+    const usize column = static_cast<usize>(u * static_cast<float32>(chart.Width));
+    const usize row = static_cast<usize>(v * static_cast<float32>(chart.Height));
+    const usize offset = row * chart.GetRowBytes() + column * texelBytes;
     const uint8* const pixels = reinterpret_cast<const uint8*>(chart.Pixels.constData());
     if (chart.Format == ludus::graphics::rhi::RasterFormat::Rgba8Unorm)
     {

@@ -41,7 +41,7 @@ constexpr usize IRRADIANCE_CHANNELS = 3;
 [[nodiscard]] int32 QuantizeCorner(float32 value, float32 samples, float32 scale) noexcept
 {
     const float32 normalized = math::Clamp((value / samples) / scale, 0.F, 1.F);
-    return static_cast<int32>(normalized * CORNER_CODE_SCALE + .5F);
+    return static_cast<int32>(math::Floor(static_cast<float64>(normalized) * CORNER_CODE_SCALE + .5));
 }
 
 // Codes in [-1024, 2048] divided by 1024 are exactly representable in binary16,

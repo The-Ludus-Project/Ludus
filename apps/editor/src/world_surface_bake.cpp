@@ -95,7 +95,7 @@ bool ReadProbeAtlas(QDataStream& inoutStream, WorldProbeAtlas& outAtlas)
     {
         return false;
     }
-    const qsizetype bytes = static_cast<qsizetype>(texels * format::TEXEL_BYTES);
+    const qsizetype bytes = static_cast<qsizetype>(texels) * format::TEXEL_BYTES;
     if (bytes != inoutStream.device()->bytesAvailable())
     {
         return false;
