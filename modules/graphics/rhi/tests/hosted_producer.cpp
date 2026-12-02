@@ -6,12 +6,15 @@
 // window. It then writes its frame statistics (ProducerStatistics) to standard
 // output.
 //
-// Usage: ludus_rhi_hosted_producer [render|record|forged]
+// Usage: ludus_rhi_hosted_producer [render|pointer|record|capture|forged]
 //   render  Render frames as described above.
 //   pointer  Render and report relative motion sampled while W is held.
 //   record  Render as above with GPU timing enabled, inside one named surface pass
 //           (HOSTED_TEST_PASS_NAME), and answer the editor's recording requests with
 //           a HostedGpuRecorder (the hosted recording acceptance).
+//   capture Render as above and answer the editor's capture requests with a
+//           HostedGraphicsCapture, writing under LUDUS_HOSTED_CAPTURE_DIRECTORY (the
+//           hosted capture acceptance; Metal needs MTL_CAPTURE_ENABLED=1).
 //   forged  Publish one generation whose adapter UUIDs and handles belong to no
 //           real image, so the consumer must refuse it, then wait for the close.
 
@@ -22,6 +25,7 @@
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/graph.h>
+#include <ludus/graphics/rhi/hosted_capture.h>
 #include <ludus/graphics/rhi/hosted_recorder.h>
 #include <ludus/graphics/rhi/raster.h>
 #include <ludus/graphics/rhi/rhi.h>
@@ -173,7 +177,7 @@ struct MovementProbe final
     }
 };
 
-int32 RunRender(platform::Window& inoutWindow, bool shouldRecord, bool shouldProbePointer)
+int32 RunRender(platform::Window& inoutWindow, bool shouldRecord, bool shouldCapture, bool shouldProbePointer)
 {
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
@@ -195,6 +199,14 @@ int32 RunRender(platform::Window& inoutWindow, bool shouldRecord, bool shouldPro
          rhi::MakeGpuScope(hosted_test::HOSTED_TEST_PASS_IDENTITY,
                            {hosted_test::HOSTED_TEST_PASS_NAME.data(), hosted_test::HOSTED_TEST_PASS_NAME.size()},
                            scope) == false))
+    {
+        static_cast<void>(rhi::DestroyDevice(device));
+        return EXIT_DEVICE;
+    }
+    rhi::HostedGraphicsCapture capture;
+    if (shouldCapture == true && capture.Attach(inoutWindow.GetNativeWindowInfo(),
+                                                {hosted_test::HOSTED_TEST_PRODUCER_NAME.data(),
+                                                 hosted_test::HOSTED_TEST_PRODUCER_NAME.size()}) == false)
     {
         static_cast<void>(rhi::DestroyDevice(device));
         return EXIT_DEVICE;
@@ -243,6 +255,7 @@ int32 RunRender(platform::Window& inoutWindow, bool shouldRecord, bool shouldPro
             break;
         }
         recorder.BeginFrame(device);
+        capture.BeginFrame(device);
         const time::Timestamp before = time::Now();
         const rhi::DeviceStatus status = rhi::BeginFrame(device, surface);
         const uint64 elapsed = time::Now().Nanoseconds - before.Nanoseconds;
@@ -259,12 +272,14 @@ int32 RunRender(platform::Window& inoutWindow, bool shouldRecord, bool shouldPro
                 break;
             }
             recorder.EndFrame(true);
+            capture.EndFrame();
             ++statistics.ReadyFrames;
             statistics.LastRenderedScale = info.Scale;
         }
         else if (status == rhi::DeviceStatus::Skipped)
         {
             recorder.EndFrame(false);
+            capture.EndFrame();
             ++statistics.SkippedFrames;
             statistics.MaxSkippedNanoseconds =
                 elapsed > statistics.MaxSkippedNanoseconds ? elapsed : statistics.MaxSkippedNanoseconds;
@@ -281,6 +296,7 @@ int32 RunRender(platform::Window& inoutWindow, bool shouldRecord, bool shouldPro
         inoutWindow.DetachKeyboardSink();
     }
     recorder.Detach();
+    capture.Detach();
     static_cast<void>(rhi::DestroyDevice(device));
     if (WriteStatistics(statistics) == false)
     {
@@ -307,5 +323,5 @@ int main(int argumentCount, char** arguments)
     {
         return RunForged(*window);
     }
-    return RunRender(*window, mode == "record", info.ShouldReceiveHostedRelativePointer);
+    return RunRender(*window, mode == "record", mode == "capture", info.ShouldReceiveHostedRelativePointer);
 }

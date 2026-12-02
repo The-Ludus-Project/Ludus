@@ -9,8 +9,10 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
+#include <ludus/foundation/strings/static_string.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/input/keyboard_event.h>
+#include <ludus/platform/hosted_capture.h>
 #include <ludus/platform/hosted_surface.h>
 #include <ludus/platform/keyboard_sink.h>
 #include <ludus/platform/log_categories.h>
@@ -34,7 +36,10 @@ namespace
 constexpr usize MAX_RECEIVE_ROUNDS = 16;
 constexpr foundation::uint64 NANOSECONDS_PER_MILLISECOND = 1'000'000;
 
-class WindowHosted final : public WindowBase, public HostedSurfaceChannel, public HostedRecordingChannel
+class WindowHosted final : public WindowBase,
+                           public HostedSurfaceChannel,
+                           public HostedRecordingChannel,
+                           public HostedCaptureChannel
 {
 public:
     WindowHosted(const CreateInfo& info, SocketDescriptor&& connection, const Token& token) noexcept
@@ -46,6 +51,17 @@ public:
         mNativeWindowInfo.System = WindowSystem::Hosted;
         mNativeWindowInfo.HostedSurfaceOrNull = this;
         mNativeWindowInfo.HostedRecordingOrNull = this;
+        mNativeWindowInfo.HostedCaptureOrNull = this;
+        const char* captureRootOrNull = ::getenv(HOSTED_CAPTURE_DIRECTORY_ENVIRONMENT_VARIABLE);
+        if (captureRootOrNull != nullptr &&
+            mCaptureRoot.TryAssign(std::string_view(captureRootOrNull)) != foundation::StringStatus::Ok)
+        {
+            mCaptureRoot = {};
+            LUDUS_LOG_WARN(LOG_PLATFORM,
+                           "{} is longer than {} bytes; the editor cannot capture this game",
+                           HOSTED_CAPTURE_DIRECTORY_ENVIRONMENT_VARIABLE,
+                           HOSTED_CAPTURE_ROOT_BYTES);
+        }
     }
     ~WindowHosted() noexcept override
     {
@@ -85,7 +101,7 @@ public:
         }
         if (isChannelLost == false && mIsClosed == false)
         {
-            isChannelLost = answerUnattachedRequests() == false;
+            isChannelLost = answerUnattachedRequests() == false || answerUnattachedCaptureRequests() == false;
         }
         if (isChannelLost == true)
         {
@@ -229,6 +245,8 @@ private:
 #endif
             case MessageKind::RecordingRequest:
                 return queueRecordingRequest(message.RecordingRequest);
+            case MessageKind::CaptureRequest:
+                return queueCaptureRequest(message.CaptureRequest);
             case MessageKind::Hello:
             case MessageKind::Welcome:
             case MessageKind::Refused:
@@ -236,6 +254,7 @@ private:
             case MessageKind::Present:
             case MessageKind::RecordingAcknowledgement:
             case MessageKind::RecordingSample:
+            case MessageKind::CaptureReport:
                 break;
         }
         // Handshake messages after the handshake, and window-to-endpoint messages,
@@ -284,6 +303,49 @@ private:
             }
             mRequestFirst = (mRequestFirst + 1) % MAX_HOSTED_RECORDING_REQUESTS;
             --mRequestCount;
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool queueCaptureRequest(const HostedCaptureRequest& request) noexcept
+    {
+        // A conforming endpoint keeps at most MAX_HOSTED_CAPTURE_REQUESTS unanswered.
+        if (mCaptureRequestCount == MAX_HOSTED_CAPTURE_REQUESTS)
+        {
+            return false;
+        }
+        mCaptureRequests[(mCaptureRequestFirst + mCaptureRequestCount) % MAX_HOSTED_CAPTURE_REQUESTS] = request;
+        ++mCaptureRequestCount;
+        return true;
+    }
+
+    /// @brief Answer queued capture requests while no capture bridge is attached.
+    ///
+    /// A Query or Capture is Unattached and a Cancel names no running capture. Requests that
+    /// do not fit the capture send room stay queued for the next HandleEvent().
+    /// @return false when the channel is lost.
+    [[nodiscard]] bool answerUnattachedCaptureRequests() noexcept
+    {
+        while (mIsCapturerAttached == false && mCaptureRequestCount > 0)
+        {
+            const HostedCaptureRequest& request = mCaptureRequests[mCaptureRequestFirst];
+            HostedCaptureReport report;
+            report.Kind = request.Kind;
+            report.Result = request.Kind == HostedCaptureRequestKind::Cancel ? HostedCaptureResult::UnknownCapture
+                                                                             : HostedCaptureResult::Unattached;
+            report.Capture = request.Capture;
+            report.Request = request.Request;
+            const HostedSurfaceStatus status = SendCaptureReport(report);
+            if (status == HostedSurfaceStatus::Busy)
+            {
+                return true;
+            }
+            if (status == HostedSurfaceStatus::Disconnected)
+            {
+                return false;
+            }
+            mCaptureRequestFirst = (mCaptureRequestFirst + 1) % MAX_HOSTED_CAPTURE_REQUESTS;
+            --mCaptureRequestCount;
         }
         return true;
     }
@@ -715,6 +777,46 @@ public:
         return sendRecording(message);
     }
 
+    void AttachCapturer() noexcept override
+    {
+        mIsCapturerAttached = true;
+    }
+
+    void DetachCapturer() noexcept override
+    {
+        mIsCapturerAttached = false;
+    }
+
+    std::string_view GetCaptureRoot() const noexcept override
+    {
+        return mCaptureRoot.GetView();
+    }
+
+    bool TryTakeCaptureRequest(HostedCaptureRequest& outRequest) noexcept override
+    {
+        if (mIsCapturerAttached == false || mCaptureRequestCount == 0)
+        {
+            return false;
+        }
+        outRequest = mCaptureRequests[mCaptureRequestFirst];
+        mCaptureRequestFirst = (mCaptureRequestFirst + 1) % MAX_HOSTED_CAPTURE_REQUESTS;
+        --mCaptureRequestCount;
+        return true;
+    }
+
+    HostedSurfaceStatus SendCaptureReport(const HostedCaptureReport& report) noexcept override
+    {
+        if (IsValidHostedCaptureReport(report) == false)
+        {
+            return HostedSurfaceStatus::InvalidArgument;
+        }
+        Message message;
+        message.Kind = MessageKind::CaptureReport;
+        message.CaptureReport = report;
+        // Capture reports share the recording send room, which never takes the surface reserve.
+        return sendRecording(message);
+    }
+
     HostedSurfaceStatus SendSample(const HostedRecordingSample& sample) noexcept override
     {
         if (IsValidRecordingSample(sample) == false)
@@ -846,6 +948,11 @@ private:
     usize mRequestFirst = 0;
     usize mRequestCount = 0;
     bool mIsRecorderAttached = false;
+    foundation::StaticArray<HostedCaptureRequest, MAX_HOSTED_CAPTURE_REQUESTS> mCaptureRequests = {};
+    usize mCaptureRequestFirst = 0;
+    usize mCaptureRequestCount = 0;
+    bool mIsCapturerAttached = false;
+    foundation::StaticString<HOSTED_CAPTURE_ROOT_BYTES> mCaptureRoot;
     uint32 mLastGeneration = 0;
     foundation::uint64 mLastSequence = 0;
     bool mHasPresented = false;

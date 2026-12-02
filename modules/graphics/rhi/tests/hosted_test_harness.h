@@ -66,24 +66,40 @@ public:
     ProducerProcess(ProducerProcess&&) = delete;
     ProducerProcess& operator=(ProducerProcess&&) = delete;
 
-    /// Start the producer with `address` in LUDUS_HOSTED_WINDOW.
-    // One call site passes the mode and the endpoint's address by name.
+    /// Start the producer with `address` in LUDUS_HOSTED_WINDOW. A nonempty `captureRoot` is
+    /// published as LUDUS_HOSTED_CAPTURE_DIRECTORY, with Metal's capture layer enabled.
+    // One call site passes the mode, the endpoint's address and the root by name.
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-    void Spawn(std::string_view mode, std::string_view address)
+    void Spawn(std::string_view mode, std::string_view address, std::string_view captureRoot = {})
     {
         foundation::StaticString<MAX_VARIABLE_BYTES> variable;
         REQUIRE(variable.TryAssign(platform::HOSTED_WINDOW_ENVIRONMENT_VARIABLE) == foundation::StringStatus::Ok);
         REQUIRE(variable.TryAppend("=") == foundation::StringStatus::Ok);
         REQUIRE(variable.TryAppend(address) == foundation::StringStatus::Ok);
+        foundation::StaticString<MAX_VARIABLE_BYTES> root;
+        REQUIRE(root.TryAssign(platform::HOSTED_CAPTURE_DIRECTORY_ENVIRONMENT_VARIABLE) ==
+                foundation::StringStatus::Ok);
+        REQUIRE(root.TryAppend("=") == foundation::StringStatus::Ok);
+        REQUIRE(root.TryAppend(captureRoot) == foundation::StringStatus::Ok);
+        char captureLayer[] = "MTL_CAPTURE_ENABLED=1";
+        // Room for the copied entries, three added ones and the terminator.
+        constexpr foundation::usize ADDED_ENTRIES = 4;
         foundation::StaticArray<char*, MAX_ENVIRONMENT_ENTRIES> environment{};
         foundation::usize count = 0;
-        for (char** entry = environ; *entry != nullptr && count + 2 < MAX_ENVIRONMENT_ENTRIES; ++entry)
+        for (char** entry = environ; *entry != nullptr && count + ADDED_ENTRIES < MAX_ENVIRONMENT_ENTRIES; ++entry)
         {
             environment[count] = *entry;
             ++count;
         }
         environment[count] = const_cast<char*>(variable.GetData());
-        environment[count + 1] = nullptr;
+        ++count;
+        if (captureRoot.empty() == false)
+        {
+            environment[count] = const_cast<char*>(root.GetData());
+            environment[count + 1] = captureLayer;
+            count += 2;
+        }
+        environment[count] = nullptr;
         foundation::StaticString<MAX_VARIABLE_BYTES> modeText;
         REQUIRE(modeText.TryAssign(mode) == foundation::StringStatus::Ok);
 
@@ -164,7 +180,8 @@ public:
     HostedSession& operator=(HostedSession&&) = delete;
 
     /// Start the endpoint and consumer, then the producer child, and wait for the connection.
-    void Start(const NativeDeviceIdentity& device, std::string_view mode)
+    /// A nonempty `captureRoot` lets the producer capture into it (ProducerProcess::Spawn).
+    void Start(const NativeDeviceIdentity& device, std::string_view mode, std::string_view captureRoot = {})
     {
         platform::HostedWindowEndpoint::StartInfo info;
         // A short parent keeps the socket path within sockaddr_un.
@@ -179,7 +196,7 @@ public:
         }
         REQUIRE(mEndpoint.Start(info) == platform::HostedEndpointStatus::Ok);
         REQUIRE(mConsumer.Start(mEndpoint, device) == HostedConsumerStatus::Ok);
-        mProducer.Spawn(mode, mEndpoint.GetChannelAddress());
+        mProducer.Spawn(mode, mEndpoint.GetChannelAddress(), captureRoot);
         REQUIRE(PumpUntil([this]() { return mEndpoint.GetState() == platform::HostedConnectionState::Connected; }));
     }
 

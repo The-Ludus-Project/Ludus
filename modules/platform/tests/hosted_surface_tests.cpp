@@ -12,6 +12,7 @@
 #include <ludus/input/keyboard_event.h>
 #include <ludus/platform/base/window.h>
 #include <ludus/platform/entropy.h>
+#include <ludus/platform/hosted_capture.h>
 #include <ludus/platform/hosted_recording.h>
 #include <ludus/platform/hosted_surface.h>
 #include <ludus/platform/hosted_window.h>
@@ -1170,4 +1171,331 @@ TEST_CASE("Recording samples never take the send room of the window's frames", "
     }
     CHECK(received + pair.Session.GetDroppedRecordingEvents() <= sent);
     CHECK(received > 0);
+}
+
+namespace
+{
+using ludus::platform::HostedCaptureChannel;
+using ludus::platform::HostedCaptureError;
+using ludus::platform::HostedCaptureReport;
+using ludus::platform::HostedCaptureRequest;
+using ludus::platform::HostedCaptureRequestKind;
+using ludus::platform::HostedCaptureResult;
+using ludus::platform::HostedCaptureState;
+using ludus::platform::HostedCaptureTool;
+using ludus::platform::IsValidHostedCaptureReport;
+using ludus::platform::IsValidHostedCaptureRequest;
+
+constexpr uint64 CAPTURE_DEADLINE_MILLISECONDS = 5000;
+
+HostedCaptureChannel& GetCaptureChannel(const SurfacePair& pair)
+{
+    HostedCaptureChannel* channelOrNull = pair.HostedWindow->GetNativeWindowInfo().HostedCaptureOrNull;
+    REQUIRE(channelOrNull != nullptr);
+    return *channelOrNull;
+}
+
+// Kind, capture, then request, as in HostedCaptureRequest.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+HostedCaptureRequest MakeCaptureRequest(HostedCaptureRequestKind kind, uint64 capture, uint64 request)
+{
+    HostedCaptureRequest made;
+    made.Kind = kind;
+    made.Capture = capture;
+    made.Request = request;
+    if (kind == HostedCaptureRequestKind::Capture)
+    {
+        made.DeadlineMilliseconds = CAPTURE_DEADLINE_MILLISECONDS;
+        for (usize i = 0; i < made.Directory.GetSize(); ++i)
+        {
+            made.Directory[i] = static_cast<uint8>(i + 1);
+        }
+    }
+    return made;
+}
+
+/// The answer an attached bridge gives `request` with the capture in `state`.
+HostedCaptureReport MakeCaptureAnswer(const HostedCaptureRequest& request, HostedCaptureState state)
+{
+    HostedCaptureReport report;
+    report.Kind = request.Kind;
+    report.Capture = request.Capture;
+    report.Request = request.Request;
+    report.Tool = HostedCaptureTool::Metal;
+    if (request.Kind != HostedCaptureRequestKind::Query)
+    {
+        report.State = state;
+        report.RequestedFrame = 10;
+    }
+    CopyName("hosted game", report.ProducerName);
+    return report;
+}
+
+/// A progress report of `capture` after its frame 11 was presented as `generation`/`sequence`.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+HostedCaptureReport MakeCaptureProgress(uint64 capture, uint32 generation, uint64 sequence)
+{
+    HostedCaptureReport report;
+    report.Kind = HostedCaptureRequestKind::Capture;
+    report.Capture = capture;
+    report.State = HostedCaptureState::Complete;
+    report.Tool = HostedCaptureTool::Metal;
+    report.IsArtifactPreserved = true;
+    report.IsManifestPublished = true;
+    report.RequestedFrame = 10;
+    report.CapturedFrame = 11;
+    report.SkippedFrames = 1;
+    report.HostedGeneration = generation;
+    report.HostedSequence = sequence;
+    CopyName("hosted game", report.ProducerName);
+    return report;
+}
+
+/// Pump the window until it has received a capture request, then take it as an attached bridge.
+bool TakeCaptureRequest(SurfacePair& inoutPair, HostedCaptureRequest& outRequest)
+{
+    for (usize i = 0; i < PUMP_ROUNDS; ++i)
+    {
+        inoutPair.Session.Pump(At(2));
+        static_cast<void>(inoutPair.HostedWindow->HandleEvent({}));
+        if (GetCaptureChannel(inoutPair).TryTakeCaptureRequest(outRequest) == true)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool TakeCaptureReport(SurfacePair& inoutPair, HostedCaptureReport& outReport)
+{
+    for (usize i = 0; i < PUMP_ROUNDS; ++i)
+    {
+        if (inoutPair.Session.TryTakeCaptureReport(outReport) == true)
+        {
+            return true;
+        }
+        static_cast<void>(inoutPair.HostedWindow->HandleEvent({}));
+        inoutPair.Session.Pump(At(2));
+    }
+    return false;
+}
+
+void PumpUntilDisconnected(SurfacePair& inoutPair)
+{
+    for (usize i = 0; i < PUMP_ROUNDS && inoutPair.Session.GetPhase() == hosted::SessionPhase::Connected; ++i)
+    {
+        static_cast<void>(inoutPair.HostedWindow->HandleEvent({}));
+        inoutPair.Session.Pump(At(3));
+    }
+}
+} // namespace
+
+TEST_CASE("Hosted capture messages round-trip through the capture codec", "[platform][hosted][capture]")
+{
+    ludus::foundation::StaticArray<uint8, hosted::MAX_MESSAGE_BYTES> bytes{};
+    usize size = 0;
+    hosted::Message request;
+    request.Kind = hosted::MessageKind::CaptureRequest;
+    request.CaptureRequest = MakeCaptureRequest(HostedCaptureRequestKind::Capture, 3, 9);
+    REQUIRE(hosted::TryEncodeMessage(request, {bytes.GetData(), bytes.GetSize()}, size));
+    CHECK(size == hosted::HEADER_BYTES + hosted::CAPTURE_REQUEST_PAYLOAD_BYTES);
+    hosted::Message decoded;
+    usize consumed = 0;
+    REQUIRE(hosted::TryDecodeMessage({bytes.GetData(), size}, decoded, consumed) == hosted::DecodeStatus::Ok);
+    CHECK(decoded.CaptureRequest.Kind == HostedCaptureRequestKind::Capture);
+    CHECK(decoded.CaptureRequest.Capture == 3);
+    CHECK(decoded.CaptureRequest.Request == 9);
+    CHECK(decoded.CaptureRequest.DeadlineMilliseconds == CAPTURE_DEADLINE_MILLISECONDS);
+    CHECK(decoded.CaptureRequest.Directory[15] == 16);
+    // The bytes after the kind are reserved.
+    ludus::foundation::StaticArray<uint8, hosted::MAX_MESSAGE_BYTES> reserved = bytes;
+    reserved[hosted::HEADER_BYTES + 1] = 1;
+    CHECK(hosted::TryDecodeMessage({reserved.GetData(), size}, decoded, consumed) == hosted::DecodeStatus::Malformed);
+
+    hosted::Message report;
+    report.Kind = hosted::MessageKind::CaptureReport;
+    report.CaptureReport = MakeCaptureProgress(3, 2, 57);
+    REQUIRE(hosted::TryEncodeMessage(report, {bytes.GetData(), bytes.GetSize()}, size));
+    CHECK(size == hosted::HEADER_BYTES + hosted::CAPTURE_REPORT_PAYLOAD_BYTES);
+    REQUIRE(hosted::TryDecodeMessage({bytes.GetData(), size}, decoded, consumed) == hosted::DecodeStatus::Ok);
+    const HostedCaptureReport& received = decoded.CaptureReport;
+    CHECK(received.Kind == HostedCaptureRequestKind::Capture);
+    CHECK(received.Request == 0);
+    CHECK(received.State == HostedCaptureState::Complete);
+    CHECK(received.Tool == HostedCaptureTool::Metal);
+    CHECK(received.IsArtifactPreserved);
+    CHECK(received.IsManifestPublished);
+    CHECK(received.CapturedFrame == 11);
+    CHECK(received.SkippedFrames == 1);
+    CHECK(received.HostedGeneration == 2);
+    CHECK(received.HostedSequence == 57);
+    CHECK(std::strcmp(received.ProducerName.GetData(), "hosted game") == 0);
+    // An error code past the last GraphicsCaptureError is refused.
+    ludus::foundation::StaticArray<uint8, hosted::MAX_MESSAGE_BYTES> unknown = bytes;
+    unknown[hosted::HEADER_BYTES + 3] = static_cast<uint8>(HostedCaptureError::StaleIdentity) + 1;
+    CHECK(hosted::TryDecodeMessage({unknown.GetData(), size}, decoded, consumed) == hosted::DecodeStatus::Malformed);
+}
+
+TEST_CASE("Hosted capture requests and reports carry only what their kind allows", "[platform][hosted][capture]")
+{
+    CHECK(IsValidHostedCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Query, 0, 1)));
+    CHECK_FALSE(IsValidHostedCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Query, 1, 1)));
+    CHECK_FALSE(IsValidHostedCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Query, 0, 0)));
+    CHECK_FALSE(IsValidHostedCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Capture, 0, 1)));
+    HostedCaptureRequest capture = MakeCaptureRequest(HostedCaptureRequestKind::Capture, 1, 1);
+    capture.Directory = {};
+    CHECK_FALSE(IsValidHostedCaptureRequest(capture));
+    capture = MakeCaptureRequest(HostedCaptureRequestKind::Capture, 1, 1);
+    capture.DeadlineMilliseconds = ludus::platform::MAX_HOSTED_CAPTURE_DEADLINE_MILLISECONDS + 1;
+    CHECK_FALSE(IsValidHostedCaptureRequest(capture));
+    capture.DeadlineMilliseconds = 0;
+    CHECK_FALSE(IsValidHostedCaptureRequest(capture));
+    HostedCaptureRequest cancel = MakeCaptureRequest(HostedCaptureRequestKind::Cancel, 1, 2);
+    CHECK(IsValidHostedCaptureRequest(cancel));
+    cancel.DeadlineMilliseconds = 1;
+    CHECK_FALSE(IsValidHostedCaptureRequest(cancel));
+
+    const HostedCaptureRequest query = MakeCaptureRequest(HostedCaptureRequestKind::Query, 0, 1);
+    HostedCaptureReport answer = MakeCaptureAnswer(query, HostedCaptureState::Idle);
+    answer.Error = HostedCaptureError::RestartRequired;
+    CHECK(IsValidHostedCaptureReport(answer));
+    // A Query answer has no capture state or frames.
+    answer.State = HostedCaptureState::Armed;
+    CHECK_FALSE(IsValidHostedCaptureReport(answer));
+    // Progress is only for a capture, and only from an attached bridge.
+    HostedCaptureReport progress = MakeCaptureProgress(4, 1, 1);
+    CHECK(IsValidHostedCaptureReport(progress));
+    progress.Kind = HostedCaptureRequestKind::Cancel;
+    CHECK_FALSE(IsValidHostedCaptureReport(progress));
+    progress = MakeCaptureProgress(4, 1, 1);
+    progress.Capture = 0;
+    CHECK_FALSE(IsValidHostedCaptureReport(progress));
+    // A presented frame is named only once one is captured.
+    progress = MakeCaptureProgress(4, 1, 1);
+    progress.CapturedFrame = 0;
+    CHECK_FALSE(IsValidHostedCaptureReport(progress));
+    // An answer the window gives itself carries no codes.
+    HostedCaptureReport unattached;
+    unattached.Kind = HostedCaptureRequestKind::Capture;
+    unattached.Result = HostedCaptureResult::Unattached;
+    unattached.Capture = 4;
+    unattached.Request = 2;
+    CHECK(IsValidHostedCaptureReport(unattached));
+    unattached.Tool = HostedCaptureTool::Metal;
+    CHECK_FALSE(IsValidHostedCaptureReport(unattached));
+}
+
+TEST_CASE("A window without a capture bridge answers capture requests itself", "[platform][hosted][capture]")
+{
+    SurfacePair pair;
+    Connect(pair, false);
+    REQUIRE(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Query, 0, 1)) ==
+            HostedEndpointStatus::Ok);
+    REQUIRE(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Capture, 1, 2)) ==
+            HostedEndpointStatus::Ok);
+    REQUIRE(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Cancel, 1, 3)) ==
+            HostedEndpointStatus::Ok);
+    HostedCaptureReport report;
+    REQUIRE(TakeCaptureReport(pair, report));
+    CHECK(report.Kind == HostedCaptureRequestKind::Query);
+    CHECK(report.Result == HostedCaptureResult::Unattached);
+    CHECK(report.Request == 1);
+    REQUIRE(TakeCaptureReport(pair, report));
+    CHECK(report.Kind == HostedCaptureRequestKind::Capture);
+    CHECK(report.Result == HostedCaptureResult::Unattached);
+    CHECK(report.Capture == 1);
+    REQUIRE(TakeCaptureReport(pair, report));
+    CHECK(report.Kind == HostedCaptureRequestKind::Cancel);
+    CHECK(report.Result == HostedCaptureResult::UnknownCapture);
+    // No bridge takes the requests the window answered.
+    HostedCaptureRequest request;
+    CHECK_FALSE(GetCaptureChannel(pair).TryTakeCaptureRequest(request));
+}
+
+TEST_CASE("Capture reports reach the endpoint and outlive the window's disconnection", "[platform][hosted][capture]")
+{
+    SurfacePair pair;
+    Connect(pair, false);
+    HostedCaptureChannel& channel = GetCaptureChannel(pair);
+    channel.AttachCapturer();
+    REQUIRE(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Capture, 7, 1)) ==
+            HostedEndpointStatus::Ok);
+    HostedCaptureRequest taken;
+    REQUIRE(TakeCaptureRequest(pair, taken));
+    CHECK(taken.Capture == 7);
+    CHECK(taken.Directory[0] == 1);
+    REQUIRE(channel.SendCaptureReport(MakeCaptureAnswer(taken, HostedCaptureState::Armed)) == HostedSurfaceStatus::Ok);
+    REQUIRE(channel.SendCaptureReport(MakeCaptureProgress(7, 3, 41)) == HostedSurfaceStatus::Ok);
+    // The game goes away after reporting; what it sent stays with the endpoint.
+    pair.HostedWindow.Reset();
+    for (usize i = 0; i < PUMP_ROUNDS && pair.Session.GetPhase() != hosted::SessionPhase::Disconnected; ++i)
+    {
+        pair.Session.Pump(At(3));
+    }
+    REQUIRE(pair.Session.GetPhase() == hosted::SessionPhase::Disconnected);
+    HostedCaptureReport report;
+    REQUIRE(pair.Session.TryTakeCaptureReport(report));
+    CHECK(report.Request == 1);
+    CHECK(report.State == HostedCaptureState::Armed);
+    REQUIRE(pair.Session.TryTakeCaptureReport(report));
+    CHECK(report.Request == 0);
+    CHECK(report.State == HostedCaptureState::Complete);
+    CHECK(report.HostedGeneration == 3);
+    CHECK(report.HostedSequence == 41);
+    CHECK_FALSE(pair.Session.TryTakeCaptureReport(report));
+    CHECK(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Cancel, 7, 2)) ==
+          HostedEndpointStatus::NotConnected);
+}
+
+TEST_CASE("The endpoint admits only ordered capture requests and their own reports", "[platform][hosted][capture]")
+{
+    SurfacePair pair;
+    Connect(pair, false);
+    HostedCaptureChannel& channel = GetCaptureChannel(pair);
+    channel.AttachCapturer();
+    // A Cancel names a started capture, request numbers increase and an identity starts once.
+    CHECK(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Cancel, 1, 1)) ==
+          HostedEndpointStatus::InvalidArgument);
+    REQUIRE(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Capture, 5, 3)) ==
+            HostedEndpointStatus::Ok);
+    CHECK(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Cancel, 5, 3)) ==
+          HostedEndpointStatus::InvalidArgument);
+    CHECK(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Capture, 5, 4)) ==
+          HostedEndpointStatus::InvalidArgument);
+    REQUIRE(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Cancel, 5, 4)) ==
+            HostedEndpointStatus::Ok);
+    REQUIRE(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Query, 0, 5)) ==
+            HostedEndpointStatus::Ok);
+    REQUIRE(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Capture, 6, 6)) ==
+            HostedEndpointStatus::Ok);
+    // At most MAX_HOSTED_CAPTURE_REQUESTS stay unanswered.
+    CHECK(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Query, 0, 7)) ==
+          HostedEndpointStatus::InvalidState);
+    // A late report of capture 5 is delivered tagged with it; one of a capture never started
+    // breaks the protocol.
+    REQUIRE(channel.SendCaptureReport(MakeCaptureProgress(5, 1, 9)) == HostedSurfaceStatus::Ok);
+    HostedCaptureReport report;
+    REQUIRE(TakeCaptureReport(pair, report));
+    CHECK(report.Capture == 5);
+    REQUIRE(channel.SendCaptureReport(MakeCaptureProgress(8, 1, 10)) == HostedSurfaceStatus::Ok);
+    PumpUntilDisconnected(pair);
+    CHECK(pair.Session.GetPhase() == hosted::SessionPhase::Disconnected);
+}
+
+TEST_CASE("The endpoint disconnects a window that answers a capture it was not asked", "[platform][hosted][capture]")
+{
+    SurfacePair pair;
+    Connect(pair, false);
+    HostedCaptureChannel& channel = GetCaptureChannel(pair);
+    channel.AttachCapturer();
+    REQUIRE(pair.Session.SendCaptureRequest(MakeCaptureRequest(HostedCaptureRequestKind::Capture, 2, 1)) ==
+            HostedEndpointStatus::Ok);
+    HostedCaptureRequest taken;
+    REQUIRE(TakeCaptureRequest(pair, taken));
+    // The answer names the outstanding request with another capture identity.
+    HostedCaptureRequest forged = taken;
+    forged.Capture = 1;
+    REQUIRE(channel.SendCaptureReport(MakeCaptureAnswer(forged, HostedCaptureState::Armed)) == HostedSurfaceStatus::Ok);
+    PumpUntilDisconnected(pair);
+    CHECK(pair.Session.GetPhase() == hosted::SessionPhase::Disconnected);
 }

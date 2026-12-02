@@ -1,6 +1,7 @@
 #include "internal/adapter.h"
 #include "internal/backend.h"
 #include "internal/gpu_scope_backend.h"
+#include "internal/graphics_capture.h"
 #include "internal/graphics_capture_metal.h"
 #include "internal/hosted_metal.h"
 #include "internal/lifecycle.h"
@@ -1018,6 +1019,8 @@ FrameStatus End() noexcept
         {
             // Announced with Present once the command buffer completes (CPU fence).
             surface.Hosted.Submit(GetMetal().Command);
+            internal::RecordHostedSubmission(surface.Hosted.GetRing().GetLastSubmittedGeneration(),
+                                             surface.Hosted.GetRing().GetLastSubmittedSequence());
             static_cast<void>(surface.Hosted.Poll());
             isPresented = true;
         }

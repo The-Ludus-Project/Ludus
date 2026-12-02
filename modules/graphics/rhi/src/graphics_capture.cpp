@@ -36,7 +36,7 @@ namespace filesystem = foundation::filesystem;
 namespace time = foundation::time;
 
 /// Version of the manifest record written beside each completed capture.
-constexpr uint64 MANIFEST_VERSION = 3;
+constexpr uint64 MANIFEST_VERSION = 4;
 /// Bound on a serialized manifest, in bytes; all fields are bounded well below it.
 constexpr usize MANIFEST_BYTES = 4096;
 /// Artifact stem capacity, in bytes: "ludus-capture-" and two 20-digit decimal identities.
@@ -82,6 +82,9 @@ struct CaptureState final
     CaptureRecord Record;
     internal::GraphicsCaptureAdapter* AdapterOrNull = nullptr;
     uint64 FrameSequence = 0;
+    /// Hosted generation and Present sequence the open frame was submitted as; zero otherwise.
+    uint32 HostedGeneration = 0;
+    uint64 HostedSequence = 0;
 };
 foundation::StaticArray<CaptureState, MAX_DEVICE_OWNERS> gCaptures{};
 /// Request numbers are process-wide, so an identity names one owner's capture.
@@ -445,6 +448,8 @@ void PublishManifest() noexcept
     writer.WriteNumber({"producerIdentity"}, target.ProducerIdentity);
     writer.WriteNumber({"surfaceGeneration"}, target.SurfaceGeneration);
     writer.WriteText({"world"}, GetText(target.World));
+    writer.WriteNumber({"hostedGeneration"}, GetCapture().Record.Report.HostedGeneration);
+    writer.WriteNumber({"hostedSequence"}, GetCapture().Record.Report.HostedSequence);
     filesystem::WriteDirectory directory;
     filesystem::PublicationResult published;
     if (writer.Finish(bytes) == true && MakeManifestName(GetCapture().Record.Stem.GetView(), manifestName) == true &&
@@ -650,6 +655,8 @@ void BeginGraphicsCaptureFrame(bool isTargetEmpty, bool isTargetOffscreen) noexc
 }
 void FinishGraphicsCaptureBegin(bool isFrameOpen) noexcept
 {
+    GetCapture().HostedGeneration = 0;
+    GetCapture().HostedSequence = 0;
     if (isFrameOpen == true)
     {
         ++GetCapture().FrameSequence;
@@ -672,12 +679,19 @@ void FinishGraphicsCaptureBegin(bool isFrameOpen) noexcept
         ++GetCapture().Record.Report.SkippedFrames;
     }
 }
+void RecordHostedSubmission(uint32 generation, uint64 sequence) noexcept
+{
+    GetCapture().HostedGeneration = generation;
+    GetCapture().HostedSequence = sequence;
+}
 void EndGraphicsCaptureFrame(bool isSubmitted) noexcept
 {
     if (GetCapture().Record.Report.State != GraphicsCaptureState::Capturing)
     {
         return;
     }
+    GetCapture().Record.Report.HostedGeneration = GetCapture().HostedGeneration;
+    GetCapture().Record.Report.HostedSequence = GetCapture().HostedSequence;
     if (GetCapture().AdapterOrNull == nullptr)
     {
         Terminate(GraphicsCaptureState::Failed, GraphicsCaptureError::SessionEnded);

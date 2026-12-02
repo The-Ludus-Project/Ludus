@@ -201,6 +201,12 @@ struct GraphicsCaptureReport final
     foundation::uint64 CapturedFrame = 0;
     /// Frame attempts that did not open a frame while the request was armed.
     foundation::uint32 SkippedFrames = 0;
+    /// Hosted surface generation the captured frame was presented into; zero when the device
+    /// does not render into a hosted window or before a frame is captured (G4).
+    foundation::uint32 HostedGeneration = 0;
+    /// Hosted Present sequence of the captured frame, as the editor's consumer receives it;
+    /// zero when the device does not render into a hosted window or before a frame is captured.
+    foundation::uint64 HostedSequence = 0;
     /// True when Artifact names a capture left in the destination, whether or not complete.
     bool IsArtifactPreserved = false;
     /// True only after the manifest was published; then State is Complete.

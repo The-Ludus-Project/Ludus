@@ -117,6 +117,9 @@ void BeginGraphicsCaptureFrame(bool isTargetEmpty, bool isTargetOffscreen) noexc
 /// Facade hook after backend acquisition. An unopened frame abandons a started capture and
 /// keeps the request armed.
 void FinishGraphicsCaptureBegin(bool isFrameOpen) noexcept;
+/// Backend hook inside End(), after a frame was submitted to a hosted surface: the generation
+/// and Present sequence that will carry it. The frame's capture records them (G4).
+void RecordHostedSubmission(foundation::uint32 generation, foundation::uint64 sequence) noexcept;
 /// Facade hook after backend submission; isSubmitted is false when the frame failed.
 void EndGraphicsCaptureFrame(bool isSubmitted) noexcept;
 /// Facade hook before native teardown on loss, failure or shutdown. Abandons an active

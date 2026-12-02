@@ -132,6 +132,13 @@ bool Application::Start(rhi::BackendSelection selection, const char* levelBytes,
     {
         LUDUS_LOG_WARN(logging::LOG_CORE, "Hosted GPU recorder could not attach; editor recordings are unavailable");
     }
+    // Likewise a game that cannot answer captures still plays; the editor's requests are answered Unattached.
+    if (isHosted == true &&
+        mCapture.Attach(native, {HOSTED_PRODUCER_NAME.data(), HOSTED_PRODUCER_NAME.size()}) == false)
+    {
+        LUDUS_LOG_WARN(logging::LOG_CORE,
+                       "Hosted capture bridge could not attach; editor frame captures are unavailable");
+    }
     // The game flow owns progression: Boot reports its services ready, then the first room loads through
     // Preparing. The provided bytes stay alive with the caller for the application's lifetime.
     LevelReference level{ .Source = LevelSource::Provided };
@@ -217,6 +224,8 @@ void Application::Shutdown() noexcept
 {
     // A recording in progress ends without a Stop acknowledgement; the editor marks it incomplete.
     mRecorder.Detach();
+    // An active capture is cancelled before the device it records is destroyed.
+    mCapture.Detach();
     // Renderer handles must be released before the device is destroyed.
     mFrameRenderer.Reset();
     mIsRendererReady = false;
@@ -387,9 +396,11 @@ AppState Application::Frame() noexcept
     // Between frames: answer the editor's recording requests and arm the frame presented below.
     // A Shutdown during the frame detaches the recorder, which then ignores EndFrame.
     mRecorder.BeginFrame(mDevice);
+    mCapture.BeginFrame(mDevice);
     const uint64 presentedBefore = mPresentedFrames;
     const AppState state = playFrame(device.Startup, isWindowVisible, now);
     mRecorder.EndFrame(mPresentedFrames != presentedBefore);
+    mCapture.EndFrame();
     return state;
 }
 AppState

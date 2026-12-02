@@ -217,7 +217,7 @@ TEST_CASE("editor viewport capture records its target and a replaced device need
     CHECK(QFileInfo::exists(result.Artifact) == true);
     CHECK(QFileInfo(result.Directory).absolutePath() == QDir(project.path()).filePath(QStringLiteral("out/captures")));
     const QJsonObject manifest = ReadManifest(result.Manifest);
-    CHECK(manifest.value(QStringLiteral("version")).toInt() == 3);
+    CHECK(manifest.value(QStringLiteral("version")).toInt() == 4);
     CHECK(manifest.value(QStringLiteral("targetRole")).toString() == QStringLiteral("EditorViewport"));
     CHECK(manifest.value(QStringLiteral("targetName")).toString() == QStringLiteral("Editor scene viewport"));
     CHECK(manifest.value(QStringLiteral("producerIdentity")).toInteger() == QCoreApplication::applicationPid());
