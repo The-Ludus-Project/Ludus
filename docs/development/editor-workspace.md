@@ -3165,6 +3165,162 @@ at 10:00 in [*Lighting with Unreal Engine Masterclass*](https://www.youtube.com/
 the UE4 setup. Lighting Room uses its own authored light units and reference
 readings.
 
+#### Measure edit-to-bake latency
+
+Build the native editor tests with renderer preview enabled and run only the
+lighting replay. Use an idle reference machine, with the same adapter, driver,
+build profile and power settings for each run.
+
+```sh
+cmake --build --preset linux-clang-development --target ludus_editor_tests
+QT_QPA_PLATFORM=offscreen LUDUS_EDITOR_VIEWPORT=offscreen \
+  out/build/linux-clang-development/apps/editor/ludus_editor_tests '[.world-bake-latency]'
+```
+
+On macOS, use the native Cocoa window with the shared Metal device. On Linux,
+the command above uses the Vulkan readback canvas. Use an exposed Qt window
+with the normal viewport mode to measure shared-device presentation. Report
+which path the run used. Each run uses the built-in **Lit** viewport, a fixed
+camera and a 320 × 240 widget. Its timestamp comes from the point where Qt
+takes the image for presentation.
+
+The interior is [Lighting Room](#qualifying-baked-lighting-in-lighting-room).
+The larger fixture repeats its static surfaces in a 4 × 4 layout at
+four-metre intervals, retains the room's authored lights and moving receiver,
+and uses a 12 × 6 × 12 probe lattice at 1.2 m spacing. The replay commits an
+intensity change from 2 to 3 lux in a new viewport three times and in a
+warmed viewport five times, undoing the edit between warm repetitions. It then
+makes the blocker visible, changes the panel's red tint from 0.8 to 0.55 and
+changes probe spacing to 1.1 m through the standalone volume edit path. The
+larger World repeats the spacing change five times and replays three
+superseding light edits after the corresponding replacement workers start.
+The timing begins at the
+accepted World document edit and includes extraction. Every bake uses the
+normal worker route with three workers, 64 chart paths per triangle, depth 4
+and seed 0. Each probe traces 256 radiance paths and 1,536 visibility rays.
+
+A record joins queue time, worker start and exit, and the first realtime and
+baked images by World revision. The baked image also carries the exact bake
+key. A value of `-1` means the stage was unobserved, for example when the
+bake was ready before the first matching realtime image. A retained image
+belongs to its original revision. The rapid edit records cancellation-to-exit
+time and checks that the retained drawable is available during the wait and
+that superseded lighting never reaches a new presentation. The larger replay
+also measures the same orbit input during the replacement and after the
+matching bake, using a camera revision to identify its first image.
+
+For this benchmark the provisional targets are 150 ms to a current realtime
+image, 1,500 ms to useful diffuse feedback and 3,000 ms to the final
+baked image. Useful diffuse feedback meets an absolute error of 0.03
+irradiance units plus 15% of the reference in every RGB channel at the
+bounce-only chart and three probes. These limits are decision criteria for
+this workload. Timing misses are reported without failing the correctness
+checks. Establish or revise the targets before collecting a new comparison.
+
+The room's directional light grazes the vertical bounce chart. The probes
+integrate scattered radiance. The pending realtime route therefore
+contributes zero indirect irradiance at these signals. The reference averages
+eight independent worker seeds, using 4,096 samples per triangle at the
+production depth and eight sets of the fixed per-probe radiance budget. Check
+agreement between the independent halves before using the mean. Report
+per-location scene-linear signed RGB error at the bounce chart, near the
+light, near the doorway and outside the edited room.
+
+Colin Barré-Brisebois describes the authoring cost of repeated lighting
+precompute in [*A Certain Slant of Light*, SIGGRAPH 2017, slide 25](https://colinbarrebrisebois.com/wp-content/uploads/2022/06/siggraph2017-acertainslantoflight.pdf#page=25).
+The useful-preview comparison takes its reference-error criterion from
+[Cohen, Chen, Wallace and Greenberg, *A Progressive Refinement Approach to Fast Radiosity Image Generation*, SIGGRAPH ’88, §§3 and 5](https://www.cs.cmu.edu/afs/cs/academic/class/15462-s13/www/lec_slides/p75-cohen.pdf).
+
+**Full-bake baseline.** The readback canvas was measured on Ubuntu 26.04.1
+with an Intel Core i5-8265U, Intel UHD Graphics 620, Mesa 26.0.8, Qt 6.10.2
+and Clang 23.1.4 in a Development build. The driver shader cache was enabled
+and other development work shared the host. Cold means a newly started
+viewport. It includes device startup and may reuse the driver cache.
+Lighting Room had six placed surfaces and 12 probes. The larger World had
+81 surfaces and 864 probes before inserting the blocker.
+
+Each entry gives the median and range in milliseconds from the commit, or a
+single measurement for one replay. An em dash means the first matching
+image was already baked.
+
+| World and edit | Replays | Worker exit | First realtime image | Baked image |
+| --- | ---: | ---: | ---: | ---: |
+| Lighting Room, cold light | 3 | 99 (91–102) | — | 415 (386–1,387) |
+| Lighting Room, warm light | 5 | 29 (23–35) | — | 333 (285–340) |
+| Lighting Room, geometry | 1 | 39 | — | 294 |
+| Lighting Room, material | 1 | 32 | — | 289 |
+| Lighting Room, probe grid | 1 | 21 | 34 | 102 |
+| Larger World, cold light | 3 | 828 (703–838) | — | 1,489 (1,332–1,536) |
+| Larger World, warm light | 5 | 768 (700–935) | — | 2,111 (1,762–2,338) |
+| Larger World, geometry | 1 | 769 | — | 1,930 |
+| Larger World, material | 1 | 751 | — | 1,735 |
+| Larger World, probe grid | 5 | 829 (719–849) | 289 (256–430) | 1,488 (1,395–1,786) |
+| Larger World, superseding light | 1 | 913 | — | 2,926 |
+
+All 27 replacements in this capture, which used one superseding replay, met
+the 3,000 ms final-image target. Five of the six observed realtime images
+missed 150 ms. During each larger
+probe edit the current World drew before its worker exited. The rapid
+light edit retained a drawable image, cancelled one request, and the worker
+exited 8.3 ms after cancellation. The final accepted revision was the only
+replacement whose baked lighting reached presentation. Warm light edits
+spent a median 266 ms (Lighting Room) and 1,303 ms (larger World) between
+worker exit and baked submission. Those intervals include viewport
+preparation, uploads and submission scheduling.
+
+The five paired orbit samples had a median and nearest-rank p95 of
+269/422 ms during a probe replacement and 71/92 ms after the bake. The
+median sampled Editor CPU frame was 11.6 ms during the replacement and
+8.6 ms after it. The first set includes preparing the replacement view,
+which prevents attributing the timing difference to worker CPU contention.
+
+A second capture ran alongside native Editor compilation. Fifteen of 29
+replacements exceeded 3,000 ms. The larger World's five warm light edits
+reached the baked image in 3,839–4,453 ms, with medians of 1,502 ms from the
+edit to worker exit and 2,531 ms from worker exit to baked submission.
+The three superseding edits reached the baked image in 4,013–5,677 ms.
+Each cancelled one worker and retained the old drawable until the current
+replacement was ready. The cancelled workers exited in 1.5–10.2 ms.
+These measurements describe sensitivity to competing work on the host.
+
+**Diffuse-preview comparison.** The two independent halves of the
+reference passed the declared tolerance. These are scene-linear irradiance
+RGB values at the four locations after the 3-lux edit. Errors are measured
+minus reference.
+
+| Location | Reference RGB | Realtime error | Production bake error | 16-path draft error |
+| --- | --- | --- | --- | --- |
+| Bounce-only chart | .620, .076, .045 | −.620, −.076, −.045 | +.116, +.014, +.008 | +.409, +.047, +.027 |
+| Near-light probe | .167, .023, .015 | −.167, −.023, −.015 | +.170, +.024, +.011 | +.170, +.024, +.011 |
+| Doorway probe | .179, .024, .015 | −.179, −.024, −.015 | +.063, +.008, +.006 | +.063, +.008, +.006 |
+| Outside probe | .023, .003, .001 | −.023, −.003, −.001 | −.023, −.003, −.001 | −.023, −.003, −.001 |
+
+All eight cold and warm interior light replays lacked an image that met
+the useful-diffuse criterion. The full bake exceeded the tolerance at the
+near-light and doorway probes. Reducing the chart sample count from 64 to
+16 with the same seed, depth and fixed probe budget also failed at the
+bounce chart. Across five offline pairs, the full worker took 9.2–10.4 ms
+and the draft worker took 8.6–9.5 ms. Each produced 78,592 encoded bytes.
+The draft stayed offline with zero GPU upload bytes. The byte total measures
+encoded output. Transient allocator peak was outside this capture.
+
+These results support keeping whole-World rebakes for the measured fixtures.
+The blocking image delay includes substantial work after CPU transport, and
+the useful-preview miss is a quality gap at the current probe budget. A
+regional rebake would need separate evidence that it addresses a repeatable
+transport delay and conservatively covers remote receivers.
+
+For the author walkthrough, start on the matching baked frame. Ask the
+author to apply a light edit, then make a second edit while the replacement
+is pending. Record whether they proceed, wait or repeat the first action.
+After the second edit ask which revision they thought they were viewing,
+which replacement they thought was pending, and what action they thought
+they could take. Compare their answers with the presented revision and worker
+trace. If repeated confusion warrants a cue trial, replay the same edit and
+worker timing with one short message near **Lit** giving the pending revision
+and saying editing can continue. Record repeated actions and revision errors
+in each condition.
+
 ### Qualifying baked lighting in Lighting Room
 
 Open the `examples/lighting-room` project, then open

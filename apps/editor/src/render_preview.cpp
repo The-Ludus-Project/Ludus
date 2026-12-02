@@ -423,6 +423,7 @@ void RenderPreview::SetProbeGrid(const rr::GiProbeGrid& grid) noexcept
 {
     if (preview_lighting::AreProbeGridsEqual(Scene_.ProbeGrid, grid) == false)
     {
+        ++mWorldRevision;
         Scene_.ProbeGrid = grid;
         mSurfaceBake.SetProbeGrid(grid);
         mFramePump.Wake();
@@ -446,6 +447,26 @@ QSharedPointer<const WorldSurfaceBake> RenderPreview::GetSurfaceBake() const
 QString RenderPreview::GetSurfaceBakeFailure() const
 {
     return mSurfaceBake.GetFailure();
+}
+
+const WorldSurfaceBakeState& RenderPreview::GetSurfaceBakeState() const noexcept
+{
+    return mSurfaceBake;
+}
+
+uint64 RenderPreview::GetWorldRevision() const noexcept
+{
+    return mWorldRevision;
+}
+
+uint64 RenderPreview::GetCameraRevision() const noexcept
+{
+    return mCameraRevision;
+}
+
+WorldLightingFrame RenderPreview::GetPendingWorldLightingFrame() const
+{
+    return mHasPendingFrame == true ? mPendingWorldLighting : WorldLightingFrame{};
 }
 
 bool RenderPreview::SetScene(const RenderScene& scene)
@@ -481,6 +502,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
     {
         Stop();
         EndFirstPerson();
+        ++mWorldRevision;
         Scene_ = {};
         mSurfaceBake.SetScene(Scene_);
         mHasSceneBounds = false;
@@ -536,6 +558,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
     // Retire the previous lease and provider through the local owner.
     Residency_.Swap(residency);
     EndFirstPerson();
+    ++mWorldRevision;
     Scene_ = scene;
     mSurfaceBake.SetScene(Scene_);
     mSceneBoundsWorld = sceneBoundsWorld;
@@ -1219,6 +1242,7 @@ bool RenderPreview::beginNavigation()
 }
 void RenderPreview::navigationChanged()
 {
+    ++mCameraRevision;
     const math::Vector3d pivotWorld = mCameraController.GetPivotWorld();
     OrbitCenter_ = {static_cast<float32>(pivotWorld.X),
                     static_cast<float32>(pivotWorld.Y),
@@ -2127,8 +2151,8 @@ bool RenderPreview::prepare()
     {
         return true;
     }
-    ViewDirty_ = ViewDirty_ == true || hasPublishedBake != mResources->HasPublishedBake() ||
-                 (hasChangedProbeGrid == true && hasPublishedBake == true);
+    ViewDirty_ =
+        ViewDirty_ == true || hasPublishedBake != mResources->HasPublishedBake() || hasChangedProbeGrid == true;
     FreshReport_ = FreshReport_ == true || previousBakeStatus != mResources->DescribeBake();
     if (Width_ == 0 || Height_ == 0 || mHasViewport == false)
     {
@@ -2168,6 +2192,13 @@ bool RenderPreview::prepare()
         }
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
         mBrowserPreparedSceneIdentity = Scene_.Identity;
+#    elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        mPreparedWorldLighting =
+        {
+            .WorldRevision = mWorldRevision,
+            .CameraRevision = mCameraRevision,
+            .BakeKey = mResources->GetPublishedBakeKey(),
+        };
 #    endif
         ViewDirty_ = false;
         FreshReport_ = true;
@@ -2225,7 +2256,7 @@ void RenderPreview::Tick()
 #    if !defined(LUDUS_EDITOR_BROWSER_PREVIEW)
     if (mShading == PreviewShading::Lit || mIsProjectGraphEnabled == true)
     {
-        mSurfaceBake.Poll(Scene_);
+        mSurfaceBake.Poll(Scene_, mWorldRevision);
     }
 #    endif
     // A failed built-in view leaves the device to the project graph, which still retires its resources.
@@ -2338,6 +2369,8 @@ void RenderPreview::Tick()
         }
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
         mBrowserCompletedSceneIdentity = mBrowserSubmittedSceneIdentity;
+#    elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        mPendingWorldLighting = mSubmittedWorldLighting;
 #    endif
         mHasPendingFrame = true;
         mHasFrame = true;
@@ -2472,6 +2505,9 @@ void RenderPreview::Tick()
     mProducer = {};
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
     mBrowserSubmittedSceneIdentity = mBrowserPreparedSceneIdentity;
+#    elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mSubmittedWorldLighting = mPreparedWorldLighting;
+    mSubmittedWorldLighting.SubmittedTicks = time::NowTicks();
 #    endif
     const rhi::RasterStatus rendered = mResources->Viewport.Render(Surface_, mProducer);
     if (rendered == rhi::RasterStatus::NotReady || rendered == rhi::RasterStatus::Pending)

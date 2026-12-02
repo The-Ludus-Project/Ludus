@@ -9,6 +9,8 @@
 #include <QFileInfo>
 #include <QSaveFile>
 #if !defined(Q_OS_WASM)
+#    include <QAtomicInteger>
+#    include <QScopeGuard>
 #    include <QThread>
 #    include <QtConcurrent/QtConcurrentRun>
 #endif
@@ -16,6 +18,7 @@
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/threading/jobs.hpp>
+#include <ludus/foundation/time/time.hpp>
 
 namespace ludus::editor
 {
@@ -139,6 +142,14 @@ QSharedPointer<const WorldSurfaceBake> ReadSurfaceBake(const QString& path)
 }
 } // namespace
 
+#if !defined(Q_OS_WASM)
+struct WorldSurfaceBakeState::WorkerTiming final
+{
+    QAtomicInteger<uint64> StartedTicks{0};
+    QAtomicInteger<uint64> FinishedTicks{0};
+};
+#endif
+
 WorldSurfaceBakeState::WorldSurfaceBakeState() noexcept = default;
 WorldSurfaceBakeState::~WorldSurfaceBakeState() noexcept
 {
@@ -194,12 +205,46 @@ QString WorldSurfaceBakeState::GetFailure() const
     return mFailure;
 }
 
+WorldBakeTiming WorldSurfaceBakeState::GetActiveTiming() const noexcept
+{
+#if !defined(Q_OS_WASM)
+    if (mWorkerTiming.isNull() == false)
+    {
+        WorldBakeTiming timing = mActiveTiming;
+        timing.FinishedTicks = mWorkerTiming->FinishedTicks.loadAcquire();
+        timing.StartedTicks = mWorkerTiming->StartedTicks.loadAcquire();
+        return timing;
+    }
+#endif
+    return {};
+}
+
+WorldBakeTiming WorldSurfaceBakeState::GetFinishedTiming() const noexcept
+{
+#if !defined(Q_OS_WASM)
+    return mFinishedTiming;
+#else
+    return {};
+#endif
+}
+
+uint64 WorldSurfaceBakeState::GetCancellationCount() const noexcept
+{
+#if !defined(Q_OS_WASM)
+    return mCancellationCount;
+#else
+    return 0;
+#endif
+}
+
 void WorldSurfaceBakeState::invalidateBake() noexcept
 {
 #if !defined(Q_OS_WASM)
     if (mBakeJobState == BakeJobState::Current)
     {
         mBakeJobState = BakeJobState::Superseded;
+        mActiveTiming.CancelledTicks = time::NowTicks();
+        ++mCancellationCount;
         mBakeJob.cancel();
     }
 #endif
@@ -207,7 +252,7 @@ void WorldSurfaceBakeState::invalidateBake() noexcept
     mFailure.clear();
 }
 
-void WorldSurfaceBakeState::Poll(const RenderScene& scene)
+void WorldSurfaceBakeState::Poll(const RenderScene& scene, uint64 worldRevision)
 {
 #if !defined(Q_OS_WASM)
     if (mBakeJobState != BakeJobState::Idle)
@@ -223,6 +268,8 @@ void WorldSurfaceBakeState::Poll(const RenderScene& scene)
             mReady = completed.Bake;
             mFailure = completed.Failure;
         }
+        mFinishedTiming = GetActiveTiming();
+        mWorkerTiming.clear();
         mBakeJob = {};
         mBakeJobState = BakeJobState::Idle;
     }
@@ -236,15 +283,21 @@ void WorldSurfaceBakeState::Poll(const RenderScene& scene)
     // The worker owns the frozen extraction through hashing, tracing and encoding. Edits only
     // cancel this request. Poll starts the latest one once the old job has finished releasing its inputs.
     mBakeJobState = BakeJobState::Current;
-    mBakeJob = QtConcurrent::run([scene, key = mLightingKey, saved = mSaved](QPromise<BakeResult>& inoutPromise) {
-        BakeResult result = bakeScene(scene, key, saved, inoutPromise);
-        if (inoutPromise.isCanceled() == false)
-        {
-            static_cast<void>(inoutPromise.addResult(foundation::Move(result)));
-        }
-    });
+    mActiveTiming = { .WorldRevision = worldRevision, .QueuedTicks = time::NowTicks() };
+    mWorkerTiming = QSharedPointer<WorkerTiming>::create();
+    mBakeJob = QtConcurrent::run(
+        [scene, key = mLightingKey, saved = mSaved, timing = mWorkerTiming](QPromise<BakeResult>& inoutPromise) {
+            timing->StartedTicks.storeRelease(time::NowTicks());
+            const QScopeGuard recordFinish([&timing]() { timing->FinishedTicks.storeRelease(time::NowTicks()); });
+            BakeResult result = bakeScene(scene, key, saved, inoutPromise);
+            if (inoutPromise.isCanceled() == false)
+            {
+                static_cast<void>(inoutPromise.addResult(foundation::Move(result)));
+            }
+        });
 #else
     static_cast<void>(scene);
+    static_cast<void>(worldRevision);
 #endif
 }
 

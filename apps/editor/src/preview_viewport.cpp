@@ -937,9 +937,11 @@ struct PreviewViewport::State final
     QLabel* TerrainPreviewLabelOrNull = nullptr;
     EmptyWorldView* MessageOrNull = nullptr;
     uint64 Presented = 0;
+    WorldLightingFrame PresentedWorldLighting;
     /// Count an image handed to Qt and report it at the observation point ImagePresented documents.
-    void notePresentedImage()
+    void NotePresentedImage(const WorldLightingFrame& lighting = {})
     {
+        PresentedWorldLighting = lighting;
         ++Presented;
         Q_EMIT Widget->ImagePresented(time::NowTicks());
     }
@@ -990,6 +992,7 @@ struct PreviewViewport::State final
         /// The source's read of this slot's image; the source decides how it is opened and closed.
         ViewportFrameRead Read{};
         ViewportTraceIdentity TraceIdentity;
+        WorldLightingFrame WorldLighting;
         uint64 FrameBeginTicks = 0;
         QSGTexture* Wrapper = nullptr;
         bool HasLease = false;
@@ -1043,12 +1046,19 @@ struct PreviewViewport::State final
                     QSizeF(mState.ProjectGraph->GetImage().size()).scaled(boundingRect().size(), Qt::KeepAspectRatio);
                 node->setRect(QRectF(QPointF((width() - size.width()) / 2, (height() - size.height()) / 2), size));
                 mState.PresentedCpuImageKey = mState.ProjectGraph->GetImage().cacheKey();
-                mState.notePresentedImage();
+                mState.NotePresentedImage();
                 return node;
             }
             if (mState.Pending >= 0)
             {
                 Frame& next = mState.Frames[mState.Pending];
+                if (mState.isCurrentWorldLighting(next.WorldLighting) == false)
+                {
+                    // Keep the active texture when an edit overtakes a leased replacement before paint.
+                    next.IsRetiring = true;
+                    mState.Pending = -1;
+                    return node;
+                }
                 next.Wrapper = mState.Device->WrapTexture(*window(), next.Read.Image);
                 if (next.Wrapper == nullptr)
                 {
@@ -1081,7 +1091,7 @@ struct PreviewViewport::State final
                     mState.PaintTrace.Queue(next.TraceIdentity, next.FrameBeginTicks);
                     mState.PaintTrace.BeginPaint();
                 }
-                mState.notePresentedImage();
+                mState.NotePresentedImage(next.WorldLighting);
             }
             if (node != nullptr)
             {
@@ -1127,6 +1137,7 @@ struct PreviewViewport::State final
     int64 PresentedCpuImageKey = 0;
     OffscreenFrameReader Reader;
     renderer::ViewportFrame ReadLease{};
+    WorldLightingFrame ReadWorldLighting;
     bool HasReadLease = false;
     ImageItem* Item = nullptr;
     UniquePtr<QtViewportDevice> Device;
@@ -1290,6 +1301,18 @@ private:
             HasReadLease = false;
         }
     }
+    [[nodiscard]] WorldLightingFrame getPendingWorldLighting() const
+    {
+        return Preview.isNull() == false && Source == Preview.data() ? Preview->GetPendingWorldLightingFrame()
+                                                                     : WorldLightingFrame{};
+    }
+
+    [[nodiscard]] bool isCurrentWorldLighting(const WorldLightingFrame& lighting) const noexcept
+    {
+        return lighting.WorldRevision == 0 ||
+               (Preview.isNull() == false && lighting.WorldRevision == Preview->GetWorldRevision());
+    }
+
     // Two display images alternate: the renderer draws into one while this reads the other back.
     void serviceCanvas()
     {
@@ -1298,9 +1321,13 @@ private:
             const OffscreenReadStatus status = Reader.Poll();
             if (status == OffscreenReadStatus::Complete)
             {
-                CanvasOrNull->SetImage(Reader.TakeImage());
+                const QImage image = Reader.TakeImage();
                 releaseReadLease();
-                notePresentedImage();
+                if (isCurrentWorldLighting(ReadWorldLighting) == true)
+                {
+                    CanvasOrNull->SetImage(image);
+                    NotePresentedImage(ReadWorldLighting);
+                }
             }
             else if (status == OffscreenReadStatus::Failed)
             {
@@ -1315,6 +1342,7 @@ private:
         {
             return;
         }
+        ReadWorldLighting = getPendingWorldLighting();
         renderer::ViewportImage image;
         if (Source->TakeFrame(ReadLease, image) == false)
         {
@@ -1618,6 +1646,7 @@ private:
         // Its obsolete node owns no texture and cannot record further sampling.
         delete Item;
         Item = nullptr;
+        PresentedWorldLighting = {};
         delete CpuWrapperOrNull;
         CpuWrapperOrNull = nullptr;
         PresentedCpuImageKey = 0;
@@ -1761,6 +1790,7 @@ private:
             {
                 continue;
             }
+            frame.WorldLighting = getPendingWorldLighting();
             const rhi::RasterStatus acquired = Source->TakeFrameRead(DeviceLease, DeviceInfo.Identity, frame.Read);
             if (acquired == rhi::RasterStatus::NotReady)
             {
@@ -3496,6 +3526,7 @@ uint64 PreviewViewport::GetPresentedGraphFrameSerial() const noexcept
 }
 void PreviewViewport::ClearFrame(const QString& text)
 {
+    mState->PresentedWorldLighting = {};
 #if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
     mState->BrowserOrNull->ClearFrame();
     mState->BrowserOrNull->hide();
@@ -3867,6 +3898,11 @@ ViewportPresentation PreviewViewport::GetPresentation() noexcept
     return ViewportPresentation::Unavailable;
 #endif
 }
+WorldLightingFrame PreviewViewport::GetPresentedWorldLightingFrame() const
+{
+    return mState->PresentedWorldLighting;
+}
+
 uint64 PreviewViewport::PresentedFrames() const noexcept
 {
 #if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
