@@ -627,3 +627,81 @@ TEST_CASE("A ghost combo box draws no body at rest, and a toolbar separator is a
     CHECK(ruleWidth == 1);
     CHECK(ruleHeight == RULE_LENGTH);
 }
+
+TEST_CASE("Tabs and their pane read as one surface: one edge, the open tab merged with the pane, no second line",
+          "[editor][style][tabs]")
+{
+    constexpr ludus::foundation::int32 SURFACE_WIDTH = 420;
+    constexpr ludus::foundation::int32 SURFACE_HEIGHT = 220;
+    constexpr ludus::foundation::int32 RIGHT_OF_TABS_INSET = 6;
+    constexpr ludus::foundation::int32 ACCENT_RULE_ROW = 1;
+    for (const bool isDark : {true, false})
+    {
+        INFO((isDark == true ? "dark" : "light"));
+        const QPalette original = QApplication::palette();
+        QApplication::setPalette(MakeEditorPalette(original, isDark, false));
+        QWidget root;
+        ApplyWorkspaceStyle(&root);
+        QVBoxLayout* layout = new QVBoxLayout(&root);
+        layout->setContentsMargins(0, 0, 0, 0);
+        QTabWidget* tabs = new QTabWidget(&root);
+        tabs->addTab(new QLabel(QStringLiteral("Lights page"), tabs), QStringLiteral("Lights"));
+        tabs->addTab(new QLabel(QStringLiteral("Materials page"), tabs), QStringLiteral("Materials"));
+        tabs->addTab(new QLabel(QStringLiteral("Environment page"), tabs), QStringLiteral("Environment"));
+        layout->addWidget(tabs);
+        // A focused tab bar rings the open tab, which is a different mark from the one under test.
+        tabs->tabBar()->setFocusPolicy(Qt::NoFocus);
+        tabs->setCurrentIndex(1);
+        root.resize(SURFACE_WIDTH, SURFACE_HEIGHT);
+        root.show();
+        QApplication::processEvents();
+        const QImage image = RenderWidgetAtLogicalSize(*tabs);
+        const QTabBar* bar = tabs->tabBar();
+        const QPoint barOrigin = bar->geometry().topLeft();
+        const auto tabCentreX = [&](ludus::foundation::int32 index) {
+            return barOrigin.x() + bar->tabRect(index).center().x();
+        };
+        const ludus::foundation::int32 openX = tabCentreX(1);
+        const ludus::foundation::int32 closedX = tabCentreX(2);
+        const ludus::foundation::int32 rightX = image.width() - 1 - RIGHT_OF_TABS_INSET;
+        const QColor accent = root.palette().color(QPalette::Link);
+        const QColor edge = image.pixelColor(0, 0);
+        REQUIRE(edge != accent);
+        // One edge runs round the strip and the pane: the top row across, and both sides from the top to the bottom.
+        for (ludus::foundation::int32 x = 0; x < image.width(); ++x)
+        {
+            CHECK(image.pixelColor(x, 0) == edge);
+        }
+        for (ludus::foundation::int32 y = 0; y < image.height(); ++y)
+        {
+            CHECK(image.pixelColor(0, y) == edge);
+            CHECK(image.pixelColor(image.width() - 1, y) == edge);
+        }
+        // The rule between strip and pane: the first edge-coloured row below the top, right of the tabs.
+        ludus::foundation::int32 ruleY = 1;
+        while (ruleY < image.height() && image.pixelColor(rightX, ruleY) != edge)
+        {
+            ++ruleY;
+        }
+        REQUIRE(ruleY < image.height() - 1);
+        const QColor pane = image.pixelColor(openX, ruleY + 1);
+        // The open tab covers the rule, so its fill runs into the pane; a closed tab leaves it, as the strip does.
+        CHECK(image.pixelColor(openX, ruleY) == pane);
+        CHECK(image.pixelColor(closedX, ruleY) == edge);
+        CHECK(image.pixelColor(rightX, ruleY) == edge);
+        // The strip right of the tabs matches the closed tabs, not the pane: no step where the tabs end.
+        const QColor strip = image.pixelColor(closedX, ruleY - 1);
+        CHECK(image.pixelColor(rightX, ruleY - 1) == strip);
+        CHECK(strip != pane);
+        // No second line beside the rule.
+        CHECK(image.pixelColor(closedX, ruleY - 1) != edge);
+        CHECK(image.pixelColor(closedX, ruleY + 1) != edge);
+        CHECK(image.pixelColor(openX, ruleY - 1) != edge);
+        // The accent marks the open tab's top, inside the edge, and not its bottom, which is the pane's.
+        CHECK(image.pixelColor(openX, ACCENT_RULE_ROW) == accent);
+        CHECK(image.pixelColor(openX, ruleY - 1) != accent);
+        CHECK(image.pixelColor(openX, ruleY) != accent);
+        CHECK(image.pixelColor(closedX, ACCENT_RULE_ROW) != accent);
+        QApplication::setPalette(original);
+    }
+}

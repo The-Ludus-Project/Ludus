@@ -30,6 +30,7 @@
 #include <QStyleFactory>
 #include <QStyleOption>
 #include <QTabBar>
+#include <QTabWidget>
 #include <QTextEdit>
 #include <QToolBar>
 #include <QToolButton>
@@ -144,6 +145,21 @@ bool IsHorizontalTab(const QStyleOptionTab* tabOrNull)
     return tabOrNull != nullptr &&
            (tabOrNull->shape == QTabBar::RoundedNorth || tabOrNull->shape == QTabBar::TriangularNorth ||
             tabOrNull->shape == QTabBar::RoundedSouth || tabOrNull->shape == QTabBar::TriangularSouth);
+}
+
+/// The tab widget that frames its pages when widget is it, or is its tab bar: tabs above a bordered pane, not the
+/// document mode strip that has no frame of its own. Null for any other widget.
+const QTabWidget* FindFramedTabWidgetOrNull(const QWidget* widgetOrNull)
+{
+    const QTabWidget* tabsOrNull = qobject_cast<const QTabWidget*>(widgetOrNull);
+    if (tabsOrNull == nullptr && widgetOrNull != nullptr && qobject_cast<const QTabBar*>(widgetOrNull) != nullptr)
+    {
+        tabsOrNull = qobject_cast<const QTabWidget*>(widgetOrNull->parentWidget());
+    }
+    return tabsOrNull != nullptr && tabsOrNull->documentMode() == false &&
+                   tabsOrNull->tabPosition() == QTabWidget::North
+               ? tabsOrNull
+               : nullptr;
 }
 
 /// The index of the tab whose close button is button, or -1 when button is not a tab bar's close button.
@@ -577,6 +593,14 @@ int EditorStyle::pixelMetric(PixelMetric metric, const QStyleOption* optionOrNul
                 return GetEdgeWidth();
             }
             break;
+        case PM_TabBarBaseOverlap:
+            // The pane's top edge is the tab strip's bottom edge: one line shared by both, the width of any other
+            // control edge, on every platform (macOS reserves a different overlap, which left a second line).
+            if (FindFramedTabWidgetOrNull(widgetOrNull) != nullptr)
+            {
+                return GetEdgeWidth();
+            }
+            break;
         case PM_TabBarTabHSpace:
             return 2 * TAB_PADDING_HORIZONTAL;
         case PM_TabBarTabVSpace:
@@ -756,6 +780,27 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
             return;
         }
         case PE_FrameTabWidget: {
+            const QStyleOptionTabWidgetFrame* frame = qstyleoption_cast<const QStyleOptionTabWidgetFrame*>(option);
+            const QTabWidget* framedOrNull = FindFramedTabWidgetOrNull(widgetOrNull);
+            if (frame != nullptr && framedOrNull != nullptr &&
+                framedOrNull->tabBar()->isVisibleTo(framedOrNull) == true && frame->tabBarRect.isValid() == true)
+            {
+                // One surface: the strip behind the tabs, the pane under it and a single edge around both, with a
+                // rule between them that the open tab (see CE_TabBarTabShape) covers, so it joins the pane.
+                const QRect surface = widgetOrNull->rect();
+                const QRect strip(surface.left(), surface.top(), surface.width(), option->rect.top());
+                painter->fillRect(strip, mColours.Workspace);
+                painter->fillRect(option->rect, mColours.Panel);
+                painter->fillRect(QRect(surface.left(), option->rect.top(), surface.width(), edgeWidth),
+                                  mColours.Border);
+                painter->save();
+                painter->setPen(QPen(mColours.Border, edgeWidth));
+                painter->setBrush(Qt::NoBrush);
+                const qreal surfaceInset = static_cast<qreal>(edgeWidth) * HALF;
+                painter->drawRect(QRectF(surface).adjusted(surfaceInset, surfaceInset, -surfaceInset, -surfaceInset));
+                painter->restore();
+                return;
+            }
             painter->fillRect(option->rect, mColours.Panel);
             painter->save();
             painter->setPen(QPen(mColours.Border, edgeWidth));
@@ -1127,6 +1172,39 @@ void EditorStyle::drawControl(ControlElement element,
             }
             const bool isSelected = tab->state.testFlag(State_Selected);
             const bool isHovered = tab->state.testFlag(State_MouseOver) && isEnabled == true;
+            if (const QTabWidget* framedOrNull = FindFramedTabWidgetOrNull(widgetOrNull);
+                framedOrNull != nullptr && isNorth == true)
+            {
+                // A tab of a framed tab widget sits inside the surface's edge. The open tab runs down over the rule
+                // between strip and pane, so it merges with the pane, and carries the accent on its top edge; the
+                // others stop above the rule and stay part of the strip.
+                const int edgeWidth = GetEdgeWidth();
+                const int tabsLeft = edgeWidth - widgetOrNull->x();
+                const int tabsRight = framedOrNull->width() - edgeWidth - widgetOrNull->x();
+                const int tabsTop = edgeWidth - widgetOrNull->y();
+                QRect body =
+                    tab->rect.intersected(QRect(QPoint(tabsLeft, tabsTop), QPoint(tabsRight - 1, tab->rect.bottom())));
+                if (isSelected == false)
+                {
+                    body.setBottom(body.bottom() - edgeWidth);
+                }
+                painter->fillRect(body,
+                                  isSelected == true ? mColours.Panel
+                                                     : (isHovered == true ? mColours.Raised : mColours.Workspace));
+                if (isSelected == true)
+                {
+                    painter->fillRect(QRect(body.left(), body.top(), body.width(), TAB_UNDERLINE_WIDTH),
+                                      mColours.Accent);
+                    if (tab->state.testFlag(State_HasFocus) == true)
+                    {
+                        DrawControlBody(painter,
+                                        body,
+                                        { .Fill = Qt::transparent, .Edge = mColours.Accent },
+                                        GetFocusRingWidth());
+                    }
+                }
+                return;
+            }
             QColor fill = mColours.Workspace;
             if (isHovered == true)
             {
