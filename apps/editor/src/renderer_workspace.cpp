@@ -1103,15 +1103,19 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         modesLayout->addWidget(mode);
         modeGroup->addButton(mode, index);
     }
-    connect(modeGroup, &QButtonGroup::idClicked, this, [this, modeGroup](int index) {
+    // A native accessibility toggle changes the checked button without emitting clicked.
+    connect(modeGroup, &QButtonGroup::idToggled, this, [this](int32 index, bool isChecked) {
+        if (isChecked == true)
+        {
+            mViews->setCurrentIndex(index);
+        }
+    });
+    // The shared Code workspace replaces the Source toggle with an ordinary action.
+    connect(modeGroup, &QButtonGroup::idClicked, this, [this](int32 index) {
         if (index == SOURCE_VIEW && mShaderCodeArea.isNull() == false)
         {
-            QAbstractButton* current = modeGroup->button(mViews->currentIndex());
-            current->setChecked(true);
             static_cast<void>(ShowSourceView());
-            return;
         }
-        mViews->setCurrentIndex(index);
     });
     connect(mViews, &QTabWidget::currentChanged, modeGroup, [modeGroup](int index) {
         QAbstractButton* buttonOrNull = modeGroup->button(index);
