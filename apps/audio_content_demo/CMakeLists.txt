@@ -1,6 +1,6 @@
 add_executable(ludus_audio_content_demo "${PROJECT_SOURCE_DIR}/examples/audio-content/main.cpp"
     "${PROJECT_SOURCE_DIR}/examples/audio-content/resource_adapter.cpp")
-target_link_libraries(ludus_audio_content_demo PRIVATE Ludus::AudioContent Ludus::Resources Ludus::FoundationLogging Ludus::FoundationMath)
+target_link_libraries(ludus_audio_content_demo PRIVATE Ludus::AudioContent Ludus::Resources Ludus::FoundationLogging Ludus::FoundationMath ludus_audio_point_source_fixture)
 ludus_apply_project_defaults(ludus_audio_content_demo)
 if(LUDUS_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -13,6 +13,10 @@ if(LUDUS_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME ludus_audio_content_package COMMAND Python3::Interpreter
         "${PROJECT_SOURCE_DIR}/tests/audio_content_package_tests.py" "$<TARGET_FILE:ludus_content_validate>")
     set_tests_properties(ludus_audio_content_package PROPERTIES LABELS "audio;content;packaging")
+    add_test(NAME ludus_audio_point_source_package COMMAND Python3::Interpreter
+        "${PROJECT_SOURCE_DIR}/examples/audio-content/verify_point_source_package.py"
+        "$<TARGET_FILE:ludus_audio_content_demo>" "$<TARGET_FILE:ludus_content_validate>")
+    set_tests_properties(ludus_audio_point_source_package PROPERTIES LABELS "audio;content;packaging")
 endif()
 
 if(LUDUS_BUILD_TESTS AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")

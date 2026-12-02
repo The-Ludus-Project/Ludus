@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Ludus CONFIG REQUIRED COMPONENTS AudioContent Resources FoundationLogging FoundationMath)
-add_executable(audio_content_sample main.cpp resource_adapter.cpp)
+add_executable(audio_content_sample main.cpp resource_adapter.cpp point_source.cpp)
 target_link_libraries(audio_content_sample PRIVATE Ludus::AudioContent Ludus::Resources Ludus::FoundationLogging Ludus::FoundationMath)
 ludus_apply_app_policy(audio_content_sample)
 enable_testing()
@@ -13,6 +13,12 @@ add_test(NAME generate_audio COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURC
 set_tests_properties(generate_audio PROPERTIES FIXTURES_SETUP audio_content)
 add_test(NAME audio_content_sample COMMAND audio_content_sample --offline "${CMAKE_CURRENT_BINARY_DIR}/content")
 set_tests_properties(audio_content_sample PROPERTIES FIXTURES_REQUIRED audio_content)
+set(LUDUS_AUDIO_CONTENT_VALIDATOR "" CACHE FILEPATH "Native ludus_content_validate tool for the clean-package test")
+if(LUDUS_AUDIO_CONTENT_VALIDATOR)
+    add_test(NAME audio_point_source_package COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/verify_point_source_package.py"
+        "$<TARGET_FILE:audio_content_sample>" "${LUDUS_AUDIO_CONTENT_VALIDATOR}")
+endif()
 
 add_executable(audio_transition_timing transition_timing.cpp)
 target_link_libraries(audio_transition_timing PRIVATE Ludus::AudioContent Ludus::FoundationMath)

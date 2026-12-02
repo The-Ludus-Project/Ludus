@@ -1,6 +1,11 @@
+#include "point_source.h"
 #include "presentation.h"
 #include "resource_adapter.h"
+#include <ludus/audio/audio_app_adapter.h>
+#include <ludus/audio/audio_system.h>
+#include <ludus/audio/content/loader.h>
 #include <ludus/content/content.h>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
@@ -39,6 +44,55 @@ bool Acquire(audio::content::Loader& loader,
     }
     loader.Cancel();
     return false;
+}
+bool RunPackagedPointSource(std::string_view root) noexcept
+{
+    constexpr std::string_view POINT_SOUND_ID = "sound/point-tone";
+    constexpr usize DEFAULT_GROUP_COUNT = 1;
+    constexpr StaticArray<std::string_view, point_source::SOUND_BUS + 1> BUS_NAMES{{"master", "sfx"}};
+    constexpr StaticArray<std::string_view, DEFAULT_GROUP_COUNT> GROUP_NAMES{{"default"}};
+    const audio::content::Routing routing{BUS_NAMES, GROUP_NAMES};
+    audio::AudioSystem system;
+    if (system.Initialize(point_source::MakeSystemConfig()) != audio::Status::Ok)
+    {
+        LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE, "Could not initialize the point-source offline session");
+        return false;
+    }
+    audio::content::Loader loader(system);
+    audio::content::Lease lease;
+    audio::content::Sound sound;
+    audio::app::EventDescriptor descriptor;
+    if (Acquire(loader, root, POINT_SOUND_ID, routing, lease) == false ||
+        loader.GetSound(lease, sound, descriptor) != ludus::content::Status::Ok || descriptor.VariationCount != 1 ||
+        descriptor.Positional == false || descriptor.Looping == false)
+    {
+        LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                        "Load '{}' from a package containing its single looping mono point-source variation",
+                        POINT_SOUND_ID);
+        return false;
+    }
+
+    audio::PlayParams play;
+    play.Clip = descriptor.Variations[0];
+    play.BusIndex = descriptor.BusIndex;
+    play.GroupIndex = descriptor.GroupIndex;
+    play.Priority = descriptor.Priority;
+    play.Gain = descriptor.DefaultGain;
+    play.Rate = descriptor.Rate;
+    play.Looping = descriptor.Looping;
+    play.Policy = descriptor.Policy;
+    play.Positional = descriptor.Positional;
+    play.MinDistance = descriptor.MinDistance;
+    play.MaxDistance = descriptor.MaxDistance;
+    const bool hasPassed = point_source::VerifyPointSource(system, play);
+    const ludus::content::Status released = loader.Release(lease);
+    const audio::Status shutdown = system.BeginShutdown();
+    if (released != ludus::content::Status::Ok || shutdown != audio::Status::Ok)
+    {
+        LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE, "Could not close the offline point-source session");
+        return false;
+    }
+    return hasPassed;
 }
 struct ResourceCleanup final
 {
@@ -280,6 +334,13 @@ int main(int argc, char** argv)
             ludus::foundation::logging::LogSystem::Shutdown();
         }
     } cleanup;
+    constexpr int POINT_SOURCE_ARGUMENT_COUNT = 4;
+    constexpr int POINT_SOURCE_OPTION_INDEX = 3;
+    if (argc == POINT_SOURCE_ARGUMENT_COUNT && std::string_view(argv[1]) == "--offline" &&
+        std::string_view(argv[POINT_SOURCE_OPTION_INDEX]) == "--point-source")
+    {
+        return RunPackagedPointSource(argv[2]) ? 0 : 1;
+    }
     if (argc != 3 || (std::string_view(argv[1]) != "--offline" && std::string_view(argv[1]) != "--native"))
     {
         return 2;
