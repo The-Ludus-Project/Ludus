@@ -325,8 +325,8 @@ Varying VertexMain(in Input input)
         ? input.EyeWorld.xyz : input.EyeWorld.xyz - output.PositionWorld;
     float32 orientation = determinant < 0 ? -1 : 1;
     output.ToCameraMesh = float32x3(dot(cross(column1World, column2World), toCameraWorld),
-                              dot(cross(column2World, column0World), toCameraWorld),
-                              dot(cross(column0World, column1World), toCameraWorld)) * orientation;
+                                    dot(cross(column2World, column0World), toCameraWorld),
+                                    dot(cross(column0World, column1World), toCameraWorld)) * orientation;
 #    else
     output.NormalWorld = NormalizeOrZero(float32x3(dot(input.NormalMeshToWorldRow0.xyz, input.NormalMesh),
                                                    dot(input.NormalMeshToWorldRow1.xyz, input.NormalMesh),
@@ -1149,7 +1149,7 @@ SurfaceSample SampleMaterial(in Varying input)
     if (material.HairStrand.x <= -1)
     {
         RasterEyeProjection eye = ProjectRasterEye(input.TexcoordUv, input.ToCameraMesh,
-                                                      float32x4(-material.HairStrand.x, material.HairStrand.yzw));
+                                                   float32x4(-material.HairStrand.x, material.HairStrand.yzw));
         float32x2 irisUv = eye.IrisUv * material.UvTransform.xy + material.UvTransform.zw;
         float32x2 scleraUv = eye.ScleraUv * material.UvTransform.xy + material.UvTransform.zw;
         float32x3 irisColor = material.Options.y < 0 ? colorTexture.Sample(colorSampler, irisUv).rgb
