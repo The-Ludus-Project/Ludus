@@ -123,6 +123,27 @@ fixture's MIT `LICENSE.txt` in its input record. The importer regression checks
 the slot names, sizes, projected UVs and the eye map's asymmetric lower-right
 iris fleck. See [Make a slot an eye](../development/editor-workspace.md#make-a-slot-an-eye).
 
+### MakeHuman head
+
+Open `tests/scenes/characters/makehuman-head/ludus.project.json` in the Editor,
+then open `authoring/makehuman-head.world.json` in **World → Open World…**.
+The World opens at a portrait camera with editable **Skin**, **Hair**,
+**Eye left** and **Eye right** slots. It includes the cooked textures and
+materials. Use **View → Go to start view** to restore the portrait camera.
+
+The default **Raster** graph shows corneal refraction, eyelid shadows, skin
+diffusion and the cutout hair silhouette. The
+[Forward lit template](../development/render-graph-authoring.md#use-the-forward-lit-template)
+shows the Hair Card strand highlights. In the default graph, hair uses the
+ordinary deferred lighting lobes. The Forward lit template uses the ordinary
+eye surface.
+
+Thanks to the MakeHuman Community for the CC0 hm08 base and system assets.
+The fixture crops the head and shoulders, fits the published `short02` hair
+with its MakeHuman proxy weights, and uses the original eye placements and
+blue-green iris atlas with Ludus's front-projected globes. The asset revisions
+and licences are in `art/LICENSE.txt`. [MakeHuman system assets](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html)
+
 ### Eyeball comparison
 
 Open `tests/scenes/materials/eyeball-comparison/ludus.project.json` in the Editor,

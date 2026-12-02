@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "MakeHuman Head",
+  "provider": "cmake",
+  "source_dir": ".",
+  "preset": "linux-clang-development",
+  "target": "makehuman_head",
+  "run": {
+    "cwd": ".",
+    "args": []
+  }
+}

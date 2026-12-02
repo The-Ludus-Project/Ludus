@@ -42,6 +42,23 @@ namespace rhi = ludus::graphics::rhi;
 namespace shaders = ludus::shaders;
 namespace
 {
+void OpenFixtureWorld(const QDir& project, const QString& worldPath, WorldWorkspace& inoutWorkspace)
+{
+    ProjectStore projects;
+    REQUIRE(projects.Load(project.filePath(QStringLiteral("ludus.project.json"))).Ok() == true);
+    inoutWorkspace.SetProject(project.absolutePath(), 1);
+    REQUIRE(inoutWorkspace.Open(project.filePath(worldPath)) == true);
+    constexpr int32 START_VIEW_TIMEOUT_MILLISECONDS = 20000;
+    QElapsedTimer wait;
+    wait.start();
+    while (inoutWorkspace.GetRenderPreview().HasStartView() == false &&
+           wait.elapsed() < START_VIEW_TIMEOUT_MILLISECONDS)
+    {
+        QTest::qWait(1);
+    }
+    REQUIRE(inoutWorkspace.GetRenderPreview().GoToStartView() == true);
+}
+
 // About the 1.7 Mpx editor viewport of the reported Staircase2 capture.
 constexpr uint32 BENCHMARK_WIDTH = 1600;
 constexpr uint32 BENCHMARK_HEIGHT = 1080;
@@ -161,20 +178,9 @@ TEST_CASE("The eyeball comparison World loads three matched material variants", 
 {
     namespace format = ludus::content::scene_format;
     const QDir project(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/materials/eyeball-comparison"));
-    ProjectStore projects;
-    REQUIRE(projects.Load(project.filePath(QStringLiteral("ludus.project.json"))).Ok() == true);
     WorldWorkspace workspace;
-    workspace.SetProject(project.absolutePath(), 1);
-    REQUIRE(workspace.Open(project.filePath(QStringLiteral("authoring/eyeball-comparison.world.json"))) == true);
-    constexpr int32 START_VIEW_TIMEOUT_MILLISECONDS = 20000;
-    QElapsedTimer wait;
-    wait.start();
-    while (workspace.GetRenderPreview().HasStartView() == false && wait.elapsed() < START_VIEW_TIMEOUT_MILLISECONDS)
-    {
-        QTest::qWait(1);
-    }
+    OpenFixtureWorld(project, QStringLiteral("authoring/eyeball-comparison.world.json"), workspace);
     RenderPreview& viewport = workspace.GetRenderPreview();
-    REQUIRE(viewport.GoToStartView() == true);
     PreviewStartView camera;
     REQUIRE(viewport.TryDescribeStartView(camera) == true);
     const RenderScene& scene = viewport.Scene();
@@ -214,6 +220,59 @@ TEST_CASE("The eyeball comparison World loads three matched material variants", 
                 math::MathStatus::Success);
         CHECK(math::Dot(toCameraWorld, eye.Transform.Columns[2]) == Catch::Approx(expectedCosine));
     }
+}
+
+TEST_CASE("The MakeHuman World opens with skin, masked hair and two typed eyes", "[editor][world][eye]")
+{
+    namespace format = ludus::content::scene_format;
+    namespace resources = ludus::resources;
+    const QDir project(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/characters/makehuman-head"));
+    WorldWorkspace workspace;
+    OpenFixtureWorld(project, QStringLiteral("authoring/makehuman-head.world.json"), workspace);
+    const RenderScene& scene = workspace.GetRenderPreview().Scene();
+    constexpr qsizetype SLOT_COUNT = 4;
+    REQUIRE(scene.Objects.size() == SLOT_COUNT);
+    REQUIRE(scene.Definition != nullptr);
+    CHECK(scene.Definition->Lights.GetSize() == 2);
+    bool hasSkin = false;
+    bool hasHair = false;
+    int32 leftMesh = -1;
+    int32 rightMesh = -1;
+    for (const PreviewObject& object : scene.Objects)
+    {
+        const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(scene, object.Id);
+        REQUIRE(materialOrNull != nullptr);
+        CHECK(materialOrNull->Texture != format::NO_TEXTURE);
+        if (object.Name == QStringLiteral("Skin"))
+        {
+            hasSkin = materialOrNull->Scattering.Model == format::MaterialModel::Skin;
+        }
+        else if (object.Name == QStringLiteral("Hair"))
+        {
+            hasHair = materialOrNull->Scattering.Model == format::MaterialModel::HairCard;
+            CHECK(materialOrNull->IsAlphaMasked == true);
+            CHECK(materialOrNull->SurfaceTexture != format::NO_TEXTURE);
+        }
+        else
+        {
+            REQUIRE(materialOrNull->Scattering.Model == format::MaterialModel::Eye);
+            CHECK(format::GetEyeParameters(materialOrNull->Scattering) == format::EyeParameters{});
+            if (object.Name == QStringLiteral("Eye left"))
+            {
+                leftMesh = object.Mesh;
+            }
+            else
+            {
+                REQUIRE(object.Name == QStringLiteral("Eye right"));
+                rightMesh = object.Mesh;
+            }
+        }
+    }
+    CHECK(hasSkin == true);
+    CHECK(hasHair == true);
+    CHECK(leftMesh >= 0);
+    CHECK(rightMesh >= 0);
+    CHECK(leftMesh != rightMesh);
 }
 
 TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchmark]")
