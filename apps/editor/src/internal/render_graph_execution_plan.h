@@ -22,6 +22,7 @@ QT_END_NAMESPACE
 namespace ludus::editor
 {
 class RenderGraphCanvas;
+class RenderGraphPlanResourceUses;
 /// Relationship of the accepted compiler snapshot to the selected root and current sources.
 enum class RenderGraphPlanFreshness : foundation::uint8
 {
@@ -90,31 +91,42 @@ private:
         QString Prefix;
         QString Node;
         QString Kind;
+        QString AuthoredKind;
     };
     [[nodiscard]] bool readPlan(const QJsonObject& plan);
     [[nodiscard]] QJsonObject getRecord(const Context& context) const;
     [[nodiscard]] QVector<RenderGraphHistoryLocation> getPath(const QString& prefix) const;
+    [[nodiscard]] QVector<RenderGraphHistoryLocation> getOperationPath(const Operation& operation) const;
     [[nodiscard]] QString getCurrentPrefix() const;
     [[nodiscard]] QString describeFreshness() const;
     void refreshControls();
+    void refreshSelection();
+    void updatePageState();
+    void announceSnapshot() const;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    [[nodiscard]] QString describeSnapshot() const;
     const RenderGraphDocument& mDocument;
     RenderGraphCanvas& mCanvas;
     QWidget* mPage;
     QTreeWidget* mOperations;
     QPlainTextEdit* mRaw;
     QPushButton* mReveal;
+    RenderGraphPlanResourceUses* mResourceUses;
     QAction* mToggle;
     QLabel* mState;
     QLabel* mPageState;
+    QSet<foundation::int32> mAvailableOrders;
     QHash<QString, Context> mContexts;
     QVector<Operation> mPasses;
     QHash<QString, QJsonObject> mGraphs;
     QString mRoot;
     QString mLatestOutcome;
+    QString mNavigationFailure;
     QString mSelectedRoot;
     QByteArray mInputIdentity;
     RenderGraphSource mSource = RenderGraphSource::Draft;
     RenderGraphPlanFreshness mFreshness = RenderGraphPlanFreshness::Unavailable;
+    foundation::uint64 mPlanRevision = 0;
     foundation::uint64 mDraftRevision = 0;
     foundation::uint64 mSavedRevision = 0;
     bool mHasCachedIdentity = false;

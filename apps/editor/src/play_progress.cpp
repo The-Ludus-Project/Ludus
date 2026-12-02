@@ -9,6 +9,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSizePolicy>
+#include <QVBoxLayout>
 #include <QWidget>
 
 namespace ludus::editor
@@ -61,8 +62,8 @@ QString DescribePlayProgress(PlayProgressStage stage, const QString& world, cons
 }
 
 PlayProgressNotice::PlayProgressNotice(QWidget* parent)
-    : QToolBar(QStringLiteral("Play progress"), parent), mText(new QLabel(this)), mBusy(new QProgressBar(this)),
-      mStop(new QPushButton(QStringLiteral("Cancel"), this))
+    : QToolBar(QStringLiteral("Play progress"), parent), mText(new QLabel(this)), mNote(new QLabel(this)),
+      mBusy(new QProgressBar(this)), mStop(new QPushButton(QStringLiteral("Cancel"), this))
 {
     setObjectName(QStringLiteral("playProgress"));
     setMovable(false);
@@ -77,7 +78,17 @@ PlayProgressNotice::PlayProgressNotice(QWidget* parent)
     mText->setTextFormat(Qt::PlainText);
     mText->setWordWrap(true);
     mText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    layout->addWidget(mText, 1);
+    mNote->setParent(row);
+    mNote->setObjectName(QStringLiteral("playProgressNote"));
+    mNote->setTextFormat(Qt::PlainText);
+    mNote->setWordWrap(true);
+    mNote->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    mNote->hide();
+    QVBoxLayout* text = new QVBoxLayout;
+    text->setContentsMargins(0, 0, 0, 0);
+    text->addWidget(mText);
+    text->addWidget(mNote);
+    layout->addLayout(text, 1);
     mBusy->setParent(row);
     mBusy->setObjectName(QStringLiteral("playProgressBusy"));
     mBusy->setTextVisible(false);
@@ -114,6 +125,17 @@ void PlayProgressNotice::ShowStage(PlayProgressStage stage,
                           : QStringLiteral("Stop starting the game and return to the editor view (Shift+F6). Cancel "
                                            "writes nothing; a World save that has already begun still finishes."));
     show();
+}
+
+void PlayProgressNotice::SetNote(const QString& note)
+{
+    mNote->setText(note);
+    mNote->setVisible(note.isEmpty() == false);
+}
+
+QString PlayProgressNotice::GetNote() const
+{
+    return mNote->text();
 }
 
 PlayProgressStage PlayProgressNotice::GetStage() const noexcept

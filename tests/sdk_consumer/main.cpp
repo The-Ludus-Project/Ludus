@@ -46,6 +46,8 @@ bool ExerciseInstalledFluid() noexcept;
 bool ExerciseInstalledCollision() noexcept;
 bool ExerciseInstalledRigid() noexcept;
 bool ExerciseInstalledRigidQualification() noexcept;
+bool ExerciseInstalledRigidReplay() noexcept;
+bool ExerciseInstalledRigidExample() noexcept;
 bool ExerciseInstalledCurves() noexcept;
 bool ExerciseInstalledGeometry() noexcept;
 bool ExerciseInstalledCamera() noexcept;
@@ -324,6 +326,16 @@ int main()
     if (ExerciseInstalledRigidQualification() == false)
     {
         return 113;
+    }
+    // Physics gate P2.7: the authored replay scene the Wasm consumer also runs, for a native and browser comparison.
+    if (ExerciseInstalledRigidReplay() == false)
+    {
+        return 114;
+    }
+    // The runnable example of the rigid-body guide, checked against its generated expected samples.
+    if (ExerciseInstalledRigidExample() == false)
+    {
+        return 115;
     }
     if (ExerciseInstalledStrings() == false)
     {

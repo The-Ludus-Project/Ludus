@@ -187,9 +187,15 @@ axis and unit conventions. Ludus cooks those inputs into its LUSCN scene bundle.
 4. Select the file in World **Import scene…** and inspect the preview. From
    the command line, run `ludus-cook gltf path/to/scene.glb --dry-run` to check
    geometry and planned counts in the JSON report printed to standard output.
-   A full import is needed to check texture decoding. If the report contains
-   `EXTENSION_REQUIRED`, re-export with the named feature disabled or baked
-   into supported geometry or textures. Removing the name from the JSON alone
+   A full import is needed to check texture decoding. After confirming the
+   import, use **Import report** and **Albedo** to check the cooked binding and
+   texture. `TEXTURE_UNREADABLE` means a fallback swatch may have been accepted.
+   Check `materials[].texture` in the full CLI report for the texture URI,
+   restore that file at its original relative path, and verify the corrected
+   full import before handing off the World. If the fallback is already in the
+   World, undo that import before confirming the repaired export. If the report
+   contains `EXTENSION_REQUIRED`, re-export with the named feature disabled or
+   baked into supported geometry or textures. Removing the name from the JSON alone
    leaves the data that depends on the extension.
 
 This workflow applies the exchange-format argument in Juan Linietsky's
@@ -198,6 +204,141 @@ This workflow applies the exchange-format argument in Juan Linietsky's
 viewer check follows Don McCurdy's
 [*State of glTF 2.0 for WebVR Devs*, Testing](https://gist.github.com/donmccurdy/de7ff6c44ecd76fddf1ecad170a114a8#testing)
 (September 2017).
+
+### Replay the Blender static fixture
+
+The bracket fixture contains original Ludus geometry and a procedural PNG, both
+covered by the project’s MIT license. Download the [generation script](fixtures/blender-static/export_fixture.py)
+and its [license](fixtures/blender-static/LICENSE.txt) together.
+The fixture was exported with Blender 4.5.17 LTS (build `2f5ec98689b8`) and
+Khronos glTF Blender I/O 4.5.51. The script saves an editable `.blend` with its
+image packed, exports Y-up meshes in metres with UVs, normals and Principled BSDF
+materials, and disables Draco compression, GPU instancing, animation, skins and
+morph targets. `GLTF_SEPARATE` places the image under `textures/`. Blender is
+needed only to generate or revise the fixture.
+
+From the Ludus repository root, generate both exports at the same paths for
+both passes. Preserve the first cook in its own staging directory.
+
+```sh
+work=out/blender-static
+fixture=docs/development/fixtures/blender-static/export_fixture.py
+mkdir -p "$work/evidence"
+for revision in initial revision; do
+  blender --background --factory-startup --python-exit-code 1 --python "$fixture" -- "$work/source" "$revision"
+  for entry in "$work/source/GLB/scene.glb" "$work/source/GLTF_SEPARATE/scene.gltf"; do
+    label="$revision-${entry##*.}"
+    ludus-cook import "$entry" --dry-run > "$work/evidence/$label-dry.json"
+    ludus-cook import "$entry" "$work/evidence/$label-first"
+    ludus-cook import "$entry" "$work/evidence/$label-repeat"
+    for artifact in import-report.json scene.luscn; do
+      cmp "$work/evidence/$label-first/$artifact" "$work/evidence/$label-repeat/$artifact"
+    done
+  done
+done
+```
+
+Run the recipe with `variant` and a fresh output directory for the independent
+handoff exercise. It uses a wider, shallower asymmetric prism and a purple PNG.
+For a missing-buffer check, make a disposable copy of the separate export
+without `scene.bin`. The CLI exits unsuccessfully. Its JSON report includes
+`DEPENDENCY_UNREADABLE` and `cannot read an external buffer`. The top-level CLI
+error says `the glTF scene places no triangle meshes`. For the separate
+missing-texture check, keep the buffer and omit `textures/enamel.png`. The dry
+run still plans the source material. Full cook succeeds with
+`TEXTURE_UNREADABLE` and a 4 × 4 fallback swatch. Restore the PNG and repeat the
+full cook to see the 16 × 16 authored texture again.
+
+The [Khronos glTF Validator](https://github.com/KhronosGroup/glTF-Validator)
+2.0.0-dev.3.10 reported zero errors and warnings with resources checked in all
+six exports. The [Khronos glTF Sample Viewer](https://github.khronos.org/glTF-Sample-Viewer-Release/)
+showed identical captures for the two containers at each revision with the
+same camera and lighting. The initial export shows two orange-striped prisms.
+The revision shows blue and green stripes, a raised nested prism and a new small
+prism. Base colour uses `enamel.png` (embedded image 0 in the GLB), metallic is
+0.35 and roughness is 0.55. The reference captures show the
+[initial scene](images/blender-static-initial.png) and the
+[revised scene](images/blender-static-revision.png). Use the placement
+coordinates below to compare the bounds in World independently of the viewer’s
+camera.
+
+| Source node | Initial node index and world origin in glTF metres | Revision node index and world origin |
+| --- | --- | --- |
+| `Rotated Stand` | 1, `(1, 0.5, 2)` | 2, unchanged |
+| `Z Nested Bracket` | 0, `(1, 0.5, 0.5)` | 1, `(0.25, 1.25, 0.5)` |
+| `Root Bracket` → `Renamed Bracket` | 2, `(-1.5, 0.25, -0.5)` | 3, unchanged origin |
+| `A Added Bracket` | — | 0, `(2.2, 0.5, 2)` |
+
+Initially both bracket nodes reference glTF mesh 0. In the revision both
+reference mesh 1, while the new sibling references mesh 0. The CLI cook reports
+2 → 3 source placements and 1 → 2 source meshes. It bakes those transforms
+into one material-grouped mesh and one cooked object in both passes, with
+36 → 54 vertices and 48 → 72 indices. Identical inputs produced byte-identical
+reports and bundles across two staged cooks. Source file digests were unchanged
+by the CLI, and the GLB and glTF produced the same bundle for each revision.
+The recorded SHA-256 prefixes identify the replayed artifacts.
+
+| Revision | `scene.luscn` in both forms | GLB `import-report.json` | Separate glTF `import-report.json` |
+| --- | --- | --- | --- |
+| Initial | `1dc4ef88e003c209` | `d1a191a273aa67a` | `4a2641232e64e5f` |
+| Revision | `b0e3bbc50e089556` | `db205a86562d1da` | `3b8c770dd7e7b93` |
+| Variant | `55102c3b537d5cc` | `d1a191a273aa67a` | `4a2641232e64e5f` |
+
+#### What World saves on reimport
+
+Open a fresh World for each container. Import the initial file, rename the
+`Enamel` entity locally, add an unrelated entity and save. Replace the initial
+export with the revision at the same entry path. In the preview the placement
+count rises from two to three. The preview shows the entry and aggregate counts
+without source node names or indices. It counts one source texture and zero
+cooked textures during the dry run. The full report shows one cooked texture
+with 1024 bytes of base-colour pixels. The confirmation status says it will
+“add it to this World.” The native Editor rendered both separate and GLB
+exports on Metal. The [initial Albedo capture](images/blender-static-world-initial.png)
+shows both shared-mesh placements. Bounds of each prism in the presented mesh
+matched the expected transformed bounds within 0.00001 m.
+
+The first import creates one editable `Enamel` entity with the transforms
+baked into its mesh. The stand, both original bracket nodes and the new
+sibling have no separate World IDs in the imported document. Reimport retains
+the original entity’s ID, local name and bindings, and the unrelated player
+entity’s ID and fields. It adds a second `Enamel` entity with a fresh ID. Both
+imported entities reference the same logical mesh and material IDs. The
+mesh and base-colour texture publish new cooked bytes under their previous
+logical IDs, so the original entity now shows the revised geometry and texture
+too. The edit remains on the original World entity. Reimport has no source
+node match to which it could transfer that edit. The broader asset lifecycle
+qualification is tracked in [#1270](https://github.com/The-Ludus-Project/Ludus/issues/1270).
+
+One replay on Apple silicon, macOS 26.6, measured the Blender export call, the
+Editor’s preview request through the visible plan, and import confirmation
+through publication and a presented frame. The recipe exports GLB first in
+each Blender process, so the first call includes exporter startup.
+
+| Container and source revision | Blender export | World preview | World publication and first frame |
+| --- | ---: | ---: | ---: |
+| GLB initial | 1.940 s | 113 ms | 303 ms |
+| GLB revision | 1.242 s | 32 ms | 275 ms |
+| Separate glTF initial | 0.006 s | 91 ms | 295 ms |
+| Separate glTF revision | 0.377 s | 31 ms | 284 ms |
+
+With `scene.bin` missing at the same source path, the World preview reports
+`the glTF scene places no triangle meshes`. The already saved World, active
+catalog and last presented scene remain available. The Albedo capture before
+and after the failed preview was byte-identical. Restore the buffer beside the
+`.gltf` and preview again.
+
+For the browser handoff, the revised separate export was imported as a small
+ZIP. The [browser guide](../wiki/guides/browser-editor.md#import-a-static-gltf-scene-and-hand-it-off)
+records the save-then-download sequence. The archive contained the saved World,
+asset catalog and all six cooked blobs, including the mesh, material and texture.
+Desktop World reopened the extracted project with the same single `Enamel`
+entity ID and cooked bindings from the archive. Its source ZIP stays outside the
+project. The [desktop Albedo capture](images/blender-static-world-handoff.png)
+shows all three revised placements and their blue-green texture. In the reverse
+check, Chromium opened the saved desktop project folder using a browser file
+system handle and presented the edited World on WebGPU. The downloaded copy
+contained the same World bytes as the desktop save.
 
 ## Wavefront OBJ/MTL profile (`obj-best-effort-v1`)
 

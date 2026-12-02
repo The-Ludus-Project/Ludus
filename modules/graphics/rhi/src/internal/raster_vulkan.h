@@ -707,13 +707,15 @@ FormatCapabilities FormatLimits(RasterFormat format) noexcept
         }
     }
     VkImageFormatProperties color{}, depth{};
+    const VkImageUsageFlags colorUsage = usage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                         (format == RasterFormat::Rgba8Srgb ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0U);
     const bool attachment = result.Uses.ColorAttachment &&
                             (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) != 0 &&
                             vkGetPhysicalDeviceImageFormatProperties(GetVulkan().Physical,
                                                                      pixel,
                                                                      VK_IMAGE_TYPE_2D,
                                                                      VK_IMAGE_TILING_OPTIMAL,
-                                                                     usage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                                                                     colorUsage,
                                                                      0,
                                                                      &color) == VK_SUCCESS &&
                             vkGetPhysicalDeviceImageFormatProperties(GetVulkan().Physical,
@@ -1382,10 +1384,11 @@ RasterCreateTexture(usize slot, const TextureDescription& info, const TextureUpl
     VkFormatProperties properties{};
     const auto format = RasterPixelFormat(info.Format);
     vkGetPhysicalDeviceFormatProperties(GetVulkan().Physical, format, &properties);
+    const bool canCopyColor =
+        info.Format == RasterFormat::Rgba8Unorm || (info.Format == RasterFormat::Rgba8Srgb && info.Attachment == true);
     const VkFormatFeatureFlags required =
         VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
-        VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
-        (info.Format == RasterFormat::Rgba8Unorm ? VK_FORMAT_FEATURE_TRANSFER_SRC_BIT : 0U);
+        VK_FORMAT_FEATURE_TRANSFER_DST_BIT | (canCopyColor == true ? VK_FORMAT_FEATURE_TRANSFER_SRC_BIT : 0U);
     const auto features = required | (info.Attachment ? VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT : 0U);
     if ((properties.optimalTilingFeatures & features) != features)
     {
@@ -1409,7 +1412,7 @@ RasterCreateTexture(usize slot, const TextureDescription& info, const TextureUpl
     image.samples = static_cast<VkSampleCountFlagBits>(info.SampleCount);
     image.tiling = VK_IMAGE_TILING_OPTIMAL;
     image.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                  (info.Format == RasterFormat::Rgba8Unorm ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0U) |
+                  (canCopyColor == true ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0U) |
                   (info.Attachment ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0U) |
                   (info.IsStorage ? VK_IMAGE_USAGE_STORAGE_BIT : 0U);
     VmaAllocationCreateInfo allocation{};

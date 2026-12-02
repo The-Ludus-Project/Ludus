@@ -73,13 +73,56 @@ void TraceRecorder::pushFree(TraceChunk* chunk) noexcept
     chunk->Count = 0;
     chunk->PoolNextOrNull = mFreeHeadOrNull;
     mFreeHeadOrNull = chunk;
-    mHasFreeChunks.store(true, std::memory_order_relaxed);
+    mHasAvailableChunks.store(true, std::memory_order_relaxed);
 }
 
 void TraceRecorder::pushFull(TraceChunk* chunk) noexcept
 {
     chunk->PoolNextOrNull = mFullHeadOrNull;
+    chunk->PublishedPreviousOrNull = nullptr;
+    if (mFullHeadOrNull != nullptr)
+    {
+        mFullHeadOrNull->PublishedPreviousOrNull = chunk;
+    }
+    else
+    {
+        mFullTailOrNull = chunk;
+    }
     mFullHeadOrNull = chunk;
+    refreshChunkAvailability();
+}
+
+void TraceRecorder::refreshChunkAvailability() noexcept
+{
+    mHasAvailableChunks.store(mFreeHeadOrNull != nullptr || (mIsRolling == true && mFullTailOrNull != nullptr),
+                              std::memory_order_relaxed);
+}
+
+TraceChunk* TraceRecorder::evictOldestPublished() noexcept
+{
+    TraceChunk* chunkOrNull = mFullTailOrNull;
+    if (chunkOrNull == nullptr)
+    {
+        return nullptr;
+    }
+
+    mFullTailOrNull = chunkOrNull->PublishedPreviousOrNull;
+    if (mFullTailOrNull != nullptr)
+    {
+        mFullTailOrNull->PoolNextOrNull = nullptr;
+    }
+    else
+    {
+        mFullHeadOrNull = nullptr;
+    }
+    mEventsEvicted += chunkOrNull->Count;
+    const uint64 lastTimestamp = chunkOrNull->Events[chunkOrNull->Count - 1].Ticks;
+    if (lastTimestamp > mEvictedThroughNanoseconds)
+    {
+        mEvictedThroughNanoseconds = lastTimestamp;
+    }
+    refreshChunkAvailability();
+    return chunkOrNull;
 }
 
 TraceChunk* TraceRecorder::popFree() noexcept
@@ -93,7 +136,7 @@ TraceChunk* TraceRecorder::popFree() noexcept
     chunk->PoolNextOrNull = nullptr;
     if (mFreeHeadOrNull == nullptr)
     {
-        mHasFreeChunks.store(false, std::memory_order_relaxed);
+        refreshChunkAvailability();
     }
     return chunk;
 }
@@ -205,7 +248,8 @@ void TraceRecorder::releasePool() noexcept
 {
     mFreeHeadOrNull = nullptr;
     mFullHeadOrNull = nullptr;
-    mHasFreeChunks.store(false, std::memory_order_relaxed);
+    mFullTailOrNull = nullptr;
+    refreshChunkAvailability();
     if (mPoolStorageOrNull == nullptr)
     {
         return;
@@ -222,7 +266,7 @@ void TraceRecorder::releasePool() noexcept
 
 // ---- Capture lifecycle ------------------------------------------------------
 
-bool TraceRecorder::BeginCapture(usize maxChunks) noexcept
+bool TraceRecorder::BeginCapture(usize maxChunks, const HitchCaptureOptions& hitchOptions) noexcept
 {
     const std::lock_guard<std::mutex> lock(mMutex);
     if (gCaptureActive.load(std::memory_order_relaxed) == true)
@@ -253,6 +297,11 @@ bool TraceRecorder::BeginCapture(usize maxChunks) noexcept
     }
     mFreeHeadOrNull = nullptr;
     mFullHeadOrNull = nullptr;
+    mFullTailOrNull = nullptr;
+    mHitchWindow = { .Options = hitchOptions };
+    mIsRolling = hitchOptions.FrameBudgetNanoseconds != 0;
+    mEventsEvicted = 0;
+    mEvictedThroughNanoseconds = 0;
     for (usize i = mPoolCapacity; i > 0; --i)
     {
         TraceChunk& chunk = mPoolStorageOrNull[i - 1];
@@ -264,6 +313,44 @@ bool TraceRecorder::BeginCapture(usize maxChunks) noexcept
     mEventsDropped.store(0, std::memory_order_relaxed);
     gCaptureActive.store(true, std::memory_order_seq_cst);
     return true;
+}
+
+const HitchWindow& TraceRecorder::GetHitchWindow() const noexcept
+{
+    return mHitchWindow;
+}
+
+HitchFrameResult TraceRecorder::RecordHitchFrame(uint64 frameId, uint64 boundaryNanoseconds) noexcept
+{
+    if (IsCaptureActive() == false || mHitchWindow.Options.FrameBudgetNanoseconds == 0)
+    {
+        return HitchFrameResult::Inactive;
+    }
+    const uint64 previousFrame = mHitchWindow.LastFrameId;
+    if (frameId == 0 || (previousFrame != 0 && (frameId <= previousFrame || frameId - previousFrame != 1 ||
+                                                boundaryNanoseconds < mHitchWindow.LastBoundaryNanoseconds)))
+    {
+        return HitchFrameResult::InvalidBoundary;
+    }
+
+    (void)Emit({boundaryNanoseconds, 0, static_cast<uint16>(TraceEventKind::FrameMark), 0, frameId});
+    if (mHitchWindow.TriggerFrameId == 0 && previousFrame != 0 &&
+        boundaryNanoseconds - mHitchWindow.LastBoundaryNanoseconds > mHitchWindow.Options.FrameBudgetNanoseconds)
+    {
+        mHitchWindow.TriggerFrameId = frameId;
+    }
+    mHitchWindow.LastFrameId = frameId;
+    mHitchWindow.LastBoundaryNanoseconds = boundaryNanoseconds;
+    if (mHitchWindow.TriggerFrameId == 0)
+    {
+        return HitchFrameResult::Armed;
+    }
+    if (frameId - mHitchWindow.TriggerFrameId < mHitchWindow.Options.PostTriggerFrames)
+    {
+        return HitchFrameResult::Triggered;
+    }
+    EndCapture();
+    return HitchFrameResult::Complete;
 }
 
 void TraceRecorder::EndCapture() noexcept
@@ -399,16 +486,20 @@ TraceChunk* TraceRecorder::replaceChunk(ThreadRecorder& inoutRecorder) noexcept
         return nullptr;
     }
     linkProducer(inoutRecorder);
-    TraceChunk* chunk = popFree();
-    if (chunk == nullptr)
+    TraceChunk* chunkOrNull = popFree();
+    if (chunkOrNull == nullptr && mIsRolling == true)
+    {
+        chunkOrNull = evictOldestPublished();
+    }
+    if (chunkOrNull == nullptr)
     {
         mEventsDropped.fetch_add(1, std::memory_order_relaxed);
         return nullptr; // pool exhausted: drop + count (§21 overflow policy)
     }
-    chunk->ThreadId = inoutRecorder.ThreadId;
-    chunk->Count = 0;
-    inoutRecorder.CurrentOrNull = chunk;
-    return chunk;
+    chunkOrNull->ThreadId = inoutRecorder.ThreadId;
+    chunkOrNull->Count = 0;
+    inoutRecorder.CurrentOrNull = chunkOrNull;
+    return chunkOrNull;
 }
 
 bool TraceRecorder::Emit(const TraceEvent& event) noexcept
@@ -428,7 +519,7 @@ bool TraceRecorder::Emit(const TraceEvent& event) noexcept
     TraceChunk* chunk = recorder.CurrentOrNull;
     if (chunk == nullptr || chunk->Count >= kEventsPerChunk)
     {
-        if (chunk == nullptr && mHasFreeChunks.load(std::memory_order_relaxed) == false)
+        if (chunk == nullptr && mHasAvailableChunks.load(std::memory_order_relaxed) == false)
         {
             // Pool already exhausted and nothing to publish: drop without the mutex.
             mEventsDropped.fetch_add(1, std::memory_order_relaxed);
@@ -455,9 +546,11 @@ bool TraceRecorder::Emit(const TraceEvent& event) noexcept
 TraceChunk* TraceRecorder::DrainFullChunks() noexcept
 {
     const std::lock_guard<std::mutex> lock(mMutex);
-    TraceChunk* head = mFullHeadOrNull;
+    TraceChunk* headOrNull = mFullHeadOrNull;
     mFullHeadOrNull = nullptr;
-    return head;
+    mFullTailOrNull = nullptr;
+    refreshChunkAvailability();
+    return headOrNull;
 }
 
 bool TraceRecorder::HasPublishedChunks() const noexcept
@@ -474,7 +567,11 @@ void TraceRecorder::RecycleChunk(TraceChunk* chunk) noexcept
 
 TraceHealth TraceRecorder::Health() const noexcept
 {
+    const std::lock_guard<std::mutex> lock(mMutex);
     TraceHealth health;
+    health.EventsEvicted = mEventsEvicted;
+    health.EvictedThroughNanoseconds = mEvictedThroughNanoseconds;
+    health.ReservedBytes = mPoolBytes;
     health.EventsRecorded = mEventsRecorded.load(std::memory_order_relaxed);
     health.EventsDropped = mEventsDropped.load(std::memory_order_relaxed);
     health.ThreadsRegistered = ThreadCount();

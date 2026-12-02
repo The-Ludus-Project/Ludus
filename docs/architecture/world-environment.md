@@ -236,7 +236,8 @@ lighting work builds on it. The editor workflow is in
   direction toward the Sun, the Atmosphere's forward convention. Within the
   edge fade of each side, density falls smoothly to zero; the base and top
   are sharp. Sizes are limited to 200 km, where the flat slab is still within
-  about 0.8 km of the ground sphere. The top must stay below the shell. The
+  about 0.8 km of the ground sphere. A weather layer is curved and may reach
+  1000 km ([Weather-driven cloud layer](#weather-driven-cloud-layer)). The top must stay below the shell. The
   renderer rejects invalid fields with `InvalidDescription` and keeps the
   last drawable view.
 - **Transport.** The slab's part of a view ray is clipped to its box and to
@@ -247,7 +248,32 @@ lighting work builds on it. The editor workflow is in
   reaches the point through the clear air, read from the transmittance table
   at the point's spherical altitude and zero in the planet's shadow. It is
   also attenuated by the slab's exact box path toward the Sun, at that step's
-  density.
+  density. The source also scatters the slab's multiply scattered light,
+  isotropically; see the next bullet.
+- **Multiple scattering.** Single scattering alone leaves an optically thick
+  deck nearly black from below, because almost no direct sunlight reaches its
+  base. Each step therefore adds the light the slab has already scattered,
+  from a conservative two-stream solution for an infinite, horizontally
+  homogeneous slab with the step's extinction σ. Arthur Schuster's
+  [*Radiation Through a Foggy Atmosphere*](https://ui.adsabs.harvard.edu/abs/1905ApJ....21....1S)
+  (Astrophysical Journal 21, 1905) introduced the two-stream method; the
+  closure below is Ludus's. Take hemispherically isotropic upward and
+  downward fluxes `F↑`, `F↓`, a backscattered fraction `(1 − g)/2` per
+  scattering and a diffusivity of 2. In optical depth `t` from the top,
+  `dF↓/dt = dF↑/dt = −k (F↓ − F↑)` with `k = 1 − g`. The net flux
+  `N = F↓ − F↑` is constant. The Sun's horizontal flux `F0 = μ0 E` enters the
+  top, where `μ0` is the cosine of the Sun's elevation from the layer's up and
+  `E` the illuminance after the air. A black bottom at `t = τ = σ · thickness`
+  gives `N = F0 / (1 + k τ)`, `F↓ = N (1 + k (τ − t))` and
+  `F↑ = N k (τ − t)`, so the slab transmits `1/(1 + kτ)` and reflects the rest.
+  The mean intensity of both streams is
+  `J = (F↓ + F↑)/(2π) = N (1 + 2k(τ − t))/(2π)`. Subtracting the unscattered
+  beam's share, `E T_sun/(4π)`, where `T_sun` is the step's transmittance
+  toward the Sun, leaves light that has scattered at least once. The step adds
+  `scattering × max(J − E T_sun/(4π), 0)`, so single scattering stays exact in
+  the Sun term and the two are not counted twice. The estimate ignores the
+  slab's sides and the ground's reflection, and treats the collimated Sun as
+  diffuse incidence. It brightens a thick base to roughly `F0 / (2π(1 + kτ))`.
 - **Composition.** With `C` the clear-sky result of the whole ray and
   `(L_air, T_air)` the clear air from the camera to the slab's entry, the
   pixel is `L_air + T_air * L_cloud + T_cloud * (C − L_air)`. The air inside
@@ -274,18 +300,22 @@ lighting work builds on it. The editor workflow is in
 - **Limits.** Perspective cameras inside the shell only. Orthographic and
   orbital views, forward and ray-traced graphs, and RT1 reference captures
   omit the layer. Ray graphs do not report it as a World feature yet. The
-  layer casts no shadows, leaves sky lighting and the specular environment
-  unchanged, and has no skylight or multiple scattering, so optically thick
-  clouds are darker than real ones. These items follow the remaining
-  #1319 controls and [#1708](https://github.com/The-Ludus-Project/Ludus/issues/1708).
+  layer shadows the matched direct Sun
+  ([Cloud shadows](#cloud-shadows-on-the-direct-sun)) and replaces the sky it
+  hides in surfaces' diffuse sky light and reflections
+  ([Light under clouds](#light-under-clouds)). Skylight
+  scattered within the cloud is an opt-in validation control. The cloud's
+  multiply scattered solar light uses the horizontally homogeneous estimate
+  above, so cloud sides and gaps get the light of an infinite deck of the same
+  density.
 
 The `[cloud-layer]` renderer tests draw the default clustered deferred graph.
 They compare the central pixel's linear RGBA8 export with a binary64
 reference and repeat each probe under day and sunset Suns. The probes look at
 the zenith, obliquely, and toward the slab near the horizon from 30 km and
 60 km outside its footprint. The reference integrates the slab with 4096 view
-steps, exact box paths toward the Sun, and the clear-sky quadrature's air
-transmittance and Earth shadow. It composes the measured clear pixel with the
+steps, exact box paths toward the Sun, the two-stream field above, and the
+clear-sky quadrature's air transmittance and Earth shadow. It composes the measured clear pixel with the
 rule above. The tolerance is one readback code plus 3% of the expected
 radiance. That covers half a code of rounding in each readback, the 32 shader
 steps, table interpolation and the 16-step air segment. A zero-density layer
@@ -301,7 +331,7 @@ A slab that fills the view adds about 10–15 ms of frame GPU time; GPU clocks
 vary between runs. A 60° view toward the slab near the horizon from 30 km
 adds about 1 ms. Cutting the view steps from 32 to 8 recovered only part of
 the full-view cost; the rest is not yet attributed. A disabled layer costs
-one uniform branch. The traversal measurement in #1319 owns any cheaper path.
+one uniform branch. See [exact empty-space skipping](#exact-empty-space-skipping) for a measured shortcut on the bounded test fields.
 
 #### Two-region controls
 
@@ -364,10 +394,407 @@ per-block median difference between the field and the homogeneous layer
 was about 0.9 ms, within the run-to-run spread. With an opaque surface
 behind the slab, the deferred resolve medians were about 45, 76 and 76 ms.
 That deferred-path cost of about 30 ms is the existing per-pixel cloud and
-air-segment work, which the traversal measurement in #1319 owns. The field
+air-segment work. The field
 adds no measurable cost there. The extra split part per step is empty
 except where the ray crosses the plane, and a disabled field takes the
 homogeneous path.
+
+#### Angular, density and skylight controls
+
+The native clustered deferred graph takes the optional
+`CloudLayerDescription::Validation` settings on a renderer view. World
+extraction keeps the default settings. An SDK caller can use the same
+cooked clustered deferred graph and set these fields on its
+`view.Atmosphere.Clouds` before updating the graph. The
+ordinary layer uses 32 view steps, the solar two-stream term, and no
+incident skylight.
+
+- **Angular response.** Disable the cloud's two-stream term and hold the
+  view and Sun elevations fixed. The light path stays inside the footprint
+  at both Sun azimuths, with the same length to the cloud top. The normalized
+  Henyey–Greenstein phase uses the dot product of the view ray and the
+  direction toward the Sun, which is also the dot product of the incoming
+  and outgoing photon directions. The isotropic control is `1 / (4π)`.
+  The test subtracts a pure absorber with matching extinction to isolate the
+  cloud radiance. A separate black and emissive backdrop pair measures the
+  background transmittance, and an empty-cloud frame gives clear-air
+  radiance. A binary64 quadrature integrates `σₛ p exp(−τ_view − τ_sun)`
+  with clear-air Sun transmittance and the camera-to-entry air segment.
+  Channel tolerances are one linear RGBA8 code plus 3% of the cloud
+  radiance. The directional ratio has a 12% tolerance for dividing two
+  differences of quantized readbacks.
+- **Compact density.** Center the profile in the slab and normalize each
+  coordinate by 75% of that axis's half-extent. With
+  `q = (x, y, z)` in this frame, the multiplier is
+  `[(1−x²)(1−y²)(1−z²)]² (1+xyz)/2` inside `[-1,1]³` and
+  zero outside. It multiplies extinction and scattering and has continuous
+  first derivatives at the support. Select it on a flat slab with the two-region
+  field and weather map disabled. The view samples use the original step
+  midpoints. The Sun path uses three midpoint samples with the view sample's
+  edge fade held fixed. Surface shadows sample the same profile with 16
+  midpoints. Extinction probes switch the
+  Sun and albedo off, sweep the camera past the fixed support, and repeat
+  all matched rays after translating the layer and camera together.
+  Simpson integration over 32,768 subdivisions supplies the independent
+  transmittance for 8, 32 and 64 view steps. The test includes a grazing
+  ray, a miss and a path clipped by opaque depth. Its tolerance is two
+  linear readback codes including rounding.
+- **Incident sky.** The synthetic constant radiance fills the sphere and
+  analytically scatters as `albedo × (1 − T_cloud) × radiance` in the
+  homogeneous control. The atmospheric source samples the clear-sky table
+  at the camera altitude, using four equally spaced bins in zenith cosine
+  and eight azimuths. Each direction has the same solid angle. The
+  renderer weights it by the phase function and normalizes the discrete
+  phase sum over the whole sphere. Directions below the geometric horizon
+  have zero incident radiance. The table supplies diffuse atmospheric
+  radiance, excluding the solar disk and celestial background. The probe
+  holds this incident field constant inside the cloud and applies no
+  attenuation on incoming sky paths. It applies the same view-ray
+  extinction as the Sun source. The binary64 reference integrates the
+  clear atmosphere along these incident rays. The viewport test captures
+  clear air, pure absorption, Sun only and Sun plus skylight before tone
+  mapping. At twilight the Sun is below the geometric horizon throughout
+  the slab. The tolerance on the sky contribution is one linear readback
+  code plus 6% for table interpolation and quadrature.
+
+On Apple M5 Metal, the isotropic azimuth ratio was 1.000 (reference
+1.000) and the directional green-channel ratio was 5.000 (reference
+5.091). The directional azimuths read 0.07451 and 0.37255 nits after
+subtracting the absorber. Smooth-density transmittance at the center,
+grazing, and opaque-clipped probes was 0.6092, 0.9916 and 0.8875 against
+0.6117, 0.9953 and 0.8877. The maximum transmittance error was 0.00374
+at all three step budgets and the miss reproduced the clear frame.
+The measured incident-sky increments were (0.00784, 0.01569, 0.03137)
+nits in daylight and (0.00392, 0.00392, 0.00392) at twilight. The
+respective reference increments were (0.00864, 0.01675, 0.03079) and
+(0.00500, 0.00292, 0.00352). Both cases used cloud transmittance 0.54881.
+The clear-air pixel was (0.19216, 0.21961, 0.19608) in daylight and
+(0.02745, 0.00392, 0.00000) at twilight. The twilight Sun-only and
+absorber frames agreed byte for byte.
+
+#### Exact empty-space skipping
+
+The optional traversal clips the loop to the compact profile's support or
+to the occupied part of a two-region field with an empty region. It keeps
+boundary steps and their neighbors, preserves the original sample positions
+and applies opaque-depth clipping before selecting the steps. Each skipped
+interval has zero extinction and zero source, so the omitted contribution
+is exactly zero for any finite background. Dense fields and fields without
+a conservative support bound keep the full step range. The march runs
+through the last occupied step, even behind dense foreground extinction.
+
+The sparse fixture has 100 occupied metres at the rear of an 800 m box.
+On its central ray behind both regions the skip executes 5 of 32 loop
+iterations. Both paths execute 32 for the dense fixture. The native regression
+tests both fields with opaque depth inside the rear region and behind it.
+It includes a backdrop above one nit and a bright rear source behind
+dense extinction. It compares the entire image at an exposure of 1/16
+with Reinhard and sRGB, checks that the comparison stays below clipping,
+and decodes the output for the scene-linear error check. The analytic
+error bound is zero. The observed maximum error after decoding the
+quantized readback was zero.
+
+The opt-in Catch2 benchmark `Measure cloud traversal*` uses the same
+cooked graph with a 1920 × 1080 backdrop on Apple M5 Metal. Each case
+warms the shadow atlas and sky tables before timing the published view.
+Cases alternate order and report the median of seven device-clock
+samples for the whole frame and `Deferred/Lighting` pass.
+
+| Case | Resolve GPU time (ms) | Frame GPU time (ms) |
+| --- | ---: | ---: |
+| Clear | 11.82 | 11.87 |
+| Sparse, full (32 steps) | 25.75 | 25.86 |
+| Sparse, skip (5 steps on center ray) | 22.81 | 22.88 |
+| Dense, full (32 steps) | 35.80 | 35.86 |
+| Dense, skip requested (32 steps) | 36.23 | 36.28 |
+| Smooth density, 8 steps | 23.47 | 23.54 |
+| Smooth density, 32 steps | 34.20 | 34.27 |
+| Smooth density, 64 steps | 45.89 | 46.01 |
+| Day, Sun only | 33.95 | 34.01 |
+| Day, Sun and sky | 41.56 | 41.62 |
+| Twilight, Sun only | 21.25 | 21.32 |
+| Twilight, Sun and sky | 25.42 | 25.48 |
+
+Sparse skipping saves about 3 ms per frame in this fixture. The dense
+test shows no speedup. The optimization stays opt-in and the authored
+World profile keeps its full march.
+
+### Weather-driven cloud layer
+
+A World climate's cloud channels drive the controlled layer above
+([#1706](https://github.com/The-Ludus-Project/Ludus/issues/1706), first
+slice). Climate authoring is in
+[Author a World climate](../modules/gameplay/weather.md#author-a-world-climate).
+
+- **From weather to a deck.** Every consumer samples the climate at one point:
+  the World origin, or the domain's centre when the domain does not contain
+  the origin (`GetCloudDeckSamplePosition`). `ResolveCloudDeck`
+  (`ludus/gameplay/weather/cloud_deck.h`) turns the sample into a deck. The
+  climate's temperature and humidity describe the air at the World origin.
+  The base lies at the lifting condensation level, 125 m per kelvin of
+  dew-point depression above the origin, with the Magnus dew point. It is
+  clamped to [0, 8 km], so saturated air puts the base at the origin's height.
+  Thickness grows linearly with cloud type, from 800 m for stratiform to 2400 m
+  for cumuliform. Coverage, type and the density multiplier pass through. The
+  base is measured above the Atmosphere anchor's tangent plane, so a World whose
+  Atmosphere anchor is sea level 2.75 km below the origin gets its cloud base
+  2.75 km higher. Mark G. Lawrence's
+  [relative humidity and dew point conversion](https://doi.org/10.1175/BAMS-86-2-225)
+  supplies the dew point and the 125 m/K rule.
+- **Layer.** With a climate, the Editor's World extraction replaces the
+  Atmosphere's manual cloud fields. The layer is 1000 km square, the largest
+  admitted for a weather layer (`CloudLayerWeather::MAX_LAYER_SIZE_METRES`),
+  with a 30 km edge fade, centred on the Atmosphere anchor. It uses
+  the default extinction, albedo and phase, with `CloudLayerWeather` enabled.
+  A weather layer follows the planet: its base and top are altitudes
+  `y + (x² + z²)/(2R)` above the anchor's level surface, with `R` the ground
+  radius. A deck 4 km up is visible about 400 km away from a 3 km summit, but a
+  flat slab, limited to 200 km, would end several degrees above the horizon,
+  leaving a band of clear sky under an overcast. The paraboloid stays within
+  5 cm of the sphere 100 km out and about 30 m 500 km out, and the view and Sun paths solve its
+  faces as quadratics in the cancellation-free form, which stays accurate in
+  float32. Where a ray from above dips through the base and out again, the
+  march keeps the first piece. The viewport shows the
+  authored weather at Play's first tick. Play advances the mounted climate on
+  its fixed ticks and resolves the deck again every tick.
+- **Coverage map.** `CloudLayerWeather` multiplies the layer's extinction at
+  a point by a deterministic factor. Its lattice coordinates are the point's
+  layer-frame X and Z divided by the feature size (default 6 km), minus the
+  displacement in cells. Lattice values are Chris Wellons' lowbias32 hash of
+  the wrapped cell and octave, using its top 24 bits. Three octaves of
+  quintic-faded value noise add with frequencies 1, 2, 4 and weights 1, ½,
+  ¼, each periodic every 64 · 2^k cells. A logistic remap with scale 0.092
+  makes the normalized sum `n` close to uniform, `u = 1 / (1 + e^((0.5 − n)/0.092))`,
+  with a CDF error of at most 0.02. The coverage density is
+  `w = clamp((u − (1 − c(1 + e))) / e, 0, 1)` with transition width
+  `e = 0.15`. Zero coverage is omitted at packing and draws the clear sky
+  exactly. Full coverage gives `w = 1` everywhere. The half-density contour
+  encloses about `c` of the area, within `e/2`.
+- **Cloud type.** A column of density `w` reaches the height fraction
+  `H = lerp(1, w, type)` of the slab. Density thins out over 10% of the
+  thickness above it, so the factor is `w · clamp((H − h)/0.1 + 1, 0, 1)`
+  for the height fraction `h`. Stratiform cloud fills the slab wherever it
+  has coverage. Cumuliform cloud keeps thin columns low and lets dense ones
+  reach the top. Full coverage is exactly the homogeneous layer for any type.
+- **Wind.** Play integrates the cloud wind in binary64, projected onto the
+  layer's X and Z axes. Each fixed tick uses the wind of the tick it leaves,
+  so changing or reversing wind moves the map without a jump. The renderer
+  reduces the displacement modulo the map's 64-cell period in binary64
+  before converting it to float32 cells, so long sessions keep full
+  precision. The Editor shows displacement zero.
+- **Transport.** The view march is the homogeneous one with the factor
+  applied to extinction and scattering, including the two-stream field.
+  Sunlight toward each step takes the mean factor of three midpoint samples
+  along the path toward the Sun. It is exact for a field that is constant
+  along that path, such as a stratiform column under a zenith Sun. Each view
+  ray places its samples at one hashed position within its 32 steps instead of
+  their midpoints. The position is lowbias32 of the direction's bits, so a
+  frame is deterministic. On long grazing paths the uniform steps otherwise
+  cut the map into contour bands; the hash turns them into fine grain.
+- **Limits.** One sample of the weather drives the whole layer, so regional
+  weather does not yet vary across the sky. There are no Perlin–Worley shapes
+  or erosion detail. The Editor
+  viewport does not follow the Environment tab's preview time, and the
+  weather and displacement are not saved with Play's state. The shared wind
+  provider ([#1705](https://github.com/The-Ludus-Project/Ludus/issues/1705))
+  will replace the climate's cloud wind as the advection input. The
+  remaining #1706 acceptance owns the WebGPU profile, fallbacks and cost
+  qualification.
+
+The weather tests are `[cloud-layer]` renderer tests and the `[clouds]`
+weather and player tests. A layer with no coverage must match the clear frame
+byte for byte. A layer with full coverage must match the homogeneous layer for
+three cloud types at an arbitrary displacement within one readback code per
+pixel, which covers the hashed sample positions and the curvature. With a
+zenith Sun and a nadir view from above the layer, which keeps the saturated
+solar disk out of the probed pixel, partial stratiform coverage must match a homogeneous layer whose density comes
+from an independent binary64 evaluation of the map, within one readback code. A
+map carried by the wind must match a still map seen from a camera moved the
+opposite way. A whole period of travel must draw the same frame. The player
+tests check the schedule, a wind reversal returning the map to zero and
+whole-tick accumulation.
+
+### Cloud shadows on the direct Sun
+
+The cloud layer attenuates the Atmosphere's linked Sun on lit surfaces
+([#1708](https://github.com/The-Ludus-Project/Ludus/issues/1708), first
+slice). This slice uses the design's non-temporal comparison path: it marches
+the light ray at every lit pixel instead of resolving a transmittance map.
+
+- **Where it applies.** `EvaluateAtmosphereSun` gives the matched direct Sun's
+  illuminance at a receiver. It is the only place the clustered deferred
+  resolve, its skin resolve and the LUSL lit recipes take the Sun's colour. It
+  multiplies three visibility terms once each: the solar illuminance, the air's
+  transmittance table toward the Sun, and the cloud layer's transmittance.
+  Geometric shadowing stays with the light's shadow map. Unlinked directional
+  lights, local lights, the sky's diffuse light and the specular environment
+  are unchanged. The solar disk still follows the view ray. The World viewport
+  and the SDK player draw the same graph, so both show the shadow.
+- **Transmittance.** The receiver's world position moves into the layer frame,
+  anchored at the view's camera like the drawn layer. The ray toward the Sun is
+  clipped to the layer exactly as a view ray is: the footprint box and the flat
+  or curved faces. The optical depth uses the drawn layer's density rule: the
+  extinction at the ray's entry, split at a test field's plane, times the
+  mean of the selected density profile and the edge fade at the crossed
+  part's midpoint. Inside the cloud the Sun term uses three midpoint
+  samples for the weather map or the compact profile. A receiver's light ray
+  can cross the whole layer, often a kilometre or more slanted, where the
+  weather map's finest octave changes several times. It takes 16 midpoint
+  samples of either profile.
+- **Declared receivers, update and fallback.** Any receiver altitude works:
+  below, inside or above the layer, or beside the footprint, where the light
+  ray misses the layer and transmits everything. There is no map, history or
+  generation to go stale. The shadow is evaluated each frame from the frame's
+  own layer uniform, so it moves with the wind and with a new climate tick at
+  once. Without a layer (none authored, zero coverage, an orthographic or
+  orbital view) the transmittance is exactly one.
+- **Limits.** The shadow darkens only the direct Sun. Light from the cloud
+  base reaches surfaces through the environment
+  ([Light under clouds](#light-under-clouds)). The cost is per lit pixel. On Apple M5 at 1920 × 1080, a weather layer
+  over a sunlit ground that fills the view added about 5 ms of GPU frame time
+  (10.0 → 14.8 ms and 10.2 → 15.3 ms in two in-process A/B runs of the
+  `cloud_shadow_ground` benchmark). Halving the samples to 8 saved under 1 ms,
+  so most of the cost does not scale with the map samples. A bounded
+  light-space transmittance map, sampled once per pixel, is the next step
+  before this profile ships to lower-end targets. It needs no new memory
+  until then.
+
+The `[cloud-shadow]` renderer test lights a grey receiver below the layer with
+a linked red Sun and an unlinked green control light from the same direction.
+The receiver's red radiance minus its sky-only radiance must equal the clear
+Sun's direct term times an independent binary64 transmittance, within 1.5
+readback codes plus a stated fraction of the direct term. The cases are:
+
+- an empty layer, which must reproduce the clear frame byte for byte;
+- a thick homogeneous layer under a 30° Sun, `e^−2`;
+- a 6° Sun through 5 km of thinner cloud, `e^−1`;
+- a receiver whose light ray leaves through the footprint's side halfway up;
+- two wind displacements of a stratiform weather map, against a 1024-step
+  march of the map along the light ray.
+
+The green control must not change. Moving the camera along its view
+re-anchors the layer frame without moving the shadow. The cloud also changes
+the receiver's sky light, so each case draws its sky-only frame under the same
+layer, and the tolerance is two readback codes.
+
+### Light under clouds
+
+Once the cloud blocks the direct Sun, the clear sky's diffuse light would leave
+an overcast scene dark blue instead of soft grey. The environment that lights
+surfaces therefore sees the cloud too
+([#2726](https://github.com/The-Ludus-Project/Ludus/issues/2726)). This is the
+design's low-frequency update from the same sky and cloud radiance, and it
+declares the first profile's approximation for clear-air incident scattering
+under clouds.
+
+- **One place.** `SampleAtmosphereEnvironment` returns the environment's
+  radiance from a direction. The cosine quadrature of diffuse sky light, the
+  reduced-resolution sky visibility pass and the specular reflection lobe all
+  read it, so they stay consistent. The sky draw and aerial perspective keep
+  their own per-pixel cloud composition and do not read it, so nothing counts
+  the cloud twice. Without a layer the function returns the sky-view table
+  unchanged.
+- **Model.** The environment is seen from the view's camera, like the sky-view
+  table. Environment light is low frequency, so the layer counts at its mean
+  cover `c`: one for a homogeneous layer, the weather coverage otherwise. It
+  does not use the map at each point. A direction with cosine `u` to the
+  layer's up crosses `L = span / |u|`, where `span` is the layer's height range
+  on that side of the camera. The footprint's edges and the curvature are
+  ignored: they only change near-horizon paths, which cross opaque cloud
+  either way. The clear sky shows through the
+  fraction `T = 1 − c(1 − e^(−σL))`. The rest shows the deck's radiance from
+  the same conservative two-stream solution as the cloud's multiply scattered
+  light, with `k = 1 − g`, `τ = σ · thickness`, `μ0` the Sun's cosine to the
+  layer's up and `N = μ0 / (1 + kτ)`. Looking up, the base sends the light the
+  deck transmitted diffusely, `(N − μ0 e^(−τ/μ0)) / π`. Looking down, the top
+  sends the light it reflected, `N k τ / π`. Both scale with the solar
+  illuminance through the air down to the layer's middle height. The direction
+  composes as `T · sky + (1 − T) · L_cloud`.
+- **Cost.** `PrepareAtmosphereEnvironment` evaluates once per pixel what every
+  direction shares: the layer's uniform, the solar illuminance at the layer
+  (one transmittance-table sample) and both deck radiances. Each environment
+  direction then costs a division and an exponential. On Apple M5 at
+  1920 × 1080, the `cloud_shadow_ground` A/B under a host load near 30 measured
+  the cloud shadow and environment together at +6.6 and +6.9 ms. With the
+  environment term disabled it measured +7.4 and +8.8 ms, so the environment
+  adds no measurable time. A first version that clipped each direction to the
+  curved layer and sampled the table per direction added about 8 ms.
+- **Limits.** Partial cover mixes clear sky and cloud in proportion; it does
+  not place the gaps the map draws. The air's own haze is shaded separately
+  ([Haze under clouds](#haze-under-clouds)). Inside the layer the base or top radiance
+  stands in for the cloud's own field. Skylight onto the deck, the ground's
+  reflection and a sunlit deck's change under the planet's shadow are not
+  modelled. The ground half of the environment still comes from the clear
+  sky's table.
+
+The `[cloud-environment]` renderer test looks straight down at a grey,
+upward-facing receiver with no direct light, so the frame is the
+environment's horizontal irradiance times one scale for every channel. The
+clear frame's blue channel calibrates that scale against an independent
+binary64 hemisphere quadrature. The quadrature uses 256 × 64 directions of
+equal projected solid angle, the CPU sky tables, the exact ray clip of the
+flat slab or curved shell (so it also bounds the span-over-cosine
+approximation), and the Sun's air transmittance by quadrature. With
+a thick homogeneous deck and with half weather coverage, every channel must
+match within 1.5 readback codes plus 2%. An empty layer must reproduce the
+clear frame byte for byte. On Apple M5 Metal the largest difference was 0.53
+codes.
+
+### Haze under clouds
+
+The clear air between the camera and distant ground, and the sky's own
+haze, scattered full sunlight under an overcast. Far mountains stayed blue
+and the horizon stayed bright. A weather layer now shades the air's
+in-scattering with the same inputs the environment light uses
+([#2738](https://github.com/The-Ludus-Project/Ludus/issues/2738)).
+
+- **Model.** `IntegrateShadedAtmosphere` is the transport library's air
+  integration with an `AtmosphereCloudShade`: a horizontally homogeneous deck
+  at its mean cover `c`, from `PrepareAtmosphereCloudShade`. At an air step of
+  altitude `a` and solar cosine `μ`, the deck's span above the step is
+  `clamp(top − max(a, base), 0, thickness)`. The step's single- and
+  multiple-scattered sunlight keeps the share
+  `S = 1 − c(1 − e^(−σ · span / μ))`. Below the base the air also scatters the
+  base's two-stream radiance from the upper hemisphere,
+  `σs · c · L_base / 2` (half the sphere of an isotropic source), lit by the
+  Sun through the air down to the layer's middle height. `IntegrateAtmosphere`
+  is the same integration without a shade, so other callers are unchanged.
+- **Where it applies.** The aerial perspective in front of surfaces in the
+  deferred and skin resolves, the sky-view table, and the sky draw's air
+  segment in front of the cloud all use it. The sky's composition
+  `L_air + T_air · L_cloud + T_cloud · (C − L_air)` therefore subtracts air
+  shaded the same way. The model depends only on altitude and the Sun, like
+  the sky-view table's parametrization. The cached table's key holds the
+  shade's inputs: whether a weather layer is drawn, its extinction, base and
+  top, phase asymmetry and coverage threshold, and the Sun's cosine to the
+  layer's up. A coverage change redraws it; wind displacement does not.
+- **Scope.** Only a weather layer, the World's clouds, shades the air. The
+  homogeneous validation slab leaves it clear, so the analytic transport tests
+  of [Controlled cloud layer](#controlled-cloud-layer) keep their clear-air
+  reference. The multiple-scattering table, orbital views and every frame
+  without a weather layer are byte-identical.
+- **Cost.** Each air step adds one exponential, and the sky-view table is
+  redrawn only when the shade's inputs change. The 1080p `cloud_shadow_ground`
+  A/B with shadow, environment and haze together measured +7.1 and +7.4 ms
+  under a host load near 17. Without the haze it measured +6.6 and +6.9 ms
+  under a load near 30, so the haze adds at most about half a millisecond.
+- **Limits.** The shade ignores the map's gaps and the footprint, so there are
+  no light shafts, and air outside a small footprint is shaded as if under the
+  deck. Air above the deck takes no light reflected from its top. The planet's
+  shadow on the deck is the transmittance table's.
+
+The `[cloud-haze]` renderer test places the camera inside a thick deck's height
+range, outside its footprint, looking away from it. It looks at a black metal
+surface 20 km away, which reflects nothing, and at the sky just above it.
+Nearly all the air either view reaches lies below the deck's top, where its
+span is opaque toward the Sun, and above its base. So the haze and the sky
+must be the clear frame times `1 − c`, within 1.5 readback codes plus 3%, at
+two coverages; the largest difference was 0.75 codes. The second coverage
+also proves the table's key redraws it. The validation slab must leave the
+frame byte-identical, and a wind displacement must not change it. Below a
+1 km deck the haze and sky must exceed the shaded share
+`S · clear` by more than the readback rounding: the base's light measured 20
+to 30 codes.
 
 ### Auroral curtains
 

@@ -1,0 +1,5 @@
+#pragma once
+
+inline constexpr char TRAVERSAL_SOURCE[] = R"LudusMetal(
+@traversal_source@
+)LudusMetal";

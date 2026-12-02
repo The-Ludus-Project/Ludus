@@ -2,8 +2,8 @@
 
 N0 and N1 provide the portable protocol core. N2 adds a build-tree session
 and an opt-in native transport qualification. N3 adds portable replication and
-headless multi-client qualification. Prediction and browser transport interop
-have separate acceptance gates.
+headless multi-client qualification. N4 adds bounded latency compensation to the
+installed replication target. Browser transport interop has a separate acceptance gate.
 
 ## Goals and initial design
 
@@ -275,24 +275,122 @@ counts and local timing observations. The installed SDK consumer checks
 overlap, partial exit, reentry and slot reuse through the public codec
 and replication APIs.
 
-### Prediction and interpolation (planned)
+### N4 prediction, interpolation and rewind
 
-Clients send intent and tick IDs, never authoritative transforms, damage or money.
-Predict only explicitly registered local simulation. Keep bounded input/state
-history; the server acknowledges the last processed input tick in snapshots.
-Reconcile to that state, replay remaining commands, and smooth presentation
-separately. Gameplay events carry idempotent IDs to suppress effects during replay.
-Full rollback is an opt-in mode for deterministic games; the engine does not
-promise deterministic third-party physics across CPU/toolchain/browser targets.
+Include `ludus/network/replication/latency.hpp` and link
+`Ludus::NetworkReplication`. The game drives these allocation-free instances
+on its existing tick owner. Each predictor simulates one explicitly registered
+state. Each history tracks one replication slot.
 
-Remote objects use timestamped snapshot interpolation with a measured jitter
-buffer and bounded extrapolation. Teleports/ownership changes reset interpolation.
-[Fiedler's interpolation](https://www.gafferongames.com/post/snapshot_interpolation/)
-and [state synchronization](https://www.gafferongames.com/post/state_synchronization/)
-provide useful distinct tradeoffs; select per game instead of combining modes
-implicitly. Server rewind for hits is bounded by server
-history and authoritative eligibility; client timestamps never choose unlimited
-rewind or advance simulation time.
+1. Start an `InputPrediction` from an authoritative checkpoint with
+   `Reset(tick, state)`. Pass a deterministic game transition that maps a
+   previous quantized state and packed input to the state after one tick. Send
+   tick-tagged intent through the game's Input schema and use `Predict` on each
+   consecutive local simulation tick. Server admission validates the peer,
+   input, tick window, deduplication and rate budget before deciding what input
+   to apply. Snapshots, damage and other authoritative game outcomes originate
+   at the server.
+2. Publish the state after the last decided input tick to the owning client.
+   A tick is decided even when the server substituted a command for missing
+   input. Use an accepted replication sample's tick when it is also the input
+   acknowledgement, or carry an explicit acknowledgement in the game's schema
+   when it differs. Acknowledgement must progress even during stationary
+   gameplay. Call `Reconcile` with the matching state and input tick from the
+   authenticated server. It rejects duplicate or older acknowledgements,
+   publishes the checkpoint and resimulates up to 32 later inputs. The game
+   consumes predicted state separately from replication state and owns any
+   presentation smoothing. The transition emits no external effects during
+   either prediction or replay. Use authoritative event IDs for gameplay effects.
+3. When a needed input has aged out, `Reconcile` reports `HistoryExpired`
+   and exposes the checkpoint immediately. The client keeps sending its actual
+   inputs and presents subsequent authoritative states. Local prediction resumes
+   at the next consecutive tick once authority reaches the last predicted tick.
+   Reset on a new session or ownership change and before tick wrap.
+
+For remote objects, feed accepted `ReplicationClient::Read` samples into a
+`ReplicationHistory` at the simulation/application boundary. `ReadPresentation`
+returns two samples and a fraction in server tick units. The game blends
+continuous fields in their decoded units and chooses how to display discrete
+fields. It drives the requested playout time from its presentation clock and
+jitter budget. Before the oldest available sample it holds that sample. On an
+underflow it holds the newest with zero extrapolation. Track both the resulting
+displayed age and underflow count when selecting a delay. The history keeps up
+to 32 samples and drops old state on a new object generation or relevance view.
+Clear it on disappearance, ownership change, teleport or Session reset.
+
+For a server rewind query, record accepted world state after each server tick
+in a separate `ReplicationHistory`. Use a nonzero view marker for the
+server-owned lifetime, such as the spawn tick. The game authorizes the
+authenticated request against its own peer, action and target rules. Give
+`ReadRewind` that eligibility verdict, the current server tick, the requested
+tick and the game's allowed age. The engine also caps age at 31 simulation
+ticks. The query returns an exact sample of the current lifetime if retained.
+The server uses historical geometry and any additional game-specific
+eligibility checks to resolve the action against that state and commits the
+outcome at the current authoritative tick. The lookup leaves the live world and
+all simulation clocks untouched. Full-world rollback and deterministic
+third-party physics across targets require their own game qualification.
+
+#### N4 replay qualification
+
+Run the headless driver with `--success` to print the per-event trace and the
+summary metrics. The CTest entry also covers N3 replication and is part of the
+quick integration suite.
+
+```sh
+cmake --build <build-directory> --target ludus_network_replication_tests
+<build-directory>/modules/network/replication/ludus_network_replication_tests '[latency]' --success
+```
+
+The 96-tick owner route includes a hold, sudden stop, restart and direct
+reversal. The two policies share every packet, server input decision and
+history cap. The candidate uses the last acknowledged intent on the first
+tick of a locally observed input change. The comparison adapts the baseline
+method from Diler, Dalil and Mota's [Hybrid Prediction for Games’ Rollback Netcode](https://doi.org/10.1145/3532719.3543199).
+The experiment uses a bounded game policy without a trained model. Both
+predicted states must match the final acknowledged authority. The separate
+history-exhaustion test checks the exact replay limit, snap, suspension and
+resumption. The input error sums the difference between predicted and accepted
+intent. Correction is the change in exposed position at the same tick, and
+duration counts consecutive ticks with a correction.
+
+| Owner input policy | Input error | Total / peak correction (position units) | Longest correction run (ticks) | Resimulated ticks | Local CPU p95 (ns) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hold last locally observed intent | 1 | 1 / 1 | 1 | 43 | 84 |
+| Confirm each input change for one tick | 5 | 5 / 2 | 1 | 43 | 83 |
+
+CPU observations come from one ARM64 macOS Clang 23 Development run and time
+one input selection, reconciliation and prediction per simulation tick. Keep hold-last for this
+workload because the candidate adds input error and correction. Prediction
+policy belongs to the game.
+
+The 64-tick remote route solves a one-axis elastic rebound against a static
+plane, then stops and reverses before settling. The headless Session harness
+records server tick, packet dequeue, state application and presented frame on
+one logical clock. A no-loss client deliberately receives an old snapshot after
+a newer one. The other client uses asymmetric loss and jitter. A reduced-jitter
+run repeats the same drops, and two frame phases replay the same accepted
+applications. At matched authoritative ticks the hashes of accepted states must
+match the server. The fixed nine-tick playout delay is qualified against at most
+ten ticks of displayed age, four underflows and one position unit of
+displayed-tick error and cross-client disagreement on this fixture. This applies
+Anthony Steed's [playout discussion](https://history.siggraph.org/wp-content/uploads/2025/07/2011-SA_Courses_Steed_Introduction-to-Networked-Graphics.pdf#page=101)
+and the separate position and timing measurements in Friston et al.,
+[Quality of Service Impact on Edge Physics Simulations for VR](https://researchonline.ljmu.ac.uk/id/eprint/24555/).
+The native SDK consumer replays the same route, seed and late-snapshot control
+through the installed API.
+
+| Remote case | Peak disagreement (position units) | Displayed age (ticks) | Underflows | Peak error at displayed / current tick (position units) | Peak correction (position units) | Visible settling (ticks) | Application to frame (ticks) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| No loss, stale control | 0 | 9 | 0 | 0 / 9 | 0 | 9.25 | 0.25 |
+| Asymmetric loss and jitter | 0.75 | 9 | 0 | 0.75 / 9 | 0 | 9.25 | 0.25 |
+| Same arrivals, earlier frame phase | 0.75 | 9 | 0 | 0.75 / 9 | 0 | 9.75 | 0.75 |
+| Same drops, reduced jitter | 0 | 9 | 0 | 0 / 9 | 0 | 9.25 | 0.25 |
+
+Correction compares presentation immediately before and after applying newly
+available states at the same requested tick. The server-now error includes the
+deliberate delay. Fixed playout meets this fixture's age and underflow budgets,
+so an adaptive delay trial is conditional on a workload missing its budget.
 
 ## Session lifecycle and admission
 
@@ -405,7 +503,7 @@ move this storage behind explicit allocator-backed session ownership.
 | N1 | Portable codec/window/queue/fault simulator and SDK export | Native, sanitizers, static analysis, SDK and web core builds | Implemented; validation reported in PR |
 | N2 | Session + pinned native transport spike | Two real endpoints, authenticated admission, reconnect, loss/backpressure | Opt-in qualification |
 | N3 | Explicit schemas + spawn/despawn + relevance + keyframes | Multi-client headless demo, object generation and baseline tests | Implemented with validation recorded in the PR |
-| N4 | Input prediction/reconciliation + interpolation + bounded rewind | Loss/jitter journeys with bounded history and correction measurements | Planned |
+| N4 | Input prediction/reconciliation + interpolation + bounded rewind | Loss/jitter journeys with bounded history and correction measurements | Implemented |
 | N5 | Browser transport/server interop + inspector/load tooling | Browser/native interop and defined 16/128-peer performance gates | Planned |
 
 Each slice is separately reviewable. N1 deliberately does not advertise sockets,

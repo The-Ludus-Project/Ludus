@@ -32,7 +32,11 @@ MAX_BYTES = 16 * 1024 ** 3
 MAX_PATH_COMPONENTS = 64
 COPY_BYTES = 1024 * 1024
 LAUNCH_TIMEOUT_SECONDS = 600
-NATIVE_FORMATS = {("Metal", "Metal"): ".gputrace", ("Vulkan", "RenderDoc"): ".renderdoc"}
+NATIVE_FORMATS = {
+    ("Metal", "Metal"): ".gputrace",
+    ("Vulkan", "RenderDoc"): ".renderdoc",
+    ("Direct3D12", "RenderDoc"): ".renderdoc",
+}
 FILE_KINDS = {"artifact", "debug", "source", "world", "graph", "resource", "output", "recipe", "diagnostic"}
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -88,8 +92,8 @@ def relative_path(value):
 def read_native_manifest(path):
     data, manifest = load_document(path)
     require(manifest.get("format") == "ludus-graphics-capture" and
-            type(manifest.get("version")) is int and manifest["version"] in (1, 2, 3),
-            "Schema", "Expected a Ludus native capture manifest (version 1, 2 or 3).")
+            type(manifest.get("version")) is int and manifest["version"] in (1, 2, 3, 4),
+            "Schema", "Expected a Ludus native capture manifest (version 1, 2, 3 or 4).")
     for field in ("session", "request", "capturedFrame"):
         require(type(manifest.get(field)) is int and manifest[field] > 0, "Schema",
                 f"The native manifest has no valid {field}.")

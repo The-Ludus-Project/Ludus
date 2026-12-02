@@ -44,22 +44,17 @@ struct TransferDevice final
     }
     void SetOffscreenTarget()
     {
-        rhi::FrameTarget target{ .Width = WIDTH, .Height = HEIGHT, .ShouldPresentToSurface = false };
+        const rhi::FrameTarget target{ .Width = WIDTH, .Height = HEIGHT, .ShouldPresentToSurface = false };
         const rhi::DeviceStatus status = rhi::SetFrameTarget(Device, Surface, target);
-#if defined(_WIN32)
-        REQUIRE(status == rhi::DeviceStatus::Ready);
-#else
+#if defined(LUDUS_TEST_METAL)
         if (status == rhi::DeviceStatus::Unsupported)
         {
-            // These backends retain their existing headless-frame contract.
-            target.ShouldPresentToSurface = true;
-            REQUIRE(rhi::SetFrameTarget(Device, Surface, target) == rhi::DeviceStatus::Ready);
-        }
-        else
-        {
-            REQUIRE(status == rhi::DeviceStatus::Ready);
+            REQUIRE(rhi::SetFrameTarget(Device, Surface, { .Width = WIDTH, .Height = HEIGHT }) ==
+                    rhi::DeviceStatus::Ready);
+            return;
         }
 #endif
+        REQUIRE(status == rhi::DeviceStatus::Ready);
     }
     ~TransferDevice()
     {

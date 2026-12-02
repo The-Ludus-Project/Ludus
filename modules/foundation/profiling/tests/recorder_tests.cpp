@@ -320,7 +320,7 @@ TEST_CASE("concurrent chunk acquisition and recycling keeps every event accounte
     recorder.EndCapture();
     DrainInto(drained);
 
-    const ludus::foundation::profiling::internal::TraceHealth health = recorder.Health();
+    const ludus::foundation::profiling::TraceHealth health = recorder.Health();
     CHECK(drained.Events == accepted.load());
     CHECK(health.EventsRecorded == accepted.load());
     CHECK(health.EventsRecorded + health.EventsDropped == THREAD_COUNT * EVENTS_PER_THREAD);

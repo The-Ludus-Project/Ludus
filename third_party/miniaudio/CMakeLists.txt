@@ -51,6 +51,10 @@ set_target_properties(ludus_miniaudio PROPERTIES
 
 # Third-party C: do not inherit the project's C++ warning/exception interface.
 # Keep its own warnings quiet so a dependency does not fail warnings-as-errors.
+if(LUDUS_BUILD_WEB_AUDIO)
+    target_compile_options(ludus_miniaudio PRIVATE -fstack-usage)
+endif()
+
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(ludus_miniaudio PRIVATE -w)
 endif()

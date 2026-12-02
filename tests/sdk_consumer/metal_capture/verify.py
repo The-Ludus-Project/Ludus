@@ -81,8 +81,8 @@ def load_manifest(manifest_path):
 def check_capture(destination, manifest_path, expected_text):
     manifest = load_manifest(manifest_path)
     require(manifest.get("format") == "ludus-graphics-capture", f"{manifest_path.name}: unexpected format")
-    require(manifest.get("version") in (2, 3), f"{manifest_path.name}: expected manifest version 2 or 3")
-    if manifest["version"] == 3:
+    require(manifest.get("version") in (2, 3, 4), f"{manifest_path.name}: expected manifest version 2, 3 or 4")
+    if manifest["version"] >= 3:
         # G4: the fixture names itself as a standalone producer.
         require(
             manifest.get("targetRole") == "Standalone" and manifest.get("targetName") == "metal_capture fixture",

@@ -205,7 +205,10 @@ before downloading or creating directories.
 
 Both archive and executable SHA-256 values are pinned in the shared installer.
 Downloads and extracted executable bytes are bounded to 128 MiB; redirects must
-remain HTTPS. Only `butler` is installed, with owner-only executable permissions.
+remain HTTPS. A transient download failure (a connection error or timeout, a
+truncated body, or HTTP 408, 429, 500, 502, 503 or 504) is repeated twice, after
+2 s and 5 s, before the command reports `MissingTools`. Other HTTP errors and
+digest mismatches fail at once. Only `butler` is installed, with owner-only executable permissions.
 Optional 7-zip libraries are excluded, following the
 [upstream installation manual](https://itch.io/docs/butler/installing.html).
 
@@ -416,3 +419,48 @@ LLVM contributors, [MSF](https://llvm.org/docs/PDB/MsfFile.html) and
 [Qt for Windows deployment](https://doc.qt.io/qt-6/windows-deployment.html).
 Their loader, identity and deployment contracts inform these checks; no
 third-party parser or deployment implementation is copied into the packager.
+
+### Qualify delivery of an imported glTF scene
+
+The native macOS qualification uses the CC0 glTF maps fixture. The independent
+CMake consumer cooks it with the installed SceneCook API in two clean project
+roots. It compares the published catalog identities and the cooked scene,
+geometry, material and texture files by path, size and SHA-256. The app links
+the runtime SDK, loads the admitted scene, and reads back the Metal forward-lit
+render. Run this check with the installed Release SDK and pinned host tools.
+
+```bash
+out/host-tools/venv/bin/python -O tests/sdk_consumer/cooked_gltf/verify.py standalone \
+  --sdk "$PWD/out/install/macos-clang-release" --tools "$PWD"
+```
+
+The Cocoa Editor journey creates a native game and configures its executable
+and `--level sign.world.json` Run Arguments. It imports the same source into
+World, changes X in Properties, saves, and uses **Play saved World** in a
+separate process. Its build-side adapter projects the saved static instance and
+publishes the scene through the existing SceneCook catalog. The package maps the
+saved scene ID to the assembled bundle and its exact runtime dependencies. The
+offline import provenance stays with the project. The game renders the cooked
+geometry and material. The test reads the placement
+as binary32 at the field, save/reopen and game boundaries. It also records
+compact display and persisted JSON for repeated edits in English and German
+locales. The decimal input grammar uses a dot in both locales.
+
+```bash
+QT_QPA_PLATFORM=cocoa \
+LUDUS_SETUP_TEST_SDK="$PWD/out/install/macos-clang-development" \
+LUDUS_RELEASE_TEST_SDK="$PWD/out/install/macos-clang-release" \
+out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.macos-gltf-delivery]'
+```
+
+The journey uses the Editor's macOS Release action and launches the moved
+extraction with access to the SDK, Editor, source and project cache denied. It
+checks the app's GPU readback and records the exact archive SHA-256, source
+digest, SDK identity, runtime artifact paths and matching notice paths. Removing
+the indirect emission map in a disposable copy must identify both the missing
+texture and its referring material. A build after changing the raw emissive
+image still renders the approved red revision. After explicit reimport, the new
+package renders green and the prior archive still renders red. The reimport takes
+place in a second World that shares the project catalog. The release World retains
+its single authored instance and resolves the updated material and texture under
+their original IDs.

@@ -6,9 +6,9 @@ workspace and bounded Qt/Wasm document preview remain the implemented baseline.
 The native macOS/Windows editor, Qt-free document core, scene viewport and
 contracts below require implementation and acceptance. The
 [initial S2 slice](../development/editor-workspace.md#initial-s2-document-interactions)
-implements a Qt-free bounded history primitive and adapts the current Qt project
-settings form; descriptor validation and persistence have not yet moved into
-the portable core. This does not complete milestone M1.
+includes Qt-free bounded history, descriptor validation and a save decision shared
+by Project Settings and World. The Qt adapter owns canonical serialization,
+cooperative locking and atomic file replacement. M1 platform qualification remains open.
 
 ## Decision and priorities
 
@@ -887,11 +887,12 @@ endpoint reports Unavailable.
   message with the reason (WrongUser, BadToken, IncompatibleVersion,
   MalformedHello or HandshakeTimeout) and is disconnected. The endpoint keeps
   listening for the real window and counts each refusal.
-- **Protocol.** The protocol is version 5 on Unix and version 6 on Windows.
+- **Protocol.** The protocol is version 6 on Unix and version 7 on Windows.
   Windows version 4 added NT handle values and a duplication acknowledgment.
   Version 1 had no hosted surface, version 2 no consumer adapter in the Welcome,
-  version 3 (4 on Windows) no [hosted recording](#hosted-recording) and version
-  4 (5 on Windows) no per-pass counter answer or whole-frame samples; either
+  version 3 (4 on Windows) no [hosted recording](#hosted-recording), version
+  4 (5 on Windows) no per-pass counter answer or whole-frame samples and version
+  5 (6 on Windows) no [hosted capture](#hosted-capture); either
   side refuses another version as IncompatibleVersion. Each message is
   a little-endian 4-byte header (`uint16` kind, `uint16` payload size) followed
   by a payload of the size specified for its message. A frame payload is at most 255 bytes, so a peer can
@@ -1310,6 +1311,89 @@ World viewport, records it, and checks that the game's per-pass counter answer
 matches the editor device's, the three viewport pass names (or whole-frame
 samples and the frame-timing-only status without counters), the game's process
 identifier and producer name, and a complete export with an acknowledged Stop.
+
+### Hosted capture
+
+A graphics-debugger capture of a game playing in the World viewport must record
+the game's own device: the editor's capture of the shared image cannot show the
+game's draws. The editor therefore asks the game to capture, over the same
+hosted-window channel. This is the hosted-producer target of the
+[graphics-debugging G4 phase](graphics-debugging.md#editor-hosted-game-and-sdk-workflow).
+
+- **Directory.** The editor names a capture root in
+  `LUDUS_HOSTED_CAPTURE_DIRECTORY` when it launches the game. The hosted window
+  reads it once at creation (`HostedCaptureChannel::GetCaptureRoot()`; empty
+  when unset or longer than 1024 bytes). The editor creates each request's
+  directory under the root and sends its random 16-byte name; the game writes
+  only there and never creates or chooses directories.
+- **Requests.** `HostedCaptureRequest` is a Query, a Capture or a Cancel. A
+  Query asks what a Capture would do now. A Capture carries a nonzero identity
+  above every capture started on the channel, a deadline of at most ten minutes
+  and the directory name; a Cancel names a started capture. Request numbers
+  increase strictly and at most four stay unanswered.
+- **Reports.** The game answers each request once with a `HostedCaptureReport`
+  naming it. A started capture then sends a progress report (request zero) on
+  each state change, the last one terminal. Reports carry the RHI's capture
+  state, error and tool (`rhi::GraphicsCaptureState`, `GraphicsCaptureError`,
+  `GraphicsCaptureTool`, converted by `rhi::GetGraphicsCapture*`), the requested
+  and captured frames of the game's device, and the producer name. The endpoint
+  admits an answer only for an outstanding request of the same kind and
+  capture, and progress only for a capture started on the channel; anything
+  else is a violation. A late report of an earlier capture keeps its identity.
+- **Frame identity.** A captured frame's report and manifest name the hosted
+  generation and Present sequence the game presented it as
+  (`hostedGeneration`, `hostedSequence`; manifest version 4), so the editor can
+  match the capture with the image it showed.
+- **Producer.** `rhi::HostedGraphicsCapture`
+  (`<ludus/graphics/rhi/hosted_capture.h>`) attaches to
+  `NativeWindowInfo::HostedCaptureOrNull`. Between frames it answers requests,
+  arms a capture with `rhi::RequestGraphicsCapture` and the target role
+  HostedProducer, the game's process identifier and producer name, and reports
+  progress after each frame. A window without an attached bridge answers a
+  Query or Capture Unattached and a Cancel UnknownCapture itself. A game whose
+  capture layer was not enabled at launch answers RestartRequired; one without
+  a capture root answers InvalidDestination.
+- **Frame ownership.** Capture reports share the recording send room and never
+  take the room the window keeps for Images and Present. Reports that do not
+  fit wait in the bridge for a later frame. Capturing never changes what the
+  game presents. Detaching, or ending the game, cancels an active capture.
+- **Delivery.** The endpoint queues up to 16 reports, four of them for answers;
+  a progress report at a full queue is dropped and counted. Queued reports
+  survive a disconnection until the endpoint stops.
+
+- **Editor.** The Play launch gives every game in the viewport the project's
+  `out/captures/` as its capture root, and Metal's capture layer
+  (`MTL_CAPTURE_ENABLED=1`) when **Enable GPU capture in Play** is on
+  (`hosted_capture_layer` in the tool request). `PlayViewportSource` is the
+  game's `HostedCaptureTarget`: it delivers reports as it pumps the endpoint
+  and ends the channel after the last one, and gives every accepted game window
+  a new capture session. `HostedCaptureClient`
+  (`apps/editor/src/hosted_capture_client.cpp`) sends a Query to each new
+  session, keeps the answer, and owns request numbers and capture identities,
+  which never repeat in an editor process. `GraphicsCaptureController` lists the
+  game as a HostedProducer target by process and session, creates the request
+  directory and turns the game's reports into its usual states and status.
+- **Replacement.** A capture belongs to the session it was sent to. When that
+  game disconnects, Play stops, or another session replaces it, the capture
+  ends with the reason (ChannelEnded or Replaced) and nothing is sent to the
+  replacement; later reports of it count as late. A game that never reports a
+  terminal state is cancelled and abandoned after its deadline plus five
+  seconds. A game whose Query answers RestartRequired for Metal turns the
+  Play option on for the next launch.
+
+`ludus_platform_hosted_tests` checks the codec, field rules per kind, a window
+without a bridge, report delivery across a disconnection, request ordering,
+late reports and forged answers. The editor's `[graphics-capture][hosted]` cases
+script the channel: capability listing, a completed capture read from the game's
+manifest, cancellation, a late report, a game replaced or gone while its capture
+is pending, and the automatic Play option. `test_editor_tool.py` checks that only
+a game in the viewport receives the capture root and that the layer flag needs a
+hosted window. On macOS the two-process
+`ludus_rhi_hosted_surface_tests` case captures the RHI test producer with
+Metal's capture layer, checks that the captured Present sequence reached the
+consumer and that the game's manifest names the HostedProducer role, its
+process identifier and the hosted frame identity, and that a Cancel after
+completion names no running capture.
 
 ### Separate window mode
 

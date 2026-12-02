@@ -205,7 +205,7 @@ def load_release(manifest_path: Path) -> dict:
     """Validate a release manifest and resolve every (locale, key) to a provider."""
     manifest = read_json(manifest_path)
     root = manifest_path.parent
-    fields(manifest, {"version", "source_locale", "profiles", "linguistic_data", "locales", "domains"}, set(),
+    fields(manifest, {"version", "source_locale", "profiles", "linguistic_data", "locales", "domains"}, {"localized_content"},
            "manifest")
     if manifest["version"] != 1 or type(manifest["version"]) is not int:
         fail("manifest: unsupported version")

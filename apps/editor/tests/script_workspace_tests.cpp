@@ -359,7 +359,9 @@ TEST_CASE("editor cooks debugs and reloads installed SDK behavior generations", 
     const auto text = ReadScript(textPath);
     WriteScript(textPath, QByteArray("--!strict\nreturn broken syntax\n"));
     controller.CookScripts();
-    REQUIRE(Await([&]() { return controller.State().Busy() == false; }) == true);
+    // The cook's result arrives before its tool process exits, and BuildReload ignores a request until it has:
+    // wait for CanBuildReload, as after the first cook, or the reload below is never queued.
+    REQUIRE(Await([&]() { return controller.State().Busy() == false && controller.CanBuildReload(); }) == true);
     REQUIRE(controller.State().Result.Kind == Outcome::Failed);
     const QList<ErrorListEntry> errors = workspace.GetCookEntries();
     REQUIRE(errors.isEmpty() == false);
@@ -373,7 +375,7 @@ TEST_CASE("editor cooks debugs and reloads installed SDK behavior generations", 
     WriteScript(textPath, text);
     Button(workspace, QStringLiteral("Reload asset"))->click();
     controller.CookScripts();
-    REQUIRE(Await([&]() { return controller.State().Busy() == false; }) == true);
+    REQUIRE(Await([&]() { return controller.State().Busy() == false && controller.CanBuildReload(); }) == true);
     REQUIRE(controller.State().Result.Kind == Outcome::Success);
     CHECK(workspace.GetCookEntries().isEmpty() == true);
     workspace.findChild<QComboBox*>(QStringLiteral("scriptAssets"))->setCurrentIndex(0);

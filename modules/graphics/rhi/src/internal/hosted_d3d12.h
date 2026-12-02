@@ -32,6 +32,11 @@ public:
                                         D3D12_CPU_DESCRIPTOR_HANDLE& outDescriptor) noexcept;
     void Cancel() noexcept;
     void Submit(uint64 fence) noexcept;
+    /// The bookkeeping, for the capture's frame identity.
+    [[nodiscard]] LUDUS_INLINE const internal::HostedRing& GetRing() const noexcept
+    {
+        return mRing;
+    }
 
 private:
     [[nodiscard]] bool poll() noexcept;

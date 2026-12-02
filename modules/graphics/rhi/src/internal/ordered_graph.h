@@ -858,6 +858,10 @@ RasterStatus BeginRasterPass(DeviceHandle device, const RasterPassDescription& d
     }
     if (pass.Texture == RASTER_INVALID)
     {
+        if (IsSurfaceTargetOffscreen(GetFrameSurface()) == true)
+        {
+            return RasterStatus::InvalidState;
+        }
         const FrameInfo extent = internal::GetFrameInfo();
         RasterArea area;
         if (RasterResolveArea(description, extent.Width, extent.Height, area) == false)
@@ -2433,6 +2437,14 @@ RasterStatus ExecuteGraphCommands(DeviceHandle device,
         if (pass.IsCompute == false && graph->Report.Passes[p].RasterGroup != p)
         {
             continue;
+        }
+        if (pass.IsCompute == false && pass.Info.Texture == RASTER_INVALID)
+        {
+            const RasterStatus targetStatus = ValidateSurfacePassTarget(device, surface);
+            if (targetStatus != RasterStatus::Ready)
+            {
+                return targetStatus;
+            }
         }
         uint32 logicalPassCount = 1;
         const RasterStatus prepared =

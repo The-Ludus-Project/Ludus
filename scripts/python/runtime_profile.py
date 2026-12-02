@@ -492,7 +492,10 @@ def parse_perfetto_scopes(trace: Mapping[str, object] | Sequence[object]) -> dic
         elif phase == "E":
             if not stack or stack[-1][0] != name:
                 raise ProfileError(f"trace end event {name} does not close the innermost open scope")
-            durations.setdefault(name, []).append(timestamp - stack.pop()[1])
+            started = stack.pop()[1]
+            arguments = event.get("args")
+            if not (isinstance(arguments, dict) and arguments.get("incomplete") is True):
+                durations.setdefault(name, []).append(timestamp - started)
         elif phase == "X":
             durations.setdefault(name, []).append(number(str(event.get("dur")), f"trace event {name} dur"))
         elif name == FRAME_MARK:

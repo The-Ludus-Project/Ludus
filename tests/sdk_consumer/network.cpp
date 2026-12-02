@@ -1,7 +1,10 @@
+#include "../support/network_latency_route.hpp"
+
 #include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/network/core/link_simulator.h>
 #include <ludus/network/core/sequence.h>
 #include <ludus/network/core/wire.h>
+#include <ludus/network/replication/latency.hpp>
 #include <ludus/network/replication/replication.hpp>
 
 namespace
@@ -19,6 +22,14 @@ constexpr uint32 ABSENT_SAMPLE_TICK = 4;
 constexpr uint32 REENTRY_SPAWN_TICK = 5;
 constexpr uint32 REENTRY_BASELINE_TICK = 6;
 
+struct SnapshotDelivery final
+{
+    LinkSimulator Link;
+    OwnedMessage Held;
+    uint32 Tick = 0;
+    bool shouldHold = false;
+};
+
 struct ReplicationTrace final
 {
     const ReplicationRegistry& Registry;
@@ -28,7 +39,21 @@ struct ReplicationTrace final
     usize Snapshots = 0;
     usize Hides = 0;
     uint32 Sequence = 0;
+    SnapshotDelivery* SnapshotDeliveryOrNull = nullptr;
 };
+
+bool ApplyReplicationPacket(ReplicationClient& inoutClient, const OwnedMessage& packet) noexcept
+{
+    MessageView decoded;
+    if (DecodeMessage(packet.GetBytes(), decoded) != WireStatus::Ok ||
+        inoutClient.ValidateUpdate(decoded.Header.Lane, decoded.Header.Kind, MakeBorrowedView(decoded.Payload)) ==
+            false)
+    {
+        return false;
+    }
+    inoutClient.ReceiveUpdate(decoded.Header.Lane, decoded.Header.Kind, MakeBorrowedView(decoded.Payload));
+    return true;
+}
 
 bool TraceReplication(void* contextOrNull, Channel lane, uint16 kind, BorrowedView<const uint8> payload) noexcept
 {
@@ -45,20 +70,35 @@ bool TraceReplication(void* contextOrNull, Channel lane, uint16 kind, BorrowedVi
         .Session = 1,
         .Sequence = trace.Sequence,
     };
-    MessageView decoded;
-    if (EncodeMessage(header, MakeSpan(payload), packet.Bytes, packet.Size) != WireStatus::Ok ||
-        DecodeMessage(packet.GetBytes(), decoded) != WireStatus::Ok ||
-        trace.Client.ValidateUpdate(decoded.Header.Lane, decoded.Header.Kind, MakeBorrowedView(decoded.Payload)) ==
-            false)
+    if (EncodeMessage(header, MakeSpan(payload), packet.Bytes, packet.Size) != WireStatus::Ok)
     {
         return false;
     }
-    trace.Client.ReceiveUpdate(decoded.Header.Lane, decoded.Header.Kind, MakeBorrowedView(decoded.Payload));
+    SnapshotDelivery* deliveryOrNull = trace.SnapshotDeliveryOrNull;
+    if (lane == Channel::Snapshot && deliveryOrNull != nullptr)
+    {
+        if (deliveryOrNull->shouldHold == true)
+        {
+            deliveryOrNull->Held = packet;
+        }
+        else
+        {
+            const LinkStatus result = deliveryOrNull->Link.Send(deliveryOrNull->Tick, packet.GetBytes());
+            if (result != LinkStatus::Ok && result != LinkStatus::Dropped)
+            {
+                return false;
+            }
+        }
+    }
+    else if (ApplyReplicationPacket(trace.Client, packet) == false)
+    {
+        return false;
+    }
     ++trace.Sequence;
-    trace.Spawns += decoded.Header.Kind == trace.Registry.GetKind(ReplicationKind::Spawn) ? 1 : 0;
-    trace.Keyframes += decoded.Header.Kind == trace.Registry.GetKind(ReplicationKind::Keyframe) ? 1 : 0;
-    trace.Snapshots += decoded.Header.Kind == trace.Registry.GetKind(ReplicationKind::Snapshot) ? 1 : 0;
-    trace.Hides += decoded.Header.Kind == trace.Registry.GetKind(ReplicationKind::Hide) ? 1 : 0;
+    trace.Spawns += kind == trace.Registry.GetKind(ReplicationKind::Spawn) ? 1 : 0;
+    trace.Keyframes += kind == trace.Registry.GetKind(ReplicationKind::Keyframe) ? 1 : 0;
+    trace.Snapshots += kind == trace.Registry.GetKind(ReplicationKind::Snapshot) ? 1 : 0;
+    trace.Hides += kind == trace.Registry.GetKind(ReplicationKind::Hide) ? 1 : 0;
     return true;
 }
 
@@ -144,6 +184,177 @@ bool ExerciseInstalledReplication() noexcept
            secondSample.BaselineTick == REPLACEMENT_BASELINE_TICK && firstSample.State[0] == 1 &&
            secondSample.State[0] == 1;
 }
+ReplicationState
+StepInstalledPrediction(const void*, uint32, const ReplicationState& previous, PredictionInput input) noexcept
+{
+    return {{previous[0] + input}};
+}
+
+bool ExerciseInstalledPrediction() noexcept
+{
+    InputPrediction prediction{{nullptr, StepInstalledPrediction}};
+    prediction.Reset(0, {{1}});
+    if (prediction.Predict(1, 2) == false || prediction.Predict(2, 1) == false)
+    {
+        return false;
+    }
+    const ReconciliationResult correction = prediction.Reconcile(1, {{1}});
+    return correction.Status == ReconciliationStatus::Applied && correction.ResimulatedTicks == 1 &&
+           prediction.GetAcknowledgedTick() == 1 && prediction.GetStateTick() == 2 && prediction.GetState()[0] == 2;
+}
+
+struct FeedbackReceiver final
+{
+    ReplicationServer& Server;
+    usize Peer;
+};
+
+bool ApplyReplicationFeedback(void* contextOrNull,
+                              Channel lane,
+                              uint16 kind,
+                              BorrowedView<const uint8> payload) noexcept
+{
+    if (contextOrNull == nullptr)
+    {
+        return false;
+    }
+    FeedbackReceiver& receiver = *static_cast<FeedbackReceiver*>(contextOrNull);
+    if (receiver.Server.ValidateFeedback(lane, kind, payload) == false)
+    {
+        return false;
+    }
+    receiver.Server.ReceiveFeedback(receiver.Peer, lane, kind, payload);
+    return true;
+}
+
+struct LatencyConsumer final
+{
+    ReplicationClient Replica;
+    SnapshotDelivery Delivery{};
+    ReplicationTrace Trace;
+    ReplicationHistory History;
+    uint32 LastSampleTick = 0;
+    uint32 Underflows = 0;
+    ludus::foundation::float64 PresentedPosition = 0;
+
+    explicit LatencyConsumer(const ReplicationRegistry& registry) noexcept
+        : Replica(registry), Trace{ .Registry = registry, .Client = Replica, .SnapshotDeliveryOrNull = &Delivery }
+    {
+    }
+
+    bool CaptureNewSample(ReplicationId id) noexcept
+    {
+        ReplicationSample sample;
+        if (Replica.Read(id, sample) == false || sample.Tick <= LastSampleTick)
+        {
+            return true;
+        }
+        LastSampleTick = sample.Tick;
+        return sample.State[0] == test::GetRoutePosition(sample.Tick) && History.Record(sample) == true;
+    }
+
+    bool Step(ReplicationServer& inoutServer, usize peer, ReplicationId id, uint32 tick) noexcept
+    {
+        Delivery.Tick = tick;
+        Delivery.shouldHold = peer == 0 && tick == test::LATE_PACKET_SEND_TICK;
+        const ReplicationTraffic traffic = inoutServer.SendTick(peer, {}, tick, {&Trace, TraceReplication});
+        if (traffic.Messages != 1 || CaptureNewSample(id) == false)
+        {
+            return false;
+        }
+
+        OwnedMessage packet;
+        LinkStatus result;
+        while ((result = Delivery.Link.Receive(tick, packet)) == LinkStatus::Ok)
+        {
+            if (ApplyReplicationPacket(Replica, packet) == false || CaptureNewSample(id) == false)
+            {
+                return false;
+            }
+        }
+        if (result != LinkStatus::Empty)
+        {
+            return false;
+        }
+        FeedbackReceiver receiver{inoutServer, peer};
+        static_cast<void>(Replica.SendFeedback(tick, {&receiver, ApplyReplicationFeedback}));
+        if (peer == 0 && tick == test::LATE_PACKET_ARRIVAL_TICK)
+        {
+            const uint32 newest = LastSampleTick;
+            if (ApplyReplicationPacket(Replica, Delivery.Held) == false || CaptureNewSample(id) == false ||
+                newest != LastSampleTick)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool CheckPresentation(uint32 tick) noexcept
+    {
+        if (tick < test::FIRST_PRESENTATION_TICK)
+        {
+            return true;
+        }
+        const ludus::foundation::float64 frame = tick + test::LATE_PRESENTATION_PHASE;
+        ReplicationPresentation presentation;
+        const PresentationStatus status = History.ReadPresentation(frame - test::PLAYOUT_DELAY_TICKS, presentation);
+        if (status == PresentationStatus::Unavailable)
+        {
+            return false;
+        }
+        Underflows += status == PresentationStatus::Underflow ? 1 : 0;
+        const ludus::foundation::float64 displayed =
+            presentation.Earlier.Tick + (presentation.Later.Tick - presentation.Earlier.Tick) * presentation.Fraction;
+        const ludus::foundation::float64 earlier = presentation.Earlier.State[0];
+        const ludus::foundation::float64 later = presentation.Later.State[0];
+        PresentedPosition = earlier + (later - earlier) * presentation.Fraction;
+        const ludus::foundation::float64 error = PresentedPosition - test::GetRoutePosition(displayed);
+        return frame - displayed <= test::MAX_DISPLAY_AGE_TICKS && Underflows <= test::MAX_PRESENTATION_UNDERFLOWS &&
+               error >= -static_cast<ludus::foundation::float64>(test::MAX_DISPLAY_ERROR) &&
+               error <= test::MAX_DISPLAY_ERROR;
+    }
+};
+
+bool ExerciseInstalledRemoteLatency() noexcept
+{
+    const ReplicationSchema schema{1, 1, 1, {{EXERCISE_FIELD_BITS}}};
+    ReplicationRegistry registry;
+    if (registry.Initialize(REPLICATION_FIRST_KIND, {&schema, 1}) == false)
+    {
+        return false;
+    }
+    ReplicationServer server{registry};
+    LatencyConsumer first{registry};
+    LatencyConsumer second{registry};
+    ReplicationHistory authority;
+    ReplicationId id;
+    const ReplicationRule rule{ReplicationPolicy::CosmeticAlways};
+    if (server.StartPeer(0, {}) == false || server.StartPeer(1, {}) == false ||
+        server.Spawn(schema.Type, rule, {}, {{test::START_POSITION}}, id) == false ||
+        second.Delivery.Link.Reset(test::ASYMMETRIC_LINK) != LinkStatus::Ok)
+    {
+        return false;
+    }
+    for (uint32 tick = 1; tick <= test::ROUTE_TICKS; ++tick)
+    {
+        const ReplicationState state{{static_cast<uint32>(test::GetRoutePosition(tick))}};
+        if (server.SetObject(id, {}, state) == false ||
+            authority.Record({ .Id = id, .Type = schema.Type, .Tick = tick, .State = state, .View = 1 }) == false ||
+            first.Step(server, 0, id, tick) == false || second.Step(server, 1, id, tick) == false ||
+            first.CheckPresentation(tick) == false || second.CheckPresentation(tick) == false)
+        {
+            return false;
+        }
+    }
+    ReplicationSample rewind;
+    ReplicationSample firstSample;
+    ReplicationSample secondSample;
+    return authority.ReadRewind(id, test::ROUTE_TICKS, test::SETTLE_TICK, MAX_REWIND_AGE_TICKS, true, rewind) == true &&
+           first.Replica.Read(id, firstSample) == true && second.Replica.Read(id, secondSample) == true &&
+           firstSample.State == rewind.State && secondSample.State == rewind.State &&
+           first.PresentedPosition == rewind.State[0] && second.PresentedPosition == rewind.State[0];
+}
 } // namespace
 
 int ExerciseInstalledNetwork() noexcept
@@ -173,5 +384,8 @@ int ExerciseInstalledNetwork() noexcept
     {
         return 8;
     }
-    return ExerciseInstalledReplication() == true ? 0 : 8;
+    return ExerciseInstalledReplication() == true && ExerciseInstalledPrediction() == true &&
+                   ExerciseInstalledRemoteLatency() == true
+               ? 0
+               : 8;
 }

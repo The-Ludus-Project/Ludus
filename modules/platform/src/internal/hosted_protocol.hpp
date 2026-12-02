@@ -1,6 +1,6 @@
 #pragma once
 
-// Hosted-window channel protocol, version 5 (private to Platform; version 6 on Windows).
+// Hosted-window channel protocol, version 6 (private to Platform; version 7 on Windows).
 //
 // The editor endpoint and the hosted window speak this bounded binary protocol
 // over one Unix stream socket. It is separate from the GameHost control protocol
@@ -19,8 +19,9 @@
 // recording: the endpoint sends RecordingRequest, and the window answers with
 // RecordingAcknowledgement and streams RecordingSample. Version 5 (6 on Windows)
 // lets a Start acknowledgement say whether the game's device has per-pass counters
-// and lets a sample measure a whole frame instead. A peer of another version is
-// refused as IncompatibleVersion.
+// and lets a sample measure a whole frame instead. Version 6 (7 on Windows) adds hosted
+// capture: the endpoint sends CaptureRequest, and the window answers and reports progress
+// with CaptureReport. A peer of another version is refused as IncompatibleVersion.
 
 #include <ludus/foundation/base/core.h>
 
@@ -30,6 +31,7 @@
 #include <ludus/input/key.h>
 #include <ludus/input/keyboard_event.h>
 #include <ludus/platform/base/window.h>
+#include <ludus/platform/hosted_capture.h>
 #include <ludus/platform/hosted_recording.h>
 #include <ludus/platform/hosted_surface.h>
 #include <ludus/platform/hosted_window.h>
@@ -47,9 +49,9 @@ using foundation::usize;
 
 /// Wire protocol version carried by Hello and Welcome.
 #if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
-inline constexpr uint16 PROTOCOL_VERSION = 6;
+inline constexpr uint16 PROTOCOL_VERSION = 7;
 #else
-inline constexpr uint16 PROTOCOL_VERSION = 5;
+inline constexpr uint16 PROTOCOL_VERSION = 6;
 #endif
 /// First field of every Hello payload: "LHWN" read as little-endian bytes.
 inline constexpr uint32 HELLO_MAGIC = 0x4E57484C;
@@ -124,6 +126,10 @@ enum class MessageKind : uint16
     RecordingSample = 15,
     /// Endpoint -> window: one captured pointer motion sample.
     RelativePointerMotion = 16,
+    /// Endpoint -> window: query, start or cancel a capture (HostedCaptureRequest).
+    CaptureRequest = 17,
+    /// Window -> endpoint: an answer to one CaptureRequest, or capture progress (HostedCaptureReport).
+    CaptureReport = 18,
 };
 
 /// Payload sizes; each kind has exactly one.
@@ -157,6 +163,12 @@ inline constexpr usize RECORDING_ACKNOWLEDGEMENT_PAYLOAD_BYTES =
 /// zero-padded pass name.
 inline constexpr usize RECORDING_SAMPLE_PAYLOAD_BYTES =
     (6 * 8) + 4 + 4 + 1 + 1 + 1 + 1 + (3 * 8) + HOSTED_RECORDING_PASS_NAME_BYTES;
+/// Kind and seven reserved bytes; capture, request and deadline; directory name.
+inline constexpr usize CAPTURE_REQUEST_PAYLOAD_BYTES = 1 + 7 + (3 * 8) + HOSTED_CAPTURE_DIRECTORY_NAME_BYTES;
+/// Kind, result, state, error, tool, flags, name length and a reserved byte; capture, request,
+/// requested frame, captured frame and hosted sequence; skipped frames and hosted generation;
+/// the zero-padded producer name.
+inline constexpr usize CAPTURE_REPORT_PAYLOAD_BYTES = 8 + (5 * 8) + (2 * 4) + HOSTED_CAPTURE_PRODUCER_NAME_BYTES;
 /// Largest payload of any message of this version.
 inline constexpr usize MAX_PAYLOAD_BYTES = RECORDING_SAMPLE_PAYLOAD_BYTES;
 /// Largest encoded message of this version.
@@ -169,6 +181,7 @@ inline constexpr usize MAX_FRAME_BYTES = HEADER_BYTES + MAX_FRAME_PAYLOAD_BYTES;
 static_assert(RESET_PAYLOAD_BYTES <= MAX_PAYLOAD_BYTES && WELCOME_PAYLOAD_BYTES <= MAX_PAYLOAD_BYTES &&
               POINTER_HELLO_PAYLOAD_BYTES <= MAX_PAYLOAD_BYTES && IMAGES_PAYLOAD_BYTES <= MAX_PAYLOAD_BYTES &&
               RECORDING_ACKNOWLEDGEMENT_PAYLOAD_BYTES <= MAX_PAYLOAD_BYTES &&
+              CAPTURE_REQUEST_PAYLOAD_BYTES <= MAX_PAYLOAD_BYTES && CAPTURE_REPORT_PAYLOAD_BYTES <= MAX_PAYLOAD_BYTES &&
               MAX_PAYLOAD_BYTES <= MAX_FRAME_PAYLOAD_BYTES);
 /// Largest encoded surface message (Images); the window keeps this much send room for its frames.
 inline constexpr usize MAX_SURFACE_MESSAGE_BYTES = HEADER_BYTES + IMAGES_PAYLOAD_BYTES;
@@ -179,6 +192,10 @@ inline constexpr uint8 SAMPLE_FLAG_CPU_INTERVAL = 0x01;
 inline constexpr uint8 SAMPLE_FLAG_FRAME = 0x02;
 /// Acknowledgement payload flag: a successful Start's device has per-pass counters.
 inline constexpr uint8 ACKNOWLEDGEMENT_FLAG_PASS_TIMING = 0x01;
+/// Capture report flag: the capture kept an identified artifact (HostedCaptureReport::IsArtifactPreserved).
+inline constexpr uint8 CAPTURE_FLAG_ARTIFACT_PRESERVED = 0x01;
+/// Capture report flag: the capture's manifest is published (HostedCaptureReport::IsManifestPublished).
+inline constexpr uint8 CAPTURE_FLAG_MANIFEST_PUBLISHED = 0x02;
 /// Key payload flag: the transition is an operating-system auto-repeat.
 inline constexpr uint8 KEY_FLAG_REPEAT = 0x01;
 /// Welcome flag: the payload's UUIDs name the consumer's adapter. Without it they are zero.
@@ -247,6 +264,10 @@ struct Message final
     HostedRecordingAcknowledgement RecordingAcknowledgement = {};
     /// RecordingSample.
     HostedRecordingSample RecordingSample = {};
+    /// CaptureRequest.
+    HostedCaptureRequest CaptureRequest = {};
+    /// CaptureReport.
+    HostedCaptureReport CaptureReport = {};
 };
 
 /// Result of decoding the front of a byte stream.

@@ -43,6 +43,15 @@ inline constexpr foundation::usize RENDER_GRAPH_RAY_CPU_BYTES =
 /// resources, including raster geometry, textures and graph targets sharing the device.
 inline constexpr foundation::usize RENDER_GRAPH_RAY_GPU_BYTES =
     foundation::usize{2} * 1024 * 1024 * 1024 * (sizeof(foundation::usize) > sizeof(foundation::uint32) ? 3 : 1);
+/// RHI StorageLimits::ResourceBytes a device needs to draw a World with the engine Raster graph: the scene's meshes
+/// and material textures, shadow atlases and graph targets. Sized so the imported Sponza reference World fits; its
+/// upload exceeds the RHI default of 512 MiB. A device that also runs graph ray scenes adds RENDER_GRAPH_RAY_GPU_BYTES.
+/// It is an admission ceiling, allocated on demand; native device limits still apply.
+inline constexpr foundation::uint64 RASTER_WORLD_RESOURCE_BYTES = foundation::uint64{1} * 1024 * 1024 * 1024;
+/// RHI StorageLimits::HostBytes a device needs to draw a World with the engine Raster graph: registry and backend
+/// metadata, plans and the copies a scene upload keeps while it prepares. Sized so the imported Sponza reference
+/// World fits; it exceeds the RHI default of 64 MiB. An admission ceiling, allocated on demand.
+inline constexpr foundation::usize RASTER_WORLD_HOST_BYTES = foundation::usize{512} * 1024 * 1024;
 
 /// Numeric offline plan; all records are copied at initialization. Borrowed views
 /// must be valid for the call only. This is not a runtime graph/source parser.
@@ -272,7 +281,7 @@ enum class RenderGraphFailureReason : foundation::uint8
     FixedDimensionMaterial,     ///< An assigned surface lacks continuous reflection with a fixed sample dimension.
     LuslBounds,                 ///< A development LUSL callback indexed outside its declared bounds.
     WaveInterface,              ///< A relayed optical connection's dielectric media disagree or exceed its legs.
-    WaveOperatorSettings,       ///< Multiple-edge UTD with bidirectional wave tracing exceeds the ray-kernel limit.
+    WaveOperatorSettings,       ///< The wave settings select an optical operator the kernel does not compile.
 };
 /// First failure reason an authored shader may report with FailSceneQuery.
 inline constexpr foundation::uint32 RENDER_GRAPH_FAILURE_AUTHORED_FIRST = 32;
@@ -828,6 +837,12 @@ struct RenderGraphAllocationReport final
     foundation::uint32 DeferredSkinAllocations = 0;
     /// Logical color plus private depth bytes of the skin allocations, 36 per pixel of the view.
     foundation::uint64 DeferredSkinAttachmentBytes = 0;
+    /// Live reduced-resolution sky lighting allocations: one RGBA16F target with private depth per deferred view of
+    /// an Atmosphere-lit scene, SKY_VISIBILITY_RESOLUTION_DIVISOR times smaller along each axis (rounded up) and
+    /// allocated on the view's first Atmosphere-lit resolve. Separate from the G-buffer and skin allocations above.
+    foundation::uint32 DeferredSkyVisibilityAllocations = 0;
+    /// Logical color plus private depth bytes of the sky lighting allocations, 12 per texel.
+    foundation::uint64 DeferredSkyVisibilityAttachmentBytes = 0;
 };
 /// How Render and Encode record the raster passes of the drawable scene.
 /// See "Logical resource uses and submitted work" in docs/architecture/render-graph-authoring.md.

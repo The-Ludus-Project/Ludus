@@ -12,7 +12,7 @@ constinit thread_local bool isInsideObservation = false;
 }
 
 Observation::Observation(const ObservationConfig& config, ReadMetadata readMetadata) noexcept
-    : mSlots(config.LiveSlots), mEventLimit(config.EventLimit), mSiteCount(config.SiteCount),
+    : mSlots(config.LiveSlots), mSiteCount(config.SiteCount), mHasProvenBaseline(config.hasProvenBaseline),
       mReadMetadata(readMetadata)
 {
 }
@@ -72,69 +72,135 @@ void Observation::removeSlot(usize index) noexcept
     --mLiveCount;
 }
 
+void Observation::BeginJournal(ActivityJournal& inoutJournal) noexcept
+{
+    mJournalOrNull = &inoutJournal;
+}
+
+void Observation::EndJournal() noexcept
+{
+    if (mHasReentry.load(std::memory_order_relaxed) == true)
+    {
+        mJournalOrNull->Loss = ActivityLoss::Reentry;
+        mJournalOrNull->FirstLostOperation = 0;
+    }
+    mJournalOrNull = nullptr;
+}
+
+void Observation::loseJournal(ActivityLoss loss) noexcept
+{
+    if (mJournalOrNull != nullptr && mJournalOrNull->Loss == ActivityLoss::None)
+    {
+        mJournalOrNull->Loss = loss;
+        mJournalOrNull->FirstLostOperation = loss == ActivityLoss::SequenceExhausted ? 0 : mSequence;
+    }
+}
+
+void Observation::loseTable(ActivityLoss loss) noexcept
+{
+    mTableLoss = loss;
+    loseJournal(loss);
+}
+
+bool Observation::updateLive(ActivityEvent& inoutEvent) noexcept
+{
+    const usize index = findSlot(inoutEvent.Address);
+    ActivityEvent& origin = mTable[index];
+    if (inoutEvent.Kind == ActivityKind::Allocate)
+    {
+        if (origin.Address != 0)
+        {
+            loseTable(ActivityLoss::InvalidOwnership);
+            return false;
+        }
+        if (mLiveCount == mSlots / 2)
+        {
+            loseTable(ActivityLoss::TableFull);
+            return false;
+        }
+        inoutEvent.Lifetime = mSequence;
+        origin = inoutEvent;
+        ++mLiveCount;
+        return true;
+    }
+    if (inoutEvent.Bytes == 0 || inoutEvent.Alignment == 0 ||
+        (inoutEvent.Alignment & (inoutEvent.Alignment - 1)) != 0 || (origin.Address == 0 && mHasProvenBaseline == true))
+    {
+        loseTable(ActivityLoss::InvalidOwnership);
+        return false;
+    }
+    if (origin.Address != 0)
+    {
+        if (origin.Domain != inoutEvent.Domain || origin.Bytes != inoutEvent.Bytes ||
+            origin.Alignment != inoutEvent.Alignment)
+        {
+            loseTable(ActivityLoss::InvalidOwnership);
+            return false;
+        }
+        inoutEvent.Lifetime = origin.Lifetime;
+        inoutEvent.Site = origin.Site;
+        inoutEvent.Owner = origin.Owner;
+        removeSlot(index);
+    }
+    return true;
+}
+
 void Observation::Record(ActivityKind kind,
                          AllocationDomainId domain,
                          void* pointerOrNull,
                          usize bytes,
                          usize alignment,
-                         AllocationSiteId site) noexcept
+                         AllocationSiteId site,
+                         AllocationOwner owner) noexcept
 {
     const ActivityMetadata metadata = mReadMetadata();
     const std::lock_guard<std::mutex> lock(mMutex);
-    if (mLoss != ActivityLoss::None || mHasReentry.load(std::memory_order_relaxed) == true)
+    if (mHasReentry.load(std::memory_order_relaxed) == true)
     {
         return;
     }
-    if (mEventCount == mEventLimit)
+    constexpr uint64 SEQUENCE_LIMIT = static_cast<uint64>(-1);
+    if (mSequence == SEQUENCE_LIMIT)
     {
-        // The first lost operation lives outside the full journal.
-        mLoss = ActivityLoss::JournalFull;
+        loseTable(ActivityLoss::SequenceExhausted);
         return;
     }
-    const uintptr address = reinterpret_cast<uintptr>(pointerOrNull);
-    usize lifetime = 0;
-    if (kind == ActivityKind::Allocate)
+    ++mSequence;
+    const bool isSelected = mJournalOrNull != nullptr && (mJournalOrNull->Selection & GetDomainBit(domain)) != 0;
+    if (isSelected == true && mJournalOrNull->Count == mJournalOrNull->Limit)
     {
-        const usize index = findSlot(address);
-        if (mTable[index].Address != 0)
-        {
-            mLoss = ActivityLoss::InvalidOwnership;
-            return;
-        }
-        if (mLiveCount == mSlots / 2)
-        {
-            mLoss = ActivityLoss::TableFull;
-            return;
-        }
-        lifetime = mEventCount + 1;
-        mTable[index] = {address, mEventCount};
-        ++mLiveCount;
+        loseJournal(ActivityLoss::JournalFull);
     }
-    if (kind == ActivityKind::Free)
+    if (mTableLoss != ActivityLoss::None ||
+        (mHasProvenBaseline == false && (mJournalOrNull == nullptr || mJournalOrNull->Loss != ActivityLoss::None)))
     {
-        if (bytes == 0 || alignment == 0 || (alignment & (alignment - 1)) != 0)
-        {
-            mLoss = ActivityLoss::InvalidOwnership;
-            return;
-        }
-        const usize index = findSlot(address);
-        if (mTable[index].Address != 0)
-        {
-            const usize originIndex = mTable[index].EventIndex;
-            const ActivityEvent& origin = mJournal[originIndex];
-            if (origin.Domain != domain || origin.Bytes != bytes || origin.Alignment != alignment)
-            {
-                mLoss = ActivityLoss::InvalidOwnership;
-                return;
-            }
-            lifetime = origin.Lifetime;
-            site = origin.Site;
-            removeSlot(index);
-        }
+        return;
     }
-    mJournal[mEventCount] =
-        {metadata, address, bytes, alignment, lifetime, domain, site <= mSiteCount ? site : 0, kind};
-    ++mEventCount;
+    if ((owner.Id <= PROCESS_LIFETIME_ALLOCATION_OWNER.Id) != (owner.Generation == 0) || kind == ActivityKind::Failure)
+    {
+        owner = {};
+    }
+    ActivityEvent event =
+    {
+        .Metadata = metadata,
+        .Address = reinterpret_cast<uintptr>(pointerOrNull),
+        .Bytes = bytes,
+        .Alignment = alignment,
+        .Lifetime = 0,
+        .Domain = domain,
+        .Site = site <= mSiteCount ? site : 0,
+        .Kind = kind,
+        .Owner = owner,
+        .Sequence = mSequence,
+    };
+    if (kind != ActivityKind::Failure && updateLive(event) == false)
+    {
+        return;
+    }
+    if (isSelected == true && mJournalOrNull->Loss == ActivityLoss::None)
+    {
+        mJournalOrNull->Events[mJournalOrNull->Count++] = event;
+    }
 }
 
 void Observation::MarkReentry() noexcept
@@ -142,25 +208,28 @@ void Observation::MarkReentry() noexcept
     mHasReentry.store(true, std::memory_order_relaxed);
 }
 
-usize Observation::GetEventCount() const noexcept
+uint64 Observation::GetSequence() const noexcept
 {
-    return mEventCount;
+    return mSequence;
 }
 
-const ActivityEvent& Observation::GetEvent(usize index) const noexcept
+ActivityLoss Observation::GetTableLoss() const noexcept
 {
-    return mJournal[index];
+    return mHasReentry.load(std::memory_order_relaxed) == true ? ActivityLoss::Reentry : mTableLoss;
 }
 
-ActivityLoss Observation::GetLoss() const noexcept
+usize Observation::CopyLive(DomainSelection selection, ActivityEvent (&outEntries)[MAX_LIVE_ENTRIES]) const noexcept
 {
-    return mHasReentry.load(std::memory_order_relaxed) == true ? ActivityLoss::Reentry : mLoss;
-}
-
-usize Observation::GetFirstLostOperation() const noexcept
-{
-    const ActivityLoss loss = GetLoss();
-    return loss == ActivityLoss::None || loss == ActivityLoss::Reentry ? 0 : mEventCount + 1;
+    usize count = 0;
+    for (usize index = 0; index < mSlots; ++index)
+    {
+        const ActivityEvent& entry = mTable[index];
+        if (entry.Address != 0 && (GetDomainBit(entry.Domain) & selection) != 0)
+        {
+            outEntries[count++] = entry;
+        }
+    }
+    return count;
 }
 
 ObservationScope::ObservationScope(Observation& inoutObservation) noexcept : mIsOutermost(isInsideObservation == false)

@@ -25,12 +25,13 @@ target_sources(ludus_graphics_rhi
         src/compute_workload.cpp
         src/compute_cache.cpp
         src/hosted_consumer.cpp
+        src/hosted_capture.cpp
         src/hosted_recorder.cpp
     PUBLIC
         FILE_SET public_headers
         TYPE HEADERS
         BASE_DIRS include
-        FILES include/ludus/graphics/rhi/adapter.h include/ludus/graphics/rhi/compute_cache.hpp include/ludus/graphics/rhi/compute_workload.hpp include/ludus/graphics/rhi/frame_producer.h include/ludus/graphics/rhi/spatial_upscale.h include/ludus/graphics/rhi/native_compute.h include/ludus/graphics/rhi/gpu_scope.h include/ludus/graphics/rhi/graphics_capture.h include/ludus/graphics/rhi/native_interop.h include/ludus/graphics/rhi/hosted_recorder.h include/ludus/graphics/rhi/hosted_surface.h include/ludus/graphics/rhi/measurement.h include/ludus/graphics/rhi/ray.h include/ludus/graphics/rhi/profile.h include/ludus/graphics/rhi/compute.h include/ludus/graphics/rhi/graph.h include/ludus/graphics/rhi/lifetime.h include/ludus/graphics/rhi/pipeline_preparation.h include/ludus/graphics/rhi/rhi.h include/ludus/graphics/rhi/render.h include/ludus/graphics/rhi/device.h include/ludus/graphics/rhi/raster.h
+        FILES include/ludus/graphics/rhi/adapter.h include/ludus/graphics/rhi/compute_cache.hpp include/ludus/graphics/rhi/compute_workload.hpp include/ludus/graphics/rhi/frame_producer.h include/ludus/graphics/rhi/spatial_upscale.h include/ludus/graphics/rhi/native_compute.h include/ludus/graphics/rhi/gpu_scope.h include/ludus/graphics/rhi/graphics_capture.h include/ludus/graphics/rhi/native_interop.h include/ludus/graphics/rhi/hosted_capture.h include/ludus/graphics/rhi/hosted_recorder.h include/ludus/graphics/rhi/hosted_surface.h include/ludus/graphics/rhi/measurement.h include/ludus/graphics/rhi/ray.h include/ludus/graphics/rhi/profile.h include/ludus/graphics/rhi/compute.h include/ludus/graphics/rhi/graph.h include/ludus/graphics/rhi/lifetime.h include/ludus/graphics/rhi/pipeline_preparation.h include/ludus/graphics/rhi/rhi.h include/ludus/graphics/rhi/render.h include/ludus/graphics/rhi/device.h include/ludus/graphics/rhi/raster.h
 )
 
 target_link_libraries(ludus_graphics_rhi
@@ -86,16 +87,8 @@ elseif(WIN32)
     ludus_configure_win32_target(ludus_graphics_rhi)
     target_link_libraries(ludus_graphics_rhi PRIVATE d3d12 dxgi dxguid user32)
 else()
-    target_sources(ludus_graphics_rhi PRIVATE src/graphics_capture_renderdoc.cpp src/rhi_vulkan.cpp src/surface_formats_vulkan.cpp src/volk_impl.cpp src/vma.cpp src/hosted_vulkan.cpp src/hosted_consumer_vulkan.cpp)
+    target_sources(ludus_graphics_rhi PRIVATE src/rhi_vulkan.cpp src/surface_formats_vulkan.cpp src/volk_impl.cpp src/vma.cpp src/hosted_vulkan.cpp src/hosted_consumer_vulkan.cpp)
     target_link_libraries(ludus_graphics_rhi PRIVATE volk::volk_headers ${CMAKE_DL_LIBS})
-    # Header-only application ABI, never a link dependency or installed SDK header.
-    file(READ "${PROJECT_SOURCE_DIR}/config/renderdoc.json" renderdoc_pin)
-    string(JSON renderdoc_header_sha GET "${renderdoc_pin}" sha256)
-    file(SHA256 "${PROJECT_SOURCE_DIR}/third_party/renderdoc/renderdoc_app.h" renderdoc_actual_sha)
-    if(NOT renderdoc_actual_sha STREQUAL renderdoc_header_sha)
-        message(FATAL_ERROR "Vendored RenderDoc application API differs from its reviewed pin")
-    endif()
-    target_include_directories(ludus_graphics_rhi SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party/renderdoc")
     file(READ "${PROJECT_SOURCE_DIR}/config/vulkan_memory_allocator.json" vma_pin)
     string(JSON vma_header_sha GET "${vma_pin}" sha256 "vk_mem_alloc.h")
     file(SHA256 "${PROJECT_SOURCE_DIR}/third_party/vma/vk_mem_alloc.h" vma_actual_sha)
@@ -114,6 +107,17 @@ else()
     if(LUDUS_PLATFORM_ENABLE_WAYLAND)
         target_compile_definitions(ludus_graphics_rhi PRIVATE VK_USE_PLATFORM_WAYLAND_KHR)
     endif()
+endif()
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(ludus_graphics_rhi PRIVATE src/graphics_capture_renderdoc.cpp)
+    # Header-only application ABI, never a link dependency or installed SDK header.
+    file(READ "${PROJECT_SOURCE_DIR}/config/renderdoc.json" renderdoc_pin)
+    string(JSON renderdoc_header_sha GET "${renderdoc_pin}" sha256)
+    file(SHA256 "${PROJECT_SOURCE_DIR}/third_party/renderdoc/renderdoc_app.h" renderdoc_actual_sha)
+    if(NOT renderdoc_actual_sha STREQUAL renderdoc_header_sha)
+        message(FATAL_ERROR "Vendored RenderDoc application API differs from its reviewed pin")
+    endif()
+    target_include_directories(ludus_graphics_rhi SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party/renderdoc")
 endif()
 if(NOT APPLE)
     target_sources(ludus_graphics_rhi PRIVATE src/spatial_upscale_unsupported.cpp)
@@ -181,7 +185,7 @@ if(LUDUS_BUILD_TESTS)
         tests/hosted_adapter_tests.cpp
         tests/dxil_container_tests.cpp
     )
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT EMSCRIPTEN)
+    if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_include_directories(ludus_rhi_lifecycle_tests SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party/renderdoc")
     endif()
     target_compile_definitions(ludus_rhi_lifecycle_tests PRIVATE LUDUS_RHI_TEST_STORAGE=1)
@@ -508,3 +512,7 @@ foreach(conformance_target IN ITEMS ludus_rhi_render_tests ludus_rhi_d3d12_tests
             SOURCE "${raster_storage_shader}" COMPUTE StorageCompute)
     endif()
 endforeach()
+
+if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
+    add_subdirectory("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/ray_traversal" ray-traversal)
+endif()

@@ -4,6 +4,8 @@ namespace ludus::editor::formatter_config
 {
 inline constexpr const char* STYLUA_VERSION = "@editor_stylua_version@";
 inline constexpr const char* LUAU_LSP_VERSION = "@editor_luau_lsp_version@";
+inline constexpr const char* CLANGD_VERSION = "@editor_clangd_version@";
+inline constexpr const char* DEFAULT_CLANGD_PROGRAM = R"ludus(@editor_clangd_program@)ludus";
 inline constexpr const char* VERSION = "@editor_formatter_version@";
 inline constexpr const char* DEFAULT_PROGRAM = R"ludus(@editor_formatter_program@)ludus";
 }

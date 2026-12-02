@@ -11,6 +11,16 @@ if(LUDUS_BUILD_TESTS)
     ludus_apply_project_defaults(ludus_build_contract_tests)
     ludus_enable_test_exceptions(ludus_build_contract_tests)
     add_test(NAME ludus_build_contract_tests COMMAND ludus_build_contract_tests)
+    # The runnable rigid-body example's expected samples and guide table are generated from its frozen fixture. A
+    # stale output fails here; the generated-source label runs it on every pull request's Editor build
+    # (docs/development/continuous-integration.md#generated-sources).
+    add_custom_target(ludus_generate_rigid_example
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/python/generate_rigid_example.py"
+        COMMENT "Regenerating the rigid-body example's expected samples and guide table"
+        VERBATIM)
+    add_test(NAME ludus_rigid_example_expected_samples COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/scripts/python/generate_rigid_example.py" --check)
+    set_tests_properties(ludus_rigid_example_expected_samples PROPERTIES LABELS "unit;tooling;generated-source" TIMEOUT 60)
     add_test(NAME ludus_compile_policy
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/build_contract/verify_compile_policy.py"
             "${PROJECT_BINARY_DIR}/compile_commands.json")

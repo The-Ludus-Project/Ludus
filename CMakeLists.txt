@@ -8,8 +8,7 @@ set(LUDUS_ENGINE_PACKAGE_NAME "Ludus")
 
 project(${LUDUS_ENGINE_PROJECT_NAME} VERSION 0.1.0 LANGUAGES CXX)
 
-# The ios-* and android-* presets build only the M0 toolchain probes while
-# FoundationBase rejects those targets (docs/development/mobile-support-plan.md).
+# Keep the standalone M0 toolchain probes available independently of the app.
 option(LUDUS_MOBILE_PROBE_ONLY "Configure only the mobile toolchain probes" OFF)
 if(LUDUS_MOBILE_PROBE_ONLY)
     include(CTest)
@@ -73,6 +72,7 @@ option(LUDUS_BUILD_SCRIPT_INTERACTION "Build the experimental S1 native/Luau hea
 # .kiro/specs/editor-workspace/{requirements,design}.md (E01/E02).
 option(LUDUS_BUILD_EDITOR "Build the optional Qt editor workspace (apps/editor)" OFF)
 option(LUDUS_BUILD_NETWORK_NATIVE_PROBE "Build the private N2 GameNetworkingSockets transport qualification" OFF)
+option(LUDUS_BUILD_WEB_AUDIO "Build the isolated shared-memory browser audio package" OFF)
 option(LUDUS_BUILD_WEB_PROBES "Build browser feasibility probes" ON)
 include(EngineInitOptions)
 include(EngineEditorOptions)
@@ -234,6 +234,24 @@ if(Git_FOUND)
     endforeach()
 endif()
 
+option(LUDUS_MOBILE_HOST "Build the static mobile host and toolchain probes" OFF)
+if(LUDUS_MOBILE_HOST)
+    if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Android|iOS)$")
+        message(FATAL_ERROR "Select an ios-* or android-* preset for LUDUS_MOBILE_HOST.")
+    endif()
+    set(LUDUS_BUILD_TESTS OFF)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    add_subdirectory(modules/foundation/base)
+    add_subdirectory(modules/foundation/time)
+    add_subdirectory(modules/foundation/memory)
+    add_subdirectory(modules/foundation/containers)
+    add_subdirectory(tools/mobile-probe)
+    add_subdirectory(apps/mobile)
+    return()
+elseif(CMAKE_SYSTEM_NAME MATCHES "^(Android|iOS)$")
+    message(FATAL_ERROR "Select a mobile host preset. Mobile targets require a native lifecycle adapter.")
+endif()
+
 if(LUDUS_VISUAL_STUDIO_MULTI_CONFIG)
     include(EngineWindowsSdk)
     ludus_install_windows_sdk_guard()
@@ -256,6 +274,22 @@ endif()
 
 include(EngineTestDiagnostics)
 include(EngineTestFiles)
+
+if(LUDUS_BUILD_WEB_AUDIO)
+    if(NOT EMSCRIPTEN)
+        message(FATAL_ERROR "Browser audio requires the web-emscripten-audio-development preset")
+    endif()
+    # Every object in the dedicated package uses the SDK's shared-memory ABI.
+    add_compile_options(-sWASM_WORKERS=1)
+    add_subdirectory(modules/foundation/base)
+    foreach(module IN ITEMS memory containers hash strings math time profiling threading logging)
+        add_subdirectory(modules/foundation/${module})
+    endforeach()
+    add_subdirectory(third_party/miniaudio)
+    add_subdirectory(modules/audio)
+    add_subdirectory(apps/browser_audio)
+    return()
+endif()
 
 add_subdirectory(modules/foundation/base)
 if(LUDUS_LUSLC_ONLY)
@@ -383,6 +417,9 @@ add_subdirectory(modules/physics/rigid)
 # GameplayCameraPhysics adapts PhysicsCollision read views to camera collision queries (native and web).
 add_subdirectory(modules/gameplay/camera/physics)
 add_subdirectory(modules/foundation/time)
+if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
+    add_subdirectory(apps/mobile)
+endif()
 add_subdirectory(modules/network/session)
 add_subdirectory(modules/network/replication)
 add_subdirectory(modules/foundation/logging)
@@ -432,6 +469,7 @@ if(NOT EMSCRIPTEN)
     add_subdirectory(tools/configuration)
 endif()
 add_subdirectory(modules/content)
+add_subdirectory(modules/localization/content)
 # LUSCN cooked scene format contract shared by SceneCook, the Editor and Resources.
 add_subdirectory(modules/content/scene_format)
 add_subdirectory(modules/content/render_graph_format)
@@ -582,6 +620,10 @@ else()
 endif()
 
 add_subdirectory(apps/first_person_player)
+
+if(LUDUS_BUILD_EDITOR OR LUDUS_BUILD_TESTS OR (EMSCRIPTEN AND LUDUS_BUILD_WEB_PROBES))
+    add_subdirectory(apps/editor/document_core)
+endif()
 
 # Editor-OFF builds never discover Qt; browser and native shells share widgets.
 if(LUDUS_BUILD_EDITOR)

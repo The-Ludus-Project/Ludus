@@ -6,6 +6,8 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 
+#include <limits>
+
 namespace ludus::world_demo
 {
 namespace
@@ -298,7 +300,15 @@ bool ScatterVariant(JsonValue value, ScatterVariantRecipe& outVariant, uint8& ou
 {
     uint64 layer = 0;
     uint64 radius = 0;
-    if (value.Fields({"layer", "exclusion_radius", "half_x", "half_y", "red", "green", "blue"}) == false ||
+    const JsonValue weightValue = value.Get("regrow_weight");
+    const bool hasWeight = weightValue.Valid();
+    uint64 weight = 1;
+    const bool hasFields =
+        hasWeight == true
+            ? value.Fields({"layer", "exclusion_radius", "half_x", "half_y", "red", "green", "blue", "regrow_weight"})
+            : value.Fields({"layer", "exclusion_radius", "half_x", "half_y", "red", "green", "blue"});
+    if (hasFields == false ||
+        (hasWeight == true && BoundedInteger(weightValue, 0, std::numeric_limits<uint32>::max(), weight) == false) ||
         BoundedInteger(value.Get("layer"), 0, MAX_SCATTER_LAYER_ID, layer) == false ||
         BoundedInteger(value.Get("exclusion_radius"), 0, MAX_SCATTER_UINT16_FIELD, radius) == false ||
         Number(value.Get("half_x"), outVariant.HalfExtent.X) == false ||
@@ -310,6 +320,8 @@ bool ScatterVariant(JsonValue value, ScatterVariantRecipe& outVariant, uint8& ou
         return false;
     }
     outVariant.ExclusionRadius = static_cast<uint32>(radius);
+    outVariant.RegrowWeight = static_cast<uint32>(weight);
+    outVariant.HasRegrowWeight = hasWeight;
     outLayer = static_cast<uint8>(layer);
     return true;
 }

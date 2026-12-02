@@ -39,6 +39,14 @@ bool BeginCapture(usize) noexcept
 {
     return false;
 }
+bool BeginHitchCapture(const HitchCaptureOptions&) noexcept
+{
+    return false;
+}
+HitchFrameResult RecordHitchFrame(uint64, uint64) noexcept
+{
+    return HitchFrameResult::Inactive;
+}
 void EndCapture() noexcept {}
 bool ExportPerfettoTrace(std::string_view) noexcept
 {

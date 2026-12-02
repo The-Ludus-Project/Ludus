@@ -19,9 +19,12 @@ bool InitializedMip(const Record& texture, uint32 mip) noexcept
                ? (texture.AttachmentState[SubresourceIndex(texture.Texture, mip, 0)] & COLOR_DEFINED) != 0
                : (texture.InitializedMips & (uint32{1} << mip)) != 0;
 }
-RasterStatus ValidateRegion(const Record& texture, const TextureRegion& region) noexcept
+RasterStatus ValidateRegion(const Record& texture, const TextureRegion& region, bool canReadSrgb = false) noexcept
 {
-    if (texture.Texture.Format != RasterFormat::Rgba8Unorm || texture.Texture.Dimension != TextureDimension::D2 ||
+    const bool hasSupportedFormat = texture.Texture.Format == RasterFormat::Rgba8Unorm ||
+                                    (canReadSrgb == true && texture.Texture.Format == RasterFormat::Rgba8Srgb &&
+                                     texture.Texture.Attachment == true);
+    if (hasSupportedFormat == false || texture.Texture.Dimension != TextureDimension::D2 ||
         texture.Texture.SampleCount != 1)
     {
         return RasterStatus::Unsupported;
@@ -351,7 +354,9 @@ RasterStatus RequestTextureReadback(DeviceHandle device,
     {
         return RasterStatus::InvalidHandle;
     }
-    const auto valid = ValidateRegion(*texture, region);
+    const Backend kind = backend::Kind();
+    const bool canReadSrgb = kind == Backend::Vulkan || kind == Backend::Metal;
+    const RasterStatus valid = ValidateRegion(*texture, region, canReadSrgb);
     if (valid != RasterStatus::Ready)
     {
         return valid;

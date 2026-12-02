@@ -82,8 +82,14 @@ TEST_CASE("Ray capability reports match the adapter and leave raster usable", "[
         REQUIRE(status == rhi::RasterStatus::Ready);
         CHECK(hasProfile == true);
     }
-    // RT0 never negotiates procedural intersections; R16b refit and compaction accompany the profile.
+    // Extended capabilities are independently admitted on Metal. The traversal fixture verifies them.
+#if defined(LUDUS_TEST_METAL)
+    CHECK(capabilities.ProceduralIntersections == hasProfile);
+    CHECK(capabilities.Motion == hasProfile);
+#else
     CHECK(capabilities.ProceduralIntersections == false);
+    CHECK(capabilities.Motion == false);
+#endif
     CHECK(capabilities.Updates == hasProfile);
     CHECK(capabilities.CanCompact == hasProfile);
     CHECK(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);

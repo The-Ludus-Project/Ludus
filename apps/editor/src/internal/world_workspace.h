@@ -44,6 +44,7 @@ struct SceneMaterial;
 
 namespace ludus::editor
 {
+class WorldPropertyEditor;
 class WorldEntitySearch;
 // Desktop, project-owned schema UI. No runtime pools or project code are loaded.
 class PlayViewportSource;
@@ -203,6 +204,9 @@ public:
     /// Whether the World viewport runs, or validates a load that will start it, as a resume after Play does.
     /// StopPreview ends either; pausing for Play uses this to decide whether to resume afterwards.
     [[nodiscard]] bool IsPreviewRunningOrStarting() const noexcept;
+    /// Whether the viewport Play in the viewport would host the game on runs with its GPU device admitted. A
+    /// viewport reports running before its device exists, and Play asks that device to share the game's frames.
+    [[nodiscard]] bool IsPlayViewportReady() noexcept;
     /// Local World, camera, selection and splitter preferences. Hidden chrome records the
     /// normal splitter arrangement that will return when its controls are shown again.
     [[nodiscard]] QJsonObject Session() const;
@@ -311,6 +315,8 @@ private:
         Cancel,
     };
     [[nodiscard]] WorldCloseDecision requestCloseDecision();
+    [[nodiscard]] bool openWorld(const QString& path, bool hasConfirmedDiscard);
+    void inspectParentConflict(const QString& description);
     void removeDiscardedRecovery();
     [[nodiscard]] bool Inside(const QString& path, bool existing) const;
     /// A blocking scene operation runs, or a full assembly waits for a background placement cook;
@@ -326,6 +332,8 @@ private:
     void invalidateScene();
     void SceneCompleted(bool accepted);
     void SceneVerified(bool accepted);
+    void requestPlayAfterSave(PlayMode mode);
+    void completePlayAfterSave(bool isSaved);
     void Render();
     void RenderInspector();
     [[nodiscard]] QStringList getStaticColliderTargets() const;
@@ -404,6 +412,7 @@ private:
     /// A field's value as text, for telling whether it changed since the inspector was built.
     [[nodiscard]] static QString readFieldState(const QWidget& field);
     void recordAppliedFields();
+    void addPropertyEditor();
     [[nodiscard]] foundation::int32 countUnappliedFields() const;
     /// Show the Apply and Reset footer, with how many fields changed, only while there are unapplied edits.
     void updateCommitFooter();
@@ -575,6 +584,9 @@ private:
     bool Importing_ = false;
     bool SavePending_ = false;
     bool SaveValidated_ = false;
+    // A nonzero generation identifies the open World whose save may launch Play.
+    foundation::uint64 mPlaySaveGeneration = 0;
+    PlayMode mPlaySaveMode = PlayMode::SeparateWindow;
     QJsonObject ValidatedScene_;
     QByteArray ValidatedWorld_;
     /// RefreshScene needs a full assembly that waits for the background placement cook to drain.
@@ -590,6 +602,7 @@ private:
 
     QString Root_;
     QString Path_;
+    WorldPropertyEditor* mPropertyEditorOrNull = nullptr;
     QString Selected_;
     QStringList mSelectedEntities;
     QByteArray Disk_;

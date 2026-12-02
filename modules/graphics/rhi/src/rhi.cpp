@@ -444,10 +444,10 @@ FrameStatus BeginSurfaceFrame(ludus::foundation::usize slot) noexcept
     {
         return FrameStatus::Failed;
     }
-    // An armed capture starts before the frame's command buffers exist (Metal requires it).
+    // Capture needs the selected native window before the backend starts recording the frame.
+    backend::SelectSurface(slot);
     internal::BeginGraphicsCaptureFrame(GetSession().SurfaceFrames[slot].IsTargetEmpty,
                                         GetSession().SurfaceFrames[slot].IsTargetOffscreen);
-    backend::SelectSurface(slot);
     const auto result = backend::Begin();
     GetSession().IsFrameOpen = result == FrameStatus::Ready;
     GetSession().FrameSurface = slot;
@@ -460,6 +460,10 @@ FrameStatus BeginSurfaceFrame(ludus::foundation::usize slot) noexcept
 ludus::foundation::usize GetFrameSurface() noexcept
 {
     return GetSession().FrameSurface;
+}
+bool IsSurfaceTargetOffscreen(ludus::foundation::usize slot) noexcept
+{
+    return GetSession().SurfaceFrames[slot].IsTargetOffscreen;
 }
 void ResetSurfaceFrames(ludus::foundation::usize slot) noexcept
 {

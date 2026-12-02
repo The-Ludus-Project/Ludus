@@ -128,7 +128,7 @@ enum class Mode : uint8
 enum class SystemState : uint8
 {
     Starting,
-    Ready, // not a gesture-unlocked guarantee on the browser
+    Ready, ///< Browser guests are initialized and the context was running at the last Service.
     Suspended,
     Disabled,
     Stopping,

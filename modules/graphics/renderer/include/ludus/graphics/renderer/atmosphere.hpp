@@ -81,17 +81,88 @@ struct CloudLayerTestField final
     foundation::StaticArray<CloudLayerTestRegion, REGION_COUNT> Regions{};
 };
 
+/// @brief Weather-driven coverage and shape of a cloud layer, from a World climate's resolved weather.
+///
+/// When enabled, CloudLayerDescription's extinction is multiplied at each layer point by a deterministic coverage
+/// field. A seamless value-noise map over the layer's X and Z (FeatureSizeMetres per lattice cell, three octaves,
+/// periodic every NOISE_PERIOD_CELLS cells) is thresholded by Coverage: Coverage zero is clear sky, one is the
+/// homogeneous layer exactly, and between them about Coverage of the layer's area lies inside the half-density
+/// contour. Type shapes each column vertically: stratiform (zero) fills the slab's thickness wherever there is
+/// coverage, cumuliform (one) makes thin columns low and dense columns reach the top. The map moves with
+/// Displacement, the layer-frame distance the cloud wind has carried it. Sunlight toward each view sample crosses
+/// the field with a few midpoint samples. An enabled weather layer also follows the planet's curvature: its base and
+/// top are altitudes above the anchor's level surface rather than heights above the tangent plane, so it reaches
+/// the horizon, and each view ray places its samples at a hashed position within the march steps, which trades the
+/// steps' contour bands for fine grain. The exact definition and its limits are in
+/// the "Weather-driven cloud layer" section of docs/architecture/world-environment.md.
+struct CloudLayerWeather final
+{
+    /// Default lattice cell size in metres, the scale of individual cloud features.
+    static constexpr foundation::float32 DEFAULT_FEATURE_SIZE_METRES = 6000;
+    /// Smallest admitted FeatureSizeMetres. Smaller features alias at the layer's view-march step.
+    static constexpr foundation::float32 MINIMUM_FEATURE_SIZE_METRES = 100;
+    /// Lattice cells after which the coverage map repeats along X and Z. Displacement is reduced modulo this many
+    /// cells in binary64 before it reaches the shaders, so an unbounded wind integral keeps full precision.
+    static constexpr foundation::uint32 NOISE_PERIOD_CELLS = 64;
+    /// Largest CloudLayerDescription::SizeXMetres and SizeZMetres of an enabled weather layer. Following the planet's
+    /// curvature, its paraboloid faces stay within about 30 m of the spheres 500 km out, and a deck seen from a
+    /// mountain reaches the true horizon, about 400 km away, instead of ending above it.
+    static constexpr foundation::float32 MAX_LAYER_SIZE_METRES = 1000000;
+
+    /// False keeps the layer homogeneous. Other fields are ignored when false.
+    bool IsEnabled = false;
+    /// Fraction of the layer's area covered by cloud, in [0, 1]. Zero omits the layer.
+    foundation::float32 Coverage = 0;
+    /// Stratiform (0) to cumuliform (1), in [0, 1].
+    foundation::float32 Type = 0;
+    /// Lattice cell size of the coverage map in metres, finite, at least MINIMUM_FEATURE_SIZE_METRES and at most
+    /// CloudLayerDescription::MAX_SIZE_METRES. When enabled, the layer's sizes may reach MAX_LAYER_SIZE_METRES.
+    foundation::float32 FeatureSizeMetres = DEFAULT_FEATURE_SIZE_METRES;
+    /// Finite distance in metres the map has moved along the layer frame's X axis. Integrate the cloud wind's
+    /// X component over the app's simulation time; the value may grow without bound.
+    foundation::float64 DisplacementXMetres = 0;
+    /// Finite distance in metres the map has moved along the layer frame's Z axis.
+    foundation::float64 DisplacementZMetres = 0;
+};
+
+/// Optional controls for measuring the native raster cloud integral. World extraction uses the defaults.
+struct CloudLayerValidation final
+{
+    /// Highest selectable view-march step count. Zero selects the renderer default.
+    static constexpr foundation::uint32 MAXIMUM_VIEW_STEPS = 128;
+    /// Count of equally spaced view-march steps. Zero selects the renderer default.
+    foundation::uint32 ViewSteps = 0;
+    /// Use a smooth, compact, deterministic 3D extinction profile in normalized layer coordinates.
+    /// Requires a flat layer without a two-region or weather field.
+    bool ShouldUseSmoothDensity = false;
+    /// Skip only parts proved empty by the selected field. Retains the full march for other fields.
+    bool ShouldSkipEmptySpace = false;
+    /// Omit the cloud's higher-order solar term while retaining direct Sun scattering.
+    bool ShouldUseSingleScatteringOnly = false;
+    /// Finite nonnegative incident sky radiance in scene-linear RGB nits, constant over the sphere.
+    foundation::math::Vector3 ConstantSkyRadiance{};
+    /// Finite weight in [0, 1] of the camera's clear-sky table as incident light. Zero disables this term.
+    /// Both incident sky terms use unattenuated radiance at the scattering point.
+    foundation::float32 AtmosphereSkyStrength = 0;
+};
+
 /// @brief One bounded, horizontal slab of homogeneous cloud in the Atmosphere's surface frame.
 ///
-/// The slab is flat in the plane tangent to the ground at AtmosphereDescription::SurfaceAnchorWorld: its frame has
+/// The slab lies in the plane tangent to the ground at AtmosphereDescription::SurfaceAnchorWorld (flat, unless Weather
+/// is enabled; see CloudLayerWeather): its frame has
 /// the anchor as origin, SurfaceUpWorld as +Y and AxisXWorld (made perpendicular to up) as +X; +Z is X cross Y. It
 /// occupies |x| <= SizeXMetres / 2, |z| <= SizeZMetres / 2 and BaseHeightMetres <= y <= BaseHeightMetres +
 /// ThicknessMetres. Within EdgeFadeMetres of a side the density falls smoothly to zero; the base and top are sharp.
 /// The medium is grey: extinction Density * ExtinctionPerMetre in inverse metres, a fraction SingleScatteringAlbedo
 /// of it scattering through a normalized Henyey-Greenstein phase function in inverse steradians. The renderer lights
-/// it by single scattering of the Atmosphere's Sun, attenuated by the air and by the slab towards the Sun, and
-/// composes it with the clear sky along each view ray. See docs/architecture/world-environment.md for the transport
-/// contract and its current limits.
+/// it by single scattering of the Atmosphere's Sun, attenuated by the air and by the slab towards the Sun, plus the
+/// slab's multiply scattered light from a conservative two-stream solution for a horizontally homogeneous slab, and
+/// composes it with the clear sky along each view ray. The layer also attenuates the linked Sun's direct light on
+/// lit surfaces by its transmittance along each receiver's ray toward the Sun (AtmosphereDescription::SunSourceId),
+/// and replaces the sky it hides in the environment that lights surfaces (diffuse sky light and reflections) with its
+/// two-stream base or top radiance, at the layer's mean cover. An enabled weather layer also shades the air's haze in
+/// front of surfaces and in the sky by that mean cover. Other lights are unchanged. See
+/// docs/architecture/world-environment.md for the transport contract and its current limits.
 struct CloudLayerDescription final
 {
     /// Default base height in metres, a low stratocumulus deck.
@@ -144,6 +215,12 @@ struct CloudLayerDescription final
     // Explicit default preserves designated-initializer callers under -Wmissing-field-initializers.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     CloudLayerTestField TestField{};
+    /// Optional weather-driven coverage map. Disabled by default; it cannot be combined with TestField.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    CloudLayerWeather Weather{};
+    /// Optional controls and incident light for validation on the raster path.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    CloudLayerValidation Validation{};
 };
 
 /// Procedural auroral curtains anchored to the Earth atmosphere's surface frame.

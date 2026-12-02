@@ -2,24 +2,31 @@
 
 #include "internal/code_editor.h"
 #include "internal/code_navigation.h"
+#include "internal/error_list.h"
+#include "internal/render_graph_diagnostics.h"
 #include "internal/renderer_workspace.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <QAction>
 #include <QByteArray>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMenu>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QString>
 #include <QStringList>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextCursor>
 
 using namespace ludus::editor;
 
@@ -255,4 +262,142 @@ TEST_CASE("The Source view header is compact and the code editor gets most of th
     views->setCurrentIndex(0);
     CHECK(editInterface->isVisible() == true);
     CHECK(createSubgraph->isVisible() == true);
+}
+
+TEST_CASE("Graph Source follows the exact mismatch snapshot through repair, undo and save",
+          "[editor][render-graph][source-provenance]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString graph = MakeSourcePackage(project, QStringLiteral("A"));
+    QFile fixture(
+        QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/apps/editor/tests/fixtures/source-provenance.lurender.json"));
+    REQUIRE(fixture.open(QIODevice::ReadOnly) == true);
+    const QByteArray broken = fixture.readAll();
+    QFile disk(graph);
+    REQUIRE(disk.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+    REQUIRE(disk.write(broken) == broken.size());
+    disk.close();
+    RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(graph) == true);
+    workspace.SetLivePreview(false);
+    constexpr ludus::foundation::int32 VALIDATION_TIMEOUT_MILLISECONDS = 30000;
+    QSignalSpy finished(&workspace, &RendererWorkspace::JobFinished);
+    REQUIRE(workspace.Validate() == true);
+    REQUIRE(finished.wait(VALIDATION_TIMEOUT_MILLISECONDS) == true);
+    const RenderGraphJobResult failed = workspace.GetLastResult();
+    REQUIRE(failed.Code == QStringLiteral("RenderGraphTypeMismatch"));
+    const QList<ErrorListEntry> entries = MakeRenderGraphErrorEntries(failed);
+    REQUIRE(entries.size() == 1);
+    REQUIRE(entries.first().SourceProvenance.Sites.size() == 2);
+    const QJsonArray sites = failed.GetDiagnostic(0).value(QStringLiteral("sites")).toArray();
+    REQUIRE(sites.size() == 2);
+    for (const ErrorListSourceSite& destination : entries.first().SourceProvenance.Sites)
+    {
+        REQUIRE(workspace.ActivateDiagnosticSite(entries.first().SourceProvenance.Request,
+                                                 destination.Row,
+                                                 destination.Site) == true);
+        const QJsonObject site = sites.at(destination.Site).toObject();
+        CHECK(workspace.GetSourceLine() == site.value(QStringLiteral("line")).toInt());
+        CHECK(workspace.GetSourceColumn() == site.value(QStringLiteral("column")).toInt());
+    }
+    REQUIRE(workspace.ActivateDiagnosticSite(entries.first().SourceProvenance.Request, 0, 0) == true);
+    CodeEditor* editorOrNull = workspace.findChild<CodeEditor*>(QStringLiteral("renderGraphSource"));
+    REQUIRE(editorOrNull != nullptr);
+    QTextCursor cursor = editorOrNull->textCursor();
+    const QString oldValue = QStringLiteral("\"camera.view\"");
+    REQUIRE(cursor.movePosition(QTextCursor::NextCharacter,
+                                QTextCursor::KeepAnchor,
+                                static_cast<ludus::foundation::int32>(oldValue.size())) == true);
+    REQUIRE(cursor.selectedText() == oldValue);
+    cursor.insertText(QStringLiteral("\"scene.scene\""));
+    QByteArray repaired = broken;
+    const QJsonObject producer = sites.first().toObject();
+    repaired.replace(producer.value(QStringLiteral("byteOffset")).toInt(),
+                     producer.value(QStringLiteral("byteLength")).toInt(),
+                     QByteArrayLiteral("\"scene.scene\""));
+    const QString file = QFileInfo(graph).fileName();
+    REQUIRE(workspace.GetDocument().GetDraft(file) == repaired);
+    CHECK(workspace.ActivateDiagnosticSite(entries.first().SourceProvenance.Request, 0, 0) == false);
+    workspace.Undo();
+    REQUIRE(workspace.GetDocument().GetDraft(file) == broken);
+    CHECK(workspace.ActivateDiagnosticSite(entries.first().SourceProvenance.Request, 0, 0) == false);
+    workspace.Redo();
+    REQUIRE(workspace.GetDocument().GetDraft(file) == repaired);
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(workspace.Validate() == true);
+    REQUIRE(finished.wait(VALIDATION_TIMEOUT_MILLISECONDS) == true);
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    CHECK(workspace.GetCanvas().GetDiagnostics().GetErrorCount() == 0);
+
+    // A whitespace edit made after the immutable request was captured keeps the same semantic identity.
+    const ludus::foundation::uint64 accepted = workspace.GetLastResult().Request.Request;
+    REQUIRE(workspace.Validate() == true);
+    REQUIRE(workspace.GetDocument().SetText(file, repaired + QByteArrayLiteral(" ")) == RenderGraphDocumentStatus::Ok);
+    REQUIRE(finished.wait(VALIDATION_TIMEOUT_MILLISECONDS) == true);
+    CHECK(workspace.GetLastResult().Request.Request == accepted);
+    QComboBox* configurationOrNull = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphConfiguration"));
+    REQUIRE(configurationOrNull != nullptr);
+    REQUIRE(workspace.Validate() == true);
+    configurationOrNull->setCurrentText(QStringLiteral("Alternate"));
+    REQUIRE(configurationOrNull->currentText() == QStringLiteral("Alternate"));
+    REQUIRE(finished.wait(VALIDATION_TIMEOUT_MILLISECONDS) == true);
+    CHECK(workspace.GetLastResult().Request.Request == accepted);
+    RendererWorkspace reopened(ToolingPaths{});
+    reopened.SetProject(project.path(), 2);
+    REQUIRE(reopened.OpenGraph(graph) == true);
+    CHECK(reopened.GetDocument().GetDraft(file) == repaired);
+}
+
+TEST_CASE("Error List groups invalid port types and activates the selected occurrence",
+          "[editor][render-graph][source-provenance]")
+{
+    RenderGraphJobResult result;
+    result.Code = QStringLiteral("RenderGraphSchema");
+    for (const QString& configuration : {QStringLiteral("First"), QStringLiteral("Second")})
+    {
+        const QJsonObject location{{QStringLiteral("source"), QStringLiteral("main.lurender.json")},
+                                   {QStringLiteral("configuration"), configuration}};
+        const QJsonObject site{
+            {QStringLiteral("source"), QStringLiteral("main.lurender.json")},
+            {QStringLiteral("path"), QStringLiteral("/configurations/%1/inputs/0/type").arg(result.Diagnostics.size())},
+            {QStringLiteral("line"), 1},
+            {QStringLiteral("column"), 2}};
+        result.Diagnostics.append(QJsonObject{{QStringLiteral("code"), result.Code},
+                                              {QStringLiteral("severity"), QStringLiteral("error")},
+                                              {QStringLiteral("group"), QStringLiteral("inputs[].type")},
+                                              {QStringLiteral("location"), location},
+                                              {QStringLiteral("sites"), QJsonArray{site}}});
+    }
+    ErrorList list;
+    list.ReplaceEntries(ErrorListProducer::RenderGraph, MakeRenderGraphErrorEntries(result));
+    REQUIRE(list.GetVisibleCount() == 1);
+    CHECK(list.GetCount(ErrorListSeverity::Error) == 2);
+    QMenu* menuOrNull = list.findChild<QMenu*>();
+    REQUIRE(menuOrNull != nullptr);
+    REQUIRE(menuOrNull->actions().size() == 2);
+    CHECK(menuOrNull->actions().last()->text().contains(QStringLiteral("Second")) == true);
+    ludus::foundation::int32 selected = -1;
+    QObject::connect(&list, &ErrorList::EntryActivated, &list, [&selected](const ErrorListEntry& entry) {
+        selected = entry.SourceIndex;
+    });
+    menuOrNull->actions().last()->trigger();
+    CHECK(selected == 1);
+    result.Diagnostics.removeFirst();
+    list.ReplaceEntries(ErrorListProducer::RenderGraph, MakeRenderGraphErrorEntries(result));
+    CHECK(list.GetCount(ErrorListSeverity::Error) == 1);
+    REQUIRE(list.GetEntries().first().SourceProvenance.Sites.size() == 1);
+    CHECK(list.GetEntries().first().SourceProvenance.Sites.first().Label.contains(QStringLiteral("Second")) == true);
+
+    QJsonObject first = result.Diagnostics.first().toObject();
+    first.remove(QStringLiteral("group"));
+    QJsonObject second = first;
+    QJsonObject otherSite = first.value(QStringLiteral("sites")).toArray().first().toObject();
+    otherSite.insert(QStringLiteral("path"), QStringLiteral("/configurations/1/inputs/1/type"));
+    second.insert(QStringLiteral("sites"), QJsonArray{otherSite});
+    result.Diagnostics = QJsonArray{first, second};
+    list.ReplaceEntries(ErrorListProducer::RenderGraph, MakeRenderGraphErrorEntries(result));
+    REQUIRE(list.GetVisibleCount() == 2);
+    CHECK(list.GetEntries().last().SourceProvenance.Sites.first().Row == 1);
 }

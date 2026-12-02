@@ -539,6 +539,8 @@ private:
     /// The World and spawn display names, and where the game plays, of the Play the notice follows.
     QString mPlayWorldName;
     QString mPlaySpawnName;
+    /// What Engine Raster leaves out of the Starting World, for the Play notice; empty when nothing.
+    QString mPlayRasterNote;
     bool mIsPlayProgressInViewport = false;
     /// The Live Play tooltip, restored when a project with a custom game opens after a built-in one.
     QString mLivePlayToolTip;

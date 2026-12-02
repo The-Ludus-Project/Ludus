@@ -1,5 +1,7 @@
 #include "internal/code_navigation_results.h"
 
+#include "internal/code_file_limits.h"
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
@@ -45,13 +47,17 @@ QList<CodeNavigationTarget> ReadCodeNavigationResults(CodeNavigationKind kind,
                                                       const QString& file,
                                                       const CodeNavigationSources& sources,
                                                       QString& outMessage,
-                                                      LanguagePositionEncoding encoding)
+                                                      LanguagePositionEncoding encoding,
+                                                      const CodeNavigationSourceResolver* resolverOrNull)
 {
     using namespace foundation;
     QList<CodeNavigationTarget> result;
     QJsonArray pending =
         value.isArray() == true ? value.toArray() : (value.isObject() == true ? QJsonArray{value} : QJsonArray{});
     QMap<QString, QList<int32>> indexedLines;
+    CodeNavigationSources resolved;
+    qsizetype resolvedUnits = 0;
+    constexpr qsizetype MAX_RESOLVED_UNITS = CODE_FILE_NORMAL_LIMIT_BYTES;
     QSet<QString> seen;
     const int32 prefixLines = static_cast<int32>(prefix.count(QLatin1Char('\n')));
     int32 examined = 0;
@@ -96,16 +102,32 @@ QList<CodeNavigationTarget> ReadCodeNavigationResults(CodeNavigationKind kind,
             text = unit;
             targetFile = file;
         }
-        else if (sources.contains(targetUri) == true)
-        {
-            text = sources.value(targetUri).Text;
-            targetFile = sources.value(targetUri).File;
-            isReadOnly = targetFile.isEmpty();
-        }
         else
         {
-            ++rejected;
-            continue;
+            CodeNavigationSource destination = sources.value(targetUri);
+            if (destination.File.isEmpty() == true && destination.Text.isEmpty() == true &&
+                sources.contains(targetUri) == false && resolverOrNull != nullptr)
+            {
+                if (resolved.contains(targetUri) == false && resolved.size() < MAX_RESULTS &&
+                    resolvedUnits < MAX_RESOLVED_UNITS)
+                {
+                    const CodeNavigationSource candidate = resolverOrNull->ResolveSource(targetUri, false);
+                    if (candidate.Text.size() <= MAX_RESOLVED_UNITS - resolvedUnits)
+                    {
+                        resolvedUnits += candidate.Text.size();
+                        resolved.insert(targetUri, candidate);
+                    }
+                }
+                destination = resolved.value(targetUri);
+            }
+            if (destination.File.isEmpty() == true && sources.contains(targetUri) == false)
+            {
+                ++rejected;
+                continue;
+            }
+            text = destination.Text;
+            targetFile = destination.File;
+            isReadOnly = destination.IsReadOnly == true || targetFile.isEmpty() == true;
         }
         if (indexedLines.contains(targetUri) == false)
         {
@@ -176,7 +198,10 @@ QList<CodeNavigationTarget> ReadCodeNavigationResults(CodeNavigationKind kind,
     }
     outMessage =
         result.isEmpty() == true
-            ? QStringLiteral("No mapped locations. Check the shader/program context and retry.")
+            ? (resolverOrNull == nullptr
+                   ? QStringLiteral("No mapped locations. Check the shader/program context and retry.")
+                   : QStringLiteral(
+                         "No mapped locations. Save the project sources or refresh the active build and retry."))
             : QStringLiteral("%1. Enter to jump.").arg(DescribeLocationCount(static_cast<int32>(result.size())));
     if (pending.isEmpty() == false)
     {

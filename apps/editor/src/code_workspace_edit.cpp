@@ -73,6 +73,7 @@ bool ReadCodeWorkspaceEdit(const QJsonObject& edit,
     }
     QMap<QString, PendingFile> files;
     qsizetype editCount = 0;
+    qsizetype resolvedUnits = 0;
     for (const QPair<QString, QJsonArray>& document : documents)
     {
         const QString& uri = document.first;
@@ -80,6 +81,13 @@ bool ReadCodeWorkspaceEdit(const QJsonObject& edit,
         const QString key = isSource == true ? QString() : uri;
         if (files.contains(key) == false)
         {
+            if (files.size() == CODE_MAX_WORKSPACE_EDIT_FILES)
+            {
+                outMessage = QStringLiteral("The change spans more than %1 files, more than the editor applies at "
+                                            "once. Make it in smaller steps; nothing was changed.")
+                                 .arg(CODE_MAX_WORKSPACE_EDIT_FILES);
+                return false;
+            }
             PendingFile pending;
             if (isSource == true)
             {
@@ -90,16 +98,32 @@ bool ReadCodeWorkspaceEdit(const QJsonObject& edit,
             }
             else
             {
-                const QMap<QString, CodeNavigationSource>::const_iterator source = context.Sources.constFind(uri);
-                const QString name = QFileInfo(QUrl(uri).toLocalFile()).fileName();
-                if (source == context.Sources.cend())
+                CodeNavigationSource source = context.Sources.value(uri);
+                if (context.ResolverOrNull != nullptr && context.Sources.contains(uri) == false)
                 {
-                    outMessage = QStringLiteral("The server would change %1, which is not part of this shader's "
-                                                "context. Check the selected shader context; nothing was changed.")
-                                     .arg(name.isEmpty() == true ? uri : name);
+                    source = context.ResolverOrNull->ResolveSource(uri, true);
+                    resolvedUnits += source.Text.size();
+                    if (resolvedUnits > static_cast<qsizetype>(CODE_SEARCH_FILE_LIMIT_BYTES))
+                    {
+                        outMessage = QStringLiteral("The workspace edit exceeds the source snapshot limit. "
+                                                    "Apply it in smaller steps; nothing was changed.");
+                        return false;
+                    }
+                }
+                const QString name = QFileInfo(QUrl(uri).toLocalFile()).fileName();
+                if (source.File.isEmpty() == true && context.Sources.contains(uri) == false)
+                {
+                    outMessage =
+                        (context.ResolverOrNull == nullptr
+                             ? QStringLiteral("The server would change %1, which is not part of this shader's "
+                                              "context. Check the selected shader context; nothing was changed.")
+                             : QStringLiteral("The server would change %1, which is outside the editable project or "
+                                              "has unsaved edits. Save open project files and try again; nothing "
+                                              "was changed."))
+                            .arg(name.isEmpty() == true ? uri : name);
                     return false;
                 }
-                if (source->File.isEmpty() == true)
+                if (source.IsReadOnly == true || source.File.isEmpty() == true)
                 {
                     outMessage = QStringLiteral("The server would change generated or read-only code in %1. Change "
                                                 "the symbol where it is authored; nothing was changed.")
@@ -110,20 +134,13 @@ bool ReadCodeWorkspaceEdit(const QJsonObject& edit,
                 {
                     outMessage = QStringLiteral("The server would also change %1. Open this shader from its package "
                                                 "to change several files at once; nothing was changed.")
-                                     .arg(source->File);
+                                     .arg(source.File);
                     return false;
                 }
-                pending.Change.File = source->File;
-                pending.Change.Text = source->Text;
-                pending.LineStarts = IndexLanguageLines(source->Text);
-                pending.Limit = static_cast<int32>(source->Text.size());
-            }
-            if (files.size() == CODE_MAX_WORKSPACE_EDIT_FILES)
-            {
-                outMessage = QStringLiteral("The change spans more than %1 files, more than the editor applies at "
-                                            "once. Make it in smaller steps; nothing was changed.")
-                                 .arg(CODE_MAX_WORKSPACE_EDIT_FILES);
-                return false;
+                pending.Change.File = source.File;
+                pending.Change.Text = source.Text;
+                pending.LineStarts = IndexLanguageLines(source.Text);
+                pending.Limit = static_cast<int32>(source.Text.size());
             }
             files.insert(key, pending);
         }

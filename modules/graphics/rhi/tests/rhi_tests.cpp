@@ -3,6 +3,8 @@
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/lifetime.h>
+#include <ludus/graphics/rhi/native_interop.h>
 #include <ludus/graphics/rhi/rhi.h>
 #include <ludus/platform/base/window.h>
 #include <ludus/platform/native_window.h>
@@ -75,6 +77,227 @@ struct ShutdownGuard final
         rhi::Shutdown();
     }
 };
+
+struct DeviceGuard final
+{
+    rhi::DeviceHandle Device;
+    ~DeviceGuard()
+    {
+        static_cast<void>(rhi::DestroyDevice(Device));
+    }
+};
+
+PFN_vkCreateDevice gCreateDeviceOrNull = nullptr;
+VkBool32 gHasTimelineSemaphore = VK_FALSE;
+
+VKAPI_ATTR VkResult VKAPI_CALL EnableTimelineSemaphore(VkPhysicalDevice physical,
+                                                       const VkDeviceCreateInfo* create,
+                                                       const VkAllocationCallbacks* allocatorOrNull,
+                                                       VkDevice* outDevice) noexcept
+{
+    LUDUS_REQUIRE(gCreateDeviceOrNull != nullptr);
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physical, &properties);
+    VkPhysicalDeviceTimelineSemaphoreFeatures timeline{};
+    timeline.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
+    if (properties.apiVersion >= VK_API_VERSION_1_2)
+    {
+        VkPhysicalDeviceFeatures2 features{};
+        features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        features.pNext = &timeline;
+        vkGetPhysicalDeviceFeatures2(physical, &features);
+    }
+    gHasTimelineSemaphore = timeline.timelineSemaphore;
+    VkDeviceCreateInfo enabled = *create;
+    if (gHasTimelineSemaphore == VK_TRUE)
+    {
+        timeline.pNext = const_cast<void*>(create->pNext);
+        enabled.pNext = &timeline;
+    }
+    return gCreateDeviceOrNull(physical, &enabled, allocatorOrNull, outDevice);
+}
+rhi::DeviceStatus CreateTimelineDevice(const platform::NativeWindowInfo& window,
+                                       rhi::DeviceHandle& outDevice,
+                                       rhi::SurfaceHandle& outSurface)
+{
+    // Keep Volk's shared instance loaded while creating the Wayland device. Enable
+    // the optional timeline feature only for the test's second device.
+    DeviceGuard headless;
+    rhi::SurfaceHandle surface;
+    REQUIRE(rhi::CreateDevice({}, {}, {}, headless.Device, surface) == rhi::DeviceStatus::Ready);
+    gHasTimelineSemaphore = VK_FALSE;
+    gCreateDeviceOrNull = vkCreateDevice;
+    vkCreateDevice = EnableTimelineSemaphore;
+    const rhi::DeviceStatus status = rhi::CreateDevice({}, window, {}, outDevice, outSurface);
+    vkCreateDevice = gCreateDeviceOrNull;
+    gCreateDeviceOrNull = nullptr;
+    return status;
+}
+
+// Volk dispatch is restored before releasing the device lease, including on assertion failure.
+struct OffscreenProbe final
+{
+    rhi::NativeDeviceLease Lease;
+    VkDevice Device = VK_NULL_HANDLE;
+    VkSemaphore Gate = VK_NULL_HANDLE;
+    VkFence LastWaitedFence = VK_NULL_HANDLE;
+    VkFence FirstFrameFence = VK_NULL_HANDLE;
+    foundation::uint32 AcquireCalls = 0;
+    foundation::uint32 GatedSubmissions = 0;
+    bool IsDrawableAvailable = false;
+    bool IsGateReleased = false;
+    bool HasWaitedForFirstFrame = false;
+    PFN_vkQueueSubmit QueueSubmit = vkQueueSubmit;
+    PFN_vkWaitForFences WaitForFences = vkWaitForFences;
+    PFN_vkAcquireNextImageKHR AcquireImage = vkAcquireNextImageKHR;
+
+    void Install(rhi::DeviceHandle device);
+    VkResult ReleaseGate() noexcept;
+    ~OffscreenProbe();
+};
+OffscreenProbe* gOffscreenProbeOrNull = nullptr;
+
+VKAPI_ATTR VkResult VKAPI_CALL GateOffscreenSubmission(VkQueue queue,
+                                                       foundation::uint32 count,
+                                                       const VkSubmitInfo* submissionsOrNull,
+                                                       VkFence fence) noexcept
+{
+    LUDUS_REQUIRE(gOffscreenProbeOrNull != nullptr);
+    OffscreenProbe& probe = *gOffscreenProbeOrNull;
+    if (probe.IsDrawableAvailable == true)
+    {
+        return probe.QueueSubmit(queue, count, submissionsOrNull, fence);
+    }
+    // The RHI must submit each offscreen frame without drawable semaphores.
+    if (count != 1 || submissionsOrNull == nullptr || submissionsOrNull[0].waitSemaphoreCount != 0 ||
+        submissionsOrNull[0].signalSemaphoreCount != 0 || submissionsOrNull[0].pNext != nullptr)
+    {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    ++probe.GatedSubmissions;
+    // Thanks to Khronos, "Timeline semaphore", Vulkan Samples. A timeline wait
+    // can be queued before the host signals it, keeping both frame fences pending.
+    // https://docs.vulkan.org/samples/latest/samples/extensions/timeline_semaphore/README.html
+    const foundation::uint64 value = 1;
+    const VkTimelineSemaphoreSubmitInfo timeline
+    {
+        .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
+        .pNext = nullptr,
+        .waitSemaphoreValueCount = 1,
+        .pWaitSemaphoreValues = &value,
+        .signalSemaphoreValueCount = 0,
+        .pSignalSemaphoreValues = nullptr,
+    };
+    const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkSubmitInfo gated = submissionsOrNull[0];
+    gated.pNext = &timeline;
+    gated.waitSemaphoreCount = 1;
+    gated.pWaitSemaphores = &probe.Gate;
+    gated.pWaitDstStageMask = &stage;
+    return probe.QueueSubmit(queue, 1, &gated, fence);
+}
+VKAPI_ATTR VkResult VKAPI_CALL WaitForOffscreenFrameFence(VkDevice device,
+                                                          foundation::uint32 count,
+                                                          const VkFence* fences,
+                                                          VkBool32 shouldWaitAll,
+                                                          foundation::uint64 timeout) noexcept
+{
+    LUDUS_REQUIRE(gOffscreenProbeOrNull != nullptr);
+    OffscreenProbe& probe = *gOffscreenProbeOrNull;
+    if (count == 1)
+    {
+        probe.LastWaitedFence = fences[0];
+    }
+    if (probe.IsDrawableAvailable == true && probe.IsGateReleased == false)
+    {
+        const bool isWaitingForFirstFrame =
+            count == 1 && fences[0] == probe.FirstFrameFence && vkGetFenceStatus(device, fences[0]) == VK_NOT_READY;
+        const VkResult released = probe.ReleaseGate();
+        if (released != VK_SUCCESS)
+        {
+            return released;
+        }
+        const VkResult waited = probe.WaitForFences(device, count, fences, shouldWaitAll, timeout);
+        probe.HasWaitedForFirstFrame = isWaitingForFirstFrame == true && waited == VK_SUCCESS;
+        return waited;
+    }
+    return probe.WaitForFences(device, count, fences, shouldWaitAll, timeout);
+}
+VKAPI_ATTR VkResult VKAPI_CALL AcquireRestoredImage(VkDevice device,
+                                                    VkSwapchainKHR swapchain,
+                                                    foundation::uint64 timeout,
+                                                    VkSemaphore semaphore,
+                                                    VkFence fence,
+                                                    foundation::uint32* outImage) noexcept
+{
+    LUDUS_REQUIRE(gOffscreenProbeOrNull != nullptr);
+    OffscreenProbe& probe = *gOffscreenProbeOrNull;
+    ++probe.AcquireCalls;
+    if (probe.IsDrawableAvailable == false || probe.HasWaitedForFirstFrame == false)
+    {
+        return VK_ERROR_OUT_OF_DATE_KHR;
+    }
+    return probe.AcquireImage(device, swapchain, timeout, semaphore, fence, outImage);
+}
+void OffscreenProbe::Install(rhi::DeviceHandle device)
+{
+    REQUIRE(rhi::AcquireNativeDevice(device, Lease) == rhi::RasterStatus::Ready);
+    rhi::NativeDeviceInfo native;
+    REQUIRE(rhi::GetNativeDeviceInfo(Lease, native) == rhi::RasterStatus::Ready);
+    Device = static_cast<VkDevice>(native.Identity.Device.GetObject());
+    const VkSemaphoreTypeCreateInfo type
+    {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
+        .pNext = nullptr,
+        .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE,
+        .initialValue = 0,
+    };
+    const VkSemaphoreCreateInfo semaphore
+    {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+        .pNext = &type,
+        .flags = 0,
+    };
+    REQUIRE(vkCreateSemaphore(Device, &semaphore, nullptr, &Gate) == VK_SUCCESS);
+    gOffscreenProbeOrNull = this;
+    vkQueueSubmit = GateOffscreenSubmission;
+    vkWaitForFences = WaitForOffscreenFrameFence;
+    vkAcquireNextImageKHR = AcquireRestoredImage;
+}
+VkResult OffscreenProbe::ReleaseGate() noexcept
+{
+    if (IsGateReleased == true)
+    {
+        return VK_SUCCESS;
+    }
+    const VkSemaphoreSignalInfo signal
+    {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO,
+        .pNext = nullptr,
+        .semaphore = Gate,
+        .value = 1,
+    };
+    const VkResult result = vkSignalSemaphore(Device, &signal);
+    IsGateReleased = result == VK_SUCCESS;
+    return result;
+}
+OffscreenProbe::~OffscreenProbe()
+{
+    if (gOffscreenProbeOrNull == this)
+    {
+        vkAcquireNextImageKHR = AcquireImage;
+        vkWaitForFences = WaitForFences;
+        vkQueueSubmit = QueueSubmit;
+        gOffscreenProbeOrNull = nullptr;
+    }
+    if (Gate != VK_NULL_HANDLE)
+    {
+        static_cast<void>(ReleaseGate());
+        static_cast<void>(vkDeviceWaitIdle(Device));
+        vkDestroySemaphore(Device, Gate, nullptr);
+    }
+    static_cast<void>(rhi::ReleaseNativeDevice(Lease));
+}
 
 VKAPI_ATTR VkResult VKAPI_CALL
 LoseOnAcquire(VkDevice, VkSwapchainKHR, foundation::uint64, VkSemaphore, VkFence, foundation::uint32*) noexcept
@@ -168,6 +391,68 @@ TEST_CASE("Wayland swapchain resumes after a zero-sized frame target", "[rhi][wa
     CHECK(frame.Height == restored.Height);
     REQUIRE(rhi::EndFrame(device) == rhi::DeviceStatus::Ready);
     REQUIRE(rhi::DestroyDevice(device) == rhi::DeviceStatus::Ready);
+}
+
+TEST_CASE("Vulkan offscreen frames reuse the Wayland frame slots before presentation resumes",
+          "[rhi][wayland][surface][offscreen]")
+{
+    if (std::getenv("LUDUS_TEST_WAYLAND") == nullptr)
+    {
+        SKIP("Set LUDUS_TEST_WAYLAND=1 to exercise Vulkan presentation on a running Wayland compositor.");
+    }
+    platform::WindowManager& manager = GetWaylandWindowManager();
+    foundation::UniquePtr<platform::Window> window;
+    REQUIRE(manager.CreateWindow({ .Name = "Wayland offscreen frame slots" }, window) == true);
+    const platform::NativeWindowInfo native = window->GetNativeWindowInfo();
+    DeviceGuard owner;
+    rhi::SurfaceHandle surface;
+    REQUIRE(CreateTimelineDevice(native, owner.Device, surface) == rhi::DeviceStatus::Ready);
+    if (gHasTimelineSemaphore == VK_FALSE)
+    {
+        SKIP("Vulkan 1.2 timeline semaphores are required to hold both frame slots pending.");
+    }
+    const rhi::DeviceHandle device = owner.Device;
+    OffscreenProbe probe;
+    probe.Install(device);
+
+    REQUIRE(rhi::SetFrameTarget(device, surface, { .ShouldPresentToSurface = false }) == rhi::DeviceStatus::Ready);
+    CHECK(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Skipped);
+    REQUIRE(rhi::SetFrameTarget(device, surface, { .Width = 2, .Height = 1, .ShouldPresentToSurface = false }) ==
+            rhi::DeviceStatus::Ready);
+    rhi::SubmissionToken first;
+    rhi::SubmissionToken second;
+    REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);
+    probe.FirstFrameFence = probe.LastWaitedFence;
+    REQUIRE(probe.FirstFrameFence != VK_NULL_HANDLE);
+    REQUIRE(rhi::EndFrame(device, first) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);
+    CHECK(probe.LastWaitedFence != probe.FirstFrameFence);
+    REQUIRE(rhi::EndFrame(device, second) == rhi::RasterStatus::Ready);
+
+    CHECK(rhi::GetStatus(device, first) == rhi::RasterStatus::Pending);
+    CHECK(rhi::GetStatus(device, second) == rhi::RasterStatus::Pending);
+    CHECK(probe.GatedSubmissions == 2);
+    CHECK(probe.AcquireCalls == 0);
+    rhi::SurfaceInfo info;
+    REQUIRE(rhi::GetSurfaceInfo(device, surface, info) == rhi::DeviceStatus::Ready);
+    CHECK(info.SubmittedFrames == 2);
+    CHECK(info.RenderedFrames == 0);
+    CHECK(info.PresentedFrames == 0);
+
+    probe.IsDrawableAvailable = true;
+    REQUIRE(rhi::SetFrameTarget(device, surface, { .Width = native.Width, .Height = native.Height }) ==
+            rhi::DeviceStatus::Ready);
+    REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);
+    CHECK(probe.HasWaitedForFirstFrame == true);
+    CHECK(probe.AcquireCalls == 1);
+    CHECK(rhi::GetStatus(device, first) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::EndFrame(device) == rhi::DeviceStatus::Ready);
+    REQUIRE(vkDeviceWaitIdle(probe.Device) == VK_SUCCESS);
+    CHECK(rhi::GetStatus(device, second) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::GetSurfaceInfo(device, surface, info) == rhi::DeviceStatus::Ready);
+    CHECK(info.SubmittedFrames == 3);
+    CHECK(info.RenderedFrames == 3);
+    CHECK(info.PresentedFrames == 1);
 }
 
 TEST_CASE("R14b losing a Vulkan Wayland surface preserves the other swapchain", "[rhi][wayland][surface]")

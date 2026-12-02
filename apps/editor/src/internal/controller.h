@@ -43,6 +43,9 @@ struct ToolingPaths
     /// installed beside the editor executable; tests name a player of their own. The default member initializer
     /// keeps the existing three-path initializers complete.
     QString BuiltInPlayerPath{};
+    /// Absolute path of the editor executable whose `--prepare-world` writes the World snapshot Play starts.
+    /// Empty selects this editor; a test that is not itself the editor names the editor it built.
+    QString EditorExecutablePath{};
 };
 
 struct ProjectCreationOptions
@@ -175,6 +178,10 @@ public:
     /// Build and run the configured target. hostedWindowAddress, when set, is the game's
     /// hosted-window channel: the game then opens in the editor's viewport (Play in the viewport).
     void BuildRun(const QString& hostedWindowAddress = {});
+    /// @brief Start later games played in the viewport with Metal's capture layer.
+    ///
+    /// Applies to every launch with a hosted-window address; a running game keeps how it started.
+    void SetHostedCaptureLayer(bool isEnabled) noexcept;
     [[nodiscard]] bool CanPlayWorld() const;
     void PlayWorld(const ToolLaunch& launch);
     /// Whether the active PlayWorld job's player reported its first presented frame, so the game takes input.
@@ -268,6 +275,7 @@ private:
     ProjectStore Store_;
     RecentProjectStore RecentProjects_;
     LogBuffer Log_;
+    bool mIsHostedCaptureLayerEnabled = false;
     ToolProcess Tool_;
     PlayProcess Play_;
     SourceWatch Watch_;

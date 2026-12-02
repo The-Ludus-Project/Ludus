@@ -43,6 +43,12 @@ namespace ludus::graphics::rhi::backend
 RayCapabilities RayLimits() noexcept;
 RasterStatus RayCreateProgram(foundation::usize, const ShaderDescription&) noexcept;
 RasterStatus RayCreateGeometry(foundation::usize, const RayGeometryDescription&, RayAllocation&) noexcept;
+RasterStatus RayCreateProceduralGeometry(foundation::usize slot,
+                                         const RayProceduralGeometryDescription& description,
+                                         RayAllocation& outAllocation) noexcept;
+RasterStatus RayCreateMotionGeometry(foundation::usize slot,
+                                     const RayMotionGeometryDescription& description,
+                                     RayAllocation& outAllocation) noexcept;
 RasterStatus RayCreateScene(foundation::usize, const internal::NativeRaySceneDescription&, RayAllocation&) noexcept;
 /// R16b: refit the Ready update-enabled source BLAS into a new incarnation at slot. The
 /// description keeps the source topology; services validated it before the call.

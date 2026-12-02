@@ -436,9 +436,9 @@ same bookkeeping:
   `DeviceStatus` switch turns browser admission failures into user text; it is
   not a `RasterStatus` mapping.
 
-The RHI allows one open frame per device, and every submission opens a frame on
-a surface slot. Vulkan and Metal reject an offscreen-only frame target, so
-shadow, copy and compute submissions share the surface frame's lifecycle.
+The RHI allows one open frame per device. Offscreen-only and presented
+submissions share the device's frame slots and resource retirement. Metal still
+requires the presenting target path for standalone shadow, copy and compute work.
 
 The largest translation units hide their size by including implementation
 headers:
@@ -481,34 +481,44 @@ the helper one per change: the GPU preview job, the editor render preview's
 retry, the editor shadow producer and the editor graph display frames. The header documents ownership, lifetime, thread affinity and failure
 behaviour.
 
-**Decision: offscreen-only frames on Vulkan and Metal (2026-11-19).** Vulkan
-and Metal gain an offscreen-only frame (`FrameTarget::ShouldPresentToSurface =
-false`) before any further standalone submission is added. Until then, the
-existing standalone submissions keep sharing the surface frame. The reasons:
+**Decision (2026-11-19).** Support `FrameTarget::ShouldPresentToSurface = false`
+on Vulkan and Metal before adding another standalone submission. A standalone
+job must progress while the window has no drawable, including during
+minimization. Both modes must share the existing bounded frame slots and fence-based
+retirement so offscreen work cannot outlive its resources or bypass the device's
+in-flight limit. [#2138](https://github.com/The-Ludus-Project/Ludus/issues/2138)
 
-- Both backends reject the target with `Unsupported` in `SetTarget`
-  ([rhi_vulkan.cpp](../../modules/graphics/rhi/src/rhi_vulkan.cpp),
-  [rhi_metal.mm](../../modules/graphics/rhi/src/rhi_metal.mm)). Direct3D 12,
-  WebGPU and WebGL 2 accept it under the contract on `FrameTarget` in
-  [rhi.h](../../modules/graphics/rhi/include/ludus/graphics/rhi/rhi.h).
-- On a surface frame, a standalone shadow, copy or compute submission waits on
-  a frame-in-flight fence, then acquires and presents a surface image. It takes
-  one of the two frames in flight from the view. A zero-size target, such as a
-  minimized Vulkan window's, returns `Skipped`, so that work cannot progress
-  while the window is hidden.
-- Today's standalone submissions run against headless surfaces, which keeps
-  that cost small: the Editor's (8×8 when sharing Qt's device, 1×1 offscreen)
-  and the reference-scene example's 8×8 device. An application presenting to a
-  window has no such surface.
-- The browser editor already records its shadow frame offscreen and then
-  restores the presenting target, so `preview_gpu_generation.cpp` keeps a
-  browser-only path.
+The previous alternative was to submit through a small presenting target,
+such as the Editor's 8×8 shared or 1×1 headless surface or the reference-scene
+example's 8×8 target. Those targets kept image work small. A window's drawable
+can become unavailable or have a zero extent when minimized, so using its
+presenting target cannot guarantee progress for standalone work.
 
-The backend change is separate RHI work, outside #1789. It is complete when
-`portable_transfer_conformance_tests` no longer falls back to a presenting
-target on Vulkan and Metal. The frame producer helper then chooses the
-offscreen frame for standalone submissions on every backend, and the
-browser-only shadow path is removed.
+Vulkan now accepts offscreen-only targets alongside Direct3D 12, WebGPU and
+WebGL 2. Vulkan skips swapchain or hosted image acquisition, the surface clear
+and presentation for the offscreen frame. The logical frame extent still must
+be nonzero. Metal still returns `Unsupported`. The Editor's browser-only shadow
+path remains until Metal implements the contract and its evidence is recorded.
+[FrameTarget contract](../../modules/graphics/rhi/include/ludus/graphics/rhi/rhi.h)
+
+The Vulkan Wayland fixture uses a host-signaled Vulkan timeline semaphore to hold two offscreen
+submissions in separate frame slots. It checks two pending tokens and zero
+drawable acquisitions or presentations, then restores drawable availability.
+The next presented frame must wait on the first slot's unsignaled fence before
+acquiring a real swapchain image. Separate counters verify three completed
+submissions and one accepted presentation. The unavailable drawable is simulated
+at the Vulkan acquisition boundary, so the fixture does not depend on a particular
+compositor's minimize behavior. The gate requires Vulkan 1.2 timeline semaphore
+support. Portable transfer conformance also requires an
+offscreen target on Vulkan. The controlled Metal handoff remains to be verified.
+[Vulkan fixture](../../modules/graphics/rhi/tests/rhi_tests.cpp) ·
+[Direct3D 12 transfer reference](../../modules/graphics/rhi/tests/d3d12_transfer_tests.cpp)
+
+Thanks to Uwe Zdun and coauthors for recording design context, alternatives and
+consequences together, and to Anton Jansen and Jan Bosch for treating explicit
+decisions as part of the architecture.
+[Sustainable Architectural Design Decisions, IEEE Software 30(6), pp. 46–53](https://doi.org/10.1109/MS.2013.97) ·
+[Software Architecture as a Set of Architectural Design Decisions, WICSA 2005](https://doi.org/10.1109/WICSA.2005.61)
 
 #### 8. Two pacing policies over one pacer
 

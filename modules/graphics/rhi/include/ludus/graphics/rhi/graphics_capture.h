@@ -34,7 +34,7 @@ enum class GraphicsCaptureTool : foundation::uint8
     /// Apple's Metal capture manager, writing a `.gputrace` document (G2). The process needs
     /// `MTL_CAPTURE_ENABLED=1` (or the app's `MetalCaptureEnabled` property) before Metal starts.
     Metal,
-    /// RenderDoc's in-application API on Linux/Vulkan. Launch under RenderDoc before Vulkan starts.
+    /// RenderDoc on Linux/Vulkan and Windows/D3D12. Launch under RenderDoc before creating a native device.
     RenderDoc,
 };
 
@@ -142,8 +142,8 @@ struct GraphicsCaptureCapabilities final
     /// True when the adapter's tool runtime is attached to this process.
     bool IsToolAttached = false;
     /// True when the tool must be enabled before device creation. For Metal, relaunch the
-    /// process with `MTL_CAPTURE_ENABLED=1` in its environment. For Linux/Vulkan, launch
-    /// the rendering executable under RenderDoc with application API 1.4.0 or newer.
+    /// process with `MTL_CAPTURE_ENABLED=1` in its environment. For RenderDoc on Linux/Vulkan
+    /// or Windows/D3D12, launch the executable under RenderDoc with application API 1.4.0 or newer.
     bool IsRestartRequired = false;
     /// True when an external user or tool session is capturing; Ludus never stops it.
     bool IsExternalCaptureActive = false;
@@ -159,6 +159,7 @@ struct GraphicsCaptureCapabilities final
 struct GraphicsCaptureRequest final
 {
     /// Native path of an existing, trusted directory, borrowed only during the call.
+    /// Supply UTF-8 on Windows.
     /// Use a fresh request-owned directory under the project's ignored out/ tree; nothing
     /// that already exists there is overwritten.
     foundation::BorrowedView<const char> Destination;
@@ -201,6 +202,12 @@ struct GraphicsCaptureReport final
     foundation::uint64 CapturedFrame = 0;
     /// Frame attempts that did not open a frame while the request was armed.
     foundation::uint32 SkippedFrames = 0;
+    /// Hosted surface generation the captured frame was presented into; zero when the device
+    /// does not render into a hosted window or before a frame is captured (G4).
+    foundation::uint32 HostedGeneration = 0;
+    /// Hosted Present sequence of the captured frame, as the editor's consumer receives it;
+    /// zero when the device does not render into a hosted window or before a frame is captured.
+    foundation::uint64 HostedSequence = 0;
     /// True when Artifact names a capture left in the destination, whether or not complete.
     bool IsArtifactPreserved = false;
     /// True only after the manifest was published; then State is Complete.
@@ -233,8 +240,9 @@ GetGraphicsCaptureCapabilities(DeviceHandle device, GraphicsCaptureCapabilities&
 /// @note On Metal the native stop is synchronous: EndFrame of the captured frame waits for
 /// that frame's GPU work and the trace write, which takes seconds for a process's first trace.
 /// RenderDoc's EndFrameCapture also runs synchronously and may drain GPU work and write to disk.
-/// It targets the Vulkan instance dispatch pointer with a wildcard window; concurrent work outside
-/// the selected view may be included. Multi-device replay requires separate qualification.
+/// On Linux/Vulkan it targets the instance dispatch pointer with a wildcard window. On Windows/D3D12
+/// it targets the D3D12 device and the selected presented HWND, or uses a wildcard for offscreen
+/// work. Concurrent work outside the selected view may be included in either case.
 /// The manifest records that target scope; its artifact names an exclusive `.renderdoc`
 /// bundle containing the `.rdc` reported by RenderDoc. Rendering continues if capture fails.
 /// @param device Ready device session whose frames are captured.

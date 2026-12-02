@@ -18,6 +18,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
+#include <limits>
 
 using namespace ludus::foundation;
 using namespace ludus::graphics::renderer::testing;
@@ -407,6 +408,8 @@ TEST_CASE("Cloud layer packing validates its fields and places the eye in the la
         CHECK(renderer::internal::TryPackCloudLayer(candidate, camera, output) == false);
         CHECK(output.AxisXWorld == previous.AxisXWorld);
         CHECK(output.Medium == previous.Medium);
+        CHECK(output.Validation == previous.Validation);
+        CHECK(output.IncidentSky == previous.IncidentSky);
     };
     renderer::CloudLayerDescription invalid = atmosphere.Clouds;
     invalid.ThicknessMetres = 0;
@@ -429,6 +432,38 @@ TEST_CASE("Cloud layer packing validates its fields and places the eye in the la
     invalid = atmosphere.Clouds;
     invalid.AxisXWorld = {0, 3, 0};
     reject(invalid);
+
+    invalid = atmosphere.Clouds;
+    invalid.Validation.ViewSteps = renderer::CloudLayerValidation::MAXIMUM_VIEW_STEPS + 1;
+    reject(invalid);
+    invalid = atmosphere.Clouds;
+    invalid.Validation.ConstantSkyRadiance.Y = -1;
+    reject(invalid);
+    invalid = atmosphere.Clouds;
+    invalid.Validation.AtmosphereSkyStrength = 2;
+    reject(invalid);
+    invalid = atmosphere.Clouds;
+    invalid.Validation.ShouldUseSmoothDensity = true;
+    invalid.TestField.IsEnabled = true;
+    reject(invalid);
+
+    camera.CameraPosition.Y = 2;
+    renderer::AtmosphereDescription controlled = atmosphere;
+    controlled.Clouds.Validation =
+    {
+        .ViewSteps = 64,
+        .ShouldUseSmoothDensity = true,
+        .ShouldSkipEmptySpace = true,
+        .ShouldUseSingleScatteringOnly = true,
+        .ConstantSkyRadiance = {0.125F, 0.25F, 0.5F},
+        .AtmosphereSkyStrength = 0.75F,
+    };
+    renderer::internal::CloudLayerUniform validationUniform;
+    REQUIRE(renderer::internal::TryPackCloudLayer(controlled, camera, validationUniform) == true);
+    CHECK(validationUniform.Validation == math::Vector4{64, 1, 1, 1});
+    CHECK(validationUniform.IncidentSky == math::Vector4{0.125F, 0.25F, 0.5F, 0.75F});
+    CHECK(uniform.Validation == math::Vector4{});
+    CHECK(uniform.IncidentSky == math::Vector4{});
 
     // A homogeneous layer packs no test field.
     CHECK(uniform.Phase.Y == 0);
@@ -467,4 +502,98 @@ TEST_CASE("Cloud layer packing validates its fields and places the eye in the la
     atmosphere.Clouds = invalid;
     REQUIRE(renderer::internal::TryPackCloudLayer(atmosphere, camera, uniform) == true);
     CHECK(uniform.Phase.Y == 0);
+}
+
+TEST_CASE("Cloud layer weather packs its coverage threshold and reduces the wind displacement in binary64",
+          "[atmosphere][cloud-layer]")
+{
+    renderer::AtmosphereDescription atmosphere;
+    atmosphere.IsEnabled = true;
+    atmosphere.Clouds.IsEnabled = true;
+    renderer::CloudLayerWeather& weather = atmosphere.Clouds.Weather;
+    weather.IsEnabled = true;
+    weather.Coverage = 0.5F;
+    weather.Type = 0.25F;
+    constexpr float64 FEATURE_METRES = 2000;
+    weather.FeatureSizeMetres = static_cast<float32>(FEATURE_METRES);
+    constexpr float64 PERIOD_METRES = renderer::CloudLayerWeather::NOISE_PERIOD_CELLS * FEATURE_METRES;
+    // Thousands of periods of wind travel, plus a quarter cell, and a negative displacement of half a cell.
+    constexpr float64 PERIODS_TRAVELLED = 4096;
+    weather.DisplacementXMetres = PERIODS_TRAVELLED * PERIOD_METRES + FEATURE_METRES / 4.0;
+    weather.DisplacementZMetres = -FEATURE_METRES / 2.0;
+    renderer::ViewDescription camera;
+    camera.CameraPosition = {0, 2, 0};
+    renderer::internal::CloudLayerUniform uniform;
+    REQUIRE(renderer::internal::TryPackCloudLayer(atmosphere, camera, uniform) == true);
+    CHECK(uniform.Phase.W == 1 / static_cast<float32>(FEATURE_METRES));
+    // The threshold is 1 - c (1 + edge) for the shaders' coverage transition width.
+    constexpr float64 COVERAGE_EDGE = LUDUS_CLOUD_WEATHER_COVERAGE_EDGE;
+    CHECK(uniform.Weather.X == static_cast<float32>(1 - 0.5 * (1 + COVERAGE_EDGE)));
+    CHECK(uniform.Weather.Y == 0.25F);
+    CHECK(uniform.Weather.Z == 0.25F);
+    CHECK(uniform.Weather.W == renderer::CloudLayerWeather::NOISE_PERIOD_CELLS - 0.5F);
+
+    // Full coverage packs a threshold at or below -edge, so every point of the map is fully dense.
+    weather.Coverage = 1;
+    REQUIRE(renderer::internal::TryPackCloudLayer(atmosphere, camera, uniform) == true);
+    CHECK(uniform.Weather.X <= -static_cast<float32>(COVERAGE_EDGE));
+    CHECK(uniform.AxisXWorld.W == 1);
+
+    // No coverage omits the layer, so it draws exactly the clear sky.
+    weather.Coverage = 0;
+    REQUIRE(renderer::internal::TryPackCloudLayer(atmosphere, camera, uniform) == true);
+    CHECK(uniform.AxisXWorld.W == 0);
+
+    // A homogeneous layer packs no weather.
+    weather.IsEnabled = false;
+    REQUIRE(renderer::internal::TryPackCloudLayer(atmosphere, camera, uniform) == true);
+    CHECK(uniform.Phase.W == 0);
+    CHECK(uniform.Weather == math::Vector4{});
+
+    const renderer::CloudLayerDescription valid = [&]() {
+        renderer::CloudLayerDescription clouds = atmosphere.Clouds;
+        clouds.Weather.IsEnabled = true;
+        clouds.Weather.Coverage = 0.5F;
+        return clouds;
+    }();
+    const auto reject = [&](renderer::CloudLayerDescription invalid) {
+        renderer::AtmosphereDescription candidate = atmosphere;
+        candidate.Clouds = invalid;
+        renderer::internal::CloudLayerUniform output;
+        output.Medium.X = 1;
+        CHECK(renderer::internal::TryPackCloudLayer(candidate, camera, output) == false);
+        CHECK(output.Medium.X == 1);
+    };
+    renderer::CloudLayerDescription invalid = valid;
+    invalid.Weather.Coverage = 1.5F;
+    reject(invalid);
+    invalid = valid;
+    invalid.Weather.Type = -0.5F;
+    reject(invalid);
+    invalid = valid;
+    invalid.Weather.FeatureSizeMetres = renderer::CloudLayerWeather::MINIMUM_FEATURE_SIZE_METRES / 2;
+    reject(invalid);
+    invalid = valid;
+    invalid.Weather.DisplacementZMetres = std::numeric_limits<float64>::infinity();
+    reject(invalid);
+    // The weather map and the two-region validation fixture are exclusive.
+    invalid = valid;
+    invalid.TestField.IsEnabled = true;
+    invalid.TestField.SplitNormalLocal = {0, 0, 1};
+    reject(invalid);
+
+    // A curved weather layer may span past the flat slab's limit up to its own; a flat slab may not.
+    renderer::CloudLayerDescription wide = valid;
+    wide.SizeXMetres = renderer::CloudLayerWeather::MAX_LAYER_SIZE_METRES;
+    wide.SizeZMetres = renderer::CloudLayerWeather::MAX_LAYER_SIZE_METRES;
+    renderer::AtmosphereDescription wideAtmosphere = atmosphere;
+    wideAtmosphere.Clouds = wide;
+    renderer::internal::CloudLayerUniform wideUniform;
+    CHECK(renderer::internal::TryPackCloudLayer(wideAtmosphere, camera, wideUniform) == true);
+    invalid = wide;
+    invalid.SizeXMetres = renderer::CloudLayerWeather::MAX_LAYER_SIZE_METRES * 2;
+    reject(invalid);
+    invalid = wide;
+    invalid.Weather.IsEnabled = false;
+    reject(invalid);
 }

@@ -24,6 +24,7 @@ endif()
 
 include(model.cmake)
 ludus_add_world_demo_model()
+ludus_add_world_hitch_replay()
 # One RenderFrame-to-Renderer adapter shared by the player and the Editor's World viewport; no window or device.
 add_library(ludus_world_render_items STATIC render_items.cpp)
 target_include_directories(ludus_world_render_items PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -54,6 +55,7 @@ if(LUDUS_BUILD_TESTS)
     if(NOT EMSCRIPTEN)
         ludus_add_world_agent_replay()
         ludus_add_world_cell_replay()
+        ludus_add_world_checkpoint_replay()
     endif()
     # Replays the committed identity migration manifest against the committed version-1 levels.
     file(READ levels/identity-migration.json LUDUS_IDENTITY_MIGRATION)
@@ -116,6 +118,14 @@ if(LUDUS_BUILD_WORLD_DEMO)
         # Draws a real extraction on a headless device and reads the pixels back.
         add_executable(ludus_world_frame_renderer_tests tests/frame_renderer_tests.cpp)
         target_link_libraries(ludus_world_frame_renderer_tests PRIVATE ludus_world_frame_renderer Ludus::FoundationTime Catch2::Catch2WithMain)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            # This app is also built by installed SDK consumers. Resolve the source-tree
+            # RHI target at generation because the engine declares it after World Demo.
+            target_compile_definitions(ludus_world_frame_renderer_tests PRIVATE
+                "$<$<TARGET_EXISTS:ludus_graphics_rhi>:LUDUS_WORLD_TEST_SURFACE_READBACK=1>")
+            target_include_directories(ludus_world_frame_renderer_tests PRIVATE
+                "$<$<TARGET_EXISTS:ludus_graphics_rhi>:${CMAKE_CURRENT_SOURCE_DIR}/../../modules/graphics/rhi/src>")
+        endif()
         if(WIN32)
             ludus_attach_d3d12_agility(ludus_world_frame_renderer_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
                 "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
@@ -133,6 +143,10 @@ if(LUDUS_BUILD_WORLD_DEMO)
     endif()
     ludus_apply_project_defaults(ludus_world_demo)
     if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
+        add_test(NAME ludus_editor_saved_world_launch
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/apps/editor/tests/saved_world_launch.py"
+                "$<TARGET_FILE:ludus_world_demo>" "${CMAKE_COMMAND}")
+        set_tests_properties(ludus_editor_saved_world_launch PROPERTIES LABELS "editor;world-demo" TIMEOUT 180)
         set(packed_world_arguments "$<TARGET_FILE:ludus_world_demo>"
             "${PROJECT_SOURCE_DIR}/scripts/pack" "${CMAKE_CURRENT_SOURCE_DIR}/levels")
         add_test(NAME ludus_world_packed_room

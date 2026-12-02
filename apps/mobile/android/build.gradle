@@ -1,0 +1,39 @@
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies { classpath "com.android.tools.build:gradle:${gradle.mobilePins.androidGradlePlugin}" }
+}
+apply plugin: 'com.android.application'
+
+android {
+    namespace 'org.ludus.mobile'
+    compileSdk gradle.mobilePins.platform.split('-').last().toInteger()
+    buildToolsVersion gradle.mobilePins.buildTools
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    defaultConfig {
+        applicationId 'org.ludus.mobile.smoke'
+        minSdk 29
+        targetSdk gradle.mobilePins.platform.split('-').last().toInteger()
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    sourceSets.main.jniLibs.srcDirs = [providers.gradleProperty('nativeLibs').get()]
+}
+dependencies {
+    implementation "androidx.games:games-activity:${gradle.mobilePins.gameActivity}"
+    // AppCompat pulls the merged stdlib and older split JDK jars through separate paths.
+    implementation platform("org.jetbrains.kotlin:kotlin-bom:${gradle.mobilePins.kotlinBom}")
+    implementation "androidx.appcompat:appcompat:${gradle.mobilePins.appCompat}"
+}
+
+def nativeHost = file("${providers.gradleProperty('nativeLibs').get()}/arm64-v8a/libludus_mobile.so")
+tasks.named('preBuild').configure {
+    doFirst {
+        if (!nativeHost.isFile()) {
+            throw new GradleException("Build ludus_mobile with the Android preset before packaging: ${nativeHost}")
+        }
+    }
+}

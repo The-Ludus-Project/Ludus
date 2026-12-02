@@ -6,6 +6,7 @@
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_aperture.h"
 #include "internal/world_celestial_light.h"
+#include "internal/world_climate.h"
 #include "internal/world_demo_adapter.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_terrain.h"
@@ -27,6 +28,9 @@
 #include <ludus/foundation/memory/owned_object.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/foundation/parsing/json.hpp>
+#include <ludus/gameplay/weather/climate.h>
+#include <ludus/gameplay/weather/cloud_deck.h>
+#include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/gameplay/world/celestial_transform.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
@@ -857,6 +861,77 @@ void ExtractWorldCloudLayer(const QJsonObject& properties,
     };
 }
 
+/// Footprint and edge fade, in metres, of the cloud layer a World climate drives. It is centred on the Atmosphere
+/// anchor and is as wide as the renderer admits for a curved weather layer, so the deck reaches the true horizon from
+/// anywhere in a playable World.
+constexpr float32 CLIMATE_CLOUD_SIZE_METRES = rr::CloudLayerWeather::MAX_LAYER_SIZE_METRES;
+constexpr float32 CLIMATE_CLOUD_EDGE_FADE_METRES = 30000;
+
+/// With a World climate, its weather drives the Atmosphere's cloud layer in place of the Atmosphere's manual cloud
+/// fields. The layer shows the authored weather at Play's first tick, sampled where every cloud consumer samples it
+/// (GetCloudDeckSamplePosition). The climate's temperature and humidity describe the air at the World origin, so the
+/// deck's base is the lifting condensation level above the origin's height over the Atmosphere anchor. The
+/// Environment tool reports a climate that cannot be cooked; the manual layer then stays.
+void ApplyWorldClimateClouds(const WorldDocument& world,
+                             const math::TransformTRS& placement,
+                             rr::AtmosphereDescription& inoutAtmosphere)
+{
+    namespace weather = gameplay::weather;
+    const QJsonValue authored = world.Draft().value(WORLD_CLIMATE);
+    if (authored.isUndefined() == true)
+    {
+        return;
+    }
+    Array<uint8> bytes;
+    QString error;
+    weather::Climate climate;
+    weather::WeatherSimulation simulation;
+    if (TryCookWorldClimate(authored, bytes, error) == false ||
+        weather::TryLoadClimate({bytes.GetData(), bytes.GetSize()}, climate) !=
+            content::weather_format::WeatherFormatStatus::Success ||
+        weather::WeatherSimulation::TryMount(climate, format::PLAYABLE_WORLD_TICKS_PER_SECOND, 0, simulation) !=
+            weather::WeatherSimulationStatus::Success)
+    {
+        return;
+    }
+    float64 sampleXWorld = 0;
+    float64 sampleZWorld = 0;
+    weather::GetCloudDeckSamplePosition(climate, sampleXWorld, sampleZWorld);
+    weather::WeatherSample sample;
+    if (simulation.TryPreview(weather::WeatherPreviewMode::Authored, 0, sampleXWorld, sampleZWorld, sample) !=
+        weather::WeatherSimulationStatus::Success)
+    {
+        return;
+    }
+    const weather::CloudDeck deck = weather::ResolveCloudDeck(weather::ConvertWeatherChannels(sample.Channels));
+    using Clouds = rr::CloudLayerDescription;
+    inoutAtmosphere.Clouds =
+    {
+        .IsEnabled = true,
+        .BaseHeightMetres =
+            static_cast<float32>(weather::ComputeCloudBaseAboveAnchorMetres(inoutAtmosphere.SurfaceAnchorWorld,
+                                                                            inoutAtmosphere.SurfaceUpWorld,
+                                                                            deck)),
+        .ThicknessMetres = static_cast<float32>(deck.ThicknessMetres),
+        .SizeXMetres = CLIMATE_CLOUD_SIZE_METRES,
+        .SizeZMetres = CLIMATE_CLOUD_SIZE_METRES,
+        .EdgeFadeMetres = CLIMATE_CLOUD_EDGE_FADE_METRES,
+        .Density = static_cast<float32>(deck.DensityScale),
+        .ExtinctionPerMetre = Clouds::DEFAULT_EXTINCTION_PER_METRE,
+        .SingleScatteringAlbedo = Clouds::DEFAULT_SINGLE_SCATTERING_ALBEDO,
+        .PhaseAsymmetry = Clouds::DEFAULT_PHASE_ASYMMETRY,
+        .AxisXWorld = math::Rotate(placement.Rotation, {1, 0, 0}),
+        .TestField = {},
+        .Weather =
+        {
+            .IsEnabled = true,
+            .Coverage = static_cast<float32>(deck.Coverage),
+            .Type = static_cast<float32>(deck.Type),
+            .FeatureSizeMetres = rr::CloudLayerWeather::DEFAULT_FEATURE_SIZE_METRES,
+        },
+    };
+}
+
 void ExtractWorldAtmosphere(const WorldDocument& world, const QJsonObject& transformBinding, RenderScene& inoutScene)
 {
     if (world.HasBuiltInSchema() == false)
@@ -917,6 +992,7 @@ void ExtractWorldAtmosphere(const WorldDocument& world, const QJsonObject& trans
         .ShouldLightScene = true,
     };
     ExtractWorldCloudLayer(properties, placement, inoutScene.Atmosphere.Clouds);
+    ApplyWorldClimateClouds(world, placement, inoutScene.Atmosphere);
     inoutScene.Atmosphere.Aurora =
     {
         .IsEnabled = properties.value(QStringLiteral("aurora")).toBool(false),

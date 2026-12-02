@@ -4,6 +4,8 @@
 
 #include <ludus/graphics/rhi/graphics_capture.h>
 
+#include "internal/hosted_capture_client.h"
+
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -66,6 +68,8 @@ struct GraphicsCaptureResult final
     QString TargetLabel;
     /// Session frame sequence of the captured frame.
     foundation::uint64 CapturedFrame = 0;
+    /// Hosted Present sequence of the captured frame; zero outside a hosted game.
+    foundation::uint64 HostedSequence = 0;
 };
 
 /// @brief GUI-thread owner of editor capture requests.
@@ -77,6 +81,12 @@ struct GraphicsCaptureResult final
 /// rhi::GetGraphicsCaptureReport on a timer, and written to a fresh directory under the
 /// project's ignored out/captures/. Capture never changes viewport publication, so a failed
 /// or cancelled request keeps the last drawable view. Not synchronized.
+///
+/// A game playing in the viewport is a HostedProducer target. Its capture is requested over the
+/// hosted-window channel (HostedCaptureClient) and runs in the game's own process, into a request
+/// directory under the same out/captures/ that Play gave the game. The target is listed from the
+/// game's answer to a Query; a game replaced or gone while its capture is pending ends that
+/// capture with the reason and never receives it.
 class GraphicsCaptureController final : public QObject
 {
     Q_OBJECT
@@ -93,10 +103,17 @@ public:
     /// @brief Follow the visible World viewport.
     /// @return false while a request is arming or active; the request keeps its viewport.
     [[nodiscard]] bool SetPreviewSource(RenderPreview* preview);
-    /// @brief Name the game playing in the World viewport, or none.
-    /// @param producerIdentity The game's process identifier; zero when no game plays.
+    /// @brief Follow the game playing in the World viewport, or none.
+    ///
+    /// Call again when the game connects, disconnects or is replaced. A new game is asked what a
+    /// capture would do; a capture pending for another game ends without being redirected.
+    /// @param targetOrNull The game's capture channel; borrowed until the next call.
     /// @param producerName The game's display name; may be empty.
-    void SetHostedProducer(foundation::uint64 producerIdentity, const QString& producerName);
+    void SetHostedTarget(HostedCaptureTarget* targetOrNull, const QString& producerName);
+    /// Whether Play starts games with Metal's capture layer; saved in the editor's preferences.
+    [[nodiscard]] static bool IsHostedCaptureLayerEnabled();
+    /// @brief Start later Play sessions with or without Metal's capture layer, and save the choice.
+    void SetHostedCaptureLayerEnabled(bool isEnabled);
     /// World recorded with each request. An absolute path is recorded relative to the project
     /// root, or as its file name when it lies outside the project.
     void SetWorldIdentity(const QString& world);
@@ -142,12 +159,23 @@ public:
     /// Display name of a target role.
     [[nodiscard]] static QString DescribeRole(graphics::rhi::GraphicsCaptureTargetRole role);
 
+    /// The hosted capture client; for tests and diagnostics.
+    [[nodiscard]] const HostedCaptureClient& GetHostedClient() const noexcept;
+
 Q_SIGNALS:
     /// Targets, selection, state or status changed.
     void Changed();
+    /// Whether Play starts games with Metal's capture layer changed.
+    void HostedCaptureLayerChanged(bool isEnabled);
 
 private:
     [[nodiscard]] GraphicsCaptureTargetOption describeViewport() const;
+    [[nodiscard]] GraphicsCaptureTargetOption describeHosted() const;
+    [[nodiscard]] bool captureHosted();
+    void updateHosted();
+    void finishHosted();
+    [[nodiscard]] static QString describeHostedError(graphics::rhi::GraphicsCaptureError error,
+                                                     graphics::rhi::GraphicsCaptureTool tool);
     [[nodiscard]] bool tryArm();
     void finish(GraphicsCaptureControlState state, const QString& status);
     void refuse(const QString& status);
@@ -157,8 +185,12 @@ private:
     QTimer mTimer;
     GraphicsCaptureTargetOption mSelected;
     bool mHasSelection = false;
-    foundation::uint64 mHostedIdentity = 0;
+    HostedCaptureClient mHosted;
     QString mHostedName;
+    /// The active or last request went to the hosted game.
+    bool mIsHostedRequest = false;
+    /// Ends a hosted request whose game never reports a terminal state.
+    QTimer mHostedDeadline;
     QString mWorld;
     QString mProjectRoot;
     QString mBusyReason;

@@ -19,6 +19,7 @@
 #include "internal/ray_backend.h"
 #include "internal/resources.h"
 #include "internal/spatial_upscale_backend.h"
+#include "internal/surface.h"
 
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/containers/array.hpp>
@@ -164,6 +165,7 @@ struct CpuTextureRecord final
 };
 struct RayRecordInfo final
 {
+    RaySceneProfile Profile = RaySceneProfile::StaticTriangles;
     StorageArray<usize> GeometrySlots;
     StorageArray<float32> TriangleUvs;
     uint32 OpaqueTriangleCount = 0;
@@ -668,7 +670,12 @@ bool ValidBinding(const RasterBinding& binding) noexcept
     if (binding.Kind == RasterBindingKind::RayScene)
     {
         return binding.Visibility == RasterVisibility::Compute && binding.Count == 1 && binding.MinSize == 0 &&
-               binding.HasDynamicOffset == false && binding.HasPartialBinding == false;
+               binding.HasDynamicOffset == false && binding.HasPartialBinding == false &&
+               binding.RayProfile <= RaySceneProfile::TriangleMotion;
+    }
+    if (binding.RayProfile != RaySceneProfile::StaticTriangles)
+    {
+        return false;
     }
     if (binding.Kind == RasterBindingKind::UniformBuffer)
     {
@@ -784,6 +791,19 @@ bool CopyLayout(ludus::foundation::BorrowedView<const RasterBinding> entries, Ra
     }
     return true;
 }
+bool IsRaySceneProfileSupported(RaySceneProfile profile, const RayCapabilities& capabilities) noexcept
+{
+    switch (profile)
+    {
+        case RaySceneProfile::StaticTriangles:
+            return capabilities.StaticTriangles == true && capabilities.InlineQueries == true;
+        case RaySceneProfile::Procedural:
+            return capabilities.ProceduralIntersections;
+        case RaySceneProfile::TriangleMotion:
+            return capabilities.Motion;
+    }
+    return false;
+}
 RasterStatus ValidateLayoutCapabilities(const RasterLayout& layout) noexcept
 {
     const BindingCapabilities capabilities = backend::BindingLimits();
@@ -874,7 +894,8 @@ RasterStatus ValidateLayoutCapabilities(const RasterLayout& layout) noexcept
     for (usize entry = 0; entry < layout.Count; ++entry)
     {
         const RasterBinding& binding = layout.Entries[entry];
-        if ((binding.Kind == RasterBindingKind::RayScene && backend::RayLimits().InlineQueries == false) ||
+        if ((binding.Kind == RasterBindingKind::RayScene &&
+             IsRaySceneProfileSupported(binding.RayProfile, backend::RayLimits()) == false) ||
             ((binding.Kind == RasterBindingKind::StorageRead || binding.Kind == RasterBindingKind::StorageReadWrite) &&
              binding.MinSize > backend::ComputeLimits().MaxStorageRange))
         {
@@ -1068,7 +1089,7 @@ bool ShaderFits(const RasterShaderInfo& shader, const RasterLayout& layout) noex
         for (usize j = 0; j < layout.Count; ++j)
         {
             const auto& entry = layout.Entries[j];
-            if (entry.Binding == need.Binding && entry.Kind == need.Kind &&
+            if (entry.Binding == need.Binding && entry.Kind == need.Kind && entry.RayProfile == need.RayProfile &&
                 (StorageTextureBinding(need.Kind) == false || entry.StorageFormat == need.StorageFormat) &&
                 (hasExactStride == true ? entry.MinSize == need.MinSize : entry.MinSize >= need.MinSize) &&
                 entry.IsRuntimeSized == need.IsRuntimeSized &&
@@ -1666,6 +1687,11 @@ CreateRasterShader(DeviceHandle device, const RasterShaderDescription& descripti
     }
     for (usize binding = 0; binding < info.Layout.Count; ++binding)
     {
+        if (info.HasNativeRayStages == true &&
+            info.Layout.Entries[binding].RayProfile != RaySceneProfile::StaticTriangles)
+        {
+            return RasterStatus::Unsupported;
+        }
         if (description.HasVerifiedArrayBounds == false &&
             (info.Layout.Entries[binding].Count > 1 || info.Layout.Entries[binding].IsRuntimeSized == true))
         {
@@ -2030,7 +2056,9 @@ RasterStatus CreateBindingSnapshot(DeviceHandle device,
         {
             return RasterStatus::InvalidDescription;
         }
-        if (kind == RasterBindingKind::RayScene && (entryOrNull->Offset != 0 || entryOrNull->Size != 0))
+        if (kind == RasterBindingKind::RayScene &&
+            (entryOrNull->Offset != 0 || entryOrNull->Size != 0 ||
+             resourceOrNull->Ray->Profile != layout.GetDescriptorBinding(i).RayProfile))
         {
             return RasterStatus::InvalidDescription;
         }

@@ -201,7 +201,7 @@ const CodeLanguageDescriptor TABLE[] = {
         .SurroundingPairs = BorrowedView<const CodeLanguagePair>(SLANG_SURROUNDING),
         .HasLexicalColoring = true,
         .HasStructuralEditing = true,
-        .HasLanguageService = false,
+        .HasLanguageService = true,
     },
     CodeLanguageDescriptor
     {
@@ -215,7 +215,7 @@ const CodeLanguageDescriptor TABLE[] = {
         .SurroundingPairs = BorrowedView<const CodeLanguagePair>(SLANG_SURROUNDING),
         .HasLexicalColoring = true,
         .HasStructuralEditing = true,
-        .HasLanguageService = false,
+        .HasLanguageService = true,
     },
     CodeLanguageDescriptor
     {

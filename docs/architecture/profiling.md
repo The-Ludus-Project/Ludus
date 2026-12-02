@@ -411,15 +411,27 @@ A small, fixed-cardinality set of named scalars — **not** a metrics platform.
 
 ## 12. Hitch detection (a Trace policy, not a data type)
 
-- The collector tracks a **rolling ring of recent trace chunks** continuously (the
-  always-on capture window, e.g. last N frames).
-- A **trigger rule** — default `frame_time > budget` (configurable multiplier over a
-  moving median) — arms a **pre/post capture**: keep the pre-trigger buffer already in the
-  ring plus M post-trigger frames, then export the window automatically (to file or Tracy).
-- **Minimum disturbance:** the trigger fires on the collector thread, *not* the hot path.
-  The spiking thread does nothing extra — its events were already in the ring. Export
-  happens after the fact. This is the whole point of continuous ring recording: you can
-  diagnose a hitch you didn't know was coming.
+The opt-in CPU recorder reuses the existing fixed-size chunk slab. When the
+free list runs out, the oldest published chunk can be reclaimed in constant
+time. Producers retain ownership of their active chunks. If every chunk is
+producer-owned, the recorder drops and counts new events. Standard captures
+keep their existing drop-on-exhaustion policy.
+
+A serialized capture controller supplies consecutive frame boundaries in the
+profiler clock domain. The first complete interval strictly above the configured
+budget identifies the trigger. The recorder seals after the requested
+post-trigger intervals. Retention continues to roll until then, so pre-trigger
+coverage depends on the event volume across the whole window. Export occurs
+after the caller has left the frame loop.
+
+Perfetto export carries the trigger and retained boundary IDs, the greatest
+known evicted timestamp and loss counts. The first complete boundary is
+strictly later than every evicted timestamp. Unlocated producer drops make the
+qualified intervals unavailable. Scope pairing uses thread and site identity.
+An end whose begin is missing is visible as an incomplete instant and cannot
+close another scope. A begin still open at seal gets a synthesized incomplete
+end. The [World replay](../development/runtime-profiling.md#qualify-a-bounded-cpu-hitch-capture)
+exercises the policy and measures its footprint and overhead.
 
 ---
 

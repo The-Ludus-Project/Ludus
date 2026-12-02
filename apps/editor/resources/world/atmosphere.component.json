@@ -81,7 +81,7 @@
       "type": "boolean",
       "default": false,
       "unit": "",
-      "help": "Draw one bounded, flat cloud slab centred on this entity, lit by the Sun. It does not yet shade the ground."
+      "help": "Draw one bounded, flat cloud slab centred on this entity, lit by the Sun. A World with a climate draws the climate's clouds instead and ignores these cloud fields; edit them in the Environment tab. The clouds do not yet shade the ground."
     },
     {
       "id": "cloudBase",

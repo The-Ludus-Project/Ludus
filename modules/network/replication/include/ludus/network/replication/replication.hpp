@@ -228,6 +228,7 @@ struct ReplicationSample final
     uint32 BaselineTick = 0;  ///< Baseline used for reconstruction.
     uint32 Tick = 0;          ///< Authoritative simulation tick of the sample.
     ReplicationState State{}; ///< Complete quantized state at Tick.
+    uint32 View = 0;          ///< Nonzero Spawn tick. Relevance reentry starts a new view of the same lifetime.
 };
 
 /// The replica for one admitted Session. Drive it on the session/simulation owner thread.
@@ -255,7 +256,6 @@ private:
     {
         ReplicationSample Sample;
         ReplicationState Baseline{};
-        uint32 View = 0;
         uint32 RequiredBaseline = 0;
         uint32 LastRequest = 0;
         bool isVisible = false;

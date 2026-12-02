@@ -38,6 +38,12 @@ namespace
 // ---------------------------------------------------------------------------
 void AudioSystem::Impl::ConsumeAndApplyBatch() noexcept
 {
+#if defined(LUDUS_BROWSER_AUDIO)
+    if (Control != nullptr && Control->IsBrowserConsumerHeld() == true)
+    {
+        return;
+    }
+#endif
     // Apply whole batches up to the CONTROL_BOUNDARY_BUDGET (64) records per
     // boundary. A batch is NEVER split: the leading record of each batch carries
     // its length; if applying it would exceed the remaining budget AND at least
@@ -742,8 +748,15 @@ Status AudioSystem::Impl::RenderFrames(std::span<float32> output,
         return Status::OutOfMemory;
     }
 
+    RenderPreparedFrames(output.data(), bufferLayout, frames);
+    return Status::Ok;
+}
+
+void AudioSystem::Impl::RenderPreparedFrames(float32* output, BufferLayout bufferLayout, uint32 frames) noexcept
+{
+    const usize required = static_cast<usize>(frames) * 2;
     // Clear output.
-    for (uint64 i = 0; i < required; ++i)
+    for (usize i = 0; i < required; ++i)
     {
         output[i] = 0.0F;
     }
@@ -1068,7 +1081,6 @@ Status AudioSystem::Impl::RenderFrames(std::span<float32> output,
     {
         PublishRender();
     }
-    return Status::Ok;
 }
 
 void AudioSystem::Impl::FillSnapshot(SystemSnapshot& out) const noexcept

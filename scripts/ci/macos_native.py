@@ -130,12 +130,26 @@ out/host-tools/bin/clang-tidy -p out/build/macos-clang-debug --warnings-as-error
     # Installed-SDK checks need only this install, so a failing helper check does not skip them.
     Check('sdk-install', 'Install the macOS development SDK', needs=('build',),
           run=r"""out/host-tools/venv/bin/cmake --install out/build/macos-clang-development
+out/host-tools/venv/bin/python scripts/python/engine.py bundle-sdk-dependencies macos-clang-development --prefix "$PWD/out/install/macos-clang-development"
+"""),
+    Check('memory-capture-sdk', 'Validate installed memory captures and checkpoint reports', needs=('sdk-install',),
+          run=r"""out/host-tools/venv/bin/cmake -S tests/sdk_consumer/memory_activity -B out/sdk-memory-capture -G Ninja \
+  -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" \
+  -DCMAKE_MAKE_PROGRAM="$PWD/out/host-tools/venv/bin/ninja" \
+  -DCMAKE_OSX_SYSROOT="$PWD/out/host-tools/macos-sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+  -DCMAKE_CXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem \"$PWD/out/host-tools/libcxx-include\" -Wall -Wextra -Werror" \
+  -DCMAKE_PREFIX_PATH="$PWD/out/install/macos-clang-development;$PWD/out/conan/macos-clang-development" \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo
+out/host-tools/venv/bin/cmake --build out/sdk-memory-capture
+out/host-tools/venv/bin/ctest --test-dir out/sdk-memory-capture --output-on-failure --no-tests=error
 """),
     Check('metal-shader-helper', 'Verify installed Metal shader helper', needs=('sdk-install',),
           run=r"""out/host-tools/venv/bin/python tests/sdk_consumer/verify_metal_shader_build.py --sdk "$PWD/out/install/macos-clang-development" --cmake "$PWD/out/host-tools/venv/bin/cmake" --ninja "$PWD/out/host-tools/venv/bin/ninja" --cxx "$PWD/out/host-tools/bin/clang++" --slang "$PWD/out/shader-tools/slang/bin/slangc" --conan "$PWD/out/conan/macos-clang-development" --sysroot "$PWD/out/host-tools/macos-sdk" --libcxx "$PWD/out/host-tools/libcxx-include"
 """),
     Check('renderer-consumers', 'Verify installed L0/L1/L2/L3/L4/L5 renderer consumers', needs=('sdk-install',),
           run=r"""out/host-tools/venv/bin/cmake -S tests/sdk_consumer/renderer -B out/renderer-sdk -G Ninja \
+  -DCMAKE_OBJCXX_COMPILER="$PWD/out/host-tools/bin/clang++" \
+  -DCMAKE_OBJCXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem $PWD/out/host-tools/libcxx-include" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo \
   -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" -DCMAKE_MAKE_PROGRAM="$PWD/out/host-tools/venv/bin/ninja" \
   -DCMAKE_PREFIX_PATH="$PWD/out/install/macos-clang-development;$PWD/out/conan/macos-clang-development" \
@@ -156,6 +170,8 @@ out/renderer-sdk/ludus_sdk_renderer_scaling_consumer
 out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk/environment --output-on-failure --no-tests=error -R '^ludus_sdk_environment$'
 out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk --output-on-failure --no-tests=error -R "^ludus_sdk_hybrid_indirect_diffuse_consumer$"
 out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk -V --no-tests=error -R "^ludus_sdk_ray_storage_"
+out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk --output-on-failure --no-tests=error -R "^ludus_sdk_dedicated_ray_acceptance$"
+out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk -V --no-tests=error -R "^ludus_ray_traversal_profiles$"
 out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk --output-on-failure --no-tests=error -R "^ludus_sdk_patch_seam_(geometry|raster)$"
 out/renderer-sdk/ludus_sdk_render_graph_runtime_consumer
 out/renderer-sdk/ludus_sdk_render_graph_bilinear_consumer 2>&1 | tee out/bilinear-sdk-metal.log
@@ -220,6 +236,8 @@ out/host-tools/venv/bin/cmake --preset macos-clang-release -DLUDUS_SLANG_COMPILE
 PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH" PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_macos_release test_ludus_release test_ludus_itch_release -v
 out/host-tools/venv/bin/python tests/sdk_consumer/verify_macos_release.py --sdk "$PWD/out/install/macos-clang-release" --tools "$PWD" --cli "$PWD/out/project-tooling-venv/bin/ludus"
 LUDUS_SETUP_TEST_SDK="$PWD/out/install/macos-clang-development" LUDUS_RELEASE_TEST_SDK="$PWD/out/install/macos-clang-release" out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.macos-release-journey]'
+out/host-tools/venv/bin/python -O tests/sdk_consumer/cooked_gltf/verify.py standalone --sdk "$PWD/out/install/macos-clang-release" --tools "$PWD"
+LUDUS_SETUP_TEST_SDK="$PWD/out/install/macos-clang-development" LUDUS_RELEASE_TEST_SDK="$PWD/out/install/macos-clang-release" out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.macos-gltf-delivery]'
 """),
     Check('lighting-room', 'Qualify Lighting Room in hosted Play and relocated Release', needs=('sdk-install',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=10,
           run=r"""export PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH"
@@ -341,10 +359,11 @@ out/host-tools/bin/clang-tidy -p out/build/macos-clang-development --warnings-as
   -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
   -DCMAKE_CXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem \"$PWD/out/host-tools/libcxx-include\"" \
   -DCMAKE_PREFIX_PATH="$PWD/out/install/macos-clang-development;$PWD/out/conan/macos-clang-development" \
+  -DLUDUS_AUDIO_CONTENT_VALIDATOR="$PWD/out/build/macos-clang-development/apps/content_pack/ludus_content_validate" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo
 out/host-tools/venv/bin/cmake --build out/sdk-audio-consumer
 out/sdk-audio-consumer/ludus_audio_consumer
-out/host-tools/venv/bin/ctest --test-dir out/sdk-audio-consumer -R "^audio_transition_timing$" --output-on-failure --no-tests=error
+out/host-tools/venv/bin/ctest --test-dir out/sdk-audio-consumer -R "^audio_(transition_timing|point_source_package)$" --output-on-failure --no-tests=error
 out/host-tools/bin/clang-tidy -p out/sdk-audio-consumer --warnings-as-errors='*' tests/sdk_consumer/audio.cpp
 """),
     Check('persistence-sdk', 'Validate installed persistence and watcher SDK', needs=('sdk-install',),

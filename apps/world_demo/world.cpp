@@ -5,14 +5,13 @@
 #include "internal/room_scatter.h"
 
 #include <ludus/content/procedural/environment/scatter.h>
-#include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
-#include <ludus/foundation/math/random_checkpoint.hpp>
+#include <ludus/foundation/math/random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
 
@@ -63,6 +62,29 @@ void MixBytes(uint64& inoutHash, uint64 value) noexcept
         inoutHash *= FNV_PRIME;
     }
 }
+RegrowVariantId GetRegrowVariantId(const ScatterVariantRecipe& variant) noexcept
+{
+    RegrowVariantId id{};
+    if (variant.Object.Value.IsNil() == false)
+    {
+        static_assert(sizeof(RegrowVariantId) > sizeof(variant.Object.Value.Bytes));
+        usize index = 1;
+        for (const uint8 byte : variant.Object.Value.Bytes)
+        {
+            id[index++] = byte;
+        }
+    }
+    else
+    {
+        usize index = 0;
+        for (const char character : variant.Id.View())
+        {
+            id[index++] = static_cast<uint8>(character);
+        }
+    }
+    return id;
+}
+
 float32 Distance(Vec2 first, Vec2 second) noexcept
 {
     return std::hypot(first.X - second.X, first.Y - second.Y);
@@ -176,11 +198,21 @@ Status GameWorld::prepareScatter(WorldSeed worldSeed, foundation::BorrowedView<c
     mPlacementStates.Clear();
     mPlacementDigest = 0;
     mRegrowExhaustions = 0;
+    mRegrowContentIdentity = 0;
     mHasHarvestableLayer = false;
     mHarvestableLayer = 0;
     mRoom = 0;
     if (mLevel.HasScatter == false)
     {
+        const uint16 room =
+            FindRoom(ROOM_CATALOG, sizeof(ROOM_CATALOG) / sizeof(RoomCatalogEntry), mLevel.Document, mLevel.Id.View());
+        for (const Tombstone& tombstone : tombstones)
+        {
+            if (tombstone.RegrowContentIdentity != 0 && procedural::UnpackScatterScope(tombstone.Scope).Room == room)
+            {
+                return Status::InvalidConfiguration;
+            }
+        }
         return Status::Success;
     }
     const RoomScatter& scatter = mLevel.Scatter;
@@ -312,15 +344,42 @@ Status GameWorld::prepareScatter(WorldSeed worldSeed, foundation::BorrowedView<c
     mCosmeticKey = cosmeticKey.Value;
     mRegrowKey = regrowKey;
     mRoom = room;
-    // The harvestable layer (at most one, validated) owns the regrow variant bound prepared once here.
+    // The sole harvestable layer owns its prepared bound and, if authored, its ordered weighted table.
     for (usize index = 0; index < scatter.LayerCount; ++index)
     {
         if (scatter.Layers[index].IsHarvestable == true)
         {
             mHasHarvestableLayer = true;
             mHarvestableLayer = static_cast<uint8>(index);
-            if (foundation::math::TryPrepareBound32(static_cast<uint32>(scatter.Layers[index].VariantCount),
-                                                    mRegrowVariantBound) != foundation::math::MathStatus::Success)
+            const ScatterLayerRecipe& layer = scatter.Layers[index];
+            bool hasWeights = false;
+            uint64 identity = FNV_OFFSET_BASIS;
+            MixBytes<sizeof(WEIGHTED_REGROW_POLICY_VERSION)>(identity, WEIGHTED_REGROW_POLICY_VERSION);
+            MixBytes<sizeof(layer.Layer)>(identity, layer.Layer);
+            for (usize variant = 0; variant < layer.VariantCount; ++variant)
+            {
+                const ScatterVariantRecipe& recipeVariant = layer.Variants[variant];
+                hasWeights |= recipeVariant.HasRegrowWeight;
+                mRegrowWeights[variant] = recipeVariant.RegrowWeight;
+                mRegrowVariantIds[variant] = GetRegrowVariantId(recipeVariant);
+                for (const uint8 byte : mRegrowVariantIds[variant])
+                {
+                    MixBytes<sizeof(byte)>(identity, byte);
+                }
+                MixBytes<sizeof(recipeVariant.RegrowWeight)>(identity, recipeVariant.RegrowWeight);
+            }
+            uint32 bound = static_cast<uint32>(layer.VariantCount);
+            if (hasWeights == true)
+            {
+                mRegrowContentIdentity = identity == 0 ? 1 : identity;
+                if (foundation::math::TryGetWeightTotal({mRegrowWeights.GetData(), layer.VariantCount}, bound) !=
+                    foundation::math::MathStatus::Success)
+                {
+                    return Status::InvalidConfiguration;
+                }
+            }
+            if (foundation::math::TryPrepareBound32(bound, mRegrowVariantBound) !=
+                foundation::math::MathStatus::Success)
             {
                 return Status::InvalidConfiguration;
             }
@@ -343,31 +402,62 @@ Status GameWorld::prepareScatter(WorldSeed worldSeed, foundation::BorrowedView<c
     }
     // Reapply session tombstones by packed scope. A tombstone for another room never matches a placement here,
     // because the room ordinal is part of the scope. Nothing is a random draw.
-    for (usize entry = 0; entry < tombstones.GetSize(); ++entry)
+    for (const Tombstone& tombstone : tombstones)
     {
-        const Tombstone& tombstone = tombstones[entry];
-        for (usize index = 0; index < mPlacements.GetSize(); ++index)
+        if (procedural::UnpackScatterScope(tombstone.Scope).Room != room)
         {
-            if (mPlacements[index].Scope == tombstone.Scope)
-            {
-                // A restored checkpoint may carry a tombstone this content cannot draw; reject it, keep no placement.
-                if (tombstone.Variant >= mLevel.Scatter.Layers[mPlacements[index].Layer].VariantCount ||
-                    tombstone.RegrowOrdinal == 0)
-                {
-                    mPlacements.Clear();
-                    mPlacementStates.Clear();
-                    mPlacementDigest = 0;
-                    return Status::InvalidConfiguration;
-                }
-                mPlacementStates[index].Variant = tombstone.Variant;
-                mPlacementStates[index].RegrowOrdinal = tombstone.RegrowOrdinal;
-                mPlacementStates[index].IsHarvested = tombstone.IsHarvested;
-                mPlacementStates[index].RegrowAtTick = 0;
-                break;
-            }
+            continue;
+        }
+        if (tryApplyTombstone(tombstone) == false)
+        {
+            mPlacements.Clear();
+            mPlacementStates.Clear();
+            mPlacementDigest = 0;
+            return Status::InvalidConfiguration;
         }
     }
     return Status::Success;
+}
+bool GameWorld::tryApplyTombstone(const Tombstone& tombstone) noexcept
+{
+    for (usize index = 0; index < mPlacements.GetSize(); ++index)
+    {
+        const Placement& placement = mPlacements[index];
+        if (placement.Scope != tombstone.Scope)
+        {
+            continue;
+        }
+        const ScatterLayerRecipe& layer = mLevel.Scatter.Layers[placement.Layer];
+        const uint64 identity = layer.IsHarvestable == true ? mRegrowContentIdentity : 0;
+        if (tombstone.RegrowContentIdentity != identity || tombstone.RegrowOrdinal == 0 ||
+            tombstone.RemainingRegrowTicks > REGROW_DELAY_TICKS ||
+            (tombstone.IsHarvested == false && tombstone.RemainingRegrowTicks != 0))
+        {
+            return false;
+        }
+        usize variant = tombstone.Variant;
+        if (identity != 0)
+        {
+            variant = 0;
+            while (variant < layer.VariantCount && mRegrowVariantIds[variant] != tombstone.WeightedVariant)
+            {
+                ++variant;
+            }
+        }
+        if (variant >= layer.VariantCount)
+        {
+            return false;
+        }
+        mPlacementStates[index] =
+        {
+            .Variant = static_cast<uint8>(variant),
+            .RegrowOrdinal = tombstone.RegrowOrdinal,
+            .IsHarvested = tombstone.IsHarvested,
+            .RegrowAtTick = tombstone.RemainingRegrowTicks,
+        };
+        return true;
+    }
+    return tombstone.RegrowContentIdentity == 0;
 }
 Status GameWorld::Spawn(const Recipe& recipe, EntityId& output) noexcept
 {
@@ -1091,13 +1181,24 @@ void GameWorld::commitHarvestAndRegrow() noexcept
             continue;
         }
         const uint64 scope = mPlacements[mPendingRegrows[i]].Scope;
-        uint32 variant = 0;
+        const uint16 dimension =
+            mRegrowContentIdentity == 0 ? REGROW_VARIANT_DIMENSION : WEIGHTED_REGROW_VARIANT_DIMENSION;
+        uint32 ticket = 0;
         if (foundation::math::TrySampleBounded(mRegrowKey,
-                                               RandomAddress{scope, state.RegrowOrdinal, REGROW_VARIANT_DIMENSION},
+                                               RandomAddress{scope, state.RegrowOrdinal, dimension},
                                                mRegrowVariantBound,
-                                               variant) != foundation::math::MathStatus::Success)
+                                               ticket) != foundation::math::MathStatus::Success)
         {
             // Sampler exhaustion (65536 rejections) leaves the placement harvested and every output unchanged.
+            continue;
+        }
+        usize variant = ticket;
+        if (mRegrowContentIdentity != 0 &&
+            foundation::math::TrySelectWeightedIndex(
+                {mRegrowWeights.GetData(), mLevel.Scatter.Layers[mHarvestableLayer].VariantCount},
+                ticket,
+                variant) != foundation::math::MathStatus::Success)
+        {
             continue;
         }
         state.Variant = static_cast<uint8>(variant);
@@ -1612,6 +1713,10 @@ uint64 GameWorld::GetReplayHash() const noexcept
             }
         }
     }
+    if (mRegrowContentIdentity != 0)
+    {
+        mix(mRegrowContentIdentity);
+    }
     mix(mPlacements.GetSize());
     for (usize placementIndex = 0; placementIndex < mPlacements.GetSize(); ++placementIndex)
     {
@@ -1897,27 +2002,39 @@ Status Session::PollLoad() noexcept
     }
     return status;
 }
+bool GameWorld::tryCaptureTombstone(usize index, Tombstone& outTombstone) const noexcept
+{
+    const Placement& placement = mPlacements[index];
+    const PlacementState& state = mPlacementStates[index];
+    if (state.IsHarvested == false && state.RegrowOrdinal == 1 && state.Variant == placement.Variant)
+    {
+        return false;
+    }
+    const uint64 remaining = state.IsHarvested == true && state.RegrowAtTick > mTick ? state.RegrowAtTick - mTick : 0;
+    LUDUS_ASSERT(remaining <= REGROW_DELAY_TICKS);
+    const uint64 identity = placement.Layer == mHarvestableLayer ? mRegrowContentIdentity : 0;
+    outTombstone =
+    {
+        .Scope = placement.Scope,
+        .RegrowOrdinal = state.RegrowOrdinal,
+        .Variant = identity == 0 ? state.Variant : uint8{0},
+        .IsHarvested = state.IsHarvested,
+        .RemainingRegrowTicks = static_cast<uint8>(remaining),
+        .RegrowContentIdentity = identity,
+        .WeightedVariant = identity == 0 ? RegrowVariantId{} : mRegrowVariantIds[state.Variant],
+    };
+    return true;
+}
 void Session::recordTombstones() noexcept
 {
-    // Snapshot the outgoing active world's harvested/regrown placements, so re-entering its room reapplies them.
-    // Each scope updates its entry in place; the store holds at most one tombstone per placement.
-    const std::span<const Placement> placements = mActive.GetPlacements();
-    const std::span<const PlacementState> states = mActive.GetPlacementStates();
-    for (usize index = 0; index < placements.size(); ++index)
+    // Snapshot the outgoing active world's mutations by scope.
+    for (usize index = 0; index < mActive.GetPlacements().size(); ++index)
     {
-        const PlacementState& state = states[index];
-        // A placement at its base state (never harvested, ordinal 1, base variant) needs no record.
-        if (state.IsHarvested == false && state.RegrowOrdinal == 1 && state.Variant == placements[index].Variant)
+        Tombstone tombstone;
+        if (mActive.tryCaptureTombstone(index, tombstone) == false)
         {
             continue;
         }
-        const Tombstone tombstone
-        {
-            .Scope = placements[index].Scope,
-            .RegrowOrdinal = state.RegrowOrdinal,
-            .Variant = state.Variant,
-            .IsHarvested = state.IsHarvested,
-        };
         usize slot = mTombstoneCount;
         for (usize existing = 0; existing < mTombstoneCount; ++existing)
         {
@@ -1938,17 +2055,45 @@ void Session::recordTombstones() noexcept
         mTombstones[slot] = tombstone;
     }
 }
-bool Session::canActivate() const noexcept
+bool Session::preflightActivation() noexcept
 {
-    return mStage == LoadStage::Ready &&
-           mRetiredOutcomeCount + mActive.GetRetiringCommandCount() <= mRetiredOutcomes.GetSize();
-}
-bool Session::Activate() noexcept
-{
-    if (canActivate() == false)
+    if (mStage != LoadStage::Ready ||
+        mRetiredOutcomeCount + mActive.GetRetiringCommandCount() > mRetiredOutcomes.GetSize())
     {
         return false;
     }
+    // A same-room replacement may have prepared from an older snapshot while the active room kept ticking.
+    // Transfer the latest weighted owner state before publishing or retiring any active commands.
+    if (mActive.mRegrowContentIdentity != 0 || mCandidate.mRegrowContentIdentity != 0)
+    {
+        const Level& definition = mCandidate.mLevel;
+        const uint16 targetRoom = FindRoom(ROOM_CATALOG,
+                                           sizeof(ROOM_CATALOG) / sizeof(RoomCatalogEntry),
+                                           definition.Document,
+                                           definition.Id.View());
+        if (mActive.GetRoom() == targetRoom)
+        {
+            for (usize index = 0; index < mActive.GetPlacements().size(); ++index)
+            {
+                Tombstone tombstone;
+                if (mActive.tryCaptureTombstone(index, tombstone) == true &&
+                    mCandidate.tryApplyTombstone(tombstone) == false)
+                {
+                    mCandidate = GameWorld{};
+                    mStage = LoadStage::Failed;
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+bool Session::Activate() noexcept
+{
+    return preflightActivation() == true && activateCandidate() == true;
+}
+bool Session::activateCandidate() noexcept
+{
     // The replaced world's commands keep exactly one outcome: unconsumed ones move here, unresolved ones supersede.
     const usize retiring = mActive.GetRetiringCommandCount();
     if (mActive.RetireCommands({mRetiredOutcomes.GetData() + mRetiredOutcomeCount,
@@ -2052,7 +2197,7 @@ bool Session::preflightTransition(const FlowTransition& transition) noexcept
     }
     if (transition.Kind == FlowRequestKind::CandidateReady)
     {
-        return canActivate();
+        return preflightActivation();
     }
     return true;
 }
@@ -2089,7 +2234,7 @@ void Session::executeTransition(const FlowTransition& transition) noexcept
     // The transition's own action.
     if (transition.Kind == FlowRequestKind::CandidateReady)
     {
-        (void)Activate();
+        (void)activateCandidate();
     }
     if (transition.To == FlowState::Preparing)
     {
@@ -2121,234 +2266,27 @@ Status Session::StepFlow() noexcept
     }
     return Driver.Step(mActive);
 }
-namespace
-{
-using foundation::math::RandomCheckpointStatus;
-using foundation::math::RandomEventRecord;
-constexpr usize SESSION_ENVELOPE_BYTES = SESSION_CHECKPOINT_ENVELOPE_FIELDS * sizeof(uint32);
-/// FNV-1a fold of one word into a content identity, byte by byte from the least significant.
-constexpr uint64 FoldIdentity(uint64 hash, uint64 value) noexcept
-{
-    for (usize byte = 0; byte < sizeof(uint64); ++byte)
-    {
-        hash = (hash ^ ((value >> (byte * BITS_PER_BYTE)) & BYTE_MASK)) * FNV_PRIME;
-    }
-    return hash;
-}
-constexpr uint64 ComputeCheckpointContentIdentity() noexcept
+uint64 Session::computeCheckpointContentIdentity(uint32 version) noexcept
 {
     uint64 hash = FNV_OFFSET_BASIS;
-    hash = FoldIdentity(hash, SESSION_CHECKPOINT_VERSION);
-    hash = FoldIdentity(hash, procedural::SCATTER_LAYOUT_VERSION);
-    hash = FoldIdentity(hash, RANDOM_DOMAIN_SCATTER_REGROW);
-    hash = FoldIdentity(hash, REGROW_VARIANT_DIMENSION);
+    MixBytes<sizeof(uint64)>(hash, version);
+    MixBytes<sizeof(uint64)>(hash, procedural::SCATTER_LAYOUT_VERSION);
+    MixBytes<sizeof(uint64)>(hash, RANDOM_DOMAIN_SCATTER_REGROW);
+    MixBytes<sizeof(uint64)>(hash, REGROW_VARIANT_DIMENSION);
+    if (version == SESSION_WEIGHTED_CHECKPOINT_VERSION)
+    {
+        MixBytes<sizeof(uint64)>(hash, WEIGHTED_REGROW_POLICY_VERSION);
+        MixBytes<sizeof(uint64)>(hash, WEIGHTED_REGROW_VARIANT_DIMENSION);
+        MixBytes<sizeof(uint64)>(hash, foundation::math::INTEGER_WEIGHTED_SELECTION_VERSION);
+    }
     for (const foundation::math::RandomDomain& domain : RANDOM_DOMAINS)
     {
-        hash = FoldIdentity(hash, domain.Id);
+        MixBytes<sizeof(uint64)>(hash, domain.Id);
     }
     for (const RoomCatalogEntry& room : ROOM_CATALOG)
     {
-        hash = FoldIdentity(hash, room.Room);
+        MixBytes<sizeof(uint64)>(hash, room.Room);
     }
     return hash;
-}
-/// Sequential little-endian writer over a destination the caller has already sized.
-class CheckpointWriter final
-{
-public:
-    explicit CheckpointWriter(std::span<uint8> bytes) noexcept : mBytes(bytes) {}
-    template <foundation::core::UnsignedInteger ValueType>
-    void Write(ValueType value) noexcept
-    {
-        const bool isWritten =
-            foundation::core::TryWriteLittleEndian(value, ludus::foundation::MakeBorrowedView(mBytes.subspan(mOffset)));
-        LUDUS_ASSERT(isWritten == true);
-        static_cast<void>(isWritten);
-        mOffset += sizeof(ValueType);
-    }
-
-private:
-    std::span<uint8> mBytes;
-    usize mOffset = 0;
-};
-/// Sequential little-endian reader; a failed read consumes nothing.
-class CheckpointReader final
-{
-public:
-    explicit CheckpointReader(std::span<const uint8> bytes) noexcept : mBytes(bytes) {}
-    template <foundation::core::UnsignedInteger ValueType>
-    [[nodiscard]] bool TryRead(ValueType& outValue) noexcept
-    {
-        if (foundation::core::TryReadLittleEndian(ludus::foundation::MakeBorrowedView(mBytes.subspan(mOffset)),
-                                                  outValue) == false)
-        {
-            return false;
-        }
-        mOffset += sizeof(ValueType);
-        return true;
-    }
-    [[nodiscard]] usize GetRemaining() const noexcept
-    {
-        return mBytes.size() - mOffset;
-    }
-
-private:
-    std::span<const uint8> mBytes;
-    usize mOffset = 0;
-};
-} // namespace
-uint64 Session::GetCheckpointContentIdentity() noexcept
-{
-    return ComputeCheckpointContentIdentity();
-}
-RandomCheckpointStatus Session::TrySaveCheckpoint(std::span<uint8> destination, usize& outWritten) noexcept
-{
-    recordTombstones();
-    foundation::core::StaticArray<RandomEventRecord, MAX_SESSION_TOMBSTONES> counters{};
-    for (usize i = 0; i < mTombstoneCount; ++i)
-    {
-        counters[i] = RandomEventRecord
-        {
-            .Owner = { .Domain = RANDOM_DOMAIN_SCATTER_REGROW, .Scope = mTombstones[i].Scope },
-            .NextEvent = mTombstones[i].RegrowOrdinal,
-        };
-    }
-    const foundation::math::RandomCheckpoint random
-    {
-        .RootSeed = Seed.Value,
-        .ContentIdentity = GetCheckpointContentIdentity(),
-        .Streams = {},
-        .Events = {counters.data(), mTombstoneCount},
-        .Identities = {},
-    };
-    usize randomBytes = 0;
-    const RandomCheckpointStatus measured = foundation::math::TryMeasureRandomCheckpoint(random, randomBytes);
-    if (measured != RandomCheckpointStatus::Success)
-    {
-        return measured;
-    }
-    const usize total =
-        SESSION_ENVELOPE_BYTES + randomBytes + sizeof(uint32) + mTombstoneCount * SESSION_TOMBSTONE_OVERRIDE_BYTES;
-    LUDUS_ASSERT(total <= MAX_SESSION_CHECKPOINT_BYTES);
-    if (destination.size() < total)
-    {
-        return RandomCheckpointStatus::CapacityExceeded;
-    }
-    CheckpointWriter envelope(destination.first(SESSION_ENVELOPE_BYTES));
-    envelope.Write(SESSION_CHECKPOINT_MAGIC);
-    envelope.Write(SESSION_CHECKPOINT_VERSION);
-    envelope.Write(static_cast<uint32>(total));
-    usize written = 0;
-    const RandomCheckpointStatus status =
-        foundation::math::TryWriteRandomCheckpoint(random,
-                                                   destination.subspan(SESSION_ENVELOPE_BYTES, randomBytes),
-                                                   written);
-    LUDUS_ASSERT(status == RandomCheckpointStatus::Success && written == randomBytes);
-    static_cast<void>(status);
-    CheckpointWriter overrides(destination.subspan(SESSION_ENVELOPE_BYTES + randomBytes));
-    overrides.Write(static_cast<uint32>(mTombstoneCount));
-    for (usize i = 0; i < mTombstoneCount; ++i)
-    {
-        overrides.Write(mTombstones[i].Scope);
-        overrides.Write(mTombstones[i].Variant);
-        overrides.Write(static_cast<uint8>(mTombstones[i].IsHarvested == true ? 1u : 0u));
-    }
-    outWritten = total;
-    return RandomCheckpointStatus::Success;
-}
-RandomCheckpointStatus Session::TryRestoreCheckpoint(std::span<const uint8> source) noexcept
-{
-    CheckpointReader envelope(source);
-    uint32 magic = 0;
-    uint32 version = 0;
-    uint32 total = 0;
-    if (envelope.TryRead(magic) == false || magic != SESSION_CHECKPOINT_MAGIC || envelope.TryRead(version) == false)
-    {
-        return RandomCheckpointStatus::Malformed;
-    }
-    if (version != SESSION_CHECKPOINT_VERSION)
-    {
-        return RandomCheckpointStatus::UnsupportedFormat;
-    }
-    if (envelope.TryRead(total) == false || total < SESSION_ENVELOPE_BYTES || total > source.size())
-    {
-        return RandomCheckpointStatus::Malformed;
-    }
-    const std::span<const uint8> body = source.subspan(SESSION_ENVELOPE_BYTES, total - SESSION_ENVELOPE_BYTES);
-    foundation::core::StaticArray<RandomEventRecord, MAX_SESSION_TOMBSTONES> counters{};
-    const foundation::math::RandomCheckpointStorage storage
-    {
-        .Streams = {},
-        .Events = {counters.data(), counters.size()},
-        .Identities = {},
-    };
-    foundation::math::RandomCheckpointContents contents;
-    const RandomCheckpointStatus status =
-        foundation::math::TryReadRandomCheckpoint(body, GetCheckpointContentIdentity(), storage, contents);
-    if (status != RandomCheckpointStatus::Success)
-    {
-        return status;
-    }
-    CheckpointReader overrides(body.subspan(contents.ByteCount));
-    uint32 overrideCount = 0;
-    if (overrides.TryRead(overrideCount) == false ||
-        overrides.GetRemaining() != static_cast<usize>(overrideCount) * SESSION_TOMBSTONE_OVERRIDE_BYTES)
-    {
-        return RandomCheckpointStatus::Malformed;
-    }
-    if (overrideCount != contents.EventCount)
-    {
-        return RandomCheckpointStatus::OwnerMismatch;
-    }
-    // Stage every tombstone; the reader already rejected repeated counter owners, so scopes are unique.
-    foundation::core::StaticArray<Tombstone, MAX_SESSION_TOMBSTONES> staged{};
-    for (usize i = 0; i < contents.EventCount; ++i)
-    {
-        uint64 scope = 0;
-        uint8 variant = 0;
-        uint8 harvested = 0;
-        const bool isRead = overrides.TryRead(scope) == true && overrides.TryRead(variant) == true &&
-                            overrides.TryRead(harvested) == true;
-        LUDUS_ASSERT(isRead == true);
-        static_cast<void>(isRead);
-        const RandomEventRecord& counter = counters[i];
-        if (counter.Owner.Domain != RANDOM_DOMAIN_SCATTER_REGROW || counter.Owner.Scope != scope)
-        {
-            return RandomCheckpointStatus::OwnerMismatch;
-        }
-        if (counter.NextEvent == 0 || harvested > 1u)
-        {
-            return RandomCheckpointStatus::InvalidRecord;
-        }
-        staged[i] = Tombstone
-        {
-            .Scope = scope,
-            .RegrowOrdinal = counter.NextEvent,
-            .Variant = variant,
-            .IsHarvested = harvested == 1u,
-        };
-    }
-    // The discarded world's commands keep exactly one outcome, as on activation; refuse before changing anything.
-    const usize retiring = mActive.GetRetiringCommandCount();
-    if (mRetiredOutcomeCount + retiring > mRetiredOutcomes.GetSize() ||
-        mActive.RetireCommands({mRetiredOutcomes.GetData() + mRetiredOutcomeCount,
-                                mRetiredOutcomes.GetSize() - mRetiredOutcomeCount}) != Status::Success)
-    {
-        return RandomCheckpointStatus::CapacityExceeded;
-    }
-    mRetiredOutcomeCount += retiring;
-    // Commit the reload: the restored state replaces the session's, and no stale world is recorded over it.
-    for (usize i = 0; i < contents.EventCount; ++i)
-    {
-        mTombstones[i] = staged[i];
-    }
-    mTombstoneCount = contents.EventCount;
-    Seed = WorldSeed{ .Value = contents.RootSeed };
-    mActive = GameWorld{};
-    mCandidate = GameWorld{};
-    mStage = LoadStage::Empty;
-    mHasObservedNextLevel = false;
-    Driver.Reset();
-    return RandomCheckpointStatus::Success;
 }
 } // namespace ludus::world_demo

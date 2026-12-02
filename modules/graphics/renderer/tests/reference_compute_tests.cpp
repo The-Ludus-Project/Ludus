@@ -31,6 +31,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/projection.hpp>
+#include <ludus/foundation/math/random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/threading/thread.hpp>
@@ -3534,6 +3535,291 @@ TEST_CASE("A directional light's slit fringes match plane-wave Fresnel diffracti
 
 namespace
 {
+/// A receiver at ReceiverX, DistanceWorld behind a slit of half width HalfWidthWorld, under a Gaussian Schell-model
+/// field of coherence width WidthWorld.
+struct GaussianSchellSlit final
+{
+    float64 ReceiverX = 0;
+    float64 HalfWidthWorld = 0;
+    float64 DistanceWorld = 0;
+    float64 WidthWorld = 0;
+    float64 WavelengthWorld = 0;
+};
+/// Plane-wave power behind `slit`: (1 / (lambda d)) times the double integral over the slit
+/// of the degree of coherence exp(-(s - t)^2 / (2 l^2)) and cos(k ((x - s)^2 - (x - t)^2) / (2 d)), by Simpson
+/// quadrature. It propagates the field's mutual intensity directly, not the plane waves that the operators average.
+float64 EvaluateGaussianSchellSlitPower(const GaussianSchellSlit& slit)
+{
+    const float64 receiverX = slit.ReceiverX;
+    const float64 halfWidthWorld = slit.HalfWidthWorld;
+    const float64 distanceWorld = slit.DistanceWorld;
+    const float64 widthWorld = slit.WidthWorld;
+    const float64 wavelengthWorld = slit.WavelengthWorld;
+    constexpr usize INTERVALS = 256;
+    const float64 step = 2 * halfWidthWorld / static_cast<float64>(INTERVALS);
+    const float64 wavenumber = 2 * math::kPi / wavelengthWorld;
+    const auto weightOf = [](usize index) {
+        return index == 0 || index == INTERVALS ? 1.0 : (index % 2 == 1 ? 4.0 : 2.0);
+    };
+    float64 sum = 0;
+    for (usize first = 0; first <= INTERVALS; ++first)
+    {
+        const float64 s = -halfWidthWorld + static_cast<float64>(first) * step;
+        for (usize second = 0; second <= INTERVALS; ++second)
+        {
+            const float64 t = -halfWidthWorld + static_cast<float64>(second) * step;
+            const float64 coherence = math::Exp(-(s - t) * (s - t) / (2 * widthWorld * widthWorld));
+            const float64 phase = wavenumber * ((receiverX - s) * (receiverX - s) - (receiverX - t) * (receiverX - t)) /
+                                  (2 * distanceWorld);
+            sum += weightOf(first) * weightOf(second) * coherence * math::Cos(phase);
+        }
+    }
+    return sum * step * step / 9 / (wavelengthWorld * distanceWorld);
+}
+} // namespace
+
+TEST_CASE("Distant lights with a declared coherence width blur slit fringes as the Gaussian Schell-model predicts on "
+          "CPU and GPU",
+          "[renderer][gpu][reference-compute][wave-distant]")
+{
+    // The slit scene of the coherent case above: a 10 cm slit at z = 0, a white wall 1 m behind it and a 5 mm design
+    // wavelength. A directional light that declares a 4 cm coherence width is a Gaussian Schell-model field; each
+    // connection evaluates one plane wave of its ensemble (render-graph-authoring.md, "Distant and environment
+    // emission"). CPU oracle and GPU compute draw the same tilts. The UTD capture matches the slit power that the
+    // field's mutual intensity predicts, and its fringes keep less contrast than the coherent light's. The environment
+    // with a declared width runs the same draws through next-event estimation.
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    Session gpu;
+    const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
+    if (enabled == S::Unsupported)
+    {
+        SKIP("Compute storage is unavailable on this device");
+    }
+    REQUIRE(enabled == S::Ready);
+    Session cpu;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, cpu) == S::Ready);
+    namespace format = ludus::content::scene_format;
+    constexpr float32 HALF_EXTENT_WORLD = 2;
+    constexpr float32 SLIT_HALF_WIDTH_WORLD = 0.05F;
+    constexpr float32 WALL_DEPTH_WORLD = 1;
+    constexpr float32 OPTICAL_WAVELENGTH_WORLD = 0.005F;
+    constexpr float32 COHERENCE_WIDTH_WORLD = 0.04F;
+    constexpr usize SLIT_QUAD_COUNT = 3;
+    StaticArray<QuadItem, SLIT_QUAD_COUNT> quads{};
+    quads[0].CornersWorld = {{{-HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {-HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, WALL_DEPTH_WORLD}}};
+    quads[0].Model = format::MaterialModel::Diffuse;
+    quads[0].BaseColor = {0.8F, 0.8F, 0.8F};
+    for (usize side = 1; side < SLIT_QUAD_COUNT; ++side)
+    {
+        const float32 innerWorld = side == 1 ? -SLIT_HALF_WIDTH_WORLD : SLIT_HALF_WIDTH_WORLD;
+        const float32 outerWorld = side == 1 ? -HALF_EXTENT_WORLD : HALF_EXTENT_WORLD;
+        const float32 leftWorld = math::Min(innerWorld, outerWorld);
+        const float32 rightWorld = math::Max(innerWorld, outerWorld);
+        quads[side].CornersWorld = {{{leftWorld, -HALF_EXTENT_WORLD, 0},
+                                     {leftWorld, HALF_EXTENT_WORLD, 0},
+                                     {rightWorld, HALF_EXTENT_WORLD, 0},
+                                     {rightWorld, -HALF_EXTENT_WORLD, 0}}};
+        quads[side].Model = format::MaterialModel::Diffuse;
+        quads[side].BaseColor = {};
+    }
+    REQUIRE(cpu.Renderer.Release(cpu.Snapshot) == S::Ready);
+    REQUIRE(gpu.Renderer.Release(gpu.Snapshot) == S::Ready);
+    REQUIRE(BuildQuadSnapshot(cpu.Renderer, cpu.Program, quads.GetData(), SLIT_QUAD_COUNT, cpu.Snapshot) == S::Ready);
+    REQUIRE(BuildQuadSnapshot(gpu.Renderer, gpu.Program, quads.GetData(), SLIT_QUAD_COUNT, gpu.Snapshot) == S::Ready);
+    rr::DirectLight light;
+    light.SourceId = 1;
+    light.Kind = rr::LightKind::Directional;
+    light.Direction = {0, 0, 1};
+    light.Intensity = 3;
+    light.CoherenceWidthMeters = COHERENCE_WIDTH_WORLD;
+    rr::ReferenceCaptureDescription capture;
+    constexpr uint32 COLUMNS = 25;
+    // Rows see the same wall points, so each row is an independent estimate of its column's power.
+    constexpr uint32 ROWS = 8;
+    constexpr uint32 SAMPLES = 64;
+    capture.Width = COLUMNS;
+    capture.Height = ROWS;
+    capture.TargetSamples = SAMPLES;
+    capture.MaxDepth = 1;
+    capture.RouletteDepth = 1;
+    capture.Seed = 2283;
+    capture.CenterRays = true;
+    capture.Environment = {};
+    capture.Lights = &light;
+    capture.LightCount = 1;
+    constexpr float32 CAMERA_DEPTH_WORLD = 0.3F;
+    constexpr float32 HALF_WIDTH_WORLD = 0.24F;
+    constexpr float32 HALF_HEIGHT_WORLD = 0.0625F;
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[0].X = 1 / HALF_WIDTH_WORLD;
+    capture.WorldToClip.Columns[1].Y = 1 / HALF_HEIGHT_WORLD;
+    capture.WorldToClip.Columns[3].Z = -CAMERA_DEPTH_WORLD;
+    capture.CameraPosition = {0, 0, CAMERA_DEPTH_WORLD};
+    capture.OpticalWavelengthWorld = OPTICAL_WAVELENGTH_WORLD;
+    capture.OpticalConnection = rr::ReferenceOpticalConnection::UtdEdgeDiffraction;
+    // The paraxial model rejects widths below the wavelength, for a light and for the environment.
+    {
+        rr::DirectLight narrow = light;
+        narrow.CoherenceWidthMeters = OPTICAL_WAVELENGTH_WORLD * 0.5F;
+        rr::ReferenceCaptureDescription rejected = capture;
+        rejected.Lights = &narrow;
+        rr::ReferenceCapture attempt;
+        CHECK(cpu.Renderer.BeginReferenceCapture(cpu.Snapshot, rejected, attempt) == S::InvalidDescription);
+        rejected.Lights = &light;
+        rejected.EnvironmentCoherenceWidthMeters = OPTICAL_WAVELENGTH_WORLD * 0.5F;
+        CHECK(cpu.Renderer.BeginReferenceCapture(cpu.Snapshot, rejected, attempt) == S::InvalidDescription);
+    }
+    rr::ReferenceCaptureDescription open = capture;
+    open.OpticalWavelengthWorld = 0;
+    open.OpticalConnection = rr::ReferenceOpticalConnection::AngularSpectrum;
+    open.TargetSamples = 1;
+    StaticArray<QuadItem, 1> wall{{quads[0]}};
+    Session classical;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, classical) == S::Ready);
+    REQUIRE(classical.Renderer.Release(classical.Snapshot) == S::Ready);
+    REQUIRE(BuildQuadSnapshot(classical.Renderer, classical.Program, wall.GetData(), 1, classical.Snapshot) ==
+            S::Ready);
+    Array<rr::ReferencePixel> unobstructed;
+    rr::ReferenceCaptureInfo unobstructedInfo;
+    Capture(classical, open, surface, unobstructed, unobstructedInfo);
+    REQUIRE(unobstructedInfo.InvalidContributions == 0);
+    // CPU and GPU draw the same tilts, so only binary32 against float64 arithmetic separates them. Measured on an Apple
+    // M5: at most 2.5e-6 (UTD), 1.8e-6 (Fraunhofer), 1.0e-6 (lattice) and 7.2e-7 (environment).
+    constexpr float32 PARITY_TOLERANCE = 1e-4F;
+    // UTD against Fresnel-Kirchhoff on a slit, as for the coherent capture, plus four standard errors of the rows.
+    constexpr float64 ANALYTIC_POWER_TOLERANCE = 0.02;
+    constexpr float64 STANDARD_ERRORS = 4;
+    for (const rr::ReferenceOpticalConnection connection :
+         StaticArray<rr::ReferenceOpticalConnection, 3>{{rr::ReferenceOpticalConnection::UtdEdgeDiffraction,
+                                                         rr::ReferenceOpticalConnection::FraunhoferEdgeDiffraction,
+                                                         rr::ReferenceOpticalConnection::AngularSpectrum}})
+    {
+        CAPTURE(static_cast<uint32>(connection));
+        capture.OpticalConnection = connection;
+        Array<rr::ReferencePixel> oracle;
+        Array<rr::ReferencePixel> compute;
+        rr::ReferenceCaptureInfo oracleInfo;
+        rr::ReferenceCaptureInfo computeInfo;
+        Capture(cpu, capture, surface, oracle, oracleInfo);
+        Capture(gpu, capture, surface, compute, computeInfo);
+        CHECK(oracleInfo.InvalidContributions == 0);
+        CHECK(computeInfo.InvalidContributions == 0);
+        CHECK(computeInfo.VisibilityQueries == oracleInfo.VisibilityQueries);
+        const Comparison comparison = Compare(oracle, compute, capture.TargetSamples);
+        UNSCOPED_INFO("coherence-width parity, operator " << static_cast<uint32>(connection) << ": maximum "
+                                                          << comparison.MaximumRadiance << " mean "
+                                                          << comparison.MeanAbsoluteRadianceError);
+        CAPTURE(comparison.MaximumRadiance, comparison.MeanAbsoluteRadianceError);
+        CHECK(comparison.MaximumRadiance <= PARITY_TOLERANCE);
+        if (connection != rr::ReferenceOpticalConnection::UtdEdgeDiffraction)
+        {
+            continue;
+        }
+        // The coherent light's fringes, for the contrast comparison.
+        rr::DirectLight coherentLight = light;
+        coherentLight.CoherenceWidthMeters = 0;
+        rr::ReferenceCaptureDescription coherentCapture = capture;
+        coherentCapture.Lights = &coherentLight;
+        coherentCapture.TargetSamples = 1;
+        Array<rr::ReferencePixel> coherent;
+        rr::ReferenceCaptureInfo coherentInfo;
+        Capture(cpu, coherentCapture, surface, coherent, coherentInfo);
+        float64 brightest = 0;
+        float64 darkest = 2;
+        float64 coherentBrightest = 0;
+        float64 coherentDarkest = 2;
+        float64 largestDifference = 0;
+        for (uint32 column = 0; column < COLUMNS; ++column)
+        {
+            const float64 receiverX =
+                (2 * (static_cast<float64>(column) + 0.5) / COLUMNS - 1) * static_cast<float64>(HALF_WIDTH_WORLD);
+            const float64 expected = EvaluateGaussianSchellSlitPower(
+            {
+                .ReceiverX = receiverX,
+                .HalfWidthWorld = static_cast<float64>(SLIT_HALF_WIDTH_WORLD),
+                .DistanceWorld = static_cast<float64>(WALL_DEPTH_WORLD),
+                .WidthWorld = static_cast<float64>(COHERENCE_WIDTH_WORLD),
+                .WavelengthWorld = static_cast<float64>(OPTICAL_WAVELENGTH_WORLD),
+            });
+            float64 sum = 0;
+            float64 squares = 0;
+            for (uint32 row = 0; row < ROWS; ++row)
+            {
+                const usize pixel = usize{row} * COLUMNS + column;
+                const float32 normalization = unobstructed[pixel].Radiance.X;
+                REQUIRE(normalization > 0);
+                const float64 value = static_cast<float64>(oracle[pixel].Radiance.X / normalization);
+                sum += value;
+                squares += value * value;
+            }
+            const float64 mean = sum / ROWS;
+            const float64 standardError = math::Sqrt(math::Max(squares / ROWS - mean * mean, 0.0) / (ROWS - 1));
+            const float64 coherentValue =
+                static_cast<float64>(coherent[column].Radiance.X / unobstructed[column].Radiance.X);
+            INFO("column " << column << " x " << receiverX << " analytic " << expected << " estimated " << mean
+                           << " +- " << standardError << " coherent " << coherentValue);
+            CHECK(math::Abs(mean - expected) <= ANALYTIC_POWER_TOLERANCE + STANDARD_ERRORS * standardError);
+            largestDifference = math::Max(largestDifference, math::Abs(mean - expected));
+            if (math::Abs(receiverX) < static_cast<float64>(SLIT_HALF_WIDTH_WORLD))
+            {
+                brightest = math::Max(brightest, mean);
+                darkest = math::Min(darkest, mean);
+                coherentBrightest = math::Max(coherentBrightest, coherentValue);
+                coherentDarkest = math::Min(coherentDarkest, coherentValue);
+            }
+        }
+        // The partially coherent fringes keep less than half the coherent contrast inside the slit's image.
+        constexpr float64 CONTRAST_FRACTION = 0.5;
+        CAPTURE(brightest - darkest, coherentBrightest - coherentDarkest);
+        UNSCOPED_INFO("coherence-width slit: largest analytic difference "
+                      << largestDifference << ", contrast " << brightest - darkest << " against coherent "
+                      << coherentBrightest - coherentDarkest);
+        CHECK(brightest - darkest < CONTRAST_FRACTION * (coherentBrightest - coherentDarkest));
+    }
+    // The environment with a declared width: next-event estimation draws each direction's tilt from the same
+    // dimensions on both traversals.
+    constexpr float32 ENVIRONMENT_RADIANCE = 0.5F;
+    constexpr float32 ENVIRONMENT_PARITY_TOLERANCE = 1e-4F;
+    rr::ReferenceCaptureDescription environment = capture;
+    environment.Lights = nullptr;
+    environment.LightCount = 0;
+    environment.Environment = {ENVIRONMENT_RADIANCE, ENVIRONMENT_RADIANCE, ENVIRONMENT_RADIANCE};
+    environment.EnvironmentCoherenceWidthMeters = COHERENCE_WIDTH_WORLD;
+    environment.OpticalConnection = rr::ReferenceOpticalConnection::UtdEdgeDiffraction;
+    Array<rr::ReferencePixel> oracle;
+    Array<rr::ReferencePixel> compute;
+    rr::ReferenceCaptureInfo oracleInfo;
+    rr::ReferenceCaptureInfo computeInfo;
+    Capture(cpu, environment, surface, oracle, oracleInfo);
+    Capture(gpu, environment, surface, compute, computeInfo);
+    CHECK(oracleInfo.InvalidContributions == 0);
+    CHECK(computeInfo.InvalidContributions == 0);
+    const Comparison comparison = Compare(oracle, compute, environment.TargetSamples);
+    UNSCOPED_INFO("environment coherence-width parity: maximum " << comparison.MaximumRadiance << " mean "
+                                                                 << comparison.MeanAbsoluteRadianceError);
+    CAPTURE(comparison.MaximumRadiance, comparison.MeanAbsoluteRadianceError);
+    CHECK(comparison.MaximumRadiance <= ENVIRONMENT_PARITY_TOLERANCE);
+    CHECK(comparison.CpuMean.X > 0);
+}
+
+namespace
+{
 /// Paired comparison of two captures' indirect AOVs whose camera subpaths share their random addresses: the mean
 /// difference of each column and of the image, with standard errors from the spread of the per-pixel differences.
 /// Pixels are independent samples, so each error is that of the difference's mean; an unbiased pair of estimators of
@@ -6902,6 +7188,86 @@ float64 IntegrateTransmittedFraction(float64 distanceWorld, float64 thicknessWor
         (1 - LUDUS_REFERENCE_SUBSURFACE_NEAR_WEIGHT) * math::Exp(-thicknessWorld / (3 * distanceWorld));
     return 1 - cumulative / captured;
 }
+// Thanks to Pat Hanrahan and Wolfgang Krueger, "Reflection from Layered Surfaces due to
+// Subsurface Scattering", SIGGRAPH '93, §§5–6, pp. 169–171,
+// https://www.cs.cornell.edu/courses/cs667/2004sp/readings/hanrahan-krueger.pdf.
+// Use a homogeneous, index-matched slab and isotropic analog collisions. At each scattering
+// event, score axial escape to both faces to estimate radiance without an angular bin.
+struct SlabRadiance final
+{
+    SampleSums Reflected;
+    SampleSums Transmitted;
+};
+
+struct PlaneParallelSlab final
+{
+    float64 OpticalThickness;
+    float64 SingleScatteringAlbedo;
+    float64 IncidentIrradiance;
+};
+
+SlabRadiance MeasurePlaneParallelSlab(const PlaneParallelSlab& slab)
+{
+    constexpr uint32 WALK_COUNT = 1U << 20U;
+    constexpr uint64 COMPARATOR_SEED = 2541;
+    constexpr float64 ISOTROPIC_PHASE_PER_STERADIAN = 1 / (4 * math::kPi);
+    constexpr float64 OPEN_UNIT_SCALE = 1.0 / (static_cast<float64>(UINT32_MAX) + 1);
+    const float64 scoreScale = slab.IncidentIrradiance * ISOTROPIC_PHASE_PER_STERADIAN;
+    math::RandomStream random;
+    REQUIRE(random.TryReseed(COMPARATOR_SEED, 0) == true);
+    SlabRadiance radiance;
+    SlabRadiance firstScatter;
+    for (uint32 walk = 0; walk < WALK_COUNT; ++walk)
+    {
+        float64 depth = 0;
+        float64 cosine = 1;
+        float64 reflected = 0;
+        float64 transmitted = 0;
+        float64 firstReflected = 0;
+        float64 firstTransmitted = 0;
+        bool isFirst = true;
+        while (true)
+        {
+            const float64 unit = (static_cast<float64>(random.NextUInt32()) + 0.5) * OPEN_UNIT_SCALE;
+            depth -= cosine * math::Log(unit);
+            if (depth <= 0 || depth >= slab.OpticalThickness ||
+                Widen(random.NextFloat01()) >= slab.SingleScatteringAlbedo)
+            {
+                break;
+            }
+
+            // Both detectors view along the normal, so the projected area factor is one.
+            const float64 reflectedAtCollision = scoreScale * math::Exp(-depth);
+            const float64 transmittedAtCollision = scoreScale * math::Exp(depth - slab.OpticalThickness);
+            reflected += reflectedAtCollision;
+            transmitted += transmittedAtCollision;
+            if (isFirst == true)
+            {
+                firstReflected = reflectedAtCollision;
+                firstTransmitted = transmittedAtCollision;
+                isFirst = false;
+            }
+            cosine = 2 * Widen(random.NextFloat01()) - 1;
+        }
+        radiance.Reflected.Add(reflected);
+        radiance.Transmitted.Add(transmitted);
+        firstScatter.Reflected.Add(firstReflected);
+        firstScatter.Transmitted.Add(firstTransmitted);
+    }
+
+    // Check the first scattering order against the axial forms of §5 before using the all-order sum.
+    const float64 expectedFirstReflection =
+        scoreScale * slab.SingleScatteringAlbedo * (1 - math::Exp(-2 * slab.OpticalThickness)) / 2;
+    const float64 expectedFirstTransmission =
+        scoreScale * slab.SingleScatteringAlbedo * slab.OpticalThickness * math::Exp(-slab.OpticalThickness);
+    constexpr float64 COMPARATOR_STANDARD_ERRORS = 6;
+    CHECK(math::Abs(firstScatter.Reflected.GetMean() - expectedFirstReflection) <=
+          COMPARATOR_STANDARD_ERRORS * firstScatter.Reflected.GetStandardError());
+    CHECK(math::Abs(firstScatter.Transmitted.GetMean() - expectedFirstTransmission) <=
+          COMPARATOR_STANDARD_ERRORS * firstScatter.Transmitted.GetStandardError());
+    return radiance;
+}
+
 constexpr uint32 SKIN_SAMPLES = 256;
 constexpr uint64 SKIN_FIRST_SEED = 1373;
 /// Per-seed pixels of one traversal.
@@ -6970,6 +7336,49 @@ void CaptureSkinSeeds(MediumDevice& inoutDevice,
     CHECK(MeasureSeparation(cpuMeans.Indirect, gpuMeans.Indirect) <= RESAMPLED_STANDARD_ERRORS);
     CHECK(MeasureSeparation(cpuMeans.Radiance, gpuMeans.Radiance) <= RESAMPLED_STANDARD_ERRORS);
 }
+constexpr usize SLAB_CHANNEL_COUNT = 3;
+constexpr StaticArray<float32 math::Vector3::*, SLAB_CHANNEL_COUNT> SLAB_CHANNELS{
+    {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z}};
+using SlabChannels = StaticArray<SlabRadiance, SLAB_CHANNEL_COUNT>;
+
+// A seed's image mean is one observation. Subtract the deterministic surface-only
+// control from the front-lit images to compare their diffuse radiance.
+void RecordSlabRadiance(const SkinSeedImages& images,
+                        math::Vector3 specular,
+                        bool isFrontLit,
+                        SlabChannels& inoutRadiance)
+{
+    for (const Array<rr::ReferencePixel>& pixels : images)
+    {
+        const math::Vector3 radiance = MeasureImage(pixels).Radiance;
+        for (usize channel = 0; channel < SLAB_CHANNELS.GetSize(); ++channel)
+        {
+            const float64 mean = Widen(radiance.*SLAB_CHANNELS[channel]);
+            if (isFrontLit == true)
+            {
+                inoutRadiance[channel].Reflected.Add(mean - Widen(specular.*SLAB_CHANNELS[channel]));
+            }
+            else
+            {
+                inoutRadiance[channel].Transmitted.Add(mean);
+            }
+        }
+    }
+}
+
+void CheckSlabDifference(const char* measurement, const SampleSums& capture, const SampleSums& comparator)
+{
+    const float64 modelError = capture.GetMean() - comparator.GetMean();
+    const float64 captureError = capture.GetStandardError();
+    const float64 comparatorError = comparator.GetStandardError();
+    // The capture and comparator use independent random streams.
+    const float64 combinedError = math::Sqrt(captureError * captureError + comparatorError * comparatorError);
+    constexpr float64 MINIMUM_GAP_STANDARD_ERRORS = 6;
+    WARN(measurement << " capture " << capture.GetMean() << " (SE " << captureError << "), comparator "
+                     << comparator.GetMean() << " (SE " << comparatorError << "), signed difference " << modelError);
+    CHECK(modelError > MINIMUM_GAP_STANDARD_ERRORS * combinedError);
+}
+
 // Columns per bin of a column profile; a bin also averages the rows.
 constexpr usize SKIN_BIN_COLUMNS = 4;
 constexpr usize SKIN_BINS = SKIN_COLUMNS / SKIN_BIN_COLUMNS;
@@ -7169,6 +7578,207 @@ TEST_CASE("Reference skin spreads light across a shadow edge by the normalized d
     }
 }
 
+namespace
+{
+constexpr float64 SKIN_SPOT_RADIUS_WORLD = .01;
+constexpr uint32 SKIN_SPOT_APERTURE_SIDES = 64;
+constexpr float32 SKIN_SPOT_APERTURE_Z_WORLD = -.5F;
+constexpr float32 SKIN_SPOT_APERTURE_OUTER_RADIUS_WORLD = 5;
+constexpr uint32 SKIN_SPOT_COLUMNS = 500;
+constexpr float64 SKIN_SPOT_RADIAL_STEP_WORLD = .001;
+constexpr float64 SKIN_SPOT_OUTER_RADIUS_WORLD = SKIN_SPOT_RADIAL_STEP_WORLD * SKIN_SPOT_COLUMNS;
+constexpr uint32 SKIN_SPOT_SAMPLES = 512;
+constexpr usize SKIN_SPOT_ANNULUS_COUNT = 7;
+constexpr StaticArray<uint32, SKIN_SPOT_ANNULUS_COUNT> SKIN_SPOT_OUTER_COLUMNS{{10, 25, 50, 100, 200, 350, 500}};
+static_assert(SKIN_SPOT_OUTER_COLUMNS[SKIN_SPOT_ANNULUS_COUNT - 1] == SKIN_SPOT_COLUMNS);
+
+SkinSceneItem MakeSkinSpotAperture()
+{
+    SkinSceneItem aperture;
+    aperture.Surface.Model = format::MaterialModel::Diffuse;
+    aperture.Surface.BaseColor = {};
+    const auto makeCorner = [](uint32 side, float32 radiusWorld) {
+        const float64 angle = 2 * math::kPi * (side % SKIN_SPOT_APERTURE_SIDES) / SKIN_SPOT_APERTURE_SIDES;
+        return math::Vector3{radiusWorld * static_cast<float32>(math::Cos(angle)),
+                             radiusWorld * static_cast<float32>(math::Sin(angle)),
+                             SKIN_SPOT_APERTURE_Z_WORLD};
+    };
+    for (uint32 side = 0; side < SKIN_SPOT_APERTURE_SIDES; ++side)
+    {
+        const float32 innerRadiusWorld = static_cast<float32>(SKIN_SPOT_RADIUS_WORLD);
+        aperture.Pieces.Add({{makeCorner(side, innerRadiusWorld),
+                              makeCorner(side, SKIN_SPOT_APERTURE_OUTER_RADIUS_WORLD),
+                              makeCorner(side + 1, SKIN_SPOT_APERTURE_OUTER_RADIUS_WORLD),
+                              makeCorner(side + 1, innerRadiusWorld)}});
+    }
+    return aperture;
+}
+
+/// Convert the normal-view diffuse radiance to exitance by integrating the common Schlick factor over the hemisphere.
+/// The normalized factor is 2 * integral(mu * (1 - (1 - sqrt((1 + mu) / 2))^5), mu = 0..1).
+float64 GetSkinSpotExitancePerNormalRadiance()
+{
+    constexpr uint32 ANGULAR_NODES = 128;
+    float64 schlickLoss = 0;
+    for (uint32 node = 0; node < ANGULAR_NODES; ++node)
+    {
+        const float64 cosine = (node + .5) / ANGULAR_NODES;
+        const float64 complement = 1 - math::Sqrt((1 + cosine) / 2);
+        const float64 squared = complement * complement;
+        schlickLoss += 2 * cosine * squared * squared * complement / ANGULAR_NODES;
+    }
+    return math::kPi * (1 - schlickLoss);
+}
+
+using SkinSpotSeedEnergies = StaticArray<float64, REFERENCE_SEED_COUNT>;
+
+EnclosureEstimate MeasureSkinSpotEnergy(const SkinSpotSeedEnergies& energies)
+{
+    float64 mean = 0;
+    for (const float64 energy : energies)
+    {
+        mean += energy / REFERENCE_SEED_COUNT;
+    }
+    float64 squaredDeviations = 0;
+    for (const float64 energy : energies)
+    {
+        squaredDeviations += (energy - mean) * (energy - mean);
+    }
+    return {mean, math::Sqrt(squaredDeviations / (REFERENCE_SEED_COUNT * (REFERENCE_SEED_COUNT - 1)))};
+}
+
+void CheckSkinSpotEnergyPair(uint32 firstColumn,
+                             uint32 lastColumn,
+                             float32 math::Vector3::* channel,
+                             const SkinSpotSeedEnergies& cpu,
+                             const SkinSpotSeedEnergies& gpu)
+{
+    const EnclosureEstimate cpuEnergy = MeasureSkinSpotEnergy(cpu);
+    const EnclosureEstimate gpuEnergy = MeasureSkinSpotEnergy(gpu);
+    SkinSpotSeedEnergies differences{};
+    for (usize seed = 0; seed < REFERENCE_SEED_COUNT; ++seed)
+    {
+        differences[seed] = gpu[seed] - cpu[seed];
+    }
+    const EnclosureEstimate pairedDifference = MeasureSkinSpotEnergy(differences);
+    constexpr float64 PARITY_FLOOR = 5e-5; // Fraction of incident power, for rare threshold disagreements.
+    const char* channelName = channel == &math::Vector3::X ? "R" : (channel == &math::Vector3::Y ? "G" : "B");
+    WARN("Narrow spot " << firstColumn << "-" << lastColumn << " mm, " << channelName << ": CPU " << cpuEnergy.Mean
+                        << " +/- " << cpuEnergy.StandardError << ", GPU " << gpuEnergy.Mean << " +/- "
+                        << gpuEnergy.StandardError << ", paired difference " << pairedDifference.Mean << " +/- "
+                        << pairedDifference.StandardError << " (SE)");
+    CHECK(math::Abs(pairedDifference.Mean) <= PARITY_FLOOR + SKIN_STANDARD_ERRORS * pairedDifference.StandardError);
+}
+
+void CheckSkinSpotEnergy(const SkinSeedImages& cpu,
+                         const SkinSeedImages& gpu,
+                         const Array<rr::ReferencePixel>& specular)
+{
+    const float64 sideAngle = 2 * math::kPi / SKIN_SPOT_APERTURE_SIDES;
+    const float64 spotAreaWorld =
+        .5 * SKIN_SPOT_APERTURE_SIDES * math::Sin(sideAngle) * SKIN_SPOT_RADIUS_WORLD * SKIN_SPOT_RADIUS_WORLD;
+    const float64 incidentPower = Widen(SKIN_LIGHT_INTENSITY) * spotAreaWorld;
+    const float64 exitancePerRadiance = GetSkinSpotExitancePerNormalRadiance();
+    for (float32 math::Vector3::* channel : {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z})
+    {
+        uint32 firstColumn = 0;
+        SkinSpotSeedEnergies cpuTotal{};
+        SkinSpotSeedEnergies gpuTotal{};
+        for (uint32 lastColumn : SKIN_SPOT_OUTER_COLUMNS)
+        {
+            SkinSpotSeedEnergies cpuAnnulus{};
+            SkinSpotSeedEnergies gpuAnnulus{};
+            for (uint32 column = firstColumn; column < lastColumn; ++column)
+            {
+                const float64 radiusWorld = (column + .5) * SKIN_SPOT_RADIAL_STEP_WORLD;
+                const float64 areaWorld = 2 * math::kPi * radiusWorld * SKIN_SPOT_RADIAL_STEP_WORLD;
+                const float64 factor = areaWorld * exitancePerRadiance / incidentPower;
+                const float64 surfaceRadiance = Widen(specular[column].Radiance.*channel);
+                for (usize seed = 0; seed < REFERENCE_SEED_COUNT; ++seed)
+                {
+                    cpuAnnulus[seed] += (Widen(cpu[seed][column].Radiance.*channel) - surfaceRadiance) * factor;
+                    gpuAnnulus[seed] += (Widen(gpu[seed][column].Radiance.*channel) - surfaceRadiance) * factor;
+                }
+            }
+            CheckSkinSpotEnergyPair(firstColumn, lastColumn, channel, cpuAnnulus, gpuAnnulus);
+            for (usize seed = 0; seed < REFERENCE_SEED_COUNT; ++seed)
+            {
+                cpuTotal[seed] += cpuAnnulus[seed];
+                gpuTotal[seed] += gpuAnnulus[seed];
+            }
+            firstColumn = lastColumn;
+        }
+        CheckSkinSpotEnergyPair(0, SKIN_SPOT_COLUMNS, channel, cpuTotal, gpuTotal);
+        // The 500 mm disk captures over 98% of even the widest profile. Include seed noise: far-field probes rarely
+        // land inside the aperture and each hit represents a large annular area.
+        constexpr float64 NORMAL_TRANSMISSION = .96;
+        constexpr float64 HALF_SPACE_ALLOWANCE = .02;
+        const float64 halfSpaceEnergy = Widen(SKIN_ALBEDO.*channel) * NORMAL_TRANSMISSION;
+        for (const SkinSpotSeedEnergies* energies : {&cpuTotal, &gpuTotal})
+        {
+            const EnclosureEstimate energy = MeasureSkinSpotEnergy(*energies);
+            CHECK(math::Abs(energy.Mean - halfSpaceEnergy) <=
+                  HALF_SPACE_ALLOWANCE * halfSpaceEnergy + SKIN_STANDARD_ERRORS * energy.StandardError);
+        }
+    }
+}
+} // namespace
+
+TEST_CASE("Reference skin matches CPU and GPU reflected energy around a narrow light spot",
+          "[renderer][gpu][reference-compute][skin][skin-narrow-spot]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false || devices.HasGpu == false)
+    {
+        SKIP("A compute adapter is required for the paired narrow-spot capture");
+    }
+
+    const rr::DirectLight light = MakeSkinLight({0, 0, 1});
+    rr::ReferenceCaptureDescription capture = MakeSkinCapture(1, SKIN_FIRST_SEED);
+    capture.Width = SKIN_SPOT_COLUMNS;
+    capture.Height = 1;
+    capture.WorldToClip.Columns[0].X = static_cast<float32>(2 / SKIN_SPOT_OUTER_RADIUS_WORLD);
+    capture.WorldToClip.Columns[3].X = -1;
+    // Start camera rays at z = -0.25 m, between the aperture and the slab.
+    capture.WorldToClip.Columns[2].Z = 1;
+    capture.WorldToClip.Columns[3].Z = .25F;
+    capture.Lights = &light;
+    capture.LightCount = 1;
+
+    Array<SkinSceneItem> scene;
+    scene.Add(MakeSkinSlab({}, 1));
+    scene[0].Surface.Model = format::MaterialModel::MetallicRoughness;
+    scene[0].Surface.BaseColor = {};
+    scene.Add(MakeSkinSpotAperture());
+    BuildSkinScene(devices, scene);
+    Array<rr::ReferencePixel> specular;
+    Array<rr::ReferencePixel> gpuSpecular;
+    CaptureMediumPair(devices, capture, specular, gpuSpecular);
+    REQUIRE(specular[0].Radiance.X > 0);
+    for (uint32 column = 0; column < SKIN_SPOT_COLUMNS; ++column)
+    {
+        const math::Vector3 expected = column < SKIN_SPOT_OUTER_COLUMNS[0] ? specular[0].Radiance : math::Vector3{};
+        CAPTURE(column);
+        CHECK(specular[column].Radiance == expected);
+    }
+
+    scene[0].Surface = MakeSkinSurface(SKIN_DISTANCE_WORLD);
+    BuildSkinScene(devices, scene);
+    capture.TargetSamples = SKIN_SPOT_SAMPLES;
+    SkinSeedImages cpu;
+    SkinSeedImages gpu;
+    CaptureSkinSeeds(devices, capture, cpu, gpu);
+    CheckSkinSpotEnergy(cpu, gpu, specular);
+}
+
 TEST_CASE("Reference skin scatters only within its connected region on CPU and GPU",
           "[renderer][gpu][reference-compute][skin]")
 {
@@ -7260,7 +7870,7 @@ TEST_CASE("Reference skin scatters only within its connected region on CPU and G
     }
 }
 
-TEST_CASE("Reference skin transmits through a backlit slab by the profile beyond its thickness on CPU and GPU",
+TEST_CASE("Reference skin slab reflection and transmission compared with plane-parallel transport",
           "[renderer][gpu][reference-compute][skin]")
 {
     rhi::Shutdown();
@@ -7274,56 +7884,126 @@ TEST_CASE("Reference skin transmits through a backlit slab by the profile beyond
     MediumDevice devices;
     if (StartMediumDevice(devices) == false)
     {
-        SKIP("No Metal adapter");
+        SKIP("No supported reference renderer adapter");
     }
-    // Straight backlight on the back face, normal to it; the camera sees only the unlit front face, so every front
-    // pixel is transmitted light.
-    const rr::DirectLight backLight = MakeSkinLight({0, 0, -1});
-    rr::ReferenceCaptureDescription capture = MakeSkinCapture(SKIN_SAMPLES, SKIN_FIRST_SEED);
-    capture.LightCount = 1;
-    // A front-lit point reflects A (1 - F) E / pi; the opposed-normal transport keeps F at its normal-incidence value.
-    const float64 transmission = 1 - .04;
-    const Double3 diffuse = Widen(SKIN_ALBEDO) * (transmission * Widen(SKIN_LIGHT_INTENSITY) / math::kPi);
+
     constexpr float32 THIN_WORLD = .005F;
     constexpr float32 THICK_WORLD = .05F;
+    constexpr float64 EXTINCTION_PER_METRE = 200;
+    constexpr float64 NORMAL_INCIDENCE_FRESNEL = .04;
+    // This Lambertian scale is the existing half-space profile's closed form.
+    const Double3 diffuse =
+        Widen(SKIN_ALBEDO) * ((1 - NORMAL_INCIDENCE_FRESNEL) * Widen(SKIN_LIGHT_INTENSITY) / math::kPi);
+    const rr::DirectLight frontLight = MakeSkinLight({0, 0, 1});
+    const rr::DirectLight rearLight = MakeSkinLight({0, 0, -1});
+    rr::ReferenceCaptureDescription capture = MakeSkinCapture(SKIN_SAMPLES, SKIN_FIRST_SEED);
+    capture.LightCount = 1;
+
+    SlabChannels thinComparator;
     for (const float32 thicknessWorld : {THIN_WORLD, THICK_WORLD})
     {
         CAPTURE(thicknessWorld);
         Array<SkinSceneItem> scene;
-        scene.Add(MakeSkinSlab(SKIN_DISTANCE_WORLD, thicknessWorld));
+        scene.Add(MakeSkinSlab({}, thicknessWorld));
+        math::Vector3 cpuSpecular{};
+        math::Vector3 gpuSpecular{};
+        for (const math::Vector3 albedo : {math::Vector3{}, SKIN_ALBEDO})
+        {
+            // Black metallic/roughness isolates the common dielectric lobe. Zero-distance skin
+            // with the original base colour also blocks rear illumination, while reflecting diffuse.
+            scene[0].Surface.Model =
+                albedo == math::Vector3{} ? format::MaterialModel::MetallicRoughness : format::MaterialModel::Skin;
+            scene[0].Surface.BaseColor = albedo;
+            BuildSkinScene(devices, scene);
+            capture.TargetSamples = 1;
+            capture.Lights = &frontLight;
+            Array<rr::ReferencePixel> cpuControl;
+            Array<rr::ReferencePixel> gpuControl;
+            CaptureMediumPair(devices, capture, cpuControl, gpuControl);
+            if (albedo == math::Vector3{})
+            {
+                cpuSpecular = MeasureImage(cpuControl).Radiance;
+                if (devices.HasGpu == true)
+                {
+                    gpuSpecular = MeasureImage(gpuControl).Radiance;
+                }
+                CHECK(cpuSpecular.X > 0);
+            }
+            else
+            {
+                const math::Vector3 measured = MeasureImage(cpuControl).Radiance - cpuSpecular;
+                CheckAnalytic(measured.X, diffuse.X);
+                CheckAnalytic(measured.Y, diffuse.Y);
+                CheckAnalytic(measured.Z, diffuse.Z);
+            }
+            capture.Lights = &rearLight;
+            CaptureMediumPair(devices, capture, cpuControl, gpuControl);
+            for (const Array<rr::ReferencePixel>* pixels : {&cpuControl, &gpuControl})
+            {
+                for (const rr::ReferencePixel& pixel : *pixels)
+                {
+                    CHECK(pixel.Radiance == math::Vector3{});
+                }
+            }
+        }
+
+        scene[0].Surface = MakeSkinSurface(SKIN_DISTANCE_WORLD);
         BuildSkinScene(devices, scene);
-        capture.Lights = &backLight;
-        SkinSeedImages cpu;
-        SkinSeedImages gpu;
-        CaptureSkinSeeds(devices, capture, cpu, gpu);
+        capture.TargetSamples = SKIN_SAMPLES;
+        SlabChannels cpuDiffusion;
+        SlabChannels gpuDiffusion;
         const Double3 transmitted{
             diffuse.X * IntegrateTransmittedFraction(Widen(SKIN_DISTANCE_WORLD.X), Widen(thicknessWorld)),
             diffuse.Y * IntegrateTransmittedFraction(Widen(SKIN_DISTANCE_WORLD.Y), Widen(thicknessWorld)),
             diffuse.Z * IntegrateTransmittedFraction(Widen(SKIN_DISTANCE_WORLD.Z), Widen(thicknessWorld))};
-        CheckSkinBins(cpu, [&](usize) { return transmitted; });
-        CheckSkinBins(gpu, [&](usize) { return transmitted; });
-        // A flat front reflects the full diffuse A (1 - F) E / pi of the same light. The slab's reflection and
-        // transmission therefore sum to more than its albedo: the half-space profile's limit for thin features.
-        float64 measured = 0;
-        for (const Array<rr::ReferencePixel>& pixels : cpu)
+        for (const rr::DirectLight* light : {&frontLight, &rearLight})
         {
-            measured += Widen(MeasureImage(pixels).Radiance.X) / REFERENCE_SEED_COUNT;
+            capture.Lights = light;
+            SkinSeedImages cpu;
+            SkinSeedImages gpu;
+            CaptureSkinSeeds(devices, capture, cpu, gpu);
+            const bool isFrontLit = light == &frontLight;
+            const Double3 cpuExpected = isFrontLit == true ? diffuse + Widen(cpuSpecular) : transmitted;
+            CheckSkinBins(cpu, [&](usize) { return cpuExpected; });
+            RecordSlabRadiance(cpu, cpuSpecular, isFrontLit, cpuDiffusion);
+            if (devices.HasGpu == true)
+            {
+                const Double3 gpuExpected = isFrontLit == true ? diffuse + Widen(gpuSpecular) : transmitted;
+                CheckSkinBins(gpu, [&](usize) { return gpuExpected; });
+                RecordSlabRadiance(gpu, gpuSpecular, isFrontLit, gpuDiffusion);
+            }
         }
-        WARN("Backlit skin slab of " << thicknessWorld << " m: transmitted / front-lit diffuse, red "
-                                     << measured / diffuse.X << " (profile " << transmitted.X / diffuse.X << "), green "
-                                     << transmitted.Y / diffuse.Y << ", blue " << transmitted.Z / diffuse.Z);
-    }
-    // A zero distance is opaque: the unlit front face shows nothing.
-    Array<SkinSceneItem> scene;
-    scene.Add(MakeSkinSlab({}, THIN_WORLD));
-    BuildSkinScene(devices, scene);
-    capture.Lights = &backLight;
-    Array<rr::ReferencePixel> opaque;
-    rr::ReferenceCaptureInfo info;
-    Capture(devices.Cpu, capture, devices.Surface, opaque, info);
-    for (const rr::ReferencePixel& pixel : opaque)
-    {
-        CHECK(pixel.Radiance == math::Vector3{});
+
+        const float64 opticalThickness = Widen(thicknessWorld) * EXTINCTION_PER_METRE;
+        for (usize channel = 0; channel < SLAB_CHANNELS.GetSize(); ++channel)
+        {
+            CAPTURE(channel);
+            const SlabRadiance comparator = MeasurePlaneParallelSlab(
+                {opticalThickness, Widen(SKIN_ALBEDO.*SLAB_CHANNELS[channel]), Widen(SKIN_LIGHT_INTENSITY)});
+            if (thicknessWorld == THIN_WORLD)
+            {
+                thinComparator[channel] = comparator;
+            }
+            else
+            {
+                CHECK(comparator.Reflected.GetMean() > thinComparator[channel].Reflected.GetMean());
+                CHECK(comparator.Transmitted.GetMean() < thinComparator[channel].Transmitted.GetMean());
+            }
+            WARN("Skin slab " << thicknessWorld << " m, optical thickness " << opticalThickness << ", channel "
+                              << channel);
+            CheckSlabDifference("CPU reflected", cpuDiffusion[channel].Reflected, comparator.Reflected);
+            CheckSlabDifference("CPU transmitted", cpuDiffusion[channel].Transmitted, comparator.Transmitted);
+            if (devices.HasGpu == true)
+            {
+                CheckSlabDifference("GPU reflected", gpuDiffusion[channel].Reflected, comparator.Reflected);
+                CheckSlabDifference("GPU transmitted", gpuDiffusion[channel].Transmitted, comparator.Transmitted);
+            }
+        }
+
+        // A pure absorber has no scattered signal. The attenuated collimated beam is a separate term.
+        const SlabRadiance zeroScatter = MeasurePlaneParallelSlab({opticalThickness, 0, Widen(SKIN_LIGHT_INTENSITY)});
+        CHECK(zeroScatter.Reflected.GetMean() == 0);
+        CHECK(zeroScatter.Transmitted.GetMean() == 0);
     }
 }
 

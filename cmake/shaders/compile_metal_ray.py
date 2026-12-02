@@ -70,6 +70,11 @@ def _abi(path):
 def legalize(code, document, layout, storage_bindings=None):
     """Return native MSL and normalized public reflection; no compiled source is guessed."""
     abi = _abi(layout)
+    stage_indices = {abi['LUDUS_METAL_RAY_' + stage + '_INDEX'] for stage in ('GENERATION', 'CLOSEST_HIT', 'MISS')}
+    _require(len(stage_indices) == 3 and stage_indices == set(range(abi['LUDUS_METAL_RAY_STAGE_COUNT'])),
+             'visible stage records must occupy each slot of the fixed table exactly once')
+    _require(abi['LUDUS_METAL_RAY_INTERSECTION_INDEX'] == 0 and abi['LUDUS_METAL_RAY_INTERSECTION_COUNT'] == 1,
+             'triangle geometry must use the single intersection record at offset zero')
     slots = {'Parameters': 0, 'sceneWords': 1, 'accumulation': 2, 'colors': 3, 'textureWords': 4,
              'rayScene': 5, 'GraphBuffer0': 6, 'GraphBuffer1': 7,
              'GraphVisibility': 8, 'GraphVisibilityDepth': 9, 'rayPathCapture': 10, 'graphFailures': 14,

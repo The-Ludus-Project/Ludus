@@ -1,5 +1,6 @@
 #include "internal/graphics_capture_panel.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -35,7 +36,8 @@ GraphicsCapturePanel::GraphicsCapturePanel(RenderPreview* preview, QWidget* pare
       mStatus(new QLabel(this)), mCapture(new QPushButton(QStringLiteral("Capture Frame"), this)),
       mCancel(new QPushButton(QStringLiteral("Cancel"), this)),
       mReveal(new QPushButton(QStringLiteral("Reveal Capture"), this)),
-      mOpen(new QPushButton(QStringLiteral("Open in Viewer"), this))
+      mOpen(new QPushButton(QStringLiteral("Open in Viewer"), this)),
+      mPlayCaptureLayer(new QCheckBox(QStringLiteral("Enable GPU capture in Play"), this))
 {
     setObjectName(QStringLiteral("graphicsCapturePanel"));
     mTarget->setObjectName(QStringLiteral("graphicsCaptureTarget"));
@@ -48,6 +50,11 @@ GraphicsCapturePanel::GraphicsCapturePanel(RenderPreview* preview, QWidget* pare
     mCancel->setObjectName(QStringLiteral("graphicsCaptureCancel"));
     mReveal->setObjectName(QStringLiteral("graphicsCaptureReveal"));
     mOpen->setObjectName(QStringLiteral("graphicsCaptureOpen"));
+    mPlayCaptureLayer->setObjectName(QStringLiteral("graphicsCapturePlayLayer"));
+    mPlayCaptureLayer->setToolTip(
+        QStringLiteral("Start games played in the World viewport with Metal's capture layer "
+                       "(MTL_CAPTURE_ENABLED=1), so the game playing in the viewport can be captured. "
+                       "Takes effect the next time Play starts."));
     mReveal->setToolTip(QStringLiteral("Show the last completed capture and its manifest."));
     mOpen->setToolTip(
         QStringLiteral("Open the last completed capture in the application registered for it: Xcode for a "
@@ -63,6 +70,7 @@ GraphicsCapturePanel::GraphicsCapturePanel(RenderPreview* preview, QWidget* pare
                                      this);
     explanation->setWordWrap(true);
     layout->addWidget(explanation);
+    layout->addWidget(mPlayCaptureLayer);
     layout->addWidget(mStatus);
     QHBoxLayout* buttons = new QHBoxLayout;
     buttons->addWidget(mCapture);
@@ -82,6 +90,10 @@ GraphicsCapturePanel::GraphicsCapturePanel(RenderPreview* preview, QWidget* pare
         static_cast<void>(QDesktopServices::openUrl(QUrl::fromLocalFile(mController.GetLastResult().Directory)));
     });
     connect(mOpen, &QPushButton::clicked, this, [this]() { static_cast<void>(OpenLastCapture()); });
+    connect(mPlayCaptureLayer,
+            &QCheckBox::toggled,
+            &mController,
+            &GraphicsCaptureController::SetHostedCaptureLayerEnabled);
     refresh();
 }
 
@@ -107,7 +119,7 @@ bool GraphicsCapturePanel::OpenLastCapture()
     }
     else if (QDesktopServices::openUrl(QUrl::fromLocalFile(path)) == false)
     {
-        mOpenStatus = QStringLiteral("No application opens %1. Install Xcode (Metal) or RenderDoc (Vulkan), "
+        mOpenStatus = QStringLiteral("No application opens %1. Install Xcode (Metal) or RenderDoc (Vulkan or D3D12), "
                                      "or open the file from the tool.")
                           .arg(QDir::toNativeSeparators(path));
     }
@@ -167,6 +179,10 @@ void GraphicsCapturePanel::refresh()
     mCancel->setEnabled(isBusy);
     mReveal->setEnabled(mController.GetLastResult().Directory.isEmpty() == false);
     mOpen->setEnabled(mController.GetLastResult().Artifact.isEmpty() == false);
+    {
+        const QSignalBlocker blocker(mPlayCaptureLayer);
+        mPlayCaptureLayer->setChecked(GraphicsCaptureController::IsHostedCaptureLayerEnabled());
+    }
     QString status = mController.GetStatus();
     if (isBusy == false && problem.isEmpty() == false)
     {

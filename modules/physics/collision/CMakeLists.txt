@@ -38,7 +38,7 @@ install(TARGETS ludus_physics_collision EXPORT LudusTargets ARCHIVE DESTINATION 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_physics_collision_tests tests/triangle_mesh_tests.cpp tests/triangle_mesh_oracle_tests.cpp
-        tests/convex_cast_tests.cpp tests/convex_cast_oracle_tests.cpp tests/collision_world_tests.cpp
+        tests/convex_cast_tests.cpp tests/convex_cast_boundary_tests.cpp tests/convex_cast_oracle_tests.cpp tests/collision_world_tests.cpp
         tests/collision_world_convex_tests.cpp tests/collision_world_query_mode_tests.cpp
         tests/collision_world_hierarchy_tests.cpp tests/collision_world_retained_shape_tests.cpp
         tests/collision_debug_overlay_tests.cpp tests/triangle_mesh_edge_tests.cpp tests/contact_kernel_tests.cpp

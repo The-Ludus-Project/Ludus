@@ -1,3 +1,5 @@
+#include "player_cloud_weather.h"
+#include "player_device.h"
 #include "player_renderer.h"
 #include "player_view.h"
 #include <ludus/foundation/filesystem/filesystem.hpp>
@@ -13,6 +15,7 @@
 #include <ludus/gameplay/camera/control.hpp>
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
+#include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/platform/base/window.h>
 
 #include <signal.h>
@@ -104,6 +107,7 @@ bool Play(const PlayableSnapshot& snapshot,
           platform::Window& inoutWindow,
           rhi::DeviceHandle device,
           rhi::SurfaceHandle surface,
+          gameplay::weather::WeatherSimulation& inoutWeather,
           bool shouldVerifyFixture) noexcept
 {
     PlayerScene scene;
@@ -144,6 +148,10 @@ bool Play(const PlayableSnapshot& snapshot,
                                      snapshot.Atmosphere.Aurora.IsEnabled == true &&
                                      snapshot.Atmosphere.Aurora.EmissionPerMetre > 0 && shouldVerifyFixture == false;
     float64 auroraTimeSeconds = static_cast<float64>(snapshot.Atmosphere.Aurora.TimeSeconds);
+    // A World climate drives the cloud layer and moves it with the cloud wind on Play's fixed ticks.
+    PlayerCloudWeather cloudWeather;
+    const bool shouldAnimateClouds = cloudWeather.Start(snapshot.Atmosphere, inoutWeather);
+    bool hasReportedCloudWeather = false;
     while (gShouldStop == 0 && inoutWindow.HandleEvent({}) == true)
     {
         const platform::NativeWindowInfo native = inoutWindow.GetNativeWindowInfo();
@@ -153,6 +161,12 @@ bool Play(const PlayableSnapshot& snapshot,
                                                             : static_cast<float64>(now - previous) /
                                                                   static_cast<float64>(time::NANOSECONDS_PER_SECOND);
         previous = now;
+        if (shouldAnimateClouds == true && cloudWeather.Advance(elapsed) == false && hasReportedCloudWeather == false)
+        {
+            // The clouds keep their last weather; the rest of Play is unaffected.
+            LUDUS_LOG_WARN(LOG_PLAYER, "The climate could not advance, so the clouds keep their last weather.");
+            hasReportedCloudWeather = true;
+        }
         if (native.Width == 0 || native.Height == 0)
         {
             threading::SleepFor(time::Milliseconds(1));
@@ -228,7 +242,7 @@ bool Play(const PlayableSnapshot& snapshot,
                                      controls.ShouldJump);
         controls.ShouldJump = false;
         if (isResized == true || hasPresented == false || eyeWorld != priorEyeWorld || motion.Horizontal != 0 ||
-            motion.Vertical != 0 || shouldAnimateAurora == true)
+            motion.Vertical != 0 || shouldAnimateAurora == true || shouldAnimateClouds == true)
         {
             rr::ViewDescription view;
             math::Quaternion orientation;
@@ -256,6 +270,7 @@ bool Play(const PlayableSnapshot& snapshot,
             view.Depth = rr::DepthConvention::ReverseZ;
             view.WorldToClip = viewToClip * worldToView;
             view.Atmosphere = snapshot.Atmosphere;
+            cloudWeather.Apply(view.Atmosphere);
             if (shouldAnimateAurora == true)
             {
                 constexpr float64 LOOP_SECONDS = static_cast<float64>(rr::AuroraLayerDescription::LOOP_SECONDS);
@@ -263,7 +278,19 @@ bool Play(const PlayableSnapshot& snapshot,
                 auroraTimeSeconds -= math::Floor(auroraTimeSeconds / LOOP_SECONDS) * LOOP_SECONDS;
                 view.Atmosphere.Aurora.TimeSeconds = static_cast<float32>(auroraTimeSeconds);
             }
-            if (inoutRenderer.Update(scene, view) == false)
+            const rhi::RasterStatus updated = inoutRenderer.Update(scene, view);
+            if (updated == rhi::RasterStatus::CapacityExceeded)
+            {
+                constexpr uint64 MEBIBYTE = uint64{1024} * 1024;
+                LUDUS_LOG_ERROR(
+                    LOG_PLAYER,
+                    "The World needs more GPU memory than the player admits ({} MiB of resources, {} MiB of "
+                    "host memory). Use smaller textures or split the World, then prepare it again.",
+                    rr::RASTER_WORLD_RESOURCE_BYTES / MEBIBYTE,
+                    uint64{rr::RASTER_WORLD_HOST_BYTES} / MEBIBYTE);
+                return false;
+            }
+            if (updated != rhi::RasterStatus::Ready)
             {
                 LUDUS_LOG_ERROR(
                     LOG_PLAYER,
@@ -446,8 +473,7 @@ bool Run(std::string_view path, std::string_view entity, bool shouldVerifyFixtur
         }
         rhi::DeviceHandle device;
         rhi::SurfaceHandle surface;
-        rhi::DeviceDescription description;
-        description.Required.PortableRaster = true;
+        const rhi::DeviceDescription description = MakePlayerDeviceDescription();
         bool isSuccessful = false;
         if (rhi::CreateDevice({ .Name = "First Person", .Version = 1 },
                               window->GetNativeWindowInfo(),
@@ -456,7 +482,8 @@ bool Run(std::string_view path, std::string_view entity, bool shouldVerifyFixtur
                               surface) == rhi::DeviceStatus::Ready)
         {
             PlayerRenderer renderer;
-            isSuccessful = Play(snapshot, spawn, walk, renderer, *window, device, surface, shouldVerifyFixture);
+            isSuccessful =
+                Play(snapshot, spawn, walk, renderer, *window, device, surface, weather, shouldVerifyFixture);
         }
         rhi::Shutdown();
         if (isSuccessful == false)

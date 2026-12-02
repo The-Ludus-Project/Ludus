@@ -263,19 +263,25 @@ phase. A tombstone is a world mutation, not a random draw. Because regeneration
 reapplies the session's tombstones when a room is prepared, a harvested placement
 stays harvested across leaving and re-entering the room within a session.
 
-A harvested placement regrows a new variant after `REGROW_DELAY_TICKS`. The new
-variant is drawn with `TrySampleBounded` at `(scatter.regrow domain, placement
-scope, ordinal, 0)`. The per-placement regrow ordinal starts at 1 and advances
-exactly once, in the `Commit` phase of the tick that commits the regrow;
-rebuilding, retrying `BuildNext` or faulting a tick neither advances nor publishes
-it. An ordinal that would pass `UINT32_MAX` fails the regrow with an explicit
-count (`GetRegrowExhaustions`) and leaves the placement harvested; it never wraps.
+A harvested placement regrows a new variant after `REGROW_DELAY_TICKS`.
+To author weighted regrowth, set `regrow_weight` on one or more
+`scatter_variant` components in the harvestable layer of a World JSON file.
+A missing weight contributes 1. A weight of 0 excludes the variant from
+regrowth. Set at least one weight above 0 and keep their sum at or below
+`UINT32_MAX`. Initial scatter continues to give every variant equal probability.
 
-Tombstones, regrow ordinals and the current harvested/regrown variant enter the
-replay hash; cosmetic tints do not. Harvest and regrow storage is bounded and
-allocated when the room is prepared, so the tick, commit and extraction paths
-allocate nothing. Weighted variant selection and automatic seed acquisition stay
-deferred to later randomness milestones.
+The uniform policy draws at `(scatter.regrow domain, placement scope, ordinal, 0)`.
+Weighted policy v1 draws one unbiased ticket at dimension 1 with the checked
+sum as the bound, then selects a cumulative interval in document order.
+Rejection attempts stay within that address. The placement's ordinal starts
+at 1 and advances exactly once when `Commit` publishes a successful regrow.
+Rebuilding, faulting a tick or exhausting the draw's retry budget preserves the
+ordinal. An ordinal at `UINT32_MAX` leaves the placement harvested and records
+an exhaustion through `GetRegrowExhaustions`.
+
+The replay hash includes the weighted recipe identity, regrow ordinals and
+current placement state. Harvest and regrow storage is allocated during room
+preparation, so tick, commit and extraction allocate nothing.
 
 #### Session checkpoints
 
@@ -286,32 +292,60 @@ writes this little-endian layout:
 
 | Part | Fields |
 | --- | --- |
-| Envelope | `LWDS` magic, version 1 (`SESSION_CHECKPOINT_VERSION`), total bytes, each `uint32` |
-| Random checkpoint | The session's `WorldSeed` as root seed, `Session::GetCheckpointContentIdentity()`, and one event counter per tombstone: domain `scatter.regrow`, the placement's packed scope and its regrow ordinal |
-| Tombstone overrides | A `uint32` count, then per tombstone in the same order: scope `uint64`, current variant `uint8`, harvested flag `uint8` |
+| Envelope | Four ASCII bytes `LWDS`, schema version `uint32`, total byte length `uint32`. The writer uses v3 when any override is weighted and v2 otherwise. |
+| Random checkpoint | One [LRCP v1 record](../architecture/randomness.md#replay-persistence-networking-and-entropy) with the root seed, version-specific content identity, zero streams and zero identity allocators. Each event stores the regrow domain, placement scope and nonzero regrow ordinal. |
+| Tombstone overrides | A `uint32` count equal to the event count, followed by the overrides in event order. Bytes 0–7 hold the matching scope, byte 8 the legacy variant index and byte 9 the regrow state. In v3, bytes 10–17 contain the ordered regrow recipe identity and bytes 18–49 contain the stable variant ID. |
 
-The [random checkpoint](../wiki/guides/randomness.md#write-and-restore-a-checkpoint)
-carries the RNG contract versions. The content identity folds in the random
-domain manifest, the room catalog's ordinals, the scatter layout version and the
-regrow address, so a checkpoint from changed content is rejected rather than
-reinterpreted.
+The length is 76 bytes plus 26 per tombstone in v1 and v2, or 76 plus 66 per
+tombstone in v3. The caller may pass a larger buffer. The reader consumes the
+declared record. Every version admits up to `MAX_SESSION_TOMBSTONES`.
+The content identity includes the source schema version, random domain
+manifest, room ordinals, scatter layout and regrow address. In v3 it also
+includes the weighted policy, selector and dimension versions.
 
-`Session::TryRestoreCheckpoint` is a reload. It validates the whole checkpoint
-first: envelope, contract versions, content identity, unique counter owners in
-the regrow domain, one override per counter with the same scope, nonzero
-ordinals and a harvested flag of 0 or 1. Any rejection leaves the session
-unchanged and names the cause through `RandomCheckpointStatus`. On success it
-replaces the seed and tombstone store together and discards the active world and
-any load in progress; the next `RequestLoad` regenerates the room from the restored
-state. The discarded world's addressed commands are retired as on activation
-([addressed commands](#addressed-commands-and-session-flow)); a restore returns
-`CapacityExceeded`, unchanged, while unconsumed retired outcomes leave no room. A harvested placement becomes due to regrow on the first tick, exactly as
-when re-entering its room, and draws the same variant as the uninterrupted
-session. `Prepare` rejects a tombstone whose variant lies outside its layer or
-whose ordinal is zero with `InvalidConfiguration` and keeps no placements.
+| Version | Meaning of byte 9 on read |
+| --- | --- |
+| 1 | Field ID 3, harvested flag. Zero means available. One means harvested with an omitted delay of **zero** ticks, so the first committed tick can regrow it. Other values fail. |
+| 2 and 3 | Field ID 4, regrow clock. Values 0–60 mean harvested with that many simulation ticks remaining in the room. Tag 254 means harvested with the v2 default of **60** ticks. Tag 255 means available. Values 61–253 fail. |
+
+The writer uses tag 254 for a full delay. Leaving a room freezes the
+remaining duration. Returning to it or reloading its checkpoint resumes that
+duration on the new room clock. For instance, a placement saved with 12 ticks
+left regrows on tick 12, using its saved ordinal and variant sequence.
+Migrating a v1 harvested flag writes explicit zero in v2. The two versions'
+default delays produce different gameplay, even when the flag was the last
+byte of the old record.
+
+Field IDs identify meanings in the positional schema and diagnostics. The
+version selects the layout on disk. Scope and variant retain IDs 1 and 2.
+The checked-in layouts under `apps/world_demo/checkpoints/` reserve retired ID 3.
+V3 adds the ordered recipe identity (field 5) and the stable variant ID (field 6).
+For a weighted record, the legacy index is zero. The stable ID is the
+zero-padded legacy label, or a zero byte followed by the variant entity's 16
+canonical UUID bytes and padding. For a uniform record in a mixed v3 checkpoint,
+the new fields are zero. Model configuration validates the layout history.
+
+`Session::TryRestoreCheckpoint` validates framing, RNG contracts, owner
+identity, unique counters and all overrides before replacing the seed and
+tombstones or discarding the active world and pending load. A failed read
+preserves the session and input bytes. The optional
+`SessionCheckpointDiagnostic` reports the known source version, destination
+version and failing override field ID. Correct the indicated field in the
+source version or recover a valid backup. Outstanding commands retire as on
+[activation](#addressed-commands-and-session-flow). Consume pending retired
+outcomes before retrying a restore that failed for outcome capacity.
+`Prepare` checks each matching variant against its regenerated layer.
+Weighted overrides require the saved placement scope, selected variant ID and
+ordered recipe to match. Changing the order, weights or variant IDs rejects
+that room load and preserves the active room. Retry with the original recipe
+to continue the saved sequence.
+
 Entity, combat and pacing state are not part of the checkpoint.
 `apps/world_demo/tests/harvest_tests.cpp` checks the reload replay, every
-rejection and the short-buffer case.
+rejection and the short-buffer case. The source and installed-SDK checkpoint
+replay loads the frozen `harvested-v1.bin` from the v1 writer, compares
+independently specified v2 bytes, runs the room through regrowth, and checks
+generated old records with their seed on failure.
 
 `Level` is also directly constructible in code. `Prepare` and `BuildNext` use the
 same world semantics for compiled definitions and decoded JSON. `WriteLevel`

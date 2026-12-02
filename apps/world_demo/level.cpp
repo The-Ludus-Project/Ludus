@@ -4,6 +4,8 @@
 #include <cmath>
 #include <ludus/foundation/base/parse_number.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 namespace ludus::world_demo
 {
@@ -732,9 +734,11 @@ LevelError ValidateScatter(const Level& level) noexcept
         {
             return LevelError::DuplicateField;
         }
+        StaticArray<uint32, MAX_ROOM_SCATTER_VARIANTS> weights{};
         for (usize variant = 0; variant < layer.VariantCount; ++variant)
         {
             const ScatterVariantRecipe& recipe = layer.Variants[variant];
+            weights[variant] = recipe.RegrowWeight;
             if (Identifier(recipe.Id) == false || recipe.ExclusionRadius > layer.CellSize ||
                 Bounded(recipe.HalfExtent) == false || Positive(recipe.HalfExtent) == false ||
                 recipe.HalfExtent.X > level.Maximum.X - level.Minimum.X ||
@@ -753,6 +757,13 @@ LevelError ValidateScatter(const Level& level) noexcept
             {
                 return LevelError::DuplicateField;
             }
+        }
+        uint32 weightTotal = 0;
+        if (layer.IsHarvestable == true &&
+            foundation::math::TryGetWeightTotal({weights.GetData(), layer.VariantCount}, weightTotal) !=
+                foundation::math::MathStatus::Success)
+        {
+            return LevelError::InvalidValue;
         }
         uint64 layerCandidates = 0;
         if (TryCountLayerCandidates(scatter, layer, layerCandidates) == false)

@@ -482,18 +482,6 @@ endforeach()
 configure_file(src/internal/render_graph_plan_policy.h.in
     "${graph_layout_directory}/render_graph_plan_policy.h" @ONLY)
 
-# The installed tooling owns the version-2 native profile vocabulary.
-set(native_profile_policy "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/native.py")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${native_profile_policy}")
-execute_process(COMMAND "${Python3_EXECUTABLE}" -c
-    "import sys; sys.path.insert(0, sys.argv[1]); from ludus_tools.native import PRESET_FLAVOR; print(' '.join(PRESET_FLAVOR))"
-    "${PROJECT_SOURCE_DIR}/scripts/python"
-    RESULT_VARIABLE native_profile_status OUTPUT_VARIABLE native_project_profiles
-    ERROR_VARIABLE native_profile_error OUTPUT_STRIP_TRAILING_WHITESPACE)
-if(NOT native_profile_status EQUAL 0 OR native_project_profiles STREQUAL "")
-    message(FATAL_ERROR "Cannot read native project profiles: ${native_profile_error}")
-endif()
-
 # One atomic publication boundary shared by editor source and graph saves.
 add_library(ludus_editor_file_write STATIC src/editor_file_write.cpp)
 target_include_directories(ludus_editor_file_write PRIVATE src)
@@ -518,6 +506,7 @@ target_link_libraries(ludus_editor_crash_diagnostics
         Ludus::FoundationStrings
     PRIVATE
         Ludus::FoundationLogging
+        Ludus::FoundationParsingJson
 )
 ludus_apply_project_defaults(ludus_editor_crash_diagnostics)
 
@@ -543,14 +532,14 @@ add_library(ludus_editor_core STATIC
 )
 set_target_properties(ludus_editor_core PROPERTIES AUTOMOC ON)
 target_include_directories(ludus_editor_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_compile_definitions(ludus_editor_core PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
-    "LUDUS_EDITOR_NATIVE_PROJECT_PROFILES=\"${native_project_profiles}\"")
+target_compile_definitions(ludus_editor_core PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
 target_link_libraries(ludus_editor_core
     PUBLIC
         Qt6::Core
     PRIVATE
         Ludus::FoundationBase
         Ludus::FoundationLogging
+        ludus_editor_document_core
         Ludus::AudioContent
         ludus_editor_file_write
         ludus_editor_crash_diagnostics
@@ -579,6 +568,7 @@ ludus_apply_project_defaults(ludus_editor_viewport_trace)
 set(editor_profiling_sources
     src/internal/graphics_capture_controller.h src/graphics_capture_controller.cpp
     src/internal/graphics_capture_panel.h src/graphics_capture_panel.cpp
+    src/internal/hosted_capture_client.h src/hosted_capture_client.cpp
     src/internal/hosted_profiling_session.h src/hosted_profiling_session.cpp
     src/internal/profiling_controller.h src/profiling_controller.cpp
     src/internal/profiling_panel.h src/profiling_panel.cpp
@@ -641,14 +631,18 @@ add_library(ludus_editor_code STATIC
     src/internal/fuzzy_match.h src/fuzzy_match.cpp
     src/internal/code_completion_sources.h src/code_completion_sources.cpp
     src/internal/code_assistance.h src/code_assistance.cpp
-    src/internal/script_language_service.h src/script_language_service.cpp)
+    src/internal/script_language_service.h src/script_language_service.cpp
+    src/internal/native_code_workspace.h src/native_code_workspace.cpp)
 file(READ "${PROJECT_SOURCE_DIR}/config/tool_versions.json" editor_tool_versions)
+string(JSON editor_clangd_version GET "${editor_tool_versions}" minimum clang)
 string(JSON editor_formatter_version GET "${editor_tool_versions}" minimum clang-format)
 string(JSON editor_stylua_version GET "${editor_tool_versions}" script_editor stylua version)
 string(JSON editor_luau_lsp_version GET "${editor_tool_versions}" script_editor luau-lsp version)
 get_filename_component(editor_compiler_directory "${CMAKE_CXX_COMPILER}" DIRECTORY)
 set(editor_formatter_program "${editor_compiler_directory}/clang-format${CMAKE_EXECUTABLE_SUFFIX}")
+set(editor_clangd_program "${editor_compiler_directory}/clangd${CMAKE_EXECUTABLE_SUFFIX}")
 if(EMSCRIPTEN)
+    set(editor_clangd_program "")
     set(editor_formatter_program "")
 endif()
 configure_file(src/internal/formatter_config.h.in
@@ -751,6 +745,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_canvas
     src/internal/render_graph_minimap.h src/render_graph_minimap.cpp
     src/internal/render_graph_diagnostics.h src/render_graph_diagnostics.cpp
     src/internal/render_graph_execution_plan.h src/render_graph_execution_plan.cpp
+    src/internal/render_graph_plan_resource_uses.h src/render_graph_plan_resource_uses.cpp
     src/internal/render_graph_layout.h src/render_graph_layout.cpp
     src/internal/render_graph_comments.h src/render_graph_comments.cpp
     src/internal/render_graph_reroutes.h src/render_graph_reroutes.cpp
@@ -910,6 +905,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/import_report.h
     src/import_report.cpp
     src/internal/world_workspace.h
+    src/internal/world_property_editor.h
     src/internal/caption_label.h
     src/caption_label.cpp
     src/internal/world_lights_panel.h
@@ -928,7 +924,10 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
+    src/world_parent_conflict.cpp
     src/world_document.cpp
+    src/world_properties.cpp
+    src/world_property_editor.cpp
     src/internal/world_coverage.h
     src/world_coverage.cpp
     src/world_probe_volume.cpp
@@ -971,6 +970,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/render_graph_defaults.h
     src/render_graph_defaults.cpp
     src/configuration_workspace.cpp
+    src/configuration_workspace_project.cpp
+    src/project_configuration.cpp
     src/audio_workspace.cpp
     ${editor_audio_source}
     src/document_commands.cpp
@@ -1064,6 +1065,10 @@ target_link_libraries(ludus_editor_application
         Ludus::ContentIdentity)
 if(NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_application PRIVATE Qt6::Concurrent)
+    target_compile_definitions(ludus_editor_application PRIVATE
+        "LUDUS_CONFIGURATION_VALIDATOR=\"$<TARGET_FILE:ludus_config>\""
+        "LUDUS_CONFIGURATION_VALIDATOR_NAME=\"$<TARGET_FILE_NAME:ludus_config>\"")
+    add_dependencies(ludus_editor_application ludus_config)
 endif()
 if(TARGET Qt6::Positioning AND NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_application PUBLIC Qt6::Positioning)
@@ -1182,6 +1187,17 @@ qt_add_resources(ludus_editor_application_resources ludus_project_templates
     PREFIX "/project-templates/minimal" BASE "${session_template_directory}" FILES ${session_template_files})
 
 # Every object library the editor application and its main test executable link.
+if(NOT EMSCRIPTEN)
+    target_sources(ludus_editor_application PRIVATE src/internal/localization_workflow.h src/localization_workflow.cpp)
+    set(editor_localization_scripts "${PROJECT_SOURCE_DIR}/scripts/python")
+    qt_add_resources(ludus_editor_application_resources ludus_localization_workflow
+        PREFIX "/ludus/localization" BASE "${editor_localization_scripts}"
+        FILES "${editor_localization_scripts}/localization.py"
+            "${editor_localization_scripts}/localization_corpus.py"
+            "${editor_localization_scripts}/localization_release.py"
+            "${editor_localization_scripts}/localization_xliff.py")
+endif()
+
 set(editor_application_objects
     ludus_editor_application ludus_editor_render_graph_model ludus_editor_render_graph_canvas
     ludus_editor_render_graph_authoring ludus_editor_presentation ludus_editor_content ludus_editor_content_jobs
@@ -1389,7 +1405,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_accessibility_tests PROPERTIES LABELS "unit;editor;native;accessibility"
             TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
     endif()
-    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_editor_benchmark.cpp)
+    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_editor_benchmark.cpp)
     target_include_directories(ludus_code_editor_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(ludus_code_editor_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
     configure_file(tests/formatter_fixture.py generated/formatter_fixture.py COPYONLY)
@@ -1401,6 +1417,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_TEST_PYTHON=\"${Python3_EXECUTABLE}\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
         "LUDUS_FORMATTER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/formatter_fixture.py\"")
+    target_compile_definitions(ludus_code_editor_tests PRIVATE
+        "LUDUS_TEST_CMAKE=\"${CMAKE_COMMAND}\""
+        "LUDUS_TEST_NINJA=\"${CMAKE_MAKE_PROGRAM}\""
+        "LUDUS_TEST_CXX=\"${CMAKE_CXX_COMPILER}\""
+        "LUDUS_TEST_SYSROOT=\"${CMAKE_OSX_SYSROOT}\"")
     target_link_libraries(ludus_code_editor_tests PRIVATE ludus_editor_code Qt6::Test
         Ludus::FoundationBase Ludus::ShaderLanguage Catch2::Catch2 ludus_editor_tree_sitter)
     ludus_apply_project_defaults(ludus_code_editor_tests)
@@ -1481,6 +1502,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_climate_tests.cpp
         tests/world_environment_tests.cpp
         tests/world_properties_layout_tests.cpp
+        tests/world_property_transactions_tests.cpp
         tests/world_names_layout_tests.cpp
         tests/world_start_view_tests.cpp
         tests/viewport_debug_tests.cpp
@@ -1529,6 +1551,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/content_browser_tests.cpp
         tests/project_setup_dialog_tests.cpp
         tests/first_play_fixture_tests.cpp
+        tests/play_start_timing_tests.cpp
         tests/play_setup_tests.cpp
         tests/play_spawn_footing_tests.cpp
         tests/browser_folder_tests.cpp
@@ -1553,6 +1576,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/external_code_editor_tests.cpp
         tests/live_journey_tests.cpp
         tests/macos_journey_tests.cpp
+        tests/cooked_gltf_delivery_tests.cpp
         tests/native_session_listener.cpp
         # MainWindow compiles here without the application's crash capture; see ludus_editor_application.
         src/main_window.cpp)
@@ -1567,6 +1591,16 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_EDITOR_TEST_SPIRV_VALIDATOR=\"${LUDUS_SPIRV_VALIDATOR}\"")
     target_compile_definitions(ludus_editor_tests PRIVATE
         "LUDUS_EDITOR_SDK_MANIFEST=\"${PROJECT_BINARY_DIR}/cmake/LudusSdkManifest.json\"")
+    # TOML authoring is an optional Python 3.11+ native tools workflow.
+    if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND Python3_VERSION VERSION_GREATER_EQUAL "3.11")
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_CONFIGURATION_TEST_HOST=\"$<TARGET_FILE:ludus_game_host_app>\""
+            "LUDUS_CONFIGURATION_TEST_MODULE=\"$<TARGET_FILE:ludus_game_fixture_A>\"")
+        if(APPLE)
+            target_compile_definitions(ludus_editor_tests PRIVATE "LUDUS_CONFIGURATION_TEST_DSYMUTIL=\"${LUDUS_DSYMUTIL}\"")
+        endif()
+        add_dependencies(ludus_editor_tests ludus_game_host_app ludus_game_fixture_A)
+    endif()
     # Substitute SDKs in the render-graph build tests copy the installed shader-helper layout from here.
     set(editor_test_render_graph_helper "${CMAKE_CURRENT_BINARY_DIR}/render-graph-helper/ludus_editor_tests")
     _ludus_stage_render_graph_helpers("${editor_test_render_graph_helper}")
@@ -1684,6 +1718,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${editor_ray_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_RAY_GRAPH_FIXTURE=\"${editor_renderer_ray_RUNTIME_PACKAGE}\"")
+        if(APPLE)
+            include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/dedicated_ray/graph.cmake")
+            ludus_compile_dedicated_ray_graph(ludus_editor_tests "${RG2_TEST_PROFILES}")
+            target_compile_definitions(ludus_editor_tests PRIVATE
+                LUDUS_DEDICATED_RAY_WORLD="${PROJECT_SOURCE_DIR}/tests/sdk_consumer/raster_baseline/cube.world.json"
+                LUDUS_DEDICATED_RAY_WORLD_ROOT="${PROJECT_SOURCE_DIR}/examples/live-edit-game")
+        endif()
         # The same sources' diagnostic capture variant, as `render-graph ray-path-capture` cooks it.
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_renderer_ray_capture
             MANIFEST "${editor_ray_staged}/main.lushader.json" RAY_PATH_CAPTURE RAY_PATH_CAPTURE_PACKAGE)
@@ -1799,7 +1840,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             add_dependencies(ludus_editor_tests ludus_first_person_player ludus_first_person_fixture)
             target_compile_definitions(ludus_editor_tests PRIVATE
                 LUDUS_FIRST_PERSON_PLAYER="$<TARGET_FILE:ludus_first_person_player>"
-                LUDUS_FIRST_PERSON_FIXTURE="${player_fixture}")
+                LUDUS_FIRST_PERSON_FIXTURE="${player_fixture}"
+                # The hidden Play start timing case runs the editor's --prepare-world like the Play job; it skips
+                # when the editor is not built.
+                LUDUS_EDITOR_EXECUTABLE="$<TARGET_FILE:ludus_editor>")
         endif()
         if(TARGET ludus_rhi_hosted_producer)
             # A real hosted game: the RHI test producer renders a known colour into its hosted window.
@@ -1892,7 +1936,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
                 ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
         endforeach()
     endfunction()
-    set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]")
+    set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]~[property-transactions]")
+    add_test(NAME ludus_editor_world_property_transactions COMMAND ludus_editor_tests "[property-transactions]")
+    # The quick PR suite runs these widget fixtures without shared resources.
+    set_tests_properties(ludus_editor_world_property_transactions PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     if(WIN32)
         # This journey runs in ludus_editor_hosted_play with a native viewport.
         string(APPEND editor_shard_filter "~[native-hosted-frames]")

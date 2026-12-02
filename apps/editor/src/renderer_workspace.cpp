@@ -259,6 +259,7 @@ QByteArray DescribeWorldFeatureIdentity(const RenderGraphPreview* previewOrNull)
     {
         return identity;
     }
+    identity += previewOrNull->GetActiveSource().Configuration.toUtf8() + '\n';
     identity += QByteArray::number(previewOrNull->GetUnrenderedWorldFeatures());
     for (usize index = 0; index < renderer::WORLD_FEATURE_COUNT; ++index)
     {
@@ -623,8 +624,8 @@ QString DescribeProblemCount(const RenderGraphJobResult& result)
     int32 warningCount = 0;
     for (const ErrorListEntry& entry : MakeRenderGraphErrorEntries(result))
     {
-        errorCount += entry.Severity == ErrorListSeverity::Error ? 1 : 0;
-        warningCount += entry.Severity == ErrorListSeverity::Warning ? 1 : 0;
+        errorCount += entry.Severity == ErrorListSeverity::Error ? entry.SourceProvenance.Occurrences : 0;
+        warningCount += entry.Severity == ErrorListSeverity::Warning ? entry.SourceProvenance.Occurrences : 0;
     }
     QString text = errorCount == 1 ? QStringLiteral("1 error") : QStringLiteral("%1 errors").arg(errorCount);
     if (warningCount > 0)
@@ -2425,6 +2426,7 @@ bool RendererWorkspace::startJob(const QString& action,
     request.Request = ++mNextRequest;
     request.ProjectEpoch = mEpoch;
     request.Revision = mDocument.GetRevision(source);
+    request.DraftRevision = mDocument.GetRevision();
     request.Action = action;
     request.ShouldPreview = shouldPreview;
     request.Source = source;
@@ -2652,8 +2654,7 @@ void RendererWorkspace::refreshRenderWarning(const RenderScene& scene)
     mUnrenderedWorldFeatures = mPreviewOrNull != nullptr ? mPreviewOrNull->GetUnrenderedWorldFeatures() : 0;
     refreshWorldFeatures();
     const QString omittedFeatureWarning =
-        DescribeUnrenderedWorldFeatures(mIsDefaultPreview == true ? QString{} : configuration,
-                                        mUnrenderedWorldFeatures);
+        mPreviewOrNull != nullptr ? mPreviewOrNull->GetWorldFeatureWarning() : QString{};
     if (warning != mRenderWarning || omittedFeatureWarning != mOmittedFeatureWarning)
     {
         mRenderWarning = warning;
@@ -3426,8 +3427,12 @@ void RendererWorkspace::AcceptResult(const RenderGraphJobResult& result)
     }
     mLiveBuild.SetBusy(false);
     // A result for another project, request or closed document never publishes.
-    if (result.Request.Request != mActiveRequest || result.Request.ProjectEpoch != mEpoch ||
-        mDocument.IsLoaded() == false)
+    const bool isSupersededRevision =
+        (result.Request.Action == QStringLiteral("dump") || result.HasSourceSites() == true) &&
+        (isCurrentDiagnosticRevision(result.Request) == false ||
+         result.Request.InputIdentity != getBuildIdentity(result.Request.Source));
+    if (isSupersededRevision == true || result.Request.Request != mActiveRequest ||
+        result.Request.ProjectEpoch != mEpoch || mDocument.IsLoaded() == false)
     {
         EndViewportTrace(result.Request.EditTrace.Lifetime, "superseded request");
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -3450,6 +3455,13 @@ void RendererWorkspace::AcceptResult(const RenderGraphJobResult& result)
                                                               "capture compiled; capture again."));
         }
 #endif
+        if (isSupersededRevision == true && result.Request.ProjectEpoch == mEpoch &&
+            result.Request.Request == mActiveRequest)
+        {
+            mHasPendingSourceChange = true;
+            refreshWatchedSources();
+            renderStatus();
+        }
         Q_EMIT JobFinished();
         return;
     }
@@ -4629,8 +4641,10 @@ void RendererWorkspace::renderSourceStatus()
     }
     else if (mHasResult == true && mLastResult.IsSuccessful == false && mLastResult.IsCancelled == false)
     {
-        const bool isCurrent = mLastResult.Request.InputIdentity.isEmpty() == false &&
-                               mLastResult.Request.InputIdentity == getBuildIdentity(RenderGraphSource::Draft);
+        const bool isCurrent =
+            (mLastResult.HasSourceSites() == false || isCurrentDiagnosticRevision(mLastResult.Request) == true) &&
+            mLastResult.Request.InputIdentity.isEmpty() == false &&
+            mLastResult.Request.InputIdentity == getBuildIdentity(RenderGraphSource::Draft);
         state += isCurrent == true ? QStringLiteral(" Build / validation failed; see Error List.")
                                    : QStringLiteral(" Earlier build / validation failed; validate current edits.");
     }
@@ -4807,8 +4821,10 @@ void RendererWorkspace::updateCanvasDiagnostics()
     RenderGraphDiagnosticFreshness freshness = RenderGraphDiagnosticFreshness::Unverified;
     if (captured.isEmpty() == false)
     {
-        const bool isCurrent = captured == getBuildIdentity(mLastResult.Request.Source) &&
-                               captured == getBuildIdentity(RenderGraphSource::Draft);
+        const bool isCurrent =
+            (mLastResult.HasSourceSites() == false || isCurrentDiagnosticRevision(mLastResult.Request) == true) &&
+            captured == getBuildIdentity(mLastResult.Request.Source) &&
+            captured == getBuildIdentity(RenderGraphSource::Draft);
         freshness = isCurrent == true ? RenderGraphDiagnosticFreshness::Current : RenderGraphDiagnosticFreshness::Stale;
     }
     diagnostics.Refresh(freshness);
@@ -5978,6 +5994,39 @@ void RendererWorkspace::openSourceLine(const QString& file, int32 line, int32 co
     mSource->GoToLine(line, column);
 }
 
+bool RendererWorkspace::isCurrentDiagnosticRevision(const RenderGraphJobRequest& request) const
+{
+    return request.ProjectEpoch == mEpoch && request.Revision == mDocument.GetRevision(request.Source) &&
+           (request.Source == RenderGraphSource::Draft || request.DraftRevision == mDocument.GetRevision());
+}
+
+bool RendererWorkspace::ActivateDiagnosticSite(uint64 request, int32 row, int32 index)
+{
+    if (mHasResult == false || request != mLastResult.Request.Request ||
+        isCurrentDiagnosticRevision(mLastResult.Request) == false ||
+        mLastResult.Request.InputIdentity != getBuildIdentity(mLastResult.Request.Source))
+    {
+        return false;
+    }
+    const QJsonArray sites = mLastResult.GetDiagnostic(row).value(QStringLiteral("sites")).toArray();
+    if (index < 0 || index >= sites.size())
+    {
+        return false;
+    }
+    const QJsonObject site = sites.at(index).toObject();
+    const QString file = site.value(QStringLiteral("source")).toString();
+    const int32 line = site.value(QStringLiteral("line")).toInt();
+    const int32 column = site.value(QStringLiteral("column")).toInt();
+    if (line < 1 || column < 1 || mDocument.GetFiles().contains(file) == false ||
+        QCryptographicHash::hash(mDocument.GetDraft(file), QCryptographicHash::Sha256).toHex() !=
+            site.value(QStringLiteral("sha256")).toString().toLatin1())
+    {
+        return false;
+    }
+    openSourceLine(file, line, column);
+    return true;
+}
+
 bool RendererWorkspace::ActivateDiagnostic(int32 row)
 {
     if (row < 0 || row >= GetDiagnosticCount())
@@ -5986,6 +6035,12 @@ bool RendererWorkspace::ActivateDiagnostic(int32 row)
     }
     updateCanvasDiagnostics();
     const QJsonObject diagnostic = mLastResult.GetDiagnostic(row);
+    if (diagnostic.contains(QStringLiteral("sites")) == true &&
+        mCanvas->GetDiagnostics().GetFreshness() != RenderGraphDiagnosticFreshness::Current)
+    {
+        mStatus->setText(QStringLiteral("The source has changed. Validate again to locate this diagnostic."));
+        return false;
+    }
     const QJsonObject location = getDiagnosticLocation(row);
     const QString source = location.value(QStringLiteral("source")).toString();
     if (location.contains(QStringLiteral("generated")) == true)

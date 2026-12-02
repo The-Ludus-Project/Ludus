@@ -369,6 +369,10 @@ public:
     /// the same configuration, reveal warning/error ports and open shared field controls. Invalid
     /// graph targets preserve selection/view/history and return false. Never changes document undo.
     [[nodiscard]] bool ActivateDiagnostic(foundation::int32 row);
+    /// Open an exact JSON value from the named accepted report. A changed revision or digest
+    /// returns false and preserves the current selection.
+    [[nodiscard]] bool
+    ActivateDiagnosticSite(foundation::uint64 request, foundation::int32 row, foundation::int32 index);
     /// Error List rows for the live analysis of every open package shader (code
     /// editor M4, CE10): each shader Code tab, or the Source pane when this
     /// workspace has no Code area. One row per marker, File is the package file
@@ -722,6 +726,7 @@ private:
     /// them; otherwise an unchanged result/project/file keeps the editor's anchored markers.
     void updateSourceDiagnostics(bool isNewResult);
     /// Refresh canvas report availability and currency after edits, saves and configuration changes.
+    [[nodiscard]] bool isCurrentDiagnosticRevision(const RenderGraphJobRequest& request) const;
     void updateCanvasDiagnostics();
     [[nodiscard]] QJsonObject getDiagnosticLocation(foundation::int32 row) const;
     [[nodiscard]] QJsonObject selectedConfiguration() const;

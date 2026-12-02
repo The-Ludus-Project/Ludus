@@ -94,10 +94,12 @@ bool AreCapturesEqual(const ReferenceCaptureDescription& left, const ReferenceCa
            left.InfiniteFar == right.InfiniteFar && left.Width == right.Width && left.Height == right.Height &&
            left.TargetSamples == right.TargetSamples && left.MaxDepth == right.MaxDepth &&
            left.RouletteDepth == right.RouletteDepth && left.SecondaryDistance == right.SecondaryDistance &&
-           left.Environment == right.Environment && left.EnvironmentTextureOrNull == right.EnvironmentTextureOrNull &&
-           left.Lights == right.Lights && left.LightCount == right.LightCount && left.TextureMip == right.TextureMip &&
-           left.Seed == right.Seed && left.CenterRays == right.CenterRays &&
-           left.LightSampling == right.LightSampling && left.MaterialProfile == right.MaterialProfile &&
+           left.Environment == right.Environment &&
+           left.EnvironmentCoherenceWidthMeters == right.EnvironmentCoherenceWidthMeters &&
+           left.EnvironmentTextureOrNull == right.EnvironmentTextureOrNull && left.Lights == right.Lights &&
+           left.LightCount == right.LightCount && left.TextureMip == right.TextureMip && left.Seed == right.Seed &&
+           left.CenterRays == right.CenterRays && left.LightSampling == right.LightSampling &&
+           left.MaterialProfile == right.MaterialProfile &&
            left.OpticalWavelengthWorld == right.OpticalWavelengthWorld &&
            left.OpticalConnection == right.OpticalConnection && left.OpticalSpectrum == right.OpticalSpectrum &&
            left.OpticalPathSampling == right.OpticalPathSampling && left.MediumOrNull == right.MediumOrNull &&
@@ -504,13 +506,17 @@ Status PackGpuScene(const ReferenceJob& job,
         outLight[0] = GpuVector(light.Color * light.Intensity, static_cast<float32>(light.Kind));
         outLight[1] = GpuVector(light.Position, light.Range);
         outLight[2] = GpuVector(light.Direction, light.OuterCos);
+        // A directional light has no cone: its X holds the coherence width instead of the inner cosine.
         outLight[LUDUS_GRAPH_LIGHT_SOURCE_WORD] = {
-            light.InnerCos,
+            light.Kind == LightKind::Directional ? light.CoherenceWidthMeters : light.InnerCos,
             GpuBits(static_cast<uint32>(light.SourceId)),
             GpuBits(static_cast<uint32>(light.SourceId >> LUDUS_GRAPH_SOURCE_HIGH_SHIFT)),
             light.AngularRadiusRadians};
     }
-    data[static_cast<usize>(luminairesWide)] = {GpuBits(job.LuminaireCount), 0, 0, 0};
+    data[static_cast<usize>(luminairesWide)] = {GpuBits(job.LuminaireCount),
+                                                job.Description.EnvironmentCoherenceWidthMeters,
+                                                0,
+                                                0};
     for (usize i = 0; i < job.LuminaireCount; ++i)
     {
         const PanelLuminaire& luminaire = job.Luminaires[i];

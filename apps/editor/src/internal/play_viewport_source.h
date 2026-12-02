@@ -7,6 +7,7 @@
 #include <ludus/graphics/rhi/native_interop.h>
 #include <ludus/platform/hosted_window.h>
 
+#include "internal/hosted_capture_client.h"
 #include "internal/hosted_profiling_session.h"
 #include "internal/viewport_frame_source.h"
 
@@ -54,7 +55,9 @@ enum class PlaySourceState : foundation::uint8
 /// It is also the game's HostedRecordingTarget: recording events are delivered to the sink
 /// as each pump receives them, and the sink learns of a disconnection or Stop() only after
 /// every event that arrived before it (docs/architecture/editor-gui-systems.md, "Hosted recording").
-class PlayViewportSource final : public ViewportFrameSource, public HostedRecordingTarget
+/// It is likewise the game's HostedCaptureTarget, delivering capture reports the same way
+/// (docs/architecture/editor-gui-systems.md, "Hosted capture").
+class PlayViewportSource final : public ViewportFrameSource, public HostedRecordingTarget, public HostedCaptureTarget
 {
     Q_OBJECT
 public:
@@ -121,6 +124,12 @@ public:
     [[nodiscard]] foundation::uint64 GetConsumedFrames() const noexcept override;
     [[nodiscard]] foundation::uint64 GetDroppedRecordingEvents() const noexcept override;
     void SetRecordingSink(HostedRecordingSink* sinkOrNull) noexcept override;
+    [[nodiscard]] bool IsCaptureConnected() const noexcept override;
+    [[nodiscard]] platform::HostedEndpointStatus
+    SendCaptureRequest(const platform::HostedCaptureRequest& request) noexcept override;
+    [[nodiscard]] foundation::uint64 GetCaptureProducerIdentity() const noexcept override;
+    [[nodiscard]] foundation::uint64 GetCaptureSession() const noexcept override;
+    void SetCaptureSink(HostedCaptureSink* sinkOrNull) noexcept override;
 Q_SIGNALS:
     /// GetState() changed.
     void StateChanged();
@@ -141,6 +150,12 @@ private:
     void deliverRecordingEvents() noexcept;
     /// Deliver the remaining events, then tell the sink that the channel ended.
     void endRecordingChannel() noexcept;
+    /// Deliver every received capture report to the sink.
+    void deliverCaptureReports() noexcept;
+    /// Deliver the remaining reports, then tell the sink that the channel ended.
+    void endCaptureChannel() noexcept;
+    /// End both the recording and the capture channels, delivering what arrived first.
+    void endHostedChannels() noexcept;
     platform::HostedWindowEndpoint mEndpoint;
     graphics::rhi::HostedSurfaceConsumer mConsumer;
     graphics::rhi::NativeDeviceIdentity mDevice{};
@@ -148,6 +163,9 @@ private:
     QTimer mPumpTimer;
     QString mUnavailableReason;
     HostedRecordingSink* mRecordingSinkOrNull = nullptr;
+    HostedCaptureSink* mCaptureSinkOrNull = nullptr;
+    /// Play session of the connected game window; zero until one connects.
+    foundation::uint64 mCaptureSession = 0;
     PlaySourceState mState = PlaySourceState::Stopped;
     foundation::uint64 mNextToken = 1;
     foundation::uint64 mTakenFrames = 0;

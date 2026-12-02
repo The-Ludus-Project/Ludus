@@ -149,7 +149,9 @@ void MainWindow::runPlaySetup(bool shouldPlay, const QString& notice)
     const QString root = GetProjectRoot(*Controller_);
     PlayStartSettings saved;
     QString readError;
-    const PlayStartReadStatus status = ReadPlayStartSettings(root, saved, readError);
+    QString unsupportedRenderer;
+    const PlayStartReadStatus status = ReadPlayStartSettings(root, saved, readError, &unsupportedRenderer);
+    const bool isRendererUnsupported = status == PlayStartReadStatus::UnsupportedRenderer;
     QString openWorld;
     if (World_->Document().Loaded() == true && World_->Path().isEmpty() == false)
     {
@@ -163,12 +165,21 @@ void MainWindow::runPlaySetup(bool shouldPlay, const QString& notice)
         .SelectedEntity = World_->GetSelectedEntity(),
         .IsOpenWorldDirty = World_->Dirty(),
     };
-    PlaySetupDialog dialog(context,
-                           status == PlayStartReadStatus::Ok ? saved : PlayStartSettings{},
-                           shouldPlay == true ? PlaySetupDialog::Purpose::SetUpAndPlay
-                                              : PlaySetupDialog::Purpose::Settings,
-                           this);
-    dialog.SetNotice(notice.isEmpty() == false ? notice : readError);
+    PlaySetupDialog dialog(
+        context,
+        status == PlayStartReadStatus::Ok || isRendererUnsupported == true ? saved : PlayStartSettings{},
+        shouldPlay == true ? PlaySetupDialog::Purpose::SetUpAndPlay : PlaySetupDialog::Purpose::Settings,
+        this);
+    if (isRendererUnsupported == true)
+    {
+        // The dialog keeps the saved World and spawn and offers Use Raster for Play beside the Renderer.
+        dialog.RequireRendererRepair(unsupportedRenderer, readError);
+        dialog.SetNotice(notice == readError ? QString() : notice);
+    }
+    else
+    {
+        dialog.SetNotice(notice.isEmpty() == false ? notice : readError);
+    }
     connect(&dialog, &PlaySetupDialog::ShowSpawnRequested, this, [this](const QString& world, const QString& spawn) {
         if (openProjectWorld(world) == true && World_->SelectEntity(spawn) == false)
         {
@@ -266,6 +277,8 @@ void MainWindow::playAfterSave(PlayMode mode, const QString& spawn, bool shouldW
     const foundation::uint64 generation = ++mPlayWaitGeneration;
     mPlayWorldName = GetWorldName(World_->Path());
     mPlaySpawnName = GetEntityName(World_->Document(), spawn);
+    // The launch describes the saved World once the save finishes.
+    mPlayRasterNote.clear();
     showPlayStage(PlayProgressStage::SavingWorld);
     const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
     const QString world = World_->Path();
@@ -517,7 +530,11 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     };
     ToolLaunch launch;
     QString error;
-    launch.EditorExecutable = QCoreApplication::applicationFilePath();
+    launch.EditorExecutable = Controller_->Tooling().EditorExecutablePath;
+    if (launch.EditorExecutable.isEmpty() == true)
+    {
+        launch.EditorExecutable = QCoreApplication::applicationFilePath();
+    }
     launch.BuiltInPlayer = Controller_->Tooling().BuiltInPlayerPath;
     if (launch.BuiltInPlayer.isEmpty() == true)
     {
@@ -554,6 +571,8 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     const foundation::uint64 generation = ++mPlayWaitGeneration;
     mPlayWorldName = GetWorldName(launch.WorldPath);
     mPlaySpawnName = GetEntityName(World_->Document(), launch.SpawnEntity);
+    // The World is saved here, so its draft is what the player prepares.
+    mPlayRasterNote = DescribeRasterPlayOmissions(mPlayWorldName, CollectRasterPlayOmissions(World_->Document()));
     mIsPlayProgressInViewport = mode == PlayMode::InViewport;
     auto start = [this, mode, launch, generation]() {
         if (generation != mPlayWaitGeneration)
@@ -562,7 +581,7 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
         }
         checkSpawnThenPlay(mode, launch, generation);
     };
-    if (shouldWaitForViewport == false || mode == PlayMode::SeparateWindow || World_->PreviewRunning() == true)
+    if (shouldWaitForViewport == false || mode == PlayMode::SeparateWindow || World_->IsPlayViewportReady() == true)
     {
         start();
         return;
@@ -578,7 +597,8 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     connect(timer, &QTimer::timeout, this, [this, timer, waited, world, epoch, generation, start, refuse]() mutable {
         const bool isCurrent =
             generation == mPlayWaitGeneration && epoch == Controller_->State().ProjectEpoch && World_->Path() == world;
-        if (isCurrent == true && World_->PreviewRunning() == false &&
+        // Running alone is too early: the game shares frames through the viewport's device, admitted after it runs.
+        if (isCurrent == true && World_->IsPlayViewportReady() == false &&
             waited.elapsed() < PLAY_VIEWPORT_WAIT_MILLISECONDS)
         {
             return;
@@ -605,6 +625,7 @@ void MainWindow::showPlayStage(PlayProgressStage stage)
         return;
     }
     mPlayProgressOrNull->ShowStage(stage, mPlayWorldName, mPlaySpawnName, mIsPlayProgressInViewport);
+    mPlayProgressOrNull->SetNote(stage == PlayProgressStage::Hidden ? QString() : mPlayRasterNote);
     // Stop and Cancel retire a Play that is still waiting, before any job exists to stop.
     RenderCapabilities();
 }

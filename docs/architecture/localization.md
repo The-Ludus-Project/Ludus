@@ -9,7 +9,7 @@ load requires rebinding; schema-compatible binding reuse remains future work.
 manifest and message profile, adds a representative corpus, and proves ICU4C
 78.3 in a private exception-free probe on native and wasm32. It accepts ICU for
 semantics and size but finds it unsafe under allocation failure, so L2 treats
-ICU allocation failure as fatal; its CAT profile remains unconfirmed. L1 is
+ICU allocation failure as fatal. L1 is
 implemented for `ludus-icu-mf1-v1` ([release cooking](../modules/localization.md#release-cooking-ludus-icu-mf1-v1)):
 a pinned-ICU host profile checker sharing the L0 walk, a release cooker writing
 package version 2 with ICU-decoded static text, dynamic patterns with argument
@@ -22,8 +22,10 @@ embedded data, warm-up, fail-stop on ICU allocation failure, teardown cleanup);
 `PrepareFormatterContext` and `Format` validate the full schema before ICU and
 copy complete output, and generated descriptors gain typed helpers. L3 implements
 [locale and visible-text publication](../modules/localization.md#publish-a-locale-and-its-visible-text)
-from an application-selected, verified catalog set. Locale negotiation, paragraph
-layout, Content/web acquisition and localized assets remain future work. The
+from an application-selected, verified catalog set. The L5 workflow adds
+[Editor and XLIFF review](../modules/localization.md#exchange-and-review-translations)
+and [localized assets and dialogue](../modules/localization.md#cook-localized-assets-and-dialogue).
+Locale negotiation, paragraph layout and remote web acquisition remain future work. The
 original design baseline was `52e29ce` and implementation began from `afe3b78`
 with FoundationMemory and FoundationStrings available.
 
@@ -705,12 +707,12 @@ architecture-only change does not configure, repair, or build such a project.
 
 | Phase | Deliverable | Exit evidence |
 | --- | --- | --- |
-| L0 | Schema/manifest/profile specification, ICU dependency probe, representative corpus | Native/wasm exception-free backend proof, sizes, failure behavior and confirmed CAT profile; report unsupported targets. [Implemented](localization-l0.md) except the CAT confirmation |
+| L0 | Schema/manifest/profile specification, ICU dependency probe, representative corpus | Native/wasm exception-free backend proof, sizes, failure behavior and confirmed CAT profile; report unsupported targets. [Implemented](localization-l0.md), with CAT confirmation in L5 |
 | L1 | Source validation, static cooker/reader, exact bindings and generated descriptors | Static escaping/UTF-8, corruption/collision/lifetime tests, reproducible packages and CLI inspection. [Implemented](../modules/localization.md#release-cooking-ludus-icu-mf1-v1); typed helpers wait for L2 `Format` |
 | L2 | Typed ICU formatting, context preparation and consumer caches | Grammar corpus, failure injection, native/wasm formatting parity and measured dynamic cost. [Implemented](../modules/localization.md#formatting-messages-with-arguments). L3 caches complete visible text by revision. ICU allocation failure is fail-stop |
 | L3 | Candidate loading, visible-view readiness and generation publication | [Implemented](../modules/localization.md#publish-a-locale-and-its-visible-text) with headless cancellation, old-plus-new budgets, consistent visible switch, hot reload and multi-context tests |
 | L4 | Text paragraph/locale-transfer extension and font policy | Conformance tests and real rendered language coverage; actual web Text integration |
-| L5 | Editor/XLIFF workflow, localized assets, dialogue coordination | Translator round trips, stale-import conflicts, full package and cue/playback validation |
+| L5 | Editor/XLIFF workflow, localized assets, dialogue coordination | [Exchange and package workflows](../modules/localization.md#exchange-and-review-translations) with stale-import, package completeness and native cue/playback checks |
 | L6 | Workload-driven optimization and optional richer profile | Representative improvements with unchanged semantics and maintained failure/lifetime guarantees |
 
 L0 can reject the candidate backend before new public APIs become entrenched.

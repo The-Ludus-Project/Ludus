@@ -133,7 +133,7 @@ def browser_plan(args) -> list[Step]:
         Step("emsdk", "Installing the Emscripten SDK"),
         Step("verify", "Verifying browser tools"),
     ]
-    if args.with_smoke_app:
+    if args.with_smoke_app and args.preset != "web-emscripten-audio-development":
         steps.append(Step("shader_tools", "Fetching pinned shader tools"))
     steps.append(Step("configure", "CMake configure (" + args.preset + ")"))
     return steps

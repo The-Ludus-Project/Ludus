@@ -142,13 +142,16 @@ closed argument set and an implementation-only parser.
   runtime owns the allocation and release in native and WebAssembly builds.
 - `<new>` (`std::nothrow`), `<cstring>` — low-level, exception-free helpers.
 
-The Linux/Vulkan RenderDoc adapter (`graphics_capture_renderdoc.cpp`) has a narrow
-native tooling boundary: `<dlfcn.h>` `dlopen` with `RTLD_NOLOAD`, `dlsym` and
-`dlclose` borrow an already injected runtime; they never inject it. `realpath`
-with caller-owned bounded storage resolves its destination, and `mkdir`/`rmdir`
-exclusively reserve and clean up request-owned capture bundles. RenderDoc writes
-the native `.rdc`; FoundationFilesystem verifies it. No other engine loader or
-filesystem API inherits this permission.
+The private RenderDoc adapter (`graphics_capture_renderdoc.cpp`) has a narrow
+native tooling boundary. On Linux, `dlopen` with `RTLD_NOLOAD`, `dlsym` and
+`dlclose` access the attached runtime. On Windows, `GetModuleHandleW` and
+`GetProcAddress` borrow the attached runtime. Linux uses `realpath` and Windows
+uses `GetFullPathNameW` with bounded caller storage to resolve the destination.
+`mkdir`/`rmdir` on Linux and `CreateDirectoryW`/`RemoveDirectoryW` on Windows
+exclusively reserve and clean up request-owned capture bundles. Windows uses
+`MultiByteToWideChar` and `WideCharToMultiByte` at the UTF-8 RenderDoc and UTF-16
+Win32 boundary. RenderDoc writes the native `.rdc` and FoundationFilesystem
+verifies it. This permission is limited to the private adapter.
 
 ### Ludus-owned runtime facilities
 
@@ -278,7 +281,8 @@ sockets on macOS and Linux: `socket`, `bind`, `listen`, `accept`, `connect`,
 on macOS and `getsockopt(SO_PEERCRED)` on Linux and compared with `geteuid`.
 The endpoint creates its session directory with `mkdtemp` (mode 0700), restricts
 the socket with `chmod`, and removes both with `unlink` and `rmdir`. The game
-side reads the channel address with `getenv`. Every operation is nonblocking or
+side reads the channel address and the editor's capture directory
+(`LUDUS_HOSTED_CAPTURE_DIRECTORY`) with `getenv`. Every operation is nonblocking or
 bounded by an explicit timeout, messages and buffers have fixed capacities, and
 writes never raise SIGPIPE. Browser and Windows builds compile none of these
 calls; the endpoint reports Unavailable there. Socket-pair and listening-socket

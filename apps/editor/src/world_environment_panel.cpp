@@ -640,6 +640,16 @@ void WorldEnvironmentPanel::rebuildPresetFields()
             editRecord("presets"_L1, index, field.Key, vector);
         });
     }
+    QLabel* cloudHelp = new QLabel(
+        QStringLiteral("The cloud values draw the World's clouds under its Atmosphere, in the viewport and in Play. "
+                       "Coverage, type and density shape the layer and cloud wind carries it during Play. Temperature "
+                       "and humidity set its base: about 125 m above the World origin for every °C between the "
+                       "temperature and the dew point. The viewport shows the weather at Play's first tick."),
+        mPresetFields);
+    cloudHelp->setObjectName(QStringLiteral("worldEnvironmentCloudHelp"));
+    cloudHelp->setWordWrap(true);
+    cloudHelp->setTextFormat(Qt::PlainText);
+    mPresetForm->addRow(cloudHelp);
 }
 
 void WorldEnvironmentPanel::rebuildScheduleFields()

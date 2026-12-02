@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -437,6 +438,21 @@ Status FixtureUpdate(GameInstance* instance, const FrameInput* input, RenderPara
     outRender->Uniform1 = static_cast<float32>(state->Bounces);
     outRender->Uniform2 = state->Energy;
     outRender->Uniform3 = kIsVariantB ? 1.0F : 0.0F;
+    // Configuration acceptance counts gameplay updates independently of host settings and control events.
+    const char* counterPathOrNull = std::getenv("LUDUS_FIXTURE_FRAME_COUNTER");
+    if (counterPathOrNull != nullptr)
+    {
+        std::FILE* counterOrNull = std::fopen(counterPathOrNull, "ab");
+        if (counterOrNull == nullptr)
+        {
+            return Status::Internal;
+        }
+        const bool hasWritten = std::fputc('F', counterOrNull) != EOF;
+        if (std::fclose(counterOrNull) != 0 || hasWritten == false)
+        {
+            return Status::Internal;
+        }
+    }
     return Status::Ok;
 }
 

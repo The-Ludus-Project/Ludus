@@ -102,8 +102,16 @@ def parse_descriptor_bytes(data: bytes) -> Descriptor:
     if "\x00" in text:
         raise ProjectError("InvalidProject", "descriptor contains a NUL byte")
 
+    def unique_fields(pairs: list[tuple[str, object]]) -> dict:
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ProjectError("InvalidProject", f"Duplicate descriptor field {key!r}. Keep a single value.")
+            fields[key] = value
+        return fields
+
     try:
-        root = json.loads(text)
+        root = json.loads(text, object_pairs_hook=unique_fields)
     except ValueError as exc:
         raise ProjectError("InvalidProject", f"malformed JSON: {exc}") from exc
     if not isinstance(root, dict):

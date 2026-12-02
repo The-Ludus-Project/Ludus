@@ -74,13 +74,16 @@ public:
     /// Construct from a completed load. The identity epoch is the project epoch,
     /// so a project reload invalidates outstanding edits. A read-only result
     /// produces a host whose ApplyEdit always returns Unavailable.
-    CodeFileDocument(CodeFileLoadResult&& result, foundation::uint64 epoch);
+    CodeFileDocument(CodeFileLoadResult&& result, foundation::uint64 epoch, const QString& readOnlyExplanation = {});
 
     [[nodiscard]] CodeDocumentSnapshot GetSnapshot() const noexcept override;
     [[nodiscard]] CodeEditStatus
     ApplyEdits(const CodeDocumentIdentity& expected, const CodeEditSet& edits, bool shouldMerge) override;
     void BreakUndoGroup() noexcept override;
     [[nodiscard]] bool CanUndo() const noexcept override;
+    [[nodiscard]] bool CanMoveHistory(bool shouldRedo) const noexcept;
+    /// Workspace transaction at the undo/redo head, or zero for a local edit.
+    [[nodiscard]] CodeTransactionId GetWorkspaceHistoryTransaction(bool shouldRedo) const noexcept;
     [[nodiscard]] bool CanRedo() const noexcept override;
 
     /// Undo/redo one step, returning whether the draft changed. On a change, the
@@ -163,6 +166,7 @@ private:
     void captureDiskState();
 
     QString mCanonicalPath;
+    QString mReadOnlyExplanation;
     QByteArray mSaved; ///< The last bytes read from or written to disk (no BOM).
     QByteArray mDraft; ///< The current editable bytes (no BOM).
     /// The selection set of the current draft, kept so undo/redo can restore the

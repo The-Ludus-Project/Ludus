@@ -18,9 +18,9 @@ Editor property inspector. The SDK consumer demonstrates generated JSON codecs
 from an installed package. Native and browser targets compile the same bindings.
 
 This is a foundation for the larger architecture below. Strings, containers,
-reference graphs, registered plugins, migrations, undo history, tagged binary
+reference graphs, registered plugins, general-purpose migrations, undo history, generic tagged binary
 saves, and cooked resource layouts require their own owner-backed vertical slices.
-The sample's checkpoint and authored tuning formats retain their existing codecs;
+The live-edit sample's checkpoint and authored tuning formats retain their existing codecs;
 the new scalar JSON envelope does not silently replace either format.
 
 ## Ownership and dependency boundaries
@@ -181,14 +181,29 @@ again, changes only the editable member, increments the revision, and consumes
 the plan. Failed plans remain owned until discard. This avoids overwriting
 simulation fields with an earlier whole-object snapshot.
 
-The host's frame-boundary transaction remains authoritative. A future inspector
-binding for many objects must use stable object handles and revisions, never
-retain component pointers, and stage the entire multi-object batch before any
-publication. Stable element keys are required when editing containers. Undo/redo
-should own canonical before/after values and route through the same prepare/commit
-path. Labels and degree display conversions must not create a second persistent
-version of a canonical radian property. Owner-thread access or an explicit
-snapshot is preferable to per-field locks.
+The native game host uses its own frame-boundary owner. World Properties uses
+the editor document owner on the GUI thread. A World batch addresses each field
+by entity ID or UUID, component ID and property ID. A number list adds a stable
+element key. The plan owns its proposed changes and expected values. Prepare
+validates the full candidate without changing the document or history. Commit
+checks the open document session and revision before publishing. A reorder
+invalidates a prepared list edit even when the original key is still present.
+Properties keeps the proposed text and identifies the affected field so the
+author can review or apply again using the current order.
+
+Each accepted World batch records one history step with owned before and after
+field values and their display context. Undo, Redo and History jumps validate
+and stage those writes against the current draft. An element-value change
+writes at its key, and an order change moves entries with their current values.
+Replaying an entry changes its addressed values and the history cursor and
+revision. A conflicting value or invalid resulting World leaves both the draft
+and history position unchanged. An unrelated accepted edit is its own history
+step and participates in the usual linear Undo order.
+
+Prepare, acceptance and replay are editor operations. Save writes the resulting
+World values in their existing JSON envelope. Units and qualified object names
+are display context owned by the history entry. Game adapters still own the
+meaning of a project's fields.
 
 ## Next production slices
 
@@ -200,17 +215,20 @@ needs a real consumer and acceptance evidence before it is considered complete.
    is the owned string and container consumer. Its production reader stages
    both tables, validates the owner invariants, and reports diagnostic paths
    and peak requested heap bytes before publishing a replacement.
-2. Add schema history and migrations around a real durable-save consumer. Specify
-   and fixture-test exact binary framing, fixed scalar widths, byte order, kind
-   tags, limits, and approved retired-field handling before declaring a format.
+2. The [world demo session checkpoint](../examples/world-demo.md#session-checkpoints)
+   reads frozen LWDS v1 and v2 layouts and writes v2. It migrates the retired
+   harvested flag to a room-relative regrow timer under v1's omitted-delay
+   semantics. The model checks retired field identities at configure time and
+   exercises the production reader against fixed bytes and generated old saves.
+   A third supported wire version would need its own migration and fixtures
+   covering both consecutive steps.
 3. Add graph persistence with document-local record IDs, declared ownership, and
    two-pass creation/linking. Persist authored/resource IDs in their own domains,
    remap saved entities to newly constructed entities, reject ownership cycles
    and arbitrary interior pointers, and publish the world transactionally.
-4. Generalize the existing editor transaction to multiple objects and containers,
-   using the stable identities and publication rules in
-   [Editor transaction](#editor-transaction). Add undo/redo through that same
-   prepare/commit path, with owned canonical before/after values.
+4. The [World editor transaction](#editor-transaction) batches shared numeric
+   properties and keyed list changes. Properties stages the draft, and History
+   can inspect and replay the owned before and after values.
 
 For graph loads, parse and migrate into private storage; discover all record
 identities; allocate candidates; type-check and fix references; validate semantic

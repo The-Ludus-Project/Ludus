@@ -1267,7 +1267,8 @@ group in the Profiling window (**Tools > Profiling...**).
 1. Pick the **Capture target**. **Editor scene viewport** captures the editor's
    own viewport device. The **Capability** row shows the backend, the capture
    tool and whether it is ready, before anything is armed. While a game plays in
-   the World viewport, it is listed separately with its process ID.
+   the World viewport, it is listed separately as **Game playing in the
+   viewport**, with its name and process ID (see below).
 2. Select **Capture Frame**. The next frame the viewport draws is captured into
    a new folder under the project's ignored `out/captures/`. The status shows the
    captured frame number and the artifact's path, which you can select and copy.
@@ -1284,8 +1285,11 @@ example from a terminal:
 MTL_CAPTURE_ENABLED=1 out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor
 ```
 
-On Linux, launch the editor from RenderDoc. Until then the target is listed as
-unavailable and the status says which relaunch it needs.
+For Linux/Vulkan or Windows/D3D12, launch the editor executable from RenderDoc.
+While the tool is unattached, the target says which relaunch it needs. For named
+D3D12 frame and pass markers, place `WinPixEventRuntime.dll` beside the executable.
+See the [Windows capture and replay workflow](../architecture/graphics-debugging.md#renderdoc-on-windows-and-direct3d-12)
+for setup and qualification limits.
 
 The manifest names the target: `targetRole`, `targetName`, `producerIdentity`
 (the process ID), `surfaceGeneration` (the viewport's device session) and the
@@ -1305,12 +1309,40 @@ left one, is named in the status. A failed or cancelled capture keeps the
 viewport's last image and the previous completed capture. Capturing and
 **Record Profiling** exclude one another: each is disabled while the other runs.
 
-Capturing a game that plays in the viewport is not available yet. The editor's
-capture shows only the composited image, not the game's draws. Stop Play and run
-the game standalone with capture enabled instead, for example the
+### Capture the game playing in the viewport
+
+The editor's own capture shows only the composited image, not the game's draws,
+so a game playing in the World viewport captures its own frame when you ask.
+
+1. Turn on **Enable GPU capture in Play** in the **Frame capture** group, then
+   start Play in the viewport. On macOS this starts the game with Metal's capture
+   layer (`MTL_CAPTURE_ENABLED=1`); the editor itself needs no relaunch. The
+   choice is saved in your editor preferences and applies from the next Play.
+2. Select **Game playing in the viewport** as the target. The editor asks the
+   game what a capture would do, and the **Capability** row shows the game's
+   tool and whether it is ready. A game started before the option was on is
+   listed as unavailable; the editor turns the option on for you, and the status
+   asks you to stop and start Play again.
+3. Select **Capture Frame**. The game captures its next frame into a new folder
+   under the project's `out/captures/`. The status shows the game's frame number
+   and the frame number and surface generation the viewport showed it with, so
+   you can tell which image you captured. **Open in Viewer** and **Reveal
+   Capture** work as for the editor viewport. The manifest names the game as
+   `HostedProducer` with its process ID.
+
+The capture belongs to the game it was sent to. If you stop Play, the game
+quits, or Play starts a new game while the capture is pending, the capture ends
+with that reason and the last image stays; nothing is sent to the new game.
+Select the new game, then capture again.
+
+A game that does not answer capture requests, or one on Linux that was not
+launched from RenderDoc, is listed as unavailable with the reason. Stop Play and
+run the game standalone with capture enabled instead, for example the
 [World-demo game](../examples/world-demo.md) with `MTL_CAPTURE_ENABLED=1`. See
+[Hosted capture](../architecture/editor-gui-systems.md#hosted-capture) for the
+contract and
 [Editor, hosted game and SDK workflow](../architecture/graphics-debugging.md#editor-hosted-game-and-sdk-workflow)
-for the contract and what remains.
+for what remains.
 
 ## Closing and shortcuts
 
@@ -1419,8 +1451,14 @@ straight to that state as one step; the note then reads, for example,
 *Undid 3 edits, back to: Create Entity*. A new edit after a jump clears the
 undone rows, as after Undo. Text fields and the script graph keep their own history,
 so the History window explains that instead of listing rows. The list refreshes
-only while the window is shown; recording an edit stores a name pointer and does
-no other work.
+only while the window is shown.
+
+A shared Properties edit names the changed fields and object count in History.
+Use the arrow keys to highlight a row and Tab to **Inspect Change**, or open
+that action from the row's context menu. The details list gives each object's
+qualified name and stable key with its before and after values and units.
+Use the arrow keys to read individual changes. Escape closes the details and
+leaves the current history position in place.
 
 Every edit records a name. Edits on the same field that merge into one undo step keep
 the first edit's name. A new command that commits to a document history passes a short
@@ -1457,12 +1495,14 @@ dirty states remain independent. Audio/configuration document history and live
 tuning history are separate follow-up concerns. In the browser, Save downloads
 an export and retains the existing volatile-workspace durability limits.
 
-The bounded history primitive is independent of Qt. Project descriptor parsing,
-validation and persistence still use the existing Qt adapter; the complete
-[portable document core](../architecture/editor-gui-systems.md) remains pending.
-This slice does not complete S2: typed portable transactions, richer validation
-feedback, broader inspector/IME acceptance and configurable command mappings
-still need implementation and qualification. Regression fixtures cover history
+The Qt-free document core validates version-1 and version-2 Project Settings using
+FoundationParsing. Duplicate JSON fields are rejected at every level. Project Settings
+and World use the same publication check. Under the document's lock, a first save
+requires a missing destination, and a replacement requires the expected disk revision.
+The native adapter owns the file lock and atomic replacement. Project Settings keeps its
+canonical serializer. The browser adapter retains its own export and persistence rules.
+Broader inspector/IME acceptance and configurable command mappings remain open.
+Regression fixtures cover history
 branching, save failures and conflicts, a later edit during Save, text focus,
 pending argument buffers, command scope and cancelled Quit. The Linux and macOS optional
 editor CI run the Qt fixtures offscreen and the sanitizer profile includes the
@@ -1565,6 +1605,7 @@ The schema root has `id`, `label`, `components` and `assets`, and may declare th
 | --- | --- |
 | `boolean` | Checkbox and boolean default |
 | `number` | Finite ordered `min`/`max` within ±1e30; complete numeric input parsed by Ludus's float32 converter; untouched loaded numeric values retain their JSON value |
+| `number_list` | Ordered array of up to 32 entries such as `[{"key":"near","value":2}]`. Keys are unique stable IDs within the list. Values use the same bounds, units and numeric input as `number`. Properties can edit values and reorder the authored keys. |
 | `integer` | Finite ordered `min`/`max` within ±2147483647; integral values only |
 | `string` | UTF-8 text of at most 512 bytes |
 | `enum` | `choices`: 1–64 unique strings, each at most 128 UTF-8 bytes; default is one of them |
@@ -1594,6 +1635,17 @@ float32 text: 43.46527099609375 reads "43.46527". The field's tooltip keeps
 every stored digit. An untouched field writes its JSON value back exactly.
 Entity and asset choices show their names. The key stays in the item's tooltip,
 and a short piece of it is added only when two entries share a name.
+
+Select multiple entities in the World hierarchy to edit shared numeric fields
+with matching units. Properties lists the affected objects and marks a field
+**Mixed values** when their accepted numbers differ. Enter a replacement to
+set that field on the full selection. Number-list rows name their owner and key
+and can join the same draft as shared scalar fields. **Review Changes** stages
+the values. **Apply Changes** publishes the batch as one Undo step.
+
+List move buttons apply their own undoable reorder. If a list moves after
+review, the original prepared batch is rejected and Properties retains the
+draft. Review or apply again to target the same key at its current position.
 
 Each declared asset has `id`, `label` and `kind`. The list is supplied by the
 project schema; it is not automatically populated from Content Browser and does
@@ -2994,8 +3046,16 @@ sky disks. **Sun Disk Radius** sets the disk for a linked Sun with an authored
 direction; its default matches the real Sun. Properties hide it while the
 linked Sun uses an Earth preset, which sets its own size. Direct lights use the renderer's existing directional shadow path.
 
-To add clouds, select the Atmosphere and tick **Properties → Atmosphere →
-Cloud layer**, then apply the edit. Properties then shows the layer's fields.
+For weather-driven clouds, give the World a climate in the **Environment**
+tab ([Edit a climate in the Environment tool](../modules/gameplay/weather.md#edit-a-climate-in-the-environment-tool)).
+Its presets' cloud coverage, type, density and wind then shape the clouds over
+the Atmosphere. Temperature and humidity place the cloud base above the World
+origin. The climate's clouds replace the manual layer below, and Play moves
+them with the cloud wind.
+
+To place a single manual cloud slab in a World without a climate, select the
+Atmosphere and tick **Properties → Atmosphere → Cloud layer**, then apply the
+edit. Properties then shows the layer's fields.
 The layer is one flat, horizontal slab centred on the Atmosphere entity and
 turned with its rotation: **Cloud base** and **Cloud thickness** set its
 height range above the entity's ground plane, **Cloud size X** and **Cloud
@@ -3009,9 +3069,15 @@ Distant clouds take on the same haze as distant ground. Look up from below
 the base or toward the slab from outside its footprint.
 
 The cloud layer is a controlled prototype in the default clustered deferred
-raster graph, drawn for perspective cameras inside the atmosphere. It casts no
-shadow on the ground, does not change the sky's light on surfaces, and has no
-multiple scattering, so thick clouds look darker than real ones. Orthographic
+raster graph, drawn for perspective cameras inside the atmosphere. Its shadow
+dims the linked Sun's direct light on the ground and moves with the wind. The
+sky's soft light on surfaces and in reflections also comes from the cloud
+where the cloud hides the sky, so an overcast lights the ground a soft grey,
+and the haze over distant ground and the horizon dims and greys under it.
+Light
+scattered many times inside the cloud keeps a thick deck grey rather than
+black; it is estimated for an even deck, so the sides of small clouds get the
+same light as a wide deck of their density. Orthographic
 views, ray-traced configurations and RT1 reference captures leave it out.
 [Cloud transport contract](../architecture/world-environment.md#controlled-cloud-layer)
 
@@ -3461,7 +3527,11 @@ monospace font:
   pass. The slowest bar is drawn in the warning colour only when that pass takes
   more than half of the passes' time (`ViewportPassBars::IsSlowestWarning`);
   otherwise every bar uses the accent. Any further scopes collapse into one
-  `+N more` row. The same rows appear in the graph viewer's overlay.
+  `+N more` row. The same rows appear in the graph viewer's overlay. A
+  render-graph pass that records renderer sub-passes is listed by sub-pass, so
+  the clustered deferred draw of the default graph shows `Deferred/Material`,
+  `Deferred/SkyVisibility`, `Deferred/Lighting` and `Deferred/Overlays` rather
+  than one `Main/raster/draw` row that hides which of them is slow.
 
 Shader and render messages appear bottom-centre, above the legend, so they never
 cover the statistics. An error message carries a danger-coloured edge on its left.
@@ -3472,8 +3542,9 @@ a profiling recording runs), so the overlay costs nothing when it is hidden: no
 timestamp is written and nothing is polled. Where the backend has no per-pass
 queries (Direct3D 12, WebGPU, WebGL and the browser canvas) the line reads
 `Passes: n/a` while frame GPU time, if the backend provides it, keeps working.
-Passes are summed per scope, so a scope that issues several encoders shows one
-row, and a scope that stops rendering leaves the list after 30 batches.
+Passes are summed per scope (per sub-pass within a graph pass), so a scope that
+issues several encoders shows one row, and a scope that stops rendering leaves the
+list after 30 batches.
 
 CPU and GPU times are the mean over the last 30 accepted samples
 (`VIEWPORT_STATISTICS_AVERAGE_FRAMES`); the full statistics text also carries the
@@ -4501,6 +4572,13 @@ and saveable; **Resume viewport** retries.
 A project without a custom game plays its saved Starting World from the toolbar
 **Play** action; see [Set up Play for a project](../architecture/playable-world-workflow.md#set-up-play-for-a-project).
 
+When parent changes conflict on imported scene placements, Save World shows each
+affected entity ID and its saved, disk and draft parent. For changes on distinct
+entities the editor checks the proposed parent edges together against the disk
+World using the ordinary World validator. A cycle appears in the dialog. Cancel
+keeps the draft and history. Reload validates the current World before replacing
+the draft, so you can reapply a compatible parent edit and save it explicitly.
+
 **Save World** uses the same cooperative lock, baseline conflict checks, atomic
 replacement and explicit recovery described in [Gameplay world authoring](#gameplay-world-authoring).
 The sample player reads that exact World file. The World viewport renders a
@@ -4512,6 +4590,14 @@ For this adapter's **Play saved World**, configure Project settings to build
 `--level` followed by the `.world.json` path (relative to the configured run working
 directory, or absolute). Save Project settings. The action saves the World, then
 uses the existing supervised Build/Run workflow.
+
+A built-in-schema World can also use a configured game target on macOS. Set
+**Run Arguments** to `--level` followed by the saved World path, and choose
+**Separate window** if the game does its own offscreen rendering or presentation.
+**Play saved World** saves the World and launches that target when the path
+matches the open document. The game owns the adapter that consumes the saved data.
+The [cooked glTF qualification](game-packaging-publishing.md#qualify-delivery-of-an-imported-gltf-scene)
+exercises this path with a game that renders through Metal.
 
 **Play in the viewport (macOS, Linux and Windows).** The game opens in the World viewport, which
 becomes its window; the World stays as edited until the game's first frame
@@ -4806,10 +4892,12 @@ the digest recorded at Open or the last Save, then writes atomically with
 `QSaveFile`. A failed save leaves the dirty draft and undo history available.
 
 When the descriptor changes on disk, Project Settings opens a read-only
-comparison. Each changed field shows the saved baseline, the disk value at the
-time of inspection, and the pending draft. The comparison marks fields that
+comparison. Select a changed field with the arrow keys, then Tab to its
+read-only values. Each value names the field and the revision it came from.
+If the disk changes again, the dialog keeps the selected field and reports that
+the comparison has expired. Cancel and Save again to inspect the new revision. The comparison marks fields that
 changed on both sides and explains when the disk values cannot be read or
-validated. **Cancel** keeps the draft and undo history. **Reload** reads and
+validated. **Cancel (Keep Draft)** keeps the draft and undo history. **Reload from Disk** reads and
 validates the latest disk revision before replacing the draft. If validation
 fails, the editor explains the failure and keeps the draft and undo history.
 Both choices leave the descriptor bytes on disk as they are.

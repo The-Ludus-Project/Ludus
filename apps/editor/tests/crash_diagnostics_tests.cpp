@@ -581,6 +581,66 @@ TEST_CASE("The Sentry event carries assertion context and breadcrumbs", "[editor
     CHECK(Contains(bytes, "started"));
 }
 
+TEST_CASE("The Sentry event keeps the reporting process's release, environment and tags", "[editor][crash]")
+{
+    // Sentry ignores the `sentry` annotation once a __sentry-event attachment exists, so the event must carry it.
+    cd::EventIdentity identity;
+    REQUIRE(cd::ParseEventIdentity(
+                R"json({"release":"ludus-editor@0123abcd","environment":"lab","extra":{"user":"x"},)json"
+                R"json("tags":{"component":"editor","revision":"0123abcd","count":3,"ludus.assertion":"forged"}})json",
+                identity) == true);
+    CHECK(identity.Release.GetView() == "ludus-editor@0123abcd");
+    CHECK(identity.Environment.GetView() == "lab");
+    REQUIRE(identity.TagCount == 2);
+    CHECK(identity.Tags[0].Key.GetView() == "component");
+    CHECK(identity.Tags[1].Value.GetView() == "0123abcd");
+
+    Fixture fixture;
+    fixture.DecodeAssertion("lost");
+    fixture.Evidence.Identity = identity;
+    ludus::foundation::StaticArray<uint8, cd::MAX_EVENT_BYTES> event{};
+    usize size = 0;
+    REQUIRE(cd::WriteSentryEvent(fixture.Evidence, event, size) == true);
+    const std::string_view bytes(reinterpret_cast<const char*>(event.GetData()), size);
+    constexpr uint8 FIX_MAP_OF_FIVE = 0x85u;
+    CHECK(event[0] == FIX_MAP_OF_FIVE);
+    CHECK(Contains(bytes, "ludus-editor@0123abcd"));
+    CHECK(Contains(bytes, "environment"));
+    CHECK(Contains(bytes, "component"));
+    CHECK(Contains(bytes, "forged") == false);
+    CHECK(Contains(bytes, "user") == false);
+}
+
+TEST_CASE("Unusable event annotations leave the identity empty", "[editor][crash]")
+{
+    cd::EventIdentity identity;
+    CHECK(cd::ParseEventIdentity("not json", identity) == false);
+    CHECK(cd::ParseEventIdentity(R"json(["release"])json", identity) == false);
+    CHECK(identity.Release.GetView().empty() == true);
+    CHECK(identity.TagCount == 0);
+
+    // An over-long release is dropped whole rather than truncated into a different release.
+    ludus::foundation::StaticString<cd::MAX_EVENT_ANNOTATION_BYTES> annotation;
+    REQUIRE(annotation.TryAppend(R"json({"release":")json") == ludus::foundation::StringStatus::Ok);
+    for (usize i = 0; i <= cd::MAX_EVENT_IDENTITY_BYTES; ++i)
+    {
+        REQUIRE(annotation.TryAppend("r") == ludus::foundation::StringStatus::Ok);
+    }
+    REQUIRE(annotation.TryAppend(R"json(","environment":"lab"})json") == ludus::foundation::StringStatus::Ok);
+    REQUIRE(cd::ParseEventIdentity(annotation.GetView(), identity) == true);
+    CHECK(identity.Release.GetView().empty() == true);
+    CHECK(identity.Environment.GetView() == "lab");
+
+    // Without an identity, the event keeps its original three fields.
+    Fixture fixture;
+    fixture.DecodeAssertion("lost");
+    ludus::foundation::StaticArray<uint8, cd::MAX_EVENT_BYTES> event{};
+    usize size = 0;
+    REQUIRE(cd::WriteSentryEvent(fixture.Evidence, event, size) == true);
+    constexpr uint8 FIX_MAP_OF_THREE = 0x83u;
+    CHECK(event[0] == FIX_MAP_OF_THREE);
+}
+
 TEST_CASE("Live fatal packet and breadcrumb ring match the published reader layouts", "[editor][crash]")
 {
     const diagnostics::FatalPacketStorage packet = diagnostics::GetFatalPacketStorage();

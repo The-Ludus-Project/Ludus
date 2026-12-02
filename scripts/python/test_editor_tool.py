@@ -35,6 +35,10 @@ FIXTURE_DIR = engine.repo_root() / "apps" / "editor" / "tests" / "fixtures"
 
 
 class DescriptorFixtureTests(unittest.TestCase):
+    def test_duplicate_field_names_the_key_to_repair(self) -> None:
+        with self.assertRaisesRegex(editor_project.ProjectError, "Duplicate descriptor field 'target'"):
+            editor_project.parse_descriptor_bytes(b'{"target":"demo","target":"preview"}')
+
     def test_shared_fixtures_match_expected_verdicts(self) -> None:
         manifest_path = FIXTURE_DIR / "cases.json"
         self.assertTrue(manifest_path.is_file(), f"missing shared fixture manifest: {manifest_path}")
@@ -605,6 +609,44 @@ class RealProcessTests(unittest.TestCase):
         # Without a request field the game opens its own window.
         self.assertIsNone(json.loads(observed.read_text()))
 
+    def test_hosted_game_gets_the_project_capture_directory_and_requested_layer(self) -> None:
+        observed = self.root / "capture.json"
+        digest = self.write_project()
+        runtime = self.make_runtime(
+            "import json,os,sys\n"
+            f"open({str(observed)!r},'w').write(json.dumps([os.environ.get('LUDUS_HOSTED_CAPTURE_DIRECTORY'),"
+            "os.environ.get('MTL_CAPTURE_ENABLED')]))\n"
+            "sys.exit(0)\n"
+        )
+        address = "1:" + "ab" * 32 + ":/tmp/ludus-hosted-test/window"
+        with patch.dict(os.environ, {"MTL_CAPTURE_ENABLED": ""}):
+            os.environ.pop("MTL_CAPTURE_ENABLED")
+            client = self.client(self.context(runtime))
+            client.send({**self.request("build_run", digest), "hosted_window": address, "hosted_capture_layer": True})
+            events = client.events()
+        self.assertEqual(events[-1]["outcome"], "success", msg=str(events))
+        directory, layer = json.loads(observed.read_text())
+        captures = Path(directory)
+        self.assertTrue(captures.is_absolute() and captures.is_dir())
+        self.assertEqual(captures.name, "captures")
+        self.assertEqual(captures.parent.name, "out")
+        self.assertEqual(layer, "1")
+
+    def test_game_outside_the_viewport_gets_no_capture_directory(self) -> None:
+        observed = self.root / "no-capture.json"
+        digest = self.write_project()
+        runtime = self.make_runtime(
+            "import json,os,sys\n"
+            f"open({str(observed)!r},'w').write(json.dumps(os.environ.get('LUDUS_HOSTED_CAPTURE_DIRECTORY')))\n"
+            "sys.exit(0)\n"
+        )
+        with patch.dict(os.environ, {"LUDUS_HOSTED_CAPTURE_DIRECTORY": "/tmp/ludus-stale-captures"}):
+            client = self.client(self.context(runtime))
+            client.send(self.request("build_run", digest))
+            events = client.events()
+        self.assertEqual(events[-1]["outcome"], "success", msg=str(events))
+        self.assertIsNone(json.loads(observed.read_text()))
+
     # --- failed build never launches an old binary ------------------------- #
     def test_failed_build_does_not_launch_runtime(self) -> None:
         launched = self.root / "launched.flag"
@@ -1022,6 +1064,16 @@ class HostedWindowRequestTests(unittest.TestCase):
     def test_accepts_a_channel_address(self) -> None:
         address = "1:" + "0f" * 32 + ":/tmp/ludus-hosted-x/window"
         editor_tool._validate_request({**self.base(), "hosted_window": address})
+
+    def test_capture_layer_needs_a_hosted_window_and_a_boolean(self) -> None:
+        address = "1:" + "0f" * 32 + ":/tmp/ludus-hosted-x/window"
+        editor_tool._validate_request({**self.base(), "hosted_window": address, "hosted_capture_layer": False})
+        for message in (
+            {**self.base(), "hosted_capture_layer": True},
+            {**self.base(), "hosted_window": address, "hosted_capture_layer": "yes"},
+        ):
+            with self.assertRaises(editor_tool.ProtocolError):
+                editor_tool._validate_request(message)
 
     def test_rejects_malformed_or_misplaced_addresses(self) -> None:
         good = "1:" + "0f" * 32 + ":/tmp/ludus-hosted-x/window"

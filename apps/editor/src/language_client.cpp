@@ -32,6 +32,7 @@ constexpr int32 SHUTDOWN_WAIT_MILLISECONDS = 1000;
 #endif
 constexpr int32 FULL_SYNC_KIND = 1;
 constexpr int32 INCREMENTAL_SYNC_KIND = 2;
+constexpr qsizetype MAX_SERVER_ERROR_DETAIL_UNITS = 1024;
 constexpr int32 METHOD_NOT_FOUND = -32601;
 // Pending text changes and background requests wait this long after the last
 // edit, about the syntax service's cadence, so typing never sends per keystroke.
@@ -285,7 +286,8 @@ void LanguageClient::startProcess()
                           QJsonObject{{QStringLiteral("documentChanges"), true},
                                       {QStringLiteral("resourceOperations"), QJsonArray{}},
                                       {QStringLiteral("failureHandling"), QStringLiteral("abort")}}}}},
-            {QStringLiteral("textDocument"), textDocument}};
+            {QStringLiteral("textDocument"), textDocument},
+            {QStringLiteral("window"), QJsonObject{{QStringLiteral("workDoneProgress"), true}}}};
         send({{QStringLiteral("id"), mInitializeRequest},
               {QStringLiteral("method"), QStringLiteral("initialize")},
               {QStringLiteral("params"),
@@ -750,6 +752,20 @@ void LanguageClient::receive(const QJsonObject& message)
                 Q_EMIT RefreshRequested();
             }
         }
+        else if (message.value(QStringLiteral("method")).toString() == QStringLiteral("$/progress"))
+        {
+            const QJsonObject progress = message.value(QStringLiteral("params")).toObject();
+            const QString& token = mProfile->WorkspaceIndexProgressToken;
+            if (token.isEmpty() == false && progress.value(QStringLiteral("token")).toString() == token)
+            {
+                const QString kind =
+                    progress.value(QStringLiteral("value")).toObject().value(QStringLiteral("kind")).toString();
+                if (kind == QStringLiteral("begin") || kind == QStringLiteral("end"))
+                {
+                    Q_EMIT WorkspaceIndexProgress(kind == QStringLiteral("end"));
+                }
+            }
+        }
         else if (message.value(QStringLiteral("method")).toString() ==
                  QStringLiteral("textDocument/publishDiagnostics"))
         {
@@ -807,10 +823,23 @@ void LanguageClient::receive(const QJsonObject& message)
             }
             else
             {
-                Q_EMIT RequestFailed(id,
-                                     kind,
-                                     QStringLiteral("%1 could not answer this request. Repair the %2 and retry.")
-                                         .arg(mProfile->ProductName, mProfile->SyntaxNoun));
+                const QString reason = message.value(QStringLiteral("error"))
+                                           .toObject()
+                                           .value(QStringLiteral("message"))
+                                           .toString()
+                                           .left(MAX_SERVER_ERROR_DETAIL_UNITS)
+                                           .simplified();
+                if (mProfile->WorkspaceIndexProgressToken.isEmpty() == false && reason.isEmpty() == false)
+                {
+                    Q_EMIT RequestFailed(id, kind, reason + QStringLiteral(" Check the source and try again."));
+                }
+                else
+                {
+                    Q_EMIT RequestFailed(id,
+                                         kind,
+                                         QStringLiteral("%1 could not answer this request. Repair the %2 and retry.")
+                                             .arg(mProfile->ProductName, mProfile->SyntaxNoun));
+                }
             }
         }
         else

@@ -14,6 +14,7 @@
 #    include "renderer_atmosphere_display.h"
 #    include "renderer_atmosphere_multiple.h"
 #    include "renderer_atmosphere_sky.h"
+#    include "renderer_atmosphere_sky_visibility.h"
 #    include "renderer_atmosphere_transmittance.h"
 #endif
 #include "renderer_atmosphere_display_slots.h"
@@ -135,6 +136,9 @@ void SetAtmosphereTableShadersForTesting([[maybe_unused]] const AtmosphereTableS
 
 // The shaders read the layer as this many float4 rows (renderer_cloud_layer.slang).
 static_assert(sizeof(CloudLayerUniform) == LUDUS_CLOUD_LAYER_UNIFORM_ROWS * sizeof(math::Vector4));
+static_assert(CloudLayerWeather::NOISE_PERIOD_CELLS == LUDUS_CLOUD_WEATHER_NOISE_PERIOD);
+// The shaders wrap lattice cells with a mask, so every octave's period is a power of two.
+static_assert((CloudLayerWeather::NOISE_PERIOD_CELLS & (CloudLayerWeather::NOISE_PERIOD_CELLS - 1)) == 0);
 static_assert(sizeof(AuroraLayerUniform) == LUDUS_AURORA_LAYER_UNIFORM_ROWS * sizeof(math::Vector4));
 
 struct AtmosphereViewUniform final
@@ -199,11 +203,74 @@ bool IsCloudLayerTestFieldValid(const CloudLayerTestField& field) noexcept
     return true;
 }
 
+/// A disabled weather map is always valid; an enabled one needs fractions in [0, 1], an admitted feature size, a
+/// finite displacement and no two-region fixture.
+bool IsCloudLayerWeatherValid(const CloudLayerDescription& clouds) noexcept
+{
+    const CloudLayerWeather& weather = clouds.Weather;
+    if (weather.IsEnabled == false)
+    {
+        return true;
+    }
+    const auto isFraction = [](float32 value) noexcept {
+        return math::IsFinite(value) == true && value >= 0 && value <= 1;
+    };
+    return clouds.TestField.IsEnabled == false && isFraction(weather.Coverage) == true &&
+           isFraction(weather.Type) == true && math::IsFinite(weather.FeatureSizeMetres) == true &&
+           weather.FeatureSizeMetres >= CloudLayerWeather::MINIMUM_FEATURE_SIZE_METRES &&
+           weather.FeatureSizeMetres <= CloudLayerDescription::MAX_SIZE_METRES &&
+           math::IsFinite(weather.DisplacementXMetres) == true && math::IsFinite(weather.DisplacementZMetres) == true;
+}
+
+/// The weather map's offset in lattice cells along one axis, reduced in binary64 to [0, NOISE_PERIOD_CELLS) so the
+/// shaders see a small offset however far the wind has carried the map.
+float32 ReduceCloudWeatherOffset(float64 displacementMetres, float32 featureSizeMetres) noexcept
+{
+    constexpr float64 PERIOD = CloudLayerWeather::NOISE_PERIOD_CELLS;
+    const float64 cells = displacementMetres / static_cast<float64>(featureSizeMetres);
+    const float64 reduced = cells - math::Floor(cells / PERIOD) * PERIOD;
+    // Rounding can land exactly on the period, which is the same map as zero.
+    return reduced < PERIOD ? static_cast<float32>(reduced) : 0.0F;
+}
+
+/// Write an enabled weather map's row and its Phase.w flag; a disabled one leaves them zero.
+void PackCloudLayerWeather(const CloudLayerWeather& weather, CloudLayerUniform& inoutUniform) noexcept
+{
+    if (weather.IsEnabled == false)
+    {
+        return;
+    }
+    constexpr float64 EDGE = LUDUS_CLOUD_WEATHER_COVERAGE_EDGE;
+    const float64 threshold = 1 - static_cast<float64>(weather.Coverage) * (1 + EDGE);
+    inoutUniform.Weather = {static_cast<float32>(threshold),
+                            weather.Type,
+                            ReduceCloudWeatherOffset(weather.DisplacementXMetres, weather.FeatureSizeMetres),
+                            ReduceCloudWeatherOffset(weather.DisplacementZMetres, weather.FeatureSizeMetres)};
+    inoutUniform.Phase.W = 1 / weather.FeatureSizeMetres;
+}
+
+bool IsCloudLayerValidationValid(const CloudLayerDescription& clouds) noexcept
+{
+    const CloudLayerValidation& validation = clouds.Validation;
+    const math::Vector3& sky = validation.ConstantSkyRadiance;
+    const float32 topMetres = clouds.BaseHeightMetres + clouds.ThicknessMetres;
+    const bool hasSmoothSupport = clouds.TestField.IsEnabled == false && clouds.Weather.IsEnabled == false &&
+                                  topMetres > clouds.BaseHeightMetres && clouds.SizeXMetres * 0.5F > 0 &&
+                                  clouds.SizeZMetres * 0.5F > 0;
+    return validation.ViewSteps <= CloudLayerValidation::MAXIMUM_VIEW_STEPS &&
+           (validation.ShouldUseSmoothDensity == false || hasSmoothSupport == true) && math::IsFinite(sky) == true &&
+           sky.X >= 0 && sky.Y >= 0 && sky.Z >= 0 && math::IsFinite(validation.AtmosphereSkyStrength) == true &&
+           validation.AtmosphereSkyStrength >= 0 && validation.AtmosphereSkyStrength <= 1;
+}
+
 bool IsCloudLayerValid(const CloudLayerDescription& clouds) noexcept
 {
     const auto isNonnegative = [](float32 value) noexcept { return math::IsFinite(value) == true && value >= 0; };
-    const auto isSize = [](float32 value) noexcept {
-        return math::IsFinite(value) == true && value > 0 && value <= CloudLayerDescription::MAX_SIZE_METRES;
+    // A weather layer follows the planet's curvature, so it may reach past the flat slab's limit to the horizon.
+    const float32 maximumSize = clouds.Weather.IsEnabled == true ? CloudLayerWeather::MAX_LAYER_SIZE_METRES
+                                                                 : CloudLayerDescription::MAX_SIZE_METRES;
+    const auto isSize = [maximumSize](float32 value) noexcept {
+        return math::IsFinite(value) == true && value > 0 && value <= maximumSize;
     };
     const float64 top = static_cast<float64>(clouds.BaseHeightMetres) + static_cast<float64>(clouds.ThicknessMetres);
     return isNonnegative(clouds.BaseHeightMetres) == true && math::IsFinite(clouds.ThicknessMetres) == true &&
@@ -213,7 +280,8 @@ bool IsCloudLayerValid(const CloudLayerDescription& clouds) noexcept
            isNonnegative(clouds.SingleScatteringAlbedo) == true && clouds.SingleScatteringAlbedo <= 1 &&
            math::IsFinite(clouds.PhaseAsymmetry) == true &&
            math::Abs(clouds.PhaseAsymmetry) <= CloudLayerDescription::MAX_PHASE_ASYMMETRY &&
-           math::IsFinite(clouds.AxisXWorld) == true && IsCloudLayerTestFieldValid(clouds.TestField) == true;
+           math::IsFinite(clouds.AxisXWorld) == true && IsCloudLayerTestFieldValid(clouds.TestField) == true &&
+           IsCloudLayerWeatherValid(clouds) == true && IsCloudLayerValidationValid(clouds) == true;
 }
 
 /// Write a validated two-region fixture's rows and flag; a disabled field leaves them zero.
@@ -358,7 +426,10 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
     {
         return false;
     }
-    if (camera.OrthographicCamera == true || altitudeMetres < 0 || altitudeMetres > GetAtmosphereTopAltitude())
+    // Without coverage the weather-driven layer is empty and draws exactly the clear sky.
+    const bool isEmptyWeather = clouds.Weather.IsEnabled == true && clouds.Weather.Coverage <= 0;
+    if (camera.OrthographicCamera == true || altitudeMetres < 0 || altitudeMetres > GetAtmosphereTopAltitude() ||
+        isEmptyWeather == true)
     {
         outUniform = {};
         return true;
@@ -384,8 +455,19 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
     uniform.Medium = {halfSizeX, halfSizeZ, extinction, extinction * clouds.SingleScatteringAlbedo};
     uniform.Phase = {clouds.PhaseAsymmetry, 0, clouds.SingleScatteringAlbedo, 0};
     PackCloudLayerTestField(clouds.TestField, clouds.Density, uniform);
+    PackCloudLayerWeather(clouds.Weather, uniform);
+    const CloudLayerValidation& validation = clouds.Validation;
+    uniform.Validation = {static_cast<float32>(validation.ViewSteps),
+                          validation.ShouldUseSmoothDensity == true ? 1.0F : 0.0F,
+                          validation.ShouldSkipEmptySpace == true ? 1.0F : 0.0F,
+                          validation.ShouldUseSingleScatteringOnly == true ? 1.0F : 0.0F};
+    uniform.IncidentSky = {validation.ConstantSkyRadiance.X,
+                           validation.ConstantSkyRadiance.Y,
+                           validation.ConstantSkyRadiance.Z,
+                           validation.AtmosphereSkyStrength};
     if (math::IsFinite(uniform.Medium) == false || math::IsFinite(uniform.CameraLocal) == false ||
-        math::IsFinite(uniform.TestRegions[0]) == false || math::IsFinite(uniform.TestRegions[1]) == false)
+        math::IsFinite(uniform.TestRegions[0]) == false || math::IsFinite(uniform.TestRegions[1]) == false ||
+        math::IsFinite(uniform.Weather) == false)
     {
         return false;
     }
@@ -436,6 +518,42 @@ bool TryPackAuroraLayer(const AtmosphereDescription& atmosphere,
     return true;
 }
 
+/// The inputs of the sky-view table's cloud shade (renderer_cloud_layer.slang, PrepareAtmosphereCloudShade): whether
+/// the layer is drawn, its extinction, base and top, then its phase asymmetry, coverage threshold and the Sun's cosine
+/// to the layer's up. Wind displacement does not change the shade, so a moving map keeps its table. Only a weather
+/// layer shades the air; without one the key is zero, so every clear view shares its tables.
+struct SkyCloudShadeKey final
+{
+    math::Vector4 Layer{};
+    math::Vector4 Sun{};
+
+    [[nodiscard]] bool operator==(const SkyCloudShadeKey& other) const noexcept
+    {
+        return Layer == other.Layer && Sun == other.Sun;
+    }
+};
+
+namespace
+{
+SkyCloudShadeKey GetSkyCloudShadeKey(const AtmosphereViewUniform& uniform) noexcept
+{
+    const CloudLayerUniform& cloud = uniform.CloudLayer;
+    if (cloud.AxisXWorld.W <= 0 || cloud.Phase.W <= 0)
+    {
+        return {};
+    }
+    const math::Vector3 upWorld{cloud.UpWorld.X, cloud.UpWorld.Y, cloud.UpWorld.Z};
+    const math::Vector3 sunWorld{uniform.DirectionToSunWorld.X,
+                                 uniform.DirectionToSunWorld.Y,
+                                 uniform.DirectionToSunWorld.Z};
+    return
+    {
+        .Layer = {cloud.AxisXWorld.W, cloud.Medium.Z, cloud.UpWorld.W, cloud.AxisZWorld.W},
+        .Sun = {cloud.Phase.X, cloud.Weather.X, 0, math::Dot(upWorld, sunWorld)},
+    };
+}
+} // namespace
+
 struct AtmosphereSkyTable final
 {
     rhi::TextureHandle Texture{};
@@ -443,6 +561,8 @@ struct AtmosphereSkyTable final
     AtmosphereSkyTable* NextOrNull = nullptr;
     float32 Altitude = 0;
     float32 SolarZenithCosine = 0;
+    /// The cloud layer's shade on the table's air (GetSkyCloudShadeKey): zero without a weather layer.
+    SkyCloudShadeKey CloudShade{};
     usize References = 1;
     bool HasView = false;
     bool HasMultiple = false;
@@ -478,7 +598,8 @@ Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
              shaders::renderer_atmosphere_multiple::Fragment(),
              shaders::renderer_atmosphere_sky::Fragment(),
              shaders::renderer_atmosphere_display::Fragment(),
-             shaders::renderer_atmosphere_deferred::Fragment()}};
+             shaders::renderer_atmosphere_deferred::Fragment(),
+             shaders::renderer_atmosphere_sky_visibility::Fragment()}};
         rhi::RasterShaderDescription vertex = shaders::renderer_atmosphere_transmittance::Vertex();
 #    if defined(LUDUS_RENDERER_TEST_READBACK)
         if (hasAtmosphereShadersForTesting == true)
@@ -605,6 +726,7 @@ Status RenderGraphAtmosphereProgram::pollDependencies() noexcept
                                                        {streams.GetData(), streams.GetSize()},
                                                        {attributes.GetData(), attributes.GetSize()}};
             const Stage stage = static_cast<Stage>(index);
+            // The sky lighting pass draws RGBA16F, like the tables.
             description.Target = stage == Stage::Display || stage == Stage::Surface ? rhi::RasterTarget::Rgba8Unorm
                                                                                     : rhi::RasterTarget::Rgba16Float;
             // The surface resolve copies covered G-buffer depth into the graph output, as the ordinary resolve does.
@@ -664,12 +786,13 @@ Status RenderGraphAtmosphereProgram::draw(Stage stage,
 Status RenderGraphAtmosphereProgram::acquireSky(const AtmosphereViewUniform& uniform,
                                                 AtmosphereSkyTable*& outTableOrNull) noexcept
 {
+    const SkyCloudShadeKey cloudShade = GetSkyCloudShadeKey(uniform);
     for (AtmosphereSkyTable* tableOrNull = mSkyTablesOrNull; tableOrNull != nullptr;
          tableOrNull = tableOrNull->NextOrNull)
     {
         if (tableOrNull->Altitude == uniform.RadialUpWorld.W &&
             tableOrNull->SolarZenithCosine == uniform.DirectionToSunWorld.W &&
-            tableOrNull->HasMultiple == (uniform.Lighting.X > 0))
+            tableOrNull->HasMultiple == (uniform.Lighting.X > 0) && tableOrNull->CloudShade == cloudShade)
         {
             ++tableOrNull->References;
             outTableOrNull = tableOrNull;
@@ -692,6 +815,7 @@ Status RenderGraphAtmosphereProgram::acquireSky(const AtmosphereViewUniform& uni
     }
     tableOrNull->Altitude = uniform.RadialUpWorld.W;
     tableOrNull->SolarZenithCosine = uniform.DirectionToSunWorld.W;
+    tableOrNull->CloudShade = cloudShade;
     tableOrNull->HasMultiple = uniform.Lighting.X > 0;
     tableOrNull->NextOrNull = mSkyTablesOrNull;
     mSkyTablesOrNull = tableOrNull;
@@ -917,12 +1041,20 @@ bool RenderGraphAtmosphereView::TryGetLightingResources(AtmosphereLightingResour
     }
     const RenderGraphAtmosphereProgram& program = *mProgramOrNull;
     const RenderGraphAtmosphereProgram::PassResources& pass = program.mPasses[static_cast<usize>(Stage::Surface)];
-    outResources = {pass.Layout,
-                    pass.Pipeline,
-                    pass.Bindings,
-                    program.mTransmittanceView,
-                    program.mMultipleView,
-                    mSkyOrNull->View};
+    const RenderGraphAtmosphereProgram::PassResources& skyVisibility =
+        program.mPasses[static_cast<usize>(Stage::SkyVisibility)];
+    outResources =
+    {
+        .Layout = pass.Layout,
+        .Pipeline = pass.Pipeline,
+        .Bindings = pass.Bindings,
+        .SkyVisibilityLayout = skyVisibility.Layout,
+        .SkyVisibilityPipeline = skyVisibility.Pipeline,
+        .SkyVisibilityBindings = {skyVisibility.Bindings.data(), skyVisibility.Bindings.size()},
+        .Transmittance = program.mTransmittanceView,
+        .Multiple = program.mMultipleView,
+        .Sky = mSkyOrNull->View,
+    };
     return true;
 }
 

@@ -1,13 +1,18 @@
 #include "internal/graphics_capture_controller.h"
 #include "internal/render_preview.h"
 
+#include <ludus/foundation/base/config.h>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/hosted_capture.h>
 
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSettings>
 #include <QUuid>
 
 namespace ludus::editor
@@ -19,6 +24,10 @@ namespace
 constexpr int32 POLL_MILLISECONDS = 16;
 /// Polls an arming request waits for the device to close its open frame, about two seconds.
 constexpr uint32 MAX_ARMING_POLLS = 125;
+/// Time a hosted game has beyond its capture deadline to report a terminal state, in milliseconds.
+constexpr uint64 HOSTED_REPORT_GRACE_MILLISECONDS = 5000;
+/// Editor preference: start Play with Metal's capture layer.
+constexpr const char* HOSTED_CAPTURE_LAYER_SETTING = "graphicsCapture/playCaptureLayer";
 
 /// Copy UTF-8 text into a target field; false when it does not fit with its terminator.
 [[nodiscard]] bool CopyTargetText(const QString& text,
@@ -76,6 +85,53 @@ constexpr uint32 MAX_ARMING_POLLS = 125;
     return left.Role == right.Role && left.ProducerIdentity == right.ProducerIdentity &&
            left.SurfaceGeneration == right.SurfaceGeneration;
 }
+/// The artifact a hosted game's manifest names, inside the request directory; empty when the
+/// manifest is missing, unreadable or names a path outside the directory.
+[[nodiscard]] QString GetManifestArtifact(const QString& directory, QString& outManifest)
+{
+    const QDir requestDirectory(directory);
+    const QStringList manifests =
+        requestDirectory.entryList({QStringLiteral("*.manifest.json")}, QDir::Files, QDir::Name);
+    if (manifests.size() != 1)
+    {
+        return {};
+    }
+    QFile file(requestDirectory.filePath(manifests.first()));
+    if (file.open(QIODevice::ReadOnly) == false)
+    {
+        return {};
+    }
+    const QString artifact =
+        QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("artifact")).toString();
+    // The game wrote the manifest: accept only a plain name inside the request directory.
+    if (artifact.isEmpty() == true || artifact.contains(QLatin1Char('/')) == true ||
+        artifact.contains(QLatin1Char('\\')) == true || artifact == QStringLiteral("..") ||
+        QFileInfo::exists(requestDirectory.filePath(artifact)) == false)
+    {
+        return {};
+    }
+    outManifest = requestDirectory.filePath(manifests.first());
+    return requestDirectory.filePath(artifact);
+}
+
+[[nodiscard]] rhi::GraphicsCaptureReport MakeHostedReport(const platform::HostedCaptureReport& hosted,
+                                                          uint64 producerIdentity)
+{
+    rhi::GraphicsCaptureReport report;
+    report.State = rhi::GetGraphicsCaptureState(hosted.State);
+    report.Error = rhi::GetGraphicsCaptureError(hosted.Error);
+    report.Tool = rhi::GetGraphicsCaptureTool(hosted.Tool);
+    report.Target.Role = rhi::GraphicsCaptureTargetRole::HostedProducer;
+    report.Target.ProducerIdentity = producerIdentity;
+    report.RequestedFrame = hosted.RequestedFrame;
+    report.CapturedFrame = hosted.CapturedFrame;
+    report.SkippedFrames = hosted.SkippedFrames;
+    report.IsArtifactPreserved = hosted.IsArtifactPreserved;
+    report.IsManifestPublished = hosted.IsManifestPublished;
+    report.HostedGeneration = hosted.HostedGeneration;
+    report.HostedSequence = hosted.HostedSequence;
+    return report;
+}
 } // namespace
 
 GraphicsCaptureController::GraphicsCaptureController(RenderPreview* preview, QObject* parentOrNull)
@@ -83,11 +139,26 @@ GraphicsCaptureController::GraphicsCaptureController(RenderPreview* preview, QOb
 {
     mTimer.setInterval(POLL_MILLISECONDS);
     connect(&mTimer, &QTimer::timeout, this, &GraphicsCaptureController::Poll);
+    connect(&mHosted, &HostedCaptureClient::Changed, this, &GraphicsCaptureController::updateHosted);
+    mHostedDeadline.setSingleShot(true);
+    connect(&mHostedDeadline, &QTimer::timeout, this, [this]() {
+        if (mIsHostedRequest == true && IsBusy() == true)
+        {
+            // Ask the game to stop, and stop waiting; finishHosted() reports the timeout.
+            static_cast<void>(mHosted.Cancel());
+            mHosted.Abandon();
+        }
+    });
     connectPreview();
 }
 
 GraphicsCaptureController::~GraphicsCaptureController()
 {
+    if (mIsHostedRequest == true && mHosted.IsActive() == true)
+    {
+        static_cast<void>(mHosted.Cancel());
+        return;
+    }
     if (mState == GraphicsCaptureControlState::Active)
     {
         static_cast<void>(rhi::CancelGraphicsCapture(mIdentity));
@@ -130,15 +201,68 @@ bool GraphicsCaptureController::SetPreviewSource(RenderPreview* preview)
     return true;
 }
 
-void GraphicsCaptureController::SetHostedProducer(uint64 producerIdentity, const QString& producerName)
+void GraphicsCaptureController::SetHostedTarget(HostedCaptureTarget* targetOrNull, const QString& producerName)
 {
-    if (mHostedIdentity == producerIdentity && mHostedName == producerName)
+    mHostedName = producerName;
+    // Emits Changed through updateHosted().
+    mHosted.SetTarget(targetOrNull);
+}
+
+bool GraphicsCaptureController::IsHostedCaptureLayerEnabled()
+{
+    return QSettings().value(QLatin1String(HOSTED_CAPTURE_LAYER_SETTING), false).toBool();
+}
+
+void GraphicsCaptureController::SetHostedCaptureLayerEnabled(bool isEnabled)
+{
+    if (IsHostedCaptureLayerEnabled() == isEnabled)
     {
         return;
     }
-    mHostedIdentity = producerIdentity;
-    mHostedName = producerName;
+    QSettings().setValue(QLatin1String(HOSTED_CAPTURE_LAYER_SETTING), isEnabled);
+    Q_EMIT HostedCaptureLayerChanged(isEnabled);
     Q_EMIT Changed();
+}
+
+const HostedCaptureClient& GraphicsCaptureController::GetHostedClient() const noexcept
+{
+    return mHosted;
+}
+
+QString GraphicsCaptureController::describeHostedError(rhi::GraphicsCaptureError error, rhi::GraphicsCaptureTool tool)
+{
+    switch (error)
+    {
+        case rhi::GraphicsCaptureError::RestartRequired:
+        case rhi::GraphicsCaptureError::ToolUnavailable:
+            if (tool == rhi::GraphicsCaptureTool::Metal)
+            {
+                return IsHostedCaptureLayerEnabled() == true
+                           ? QStringLiteral("The game started before GPU capture was enabled for Play. Stop and "
+                                            "start Play again, then Capture.")
+                           : QStringLiteral("Metal capture is off in this game. Turn on Enable GPU capture in Play, "
+                                            "then stop and start Play again.");
+            }
+            return QStringLiteral("RenderDoc is not attached to the game. Stop Play, launch the game from "
+                                  "RenderDoc (API 1.4.0 or newer) and capture it there.");
+        case rhi::GraphicsCaptureError::InvalidTarget:
+            return QStringLiteral("The game's GPU device is not ready. Wait for the game to draw, then Capture.");
+        case rhi::GraphicsCaptureError::InvalidDestination:
+            return QStringLiteral("The game was started without the project's capture directory, or cannot "
+                                  "write to it. Check that out/ is writable, then stop and start Play again.");
+        case rhi::GraphicsCaptureError::DeadlineExceeded:
+            return QStringLiteral("The game drew no frame before the deadline. Keep the World viewport visible so "
+                                  "the game draws, then Capture.");
+        case rhi::GraphicsCaptureError::DeviceLost:
+        case rhi::GraphicsCaptureError::SessionEnded:
+            return QStringLiteral("The game's GPU device stopped before the capture finished. Capture again once "
+                                  "the game draws.");
+        case rhi::GraphicsCaptureError::FrameFailed:
+            return QStringLiteral("The game's captured frame failed to submit. The last drawable view is kept; "
+                                  "Capture again.");
+        default:
+            return DescribeError(error, tool);
+    }
 }
 
 void GraphicsCaptureController::SetWorldIdentity(const QString& world)
@@ -192,7 +316,7 @@ QString GraphicsCaptureController::DescribeError(rhi::GraphicsCaptureError error
             return QStringLiteral("The device was inside a frame. Capture again.");
         case rhi::GraphicsCaptureError::UnsupportedBackend:
             return QStringLiteral("This backend has no capture adapter in this build. Capture with Xcode on "
-                                  "macOS/Metal or RenderDoc on Linux/Vulkan.");
+                                  "macOS/Metal or RenderDoc on Linux/Vulkan and Windows/D3D12.");
         case rhi::GraphicsCaptureError::ToolUnavailable:
         case rhi::GraphicsCaptureError::RestartRequired:
             if (tool == rhi::GraphicsCaptureTool::Metal)
@@ -274,25 +398,52 @@ QList<GraphicsCaptureTargetOption> GraphicsCaptureController::GetTargets() const
 {
     QList<GraphicsCaptureTargetOption> targets;
     targets.append(describeViewport());
-    if (mHostedIdentity != 0)
+    if (mHosted.GetProducerIdentity() != 0)
     {
-        GraphicsCaptureTargetOption hosted;
-        hosted.Role = rhi::GraphicsCaptureTargetRole::HostedProducer;
-        hosted.ProducerIdentity = mHostedIdentity;
-        hosted.Label = mHostedName.isEmpty() == true
-                           ? QStringLiteral("%1 (process %2)").arg(DescribeRole(hosted.Role)).arg(mHostedIdentity)
-                           : QStringLiteral("%1: %2 (process %3)")
-                                 .arg(DescribeRole(hosted.Role), mHostedName)
-                                 .arg(mHostedIdentity);
-        hosted.Capability = QStringLiteral("Captured in the game's own process");
-        // The editor's capture of the shared image cannot show the game's draws, and the game's
-        // own capture request does not cross the hosted-window channel yet.
-        hosted.Reason = QStringLiteral("Capturing a game playing in the viewport is not available yet. Stop "
-                                       "Play and run the game standalone with capture enabled (Metal: "
-                                       "MTL_CAPTURE_ENABLED=1; Linux: launch it from RenderDoc).");
-        targets.append(hosted);
+        targets.append(describeHosted());
     }
     return targets;
+}
+
+GraphicsCaptureTargetOption GraphicsCaptureController::describeHosted() const
+{
+    GraphicsCaptureTargetOption hosted;
+    hosted.Role = rhi::GraphicsCaptureTargetRole::HostedProducer;
+    hosted.ProducerIdentity = mHosted.GetProducerIdentity();
+    hosted.SurfaceGeneration = mHosted.GetSession();
+    // The game names itself in its Query answer when the editor was not told its name.
+    const QString name = mHostedName.isEmpty() == true && mHosted.HasCapability() == true
+                             ? GetText(mHosted.GetCapability().ProducerName.GetData())
+                             : mHostedName;
+    hosted.Label =
+        name.isEmpty() == true
+            ? QStringLiteral("%1 (process %2)").arg(DescribeRole(hosted.Role)).arg(hosted.ProducerIdentity)
+            : QStringLiteral("%1: %2 (process %3)").arg(DescribeRole(hosted.Role), name).arg(hosted.ProducerIdentity);
+    if (mHosted.HasCapability() == false)
+    {
+        hosted.Capability = QStringLiteral("Game process · asking the game");
+        hosted.Reason = QStringLiteral("Waiting for the game to say whether it can capture.");
+        return hosted;
+    }
+    const platform::HostedCaptureReport& capability = mHosted.GetCapability();
+    if (capability.Result != platform::HostedCaptureResult::Ok)
+    {
+        // The editor's capture of the shared image cannot show the game's draws.
+        hosted.Capability = QStringLiteral("Game process · no capture support");
+        hosted.Reason = QStringLiteral("This game does not answer capture requests. Stop Play and run the game "
+                                       "standalone with capture enabled. Set MTL_CAPTURE_ENABLED=1 for Metal or launch "
+                                       "from RenderDoc on Linux or Windows.");
+        return hosted;
+    }
+    const rhi::GraphicsCaptureTool tool = rhi::GetGraphicsCaptureTool(capability.Tool);
+    const rhi::GraphicsCaptureError error = rhi::GetGraphicsCaptureError(capability.Error);
+    hosted.Capability =
+        QStringLiteral("Game process · %1 · %2")
+            .arg(DescribeTool(tool))
+            .arg(error == rhi::GraphicsCaptureError::None ? QStringLiteral("ready") : QStringLiteral("unavailable"));
+    hosted.IsAvailable = error == rhi::GraphicsCaptureError::None;
+    hosted.Reason = describeHostedError(error, tool);
+    return hosted;
 }
 
 void GraphicsCaptureController::SelectTarget(const GraphicsCaptureTargetOption& target)
@@ -352,6 +503,11 @@ bool GraphicsCaptureController::Capture()
         refuse(problem);
         return false;
     }
+    if (mSelected.Role == rhi::GraphicsCaptureTargetRole::HostedProducer)
+    {
+        return captureHosted();
+    }
+    mIsHostedRequest = false;
     rhi::GraphicsCaptureTarget target;
     target.Role = mSelected.Role;
     target.ProducerIdentity = mSelected.ProducerIdentity;
@@ -412,7 +568,11 @@ bool GraphicsCaptureController::tryArm()
         }
         return false;
     }
+#if defined(LUDUS_PLATFORM_WINDOWS)
+    const QByteArray destination = mDirectory.toUtf8();
+#else
     const QByteArray destination = QFile::encodeName(mDirectory);
+#endif
     rhi::GraphicsCaptureRequest request;
     request.Destination = {destination.constData(), static_cast<usize>(destination.size())};
     request.Target = mArmingTarget;
@@ -430,8 +590,191 @@ bool GraphicsCaptureController::tryArm()
     return true;
 }
 
+bool GraphicsCaptureController::captureHosted()
+{
+    // The game writes under the out/captures/ that Play gave it; the editor names the directory.
+    const QString root = mProjectRoot.isEmpty() == true ? QDir::currentPath() : mProjectRoot;
+    const QUuid name = QUuid::createUuid();
+    const QByteArray nameBytes = name.toRfc4122();
+    platform::HostedCaptureDirectoryName directoryName{};
+    for (usize i = 0; i < directoryName.GetSize() && static_cast<qsizetype>(i) < nameBytes.size(); ++i)
+    {
+        directoryName[i] = static_cast<uint8>(nameBytes[static_cast<qsizetype>(i)]);
+    }
+    const QString directory = QDir(root).filePath(QStringLiteral("out/captures/%1").arg(name.toString(QUuid::Id128)));
+    if (QFileInfo::exists(directory) == true || QDir().mkpath(directory) == false)
+    {
+        refuse(DescribeError(rhi::GraphicsCaptureError::InvalidDestination, rhi::GraphicsCaptureTool::None));
+        return false;
+    }
+    const platform::HostedEndpointStatus sent =
+        mHosted.Capture(directoryName, rhi::DEFAULT_GRAPHICS_CAPTURE_DEADLINE_MILLISECONDS);
+    if (sent != platform::HostedEndpointStatus::Ok)
+    {
+        static_cast<void>(QDir().rmdir(directory));
+        refuse(sent == platform::HostedEndpointStatus::NotConnected
+                   ? QStringLiteral("%1 is no longer connected. Start Play again, then Capture.").arg(mSelected.Label)
+                   : QStringLiteral("The game's channel refused the request (status %1). Capture again.")
+                         .arg(static_cast<uint32>(sent)));
+        return false;
+    }
+    mIsHostedRequest = true;
+    mDirectory = QDir(directory).absolutePath();
+    mArmingLabel = mSelected.Label;
+    mReport = {};
+    mIdentity = {};
+    mState = GraphicsCaptureControlState::Arming;
+    mStatus = QStringLiteral("Asking %1 to capture its next frame...").arg(mArmingLabel);
+    mHostedDeadline.start(
+        static_cast<int>(rhi::DEFAULT_GRAPHICS_CAPTURE_DEADLINE_MILLISECONDS + HOSTED_REPORT_GRACE_MILLISECONDS));
+    Q_EMIT Changed();
+    return true;
+}
+
+void GraphicsCaptureController::updateHosted()
+{
+    // A game whose capture layer was off at launch is repaired for the next Play automatically.
+    if (mHosted.HasCapability() == true && mHosted.GetCapability().Result == platform::HostedCaptureResult::Ok &&
+        rhi::GetGraphicsCaptureError(mHosted.GetCapability().Error) == rhi::GraphicsCaptureError::RestartRequired &&
+        rhi::GetGraphicsCaptureTool(mHosted.GetCapability().Tool) == rhi::GraphicsCaptureTool::Metal)
+    {
+        SetHostedCaptureLayerEnabled(true);
+    }
+    if (mIsHostedRequest == false || IsBusy() == false)
+    {
+        Q_EMIT Changed();
+        return;
+    }
+    if (mHosted.IsActive() == false)
+    {
+        finishHosted();
+        return;
+    }
+    if (mHosted.IsAnswered() == true)
+    {
+        mReport = MakeHostedReport(mHosted.GetReport(), mHosted.GetCaptureProducerIdentity());
+        mState = GraphicsCaptureControlState::Active;
+        switch (mReport.State)
+        {
+            case rhi::GraphicsCaptureState::Capturing:
+                mStatus = QStringLiteral("Capturing frame %1 of %2...").arg(mReport.CapturedFrame).arg(mArmingLabel);
+                break;
+            case rhi::GraphicsCaptureState::Finalizing:
+                mStatus = QStringLiteral("The game is writing the capture of frame %1...").arg(mReport.CapturedFrame);
+                break;
+            default:
+                mStatus = QStringLiteral("Armed: %1 captures its next frame.").arg(mArmingLabel);
+                break;
+        }
+    }
+    Q_EMIT Changed();
+}
+
+void GraphicsCaptureController::finishHosted()
+{
+    mHostedDeadline.stop();
+    const platform::HostedCaptureReport& hosted = mHosted.GetReport();
+    const uint64 producer = mHosted.GetCaptureProducerIdentity();
+    mReport = MakeHostedReport(hosted, producer);
+    switch (mHosted.GetEnd())
+    {
+        case HostedCaptureEnd::ChannelEnded:
+            finish(GraphicsCaptureControlState::Failed,
+                   QStringLiteral("The game (process %1) stopped before its capture finished. Nothing was sent to "
+                                  "another game, and the last drawable view is kept. Start Play again, then "
+                                  "Capture.")
+                       .arg(producer));
+            return;
+        case HostedCaptureEnd::Replaced:
+            finish(GraphicsCaptureControlState::Failed,
+                   QStringLiteral("Another game (process %1) replaced process %2 before its capture finished. The "
+                                  "request was not redirected; select the new game, then Capture.")
+                       .arg(mHosted.GetProducerIdentity())
+                       .arg(producer));
+            return;
+        case HostedCaptureEnd::Abandoned:
+            finish(GraphicsCaptureControlState::Failed,
+                   QStringLiteral("%1 did not report its capture in time. The last drawable view is kept; "
+                                  "Capture again.")
+                       .arg(mArmingLabel));
+            return;
+        case HostedCaptureEnd::None:
+        case HostedCaptureEnd::NotSent:
+            finish(GraphicsCaptureControlState::Failed,
+                   QStringLiteral("The capture request did not reach the game. Capture again."));
+            return;
+        case HostedCaptureEnd::Reported:
+            break;
+    }
+    if (hosted.Result == platform::HostedCaptureResult::Unattached)
+    {
+        finish(GraphicsCaptureControlState::Failed,
+               QStringLiteral("This game does not answer capture requests. Stop Play and run the game standalone "
+                              "with capture enabled."));
+        return;
+    }
+    if (hosted.Result == platform::HostedCaptureResult::UnknownCapture)
+    {
+        finish(GraphicsCaptureControlState::Failed,
+               QStringLiteral("The game no longer knew the capture. Capture again."));
+        return;
+    }
+    const QString artifactKept =
+        mReport.IsArtifactPreserved == true
+            ? QStringLiteral(" Partial artifact kept in %1").arg(QDir::toNativeSeparators(mDirectory))
+            : QString();
+    switch (mReport.State)
+    {
+        case rhi::GraphicsCaptureState::Complete: {
+            QString manifest;
+            const QString artifact = GetManifestArtifact(mDirectory, manifest);
+            if (artifact.isEmpty() == true)
+            {
+                finish(GraphicsCaptureControlState::Failed,
+                       QStringLiteral("The game reported a capture, but %1 holds no readable manifest. Capture "
+                                      "again.")
+                           .arg(QDir::toNativeSeparators(mDirectory)));
+                return;
+            }
+            mLastResult =
+            {
+                .Directory = mDirectory,
+                .Artifact = artifact,
+                .Manifest = manifest,
+                .TargetLabel = mArmingLabel,
+                .CapturedFrame = mReport.CapturedFrame,
+                .HostedSequence = mReport.HostedSequence,
+            };
+            finish(GraphicsCaptureControlState::Complete,
+                   QStringLiteral("Captured game frame %1 of %2 (shown in the viewport as frame %3 of surface "
+                                  "generation %4): %5")
+                       .arg(mReport.CapturedFrame)
+                       .arg(mArmingLabel)
+                       .arg(mReport.HostedSequence)
+                       .arg(mReport.HostedGeneration)
+                       .arg(QDir::toNativeSeparators(artifact)));
+            return;
+        }
+        case rhi::GraphicsCaptureState::Cancelled:
+            finish(GraphicsCaptureControlState::Cancelled,
+                   artifactKept.isEmpty() == true ? QStringLiteral("Capture cancelled; nothing was saved.")
+                                                  : QStringLiteral("Capture cancelled.") + artifactKept);
+            return;
+        default:
+            finish(GraphicsCaptureControlState::Failed,
+                   describeHostedError(mReport.Error, mReport.Tool) + artifactKept);
+            return;
+    }
+}
+
 void GraphicsCaptureController::Poll()
 {
+    if (mIsHostedRequest == true)
+    {
+        // A hosted request advances with the game's reports (updateHosted).
+        mTimer.stop();
+        return;
+    }
     if (mState == GraphicsCaptureControlState::Arming)
     {
         static_cast<void>(tryArm());
@@ -515,6 +858,19 @@ void GraphicsCaptureController::Poll()
 
 void GraphicsCaptureController::Cancel()
 {
+    if (mIsHostedRequest == true && IsBusy() == true)
+    {
+        if (mHosted.Cancel() == true)
+        {
+            mStatus = QStringLiteral("Cancelling the capture of %1...").arg(mArmingLabel);
+            Q_EMIT Changed();
+        }
+        else if (mHosted.IsActive() == false)
+        {
+            finishHosted();
+        }
+        return;
+    }
     if (mState == GraphicsCaptureControlState::Arming)
     {
         finish(GraphicsCaptureControlState::Cancelled, QStringLiteral("Capture cancelled; nothing was saved."));
@@ -531,6 +887,7 @@ void GraphicsCaptureController::Cancel()
 void GraphicsCaptureController::finish(GraphicsCaptureControlState state, const QString& status)
 {
     mTimer.stop();
+    mHostedDeadline.stop();
     mState = state;
     mStatus = status;
     // Remove a request directory that holds nothing, so cancelled and refused captures leave no clutter.

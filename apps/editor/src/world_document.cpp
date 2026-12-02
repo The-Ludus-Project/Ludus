@@ -378,6 +378,38 @@ bool Value(const QJsonObject& p, const QJsonValue& value, QString& error)
             valid = n == static_cast<foundation::float64>(static_cast<foundation::int32>(n));
         }
     }
+    else if (type == WORLD_NUMBER_LIST_TYPE)
+    {
+        const QJsonArray elements = value.toArray();
+        if (value.isArray() == false || elements.size() > MAX_WORLD_NUMBER_LIST_ELEMENTS)
+        {
+            return Fail(error,
+                        QStringLiteral("%1: use a list of at most %2 keyed numbers.")
+                            .arg(p.value(QStringLiteral("label")).toString())
+                            .arg(MAX_WORLD_NUMBER_LIST_ELEMENTS));
+        }
+        QJsonObject elementProperty = p;
+        elementProperty.insert(QStringLiteral("type"), QStringLiteral("number"));
+        QSet<QString> keys;
+        for (const QJsonValue entry : elements)
+        {
+            const QJsonObject element = entry.toObject();
+            const QString key = element.value(WORLD_NUMBER_LIST_KEY).toString();
+            if (element.size() != 2 || Id(key) == false || keys.contains(key) == true)
+            {
+                return Fail(error,
+                            QStringLiteral("Use a distinct stable key and a value for every number list element."));
+            }
+            elementProperty.insert(QStringLiteral("label"),
+                                   QStringLiteral("%1 [%2]").arg(p.value(QStringLiteral("label")).toString(), key));
+            if (Value(elementProperty, element.value(WORLD_NUMBER_LIST_VALUE), error) == false)
+            {
+                return false;
+            }
+            keys.insert(key);
+        }
+        valid = true;
+    }
     else if (type == QStringLiteral("string"))
     {
         valid = Text(value, 512);
@@ -771,7 +803,7 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
                 return Fail(error, QStringLiteral("Invalid or duplicate property definition: %1.%2").arg(id, key));
             }
             propertiesSeen.insert(key);
-            if (type == QStringLiteral("number") || type == QStringLiteral("integer"))
+            if (type == QStringLiteral("number") || type == QStringLiteral("integer") || type == WORLD_NUMBER_LIST_TYPE)
             {
                 const auto low = p.value(QStringLiteral("min"));
                 const auto high = p.value(QStringLiteral("max"));
@@ -944,8 +976,13 @@ QJsonObject WorldDocument::Entity(const QString& id) const
     }
     return {};
 }
-bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
+bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QString* outInvalidEntityOrNull) const
 {
+    QString& error = outError;
+    if (outInvalidEntityOrNull != nullptr)
+    {
+        outInvalidEntityOrNull->clear();
+    }
     const QJsonValue version = candidate.value(QStringLiteral("version"));
     const bool hasUuidRecords = version == MakeVersionValue(identity_records::WORLD_RECORD_VERSION_2);
     const bool hasScopedIds = version == MakeVersionValue(identity_records::WORLD_RECORD_VERSION_1);
@@ -1105,11 +1142,16 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
     const QString mediumComponent = GetAbsorbingMediumComponentId();
     QString mediumName;
     bool hasAuthoredTerrainPayload = false;
+    bool hasAuthoredNumberList = false;
     bool hasProbeVolume = false;
     for (const auto value : entities)
     {
         const auto e = value.toObject();
         const auto components = e.value(QStringLiteral("components")).toObject();
+        if (outInvalidEntityOrNull != nullptr)
+        {
+            *outInvalidEntityOrNull = GetEntityKey(e);
+        }
         if (HasBuiltInTerrain() == true && components.contains(terrainComponent) == true)
         {
             if (components.contains(QStringLiteral("transform")) == false ||
@@ -1246,6 +1288,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
                     return false;
                 }
                 const auto type = p.value(QStringLiteral("type")).toString();
+                hasAuthoredNumberList = hasAuthoredNumberList == true || type == WORLD_NUMBER_LIST_TYPE;
                 // An atmosphere keeps its authored references when a linked light is deleted.
                 const bool isAtmosphereLight =
                     HasBuiltInSchema() == true && IsWorldAtmosphereLightField(c.key(), property);
@@ -1338,6 +1381,10 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
             return Fail(error,
                         QStringLiteral("GI Probe Receiver needs a Renderable component. Attach it to geometry."));
         }
+    }
+    if (outInvalidEntityOrNull != nullptr)
+    {
+        outInvalidEntityOrNull->clear();
     }
     if (candidate.contains(QStringLiteral("scene")))
     {
@@ -1591,13 +1638,17 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& error) const
             parent = ancestor.value(QStringLiteral("scene")).toObject().value(QStringLiteral("parent")).toString();
         }
     }
-    // A single heightfield fits the per-array limit. Many embedded grids can still
-    // exceed the aggregate parser budget, so reject before committing an unreadable World.
-    if (hasAuthoredTerrainPayload == true && ValidateEncodedObject(encoded, MAX_BYTES, error) == false)
+    // Each embedded grid and number list has its own limit. Together they can still
+    // exceed the parser budget, so check the encoded candidate before publication.
+    if ((hasAuthoredTerrainPayload == true || hasAuthoredNumberList == true) &&
+        ValidateEncodedObject(encoded, MAX_BYTES, error) == false)
     {
         return Fail(error,
-                    QStringLiteral("This World exceeds its terrain document budget. Use smaller heightmaps "
-                                   "or split the terrain between Worlds before retrying."));
+                    hasAuthoredTerrainPayload == true
+                        ? QStringLiteral("This World exceeds its terrain document budget. Use smaller heightmaps "
+                                         "or split the terrain between Worlds before retrying.")
+                        : QStringLiteral("This World exceeds its document budget. Use shorter number lists "
+                                         "or split the entities between Worlds before retrying."));
     }
     error.clear();
     return true;
@@ -1611,6 +1662,7 @@ bool WorldDocument::Load(const QByteArray& bytes, QString& error)
     }
     Draft_ = Saved_ = candidate;
     mHistory.Reset();
+    mPropertySession = QSharedPointer<WorldPropertySession>::create();
     Loaded_ = true;
     return true;
 }
@@ -1625,6 +1677,7 @@ bool WorldDocument::New(QString& error)
     }
     Draft_ = Saved_ = candidate;
     mHistory.Reset();
+    mPropertySession = QSharedPointer<WorldPropertySession>::create();
     Loaded_ = true;
     return true;
 }
@@ -1636,6 +1689,7 @@ void WorldDocument::Clear()
     mIsBuiltInSchema = false;
     Loaded_ = false;
     mHistory.Reset();
+    mPropertySession.clear();
 }
 bool WorldDocument::commit(const QJsonObject& candidate, QString& outError, const char* name)
 {
@@ -2479,12 +2533,13 @@ void WorldDocument::Discard()
 {
     Draft_ = Saved_;
     mHistory.Reset();
+    mPropertySession = QSharedPointer<WorldPropertySession>::create();
 }
 bool WorldDocument::ParseValue(const QJsonObject& p, const QString& text, QJsonValue& value, QString& error)
 {
     const auto type = p.value(QStringLiteral("type")).toString();
     QJsonValue candidate = text;
-    if (type == QStringLiteral("number"))
+    if (type == QStringLiteral("number") || type == WORLD_NUMBER_LIST_TYPE)
     {
         const auto bytes = text.toLatin1();
         foundation::float32 n = 0;
@@ -2523,7 +2578,12 @@ bool WorldDocument::ParseValue(const QJsonObject& p, const QString& text, QJsonV
         }
         candidate = text == QStringLiteral("true");
     }
-    if (Value(p, candidate, error) == false)
+    QJsonObject valueProperty = p;
+    if (type == WORLD_NUMBER_LIST_TYPE)
+    {
+        valueProperty.insert(QStringLiteral("type"), QStringLiteral("number"));
+    }
+    if (Value(valueProperty, candidate, error) == false)
     {
         return false;
     }

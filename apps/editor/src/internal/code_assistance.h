@@ -36,13 +36,15 @@ public:
                     const QStringList& serverArguments = {},
                     const CodeNavigationSources& navigationSources = {},
                     const LanguageServerProfile& profile = GetSlangServerProfile(),
-                    const QString& alternateUri = {});
+                    const QString& alternateUri = {},
+                    bool shouldStartWithoutIntent = false);
     /// The connected server's retained standard error, for Show Log.
     [[nodiscard]] const QString& GetServerLog() const noexcept;
     /// Apply renames that reach other files through `hostOrNull`, which must
     /// outlive this object (code editor M4, CE11). Without a host, a rename that
     /// would change another file is refused and only the edited source changes.
     void SetProjectModules(const QMap<QString, QString>& modules);
+    void SetNavigationSourceResolver(const CodeNavigationSourceResolver* resolverOrNull) noexcept;
     void SetWorkspaceEditHost(CodeWorkspaceEditHost* hostOrNull) noexcept;
     /// Rename Symbol at the caret: prepare the context, ask the server where the
     /// symbol is, then show the editor's rename box.
@@ -154,6 +156,7 @@ private:
     };
     HoverRequest mHover;
     ResolveRequest mResolve;
+    const CodeNavigationSourceResolver* mNavigationSourceResolverOrNull = nullptr;
     RenameRequest mRename;
     CodeWorkspaceEditHost* mWorkspaceEditHostOrNull = nullptr;
     QTimer mAnalysisSync;
@@ -184,6 +187,7 @@ private:
     bool mIsSignature = false;
     bool mIsNavigation = false;
     bool mIsRename = false;
+    bool mIsWorkspaceIndexReady = false;
     bool mIsCodeActions = false;
     CodeNavigationKind mNavigationKind = CodeNavigationKind::Symbols;
     bool mHasIntent = false;

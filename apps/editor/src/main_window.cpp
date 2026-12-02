@@ -1,4 +1,6 @@
 #include "internal/main_window.h"
+
+#include <ludus/foundation/base/config.h>
 #if defined(LUDUS_EDITOR_CRASH_CAPTURE)
 #    include "internal/crash_reporting.h"
 #endif
@@ -17,6 +19,9 @@
 #include "internal/editor_files.h"
 #include "internal/editor_icons.h"
 #include "internal/error_list.h"
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
+#    include "internal/localization_workflow.h"
+#endif
 #include "internal/path_text.h"
 #include "internal/play_progress.h"
 #include "internal/profiling_panel.h"
@@ -141,6 +146,12 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
     ApplyWorkspaceStyle(this);
     mProfilingDock->setObjectName(QStringLiteral("profilingDock"));
     BuildUi();
+    connect(Configuration_, &ConfigurationWorkspace::OpenManifestRequested, this, [this](const QString& path) {
+        if (mCodeArea->OpenFile(path, false) == true)
+        {
+            static_cast<void>(mDocuments->OpenDocument(mCodeArea));
+        }
+    });
     setupProfiling();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     setupRayPaths();
@@ -239,26 +250,28 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
         const auto base = QFileInfo(state.DescriptorPath).absolutePath();
         const auto source = QDir(base).absoluteFilePath(state.Saved.SourceDir);
         const auto cwd = QDir(state.Saved.Version == 2 ? base : source).absoluteFilePath(state.Saved.RunCwd);
-        bool matches = false;
-        for (int i = 0; i + 1 < state.Saved.RunArgs.size(); ++i)
+        const QString worldPath = QFileInfo(World_->Path()).canonicalFilePath();
+        bool hasWorldArgument = false;
+        for (qsizetype i = 0; i + 1 < state.Saved.RunArgs.size(); ++i)
         {
-            if (state.Saved.RunArgs[i] == QStringLiteral("--level") &&
-                QFileInfo(QDir(cwd).absoluteFilePath(state.Saved.RunArgs[i + 1])).canonicalFilePath() == World_->Path())
+            if (state.Saved.RunArgs[i] == QStringLiteral("--level") && worldPath.isEmpty() == false &&
+                QFileInfo(QDir(cwd).absoluteFilePath(state.Saved.RunArgs[i + 1])).canonicalFilePath() == worldPath)
             {
-                matches = true;
+                hasWorldArgument = true;
+                break;
             }
         }
 #if defined(Q_OS_MACOS)
-        if (World_->Document().HasBuiltInSchema() == true)
+        if (hasWorldArgument == false && World_->Document().HasBuiltInSchema() == true)
         {
             launchBuiltInWorld(mode, {}, false);
             return;
         }
 #endif
-        if (state.Saved.Target != QStringLiteral("ludus_world_demo") || matches == false)
+        if (state.Saved.Target.isEmpty() == true || hasWorldArgument == false)
         {
             StatusLabel_->setText(
-                QStringLiteral("For this World adapter, set the executable target to ludus_world_demo and run "
+                QStringLiteral("For a game World adapter, set the executable target and run "
                                "arguments to --level and this World path, then save Project settings."));
             return;
         }
@@ -423,6 +436,15 @@ void MainWindow::BuildMenus()
     SaveAction_ = fileMenu->addAction(QStringLiteral("&Save Project Settings"));
     SaveAction_->setObjectName(QStringLiteral("document.save"));
     SaveAction_->setShortcut(QKeySequence::Save);
+#if !defined(Q_OS_WASM)
+    QAction* saveCode = fileMenu->addAction(QStringLiteral("Save All Code Files"));
+    saveCode->setObjectName(QStringLiteral("document.saveAllCode"));
+    saveCode->setEnabled(false);
+    connect(saveCode, &QAction::triggered, this, [this]() { mCodeArea->SaveAllCodeBuffers(); });
+    connect(mCodeArea, &CodeEditorArea::TabsChanged, saveCode, [this, saveCode]() {
+        saveCode->setEnabled(mCodeArea->HasDirtyBuffers());
+    });
+#endif
     ReloadAction_ = fileMenu->addAction(QStringLiteral("&Reload"));
     auto* editMenu = menuBar()->addMenu(QStringLiteral("&Edit"));
     UndoAction_ = editMenu->addAction(QStringLiteral("&Undo"));
@@ -845,6 +867,13 @@ void MainWindow::BuildMenus()
         OpenSavedGraphComparison(*this, {});
     });
 #endif
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
+    toolsMenu->addAction(QStringLiteral("Localization…"), this, [this]() {
+        OpenLocalizationWorkflow(*this,
+                                 QFileInfo(Controller_->State().DescriptorPath).absolutePath(),
+                                 Controller_->Tooling().PythonPath);
+    });
+#endif
     toolsMenu->setObjectName(QStringLiteral("toolsMenu"));
     // The Configuration document works without a project, so it stays reachable when the Explorer hides it.
     toolsMenu->addAction(QStringLiteral("&Configuration"), this, [this]() {
@@ -1127,7 +1156,8 @@ void MainWindow::OpenProjectPath(const QString& path)
         return;
     }
     Audio_->StopPreview();
-    if (ConfirmProjectChange(QStringLiteral("opening another project")) == false)
+    if (ConfirmProjectChange(QStringLiteral("opening another project")) == false ||
+        Configuration_->ConfirmProjectSwitch(path) == false)
     {
         return;
     }
@@ -1221,7 +1251,7 @@ bool MainWindow::SaveProjectSettings()
         const foundation::uint64 epoch = state.ProjectEpoch;
         const foundation::uint64 revision = Controller_->ProjectRevision();
         const LoadOutcome disk = Controller_->Store().Load(state.DescriptorPath);
-        if (ConfirmProjectConflictReload(*this, state.Saved, disk, state.Draft) == true &&
+        if (ConfirmProjectConflictReload(*this, state.DescriptorPath, state.Saved, disk, state.Draft) == true &&
             state.ProjectEpoch == epoch && Controller_->ProjectRevision() == revision)
         {
             reloadProject(true);
@@ -1250,7 +1280,8 @@ void MainWindow::reloadProject(bool hasConfirmedProjectDiscard)
     }
     CommitProjectFields();
     if (Audio_->ConfirmDiscard() == false || Scripts_->ConfirmDiscard() == false || World_->ConfirmDiscard() == false ||
-        Renderer_->ConfirmDiscard() == false || mCodeArea->ConfirmDiscardAll() == false)
+        Renderer_->ConfirmDiscard() == false || mCodeArea->ConfirmDiscardAll() == false ||
+        Configuration_->ConfirmProjectSwitch(Controller_->State().DescriptorPath) == false)
     {
         return;
     }
@@ -1289,6 +1320,10 @@ void MainWindow::OnStateChanged()
     if (RenderedProjectEpoch_ != Controller_->State().ProjectEpoch)
     {
         mDocuments->ClearClosedDocumentHistory();
+#if !defined(Q_OS_WASM)
+        const ToolingPaths& tooling = Controller_->Tooling();
+        Configuration_->SetProject(Controller_->State().DescriptorPath, tooling.PythonPath, tooling.ToolingRoot);
+#endif
     }
     mProfilingPanel->SetProjectRoot(QFileInfo(Controller_->State().DescriptorPath).absolutePath());
     RenderFields();
@@ -1304,7 +1339,7 @@ void MainWindow::OnStateChanged()
         // Capture the project's dock sizes and documents before Welcome replaces them.
         SetProjectWorkspace({}, false);
     }
-    // Project documents need a loaded project; Configuration is an independent offline document.
+    // Configuration also supports offline previews when no project is open.
     for (QWidget* document : mDocuments->GetDocuments())
     {
         mDocuments->SetDocumentAvailable(document,
@@ -1344,6 +1379,7 @@ void MainWindow::OnStateChanged()
         // them fresh, so no view keeps editing a stale document identity. Binding
         // recovery here reads the project's crash journal before tabs restore.
         mCodeArea->SetProject(root, state.ProjectEpoch);
+        mCodeArea->SetNativeProject(root, state.DescriptorPath, state.Saved.Preset);
         if (mSearchScopeOrNull != nullptr)
         {
             mSearchScopeOrNull->SetProjectRoot(root);
@@ -1377,6 +1413,7 @@ void MainWindow::OnStateChanged()
         // its code hosts and tabs and unbinds the journal (empty project root).
         mCodeArea->FlushRecovery();
         mCodeArea->SetProject({}, state.ProjectEpoch);
+        mCodeArea->SetNativeProject({}, {}, {});
         if (mSearchScopeOrNull != nullptr)
         {
             mSearchScopeOrNull->SetProjectRoot({});
@@ -2359,10 +2396,12 @@ bool MainWindow::ConfirmProjectChange(const QString& action)
     {
         return true;
     }
-    const auto choice = QMessageBox::question(this,
-                                              QStringLiteral("Unsaved project settings"),
-                                              QStringLiteral("Save project settings before %1?").arg(action),
-                                              QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+    const QMessageBox::StandardButton choice =
+        QMessageBox::question(this,
+                              QStringLiteral("Unsaved project settings"),
+                              QStringLiteral("Save project settings before %1?").arg(action),
+                              QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+                              QMessageBox::Cancel);
     if (choice == QMessageBox::Save)
     {
         return SaveProjectSettings();
@@ -2375,7 +2414,7 @@ void MainWindow::OnNewProject()
     if (Controller_->Caps().CanProjectCreate == false || Content_->Importing() ||
         (Audio_->ConfirmDiscard() == false || Scripts_->ConfirmDiscard() == false ||
          World_->ConfirmDiscard() == false || Renderer_->ConfirmDiscard() == false) ||
-        mCodeArea->ConfirmDiscardAll() == false ||
+        mCodeArea->ConfirmDiscardAll() == false || Configuration_->ConfirmProjectSwitch({}) == false ||
         ConfirmProjectChange(QStringLiteral("creating another project")) == false)
     {
         return;
@@ -2402,7 +2441,8 @@ void MainWindow::OnCloseProject()
     if (Controller_->Caps().CanCloseProject == false || Content_->Importing() || AudioLaunchPending_ || AudioClosing_ ||
         (Audio_->ConfirmDiscard() == false || Scripts_->ConfirmDiscard() == false ||
          World_->ConfirmDiscard() == false || Renderer_->ConfirmDiscard() == false) ||
-        mCodeArea->ConfirmDiscardAll() == false || ConfirmProjectChange(QStringLiteral("closing the project")) == false)
+        mCodeArea->ConfirmDiscardAll() == false || Configuration_->ConfirmProjectSwitch({}) == false ||
+        ConfirmProjectChange(QStringLiteral("closing the project")) == false)
     {
         return;
     }

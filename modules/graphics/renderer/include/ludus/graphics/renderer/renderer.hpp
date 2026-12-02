@@ -454,6 +454,13 @@ struct Limits final
     /// CPU data, RHI resources and driver allocations. Exhaustion returns CapacityExceeded.
     ludus::foundation::usize HostBytes = ludus::foundation::usize{64} * 1024 * 1024;
 };
+/// Transfer already applied to RGB in a presentation source. Alpha is always linear.
+enum class PresentationTransfer : foundation::uint8
+{
+    Linear, ///< The sampled RGB values are display-linear.
+    Srgb,   ///< The sampled RGB values are sRGB codes stored in a UNORM texture.
+};
+
 /// Portable flat/unlit/lit renderer, one owner thread per device.
 /// Setup copies data and may allocate/create GPU resources. Repeated Submit creates
 /// no renderer resources or heap allocations; RHI retains accepted work through completion.
@@ -931,6 +938,19 @@ public:
     /// @param output Null presentation receiving ownership.
     [[nodiscard]] rhi::RasterStatus
     PreparePresentation(rhi::TextureHandle source, const ViewMapping& mapping, Presentation& output) noexcept;
+    /// Prepare a display-referred SDR copy with one sRGB transfer in the stored destination RGB.
+    /// Alpha passes through unchanged. No tone curve is applied. An sRGB surface encodes on write.
+    /// @param source Ready RGBA8 UNORM attachment, or RGBA16F for a display-linear source.
+    /// @param mapping Resolved output mapping. Recreate after a change to drawable extent.
+    /// @param transfer Transfer of the sampled RGB values.
+    /// @param target Surface or a matching RGBA8 UNORM/sRGB offscreen attachment.
+    /// @param outPresentation Null lease. Ready or Pending publishes ownership and retains source.
+    /// Failure preserves the output. Call between frames; builds without offline shaders return Unsupported.
+    [[nodiscard]] rhi::RasterStatus PrepareSdrPresentation(rhi::TextureHandle source,
+                                                           const ViewMapping& mapping,
+                                                           PresentationTransfer transfer,
+                                                           rhi::RasterTarget target,
+                                                           Presentation& outPresentation) noexcept;
     /// Advance asynchronous presentation geometry/view/binding creation between frames;
     /// may create its binding snapshot once dependencies become Ready. Failure still requires Release.
     [[nodiscard]] rhi::RasterStatus GetStatus(Presentation handle) noexcept;
@@ -939,6 +959,11 @@ public:
     /// before changing the current pass. Mapping uses the actual acquired extent.
     /// Caller ends the shared frame with R2 EndFrame; no renderer allocations during drawing.
     [[nodiscard]] rhi::RasterStatus DrawPresentation(Presentation handle) noexcept;
+    /// Composite to the pass attachment selected during PrepareSdrPresentation, with its load/store actions.
+    /// The presentation mapping supplies the viewport/scissor. A mismatch rejects before recording.
+    /// @pre Owner thread inside an acquired frame. The ready presentation retains its source.
+    [[nodiscard]] rhi::RasterStatus DrawPresentation(Presentation handle,
+                                                     const rhi::RasterPassDescription& description) noexcept;
     /// Detach presentation CPU ownership; sampled texture/geometry retire after accepted GPU uses.
     [[nodiscard]] rhi::RasterStatus Release(Presentation& handle) noexcept;
     /// Drop a prepared view and any retry batch; clear handle. GPU retirement remains in RHI.
@@ -1042,10 +1067,13 @@ private:
                                                        const LitMaterialDescription* lighting,
                                                        MaterialVersion& output,
                                                        const LightClusters* clusters = nullptr) noexcept;
-    [[nodiscard]] rhi::RasterStatus PreparePresentationData(rhi::TextureHandle source,
-                                                            const ViewMapping& mapping,
-                                                            const LightingOutput* lighting,
-                                                            Presentation& output) noexcept;
+    [[nodiscard]] rhi::RasterStatus
+    preparePresentationData(rhi::TextureHandle source,
+                            const ViewMapping& mapping,
+                            const LightingOutput* lightingOrNull,
+                            Presentation& outPresentation,
+                            const PresentationTransfer* transferOrNull = nullptr,
+                            rhi::RasterTarget target = rhi::RasterTarget::Surface) noexcept;
     /// Grants graph camera transactions access to staged GPU preview parameters.
     friend class internal::RenderGraphRayPass;
     [[nodiscard]] rhi::RasterStatus

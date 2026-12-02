@@ -21,15 +21,18 @@ and its own failure, with attempted, stopped and remaining counts, and exposes
 the retained journal. Polling consumes a callback budget and yields immediately on Pending.
 Only RequestStop is callable from another thread; records and all other operations
 belong to the owner thread. Recursive progress and duplicate Begin are rejected.
-The runner generation identifies attempts in diagnostics; modules remain
-responsible for rejecting stale asynchronous completions.
+Every node callback receives the attempt generation. Asynchronous adapters can
+use the private [completion record](../../apps/smoke/internal/lifecycle_completion.h)
+or an equivalent generation-tagged backend record. Adapters retain control
+storage through callback retirement and dispose of results they cannot publish.
 
 Window, RHI, and renderer start in that order. Renderer preparation now belongs
 to startup rather than every playing frame. Their existing Shutdown facades retire
 synchronously, so the application retains its synchronous Shutdown API. The
-runner supports Pending and Unsafe stop results, but connecting an asynchronous
-stop facade to this application will require a Stopping UI state and owner-loop
-pumping first. Stopped means the facade's documented retirement contract; this
+runner supports Pending and Unsafe stop results. The smoke owner runs the window
+event pump through the runner during Loading. Connecting an asynchronous stop
+facade to this application will also require a Stopping UI state and continued
+owner-loop pumping. Stopped means the facade's documented retirement contract; this
 change adds no GPU-fence or worker-join guarantees to existing backends.
 
 The tests use fake modules to cover every partial failure, exact provider
@@ -259,11 +262,15 @@ effects. Stage registration/publication where practical. Persistent writes or
 network effects need their own explicit transaction or documented compensation,
 not a promise from the lifecycle journal.
 
-Stop requests coalesce. A repeated start while Starting/Ready/Stopping returns
-Busy without changing the plan. A completed stop is an idempotent observation;
-BeginStop is not invoked twice. Restart creates a fresh attempt/generation only
-after the previous journal is empty. Generation exhaustion reports an error
-rather than silently wrapping. Do not automatically retry permanent failures.
+Stop requests coalesce. The owner checks the latch before starting or polling a
+node and again before publishing readiness. A start callback that reports failure
+preserves that primary cause. A request made while Idle also cancels the first
+attempt if the owner has yet to advance. Cleanup closes
+the latch for that attempt. Repeated requests during and after cleanup are
+idempotent, and BeginStop runs once per attempted node. A repeated Begin while
+Starting, Ready or Stopping returns Busy. After the journal empties, a successful
+Begin opens the latch for a fresh generation. Generation exhaustion reports an
+error. Permanent failures require an explicit retry.
 
 ## Shutdown and startup rollback
 
@@ -327,8 +334,12 @@ not invoke arbitrary lifecycle callbacks in corrupted state.
 The module's completion channel is part of correctness. Use a durable bounded
 mailbox or an equivalent registered operation record with generation, result,
 and ownership. Lifecycle completion cannot depend on a lossy log/profiler queue.
-At most one node starts or stops at a time in the baseline, so the runner needs
-no multi-consumer work queue.
+At most one node starts or stops at a time in the baseline. The private
+`CompletionRecord` stores one result per operation and generation. Once armed,
+it accepts one matching publication and transfers the result once to the owner.
+A stale or duplicate publication leaves the record untouched. Notifications
+may prompt the owner to poll. The record establishes completion even if a
+notification is dropped, and a notification alone leaves the operation Pending.
 
 Cancellation is a requested disposition, not a proof that an operation ceased.
 A late successful result after stopping begins is disposed by its owning adapter;
@@ -342,8 +353,11 @@ service while a consumer is Pending. The host supplies an explicit lifecycle
 progress pump that runs platform events, the needed audio/content service calls,
 owner-thread completion dispatch, and future scheduler progress. It knows which
 instances remain usable. Lifecycle polls can also advance their own backend.
-Keep the pump short and auditable; it never executes gameplay ticks or starts
-unplanned nodes.
+Pass the pump to `Runner::Advance` for each owner iteration that needs it.
+Advance observes the stop latch before pumping, runs the pump once while Starting,
+Ready or Stopping, then checks the latch again before advancing node callbacks.
+The node callback budget excludes the pump. The pump services lifecycle work and
+leaves gameplay admission to the owner.
 
 On native builds, use wakeups or the existing event loop between advances; do
 not spin. On browser builds, each advance returns to the browser event loop.
@@ -503,6 +517,17 @@ to implementation work, not to this documentation-only proposal.
 | Repeated control | Duplicate stop/start requests, runtime failure, stop-before-start, and many complete start/stop cycles preserve states and terminal cause. |
 | Platform/session | Headless omits graphics; browser yields while Pending; child scope stops before parent; input detaches before its target dies; GPU/backend-specific retirement is demonstrated. |
 | Diagnostics | Trace/sink failure leaves lifecycle functional; errors survive teardown and no borrowed unloadable names remain. Profiler stop requires actual producer quiescence. |
+
+The smoke runner fixture enumerates six legal schedules across zero, one and two
+deviations from the first enabled actor (one, two and three schedules respectively).
+It replays each schedule with the pump before and after the runner observes the
+stop request. The shutdown model covers eleven distinct states and fifteen
+labeled transitions, with a replay for each. A control omits late-success
+schedules and detects the missing disposal transition. A separate restart replay
+delivers a stale result through a live record while a new generation is pending.
+Notification controls use the same owner callback schedule with the stop
+acknowledgment notification delivered or dropped, and include a notification
+before any acknowledgment has been written.
 
 For production changes, run the repository's pinned warning-clean build, unit
 tests, ASan/UBSan, format/tidy, and relevant SDK/header/build-budget checks. Add

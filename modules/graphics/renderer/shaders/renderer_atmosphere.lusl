@@ -38,6 +38,8 @@ extern slang "renderer_atmosphere_transport.slang"
         float32x3 ScatteringFraction;
     };
 
+    struct AtmosphereCloudShade;
+
     float32 ComputeSquaredHeightDifference(in float32 height, in float32 radius);
     float32 ComputeHorizonCosine(in float32 height);
     float32 GetDistanceToTop(in float32 height, in float32 zenithCosine);
@@ -53,6 +55,16 @@ extern slang "renderer_atmosphere_transport.slang"
                                           in float32 distance,
                                           in uint32 stepCount,
                                           in bool hasMultiple);
+    AtmosphereSegment IntegrateShadedAtmosphere(in Texture2D<float32x4> transmittanceTable,
+                                                in Texture2D<float32x4> multipleTable,
+                                                in float32 height,
+                                                in float32 zenithCosine,
+                                                in float32 solarZenithCosine,
+                                                in float32 scatteringCosine,
+                                                in float32 distance,
+                                                in uint32 stepCount,
+                                                in bool hasMultiple,
+                                                in AtmosphereCloudShade shade);
     float32x3 SampleAtmosphereSky(in Texture2D<float32x4> skyTable,
                                   in float32x3 directionWorld,
                                   in float32x3 upWorld,
@@ -113,9 +125,14 @@ extern slang "renderer_cloud_layer.slang"
     };
 
     CloudLayerParameters UnpackCloudLayer(in float32x4 rows[CLOUD_LAYER_ROWS]);
+    AtmosphereCloudShade PrepareAtmosphereCloudShade(in CloudLayerParameters cloud,
+                                                     in Texture2D<float32x4> transmittanceTable,
+                                                     in float32x3 sunWorld);
     CloudLayerSegment IntegrateCloudLayer(in Texture2D<float32x4> transmittanceTable,
+                                          in Texture2D<float32x4> skyTable,
                                           in CloudLayerParameters cloud,
                                           in float32x3 directionWorld,
+                                          in float32x3 upWorld,
                                           in float32x3 sunWorld,
                                           in float32x3 solarIlluminance,
                                           in float32 height,
@@ -198,15 +215,21 @@ float32x4 AtmosphereSkyMain(in DeferredVarying input)
         clamp(zenithCosine * solarZenithCosine + sine * solarSine * cos(PI * coordinates.x), -1.0, 1.0);
     float32 distance =
         isGroundHit == true ? GetDistanceToGround(height, zenithCosine) : GetDistanceToTop(height, zenithCosine);
-    AtmosphereSegment segment = IntegrateAtmosphere(atmosphereTransmittance,
-                                                    atmosphereMultiple,
-                                                    height,
-                                                    zenithCosine,
-                                                    solarZenithCosine,
-                                                    scatteringCosine,
-                                                    distance,
-                                                    SKY_STEPS,
-                                                    atmosphereView.Lighting.x > 0.0);
+    // The cloud layer's shade is horizontally homogeneous, so it depends on a direction's elevation and the Sun only,
+    // like this table.
+    AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(UnpackCloudLayer(atmosphereView.CloudLayer),
+                                                             atmosphereTransmittance,
+                                                             atmosphereView.DirectionToSunWorld.xyz);
+    AtmosphereSegment segment = IntegrateShadedAtmosphere(atmosphereTransmittance,
+                                                          atmosphereMultiple,
+                                                          height,
+                                                          zenithCosine,
+                                                          solarZenithCosine,
+                                                          scatteringCosine,
+                                                          distance,
+                                                          SKY_STEPS,
+                                                          atmosphereView.Lighting.x > 0.0,
+                                                          shade);
     return float32x4(segment.Radiance, 1.0);
 }
 
@@ -356,8 +379,10 @@ float32x3 ComposeSkyCloudLayer(in float32x3 directionWorld, in float32x3 clearRa
     float32 boundary =
         isGroundHit == true ? GetDistanceToGround(height, zenithCosine) : GetDistanceToTop(height, zenithCosine);
     CloudLayerSegment cloud = IntegrateCloudLayer(atmosphereTransmittance,
+                                                  atmosphereSky,
                                                   UnpackCloudLayer(atmosphereView.CloudLayer),
                                                   directionWorld,
+                                                  upWorld,
                                                   sunWorld,
                                                   atmosphereView.SolarIlluminance.xyz,
                                                   height,
@@ -368,15 +393,19 @@ float32x3 ComposeSkyCloudLayer(in float32x3 directionWorld, in float32x3 clearRa
     {
         return clearRadiance;
     }
-    AtmosphereSegment air = IntegrateAtmosphere(atmosphereTransmittance,
-                                                atmosphereMultiple,
-                                                height,
-                                                zenithCosine,
-                                                solarZenithCosine,
-                                                clamp(dot(directionWorld, sunWorld), -1.0, 1.0),
-                                                cloud.EntryMetres / CLOUD_LAYER_METRES_PER_KILOMETRE,
-                                                CLOUD_LAYER_AIR_STEPS,
-                                                atmosphereView.Lighting.x > 0.0);
+    AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(UnpackCloudLayer(atmosphereView.CloudLayer),
+                                                             atmosphereTransmittance,
+                                                             sunWorld);
+    AtmosphereSegment air = IntegrateShadedAtmosphere(atmosphereTransmittance,
+                                                      atmosphereMultiple,
+                                                      height,
+                                                      zenithCosine,
+                                                      solarZenithCosine,
+                                                      clamp(dot(directionWorld, sunWorld), -1.0, 1.0),
+                                                      cloud.EntryMetres / CLOUD_LAYER_METRES_PER_KILOMETRE,
+                                                      CLOUD_LAYER_AIR_STEPS,
+                                                      atmosphereView.Lighting.x > 0.0,
+                                                      shade);
     return ComposeCloudLayer(cloud,
                              air.Radiance * atmosphereView.SolarIlluminance.xyz,
                              air.Transmittance,

@@ -21,6 +21,10 @@ inline constexpr ludus::foundation::float32 DEFAULT_SPOT_OUTER_COSINE = 0.8F;
 /// Largest admitted DirectLight::AngularRadiusRadians: a disk about 57 degrees across, whose cone of directions
 /// stays well inside the hemisphere around its centre.
 inline constexpr ludus::foundation::float32 MAX_DIRECTIONAL_ANGULAR_RADIUS_RADIANS = 0.5F;
+/// Largest admitted spatial coherence width of a distant light, in metres: DirectLight::CoherenceWidthMeters of a
+/// directional light and the environment's coherence width (ReferenceCaptureDescription and SceneShaderInputs). The
+/// position bound of analytic lights; wider beams are coherent across any admitted scene.
+inline constexpr ludus::foundation::float32 MAX_DISTANT_COHERENCE_WIDTH_METERS = 1000000;
 
 /// Punctual RGB light model; distances and positions use meters.
 enum class LightKind : ludus::foundation::uint8
@@ -66,6 +70,16 @@ struct DirectLight final
     /// widen their filter by the penumbra it casts. Shading still evaluates the BSDF at the disk centre in raster.
     /// See "Directional light angular size" in docs/architecture/renderer-systems.md.
     ludus::foundation::float32 AngularRadiusRadians = 0;
+    /// Directional lights only: spatial coherence width in metres of the light's field across each of its directions,
+    /// in [0,MAX_DISTANT_COHERENCE_WIDTH_METERS]; zero for every other kind. Only optical wave transport reads it
+    /// (ReferenceCaptureDescription::OpticalWavelengthWorld and the wave-tracing render-graph template). A positive
+    /// width l declares a Gaussian Schell-model field: the degree of coherence of two points a distance d apart across
+    /// the direction is exp(-d^2 / (2 l^2)), at the declared optical wavelength of 550 nm light. Its light connections
+    /// then average incoherently over directions spread about the sampled one by lambda / (2 pi l) radians per
+    /// transverse axis. Zero keeps each direction one coherent beam. The apparent disk (AngularRadiusRadians) already
+    /// adds its directions incoherently, so declare the width a delta light lacks, or the coherence its disk does not
+    /// model. See "Distant and environment emission" in docs/development/render-graph-authoring.md.
+    ludus::foundation::float32 CoherenceWidthMeters = 0;
     /// Allows automatic shadow-map assignment in raster graphs that support this light kind.
     /// The graph's shadow budget and selection rule still apply. Ray visibility is independent.
     bool ShouldCastRasterShadows = true;

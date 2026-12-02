@@ -242,7 +242,7 @@ flags, applies the rules below, and writes two attachments:
 | Attachment | Purpose |
 | --- | --- |
 | `ludus-crash-diagnostics.json` | Versioned manifest. User-submitted reports ([#2104](https://github.com/The-Ludus-Project/Ludus/issues/2104)) reuse its fields and limits. |
-| `__sentry-event` | The same fields as a MessagePack event. Sentry merges it into the minidump event as tags, `ludus_assertion` and `ludus_diagnostics` contexts, and breadcrumbs. |
+| `__sentry-event` | The same fields as a MessagePack event. Sentry merges it into the minidump event as tags, `ludus_assertion` and `ludus_diagnostics` contexts, and breadcrumbs. Once this attachment exists, Sentry ignores the Editor's `sentry` Crashpad annotation. The handler therefore copies that annotation's `release`, `environment` and string `tags` into the event. |
 
 Crashpad stores the attachments with the report. It uploads them, compressed, only
 under the same consent and destination as the minidump. If the handler cannot read

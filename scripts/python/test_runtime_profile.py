@@ -456,6 +456,16 @@ class Parsers(unittest.TestCase):
         self.assertEqual(metrics["scope=Tick/max_ns"], 44000.0)
         self.assertEqual(metrics["frames/interval_max_ns"], 50000.0)
 
+    def test_perfetto_excludes_synthesized_scope_duration(self):
+        trace = [
+            {"ts": 1, "tid": 1, "ph": "B", "name": "Open"},
+            {"ts": 2, "tid": 1, "ph": "i", "name": "FrameMark"},
+            {"ts": 3, "tid": 1, "ph": "E", "name": "Open", "args": {"incomplete": True}},
+        ]
+        metrics = runtime_profile.parse_perfetto_scopes(trace)
+        self.assertNotIn("scope=Open/count", metrics)
+        self.assertEqual(metrics["frames/count"], 1)
+
     def test_perfetto_requires_two_markers_for_an_interval(self):
         metrics = runtime_profile.parse_perfetto_scopes(trace_document(frame_count=1))
         self.assertEqual(metrics["frames/count"], 1.0)

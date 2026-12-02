@@ -92,34 +92,37 @@ const wl_surface_listener SURFACE_LISTENER =
 {
     .enter =
         [](void* data, wl_surface*, wl_output* handle) {
-            SurfaceScale* surface = static_cast<SurfaceScale*>(data);
+            SurfaceScale* surfaceOrNull = static_cast<SurfaceScale*>(data);
             Output* outputOrNull = FindOutput(handle);
-            if (outputOrNull != nullptr)
+            if (surfaceOrNull != nullptr && outputOrNull != nullptr)
             {
-                if (outputOrNull->Surfaces.TryAdd(surface) == false)
+                if (outputOrNull->Surfaces.TryAdd(surfaceOrNull) == false)
                 {
                     LUDUS_LOG_ERROR(LOG_PLATFORM, "Insufficient memory to track a Wayland output; recreate the window");
                     return;
                 }
-                surface->Publish();
+                surfaceOrNull->Publish();
             }
         },
     .leave =
         [](void* data, wl_surface*, wl_output* handle) {
-            SurfaceScale* surface = static_cast<SurfaceScale*>(data);
+            SurfaceScale* surfaceOrNull = static_cast<SurfaceScale*>(data);
             Output* outputOrNull = FindOutput(handle);
-            if (outputOrNull != nullptr)
+            if (surfaceOrNull != nullptr && outputOrNull != nullptr)
             {
-                ForgetSurface(*outputOrNull, surface);
-                surface->Publish();
+                ForgetSurface(*outputOrNull, surfaceOrNull);
+                surfaceOrNull->Publish();
             }
         },
 #if defined(WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION)
     .preferred_buffer_scale =
         [](void* data, wl_surface*, int32 scale) {
-            SurfaceScale* surface = static_cast<SurfaceScale*>(data);
-            surface->PreferredIntegerScale = scale;
-            surface->Publish();
+            SurfaceScale* surfaceOrNull = static_cast<SurfaceScale*>(data);
+            if (surfaceOrNull != nullptr)
+            {
+                surfaceOrNull->PreferredIntegerScale = scale;
+                surfaceOrNull->Publish();
+            }
         },
     .preferred_buffer_transform = [](void*, wl_surface*, uint32) {},
 #endif

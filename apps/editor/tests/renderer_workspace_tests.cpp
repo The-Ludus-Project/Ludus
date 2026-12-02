@@ -560,10 +560,14 @@ TEST_CASE("RG3 Renderer workspace maps CLI errors and matches CLI plans", "[edit
     REQUIRE(workspace.Validate() == true);
     REQUIRE(finished.wait(JOB_TIMEOUT_MILLISECONDS) == true);
     REQUIRE(workspace.GetLastResult().IsSuccessful == true);
-    const RenderGraphJobResult cli = RenderGraphJob::ParseOutput(
-        {},
-        RunCli(python, {QStringLiteral("dump"), QDir(package).filePath(ROOT_GRAPH), QStringLiteral("--root"), package}),
-        0);
+    const RenderGraphJobResult cli = RenderGraphJob::ParseOutput({},
+                                                                 RunCli(python,
+                                                                        {QStringLiteral("dump"),
+                                                                         QDir(package).filePath(ROOT_GRAPH),
+                                                                         QStringLiteral("--root"),
+                                                                         package,
+                                                                         QStringLiteral("--resource-uses")}),
+                                                                 0);
     REQUIRE(cli.IsSuccessful == true);
     CHECK(workspace.GetLastResult().Payload == cli.Payload);
     CHECK(QDir(QDir(project.path()).filePath(QStringLiteral("out/render-graph/drafts"))).isEmpty() == true);

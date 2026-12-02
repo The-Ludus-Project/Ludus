@@ -74,9 +74,9 @@ struct Fixture
             AreProvidersLive = AreProvidersLive && Modules[provider].IsLive;
         }
     }
-    static StartResult BeginStart(void* context) noexcept
+    static StartResult BeginStart(void* contextOrNull, uint64) noexcept
     {
-        FakeModule& module = *static_cast<FakeModule*>(context);
+        FakeModule& module = *static_cast<FakeModule*>(contextOrNull);
         Fixture& owner = *module.OwnerOrNull;
         owner.Record(module, 100);
         module.IsLive = true; // Even a Failed result acquired something to retire.
@@ -92,15 +92,15 @@ struct Fixture
         }
         return module.Start;
     }
-    static StartResult PollStart(void* context) noexcept
+    static StartResult PollStart(void* contextOrNull, uint64) noexcept
     {
-        FakeModule& module = *static_cast<FakeModule*>(context);
+        FakeModule& module = *static_cast<FakeModule*>(contextOrNull);
         module.OwnerOrNull->Record(module, 200);
         return module.StartPoll;
     }
-    static StopResult BeginStop(void* context) noexcept
+    static StopResult BeginStop(void* contextOrNull, uint64) noexcept
     {
-        FakeModule& module = *static_cast<FakeModule*>(context);
+        FakeModule& module = *static_cast<FakeModule*>(contextOrNull);
         module.OwnerOrNull->Record(module, 300);
         if (module.Stop.Status == StopStatus::Stopped)
         {
@@ -108,9 +108,9 @@ struct Fixture
         }
         return module.Stop;
     }
-    static StopResult PollStop(void* context) noexcept
+    static StopResult PollStop(void* contextOrNull, uint64) noexcept
     {
-        FakeModule& module = *static_cast<FakeModule*>(context);
+        FakeModule& module = *static_cast<FakeModule*>(contextOrNull);
         module.OwnerOrNull->Record(module, 400);
         if (module.StopPoll.Status == StopStatus::Stopped)
         {
@@ -346,6 +346,20 @@ TEST_CASE("Cancellation before work and during pending startup never starts a co
     CHECK(fixture.Lifecycle.GetOutcome() == Outcome::Cancelled);
 }
 
+TEST_CASE("An idle stop survives Begin and a retired stop leaves restart open", "[lifecycle]")
+{
+    Fixture fixture;
+    fixture.Lifecycle.RequestStop();
+    REQUIRE(fixture.Lifecycle.Begin() == BeginStatus::Started);
+    CHECK(fixture.Lifecycle.Advance(3) == State::Stopped);
+    CHECK(fixture.Lifecycle.GetOutcome() == Outcome::Cancelled);
+    CHECK(fixture.EventCount == 0);
+
+    fixture.Lifecycle.RequestStop();
+    REQUIRE(fixture.Lifecycle.Begin() == BeginStatus::Started);
+    CHECK(fixture.Lifecycle.Advance(3) == State::Ready);
+}
+
 TEST_CASE("A start success racing with cancellation is still retired", "[lifecycle]")
 {
     Fixture fixture;
@@ -353,6 +367,7 @@ TEST_CASE("A start success racing with cancellation is still retired", "[lifecyc
     REQUIRE(fixture.Lifecycle.Begin() == BeginStatus::Started);
     CHECK(fixture.Lifecycle.Advance(3) == State::Stopping);
     CHECK(fixture.Modules[1].IsLive);
+    CHECK(fixture.Records[1].State == NodeState::Starting);
     CHECK_FALSE(fixture.Modules[2].IsLive);
     CHECK(fixture.Lifecycle.Advance(3) == State::Stopped);
     CHECK(fixture.Events[2] == 301);
@@ -608,24 +623,24 @@ struct Diamond
             }
         }
     }
-    static StartResult BeginStart(void* context) noexcept
+    static StartResult BeginStart(void* contextOrNull, uint64) noexcept
     {
-        DiamondModule& module = *static_cast<DiamondModule*>(context);
+        DiamondModule& module = *static_cast<DiamondModule*>(contextOrNull);
         module.OwnerOrNull->CheckAvailability(module, false);
         ++module.StartCalls;
         module.IsLive = true; // Even a Failed result acquired something to retire.
         return module.BeginResult;
     }
-    static StartResult PollStart(void* context) noexcept
+    static StartResult PollStart(void* contextOrNull, uint64) noexcept
     {
-        DiamondModule& module = *static_cast<DiamondModule*>(context);
+        DiamondModule& module = *static_cast<DiamondModule*>(contextOrNull);
         module.OwnerOrNull->CheckAvailability(module, false);
         ++module.StartCalls;
         return module.PollResult;
     }
-    static StopResult BeginStop(void* context) noexcept
+    static StopResult BeginStop(void* contextOrNull, uint64) noexcept
     {
-        DiamondModule& module = *static_cast<DiamondModule*>(context);
+        DiamondModule& module = *static_cast<DiamondModule*>(contextOrNull);
         Diamond& owner = *module.OwnerOrNull;
         owner.CheckAvailability(module, true);
         ++module.BeginStopCalls;
@@ -636,9 +651,9 @@ struct Diamond
         // Every stop stays Pending once so providers must outlive a polled retirement.
         return { .Status = StopStatus::Pending };
     }
-    static StopResult PollStop(void* context) noexcept
+    static StopResult PollStop(void* contextOrNull, uint64) noexcept
     {
-        DiamondModule& module = *static_cast<DiamondModule*>(context);
+        DiamondModule& module = *static_cast<DiamondModule*>(contextOrNull);
         module.OwnerOrNull->CheckAvailability(module, true);
         ++module.PollStopCalls;
         module.IsLive = false;

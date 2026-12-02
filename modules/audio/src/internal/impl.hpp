@@ -99,10 +99,33 @@ struct AudioSystem::Impl final
         uint32 Losses = 0;
     };
     SpscRing<RenderStats, 4> RenderMetrics;
+    [[nodiscard]] bool InitializeDeviceRenderer(Impl& outRenderer) noexcept;
     [[nodiscard]] Status StartDevice() noexcept;
+    void FinishShutdown() noexcept;
+#if defined(LUDUS_BROWSER_AUDIO)
+    struct BrowserDevice;
+    struct BrowserPreparation;
+    BrowserDevice* BrowserOrNull = nullptr;
+    Status BrowserStatus = Status::Pending;
+    [[nodiscard]] Status StartBrowserDevice() noexcept;
+    [[nodiscard]] Status ResumeBrowserDevice() noexcept;
+    void ServiceBrowserDevice() noexcept;
+    void CloseBrowserDevice() noexcept;
+    [[nodiscard]] bool IsBrowserConsumerHeld() const noexcept;
+    [[nodiscard]] bool PublishBrowserCommands(std::span<const QueuedCommand> commands) noexcept;
+    [[nodiscard]] Status BeginBrowserPreparation(foundation::BorrowedView<const uint8> encoded,
+                                                 const ClipDescriptor* clipOrNull,
+                                                 const StreamDescriptor* streamOrNull) noexcept;
+    [[nodiscard]] Status GetBrowserPreparation(bool isStream) const noexcept;
+    [[nodiscard]] Status PollBrowserStream(StreamHandle& outStream) noexcept;
+    [[nodiscard]] Status PollBrowserClip(AudioSystem& inoutSystem, ClipHandle& outClip) noexcept;
+#endif
     void CloseDevice() noexcept;
     [[nodiscard]] Status StartWorker() noexcept;
     void CloseWorker() noexcept;
+    void RefillStreams(uint32& inoutStartingIndex) noexcept;
+    [[nodiscard]] uint32 FindAvailableStreamSlot() const noexcept;
+    [[nodiscard]] StreamHandle PublishPreparedStream(uint32 index, internal::StreamData& inoutData) noexcept;
     void CollectRender() noexcept;
     void PublishRender() noexcept;
     [[nodiscard]] uint32 FindStream(StreamHandle handle) const noexcept;
@@ -162,7 +185,13 @@ struct AudioSystem::Impl final
     /// when the batch does not fit.
     [[nodiscard]] bool PublishCommands(std::span<const QueuedCommand> commands) noexcept
     {
-        if (CommandRing.TryPublishBatch(commands) == false)
+#if defined(LUDUS_BROWSER_AUDIO)
+        const bool isPublished =
+            BrowserOrNull != nullptr ? PublishBrowserCommands(commands) : CommandRing.TryPublishBatch(commands);
+#else
+        const bool isPublished = CommandRing.TryPublishBatch(commands);
+#endif
+        if (isPublished == false)
         {
             return false;
         }
@@ -248,6 +277,9 @@ struct AudioSystem::Impl final
 
     [[nodiscard]] Status
     RenderFrames(std::span<float32> output, ChannelLayout layout, BufferLayout bufferLayout, uint32 frames) noexcept;
+
+    // Caller provides valid stereo storage and a preinitialized mixer.
+    void RenderPreparedFrames(float32* output, BufferLayout bufferLayout, uint32 frames) noexcept;
 
     void FillSnapshot(SystemSnapshot& out) const noexcept;
     void PublishSnapshot() noexcept;

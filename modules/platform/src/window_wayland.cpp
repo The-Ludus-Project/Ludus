@@ -15,6 +15,7 @@
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/base/pointer.hpp>
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 
@@ -143,6 +144,57 @@ static uint32_t gSeatName = 0; // registry global name of the selected seat
 static bool gSeatSelected = false;
 static wl_keyboard* gKeyboard = nullptr;
 
+namespace
+{
+struct WaylandSyncDeleter final
+{
+    LUDUS_INLINE void operator()(wl_callback* callback) const noexcept
+    {
+        wl_callback_destroy(callback);
+    }
+};
+
+struct RetiredWaylandSurface final
+{
+    UniquePtr<wl_surface> Surface;
+    UniquePtr<wl_callback, WaylandSyncDeleter> Sync;
+};
+
+// Destroy outstanding proxies before the shared display disconnects at exit.
+foundation::Array<RetiredWaylandSurface> gRetiredWaylandSurfaces;
+
+void ReleaseRetiredWaylandSurface(void*, wl_callback* callback, foundation::uint32) noexcept
+{
+    for (foundation::usize i = 0; i < gRetiredWaylandSurfaces.GetSize(); ++i)
+    {
+        if (gRetiredWaylandSurfaces[i].Sync.Get() == callback)
+        {
+            gRetiredWaylandSurfaces.RemoveAtSwap(i);
+            return;
+        }
+    }
+}
+
+void RetireWaylandSurface(UniquePtr<wl_surface> surface, wl_display* display) noexcept
+{
+    LUDUS_ASSERT(surface.Get() != nullptr && display != nullptr);
+    // Thanks to the Wayland authors for wl_display.sync ordering (wayland.xml).
+    // https://wayland.freedesktop.org/docs/html/apa.html#protocol-spec-wl_display-request-sync
+    // Once the xdg role is gone, drain its focus events before destroying the
+    // proxy. Libwayland 1.24 clears dead event arguments before unrefing them.
+    static constexpr wl_callback_listener LISTENER{ .done = ReleaseRetiredWaylandSurface };
+    RetiredWaylandSurface retirement;
+    retirement.Surface = foundation::Move(surface);
+    retirement.Sync.Reset(wl_display_sync(display));
+    if (retirement.Sync.Get() == nullptr || wl_callback_add_listener(retirement.Sync.Get(), &LISTENER, nullptr) != 0 ||
+        gRetiredWaylandSurfaces.TryAdd(foundation::Move(retirement)) == false)
+    {
+        // A terminal display or allocation failure still releases local ownership.
+        LUDUS_LOG_WARN(LOG_PLATFORM, "Unable to defer Wayland surface destruction");
+    }
+}
+} // namespace
+
 // Surface-to-window routing. The display is shared across windows, so dispatch
 // can deliver callbacks for any surface; we route strictly by the focused
 // surface and never by whichever window called HandleEvent.
@@ -221,6 +273,11 @@ WindowWayland::~WindowWayland() noexcept
     // Unregister surface routing before the surface is destroyed so a late
     // dispatch cannot route to freed window/sink state (K10).
     unregisterWindow(this);
+    wl_surface_set_user_data(mSurface.Get(), nullptr);
+    mScale.Reset();
+    mXdgToplevel.Reset();
+    mXdgSurface.Reset();
+    RetireWaylandSurface(foundation::Move(mSurface), gDisplay.Get());
 }
 
 WindowWayland* windowForSurface(wl_surface* surface) noexcept

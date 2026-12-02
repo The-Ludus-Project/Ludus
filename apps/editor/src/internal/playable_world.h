@@ -2,12 +2,37 @@
 
 #include <ludus/content/scene_cook/scene_cook.h>
 
+#include <QList>
+#include <QString>
 #include <QStringList>
 
 namespace ludus::editor
 {
 class WorldDocument;
 struct RenderScene;
+
+/// An entity component that the built-in Raster player leaves out of Play: preparation drops it, and the game shows
+/// the World without it. The World itself keeps it.
+struct RasterPlayOmission final
+{
+    /// The entity's key.
+    QString Entity;
+    /// The entity's display name; empty when it has none.
+    QString EntityName;
+    /// The component ID, such as `luminaire`.
+    QString Component;
+    /// The component's label in the World schema, such as **Luminaire**.
+    QString ComponentLabel;
+};
+
+/// Collect, in document order, the components of world that the built-in Raster player does not draw or use, such
+/// as a Luminaire's area light or a GI Probe Volume's baked indirect light. Preparation names the same components
+/// in its warnings. GUI or worker thread.
+[[nodiscard]] QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world);
+
+/// One or two sentences for Set Up Play and the Play notice: which components Engine Raster leaves out of worldName,
+/// at most a few by name and a count for the rest, and that the World keeps them. Empty when omissions is empty.
+[[nodiscard]] QString DescribeRasterPlayOmissions(const QString& worldName, const QList<RasterPlayOmission>& omissions);
 
 /// Prepare an applied built-in World on a worker with its own frozen document copy.
 /// Output is a compact UTF-8 manifest line followed by the exact, decoded LUSCN scene.

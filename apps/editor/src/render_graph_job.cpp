@@ -31,6 +31,18 @@ int32 RenderGraphJobResult::GetDiagnosticCount() const
     return static_cast<int32>(Diagnostics.size()) + (hasBatch == true ? 0 : 1);
 }
 
+bool RenderGraphJobResult::HasSourceSites() const
+{
+    for (const QJsonValueConstRef diagnostic : Diagnostics)
+    {
+        if (diagnostic.toObject().contains(QStringLiteral("sites")) == true)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 QJsonObject RenderGraphJobResult::GetDiagnostic(int32 row) const
 {
     if (row < 0 || row >= GetDiagnosticCount())
@@ -164,6 +176,12 @@ bool RenderGraphJob::Start(const ToolingPaths& tooling, const RenderGraphJobRequ
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.insert(QStringLiteral("PYTHONPATH"), package);
     environment.insert(QStringLiteral("PYTHONDONTWRITEBYTECODE"), QStringLiteral("1"));
+    if (request.Action == QStringLiteral("dump"))
+    {
+        // Older tooling ignores this capability request and still returns the ordinary plan.
+        environment.insert(QStringLiteral("LUDUS_EDITOR_RENDER_GRAPH_OUTPUT_LIMIT"), QString::number(MAX_OUTPUT_BYTES));
+        environment.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
+    }
     mProcessOrNull->setProcessEnvironment(environment);
     mProcessOrNull->setProcessChannelMode(QProcess::SeparateChannels);
     connect(mProcessOrNull, &QProcess::readyReadStandardOutput, this, [this]() {

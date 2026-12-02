@@ -319,7 +319,7 @@ constexpr usize ENVELOPE_VERSION_OFFSET = 4;
 constexpr usize ENVELOPE_BYTES = SESSION_CHECKPOINT_ENVELOPE_FIELDS * sizeof(uint32);
 constexpr usize RANDOM_SETUP_VERSION_OFFSET = ENVELOPE_BYTES + 24;
 constexpr usize RANDOM_CONTENT_IDENTITY_OFFSET = ENVELOPE_BYTES + 32;
-/// Ticks that cover a regrow after re-entering a room, whose harvested placements are due at once.
+/// Ticks that cover a full regrow after re-entering a room.
 constexpr usize REPLAY_TICKS = REGROW_DELAY_TICKS * 2;
 
 /// Harvest the first harvestable placement of the active world by moving the player onto it for one tick.
@@ -358,7 +358,8 @@ bool AreTombstonesEqual(std::span<const Tombstone> left, std::span<const Tombsto
     for (usize i = 0; i < left.size(); ++i)
     {
         if (left[i].Scope != right[i].Scope || left[i].RegrowOrdinal != right[i].RegrowOrdinal ||
-            left[i].Variant != right[i].Variant || left[i].IsHarvested != right[i].IsHarvested)
+            left[i].Variant != right[i].Variant || left[i].IsHarvested != right[i].IsHarvested ||
+            left[i].RemainingRegrowTicks != right[i].RemainingRegrowTicks)
         {
             return false;
         }
@@ -407,6 +408,31 @@ TEST_CASE("A session checkpoint replays harvest and regrow across a reload", "[w
     CHECK(WorldTestAccess::State(fresh.World(), index).IsHarvested == false);
 }
 
+TEST_CASE("A checkpoint preserves the unelapsed part of the active room's regrow timer",
+          "[world-demo][harvest][checkpoint]")
+{
+    Session session;
+    CheckpointBytes bytes{};
+    static_cast<void>(SaveHarvestedSession(session, bytes));
+    constexpr usize ELAPSED_TICKS = 17;
+    RunTicks(session.World(), ELAPSED_TICKS);
+    usize written = 0;
+    REQUIRE(session.TrySaveCheckpoint(bytes, written) == RandomCheckpointStatus::Success);
+    Session restored;
+    REQUIRE(restored.TryRestoreCheckpoint({bytes.data(), written}) == RandomCheckpointStatus::Success);
+    Load(restored, HarvestableRoom());
+    const usize index = FirstHarvestable(restored.World());
+    const PlacementState& shrub = restored.World().GetPlacementStates()[index];
+    constexpr usize REMAINING_TICKS = static_cast<usize>(REGROW_DELAY_TICKS) - ELAPSED_TICKS;
+    REQUIRE(shrub.RegrowAtTick == REMAINING_TICKS);
+    RunTicks(restored.World(), REMAINING_TICKS - 1);
+    REQUIRE(shrub.IsHarvested == true);
+    REQUIRE(shrub.RegrowOrdinal == 1);
+    RunTicks(restored.World(), 1);
+    CHECK(shrub.IsHarvested == false);
+    CHECK(shrub.RegrowOrdinal == 2);
+}
+
 TEST_CASE("Restoring an incompatible or corrupt session checkpoint changes nothing",
           "[world-demo][harvest][checkpoint]")
 {
@@ -432,7 +458,9 @@ TEST_CASE("Restoring an incompatible or corrupt session checkpoint changes nothi
         return patched;
     };
     requireRejected(patch(0, 0), written, RandomCheckpointStatus::Malformed);
-    requireRejected(patch(ENVELOPE_VERSION_OFFSET, 2), written, RandomCheckpointStatus::UnsupportedFormat);
+    requireRejected(patch(ENVELOPE_VERSION_OFFSET, SESSION_CHECKPOINT_VERSION + 1),
+                    written,
+                    RandomCheckpointStatus::UnsupportedFormat);
     requireRejected(bytes, written - 1, RandomCheckpointStatus::Malformed);
     requireRejected(patch(RANDOM_SETUP_VERSION_OFFSET, 2), written, RandomCheckpointStatus::UnsupportedContract);
     requireRejected(
@@ -445,7 +473,7 @@ TEST_CASE("Restoring an incompatible or corrupt session checkpoint changes nothi
     requireRejected(patch(firstOverride, static_cast<uint8>(bytes[firstOverride] ^ 1u)),
                     written,
                     RandomCheckpointStatus::OwnerMismatch);
-    requireRejected(patch(firstOverride + sizeof(uint64) + sizeof(uint8), 2),
+    requireRejected(patch(firstOverride + sizeof(uint64) + sizeof(uint8), 61),
                     written,
                     RandomCheckpointStatus::InvalidRecord);
     // The unmodified checkpoint is still accepted afterwards.
@@ -484,4 +512,205 @@ TEST_CASE("Prepare rejects a tombstone the room cannot draw", "[world-demo][harv
         CHECK(rejected.Prepare(level, MAX_WORLD_ENTITIES, {}, {&tombstone, 1}) == Status::InvalidConfiguration);
         CHECK(rejected.GetPlacements().empty() == true);
     }
+}
+
+namespace
+{
+std::string MakeWeightedRoom(std::string_view roundWeight, std::string_view tallWeight)
+{
+    return Edit(Edit(HarvestableRoom(),
+                     {"\"exclusion_radius\": 60,",
+                      std::string("\"exclusion_radius\": 60, \"regrow_weight\": ") + std::string(roundWeight) + ","}),
+                {"\"exclusion_radius\": 80,",
+                 std::string("\"exclusion_radius\": 80, \"regrow_weight\": ") + std::string(tallWeight) + ","});
+}
+
+void FinishLoad(Session& inoutSession)
+{
+    while (inoutSession.GetLoadStage() != LoadStage::Ready)
+    {
+        REQUIRE(inoutSession.PollLoad() == Status::Success);
+    }
+}
+} // namespace
+
+TEST_CASE("Weighted regrowth checks authored integers before publishing a level", "[world-demo][harvest][weighted]")
+{
+    Level level = Read(HarvestableRoom());
+    const uint32 defaultWeight = level.Scatter.Layers[0].Variants[0].RegrowWeight;
+    CHECK(defaultWeight == 1);
+    for (const std::string_view invalid : {"-1", "0.5", "4294967296", "\"2\""})
+    {
+        CHECK(ReadLevel(MakeWeightedRoom(invalid, "1"), level).Error == LevelError::InvalidValue);
+        CHECK(level.Scatter.Layers[0].Variants[0].HasRegrowWeight == false);
+    }
+    CHECK(ReadLevel(MakeWeightedRoom("0", "0"), level).Error == LevelError::InvalidValue);
+    CHECK(ReadLevel(MakeWeightedRoom("4294967295", "1"), level).Error == LevelError::InvalidValue);
+    REQUIRE(ReadLevel(MakeWeightedRoom("4294967295", "0"), level).Error == LevelError::None);
+    CHECK(level.Scatter.Layers[0].Variants[0].RegrowWeight == std::numeric_limits<uint32>::max());
+}
+
+TEST_CASE("Weighted regrow v1 follows the placement's committed ordinal", "[world-demo][harvest][weighted]")
+{
+    STATIC_REQUIRE(WEIGHTED_REGROW_POLICY_VERSION == 1);
+    constexpr uint64 KNOWN_SCOPE = 0x00010101fffbfffdULL;
+    constexpr usize EVENT_COUNT = 4;
+    // Independently derived from Philox v1 lane 1, seed DEFAULT_WORLD_SEED + 1: tickets 1, 0, 0, 3.
+    constexpr StaticArray<uint8, EVENT_COUNT> EXPECTED_VARIANTS{{0, 0, 0, 1}};
+    constexpr WorldSeed SEED{ .Value = DEFAULT_WORLD_SEED + 1 };
+    GameWorld world = Build(MakeWeightedRoom("2", "5"), SEED);
+    const GameWorld uniform = Build(HarvestableRoom(), SEED);
+    CHECK(world.GetPlacementDigest() == uniform.GetPlacementDigest());
+    CHECK(world.GetReplayHash() != uniform.GetReplayHash());
+    usize index = 0;
+    const std::span<const Placement> placements = world.GetPlacements();
+    while (index < placements.size() && placements[index].Scope != KNOWN_SCOPE)
+    {
+        ++index;
+    }
+    REQUIRE(index < placements.size());
+    usize event = 0;
+    for (const uint8 expected : EXPECTED_VARIANTS)
+    {
+        WorldTestAccess::ForceHarvested(world, index, world.GetTick() + 1);
+        REQUIRE(world.RunTick({}) == Status::Success);
+        ++event;
+        const PlacementState& state = WorldTestAccess::State(world, index);
+        CHECK(state.IsHarvested == false);
+        CHECK(state.Variant == expected);
+        CHECK(state.RegrowOrdinal == event + 1);
+    }
+}
+
+TEST_CASE("Weighted checkpoint rollback replays the same stable ID and next ordinal",
+          "[world-demo][harvest][checkpoint][weighted]")
+{
+    constexpr std::string_view EXPECTED_ID = "shrub-tall";
+    const std::string room = MakeWeightedRoom("0", "5");
+    Session control;
+    Load(control, room);
+    const usize index = HarvestFirst(control);
+    RunTicks(control.World(), REGROW_DELAY_TICKS - 1);
+    CheckpointBytes saved{};
+    usize savedSize = 0;
+    REQUIRE(control.TrySaveCheckpoint(saved, savedSize) == RandomCheckpointStatus::Success);
+    CHECK(saved[ENVELOPE_VERSION_OFFSET] == SESSION_CHECKPOINT_VERSION);
+
+    Session replay;
+    REQUIRE(replay.TryRestoreCheckpoint({saved.GetData(), savedSize}) == RandomCheckpointStatus::Success);
+    Load(replay, room);
+    Load(control, room);
+    const PlacementState before = WorldTestAccess::State(replay.World(), index);
+    REQUIRE(replay.World().RunTick({ .Axis = {std::numeric_limits<float32>::quiet_NaN(), 0} }) != Status::Success);
+    CHECK(WorldTestAccess::State(replay.World(), index) == before);
+
+    REQUIRE(replay.TryRestoreCheckpoint({saved.GetData(), savedSize}) == RandomCheckpointStatus::Success);
+    Load(replay, room);
+    RunTicks(control.World(), 1);
+    RunTicks(replay.World(), 1);
+    CHECK(replay.World().GetReplayHash() == control.World().GetReplayHash());
+
+    const PlacementState regrown = WorldTestAccess::State(replay.World(), index);
+    CHECK(regrown.IsHarvested == false);
+    CHECK(regrown.Variant == 1);
+    CHECK(regrown.RegrowOrdinal == 2);
+    CheckpointBytes actual{};
+    CheckpointBytes expected{};
+    usize actualSize = 0;
+    usize expectedSize = 0;
+    REQUIRE(replay.TrySaveCheckpoint(actual, actualSize) == RandomCheckpointStatus::Success);
+    REQUIRE(control.TrySaveCheckpoint(expected, expectedSize) == RandomCheckpointStatus::Success);
+    CHECK(actualSize == expectedSize);
+    CHECK(actual == expected);
+    const Tombstone& tombstone = replay.GetTombstones()[0];
+    CHECK(tombstone.RegrowContentIdentity != 0);
+    CHECK(tombstone.Variant == 0); // The legacy index field is cleared for weighted records.
+    for (usize character = 0; character < EXPECTED_ID.size(); ++character)
+    {
+        CHECK(tombstone.WeightedVariant[character] == static_cast<uint8>(EXPECTED_ID[character]));
+    }
+
+    const usize firstOverride = actualSize - replay.GetTombstones().size() * SESSION_WEIGHTED_OVERRIDE_BYTES;
+    CheckpointBytes malformed = actual;
+    malformed[firstOverride + sizeof(uint64)] = 1;
+    const uint64 hash = replay.World().GetReplayHash();
+    CHECK(replay.TryRestoreCheckpoint({malformed.GetData(), actualSize}) == RandomCheckpointStatus::InvalidRecord);
+    CHECK(replay.World().GetReplayHash() == hash);
+    // Reload the committed choice from the encoded checkpoint.
+    REQUIRE(replay.TryRestoreCheckpoint({actual.GetData(), actualSize}) == RandomCheckpointStatus::Success);
+    Load(replay, room);
+    CHECK(WorldTestAccess::State(replay.World(), index) == regrown);
+}
+
+TEST_CASE("A weighted room replacement uses the newest committed state or preserves its active room",
+          "[world-demo][harvest][weighted]")
+{
+    const std::string room = MakeWeightedRoom("0", "5");
+    Session session;
+    Load(session, room);
+    const usize index = HarvestFirst(session);
+    REQUIRE(session.RequestLoad(MakeWeightedRoom("1", "4")).Error == LevelError::None);
+    FinishLoad(session);
+    const uint64 previous = session.World().GetReplayHash();
+    REQUIRE(session.Activate() == false);
+    CHECK(session.GetLoadStage() == LoadStage::Failed);
+    CHECK(session.World().GetReplayHash() == previous);
+
+    REQUIRE(session.RequestLoad(room).Error == LevelError::None);
+    FinishLoad(session);
+    RunTicks(session.World(), REGROW_DELAY_TICKS);
+    const PlacementState expected = WorldTestAccess::State(session.World(), index);
+    REQUIRE(expected.RegrowOrdinal == 2);
+    REQUIRE(session.Activate());
+    CHECK(WorldTestAccess::State(session.World(), index) == expected);
+
+    CheckpointBytes saved{};
+    usize savedSize = 0;
+    REQUIRE(session.TrySaveCheckpoint(saved, savedSize) == RandomCheckpointStatus::Success);
+    Session replay;
+    REQUIRE(replay.TryRestoreCheckpoint({saved.GetData(), savedSize}) == RandomCheckpointStatus::Success);
+    Load(replay, BuiltinLevel("second-room"));
+    const uint64 previousRoom = replay.World().GetReplayHash();
+    REQUIRE(replay.RequestLoad(MakeWeightedRoom("1", "4")).Error == LevelError::None);
+    CHECK(replay.PollLoad() == Status::InvalidConfiguration);
+    CHECK(replay.World().GetReplayHash() == previousRoom);
+    Load(replay, room);
+    CHECK(WorldTestAccess::State(replay.World(), index) == expected);
+}
+
+TEST_CASE("Flow rejects an incompatible weighted room before retiring the active world",
+          "[world-demo][harvest][weighted]")
+{
+    const std::string room = MakeWeightedRoom("0", "5");
+    Session session;
+    uint64 token = 0;
+    REQUIRE(session.RequestFlow({ .Kind = FlowRequestKind::ServicesReady }, token) == Status::Success);
+    REQUIRE(session.ProcessFlowBoundary() == Status::Success);
+    session.SetProvidedLevel(room);
+    const FlowRequest load
+    {
+        .Kind = FlowRequestKind::Load,
+        .Level = { .Source = LevelSource::Provided },
+    };
+    REQUIRE(session.RequestFlow(load, token) == Status::Success);
+    REQUIRE(session.ProcessFlowBoundary() == Status::Success);
+    FinishLoad(session);
+    REQUIRE(session.ProcessFlowBoundary() == Status::Success);
+    REQUIRE(session.GetFlowState() == FlowState::Playing);
+    static_cast<void>(HarvestFirst(session));
+    const uint64 previous = session.World().GetReplayHash();
+
+    const std::string incompatible = MakeWeightedRoom("1", "4");
+    session.SetProvidedLevel(incompatible);
+    REQUIRE(session.RequestFlow(load, token) == Status::Success);
+    REQUIRE(session.ProcessFlowBoundary() == Status::Success);
+    FinishLoad(session);
+    REQUIRE(session.ProcessFlowBoundary() == Status::Success);
+    CHECK(session.GetFlowState() == FlowState::Preparing);
+    CHECK(session.GetLoadStage() == LoadStage::Failed);
+    CHECK(session.World().GetReplayHash() == previous);
+    REQUIRE(session.ProcessFlowBoundary() == Status::Success);
+    CHECK(session.GetFlow().GetLastChange().Cause == FlowRequestKind::CandidateFailed);
+    CHECK(session.GetFlowState() == FlowState::Playing);
+    CHECK(session.World().GetReplayHash() == previous);
 }

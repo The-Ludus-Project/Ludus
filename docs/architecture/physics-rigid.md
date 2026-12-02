@@ -2,7 +2,8 @@
 
 `Ludus::PhysicsRigid` (`modules/physics/rigid/`) holds the first six slices
 of physics gate P2 in the [physics systems architecture](physics-systems.md#delivery-gates),
-tracked as P2.1 to P2.6. A rigid world owns exactly one
+tracked as P2.1 to P2.6; P2.7 adds the Wasm consumer, the Box3D comparison and
+the [usage guide](../wiki/guides/rigid-bodies.md). A rigid world owns exactly one
 [collision world](physics-collision.md#geometry-store-and-collision-world) and
 adds static, kinematic and dynamic bodies to it. Bodies have mass frames, a
 fixed tick with substeps, ordered force, impulse and kinematic-target commands,
@@ -19,8 +20,9 @@ slice.
 The module depends on FoundationBase, FoundationContainers, FoundationIdentity,
 FoundationMath and PhysicsCollision. It contains no third-party physics code,
 and the installed SDK exports it as a component. Its sources build for native
-and Emscripten targets like PhysicsCollision; the Wasm SDK consumer and the
-comparison scenes belong to P2.7.
+and Emscripten targets like PhysicsCollision, and installed SDK consumers step
+it headlessly on both (see [native and browser replay](#native-and-browser-replay)).
+An optional test-only target [compares it with Box3D](#comparison-with-box3d).
 
 Public headers:
 
@@ -41,45 +43,11 @@ explains the model, its limits and how to use it.
 
 ## Stepping a world headlessly
 
-```cpp
-#include <ludus/physics/collision/geometry_store.h>
-#include <ludus/physics/rigid/rigid_world.h>
-
-using namespace ludus::physics;
-
-collision::GeometryStore store;
-collision::ShapeHandle sphere;
-store.TryInitialize({ .MaxShapes = 16 });
-store.TryAddPrimitive(collision::MakeSphereShape(0.5), sphere);
-
-rigid::RigidWorld world;
-world.TryInitialize(store, { .MaxBodies = 64, .MaxColliders = 64, .MaxPendingCommands = 256 });
-
-const rigid::BodyColliderDescription collider{ .Shape = sphere };
-rigid::BodyHandle ball;
-world.TryCreateBody(
-    {
-        .Pose = { .PositionWorld = {0.0, 10.0, 0.0} },
-        .Colliders = BorrowedView<const rigid::BodyColliderDescription>(&collider, 1),
-    },
-    ball);
-
-world.TryEnqueueImpulse({ .Key = { .TargetTick = world.GetNextTick() },
-                          .Body = ball,
-                          .LinearImpulseInFrame = {10.0, 0.0, 0.0} });
-StaticArray<rigid::BodyState, 64> states{};
-const BorrowedView<rigid::BodyState> stateBuffer(states.GetData(), states.GetSize());
-for (uint32 tick = 0; tick < 60; ++tick)
-{
-    const rigid::StepResult step = world.Step();
-    // step.Result is Success, or why the tick did not advance; see "Phases and failures".
-    rigid::BodyExportResult exported;
-    world.TryExportBodyStates(stateBuffer, exported);
-}
-```
-
-Every call above returns a status; check it. The installed SDK consumer,
-`tests/sdk_consumer/rigid.cpp`, runs this loop against the installed SDK.
+The task guide [Simulate rigid bodies](../wiki/guides/rigid-bodies.md) is the
+canonical usage walkthrough: linking the installed SDK natively and for Wasm,
+creating a world and bodies, stepping and reading state, when a command takes
+effect, handling a failed step, checkpoints, and the installed samples. This
+page holds the contracts and evidence behind it.
 
 ## Mass properties
 
@@ -801,6 +769,119 @@ reports 1,402 candidates, 701 tested pairs and 2,801 points in one detection,
 within the admitted pair and point limits; with 16 pairs admitted it fails with
 `ContactTable::Pairs`, the required count and an unchanged state hash.
 
+## Native and browser replay
+
+`tests/sdk_consumer/rigid_replay.cpp` is one authored scene with a recorded
+input sequence: a floor, an exactly aligned stack of three 1 m cubes, a ball
+dropped from 2 m with restitution 0.5, and a sphere falling from 20 m that
+takes a 10 N s sideways impulse at tick 0. The stack's top cube takes a
+300 N s push at tick 100. The native SDK consumer and the Wasm consumer
+(`tests/sdk_consumer/rigid_web`) both run it, and each run checks it against
+independent answers:
+
+- The ball's first contact is within two ticks of the free-flight time.
+- The ball's rebound apex is below `e` times the drop.
+- The stack is at rest by tick 90, under 1 cm/s and within 5 mm of its
+  resting heights.
+- The impulse appears first in the state exported after its target tick's
+  step, for targets 0 and 5, at `J / m`, with gravity's `-g t` unchanged to
+  1e-9.
+- A world admitting one contact pair rejects the stack's three with
+  `ContactTable::Pairs`.
+
+Each run prints `rigid-replay` lines: samples every 15 ticks, the impulse
+timing, the rejection and a summary with the state hash and the stepping cost.
+`scripts/python/rigid_replay_compare.py` pairs two runs' samples tick by tick
+and reports unavailable samples:
+
+| Bodies | Tolerance | Native (Debug) against Wasm, macOS arm64 |
+| --- | --- | --- |
+| Free flight and bouncing: ball, high sphere | 1e-9 m, 1e-9 m/s | Bitwise equal |
+| Resting in contact: the stack | 5 mm, 5 cm/s (the settling evidence) | 1.2 mm and 2.5 cm/s at most |
+
+The stack is compared as settling evidence because it starts exactly aligned.
+Its corner depths tie, and a rounding-level difference (native arm64 contracts
+multiply-adds, Wasm does not) changes the order its contact points are solved
+in. The runs differ by 1e-18 m at tick 15 and 1e-6 m at tick 30. Both still
+settle within the declared bounds. Issue #2687 tracks making that order
+independent of rounding, after which this tolerance should tighten.
+
+| Run | Build | Size | Stepping cost per tick |
+| --- | --- | --- | --- |
+| Chrome 156 on macOS arm64 | `-O2`, `-sENVIRONMENT=web` | 449,137 B `.wasm`, 68,770 B `.js` | 51 us |
+| Node 22.16 | `-O2`, `-sASSERTIONS=1`, as in CI | 453,857 B `.wasm`, 84,148 B `.js` | 244 us |
+| Native, macOS arm64 | Debug SDK | | 302 us |
+
+The runnable example of the [usage guide](../wiki/guides/rigid-bodies.md#check-a-prediction-with-the-runnable-example)
+runs in the same consumers. It checks two falling spheres against expected
+samples that `scripts/python/generate_rigid_example.py` computes in closed form
+from the frozen fixture `tests/sdk_consumer/rigid_example.json`, and the
+`ludus_rigid_example_expected_samples` test keeps that table current. Its
+native, Node and Chrome samples are byte-identical. Two controls show what a
+mismatch looks like: a mismatched fixture version, and spheres released one
+tick late.
+
+The sizes cover the rigid corpus, the analytic fixtures and the replay scene
+together. Chrome and Node produce the same state hash. The batch's browser job
+builds the Wasm consumer from the installed web SDK and runs it in Node.
+
+## Comparison with Box3D
+
+`tests/physics_comparison` is an optional, test-only project. It builds
+against an installed SDK and fetches Box3D at commit
+`336263320469e5e9febfe18697ab562488f7e97a`, the P0 probe's pin. It is serial,
+scalar and single precision. It is never installed and nothing depends on it.
+It describes each scene once in Ludus units and converts gravity, tick,
+substeps, contact stiffness, damping, push-out speed, restitution threshold,
+friction, restitution and density to both engines. It compares the converted
+settings before any parity statement. Both engines mix friction by geometric
+mean and restitution by maximum. The analytic answer stays the oracle;
+agreement with Box3D is behavioral evidence.
+
+```bash
+cmake -S tests/physics_comparison -B out/build/physics-comparison -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<installed SDK>
+cmake --build out/build/physics-comparison
+out/build/physics-comparison/ludus_physics_comparison [--samples]
+```
+
+Set `FETCHCONTENT_SOURCE_DIR_BOX3D` to a checkout of the pinned commit to
+build offline. Measured on macOS arm64, Release:
+
+- **Drop and rebound:** a 0.25 m ball from a 2 m center height, `e = 0.5`. The
+  report splits the shared tick axis into pre-contact, impact and recovery
+  windows, with paired samples and residuals for the impact window, or every
+  window with `--samples`.
+  - Both engines touch down at tick 36.
+  - The apexes are 0.414 m (Ludus) and 0.418 m (Box3D), against an analytic
+    0.4375 m without discrete sinking.
+  - Pre-contact residuals are 1.3e-6 m and 7.2e-6 m/s, Box3D's float32.
+  - The largest residual is the second impact in recovery: 2.0 m/s at tick
+    89, where the two engines' second bounce lands a tick apart.
+  - Ludus's free flight matches `v = -g t` to 1.2e-14.
+- **Controls:**
+  - A matched trace (Box3D against itself) has no residual.
+  - A Box3D trace generated from a drop 5 cm higher, which moves its own impact
+    one tick later, is located at the impact tick 36. The impact window's
+    residual is 9.0 m/s against a full-run RMS of 1.0 m/s.
+- **Inclined rest** (the P2.5 friction fixture, `mu = 0.6`, threshold
+  30.96 degrees), with thresholds declared before the run (rest under 5 mm and
+  1 cm/s over one second; slide at least half the analytic displacement):
+  - At 25.96 degrees, both engines rest. Ludus moves 1.4e-6 m and Box3D 0.
+  - At 35.96 degrees, both slide: 0.753 m and 0.785 m against an analytic
+    lower bound of 0.498 m from rest.
+  - A control run with Box3D's friction at 0.3 reports `parity=withheld
+    unmatched=friction`.
+
+**Batch CI decision.** Fetching and configuring took 10 s, building Box3D and
+the comparison 28 s with eight jobs, and the run under a second, on top of an
+installed SDK. The cost is small, but the comparison gates nothing beyond the
+analytic checks the SDK consumers already run in every batch, and it would add
+a third-party network fetch to each batch. It therefore does not run in batch
+CI. Run it, and record its output in the pull request, when
+`RIGID_SOLVER_REVISION` changes or a workload qualification (P5) needs
+behavioral evidence.
+
 ## Precision and units
 
 Units are meters, seconds, kilograms and radians; Y is up. Body COM positions,
@@ -966,6 +1047,8 @@ fails prints `KNOWN:<check>:#<issue>` without failing the consumer, and
 | Oblique frictional impact (Bender et al. 2012) | Kinetic energy computed from the mass frame and exported state | No gain beyond 1e-3 | Energy falls 91%, 91% and 78% in the centered, oblique and spinning cases; the centered frictionless rebound is exactly `e v`; an overlapping start gains 0.085 J from push-out |
 | Yaw torque on two pads (Ding and Schroeder 2020) | Static yaw limit `mu W r` from the pad geometry | 1e-4 rad held, 1% moment, 1e-3 W net force | Held to 1e-5 rad at 80% of the limit with friction's moment exact; turns at 130%; the same yawed 23 degrees |
 | Normal and friction coupling (Kaufman et al. 2008) | Two-pad statics of an off-center push, with friction's depth in the lever | 1% per pad; 1 mm hold | Loads within 0.002%, the friction force equals and opposes the push, the same yawed 23 degrees; frictionless and centered controls agree |
+| Transient angular contact (Snyder et al. 1993) | A capsule spinning a fifth of a turn per tick past a post that both endpoint poses clear: first contact from the axis-to-center distance | Stop within the analytic bracket to 1e-9 of the tick; kept gap 0.1% | Conservative advancement (static route) hits at 0.38988 of the tick, inside 0.38899-0.39031, keeping 5.4 mm; the discrete control turns through the post; a post beyond the tip is a miss; a one-pass budget stops at 0.275; `AgainstMoving` is refused as unsupported |
+| Contact on a search boundary (Chen et al. 2024) | The analytic contact placed on the boundary between the second and third substeps, and 1e-3 of the tick before and after it | Same hit, bracketed to 1e-9; never a miss | All three hit the post inside their brackets; a two-pass budget stops before contact rather than missing; a post 15 mm beyond the tip is a miss |
 
 The command and world suites cover every applicable failure row, and
 `ludus_physics_rigid_allocation_tests` covers allocation injection and the
@@ -1018,6 +1101,13 @@ direction of angular momentum is kept; the scene above records it.
   chapter 2. Ludus advances along the integrator's own substep motion with a
   bound of `|v| + |w| R` and stops at the last time proven clear when the pass
   budget runs out.
+- Contact found over a time interval rather than at samples: John M. Snyder,
+  Adam R. Woodbury, Kurt Fleischer, Bena Currin and Alan H. Barr,
+  [Interval Methods for Multi-Point Collisions Between Time-Dependent Curved Surfaces](https://www.microsoft.com/en-us/research/wp-content/uploads/2017/01/p321-snyder.pdf),
+  SIGGRAPH '93, pages 321-334; first contact checked against interval
+  boundaries: Xuwen Chen et al.,
+  [A Time-Dependent Inclusion-Based Method for Continuous Collision Detection between Parametric Surfaces](https://xw-c.github.io/publications/siga24TDIF.pdf),
+  SIGGRAPH Asia 2024. Both inform the installed-SDK angular fixtures.
 - Earliest contact across all candidates along the in-between motion: Stéphane
   Redon, Abderrahmane Kheddar and Sabine Coquillart,
   [Fast Continuous Collision Detection between Rigid Bodies](https://doi.org/10.1111/1467-8659.t01-1-00587),
@@ -1026,6 +1116,17 @@ direction of angular momentum is kept; the scene above records it.
   Christophe Hery, Andrew Kensler, Max Liani and Ryusuke Villemin,
   [Building an Orthonormal Basis, Revisited](https://jcgt.org/published/0006/01/01/),
   *Journal of Computer Graphics Techniques* 6(1), 2017.
+- The comparison engine: Erin Catto and the Box3D contributors,
+  [Box3D](https://github.com/erincatto/box3d), MIT license. The drop report's
+  overview with paired detail follows Ben Shneiderman,
+  [The Eyes Have It](https://www.cs.umd.edu/~ben/papers/Shneiderman1996eyes.pdf),
+  IEEE Symposium on Visual Languages, 1996, and the windowed residuals of
+  Louis et al.,
+  [Visual Exploration and Analysis of Simulation and Testing Data in Motor Engineering](https://demo.pro2future.at/img/veedaz.pdf),
+  figures 5-8. The incline comparison's declared intended use follows Robert
+  G. Sargent,
+  [Verification and Validation of Simulation Models](https://ics-websites.science.uu.nl/docs/vakken/msosi/VerificationValidationSargent.pdf),
+  sections 1-2.
 - Simplifying a failing input under a repeatable check: Andreas Zeller and
   Ralf Hildebrandt,
   [Simplifying and Isolating Failure-Inducing Input](https://www.cs.purdue.edu/homes/xyzhang/fall07/Papers/delta-debugging.pdf),

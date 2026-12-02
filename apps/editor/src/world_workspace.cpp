@@ -1,5 +1,8 @@
 #include "internal/world_workspace.h"
 
+#include "internal/document_save.h"
+#include "internal/world_parent_conflict.h"
+
 #include "design_tokens.h"
 #include "internal/builtin_world.h"
 #include "internal/import_report.h"
@@ -15,6 +18,7 @@
 #include "internal/world_earth_time_zone.h"
 #include "internal/world_entity_search.h"
 #include "internal/world_probe_volume.h"
+#include "internal/world_property_editor.h"
 
 #include "internal/controller.h"
 #include "internal/edit_history.h"
@@ -24,6 +28,7 @@
 #include "internal/level_workspace.h"
 #include "internal/material_inspection.h"
 #include "internal/render_panel.h"
+#include "internal/render_preview.h"
 #include "internal/state_view.h"
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_climate.h"
@@ -713,8 +718,9 @@ void ShowCompactNumber(QLineEdit& inoutField, const QJsonValue& value, const QSt
 /// Whether field still shows value as the inspector put it there, so Apply keeps the stored number exactly.
 bool IsShownUnchanged(const QLineEdit& field, const QJsonValue& value)
 {
-    return field.text() == Display(value) ||
-           (IsCompactNumberField(field) == true && field.text() == DisplayCompact(value));
+    // A user can deliberately type the rounded display text as a new exact value.
+    return field.text() == Display(value) || (IsCompactNumberField(field) == true && field.isModified() == false &&
+                                              field.text() == DisplayCompact(value));
 }
 /// Editor preference holding the Play mode; project data never records it.
 [[nodiscard]] LUDUS_INLINE QString GetPlayModeKey()
@@ -888,14 +894,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     PlayButton_ = compact(new QPushButton(QStringLiteral("Play saved World"), this));
     PlayButton_->setObjectName(QStringLiteral("worldPlay"));
     files->addWidget(PlayButton_);
-    connect(PlayButton_, &QPushButton::clicked, this, [this]() {
-        // The launcher decides whether the viewport stays alive as the game's window.
-        if (Save() && Dirty() == false && SceneBusy() == false)
-        {
-            hidePlayUnavailable();
-            Q_EMIT PlayRequested(GetPlayMode());
-        }
-    });
+    connect(PlayButton_, &QPushButton::clicked, this, [this]() { requestPlayAfterSave(GetPlayMode()); });
     mPlayModeBox = new QComboBox(this);
     mPlayModeBox->setObjectName(QStringLiteral("worldPlayMode"));
     mPlayModeBox->setAccessibleName(QStringLiteral("Play mode"));
@@ -925,11 +924,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mPlayElsewhereButton->hide();
     playNotice->addWidget(mPlayElsewhereButton);
     connect(mPlayElsewhereButton, &QPushButton::clicked, this, [this]() {
-        if (Save() && Dirty() == false && SceneBusy() == false)
-        {
-            hidePlayUnavailable();
-            Q_EMIT PlayRequested(PlayMode::SeparateWindow);
-        }
+        requestPlayAfterSave(PlayMode::SeparateWindow);
     });
     mImportReportToggleOrNull = new QToolButton(this);
     mImportReportToggleOrNull->setObjectName(QStringLiteral("worldImportReportToggle"));
@@ -1535,6 +1530,7 @@ void WorldWorkspace::SetProject(const QString& root, foundation::uint64 epoch)
     Importing_ = false;
     SavePending_ = false;
     SaveValidated_ = false;
+    mPlaySaveGeneration = 0;
     mConversionSource.clear();
     mShouldDiscardOnConversion = false;
     clearOpenFailure();
@@ -1654,6 +1650,11 @@ void WorldWorkspace::FocusOpenProblem()
 
 bool WorldWorkspace::Open(const QString& path)
 {
+    return openWorld(path, false);
+}
+
+bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
+{
     if (isSceneWorkerActive() == true)
     {
         return reportOpenFailure(path,
@@ -1772,7 +1773,8 @@ bool WorldWorkspace::Open(const QString& path)
     {
         return reportOpenFailure(path, { .Reason = error });
     }
-    const WorldCloseDecision decision = requestCloseDecision();
+    const WorldCloseDecision decision =
+        hasConfirmedDiscard == true ? WorldCloseDecision::Discard : requestCloseDecision();
     if (decision == WorldCloseDecision::Cancel)
     {
         return false;
@@ -2158,7 +2160,7 @@ void WorldWorkspace::placementValidationFinished(PlacementValidationResult resul
         Scene_->GetPlacementValidation() == PlacementValidation::Ready)
     {
         SavePending_ = false;
-        (void)Save();
+        completePlayAfterSave(Save());
     }
 }
 void WorldWorkspace::SceneCompleted(bool accepted)
@@ -2217,7 +2219,7 @@ void WorldWorkspace::SceneCompleted(bool accepted)
         if (SavePending_)
         {
             SavePending_ = false;
-            (void)Save();
+            completePlayAfterSave(Save());
         }
         return;
     }
@@ -2288,7 +2290,7 @@ void WorldWorkspace::SceneCompleted(bool accepted)
     if (SavePending_)
     {
         SavePending_ = false;
-        (void)Save();
+        completePlayAfterSave(Save());
     }
 }
 void WorldWorkspace::SceneVerified(bool accepted)
@@ -2301,13 +2303,34 @@ void WorldWorkspace::SceneVerified(bool accepted)
     SavePending_ = false;
     if (accepted == false)
     {
+        completePlayAfterSave(false);
         Changed(Scene_->StatusText());
         return;
     }
-    if (saving)
+    if (saving == true)
     {
         SaveValidated_ = true;
-        (void)Save();
+        completePlayAfterSave(Save());
+    }
+}
+void WorldWorkspace::requestPlayAfterSave(PlayMode mode)
+{
+    mPlaySaveGeneration = DocumentGeneration_;
+    mPlaySaveMode = mode;
+    completePlayAfterSave(Save());
+}
+void WorldWorkspace::completePlayAfterSave(bool isSaved)
+{
+    if (mPlaySaveGeneration == 0 || (isSaved == true && SavePending_ == true))
+    {
+        return;
+    }
+    const bool shouldLaunch = mPlaySaveGeneration == DocumentGeneration_ && isSaved == true && Dirty() == false;
+    mPlaySaveGeneration = 0;
+    if (shouldLaunch == true)
+    {
+        hidePlayUnavailable();
+        Q_EMIT PlayRequested(mPlaySaveMode);
     }
 }
 void WorldWorkspace::Render()
@@ -3919,13 +3942,38 @@ void WorldWorkspace::applySharedCoating()
     Changed(QStringLiteral("Shared coating applied to %1 slots. Undo is available.").arg(affected.size()));
 }
 
+void WorldWorkspace::addPropertyEditor()
+{
+    QWidget* parentOrNull = Inspector_->parentWidget();
+    LUDUS_ASSERT(parentOrNull != nullptr);
+    WorldPropertyEditor* editor = new WorldPropertyEditor(Document_, mSelectedEntities, *parentOrNull);
+    if (mSelectedEntities.size() == 1 && editor->HasFields() == false)
+    {
+        delete editor;
+        return;
+    }
+    mPropertyEditorOrNull = editor;
+    Inspector_->addWidget(editor);
+    connect(editor, &WorldPropertyEditor::DraftChanged, this, [this]() { markInspectorPending(false); });
+    connect(editor, &WorldPropertyEditor::Reordered, this, [this]() {
+        Snapshot();
+        Changed(QStringLiteral("List reordered. Undo restores the previous order."));
+    });
+}
+
 void WorldWorkspace::RenderInspector()
 {
     Scene_->SetSelection(Selected_);
     Render_->SetSelection(Selected_, Pending_);
     mLightsPanel->SelectEntityLight(Selected_);
+    if (Pending_ == true && mPropertyEditorOrNull != nullptr && mPropertyEditorOrNull->HasDraft() == true)
+    {
+        // Finishing a scene refresh after an independent reorder must keep the staged edit and its input.
+        return;
+    }
     Fields_.clear();
     Name_ = nullptr;
+    mPropertyEditorOrNull = nullptr;
     while (auto* item = Inspector_->takeAt(0))
     {
         // The Add Component row lives as long as the workspace; only the rows built for this entity go.
@@ -3949,7 +3997,7 @@ void WorldWorkspace::RenderInspector()
             summaryText += QStringLiteral(" Add Component can add Static Collider to %1 selected mesh entities.")
                                .arg(colliderTargets.size());
         }
-        QLabel* summary = new QLabel(summaryText + QStringLiteral(" Select one entity to edit its properties."));
+        QLabel* summary = new QLabel(summaryText);
         summary->setWordWrap(true);
         Inspector_->addWidget(summary);
         if (colliderTargets.isEmpty() == false)
@@ -3958,6 +4006,7 @@ void WorldWorkspace::RenderInspector()
             mAttachRow->show();
         }
         finishComponentMenu();
+        addPropertyEditor();
         Inspector_->addStretch();
         return;
     }
@@ -4281,6 +4330,10 @@ void WorldWorkspace::RenderInspector()
         {
             const auto p = value.toObject();
             const auto pid = p.value(QStringLiteral("id")).toString();
+            if (p.value(QStringLiteral("type")) == QJsonValue(WORLD_NUMBER_LIST_TYPE))
+            {
+                continue;
+            }
             const auto type = p.value(QStringLiteral("type")).toString();
             const QJsonValue authored = values.value(pid);
             const QJsonValue current = authored.isUndefined() == true ? p.value(QStringLiteral("default")) : authored;
@@ -4603,6 +4656,7 @@ void WorldWorkspace::RenderInspector()
         Inspector_->addWidget(section);
     }
     finishComponentMenu();
+    addPropertyEditor();
     Inspector_->addStretch();
     recordAppliedFields();
     mLabelColumn->Update();
@@ -4740,7 +4794,7 @@ void WorldWorkspace::recordAppliedFields()
 }
 foundation::int32 WorldWorkspace::countUnappliedFields() const
 {
-    foundation::int32 count = 0;
+    foundation::int32 count = mPropertyEditorOrNull != nullptr ? mPropertyEditorOrNull->CountChangedFields() : 0;
     for (const QString& key : Fields_.keys())
     {
         const bool hasChanged =
@@ -4861,13 +4915,19 @@ void WorldWorkspace::Changed(const QString& message)
         Q_EMIT StatusMessage(Status_->text(), false);
     }
     const bool isBusy = SceneBusy();
+    const bool hasPropertyDraft = mPropertyEditorOrNull != nullptr && mPropertyEditorOrNull->HasDraft() == true;
+    const bool canEditSingleFields = hasPropertyDraft == false && (isBusy == false || DraftPreview_ == true);
     if (Name_ != nullptr)
     {
-        Name_->setEnabled(isBusy == false || DraftPreview_);
+        Name_->setEnabled(canEditSingleFields);
     }
-    for (auto* field : Fields_)
+    for (QWidget* field : Fields_)
     {
-        field->setEnabled(isBusy == false || DraftPreview_);
+        field->setEnabled(canEditSingleFields);
+    }
+    if (mPropertyEditorOrNull != nullptr)
+    {
+        mPropertyEditorOrNull->setEnabled(isBusy == false && (Pending_ == false || hasPropertyDraft == true));
     }
     mEntities->setEnabled(Pending_ == false && isBusy == false);
     mEntitySearch->setEnabled(mEntities->isEnabled());
@@ -5337,6 +5397,10 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
         {
             const auto p = definition.toObject();
             const auto pid = p.value(QStringLiteral("id")).toString();
+            if (p.value(QStringLiteral("type")) == QJsonValue(WORLD_NUMBER_LIST_TYPE))
+            {
+                continue;
+            }
             if (p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType())
             {
                 if (readCoverageRows(c.key(), pid, values, outError, outInvalidOrNull) == false)
@@ -5685,6 +5749,23 @@ bool WorldWorkspace::Apply()
     {
         return Document_.Loaded();
     }
+    if (mPropertyEditorOrNull != nullptr && mPropertyEditorOrNull->HasDraft() == true)
+    {
+        if (mPropertyEditorOrNull->Apply() == false)
+        {
+            Changed(mPropertyEditorOrNull->GetError());
+            return false;
+        }
+        DraftTimer_.stop();
+        Pending_ = false;
+#if defined(Q_OS_WASM)
+        TraceAcceptedWorldEdit();
+#endif
+        Render();
+        Snapshot();
+        Changed(QStringLiteral("Changes applied. Save World writes them to the project."));
+        return true;
+    }
     WorldDocument candidate = Document_;
     QString error;
     QWidget* invalid = nullptr;
@@ -5804,29 +5885,53 @@ bool WorldWorkspace::Save()
     const bool hasLock = lock.tryLock(0);
     const bool hasCurrent = hasLock == true && (Unsaved_ == false || canRetryBrowserSave == true) &&
                             Read(Path_, current, WorldDocument::MAX_BYTES) == true;
-    bool isPendingBrowserCopy = false;
 #if defined(Q_OS_WASM)
-    isPendingBrowserCopy = canRetryBrowserSave == true && hasCurrent == true && current == mUnpublishedBrowserSave;
+    const bool isPendingBrowserCopy =
+        canRetryBrowserSave == true && hasCurrent == true && current == mUnpublishedBrowserSave;
 #endif
-    const bool isExpectedWorld =
-        isPendingBrowserCopy == true ||
-        (Unsaved_ == true ? QFileInfo::exists(Path_) == false : hasCurrent == true && current == Disk_);
-    if (hasLock == false || isExpectedWorld == false)
+    if (hasLock == false)
     {
-        Changed(QStringLiteral(
-            "The world changed on disk or is locked. Your edits remain open; resolve the conflict before saving."));
+        Changed(QStringLiteral("The World is locked. Close the other writer and retry Save."));
         return false;
     }
     const QByteArray bytes = Document_.Encode();
+    const bool hasDestination = QFileInfo::exists(Path_) == true || QFileInfo(Path_).isSymLink() == true;
+    const DestinationState destination =
+        hasCurrent == true ? DestinationState::Readable
+                           : (hasDestination == true ? DestinationState::Unreadable : DestinationState::Missing);
+    const QByteArray* expectedOrNull = Unsaved_ == true ? nullptr : &Disk_;
 #if defined(Q_OS_WASM)
-    // The failed rename already installed these bytes in this tab. Retry its
-    // queued write instead of publishing the same World a second time.
-    const bool isSaved =
-        isPendingBrowserCopy == true && current == bytes ? FlushBrowserFolderWrites(Path_) : Replace(Path_, bytes);
-#else
-    const bool isSaved = Replace(Path_, bytes);
+    if (isPendingBrowserCopy == true)
+    {
+        expectedOrNull = &mUnpublishedBrowserSave;
+    }
 #endif
-    if (isSaved == false)
+    const DocumentSaveStatus status = PublishDocumentSave(expectedOrNull, destination, current, [&]() {
+#if defined(Q_OS_WASM)
+        if (isPendingBrowserCopy == true && current == bytes)
+        {
+            return FlushBrowserFolderWrites(Path_);
+        }
+#endif
+        return Replace(Path_, bytes);
+    });
+    if (status != DocumentSaveStatus::Saved && status != DocumentSaveStatus::WriteFailed)
+    {
+        lock.unlock();
+        if (status == DocumentSaveStatus::Changed)
+        {
+            const QString description = DescribeWorldParentConflict(Document_, current);
+            if (description.isEmpty() == false)
+            {
+                inspectParentConflict(description);
+                return false;
+            }
+        }
+        Changed(QStringLiteral("The World on disk differs from the saved revision or cannot be read. "
+                               "Keep your edits open and inspect the file before retrying Save."));
+        return false;
+    }
+    if (status == DocumentSaveStatus::WriteFailed)
     {
 #if defined(Q_OS_WASM)
         QByteArray session;
@@ -5859,6 +5964,29 @@ bool WorldWorkspace::Save()
     Changed(SceneError_.isEmpty() ? QStringLiteral("World saved.")
                                   : QStringLiteral("World saved. Previous viewport retained: ") + SceneError_);
     return true;
+}
+void WorldWorkspace::inspectParentConflict(const QString& description)
+{
+    const QString path = Path_;
+    const foundation::uint64 generation = DocumentGeneration_;
+    const foundation::uint64 revision = Document_.GetHistory().Revision();
+    QMessageBox inspection(QMessageBox::Warning,
+                           QStringLiteral("World parent changes"),
+                           description,
+                           QMessageBox::Cancel,
+                           this);
+    inspection.setTextFormat(Qt::PlainText);
+    inspection.setInformativeText(
+        QStringLiteral("Cancel keeps your draft and undo history. Reload validates the current "
+                       "World on disk before replacing your draft. Reapply a compatible parent edit after reloading."));
+    QPushButton* reload = inspection.addButton(QStringLiteral("Reload"), QMessageBox::AcceptRole);
+    inspection.setDefaultButton(QMessageBox::Cancel);
+    inspection.exec();
+    if (inspection.clickedButton() == reload && Path_ == path && DocumentGeneration_ == generation &&
+        Document_.GetHistory().Revision() == revision)
+    {
+        static_cast<void>(openWorld(path, true));
+    }
 }
 QByteArray WorldWorkspace::RecoveryHeader() const
 {
@@ -5917,14 +6045,14 @@ bool WorldWorkspace::Recover()
              WorldDocument::MAX_BYTES + MAX_RECOVERY_HEADER_BYTES) == false ||
         envelope.startsWith(header) == false)
     {
-        Changed(
-            QStringLiteral("Recovery is missing or belongs to a different saved world/schema. Nothing was changed."));
+        Changed(QStringLiteral("Recovery is missing or belongs to a different saved World or schema. Reopen the "
+                               "matching saved World and schema, or continue from the current saved revision."));
         return false;
     }
     const auto bytes = envelope.mid(header.size() + 65);
     if (envelope.mid(header.size(), 65) != QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() + '\n')
     {
-        Changed(QStringLiteral("Recovery is damaged. Nothing was changed."));
+        Changed(QStringLiteral("The recovery snapshot is damaged. Restore a backup or continue from the saved World."));
         return false;
     }
     WorldDocument candidate;
@@ -6200,6 +6328,15 @@ bool WorldWorkspace::IsShowingPlayFrames() const noexcept
 bool WorldWorkspace::PreviewRunning() const noexcept
 {
     return Render_->Preview().Running() || Scene_->PreviewRunning();
+}
+bool WorldWorkspace::IsPlayViewportReady() noexcept
+{
+    // The same choice of viewport as beginPlayInViewport.
+    RenderPreview& preview =
+        Document_.Loaded() == true && Document_.HasBuiltInSchema() == true && Render_->isHidden() == true
+            ? Scene_->GetRenderPreview()
+            : Render_->Preview();
+    return preview.Running() == true && preview.HasDevice() == true;
 }
 bool WorldWorkspace::IsPreviewRunningOrStarting() const noexcept
 {

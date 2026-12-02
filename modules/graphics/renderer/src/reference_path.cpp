@@ -257,6 +257,8 @@ struct ReferenceIncidentLight final
     math::Vector3 NormalWorld{};
     float32 Distance = 0;
     float32 EnvironmentPdfSolidAngle = 0;
+    /// A directional light's or the environment's declared coherence width in metres; zero for every other source.
+    float32 CoherenceWidthWorld = 0;
     bool IsDelta = false;
     bool HasFiniteEndpoint = false;
     bool HasFailed = false;
@@ -314,6 +316,7 @@ ReferenceIncidentLight EvaluateDirectionalIncidentLight(const ReferenceJob& job,
     result.Radiance = light.Color * light.Intensity;
     result.DirectionWorld = -light.Direction;
     result.Distance = job.Description.SecondaryDistance;
+    result.CoherenceWidthWorld = light.CoherenceWidthMeters;
     if (light.AngularRadiusRadians > 0)
     {
         SampleDirectionalDisk(job, path, light, diskFirstDimension, result);
@@ -431,6 +434,7 @@ ReferenceIncidentLight SampleEnvironmentIncidentLightAt(const ReferenceJob& job,
 {
     ReferenceIncidentLight result;
     result.Distance = job.Description.SecondaryDistance;
+    result.CoherenceWidthWorld = job.Description.EnvironmentCoherenceWidthMeters;
     if (job.EnvironmentOrNull != nullptr)
     {
         const EnvironmentSample sample = SampleEnvironment(*job.EnvironmentOrNull, first, second);
@@ -511,6 +515,8 @@ struct ReferenceLightSegment final
     math::Vector3 EndWorld{};
     math::Vector3 DirectionWorld{};
     float32 Distance = 0;
+    /// The distant source's declared coherence width in metres (ReferenceIncidentLight::CoherenceWidthWorld).
+    float32 CoherenceWidthWorld = 0;
 };
 // The power of a connection's `field` once its operator returned `status`; a failed operator records its cause.
 rhi::RasterStatus ResolveOpticalTransmission(ReferenceCaptureInfo& inoutInfo,
@@ -637,23 +643,65 @@ math::Vector3d WidenReferenceVector(math::Vector3 value) noexcept
 // spatially coherent beam per direction: the narrowest Gaussian beam that reaches the receiver from that plane, with
 // its waist at the receiver. It tends to the plane wave for obstacles near the receiver; the UTD operator takes the
 // plane wave itself. This construction is original (render-graph-authoring.md, "Distant and environment emission").
+// The distant connections that draw a coherence tilt, by their slot in each depth's coherence dimensions.
+enum class ReferenceCoherenceSlot : uint8
+{
+    NextEvent = LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT,
+    LightVertex = LUDUS_REFERENCE_COHERENCE_LIGHT_VERTEX_SLOT,
+    Relay = LUDUS_REFERENCE_COHERENCE_RELAY_SLOT,
+};
+// First coherence dimension of `slot` at the vertex of `depth`.
+uint32 GetReferenceCoherenceDimension(uint32 depth, ReferenceCoherenceSlot slot) noexcept
+{
+    return LUDUS_REFERENCE_COHERENCE_FIRST_DIMENSION + LUDUS_REFERENCE_COHERENCE_DIMENSIONS * depth +
+           static_cast<uint32>(slot);
+}
+// A source with a declared coherence width is a Gaussian Schell-model field (SampleDistantCoherenceDirection in
+// wave_connection.cpp): each connection evaluates one plane wave of its ensemble, tilted by the two dimensions from
+// `first`, so the estimate averages their coherent powers.
+math::Vector3d SampleReferenceCoherenceDirection(const ReferenceJob& job,
+                                                 const ReferencePath& path,
+                                                 float32 coherenceWidthWorld,
+                                                 math::Vector3d towardLightWorld,
+                                                 uint32 first) noexcept
+{
+    if (coherenceWidthWorld <= 0)
+    {
+        return towardLightWorld;
+    }
+    return SampleDistantCoherenceDirection(
+        towardLightWorld,
+        ComputeDistantCoherenceDeviation(static_cast<float64>(coherenceWidthWorld),
+                                         static_cast<float64>(job.Description.OpticalWavelengthWorld)),
+        {
+            .First = static_cast<float64>(ReferenceRandom(job, path, static_cast<uint16>(first))),
+            .Second = static_cast<float64>(ReferenceRandom(job, path, static_cast<uint16>(first + 1))),
+        });
+}
 // Power of a directional or environment light's optical connection over `segment`, from its virtual source plane to
-// the receiver's offset origin. Failure records the cause.
+// the receiver's offset origin; a declared coherence width tilts the direction by `coherenceSlot` at the path's
+// depth. Failure records the cause.
 rhi::RasterStatus EvaluateOpticalDistantConnection(const ReferenceJob& job,
                                                    ReferenceCaptureInfo& inoutInfo,
                                                    const ReferencePath& path,
                                                    const ReferenceLightSegment& segment,
+                                                   ReferenceCoherenceSlot coherenceSlot,
                                                    float32& outTransmission) noexcept
 {
     const math::Vector3d towardWorld = WidenReferenceVector(segment.DirectionWorld);
     const float64 lengthWorld = math::Sqrt(math::Dot(towardWorld, towardWorld));
     WaveConnectionChain chain;
     if (lengthWorld <= 0 || math::IsFinite(lengthWorld) == false ||
-        TryMakeDistantWaveConnectionChain(job.Scene,
-                                          WidenReferenceVector(segment.StartWorld),
-                                          towardWorld * (1 / lengthWorld),
-                                          GetOpticalWavelengthWorld(job, path),
-                                          chain) == false)
+        TryMakeDistantWaveConnectionChain(
+            job.Scene,
+            WidenReferenceVector(segment.StartWorld),
+            SampleReferenceCoherenceDirection(job,
+                                              path,
+                                              segment.CoherenceWidthWorld,
+                                              towardWorld * (1 / lengthWorld),
+                                              GetReferenceCoherenceDimension(path.Depth, coherenceSlot)),
+            GetOpticalWavelengthWorld(job, path),
+            chain) == false)
     {
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidShadowSegment);
     }
@@ -673,6 +721,7 @@ rhi::RasterStatus ResolveLightSegment(ReferenceCaptureInfo& inoutInfo,
     segment.DirectionWorld = proposal.DirectionWorld;
     segment.EndWorld = proposal.PositionWorld;
     segment.Distance = proposal.Distance;
+    segment.CoherenceWidthWorld = proposal.CoherenceWidthWorld;
     if (proposal.HasFiniteEndpoint == true)
     {
         if (proposal.IsDelta == false &&
@@ -720,7 +769,12 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
         const rhi::RasterStatus status =
             proposal.HasFiniteEndpoint == true
                 ? EvaluateOpticalLightConnection(job, inoutInfo, path, segment, transmission)
-                : EvaluateOpticalDistantConnection(job, inoutInfo, path, segment, transmission);
+                : EvaluateOpticalDistantConnection(job,
+                                                   inoutInfo,
+                                                   path,
+                                                   segment,
+                                                   ReferenceCoherenceSlot::NextEvent,
+                                                   transmission);
         if (status != rhi::RasterStatus::Ready)
         {
             return rhi::RasterStatus::Failed;
@@ -1253,8 +1307,9 @@ rhi::RasterStatus EvaluateOpticalRelay(const ReferenceJob& job,
     outIsAdmitted = true;
     return EvaluateOpticalChain(job, path, chain, outField);
 }
-// Field of a distant light's connection in the unit direction towardLightWorld, along which the relay's last camera
-// segment escaped, relayed back through the glass events (EvaluateOpticalDistantConnection declares its source).
+// Field of the environment's connection in the unit direction towardLightWorld, along which the relay's last camera
+// segment escaped, relayed back through the glass events (EvaluateOpticalDistantConnection declares its source). Its
+// declared coherence width tilts the direction by the relay coherence slot of the glass vertex the segment left.
 rhi::RasterStatus EvaluateDistantOpticalRelay(const ReferenceJob& job,
                                               const ReferencePath& path,
                                               const ReferenceOpticalRelay& relay,
@@ -1270,10 +1325,15 @@ rhi::RasterStatus EvaluateDistantOpticalRelay(const ReferenceJob& job,
     const math::Vector3d towardWorld = WidenReferenceVector(towardLightWorld);
     const float64 lengthWorld = math::Sqrt(math::Dot(towardWorld, towardWorld));
     WaveConnectionChain chain;
-    if (lengthWorld <= 0 || math::IsFinite(lengthWorld) == false ||
+    if (lengthWorld <= 0 || math::IsFinite(lengthWorld) == false || path.Depth == 0 ||
         TryMakeDistantWaveRelayChain(job.Scene,
                                      relay,
-                                     towardWorld * (1 / lengthWorld),
+                                     SampleReferenceCoherenceDirection(
+                                         job,
+                                         path,
+                                         job.Description.EnvironmentCoherenceWidthMeters,
+                                         towardWorld * (1 / lengthWorld),
+                                         GetReferenceCoherenceDimension(path.Depth - 1, ReferenceCoherenceSlot::Relay)),
                                      GetOpticalWavelengthWorld(job, path),
                                      chain) == false)
     {
@@ -1746,8 +1806,12 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
     if (ResolveLightSegment(inoutInfo, path, triangle, vertexWorld, incident, segment) != rhi::RasterStatus::Ready ||
         (incident.HasFiniteEndpoint == true
              ? EvaluateOpticalLightConnection(job, inoutInfo, path, segment, transmission)
-             : EvaluateOpticalDistantConnection(job, inoutInfo, path, segment, transmission)) !=
-            rhi::RasterStatus::Ready)
+             : EvaluateOpticalDistantConnection(job,
+                                                inoutInfo,
+                                                path,
+                                                segment,
+                                                ReferenceCoherenceSlot::LightVertex,
+                                                transmission)) != rhi::RasterStatus::Ready)
     {
         return rhi::RasterStatus::Failed;
     }

@@ -70,6 +70,7 @@
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/profile.h>
 #include <ludus/graphics/rhi/raster.h>
+#include <ludus/graphics/rhi/ray.h>
 #include <ludus/platform/entropy.h>
 #include <ludus/runtime/resources/scene.h>
 
@@ -1584,8 +1585,7 @@ TEST_CASE("a graph that omits World features names them, the functions that draw
     CHECK(named.contains(QStringLiteral("cannot draw")) == false);
     const QString sky =
         DescribeUnrenderedWorldFeatures({}, renderer::GetWorldFeatureBit(renderer::WorldFeature::AtmosphereSky));
-    CHECK(sky.startsWith(QStringLiteral("World features not rendered: Atmosphere sky. The selected graph "
-                                        "configuration")) == true);
+    CHECK(sky.startsWith(QStringLiteral("World features not rendered: Atmosphere sky. The drawing graph")) == true);
     CHECK(sky.contains(QStringLiteral("ApplyAerialPerspective")) == false);
     CHECK(DescribeUnrenderedWorldFeatures(QStringLiteral("main"), 0).isEmpty() == true);
     // Over the viewport it is one short line that links to the Error List row holding the text above.
@@ -5802,7 +5802,20 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     const QString forward = QStringLiteral(LUDUS_EDITOR_FORWARD_GRAPH_FIXTURE);
     const QString raster = GetDefaultRenderGraphRuntime();
     REQUIRE(raster.isEmpty() == false);
-    REQUIRE(preview.Load(forward, raster) == RenderGraphPreviewLoad::Staged);
+    QFile runtime(forward);
+    QFile names(GetTargetNamesPath(forward));
+    REQUIRE(runtime.open(QIODevice::ReadOnly) == true);
+    REQUIRE(names.open(QIODevice::ReadOnly) == true);
+    const QByteArray bytes = runtime.readAll();
+    const RenderGraphPreviewSource source =
+    {
+        .InputIdentity = QByteArrayLiteral("forward-source"),
+        .Configuration = QStringLiteral("Forward"),
+        .Generation =
+            QJsonDocument::fromJson(names.readAll()).object().value(QStringLiteral("generation")).toString().toLatin1(),
+        .RuntimeIdentity = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex(),
+    };
+    REQUIRE(preview.Load(forward, raster, source) == RenderGraphPreviewLoad::Staged);
     // The forward graph has no clustered deferred programs, so it draws the World and omits the Atmosphere.
     const bool hasForwardFrame = TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; });
     INFO(preview.GetStatus().toStdString());
@@ -5813,7 +5826,28 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     CHECK(preview.CanSwitchToRasterFallback() == true);
 
     const uint64 forwardGeneration = preview.GetPresentedGeneration();
+    const QImage forwardImage = preview.GetImage();
+    const QString forwardWarning = preview.GetWorldFeatureWarning();
+    CHECK(forwardWarning.contains(QStringLiteral("Graph configuration “Forward”")) == true);
+    CHECK(forwardWarning.contains(QStringLiteral("Atmosphere sky")) == true);
+    renderer::WorldFeatureSupport support{};
+    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::AtmosphereSky, support) == true);
+    CHECK(support == renderer::WorldFeatureSupport::NotRendered);
+
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    RenderGraphPreviewSource replacement = source;
+    replacement.Configuration = QStringLiteral("Rejected");
+    const QString rejected = WriteBytes(directory, QStringLiteral("truncated.lurgrt"), bytes.left(TRUNCATED_BYTES));
+    CHECK(preview.Load(rejected, raster, replacement) == RenderGraphPreviewLoad::Malformed);
+    CHECK(preview.GetImage() == forwardImage);
+    CHECK(preview.GetPresentedGeneration() == forwardGeneration);
+    CHECK(preview.GetWorldFeatureWarning() == forwardWarning);
+    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::AtmosphereSky, support) == true);
+    CHECK(support == renderer::WorldFeatureSupport::NotRendered);
+
     preview.SetForceRaster(true);
+    CHECK(preview.GetWorldFeatureWarning() == forwardWarning);
     // The default graph replaces the forward graph and draws the same revision with the Atmosphere.
     const bool hasForcedFrame =
         TickUntil(preview, [&]() { return preview.GetPresentedGeneration() > forwardGeneration; });
@@ -5821,13 +5855,17 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     REQUIRE(hasForcedFrame == true);
     CHECK(preview.GetPresentedRevision() == 1);
     CHECK(preview.GetActivePackagePath() == raster);
-    CHECK(preview.GetRequestedPackagePath() == forward);
+    CHECK(preview.GetRequestedPackagePath() == rejected);
     CHECK(preview.GetReport().ActiveRenderer == renderer::RenderGraphRenderer::Raster);
     CHECK(isSkyOmitted() == false);
+    CHECK(preview.GetWorldFeatureWarning().isEmpty() == true);
+    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::AtmosphereSky, support) == true);
+    CHECK(support == renderer::WorldFeatureSupport::Supported);
     CHECK(preview.GetStatus().contains(QStringLiteral("Force raster")) == true);
     CHECK(preview.CanSwitchToRasterFallback() == false);
 
-    // Turning it off selects the requested graph again, which draws the World without the Atmosphere.
+    // Reopen the valid project graph. Turning Force raster off makes it draw the World again.
+    REQUIRE(preview.Load(forward, raster, source) == RenderGraphPreviewLoad::Staged);
     const uint64 forcedGeneration = preview.GetPresentedGeneration();
     preview.SetForceRaster(false);
     const bool hasRequestedFrame =
@@ -5869,6 +5907,98 @@ TEST_CASE("Raster recovery loads the default package when the project package is
     CHECK(preview.GetLoadProblem().contains(QStringLiteral("missing-fallback.lurgrt")) == true);
     CHECK(preview.HasRasterRecovery() == false);
 }
+
+#if defined(LUDUS_DEDICATED_RAY_WORLD)
+TEST_CASE("Saved World selects the dedicated Metal ray graph and its authored raster fallback",
+          "[editor][render-graph][selection][dedicated-ray]")
+{
+    DeviceFixture device({}, true);
+    if (device.IsAvailable == false)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    const QString root = QStringLiteral(LUDUS_DEDICATED_RAY_WORLD_ROOT);
+    QFile schema(QDir(root).filePath(QStringLiteral("authoring/world.schema.json")));
+    QFile savedWorld(QStringLiteral(LUDUS_DEDICATED_RAY_WORLD));
+    REQUIRE(schema.open(QIODevice::ReadOnly) == true);
+    REQUIRE(savedWorld.open(QIODevice::ReadOnly) == true);
+    WorldDocument world;
+    QString error;
+    REQUIRE(world.LoadSchema(schema.readAll(), error) == true);
+    REQUIRE(world.Load(savedWorld.readAll(), error) == true);
+    RenderScene scene;
+    REQUIRE(RenderScene::Load(root, world, scene, error) == true);
+    REQUIRE(scene.Objects.size() == 1);
+    REQUIRE(scene.Cameras.size() == 1);
+    constexpr uint32 EXTENT = 96;
+    renderer::ViewDescription view;
+    REQUIRE(scene.View({ .Camera = 0, .Width = EXTENT, .Height = EXTENT, .ShouldUseConventionalDepth = true },
+                       view,
+                       error) == true);
+    RenderGraphExtraction extraction;
+    REQUIRE(MakeRenderGraphExtraction(scene, view, 1, extraction, error) == true);
+
+    rhi::RayCapabilities capabilities;
+    const rhi::RasterStatus status = rhi::GetRayCapabilities(device.Device, capabilities);
+    REQUIRE((status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Unsupported));
+    const bool hasDedicatedPipeline = status == rhi::RasterStatus::Ready && capabilities.RayPipelines == true;
+    const QString hardware = QStringLiteral(LUDUS_DEDICATED_RAY_HARDWARE);
+    const QString raster = QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE);
+    RenderGraphPreview preview = MakePreview();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetReferenceSize(QSize(EXTENT, EXTENT));
+    preview.SetExtraction(extraction);
+    if (hasDedicatedPipeline == false)
+    {
+        REQUIRE(preview.Load(hardware) == RenderGraphPreviewLoad::Unsupported);
+        CHECK(preview.GetStatus().contains(QStringLiteral("hardware RT pipeline is unavailable")) == true);
+    }
+    const RenderGraphPreviewLoad loaded = preview.Load(hardware, raster);
+    INFO(preview.GetStatus().toStdString());
+    REQUIRE(loaded == RenderGraphPreviewLoad::Staged);
+    const bool hasPresentedWorld = TickUntil(preview, [&] { return preview.GetPresentedGeneration() == 1; });
+    INFO(preview.GetStatus().toStdString());
+    REQUIRE(hasPresentedWorld == true);
+    CHECK(preview.GetActivePackagePath() == (hasDedicatedPipeline == true ? hardware : raster));
+    CHECK(preview.GetPresentedRevision() == 1);
+    const auto hasRedWorldPixels = [](const QImage& image) {
+        for (int row = 0; row < image.height(); ++row)
+        {
+            for (int column = 0; column < image.width(); ++column)
+            {
+                const QColor pixel = image.pixelColor(column, row);
+                if (pixel.red() > pixel.green() && pixel.red() > pixel.blue())
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    CHECK(hasRedWorldPixels(preview.GetImage()) == true);
+    if (hasDedicatedPipeline == false)
+    {
+        CHECK(preview.GetStatus().contains(QStringLiteral("hardware RT pipeline unavailable")) == true);
+    }
+    if (hasDedicatedPipeline == true)
+    {
+        const QImage previous = preview.GetImage();
+        preview.SetForceRaster(true);
+        CHECK(preview.GetImage().cacheKey() == previous.cacheKey());
+        const bool hasPresentedRaster = TickUntil(preview, [&] {
+            return preview.GetPresentedGeneration() > 1 && preview.GetActivePackagePath() == raster;
+        });
+        INFO(preview.GetStatus().toStdString());
+        CAPTURE(static_cast<uint32>(preview.GetReport().CandidateFailureStage));
+        REQUIRE(hasPresentedRaster == true);
+    }
+    CHECK(preview.GetActivePackagePath() == raster);
+    CHECK(preview.GetReport().ActiveRenderer == renderer::RenderGraphRenderer::Raster);
+    CHECK(preview.GetPresentedRevision() == 1);
+    CHECK(hasRedWorldPixels(preview.GetImage()) == true);
+    preview.Detach();
+}
+#endif
 
 TEST_CASE("Force raster switches the live hardware renderer and restores automatic selection",
           "[editor][render-graph][selection]")

@@ -1,18 +1,26 @@
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
+#include <ludus/graphics/rhi/graph.h>
+#include <ludus/graphics/rhi/graphics_capture.h>
 #include <ludus/graphics/rhi/render.h>
 #include <ludus/graphics/rhi/rhi.h>
 #include <ludus/platform/base/window.h>
 #include <ludus/platform/native_window.h>
 
+#include "internal/d3d12_raster.h"
 #include "internal/readback.h"
 #include "internal/resources.h"
 #if defined(LUDUS_TEST_DXIL)
 #    include "diagnostic.h"
 #endif
 
+#include <cstdlib>
+#include <cstring>
 #include <span>
+#include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -24,6 +32,7 @@
 // GPU, such as CI runners, start the same backend on the WARP software adapter.
 using namespace ludus::foundation;
 namespace rhi = ludus::graphics::rhi;
+namespace native = rhi::backend::d3d12;
 namespace
 {
 constexpr uint32 WIDTH = 17;
@@ -118,8 +127,8 @@ TEST_CASE("Direct3D 12 clears and reads back a headless target", "[rhi][windows]
         CHECK(pixels[i + 3] == 255);
     }
     // A wrong-size destination is rejected without reading.
-    uint8 small[BYTES_PER_PIXEL]{};
-    CHECK(rhi::backend::ReadHeadlessPixels(small) == false);
+    StaticArray<uint8, BYTES_PER_PIXEL> undersizedPixels{};
+    CHECK(rhi::backend::ReadHeadlessPixels({undersizedPixels.GetData(), undersizedPixels.GetSize()}) == false);
 }
 
 TEST_CASE("Direct3D 12 resizes the headless target and keeps frames fenced", "[rhi][windows][gpu]")
@@ -226,6 +235,134 @@ TEST_CASE("Direct3D 12 presents to a Win32 window and follows its extent", "[rhi
     REQUIRE(rhi::EndFrameStatus() == rhi::FrameStatus::Ready);
     // Release the swap chain before its window.
     rhi::Shutdown();
+}
+
+namespace
+{
+constexpr uint64 CAPTURE_BUFFER_BYTES = 16;
+
+// Keep a referenced named buffer in both replays without needing a shader or optional profile.
+native::ComOwner<ID3D12Resource>
+MakeCaptureBuffer(D3D12_HEAP_TYPE heapType, D3D12_RESOURCE_STATES initialState, const wchar_t* name)
+{
+    ID3D12Device* deviceOrNull = native::GetDeviceOrNull();
+    REQUIRE(deviceOrNull != nullptr);
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = heapType;
+    heap.CreationNodeMask = 1;
+    heap.VisibleNodeMask = 1;
+    D3D12_RESOURCE_DESC description{};
+    description.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    description.Width = CAPTURE_BUFFER_BYTES;
+    description.Height = 1;
+    description.DepthOrArraySize = 1;
+    description.MipLevels = 1;
+    description.SampleDesc.Count = 1;
+    description.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ID3D12Resource* bufferOrNull = nullptr;
+    REQUIRE(deviceOrNull->CreateCommittedResource(&heap,
+                                                  D3D12_HEAP_FLAG_NONE,
+                                                  &description,
+                                                  initialState,
+                                                  nullptr,
+                                                  native::GetInterfaceId(bufferOrNull),
+                                                  native::GetInterfaceOutput(bufferOrNull)) == S_OK);
+    REQUIRE(bufferOrNull != nullptr);
+    native::ComOwner<ID3D12Resource> buffer(bufferOrNull);
+    REQUIRE(buffer->SetName(name) == S_OK);
+    return buffer;
+}
+} // namespace
+
+TEST_CASE("D3D12 RenderDoc captures presented and offscreen frames", "[rhi][windows][gpu][renderdoc]")
+{
+    // The normal CI run checks registration and the no-tool path. The interactive
+    // run retains .rdc files for replay on a Windows GPU under RenderDoc.
+    const char* destinationOrNull = std::getenv("LUDUS_RENDERDOC_CAPTURE_DIRECTORY");
+    UniquePtr<ludus::platform::Window> window = OpenWindow(WIDTH, HEIGHT);
+    native::ComOwner<ID3D12Resource> source;
+    native::ComOwner<ID3D12Resource> readback;
+    Guard guard;
+    const rhi::WindowInfo windowInfo = window->GetNativeWindowInfo();
+    rhi::DeviceDescription description;
+    description.Required.PortableRaster = true;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    REQUIRE(rhi::CreateDevice({}, windowInfo, description, device, surface) == rhi::DeviceStatus::Ready);
+    rhi::GraphicsCaptureCapabilities capabilities;
+    REQUIRE(rhi::GetGraphicsCaptureCapabilities(device, capabilities) == rhi::GraphicsCaptureError::None);
+    CHECK(capabilities.HasAdapter == true);
+    CHECK(capabilities.Tool == rhi::GraphicsCaptureTool::RenderDoc);
+    CHECK(capabilities.CanCaptureOffscreen == true);
+
+    if (destinationOrNull != nullptr)
+    {
+        REQUIRE(capabilities.CanCaptureFrame == true);
+    }
+    const std::string_view destination = destinationOrNull != nullptr ? destinationOrNull : ".";
+    rhi::GraphicsCaptureRequest request;
+    request.Destination = {destination.data(), destination.size()};
+    if (capabilities.IsToolAttached == false)
+    {
+        CHECK(capabilities.Unavailable == rhi::GraphicsCaptureError::RestartRequired);
+        rhi::GraphicsCaptureIdentity unavailable;
+        CHECK(rhi::RequestGraphicsCapture(device, request, unavailable) == rhi::GraphicsCaptureError::RestartRequired);
+    }
+    rhi::TextureHandle texture;
+    REQUIRE(rhi::CreateTexture(device, { .Width = WIDTH, .Height = HEIGHT, .Attachment = true }, {}, texture) ==
+            rhi::RasterStatus::Ready);
+    constexpr std::string_view TEXTURE_NAME = "RenderDoc/Color";
+    REQUIRE(rhi::SetDebugName(device, texture, {TEXTURE_NAME.data(), TEXTURE_NAME.size()}) == rhi::RasterStatus::Ready);
+    source = MakeCaptureBuffer(D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, L"RenderDoc/Upload");
+    readback = MakeCaptureBuffer(D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST, L"RenderDoc/Readback");
+    void* bytesOrNull = nullptr;
+    REQUIRE(source->Map(0, nullptr, &bytesOrNull) == S_OK);
+    REQUIRE(bytesOrNull != nullptr);
+    const StaticArray<uint8, CAPTURE_BUFFER_BYTES> bytes{};
+    std::memcpy(bytesOrNull, bytes.GetData(), bytes.GetSize());
+    source->Unmap(0, nullptr);
+    rhi::GpuScopeDescription pass;
+    constexpr std::string_view PASS_NAME = "RenderDoc/Named pass";
+    REQUIRE(rhi::MakeGpuScope(1, {PASS_NAME.data(), PASS_NAME.size()}, pass) == true);
+    constexpr usize PRESENTATION_MODE_COUNT = 2;
+    const StaticArray<bool, PRESENTATION_MODE_COUNT> presentationModes{{true, false}};
+    for (const bool shouldPresent : presentationModes)
+    {
+        CAPTURE(shouldPresent);
+        REQUIRE(window->HandleEvent({}) == true);
+        rhi::GraphicsCaptureIdentity identity;
+        if (destinationOrNull != nullptr)
+        {
+            REQUIRE(rhi::RequestGraphicsCapture(device, request, identity) == rhi::GraphicsCaptureError::None);
+        }
+        REQUIRE(rhi::SetFrameTarget(device,
+                                    surface,
+                                    {
+                                        .Width = windowInfo.Width,
+                                        .Height = windowInfo.Height,
+                                        .ShouldPresentToSurface = shouldPresent,
+                                    }) == rhi::DeviceStatus::Ready);
+        REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);
+        REQUIRE(rhi::BeginGpuScope(device, pass) == rhi::RasterStatus::Ready);
+        ID3D12GraphicsCommandList* commandsOrNull = native::GetCommandsOrNull();
+        REQUIRE(commandsOrNull != nullptr);
+        commandsOrNull->CopyBufferRegion(readback.Get(), 0, source.Get(), 0, CAPTURE_BUFFER_BYTES);
+        REQUIRE(rhi::BeginRasterPass(device, { .Color = texture, .Clear = {0.25F, 0.5F, 0.75F, 1} }) ==
+                rhi::RasterStatus::Ready);
+        REQUIRE(rhi::EndGpuScope(device) == rhi::RasterStatus::Ready);
+        REQUIRE(rhi::EndFrame(device) == rhi::DeviceStatus::Ready);
+        if (destinationOrNull != nullptr)
+        {
+            rhi::GraphicsCaptureReport report;
+            REQUIRE(rhi::GetGraphicsCaptureReport(identity, report) == rhi::GraphicsCaptureError::None);
+            INFO(report.Diagnostic.GetData());
+            REQUIRE(report.State == rhi::GraphicsCaptureState::Complete);
+            CHECK(report.IsManifestPublished == true);
+            CHECK(report.CapturedFrame == report.RequestedFrame + 1);
+        }
+    }
+    // Drain recorded references before the native test buffers and window leave scope.
+    REQUIRE(rhi::DestroyDevice(device) == rhi::DeviceStatus::Ready);
 }
 
 namespace
