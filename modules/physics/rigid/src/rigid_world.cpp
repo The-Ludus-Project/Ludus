@@ -117,6 +117,90 @@ Status ValidateSolverSettings(const RigidWorldSettings& settings) noexcept
     return internal::ValidateSurfaceMaterial(solver.DefaultMaterial);
 }
 
+Status ValidateContinuousSettings(const RigidWorldSettings& settings) noexcept
+{
+    if (settings.MaxContinuousBodies > MAX_RIGID_WORLD_BODIES)
+    {
+        return Status::CapacityExceeded;
+    }
+    if (settings.Continuous.PassBudget == 0)
+    {
+        return Status::InvalidArgument;
+    }
+    if (settings.Continuous.PassBudget > MAX_CONTINUOUS_PASS_BUDGET)
+    {
+        return Status::OutOfRange;
+    }
+    return ValidateTuning(settings.Continuous.TargetSeparationMeters,
+                          { .Maximum = MAX_CONTINUOUS_TARGET_SEPARATION_METERS, .IsMinimumOpen = true });
+}
+
+/// Largest distance from a shape's origin to any point of it, meters.
+float64 GetShapeRadius(const collision::ConvexShape& shape) noexcept
+{
+    switch (shape.Kind)
+    {
+        case collision::ConvexShapeKind::Sphere:
+            return shape.RadiusMeters;
+        case collision::ConvexShapeKind::Capsule:
+            return shape.HalfHeightMeters + shape.RadiusMeters;
+        case collision::ConvexShapeKind::Box:
+            return math::Length(shape.HalfExtentsMeters);
+        case collision::ConvexShapeKind::Hull: {
+            float64 radius = 0.0;
+            for (const math::Vector3 point : shape.HullOrNull->GetPointsShape())
+            {
+                radius = math::Max(radius,
+                                   math::Length(math::Vector3d{static_cast<float64>(point.X),
+                                                               static_cast<float64>(point.Y),
+                                                               static_cast<float64>(point.Z)}));
+            }
+            return radius;
+        }
+    }
+    return 0.0;
+}
+
+/// Check a body's continuous mode against the capability matrix, and find the radius its sweep needs: the largest
+/// distance from the COM to any point of a solid collider.
+Status PrepareContinuous(const collision::GeometryStore& store,
+                         const BodyDescription& description,
+                         math::Vector3d centerOfMassBody,
+                         float64& outRadius) noexcept
+{
+    outRadius = 0.0;
+    if (description.Continuous == ContinuousMode::Discrete)
+    {
+        return Status::Success;
+    }
+    if (description.Continuous != ContinuousMode::AgainstStatic &&
+        description.Continuous != ContinuousMode::AgainstMoving)
+    {
+        return Status::InvalidArgument;
+    }
+    if (description.Continuous == ContinuousMode::AgainstMoving || description.Motion != MotionType::Dynamic)
+    {
+        return Status::Unsupported;
+    }
+    float64 radius = 0.0;
+    for (const BodyColliderDescription& collider : description.Colliders)
+    {
+        collision::ConvexShape shape;
+        if (store.TryGetConvexShape(collider.Shape, shape) != collision::Status::Success)
+        {
+            // Only a triangle mesh has no convex description: a moving mesh is not swept.
+            return Status::Unsupported;
+        }
+        if (collider.Participation.IsSolid == true)
+        {
+            radius =
+                math::Max(radius, math::Length(collider.Pose.PositionBody - centerOfMassBody) + GetShapeRadius(shape));
+        }
+    }
+    outRadius = radius;
+    return Status::Success;
+}
+
 Status ValidateSettings(const RigidWorldSettings& settings) noexcept
 {
     if (settings.MaxBodies == 0 || settings.MaxColliders == 0 || settings.MaxPendingCommands == 0 ||
@@ -161,6 +245,11 @@ Status ValidateSettings(const RigidWorldSettings& settings) noexcept
     if (solver != Status::Success)
     {
         return solver;
+    }
+    const Status continuous = ValidateContinuousSettings(settings);
+    if (continuous != Status::Success)
+    {
+        return continuous;
     }
     return internal::ValidateBounded(settings.GravityWorld, MAX_GRAVITY_COMPONENT_METERS_PER_SECOND_SQUARED);
 }
@@ -303,6 +392,17 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
     {
         return Status::AllocationFailure;
     }
+    // Continuous collision: every substep's motion of each continuous body, one sweep record each, and candidates.
+    foundation::Array<SweepSegment> sweepSegments;
+    foundation::Array<SweepState> sweeps;
+    foundation::Array<collision::ColliderHandle> sweepCandidates;
+    if (settings.MaxContinuousBodies > 0 &&
+        (sweepSegments.TryResize(static_cast<usize>(settings.MaxContinuousBodies) * settings.SubstepCount) == false ||
+         sweeps.TryResize(settings.MaxContinuousBodies) == false ||
+         sweepCandidates.TryResize(settings.MaxColliders) == false))
+    {
+        return Status::AllocationFailure;
+    }
     for (uint32 index = 0; index < settings.MaxBodies; ++index)
     {
         freeBodies[index] = settings.MaxBodies - 1 - index;
@@ -331,6 +431,9 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
     mIslands = foundation::Move(islands);
     mMaterials = foundation::Move(materials);
     mMaterialPairs = foundation::Move(materialPairs);
+    mSweepSegments = foundation::Move(sweepSegments);
+    mSweeps = foundation::Move(sweeps);
+    mSweepCandidates = foundation::Move(sweepCandidates);
     mFreeBodyCount = settings.MaxBodies;
     mStoreOrNull = &inoutStore;
     mSettings = settings;
@@ -464,8 +567,15 @@ Status RigidWorld::TryCreateBody(const BodyDescription& description, BodyHandle&
             return principal;
         }
     }
+    float64 continuousRadius = 0.0;
+    const Status continuous = PrepareContinuous(*mStoreOrNull, description, frame.CenterOfMassBody, continuousRadius);
+    if (continuous != Status::Success)
+    {
+        return continuous;
+    }
     const usize colliderCount = description.Colliders.GetSize();
-    if (mFreeBodyCount == 0 || mCollision.GetColliderCount() + colliderCount > mSettings.MaxColliders)
+    if (mFreeBodyCount == 0 || mCollision.GetColliderCount() + colliderCount > mSettings.MaxColliders ||
+        (description.Continuous != ContinuousMode::Discrete && mContinuousBodyCount == mSettings.MaxContinuousBodies))
     {
         return Status::CapacityExceeded;
     }
@@ -538,6 +648,9 @@ Status RigidWorld::TryCreateBody(const BodyDescription& description, BodyHandle&
     slot.PreviousPose = bodyPose;
     slot.FirstCollider = firstCollider;
     slot.ColliderCount = static_cast<uint32>(colliderCount);
+    slot.Continuous = description.Continuous;
+    slot.ContinuousRadius = continuousRadius;
+    mContinuousBodyCount += description.Continuous != ContinuousMode::Discrete ? 1U : 0U;
     slot.IsLive = true;
     ++mLiveCount;
     ++mEpoch;
@@ -563,6 +676,7 @@ Status RigidWorld::TryDestroyBody(BodyHandle body) noexcept
     }
     destroyColliders({ .FirstCollider = slotOrNull->FirstCollider, .ColliderCount = slotOrNull->ColliderCount });
     uint32 generation = slotOrNull->Generation;
+    mContinuousBodyCount -= slotOrNull->Continuous != ContinuousMode::Discrete ? 1U : 0U;
     *slotOrNull = BodySlot{};
     --mLiveCount;
     ++mEpoch;

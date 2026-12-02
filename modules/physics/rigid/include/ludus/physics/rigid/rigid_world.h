@@ -18,6 +18,7 @@
 #include <ludus/physics/rigid/body.h>
 #include <ludus/physics/rigid/commands.h>
 #include <ludus/physics/rigid/contacts.h>
+#include <ludus/physics/rigid/continuous.h>
 #include <ludus/physics/rigid/mass_properties.h>
 #include <ludus/physics/rigid/solver.h>
 #include <ludus/physics/rigid/status.h>
@@ -82,6 +83,10 @@ struct RigidWorldSettings final
     /// Material pair overrides that TrySetMaterialPairOverride can hold, in [0, MAX_MATERIAL_PAIR_OVERRIDES].
     uint32 MaxMaterialPairOverrides = 0;
     ContactSolverSettings Solver{}; ///< Contact response and soft-constraint tuning; see ContactSolverSettings.
+    /// Live bodies with a continuous mode at once, in [0, MAX_RIGID_WORLD_BODIES]. Zero refuses every continuous
+    /// body with CapacityExceeded.
+    uint32 MaxContinuousBodies = 0;
+    ContinuousSettings Continuous{}; ///< Pass budget and target gap of continuous collision.
 };
 
 /// @brief Phase of a RigidWorld. Callers observe Uninitialized, Idle or Faulted; the others exist during Step.
@@ -103,6 +108,8 @@ enum class FaultReason : uint8
     NonFiniteState,         ///< A body's position, orientation or velocity became NaN or infinite.
     LeftCoordinateEnvelope, ///< A body's COM left collision::MAX_COORDINATE_METERS.
     ColliderUpdateFailed,   ///< The collision world refused an attached collider's new pose.
+    /// A continuous-collision query failed, so the sweep could not prove where the body may stop.
+    ContinuousQueryFailed,
 };
 
 /// @brief Outcome of one RigidWorld::Step call.
@@ -335,6 +342,19 @@ public:
         return mContactDiagnostics;
     }
 
+    /// @brief Export the sweeps of the last completed tick's continuous bodies as plain values, in body slot order.
+    /// @param sweepBuffer Caller storage, borrowed for this call; may be empty.
+    /// @param outResult Receives counts and completion on success; unchanged on failure.
+    /// @return Success; InvalidPhase when uninitialized; or InvalidArgument for an invalid buffer view.
+    [[nodiscard]] Status TryExportSweeps(foundation::BorrowedView<SweepState> sweepBuffer,
+                                         SweepExportResult& outResult) const noexcept;
+
+    /// Diagnostics of the last completed tick's continuous collision. Permitted in every phase.
+    [[nodiscard]] LUDUS_INLINE const ContinuousDiagnostics& GetContinuousDiagnostics() const noexcept
+    {
+        return mContinuousDiagnostics;
+    }
+
     /// Diagnostics of the contact solver's last completed tick: counts, residuals, saturation and high-water marks.
     /// Permitted in every phase.
     [[nodiscard]] LUDUS_INLINE const SolverDiagnostics& GetSolverDiagnostics() const noexcept
@@ -421,8 +441,12 @@ private:
         uint32 FirstCollider = 0;                                   ///< Collision slot of the first attached collider.
         uint32 ColliderCount = 0;                                   ///< Attached colliders.
         uint32 Generation = foundation::identity::FIRST_GENERATION; ///< Current incarnation of the slot.
-        uint32 TeleportRevision = 0;    ///< Advanced by every teleport; cached contacts record it.
-        uint32 TargetResult = 0;        ///< Result index of the target applied this tick, while HasTarget.
+        uint32 TeleportRevision = 0; ///< Advanced by every teleport; cached contacts record it.
+        uint32 TargetResult = 0;     ///< Result index of the target applied this tick, while HasTarget.
+        ContinuousMode Continuous = ContinuousMode::Discrete; ///< The body's continuous collision.
+        /// Largest distance from the COM to any point of the body's solid colliders, meters; continuous bodies only.
+        float64 ContinuousRadius = 0.0;
+        uint32 ContinuousIndex = 0;     ///< Index among the tick's continuous bodies, in slot order.
         bool HasTarget = false;         ///< A kinematic target applies to the tick being simulated.
         bool IsFollowingTarget = false; ///< The last tick followed a target; the body stops next tick.
         bool IsLive = false;            ///< Whether the slot holds a body.
@@ -571,6 +595,15 @@ private:
         uint32 BodyCount = 0;     ///< Dynamic bodies of the island.
     };
 
+    /// Motion of one continuous body during one substep: constant velocity and angular velocity from a start state.
+    struct SweepSegment final
+    {
+        foundation::math::Vector3d StartCenterOfMassWorld{}; ///< COM at the start of the substep.
+        RotationValue StartOrientationWorld{};               ///< COM-frame orientation at the start of the substep.
+        foundation::math::Vector3d LinearVelocityWorld{};    ///< COM velocity during the substep.
+        foundation::math::Vector3d AngularVelocityWorld{};   ///< Angular velocity during the substep.
+    };
+
     /// One surface material entry; entries are sorted by identifier.
     struct MaterialEntry final
     {
@@ -596,6 +629,7 @@ private:
     friend class RigidWorldMotion;
     friend class RigidWorldContacts;
     friend class RigidWorldSolver;
+    friend class RigidWorldContinuous;
 
     [[nodiscard]] BodySlot* findLive(BodyHandle body) noexcept;
     [[nodiscard]] const BodySlot* findLive(BodyHandle body) const noexcept;
@@ -629,6 +663,13 @@ private:
     usize mIslandCount = 0;
     usize mMaterialCount = 0;
     usize mMaterialPairCount = 0;
+    /// Substep motion of each continuous body: SubstepCount segments per body, in ContinuousIndex order.
+    foundation::Array<SweepSegment> mSweepSegments;
+    foundation::Array<SweepState> mSweeps;                         ///< The first mSweepCount are the last tick's.
+    foundation::Array<collision::ColliderHandle> mSweepCandidates; ///< Candidate scratch: one per collider slot.
+    ContinuousDiagnostics mContinuousDiagnostics{};
+    usize mSweepCount = 0;
+    usize mContinuousBodyCount = 0;      ///< Live bodies with a continuous mode.
     uint64 mContactTick = 0;             ///< The tick the published contacts were detected for.
     uint32 mPublishedContacts = 0;       ///< Index of the published generation in mContactTables.
     uint32 mContactSettingsRevision = 0; ///< Advanced by every change of the contact settings.

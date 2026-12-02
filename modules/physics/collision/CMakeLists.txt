@@ -40,7 +40,7 @@ if(LUDUS_BUILD_TESTS)
         tests/collision_world_convex_tests.cpp tests/collision_world_query_mode_tests.cpp
         tests/collision_world_hierarchy_tests.cpp tests/collision_world_retained_shape_tests.cpp
         tests/collision_debug_overlay_tests.cpp tests/triangle_mesh_edge_tests.cpp tests/contact_kernel_tests.cpp
-        tests/contact_manifold_tests.cpp tests/contact_mesh_tests.cpp)
+        tests/contact_manifold_tests.cpp tests/contact_mesh_tests.cpp tests/collision_world_separation_tests.cpp)
     target_link_libraries(ludus_physics_collision_tests PRIVATE Ludus::PhysicsCollision Ludus::FoundationTime
         Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_physics_collision_tests)

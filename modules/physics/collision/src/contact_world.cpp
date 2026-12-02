@@ -6,6 +6,7 @@
 #include "internal/contact_generation.h"
 #include "internal/convex_cast.h"
 #include "internal/convex_support.h"
+#include "internal/query_validation.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -47,8 +48,10 @@ bool AreBoundsOverlapping(math::Vector3d firstMinimum,
 class CollisionWorldContacts final
 {
 public:
+    /// Candidates of `input.Collider` within `reachMeters`, already validated; input.MarginMeters is ignored.
     static Status FindCandidates(const CollisionWorld& world,
                                  const ContactCandidateInput& input,
+                                 float64 reachMeters,
                                  foundation::BorrowedView<ColliderHandle> candidateBuffer,
                                  ContactCandidateResult& outResult) noexcept;
     static Status Generate(const CollisionWorld& world,
@@ -56,6 +59,8 @@ public:
                            ColliderHandle second,
                            const ContactSettings& settings,
                            ContactPairContacts& outContacts) noexcept;
+    static Status
+    Separate(const CollisionWorld& world, const SeparationInput& input, SeparationResult& outResult) noexcept;
 
 private:
     using Slot = CollisionWorld::Slot;
@@ -83,6 +88,11 @@ private:
 
     /// A convex collider's shape posed in a pair frame.
     static internal::ContactShape poseConvex(const Slot& slot, const Frame& frame) noexcept;
+    /// A convex collider's shape posed in a pair frame at a world pose other than its own.
+    static internal::ContactShape poseConvexAt(const Slot& slot,
+                                               const internal::PosedConvex& rotationWorld,
+                                               math::Vector3d positionWorld,
+                                               const Frame& frame) noexcept;
     /// Reduce every patch and write it in world space; `isMirrored` swaps the two sides of the pair.
     static void publish(internal::PairAccumulator& inoutPair,
                         const Frame& frame,
@@ -92,6 +102,7 @@ private:
 
 Status CollisionWorldContacts::FindCandidates(const CollisionWorld& world,
                                               const ContactCandidateInput& input,
+                                              float64 reachMeters,
                                               foundation::BorrowedView<ColliderHandle> candidateBuffer,
                                               ContactCandidateResult& outResult) noexcept
 {
@@ -99,11 +110,6 @@ Status CollisionWorldContacts::FindCandidates(const CollisionWorld& world,
     if (subjectOrNull == nullptr)
     {
         return Status::InvalidHandle;
-    }
-    const Status margin = ValidateOffset(input.MarginMeters);
-    if (margin != Status::Success)
-    {
-        return margin;
     }
     if ((input.Traversal != QueryTraversal::Hierarchy && input.Traversal != QueryTraversal::AllTriangles) ||
         candidateBuffer.IsValid() == false)
@@ -117,7 +123,7 @@ Status CollisionWorldContacts::FindCandidates(const CollisionWorld& world,
         outResult = result;
         return Status::Success;
     }
-    const math::Vector3d widening{input.MarginMeters, input.MarginMeters, input.MarginMeters};
+    const math::Vector3d widening{reachMeters, reachMeters, reachMeters};
     const math::Vector3d minimum = subject.BoundsMinWorld - widening;
     const math::Vector3d maximum = subject.BoundsMaxWorld + widening;
     // Node bounds are exact unions of their leaves' bounds, so pruning with the same comparison misses nothing.
@@ -287,6 +293,137 @@ Status CollisionWorldContacts::Generate(const CollisionWorld& world,
     return Status::Success;
 }
 
+internal::ContactShape CollisionWorldContacts::poseConvexAt(const Slot& slot,
+                                                            const internal::PosedConvex& rotationWorld,
+                                                            math::Vector3d positionWorld,
+                                                            const Frame& frame) noexcept
+{
+    internal::PosedConvex axes;
+    axes.AxisXMesh = toFrameDirection(frame, rotationWorld.AxisXMesh);
+    axes.AxisYMesh = toFrameDirection(frame, rotationWorld.AxisYMesh);
+    axes.AxisZMesh = toFrameDirection(frame, rotationWorld.AxisZMesh);
+    internal::ContactShape shape;
+    shape.Convex = internal::PoseConvexShape(slot.Convex, axes);
+    shape.Position = toFrameDirection(frame, positionWorld - frame.Origin);
+    return shape;
+}
+
+Status CollisionWorldContacts::Separate(const CollisionWorld& world,
+                                        const SeparationInput& input,
+                                        SeparationResult& outResult) noexcept
+{
+    const Slot* movingOrNull = world.findLive(input.Moving);
+    const Slot* otherOrNull = world.findLive(input.Other);
+    if (movingOrNull == nullptr || otherOrNull == nullptr)
+    {
+        return Status::InvalidHandle;
+    }
+    if (input.Moving.Slot == input.Other.Slot)
+    {
+        return Status::InvalidArgument;
+    }
+    const Status pose = internal::ValidateRigidPose(input.MovingPoseWorld);
+    if (pose != Status::Success)
+    {
+        return pose;
+    }
+    if (math::IsFinite(input.MaxDistanceMeters) == false)
+    {
+        return Status::NonFiniteInput;
+    }
+    if (input.MaxDistanceMeters < 0.0 || input.MaxDistanceMeters > MAX_QUERY_DISTANCE_METERS)
+    {
+        return Status::OutOfRange;
+    }
+    const Slot& moving = *movingOrNull;
+    const Slot& other = *otherOrNull;
+    if (moving.MeshOrNull != nullptr)
+    {
+        return Status::Unsupported;
+    }
+    internal::PosedConvex rotation;
+    const bool isRotated = internal::TrySetRotation(input.MovingPoseWorld.OrientationWorld, rotation);
+    LUDUS_ASSERT(isRotated == true);
+    (void)isRotated;
+    // Measure in the other collider's frame: a mesh's local frame, or world axes about a convex collider.
+    const Frame frame
+    {
+        .Origin = other.Description.Pose.PositionWorld,
+        .AxisX = other.MeshOrNull != nullptr ? other.AxisXWorld : math::Vector3d{1.0, 0.0, 0.0},
+        .AxisY = other.MeshOrNull != nullptr ? other.AxisYWorld : math::Vector3d{0.0, 1.0, 0.0},
+        .AxisZ = other.MeshOrNull != nullptr ? other.AxisZWorld : math::Vector3d{0.0, 0.0, 1.0},
+    };
+    const internal::ContactShape movingShape =
+        poseConvexAt(moving, rotation, input.MovingPoseWorld.PositionWorld, frame);
+    internal::Penetration closest;
+    SeparationResult result{ .SeparationMeters = input.MaxDistanceMeters };
+    float64 movingMargin = internal::GetContactMargin(movingShape);
+    float64 otherMargin = 0.0;
+    if (other.MeshOrNull != nullptr)
+    {
+        internal::MeshSeparation separation;
+        internal::FindMeshSeparation(*other.MeshOrNull, movingShape, input.MaxDistanceMeters, separation);
+        result.IsWithinReach = separation.IsWithinReach;
+        result.TriangleIndex = separation.TriangleIndex;
+        // The kernels measure from the convex shape toward the triangle: flip toward the moving collider.
+        closest = separation.Closest;
+        closest.Normal = -closest.Normal;
+        const math::Vector3d swap = closest.FirstPoint;
+        closest.FirstPoint = closest.SecondPoint;
+        closest.SecondPoint = swap;
+    }
+    else
+    {
+        const internal::ContactShape otherShape = poseConvex(other, frame);
+        otherMargin = internal::GetContactMargin(otherShape);
+        internal::FindPenetration(otherShape, movingShape, input.MaxDistanceMeters, closest);
+        result.IsWithinReach = closest.HasContact;
+    }
+    if (result.IsWithinReach == true)
+    {
+        // FirstPoint is on the other core and SecondPoint on the moving one; their surfaces are a margin outward.
+        const math::Vector3d otherSurface = closest.FirstPoint + closest.Normal * otherMargin;
+        const math::Vector3d movingSurface = closest.SecondPoint - closest.Normal * movingMargin;
+        result.SeparationMeters = closest.Separation;
+        result.NormalWorld = toWorldDirection(frame, closest.Normal);
+        result.PositionWorld = frame.Origin + toWorldDirection(frame, (otherSurface + movingSurface) * 0.5);
+    }
+    outResult = result;
+    return Status::Success;
+}
+
+Status CollisionReadView::FindSweepCandidates(const SweepCandidateInput& input,
+                                              foundation::BorrowedView<ColliderHandle> candidateBuffer,
+                                              ContactCandidateResult& outResult) const noexcept
+{
+    if (mWorldOrNull == nullptr)
+    {
+        return Status::InvalidPhase;
+    }
+    if (math::IsFinite(input.ReachMeters) == false)
+    {
+        return Status::NonFiniteInput;
+    }
+    if (input.ReachMeters < 0.0 || input.ReachMeters > MAX_QUERY_DISTANCE_METERS)
+    {
+        return Status::OutOfRange;
+    }
+    return CollisionWorldContacts::FindCandidates(*mWorldOrNull,
+                                                  { .Collider = input.Collider, .Traversal = input.Traversal },
+                                                  input.ReachMeters,
+                                                  candidateBuffer,
+                                                  outResult);
+}
+
+Status CollisionReadView::MeasureSeparation(const SeparationInput& input, SeparationResult& outResult) const noexcept
+{
+    if (mWorldOrNull == nullptr)
+    {
+        return Status::InvalidPhase;
+    }
+    return CollisionWorldContacts::Separate(*mWorldOrNull, input, outResult);
+}
+
 Status CollisionReadView::FindContactCandidates(const ContactCandidateInput& input,
                                                 foundation::BorrowedView<ColliderHandle> candidateBuffer,
                                                 ContactCandidateResult& outResult) const noexcept
@@ -295,7 +432,17 @@ Status CollisionReadView::FindContactCandidates(const ContactCandidateInput& inp
     {
         return Status::InvalidPhase;
     }
-    return CollisionWorldContacts::FindCandidates(*mWorldOrNull, input, candidateBuffer, outResult);
+    // Validate the handle first, as before the reach was shared with sweeps.
+    if (mWorldOrNull->findLive(input.Collider) == nullptr)
+    {
+        return Status::InvalidHandle;
+    }
+    const Status margin = ValidateOffset(input.MarginMeters);
+    if (margin != Status::Success)
+    {
+        return margin;
+    }
+    return CollisionWorldContacts::FindCandidates(*mWorldOrNull, input, input.MarginMeters, candidateBuffer, outResult);
 }
 
 Status CollisionReadView::GenerateContacts(ColliderHandle first,

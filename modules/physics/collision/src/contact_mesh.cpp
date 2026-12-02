@@ -61,6 +61,10 @@ public:
                         const internal::ContactShape& convex,
                         float64 contactOffset,
                         internal::PairAccumulator& inoutPair) noexcept;
+    static void Separate(const TriangleMesh& mesh,
+                         const internal::ContactShape& convex,
+                         float64 maxDistance,
+                         internal::MeshSeparation& outSeparation) noexcept;
 
 private:
     static void testTriangle(const TriangleMesh::Triangle& triangle,
@@ -185,6 +189,84 @@ void TriangleMeshContacts::Collect(const TriangleMesh& mesh,
             testTriangle(mesh.mTriangles[index], convex, reach, contactOffset, inoutPair);
         }
     }
+}
+
+void TriangleMeshContacts::Separate(const TriangleMesh& mesh,
+                                    const internal::ContactShape& convex,
+                                    float64 maxDistance,
+                                    internal::MeshSeparation& outSeparation) noexcept
+{
+    internal::MeshSeparation separation;
+    if (mesh.IsCooked() == false)
+    {
+        outSeparation = separation;
+        return;
+    }
+    const internal::PosedBounds bounds = internal::GetPosedBounds(convex.Convex);
+    const math::Vector3d center = convex.Position + bounds.CenterMesh;
+    const float64 widening =
+        maxDistance + (internal::GetMaxMagnitude(center) + internal::GetMaxMagnitude(bounds.HalfExtentsMesh)) *
+                          internal::TRAVERSAL_RELATIVE_ALLOWANCE;
+    const Reach reach
+    {
+        .Center = center,
+        .HalfExtents = bounds.HalfExtentsMesh + math::Vector3d{widening, widening, widening},
+    };
+    StaticArray<uint32, MAX_TRIANGLE_MESH_HIERARCHY_DEPTH + 1> pending{};
+    usize pendingCount = 0;
+    pending[pendingCount++] = 0;
+    while (pendingCount > 0)
+    {
+        const uint32 nodeIndex = pending[--pendingCount];
+        const TriangleMesh::Node& node = mesh.mNodes[nodeIndex];
+        if (Overlaps(reach, Widen(node.BoundsMesh.Min), Widen(node.BoundsMesh.Max)) == false)
+        {
+            continue;
+        }
+        if (node.Count == 0)
+        {
+            LUDUS_ASSERT(pendingCount + 2 <= pending.GetSize());
+            pending[pendingCount++] = node.Right;
+            pending[pendingCount++] = nodeIndex + 1;
+            continue;
+        }
+        for (uint32 index = node.First; index < node.First + node.Count; ++index)
+        {
+            const TriangleMesh::Triangle& triangle = mesh.mTriangles[index];
+            internal::ContactShape shape;
+            shape.IsTriangle = true;
+            shape.Corners = {Widen(triangle.FirstMesh), Widen(triangle.SecondMesh), Widen(triangle.ThirdMesh)};
+            if (Overlaps(reach,
+                         GetMinimum(shape.Corners[0], shape.Corners[1], shape.Corners[2]),
+                         GetMaximum(shape.Corners[0], shape.Corners[1], shape.Corners[2])) == false)
+            {
+                continue;
+            }
+            const bool hasNormal = internal::TryNormalize(
+                math::Cross(shape.Corners[1] - shape.Corners[0], shape.Corners[2] - shape.Corners[0]),
+                shape.TriangleNormal);
+            LUDUS_ASSERT(hasNormal == true);
+            (void)hasNormal;
+            internal::Penetration penetration;
+            internal::FindPenetration(convex, shape, maxDistance, penetration);
+            if (penetration.HasContact == true &&
+                (separation.IsWithinReach == false || penetration.Separation < separation.Closest.Separation))
+            {
+                separation.IsWithinReach = true;
+                separation.Closest = penetration;
+                separation.TriangleIndex = triangle.SourceIndex;
+            }
+        }
+    }
+    outSeparation = separation;
+}
+
+void internal::FindMeshSeparation(const TriangleMesh& mesh,
+                                  const ContactShape& convex,
+                                  float64 maxDistance,
+                                  MeshSeparation& outSeparation) noexcept
+{
+    TriangleMeshContacts::Separate(mesh, convex, maxDistance, outSeparation);
 }
 
 void internal::CollectMeshContacts(const TriangleMesh& mesh,
