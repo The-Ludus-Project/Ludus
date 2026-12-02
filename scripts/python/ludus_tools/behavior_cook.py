@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 
 MAX_DOCUMENT = 65536
@@ -188,6 +189,29 @@ def generate(value):
     return digest, header, definitions
 
 
+# The binding reference belongs to the hosted sample contract. A similarly
+# spelled operation in a different schema does not inherit the example.
+DOOR_SAMPLE_CONTRACT = "2b467d73ca6ec41294461dac1f0a177db9e58fa8d65b6fedd1d4b15160ce73c7"
+DOOR_EXAMPLE = "architecture/behavior-s4.md#runtime-ownership-and-effects"
+
+
+def editor_definitions(contract_path, profile_path=None):
+    """Use the cook's schema and declarations, exported into the LSP environment."""
+    digest, _, definitions = generate(contract(contract_path))
+    example = DOOR_EXAMPLE if digest == DOOR_SAMPLE_CONTRACT else ""
+    profile = read_profile(profile_path)["profile"] if profile_path is not None else ""
+    if profile:
+        definitions += f"-- Target profile: {profile}\n"
+    if example:
+        definitions = definitions.replace("    RequestDoorOpen:", f"    --- Open Binding example for the offline SDK reference. {example}\n    RequestDoorOpen:")
+    return {
+        "contract": digest,
+        "definitions": re.sub(r"^type ", "export type ", definitions, flags=re.MULTILINE),
+        "example": example,
+        "profile": profile,
+    }
+
+
 # Reuse the S2 literal-import lexer: comments/strings never manufacture imports.
 def tokens(text):
     """Lex comments/strings so import-looking text cannot manufacture dependencies."""
@@ -283,6 +307,21 @@ def check_graph_contract(schema):
             'sequence vocabulary requires Interactions/OpenRequested, Target/Amount and operation 200 RequestDoorOpen')
 
 
+class AuthoredImportError(ValueError):
+    """A script's literal imports do not match its package entry."""
+
+    def __init__(self, path, text, digest, position, message):
+        super().__init__(message)
+        self.diagnostic = {
+            "file": path, "source": digest, "line": text.count("\n", 0, position) + 1,
+            "column": position - text.rfind("\n", 0, position), "message": message,
+        }
+
+
+def write_editor_diagnostic(diagnostic):
+    print("LUDUS_BEHAVIOR_DIAGNOSTIC " + json.dumps(diagnostic), file=sys.stderr)
+
+
 def package(path):
     value = read_json(path)
     closed(value, ('version', 'programs')); integer(value['version'], 1, 1)
@@ -311,8 +350,14 @@ def package(path):
             authored_hash = graph_module().executable(document)
             text, maps = graph_module().lower(document, 'Event')
         require(text.startswith('--!strict\n'), 'strict source required')
-        actual = [asset for asset, _, _ in imports(text)]
-        require(set(actual) == set(program['imports']), 'declared import closure differs from literal source imports')
+        literal_imports = imports(text)
+        for asset, start, _ in literal_imports:
+            if asset not in program['imports']:
+                raise AuthoredImportError(authored, text, authored_hash, start,
+                                          f'Import {asset} is undeclared. Add its module to the package and imports, '
+                                          'or replace the identity with a declared module.')
+        actual = {asset for asset, _, _ in literal_imports}
+        require(actual == set(program['imports']), 'declared import closure differs from literal source imports')
         program = dict(program, text=text, maps=maps, authored=authored_hash)
         by_id[program['asset']] = program
     require(any(p['entrypoint'] for p in by_id.values()), 'entrypoint required')
@@ -335,14 +380,61 @@ def cook_key(schema, programs, profile):
                          'generator': sha(Path(__file__).read_bytes()), 'graph_generator': sha(Path(graph_module().__file__).read_bytes()), 'options': 'interpreter-o1-g2'}))
 
 
+
+# The paired analyzer's default diagnostic formatter reports one-based lines
+# and byte columns against the temporary analysis view.
+ANALYZER_LOCATION = re.compile(r'(?:^|[/\\])([0-9a-f]{16})\.luau\((\d+),(\d+)\):\s*(.+)')
+
+
+def map_analyzer_errors(stderr, programs, prefix_lines):
+    by_asset = {program["asset"]: program for program in programs}
+    for message in stderr.decode(errors="replace").splitlines():
+        match = ANALYZER_LOCATION.search(message)
+        if not match or match[1] not in by_asset:
+            continue
+        program = by_asset[match[1]]
+        line = int(match[2]) - prefix_lines + 1
+        text_lines = program["text"].split("\n")
+        if line <= 1 or line > len(text_lines):
+            continue
+        diagnostic = {"file": program.get("graph", program.get("source")),
+                      "source": program["authored"], "line": line, "column": 0,
+                      "message": match[4][:2048]}
+        if "graph" in program:
+            spans = [span for span in program["maps"] if span["line"] <= line]
+            if spans:
+                diagnostic["node"] = spans[-1]["node"]
+            yield diagnostic
+            continue
+        # Analysis adds ./ to literal module identities. Map the shifted byte
+        # columns back to authored text before converting to Unicode scalars.
+        views = text_lines[line - 1]
+        source_start = sum(len(part) + 1 for part in text_lines[:line - 1])
+        shifts = [start - source_start for _, start, _ in imports(program["text"])
+                  if source_start <= start < source_start + len(views)]
+        byte_column = int(match[3]) - 1
+        for start in reversed(shifts):
+            threshold = len(views[:start + 1].encode())
+            if byte_column >= threshold:
+                byte_column = max(threshold, byte_column - 2)
+        diagnostic["column"] = len(views.encode()[:byte_column].decode(errors="ignore")) + 1
+        yield diagnostic
+
+def read_profile(profile_path):
+    profile = read_json(profile_path)
+    closed(profile, ('version', 'profile', 'compiler', 'analyzer'))
+    integer(profile['version'], 1, 1)
+    for key in ('profile', 'compiler', 'analyzer'):
+        require(type(profile[key]) is str and re.fullmatch('[0-9a-f]{64}', profile[key]),
+                'invalid paired tool profile')
+    return profile
+
+
 def cook(contract_path, package_path, output, profile_path, compiler, analyzer):
     schema = contract(contract_path)
     programs = package(package_path)
     if any('graph' in p for p in programs): check_graph_contract(schema)
-    profile = read_json(profile_path)
-    closed(profile, ('version', 'profile', 'compiler', 'analyzer')); integer(profile['version'], 1, 1)
-    for key in ('profile', 'compiler', 'analyzer'):
-        require(type(profile[key]) is str and re.fullmatch('[0-9a-f]{64}',profile[key]), 'invalid paired tool profile')
+    profile = read_profile(profile_path)
     require(sha(compiler.read_bytes()) == profile['compiler'] and sha(analyzer.read_bytes()) == profile['analyzer'], 'stale or modified paired host tools')
     digest, header, definitions = generate(schema)
     key = cook_key(schema, programs, profile)
@@ -369,8 +461,15 @@ def cook(contract_path, package_path, output, profile_path, compiler, analyzer):
                 source.write_text(definitions + program['text'].removeprefix('--!strict\n'), newline='')
                 # Run beside the analysis copies: relative './asset' requires resolve there, also
                 # when the output lies on another Windows drive than the working directory.
-                subprocess.run([str(analyzer), '--mode=strict', source.name], check=True, capture_output=True, timeout=30,
-                               cwd=analysis)
+                analyzed = subprocess.run([str(analyzer), '--mode=strict', source.name],
+                                          capture_output=True, timeout=30, cwd=analysis)
+                if analyzed.returncode != 0:
+                    for index, diagnostic in enumerate(map_analyzer_errors(analyzed.stderr + analyzed.stdout, programs,
+                                                                           definitions.count('\n'))):
+                        if index >= 64:
+                            break
+                        write_editor_diagnostic(diagnostic)
+                    analyzed.check_returncode()
                 code = subprocess.run([str(compiler), '--binary','-O1','-g2',str(source)], check=True, capture_output=True, timeout=30).stdout
                 require(code and code[0]!=0 and len(code)<=262144, 'paired compilation failed')
                 dependency_ids = [int(i,16) for i in program['imports']]
@@ -418,9 +517,17 @@ def cook(contract_path, package_path, output, profile_path, compiler, analyzer):
 
 
 def main(argv=None):
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments and arguments[0] == "--editor-definitions":
+        parser = argparse.ArgumentParser(description="Generate Luau definitions for Editor analysis")
+        parser.add_argument("--editor-definitions", metavar="CONTRACT", type=Path, required=True)
+        parser.add_argument("--profile", type=Path)
+        context = parser.parse_args(arguments)
+        print(json.dumps(editor_definitions(context.editor_definitions, context.profile)))
+        return
     parser=argparse.ArgumentParser(description=__doc__)
     for flag in ('contract','package','output','profile','compiler','analyzer'): parser.add_argument('--'+flag,type=Path,required=True)
-    args=parser.parse_args(argv)
+    args=parser.parse_args(arguments)
     result=cook(args.contract,args.package,args.output,args.profile,args.compiler,args.analyzer)
     print(result)
     return result
@@ -429,6 +536,8 @@ def main(argv=None):
 if __name__=='__main__':
     try: main()
     except (OSError,ValueError,KeyError,TypeError,RecursionError,subprocess.SubprocessError) as error:
+        if isinstance(error, AuthoredImportError):
+            write_editor_diagnostic(error.diagnostic)
         detail=error.stderr.decode(errors='replace')[-8192:] if isinstance(error,subprocess.CalledProcessError) and error.stderr else ''
-        print('Behavior cook failed: '+str(error)+'\n'+detail,file=__import__('sys').stderr)
+        print('Behavior cook failed: '+str(error)+'\n'+detail,file=sys.stderr)
         raise SystemExit(1)

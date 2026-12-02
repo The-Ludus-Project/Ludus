@@ -421,6 +421,8 @@ void EditorController::StartJob(ActionKind kind, ToolOperation operation, const 
     PendingDebuggerPrompt_ = false;
     PendingSetupDetails_.clear();
     State_ = BeginJob(State_, kind);
+    ScriptCookJob_ = operation == ToolOperation::CookScripts ? State_.ActiveJob : 0;
+    ScriptCookOutput_.clear();
     SetupCheckJob_ = operation == ToolOperation::ProjectCheck || operation == ToolOperation::ProjectSetup ||
                              operation == ToolOperation::InspectSetup
                          ? State_.ActiveJob
@@ -615,6 +617,11 @@ void EditorController::PlayWorld(const ToolLaunch& launch)
     }
 }
 
+bool EditorController::IsPlayWorldReady() const noexcept
+{
+    return mReadyPlayWorldJob != 0 && mReadyPlayWorldJob == State_.ActiveJob;
+}
+
 void EditorController::BuildDebug(const QString& debugger, bool setup)
 {
     if (Caps().CanBuildDebug == false)
@@ -755,6 +762,11 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
             State_.DiscoveredPreset = event.Preset;
             break;
         case ProtocolEvent::Type::Output:
+            if (event.Job == ScriptCookJob_ && event.Stream == ProtocolEvent::OutputStreamTag::Stderr)
+            {
+                constexpr qsizetype MAX_SCRIPT_COOK_OUTPUT_UNITS = qsizetype{256} * 1024;
+                ScriptCookOutput_ += event.Text.left(MAX_SCRIPT_COOK_OUTPUT_UNITS - ScriptCookOutput_.size());
+            }
             Log_.Append(event.Stream == ProtocolEvent::OutputStreamTag::Stderr ? OutputStream::Stderr
                                                                                : OutputStream::Stdout,
                         event.Text);
@@ -769,6 +781,12 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
             }
             break;
         }
+        case ProtocolEvent::Type::RuntimeReady:
+            if (event.Job == State_.ActiveJob && State_.StopLatched == false)
+            {
+                mReadyPlayWorldJob = event.Job;
+            }
+            break;
         case ProtocolEvent::Type::DebuggerStarted: {
             LastPid_ = event.Pid;
             State_ = ApplyDebuggerStarted(State_, event.Job);
@@ -841,7 +859,14 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
                 SetupCheckJob_ = 0;
                 PendingSetupDetails_.clear();
             }
+            const bool isScriptCook = event.Job == ScriptCookJob_ && State_.StopLatched == false;
+            ScriptCookJob_ = 0;
             State_ = ApplyResult(State_, event.Job, result);
+            if (isScriptCook == true && (result.Kind == Outcome::Success || result.Kind == Outcome::Failed))
+            {
+                Q_EMIT ScriptCookDiagnosticsReady(ScriptCookOutput_, result.Kind == Outcome::Success);
+            }
+            ScriptCookOutput_.clear();
             if (GenerationJob_)
             {
                 GenerationJob_ = false;

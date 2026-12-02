@@ -162,6 +162,8 @@ public:
     [[nodiscard]] SessionEnd GetEnd() const noexcept;
     [[nodiscard]] uint64 GetGeneration() const noexcept;
     [[nodiscard]] uint64 GetEpoch() const noexcept;
+    // Payload bytes available to application kinds in the active negotiated session.
+    [[nodiscard]] usize GetPayloadCapacity() const noexcept;
     [[nodiscard]] const SessionCounters& GetCounters() const noexcept;
 
 private:

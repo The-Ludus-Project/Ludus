@@ -177,6 +177,9 @@ public:
     void BuildRun(const QString& hostedWindowAddress = {});
     [[nodiscard]] bool CanPlayWorld() const;
     void PlayWorld(const ToolLaunch& launch);
+    /// Whether the active PlayWorld job's player reported its first presented frame, so the game takes input.
+    /// False before that report, for every other job and once the job ends.
+    [[nodiscard]] bool IsPlayWorldReady() const noexcept;
     void BuildDebug(const QString& debugger = {}, bool setup = false);
     void CheckProjectSetup();
     /// Mark the current project's setup incomplete after a trusted rendering job detects missing tools.
@@ -237,6 +240,7 @@ Q_SIGNALS:
     // Published after any state/log change. Rendering reads State()/Log(); it
     // must not trigger new edit actions (reentrancy is deferred by the window).
     void StateChanged();
+    void ScriptCookDiagnosticsReady(const QString& diagnostics, bool isSuccessful);
     void DebuggerSetupRequested();
 
 private Q_SLOTS:
@@ -312,6 +316,10 @@ private:
     QList<CommandRecord> Commands_;
     QStringList Transitions_;
     qint64 LastPid_ = 0;
+    /// The job whose built-in player reported its first frame; 0 when none has.
+    uint64 mReadyPlayWorldJob = 0;
+    foundation::uint64 ScriptCookJob_ = 0;
+    QString ScriptCookOutput_;
     QString PendingCreatedProject_;
     bool PendingDebuggerPrompt_ = false;
 };

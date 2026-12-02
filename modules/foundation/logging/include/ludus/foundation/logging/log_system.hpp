@@ -37,6 +37,13 @@ struct LogConfig
     LogLevel GlobalLevel = LogLevel::Info;
     LogMode Mode = LogMode::Synchronous;
 
+    /// @brief Lowest severity copied into the producer-side breadcrumb ring (breadcrumb_storage.hpp).
+    ///
+    /// Warning keeps the measured default coverage (spec CD6). An application whose crash collector reads the ring
+    /// may lower it to Info to keep recent operation records; each admitted record at or above this level costs one
+    /// bounded copy of at most BREADCRUMB_MESSAGE_CAPACITY bytes. Records filtered by GlobalLevel never reach it.
+    LogLevel BreadcrumbLevel = LogLevel::Warning;
+
     bool EnableConsole = true;
     bool EnableFile = true;
     bool EnableDebugger = true;

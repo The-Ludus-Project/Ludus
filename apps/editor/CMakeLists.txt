@@ -384,13 +384,15 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_shader.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/stochastic_reuse.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/primary_hit_record.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/emitter_chord.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_payload.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/visibility_buffer.slang")
     qt_add_resources(${target} ludus_resampling_shader_api
         PREFIX "/shader-api" BASE "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
         FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang"
-              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang")
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang"
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
 endfunction()
 
 # Lucide icon files (ISC, see icons/LICENSE) parsed by src/editor_icons.cpp.
@@ -504,6 +506,21 @@ ludus_apply_project_defaults(ludus_editor_file_write)
 # The transition function, project store, tool-process protocol framing and log
 # buffer live in a library so offscreen tests can exercise them without creating
 # widgets or launching tools. All headers are private (src/internal).
+# Crash diagnostics: evidence decoding, field allowlist, redaction and limits shared by the external crash
+# handler's postprocessor, the tool-operation breadcrumbs and user-submitted reports. Qt-free so the handler,
+# which links no Qt, can use it. See docs/development/diagnostics.md#crash-diagnostics-manifest.
+add_library(ludus_editor_crash_diagnostics STATIC src/internal/crash_diagnostics.h src/crash_diagnostics.cpp)
+target_include_directories(ludus_editor_crash_diagnostics PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(ludus_editor_crash_diagnostics
+    PUBLIC
+        Ludus::FoundationBase
+        Ludus::FoundationContainers
+        Ludus::FoundationStrings
+    PRIVATE
+        Ludus::FoundationLogging
+)
+ludus_apply_project_defaults(ludus_editor_crash_diagnostics)
+
 add_library(ludus_editor_core STATIC
     src/browser_player.cpp
     src/internal/browser_viewport_backend.h
@@ -536,6 +553,7 @@ target_link_libraries(ludus_editor_core
         Ludus::FoundationLogging
         Ludus::AudioContent
         ludus_editor_file_write
+        ludus_editor_crash_diagnostics
 )
 ludus_apply_project_defaults(ludus_editor_core)
 
@@ -559,6 +577,8 @@ target_link_libraries(ludus_editor_viewport_trace
 ludus_apply_project_defaults(ludus_editor_viewport_trace)
 
 set(editor_profiling_sources
+    src/internal/graphics_capture_controller.h src/graphics_capture_controller.cpp
+    src/internal/graphics_capture_panel.h src/graphics_capture_panel.cpp
     src/internal/hosted_profiling_session.h src/hosted_profiling_session.cpp
     src/internal/profiling_controller.h src/profiling_controller.cpp
     src/internal/profiling_panel.h src/profiling_panel.cpp
@@ -620,9 +640,12 @@ add_library(ludus_editor_code STATIC
     src/internal/code_actions.h src/code_actions.cpp
     src/internal/fuzzy_match.h src/fuzzy_match.cpp
     src/internal/code_completion_sources.h src/code_completion_sources.cpp
-    src/internal/code_assistance.h src/code_assistance.cpp)
+    src/internal/code_assistance.h src/code_assistance.cpp
+    src/internal/script_language_service.h src/script_language_service.cpp)
 file(READ "${PROJECT_SOURCE_DIR}/config/tool_versions.json" editor_tool_versions)
 string(JSON editor_formatter_version GET "${editor_tool_versions}" minimum clang-format)
+string(JSON editor_stylua_version GET "${editor_tool_versions}" script_editor stylua version)
+string(JSON editor_luau_lsp_version GET "${editor_tool_versions}" script_editor luau-lsp version)
 get_filename_component(editor_compiler_directory "${CMAKE_CXX_COMPILER}" DIRECTORY)
 set(editor_formatter_program "${editor_compiler_directory}/clang-format${CMAKE_EXECUTABLE_SUFFIX}")
 if(EMSCRIPTEN)
@@ -951,6 +974,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/main_window_layout.cpp
     src/main_window_tools.cpp
     src/main_window_play.cpp
+    src/internal/play_progress.h
+    src/play_progress.cpp
     src/main_window_project_files.cpp
     src/internal/recent_project_delegate.h
     src/recent_project_delegate.cpp
@@ -1231,7 +1256,7 @@ if(LUDUS_EDITOR_CRASH_CAPTURE)
     ludus_editor_add_objects(ludus_editor_crash_reporting src/internal/crash_reporting.h src/crash_reporting.cpp)
     target_include_directories(ludus_editor_crash_reporting PRIVATE "${editor_crash_config_directory}")
     target_link_libraries(ludus_editor_crash_reporting PUBLIC Qt6::Widgets Ludus::FoundationContainers
-        ludus_editor_crash_capture)
+        ludus_editor_crash_capture ludus_editor_crash_diagnostics Ludus::FoundationLogging Ludus::FoundationTime)
     target_compile_options(ludus_editor_crash_reporting PRIVATE -g)
     target_link_libraries(ludus_editor PRIVATE ludus_editor_crash_reporting)
     # Small production-path crash probe; enabled independently of the full Catch2 test graph.
@@ -1246,7 +1271,7 @@ if(LUDUS_EDITOR_CRASH_CAPTURE)
         ludus_editor_bundle_crash_capture(ludus_editor_crash_probe)
         add_test(NAME ludus_editor_crash_capture
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_crash_capture.py"
-                "$<TARGET_FILE:ludus_editor_crash_probe>" "$<TARGET_FILE:crashpad_handler>")
+                "$<TARGET_FILE:ludus_editor_crash_probe>" "$<TARGET_FILE:ludus_crash_handler>")
         set_tests_properties(ludus_editor_crash_capture PROPERTIES LABELS "editor;crash;native" TIMEOUT 180)
     endif()
 endif()
@@ -1434,6 +1459,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     add_executable(ludus_editor_tests
         tests/profiling_tests.cpp
+        tests/graphics_capture_tests.cpp
         tests/viewport_trace_tests.cpp
         tests/import_report_tests.cpp
         tests/playable_world_tests.cpp
@@ -1875,6 +1901,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         add_test(NAME ludus_editor_patch_seam_capture COMMAND ludus_editor_tests "[patch-seam-capture]")
         set_tests_properties(ludus_editor_patch_seam_capture PROPERTIES LABELS "editor;geometry;gpu"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
+        if(APPLE)
+            # G4: Apple inserts its capture layer only when MTL_CAPTURE_ENABLED is set at launch, and
+            # the first trace of a process takes seconds to write.
+            add_test(NAME ludus_editor_graphics_capture COMMAND ludus_editor_tests "[.graphics-capture]")
+            set_tests_properties(ludus_editor_graphics_capture PROPERTIES LABELS "editor;macos;gpu"
+                ENVIRONMENT "${editor_test_environment};MTL_CAPTURE_ENABLED=1" TIMEOUT 180 RESOURCE_LOCK ludus_editor)
+        endif()
         add_test(NAME ludus_editor_reference_emissive_patches COMMAND ludus_editor_tests
             "[reference-compute][emissive-patches]" --durations yes)
         add_test(NAME ludus_editor_reference_oracle_parity COMMAND ludus_editor_tests
@@ -2040,6 +2073,17 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_render_graph_live_build_tests COMMAND ludus_render_graph_live_build_tests)
     set_tests_properties(ludus_render_graph_live_build_tests PROPERTIES LABELS "editor;shader" TIMEOUT 30
         ENVIRONMENT "${editor_test_environment}")
+
+    # Crash diagnostics postprocessor: frozen-evidence decoding, allowlist, redaction and limits. Qt-free and
+    # quick on every platform, although only the macOS Editor captures crashes today.
+    add_executable(ludus_editor_crash_diagnostics_tests tests/crash_diagnostics_tests.cpp)
+    target_include_directories(ludus_editor_crash_diagnostics_tests PRIVATE src)
+    target_link_libraries(ludus_editor_crash_diagnostics_tests PRIVATE ludus_editor_crash_diagnostics
+        Ludus::FoundationLogging Ludus::FoundationStrings Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_editor_crash_diagnostics_tests)
+    ludus_enable_test_exceptions(ludus_editor_crash_diagnostics_tests)
+    add_test(NAME ludus_editor_crash_diagnostics_tests COMMAND ludus_editor_crash_diagnostics_tests)
+    set_tests_properties(ludus_editor_crash_diagnostics_tests PROPERTIES LABELS "unit;editor;crash" TIMEOUT 30)
 
     # Editor-private curve/surface adapter tests (curves and surfaces G5). The
     # adapters are Qt-free logic, so these run headless without a GPU/compositor.

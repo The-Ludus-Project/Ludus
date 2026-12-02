@@ -159,7 +159,18 @@ are constructed only to call Crashpad's handler/database APIs.
 `std::unique_ptr<crashpad::CrashReportDatabase>` consumes the ownership returned
 by `CrashReportDatabase::Initialize`; it is not an engine ownership API. These
 objects exist only during healthy startup or explicit report-preference queries,
-never in a Ludus fault handler. This adapter and upstream Crashpad remain private
+never in a Ludus fault handler.
+
+The bundled handler's entry point, `crash_handler_main.cpp`, has the same scoped
+exception. It builds the `crashpad::UserStreamDataSources` vector of
+`std::unique_ptr<crashpad::UserStreamDataSource>` that `HandlerMain` requires.
+It iterates the `std::vector` results of `ProcessSnapshot::Modules()` and
+`ModuleSnapshot::AnnotationObjects()`, and returns the `std::unique_ptr` stream
+type of `UserStreamDataSource::ProduceStreamData`. The handler runs in its own
+process, after Crashpad has suspended the crashed process. Its own data uses
+Ludus types: paths are `StaticString` and evidence buffers are `StaticArray`.
+
+These files and upstream Crashpad remain private
 to the native macOS editor; no engine module, public header, installed SDK or
 browser target inherits this permission. C++ exceptions stay disabled. Crashpad
 uses Mach exception ports; these OS exceptions are unrelated to C++ exceptions.

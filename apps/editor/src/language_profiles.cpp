@@ -1,6 +1,7 @@
 #include "internal/language_profiles.h"
 
 #include <QJsonArray>
+#include <QJsonObject>
 
 namespace ludus::editor
 {
@@ -28,6 +29,17 @@ QJsonValue ConfigureSlangSection(const QString& section)
 QJsonValue ConfigureNoSection(const QString& section)
 {
     static_cast<void>(section);
+    return QJsonValue::Null;
+}
+QJsonValue ConfigureLuauSection(const QString& section)
+{
+    if (section == QStringLiteral("luau-lsp"))
+    {
+        return QJsonObject{
+            {QStringLiteral("platform"), QJsonObject{{QStringLiteral("type"), QStringLiteral("standard")}}},
+            {QStringLiteral("sourcemap"), QJsonObject{{QStringLiteral("enabled"), false}}},
+        };
+    }
     return QJsonValue::Null;
 }
 } // namespace
@@ -63,6 +75,23 @@ const LanguageServerProfile& GetLuslServerProfile()
         .SyntaxNoun = QStringLiteral("LUSL syntax"),
         .StartRepair = QStringLiteral("Repair project tools or set LUDUS_LUSLC, then Retry assistance."),
         .ConfigurationResponder = &ConfigureNoSection,
+        .RequestTimeoutMilliseconds = LANGUAGE_SERVER_REQUEST_TIMEOUT_MILLISECONDS,
+    };
+    return PROFILE;
+}
+const LanguageServerProfile& GetLuauServerProfile()
+{
+    static const LanguageServerProfile PROFILE
+    {
+        .LanguageId = QStringLiteral("luau"),
+        .ProductName = QStringLiteral("Luau"),
+        .ServerName = QStringLiteral("luau-lsp"),
+        .AssistanceTitle = QStringLiteral("Luau assistance"),
+        .AssistanceNoun = QStringLiteral("Luau assistance"),
+        .ContextNoun = QStringLiteral("behavior contract"),
+        .SyntaxNoun = QStringLiteral("Luau syntax"),
+        .StartRepair = QStringLiteral("Run ./init.sh --with-scripting or choose the pinned luau-lsp executable."),
+        .ConfigurationResponder = &ConfigureLuauSection,
         .RequestTimeoutMilliseconds = LANGUAGE_SERVER_REQUEST_TIMEOUT_MILLISECONDS,
     };
     return PROFILE;

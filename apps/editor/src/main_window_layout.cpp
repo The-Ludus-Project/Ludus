@@ -19,6 +19,7 @@
 #include "internal/error_list.h"
 #include "internal/item_selection.h"
 #include "internal/main_window.h"
+#include "internal/play_progress.h"
 #include "internal/project_explorer.h"
 #include "internal/project_rendering_settings.h"
 #include "internal/project_store.h"
@@ -196,6 +197,11 @@ void MainWindow::BuildUi()
     addToolBar(mSetupNoticeOrNull);
     addToolBarBreak();
     mSetupNoticeOrNull->hide();
+    // Built-in World Play reports its stages and its controls here, under any setup notice.
+    mPlayProgressOrNull = new PlayProgressNotice(this);
+    addToolBar(mPlayProgressOrNull);
+    addToolBarBreak();
+    connect(mPlayProgressOrNull, &PlayProgressNotice::StopRequested, this, &MainWindow::stopRun);
     connect(mSetupNoticeRepairOrNull, &QPushButton::clicked, this, [this]() {
         if (mSetupNoticeRepairOrNull->property("opensSettings").toBool() == true)
         {
@@ -1021,6 +1027,7 @@ void MainWindow::InitializeWorkspace()
         return;
     }
     hideIdleRayPaths();
+    mPlayProgressOrNull->RestoreVisibility();
     mShouldSizeDefaultDocks = false;
 }
 
@@ -1239,6 +1246,7 @@ void MainWindow::setViewportFocused(bool isFocused)
         LUDUS_LOG_TEXT(LOG_EDITOR_LAYOUT, Warning, "Could not restore the layout from before Focus Viewport.");
     }
     mFocusRestoreState.clear();
+    mPlayProgressOrNull->RestoreVisibility();
     QWidget* previousOrNull = mFocusRestoreDocumentOrNull;
     mFocusRestoreDocumentOrNull = nullptr;
     if (previousOrNull != nullptr && mDocuments->IsDocumentAvailable(previousOrNull) == true)
@@ -1305,6 +1313,7 @@ void MainWindow::ResetWorkspaceLayout()
     {
         toolbar->show();
     }
+    mPlayProgressOrNull->RestoreVisibility();
     updateContextStrip();
     applyDefaultDockSizes();
     RenderStatus();
@@ -1554,6 +1563,7 @@ void MainWindow::SetProjectWorkspace(const QString& root, bool restore)
         (void)restoreState(previous, LAYOUT_VERSION);
     }
     hideIdleRayPaths();
+    mPlayProgressOrNull->RestoreVisibility();
     World_->RestoreSession(object.value(QStringLiteral("world")).toObject());
     // Reopen the project's code tabs before the document arrangement, so the
     // saved layout can show the Code document with its tabs already present.

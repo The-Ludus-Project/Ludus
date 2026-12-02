@@ -9,6 +9,7 @@
 // rotation of the substep's constant angular velocity.
 
 #include "internal/rigid_world_contacts.h"
+#include "internal/rigid_world_continuous.h"
 #include "internal/rigid_world_motion.h"
 #include "internal/rigid_world_solver.h"
 
@@ -415,6 +416,11 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
     {
         RigidWorldSolver::Prepare(world);
     }
+    const bool isSweeping = world.mContinuousBodyCount > 0;
+    if (isSweeping == true)
+    {
+        RigidWorldContinuous::BeginTick(world);
+    }
     for (uint32 substep = 0; substep < substepCount; ++substep)
     {
         for (BodySlot& slot : world.mBodies)
@@ -442,6 +448,10 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
         {
             if (slot.IsLive == true && slot.Motion != MotionType::Static)
             {
+                if (slot.Continuous != ContinuousMode::Discrete)
+                {
+                    RigidWorldContinuous::RecordSegment(world, slot, substep);
+                }
                 IntegratePose(slot, substepSeconds);
             }
         }
@@ -468,6 +478,11 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
             return result;
         }
         RigidWorldSolver::Finish(world, tick, residuals);
+    }
+    // Continuous bodies are swept along the motion just integrated and stopped where the sweep proves they must.
+    if (isSweeping == true && RigidWorldContinuous::Sweep(world, tick, result) == true)
+    {
+        return result;
     }
 
     world.mPhase = WorldPhase::Publish;

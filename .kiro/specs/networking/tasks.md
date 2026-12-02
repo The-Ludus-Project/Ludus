@@ -13,9 +13,9 @@ The architecture is authoritative for contracts and exit gates.
 - [x] N2: audited/pinned native backend spike and explicit session lifecycle.
 - [x] N2: compatibility/admission, connection generations, quotas and timeouts.
 - [x] N2: real endpoints, loss/backpressure/reconnect/security tests.
-- [ ] N3: explicit schema registry and network object generations.
-- [ ] N3: reliable lifecycle metadata, relevance and baseline/keyframe state.
-- [ ] N3: headless multi-client replication demo and fuzz/soak harness.
+- [x] N3: explicit schema registry and network object generations.
+- [x] N3: reliable lifecycle metadata, relevance and baseline/keyframe state.
+- [x] N3: headless multi-client replication demo and fuzz/soak harness.
 - [ ] N4: bounded prediction/input history, correction and remote interpolation.
 - [ ] N4: game-specific bounded rewind and authoritative permission tests.
 - [ ] N5: browser transport capability negotiation and server-side interop.

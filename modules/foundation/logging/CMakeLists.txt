@@ -44,6 +44,7 @@ target_sources(
             include/ludus/foundation/logging/log_system.hpp
             include/ludus/foundation/logging/level.hpp
             include/ludus/foundation/logging/category.hpp
+            include/ludus/foundation/logging/breadcrumb_storage.hpp
 )
 
 # Private include root so translation units can reference "internal/..." and

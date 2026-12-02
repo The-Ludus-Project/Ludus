@@ -1135,6 +1135,11 @@ packet, avoiding reuse races with a concurrent crash reader. A secondary fatal
 does not overwrite it. This is a single terminal incident, not a reusable
 lock-free history buffer. Core/minidump readers outside the live process must
 also validate region readiness/version rather than infer completeness.
+`ludus/foundation/base/fatal_packet.hpp` publishes that reader contract: a magic,
+layout version, ready bytes, sizes and text regions at fixed offsets, and
+`GetFatalPacketStorage()` for healthy startup code that hands the address to an
+external handler. The macOS Editor's crash handler reads it from the suspended
+process ([crash diagnostics manifest](../development/diagnostics.md#crash-diagnostics-manifest)).
 
 Initially, capture no in-process backtrace unless a backend is proven bounded
 and allocation-free. Preserve the site plus the native abort/fail-fast crash

@@ -298,6 +298,8 @@ bool Play(const PlayableSnapshot& snapshot,
         {
             hasPresented = true;
             inoutWindow.AttachKeyboardSink({Record, ResetControls, &controls});
+            // The Editor's Play job reads "World ready." on stdout as the first controllable frame
+            // (BUILTIN_PLAYER_READY_MARKER in scripts/python/editor_tool.py); keep the words and the Info level.
             LUDUS_LOG_INFO(LOG_PLAYER, "World ready. WASD moves and Space jumps.");
             if (native.System == platform::WindowSystem::Cocoa)
             {

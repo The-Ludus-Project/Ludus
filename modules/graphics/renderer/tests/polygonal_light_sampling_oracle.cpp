@@ -2,6 +2,7 @@
 
 #include "../src/internal/ltc_table.h"
 
+#include <ludus/foundation/math/ray_triangle.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/shading_normal.hpp>
 #include <ludus/foundation/math/status.hpp>
@@ -65,29 +66,19 @@ bool IsUsedTechnique(PolygonalLightEstimator estimator, usize technique) noexcep
     return true;
 }
 
-/// TryIntersectTrianglePlane: whether a direction from the receiver meets the triangle in single precision.
+/// FoundationMath's TryIntersectRayTriangle, the C++ mirror of the shader function polygonal_light.slang calls:
+/// whether a direction from the receiver meets the triangle in single precision.
 bool IsTriangleHit(const PolygonalLightOracle& oracle, math::Vector3 directionWorld) noexcept
 {
-    const math::Vector3 origin = oracle.Case.ReceiverPositionWorld;
-    const math::Vector3 position0 = oracle.Case.PositionsWorld[0];
-    const math::Vector3 edge1 = oracle.Case.PositionsWorld[1] - position0;
-    const math::Vector3 edge2 = oracle.Case.PositionsWorld[2] - position0;
-    const math::Vector3 normal = math::Cross(edge1, edge2);
-    const float32 normalLengthSquared = math::Dot(normal, normal);
-    const float32 denominator = math::Dot(normal, directionWorld);
-    if ((normalLengthSquared > 0.0F) == false || (denominator > 0.0F || denominator < 0.0F) == false)
-    {
-        return false;
-    }
-    const float32 distance = math::Dot(normal, position0 - origin) / denominator;
-    if (math::IsFinite(distance) == false || (distance > 0.0F) == false)
-    {
-        return false;
-    }
-    const math::Vector3 offset = origin + directionWorld * distance - position0;
-    const float32 u = math::Dot(normal, math::Cross(offset, edge2)) / normalLengthSquared;
-    const float32 v = math::Dot(normal, math::Cross(edge1, offset)) / normalLengthSquared;
-    return math::IsFinite(u) == true && math::IsFinite(v) == true && u >= 0.0F && v >= 0.0F && u + v <= 1.0F;
+    float32 distanceWorld = 0;
+    math::Vector2 barycentric;
+    return math::TryIntersectRayTriangle(oracle.Case.ReceiverPositionWorld,
+                                         directionWorld,
+                                         oracle.Case.PositionsWorld[0],
+                                         oracle.Case.PositionsWorld[1],
+                                         oracle.Case.PositionsWorld[2],
+                                         distanceWorld,
+                                         barycentric);
 }
 
 /// ComputePolygonalLightWeight.

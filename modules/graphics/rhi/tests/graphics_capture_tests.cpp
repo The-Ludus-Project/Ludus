@@ -254,6 +254,7 @@ struct CaptureSession final
         {
             .Destination = {Destination.GetView().data(), Destination.GetView().size()},
             .DeadlineMilliseconds = deadline,
+            .Target = {},
         };
     }
     [[nodiscard]] GraphicsCaptureIdentity Arm(uint64 deadline = LONG_DEADLINE_MILLISECONDS)
@@ -320,13 +321,14 @@ TEST_CASE("G1 capture admission reports tool, target and destination reasons", "
                                  identity) == GraphicsCaptureError::InvalidRequest);
     CHECK(RequestGraphicsCapture(session.Device, {}, identity) == GraphicsCaptureError::InvalidRequest);
     const std::string missing = session.GetPath("missing");
-    CHECK(RequestGraphicsCapture(session.Device,
-                                 { .Destination = {missing.data(), missing.size()}, .DeadlineMilliseconds = 1 },
-                                 identity) == GraphicsCaptureError::InvalidDestination);
+    CHECK(RequestGraphicsCapture(
+              session.Device,
+              { .Destination = {missing.data(), missing.size()}, .DeadlineMilliseconds = 1, .Target = {} },
+              identity) == GraphicsCaptureError::InvalidDestination);
     const std::string file = session.GetPath("file");
     REQUIRE(ludus::test_support::WriteFile(file, {}) == true);
     CHECK(RequestGraphicsCapture(session.Device,
-                                 { .Destination = {file.data(), file.size()}, .DeadlineMilliseconds = 1 },
+                                 { .Destination = {file.data(), file.size()}, .DeadlineMilliseconds = 1, .Target = {} },
                                  identity) == GraphicsCaptureError::InvalidDestination);
 
     session.Adapter.State.IsRestartRequired = true;
@@ -430,7 +432,8 @@ TEST_CASE("G1 skipped frames keep a capture armed until the next eligible frame"
     REQUIRE(ludus::test_support::ReadFile(session.GetPath(report.Manifest.GetData()), manifest) == true);
     const std::string_view text = manifest.GetView();
     CHECK(text.find("\"format\": \"ludus-graphics-capture\"") != std::string_view::npos);
-    CHECK(text.find("\"version\": 2") != std::string_view::npos);
+    CHECK(text.find("\"version\": 3") != std::string_view::npos);
+    CHECK(text.find("\"targetRole\": \"Unspecified\"") != std::string_view::npos);
     CHECK(text.find("\"shaderSource\": \"controlled source\"") != std::string_view::npos);
     CHECK(text.find("\"backend\": \"Metal\"") != std::string_view::npos);
     CHECK(text.find("\"capturedFrame\": 2") != std::string_view::npos);
@@ -440,6 +443,61 @@ TEST_CASE("G1 skipped frames keep a capture armed until the next eligible frame"
     session.RenderFrame();
     CHECK(session.Adapter.Begins == 2);
     CHECK(GetReport(identity).State == GraphicsCaptureState::Complete);
+}
+
+TEST_CASE("G4 capture target identity reaches the report and manifest", "[rhi][graphics-capture]")
+{
+    CaptureSession session;
+    const auto setText = [](std::string_view text, StaticArray<char, GRAPHICS_CAPTURE_TARGET_TEXT_BYTES>& outText) {
+        outText = {};
+        for (usize i = 0; i < text.size(); ++i)
+        {
+            outText[i] = text[i];
+        }
+    };
+    GraphicsCaptureRequest request = session.MakeRequest();
+    GraphicsCaptureIdentity identity;
+
+    // Unterminated, non-UTF-8 and control-character text and an unknown role are refused.
+    for (char& character : request.Target.Name)
+    {
+        character = 'x';
+    }
+    CHECK(RequestGraphicsCapture(session.Device, request, identity) == GraphicsCaptureError::InvalidRequest);
+    setText("\xff", request.Target.Name);
+    CHECK(RequestGraphicsCapture(session.Device, request, identity) == GraphicsCaptureError::InvalidRequest);
+    setText("line\nbreak", request.Target.World);
+    request.Target.Name = {};
+    CHECK(RequestGraphicsCapture(session.Device, request, identity) == GraphicsCaptureError::InvalidRequest);
+    request.Target.World = {};
+    request.Target.Role = static_cast<GraphicsCaptureTargetRole>(UINT8_MAX);
+    CHECK(RequestGraphicsCapture(session.Device, request, identity) == GraphicsCaptureError::InvalidRequest);
+    CHECK(identity.Request == 0);
+
+    request.Target.Role = GraphicsCaptureTargetRole::HostedProducer;
+    request.Target.ProducerIdentity = 4242;
+    request.Target.SurfaceGeneration = 7;
+    setText("World Demo \"hosted\"", request.Target.Name);
+    setText("worlds/Main.luworld", request.Target.World);
+    REQUIRE(RequestGraphicsCapture(session.Device, request, identity) == GraphicsCaptureError::None);
+    // The request is copied: changing the caller's storage cannot rename the capture.
+    setText("Replaced", request.Target.Name);
+    session.RenderFrame();
+    const GraphicsCaptureReport report = GetReport(identity);
+    REQUIRE(report.State == GraphicsCaptureState::Complete);
+    CHECK(report.Target.Role == GraphicsCaptureTargetRole::HostedProducer);
+    CHECK(report.Target.ProducerIdentity == 4242);
+    CHECK(report.Target.SurfaceGeneration == 7);
+    CHECK(GetText(report.Target.Name.GetData()) == "World Demo \"hosted\"");
+    CHECK(GetText(report.Target.World.GetData()) == "worlds/Main.luworld");
+    String manifest;
+    REQUIRE(ludus::test_support::ReadFile(session.GetPath(report.Manifest.GetData()), manifest) == true);
+    const std::string_view text = manifest.GetView();
+    CHECK(text.find("\"targetRole\": \"HostedProducer\"") != std::string_view::npos);
+    CHECK(text.find("\"targetName\": \"World Demo \\\"hosted\\\"\"") != std::string_view::npos);
+    CHECK(text.find("\"producerIdentity\": 4242") != std::string_view::npos);
+    CHECK(text.find("\"surfaceGeneration\": 7") != std::string_view::npos);
+    CHECK(text.find("\"world\": \"worlds/Main.luworld\"") != std::string_view::npos);
 }
 
 TEST_CASE("G1 capture deadlines bound armed and finalizing requests", "[rhi][graphics-capture]")

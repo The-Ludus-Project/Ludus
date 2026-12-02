@@ -90,6 +90,7 @@ target_sources(
             include/ludus/foundation/base/assert.hpp
             include/ludus/foundation/base/assert_format.hpp
             include/ludus/foundation/base/diagnostic_output.hpp
+            include/ludus/foundation/base/fatal_packet.hpp
             include/ludus/foundation/base/types.h
             include/ludus/foundation/base/parse_number.hpp
             include/ludus/foundation/base/checked_integer.hpp

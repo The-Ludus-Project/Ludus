@@ -1,0 +1,79 @@
+#pragma once
+
+#include "internal/code_assistance.h"
+#include "internal/code_formatter.h"
+
+#include <QFileSystemWatcher>
+#include <QPointer>
+#include <QString>
+#include <QTemporaryDir>
+
+QT_BEGIN_NAMESPACE
+class QDialog;
+QT_END_NAMESPACE
+
+#if !defined(Q_OS_WASM)
+#    include <QProcess>
+#endif
+
+namespace ludus::editor
+{
+struct ScriptLanguageTooling final
+{
+    QString PythonPath;
+    QString ToolingRoot;
+};
+
+/// Native language assistance for one bound Scripts editor. Temporary definitions
+/// are derived from the selected contract without cooking or changing a project.
+class ScriptLanguageService final : public QObject
+{
+public:
+    ScriptLanguageService(CodeEditor& inoutEditor,
+                          CodeDocumentController& inoutDocument,
+                          const ScriptLanguageTooling& tooling);
+    ~ScriptLanguageService() override;
+
+    void SetSource(const QString& package, const QString& contract, const QString& file);
+    void SetTargetProfile(const QString& profile);
+    void ShowTools(QWidget& inoutParent);
+    void ShowBindingExample(QWidget& inoutParent, const QString& sdk);
+    void InvalidateContract();
+
+private:
+    void prepare();
+    void publishContext();
+    void fail(const QString& message);
+    void report(const QString& message);
+    void stopPreparation();
+
+    CodeEditor& mEditor;
+    ScriptLanguageTooling mTooling;
+    CodeAssistance mAssistance;
+    CodeFormatter mFormatter;
+    QTemporaryDir mTemporary;
+    QFileSystemWatcher mInputs;
+    QPointer<QDialog> mGuideOrNull;
+    QTimer mDeadline;
+    QString mPackage;
+    QString mContract;
+    QString mFile;
+    QString mProfile;
+    QString mServer;
+    QString mExample;
+    QString mDefinitionsPath;
+    QByteArray mContractHash;
+    QByteArray mOutput;
+#if !defined(Q_OS_WASM)
+    foundation::uint64 mGeneration = 0;
+    enum class Preparation : foundation::uint8
+    {
+        Idle,
+        Version,
+        Definitions,
+    };
+    QProcess mProcess;
+    Preparation mPreparation = Preparation::Idle;
+#endif
+};
+} // namespace ludus::editor

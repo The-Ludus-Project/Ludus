@@ -234,7 +234,7 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
     mCompletionList->setAttribute(Qt::WA_ShowWithoutActivating);
     mCompletionList->setFocusPolicy(Qt::NoFocus);
     mCompletionList->setObjectName(QStringLiteral("codeCompletionList"));
-    mCompletionList->setAccessibleName(QStringLiteral("Shader completion suggestions"));
+    mCompletionList->setAccessibleName(QStringLiteral("Code completion suggestions"));
     connect(mCompletionList, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         Q_EMIT CompletionChosen(mCompletionList->row(item));
     });
@@ -253,7 +253,7 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
     mCompletionDocumentation->setWindowFlags(Qt::ToolTip);
     mCompletionDocumentation->setAttribute(Qt::WA_ShowWithoutActivating);
     mCompletionDocumentation->setObjectName(QStringLiteral("codeCompletionDocumentation"));
-    mCompletionDocumentation->setAccessibleName(QStringLiteral("Shader completion documentation"));
+    mCompletionDocumentation->setAccessibleName(QStringLiteral("Code completion documentation"));
     mCompletionDocumentation->setMargin(INDENT_WIDTH);
     mCompletionDocumentation->setTextFormat(Qt::PlainText);
     mCompletionDocumentation->setWordWrap(true);
@@ -269,13 +269,13 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
     mSignature->hide();
     mCompletionDocumentation->hide();
 
-    QAction* complete = new QAction(QStringLiteral("Complete Shader Symbol (Ctrl+Space)"), this);
+    QAction* complete = new QAction(QStringLiteral("Complete Symbol (Ctrl+Space)"), this);
     mCompleteAction = complete;
     connect(complete, &QAction::triggered, this, [this]() { Q_EMIT AssistanceRequested(false); });
     complete->setObjectName(QStringLiteral("codeEditorComplete"));
     complete->setEnabled(false);
     addAction(complete);
-    QAction* signature = new QAction(QStringLiteral("Shader Signature Help (Ctrl+Shift+Space)"), this);
+    QAction* signature = new QAction(QStringLiteral("Signature Help (Ctrl+Shift+Space)"), this);
     mSignatureAction = signature;
     connect(signature, &QAction::triggered, this, [this]() { Q_EMIT AssistanceRequested(true); });
     signature->setObjectName(QStringLiteral("codeEditorSignature"));

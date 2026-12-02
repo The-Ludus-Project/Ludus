@@ -364,6 +364,14 @@ bool RenderPanel::IsPlaying() const noexcept
 {
     return mIsPlaying;
 }
+bool RenderPanel::IsShowingPlayFrames() const noexcept
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    return mIsPlaying == true && &mPlayViewportOrNull->GetFrameSource() == mPlayOrNull;
+#else
+    return false;
+#endif
+}
 PlayViewportSource* RenderPanel::GetPlaySourceOrNull() const noexcept
 {
     return mIsPlaying == true ? mPlayOrNull : nullptr;

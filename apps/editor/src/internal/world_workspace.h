@@ -196,6 +196,8 @@ public:
     [[nodiscard]] bool IsPlayingInViewport() const noexcept;
     /// The game playing in the World viewport, for hosted recording; null while none plays.
     [[nodiscard]] PlayViewportSource* GetPlaySourceOrNull() const noexcept;
+    /// Whether the World viewport shows the playing game's first frame and later ones, so the game takes input.
+    [[nodiscard]] bool IsShowingPlayFrames() const noexcept;
     void ResumePreview();
     [[nodiscard]] bool PreviewRunning() const noexcept;
     /// Whether the World viewport runs, or validates a load that will start it, as a resume after Play does.

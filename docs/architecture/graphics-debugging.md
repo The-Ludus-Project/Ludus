@@ -8,6 +8,8 @@ Metal capture adapter are implemented, and P2 hosted recording returns a hosted
 game's own pass durations to the editor. G2 is qualified in Xcode on macOS.
 P3 remains planned. G3 adds the Linux/Vulkan RenderDoc adapter and a default-graph
 replay fixture, with opaque and masked Default/ZPrepass pairs verified in a headless build.
+G4's first slice adds editor capture controls for the editor scene viewport and
+records the target in the manifest; hosted-game capture remains open.
 Implementation availability is distinct from platform/hardware qualification.
 
 Shader and renderer developers should be able to run the selected project in
@@ -297,7 +299,8 @@ entry. The manifest records the session and request, the build flavor,
 backend, tool and version, GPU adapter name, vendor, device and driver, the
 requested, captured and skipped frames, and the artifact name. Version 2 adds
 `shaderSource`: the shader source the artifact lets a viewer show, as the
-adapter reports it. If publication
+adapter reports it. Version 3 adds the request's target (G4): `targetRole`,
+`targetName`, `producerIdentity`, `surfaceGeneration` and `world`. If publication
 fails, the request reports ManifestFailed, keeps the artifact and claims no
 manifest. A cancelled request never gets a manifest. A partial artifact named
 by the adapter's cleanup is reported as preserved.
@@ -795,6 +798,9 @@ The export copies the native capture and exactly the declared attachments. Inspe
 project. A native capture can carry resource pixels, shader text or paths inside
 its own format. The Ludus inventory does not interpret or redact those bytes.
 Omitting the receipt omits its attachments. Native capture bytes stay identical.
+Metal trace aliases are retained when they name a regular file beside the alias.
+The bundle inventory records the alias target and charges only the stored payload
+bytes. Evidence attachments still require regular files.
 
 The installed Metal SDK consumer stages its executable in a separate working
 directory and uses the capture report to match generated Metal shader bytes and
@@ -804,6 +810,194 @@ bundle includes SDK identity and the wall time of two separate process launches
 with matching frame sequences, including capture and a capture-free control.
 These measurements include startup and native finalization. They do not measure
 the GPU cost of ordinary frames or the isolated compiler debug-information cost.
+
+### Review the clustered-deferred exposure and texture fixture
+
+Configure and build `tests/sdk_consumer/masked_prepass` as a standalone installed
+SDK consumer with the [native SDK flags above](#delivered-g2-metal-adapter).
+Its ordinary CTest checks Default/ZPrepass parity. For the opt-in capture trial,
+pass the configured consumer build directory, the installed SDK's
+`share/Ludus/LudusSdkManifest.json`, and a fresh export directory to the runner.
+
+```sh
+python tests/sdk_consumer/masked_prepass/verify_exposure.py \
+  out/build/masked-consumer "$SDK/share/Ludus/LudusSdkManifest.json" out/exposure-review
+ludus capture lookup out/exposure-review/index.json --camera center
+ludus capture lookup out/exposure-review/index.json --exposure 1
+ludus capture still-inspect out/exposure-review out/exposure-review/exposure.ppm
+ludus capture compare out/exposure-review center-low center-high output.json \
+  --sample 40 32 --reproduce --note out/exposure-review/investigation.json \
+  --report out/exposure-review/review.html
+```
+
+The fixture stages the executable before launching it and removes the producer
+directory before offline review. The two authored Default graph copies use the
+same Reinhard curve and differ only in exposure. The index binds one frozen
+fixture scene and graph family to four outputs. The capture bundle records the
+actual native frame, cooked graph, the configured native program artifacts,
+camera, mask bytes and their version, and the display output. Restore an omitted
+index combination by restoring its bundle and original output reference.
+
+The P6 RGB still embeds a small reference to the exact output and capture. If
+its comment is stripped, supply `--sidecar out/exposure-review/exposure.still.json`
+to `still-inspect`. The extent, encoding and RGB samples must still agree with
+the recorded output. A swapped reference fails. Keep the reference and still in
+the evidence directory beside the immutable capture exports.
+
+The report compares the selected green channel in scene-linear units after
+exposure and before display encoding. The fixture recovers those values from
+the 8-bit readback by inverting the recorded transform. The deciding control is
+a separately recorded tone-map bypass frame. Native replay is needed to inspect
+the actual G-buffer and depth attachment at the captured resolve. The report
+uses a fixed range of four times the recorded tolerance (±0.1 here). A manual
+`--range` is displayed in scene-linear units, and omitting it restores the
+recorded shared range. Reversing the pair reverses the sign. White marks zero,
+striped colour marks clipping, and grey checkerboard marks unavailable samples.
+
+To create a fresh capture of the recorded configuration from a clean consumer
+build against the same SDK, run the same fixture with a fresh output path and
+`--reproduce-from out/exposure-review/center-high`. The runner checks the saved
+SDK, camera, exposure, fixture, graph and shader identities before comparing the
+recaptured numeric sample. Missing recipe inputs leave the claim unresolved.
+
+On Linux, pass the RenderDoc launcher with repeated `--launcher=...` arguments,
+or start the standalone producer under the existing [G3 launch setup](#delivered-g3-renderdoc-contract-and-replay).
+Use the same scope and attachment inspection model as G3 for off-tree replay:
+
+```sh
+PYTHONPATH="$PWD/scripts/python:$PWD/tests/sdk_consumer/masked_prepass" \
+  LUDUS_RENDERDOC_CAPTURE_DIRECTORY="$PWD/out/exposure-review" \
+  qrenderdoc --python tests/sdk_consumer/masked_prepass/verify_exposure_replay.py
+```
+
+`renderdoc-replay.json` records actual draw events, the EmissionCoverage slot
+and depth samples, the resolve's read of EmissionCoverage and the matching
+display export. The texture trials retain both native frames with the updated
+mask or unchanged control. `resource-updates.json` records frame identities,
+attachment bytes, native alias counts, repeated native payload hashes and
+process wall time. The report and index can be reviewed with the debugger
+closed. Viewer source stepping and
+reviewer tasks still require separate observations.
+
+`disclosure.json` inventories synthetic markers in the native bytes and the
+declared attachments. The fixture keeps a copy of the exact native trace with
+the producer receipt omitted. A missing raw byte match inside a proprietary
+trace leaves that marker unverified. For the internal project handoff and the
+minimal external reproducer, record what the reviewer expects to be visible
+before opening each export. Inspect the actual native viewer and record source
+visibility, resource pixels, and replay independently for both exports.
+
+### Distinguish an emissive edit from an exposure edit
+
+Start with an ordinary, configured and built masked-prepass SDK consumer.
+Run the material trial before using that build for the shader revision trial.
+
+```sh
+python tests/sdk_consumer/masked_prepass/verify_capture_edits.py material \
+  out/build/masked-consumer "$SDK/share/Ludus/LudusSdkManifest.json" out/material-trial
+```
+
+Give the reviewer only `out/material-trial/review`. Compare `baseline` with
+`capture-a` and `capture-b` at (40, 32) in the 96 × 64 display export. The
+two intervention names are randomized. Identify the earliest changed input
+for each brighter patch and verify that both restored captures match baseline.
+Record the observed values, time, assistance and any unavailable intermediate
+before opening the producer's `producer-results.json` answer key. Run
+`verify_capture_edits.py check-material PATH/TO/review` to repeat the numeric
+diagnosis from the relocated evidence alone.
+
+Each bundle includes the saved material values, graph, a separate tone-map
+bypass readback and the native frame. On Linux, use the replay command above
+with `LUDUS_RENDERDOC_CAPTURE_DIRECTORY` set to the relocated `review` directory
+and `LUDUS_RENDERDOC_CAPTURE_TRIAL=material`. It checks the patch and background
+in EmissionCoverage and depth, the resolve shader and its bound exposure
+(`deferredView.Options.z`), and the full display readback.
+
+### Reopen a captured shader revision after a helper edit
+
+Use a dedicated masked-prepass build. The runner configures and rebuilds it
+twice, leaving the second helper at the same authored path in the build.
+The staged binary executes each revision before the detached checks begin.
+
+```sh
+python tests/sdk_consumer/masked_prepass/verify_capture_edits.py revisions \
+  out/build/masked-consumer "$SDK/share/Ludus/LudusSdkManifest.json" out/revision-trial
+```
+
+Relocate `out/revision-trial` and run
+`verify_capture_edits.py check-revisions PATH/TO/revision-trial`. Open the native artifacts named in
+`revisions.json` relative to their respective `first` and `second` bundles.
+Inspect the Deferred/Lighting draw at (40, 32). The first helper routes the
+green patch to red and the second routes it to blue. Both retain the program,
+entry and authored source path. The report binds the checked pixels to the
+captured frame, graph generation, artifact, authored text and package source
+map. It includes the diagnostics from substituting the newer map into a copy
+of the first bundle and from removing the matching map. On Metal the fixture
+also checks for the exact generated shader in the native trace. Record viewer
+source display, executable stepping and replay separately. For Linux replay,
+set `LUDUS_RENDERDOC_CAPTURE_TRIAL=revisions` and point the same replay command
+at the relocated revision trial. To return this dedicated build to the ordinary
+graph, configure it with `-DLUDUS_SDK_CAPTURE_LIGHTING_SOURCE=` and rebuild.
+
+### Delivered G4 editor capture controls
+
+The first G4 slice covers the editor's own viewport. **Tools > Capture GPU
+Frame** and the Profiling window's **Frame capture** group share one
+`GraphicsCaptureController` (`apps/editor/src/graphics_capture_controller.cpp`)
+on the GUI thread, which also owns the viewport device. The
+[user workflow](../development/editor-workspace.md#capture-a-gpu-frame-for-xcode-or-renderdoc)
+describes the controls.
+
+- **Targets.** Each target has a role, a producer identity and a generation.
+  **Editor scene viewport** is the editor's process ID and the viewport's device
+  serial, which grows with every admitted device. A game playing in the World
+  viewport is listed with its process ID as a separate, unavailable target whose
+  reason names the standalone fallback. Each target shows its backend, tool and
+  `GetGraphicsCaptureCapabilities` result before arming, and an unavailable one
+  names its repair, such as the `MTL_CAPTURE_ENABLED=1` relaunch.
+- **Selection.** A selection is kept by role, producer and generation. When the
+  listed target of that role has another producer or generation, or is gone,
+  Capture is refused with the old and new identities, and nothing is written.
+  A selection never moves to another process or device session. Until the user
+  picks a target, the panel follows the current editor viewport, so the
+  capability row always shows the device that would be captured.
+- **Requests.** Capture makes a fresh `out/captures/<uuid>/` directory in the
+  project and passes the target to `RequestGraphicsCapture` as
+  `GraphicsCaptureRequest::Target`. A request made while the device has a frame
+  open waits for the frame boundary, up to about two seconds. A device replaced
+  before admission fails the request. After admission the controller polls
+  `GetGraphicsCaptureReport`, which carries the target. Its status shows the
+  requested and captured frames, skipped frames and the artifact path, or the
+  error, its repair and any preserved partial artifact.
+- **Manifest.** Version 3 records `targetRole`, `targetName`, `producerIdentity`,
+  `surfaceGeneration` and the edited `world` path. The RHI rejects target text
+  that is unterminated, not UTF-8 or holds a control character.
+- **Results.** **Open in Viewer** opens the artifact with its registered
+  application: the `.gputrace` bundle, or the one `.rdc` in a `.renderdoc`
+  bundle. **Reveal Capture** shows the directory. A failed or cancelled request
+  keeps the previous completed result. An empty request directory is removed.
+- **Publication.** Capture does not touch viewport publication, so a failed or
+  cancelled request keeps the last drawable view.
+- **Exclusion.** A Perfetto recording and a capture exclude one another, each
+  with its reason.
+
+`ludus_editor_tests` covers target listing, refusal without writing, replaced
+and missing targets and the profiling exclusion. On macOS,
+`ludus_editor_graphics_capture` runs the `[.graphics-capture]` case with
+`MTL_CAPTURE_ENABLED=1`. It captures a real offscreen viewport, checks the
+manifest's target, cancels an armed request, and then replaces the device to
+check that the old selection is refused and a fresh one captures the new
+generation.
+
+Remaining G4 work:
+
+- Route a hosted-game capture request over the hosted-window channel to the
+  game's own device, with producer frame sequence and surface generation in the
+  manifest. Cover a producer replaced while a request is pending.
+- Capture the editor compositor, which samples the hosted image.
+- Launch the standalone fallback with capture support from the editor.
+- Verify that bundles moved to another directory can be reopened from a handoff
+  note.
 
 ## Shader artifacts and performance interpretation
 
@@ -835,6 +1029,58 @@ level as the ordinary build. The request participates in the artifact cache
 identity. Use the published stage digest and matching files when building the
 producer receipt. A debug-information request does not guarantee the target
 emitted symbols or that the viewer can step authored LUSL. [Slang command-line options](https://docs.shader-slang.org/en/stable/external/slang/docs/command-line-slangc-reference.html)
+
+#### Qualify the SDK shader debug fixture
+
+Build `tests/sdk_consumer/shader_debug` as a standalone project against the
+installed SDK. Run `qualify.py` with the pinned `ludus-shader-worker`, the built
+fixture executable and a fresh output directory. On Windows x64 pass
+`--target dxil --dxc-dump PATH_TO_DXC_EXE`, where the compiler executable is
+beside the pinned `dxcompiler.dll` and `dxil.dll`. On macOS pass
+`--target metal --metal-capture` to retain three detached native captures.
+
+All three builds use the same worker and default optimization policy. The SDK
+fixture stages its executable separately and verifies two GPU invocations
+produce 5 and 13 for inputs 3 and 5. The fixture source has a live input, an
+unused local, and two authored call sites of one helper. The report records the
+emitted listing, debug chunks, statement and source-text evidence separately
+from viewer observations. The Windows check requires a signed executable DXIL
+container for every variant, an embedded ILDB only in the debug variant and an
+authored file and executable statement location in the debug listing.
+
+In Xcode or PIX, select both invocations in the matching capture. Record source
+text visibility, the live and eliminated local values, and whether the selected
+statement was executed or skipped. Inspect the listing for an explicit branch
+and the two call sites before interpreting a stepping result. Record an intact
+branch or an indistinguishable inline context as a qualification limit. Repeat
+from the Editor or hosted producer when its capture path is available. The SDK
+executable takes a precompiled artifact and does not link the shader worker.
+
+### Preserve Vulkan validation evidence separately from replay
+
+On an admitted Linux/Vulkan profile build `tests/sdk_consumer/shader_debug`
+against the staged SDK. Run `qualify.py` under the G3 launch setup with
+`--target spirv --spirv-dis PATH_TO_SPIRV_DIS --renderdoc-capture`. Then launch
+the diagnostic trial from a separate shell session with the ordinary
+debug-off variant directory as its capture input:
+
+```sh
+python tests/sdk_consumer/shader_debug/validate_vulkan.py \
+  "$WORKER" "$PRODUCER" out/shader-debug/off out/vulkan-validation \
+  --vulkaninfo "$VULKANINFO"
+```
+
+The trial requests GPU-assisted validation for separate child processes. The
+valid shader uses a bound two-word range. The diagnostic shader attempts one
+third-word write through that range while the same owned buffer has four words
+of backing storage. The report retains separate valid and diagnostic logs,
+the `vulkaninfo` loader, device and layer inventory, the instrumentation
+settings, and both shader digests. The capture manifest supplies its adapter,
+driver and original native frame identity. `--disabled` records a disabled
+control. An unavailable layer or missing expected diagnostic stays explicit.
+The exporter binds this evidence to the original ordinary trace. Open that
+trace separately to verify replay and source provenance without validation
+instrumentation. [Khronos GPU-assisted validation configuration](https://github.com/KhronosGroup/Vulkan-ValidationLayers/blob/main/docs/gpu_validation.md)
 
 Frame debuggers can perturb scheduling and replay workloads. Reproduce an image
 defect there; validate performance conclusions on representative optimized runs
@@ -944,8 +1190,9 @@ Tool discovery should report missing Xcode/components and a remedy, without
 automatically downloading them or changing `xcode-select`. Launch the process
 with `MTL_CAPTURE_ENABLED=1`, request a capture through the
 [G2 Metal adapter](#delivered-g2-metal-adapter) and explicitly open the
-generated `.gputrace` in Xcode. The editor has no capture button until G4; until
-then, Xcode's external executable capture workflow also works.
+generated `.gputrace` in Xcode. In the editor, use **Tools > Capture GPU Frame**
+([workflow](../development/editor-workspace.md#capture-a-gpu-frame-for-xcode-or-renderdoc));
+Xcode's external executable capture workflow also works.
 RenderDoc is the initial Linux/Vulkan workflow, not the debugger for Ludus's
 native Metal backend. PIX GPU capture requires Windows/D3D12.
 
@@ -976,7 +1223,7 @@ adapters. It does not wait for G2/G3 or for a full pass-timing implementation.
 | G1 Capture contract | Implemented: session/request ownership, bounded state machine, capabilities, destinations and manifest publication, with private adapter hooks; G2/G3 register their native adapters. Depends on G0 identities. | Production-path tests cover admission, skipped frames, deadlines, cancellation, stale replies, shutdown and output preservation. |
 | G2 Metal capture | Implemented: programmatic device `.gputrace`, `MTL_CAPTURE_ENABLED` startup enablement, verified artifact and `shaderSource` manifest field, and the `tests/sdk_consumer/metal_capture` fixture. Qualified in Xcode 27.2 on macOS 26.6 (Apple M5), 2026-11-27. Depends on G1; first local platform adapter. | A real Mac capture opens in Xcode, contains the intended frame and exposes named resources/passes and recorded shader-source capability. |
 | G3 RenderDoc capture | Implemented: Linux/Vulkan launch detection, application API 1.4.0 negotiation, explicit frame capture/discard and verified `.rdc` bundles; headless opaque and masked Default/ZPrepass replay pairs are verified. See [the delivered contract](#delivered-g3-renderdoc-contract-and-replay). Depends on G1. | A real `.rdc` replays in the tested RenderDoc version with named resources/passes, correct offscreen boundaries and explicit feature limits. |
-| G4 Editor and hosted target control | Shared launch/request controls, IPC identities, target selection and standalone fallback. Depends on qualified G2/G3 adapters. | Selected-world viewport and hosted-game captures target the correct process through edits/navigation/resize; failed capture retains the last drawable view. |
+| G4 Editor and hosted target control | Editor scene viewport controls, target selection with stale-selection refusal and manifest target identity implemented ([delivered slice](#delivered-g4-editor-capture-controls)). Hosted IPC routing, compositor capture and standalone launch remain. Depends on qualified G2/G3 adapters. | Selected-world viewport and hosted-game captures target the correct process through edits/navigation/resize; failed capture retains the last drawable view. |
 | G5 Shader investigation and automation | Debug/performance shader artifacts, source mapping evidence, CLI/SDK controls and reproducible capture bundles. | Installed-SDK reproduction opens without the developer's original build tree; source-display/stepping claims and overhead have recorded evidence. |
 | G6 Additional platform and vendor adapters | PIX/D3D12, Android, browser tooling, vendor profiling and crash diagnostics. Depends on each platform and feature qualification. | Each adapter has its own tested capability matrix, lifecycle tests, artifact/viewer acceptance and documented limitations. |
 

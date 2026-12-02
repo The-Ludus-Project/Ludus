@@ -1,5 +1,6 @@
 #pragma once
 
+#include "internal/graphics_capture_panel.h"
 #include "internal/profiling_controller.h"
 
 #include <QWidget>
@@ -22,6 +23,8 @@ public:
     ProfilingPanel(RenderPreview* preview, QAction* recordAction, QWidget* parentOrNull = nullptr);
     void SetProjectRoot(const QString& root);
     [[nodiscard]] ProfilingController& GetController() noexcept;
+    /// Frame-capture controls shown below the recording controls.
+    [[nodiscard]] GraphicsCapturePanel& GetCapturePanel() noexcept;
 
 private:
     void toggleRecording();
@@ -35,6 +38,7 @@ private:
     QPushButton* mRetry;
     QPushButton* mDiscard;
     QPushButton* mReveal;
+    GraphicsCapturePanel* mCapturePanel;
     QString mProjectRoot;
 };
 } // namespace ludus::editor

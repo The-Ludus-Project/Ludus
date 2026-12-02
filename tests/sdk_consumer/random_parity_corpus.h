@@ -6,6 +6,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/multiple_importance.hpp>
+#include <ludus/foundation/math/ray_triangle.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/stochastic_pairwise_mis.hpp>
 #include <ludus/foundation/math/weighted_reservoir.hpp>
@@ -591,6 +592,91 @@ inline void AddMultipleImportanceCases(ParityCorpus& inoutCorpus) noexcept
         1);
 }
 
+inline void AddRayTriangleCase(ParityCorpus& inoutCorpus,
+                               math::Vector3 origin,
+                               math::Vector3 direction,
+                               math::Vector3 position0,
+                               math::Vector3 position1,
+                               math::Vector3 position2) noexcept
+{
+    float32 distance = 0;
+    math::Vector2 barycentric;
+    const bool isHit =
+        math::TryIntersectRayTriangle(origin, direction, position0, position1, position2, distance, barycentric);
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE,
+        .Key = math::RandomKey{uint64{GetPairwiseBits(origin.X)} | (uint64{GetPairwiseBits(origin.Y)} << 32)},
+        .Bound = GetPairwiseBits(origin.Z),
+        .Operand = {{GetPairwiseBits(direction.X), GetPairwiseBits(direction.Y), GetPairwiseBits(direction.Z), 0}},
+        .Expected = {{GetPairwiseBits(distance),
+                      GetPairwiseBits(barycentric.X),
+                      GetPairwiseBits(barycentric.Y),
+                      isHit == true ? 1U : 0U}},
+    });
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE_VERTICES,
+        .Key = math::RandomKey{uint64{GetPairwiseBits(position0.X)} | (uint64{GetPairwiseBits(position0.Y)} << 32)},
+        .Bound = GetPairwiseBits(position0.Z),
+        .Operand = {{GetPairwiseBits(position1.X), GetPairwiseBits(position1.Y), GetPairwiseBits(position1.Z), 0}},
+        .Expected = {},
+    });
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE_VERTICES,
+        .Key = math::RandomKey{uint64{GetPairwiseBits(position2.X)} | (uint64{GetPairwiseBits(position2.Y)} << 32)},
+        .Bound = GetPairwiseBits(position2.Z),
+        .Operand = {},
+        .Expected = {},
+    });
+}
+// A slanted triangle seen from a grid of origins, every miss class, and hits on an edge and a vertex with exactly
+// representable intermediates. Inside or outside is decided away from the boundary, or exactly on it, so a GPU's
+// fused multiply-adds cannot move a sample across it; distances and barycentrics compare within a tolerance.
+inline void AddRayTriangleCases(ParityCorpus& inoutCorpus) noexcept
+{
+    const math::Vector3 position0{-1, -0.5F, 3};
+    const math::Vector3 position1{2, -1, 4};
+    const math::Vector3 position2{0.5F, 2, 3.5F};
+    const math::Vector3 centroid = (position0 + position1 + position2) * (1.0F / 3);
+    constexpr usize GRID_COUNT = 5;
+    const StaticArray<float32, GRID_COUNT> offsets{{-0.75F, -0.25F, 0, 0.375F, 1.5F}};
+    for (const float32 x : offsets)
+    {
+        for (const float32 y : offsets)
+        {
+            const math::Vector3 origin{x, y, -1};
+            AddRayTriangleCase(inoutCorpus, origin, centroid - origin, position0, position1, position2);
+            // Doubled toward the centroid's neighbors: some land outside the triangle.
+            AddRayTriangleCase(inoutCorpus,
+                               origin,
+                               centroid + math::Vector3{x, y, 0} * 2 - origin,
+                               position0,
+                               position1,
+                               position2);
+        }
+    }
+    const math::Vector3 origin{0.25F, 0.5F, 2};
+    const math::Vector3 down{0, 0, -1};
+    const math::Vector3 corner0{0, 0, 0};
+    const math::Vector3 corner1{1, 0, 0};
+    const math::Vector3 corner2{0, 1, 0};
+    AddRayTriangleCase(inoutCorpus, origin, down, corner0, corner1, corner2);
+    AddRayTriangleCase(inoutCorpus, origin, down * 4, corner0, corner2, corner1);
+    AddRayTriangleCase(inoutCorpus, math::Vector3{0, 0.5F, 2}, down, corner0, corner1, corner2);      // On an edge.
+    AddRayTriangleCase(inoutCorpus, math::Vector3{1, 0, 2}, down, corner0, corner1, corner2);         // On a vertex.
+    AddRayTriangleCase(inoutCorpus, origin, -down, corner0, corner1, corner2);                        // Behind.
+    AddRayTriangleCase(inoutCorpus, origin, corner1, corner0, corner1, corner2);                      // Parallel.
+    AddRayTriangleCase(inoutCorpus, math::Vector3{0.25F, 0.5F, 0}, down, corner0, corner1, corner2);  // In plane.
+    AddRayTriangleCase(inoutCorpus, math::Vector3{0.75F, 0.75F, 2}, down, corner0, corner1, corner2); // Outside.
+    AddRayTriangleCase(inoutCorpus, origin, down, corner0, corner1, corner1 * 2);                     // Degenerate.
+    constexpr uint32 NAN_BITS = 0x7fc00000;
+    constexpr uint32 INFINITY_BITS = 0x7f800000;
+    AddRayTriangleCase(inoutCorpus, origin, math::Vector3{0, 0, MakeFloat(NAN_BITS)}, corner0, corner1, corner2);
+    AddRayTriangleCase(inoutCorpus, math::Vector3{0, 0, MakeFloat(INFINITY_BITS)}, down, corner0, corner1, corner2);
+}
+
 [[nodiscard]] inline bool TryBuildCorpus(ParityCorpus& outCorpus) noexcept
 {
     // Random123 tests/kat_vectors, revision 9545ff6413f258be2f04c1d319d99aaef7521150, the same
@@ -786,6 +872,7 @@ inline void AddMultipleImportanceCases(ParityCorpus& inoutCorpus) noexcept
     }
     AddPairwiseCases(outCorpus);
     AddMultipleImportanceCases(outCorpus);
+    AddRayTriangleCases(outCorpus);
     outCorpus.PadToGroup();
     return outCorpus.HasFailedAllocation() == false;
 }
@@ -833,7 +920,9 @@ struct ParityComparison final
             const bool isPairwiseFloat = kind >= LUDUS_RANDOM_PARITY_CASE_PAIRWISE_MIS &&
                                          kind <= LUDUS_RANDOM_PARITY_CASE_PAIRWISE_SHIFT &&
                                          lane < (kind == LUDUS_RANDOM_PARITY_CASE_PAIRWISE_SHIFT ? 2 : 3);
-            if (isPairwiseFloat == true)
+            // A GPU may fuse the cross and dot products; the hit flag in lane 3 still compares exactly.
+            const bool isRayTriangleFloat = kind == LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE && lane < 3;
+            if (isPairwiseFloat == true || isRayTriangleFloat == true)
             {
                 float32 value = 0;
                 float32 reference = 0;

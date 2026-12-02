@@ -7,6 +7,7 @@
 #include "multiple_importance.slang"
 #include "orthonormal_basis.slang"
 #include "photon_layout.h"
+#include "ray_triangle.slang"
 #include "stochastic_pairwise_mis.slang"
 // Public logical scene shader interface v1. Packed buffers and traversal remain Renderer-owned.
 // Thanks to Pharr, Jakob and Humphreys, PBRT 4e (2023), sections 12.1/12.6/13.4:
@@ -2203,6 +2204,8 @@ float4 SampleMaterialTexture(SceneContext scene, SurfaceHit hit, float2 texcoord
 #include "stochastic_reuse.slang"
 // Per-pixel primary hit records that later scene compute passes reload.
 #include "primary_hit_record.slang"
+// Chords of emissive triangles for line sampling.
+#include "emitter_chord.slang"
 // The spectral camera of the spectral templates and the wave-tracing template's spectral profile.
 #include "spectral_sensor.slang"
 

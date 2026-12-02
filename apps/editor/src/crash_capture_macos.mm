@@ -1,19 +1,27 @@
 #include "internal/crash_capture.h"
 
+#include "internal/crash_diagnostics.h"
+
 // Thanks to the Chromium authors, "Crashpad Overview Design", Overview/Registration/macOS:
 // https://github.com/chromium/crashpad/blob/main/doc/overview_design.md . The Mach exception
 // handler snapshots externally; this adapter never formats, symbolizes or uploads on a fault.
 // The STL objects below are required by Crashpad's API, confined to healthy startup/database
 // calls under ADR 0003's private Crashpad boundary. They do not enter engine headers.
 #include <base/files/file_path.h>
+#include <client/annotation.h>
 #include <client/crash_report_database.h>
 #include <client/crashpad_client.h>
 #include <client/settings.h>
 
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
 #include <cstring>
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #import <Foundation/Foundation.h>
@@ -24,6 +32,46 @@ namespace
 {
 crashpad::CrashpadClient crashClient;
 bool hasStartedHandler = false;
+// Process-lifetime locator bytes; the handler reads them from the suspended process at capture time.
+crash_diagnostics::LocatorBytes locatorBytes{};
+// Crashpad's Annotation takes a terminated name with static storage (an ABI array), so spell it as one here.
+constexpr char LOCATOR_NAME[] = "ludus.crash-diagnostics";
+static_assert(std::string_view(LOCATOR_NAME) == crash_diagnostics::LOCATOR_ANNOTATION_NAME);
+constexpr crashpad::Annotation::Type LOCATOR_ANNOTATION_TYPE = crashpad::Annotation::UserDefinedType(1);
+crashpad::Annotation locatorAnnotation(LOCATOR_ANNOTATION_TYPE, LOCATOR_NAME, locatorBytes.GetData());
+static_assert(crash_diagnostics::LOCATOR_SIZE < crashpad::Annotation::kValueMaxSize);
+
+void PublishLocator(foundation::BorrowedView<const foundation::uint8> locator) noexcept
+{
+    if (locator.IsValid() == false || locator.GetSize() != crash_diagnostics::LOCATOR_SIZE)
+    {
+        return;
+    }
+    for (foundation::usize i = 0; i < crash_diagnostics::LOCATOR_SIZE; ++i)
+    {
+        locatorBytes[i] = locator[i];
+    }
+    locatorAnnotation.SetSize(static_cast<crashpad::Annotation::ValueSizeType>(crash_diagnostics::LOCATOR_SIZE));
+}
+
+std::string MakeAttachmentArgument(const std::string& directory, std::string_view fileName)
+{
+    return "--attachment=" + directory + "/" + std::string(fileName);
+}
+
+// Create the attachment directory, or accept an existing one only when it is a real directory (not a symlink)
+// owned by this user and closed to others. Anything else could redirect the handler's attachment writes.
+bool PreparePrivateDirectory(const std::string& path) noexcept
+{
+    constexpr mode_t OWNER_ONLY_DIRECTORY = S_IRWXU;
+    if (mkdir(path.c_str(), OWNER_ONLY_DIRECTORY) != 0 && errno != EEXIST)
+    {
+        return false;
+    }
+    struct stat status = {};
+    return lstat(path.c_str(), &status) == 0 && S_ISDIR(status.st_mode) == true && status.st_uid == geteuid() &&
+           (status.st_mode & (S_IRWXG | S_IRWXO)) == 0;
+}
 
 bool SetDatabasePermissions(crashpad::CrashReportDatabase& inoutDatabase, bool canUpload) noexcept
 {
@@ -42,12 +90,14 @@ bool StartCrashCapture(const char* handlerPath,
                        const char* databasePath,
                        const char* uploadUrl,
                        const char* eventJson,
+                       foundation::BorrowedView<const foundation::uint8> locator,
                        bool canUpload) noexcept
 {
     if (handlerPath == nullptr || databasePath == nullptr || uploadUrl == nullptr || eventJson == nullptr)
     {
         return false;
     }
+    PublishLocator(locator);
     const std::unique_ptr<crashpad::CrashReportDatabase> database =
         crashpad::CrashReportDatabase::Initialize(base::FilePath(databasePath));
     if (database == nullptr || SetDatabasePermissions(*database, canUpload) == false)
@@ -58,7 +108,16 @@ bool StartCrashCapture(const char* handlerPath,
     annotations.emplace("sentry", eventJson);
     // Upstream's hourly throttle permanently skips other reports. Preserve distinct
     // failures and let the service's fixed quota govern admission.
-    const std::vector<std::string> arguments{"--no-identify-client-via-url", "--no-rate-limit"};
+    std::vector<std::string> arguments{"--no-identify-client-via-url", "--no-rate-limit"};
+    // The bundled handler's postprocessor writes these files for each crash; Crashpad stores them with the report
+    // and uploads them only under the same consent as the minidump. A missing file is skipped, never fatal.
+    const std::string attachments =
+        std::string(databasePath) + "/" + std::string(crash_diagnostics::ATTACHMENT_DIRECTORY_NAME);
+    if (PreparePrivateDirectory(attachments) == true)
+    {
+        arguments.push_back(MakeAttachmentArgument(attachments, crash_diagnostics::MANIFEST_FILE_NAME));
+        arguments.push_back(MakeAttachmentArgument(attachments, crash_diagnostics::SENTRY_EVENT_FILE_NAME));
+    }
     hasStartedHandler = crashClient.StartHandler(base::FilePath(handlerPath),
                                                  base::FilePath(databasePath),
                                                  base::FilePath(),
@@ -91,7 +150,7 @@ bool SetCrashUploadsEnabled(const char* databasePath, bool canUpload) noexcept
 }
 
 bool ReadCrashReportCounts(const char* databasePath,
-                           foundation::usize& outPending,
+                           foundation::usize& outPending, // NOLINT(bugprone-easily-swappable-parameters)
                            foundation::usize& outUploaded) noexcept
 {
     if (databasePath == nullptr)

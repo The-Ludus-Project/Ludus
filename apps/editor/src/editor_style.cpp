@@ -631,6 +631,18 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
     const int ringWidth = GetFocusRingWidth();
     switch (element)
     {
+#if defined(Q_OS_WIN)
+        case PE_PanelItemViewItem:
+            // Thanks to the Qt Company for QWindowsVistaStyle and QAbstractItemView (Qt 6.8.3).
+            // A view without focus clears State_Active, and QWindowsVistaStyle then paints a selected row with the
+            // native LISS_SELECTEDNOTFOCUS theme part instead of LISS_SELECTED, so taking focus repainted the whole
+            // row in another native colour. The common style fills the selected-row token from the palette, the
+            // same colour in every group, so focus adds only the ring, as on Linux and macOS.
+            // https://github.com/qt/qtbase/blob/v6.8.3/src/plugins/styles/modernwindows/qwindowsvistastyle.cpp#L2061-L2125
+            // https://github.com/qt/qtbase/blob/v6.8.3/src/widgets/itemviews/qabstractitemview.cpp#L3901-L3913
+            QCommonStyle::drawPrimitive(element, option, painter, widgetOrNull);
+            return;
+#endif
         case PE_PanelButtonCommand: {
             const QStyleOptionButton* button = qstyleoption_cast<const QStyleOptionButton*>(option);
             if (IsGhostControl(widgetOrNull) == true)

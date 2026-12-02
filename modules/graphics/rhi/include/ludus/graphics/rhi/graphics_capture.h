@@ -17,6 +17,9 @@ inline constexpr foundation::usize GRAPHICS_CAPTURE_NAME_BYTES = 128;
 /// Bytes reserved for a native diagnostic or tool version, including its terminating zero.
 /// Longer adapter text is shortened at a UTF-8 boundary.
 inline constexpr foundation::usize GRAPHICS_CAPTURE_DIAGNOSTIC_BYTES = 256;
+/// Bytes reserved for a capture target's display name or World identity, including its
+/// terminating zero. Longer caller text is rejected, never shortened.
+inline constexpr foundation::usize GRAPHICS_CAPTURE_TARGET_TEXT_BYTES = 128;
 /// Longest admitted request deadline, in milliseconds (ten minutes).
 inline constexpr foundation::uint64 MAX_GRAPHICS_CAPTURE_DEADLINE_MILLISECONDS = 600'000;
 /// Default request deadline, in milliseconds: room for a hidden target to reappear and a
@@ -93,6 +96,42 @@ enum class GraphicsCaptureError : foundation::uint8
     StaleIdentity,
 };
 
+/// Rendering role of the process whose device a request captures (G4). The capture always
+/// covers the requesting device; the role tells a reader of the report or manifest which
+/// workflow target that device was serving.
+enum class GraphicsCaptureTargetRole : foundation::uint8
+{
+    /// The caller did not identify a target.
+    Unspecified,
+    /// The editor's scene viewport, rendered by the editor process's own device.
+    EditorViewport,
+    /// A game rendering into an editor-hosted window, capturing the game's own device.
+    HostedProducer,
+    /// The editor's UI and compositor, which samples hosted images but not their draws.
+    EditorCompositor,
+    /// A standalone application, including the standalone fallback for a hosted game.
+    Standalone,
+};
+
+/// Caller-supplied identity of the target a request was made for, copied into the report and
+/// manifest so a saved capture names its producer without the session that made it (G4).
+struct GraphicsCaptureTarget final
+{
+    /// Workflow role of the captured device.
+    GraphicsCaptureTargetRole Role = GraphicsCaptureTargetRole::Unspecified;
+    /// Identity the caller gave the rendering producer, for example a process identifier or a
+    /// play session; zero when the caller has none. Not interpreted by the RHI.
+    foundation::uint64 ProducerIdentity = 0;
+    /// Generation of the surface or device session the caller selected, so a later replacement
+    /// with the same name is distinguishable; zero when the caller has none.
+    foundation::uint64 SurfaceGeneration = 0;
+    /// Terminated UTF-8 display name of the target, without control characters; empty when none.
+    foundation::StaticArray<char, GRAPHICS_CAPTURE_TARGET_TEXT_BYTES> Name{};
+    /// Terminated UTF-8 identity of the rendered World, such as its project-relative path,
+    /// without control characters; empty when none.
+    foundation::StaticArray<char, GRAPHICS_CAPTURE_TARGET_TEXT_BYTES> World{};
+};
+
 /// Capture facilities of a live device session, distinct from installed tooling.
 struct GraphicsCaptureCapabilities final
 {
@@ -125,6 +164,10 @@ struct GraphicsCaptureRequest final
     foundation::BorrowedView<const char> Destination;
     /// Real-time limit, from admission, for capturing an eligible frame and finalizing it.
     foundation::uint64 DeadlineMilliseconds = DEFAULT_GRAPHICS_CAPTURE_DEADLINE_MILLISECONDS;
+    /// Copied target identity. Text that is unterminated, not valid UTF-8 or holds a control
+    /// character, or a role outside GraphicsCaptureTargetRole, rejects the request with
+    /// InvalidRequest.
+    GraphicsCaptureTarget Target;
 };
 
 /// Identity of one request; never reused within a process.
@@ -149,6 +192,8 @@ struct GraphicsCaptureReport final
     GraphicsCaptureError Error = GraphicsCaptureError::None;
     /// Tool that owns the native capture.
     GraphicsCaptureTool Tool = GraphicsCaptureTool::None;
+    /// The request's target identity, as admitted.
+    GraphicsCaptureTarget Target;
     /// Session frame sequence of the last frame opened before admission; zero if none was.
     foundation::uint64 RequestedFrame = 0;
     /// Session frame sequence of the captured frame; zero until capture starts.

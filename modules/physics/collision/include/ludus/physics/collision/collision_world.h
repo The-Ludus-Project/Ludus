@@ -258,6 +258,44 @@ struct ContactCandidateResult final
     bool IsComplete = true;   ///< Whether WrittenCount equals CandidateCount.
 };
 
+/// @brief Input of a sweep-candidate search: a contact-candidate search with a reach for swept motion.
+struct SweepCandidateInput final
+{
+    /// The collider to find partners for, at its current pose.
+    ColliderHandle Collider{};
+    /// How far the collider's bounds are widened before they are compared, in [0, MAX_QUERY_DISTANCE_METERS]:
+    /// at least the farthest any point of the collider moves during the sweep.
+    float64 ReachMeters = 0.0;
+    /// Hierarchy, or QueryTraversal::AllTriangles to compare against every collider slot as a brute-force oracle.
+    QueryTraversal Traversal = QueryTraversal::Hierarchy;
+};
+
+/// @brief Input of a separation query: one convex collider placed at a pose of the caller's choosing, against
+/// another collider where it is.
+struct SeparationInput final
+{
+    ColliderHandle Moving{};     ///< A convex collider; its stored pose is ignored.
+    RigidPose MovingPoseWorld{}; ///< The pose to measure the moving collider at, admitted as for a collider pose.
+    ColliderHandle Other{};      ///< A convex or triangle-mesh collider, at its stored pose.
+    /// Largest separation the query resolves, in [0, MAX_QUERY_DISTANCE_METERS]. Further apart is reported as
+    /// not within reach, which is enough to know the two are at least this far apart.
+    float64 MaxDistanceMeters = 0.0;
+};
+
+/// @brief Result of a separation query.
+///
+/// SeparationMeters is a lower bound on the distance between the two surfaces: exact for spheres, capsules, hulls
+/// and a box against a sphere or capsule, and the largest separating-axis gap for two boxes. A negative value is
+/// the penetration depth the contact kernels report.
+struct SeparationResult final
+{
+    bool IsWithinReach = false;                    ///< Whether the surfaces are within MaxDistanceMeters.
+    float64 SeparationMeters = 0.0;                ///< Signed gap while IsWithinReach; MaxDistanceMeters otherwise.
+    foundation::math::Vector3d NormalWorld{};      ///< Unit direction from the other collider toward the moving one.
+    foundation::math::Vector3d PositionWorld{};    ///< Midpoint between the two closest surface points.
+    uint32 TriangleIndex = INVALID_TRIANGLE_INDEX; ///< Source triangle of the closest point on a mesh.
+};
+
 class CollisionWorld;
 
 /// @brief Scoped, protected read access to a CollisionWorld.
@@ -408,6 +446,30 @@ public:
                                           ColliderHandle second,
                                           const ContactSettings& settings,
                                           ContactPairContacts& outContacts) const noexcept;
+
+    /// @brief Find the colliders a moving collider may reach during a sweep.
+    ///
+    /// The same rule as FindContactCandidates, with a reach that may exceed the contact offset.
+    /// @param input The collider and its reach.
+    /// @param candidateBuffer Caller storage, borrowed for this call; handles are written sorted by slot.
+    /// @param outResult Receives counts and completion on Success; unchanged on failure.
+    /// @return Success; InvalidPhase for an inactive view; InvalidHandle; NonFiniteInput or OutOfRange for the
+    /// reach; or InvalidArgument for an invalid buffer or traversal.
+    [[nodiscard]] Status FindSweepCandidates(const SweepCandidateInput& input,
+                                             foundation::BorrowedView<ColliderHandle> candidateBuffer,
+                                             ContactCandidateResult& outResult) const noexcept;
+
+    /// @brief Measure how far apart two colliders are with the first placed at a given pose.
+    ///
+    /// For continuous collision: the moving collider is measured at poses along its motion without being moved.
+    /// A mesh collider is measured triangle by triangle, ignoring its internal-edge classification. The query
+    /// reads neither filters nor participation flags and never allocates.
+    /// @param input The colliders, the moving collider's pose and the reach.
+    /// @param outResult Receives the separation on Success; unchanged on failure.
+    /// @return Success; InvalidPhase for an inactive view; InvalidHandle; InvalidArgument when both handles name the
+    /// same collider or the pose's orientation is not a unit quaternion; NonFiniteInput or OutOfRange for the pose or
+    /// reach; or Unsupported when the moving collider is a triangle mesh.
+    [[nodiscard]] Status MeasureSeparation(const SeparationInput& input, SeparationResult& outResult) const noexcept;
 
 private:
     friend class CollisionWorld;

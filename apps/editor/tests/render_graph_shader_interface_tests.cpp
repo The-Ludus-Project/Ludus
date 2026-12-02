@@ -223,6 +223,11 @@ TEST_CASE("Scene shader API exposes the engine functions templates share", "[edi
     CHECK(reference.contains(QStringLiteral("struct PrimaryHitRecord")) == true);
     CHECK(reference.contains(QStringLiteral("IsSceneAnalyticLight")) == true);
     CHECK(reference.contains(QStringLiteral("ValidateSceneRadiance")) == true);
+    CHECK(reference.contains(QStringLiteral("TryLoadPrimaryShadingPoint")) == true);
+    CHECK(reference.contains(QStringLiteral("struct PrimaryShadingPoint")) == true);
+    CHECK(reference.contains(QStringLiteral("TryMakeSceneEmitterChord")) == true);
+    CHECK(reference.contains(QStringLiteral("struct EmitterLineProposal")) == true);
+    CHECK(reference.contains(QStringLiteral("TryIntersectRayTriangle")) == true);
 }
 
 TEST_CASE("Scene callback references display the pipeline payload without a project helper", "[editor][shader-api]")
