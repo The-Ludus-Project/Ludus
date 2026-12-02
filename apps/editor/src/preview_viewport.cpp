@@ -2306,7 +2306,8 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     statistics->setCheckable(true);
     statistics->setChecked(preview->IsStatisticsVisible());
     statistics->setToolTip(QStringLiteral("Overlay GPU and CPU frame time, resolution and draw count, averaged over "
-                                          "recent frames."));
+                                          "recent frames. Starts as a one-line chip; click the chip to open the "
+                                          "grid."));
     QToolButton& statisticsButton =
         InsertCommand(*controls, nullptr, *statistics, QStringLiteral("viewportStatistics"));
     statisticsButton.setProperty("visualRole", QStringLiteral("toggle"));

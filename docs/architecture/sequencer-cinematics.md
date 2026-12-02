@@ -4,8 +4,11 @@ Status: design recorded November 2, 2026, against `ec0cd669`. SQ0 is
 implemented: the runtime sampler under [runtime sampling](#runtime-sampling),
 and source/cooked sequence assets, durable binding resolution and camera
 selection under [sequence assets and binding resolution](#sequence-assets-and-binding-resolution).
-The editor timeline, the scene adapter that builds a binding catalog from a
-World, parent composition and the sequence capture runner remain proposed.
+The SQ1 camera-only capture runner, its raster producer and the
+`ludus-sequence-capture` command are implemented; see
+[run a sequence capture](#run-a-sequence-capture). The editor timeline, the
+scene adapter that builds a binding catalog from a World, parent composition
+and object-track capture remain proposed.
 Existing camera, geometry and capture facilities are identified under
 [integration](#integration-and-ownership).
 
@@ -302,8 +305,10 @@ last camera positions; the terminal key is not a frame. `ludus_sequence_format_t
 pins the wire offsets.
 
 `SequenceContent` is an in-tree library, like `ContentIdentity`, whose legacy-ID
-rule it reuses. It is installed when the SQ1 runtime runner needs it, which keeps
-the cooked decoder beside the cooker rather than in `Resources` for now.
+rule it reuses. The SQ1 runner takes a borrowed `SequenceDefinition`, so the
+installed runtime does not need it; the installed `ludus-sequence-capture`
+executable links it statically. The cooked decoder therefore stays beside the
+cooker rather than in `Resources` for now.
 
 ## Author workflow
 
@@ -484,6 +489,12 @@ Reuse `CameraSample` and its validator, then the renderer's view construction at
 the actual captured extent. Do not bypass the renderer's depth convention adapter.
 The camera is rigid: animated scale on a parent cannot enter its orientation or
 projection. Initial sequence cameras are unparented world poses.
+
+The runtime [prepared rail adapter](camera-systems.md#rail-cameras-and-cinematic-tracks)
+can sample the same camera selection, lens and keyed orientation while supplying
+position from a prepared geometry revision. The caller supplies the rail and its
+timing for each selection interval. Source and cooked sequence documents continue
+to represent the typed position, orientation and lens channel keys above.
 
 Looking along a path is optional and uses Geometry's prepared transported frames
 with authored roll and named cusp/up/closed-loop policies. Keyed orientations
@@ -673,15 +684,15 @@ No new transport or material feature is part of this proposal.
 
 ## Artifacts, reproduction and test use
 
-Create a fresh run directory; do not overwrite existing frames. Proposed layout:
+Create a fresh run directory; do not overwrite existing frames. The SQ1 runner
+writes this layout into an existing directory:
 
 ```text
 out/captures/entrance/run-0001/
     run.json
-    frames/000000.png
-    frames/000001.png
-    linear/000000.lurgcap   # accumulating graph profile only
-    linear/000001.lurgcap
+    frame-000000.png
+    frame-000001.png
+    frame-000000.lurgcap   # proposed: accumulating graph profile only
 ```
 
 PNG is the required viewable output. For accumulating graph comparisons, also
@@ -724,6 +735,110 @@ and destination and returns nonzero for invalid, unsupported, cancelled or
 failed runs. This is an interface requirement, not existing command syntax.
 Separate capability skips from passes in CI.
 
+## Run a sequence capture
+
+SQ1 renders a camera-only sequence as independent raster images. The installed
+`Ludus::RuntimeSequenceCapture` library (`modules/runtime/sequence_capture`) has
+three parts, and the `ludus-sequence-capture` command
+(`tools/sequence-capture`) drives them for the built-in corridor World.
+
+| Header | Contract |
+| --- | --- |
+| `plan.hpp` | `TryPrepareSequenceCapture` validates the definition, rejects every enabled object track as `UnsupportedAnimation`, resolves bindings against the catalog (pinning the World identity and digest), checks rate, extent, encoded image size and range, then samples every requested ordinal. `TryGetSequenceCaptureFrame` maps one absolute ordinal to its exact time, selected camera and camera values. |
+| `runner.hpp` | `SequenceCaptureRunner` advances one step per `Service` call with one frame in flight. It publishes `frame-NNNNNN.png` only where no file exists, then replaces `run.json` through a compare-and-swap of its own last revision. The manifest record commits the frame; sequence time advances only after it. Failure and `Cancel` abandon the frame in flight and keep committed images. |
+| `raster.hpp` | `RasterSequenceFrameRenderer` draws through `RasterViewport` on a headless device. It waits until the requested view is drawable (`RasterViewport::HasPendingView`), draws once, waits for the submission and reads the display image back in bands. It releases each ticket and the display lease only after copying their bytes. |
+
+Absolute ordinals count from the playback start tick. Each frame is sampled from
+its ordinal alone, so a subset run and a complete run render an ordinal
+identically. Every image starts without history; the raster profile has none
+to reset. `CameraSample::DiscontinuityRevision` carries the camera-selection
+interval, so a cut is visible to the renderer.
+
+### Run the corridor fixture
+
+Configure a native build with tests and the pinned shader tools, for example
+`./init.sh --cli --with-tests --with-editor --preset-only macos-clang-debug`.
+The command is built and installed only where the renderer shaders compile
+(not on Windows yet). Then run:
+
+```bash
+mkdir -p out/captures/corridor
+out/build/macos-clang-debug/tools/sequence-capture/ludus-sequence-capture \
+  --sequence tools/sequence-capture/fixtures/corridor.luseq.json \
+  --output out/captures/corridor
+```
+
+Expect 96 committed images and a `complete` manifest. On Linux, run the same
+command with `env -u DISPLAY -u WAYLAND_DISPLAY` to confirm that no X11 or
+Wayland compositor is needed. It still needs a Vulkan loader and a driver;
+Mesa lavapipe is enough. The installed SDK puts the command in `bin/`.
+
+| Option | Meaning |
+| --- | --- |
+| `--sequence FILE` | `.luseq.json` source. It must name the corridor World and its digest (`acceptance.py --world-digest` prints it). |
+| `--output DIRECTORY` | Existing directory without `run.json`. Create it first; a run never overwrites earlier images. |
+| `--world corridor` | The only World this command renders until the SQ2 scene adapter exists. |
+| `--width`, `--height` | Image extent, default 320 by 180. The encoded image must fit 32 MiB. |
+| `--rate N[/D]` | Output rate, default 24; `N` means `N/1`. Both parts must be positive. |
+| `--first`, `--count` | Absolute ordinal range; a zero or missing count runs to the playback end. |
+| `--preparation-delay-polls`, `--readback-delay-polls` | Test fault injection: hold a prepared view, or a completed readback ticket and its display lease, for that many polls. |
+| `--timeout-seconds` | Cancel when one setup stage or frame makes no progress for this long, default 600. At most 18,446,744,073, so the wait fits in nanoseconds. |
+
+Exit codes: 0 complete; 1 usage; 2 invalid or unsupported sequence; 3 no
+usable device, with the backend named and nothing written; 4 output directory
+unavailable or already used; 5 a frame failed. On a failed or cancelled run,
+the committed images stay valid. Start again in another directory.
+
+`run.json` (`format` `ludus.sequence-capture`, version 1) records the state
+(`running`, `complete`, `cancelled` or `failed`) and the first failure with its
+ordinal. It also records the sequence identity and SHA-256, the World,
+backend, adapter and renderer profile, and the history mode. Run fields are
+the timebase, playback range, rational rate, ordinal range and extent. Each
+frame record holds its ordinal and exact time (`tick` plus
+`numerator/denominator`), the selected camera binding and interval, the
+position, orientation and lens, and the image name and SHA-256. On Mesa the
+adapter name identifies the llvmpipe driver. The RHI does not report driver
+versions.
+
+### Acceptance evidence
+
+`ludus_runtime_sequence_capture_tests` (CPU, every pull request) checks
+96 frames at `n / 24` seconds and the analytic first, middle and last cameras
+across the cut. A 30000/1001 rate keeps exact fractional ticks. It also covers
+subset and full sampling parity, rejected settings that preserve the plan, the
+unsupported object track, World digest pinning and PNG structure. A fake
+renderer delays every frame. All 96 ordinals still commit in order, no image
+appears before its record and delayed and prompt runs write identical bytes.
+The tests also cover failure, cancellation and refusing to overwrite.
+
+`ludus_sequence_capture_acceptance` runs the command on the device with
+`DISPLAY` and `WAYLAND_DISPLAY` removed. Linux CI uses lavapipe; macOS uses Metal.
+It checks the following, independently of the engine:
+
+- The complete run commits exactly 96 images in order while preparation and
+  readback are delayed. Manifest hashes match the files, and it prints the
+  backend and adapter.
+- Every time equals `n * 48000 / 24` ticks exactly. Every camera matches the
+  fixture's keys.
+- The red landmark's centroid lies within 2 pixels of a separate pinhole
+  projection in frames 0, 47, 48 and 95. The landmark appears more than
+  20 pixels apart on the two sides of the cut, and the manifest names camera
+  1, then camera 2.
+- Ordinals 47 and 48 captured on their own, without delay, match the complete
+  run's times, cameras and pixels.
+- A control sequence yaws the target camera 15 degrees. Its frame 48 fails
+  the same landmark check.
+- Rerunning into a used directory, adding an object track and, on Linux,
+  pointing `VK_ICD_FILENAMES` at a missing driver are refused without
+  committed images.
+
+Limits: the profile is `raster-flat-unlit`. Corridor colors are authored flat
+materials; there are no scene lights, shadows or lit materials. Images are
+display-encoded sRGB RGBA8 PNGs with stored (uncompressed) deflate blocks;
+they are larger than compressed PNGs and contain no linear radiance. A run
+admits at most 16,384 images. Resume, browser export, Windows, Worlds other
+than the corridor and object tracks remain later phases.
+
 ## Integration and ownership
 
 | Owner | Reuse and required addition |
@@ -735,7 +850,7 @@ Separate capability skips from passes in CI.
 | `GameplaySequencer` (SQ0) | Typed immutable plan, binding resolution against an adapter catalog, binding/channel conflict checks and allocation-free absolute-time evaluation; depends on Foundation and GameplayCamera, not Qt, Platform, RHI or World component layouts |
 | Scene adapter | Resolve source objects and apply value packets to candidate render extraction; game-specific World access stays outside GameplaySequencer |
 | GraphicsRenderer | Existing `CameraSample` adapter, scene submission, GPU ownership and `RenderGraphCapture`; add the missing portable raster single-frame capture boundary |
-| Proposed `RuntimeSequenceCapture` | Freeze/preflight/frame state machine and manifests using Sequencer, Resources and Renderer; no editor dependency |
+| `RuntimeSequenceCapture` (SQ1) | Camera-only preflight, the one-frame-in-flight runner, its committed-frame manifest and the `RasterViewport` producer; no editor or Qt dependency. Scene-adapter freezing and graph capture remain SQ2/SQ3 |
 | Editor / CLI | Document commands, sequence editing, job controls and filesystem/export adapters; both call the same runtime runner |
 
 SequenceFormat's wire records store identity bytes; typed UUID conversion belongs
@@ -766,7 +881,7 @@ or GPU behavior as browser support.
 | Phase | Deliverable | Required evidence |
 | --- | --- | --- |
 | SQ0: asset and sampler (implemented; parent composition moves to the SQ2 adapter) | Schema, bindings, preparation, Step/Linear TRS, quaternion rotation, visibility and camera/lens/cuts | Boundary/time overflow, duplicate keys, unit/finite checks, channel conflicts, parent validation, missing bindings, precision and output preservation; reordered seeks equal direct evaluation |
-| SQ1: camera traversal capture | Camera-only sequence, independent raster images, runtime runner and SDK/CLI consumer | Exact frame count/times; no skipped frames under injected preparation/readback delay; source pinning; offscreen readback ownership; same ordinal in subset/full capture; reset evidence |
+| SQ1: camera traversal capture (implemented; see [evidence](#acceptance-evidence)) | Camera-only sequence, independent raster images, runtime runner and SDK/CLI consumer | Exact frame count/times; no skipped frames under injected preparation/readback delay; source pinning; offscreen readback ownership; same ordinal in subset/full capture; reset evidence |
 | SQ2: editor and object tracks | Shared sequence commands, pilot/Set key, override extraction, animated object capture and complete UI failure paths | Properties-hidden edits, cancel/Undo, World save unchanged by playback, rejected edits preserving drafts, stale jobs, last drawable during pending/failure and correct new publication |
 | SQ3: generators and converged graphs | Path/distance timing, generation preview/transactions, graph capture profile and linear artifacts | Bounded path error, frame reset/seed repeatability, exact per-image counts, animated scene rebuild correctness, graph and raster profile distinction |
 | SQ4: operational qualification | Validated resume if supported, CI fixture, native platform matrix, separately qualified browser capabilities | Cancel/device-loss/disk-full/crash recovery, hashes, memory bounds, SDK parity, complete manifest criteria, visual and numerical comparisons |
@@ -818,3 +933,19 @@ Ludus adds explicit committed-frame manifests and hash checks; restart/resume
 claims require its own tests. These are workflow references, not copied code.
 Carry concise source attribution into affected implementation boundaries when
 these ideas are implemented, following the contributor guide.
+
+Thanks to Charles Csuri for [*Computer Animation*, SIGGRAPH '75, pp. 95–96](https://ohiostate.pressbooks.pub/app/uploads/sites/45/2017/09/animation-csuri.pdf#page=4):
+ANIMA's explicit mapping from action time to film frame number informs
+`TryGetSequenceCaptureFrame`. Ludus derives each frame from its absolute ordinal
+with exact rational arithmetic rather than stepping frame by frame.
+
+Thanks to Sascha Willems for [*Headless Vulkan examples*, Headless rendering](https://www.saschawillems.de/blog/2017/09/16/headless-vulkan-examples/#headless-rendering):
+its bounded submit, wait and readback sequence informs `RasterSequenceFrameRenderer`,
+which uses the portable RHI's submission tokens and readback tickets instead of
+raw Vulkan.
+
+Thanks to Amy Pavel, Björn Hartmann and Maneesh Agrawala for [*Shot Orientation
+Controls for Interactive Cinematography with 360 Video*, UIST 2017](https://people.eecs.berkeley.edu/~bjoern/papers/pavel-orientation-uist2017.pdf):
+aligning important content across shot boundaries informs the cut landmark
+check. Ludus asks the same attention-continuity question of a conventional
+raster cut with authored poses, and adds a misoriented control shot.

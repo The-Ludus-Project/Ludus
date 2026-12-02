@@ -12,12 +12,14 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHelpEvent>
 #include <QLineEdit>
 #include <QMenu>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolButton>
+#include <QToolTip>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 
@@ -326,4 +328,39 @@ TEST_CASE("Explorer Add and Refresh are named icon buttons beside the search fie
         CHECK(button->accessibleName().isEmpty() == false);
         CHECK(button->toolTip().isEmpty() == false);
     }
+}
+
+TEST_CASE("A cut explorer name starts its tooltip with the whole name; a whole name keeps its path alone",
+          "[editor][project-explorer]")
+{
+    QTemporaryDir project;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QString longName = QStringLiteral("many_emitter_random_walk_with_a_very_long_descriptive_name");
+    WriteExplorerFile(QDir(root).filePath(longName + QStringLiteral(".world.json")));
+    WriteExplorerFile(QDir(root).filePath(QStringLiteral("short.world.json")));
+    ProjectExplorer explorer;
+    explorer.resize(260, 400);
+    explorer.SetProject(root, QStringLiteral("Test"));
+    explorer.show();
+    QTreeWidget* tree = explorer.findChild<QTreeWidget*>(QStringLiteral("projectExplorerTree"));
+    REQUIRE(tree != nullptr);
+    QTreeWidgetItem* worlds = FindExplorerItem(tree->topLevelItem(0), QStringLiteral("Worlds"));
+    REQUIRE(worlds != nullptr);
+    QTreeWidgetItem* longItem = FindExplorerItem(worlds, longName);
+    QTreeWidgetItem* shortItem = FindExplorerItem(worlds, QStringLiteral("short"));
+    REQUIRE(longItem != nullptr);
+    REQUIRE(shortItem != nullptr);
+    const auto showToolTip = [tree](const QTreeWidgetItem* item) {
+        QToolTip::hideText();
+        const QPoint local = tree->visualItemRect(item).center();
+        QHelpEvent event(QEvent::ToolTip, local, tree->viewport()->mapToGlobal(local));
+        QApplication::sendEvent(tree->viewport(), &event);
+        return QToolTip::text();
+    };
+    const QString relativeLong = QDir::toNativeSeparators(longName + QStringLiteral(".world.json"));
+    // The name is cut in the row, so the tooltip leads with all of it and then says where the file is.
+    CHECK(showToolTip(longItem) == longName + QLatin1Char('\n') + relativeLong);
+    // A name that fits needs nothing but its path.
+    CHECK(showToolTip(shortItem) == QDir::toNativeSeparators(QStringLiteral("short.world.json")));
+    QToolTip::hideText();
 }

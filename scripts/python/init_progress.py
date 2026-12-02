@@ -92,6 +92,8 @@ def native_plan(args, *, system: str | None = None, environment=None) -> list[St
     steps.append(Step("conan", "Conan install" + (" (" + args.preset + ")" if single else " (all native presets)")))
     if getattr(args, "with_denoiser", False):
         steps.append(Step("denoiser", "Installing the OIDN denoiser"))
+    if getattr(args, "with_scripting", False):
+        steps.append(Step("script_editor_tools", "Installing pinned Luau editor tools"))
     steps.append(Step("cmake_caches", "Checking CMake caches"))
     if args.with_rad_debugger:
         steps.append(Step("rad", "Building RAD Debugger"))

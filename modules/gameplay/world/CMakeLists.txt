@@ -1,7 +1,8 @@
-add_library(ludus_gameplay_world STATIC src/entity_registry.cpp src/binding_table.cpp src/celestial_transform.cpp)
+add_library(ludus_gameplay_world STATIC src/action_wake_index.cpp src/entity_registry.cpp src/binding_table.cpp src/celestial_transform.cpp)
 add_library(Ludus::GameplayWorld ALIAS ludus_gameplay_world)
 set_target_properties(ludus_gameplay_world PROPERTIES EXPORT_NAME GameplayWorld)
 target_sources(ludus_gameplay_world PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
+    include/ludus/gameplay/world/action_wake_index.h
     include/ludus/gameplay/world/entity_id.h
     include/ludus/gameplay/world/entity_registry.h
     include/ludus/gameplay/world/component_pool.hpp
@@ -17,7 +18,7 @@ ludus_apply_project_defaults(ludus_gameplay_world)
 install(TARGETS ludus_gameplay_world EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
-    add_executable(ludus_gameplay_world_tests tests/world_tests.cpp tests/binding_table_tests.cpp)
+    add_executable(ludus_gameplay_world_tests tests/world_tests.cpp tests/binding_table_tests.cpp tests/action_wake_index_tests.cpp)
     target_link_libraries(ludus_gameplay_world_tests PRIVATE Ludus::GameplayWorld Ludus::FoundationIdentity Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_gameplay_world_tests)
     ludus_enable_test_exceptions(ludus_gameplay_world_tests)

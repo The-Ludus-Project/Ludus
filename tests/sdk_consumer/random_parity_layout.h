@@ -40,3 +40,8 @@
 #define LUDUS_PAIRWISE_PARITY_FIRST_SUCCESS 1
 #define LUDUS_PAIRWISE_PARITY_SECOND_SUCCESS 2
 #define LUDUS_PAIRWISE_PARITY_THIRD_SUCCESS 4
+
+// Multiple importance weights: header.yzw = sampled and two other densities, operand = (heuristic,
+// exponent bits, cutoff threshold bits). The result is (two-strategy weight, three-strategy weight,
+// MULTIPLE_IMPORTANCE_VERSION, rule-valid flag).
+#define LUDUS_RANDOM_PARITY_CASE_MULTIPLE_IMPORTANCE 15

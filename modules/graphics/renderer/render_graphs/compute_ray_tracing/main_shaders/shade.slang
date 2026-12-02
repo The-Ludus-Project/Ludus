@@ -50,28 +50,14 @@ float3 SampleDirectLighting(SceneContext scene,
 
 float3 ShadeRecordedHit(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    HitRecord record;
-    if (HasHitRecordCapacity(launch) == false || TryLoadHitRecord(scene, launch, record) == false)
-    {
-        FailSceneQuery(queries,
-                       HasHitRecordCapacity(launch) == false ? LUDUS_SCENE_FAILURE_STORAGE_CAPACITY
-                                                             : LUDUS_SCENE_FAILURE_STORED_RECORD);
+    SurfaceHit hit;
+    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, hit);
+    if (recordStatus == SceneQuery::Failure)
         return float3(0);
-    }
     // The primary pass traced this exact ray: same launch, camera and stored jitter.
-    Ray cameraRay = MakeCameraRay(launch, record.JitterPixel);
-    if (record.IsHit == false)
+    Ray cameraRay = hit.IncomingRay;
+    if (recordStatus == SceneQuery::Miss)
         return EvaluateEnvironment(scene, cameraRay.DirectionWorld);
-    SurfaceHit hit = GetSurfaceHit(scene, record.TriangleIndex, record.Barycentric);
-    if (hit.IsValid == false)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
-        return float3(0);
-    }
-    // GetSurfaceHit issues no ray; restore what TraceClosest reported, as LoadVisibilitySurface does.
-    hit.IncomingRay = cameraRay;
-    hit.DistanceWorld = record.DistanceWorld;
-    hit.IsFrontFace = record.IsFrontFace;
     SpecularChain chain = FollowSpecularChain(scene, launch, queries, hit, SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST);
     float3 radiance = chain.Radiance;
     if (chain.IsSurface == true)

@@ -383,11 +383,14 @@ function(ludus_editor_add_shader_api target)
         FILES "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/ray_shader.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_shader.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/stochastic_reuse.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/primary_hit_record.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_payload.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/visibility_buffer.slang")
     qt_add_resources(${target} ludus_resampling_shader_api
         PREFIX "/shader-api" BASE "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
-        FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang")
+        FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang"
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang"
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang")
 endfunction()
 
 # Lucide icon files (ISC, see icons/LICENSE) parsed by src/editor_icons.cpp.
@@ -617,9 +620,12 @@ add_library(ludus_editor_code STATIC
     src/internal/code_actions.h src/code_actions.cpp
     src/internal/fuzzy_match.h src/fuzzy_match.cpp
     src/internal/code_completion_sources.h src/code_completion_sources.cpp
-    src/internal/code_assistance.h src/code_assistance.cpp)
+    src/internal/code_assistance.h src/code_assistance.cpp
+    src/internal/script_language_service.h src/script_language_service.cpp)
 file(READ "${PROJECT_SOURCE_DIR}/config/tool_versions.json" editor_tool_versions)
 string(JSON editor_formatter_version GET "${editor_tool_versions}" minimum clang-format)
+string(JSON editor_stylua_version GET "${editor_tool_versions}" script_editor stylua version)
+string(JSON editor_luau_lsp_version GET "${editor_tool_versions}" script_editor luau-lsp version)
 get_filename_component(editor_compiler_directory "${CMAKE_CXX_COMPILER}" DIRECTORY)
 set(editor_formatter_program "${editor_compiler_directory}/clang-format${CMAKE_EXECUTABLE_SUFFIX}")
 if(EMSCRIPTEN)

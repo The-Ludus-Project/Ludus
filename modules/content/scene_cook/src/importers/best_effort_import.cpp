@@ -1649,6 +1649,7 @@ struct ReportFacts final
     std::string_view EntryName;
     bool IsDryRun = false;
     bool IsCameraFramed = false;
+    usize MaterialTexturePayloadBytes = 0;
     const IrCamera* CameraOrNull = nullptr;
     const Array<CookedTexture>* TexturesOrNull = nullptr;
     const Array<CookedMesh>* MeshesOrNull = nullptr;
@@ -1720,6 +1721,10 @@ void WriteReport(const SceneIr& scene,
     writeCount("vertices", summary.CookedVertices);
     writeCount("indices", summary.CookedIndices);
     writeCount("bundle_bytes", summary.BundleBytes);
+    if (facts.IsDryRun == false && summary.Errors == 0 && summary.BundleBytes != 0)
+    {
+        writeCount("material_texture_payload_bytes", facts.MaterialTexturePayloadBytes);
+    }
     writeCount("scene_format_version", GetCookedSceneVersion(plan));
     writeCount("analytic_lights", facts.LightingOrNull != nullptr ? facts.LightingOrNull->Lights.GetSize() : 0);
     writeCount("dropped_placements", plan.DroppedPlacements);
@@ -2255,14 +2260,18 @@ void ReportDisabledLights(const SceneIr& scene, const CookedLighting& lighting, 
             summary.CookedIndices += static_cast<uint32>(mesh.Indices.GetSize());
         }
     }
+    usize materialTexturePayloadBytes = 0;
     if (status == Status::Ok && options.IsDryRun == false)
     {
-        usize expected = geometryBytes + recordBytes + lightingBytes;
+        // Thanks to Farhan Noor, Telltale's move to PBS: shifting technologies and practices
+        // (Game Developer, 2017), for the asset audit. Count each cooked texture record once.
+        // https://www.gamedeveloper.com/production/telltale-s-move-to-pbs-shifting-technologies-and-practices
         for (const CookedTexture& texture : textures)
         {
-            expected += texture.Image.Texels.GetSize();
+            materialTexturePayloadBytes += texture.Image.Texels.GetSize();
         }
         // ByteWriter grows by exact amounts; reserving keeps packing linear.
+        const usize expected = geometryBytes + recordBytes + lightingBytes + materialTexturePayloadBytes;
         if (outResult.Bundle.TryEnsureCapacity(expected) == false)
         {
             return FailWith(outError, Status::OutOfMemory, "out of memory");
@@ -2289,6 +2298,7 @@ void ReportDisabledLights(const SceneIr& scene, const CookedLighting& lighting, 
     facts.EntryName = slash == std::string_view::npos ? path : path.substr(slash + 1);
     facts.IsDryRun = options.IsDryRun;
     facts.IsCameraFramed = isFramed;
+    facts.MaterialTexturePayloadBytes = materialTexturePayloadBytes;
     facts.CameraOrNull = &camera;
     facts.TexturesOrNull = options.IsDryRun == true ? nullptr : &textures;
     facts.MeshesOrNull = &meshes;

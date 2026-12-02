@@ -64,3 +64,22 @@ See [the architecture](../../architecture/game-world.md),
 [object handles and persistent UUIDs](../../architecture/object-handles-uuid.md#resolution-and-streaming)
 and [the reference game](../../examples/world-demo.md) for composition,
 transactional candidate loading and phased tick examples.
+
+## Native action wake index
+
+`ActionWakeIndex` reserves a caller-selected number of stable action slots.
+Schedule a deadline or an addressed wait with a timeout, then retain the issued
+`ActionWaitTicket` in the game-owned action. Each fixed tick, deliver addressed
+events with `Signal` before `Capture`. The event wins a deadline tie. Consume the
+ticket immediately before stepping the action, since `Cancel` also revokes
+tickets that were already captured. Schedule a fresh ticket when the action
+waits again. Finish consuming or cancelling the captured tickets before
+capturing the next tick.
+
+Scheduled work lives in a deadline heap, with stable slots breaking ties.
+Scheduling, event delivery and cancellation update the affected slot directly.
+The index reserves memory at initialization and a tick without due waits checks
+only the heap root. Call it from the simulation owner thread and keep action
+payloads and reservation policy in the game. See the
+[World demo replay](../../examples/world-demo.md#native-agent-replay) for a native
+and installed-SDK example.

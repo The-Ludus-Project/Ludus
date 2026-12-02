@@ -175,6 +175,7 @@ def validate_options(args: argparse.Namespace, engine) -> None:
 STORE_TRUE_OPTIONS = (
     ("no_system_install", "--no-system-install"),
     ("with_rad_debugger", "--with-rad-debugger"),
+    ("with_scripting", "--with-scripting"),
     ("with_android", "--with-android"),
     ("accept_android_sdk_license", "--accept-android-sdk-license"),
     ("with_ios", "--with-ios"),

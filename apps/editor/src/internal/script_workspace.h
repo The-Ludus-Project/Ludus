@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include "internal/controller.h"
+#include "internal/error_list.h"
 #include "internal/script_code_document.h"
 
 #include <QByteArray>
@@ -13,6 +14,7 @@
 
 QT_BEGIN_NAMESPACE
 class QComboBox;
+class QToolButton;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
@@ -22,6 +24,7 @@ QT_END_NAMESPACE
 namespace ludus::editor
 {
 class CodeEditor;
+class ScriptLanguageService;
 class CodeDocumentController;
 // Project-owned source/sequence drafts. Process and play ownership stay in the
 // controller. Loading only reads bounded files; cooking/activation are explicit.
@@ -34,6 +37,8 @@ public:
     ~ScriptWorkspace() override;
     void SetProject(const QString& root, const QString& source, const QString& preset);
     void Refresh();
+    [[nodiscard]] QList<ErrorListEntry> GetCookEntries() const;
+    [[nodiscard]] bool ActivateCookDiagnostic(foundation::int32 index);
     /// Absolute source path of the loaded draft; empty when no program is selected.
     [[nodiscard]] QString GetPath() const;
     [[nodiscard]] bool ConfirmDiscard();
@@ -51,11 +56,13 @@ public:
 
 Q_SIGNALS:
     void DocumentChanged();
+    void CookDiagnosticsChanged();
 
 private:
     void CommitPending();
     void OpenSelected();
     void RenderGraph();
+    void refreshCookDiagnostics();
     void ChangeNode(foundation::int32 row, foundation::int32 column);
     void Commit(const QByteArray& bytes);
     void History(bool redo);
@@ -78,6 +85,7 @@ private:
     QJsonObject Program_;
     QJsonObject Sidecar_;
     QJsonObject Evidence_;
+    QList<QJsonObject> CookDiagnostics_;
     QList<QByteArray> Undo_;
     QList<QByteArray> Redo_;
     QList<QPushButton*> DebugControls_;
@@ -88,6 +96,8 @@ private:
     ScriptCodeDocument SourceDocument_;
     CodeEditor* Text_;
     CodeDocumentController* SourceController_;
+    ScriptLanguageService* Assistance_;
+    QToolButton* LanguageTools_;
     QTableWidget* Nodes_;
     QPlainTextEdit* Debug_;
     QLabel* Status_;

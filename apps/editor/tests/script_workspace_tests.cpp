@@ -1,5 +1,6 @@
 // Explicit S5 journey uses a real Qt workspace, installed SDK, compiler and
 // out-of-process GameHost. Offscreen rendering proves wiring, not GPU output.
+#include "internal/code_editor.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
 #include "internal/main_window.h"
@@ -17,9 +18,11 @@
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -27,6 +30,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBrowser>
 #include <QTextCursor>
 #include <QTimer>
 
@@ -354,11 +358,25 @@ TEST_CASE("editor cooks debugs and reloads installed SDK behavior generations", 
     const auto textPath = project.filePath(QStringLiteral("behaviors/encounter.luau"));
     const auto text = ReadScript(textPath);
     WriteScript(textPath, QByteArray("--!strict\nreturn broken syntax\n"));
+    controller.CookScripts();
+    REQUIRE(Await([&]() { return controller.State().Busy() == false; }) == true);
+    REQUIRE(controller.State().Result.Kind == Outcome::Failed);
+    const QList<ErrorListEntry> errors = workspace.GetCookEntries();
+    REQUIRE(errors.isEmpty() == false);
+    CHECK(errors.constFirst().File == QStringLiteral("encounter.luau"));
+    CHECK(errors.constFirst().Location.startsWith(QStringLiteral("2:")) == true);
+    REQUIRE(workspace.ActivateCookDiagnostic(errors.constFirst().SourceIndex) == true);
     controller.BuildReload();
     REQUIRE(Await([&]() { return controller.State().Busy() == false && controller.CanBuildReload(); }));
     REQUIRE(controller.State().Result.Kind == Outcome::Failed);
     REQUIRE(controller.PlayState().Generation == generation);
     WriteScript(textPath, text);
+    Button(workspace, QStringLiteral("Reload asset"))->click();
+    controller.CookScripts();
+    REQUIRE(Await([&]() { return controller.State().Busy() == false; }) == true);
+    REQUIRE(controller.State().Result.Kind == Outcome::Success);
+    CHECK(workspace.GetCookEntries().isEmpty() == true);
+    workspace.findChild<QComboBox*>(QStringLiteral("scriptAssets"))->setCurrentIndex(0);
     controller.BuildReload();
     const bool reloaded =
         Await([&]() { return controller.PlayState().Generation != generation && controller.CanBuildReload(); });
@@ -411,4 +429,98 @@ TEST_CASE("editor cooks debugs and reloads installed SDK behavior generations", 
     REQUIRE(controller.PlayState().ScriptStatus.isEmpty());
     REQUIRE(
         controller.Log().Text().contains(QStringLiteral("S5 behavior VM retired before native module lease release")));
+}
+
+TEST_CASE("Luau completes the hosted binding and formats the authored draft", "[editor][luau-lsp]")
+{
+    const QString python = qEnvironmentVariable("LUDUS_EDITOR_SCRIPT_TEST_PYTHON");
+    if (python.isEmpty() == true)
+    {
+        SKIP("Set LUDUS_EDITOR_SCRIPT_TEST_PYTHON and install the pinned tools with ./init.sh --with-scripting");
+    }
+    const QDir root(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT));
+    const QDir sample(root.filePath(QStringLiteral("examples/scripted-game")));
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    REQUIRE(QDir(project.path()).mkdir(QStringLiteral("behaviors")) == true);
+    for (const QString& path : {QStringLiteral("ludus.scripts.json"),
+                                QStringLiteral("behaviors/package.json"),
+                                QStringLiteral("behaviors/contract.json"),
+                                QStringLiteral("behaviors/encounter.json"),
+                                QStringLiteral("behaviors/encounter.luau")})
+    {
+        REQUIRE(QFile::copy(sample.filePath(path), project.filePath(path)) == true);
+    }
+    EditorController controller({ .PythonPath = python, .AdapterPath = {}, .ToolingRoot = root.absolutePath() });
+    ScriptWorkspace workspace(&controller);
+    workspace.show();
+    workspace.SetProject(project.path(), project.path(), QStringLiteral("macos-clang-development"));
+    QComboBox* assets = workspace.findChild<QComboBox*>(QStringLiteral("scriptAssets"));
+    REQUIRE(assets != nullptr);
+    assets->setCurrentIndex(1);
+    CodeEditor* editor = workspace.findChild<CodeEditor*>(QStringLiteral("scriptText"));
+    REQUIRE(editor != nullptr);
+    editor->setFocus();
+    const QString binding = QStringLiteral("RequestDoorOpen");
+    const QString source = editor->toPlainText();
+    const qsizetype index = source.indexOf(binding);
+    REQUIRE(index >= 0);
+    QTextCursor cursor = editor->textCursor();
+    cursor.setPosition(static_cast<ludus::foundation::int32>(index));
+    cursor.setPosition(static_cast<ludus::foundation::int32>(index + binding.size()), QTextCursor::KeepAnchor);
+    editor->setTextCursor(cursor);
+    QTest::keyClicks(editor, QStringLiteral("RequestD"));
+    QAction* complete = editor->findChild<QAction*>(QStringLiteral("codeEditorComplete"));
+    REQUIRE(complete != nullptr);
+    complete->trigger();
+    QListWidget* candidates = editor->findChild<QListWidget*>(QStringLiteral("codeCompletionList"));
+    REQUIRE(candidates != nullptr);
+    REQUIRE(Await([&]() {
+                return candidates->isVisible() == true && candidates->currentItem() != nullptr &&
+                       candidates->currentItem()->text().startsWith(binding) == true;
+            }) == true);
+    CHECK(editor->GetCompletionDocumentation().contains(QStringLiteral("offline SDK reference")) == true);
+    QTest::keyClick(editor, Qt::Key_Return);
+    CHECK(editor->toPlainText() == source);
+    cursor = editor->textCursor();
+    cursor.setPosition(static_cast<ludus::foundation::int32>(index + 1));
+    editor->setTextCursor(cursor);
+    QPushButton* example = workspace.findChild<QPushButton*>(QStringLiteral("scriptBindingExample"));
+    REQUIRE(example != nullptr);
+    example->click();
+    QTextBrowser* guide = workspace.findChild<QTextBrowser*>();
+    REQUIRE(guide != nullptr);
+    CHECK(guide->toPlainText().contains(QStringLiteral("RequestDoorOpen(event.Target, config.Threshold)")) == true);
+    guide->window()->close();
+    editor->setFocus();
+    cursor = editor->textCursor();
+    const QString oldArgument = QStringLiteral("event.Amount");
+    const qsizetype argument = editor->toPlainText().indexOf(oldArgument, index);
+    REQUIRE(argument > index);
+    cursor.setPosition(static_cast<ludus::foundation::int32>(argument));
+    cursor.setPosition(static_cast<ludus::foundation::int32>(argument + oldArgument.size()), QTextCursor::KeepAnchor);
+    editor->setTextCursor(cursor);
+    QTest::keyClicks(editor, QStringLiteral("config.Threshold"));
+    CHECK(editor->toPlainText().contains(QStringLiteral("RequestDoorOpen(event.Target, config.Threshold)")) == true);
+    cursor = editor->textCursor();
+    cursor.setPosition(static_cast<ludus::foundation::int32>(index + 1));
+    editor->setTextCursor(cursor);
+    example->click();
+    REQUIRE(workspace.findChild<QTextBrowser*>() != nullptr);
+    workspace.findChild<QTextBrowser*>()->window()->close();
+    editor->setFocus();
+    cursor = editor->textCursor();
+    cursor.movePosition(QTextCursor::Start);
+    cursor.movePosition(QTextCursor::Down);
+    cursor.movePosition(QTextCursor::StartOfLine);
+    editor->setTextCursor(cursor);
+    QTest::keyClicks(editor, QStringLiteral("local  answer=1"));
+    QTest::keyClick(editor, Qt::Key_Return);
+    const QString unformatted = editor->toPlainText();
+    QAction* format = editor->findChild<QAction*>(QStringLiteral("codeEditorFormat"));
+    REQUIRE(format != nullptr);
+    format->trigger();
+    REQUIRE(Await([&]() { return editor->toPlainText().contains(QStringLiteral("local answer = 1")); }) == true);
+    workspace.Undo();
+    CHECK(editor->toPlainText() == unformatted);
 }

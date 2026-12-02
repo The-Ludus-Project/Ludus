@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/math/dynamics.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/gameplay/camera/collision.hpp>
 #include <ludus/gameplay/camera/control.hpp>
 
 namespace ludus::gameplay::camera
@@ -171,7 +172,8 @@ CameraStatus ValidateCameraRigDefinition(const CameraRigDefinition& definition) 
     };
     if (ValidateCameraSample(authored) != CameraStatus::Success ||
         IsNonnegative(definition.Damping.PivotSmoothTimeSeconds) == false ||
-        IsNonnegative(definition.Damping.LookHalfLifeSeconds) == false)
+        IsNonnegative(definition.Damping.LookHalfLifeSeconds) == false ||
+        ValidateCameraCollisionParameters(definition.Collision) != CameraStatus::Success)
     {
         return CameraStatus::InvalidInput;
     }

@@ -211,6 +211,15 @@ MergeComputeRayTechnique(QJsonObject& inoutManifest, const QJsonObject& source, 
         {
             interface.insert(polygonalLightSampling, true);
         }
+        // Per-program kernels are additive too: a template whose ray programs need their own kernels to stay under
+        // the 2 MiB artifact limit switches the package's shared technique to them, and a package that links per
+        // program keeps doing so.
+        const QString kernelLinking = QStringLiteral("kernel_linking");
+        const QString perProgram = QStringLiteral("PerProgram");
+        if (defaultInterface.value(kernelLinking).toString() == perProgram)
+        {
+            interface.insert(kernelLinking, perProgram);
+        }
         technique.insert(QStringLiteral("scene_interface"), interface);
         techniques.replace(index, technique);
         inoutManifest.insert(QStringLiteral("techniques"), techniques);

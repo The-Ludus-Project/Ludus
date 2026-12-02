@@ -10,6 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 GEN = runpy.run_path(str(ROOT / "tools/script-cook/generate.py"), run_name="generator")
 TOOL = runpy.run_path(str(ROOT / "scripts/script-interaction"), run_name="tool")
+EDITOR_COOK = runpy.run_path(str(ROOT / "scripts/python/ludus_tools/behavior_cook.py"))
 DATA = json.loads((ROOT / "tools/script-interaction/interaction.json").read_text())
 
 
@@ -87,6 +88,32 @@ class ManifestTests(unittest.TestCase):
         data["schemas"]["State"]["fields"][0] = {"id": 1, "name": "Handle", "type": "EntityRef"}
         with self.assertRaisesRegex(ValueError, "references only supported in events"):
             self.load(json.dumps(data))
+
+
+class EditorContractTests(unittest.TestCase):
+    def test_hosted_binding_example_follows_generated_contract_identity(self):
+        sample = ROOT / "examples/scripted-game/behaviors/contract.json"
+        current = EDITOR_COOK["editor_definitions"](sample)
+        self.assertIn("export type Api", current["definitions"])
+        self.assertIn("RequestDoorOpen", current["definitions"])
+        self.assertIn("behavior-s4.md", current["example"])
+        with tempfile.TemporaryDirectory() as directory:
+            candidate = Path(directory) / "contract.json"
+            edited = json.loads(sample.read_text())
+            edited["config"][0]["default"] += 1
+            candidate.write_text(json.dumps(edited))
+            regenerated = EDITOR_COOK["editor_definitions"](candidate)
+        self.assertNotEqual(current["contract"], regenerated["contract"])
+        self.assertEqual(regenerated["example"], "")
+        self.assertNotIn("Binding example", regenerated["definitions"])
+
+    def test_mapped_locations_remove_preamble_and_count_unicode_scalars(self):
+        program = {"asset": "0000000000000101", "source": "encounter.luau",
+                   "text": "--!strict\nlocal é = unknown\n", "authored": "draft"}
+        diagnostic, = EDITOR_COOK["map_analyzer_errors"](
+            b"0000000000000101.luau(24,12): TypeError: Unknown global\n", [program], 23)
+        self.assertEqual(diagnostic, {"file": "encounter.luau", "source": "draft", "line": 2,
+                                      "column": 11, "message": "TypeError: Unknown global"})
 
 
 if __name__ == "__main__":

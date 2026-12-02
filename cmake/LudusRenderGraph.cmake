@@ -12,7 +12,7 @@ function(_ludus_render_graph_helper_files out)
         renderer_lit.luslh renderer_lit_bindings.slang renderer_deferred_lighting_bindings.slang lighting_layout.luslh
         renderer_environment_layout.luslh probe_volume_layout.luslh deferred_layout.luslh deferred_binding_slots.luslh
         renderer_atmosphere_layout.luslh
-        renderer_surface_functions.slang material_scattering.slang material_program.slang material_program.h coated_diffuse.slang dielectric.slang coated_diffuse_layout.h material.h scene_shader.slang stochastic_reuse.slang scene_payload.slang visibility_buffer.slang ray_shader.slang
+        renderer_surface_functions.slang material_scattering.slang material_program.slang material_program.h coated_diffuse.slang dielectric.slang coated_diffuse_layout.h material.h scene_shader.slang stochastic_reuse.slang primary_hit_record.slang scene_payload.slang visibility_buffer.slang ray_shader.slang
         ray_shader.luslh math.luslh scene_shader.luslh scene_payload.luslh renderer_deferred_fullscreen.luslh
         wave_scene_layout.h wave_scene_queries.slang wave_connection_layout.h wave_connection.slang wave_edge_diffraction.slang wave_fraunhofer_diffraction.slang wave_relay.slang wave_reference_scene.slang elliptical_cone.slang spectral_sensor.slang spectral_sensor_layout.h
         ray_triangle_loop.slang ray_line_visibility.slang ray_bvh_nodes.slang ray_bvh_traversal.slang renderer_reference_layout.h scene_data.h
@@ -22,7 +22,7 @@ function(_ludus_render_graph_helper_files out)
         renderer_atmosphere_layout.h
         renderer_deferred_fullscreen.slang renderer_mesh_lights.slang renderer_shadow_depth.slang
         display_tone_mapping.slang math.slang raster_bindings.slang metal_ray_pipeline_layout.h
-        projected_solid_angle.slang linearly_transformed_cosine.slang weighted_reservoir.slang stochastic_pairwise_mis.slang metropolis.slang gaussian.slang shading_normal.slang ltc_table.slang
+        projected_solid_angle.slang linearly_transformed_cosine.slang weighted_reservoir.slang stochastic_pairwise_mis.slang multiple_importance.slang orthonormal_basis.slang metropolis.slang gaussian.slang shading_normal.slang ltc_table.slang
         ltc_table_layout.h metropolis_layout.h geometry_sampling_layout.h photon_layout.h
         renderer_light_transformer_query.slang light_transformer_layout.h light_transformer_encoder_layout.h
         point_search.slang point_search_layout.h

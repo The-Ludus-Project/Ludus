@@ -93,6 +93,8 @@ def compile_stage(endpoint, args, lock, artifact, reflection, depfile):
     request = {'version': 1, 'identity': 1, 'source': Path(args.source).name, 'entry': args.name,
                'stage': {'vertex': 0, 'fragment': 1, 'compute': 2}[args.graph_stage],
                'target': {'spirv': 0, 'glsl': 0, 'wgsl': 1, 'metal': 2, 'dxil': 4}[args.graph_target], 'files': files}
+    if getattr(args, 'shader_debug', False):
+        request['debug_information'] = True
     if getattr(args, 'graph_software_rays', False) and args.graph_target != 'wgsl':
         request['target'] = 0  # Ordinary SPIR-V compute; no ray capability.
     if getattr(args, 'native_ray_queries', False):

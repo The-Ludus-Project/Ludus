@@ -103,6 +103,12 @@ constexpr foundation::int32 MIN_WINDOW_HEIGHT_PIXELS = 760;
 // The explorer grows with the window for longer document names; its minimum keeps a World document beside both
 // side tool windows usable when a window is made small after its layout was set.
 constexpr foundation::int32 EXPLORER_DOCK_PERCENT = 18;
+// From this window width the explorer opens a little wider (a MacBook Air's 1470 pixels gives it about 280), so more
+// of a long document name shows beside its icon and indent; what is still cut ends in an ellipsis and its tooltip
+// carries the whole name. A narrower window keeps the share above: the layout tests hold the documents to about
+// three fifths of the window there, and the World viewport to two fifths at 1470.
+constexpr foundation::int32 WIDE_WINDOW_PIXELS = 1400;
+constexpr foundation::int32 WIDE_EXPLORER_DOCK_PERCENT = 19;
 constexpr foundation::int32 MIN_EXPLORER_DOCK_PIXELS = 220;
 constexpr foundation::int32 MAX_EXPLORER_DOCK_PIXELS = 360;
 constexpr foundation::int32 PROPERTIES_DOCK_PERCENT = 20;
@@ -876,15 +882,29 @@ void MainWindow::BuildUi()
     mDocuments->AddDocument(Configuration_, QStringLiteral("Configuration"));
     static_cast<void>(mDocuments->OpenDocument(Welcome_));
     connect(RecentList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        if (item->data(RECENT_PROJECT_IS_MISSING_GROUP_ROLE).toBool() == true)
+        {
+            return;
+        }
         const QString path = item->data(Qt::UserRole).toString();
         QTimer::singleShot(0, this, [this, path]() { OpenProjectPath(path); });
     });
+    // A click or Enter on the Missing group row opens or closes it.
+    const auto toggleMissingGroup = [this](const QListWidgetItem* item) {
+        if (item->data(RECENT_PROJECT_IS_MISSING_GROUP_ROLE).toBool() == true)
+        {
+            setMissingRecentProjectsOpen(mIsMissingRecentProjectsOpen == false);
+        }
+    };
+    connect(RecentList_, &QListWidget::itemClicked, this, toggleMissingGroup);
+    connect(RecentList_, &QListWidget::itemActivated, this, toggleMissingGroup);
     connect(RecentList_, &QListWidget::currentItemChanged, this, [this]() {
-        RecentOpenButton_->setEnabled(Controller_->Caps().CanOpen && RecentList_->currentItem() != nullptr);
-        mRecentRemoveButtonOrNull->setEnabled(Controller_->Caps().CanOpen && RecentList_->currentItem() != nullptr);
+        RecentOpenButton_->setEnabled(Controller_->Caps().CanOpen && hasSelectedRecentProject());
+        mRecentRemoveButtonOrNull->setEnabled(Controller_->Caps().CanOpen && hasSelectedRecentProject());
     });
     connect(mRecentRemoveButtonOrNull, &QPushButton::clicked, this, [this]() {
-        if (const QListWidgetItem* item = RecentList_->currentItem())
+        if (const QListWidgetItem* item = RecentList_->currentItem();
+            item != nullptr && hasSelectedRecentProject() == true)
         {
             Controller_->RemoveRecentProject(item->data(Qt::UserRole).toString());
         }
@@ -906,7 +926,7 @@ void MainWindow::BuildUi()
     RecentList_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(RecentList_, &QListWidget::customContextMenuRequested, this, [this](const QPoint& position) {
         const QListWidgetItem* itemOrNull = RecentList_->itemAt(position);
-        if (itemOrNull == nullptr)
+        if (itemOrNull == nullptr || itemOrNull->data(RECENT_PROJECT_IS_MISSING_GROUP_ROLE).toBool() == true)
         {
             return;
         }
@@ -928,7 +948,8 @@ void MainWindow::BuildUi()
         }
     });
     connect(RecentOpenButton_, &QPushButton::clicked, this, [this]() {
-        if (const auto* item = RecentList_->currentItem())
+        if (const QListWidgetItem* item = RecentList_->currentItem();
+            item != nullptr && hasSelectedRecentProject() == true)
         {
             OpenProjectPath(item->data(Qt::UserRole).toString());
         }
@@ -1249,8 +1270,10 @@ foundation::int32 MainWindow::getDefaultBottomDockHeight() const
 
 void MainWindow::applyDefaultDockSizes()
 {
+    const foundation::int32 explorerPercent =
+        width() >= WIDE_WINDOW_PIXELS ? WIDE_EXPLORER_DOCK_PERCENT : EXPLORER_DOCK_PERCENT;
     const foundation::int32 explorer =
-        qBound(MIN_EXPLORER_DOCK_PIXELS, width() * EXPLORER_DOCK_PERCENT / PERCENT, MAX_EXPLORER_DOCK_PIXELS);
+        qBound(MIN_EXPLORER_DOCK_PIXELS, width() * explorerPercent / PERCENT, MAX_EXPLORER_DOCK_PIXELS);
     const foundation::int32 properties =
         qBound(MIN_PROPERTIES_DOCK_PIXELS, width() * PROPERTIES_DOCK_PERCENT / PERCENT, MAX_PROPERTIES_DOCK_PIXELS);
     // The diagnostics group is closed until it has something to show: new errors or warnings reveal the

@@ -2,10 +2,11 @@
 
 Status: Proposed design, originally recorded on October 5, 2026 against
 repository HEAD `144a708`, and reconciled with `216083e` on October 6, 2026.
-C0 and C1 have initial runtime implementations, described under
-[C0 runtime and usage](#c0-runtime-and-usage) and
-[C1 runtime and usage](#c1-runtime-and-usage). C2–C5 remain proposed; no camera
-collision, effects or renderer temporal history is claimed.
+C0, C1 and C2 have initial runtime implementations, described under
+[C0 runtime and usage](#c0-runtime-and-usage),
+[C1 runtime and usage](#c1-runtime-and-usage) and
+[C2 runtime and usage](#c2-runtime-and-usage). C3–C5 remain proposed; no camera
+effects, optional target-visibility scoring or renderer temporal history is claimed.
 
 Build a small camera system around one owner per output view, immutable rig
 definitions, explicit mutable state, and a fixed sequence of ordinary functions.
@@ -88,7 +89,9 @@ since the C1 director reserves its override slots, FoundationContainers.
 The planned subsystem owns camera evaluation, rig state, bounded transitions,
 constraints and cosmetic impulses. It does not import GameplayWorld, Input,
 Platform, RHI, Audio, an editor, or a physics backend. Games adapt those services
-into input values and a small query interface.
+into input values and a small query interface. The separate
+`Ludus::GameplayCameraPhysics` target adapts a PhysicsCollision read view to that
+interface; it is the only module that links both.
 
 The game session owns a director for each logical output, the shot requests,
 entity bindings, and the camera clock policy. The renderer owns viewport layout,
@@ -569,34 +572,67 @@ The [sequencer and cinematic capture design](sequencer-cinematics.md) owns
 object/camera track authoring, exact sequence timing and image-sequence export.
 The camera contract below supplies its pose/lens evaluation boundary.
 
-The camera consumes a prepared path through an optional adapter. Baseline fixed,
-follow and orbit rigs do not depend on the proposed FoundationGeometry module.
-When that module exists, reuse its [path preparation and distance map](curves-surfaces.md)
-instead of implementing a second spline/arc-length library in GameplayCamera.
-Retain immutable prepared data through each evaluation and track its revision.
+`Ludus::GameplaySequencer` exposes the adapter in
+`ludus/gameplay/sequencer/camera_rail.hpp`. Baseline fixed, follow and orbit rigs
+in `Ludus::GameplayCamera` remain independent of FoundationGeometry. Pass a
+World-space `PreparedPath` to `TryPrepareCameraRail`. The rail owns that path,
+the [FoundationGeometry distance map](curves-surfaces.md), and optional
+transported frames from the same revision. An unsuccessful bake preserves both
+the input path and the accepted rail. Keep an old rail owner alive and unmoved
+until its readers have finished, and publish a new owner separately.
 
-Choose a domain explicitly: authored time for timed scenes, distance for travel
-at a prescribed speed, or an authored time-to-distance track. Uniform parameter
-increments do not imply constant speed. Position, orientation, roll and lens have
-separate tracks sampled at the same sequence time. Looking along the tangent is
-an explicit mode, using a prepared transported frame with authored up/roll;
-straight segments, inflections, cusps, reversal and closed-loop twist need the
-geometry service's named policies. Stateless fixed-up look-at is insufficient.
+Pass one optional `SequenceRailShot` per camera-selection interval to
+`TryEvaluateSequenceRailCamera`. An interval without a rail uses the ordinary
+authored position, orientation and lens tracks. For a rail, either supply initial
+distance and speed in World units or supply a prepared scalar time-to-distance
+track. Timing keys are in seconds relative to the interval start. They hold
+their endpoints and can use FoundationGeometry Step, Linear or authored
+Hermite interpolation. Equal incoming and outgoing Hermite slopes give the
+same one-sided speed at an interior key. The timing track supplies a distance
+before applying the rail's Reject, Clamp or closed-path Wrap policy. The
+adapter reports that requested distance and speed, including when the spatial
+policy clamps the result. Uniform spline parameter steps generally vary in
+distance. A rail and position keys on the selected binding are conflicting
+writers.
 
-Initial orientation keys use hemisphere-corrected shortest-path quaternion
-interpolation, with continuity limited to what it actually provides. Intentional
-long rotations require winding metadata/additional keys. A later smooth quaternion
-track must declare continuity, derivative behavior, loop/endpoint conditions and
-singularity handling. Do not implement componentwise quaternion cubics or adopt
-the historical rational mapping with an unbounded random singularity search.
+Lens and keyed orientation use the sequence clock. For tangent aiming,
+prepare transported frames with an explicit seed up and geometry policies.
+The camera's local -Z follows the geometric tangent, including during reverse
+travel. An optional roll track rotates about that tangent and uses the same
+interval-local seconds as distance. Frame preparation and evaluation apply
+FoundationGeometry's policies for straight segments, inflections, cusps,
+reversals and closed-loop twist.
 
-A cut divides tracks into independent continuous segments. A seek evaluates from
-absolute time or a checkpoint with reset history; it never simulates thousands
-of missed frames. Position spline C2 continuity alone says nothing about lens,
-orientation or a time remapping's acceleration. Blends between tracks have their
-own continuity contract. Cinematic collision is an authored choice: prevent,
-report only, or ignore when the sequence deliberately passes through geometry.
-Gameplay physical safety remains the default for player-controlled views.
+Keyed orientation uses the sequencer's hemisphere-corrected shortest-arc
+SLERP. When the endpoint dot product is exactly zero, the first nonzero X, Y
+or Z component of the relative rotation selects the positive axis in the
+starting camera's frame. Negating either quaternion representation preserves
+the physical path. Piecewise SLERP keeps the orientation continuous across
+linear keys. Its angular velocity can change abruptly there. Intentional
+long turns require additional keys. A named shot with a smooth-turn
+requirement would need explicit interpolation, endpoint and continuity
+contracts.
+
+Cuts select the next interval at its exact start tick and restart the
+interval-local distance and roll clock. Use distinct camera bindings for
+independently keyed orientation or lens across a cut. Seeking samples absolute
+time without replaying missed frames. Optional sequence looping wraps the
+half-open playback range using integer tick arithmetic and preserves its
+fractional tick. The sample exposes the selected interval, loop index and
+rail revision so the caller can reset history after a cut, loop wrap or
+replacement. The caller also signals explicit seeks. This adapter supplies
+authored pose and lens for cinematic use, where a consumer may apply a
+separate collision policy.
+
+The C4 fixture compares constant speed and Hermite pacing on the same
+parabolic rail at integer and fractional sequence times, including both
+sides of timing keys. It independently inverts analytic arc length with a
+0.002 World-unit position tolerance. Its rotation fixture measures incoming
+and outgoing angular velocity in World coordinates and checks each against
+the analytic shortest arc within 0.001 rad/s. The turning axes differ at the
+middle key even though both sides reach the same physical rotation. The
+installed SDK consumer exercises authored timing, a cut and looped seek
+through the exported adapter.
 
 ## Renderer views projection and history
 
@@ -796,7 +832,7 @@ of unimplemented extension interfaces at phase zero.
 | C1 | Orbit/third-person placement, control aim, damping and bounded transitions | Response at multiple rates, selection/override lifecycle, interruption, pause, hitches, target loss and cuts |
 | C2 | Query adapter, boom/movement sweeps, final safety and bounded recovery | Walls/corners/doors, near-plane protection, initial overlap, infeasible regions and failures without publishing invalid poses |
 | C3 | Impulses/comfort, group framing and transactional live parameters | Effects independent of gameplay, no accumulated drift, capacities, final effect safety and editor error feedback |
-| C4 | Prepared rail and cinematic track adapter | Constant-distance travel, quaternion continuity limits, cuts/seeks/loops and immutable revision lifetime |
+| C4 (implemented) | Prepared rail and cinematic track adapter | Constant-distance travel, quaternion continuity limits, cuts/seeks/loops and immutable revision lifetime |
 | C5 | Optional shot-quality search and renderer temporal integration | Stable automatic selection, query accounting, split-screen/history isolation and actual temporal image tests |
 
 Implement and validate this initial architecture first, preserving the scope and
@@ -1038,10 +1074,124 @@ blend frame's motion (0.3 px against up to 8.7 px at 30 Hz on a 1280 x 720 view)
 and overview (orthographic) to inspect (perspective) cuts both ways with an
 incremented revision. No 3D player camera is visually validated by these checks.
 
-C1 omits collision (C2), effects and comfort (C3), dead zones, look-ahead,
+C1 itself omits collision ([C2](#c2-runtime-and-usage)), effects and comfort (C3), dead zones, look-ahead,
 auto-recentering, a first-person or free-flight recipe, trace rings, and director
 integration in world_demo or the editor. Pause entry, hidden-tab resume and replay
 remain the game's clock policy: it passes a zero delta, clamps or primes explicitly.
+
+## C2 runtime and usage
+
+C2 adds the query interface, boom and movement sweeps, the near-plane guard,
+endpoint validation and bounded recovery. The camera-side contract is
+`collision.hpp`; the PhysicsCollision adapter is
+`ludus/gameplay/camera/physics/collision_world_queries.hpp` in
+`Ludus::GameplayCameraPhysics`. A rig opts in with
+`CameraRigDefinition::Collision`; disabled parameters keep the C1 behavior.
+
+```cpp
+#include <ludus/gameplay/camera/director.hpp>
+#include <ludus/gameplay/camera/physics/collision_world_queries.hpp>
+
+using namespace ludus::gameplay::camera;
+CameraRigRequest chase = explore; // the C1 orbit request
+chase.Definition.Collision = { .IsEnabled = true, .MinimumBoomLength = 1,
+                               .ShouldTryAlternateShoulder = true };
+director.SetBaseRig(chase);
+// After posing this presentation's colliders:
+ludus::physics::collision::CollisionReadView view;
+world.TryAcquireReadView(view);
+const physics::CollisionWorldCameraQueries queries(view, { .IgnoredColliders = playerColliders }, sceneRevision);
+frameInput.CollisionQueriesOrNull = &queries;
+frameInput.ViewportAspect = drawableWidth / drawableHeight; // widest drawable of this output
+const CameraStatus status = director.TryUpdate(frameInput, sample, &trace);
+view.Release();
+// QueryUnavailable or NoValidPose: nothing was published; select a fallback view.
+```
+
+**Query interface.** `CameraCollisionQueries` offers a sphere sweep (`Clear`,
+`Hit` with the earliest fraction, normal and blocker identity, or
+`StartedOverlapping`) and a sphere overlap, plus the snapshot's scene revision.
+The game builds one adapter per update over an immutable snapshot and its filter,
+which must exclude the followed bodies explicitly. Any failed, incomplete or
+malformed answer makes the update fail with `QueryUnavailable`; it is never read
+as clear. One solve spends at most `MAX_CAMERA_COLLISION_QUERIES` (13): four per
+candidate and one for the held pose, a bound fixed by construction so candidate
+search cannot starve the mandatory checks.
+
+**Guard.** `TryComputeCameraGuardRadius` implements the near-plane radius above
+from the final lens and the frame's `ViewportAspect`, adds `GuardMargin` and is
+never smaller than `BodyRadius`. Orthographic lenses use their resolved visible
+span. A collision rig without a finite positive aspect is invalid input.
+
+**Solve.** The director constrains the blended base with the blended pivot as the
+boom anchor, before publication. For each candidate (the desired shot, then the
+alternate shoulder and the centered boom when enabled and the shot has a shoulder
+offset):
+
+1. The boom sweep from the anchor rejects a candidate whose anchor starts
+   overlapping, and shortens it immediately at a hit, stopping
+   `CAMERA_COLLISION_SKIN` short; a boom below `MinimumBoomLength` is rejected.
+2. The same candidate recovers outward with `RecoveryHalfLifeSeconds` toward the
+   freshly queried safe length. A partly compressed boom waits until the safe
+   length grows by `RecoveryHysteresis`; a clear boom always recovers. A zero delta
+   pauses recovery but never delays shortening.
+3. The movement sweep from the last safe eye stops at a hit if the anchor still
+   reaches the stopped eye with a clear sweep. If it does not, or a moving blocker
+   now covers the last safe eye, the boom eye is taken and reported as a cut.
+4. An overlap test validates the endpoint.
+
+If every candidate fails, the last safe eye is revalidated with an overlap test
+and held (`HeldPose`); otherwise the update fails with `NoValidPose`. The
+orientation is never changed: shortening toward the anchor keeps the anchor at the
+same image position, so the C1 control aim is preserved. Authored region bounds
+(issue #2625), wall sliding (issue #2624) and target visibility (issue #2622) are
+not part of this slice.
+
+**Publication.** The constrained pose is published, captured by interrupted
+blends and retained as the last safe eye. A collision cut increments the revision
+with `CameraCutReason::CollisionCorrection`; every other cut re-primes the
+collision history. Failures preserve the publication, requests and history, and
+the next accepted update is a `Recovery` cut. `CameraDirectorTrace::Collision`
+records the desired eye, guard radius, scene revision, candidate, safe and
+accepted boom fractions, compression, movement, anchor-obstruction and cut flags,
+the constraining blocker and the query count.
+
+**Evidence.** `ludus_gameplay_camera_tests` checks the solve against exact
+half-space blockers: the guard against rotated near-plane corners for fields of
+view from 0.3 to 3 rad and aspects from 0.5 to 3.5, immediate shortening, damped
+and paused recovery, hysteresis, side walls at wide fields of view, starting
+overlaps, held and rejected poses, candidate order, unavailable and malformed
+queries, and transactional director publication. The native fixture
+`ludus_gameplay_camera_physics_tests` runs the director through the adapter against
+a PhysicsCollision world of boxes: a sliding door, an orbit past a thin pillar, an
+obstructed and an enclosed anchor, and a 60 Hz chase route that rounds a left
+corner between thin walls (corner tick 90). Every accepted tick is checked against
+the known boxes with independent analytic distances: guard clearance, near-plane
+corners, a clear path from the anchor and, for continuous publications, a clear
+path from the previous eye. The installed SDK consumer repeats a wall and an
+enclosed-anchor case through the exported targets.
+
+The route replays a moving post that crosses the boom (1.5 m/s) with start times
+derived from geometry so its nominal boom entry falls one tick before, at and after
+the corner tick, plus a static post and an unobstructed control. Same-build replays
+reproduce every accepted eye exactly. Measured on the delivered revision:
+
+| Variant | Constrained ticks | Collision cuts | Largest step | Ticks to regain control view |
+| --- | --- | --- | --- | --- |
+| Control (walls only) | none by a blocker | 0 | 0.55 m | — |
+| Static post | 91–99 | 1 | 1.75 m | 1 |
+| Moving post, entry 89 | 89–94 | 4 | 1.64 m | 5 |
+| Moving post, entry 90 | 90–94 | 3 | 1.59 m | 5 |
+| Moving post, entry 91 | 91–94 | 2 | 1.77 m | 5 |
+
+"Regain" counts ticks after the post last constrained the eye until it is within
+0.1 m of the control. No tick failed and no candidate switch occurred. The result
+is boundary dependent in the number of cuts, not in recovery time: bounded local
+recovery regains the view within 5 ticks, but a blocker sweeping over the eye
+produces one cut per tick it covers the retained eye. Those cuts are the visible
+cost of preferring a reachable eye over a stopped one; reducing them (wall sliding
+or a bounded two-segment probe) is a later improvement, recorded in the
+[reference review](camera-systems-gems-review.md#review-and-experiment-records).
 
 ## Decisions changed by the article review
 

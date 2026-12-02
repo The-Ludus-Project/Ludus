@@ -9,6 +9,9 @@ streaming protocol in editor_tool.py).
 Commands:
 
     ludus tools install-butler <destination>
+    ludus capture run [--tool metal|external] <destination> <executable> [<argument>...]
+    ludus capture pack <manifest> <destination> [--evidence <producer.json>]
+    ludus capture verify <bundle>
     ludus sdk list
     ludus sdk install --archive <sdk-archive> [--repair] [--store <dir>]
     ludus sdk remove --digest <sha256>
@@ -546,6 +549,8 @@ def cmd_render_graph(args) -> int:
                 options['bounds_checks'] = True
             if getattr(args, 'trace_shader_stages', False):
                 options['trace_shader_stages'] = True
+            if getattr(args, 'shader_debug', False):
+                options['shader_debug'] = True
             if getattr(args, 'dxc_path', None):
                 options['dxc'] = args.dxc_path
             toolchain = None
@@ -627,12 +632,106 @@ def _read_json_argument(path, flag):
         raise ToolingError("RenderGraphMigration", f"{flag}: {error}") from error
 
 
+def cmd_capture(args) -> int:
+    from . import graphics_capture
+
+    if args.capture_action == "run":
+        manifest = graphics_capture.launch(Path(args.bundle), args.program, tool=args.tool)
+        _emit(args, {"manifest": str(manifest)})
+        if not args.json:
+            print(f"Capture manifest: {manifest}")
+        return EXIT_OK
+    root = Path(args.bundle)
+    if args.capture_action == "pack":
+        summary = graphics_capture.pack(Path(args.manifest), root, receipt_path=args.evidence)
+    else:
+        summary = graphics_capture.verify(root)
+    _emit(args, {"bundle": summary})
+    if not args.json:
+        print(f"Capture {summary['id']} ({summary['fileBytes']} attachment bytes)")
+        print(f"Shader mapping: {summary['mapping']}")
+        print(f"Native viewer artifact: {root / summary['viewerArtifact']}")
+    return EXIT_OK
+
+
+def cmd_capture_evidence(args) -> int:
+    from . import capture_evidence as evidence
+
+    if args.capture_action == 'still-export':
+        result = evidence.export_still(args.root, args.bundle, args.output, args.still)
+        if args.sidecar is not None:
+            from .graphics_capture import encode
+            with args.sidecar.open('xb') as stream:
+                stream.write(encode(result))
+    elif args.capture_action == 'still-inspect':
+        result = evidence.inspect_still(args.root, args.still, args.sidecar)
+    elif args.capture_action == 'lookup':
+        result = evidence.lookup(args.index, args.camera, args.exposure)
+    else:
+        left, right = (evidence.Output(evidence.view_path(args.root, bundle, True), args.output)
+                       for bundle in (args.before, args.after))
+        checks = {}
+        if args.reproduce:
+            checks['reproduction'] = evidence.reproduce(left, right, args.sample)
+        if args.note is not None:
+            checks['investigation'] = evidence.check_note(left, right, args.note)
+        result = {**evidence.compare(left, right, args.sample, args.linear_range, args.report), **checks}
+    _emit(args, {'evidence': result})
+    if not args.json:
+        print(_json.dumps(result, indent=2, ensure_ascii=False))
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ludus", description="Ludus host tooling CLI")
     p.add_argument("--version", action="version", version=f"ludus {__version__}")
     p.add_argument("--json", action="store_true", help="emit a versioned JSON result")
     p.add_argument("--store", help="SDK store root (default: $LUDUS_SDK_STORE or the native user data directory)")
     sub = p.add_subparsers(dest="group", required=True)
+    captures = sub.add_parser("capture", help="export and verify detached native GPU captures")
+    capture_actions = captures.add_subparsers(dest="capture_action", required=True)
+    run_capture = capture_actions.add_parser("run", help="launch an SDK app for one frame capture")
+    run_capture.add_argument("--tool", choices=("metal", "external"), default="external",
+                             help="enable Metal at startup or use the producer's existing capture environment")
+    run_capture.add_argument("bundle", metavar="destination")
+    run_capture.add_argument("program", nargs=argparse.REMAINDER, help="executable and its arguments")
+    run_capture.set_defaults(func=cmd_capture)
+    pack_capture = capture_actions.add_parser("pack", help="copy a completed capture into a fresh directory")
+    pack_capture.add_argument("manifest")
+    pack_capture.add_argument("bundle")
+    pack_capture.add_argument("--evidence", type=Path, help="producer receipt with the captured shader and input hashes")
+    pack_capture.set_defaults(func=cmd_capture)
+    verify_capture = capture_actions.add_parser("verify", help="check identities and locate the native viewer artifact")
+    verify_capture.add_argument("bundle")
+    verify_capture.set_defaults(func=cmd_capture)
+    still_export = capture_actions.add_parser('still-export', help='write a portable RGB still with capture provenance')
+    still_export.add_argument('root', type=Path)
+    still_export.add_argument('bundle', help='bundle directory relative to the evidence root')
+    still_export.add_argument('output', help='verified output descriptor in the bundle')
+    still_export.add_argument('still', type=Path)
+    still_export.add_argument('--sidecar', type=Path)
+    still_export.set_defaults(func=cmd_capture_evidence)
+    still_inspect = capture_actions.add_parser('still-inspect', help='recover the exact detached bundle from a still')
+    still_inspect.add_argument('root', type=Path)
+    still_inspect.add_argument('still', type=Path)
+    still_inspect.add_argument('--sidecar', type=Path)
+    still_inspect.set_defaults(func=cmd_capture_evidence)
+    lookup_capture = capture_actions.add_parser('lookup', help='find recorded outputs by camera and exposure')
+    lookup_capture.add_argument('index', type=Path)
+    lookup_capture.add_argument('--camera')
+    lookup_capture.add_argument('--exposure', type=float)
+    lookup_capture.set_defaults(func=cmd_capture_evidence)
+    compare_capture = capture_actions.add_parser('compare', help='compare matched outputs in scene-linear units')
+    compare_capture.add_argument('root', type=Path)
+    compare_capture.add_argument('before', help='bundle directory relative to the evidence root')
+    compare_capture.add_argument('after', help='bundle directory relative to the evidence root')
+    compare_capture.add_argument('output', help='verified output descriptor shared by the pair')
+    compare_capture.add_argument('--sample', type=int, nargs=2, metavar=('X', 'Y'), required=True)
+    compare_capture.add_argument('--range', type=float, dest='linear_range', help='± scene-linear range (default: four times the review tolerance)')
+    compare_capture.add_argument('--report', type=Path, help='write a standalone HTML report')
+    compare_capture.add_argument('--reproduce', action='store_true', help='verify the numeric exposure claim')
+    compare_capture.add_argument('--note', type=Path, help='check the producer investigation note')
+    compare_capture.set_defaults(func=cmd_capture_evidence)
     graphs = sub.add_parser("render-graph", help="graph contracts and offline shader packages (no GPU execution)").add_subparsers(dest="graph_action", required=True)
     layout = graphs.add_parser("buffer-layout", help="reflect the storage stride of one Buffer struct")
     layout.add_argument("manifest")
@@ -712,6 +811,8 @@ def build_parser() -> argparse.ArgumentParser:
         if action == "build":
             build_graph.add_argument("--trace-shader-stages", action="store_true",
                                      help="include bounded shader stage timing in the command result")
+            build_graph.add_argument("--shader-debug", action="store_true",
+                                     help="request standard shader debug information at the default optimization level")
             build_graph.add_argument("--project", help="resolve the SDK and shader tools selected by this project")
             build_graph.add_argument("--tooling-root", help="trusted checkout with prepared shader tools")
             build_graph.add_argument("--store", help="SDK store (default: LUDUS_SDK_STORE or user data directory)")

@@ -18,6 +18,8 @@ docs/architecture/render-graph-authoring.md#attribute-variant-cost-before-optimi
 
 STAGE_ROLES = ('vertex', 'fragment', 'compute', 'native_pipeline')
 FORWARD_ROLE_PREFIX = 'forward/'
+# A per-program ray kernel (scene_interface.kernel_linking "PerProgram") is attributed as compute/program/<index>.
+PROGRAM_ROLE_PREFIX = 'compute/program/'
 
 
 def recipe_stage_keys(recipe):
@@ -25,6 +27,8 @@ def recipe_stage_keys(recipe):
     keys = {role: recipe[role] for role in STAGE_ROLES if isinstance(recipe.get(role), str)}
     for label, key in recipe.get('forward_stages', {}).items():
         keys[FORWARD_ROLE_PREFIX + label] = key
+    for index, key in recipe.get('program_computes', []):
+        keys[PROGRAM_ROLE_PREFIX + str(index)] = key
     return keys
 
 

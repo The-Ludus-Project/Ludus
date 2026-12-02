@@ -1970,6 +1970,64 @@ class OrderedRayTests(unittest.TestCase):
         self.assertTrue(all(plan['resources'][use['resource']]['initialized'] for p in passes for use in p['persistent_buffers']))
         self.assertEqual(self.document, json.loads(self.path.read_text()))
 
+    def test_per_program_linking_isolates_configurations_by_callback_set(self):
+        plan = self.compile()
+        merged = {'scene_interface': {'version': 1}}
+        per_program = {'scene_interface': {'version': 1, 'kernel_linking': 'PerProgram'}}
+        self.assertEqual('Merged', ray.DEFAULT_KERNEL_LINKING)
+        self.assertFalse(ray.links_per_program(merged))
+        self.assertTrue(ray.links_per_program(per_program))
+        profile, = ray.group_profiles([plan], merged, build)
+        self.assertFalse(profile['per_program'])
+        self.assertEqual([], profile['configurations'])
+        profile, = ray.group_profiles([plan], per_program, build)
+        self.assertTrue(profile['per_program'])
+        self.assertEqual(3, len(profile['variants']))
+        self.assertEqual(['Default'], profile['configurations'])
+        # A second configuration with one of the programs shares the merged kernel but gets its own split profile.
+        other = deepcopy(plan)
+        other['configuration'] = 'Other'
+        other['passes'] = [operation for operation in other['passes']
+                           if operation['kind'] != 'RayTracing' or operation['id'] == 'Main/shade']
+        self.assertEqual(1, len(ray.group_profiles([plan, other], merged, build)))
+        profiles = ray.group_profiles([plan, other], per_program, build)
+        self.assertEqual([['Default'], ['Other']], sorted(profile['configurations'] for profile in profiles))
+        self.assertEqual([1, 3], sorted(len(profile['variants']) for profile in profiles))
+        # One program needs no split: it already has its own kernel.
+        self.assertEqual([False, True], sorted(profile['per_program'] for profile in profiles))
+
+    def test_configurations_sharing_a_first_program_lower_its_identical_kernel(self):
+        from ludus_tools import render_graph_execution as execution
+        # Per-program kernels of two configurations whose first program matches compile to one key under two ids.
+        descriptor = {'artifact': 'artifact.metal', 'entry': 'rgEntry'}
+        programs = [{'id': ray.COMPUTE_ID + 'Configuration0', 'key': 'a' * 64, 'profile': 'metal', 'descriptor': descriptor},
+                    {'id': ray.COMPUTE_ID + 'Configuration1', 'key': 'a' * 64, 'profile': 'metal', 'descriptor': descriptor}]
+        package = {'programs': programs}
+        self.assertIs(programs[0], execution._stage_program(package, 'a' * 64, 'metal', ray.TECHNIQUE, ''))
+        with self.assertRaisesRegex(ToolingError, 'ambiguous'):
+            execution._stage_program(package, 'a' * 64, 'spirv', ray.TECHNIQUE, '')
+        programs[1] = dict(programs[1], descriptor={**descriptor, 'entry': 'other'})
+        with self.assertRaisesRegex(ToolingError, 'ambiguous'):
+            execution._stage_program(package, 'a' * 64, 'metal', ray.TECHNIQUE, '')
+
+    def test_per_program_linking_rejects_native_ray_stages_and_unknown_choices(self):
+        initial = next(node for node in self.configuration['nodes'] if node['id'] == 'initial')
+        initial['invocation'] = {'type': 'RayTracing', 'dimensions': initial['invocation']['dimensions']}
+        plan = self.compile()
+        technique = {'scene_interface': {'version': 1, 'kernel_linking': 'PerProgram'}}
+        with self.assertRaisesRegex(ToolingError, 'kernel_linking'):
+            ray.group_profiles([plan], technique, build)
+        manifest = json.loads((self.source / 'main.lushader.json.in').read_text()
+                              .replace('@RG2_TEST_PROFILES@', '["metal"]'))
+        interface = next(item for item in manifest['techniques'] if item['id'] == ray.TECHNIQUE)['scene_interface']
+        for choice in ray.KERNEL_LINKINGS:
+            interface['kernel_linking'] = choice
+            build.validate_manifest(manifest)
+        for choice in ('perProgram', '', 1, None):
+            interface['kernel_linking'] = choice
+            with self.assertRaisesRegex(ToolingError, 'kernel_linking'):
+                build.validate_manifest(manifest)
+
     def test_typed_job_storage_cannot_share_an_ordered_buffer_pass(self):
         buffer = next(node for node in self.configuration['nodes'] if node['kind'] == 'Buffer')
         buffer.pop('bytes')
@@ -2024,3 +2082,64 @@ class OrderedRayTests(unittest.TestCase):
         header = self.root / 'ordered.h'
         execution.emit_runtime(result['package'], header)
         self.assertIn('result.HasPersistentRayBuffers = true;', header.read_text())
+
+    @unittest.skipUnless(os.environ.get('LUDUS_RG1_SLANG') and os.environ.get('LUDUS_RG1_HELPER') and os.environ.get('LUDUS_RG1_CROSS'),
+                         'requires pinned native shader tools')
+    def test_per_program_linking_cooks_one_bounded_kernel_per_program(self):
+        from ludus_tools import render_graph_execution as execution
+        from test_render_graph_authoring import parse_runtime
+        manifest = self.source / 'main.lushader.json'
+        value = json.loads((self.source / 'main.lushader.json.in').read_text().replace('@RG2_TEST_PROFILES@', '["metal"]'))
+        technique = next(item for item in value['techniques'] if item['id'] == ray.TECHNIQUE)
+        options = dict(helper=os.environ['LUDUS_RG1_HELPER'], compiler=os.environ['LUDUS_RG1_SLANG'],
+                       spirv_cross=os.environ['LUDUS_RG1_CROSS'])
+        sizes, runtimes = {}, {}
+        for linking in ('Merged', 'PerProgram', 'PerProgram'):
+            technique['scene_interface']['kernel_linking'] = linking
+            manifest.write_text(json.dumps(value))
+            output = self.root / f'build-{len(runtimes)}'
+            result = build.build_package(manifest, output, **options)
+            package = build.verify_package(Path(result['package']))
+            recipe, = [item for item in package['recipes'] if item['technique'] == ray.TECHNIQUE]
+            kernels = {program['id']: program for program in package['programs'] if program['id'].startswith(ray.COMPUTE_ID)}
+            sizes[linking] = {identity: (Path(result['package']) / 'programs' / program['key'] /
+                                         program['descriptor']['artifact']).stat().st_size
+                              for identity, program in kernels.items()}
+            destination = self.root / f'ordered-{len(runtimes)}.lurgrt'
+            execution.cook_runtime(result['package'], destination)
+            runtimes.setdefault(linking, []).append(destination.read_bytes())
+            parsed = parse_runtime(destination.read_bytes())
+            if linking == 'Merged':
+                self.assertNotIn('program_computes', recipe)
+                self.assertEqual([ray.COMPUTE_ID], sorted(kernels))
+                self.assertEqual(execution.PACKAGE_VERSION, parsed['version'])
+                continue
+            # The first kernel keeps program 0; programs 1 and 2 each get a kernel named after their index.
+            first = recipe['compute']
+            self.assertEqual([1, 2], [index for index, _ in recipe['program_computes']])
+            self.assertEqual(3, len({first, *(key for _, key in recipe['program_computes'])}))
+            self.assertEqual(execution.PROGRAM_COMPUTE_PACKAGE_VERSION, parsed['version'])
+            self.assertEqual(0b110, parsed['program_compute_mask'])
+            roles = {stage['role'] for stage in parsed['stages']}
+            for index in (1, 2):
+                self.assertIn(execution.role(execution.RAY_PROGRAM_COMPUTES[index], 'compute'), roles)
+            self.assertNotIn(execution.role(execution.RAY_PROGRAM_COMPUTES[0], 'compute'), roles)
+            header = self.root / 'ordered.h'
+            execution.emit_runtime(result['package'], header)
+            text = header.read_text()
+            self.assertIn('result.ProgramComputeMask = 6;', text)
+            self.assertIn('result.ProgramComputeArtifacts[2].Msl = ', text)
+            self.assertNotIn('result.ProgramComputeArtifacts[0]', text)
+        # Each split kernel holds one program's callbacks, so each is smaller than the merged kernel.
+        merged, = sizes['Merged'].values()
+        self.assertEqual(3, len(sizes['PerProgram']))
+        self.assertTrue(all(size < merged for size in sizes['PerProgram'].values()))
+        # Separate builds cook identical runtime packages.
+        self.assertEqual(runtimes['PerProgram'][0], runtimes['PerProgram'][1])
+        # A merged kernel over the artifact limit names the setting that splits it.
+        from unittest import mock
+        technique['scene_interface']['kernel_linking'] = 'Merged'
+        manifest.write_text(json.dumps(value))
+        with mock.patch.object(build, 'MAX_ARTIFACT_BYTES', max(sizes['PerProgram'].values())):
+            with self.assertRaisesRegex(ToolingError, 'kernel_linking'):
+                build.build_package(manifest, self.root / 'build-oversized', **options)

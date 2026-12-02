@@ -7,6 +7,7 @@
 #include <QPaintEvent>
 #include <QPainter>
 #include <QStyle>
+#include <QStyleOptionFocusRect>
 #include <QStyleOptionViewItem>
 #include <QToolTip>
 
@@ -196,10 +197,26 @@ void PathItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     const QString text = item.text;
     const QWidget* widget = item.widget;
     const QStyle* style = widget != nullptr ? widget->style() : QApplication::style();
+    // The style outlines a focused row around its text, from the first letter, so the ring sits on the label and
+    // clips it. This delegate draws its text itself, so it takes the ring over and wraps the whole row with it: the
+    // icon and the text sit inside, each with the row's own padding.
+    const bool hasFocusRing =
+        item.state.testFlag(QStyle::State_HasFocus) == true && item.state.testFlag(QStyle::State_Enabled) == true;
+    const auto drawFocusRing = [&]() {
+        if (hasFocusRing == true)
+        {
+            QStyleOptionFocusRect ring;
+            ring.QStyleOption::operator=(item);
+            ring.rect = item.rect;
+            style->drawPrimitive(QStyle::PE_FrameFocusRect, &ring, painter, widget);
+        }
+    };
+    item.state.setFlag(QStyle::State_HasFocus, false);
     item.text.clear();
     style->drawControl(QStyle::CE_ItemViewItem, &item, painter, widget);
     if (text.isEmpty() == true)
     {
+        drawFocusRing();
         return;
     }
     const QRect textRect = style->subElementRect(QStyle::SE_ItemViewItemText, &item, widget);
@@ -227,6 +244,7 @@ void PathItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         DrawPathText(*painter, textRect, text, nameColour, GetFolderColour(nameColour));
     }
     painter->restore();
+    drawFocusRing();
 }
 
 bool PathItemDelegate::helpEvent(QHelpEvent* event,
@@ -244,16 +262,27 @@ bool PathItemDelegate::helpEvent(QHelpEvent* event,
     const QWidget* widget = item.widget;
     const QStyle* style = widget != nullptr ? widget->style() : QApplication::style();
     const QRect textRect = style->subElementRect(QStyle::SE_ItemViewItemText, &item, widget);
-    // The item's own tooltip wins; otherwise a cut text shows itself in full.
+    // The item's own tooltip wins; otherwise a cut text shows itself in full. A document name that is cut puts
+    // its whole name (and qualifier) first, above whatever the item says about it, so the name is always readable.
     const QString own = index.data(Qt::ToolTipRole).toString();
+    const QVariant qualifier = index.data(DOCUMENT_QUALIFIER_ROLE);
+    const QString qualifierText = qualifier.isValid() == true && qualifier.toString().isEmpty() == false
+                                      ? GetDocumentQualifierSeparator() + qualifier.toString()
+                                      : QString();
+    const QString whole = text + qualifierText;
+    const bool isCut = QFontMetrics(item.font).horizontalAdvance(whole) > textRect.width();
     if (own.isEmpty() == false)
     {
-        QToolTip::showText(event->globalPos(), own, view, option.rect);
+        const bool isNameFirst = qualifier.isValid() == true && isCut == true && own != whole;
+        QToolTip::showText(event->globalPos(),
+                           isNameFirst == true ? whole + QLatin1Char('\n') + own : own,
+                           view,
+                           option.rect);
         return true;
     }
-    if (QFontMetrics(item.font).horizontalAdvance(text) > textRect.width())
+    if (isCut == true)
     {
-        QToolTip::showText(event->globalPos(), text, view, option.rect);
+        QToolTip::showText(event->globalPos(), whole, view, option.rect);
         return true;
     }
     QToolTip::hideText();

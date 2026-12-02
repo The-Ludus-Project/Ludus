@@ -14,7 +14,7 @@ float3 ShadeRestirGi(SceneContext scene, RayLaunch launch, inout RayQueryContext
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
-    Reservoir reservoir = LoadReservoir(FIRST_BUFFER, GetPixelIndex(launch));
+    Reservoir reservoir = LoadReservoir(FIRST_BUFFER, GetRayLaunchPixelIndex(launch));
     if (IsWrittenThisFrame(reservoir, scene, launch, RESTIR_GI_SPATIAL_MAX_M) == false)
     {
         FailFromStoredRecord(launch, reservoir.SampleIndex, reservoir.HasFailed, reservoir.FailureReason, queries);

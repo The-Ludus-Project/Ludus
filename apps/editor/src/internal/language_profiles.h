@@ -56,4 +56,6 @@ struct LanguageServerProfile final
 
 /// The `luslc lsp` profile from the project SDK (LUSL sources).
 [[nodiscard]] const LanguageServerProfile& GetLuslServerProfile();
+/// Luau analysis using the active behavior contract.
+[[nodiscard]] const LanguageServerProfile& GetLuauServerProfile();
 } // namespace ludus::editor

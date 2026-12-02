@@ -17,6 +17,7 @@
 #include <QLineEdit>
 #include <QMap>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QUrl>
@@ -27,6 +28,49 @@ namespace ludus::editor
 using namespace foundation;
 namespace
 {
+/// The read-only field of the shader context chooser. A line edit keeps its caret at the end of a text it was given,
+/// so a context name wider than the field showed its tail ("uteWithNamedTextures1…"). The field reads from the start
+/// instead, and while it is not being used shortens the name at its end with an ellipsis; focusing it (to select and
+/// copy the whole ID) shows the text itself, scrolled to its start.
+class ContextLineEdit final : public QLineEdit
+{
+public:
+    explicit ContextLineEdit(QWidget* parentOrNull) : QLineEdit(parentOrNull)
+    {
+        setReadOnly(true);
+        connect(this, &QLineEdit::textChanged, this, [this]() { home(false); });
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        const QRect room = contentsRect().marginsRemoved(textMargins());
+        if (hasFocus() == true || hasSelectedText() == true || text().isEmpty() == true ||
+            fontMetrics().horizontalAdvance(text()) <= room.width())
+        {
+            QLineEdit::paintEvent(event);
+            return;
+        }
+        QPainter painter(this);
+        painter.setPen(palette().color(isEnabled() == true ? QPalette::Normal : QPalette::Disabled, QPalette::Text));
+        painter.setFont(font());
+        painter.drawText(room,
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         fontMetrics().elidedText(text(), Qt::ElideRight, room.width()));
+    }
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QLineEdit::resizeEvent(event);
+        home(false);
+    }
+    void focusOutEvent(QFocusEvent* event) override
+    {
+        QLineEdit::focusOutEvent(event);
+        deselect();
+        home(false);
+    }
+};
+
 constexpr int32 PREPARATION_TIMEOUT_MILLISECONDS = 15000;
 #if !defined(Q_OS_WASM)
 constexpr isize MAX_DRAFT_INPUT_BYTES = LUDUS_EDITOR_SHADER_CONTEXT_INPUT_BYTES;
@@ -56,7 +100,7 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
     mContexts->setObjectName(QStringLiteral("shaderProgramContext"));
     mContexts->setAccessibleName(QStringLiteral("Shader program context"));
     mContexts->setEditable(true);
-    mContexts->lineEdit()->setReadOnly(true);
+    mContexts->setLineEdit(new ContextLineEdit(mContexts));
     mContexts->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     mContexts->setPlaceholderText(QStringLiteral("Ctrl+Space: complete · Ctrl+Shift+Space: signature help"));
     row->addWidget(mContexts, 1);
@@ -399,9 +443,13 @@ void RenderGraphShaderAssistance::accept(const RenderGraphJobResult& result)
             mContexts->setCurrentIndex(mContexts->count() - 1);
         }
     }
-    mContexts->setToolTip(QStringLiteral("Linked compiler context in %1. IDs belong to this package-wide manifest; "
-                                         "graph node IDs do not scope them. Select and copy the full context ID.")
-                              .arg(mManifest));
+    // The field shortens a long name, so its tooltip holds the whole of it.
+    mContexts->setToolTip(QStringLiteral("%1%2Linked compiler context in %3. IDs belong to this package-wide "
+                                         "manifest; graph node IDs do not scope them. Select and copy the full "
+                                         "context ID.")
+                              .arg(mContexts->currentText(),
+                                   mContexts->currentText().isEmpty() == true ? QString() : QStringLiteral("\n\n"),
+                                   mManifest));
     publish();
 }
 

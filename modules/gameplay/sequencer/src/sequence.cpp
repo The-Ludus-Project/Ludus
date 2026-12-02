@@ -390,6 +390,9 @@ math::Quaternion BlendRotation(math::Quaternion left, math::Quaternion right, fl
     // separate typed object/camera channels inform this sampler. Quaternion
     // interpolation itself reuses FoundationMath; the exact half-turn tie is
     // Ludus policy. See docs/architecture/sequencer-cinematics.md.
+    // Thanks to Ken Shoemake, "Animating Rotation with Quaternion Curves",
+    // SIGGRAPH '85, §3.3, https://www.cs.cmu.edu/~kiranb/animation/p245-shoemake.pdf,
+    // for distinguishing shortest-arc orientation continuity from angular-velocity continuity.
     return math::SlerpShortest(left, ChooseRotationEndpoint(left, right), static_cast<float32>(alpha));
 }
 
@@ -437,6 +440,22 @@ usize PreparedSequence::GetCameraCount() const noexcept
 {
     return mStorage.Get() == nullptr ? 0 : mStorage->Cameras.GetSize();
 }
+bool PreparedSequence::HasCameraPositionKeys(uint64 bindingId) const noexcept
+{
+    if (IsPrepared() == false)
+    {
+        return false;
+    }
+    for (const SequenceCameraTrack& track : mStorage->Cameras)
+    {
+        if (track.BindingId == bindingId)
+        {
+            return track.PositionKeys.IsEmpty() == false;
+        }
+    }
+    return false;
+}
+
 usize PreparedSequence::GetPreparedBytes() const noexcept
 {
     return mStorage.Get() == nullptr ? 0 : mStorage->PreparedBytes;

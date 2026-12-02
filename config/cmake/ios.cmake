@@ -6,6 +6,8 @@
 # Inputs (set by the presets): LUDUS_IOS_SDK (iphoneos or iphonesimulator) and
 # LUDUS_IOS_DEPLOYMENT_TARGET, which is provisional until the probes record the
 # minimum OS.
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES LUDUS_IOS_SDK LUDUS_IOS_DEPLOYMENT_TARGET)
+
 if(NOT LUDUS_IOS_SDK)
     set(LUDUS_IOS_SDK iphoneos)
 endif()

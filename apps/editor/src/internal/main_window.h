@@ -300,6 +300,10 @@ private:
     void renderWelcomeProblem();
     void RenderProperties();
     void RenderRecentProjects();
+    /// True when the recent list's current row is a project, not the missing group's row.
+    [[nodiscard]] bool hasSelectedRecentProject() const;
+    /// Open or close the missing group: its projects are listed only while it is open.
+    void setMissingRecentProjectsOpen(bool isOpen);
 
     WorldWorkspace* World_ = nullptr;
     ScriptWorkspace* Scripts_ = nullptr;
@@ -481,6 +485,8 @@ private:
     QPushButton* mRecentRemoveButtonOrNull = nullptr;
     /// Forgets every recent project whose file is missing; hidden when none is.
     QPushButton* mRecentRemoveMissingButtonOrNull = nullptr;
+    /// Whether the Start Page lists the missing recent projects; closed until the person opens the group.
+    bool mIsMissingRecentProjectsOpen = false;
     QPushButton* BrowseProjectButton_ = nullptr;
     QMenu* RecentMenu_ = nullptr;
     QAction* ClearRecentAction_ = nullptr;

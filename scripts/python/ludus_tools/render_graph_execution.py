@@ -455,7 +455,16 @@ SAMPLED_TEXTURES_PACKAGE_VERSION = 47
 SHADER_TEXTURE_CLEAR_PACKAGE_VERSION = 48
 # Version 49 appends the vertex interface identity for packages with per-draw uniform values.
 NAMED_UNIFORM_PACKAGE_VERSION = 49
-RAY_STAGE_PROGRAMS = ('RayTracing', 'NativeRayStages', 'RecordReadCompute')
+# Version 50 appends the per-program compute mask: bit k means Pass::RayProgram k dispatches its own kernel, cooked in
+# role RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST + k (scene_interface.kernel_linking "PerProgram").
+PROGRAM_COMPUTE_PACKAGE_VERSION = 50
+# Runtime program names of the per-program kernels, indexed by Pass::RayProgram.
+RAY_PROGRAM_COMPUTES = tuple(f'RayProgram{index}' for index in range(ray.MAX_RAY_PROGRAMS))
+RAY_STAGE_PROGRAMS = ('RayTracing', 'NativeRayStages', 'RecordReadCompute', *RAY_PROGRAM_COMPUTES)
+# Compute kernels that dispatch ordered scene compute passes; they share the optional scene tables.
+RAY_COMPUTE_PROGRAMS = ('RayTracing', 'RecordReadCompute', *RAY_PROGRAM_COMPUTES)
+# RenderGraphPrograms members that hold a complete ray stage description besides RayCompute and the image stages.
+RAY_SUPPORT_PROGRAMS = ('NativeRayStages', 'RecordReadCompute')
 # render_graph_format::DisplayCurve codes, by index; zero (Reinhard) also marks a pass without a ToneMap.
 DISPLAY_CURVE_CODES = ('Reinhard', 'PbrNeutral')
 # Version 25 scene resource word: the linked ray kernel reads the renderer's LTC table.
@@ -486,6 +495,8 @@ def role(program, stage):
         return NATIVE_RAY_STAGE_ROLE
     if program == 'RecordReadCompute':
         return role('DeferredSurfaceChartGBuffer', 'fragment') + 1
+    if program in RAY_PROGRAM_COMPUTES:
+        return role('RecordReadCompute', 'compute') + 1 + RAY_PROGRAM_COMPUTES.index(program)
     if program == 'ForwardDepth':
         return FORWARD_DEPTH_STAGE_ROLE
     if program == 'RayTracing':
@@ -589,6 +600,18 @@ def _block_names(descriptor):
     return names
 
 
+def _stage_program(package, key, profile, technique, label):
+    """Return the package program cooked under one stage key and profile.
+
+    Programs with different identities can share a key: per-program kernels of configurations with the same first
+    program compile identically. Equal keys name the same artifact, so any of them serves.
+    """
+    matches = [p for p in package['programs'] if p['key'] == key and p['profile'] == profile]
+    build.require(matches and all(p['descriptor'] == matches[0]['descriptor'] for p in matches),
+                  'Package', technique, label + 'stage identity is ambiguous')
+    return matches[0]
+
+
 def _runtime_contents(path, configuration):
     """Lower one verified static generation into numeric plan records and stage artifacts.
 
@@ -630,21 +653,23 @@ def _runtime_contents(path, configuration):
             if technique != ray.TECHNIQUE:
                 vertex_schemas.append(recipe['vertex_schema'])
             for stage in (('compute', 'vertex', 'fragment') if technique == ray.TECHNIQUE else ('vertex', 'fragment')):
-                matches = [p for p in package['programs'] if p['key'] == recipe[stage] and p['profile'] == recipe['profile']]
-                build.require(len(matches) == 1, 'Package', technique, 'stage identity is ambiguous')
+                match = _stage_program(package, recipe[stage], recipe['profile'], technique, '')
                 key = (program_name, stage, recipe['profile'])
-                build.require(key not in stages or stages[key]['key'] == matches[0]['key'],
+                build.require(key not in stages or stages[key]['key'] == match['key'],
                               'Configuration', technique, 'multiple stage programs for one static role/profile')
-                stages[key] = matches[0]
+                stages[key] = match
             if technique == ray.TECHNIQUE:
                 for field, program in (('native_pipeline', 'NativeRayStages'),
                                        ('record_read_compute', 'RecordReadCompute')):
                     if field not in recipe or (field == 'native_pipeline' and not ray.requires_native_pipeline(plan)):
                         continue
-                    matches = [p for p in package['programs']
-                               if p['key'] == recipe[field] and p['profile'] == recipe['profile']]
-                    build.require(len(matches) == 1, 'Package', technique, program + ' stage identity is ambiguous')
-                    stages[(program, 'compute', recipe['profile'])] = matches[0]
+                    stages[(program, 'compute', recipe['profile'])] = _stage_program(
+                        package, recipe[field], recipe['profile'], technique, program + ' ')
+                for index, key in recipe.get('program_computes', []):
+                    build.require(type(index) is int and 0 <= index < len(recipe.get('ray_programs', ())),
+                                  'Package', technique, 'per-program kernel names no ray program of its recipe')
+                    stages[(RAY_PROGRAM_COMPUTES[index], 'compute', recipe['profile'])] = _stage_program(
+                        package, key, recipe['profile'], technique, RAY_PROGRAM_COMPUTES[index] + ' ')
     has_forward = any('forward_stages' in recipe for recipe in package['recipes'] if recipe['technique'] in selected_techniques)
     is_clustered_forward = has_forward and any(recipe.get('clustered_forward', False) for recipe in package['recipes'] if recipe['technique'] in selected_techniques)
     if has_forward:
@@ -724,6 +749,10 @@ def _runtime_contents(path, configuration):
     build.require(len(reader_masks) <= 1, 'Package', configuration,
                   'native record reader dispatch differs between target artifacts')
     reader_mask = next(iter(reader_masks), 0)
+    program_masks = {sum(1 << index for index, _ in recipe.get('program_computes', [])) for recipe in ray_recipes}
+    build.require(len(program_masks) <= 1, 'Package', configuration,
+                  'per-program kernels differ between target artifacts')
+    program_compute_mask = next(iter(program_masks), 0)
     interface = {'version': 2, 'scene_shader': 'SceneShaderInputsV1',
                  **_cpu_vertex_interface(vertex_schemas[0], stages, share_native_targets=bool(reader_mask)),
                  'uniform_schemas': uniform_interface}
@@ -755,7 +784,7 @@ def _runtime_contents(path, configuration):
         profiles = {key[2] for key in artifacts if key[:2] == ('RayTracing', 'compute')}
         used = {any(entry['binding'] == slot
                     for key, item in artifacts.items()
-                    if key in (('RayTracing', 'compute', profile), ('RecordReadCompute', 'compute', profile))
+                    if key[0] in RAY_COMPUTE_PROGRAMS and key[1:] == ('compute', profile)
                     for entry in item['descriptor']['interface']['entries']) for profile in profiles}
         build.require(len(used) <= 1, 'ShaderInterface', name,
                       'target compute artifacts disagree on the optional scene binding')
@@ -783,8 +812,13 @@ def _runtime_contents(path, configuration):
                 continue
             entries = [entry for entry in item['descriptor']['interface']['entries']
                        if entry['binding'] == buffers.FIRST_SLOT + buffers.NATIVE_RECORD_SLOT and 'fields' in entry]
-            build.require(len(entries) == 1 and entries[0]['kind'] ==
-                          ('StorageReadWrite' if name == 'RayTracing' else 'StorageRead'),
+            # A per-program kernel holds one program, which may leave the record untouched.
+            is_program_kernel = name in RAY_PROGRAM_COMPUTES
+            if is_program_kernel and not entries:
+                continue
+            is_reader = (name != 'RayTracing' if not is_program_kernel else
+                         (reader_mask >> RAY_PROGRAM_COMPUTES.index(name)) & 1 == 1)
+            build.require(len(entries) == 1 and entries[0]['kind'] == ('StorageRead' if is_reader else 'StorageReadWrite'),
                           'Package', configuration, 'native record access is missing from a cooked compute artifact')
             record_strides.add(entries[0]['size'])
         build.require(len(record_strides) == 1, 'Package', configuration,
@@ -795,6 +829,7 @@ def _runtime_contents(path, configuration):
             'storage_buffers': storage_buffers, 'uniform_interface': uniform_interface,
             'native_record_stride': next(iter(record_strides), 0),
             'record_reader_mask': reader_mask,
+            'program_compute_mask': program_compute_mask,
             'interface_identity': build.identity(interface),
             # The same interface without uniform schemas, for hosts that fill uniform values by name.
             'vertex_interface_identity': build.identity({**interface, 'uniform_schemas': []}),
@@ -1026,13 +1061,26 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
         lines.append('    result.HasRayTiles = true;')
     if contents.get('record_reader_mask'):
         lines.append(f"    result.RecordReaderMask = {contents['record_reader_mask']};")
-    for program_name in (*PROGRAM_CODES, *forward.SUPPORT, *RAY_STAGE_PROGRAMS[1:]):
+    if contents.get('program_compute_mask'):
+        lines.append(f"    result.ProgramComputeMask = {contents['program_compute_mask']};")
+    for (program_name, stage, target), (label, item) in sorted(artifact_labels.items(), key=lambda pair: pair[1][1]['ordinal']):
+        if program_name not in RAY_PROGRAM_COMPUTES:
+            continue
+        # The program's kernel shares the bindings, workgroup and interface of RayCompute, or of RecordReadCompute
+        # when RecordReaderMask selects it; only the artifact differs.
+        member = f'ProgramComputeArtifacts[{RAY_PROGRAM_COMPUTES.index(program_name)}]'
+        field = TARGET_FIELDS[target]
+        value = f'{{{label}.GetData(), {label}.GetSize()}};' if target == 'spirv' else label + ';'
+        lines += [f'    result.{member}.Stage = rhi::ShaderStage::Compute;',
+                  f'    result.{member}.{field} = ' + value,
+                  f'    result.{member}.{field}Entry = ' + json.dumps(item['entry']) + ';']
+    for program_name in (*PROGRAM_CODES, *forward.SUPPORT, *RAY_SUPPORT_PROGRAMS):
         stages_for_program = (forward.SUPPORT[program_name][1] if program_name in forward.SUPPORT else
-                              ('compute',) if program_name in RAY_STAGE_PROGRAMS[1:] else
+                              ('compute',) if program_name in RAY_SUPPORT_PROGRAMS else
                               ('compute', 'vertex', 'fragment') if program_name == 'RayTracing' else ('vertex', 'fragment'))
         for stage in stages_for_program:
-            member = program_name if program_name in RAY_STAGE_PROGRAMS[1:] else program_member(program_name, stage)
-            declaration = member if program_name in forward.SUPPORT or program_name in RAY_STAGE_PROGRAMS[1:] or PROGRAM_CODES[program_name] < LEGACY_PROGRAM_COUNT else program_name + stage.title()
+            member = program_name if program_name in RAY_SUPPORT_PROGRAMS else program_member(program_name, stage)
+            declaration = member if program_name in forward.SUPPORT or program_name in RAY_SUPPORT_PROGRAMS or PROGRAM_CODES[program_name] < LEGACY_PROGRAM_COUNT else program_name + stage.title()
             keys = [key for key in artifact_labels if key[0] == program_name and key[1] == stage]
             if not keys:
                 continue
@@ -1061,14 +1109,20 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
                 # Slot order, as the runtime package decodes it; reflection order follows declaration order.
                 entries = {entry['binding']: entry
                            for entry in contents['artifacts'][keys[0]]['descriptor']['interface']['entries']}
-                if contents['record_reader_mask'] and program_name in ('RayTracing', 'RecordReadCompute'):
-                    # The two layouts differ at the record binding and share the union of scene tables.
-                    companion = 'RecordReadCompute' if program_name == 'RayTracing' else 'RayTracing'
-                    other = contents['artifacts'][(companion, stage, keys[0][2])]
+                if program_name in ('RayTracing', 'RecordReadCompute'):
+                    # The writer and reader layouts differ at the record binding and share the union of scene tables.
+                    # A per-program kernel uses its writer or reader layout, which must hold all of its bindings.
                     scene_slots = (ray.LTC_TABLE_SLOT, ray.ATMOSPHERE_SKY_SLOT, ray.AERIAL_PERSPECTIVE_SLOT)
-                    for entry in other['descriptor']['interface']['entries']:
-                        if entry['binding'] in scene_slots:
-                            entries.setdefault(entry['binding'], entry)
+                    is_reader_layout = program_name == 'RecordReadCompute'
+                    for (other_name, other_stage, other_target), other in sorted(contents['artifacts'].items()):
+                        if (other_name not in RAY_COMPUTE_PROGRAMS or other_name == program_name or
+                                other_stage != stage or other_target != keys[0][2]):
+                            continue
+                        shares_layout = other_name in RAY_PROGRAM_COMPUTES and is_reader_layout == (
+                            (contents['record_reader_mask'] >> RAY_PROGRAM_COMPUTES.index(other_name)) & 1 == 1)
+                        for entry in other['descriptor']['interface']['entries']:
+                            if entry['binding'] in scene_slots or shares_layout:
+                                entries.setdefault(entry['binding'], entry)
                 stage_bindings = [{'slot': slot, 'kind': entry['kind'], 'visibility': 'Compute', 'size': entry['size']}
                                   for slot, entry in sorted(entries.items())]
             if stage_bindings:
@@ -1119,11 +1173,13 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
     stages = sorted(contents['artifacts'].items(), key=lambda item: item[1]['ordinal'])
     record_stride = contents.get('native_record_stride', 0)
     reader_mask = contents.get('record_reader_mask', 0)
+    program_compute_mask = contents.get('program_compute_mask', 0)
     has_named_textures = any(p.get('ShaderTextures') for p in contents['passes'])
     has_shader_texture_access = has_named_textures or any(p.get('HasStorageTexture') for p in contents['passes'])
     has_additional_sampled = any(p.get('AdditionalSampledTextures') for p in contents['passes'])
     has_shader_texture_clear = any(p.get('ShaderTextureClearMask') for p in contents['passes'])
-    version = (NAMED_UNIFORM_PACKAGE_VERSION if contents['uniform_values'] else
+    version = (PROGRAM_COMPUTE_PACKAGE_VERSION if program_compute_mask else
+               NAMED_UNIFORM_PACKAGE_VERSION if contents['uniform_values'] else
                SHADER_TEXTURE_CLEAR_PACKAGE_VERSION if has_shader_texture_clear else
                SAMPLED_TEXTURES_PACKAGE_VERSION if has_additional_sampled else
                SHADER_TEXTURE_ACCESS_PACKAGE_VERSION if has_shader_texture_access else
@@ -1223,6 +1279,8 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
             data += u32(*slots, *([ABSENT] * (len(buffers.SAMPLED_TEXTURE_SLOTS) - 1 - len(slots))))
     if version >= SHADER_TEXTURE_CLEAR_PACKAGE_VERSION:
         data += u32(*(p.get('ShaderTextureClearMask', 0) for p in contents['passes']))
+    if version >= PROGRAM_COMPUTE_PACKAGE_VERSION:
+        data += u32(program_compute_mask)
     build.require(len(data) <= MAX_RUNTIME_BYTES, 'Capacity', 'runtime package', 'runtime generation exceeds 16 MiB')
     return bytes(data)
 

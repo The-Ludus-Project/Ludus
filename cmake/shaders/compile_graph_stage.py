@@ -273,6 +273,11 @@ def compile_graph_stage(args, lock):
     command = [args.compiler, args.source, '-target', slang_target, '-profile', profile,
                '-entry', args.name, '-stage', stage, '-o', str(intermediate),
                '-reflection-json', str(reflection), '-depfile', str(depfile)]
+    # Slang Command Line Options, -O and -g: keep optimization fixed when comparing
+    # debug artifacts. The native worker makes the same selection in Compiler::State.
+    # https://docs.shader-slang.org/en/stable/external/slang/docs/command-line-slangc-reference.html
+    should_emit_debug = getattr(args, 'shader_debug', False)
+    command += ['-O1', '-g2' if should_emit_debug else '-g0']
     if native_rays:
         command += ['-capability', 'spvRayQueryKHR']
     if dxil:
@@ -365,5 +370,6 @@ def compile_graph_stage(args, lock):
     # reflection is used by the shared schema validator before publication.
     result = {'version': 1, 'target': target, 'stage': stage, 'source_entry': args.name,
               'entry': emitted, 'artifact': artifact.name, 'interface': interface,
+              'compiler_options': {'optimization': 'default', 'debug_information': 'standard' if should_emit_debug else 'none'},
               'links': links, 'sha256': hashlib.sha256(artifact.read_bytes()).hexdigest()}
     (output / 'stage.json').write_text(json.dumps(result, sort_keys=True, indent=2) + '\n')

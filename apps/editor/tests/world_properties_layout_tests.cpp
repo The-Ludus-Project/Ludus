@@ -52,6 +52,11 @@ constexpr float64 EDITED_RANGE_METRES = 12;
 constexpr int32 WIDE_DOCK_WIDTH = 480;
 /// Wide enough for a section's whole help on one line, so narrowing it brings "More" in during a resize.
 constexpr int32 WIDE_SECTION_WIDTH = 2000;
+/// The range of section widths the help line is cut at, and the step between them (pixels); the step is prime so
+/// the widths do not line up with the glyph advances.
+constexpr int32 MINIMUM_HELP_WIDTH = 120;
+constexpr int32 MAXIMUM_HELP_WIDTH = 640;
+constexpr int32 HELP_WIDTH_STEP = 7;
 
 void WriteFixtureFile(const QString& path, const QByteArray& bytes)
 {
@@ -673,6 +678,69 @@ TEST_CASE("A Properties section folds away, keeps that state and offers its acti
         again.SetCollapsed(false);
     }
     CHECK(QSettings().contains(QStringLiteral("inspector/collapsedSections/") + key) == false);
+}
+
+TEST_CASE("A Properties help line is cut after a whole word and More opens it in place",
+          "[editor][world][inspector][layout]")
+{
+    const QString help =
+        QStringLiteral("Opaque flat screen with a centred slit, generated from these sizes. It lies in the "
+                       "entity's local XY plane with its front face toward +Z.");
+    InspectorSection section(QStringLiteral("Aperture"), QString(), nullptr);
+    section.SetHelp(help);
+    section.resize(WIDE_SECTION_WIDTH, DOCK_HEIGHT);
+    section.show();
+    QTest::qWait(0);
+    const InspectorLabel* helpOrNull = section.findChild<InspectorLabel*>(QStringLiteral("inspectorSectionHelp"));
+    REQUIRE(helpOrNull != nullptr);
+    CHECK(helpOrNull->GetShouldElideAtWordBoundary() == true);
+    // At every width the shown text is the whole help or ends its last word before the ellipsis, never inside one.
+    const QString ellipsis = QStringLiteral("\u2026");
+    for (int32 width = MINIMUM_HELP_WIDTH; width < MAXIMUM_HELP_WIDTH; width += HELP_WIDTH_STEP)
+    {
+        section.resize(width, DOCK_HEIGHT);
+        QTest::qWait(0);
+        const QString shown = helpOrNull->GetShownText();
+        INFO(width);
+        INFO(shown.toStdString());
+        if (shown == help)
+        {
+            continue;
+        }
+        REQUIRE(shown.endsWith(ellipsis) == true);
+        const QString kept = shown.chopped(ellipsis.size());
+        REQUIRE(help.startsWith(kept) == true);
+        // What follows the cut is a space, or the comma or full stop the cut dropped with it.
+        CHECK(help.at(kept.size()).isLetterOrNumber() == false);
+        CHECK(kept.endsWith(QLatin1Char(' ')) == false);
+    }
+    // More opens the whole help where it is: it wraps, shows every word and the section grows to hold it.
+    section.resize(NARROW_DOCK_WIDTH, DOCK_HEIGHT);
+    QTest::qWait(0);
+    REQUIRE(helpOrNull->IsElided() == true);
+    const int32 closedHeight = section.sizeHint().height();
+    QAbstractButton* moreOrNull = section.findChild<QAbstractButton*>(QStringLiteral("inspectorSectionMore"));
+    REQUIRE(moreOrNull != nullptr);
+    moreOrNull->click();
+    QTest::qWait(0);
+    CHECK(helpOrNull->wordWrap() == true);
+    CHECK(helpOrNull->IsElided() == false);
+    CHECK(helpOrNull->text() == help);
+    CHECK(section.sizeHint().height() > closedHeight);
+    CHECK(moreOrNull->text() == QStringLiteral("Less"));
+}
+
+// A name or an identifier is not prose: it keeps the cut that shows the most of it.
+TEST_CASE("An inspector label cuts names by character unless asked to cut at words", "[editor][inspector][layout]")
+{
+    InspectorLabel label(QStringLiteral("emitter_field_diffusion_longname"), nullptr);
+    label.resize(NARROW_DOCK_WIDTH / 2, label.sizeHint().height());
+    CHECK(label.GetShouldElideAtWordBoundary() == false);
+    CHECK(label.IsElided() == true);
+    const QString characterCut = label.GetShownText();
+    label.SetShouldElideAtWordBoundary(true);
+    // One word wider than the room still shows what fits of it.
+    CHECK(label.GetShownText() == characterCut);
 }
 
 namespace

@@ -302,7 +302,7 @@ class GitHubTests(unittest.TestCase):
             request.assert_not_called()
 
     def test_only_marker_404_is_treated_as_absent(self):
-        client = batch_ci.GitHub("example/engine", "test-token")
+        client = batch_ci.GitHub("example/engine", "test-token", sleep=lambda seconds: None)
         for status in (401, 403, 404, 429, 500):
             error = urllib.error.HTTPError("https://api.github.com", status, "failure", {}, None)
             with mock.patch("urllib.request.urlopen", side_effect=error):
@@ -313,6 +313,55 @@ class GitHubTests(unittest.TestCase):
                         client.head(batch_ci.ATTEMPT_BRANCH)
                 with self.assertRaises(batch_ci.BatchError):
                     client.head("develop")
+
+    @staticmethod
+    def respond_with(payload):
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(payload).encode()
+        return response
+
+    def test_reads_retry_transient_server_errors_and_dropped_connections(self):
+        delays = []
+        client = batch_ci.GitHub("example/engine", "test-token", sleep=delays.append)
+        jobs = {"jobs": []}
+        outcomes = [urllib.error.HTTPError("https://api.github.com", 502, "Bad Gateway", {}, None),
+                    urllib.error.URLError("connection reset"), TimeoutError("timed out"),
+                    self.respond_with(jobs)]
+        with mock.patch("urllib.request.urlopen", side_effect=outcomes) as request:
+            self.assertEqual(client.request("actions/runs/1/jobs"), jobs)
+        self.assertEqual(request.call_count, batch_ci.MAX_READ_ATTEMPTS)
+        self.assertEqual(delays, [batch_ci.READ_RETRY_DELAY_SECONDS * attempt for attempt in (1, 2, 3)])
+
+    def test_reads_stop_after_bounded_attempts(self):
+        delays = []
+        client = batch_ci.GitHub("example/engine", "test-token", sleep=delays.append)
+        error = urllib.error.HTTPError("https://api.github.com", 503, "Unavailable", {}, None)
+        with mock.patch("urllib.request.urlopen", side_effect=error) as request:
+            with self.assertRaisesRegex(batch_ci.BatchError, "HTTP 503"):
+                client.request("actions/runs/1/jobs")
+        self.assertEqual(request.call_count, batch_ci.MAX_READ_ATTEMPTS)
+        self.assertEqual(len(delays), batch_ci.MAX_READ_ATTEMPTS - 1)
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("unreachable")) as request:
+            with self.assertRaisesRegex(batch_ci.BatchError, "unreachable"):
+                client.request("actions/runs/1/jobs")
+        self.assertEqual(request.call_count, batch_ci.MAX_READ_ATTEMPTS)
+
+    def test_client_errors_and_writes_are_not_repeated(self):
+        delays = []
+        client = batch_ci.GitHub("example/engine", "test-token", sleep=delays.append)
+        for status in (401, 403, 422, 429):
+            error = urllib.error.HTTPError("https://api.github.com", status, "failure", {}, None)
+            with self.subTest(status=status), mock.patch("urllib.request.urlopen", side_effect=error) as request:
+                with self.assertRaises(batch_ci.BatchError):
+                    client.request("actions/runs/1/jobs")
+                self.assertEqual(request.call_count, 1)
+        for error in (urllib.error.HTTPError("https://api.github.com", 502, "Bad Gateway", {}, None),
+                      urllib.error.URLError("connection reset")):
+            with self.subTest(error=error), mock.patch("urllib.request.urlopen", side_effect=error) as request:
+                with self.assertRaises(batch_ci.BatchError):
+                    client.request("actions/jobs/1/rerun", method="POST")
+                self.assertEqual(request.call_count, 1)
+        self.assertEqual(delays, [])
 
     def test_api_metadata_and_response_boundaries(self):
         client = batch_ci.GitHub("example/engine", "test-token")

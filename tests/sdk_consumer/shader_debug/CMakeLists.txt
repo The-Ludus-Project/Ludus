@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.29)
+project(LudusShaderDebugConsumer LANGUAGES CXX)
+find_package(Ludus CONFIG REQUIRED COMPONENTS Content GraphicsRhi FoundationTime FoundationThreading)
+add_executable(ludus_sdk_shader_debug main.cpp)
+target_link_libraries(ludus_sdk_shader_debug PRIVATE Ludus::Content Ludus::GraphicsRhi
+    Ludus::FoundationTime Ludus::FoundationThreading)
+target_compile_features(ludus_sdk_shader_debug PRIVATE cxx_std_23)
+set_target_properties(ludus_sdk_shader_debug PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(ludus_sdk_shader_debug PRIVATE /W4 /WX /EHs-c-)
+else()
+    target_compile_options(ludus_sdk_shader_debug PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
+endif()

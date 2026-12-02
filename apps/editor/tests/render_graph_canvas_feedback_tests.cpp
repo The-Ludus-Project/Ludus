@@ -36,6 +36,8 @@
 #include <QTest>
 #include <QToolButton>
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 using namespace ludus::editor;
@@ -1212,7 +1214,7 @@ TEST_CASE("pass cards and subgraph cards are coloured by the heaviest work they 
     CHECK(document.GetRevision() == 0);
 }
 
-TEST_CASE("overview titles stay on one line, shortened at their end, and never leave a blank card",
+TEST_CASE("overview titles use at most two lines, shortened at their end, and never leave a blank card",
           "[editor][render-graph][canvas-feedback][overview][semantic-zoom]")
 {
     QTemporaryDir project;
@@ -1238,21 +1240,96 @@ TEST_CASE("overview titles stay on one line, shortened at their end, and never l
             QGraphicsSimpleTextItem* cardTitle = FindTitle(canvas, identity);
             REQUIRE(cardTitle != nullptr);
             CHECK(cardTitle->isVisible() == true);
-            CHECK(cardTitle->text().contains(QLatin1Char('\n')) == false);
+            CHECK(cardTitle->text().count(QLatin1Char('\n')) < 2);
             CHECK(cardTitle->text().isEmpty() == false);
         }
-        // Shortened at its end: the visible part is the start of the name, with the full title in the tooltip.
-        const QString shown = title->text();
+        // Shortened at its end: the visible part is the start of the name (its lines joined), with the full title in
+        // the tooltip.
+        QString shown = title->text();
+        shown.remove(QLatin1Char('\n'));
         const QString kept = shown.endsWith(QChar(0x2026)) == true ? shown.chopped(1) : shown;
         CHECK(kept.isEmpty() == false);
         CHECK(longName.startsWith(kept) == true);
         CHECK(title->toolTip().startsWith(longName) == true);
-        // It fits its card.
+        // It fits its card across, and takes a second line only when the card is tall enough for both.
         CHECK(title->boundingRect().width() * title->scale() <= FindFrame(canvas, longName)->rect().width());
+        if (title->text().contains(QLatin1Char('\n')) == true)
+        {
+            CHECK(title->boundingRect().height() * title->scale() <= FindFrame(canvas, longName)->rect().height());
+        }
     }
     canvas.setTransform(QTransform::fromScale(0.31, 0.31));
     canvas.viewport()->repaint();
     QCoreApplication::processEvents();
     CHECK(title->text().endsWith(QChar(0x2026)) == true);
     CHECK(title->text().size() > 3);
+}
+
+namespace
+{
+/// WCAG 2 relative luminance of an opaque colour.
+float64 GetRelativeLuminance(const QColor& colour)
+{
+    constexpr float64 LINEAR_THRESHOLD = 0.03928;
+    constexpr float64 LINEAR_DIVISOR = 12.92;
+    constexpr float64 GAMMA_OFFSET = 0.055;
+    constexpr float64 GAMMA_SCALE = 1.055;
+    constexpr float64 GAMMA_EXPONENT = 2.4;
+    const auto linearize = [](float64 channel) {
+        return channel <= LINEAR_THRESHOLD ? channel / LINEAR_DIVISOR
+                                           : std::pow((channel + GAMMA_OFFSET) / GAMMA_SCALE, GAMMA_EXPONENT);
+    };
+    constexpr float64 RED_WEIGHT = 0.2126;
+    constexpr float64 GREEN_WEIGHT = 0.7152;
+    constexpr float64 BLUE_WEIGHT = 0.0722;
+    return RED_WEIGHT * linearize(static_cast<float64>(colour.redF())) +
+           GREEN_WEIGHT * linearize(static_cast<float64>(colour.greenF())) +
+           BLUE_WEIGHT * linearize(static_cast<float64>(colour.blueF()));
+}
+
+float64 GetContrastRatio(const QColor& first, const QColor& second)
+{
+    constexpr float64 FLARE = 0.05;
+    const float64 firstLuminance = GetRelativeLuminance(first);
+    const float64 secondLuminance = GetRelativeLuminance(second);
+    return (std::max(firstLuminance, secondLuminance) + FLARE) / (std::min(firstLuminance, secondLuminance) + FLARE);
+}
+} // namespace
+
+TEST_CASE("card text uses one token that holds AA contrast on every card colour",
+          "[editor][render-graph][canvas-feedback][design-tokens][contrast]")
+{
+    constexpr float64 MINIMUM_TEXT_CONTRAST = 4.5;
+    QTemporaryDir project;
+    RenderGraphDocument document;
+    REQUIRE(document.Load(MakePassQueuePackage(project), ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    RenderGraphCanvas canvas(document);
+    canvas.resize(1000, 650);
+    canvas.ShowConfiguration(ROOT_GRAPH, DEFAULT_CONFIGURATION);
+    canvas.show();
+    QCoreApplication::processEvents();
+    const QColor label = GetCanvasColour(design::ThemeColour::TextGraphCard);
+    const QVector<RenderGraphMinimapCard> cards = canvas.GetMinimapCards();
+    REQUIRE(cards.isEmpty() == false);
+    for (const RenderGraphMinimapCard& card : cards)
+    {
+        INFO(card.Colour.name().toStdString());
+        CHECK(GetContrastRatio(label, card.Colour) >= MINIMUM_TEXT_CONTRAST);
+    }
+    // Every domain colour a card can have is a token (and the token file holds the contrast), not a literal.
+    for (const design::ThemeColour tint : {design::ThemeColour::GraphSceneView,
+                                           design::ThemeColour::GraphExecution,
+                                           design::ThemeColour::GraphResource,
+                                           design::ThemeColour::GraphSubgraph,
+                                           design::ThemeColour::GraphInterface,
+                                           design::ThemeColour::GraphRaster,
+                                           design::ThemeColour::GraphCompute,
+                                           design::ThemeColour::GraphRayTracing})
+    {
+        CHECK(GetContrastRatio(label, GetCanvasColour(tint)) >= MINIMUM_TEXT_CONTRAST);
+    }
+    // The title is drawn in the token, not in plain white.
+    QGraphicsSimpleTextItem* title = FindTitle(canvas, QStringLiteral("compute"));
+    REQUIRE(title != nullptr);
+    CHECK(title->brush().color() == label);
 }

@@ -77,6 +77,11 @@ public:
     /// presented image. Rejection preserves the prior view, pending candidate and
     /// report. No PT/BVH setup.
     [[nodiscard]] rhi::RasterStatus Update(Snapshot snapshot, const ViewDescription& view, ViewReport& report) noexcept;
+    /// Whether the last accepted Update's candidate is still preparing behind the drawable view.
+    /// While true, Render draws the previous view; an offline capture must keep polling until it is
+    /// false before rendering the requested candidate. False before Initialize and after Reset.
+    /// No GPU work or waiting.
+    [[nodiscard]] bool HasPendingView() const noexcept;
     /// Compose prepared debug geometry into every later Render, before display conversion.
     /// The overlay draws into the linear scene target after the scene and depth-tests each
     /// command (OverlayDepth) against that frame's own scene depth, which the scene pass then

@@ -240,6 +240,7 @@ Q_SIGNALS:
     // Published after any state/log change. Rendering reads State()/Log(); it
     // must not trigger new edit actions (reentrancy is deferred by the window).
     void StateChanged();
+    void ScriptCookDiagnosticsReady(const QString& diagnostics, bool isSuccessful);
     void DebuggerSetupRequested();
 
 private Q_SLOTS:
@@ -317,6 +318,8 @@ private:
     qint64 LastPid_ = 0;
     /// The job whose built-in player reported its first frame; 0 when none has.
     uint64 mReadyPlayWorldJob = 0;
+    foundation::uint64 ScriptCookJob_ = 0;
+    QString ScriptCookOutput_;
     QString PendingCreatedProject_;
     bool PendingDebuggerPrompt_ = false;
 };

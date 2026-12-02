@@ -8,12 +8,14 @@
 #include <ludus/physics/rigid/commands.h>
 #include <ludus/physics/rigid/contacts.h>
 #include <ludus/physics/rigid/rigid_world.h>
+#include <ludus/physics/rigid/solver.h>
 #include <ludus/physics/rigid/status.h>
 
 namespace
 {
-/// Generate and export contacts headlessly: a cube sunk one centimeter into a floor keeps a four-point patch, and
-/// the same four points are matched to their cached predecessors on the next tick.
+/// Solve and export contacts headlessly: a cube dropped a centimeter onto a floor comes to rest on a four-point
+/// patch whose points persist from tick to tick, and the floor's net normal impulse over a tick is the cube's weight
+/// times the tick.
 bool ExerciseInstalledContacts() noexcept
 {
     using namespace ludus::physics;
@@ -21,6 +23,10 @@ bool ExerciseInstalledContacts() noexcept
     using ludus::foundation::StaticArray;
     constexpr ludus::foundation::uint32 CAPACITY = 4;
     constexpr ludus::foundation::uint32 POINT_CAPACITY = 16;
+    constexpr ludus::foundation::uint32 SETTLE_TICKS = 60;
+    /// A 1 m cube of water.
+    constexpr ludus::foundation::float64 CUBE_MASS_KILOGRAMS = 1000.0;
+    constexpr ludus::foundation::float64 LOAD_TOLERANCE = 1.0e-3;
     collision::GeometryStore store;
     collision::ShapeHandle cube;
     collision::ShapeHandle floor;
@@ -36,9 +42,10 @@ bool ExerciseInstalledContacts() noexcept
                                 .MaxBodies = CAPACITY,
                                 .MaxColliders = CAPACITY,
                                 .MaxPendingCommands = CAPACITY,
-                                .GravityWorld = {},
                                 .MaxContactPairs = CAPACITY,
                                 .MaxContactPoints = POINT_CAPACITY,
+                                .MaxSolverRows = POINT_CAPACITY * rigid::CONTACT_POINT_ROW_COUNT,
+                                .MaxIslands = CAPACITY,
                             }) != rigid::Status::Success)
     {
         return false;
@@ -56,31 +63,45 @@ bool ExerciseInstalledContacts() noexcept
             floorBody) != rigid::Status::Success ||
         world.TryCreateBody(
             {
-                .Pose = { .PositionWorld = {0.0, 0.49, 0.0} },
+                .Pose = { .PositionWorld = {0.0, 0.51, 0.0} },
                 .Colliders = BorrowedView<const rigid::BodyColliderDescription>(&cubeCollider, 1),
             },
             cubeBody) != rigid::Status::Success)
     {
         return false;
     }
+    for (ludus::foundation::uint32 tick = 0; tick < SETTLE_TICKS; ++tick)
+    {
+        if (world.Step().Result != rigid::Status::Success)
+        {
+            return false;
+        }
+    }
     StaticArray<rigid::ContactPointState, POINT_CAPACITY> points{};
     rigid::ContactExportResult exported;
-    if (world.Step().Result != rigid::Status::Success || world.Step().Result != rigid::Status::Success ||
-        world.TryExportContacts(BorrowedView<rigid::ContactPointState>(points.GetData(), points.GetSize()), exported) !=
-            rigid::Status::Success)
+    if (world.TryExportContacts(BorrowedView<rigid::ContactPointState>(points.GetData(), points.GetSize()), exported) !=
+        rigid::Status::Success)
     {
         return false;
     }
     bool isEveryPointResting =
         exported.IsComplete == true && exported.PointCount == collision::MAX_CONTACT_PATCH_POINTS;
+    ludus::foundation::float64 normalImpulse = 0.0;
     for (ludus::foundation::usize index = 0; index < exported.WrittenCount; ++index)
     {
-        isEveryPointResting = isEveryPointResting == true && points[index].SeparationMeters < -0.009 &&
-                              points[index].SeparationMeters > -0.011 && points[index].PersistedTickCount == 1;
+        // The soft contact rests a fraction of a millimeter deep.
+        isEveryPointResting = isEveryPointResting == true && points[index].SeparationMeters < 0.0 &&
+                              points[index].SeparationMeters > -0.001 && points[index].PersistedTickCount > 0;
+        normalImpulse += points[index].NormalImpulse;
     }
+    const ludus::foundation::float64 weightImpulse =
+        CUBE_MASS_KILOGRAMS * rigid::STANDARD_GRAVITY_METERS_PER_SECOND_SQUARED * exported.TickSeconds;
+    const ludus::foundation::float64 loadError =
+        normalImpulse > weightImpulse ? normalImpulse - weightImpulse : weightImpulse - normalImpulse;
     const rigid::ContactDiagnostics& diagnostics = world.GetContactDiagnostics();
-    return isEveryPointResting == true && diagnostics.PairCount == 1 &&
-           diagnostics.PersistedPointCount == collision::MAX_CONTACT_PATCH_POINTS && diagnostics.NewPointCount == 0;
+    return isEveryPointResting == true && loadError < LOAD_TOLERANCE * weightImpulse && diagnostics.PairCount == 1 &&
+           diagnostics.PersistedPointCount == collision::MAX_CONTACT_PATCH_POINTS && diagnostics.NewPointCount == 0 &&
+           world.GetSolverDiagnostics().IslandCount == 1;
 }
 } // namespace
 

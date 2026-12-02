@@ -26,5 +26,6 @@ enum class AnimationStatus : foundation::uint8
     IncompatibleClip,      ///< A player was activated with a different clip generation.
     EventCapacityExceeded, ///< A traversal's events do not fit the caller's buffer; the cursor did not advance.
     NotActive,             ///< A clip player has no current activation.
+    MalformedPackage,      ///< A serialized package failed structural validation before reaching its decoder.
 };
 } // namespace ludus::animation

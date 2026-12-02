@@ -371,14 +371,20 @@ add_subdirectory(modules/foundation/geometry)
 add_subdirectory(modules/gameplay/camera)
 add_subdirectory(modules/gameplay/sequencer)
 # Animation depends on Base, Containers, Hash and Math only and builds for native and web.
+# Its private ACL decoder and the AnimationCook compressor include the vendored, hash-locked
+# ACL 2.1.0 and RTM 2.2.0 headers.
+add_subdirectory(third_party/acl)
 add_subdirectory(modules/animation)
 add_subdirectory(modules/physics/fluid)
 # PhysicsCollision depends on Base, Containers, Identity and Math only and builds for native and web.
 add_subdirectory(modules/physics/collision)
 # PhysicsRigid adds bodies and the fixed tick over PhysicsCollision and builds for native and web.
 add_subdirectory(modules/physics/rigid)
+# GameplayCameraPhysics adapts PhysicsCollision read views to camera collision queries (native and web).
+add_subdirectory(modules/gameplay/camera/physics)
 add_subdirectory(modules/foundation/time)
 add_subdirectory(modules/network/session)
+add_subdirectory(modules/network/replication)
 add_subdirectory(modules/foundation/logging)
 add_subdirectory(modules/foundation/profiling)
 add_subdirectory(tools/memory-bench)
@@ -534,6 +540,12 @@ else()
     # session. The editor never links it; a project-owned host executable does.
     add_subdirectory(modules/runtime/game_host)
 
+    # SQ1 sequence capture runner and its raster producer; the CLI compiles renderer shaders.
+    add_subdirectory(modules/runtime/sequence_capture)
+    if(LUDUS_SLANG_COMPILER AND NOT WIN32)
+        add_subdirectory(tools/sequence-capture)
+    endif()
+
     # Startup-only development diagnostic integration (depends on Base; Base does
     # not depend on it). Provides InitializeDiagnosticSession and the Python helper.
     # Its report transport uses POSIX sockets, so Windows builds it only on request
@@ -651,7 +663,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore Input Audio Content ProceduralCore ProceduralEnvironment ProceduralArchitecture ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WeatherFormat ContentWeather GameplayWeather AudioContent Resources GameplayWorld GameplayCamera GameplaySequencer Animation GameApi PhysicsFluid PhysicsCollision PhysicsRigid Ui Localization)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ProceduralCore ProceduralEnvironment ProceduralArchitecture ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WeatherFormat ContentWeather GameplayWeather AudioContent Resources GameplayWorld GameplayCamera GameplaySequencer Animation GameApi PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui Localization)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
@@ -698,6 +710,11 @@ endif()
 if(TARGET Ludus::GameHost)
     ludus_sdk_register_component(GameHost)
     ludus_sdk_register_feature(GameHost)
+endif()
+
+if(TARGET Ludus::RuntimeSequenceCapture)
+    ludus_sdk_register_component(RuntimeSequenceCapture)
+    ludus_sdk_register_feature(RuntimeSequenceCapture)
 endif()
 
 if(LUDUS_BUILD_SHADER_WORKER)

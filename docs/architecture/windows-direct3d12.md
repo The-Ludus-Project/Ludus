@@ -1213,6 +1213,7 @@ PR from the subsystem table.
 | Physical runtime and minimum OS | Win32, Direct3D 12, World and SDK | Successful run per declared adapter/driver and minimum OS, with exact runtime and dependency versions |
 | Desktop authoring and hosted Play | D6d editor and GameHost | Selected World and camera, edit/resize and pending/failure recovery, DPI/display transitions, focus, dialogs, cross-process frame delivery and cleanup |
 | Resource and performance budgets | Renderer and runtime | Repeatable workload, declared frame time and memory limits, measured CPU/GPU time and allocation peaks per device |
+| External GPU capture | D5b graphics debugging | [Standalone packed World demo replay](graphics-debugging.md#pix-and-dred-on-windows) with rendered output, queue and pass names on the same hardware candidate |
 | IDE debugger and symbols | Windows project setup and GameHost | Visual Studio and VS Code launch/attach, breakpoint and stack resolution, matching PDBs |
 | Sanitizers | Build, runtime and editor tooling | MSVC AddressSanitizer runs Foundation, Win32, RHI, Renderer, content, text, worker, GameHost and Behavior tests with a fatal heap-overflow control, plus the complete Windows editor suite in its own job. Retain its logs alongside the candidate's results. |
 

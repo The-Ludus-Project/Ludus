@@ -1,4 +1,5 @@
 #include "math.slang"
+#include "multiple_importance.slang"
 #include "random_parity_layout.h"
 #include "raster_bindings.slang"
 #include "stochastic_pairwise_mis.slang"
@@ -131,6 +132,18 @@ uint4 EvaluateCase(uint index, uint4 header, uint4 operand)
             if (TryComputePairwiseConfidenceScale(header.z, header.w, scale) == true)
                 flags |= LUDUS_PAIRWISE_PARITY_SECOND_SUCCESS;
             return uint4(asuint(target), asuint(scale), STOCHASTIC_PAIRWISE_MIS_VERSION, flags);
+        }
+        case LUDUS_RANDOM_PARITY_CASE_MULTIPLE_IMPORTANCE: {
+            MultipleImportanceRule rule = MakeMultipleImportanceRule(MultipleImportanceHeuristic(operand.x),
+                                                                     asfloat(operand.y),
+                                                                     asfloat(operand.z));
+            float pair = ComputeMultipleImportanceWeight(rule, asfloat(header.y), asfloat(header.z));
+            float triple =
+                ComputeMultipleImportanceWeight(rule, asfloat(header.y), asfloat(header.z), asfloat(header.w));
+            return uint4(asuint(pair),
+                         asuint(triple),
+                         MULTIPLE_IMPORTANCE_VERSION,
+                         IsMultipleImportanceRuleValid(rule) == true ? 1 : 0);
         }
 
         case LUDUS_RANDOM_PARITY_CASE_PHILOX:

@@ -77,3 +77,7 @@ install(FILES "${PROJECT_SOURCE_DIR}/config/behavior_profiles.json"
 install(FILES "${PROJECT_SOURCE_DIR}/out/luau-probe/source/LICENSE.txt"
     "${PROJECT_SOURCE_DIR}/out/luau-probe/source/lua_LICENSE.txt"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/licenses/Luau")
+
+# Use the same example in the wiki and in an offline behavior SDK install.
+install(FILES "${PROJECT_SOURCE_DIR}/docs/architecture/behavior-s4.md"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/docs/architecture" COMPONENT Behavior)

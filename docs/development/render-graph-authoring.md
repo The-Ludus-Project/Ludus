@@ -1244,6 +1244,83 @@ buffer values. They establish the storage/ordering seam for an authored ReSTIR
 implementation; reservoir sampling, temporal reprojection and disocclusion logic
 remain shader policy.
 
+### Link one kernel per ray program
+
+By default the builder links every ray program of an ordered sequence into one
+compute kernel, `GraphRayCompute` or one of its variants, and each pass selects its
+callbacks by its program index. Each cooked artifact is limited to 2 MiB, both by
+the builder ("file byte limit exceeded") and by the runtime package
+(`MAX_ARTIFACT_BYTES` in `runtime_package.h`). SPIR-V reaches the limit first, at
+about 1.6 times the Metal size, and only Linux cooks SPIR-V, so a kernel that cooks
+on a Mac can still fail in Linux CI.
+
+When the merged kernel nears the limit, set `kernel_linking` in the manifest's
+`scene_interface`:
+
+```json
+"scene_interface": {"version": 1, "surface_queries": 4, "visibility_queries": 4,
+                    "kernel_linking": "PerProgram"}
+```
+
+`"Merged"`, the default, keeps the single kernel. `"PerProgram"` cooks one kernel
+for each program of a configuration, holding only that program's callbacks, and
+each pass dispatches its own program's kernel. The ordered sequence, its buffers
+and its hazards are unchanged: each pass was already a separate dispatch.
+
+Programs are counted per configuration. Configurations with the same programs
+share their kernels, and a configuration's runtime package carries only its own.
+A sequence that writes and reads an ordered native record keeps one writer and one
+reader layout, and each program's kernel uses the layout of its access.
+`"PerProgram"` rejects a **Hardware RT pipeline** invocation, whose native Metal
+stages stay one pipeline; select **Compute pipeline** for those passes or keep
+`"Merged"`.
+
+Trade-offs:
+
+- **Artifact size.** Each kernel holds one program's callbacks plus the renderer's
+  scene, material and traversal code. The largest kernel shrinks to the largest
+  single program. The wave-tracing measurements below show the effect.
+- **Package size.** The shared renderer code is cooked once per program, so the
+  total package grows with the number of programs. The runtime package is still
+  limited to 16 MiB.
+- **Pipeline count and preparation.** The graph creates one compute pipeline per
+  program kernel, instead of one, and reports Ready only after all of them are
+  ready. Each kernel compiles separately and in parallel on the shader worker.
+  Configuration switching is unchanged: each configuration is a separately
+  prepared runtime package, so a switch never compiles a pipeline while drawing.
+- **Format.** A package with per-program kernels is runtime package version 50
+  (see [Edit and reload graphs](#edit-and-reload-graphs-rg3)). Older renderers
+  reject it, so recook. Packages with one program, or with `"Merged"`, keep their
+  earlier version and bytes.
+
+The [wave-tracing template](#trace-scene-optical-connections) uses
+`"PerProgram"`. Its single configuration runs four ordered programs:
+`MeasureTransmission`, `Primary`, `ShadeGeometric` and `ShadeWave`. Their SPIR-V
+kernels in bytes, against the 2,097,152-byte limit
+([issue 2626](https://github.com/The-Ludus-Project/Ludus/issues/2626)):
+
+| Template cook | Merged | `MeasureTransmission` | `Primary` | `ShadeGeometric` | `ShadeWave` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default (lattice) | 1,309,544 | 443,960 | 92,216 | 444,632 | 793,896 |
+| `WT_BIDIRECTIONAL` `1` | 1,916,584 | 443,944 | 92,216 | 444,632 | 1,400,412 |
+| `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `1` (UTD) | 2,079,724 | 472,632 | 92,216 | 444,632 | 1,518,740 |
+| `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `2` (Fraunhofer) | 2,000,196 | 452,592 | 92,216 | 444,632 | 1,459,032 |
+| `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `3` (not compiled yet) | over the limit | 526,208 | 92,216 | 444,632 | 1,678,420 |
+
+Bidirectional UTD's largest kernel keeps 578,412 bytes of headroom, against 17,428
+merged. Its SPIR-V runtime package grows from 2,089,348 to 2,538,104 bytes (21%). On
+Metal its largest kernel shrinks from 1,338,747 to 966,141 bytes, and its runtime
+package grows from 1,349,448 to 1,590,000 bytes (18%). The last row was measured with
+the template's gate for that combination removed from a scratch copy.
+
+To measure a kernel's SPIR-V size on a Mac, copy the staged graph inputs
+(`<build>/modules/graphics/renderer/rg2-inputs/<graph>`) and set
+`"profiles": ["spirv"]` in the copied manifest. Cook the copy with
+`cmake/render_graph/build.py`, using the arguments from `build.ninja`, and read the
+`.spv` sizes under the output package's `programs/` directory. The pinned
+`spirv-val` is Linux-only, so for a scratch measurement only, cook with a copied
+helper whose SDK-pin checks are removed.
+
 ### Size an ordered Buffer from a shader struct
 
 On the canvas, open the Buffer's **Edit Node…** dialog or select it in
@@ -2933,30 +3010,21 @@ pass.
 
 | Pipeline node | Kernel source | Work | Queries |
 | --- | --- | --- | --- |
-| `primary` | `main_shaders/primary.slang` (`TracePrimaryHit`) | Draw a subpixel jitter, build the ray with `MakeCameraRay`, call `TraceClosest` and write the hit record. Returns `float3(0)`. | One surface query |
-| `shade` | `main_shaders/shade.slang` (`ShadeRecordedHit`) | Validate the record, rebuild the surface with `GetSurfaceHit`, then return the surface emission plus one light sample: `SampleLight` chooses and samples it, `TestVisibility` traces the shadow ray from the surface, and `EvaluateStandardBsdf` weights it. A miss returns `EvaluateEnvironment`. | One visibility query |
+| `primary` | `main_shaders/primary.slang` (`TracePrimaryHit`) | Call `TraceAndStorePrimaryHit`: draw a subpixel jitter, trace the camera ray and write the hit record. Returns `float3(0)`. | One surface query |
+| `shade` | `main_shaders/shade.slang` (`ShadeRecordedHit`) | Rebuild the recorded surface with `LoadPrimaryHitSurface`, then return the surface emission plus one light sample: `SampleLight` chooses and samples it, `TestVisibility` traces the shadow ray from the surface, and `EvaluateStandardBsdf` weights it. A miss returns `EvaluateEnvironment`. | One visibility query |
 
-`main_shaders/hit_record.slang` owns the record layout, two `uint4` words per pixel:
-
-| Word | x | y | z | w |
-| --- | --- | --- | --- | --- |
-| 0 | packed triangle + 1 (0 = miss) | `asuint(DistanceWorld)` | `asuint(Barycentric.x)` | `asuint(Barycentric.y)` |
-| 1 | `asuint(jitter.x)` | `asuint(jitter.y)` | the primary pass's `SampleIndex` | flags: bit 0 front face, bit 1 failed query |
-
-The triangle is the renderer's packed scene index, which names the same triangle in
-every pass of one sequence. It is stored plus one, so a new or resized buffer, which
-starts zeroed, reads as "no hit" rather than as triangle 0. The shade pass rebuilds
-the camera ray from the stored jitter and restores the incoming ray, distance and
-front-face flag on the reconstructed hit, as `LoadVisibilitySurface` does. It shows
-the magenta error color for a record from another sample, a failed primary query,
-an out-of-range triangle, distance or jitter, an invalid material, or nonfinite or
-negative radiance.
+The passes share the engine's [primary hit records](#share-primary-hit-records-between-passes):
+`primary` calls `TraceAndStorePrimaryHit` and `shade` calls `LoadPrimaryHitSurface`,
+which restores the incoming ray, distance and front-face flag on the reconstructed hit.
+The shade pass shows the magenta error color for a record from another sample, a
+failed primary query, an out-of-range triangle, distance or jitter, an invalid
+material, or nonfinite or negative radiance.
 
 Each pass draws from its own explicit [random dimension range](#author-scene-compute-passes)
 with the `RayLaunch` address overloads: `primary` uses `[0, 2)` for the jitter, and
 `shade` uses `[2, 6)` for the light selection and the three light-shape coordinates.
-Neither uses the automatic stream. The constants are next to the record layout; keep
-the ranges disjoint when you add draws.
+Neither uses the automatic stream. The constants are in `main_shaders/hit_record.slang`;
+keep the ranges disjoint when you add draws.
 
 This is a demonstration of the compute split, not a new integrator: one uniformly
 selected light sample per pixel and frame, no BSDF sampling or MIS, and no indirect
@@ -3041,8 +3109,9 @@ follows the direction with `TraceClosest`. It collects emission from the surface
 it hits, or the environment on a miss. For MIS it resolves the hit or environment
 light index and multiplies that source's PMF by the conditional solid-angle
 density at the receiver. `ComputeMisWeight` in
-`main_shaders/multiple_importance.slang` weights each sample against the other
-strategy's density, and the MIS pass sums the two weighted estimates. A directional,
+`main_shaders/multiple_importance.slang` binds the Graph settings to FoundationMath's
+[`ComputeMultipleImportanceWeight`](../modules/foundation/math.md#multiple-importance-sampling-weights)
+and weights each sample against the other strategy's density, and the MIS pass sums the two weighted estimates. A directional,
 point or spot light is a delta light that BSDF sampling never reaches: its light
 sample keeps weight one under MIS, and it is absent from the BSDF-sampling image. An
 emitter or environment outside the light set has light density zero, so a BSDF
@@ -4360,7 +4429,8 @@ point reaches when its radial draw is exactly zero. BSDF sampling still covers
 those points in `color`.
 
 **Weights.** `ComputeMisWeight(sampledDensity, otherDensity0, otherDensity1)` in
-`main_shaders/multiple_importance.slang` is `p_s^β / (p_s^β + p_0^β + p_1^β)`, with
+`main_shaders/multiple_importance.slang` calls FoundationMath's
+[`ComputeMultipleImportanceWeight`](../modules/foundation/math.md#multiple-importance-sampling-weights). It is `p_s^β / (p_s^β + p_0^β + p_1^β)`, with
 β = 1 for the balance heuristic and `POINT_LINE_MIS_POWER_EXPONENT` for the power heuristic. A
 zero other density drops that strategy: `shadeLines` and `shadePoints` pass zero for
 the strategy they omit, and a line strategy has zero density at a point that its
@@ -5064,6 +5134,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | GetMaterial / EvaluateMaterial | Bound constant factors / sampled base color, metallic, roughness, emission and mapped world normal |
 | EvaluateEmission | Emission at a hit or sampled surface, respecting geometric sidedness |
 | GetLightInfo | Checked typed record for directional, point, spot, mesh or aggregate environment source |
+| IsSceneAnalyticLight | True for a directional, point or spot light. The catalog lists them first, so an analytic-light loop may stop at the first light this rejects |
 | GetLuminaireCount / GetLuminaireInfo | The World's [panel luminaires](#sample-a-directional-luminaire-with-slice-sampling) in source-identity order: center, half extent, orthonormal tangent/bitangent/normal frame and beam profile. The current catalog excludes panels while their directional beam proposal is specialized; zero without the lights scene data |
 | GetEmitter / GetEmitterTriangle / GetTriangle | Emitter range/area and checked world geometry for custom proposals |
 | GetGeometryHierarchyNodeCount / GetGeometryHierarchyNode / GetGeometryHierarchyTriangle | Immutable preorder BVH topology, world bounds and checked leaf-order triangle indices; see [geometry sampling](#sample-one-more-vertex-with-a-geometry-hierarchy) |
@@ -5092,6 +5163,9 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | EvaluateStandardBsdf / SampleStandardBsdf | Optional existing scattering-model primitives; no integrator or MIS |
 | SampleStandardBsdfTransport / ComputeStandardBsdfCosine | Continuation with complete weight and specular/transmission flags / matching light cosine, zero for glass |
 | IsDielectricMaterial / IsSpecularMaterial / FollowSpecularChain | Glass tests and the bounded glass camera-path walk to the first shadeable surface |
+| TraceAndStorePrimaryHit / LoadPrimaryHitSurface | Trace and record a jittered camera ray in one pass, and rebuild its surface in a later pass; see [Share primary hit records between passes](#share-primary-hit-records-between-passes) |
+| MakeOrthonormalBasis | FoundationMath's right-handed tangent and bitangent for a unit normal (Duff et al. 2017), exact at both poles; see [Orthonormal basis](../modules/foundation/math.md#orthonormal-basis) |
+| ComputeMultipleImportanceWeight / ComputeMultipleImportancePowerWeight | FoundationMath's balance, power, cutoff and maximum MIS heuristics for two or three strategies; see [Multiple importance sampling weights](../modules/foundation/math.md#multiple-importance-sampling-weights) |
 
 #### Name results and kinds with the scene enumerations
 
@@ -5131,6 +5205,81 @@ The interface v1 constants `SCENE_QUERY_MISS`, `SCENE_QUERY_SURFACE`,
 existing graphs keep compiling; new code names the enumerators. The material
 wire tags `LUDUS_MATERIAL_MODEL_*` remain `uint` constants shared with C++:
 compare with them if needed, but assign `MaterialModel::` values.
+
+### Share primary hit records between passes
+
+A graph that traces camera rays in one scene compute pass and shades the hits in
+later passes stores one record per pixel in a render-graph `Buffer` of
+`PRIMARY_HIT_RECORD_BYTES` (32) bytes per pixel. The scene interface supplies the
+codec in `primary_hit_record.slang`; pass the bound buffer, for example
+`GraphBuffer0`:
+
+```slang
+// Pass 1: trace and record. Jitter uses dimensions [first, first + PRIMARY_HIT_RANDOM_DIMENSION_COUNT).
+float3 TracePrimaryHit(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+{
+    TraceAndStorePrimaryHit(GraphBuffer0, scene, launch, queries, 0);
+    return float3(0);
+}
+
+// Later passes: rebuild the same surface without a ray.
+SurfaceHit hit;
+SceneQuery status = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, hit);
+if (status == SceneQuery::Miss)
+    return EvaluateEnvironment(scene, hit.IncomingRay.DirectionWorld);
+if (status != SceneQuery::Surface)
+    return float3(0); // Failure: queries.HasFailed is latched
+```
+
+| Word | x | y | z | w |
+| --- | --- | --- | --- | --- |
+| 0 | packed triangle + 1 (0 = miss) | `asuint(DistanceWorld)` | `asuint(Barycentric.x)` | `asuint(Barycentric.y)` |
+| 1 | `asuint(jitter.x)` | `asuint(jitter.y)` | the primary pass's `SampleIndex` | flags: bit 0 front face, bit 1 failed query |
+
+The triangle is the renderer's packed scene index, which names the same triangle in
+every pass of one sequence. It is stored plus one, so a new or resized buffer, which
+starts zeroed, reads as "no hit" rather than as triangle 0. `LoadPrimaryHitSurface`
+rebuilds the camera ray from the stored jitter and restores the incoming ray,
+distance and front-face flag on the reconstructed hit, as `LoadVisibilitySurface`
+does; on a miss `hit.IncomingRay` is still the camera ray. It fails with
+`StorageCapacity` for a buffer smaller than the launch, `StoredRecord` for a record
+from another sample, a failed primary query or an out-of-range triangle, distance or
+jitter, and `SceneData` for an invalid surface. `TraceAndStorePrimaryHit` checks the
+capacity before writing. `PrimaryHitRecord`, `StorePrimaryHitRecord` and
+`TryLoadPrimaryHitRecord` expose the record itself for graphs that need its fields.
+
+### Reuse engine shader functions
+
+Templates are starting points that users copy and edit, so a function that more
+than one graph needs belongs to the engine, not to a template. The scene interface
+already includes `scene_shader.slang`, FoundationMath's
+[MIS weights](../modules/foundation/math.md#multiple-importance-sampling-weights),
+[stochastic pairwise MIS](../modules/foundation/math.md#stochastic-pairwise-mis),
+the [reusable cell sampler](#use-stochastic-pairwise-mis-for-large-spatial-kernels)
+and [primary hit records](#share-primary-hit-records-between-passes). Search them,
+and the [Shader API panel](#author-scene-compute-passes), before writing a helper.
+
+When you write a template or engine shader:
+
+- Keep only the technique in the package: its estimator, its Graph-setting bindings,
+  its random-dimension table and its entry functions.
+- Move a general function (math, sampling, MIS, a record codec, a scene query) to
+  its owner: scalar and sampling math to FoundationMath's `shaders/` with a C++
+  mirror and a CPU/GPU parity case, scene and record helpers to the Renderer's
+  `shaders/`. Document it in the operations table above.
+- Give an engine function a name that no released template defines. Existing
+  projects keep their copied package sources, and a global function with the same
+  signature would fail to compile beside them.
+- Add the file to the helper staging list in `cmake/LudusRenderGraph.cmake`, the
+  Renderer or FoundationMath install list and the editor's Shader API resources.
+
+`scripts/python/render_graph_duplicates.py` runs through `source_policy.py` in the
+Source formatting job. It rejects a function, struct or enum whose definition two
+template packages repeat, ignoring comments and spacing. Entry functions that a
+package manifest names are exempt. An edited or renamed copy is not detected, so
+review still asks whether a helper should be shared. Its baseline,
+`config/render_graph_duplicates.json`, lists the remaining copies; it may only
+shrink, so remove an entry in the change that moves its function to the engine.
 
 ### Find the visible parts of a segment
 
@@ -9046,6 +9195,15 @@ headers also export `INTERFACE_IDENTITY`, which covers the vertex/instance
 interface and the per-draw uniform schemas with their target layouts. With CMake, add `RUNTIME_PACKAGE` to
 `ludus_compile_render_graph`; it sets `<NAME>_RUNTIME_PACKAGE` to the cooked file.
 
+A graph cooked with [one kernel per ray program](#link-one-kernel-per-ray-program) is
+version 50. It carries each extra program's kernel in its own stage role, one per
+`Pass::RayProgram`, and ends with a mask of those programs. Each extra kernel shares the
+bindings and workgroup of the persistent compute kernel, or of the record reader kernel
+for a reader program. `RenderGraphPrograms::ProgramComputeArtifacts` and
+`ProgramComputeMask` expose them, from decoding and from `emit-runtime` headers alike. The
+decoder rejects a mask bit without a kernel, a kernel without a bit, a bit that no pass
+dispatches and a version 50 package with native ray stages.
+
 At runtime, decode the file into a `RenderGraphPackage` (bytes are copied, so the
 source buffer may be released immediately) and pass it to a
 `RenderGraphActivation` initialized with the host's `INTERFACE_IDENTITY` and the
@@ -12140,10 +12298,14 @@ rebuilt where it is used, so the per-thread table stays small. GPU evidence:
     and 380–780 nm; the test admits `5e-4` to `5e-3`.
   - Cooked with `WT_BIDIRECTIONAL` `1`, every pixel reports `WaveOperatorSettings`.
 
-**Kernel size.** `WT_OPTICAL_CONNECTION` `3` with `WT_BIDIRECTIONAL` `1` is not compiled.
-Its merged ray kernel would exceed the runtime package's 2 MiB artifact limit, and
+**Kernel size.** `WT_OPTICAL_CONNECTION` `3` with `WT_BIDIRECTIONAL` `1` is not compiled
+yet. Its merged ray kernel exceeded the runtime package's 2 MiB artifact limit, and
 out-of-line helpers made Metal graph kernels nondeterministic (PR #2460). That combination
-reports `WaveOperatorSettings`, whose message names the two settings to change. The merged
+reports `WaveOperatorSettings`, whose message names the two settings to change. The
+template now cooks [one kernel per ray program](#link-one-kernel-per-ray-program), and
+that combination's `ShadeWave` kernel measures 1,678,420 bytes of SPIR-V, so admitting it
+is no longer blocked by size
+([issue 2283](https://github.com/The-Ludus-Project/Ludus/issues/2283)). The merged
 ray kernel's sizes in bytes (SPIR-V cooked from a scratch copy, since Linux cooks `spirv`;
 Metal from the Mac cook), against origin/develop:
 
@@ -12160,8 +12322,10 @@ Metal from the Mac cook), against origin/develop:
 
 The limit is 2,097,152 bytes. Ungated, the bidirectional multiple-edge cook exceeded it.
 The UTD cook grows by about 20 KB, because the shared edge driver carries the candidate
-bookkeeping. The largest shipped combination, bidirectional UTD, keeps 30,848 bytes of
-headroom.
+bookkeeping. The largest shipped combination, bidirectional UTD, kept 30,848 bytes of
+headroom in the merged kernel. The table records the merged kernels of that change;
+[Link one kernel per ray program](#link-one-kernel-per-ray-program) gives the current
+per-program sizes.
 
 ### Fraunhofer edge diffraction connections
 
@@ -12589,7 +12753,9 @@ multiple-edge operator; the distant-source operator itself had reduced the defau
 bidirectional cooks from 1,344,124 and 1,884,964 bytes. Distant light subpaths add
 13,452 bytes to each bidirectional cook and nothing to the others. They reuse the light
 vertex's chain, operator call and light ray, so no new operator call site is compiled.
-Bidirectional UTD keeps 17,396 bytes of headroom.
+Bidirectional UTD kept 17,396 bytes of headroom in the merged kernel; with
+[one kernel per ray program](#link-one-kernel-per-ray-program) its largest kernel keeps
+578,412.
 
 Each light connection builds one chain and calls the out-of-line operator for
 `WT_OPTICAL_CONNECTION` directly. Calling the shared `EvaluateWaveChain` dispatch, which
@@ -12664,9 +12830,9 @@ to three queries per rough vertex: a light ray, its connection's visibility and 
 light segment's connection, plus the landing query of each later next-event estimate.
 In the template only the Optical output traces light vertices; Geometric keeps
 camera subpaths, which estimate the same expected image. The light-vertex code adds
-about 0.4 MB to the cooked ray kernel, which merges every output's callbacks, and a
-second copy would push its SPIR-V artifact past the runtime package's 2 MiB artifact
-limit (1.88 MB with one copy, 1.34 MB without). The template's scene interface
+about 0.4 MB to the cooked `ShadeWave` kernel. When the template merged every output's
+callbacks into one kernel, a second copy would have pushed its SPIR-V artifact past the
+runtime package's 2 MiB artifact limit (1.88 MB with one copy, 1.34 MB without). The template's scene interface
 declares 24 surface and 16 visibility queries,
 and `WT_BIDIRECTIONAL` `1` admits at most six `WT_PATH_VERTICES` (three shadow queries
 per vertex), rejecting more with the visibility-budget diagnostic. Light vertices draw
@@ -12732,10 +12898,13 @@ L(lambda) = sum over paths of (product of U[f_i](lambda)) * U[L_e](lambda) * |u(
   normalized so that a unit equal-energy spectrum reads white. It is the
   [spectral camera](#what-the-passes-compute) of the Steinberg templates, from one
   owner (`spectral_sensor.slang`, with the CPU twin `spectral_sensor.cpp`).
-- `U[x](lambda)` uplifts an authored linear RGB value `x` to a three-band spectrum
-  that the sensor reads back as `x`. The emission spectrum `U[L_e]` of every light and
-  emissive surface is the uplift of its authored RGB; the scene format declares no
-  other emission spectra. Each `f_i` is a path vertex's classical BSDF weight or a
+- `U[x](lambda)` uplifts an authored linear RGB value `x` to a three-band spectrum.
+  The sensor reads back `x` within numerical precision when all three computed band
+  values are nonnegative. Uplift clips negative bands to zero, so saturated inputs
+  can shift. For example, pure red reads back with some green. Each light and
+  emissive surface uses the uplift of its authored RGB as its emission spectrum
+  `U[L_e]`. The scene format declares no other emission spectra.
+  Each `f_i` is a path vertex's classical BSDF weight or a
   glass event's Fresnel weight, evaluated in RGB and uplifted at `lambda`. Products of
   uplifted factors are spectral products, so multiple bounces between coloured
   surfaces differ from the RGB profile's channel products.
@@ -12760,9 +12929,10 @@ Rough vertices, the camera path, light selection and the connection operators ar
 unchanged. Only their inputs are spectral. Directional lights and the environment
 connect at the path's wavelength too, from their
 [distant-source plane](#distant-and-environment-emission). The **Geometric** output samples the same wavelengths with binary
-visibility. Where every factor but one is white (flat), its expectation equals the
-RGB profile's. The **Transmission** output averages the connection power over the
-sampled wavelengths.
+visibility. For wavelength-independent paths and weights with a single nonwhite
+factor, its expectation agrees with the RGB profile when that factor's uplift
+round-trips through the sensor. The **Transmission** output averages the
+connection power over the sampled wavelengths.
 The implementation is original. It departs from the paper in three ways:
 
 - **One wavelength per path.** Hero wavelength sampling would multiply the cost of

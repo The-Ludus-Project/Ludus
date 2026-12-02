@@ -7,7 +7,7 @@ float3 ResampleSpatial(SceneContext scene, RayLaunch launch, inout RayQueryConte
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
-    Reservoir current = LoadReservoir(GetPixelIndex(launch), false);
+    Reservoir current = LoadReservoir(GetRayLaunchPixelIndex(launch), false);
     Reservoir result = current;
     result.CandidateCount = 0;
     result.Weight = 0;
