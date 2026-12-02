@@ -1,6 +1,7 @@
 #pragma once
 #include <ludus/foundation/base/core.h>
 
+#include "../../shaders/wave_connection_layout.h"
 #include "wave_connection.h"
 
 // Edge-diffraction connections of the wave-tracing profile: the shared connection driver and the Uniform Theory
@@ -108,7 +109,7 @@ using AddWaveEdgeRegionFields = rhi::RasterStatus (*)(const ReferenceSceneData& 
                                          const ReferenceTriangle& triangle,
                                          const StaticArray<float64, WAVE_TRIANGLE_CORNERS>& weights) noexcept;
 /// Most faces that meet at a diffracting edge: one for a half-plane, two for a wedge.
-inline constexpr usize UTD_MAX_EDGE_FACES = 2;
+inline constexpr usize UTD_MAX_EDGE_FACES = LUDUS_WAVE_UTD_MAX_EDGE_FACES;
 /// A straight edge segment and the faces that meet along it.
 struct UtdEdge final
 {

@@ -14,6 +14,8 @@ static const uint32 SCENE_FAILURE_UNSPECIFIED = 0;
 static const uint32 SCENE_FAILURE_RANDOM_EXHAUSTED = 8;
 static const uint32 SCENE_FAILURE_AUTHORED_FIRST = 32;
 static const uint32 SCENE_FAILURE_REASON_COUNT = 64;
+/// Most faces that meet at a UtdEdge: one for a half-plane, two for a wedge.
+static const uint32 UTD_EDGE_FACE_CAPACITY = 2;
 
 extern slang
 {
@@ -347,15 +349,13 @@ extern slang
     float32x2 DivideWaveField(in float32x2 numerator, in float32x2 denominator);
     float32x2 MakeWavePhase(in float32 phase);
     float32 ScaleWaveWavelengthWorld(in float32 designWavelengthWorld, in float32 wavelengthNanometers);
-    /// Most faces that meet at a UtdEdge: one for a half-plane, two for a wedge.
-    static const uint32 WAVE_UTD_MAX_EDGE_FACES;
     /// A straight edge segment and the unit in-face directions, perpendicular to it, of the faces meeting
     /// along it. Build one from mesh triangles with TryMakeUtdEdge.
     struct UtdEdge
     {
         float32x3 BeginWorld;
         float32x3 EndWorld;
-        float32x3 FaceDirectionsWorld[WAVE_UTD_MAX_EDGE_FACES];
+        float32x3 FaceDirectionsWorld[UTD_EDGE_FACE_CAPACITY];
         uint32 FaceCount;
     };
     struct UtdEdgeField

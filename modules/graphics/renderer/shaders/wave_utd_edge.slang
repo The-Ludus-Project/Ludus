@@ -11,7 +11,7 @@ static const uint WAVE_UTD_NO_CORNER = WAVE_UTD_TRIANGLE_CORNERS;
 /// 0 + 1 + 2: subtracting two corner indices from it gives the third.
 static const uint WAVE_UTD_CORNER_INDEX_SUM = 3;
 /// One face is a thin half-plane; two faces bound a wedge.
-static const uint WAVE_UTD_MAX_EDGE_FACES = 2;
+static const uint WAVE_UTD_MAX_EDGE_FACES = LUDUS_WAVE_UTD_MAX_EDGE_FACES;
 static const uint WAVE_UTD_NO_TRIANGLE = 0xffffffff;
 
 float EvaluateWaveSinc(float value)

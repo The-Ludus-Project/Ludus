@@ -809,12 +809,15 @@ UtdEdgeField EvaluateUtdPlaneWaveEdgeField(const UtdEdge& edge,
     return ComposeUtdEdgeField(edge, frame, incidence, wavelengthWorld);
 }
 
+// The edge's endpoints, then each face's opposite corner, mirror the shader's TryMakeUtdEdge and a mesh edge's order.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
 bool TryMakeUtdEdge(math::Vector3d beginWorld,
                     math::Vector3d endWorld,
                     math::Vector3d firstOppositeWorld,
                     math::Vector3d secondOppositeWorld,
                     uint32 faceCount,
                     UtdEdge& outEdge) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     outEdge = {};
     if (faceCount == 0 || faceCount > UTD_MAX_EDGE_FACES)
@@ -860,10 +863,13 @@ WaveConnectionField BeginWaveConnectionField(math::Vector3d sourceWorld,
     return connection;
 }
 
+// Direction, then receiver, as the shader's BeginDistantWaveConnectionField and the plane-wave UTD field take them.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
 WaveConnectionField BeginDistantWaveConnectionField(math::Vector3d propagationWorld,
                                                     math::Vector3d receiverWorld,
                                                     float64 wavelengthWorld,
                                                     bool isVisible) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     WaveConnectionField connection = BeginWaveConnectionField({}, receiverWorld, wavelengthWorld, isVisible);
     connection.PropagationWorld = propagationWorld;
