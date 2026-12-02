@@ -2272,19 +2272,28 @@ TEST_CASE("Cloud layer shadows the linked Sun by the transmittance of independen
         setup.SunWorld = {0, static_cast<float64>(solarElevationSine), static_cast<float64>(cosine)};
         return setup;
     };
-    // The receiver's red radiance is ambient + direct * T: compare with the reference transmittance. The two
-    // readbacks round by half a code each; a weather layer adds the shader's midpoint mean along the light ray.
+    // The receiver's red radiance is ambient + direct * T: compare with the reference transmittance. The readbacks
+    // round by half a code each; a weather layer adds the shader's midpoint mean along the light ray.
     const auto checkShadow = [&](const ShadowSetup& setup,
                                  const StaticArray<uint8, PIXEL_BYTES>& shadowed,
                                  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the value, then its tolerance.
                                  float64 expectedTransmittance,
                                  float64 relativeTolerance) {
-        const float64 ambient = setup.Ambient[pixel + RED];
-        const float64 direct = static_cast<float64>(setup.Clear[pixel + RED]) - ambient;
+        // The cloud also changes the sky's light on the receiver (SampleAtmosphereEnvironment), so the sky-only frame
+        // is drawn again under the same layer; the clear frames give the unshadowed direct term.
+        camera.Atmosphere.SunSourceId = 0;
+        lights[0].Intensity = 0;
+        ++contentRevision;
+        const float64 ambient = draw()[pixel + RED];
+        lights[0].Intensity = SOLAR_ILLUMINANCE;
+        camera.Atmosphere.SunSourceId = lights[0].SourceId;
+        ++contentRevision;
+        const float64 direct =
+            static_cast<float64>(setup.Clear[pixel + RED]) - static_cast<float64>(setup.Ambient[pixel + RED]);
         const float64 expected = ambient + direct * expectedTransmittance;
         const float64 actual = shadowed[pixel + RED];
         CAPTURE(ambient, direct, expectedTransmittance, expected, actual);
-        constexpr float64 READBACK_CODES = 1.5;
+        constexpr float64 READBACK_CODES = 2;
         CHECK(math::Abs(actual - expected) <= READBACK_CODES + relativeTolerance * direct);
         CHECK(shadowed[pixel + GREEN] == setup.Clear[pixel + GREEN]);
     };
@@ -2538,4 +2547,266 @@ TEST_CASE("Cloud shadow cost on a sunlit ground that fills a 1080p view",
             }
             REQUIRE(status == rhi::RasterStatus::Ready);
         });
+}
+
+namespace
+{
+/// Binary64 length of a ray from originWorld (anchor at the origin, +Y up) inside the cloud layer's footprint and
+/// height range. A curved layer bounds the altitude y + (x^2 + z^2) / (2 R) instead of y, solved as quadratics with
+/// the part below the base splitting the interval, of which the first piece counts (renderer_cloud_layer.slang).
+float64 ComputeCloudCrossingReference(const renderer::CloudLayerDescription& clouds,
+                                      const math::Vector3d& originWorld,
+                                      const math::Vector3d& directionWorld,
+                                      bool isCurved)
+{
+    constexpr float64 UNBOUNDED_METRES = 1e7;
+    const float64 halfX = static_cast<float64>(clouds.SizeXMetres) * 0.5;
+    const float64 halfZ = static_cast<float64>(clouds.SizeZMetres) * 0.5;
+    const float64 base = static_cast<float64>(clouds.BaseHeightMetres);
+    const float64 top = base + static_cast<float64>(clouds.ThicknessMetres);
+    CloudInterval box;
+    if (ClipCloudReference(originWorld,
+                           directionWorld,
+                           {-halfX, isCurved == true ? -UNBOUNDED_METRES : base, -halfZ},
+                           {halfX, isCurved == true ? UNBOUNDED_METRES : top, halfZ},
+                           UNBOUNDED_METRES,
+                           box) == false)
+    {
+        return 0;
+    }
+    if (isCurved == false)
+    {
+        return box.Far - box.Near;
+    }
+    const float64 curvature = 1 / (2 * EARTH_GROUND_RADIUS_KILOMETRES * CLOUD_METRES_PER_KILOMETRE);
+    const float64 a = curvature * (directionWorld.X * directionWorld.X + directionWorld.Z * directionWorld.Z);
+    const float64 b =
+        directionWorld.Y + 2 * curvature * (originWorld.X * directionWorld.X + originWorld.Z * directionWorld.Z);
+    const float64 altitude =
+        originWorld.Y + curvature * (originWorld.X * originWorld.X + originWorld.Z * originWorld.Z);
+    // Roots of a t^2 + b t + (altitude - level) = 0 with a > 0, or false when the ray stays above the level.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the smaller root, then the larger.
+    const auto solve = [&](float64 level, float64& outFirst, float64& outSecond) {
+        const float64 c = altitude - level;
+        const float64 discriminant = b * b - 4 * a * c;
+        if (discriminant < 0)
+        {
+            return false;
+        }
+        outFirst = (-b - std::sqrt(discriminant)) / (2 * a);
+        outSecond = (-b + std::sqrt(discriminant)) / (2 * a);
+        return true;
+    };
+    float64 near = box.Near;
+    float64 far = box.Far;
+    float64 first = 0;
+    float64 second = 0;
+    if (solve(top, first, second) == false)
+    {
+        return 0;
+    }
+    near = math::Max(near, first);
+    far = math::Min(far, second);
+    if (solve(base, first, second) == true)
+    {
+        if (near < first)
+        {
+            far = math::Min(far, first);
+        }
+        else
+        {
+            near = math::Max(near, second);
+        }
+    }
+    return far > near ? far - near : 0;
+}
+
+/// Binary64 horizontal irradiance of the environment at observerWorld for one channel, per unit solar illuminance:
+/// a dense cosine quadrature over the upper hemisphere of the declared model (SampleAtmosphereEnvironment). Each
+/// direction sees the clear sky from the CPU sky tables through the fraction 1 - cover (1 - exp(-sigma L)) of the
+/// layer it crosses, and the rest of it as the deck's two-stream base radiance (N - mu0 exp(-tau / mu0)) / pi, lit
+/// by the Sun through a quadrature of the clear air down to the layer's middle height. clouds may be empty.
+float64
+IntegrateCloudEnvironmentReference(const renderer::CloudLayerDescription& clouds,
+                                   const renderer::internal::AtmosphereSkyTables& sky,
+                                   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a point, then a direction.
+                                   const math::Vector3d& observerWorld,
+                                   const math::Vector3d& sunWorld,
+                                   usize channel)
+{
+    constexpr usize ZENITH_STEPS = 256;
+    constexpr usize AZIMUTH_STEPS = 64;
+    constexpr usize SOLAR_STEPS = 512;
+    const bool hasLayer = clouds.IsEnabled == true;
+    const bool isCurved = clouds.Weather.IsEnabled == true;
+    const float64 cover = isCurved == true ? static_cast<float64>(clouds.Weather.Coverage) : 1;
+    const float64 extinction = static_cast<float64>(clouds.Density) * static_cast<float64>(clouds.ExtinctionPerMetre);
+    const float64 depth = extinction * static_cast<float64>(clouds.ThicknessMetres);
+    const float64 k = 1 - static_cast<float64>(clouds.PhaseAsymmetry);
+    const float64 sunCosine = sunWorld.Y;
+    const float64 middleMetres =
+        static_cast<float64>(clouds.BaseHeightMetres) + static_cast<float64>(clouds.ThicknessMetres) / 2;
+    float64 solarAir = 0;
+    const math::Vector3d layerKilometres{0,
+                                         EARTH_GROUND_RADIUS_KILOMETRES + middleMetres / CLOUD_METRES_PER_KILOMETRE,
+                                         0};
+    if (ComputeEarthSolarTransmittance(layerKilometres, sunWorld, channel, SOLAR_STEPS, solarAir) == false)
+    {
+        solarAir = 0;
+    }
+    const float64 netFlux = sunCosine / (1 + k * depth);
+    const float64 baseRadiance =
+        solarAir * math::Max(netFlux - sunCosine * std::exp(-depth / sunCosine), 0.0) / math::kPi;
+    const math::Vector3d upWorld{0, 1, 0};
+    float64 irradiance = 0;
+    for (usize i = 0; i < ZENITH_STEPS; ++i)
+    {
+        // Uniform in cos^2 so every sample carries the same projected solid angle, pi / (ZENITH * AZIMUTH).
+        const float64 cosineSquared = (static_cast<float64>(i) + 0.5) / ZENITH_STEPS;
+        const float64 cosine = std::sqrt(cosineSquared);
+        const float64 sine = std::sqrt(1 - cosineSquared);
+        for (usize j = 0; j < AZIMUTH_STEPS; ++j)
+        {
+            const float64 azimuth = 2 * math::kPi * (static_cast<float64>(j) + 0.5) / AZIMUTH_STEPS;
+            const math::Vector3d directionWorld{sine * std::cos(azimuth), cosine, sine * std::sin(azimuth)};
+            const math::Vector3d skyRadiance = sky.SampleSky(directionWorld, upWorld, sunWorld);
+            const float64 skyChannel = channel == 0 ? skyRadiance.X : (channel == 1 ? skyRadiance.Y : skyRadiance.Z);
+            float64 opacity = 0;
+            if (hasLayer == true)
+            {
+                const float64 crossed = ComputeCloudCrossingReference(clouds, observerWorld, directionWorld, isCurved);
+                opacity = crossed > 0 ? cover * (1 - std::exp(-extinction * crossed)) : 0;
+            }
+            irradiance += (1 - opacity) * skyChannel + opacity * baseRadiance;
+        }
+    }
+    return irradiance * math::kPi / static_cast<float64>(ZENITH_STEPS * AZIMUTH_STEPS);
+}
+} // namespace
+
+TEST_CASE("Cloud layer lights surfaces under it with its base radiance instead of the clear sky it hides",
+          "[render-graph][atmosphere][cloud-layer][cloud-environment][gpu]")
+{
+    GraphGpuFixture fixture;
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(PollAtmosphereGraph(
+                fixture,
+                fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+    // A grey receiver facing up, seen straight down from 20 m above it: no direct light, so the frame is the
+    // environment's irradiance on a horizontal surface times the albedo over pi.
+    constexpr float32 TRIANGLE_HALF_SIZE_METRES = 50;
+    fixture.Positions = {{{-TRIANGLE_HALF_SIZE_METRES, 0, TRIANGLE_HALF_SIZE_METRES},
+                          {TRIANGLE_HALF_SIZE_METRES, 0, TRIANGLE_HALF_SIZE_METRES},
+                          {0, 0, -TRIANGLE_HALF_SIZE_METRES}}};
+    const StaticArray<math::Vector3, VERTEX_COUNT> normals{{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}}};
+    fixture.Meshes[0].Geometry.Normals = normals.GetData();
+    const uint32 materialIndex = 0;
+    fixture.Meshes[0].MaterialBindings = {&materialIndex, 1};
+    renderer::SceneShaderMaterial material;
+    material.BaseColor = {0.5F, 0.5F, 0.5F};
+    material.Emission = {};
+    material.ShouldRegisterRasterMeshLight = false;
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {&material, 1};
+    constexpr float32 RECEIVER_HEIGHT_METRES = 2;
+    constexpr float32 VIEW_HEIGHT_METRES = 20;
+    fixture.Items[0].MeshToWorld.Translation = {0, RECEIVER_HEIGHT_METRES, 0};
+    renderer::ViewDescription& camera = fixture.Cameras[0];
+    camera.CameraPosition = {0, RECEIVER_HEIGHT_METRES + VIEW_HEIGHT_METRES, 0};
+    SetCloudCamera(camera, {0, -1, 0}, {0, 0, -1});
+    constexpr float32 SOLAR_ILLUMINANCE = 16;
+    constexpr float32 SUN_COMPONENT = 0.70710678F;
+    const math::Vector3 sunWorld{0, SUN_COMPONENT, SUN_COMPONENT};
+    camera.Atmosphere.IsEnabled = true;
+    camera.Atmosphere.ShouldLightScene = true;
+    camera.Atmosphere.SolarIlluminance = {SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE};
+    camera.Atmosphere.DirectionToSunWorld = sunWorld;
+    uint64 revision = 0;
+    const auto draw = [&](const renderer::CloudLayerDescription& clouds) {
+        camera.Atmosphere.Clouds = clouds;
+        renderer::RenderGraphReport report;
+        REQUIRE(PollAtmosphereGraph(fixture,
+                                    fixture.Graph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                                         {fixture.Items.GetData(), fixture.Items.GetSize()},
+                                                         {&camera, 1},
+                                                         ++revision,
+                                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                         report,
+                                                         &inputs,
+                                                         1)) == rhi::RasterStatus::Ready);
+        ReadAtmosphereFrame(fixture);
+        return fixture.Pixels;
+    };
+    const usize pixel = GetPixel(WIDTH / 2, HEIGHT / 2);
+    constexpr usize RGB_CHANNELS = 3;
+    const StaticArray<uint8, PIXEL_BYTES> clear = draw({});
+    // An empty layer leaves the environment exactly the clear sky.
+    renderer::CloudLayerDescription empty = MakeCloudLayer(0.008F);
+    empty.Density = 0;
+    CHECK(draw(empty) == clear);
+
+    renderer::internal::AtmosphereSkyTables sky;
+    const float64 observerKilometres =
+        static_cast<float64>(RECEIVER_HEIGHT_METRES + VIEW_HEIGHT_METRES) / CLOUD_METRES_PER_KILOMETRE;
+    REQUIRE(sky.TryBuild(observerKilometres, static_cast<float64>(SUN_COMPONENT), true) == true);
+    const math::Vector3d observerWorld = ToDouble(camera.CameraPosition);
+    const math::Vector3d sunDirectionWorld = ToDouble(sunWorld);
+    // The grey receiver turns irradiance into pixels by one scale for every channel (albedo over pi, no tone
+    // mapping): take it from the brightest clear channel, blue, against the clear reference. That removes the
+    // receiver's BRDF and the renderer's hemisphere quadrature from the comparison. The readbacks round by half a
+    // code each; the shader's hemisphere samples and table interpolation add a few percent.
+    constexpr usize BLUE = 2;
+    const float64 clearBlueReference =
+        IntegrateCloudEnvironmentReference({}, sky, observerWorld, sunDirectionWorld, BLUE);
+    REQUIRE(clear[pixel + BLUE] > 40);
+    REQUIRE(clear[pixel + BLUE] < 250);
+    const float64 scale = static_cast<float64>(clear[pixel + BLUE]) / clearBlueReference;
+    const auto checkEnvironment = [&](const renderer::CloudLayerDescription& clouds) {
+        const StaticArray<uint8, PIXEL_BYTES> clouded = draw(clouds);
+        for (usize channel = 0; channel < RGB_CHANNELS; ++channel)
+        {
+            const float64 cloudReference =
+                IntegrateCloudEnvironmentReference(clouds, sky, observerWorld, sunDirectionWorld, channel);
+            const float64 expected = scale * cloudReference;
+            const float64 actual = clouded[pixel + channel];
+            CAPTURE(channel, scale, cloudReference, expected, actual);
+            constexpr float64 READBACK_CODES = 1.5;
+            constexpr float64 RELATIVE_TOLERANCE = 0.02;
+            CHECK(math::Abs(actual - expected) <= READBACK_CODES + RELATIVE_TOLERANCE * expected);
+        }
+        return clouded;
+    };
+
+    SECTION("a thick deck lights the receiver with its grey base")
+    {
+        renderer::CloudLayerDescription deck = MakeCloudLayer(0.008F);
+        deck.SizeXMetres = renderer::CloudLayerDescription::MAX_SIZE_METRES;
+        deck.SizeZMetres = renderer::CloudLayerDescription::MAX_SIZE_METRES;
+        const StaticArray<uint8, PIXEL_BYTES> overcast = checkEnvironment(deck);
+        // The base is grey, the clear sky blue: the overcast receiver's blue-to-red ratio falls toward one.
+        const float64 clearRatio = static_cast<float64>(clear[pixel + 2]) / clear[pixel];
+        const float64 overcastRatio = static_cast<float64>(overcast[pixel + 2]) / overcast[pixel];
+        CHECK(overcastRatio < clearRatio);
+    }
+
+    SECTION("partial weather coverage mixes the clear sky and the base by the cover")
+    {
+        renderer::CloudLayerDescription weather = MakeCloudLayer(0.008F);
+        weather.SizeXMetres = renderer::CloudLayerWeather::MAX_LAYER_SIZE_METRES;
+        weather.SizeZMetres = renderer::CloudLayerWeather::MAX_LAYER_SIZE_METRES;
+        weather.Weather =
+        {
+            .IsEnabled = true,
+            .Coverage = 0.5F,
+            .Type = 0,
+            .FeatureSizeMetres = renderer::CloudLayerWeather::DEFAULT_FEATURE_SIZE_METRES,
+            .DisplacementXMetres = 0,
+            .DisplacementZMetres = 0,
+        };
+        checkEnvironment(weather);
+    }
 }
