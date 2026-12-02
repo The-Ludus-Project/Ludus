@@ -10,7 +10,7 @@
 #include <span>
 #include <sys/socket.h>
 #include <unistd.h>
-#if defined(LUDUS_PLATFORM_MACOS)
+#if defined(LUDUS_PLATFORM_MACOS) || defined(LUDUS_PLATFORM_IOS)
 #    include <time.h>
 #endif
 
@@ -27,7 +27,7 @@ constinit ControlState gControlState = ControlState::Unconfigured;
 // misbehaving helper. This is a startup wait, not a failure-path bound.
 constexpr int CONTROL_HANDSHAKE_TIMEOUT_MS = 2000;
 
-#if defined(LUDUS_PLATFORM_MACOS)
+#if defined(LUDUS_PLATFORM_MACOS) || defined(LUDUS_PLATFORM_IOS)
 // Thanks to Apple, socket(2), DESCRIPTION, Mac OS X BSD System Calls Manual,
 // and XNU bsd/sys/socket.h, SO_NOSIGPIPE (no SIGPIPE on EPIPE):
 // https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/socket.2.html
@@ -263,7 +263,7 @@ bool WriteEmergencyBytes(const char* data, usize size) noexcept
             {
                 if (written < 0 && errno == EPIPE && already_pending == false)
                 {
-#if defined(LUDUS_PLATFORM_MACOS)
+#if defined(LUDUS_PLATFORM_MACOS) || defined(LUDUS_PLATFORM_IOS)
                     // Darwin has no sigtimedwait. Drain only a signal confirmed
                     // pending while blocked, preserving an earlier caller signal.
                     sigset_t generated{};
@@ -301,7 +301,7 @@ namespace
 // deadline; a slow/absent/malformed helper fails.
 bool ReceiveControlMessage(int descriptor, ControlMessageType expected, int timeout_ms) noexcept
 {
-#if defined(LUDUS_PLATFORM_MACOS)
+#if defined(LUDUS_PLATFORM_MACOS) || defined(LUDUS_PLATFORM_IOS)
     char frame[CONTROL_HEADER_SIZE + CONTROL_MAX_PAYLOAD];
     usize count = 0;
     if (ReadControlFrame(descriptor, frame, count, timeout_ms) == false)
@@ -457,7 +457,7 @@ ControlDecision RequestAssertDecision(uint32 incidentId, const char* report, usi
     for (;;)
     {
         char reply[CONTROL_HEADER_SIZE + CONTROL_MAX_PAYLOAD];
-#if defined(LUDUS_PLATFORM_MACOS)
+#if defined(LUDUS_PLATFORM_MACOS) || defined(LUDUS_PLATFORM_IOS)
         usize count = 0;
         if (ReadControlFrame(gControlSocket, reply, count, -1) == false)
         {

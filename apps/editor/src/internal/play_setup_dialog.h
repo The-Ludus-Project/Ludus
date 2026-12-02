@@ -1,6 +1,7 @@
 #pragma once
 
 #include "internal/play_start.h"
+#include "internal/playable_world.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -75,9 +76,13 @@ public:
     void SetWorld(const QString& relativeWorld);
     /// Show an explanation above the choices, such as why a saved Play start could not be used.
     void SetNotice(const QString& notice);
+    /// The saved Play start asked for a renderer the built-in player cannot draw (PlayStartReadStatus::
+    /// UnsupportedRenderer). The Renderer row names it with **Use Raster for Play**, and the choices cannot be
+    /// accepted until the author chooses that; problem is the explanation ReadPlayStartSettings returned.
+    void RequireRendererRepair(const QString& requestedRenderer, const QString& problem);
     /// The choices in the dialog; complete only when CanAccept() is true.
     [[nodiscard]] PlayStartSettings GetSettings() const;
-    /// True when the World and spawn can start the game.
+    /// True when the World, spawn and renderer can start the game.
     [[nodiscard]] bool CanAccept() const noexcept;
     /// The current problem and its repair, as the dialog shows it; empty when the choices can start the game.
     [[nodiscard]] QString GetProblemText() const;
@@ -95,6 +100,7 @@ private:
     void chooseWorld();
     void refresh();
     void save();
+    void useRaster();
     PlaySetupContext mContext;
     PlayStartSettings mSaved;
     QString mWorld;
@@ -102,11 +108,18 @@ private:
     QString mLoadError;
     bool mIsBuiltInWorld = false;
     QList<PlaySpawn> mSpawns;
+    /// What Engine Raster leaves out of the chosen World, shown under the Renderer row.
+    QList<RasterPlayOmission> mOmissions;
+    /// Why the saved renderer cannot be used; empty once Raster is chosen or when the saved start used Raster.
+    QString mRendererProblem;
     PlaySetupOutcome mOutcome = PlaySetupOutcome::Cancelled;
     QLabel* mNotice;
     QLabel* mWorldLabel;
     QComboBox* mSpawn;
     QPushButton* mShowSpawn;
+    QLabel* mRenderer;
+    QPushButton* mUseRaster;
+    QLabel* mRendererNote;
     QLabel* mProblem;
     QPushButton* mPlaceSpawn;
     QPushButton* mAccept;

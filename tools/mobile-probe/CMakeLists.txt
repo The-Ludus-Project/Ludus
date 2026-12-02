@@ -1,9 +1,6 @@
 # Mobile M0 probe targets (docs/development/mobile-support-plan.md#acceptance-probes).
 #
-# Reached only through the root project when LUDUS_MOBILE_PROBE_ONLY is ON, which
-# the ios-* and android-* presets set: FoundationBase still rejects iOS and
-# Android, so these presets build the probes instead of the engine. The same
-# translation units are compiled by scripts/mobile-probe for the SDK evidence.
+# Built alongside the M1 smoke host or alone with LUDUS_MOBILE_PROBE_ONLY.
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

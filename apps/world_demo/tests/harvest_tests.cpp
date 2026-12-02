@@ -319,7 +319,7 @@ constexpr usize ENVELOPE_VERSION_OFFSET = 4;
 constexpr usize ENVELOPE_BYTES = SESSION_CHECKPOINT_ENVELOPE_FIELDS * sizeof(uint32);
 constexpr usize RANDOM_SETUP_VERSION_OFFSET = ENVELOPE_BYTES + 24;
 constexpr usize RANDOM_CONTENT_IDENTITY_OFFSET = ENVELOPE_BYTES + 32;
-/// Ticks that cover a regrow after re-entering a room, whose harvested placements are due at once.
+/// Ticks that cover a full regrow after re-entering a room.
 constexpr usize REPLAY_TICKS = REGROW_DELAY_TICKS * 2;
 
 /// Harvest the first harvestable placement of the active world by moving the player onto it for one tick.
@@ -358,7 +358,8 @@ bool AreTombstonesEqual(std::span<const Tombstone> left, std::span<const Tombsto
     for (usize i = 0; i < left.size(); ++i)
     {
         if (left[i].Scope != right[i].Scope || left[i].RegrowOrdinal != right[i].RegrowOrdinal ||
-            left[i].Variant != right[i].Variant || left[i].IsHarvested != right[i].IsHarvested)
+            left[i].Variant != right[i].Variant || left[i].IsHarvested != right[i].IsHarvested ||
+            left[i].RemainingRegrowTicks != right[i].RemainingRegrowTicks)
         {
             return false;
         }
@@ -407,6 +408,31 @@ TEST_CASE("A session checkpoint replays harvest and regrow across a reload", "[w
     CHECK(WorldTestAccess::State(fresh.World(), index).IsHarvested == false);
 }
 
+TEST_CASE("A checkpoint preserves the unelapsed part of the active room's regrow timer",
+          "[world-demo][harvest][checkpoint]")
+{
+    Session session;
+    CheckpointBytes bytes{};
+    static_cast<void>(SaveHarvestedSession(session, bytes));
+    constexpr usize ELAPSED_TICKS = 17;
+    RunTicks(session.World(), ELAPSED_TICKS);
+    usize written = 0;
+    REQUIRE(session.TrySaveCheckpoint(bytes, written) == RandomCheckpointStatus::Success);
+    Session restored;
+    REQUIRE(restored.TryRestoreCheckpoint({bytes.data(), written}) == RandomCheckpointStatus::Success);
+    Load(restored, HarvestableRoom());
+    const usize index = FirstHarvestable(restored.World());
+    const PlacementState& shrub = restored.World().GetPlacementStates()[index];
+    constexpr usize REMAINING_TICKS = static_cast<usize>(REGROW_DELAY_TICKS) - ELAPSED_TICKS;
+    REQUIRE(shrub.RegrowAtTick == REMAINING_TICKS);
+    RunTicks(restored.World(), REMAINING_TICKS - 1);
+    REQUIRE(shrub.IsHarvested == true);
+    REQUIRE(shrub.RegrowOrdinal == 1);
+    RunTicks(restored.World(), 1);
+    CHECK(shrub.IsHarvested == false);
+    CHECK(shrub.RegrowOrdinal == 2);
+}
+
 TEST_CASE("Restoring an incompatible or corrupt session checkpoint changes nothing",
           "[world-demo][harvest][checkpoint]")
 {
@@ -432,7 +458,9 @@ TEST_CASE("Restoring an incompatible or corrupt session checkpoint changes nothi
         return patched;
     };
     requireRejected(patch(0, 0), written, RandomCheckpointStatus::Malformed);
-    requireRejected(patch(ENVELOPE_VERSION_OFFSET, 2), written, RandomCheckpointStatus::UnsupportedFormat);
+    requireRejected(patch(ENVELOPE_VERSION_OFFSET, SESSION_CHECKPOINT_VERSION + 1),
+                    written,
+                    RandomCheckpointStatus::UnsupportedFormat);
     requireRejected(bytes, written - 1, RandomCheckpointStatus::Malformed);
     requireRejected(patch(RANDOM_SETUP_VERSION_OFFSET, 2), written, RandomCheckpointStatus::UnsupportedContract);
     requireRejected(
@@ -445,7 +473,7 @@ TEST_CASE("Restoring an incompatible or corrupt session checkpoint changes nothi
     requireRejected(patch(firstOverride, static_cast<uint8>(bytes[firstOverride] ^ 1u)),
                     written,
                     RandomCheckpointStatus::OwnerMismatch);
-    requireRejected(patch(firstOverride + sizeof(uint64) + sizeof(uint8), 2),
+    requireRejected(patch(firstOverride + sizeof(uint64) + sizeof(uint8), 61),
                     written,
                     RandomCheckpointStatus::InvalidRecord);
     // The unmodified checkpoint is still accepted afterwards.
