@@ -127,6 +127,7 @@ void VulkanFixture::Detach(uint64 generation) noexcept
     {
         Surface& surface = mSurfaces[slot];
         surface.RetiredAt = time::Now();
+        (void)collectFlight(surface);
         const char* work = "idle";
         switch (surface.Pending)
         {
@@ -608,7 +609,12 @@ void VulkanFixture::Draw() noexcept
                 return;
             }
         }
-        drawSurface(mSurfaces[slot]);
+        Surface& surface = mSurfaces[slot];
+        drawSurface(surface);
+        if (surface.HasFailed == true || mHasDeviceLost == true)
+        {
+            Detach(surface.Generation);
+        }
     }
 }
 
