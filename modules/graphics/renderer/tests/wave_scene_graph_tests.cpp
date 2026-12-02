@@ -1,7 +1,9 @@
 #include "../src/internal/scene_material_validation.h"
+#include "../src/internal/spectral_sensor.h"
 #include "dispersive_prism_fixture.h"
 #include "material_program_fixtures.h"
 #include "renderer_composite.h"
+#include "wave_fresnel_reference.h"
 #include <cstdio>
 #include <cstdlib>
 #include <ludus/content/content.h>
@@ -64,7 +66,7 @@ enum class WaveConnection : uint8
     FraunhoferEdgeDiffraction,
     /// The same template cooked with WT_OPTICAL_CONNECTION 3.
     UtdMultipleEdgeDiffraction,
-    /// The same template cooked with WT_OPTICAL_CONNECTION 3 and WT_BIDIRECTIONAL 1, which it does not compile.
+    /// The same template cooked with WT_OPTICAL_CONNECTION 3 and WT_BIDIRECTIONAL 1.
     BidirectionalUtdMultipleEdgeDiffraction,
     /// The shipped angular-spectrum lattice, cooked with WT_BIDIRECTIONAL 1.
     BidirectionalAngularSpectrum,
@@ -267,6 +269,13 @@ enum class WaveSceneLight : uint8
     Point,
     Directional,
 };
+/// A directional light's declared coherence width in metres (zero: none) and the samples per pixel that average its
+/// ensemble.
+struct PartialCoherenceCapture final
+{
+    float32 CoherenceWidthWorld = 0;
+    uint32 Samples = 1;
+};
 void CaptureSceneWavePass(const WaveDevice& device,
                           uint32 screen,
                           const renderer::SceneShaderMaterial* materialOrNull,
@@ -274,7 +283,8 @@ void CaptureSceneWavePass(const WaveDevice& device,
                           Array<math::Vector3>& outPixels,
                           uint32 width = EXTENT,
                           uint32 height = EXTENT,
-                          WaveSceneLight light = WaveSceneLight::Point)
+                          WaveSceneLight light = WaveSceneLight::Point,
+                          const PartialCoherenceCapture& coherence = {})
 {
     const StaticArray<math::Vector3, QUAD_VERTICES> receiverWorld{{{-1, -1, 1}, {1, -1, 1}, {-1, 1, 1}, {1, 1, 1}}};
     const float32 screenRightWorld = screen == 1 ? 1.0F : 0.0F;
@@ -311,6 +321,7 @@ void CaptureSceneWavePass(const WaveDevice& device,
         source.Kind = renderer::LightKind::Directional;
         source.Direction = {0, 0, -1};
         source.Intensity = 1;
+        source.CoherenceWidthMeters = coherence.CoherenceWidthWorld;
     }
     renderer::SceneShaderInputs inputs;
     inputs.Lights = {&source, 1};
@@ -327,7 +338,7 @@ void CaptureSceneWavePass(const WaveDevice& device,
                         {cameras.GetData(), CAMERA_COUNT},
                         inputs,
                         pass,
-                        1,
+                        coherence.Samples,
                         outPixels,
                         width,
                         height);
@@ -735,18 +746,31 @@ TEST_CASE("Scene wave graph with multiple-edge UTD lights the double shadow behi
     UNSCOPED_INFO("largest double-shadow transmission " << largest);
 }
 
-TEST_CASE("Scene wave graph reports multiple-edge UTD with bidirectional sampling as an unsupported combination",
-          "[renderer][gpu][wave-tracing][wave-utd-multiple][graph]")
+TEST_CASE("Scene wave graph with bidirectional multiple-edge UTD lights the double shadow as the camera-subpath cook",
+          "[renderer][gpu][wave-tracing][wave-utd-multiple][wave-bidirectional][graph]")
 {
-    // The combination's merged ray kernel would exceed the 2 MiB package limit, so the template does not compile the
-    // chained operator with WT_BIDIRECTIONAL 1 and every optical connection reports the settings to change.
-    WaveDevice device;
-    CreateWaveDevice(device, WaveConnection::BidirectionalUtdMultipleEdgeDiffraction);
-    Array<math::Vector3> pixels;
+    // With one ray kernel per program (scene_interface.kernel_linking PerProgram) the combination fits the 2 MiB
+    // package limit, so the template compiles the chained operator with WT_BIDIRECTIONAL 1. Its transmission export
+    // traces no light vertices and matches the camera-subpath cook.
+    constexpr float32 EDGE_WORLD = 0.0005F;
+    constexpr float32 PARITY_TOLERANCE = 1e-6F;
+    WaveDevice camera;
+    CreateWaveDevice(camera, WaveConnection::UtdMultipleEdgeDiffraction);
+    Array<math::Vector3> expected;
+    CaptureDoubleScreenTransmission(camera, EDGE_WORLD, expected);
+    WaveDevice bidirectional;
+    CreateWaveDevice(bidirectional, WaveConnection::BidirectionalUtdMultipleEdgeDiffraction);
+    Array<math::Vector3> actual;
     renderer::RenderGraphRayFailures failures;
-    CaptureDoubleScreenTransmission(device, 0.0005F, pixels, &failures);
-    CHECK(failures.TotalPixels == usize{EXTENT} * EXTENT);
-    CHECK(failures.MainReason == static_cast<uint32>(renderer::RenderGraphFailureReason::WaveOperatorSettings));
+    CaptureDoubleScreenTransmission(bidirectional, EDGE_WORLD, actual, &failures);
+    CHECK(failures.TotalPixels == 0);
+    REQUIRE(actual.GetSize() == expected.GetSize());
+    for (usize index = 0; index < actual.GetSize(); ++index)
+    {
+        CAPTURE(index, expected[index].X, actual[index].X);
+        CHECK(expected[index].X > 0);
+        CHECK(math::Abs(actual[index].X - expected[index].X) <= PARITY_TOLERANCE);
+    }
 }
 
 TEST_CASE("Scene wave graph lights, blocks and diffracts a directional light from the current World",
@@ -769,6 +793,149 @@ TEST_CASE("Scene wave graph diffracts a directional light's plane wave past a ha
         GENERATE(WaveConnection::UtdEdgeDiffraction, WaveConnection::FraunhoferEdgeDiffraction);
     CAPTURE(static_cast<uint32>(connection));
     CheckEdgeConnectionGraph(connection, WaveSceneLight::Directional);
+}
+
+namespace
+{
+/// Knife-edge power |F(v)|^2 (wave_fresnel_reference.h) tabulated over Fresnel numbers in [-KNIFE_TABLE_LIMIT,
+/// KNIFE_TABLE_LIMIT]: one tail integral at the table's end, then composite Simpson steps towards smaller v. Beyond the
+/// table the screen passes the whole power (v below) or none (v above).
+struct KnifeEdgeTable final
+{
+    static constexpr float64 KNIFE_TABLE_LIMIT = 12;
+    static constexpr usize KNIFE_TABLE_INTERVALS = 24000;
+    Array<float64> Powers;
+    KnifeEdgeTable()
+    {
+        REQUIRE(Powers.TryResize(KNIFE_TABLE_INTERVALS + 1) == true);
+        const float64 step = 2 * KNIFE_TABLE_LIMIT / static_cast<float64>(KNIFE_TABLE_INTERVALS);
+        renderer::WaveField field = wave_test::EvaluateFresnelEdge(KNIFE_TABLE_LIMIT);
+        Powers[KNIFE_TABLE_INTERVALS] = field.Real * field.Real + field.Imaginary * field.Imaginary;
+        // (1 + i)/2 times the integral of exp(-i pi t^2 / 2) over one step, by Simpson's rule on its midpoint.
+        const auto integrand = [](float64 t) {
+            const float64 phase = -math::kPi * t * t * 0.5;
+            return renderer::WaveField{math::Cos(phase), math::Sin(phase)};
+        };
+        for (usize index = KNIFE_TABLE_INTERVALS; index > 0; --index)
+        {
+            const float64 high = -KNIFE_TABLE_LIMIT + static_cast<float64>(index) * step;
+            const float64 low = high - step;
+            const renderer::WaveField a = integrand(low);
+            const renderer::WaveField b = integrand((low + high) * 0.5);
+            const renderer::WaveField c = integrand(high);
+            const float64 real = (a.Real + 4 * b.Real + c.Real) * step / 6;
+            const float64 imaginary = (a.Imaginary + 4 * b.Imaginary + c.Imaginary) * step / 6;
+            field.Real += 0.5 * (real - imaginary);
+            field.Imaginary += 0.5 * (real + imaginary);
+            Powers[index - 1] = field.Real * field.Real + field.Imaginary * field.Imaginary;
+        }
+    }
+    [[nodiscard]] float64 Evaluate(float64 v) const
+    {
+        if (v <= -KNIFE_TABLE_LIMIT)
+        {
+            return 1;
+        }
+        if (v >= KNIFE_TABLE_LIMIT)
+        {
+            return 0;
+        }
+        const float64 position =
+            (v + KNIFE_TABLE_LIMIT) / (2 * KNIFE_TABLE_LIMIT) * static_cast<float64>(KNIFE_TABLE_INTERVALS);
+        const usize index = math::Min(static_cast<usize>(position), KNIFE_TABLE_INTERVALS - 1);
+        const float64 fraction = position - static_cast<float64>(index);
+        return Powers[index] * (1 - fraction) + Powers[index + 1] * fraction;
+    }
+};
+} // namespace
+
+TEST_CASE("Scene wave graph blurs a directional light's knife-edge fringes by its declared coherence width",
+          "[renderer][gpu][wave-tracing][wave-distant][wave-utd][graph]")
+{
+    // A sun-like coherence width of 60 um (render-graph-authoring.md, "Distant and environment emission"): the light's
+    // plane waves spread by 550 nm / (2 pi * 60 um) = 1.46 mrad, so the knife-edge pattern 1 m below the half screen
+    // is averaged over 1.46 mm, about 2.8 Fresnel units at 550 nm, and the shadow boundary's power rises from about a
+    // quarter towards a half. The reference averages the Fresnel knife-edge power over the normal tilts (Simpson) and
+    // over the template's wavelength distribution (midpoint draws through SampleWavelengthNanometers).
+    constexpr float32 COHERENCE_WIDTH_WORLD = 0.00006F;
+    constexpr float64 REFERENCE_WAVELENGTH_WORLD = 550e-9;
+    constexpr float64 EDGE_TO_RECEIVER_WORLD = 1;
+    constexpr uint32 SAMPLES = 256;
+    constexpr uint32 TRANSMISSION_PASS = 3;
+    constexpr usize SPECTRUM_DRAWS = 64;
+    constexpr usize TILT_INTERVALS = 400;
+    constexpr float64 TILT_DEVIATIONS = 6;
+    constexpr float64 STANDARD_ERRORS = 4;
+    // UTD against Fresnel-Kirchhoff on the knife edge (1.5% of the power) and binary32 GPU arithmetic.
+    constexpr float64 OPERATOR_TOLERANCE = 0.01;
+    // The coherent boundary transmits at most 0.32; the blurred one well above it.
+    constexpr float64 MINIMUM_RISE = 0.08;
+    const KnifeEdgeTable table;
+    WaveDevice device;
+    CreateWaveDevice(device, WaveConnection::UtdEdgeDiffraction);
+    Array<math::Vector3> partial;
+    CaptureSceneWavePass(device,
+                         2,
+                         nullptr,
+                         TRANSMISSION_PASS,
+                         partial,
+                         EXTENT,
+                         EXTENT,
+                         WaveSceneLight::Directional,
+                         {
+                             .CoherenceWidthWorld = COHERENCE_WIDTH_WORLD,
+                             .Samples = SAMPLES,
+                         });
+    Array<math::Vector3> coherent;
+    CaptureSceneWavePass(device, 2, nullptr, TRANSMISSION_PASS, coherent, EXTENT, EXTENT, WaveSceneLight::Directional);
+    const float64 deviation =
+        REFERENCE_WAVELENGTH_WORLD / (2 * math::kPi * static_cast<float64>(COHERENCE_WIDTH_WORLD));
+    const float64 tiltStep = 2 * TILT_DEVIATIONS / static_cast<float64>(TILT_INTERVALS);
+    // Orthographic clip x spans +-1e-4 m of the receiver.
+    constexpr float64 HALF_SPAN_WORLD = 0.0001;
+    float64 expectedSum = 0;
+    float64 actualSum = 0;
+    float64 actualSquares = 0;
+    float64 coherentSum = 0;
+    for (usize index = 0; index < partial.GetSize(); ++index)
+    {
+        const usize column = index % EXTENT;
+        const float64 receiverX =
+            (2 * (static_cast<float64>(column) + 0.5) / static_cast<float64>(EXTENT) - 1) * HALF_SPAN_WORLD;
+        float64 expected = 0;
+        for (usize draw = 0; draw < SPECTRUM_DRAWS; ++draw)
+        {
+            const float64 nanometers = static_cast<float64>(renderer::internal::SampleWavelengthNanometers(
+                static_cast<float32>((static_cast<float64>(draw) + 0.5) / static_cast<float64>(SPECTRUM_DRAWS))));
+            const float64 scale = math::Sqrt(2 / (nanometers * 1e-9 * EDGE_TO_RECEIVER_WORLD));
+            for (usize tilt = 0; tilt <= TILT_INTERVALS; ++tilt)
+            {
+                const float64 normal = -TILT_DEVIATIONS + static_cast<float64>(tilt) * tiltStep;
+                const float64 weight = tilt == 0 || tilt == TILT_INTERVALS ? 1 : (tilt % 2 == 1 ? 4 : 2);
+                const float64 shiftWorld = EDGE_TO_RECEIVER_WORLD * normal * deviation;
+                expected += weight * math::Exp(-normal * normal * 0.5) / math::Sqrt(2 * math::kPi) * tiltStep / 3 *
+                            table.Evaluate(-(receiverX + shiftWorld) * scale) / static_cast<float64>(SPECTRUM_DRAWS);
+            }
+        }
+        const float64 actual = static_cast<float64>(partial[index].X);
+        CAPTURE(index, receiverX, expected, actual, coherent[index].X);
+        REQUIRE(math::IsFinite(actual) == true);
+        expectedSum += expected;
+        actualSum += actual;
+        actualSquares += actual * actual;
+        coherentSum += static_cast<float64>(coherent[index].X);
+    }
+    const float64 count = static_cast<float64>(partial.GetSize());
+    const float64 expectedMean = expectedSum / count;
+    const float64 actualMean = actualSum / count;
+    // Each pixel mean holds SAMPLES independent draws; the pixels' spread about their mean bounds its error.
+    const float64 standardError = math::Sqrt(math::Max(actualSquares / count - actualMean * actualMean, 0.0) / count);
+    const float64 coherentMean = coherentSum / count;
+    CAPTURE(expectedMean, actualMean, standardError, coherentMean);
+    UNSCOPED_INFO("partially coherent knife edge: analytic " << expectedMean << " template " << actualMean << " +- "
+                                                             << standardError << " coherent " << coherentMean);
+    CHECK(math::Abs(actualMean - expectedMean) <= OPERATOR_TOLERANCE + STANDARD_ERRORS * standardError);
+    CHECK(actualMean - coherentMean > MINIMUM_RISE);
 }
 
 namespace
@@ -1124,15 +1291,17 @@ namespace
 /// "Bidirectional optical connections"). Their camera subpaths share random dimensions, so each pixel's difference
 /// carries only the light-vertex strategy and the next-event weights; over the image those differences have zero mean
 /// within four standard errors. Every pixel sees the same wall point, so pixels are independent samples.
-void CheckCornerAgreement(CornerLight light)
+void CheckCornerAgreement(CornerLight light,
+                          WaveConnection cameraConnection = WaveConnection::AngularSpectrum,
+                          WaveConnection bidirectionalConnection = WaveConnection::BidirectionalAngularSpectrum)
 {
     constexpr uint32 CORNER_EXTENT = 16;
     constexpr uint32 CORNER_SAMPLES = 64;
     constexpr float64 STANDARD_ERRORS = 4;
     Array<math::Vector3> camera;
     Array<math::Vector3> bidirectional;
-    CaptureLitCorner(WaveConnection::AngularSpectrum, CORNER_EXTENT, CORNER_SAMPLES, camera, light);
-    CaptureLitCorner(WaveConnection::BidirectionalAngularSpectrum, CORNER_EXTENT, CORNER_SAMPLES, bidirectional, light);
+    CaptureLitCorner(cameraConnection, CORNER_EXTENT, CORNER_SAMPLES, camera, light);
+    CaptureLitCorner(bidirectionalConnection, CORNER_EXTENT, CORNER_SAMPLES, bidirectional, light);
     REQUIRE(camera.GetSize() == bidirectional.GetSize());
     float64 sum = 0;
     float64 squares = 0;
@@ -1165,6 +1334,17 @@ TEST_CASE("Scene wave graph's bidirectional light vertices estimate the camera-s
           "[renderer][gpu][wave-tracing][wave-bidirectional][graph]")
 {
     CheckCornerAgreement(CornerLight::Lamp);
+}
+
+TEST_CASE("Scene wave graph's bidirectional multiple-edge UTD estimates the camera-subpath integral",
+          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-utd-multiple][graph]")
+{
+    // The chained operator's light segments under both strategies, with the lamp and with a directional light.
+    const CornerLight light = GENERATE(CornerLight::Lamp, CornerLight::Directional);
+    CAPTURE(static_cast<uint32>(light));
+    CheckCornerAgreement(light,
+                         WaveConnection::UtdMultipleEdgeDiffraction,
+                         WaveConnection::BidirectionalUtdMultipleEdgeDiffraction);
 }
 
 TEST_CASE("Scene wave graph's distant light subpaths estimate the camera-subpath integral",
