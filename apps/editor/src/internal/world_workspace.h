@@ -326,6 +326,8 @@ private:
     void invalidateScene();
     void SceneCompleted(bool accepted);
     void SceneVerified(bool accepted);
+    void requestPlayAfterSave(PlayMode mode);
+    void completePlayAfterSave(bool isSaved);
     void Render();
     void RenderInspector();
     [[nodiscard]] QStringList getStaticColliderTargets() const;
@@ -575,6 +577,9 @@ private:
     bool Importing_ = false;
     bool SavePending_ = false;
     bool SaveValidated_ = false;
+    // A nonzero generation identifies the open World whose save may launch Play.
+    foundation::uint64 mPlaySaveGeneration = 0;
+    PlayMode mPlaySaveMode = PlayMode::SeparateWindow;
     QJsonObject ValidatedScene_;
     QByteArray ValidatedWorld_;
     /// RefreshScene needs a full assembly that waits for the background placement cook to drain.

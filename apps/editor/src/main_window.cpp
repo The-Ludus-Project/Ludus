@@ -239,26 +239,28 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
         const auto base = QFileInfo(state.DescriptorPath).absolutePath();
         const auto source = QDir(base).absoluteFilePath(state.Saved.SourceDir);
         const auto cwd = QDir(state.Saved.Version == 2 ? base : source).absoluteFilePath(state.Saved.RunCwd);
-        bool matches = false;
-        for (int i = 0; i + 1 < state.Saved.RunArgs.size(); ++i)
+        const QString worldPath = QFileInfo(World_->Path()).canonicalFilePath();
+        bool hasWorldArgument = false;
+        for (qsizetype i = 0; i + 1 < state.Saved.RunArgs.size(); ++i)
         {
-            if (state.Saved.RunArgs[i] == QStringLiteral("--level") &&
-                QFileInfo(QDir(cwd).absoluteFilePath(state.Saved.RunArgs[i + 1])).canonicalFilePath() == World_->Path())
+            if (state.Saved.RunArgs[i] == QStringLiteral("--level") && worldPath.isEmpty() == false &&
+                QFileInfo(QDir(cwd).absoluteFilePath(state.Saved.RunArgs[i + 1])).canonicalFilePath() == worldPath)
             {
-                matches = true;
+                hasWorldArgument = true;
+                break;
             }
         }
 #if defined(Q_OS_MACOS)
-        if (World_->Document().HasBuiltInSchema() == true)
+        if (hasWorldArgument == false && World_->Document().HasBuiltInSchema() == true)
         {
             launchBuiltInWorld(mode, {}, false);
             return;
         }
 #endif
-        if (state.Saved.Target != QStringLiteral("ludus_world_demo") || matches == false)
+        if (state.Saved.Target.isEmpty() == true || hasWorldArgument == false)
         {
             StatusLabel_->setText(
-                QStringLiteral("For this World adapter, set the executable target to ludus_world_demo and run "
+                QStringLiteral("For a game World adapter, set the executable target and run "
                                "arguments to --level and this World path, then save Project settings."));
             return;
         }
