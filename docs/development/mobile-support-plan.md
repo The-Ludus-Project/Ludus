@@ -166,7 +166,7 @@ The Apple M0 reference pin is Xcode **27.2 (27B52)** with the **27.2
 (24B8118)** device and Simulator SDKs and `ld` **27106.1**. The Android M0
 setup pins live in `config/android_toolchain.json`, including NDK
 **29.0.14206865**. The Android compile API is separate from the installed
-SDK platform. Add AGP, Gradle and GameActivity pins when M1 introduces an app.
+SDK platform. M1 pins AGP, Gradle and GameActivity in the same file.
 
 ### Dependency inventory
 
@@ -264,6 +264,97 @@ Exit: install from a clean target build and run boot plus clear/triangle on all
 three devices. Exercise rotation, lock/unlock, Home/app switching, repeated
 resume and surface replacement. Capture logs, device identities, shader package
 identity and commit. Verify repeated teardown/recreation without stale handles.
+
+### Build and run the M1 smoke host
+
+The mobile presets build a static session with FoundationBase, FoundationTime
+and a single native shell. UIKit runs its scene and display link on the main
+thread. Android's GameActivity owns the Java UI and forwards commands to the
+native loop. Both shells show **Ludus M1 · End session**. The button provides
+an orderly shutdown even on systems that may kill a background process.
+
+Start with the [M0 toolchains](#target-profiles). Build a healthy host and a
+control in separate trees. In the following commands, set `preset` to
+`ios-clang-development` or `android-clang-development`.
+
+```bash
+cmake --preset "$preset"
+cmake --build --preset "$preset" --target ludus_mobile
+cmake --preset "$preset" -B "out/build/$preset-control" -DLUDUS_MOBILE_WITHHOLD_READY=ON
+cmake --build "out/build/$preset-control" --target ludus_mobile
+```
+
+The control takes the normal launcher and lifecycle path and withholds
+Foundation readiness. It never starts simulation. The healthy host records
+the build revision and target, a zero-elapsed baseline and the first advancing
+fixed tick after each activation or surface replacement. The private M1
+surface tracks the OS window lifetime. Rendering begins in M2.
+
+**iPhone and iPad.** For each build, sign a copy of
+`apps/mobile/ludus_mobile.app` from the build directory and install it with
+Xcode's device tools. Set `LUDUS_MOBILE_BUNDLE_ID` at configure time if your
+development profile covers a different identifier. Use a profile covering the
+device, and keep its path, signing identity and device identifier private.
+
+```bash
+python3 scripts/python/sign_mobile_smoke.py "$build/apps/mobile/ludus_mobile.app" \
+    "$build/signed/LudusM1.app" --profile "$profile"
+xcrun devicectl device install app --device "$device" "$build/signed/LudusM1.app"
+```
+
+**Galaxy Z Flip5.** The Android preset fetches the checksum-pinned GameActivity
+AAR from Google Maven. For an offline native build, pass the matching local AAR
+with `-DLUDUS_GAME_ACTIVITY_AAR=/path/to/games-activity.aar`. Use the Gradle
+version in `config/android_toolchain.json`, the M0 JDK as `JAVA_HOME`, and its
+SDK as `ANDROID_HOME`. Gradle packages the preset's ARM64 libraries and the
+Java launcher. Save each APK before packaging the other build.
+
+```bash
+gradle -p apps/mobile/android -PnativeLibs="$build/apps/mobile/jniLibs" assembleDebug
+adb -d install -r apps/mobile/android/build/outputs/apk/debug/*.apk
+```
+
+Use an absolute `build` path for the Gradle invocation. Install over an earlier
+smoke app only when its application identifier and signing identity match.
+
+### Record an M1 launcher journey
+
+Run these steps twice on each physical device, once per build. Start from the OS
+launcher with the previous smoke process stopped. Record the device's model, OS
+version/build, the host's 12-character source revision and the time at each
+step (including timezone, to the nearest second). A screen recording with a
+known start time also supplies the observations. Allow several seconds between
+steps so the first healthy tick can occur.
+
+1. Tap **Ludus M1** in the launcher and observe the shell button.
+2. Use the system Home gesture and observe the launcher.
+3. Tap the icon again and observe the foreground shell.
+4. Tap **End session** and observe shutdown. On Apple the button reads
+   **Session ended**. On Android the Activity finishes.
+
+Capture Android diagnostics with `adb -d logcat -d -s LudusM1:I`. On Apple,
+copy the small app-owned trace after the run. The next cold launch replaces it.
+
+```bash
+xcrun devicectl device copy from --device "$device" --domain-type appDataContainer \
+    --domain-identifier "$bundle_id" --source Documents/ludus-m1.log --destination "$log"
+python3 scripts/python/mobile_boot_evidence.py "$observation" "$log"
+```
+
+The observation JSON has string fields `model` (`iPhone17,1`, `iPad16,3` or
+`SM-F731N`), `osVersion`, `osBuild`, `revision` and `mode` (`healthy` or
+`control`). Its `observed` object has ISO 8601 timestamps named `launch`,
+`home`, `foreground` and `end`. Use the independent observation for those
+times. The verifier allows five seconds of clock/observer skew, checks process
+continuity and tick progression, and returns a nonzero status for an incomplete
+journey. A passing control records the shell as observed and engine boot as
+unverified. Attach the six sanitized JSON results to
+[#1230](https://github.com/The-Ludus-Project/Ludus/issues/1230) before marking M1 passed.
+
+Thanks to Ke Mao, Mark Harman and Yue Jia for their independent physical-device
+observations in [Robotic Testing of Mobile Apps for Truly Black-Box Automation](https://www.infoq.com/articles/mobile-robotic-testing-automation/)
+and to Tsung-Hsiang Chang, Tom Yeh and Robert C. Miller for their use of
+observable GUI evidence in [Sikuli](https://dspace.mit.edu/entities/publication/604a3f79-451d-4186-a94e-d12690ffe40a).
 
 ## M3: make the same game playable
 
@@ -490,8 +581,7 @@ binaries only through `scripts/mobile-device-runner`
 `LUDUS_MOBILE_DEVICE` selects a device: an `adb` serial for Android devices or
 emulators, a booted simulator UDID for `ios-simulator-clang-development`. Android
 device presets refuse an emulator and the reverse. A bare executable cannot run on
-an iPhone or iPad, so `ios-clang-*` tests refuse to run until the M1 app bundle
-exists. See the milestone tracker for toolchain and device evidence.
+an iPhone or iPad. For a physical Apple target, use the [signed smoke app](#build-and-run-the-m1-smoke-host). See the milestone tracker for toolchain and device evidence.
 
 ## Milestone tracker
 
@@ -502,7 +592,7 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 | Gate | Shared | iPhone 16 Pro | iPad Pro M4 | Galaxy Flip |
 | --- | --- | --- | --- | --- |
 | M0 | passed: [upstream LLVM 23 toolchain policy](#toolchain-policy-proposal), [#1229](https://github.com/The-Ludus-Project/Ludus/issues/1229) | passed: [inventory and provisioning](#apple-m0-evidence) | passed: [inventory and provisioning](#apple-m0-evidence) | passed: [Android M0 evidence](#android-m0-evidence) |
-| M1 | not started | not started | not started | not started |
+| M1 | in progress: [static host and evidence procedure](#build-and-run-the-m1-smoke-host), [implementation PR](https://github.com/The-Ludus-Project/Ludus/pull/2658) | awaiting physical launcher runs | awaiting physical launcher runs | passed: [healthy and control records](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7329223485) |
 | M2 | not started | not started | not started | not started |
 | M3 | not started | not started | not started | not started |
 | M4 | not started | not started | not started | not started |
