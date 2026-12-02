@@ -341,13 +341,13 @@ TEST_CASE("Explore replays ordinary walking through the assisted traversal fixtu
 
     constexpr float32 FRAME_SECONDS = 0.1F;
     constexpr float32 SPEED = static_cast<float32>(traversal::WALK_SPEED_METRES_PER_SECOND);
-    constexpr math::Vector3d VELOCITY_WORLD{SPEED, 0, 0};
+    constexpr math::Vector3d VELOCITY_WORLD{traversal::WALK_SPEED_METRES_PER_SECOND, 0, 0};
     constexpr uint32 FRAMES_TO_LEDGE = 18;
     for (uint32 frame = 0; frame < FRAMES_TO_LEDGE; ++frame)
     {
         preview.AdvanceFirstPerson({1, 0, 0}, FRAME_SECONDS, SPEED, false);
         CHECK(preview.GetVisibleCameraSample().Pose.Position ==
-              directWalk.Advance(VELOCITY_WORLD, FRAME_SECONDS, false));
+              directWalk.Advance(VELOCITY_WORLD, static_cast<float64>(FRAME_SECONDS), false));
     }
     const camera::CameraSample atLedge = preview.GetVisibleCameraSample();
     constexpr float64 MARGIN_METRES = 0.01;
