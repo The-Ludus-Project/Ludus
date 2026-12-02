@@ -5446,6 +5446,15 @@ Status Renderer::createLitMaterial(MaterialProgram program,
         parameters.HairStrand = {1, hair.StrandRadians, hair.PrimaryShiftRadians, hair.SecondaryShiftRadians};
         parameters.HairHighlights = {hair.PrimaryWeight, hair.SecondaryWeight, 0, 0};
     }
+    if (description.Scattering.Model == content::scene_format::MaterialModel::Eye)
+    {
+        const content::scene_format::EyeParameters eye =
+            content::scene_format::GetEyeParameters(description.Scattering);
+        // Hair and eyes are mutually exclusive. Negative cornea index selects the eye payload without
+        // changing the authored parameter ABI of existing packages (positive X selects a hair card).
+        parameters.HairStrand = {-eye.CorneaIndex, eye.IrisRadius, eye.LimbusRadius, eye.IrisDepth};
+        parameters.HairHighlights.X = eye.Wetness;
+    }
     if (description.Scattering.Model == content::scene_format::MaterialModel::Skin)
     {
         // The G-buffer stores the profile slot (DEFERRED_MAX_SKIN_PROFILES); CreateMaterialData takes its reference.

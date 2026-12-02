@@ -32,6 +32,20 @@ extern slang "material_scattering.slang"
     float32 ComputeGgxNormalDistribution(in float32x3 normalWorld, in float32x3 halfWorld, in float32 alphaSquared);
 };
 
+#if LUDUS_AUTHORED_INPUTS != 0 && LUDUS_DEFERRED_MESH_LIGHTS == 0
+extern slang "renderer_eye.slang"
+{
+    struct RasterEyeProjection
+    {
+        float32x2 IrisUv;
+        float32x2 ScleraUv;
+        float32 ScleraWeight;
+    };
+    RasterEyeProjection ProjectRasterEye(in float32x2 eyeballUv, in float32x3 toCameraMesh, in float32x4 optics);
+    float32 ComputeRasterEyeRoughness(float32 roughness, float32 scleraWeight, float32 wetness, float32 lidLine);
+};
+#endif
+
 extern slang "renderer_shadow_depth.slang"
 {
     static const float32 SHADOW_DEPTH_CODE_MAXIMUM;
@@ -203,6 +217,8 @@ struct Parameters
     // Z, W: primary and secondary highlight shifts in radians toward the card normal.
     float32x4 HairStrand;
     // X, Y: primary and base-colour-tinted secondary highlight weights.
+    // For an eye the mutually exclusive payload uses HairStrand = (-index, iris, limbus, depth)
+    // and HairHighlights.x = wetness.
     float32x4 HairHighlights;
     // XYZ: a skin material's linear RGB scattering distance in metres. W: its one-based skin profile slot
     // (DEFERRED_MAX_SKIN_PROFILES), or zero for every other material.
@@ -261,8 +277,11 @@ struct Varying
     float32 ForwardDepthMetres;
 #endif
 #if LUDUS_DEBUG_VIEW != 0
-    // Last member, so ordinary shadow fragments still match the earlier varying locations.
+    // Keep debug data after the ordinary shadow-fragment varying locations.
     float32x2 DebugDepthRange;
+#endif
+#if LUDUS_AUTHORED_INPUTS != 0
+    float32x3 ToCameraMesh;
 #endif
 };
 
@@ -301,6 +320,13 @@ Varying VertexMain(in Input input)
     output.TangentWorld = float32x4(tangentWorld, input.TangentMesh.w * (determinant < 0 ? -1 : 1));
     output.ColorVertex = input.ColorVertex;
     output.MaterialUv1 = input.MaterialUv1;
+    // Rows of the world-to-mesh linear transform, ignoring its common positive scale.
+    float32x3 toCameraWorld = (int32(input.EyeWorld.w + .5) & 2) != 0
+        ? input.EyeWorld.xyz : input.EyeWorld.xyz - output.PositionWorld;
+    float32 orientation = determinant < 0 ? -1 : 1;
+    output.ToCameraMesh = float32x3(dot(cross(column1World, column2World), toCameraWorld),
+                              dot(cross(column2World, column0World), toCameraWorld),
+                              dot(cross(column0World, column1World), toCameraWorld)) * orientation;
 #    else
     output.NormalWorld = NormalizeOrZero(float32x3(dot(input.NormalMeshToWorldRow0.xyz, input.NormalMesh),
                                                    dot(input.NormalMeshToWorldRow1.xyz, input.NormalMesh),
@@ -1117,6 +1143,25 @@ SurfaceSample SampleMaterial(in Varying input)
                                            positionDerivativeYWorld,
                                            uvDerivativeXMaterial,
                                            uvDerivativeYMaterial);
+    }
+#    endif
+#    if LUDUS_AUTHORED_INPUTS != 0
+    if (material.HairStrand.x <= -1)
+    {
+        RasterEyeProjection eye = ProjectRasterEye(input.TexcoordUv, input.ToCameraMesh,
+                                                      float32x4(-material.HairStrand.x, material.HairStrand.yzw));
+        float32x2 irisUv = eye.IrisUv * material.UvTransform.xy + material.UvTransform.zw;
+        float32x2 scleraUv = eye.ScleraUv * material.UvTransform.xy + material.UvTransform.zw;
+        float32x3 irisColor = material.Options.y < 0 ? colorTexture.Sample(colorSampler, irisUv).rgb
+            : colorTexture.SampleLevel(colorSampler, irisUv, material.Options.y).rgb;
+        float32x3 scleraColor = material.Options.y < 0 ? colorTexture.Sample(colorSampler, scleraUv).rgb
+            : colorTexture.SampleLevel(colorSampler, scleraUv, material.Options.y).rgb;
+        baseColor.rgb = lerp(irisColor, scleraColor, eye.ScleraWeight) * material.Tint.rgb;
+        if (material.Authored.x > .5)
+            baseColor.rgb *= input.ColorVertex.rgb;
+        // Opaque base-colour alpha is an optional clear tear-line mask; the cooker retains it.
+        roughness = ComputeRasterEyeRoughness(roughness, eye.ScleraWeight, material.HairHighlights.x, 1 - baseColor.a);
+        metallic = 0;
     }
 #    endif
     float32x3 geometricNormalWorld = cross(positionDerivativeXWorld, positionDerivativeYWorld);

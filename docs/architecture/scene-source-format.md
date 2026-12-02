@@ -112,6 +112,16 @@ as a masked dielectric at cutoff 0.5. The ribbons' UVs run along V from root
 to tip. [Use Make Hair Card in the World inspector](../development/editor-workspace.md#make-a-slot-a-hair-card)
 to set the strand direction and highlights.
 
+The original Ludus **Open Eye Bust** is
+`characters/open-eye-bust/open-eye-bust.gltf`. It is 32 cm tall and has a skin
+mesh with open lids and two separate 24 mm eyeball meshes. The `Eye left` and
+`Eye right` slots share colour and normal maps and each has an independent
+World override. The skin slot has its own colour and tangent-space normal maps. The two point
+lights give the lid geometry a side-lit shadow. The importer includes the
+fixture's MIT `LICENSE.txt` in its input record. The importer regression checks
+the slot names, sizes, projected UVs and the eye map's asymmetric lower-right
+iris fleck. See [Make a slot an eye](../development/editor-workspace.md#make-a-slot-an-eye).
+
 ### Keeping the files and the GPU fixtures in step
 
 The GPU tests build their geometry in `modules/graphics/renderer/tests`. The
@@ -444,6 +454,34 @@ of the same connected skin surface by the normalized diffusion profile
 ([reference skin subsurface scattering](renderer-systems.md#reference-skin-subsurface-scattering));
 GPU previews and render-graph ray passes shade its surface reflection only. See
 [hair and skin rendering](renderer-systems.md#hair-and-skin-rendering).
+
+### Eye
+
+A material with `"model": "eye"` requires an `eye` object and the usual
+`base_color`. It accepts optional `roughness`. Omit `metallic`. The authoring
+values below are the defaults offered by the World inspector.
+
+```json
+{
+  "name": "Eye",
+  "model": "eye",
+  "base_color": [1, 1, 1],
+  "roughness": 0.36,
+  "eye": {
+    "cornea_index": 1.376,
+    "iris_radius": 0.43,
+    "limbus_radius": 0.52,
+    "iris_depth": 0.24,
+    "wetness": 0.65
+  }
+}
+```
+
+The dimensionless index is in [1, 2]. The iris radius is at least 0.01 of a
+globe radius. The outer limbus is at least 0.01 beyond it and at most 0.95.
+Depth is in [0, 0.5] globe radii measured back from the corneal apex. Wetness
+is in [0, 1]. The [raster eye geometry and UV contract](renderer-systems.md#raster-eye)
+applies to meshes using this material.
 
 ### Coated conductor
 

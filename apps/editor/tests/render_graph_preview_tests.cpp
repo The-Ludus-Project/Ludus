@@ -3045,25 +3045,33 @@ TEST_CASE("Selected project World edits reach the delegated graph viewport", "[e
 }
 
 TEST_CASE("The World viewport draws the character bust through light edits, orbit and resize",
-          "[editor][render-graph][world-graph][skin][hair-card]")
+          "[editor][render-graph][world-graph][skin][hair-card][eye]")
 {
     namespace format = ludus::content::scene_format;
     bool shouldAssignHair = false;
+    bool shouldAssignEye = false;
     SECTION("skin diffusion in clustered deferred") {}
     SECTION("hair cards in forward lit")
     {
         shouldAssignHair = true;
     }
-    const format::MaterialModel model =
-        shouldAssignHair == true ? format::MaterialModel::HairCard : format::MaterialModel::Skin;
+    SECTION("open eyes in clustered deferred")
+    {
+        shouldAssignEye = true;
+    }
+    const format::MaterialModel model = shouldAssignHair == true  ? format::MaterialModel::HairCard
+                                        : shouldAssignEye == true ? format::MaterialModel::Eye
+                                                                  : format::MaterialModel::Skin;
     constexpr int32 TIMEOUT_MILLISECONDS = 60000;
     rhi::Shutdown();
     QTemporaryDir project;
     REQUIRE(project.isValid() == true);
     const QDir root(QFileInfo(project.path()).canonicalFilePath());
+    const QString bustName =
+        shouldAssignEye == true ? QStringLiteral("open-eye-bust") : QStringLiteral("infinite-head");
     const QDir bust(QDir(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT))
-                        .filePath(QStringLiteral("tests/scenes/characters/infinite-head")));
-    const QDir copy(root.filePath(QStringLiteral("infinite-head")));
+                        .filePath(QStringLiteral("tests/scenes/characters/") + bustName));
+    const QDir copy(root.filePath(bustName));
     REQUIRE(QDir().mkpath(copy.path()) == true);
     for (const QString& file : bust.entryList(QDir::Files))
     {
@@ -3082,8 +3090,9 @@ TEST_CASE("The World viewport draws the character bust through light edits, orbi
     world.resize(1000, 700);
     world.show();
     REQUIRE(world.Create(root.filePath(QStringLiteral("bust.world.json"))) == true);
-    const QString sceneFile =
-        shouldAssignHair == true ? QStringLiteral("infinite-head-hair.gltf") : QStringLiteral("infinite-head-lit.gltf");
+    const QString sceneFile = shouldAssignHair == true  ? QStringLiteral("infinite-head-hair.gltf")
+                              : shouldAssignEye == true ? QStringLiteral("open-eye-bust.gltf")
+                                                        : QStringLiteral("infinite-head-lit.gltf");
     REQUIRE(world.ImportScene(copy.filePath(sceneFile)) == true);
     const auto waitFor = [&](const auto& isReady) {
         QElapsedTimer timer;
@@ -3101,12 +3110,17 @@ TEST_CASE("The World viewport draws the character bust through light edits, orbi
     // Importing pauses the preview; it resumes on the validated World.
     world.ResumePreview();
     REQUIRE(waitFor([&]() { return source().Scene().Objects.isEmpty() == false; }) == true);
-    const std::string_view slotName = shouldAssignHair == true ? "Hair" : "Skin";
+    const std::string_view slotName = shouldAssignHair == true ? "Hair" : shouldAssignEye == true ? "Eye left" : "Skin";
     QString slot;
+    QString skinSlot;
     for (const PreviewObject& object : source().Scene().Objects)
     {
         const ludus::resources::SceneMaterial* materialOrNull =
             GetSceneObjectMaterialOrNull(source().Scene(), object.Id);
+        if (materialOrNull != nullptr && materialOrNull->Name.View() == "Skin")
+        {
+            skinSlot = object.Id;
+        }
         if (materialOrNull != nullptr && materialOrNull->Name.View() == slotName)
         {
             slot = object.Id;
@@ -3136,7 +3150,17 @@ TEST_CASE("The World viewport draws the character bust through light edits, orbi
                     return previewOrNull->GetActivePackagePath() == forward && graphView->GetImage().isNull() == false;
                 }) == true);
     }
-    REQUIRE(source().FrameEntity(slot) == true);
+    if (shouldAssignEye == true)
+    {
+        REQUIRE(skinSlot.isEmpty() == false);
+        REQUIRE(source().FrameEntity(skinSlot) == true);
+        source().SetAxisView(EditorAxisView::Front);
+        source().SetOrthographic(false);
+    }
+    else
+    {
+        REQUIRE(source().FrameEntity(slot) == true);
+    }
     REQUIRE(waitFor([&]() {
                 return graphView->GetImage().isNull() == false && source().IsBuiltInViewShown() == false;
             }) == true);
@@ -3145,8 +3169,9 @@ TEST_CASE("The World viewport draws the character bust through light edits, orbi
     uint64 revision = previewOrNull->GetPresentedRevision();
 
     REQUIRE(world.SelectEntity(slot) == true);
-    const QString assignButton =
-        shouldAssignHair == true ? QStringLiteral("worldAssignHairCard") : QStringLiteral("worldAssignSkin");
+    const QString assignButton = shouldAssignHair == true  ? QStringLiteral("worldAssignHairCard")
+                                 : shouldAssignEye == true ? QStringLiteral("worldAssignEye")
+                                                           : QStringLiteral("worldAssignSkin");
     QPushButton* assignOrNull = world.findChild<QPushButton*>(assignButton);
     REQUIRE(assignOrNull != nullptr);
     assignOrNull->click();
@@ -3174,6 +3199,27 @@ TEST_CASE("The World viewport draws the character bust through light edits, orbi
         CHECK(graphView->GetImage() == image);
         strandOrNull->selectAll();
         QTest::keyClicks(strandOrNull, QStringLiteral("90"));
+        REQUIRE(world.Apply() == true);
+        REQUIRE(waitForNewFrame(revision, image) == true);
+        image = graphView->GetImage();
+        revision = previewOrNull->GetPresentedRevision();
+    }
+
+    if (shouldAssignEye == true)
+    {
+        QLineEdit* limbusOrNull = world.findChild<QLineEdit*>(QStringLiteral("worldField:scene/eye/limbus_radius"));
+        REQUIRE(limbusOrNull != nullptr);
+        limbusOrNull->setFocus();
+        limbusOrNull->selectAll();
+        QTest::keyClicks(limbusOrNull, QStringLiteral("0.3"));
+        CHECK(world.Apply() == false);
+        QLabel* errorOrNull = world.findChild<QLabel*>(QStringLiteral("worldEyeError"));
+        REQUIRE(errorOrNull != nullptr);
+        CHECK(errorOrNull->text().contains(QStringLiteral("beyond the iris radius")) == true);
+        CHECK(previewOrNull->GetPresentedRevision() == revision);
+        CHECK(graphView->GetImage() == image);
+        limbusOrNull->selectAll();
+        QTest::keyClicks(limbusOrNull, QStringLiteral("0.65"));
         REQUIRE(world.Apply() == true);
         REQUIRE(waitForNewFrame(revision, image) == true);
         image = graphView->GetImage();

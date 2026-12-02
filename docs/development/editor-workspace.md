@@ -2634,6 +2634,28 @@ The clustered deferred viewport shades the spread; other raster profiles, ray
 previews and reference captures use the skin's metallic/roughness surface. See
 [raster skin diffusion](../architecture/renderer-systems.md#raster-skin-diffusion).
 
+### Make a slot an eye
+
+Use **Import scene…** with `tests/scenes/characters/open-eye-bust/open-eye-bust.gltf`
+to import the lit [Open Eye Bust](../architecture/scene-source-format.md#character-bust).
+Use the **Front** view to frame the face. Select either **Eye left** or
+**Eye right** and choose **Make Eye** in **Material**. Repeat for the other
+eye and choose **Make Skin** on the skin slot to see both material models in the
+default clustered deferred viewport.
+
+Edit the cornea index, iris radius, outer limbus, iris depth or wetness and
+choose **Apply Changes**. A cornea index of 1 preserves the original iris
+projection. The outer limbus must extend at least 0.01 globe radii beyond the
+iris. A rejected value leaves the viewport at its last accepted material and
+shows the repair next to the eye controls. A valid edit clears that message.
+Assignment, editing and **Use Inherited Material** each support undo and redo.
+**Save World** retains the slot override when reopening the World or reimporting
+the same source.
+
+Use an opaque spherical eyeball with the [front-projected UV layout](../architecture/renderer-systems.md#raster-eye).
+The eye keeps its imported texture and normal map. The separately rendered lids
+can cast a shadow across the eye as the light moves.
+
 ### Inspect a closure program
 
 Import a Ludus scene source whose material is a

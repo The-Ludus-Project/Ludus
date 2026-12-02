@@ -160,6 +160,8 @@ enum class SourceMaterialModel : uint8
     /// Opaque metallic paint (`"model": "coated_conductor"`): one ordered layer, the rough dielectric Coat over
     /// the rough Conductor. BaseColor, Metallic and Roughness are its raster approximation.
     CoatedConductor,
+    /// Raster cornea and recessed iris over a sclera (`"model": "eye"`).
+    Eye,
 };
 
 /// Constant rough conductor lobe of a source Mix. RGB channels use the engine's optical proxy.
@@ -233,6 +235,8 @@ struct SourceMaterial final
     /// Skin only: linear Rec. 709 scattering distance in metres, each channel in
     /// [0, scene_format::MAX_SKIN_SCATTERING_DISTANCE]; zero for other models.
     foundation::math::Vector3d ScatteringDistance{};
+    /// Controls for `"model": "eye"`; extents are expressed in globe radii.
+    scene_format::EyeParameters Eye{};
 };
 
 /// @brief Placement and size of an `aperture` object's screen.

@@ -8790,3 +8790,120 @@ TEST_CASE("The World entity list sizes to its rows and leaves leftover height to
     QApplication::processEvents();
     CHECK(sectionsOrNull->sizes() == afterDrag);
 }
+
+TEST_CASE("World eye assignments and optical edits survive save, reopen and reimport", "[editor][world][eye]")
+{
+    namespace format = ludus::content::scene_format;
+    const QString benchmarkRoot = qEnvironmentVariable("LUDUS_EYE_BUST_PROJECTS");
+    if (benchmarkRoot.isEmpty() == false)
+    {
+        REQUIRE(QDir().mkpath(benchmarkRoot) == true);
+    }
+    QTemporaryDir directory(benchmarkRoot.isEmpty() == true
+                                ? QDir::temp().filePath(QStringLiteral("eye-bust-XXXXXX"))
+                                : QDir(benchmarkRoot).filePath(QStringLiteral("eye-bust-XXXXXX")));
+    WorldWorkspace workspace;
+    const QString path = Fixture(directory);
+    QJsonObject world = QJsonDocument::fromJson(Read(path)).object();
+    world.insert(QStringLiteral("entities"), QJsonArray());
+    Write(path, QJsonDocument(world).toJson());
+    workspace.SetProject(directory.path(), 1);
+    REQUIRE(workspace.Open(path) == true);
+    WaitForValidatedScene(workspace);
+    const QString fixtureName = QStringLiteral("open-eye-bust");
+    const QDir fixture(QDir(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT))
+                           .filePath(QStringLiteral("tests/scenes/characters/") + fixtureName));
+    const QDir copy(directory.filePath(fixtureName));
+    REQUIRE(QDir().mkpath(copy.path()) == true);
+    for (const QString& file : fixture.entryList(QDir::Files))
+    {
+        REQUIRE(QFile::copy(fixture.filePath(file), copy.filePath(file)) == true);
+    }
+    const QString source = copy.filePath(QStringLiteral("open-eye-bust.gltf"));
+    REQUIRE(workspace.ImportScene(source) == true);
+    WaitForValidatedScene(workspace);
+    QStringList slots;
+    for (const PreviewObject& object : GetLevel(workspace).PreviewScene().Objects)
+    {
+        const ludus::resources::SceneMaterial* materialOrNull =
+            GetSceneObjectMaterialOrNull(GetLevel(workspace).PreviewScene(), object.Id);
+        if (materialOrNull != nullptr && materialOrNull->Name.View().starts_with("Eye "))
+        {
+            slots.append(object.Id);
+        }
+    }
+    REQUIRE(slots.size() == 2);
+    const QString eye = slots.first();
+    const auto getScattering = [](const WorldWorkspace& view, const QString& id) {
+        const ludus::resources::SceneMaterial* materialOrNull =
+            GetSceneObjectMaterialOrNull(GetLevel(view).PreviewScene(), id);
+        REQUIRE(materialOrNull != nullptr);
+        CHECK(materialOrNull->Texture != format::NO_TEXTURE);
+        CHECK(materialOrNull->SurfaceTexture != format::NO_TEXTURE);
+        return materialOrNull->Scattering;
+    };
+    CHECK(getScattering(workspace, eye).Model == format::MaterialModel::MetallicRoughness);
+    REQUIRE(workspace.SelectEntity(eye) == true);
+    QPushButton* assignOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldAssignEye"));
+    REQUIRE(assignOrNull != nullptr);
+    assignOrNull->click();
+    WaitForValidatedScene(workspace);
+    const format::EyeParameters defaults;
+    CHECK(getScattering(workspace, eye).Model == format::MaterialModel::Eye);
+    CHECK(format::GetEyeParameters(getScattering(workspace, eye)) == defaults);
+    CHECK(getScattering(workspace, slots.last()).Model == format::MaterialModel::MetallicRoughness);
+    workspace.Undo();
+    WaitForValidatedScene(workspace);
+    CHECK(getScattering(workspace, eye).Model == format::MaterialModel::MetallicRoughness);
+    workspace.Redo();
+    WaitForValidatedScene(workspace);
+    CHECK(getScattering(workspace, eye).Model == format::MaterialModel::Eye);
+
+    const QString corneaField = QStringLiteral("scene/eye/cornea_index");
+    const QString irisField = QStringLiteral("scene/eye/iris_radius");
+    const QString limbusField = QStringLiteral("scene/eye/limbus_radius");
+    const QString depthField = QStringLiteral("scene/eye/iris_depth");
+    const QString wetnessField = QStringLiteral("scene/eye/wetness");
+    Type(Field(workspace, corneaField), QStringLiteral("1.5"));
+    Type(Field(workspace, irisField), QStringLiteral("0.46"));
+    Type(Field(workspace, limbusField), QStringLiteral("0.95"));
+    Type(Field(workspace, depthField), QStringLiteral("0.3"));
+    Type(Field(workspace, wetnessField), QStringLiteral("0.8"));
+    REQUIRE(workspace.Apply() == true);
+    WaitForValidatedScene(workspace);
+    const format::EyeParameters edited{1.5F, 0.46F, 0.95F, 0.3F, 0.8F};
+    CHECK(format::GetEyeParameters(getScattering(workspace, eye)) == edited);
+    workspace.Undo();
+    WaitForValidatedScene(workspace);
+    CHECK(format::GetEyeParameters(getScattering(workspace, eye)) == defaults);
+    workspace.Redo();
+    WaitForValidatedScene(workspace);
+    CHECK(format::GetEyeParameters(getScattering(workspace, eye)) == edited);
+
+    REQUIRE(workspace.Save() == true);
+    WaitForValidatedScene(workspace);
+    workspace.StopPreview();
+    WorldWorkspace reopened;
+    reopened.SetProject(directory.path(), 2);
+    REQUIRE(reopened.Open(path) == true);
+    WaitForValidatedScene(reopened);
+    CHECK(format::GetEyeParameters(getScattering(reopened, eye)) == edited);
+    REQUIRE(reopened.ImportScene(source) == true);
+    WaitForValidatedScene(reopened);
+    CHECK(format::GetEyeParameters(getScattering(reopened, eye)) == edited);
+    CHECK(getScattering(reopened, slots.last()).Model == format::MaterialModel::MetallicRoughness);
+    if (benchmarkRoot.isEmpty() == false)
+    {
+        // Author the second slot too so the timing covers both eyes.
+        REQUIRE(reopened.SelectEntity(slots.last()) == true);
+        QPushButton* assignOtherOrNull = reopened.findChild<QPushButton*>(QStringLiteral("worldAssignEye"));
+        REQUIRE(assignOtherOrNull != nullptr);
+        assignOtherOrNull->click();
+        WaitForValidatedScene(reopened);
+        REQUIRE(reopened.Save() == true);
+        WaitForValidatedScene(reopened);
+        directory.setAutoRemove(false);
+        WARN(QStringLiteral("Eye benchmark World: %1").arg(path).toStdString());
+    }
+    reopened.StopPreview();
+}
