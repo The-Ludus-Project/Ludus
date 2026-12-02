@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "schema": "ludus.world.default.v1",
+  "entities": [
+    {
+      "id": "floor",
+      "name": "Floor",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 0,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 20,
+          "sy": 1,
+          "sz": 20
+        },
+        "renderable": {
+          "mesh": "mesh.plane",
+          "texture": "",
+          "visible": true,
+          "r": 0.6,
+          "g": 0.6,
+          "b": 0.6
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "wall.left",
+      "name": "Left Wall",
+      "components": {
+        "transform": {
+          "x": -4.5,
+          "y": 1.5,
+          "z": -4,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 7,
+          "sy": 3,
+          "sz": 0.4
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.6,
+          "g": 0.6,
+          "b": 0.6
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "wall.right",
+      "name": "Right Wall",
+      "components": {
+        "transform": {
+          "x": 4.5,
+          "y": 1.5,
+          "z": -4,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 7,
+          "sy": 3,
+          "sz": 0.4
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.6,
+          "g": 0.6,
+          "b": 0.6
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "gate",
+      "name": "Gate",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 1,
+          "z": -3.4,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 8,
+          "sy": 2,
+          "sz": 0.4
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.8,
+          "g": 0.05,
+          "b": 0.05
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 5,
+          "z": 0,
+          "rx": -50,
+          "ry": 30,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "light": {
+          "kind": "directional",
+          "enabled": true,
+          "r": 1,
+          "g": 1,
+          "b": 1,
+          "intensity": 3,
+          "range": 10,
+          "innerAngle": 25,
+          "outerAngle": 30
+        }
+      }
+    },
+    {
+      "id": "entrance",
+      "name": "Entrance",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 1.6,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "firstPersonPlayer": {
+          "speed": 6
+        }
+      }
+    },
+    {
+      "id": "doorway",
+      "name": "Doorway",
+      "components": {
+        "transform": {
+          "x": -1.1,
+          "y": 1.6,
+          "z": -4,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "firstPersonPlayer": {
+          "speed": 6
+        }
+      }
+    }
+  ]
+}
