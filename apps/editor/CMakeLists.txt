@@ -384,13 +384,15 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_shader.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/stochastic_reuse.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/primary_hit_record.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/emitter_chord.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_payload.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/visibility_buffer.slang")
     qt_add_resources(${target} ludus_resampling_shader_api
         PREFIX "/shader-api" BASE "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
         FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang"
-              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang")
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang"
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
 endfunction()
 
 # Lucide icon files (ISC, see icons/LICENSE) parsed by src/editor_icons.cpp.
@@ -575,6 +577,8 @@ target_link_libraries(ludus_editor_viewport_trace
 ludus_apply_project_defaults(ludus_editor_viewport_trace)
 
 set(editor_profiling_sources
+    src/internal/graphics_capture_controller.h src/graphics_capture_controller.cpp
+    src/internal/graphics_capture_panel.h src/graphics_capture_panel.cpp
     src/internal/hosted_profiling_session.h src/hosted_profiling_session.cpp
     src/internal/profiling_controller.h src/profiling_controller.cpp
     src/internal/profiling_panel.h src/profiling_panel.cpp
@@ -1455,6 +1459,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     add_executable(ludus_editor_tests
         tests/profiling_tests.cpp
+        tests/graphics_capture_tests.cpp
         tests/viewport_trace_tests.cpp
         tests/import_report_tests.cpp
         tests/playable_world_tests.cpp
@@ -1888,6 +1893,14 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # This journey runs in ludus_editor_hosted_play with a native viewport.
         string(APPEND editor_shard_filter "~[native-hosted-frames]")
     endif()
+    # Shards split the cases in declaration order, so the viewport measurement journeys all fell in shard 3: it took
+    # 592.5 s and then 600 s of its 600 s under Linux ASan while the others took 24 to 184 s (batch 46724598024 and
+    # the evidence for #2668). Reference capture and power measurements, about 211 s there, get their own test.
+    set(editor_measurement_filter
+        "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
+    if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
+        string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]")
+    endif()
     ludus_add_software_vulkan_thread_stack(ludus_editor_tests)
     ludus_add_editor_test_shards(ludus_editor_tests 4 600 "unit;editor" "${editor_shard_filter}")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
@@ -1896,6 +1909,17 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         add_test(NAME ludus_editor_patch_seam_capture COMMAND ludus_editor_tests "[patch-seam-capture]")
         set_tests_properties(ludus_editor_patch_seam_capture PROPERTIES LABELS "editor;geometry;gpu"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
+        if(APPLE)
+            # G4: Apple inserts its capture layer only when MTL_CAPTURE_ENABLED is set at launch, and
+            # the first trace of a process takes seconds to write.
+            add_test(NAME ludus_editor_graphics_capture COMMAND ludus_editor_tests "[.graphics-capture]")
+            set_tests_properties(ludus_editor_graphics_capture PROPERTIES LABELS "editor;macos;gpu"
+                ENVIRONMENT "${editor_test_environment};MTL_CAPTURE_ENABLED=1" TIMEOUT 180 RESOURCE_LOCK ludus_editor)
+        endif()
+        add_test(NAME ludus_editor_reference_measurements COMMAND ludus_editor_tests --order decl
+            "${editor_measurement_filter}" --durations yes)
+        set_tests_properties(ludus_editor_reference_measurements PROPERTIES LABELS "unit;editor"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT 600 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_reference_emissive_patches COMMAND ludus_editor_tests
             "[reference-compute][emissive-patches]" --durations yes)
         add_test(NAME ludus_editor_reference_oracle_parity COMMAND ludus_editor_tests

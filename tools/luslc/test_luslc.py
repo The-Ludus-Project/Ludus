@@ -11,7 +11,7 @@ import unittest
 LUSLC = None
 REPOSITORY = None
 # Paths one luslc call accepts: shader_compiler::MAX_SOURCE_FILES, the snapshot file limit.
-MAX_FORMAT_FILES = 64
+MAX_FORMAT_FILES = 256
 
 
 def run(*arguments, root):

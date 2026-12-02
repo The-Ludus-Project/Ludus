@@ -180,3 +180,58 @@ SceneQuery LoadPrimaryHitSurface(RWStructuredBuffer<uint4> hits,
     outHit.IsFrontFace = record.IsFrontFace;
     return SceneQuery::Surface;
 }
+
+/// The surface a shading pass estimates lighting at: the recorded primary hit, after any smooth-glass chain.
+struct PrimaryShadingPoint
+{
+    SurfaceHit Hit;            ///< The first surface the chain reached that the standard BSDF shades.
+    MaterialSample Material;   ///< EvaluateMaterial at Hit; IsValid.
+    float3 ShadingNormalWorld; ///< Material.ShadingNormalWorld normalized.
+    float3 ViewDirectionWorld; ///< Unit direction from Hit back along the ray that reached it.
+    float3 Throughput;         ///< Smooth-glass chain weight from the camera to Hit.
+};
+
+/// Rebuild the surface this pixel's primary pass recorded in hits (LoadPrimaryHitSurface), follow smooth glass to
+/// the first surface the standard BSDF can shade (FollowSpecularChain from specularChainDimensionFirst, up to
+/// SCENE_SPECULAR_CHAIN_EVENTS surface queries, so every pass that passes the same dimension draws the same chain)
+/// and evaluate its material. Returns true with outRadiance set to the emission seen at that surface, weighted by
+/// the chain. Returns false when the pixel needs no estimate: a primary miss, or a chain that leaves the scene
+/// (outRadiance is the environment, weighted by the chain), or a failure (inoutQueries.HasFailed is set and
+/// outRadiance is 0; an invalid material latches LUDUS_SCENE_FAILURE_SCENE_DATA).
+bool TryLoadPrimaryShadingPoint(RWStructuredBuffer<uint4> hits,
+                                SceneContext scene,
+                                RayLaunch launch,
+                                uint specularChainDimensionFirst,
+                                inout RayQueryContext inoutQueries,
+                                out PrimaryShadingPoint outPoint,
+                                out float3 outRadiance)
+{
+    outPoint = (PrimaryShadingPoint)0;
+    outRadiance = float3(0);
+    const SceneQuery recordStatus = LoadPrimaryHitSurface(hits, scene, launch, inoutQueries, outPoint.Hit);
+    if (recordStatus == SceneQuery::Failure)
+        return false;
+    if (recordStatus == SceneQuery::Miss)
+    {
+        // The primary pass traced this exact ray: same launch, camera and stored jitter.
+        outRadiance = EvaluateEnvironment(scene, outPoint.Hit.IncomingRay.DirectionWorld);
+        return false;
+    }
+    SpecularChain chain = FollowSpecularChain(scene, launch, inoutQueries, outPoint.Hit, specularChainDimensionFirst);
+    outRadiance = chain.Radiance;
+    if (chain.IsSurface == false)
+        return false;
+    outPoint.Hit = chain.Hit;
+    outPoint.Throughput = chain.Throughput;
+    outPoint.ViewDirectionWorld = chain.ViewDirectionWorld;
+    outPoint.Material = EvaluateMaterial(scene, outPoint.Hit);
+    float normalLengthSquared = dot(outPoint.Material.ShadingNormalWorld, outPoint.Material.ShadingNormalWorld);
+    if (outPoint.Material.IsValid == false || normalLengthSquared <= 0)
+    {
+        FailSceneQuery(inoutQueries, LUDUS_SCENE_FAILURE_SCENE_DATA);
+        return false;
+    }
+    outPoint.ShadingNormalWorld = outPoint.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
+    outRadiance += outPoint.Throughput * EvaluateEmission(scene, outPoint.Hit, outPoint.ViewDirectionWorld);
+    return true;
+}

@@ -2001,9 +2001,11 @@ class SliceSamplingLuminaireTemplateTests(unittest.TestCase):
         shade = shaders.joinpath('shade.slang').read_text()
         sampling = shaders.joinpath('slice_sampling.slang').read_text()
         luminaire = shaders.joinpath('luminaire.slang').read_text()
-        for call in ('EvaluateMaterial', 'EvaluateEmission', 'EvaluateStandardBsdf', 'TestVisibility',
-                     'TraceAndStorePrimaryHit', 'LoadPrimaryHitSurface', 'GetLuminaireCount', 'GetLuminaireInfo'):
+        # TryLoadPrimaryShadingPoint (primary_hit_record.slang) evaluates the recorded surface's material and emission.
+        for call in ('EvaluateStandardBsdf', 'TestVisibility', 'TraceAndStorePrimaryHit', 'TryLoadPrimaryShadingPoint',
+                     'GetLuminaireCount', 'GetLuminaireInfo'):
             self.assertIn(call, shade)
+        self.assertNotIn('struct ShadingPoint', shade)
         for constant in ('LUMINAIRE_CENTER_WORLD', 'LUMINAIRE_NORMAL_WORLD', 'LUMINAIRE_RADIANCE_SCALE'):
             self.assertNotIn(constant, luminaire + sampling + shade)
         # The slice transport's quantile is FoundationMath's, staged with the wrapper, not a package copy.

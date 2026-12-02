@@ -1,8 +1,8 @@
 # Physics rigid module
 
-`Ludus::PhysicsRigid` (`modules/physics/rigid/`) holds the first four slices
+`Ludus::PhysicsRigid` (`modules/physics/rigid/`) holds the first six slices
 of physics gate P2 in the [physics systems architecture](physics-systems.md#delivery-gates),
-tracked as P2.1 to P2.4. A rigid world owns exactly one
+tracked as P2.1 to P2.6. A rigid world owns exactly one
 [collision world](physics-collision.md#geometry-store-and-collision-world) and
 adds static, kinematic and dynamic bodies to it. Bodies have mass frames, a
 fixed tick with substeps, ordered force, impulse and kinematic-target commands,
@@ -11,7 +11,9 @@ bodies' [contacts](#contacts), matches them to the previous tick's, and
 [solves](#contact-solver) them with a warm-started soft-constraint solver with
 friction and restitution: bodies rest, stack, slide and bounce. Opted-in fast
 bodies are [swept](#continuous-collision) against static geometry, including
-their rotation, so they cannot pass through thin walls. Sleeping is a later
+their rotation, so they cannot pass through thin walls. Same-build
+[checkpoints](#checkpoints-and-replay) restore a world exactly, so a run can be
+continued, replayed and reduced from any captured tick. Sleeping is a later
 slice.
 
 The module depends on FoundationBase, FoundationContainers, FoundationIdentity,
@@ -32,6 +34,7 @@ Public headers:
 | `<ludus/physics/rigid/continuous.h>` | `ContinuousRoute`, `SweepOutcome`, `ContinuousSettings`, `SweepState`, `SweepExportResult` and `ContinuousDiagnostics`; `ContinuousMode` is in `body.h` |
 | `<ludus/physics/rigid/solver.h>` | `ContactResponse`, `SurfaceMaterial`, `ContactSolverSettings`, `SolverDiagnostics` and the solver limits |
 | `<ludus/physics/rigid/rigid_world.h>` | `RigidWorldSettings`, `WorldPhase`, `StepResult`, diagnostics and `RigidWorld` |
+| `<ludus/physics/rigid/checkpoint.h>` | `RigidWorldCheckpoint` and `RIGID_SOLVER_REVISION` |
 
 The Doxygen comments beside each declaration are the API contract. This page
 explains the model, its limits and how to use it.
@@ -637,8 +640,9 @@ that apply without contacts behave as follows:
 | Nonfinite state or a COM outside the coordinate envelope after advancement begins | `Faulted`: state may be partially advanced, no tick or results are published, and every later mutation, command and step is rejected with `Faulted`. Velocities are checked after each substep's solve, before a nonfinite impulse reaches a pose |
 
 A faulted world still answers `TryGetBodyState`, `TryExportBodyStates` and
-`GetDiagnostics`, which reports the `FaultReason` and the first faulted body;
-destroy it and rebuild from a last complete checkpoint. The architecture's
+`GetDiagnostics`, which reports the `FaultReason` and the first faulted body.
+Restore a [checkpoint](#checkpoints-and-replay) captured before the fault, which
+returns the world to `Idle` at the captured tick, or destroy and rebuild it. The architecture's
 capacity row says that commands already committed for the tick stay applied.
 This world detects and counts rows and islands
 [before it commits](#detection-before-anything-changes), so at exhaustion
@@ -650,10 +654,152 @@ collider attachments, pending commands, results, two generations of contact
 pairs, patches and points, the candidate scratch, the solver's body, manifold,
 point and island tables, the material tables, and each continuous body's substep
 motion, sweep record and candidate scratch. Body creation, command
-admission, `Step` with its contact detection, export and teleport never
-allocate; the allocation tests
+admission, `Step` with its contact detection, export, teleport, checkpoint
+capture and restore, and the state hash never allocate; the allocation tests
 replace the global allocator to fail every initialization allocation in turn and
 to prove that an active tick performs none.
+
+## Checkpoints and replay
+
+A `RigidWorldCheckpoint` captures everything a later tick reads, so that a
+restored world continues exactly as the original did. This is the
+[exact same-build continuation](physics-systems.md#performance-debugging-and-acceptance)
+of the architecture, not a save file: a checkpoint holds this process's handles
+and this build's record layouts.
+
+```cpp
+RigidWorldCheckpoint checkpoint;
+if (checkpoint.TryReserve(world) != Status::Success) { /* allocation failed */ }
+// Between ticks: no allocation.
+checkpoint.TryCapture(world);
+// ... step on, or fault ...
+checkpoint.TryRestore(world); // the world is Idle at checkpoint.GetTick()
+```
+
+`TryReserve` allocates for the world's capacities and is the only call that
+allocates. A capture holds:
+
+- the bodies with their mass frames, integration state, kinematic targets and
+  teleport history, and their collider attachments;
+- the collision world's colliders, hierarchy and free lists, through a
+  [`collision::CollisionWorldCheckpoint`](physics-collision.md#checkpoints);
+- the pending commands, the last results and the pending-command high-water
+  mark;
+- the published contacts with their cached normal and friction impulses, the
+  contact settings revision and the contact tick;
+- the surface materials and pair overrides;
+- the continuous bodies' last sweeps;
+- the contact, solver and continuous diagnostics, the epoch and the next tick.
+
+Solver scratch (rows, islands and manifolds) is rebuilt every tick from the
+published contacts, and is not captured. A capture is permitted while the world
+is `Idle`. A restore is permitted while it is `Idle` or `Faulted`, so a faulted
+world can return to its last complete checkpoint. Both refuse with
+`InvalidPhase` while a collision read view is active, and restore only into the
+world the checkpoint was reserved for. The checkpoint keeps a lease on every
+captured collider's shape, so a shape released after the capture stays alive
+until the checkpoint lets it go. Restoring advances the epoch past both the
+current and the captured one, so a read view or epoch taken earlier is never
+mistaken for a current one.
+
+### Replay record
+
+`RigidWorld::ComputeStateHash` hashes the named fields every later tick reads:
+the next tick, each live body's slot, generation, motion, center-of-mass state,
+velocities, poses and target state, the pending commands, the published
+contacts with their cached impulses, and the materials. Floating-point values
+enter by their bits; handles enter as slots and generations, never as the
+process-local owner token, so two worlds built and driven the same way hash
+alike. A same-build replay records the world settings,
+`RIGID_SOLVER_REVISION`, the ordered commands of every tick, and the tick
+hashes. Results are comparable only at the same solver revision, which
+advances whenever a change can alter a tick for the same inputs.
+
+`ludus_physics_rigid_tests` checks, on one scene with a stack, a pushed slab,
+a bouncing ball, a kinematic platform and a continuous bullet:
+
+- Continuation from a checkpoint reproduces every tick hash of the
+  uninterrupted run, and so does a faulted world restored from its last
+  checkpoint.
+- A known divergence, one changed impulse after the checkpoint, is located at
+  its tick, with the implicated body's velocity mismatch. Delta debugging
+  (Zeller and Hildebrandt) then reduces the 125-command suffix to the two
+  commands that still reproduce the same tick and mismatch, in 84 replays.
+  Keeping a prerequisite group up front (Lee et al.), every command on the
+  implicated body up to the divergent tick, gives the same two commands in two
+  replays. A wrong group, the slab's pushes, fails the oracle. Print the reduced
+  ordered commands with:
+
+  ```bash
+  out/build/macos-clang-debug/modules/physics/rigid/ludus_physics_rigid_tests "[reduction]" -s
+  ```
+
+- Generated command sequences (Klein, Flatt and Findler) over two bodies and a
+  four-command queue, from seeds 2031, 7 and 1193, match an independent model
+  of open ticks, admitted keys and queue length. They reach duplicate, past-tick
+  and full-queue rejections and a recovery, and a checkpoint taken with admitted
+  work pending reproduces the result keys and hashes of the rest of the
+  sequence.
+
+### Checkpoint spacing and retention
+
+The spacing trial records a 240-tick run with a checkpoint every 20 ticks and
+locates a divergence injected at tick 225. Each replay start verifies the
+restored state hash against the capture before replaying. Measured on macOS
+arm64 in a debug build:
+
+| Start | Replay ticks to tick 225 | Replay ticks to tick 130 |
+| --- | --- | --- |
+| Initial state | 240 (629 ms) | 130 |
+| Even spacing, 4 checkpoints at ticks 0, 60, 120, 180 | 60 (178 ms) | 10 |
+| Recent-dense, 4 checkpoints at ticks 0, 160, 200, 220 | 20 | 130 |
+| Even spacing with the nearest checkpoint missing | 120 | |
+
+One capture of this scene holds 13,156 bytes, takes about 78 us and restores
+in about 29 us. Every start finds the same first divergent tick. A missing
+checkpoint falls back to the earlier complete one at a longer distance. Dense
+recent checkpoints (Boothe) shorten recent requests but make a request just
+older than the dense part replay from the initial state. Even spacing (Netzer
+and Weaver) stays the policy until a debugging workload shows a repeatable
+benefit for recent requests within its older-request budget.
+
+### Capacity and diagnostics inventory
+
+Every table is reserved at initialization, and exhausting one fails before
+any state changes:
+
+| Table | Reserved by | When it is full |
+| --- | --- | --- |
+| Body slots | `MaxBodies` | `TryCreateBody` returns `CapacityExceeded` and creates nothing |
+| Collider attachments | `MaxColliders` | `TryCreateBody` returns `CapacityExceeded` and creates nothing |
+| Pending commands and results | `MaxPendingCommands` | The command is refused with `CapacityExceeded`; admitted commands stay pending |
+| Contact pairs, points (and patches) | `MaxContactPairs`, `MaxContactPoints` | `Step` returns `CapacityExceeded` with `ContactTable::Pairs` or `Points` and the required count; nothing changes |
+| Solver rows and islands | `MaxSolverRows`, `MaxIslands` | `Step` returns `CapacityExceeded` with `ContactTable::Rows` or `Islands` and the required count; nothing changes |
+| Contact and sweep candidate scratch | `MaxColliders` | Cannot overflow: it holds one handle per collider slot |
+| Surface materials and pair overrides | `MaxSurfaceMaterials`, `MaxMaterialPairOverrides` | `TrySetSurfaceMaterial` or `TrySetMaterialPairOverride` returns `CapacityExceeded` |
+| Continuous bodies, their motion and sweeps | `MaxContinuousBodies` | `TryCreateBody` returns `CapacityExceeded` for one more continuous body |
+| Checkpoint storage | `TryReserve` | Reserved for the world's capacities; capture and restore cannot run out |
+
+Events do not exist yet; their overflow arrives with them. A preflight refusal
+(an uninitialized world or an active read view) and a capacity exhaustion after
+detection both leave the tick, poses, velocities, published contacts and
+pending commands as they were. The same-tick test checks both on one world,
+then removes the load and checks that the tick's kinematic target lands once,
+its force acts once, and nothing is applied again on the following tick. A
+structural change made before the step, creating a body, stays applied
+throughout: this world [detects before it commits](#detection-before-anything-changes),
+so nothing of the tick was committed.
+
+High-water marks: `RigidWorldDiagnostics::PendingCommandHighWater`,
+`ContactDiagnostics::PairHighWater` and `PointHighWater`, and
+`SolverDiagnostics::RowHighWater` and `IslandHighWater`, which include ticks
+that failed. Incomplete output is explicit: `StepResult::ExhaustedTable` and
+`RequiredCount`, `IsComplete` on every export, and `SweepOutcome::BudgetStop`
+for a continuous body stopped by its pass budget. Faults name a `FaultReason`
+and the first faulted body. A dense pile of 40 overlapping cubes on a floor
+reports 1,402 candidates, 701 tested pairs and 2,801 points in one detection,
+within the admitted pair and point limits; with 16 pairs admitted it fails with
+`ContactTable::Pairs`, the required count and an unchanged state hash.
 
 ## Precision and units
 
@@ -835,7 +981,8 @@ large mass ratios need more substeps or iterations than the defaults (see the
 stress measurements). Contact candidates use poses widened by the contact
 offset, not velocities; fast bodies opt in to continuous collision. A sweep
 stops a body before the obstacle but leaves the rest of the tick's motion
-unused. Static bodies do not wake anything,
+unused. Checkpoints restore only into the world they were reserved for, in the
+same build and process. Static bodies do not wake anything,
 because nothing sleeps yet. The
 first-order splitting of velocity and orientation updates bounds how well the
 direction of angular momentum is kept; the scene above records it.
@@ -879,6 +1026,28 @@ direction of angular momentum is kept; the scene above records it.
   Christophe Hery, Andrew Kensler, Max Liani and Ryusuke Villemin,
   [Building an Orthonormal Basis, Revisited](https://jcgt.org/published/0006/01/01/),
   *Journal of Computer Graphics Techniques* 6(1), 2017.
+- Simplifying a failing input under a repeatable check: Andreas Zeller and
+  Ralf Hildebrandt,
+  [Simplifying and Isolating Failure-Inducing Input](https://www.cs.purdue.edu/homes/xyzhang/fall07/Papers/delta-debugging.pdf),
+  *IEEE Transactions on Software Engineering* 28(2), 2002, pages 183-200.
+  Ludus reduces a command suffix replayed from one checkpoint.
+- Keeping known prerequisites during reduction: Kyu Hyung Lee, Yunhui Zheng,
+  Nick Sumner and Xiangyu Zhang,
+  [Toward Generating Reducible Replay Logs](https://kyuhlee.github.io/publications/pldi11.pdf),
+  PLDI 2011, pages 246-257, sections 6-7.
+- Checkpoint spacing against reconstruction time: Robert H. B. Netzer and
+  Mark H. Weaver, *Optimal Tracing and Incremental Reexecution for Debugging
+  Long-Running Programs*, PLDI 1994, pages 313-325, section 3; and recent-dense
+  retention: Bob Boothe, *Efficient Algorithms for Bidirectional Debugging*,
+  PLDI 2000, pages 299-310, section 5.1.
+- Generated stateful command sequences: Casey Klein, Matthew Flatt and Robert
+  Bruce Findler,
+  [Random Testing for Higher-Order, Stateful Programs](https://users.cs.northwestern.edu/~robby/publications/papers/oopsla2010-kff.pdf),
+  OOPSLA 2010, sections 1-2.
+- The two capacity failure contracts as routine contracts: George Fairbanks,
+  [Better Code Reviews With Design by Contract](https://www.georgefairbanks.com/ieee-software-v36-n6-nov-2019-better-code-reviews-with-design-by-contract),
+  *IEEE Software* 36(6), 2019; Bertrand Meyer, *Applying Design by Contract*,
+  *IEEE Computer* 25(10), 1992.
 - The implicit gyroscopic Newton solve: Erin Catto,
   [Numerical Methods](https://box2d.org/files/ErinCatto_NumericalMethods_GDC2015.pdf),
   Game Developers Conference 2015.

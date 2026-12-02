@@ -42,6 +42,9 @@ report.browser = browser.version();
 const base = `http://127.0.0.1:${server.address().port}`;
 const canvas = page => page.locator('.ludus-gpu-viewport').last();
 const frames = page => canvas(page).getAttribute('data-frames').then(Number);
+// The World tab follows Project Settings. At 1440 pixels the Project Explorer opens 19% of the window wide, so the tab
+// starts near x 452 (x 446 hit Project Settings); its middle stays inside it named World or gpu.world.json.
+const WORLD_TAB = {x: 490, y: 195};
 async function click(page, x, y) {
   // Qt/Wasm processes hover and button events on separate event-loop turns.
   await page.mouse.move(x, y);
@@ -63,7 +66,7 @@ async function open(page, query = '', {beforeNewWorld, shouldCreateWorld = true}
   await beforeNewWorld?.();
   if (!shouldCreateWorld) return;
   // Fixed desktop acceptance geometry. Qt controls are canvas-drawn, without DOM locators.
-  await click(page, 446, 195); // World tab.
+  await click(page, WORLD_TAB.x, WORLD_TAB.y);
   await click(page, 784, 297); // New World.
   await click(page, 680, 666); // Save dialog filename.
   await page.keyboard.type('gpu.world.json');
@@ -249,7 +252,7 @@ try {
   const hidden = await frames(page);
   await page.waitForTimeout(250);
   assert.equal(await frames(page), hidden, 'Hidden viewports must stop repeated GPU submissions');
-  await click(page, 446, 195); // World tab.
+  await click(page, WORLD_TAB.x, WORLD_TAB.y);
   await rendered(page, hidden);
   const beforeResize = await frames(page);
   await page.setViewportSize({width: 1200, height: 900});

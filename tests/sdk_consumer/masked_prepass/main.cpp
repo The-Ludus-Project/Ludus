@@ -151,6 +151,7 @@ bool CaptureExposure(rhi::DeviceHandle device,
     {
         .Destination = {directory.data(), directory.size()},
         .DeadlineMilliseconds = CAPTURE_DEADLINE_MILLISECONDS,
+        .Target = {},
     };
     rhi::GraphicsCaptureIdentity identity;
     if (rhi::RequestGraphicsCapture(device, request, identity) != rhi::GraphicsCaptureError::None)

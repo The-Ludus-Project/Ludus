@@ -76,7 +76,7 @@ float3 ShadeLineSampling(SceneContext scene, RayLaunch launch, inout RayQueryCon
     if (TryLoadShadingPoint(scene, launch, queries, shadingPoint, isMiss) == false)
         return isMiss == true ? shadingPoint.Radiance : float3(0);
     float3 radiance = EvaluateEmission(scene, shadingPoint.Hit, shadingPoint.ViewDirectionWorld);
-    LineProposal proposal;
+    EmitterLineProposal proposal;
     if (ProposeLineU(scene,
                      launch,
                      shadingPoint.Hit,
@@ -104,7 +104,7 @@ float3 ShadeVisibleFraction(SceneContext scene, RayLaunch launch, inout RayQuery
     bool isMiss;
     if (TryLoadShadingPoint(scene, launch, queries, shadingPoint, isMiss) == false)
         return float3(0);
-    LineProposal proposal;
+    EmitterLineProposal proposal;
     ProposeLineU(scene,
                  launch,
                  shadingPoint.Hit,

@@ -6,7 +6,8 @@
 // tests/polygonal_light_sampling_estimators.slang runs this file against it.
 // The graph wrapper includes FoundationMath's projected_solid_angle.slang, linearly_transformed_cosine.slang and
 // shading_normal.slang and the renderer's ltc_table.slang before this source, because the technique declares
-// scene_interface.polygonal_light_sampling; EvaluateStandardBsdf comes from scene_shader.slang.
+// scene_interface.polygonal_light_sampling; EvaluateStandardBsdf and FoundationMath's TryIntersectRayTriangle come
+// from scene_shader.slang.
 //
 // Thanks to Christoph Peters, "BRDF Importance Sampling for Polygonal Lights", ACM Transactions on Graphics 40(4),
 // Article 140, 2021, https://doi.org/10.1145/3450626.3459672. Implemented from the paper's text; only FoundationMath's
@@ -209,41 +210,6 @@ struct PolygonalLightSample
     float2 Barycentric;
 };
 
-/// Map a direction from originWorld to the point where it meets the triangle. Returns false, with zero outputs, for a
-/// direction parallel to the plane, a plane behind the origin or a point outside the triangle in FP32: such a sample
-/// contributes zero.
-bool TryIntersectTrianglePlane(float3 originWorld,
-                               float3 directionWorld,
-                               float3 position0World,
-                               float3 position1World,
-                               float3 position2World,
-                               out float outDistanceWorld,
-                               out float2 outBarycentric)
-{
-    outDistanceWorld = 0;
-    outBarycentric = float2(0);
-    float3 edge1World = position1World - position0World;
-    float3 edge2World = position2World - position0World;
-    float3 normalWorld = cross(edge1World, edge2World);
-    float normalLengthSquared = dot(normalWorld, normalWorld);
-    float denominator = dot(normalWorld, directionWorld);
-    if ((normalLengthSquared > 0) == false || (denominator > 0 || denominator < 0) == false)
-        return false;
-    float distanceWorld = dot(normalWorld, position0World - originWorld) / denominator;
-    if (IsFiniteBits(distanceWorld) == false || (distanceWorld > 0) == false)
-        return false;
-    float3 offsetWorld = originWorld + directionWorld * distanceWorld - position0World;
-    float2 barycentric =
-        float2(dot(normalWorld, cross(offsetWorld, edge2World)), dot(normalWorld, cross(edge1World, offsetWorld))) /
-        normalLengthSquared;
-    if (IsFiniteBits(barycentric.x) == false || IsFiniteBits(barycentric.y) == false || any(barycentric < 0) == true ||
-        barycentric.x + barycentric.y > 1)
-        return false;
-    outDistanceWorld = distanceWorld;
-    outBarycentric = barycentric;
-    return true;
-}
-
 /// Draw one sample of technique from two uniform random numbers. Returns false, an ordinary zero contribution, when
 /// the technique is disabled (an empty LTC-space clip, section 4.1) or cannot sample, when its density at the
 /// normalized direction is not positive, when the direction lies below the shading horizon (an LTC sample may,
@@ -276,13 +242,13 @@ bool TryIntersectTrianglePlane(float3 originWorld,
         return false;
     float distanceWorld;
     float2 barycentric;
-    if (TryIntersectTrianglePlane(receiver.PositionWorld,
-                                  directionWorld,
-                                  light.Position0World,
-                                  light.Position1World,
-                                  light.Position2World,
-                                  distanceWorld,
-                                  barycentric) == false)
+    if (TryIntersectRayTriangle(receiver.PositionWorld,
+                                directionWorld,
+                                light.Position0World,
+                                light.Position1World,
+                                light.Position2World,
+                                distanceWorld,
+                                barycentric) == false)
         return false;
     outSample.DirectionWorld = directionWorld;
     outSample.Densities = densities;

@@ -42,6 +42,7 @@ constexpr int RESTART_REQUIRED_EXIT = 3;
 constexpr int EXPECTED_ARGUMENT_COUNT = 2;
 constexpr int CAPTURE_ARGUMENT_COUNT = 3;
 constexpr std::string_view TEXTURE_NAME = "Fixture/OffscreenColor";
+constexpr std::string_view TARGET_NAME = "metal_capture fixture";
 constexpr std::string_view VIEW_SCOPE = "Fixture/View";
 constexpr std::string_view PASS_SCOPE = "Fixture/OffscreenPass";
 
@@ -235,11 +236,19 @@ private:
 [[nodiscard]] bool
 CaptureFrame(Fixture& inoutFixture, BorrowedView<const char> destination, bool isRasterFrame) noexcept
 {
-    const rhi::GraphicsCaptureRequest request =
+    rhi::GraphicsCaptureRequest request =
     {
         .Destination = destination,
         .DeadlineMilliseconds = CAPTURE_DEADLINE_MILLISECONDS,
+        .Target = {},
     };
+    // A standalone application names itself, so its manifest identifies the producer (G4).
+    request.Target.Role = rhi::GraphicsCaptureTargetRole::Standalone;
+    static_assert(TARGET_NAME.size() < rhi::GRAPHICS_CAPTURE_TARGET_TEXT_BYTES);
+    for (usize i = 0; i < TARGET_NAME.size(); ++i)
+    {
+        request.Target.Name[i] = TARGET_NAME[i];
+    }
     rhi::GraphicsCaptureIdentity identity;
     const rhi::GraphicsCaptureError requested =
         rhi::RequestGraphicsCapture(inoutFixture.GetDevice(), request, identity);

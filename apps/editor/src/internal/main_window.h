@@ -385,6 +385,7 @@ private:
     bool mHasShownRayPaths = false;
     ProfilingPanel* mProfilingPanel;
     QAction* mRecordProfileAction;
+    QAction* mCaptureFrameAction;
     QToolBar* mStandardToolbar;
     QToolBar* mRenderGraphToolbar;
     /// The Live Play session's Pause, Step, Resume, Fast-forward and Reload Code; shown only while a session runs.

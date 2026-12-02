@@ -12,7 +12,7 @@ import time
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 # The worker's request limits (MAX_SOURCE_FILES and MAX_SOURCE_BYTES in
 # ludus/tooling/shader_compiler/compiler.hpp); one file is reserved for the generated defines root.
-MAX_SOURCE_FILES = 64
+MAX_SOURCE_FILES = 256
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
 DEFINES_ROOT = '__ludus_defines.slang'
 INCLUDE_PATTERN = re.compile(r'^(\s*#\s*include\s+")([^"\n]+)"', re.M)
@@ -24,6 +24,8 @@ SHADER_INCLUDE_SUFFIXES = ('.slang', '.h', '.inc')
 PIPE_PREFIX = '\\\\.\\pipe\\'
 # ERROR_PIPE_BUSY: every listening instance is serving, as a full Unix listen backlog would be.
 PIPE_BUSY = 231
+# Status::InvalidRequest: the worker read no valid request, so it could not echo the identity.
+STATUS_INVALID_REQUEST = 2
 
 
 class PipeStream:
@@ -90,6 +92,7 @@ def compile_stage(endpoint, args, lock, artifact, reflection, depfile):
             if path.is_symlink():
                 raise RuntimeError('Native shader snapshot cannot contain symlinks')
             files[path.relative_to(root).as_posix()] = path.read_text(encoding='utf-8')
+    require_request_bounds(files)
     request = {'version': 1, 'identity': 1, 'source': Path(args.source).name, 'entry': args.name,
                'stage': {'vertex': 0, 'fragment': 1, 'compute': 2}[args.graph_stage],
                'target': {'spirv': 0, 'glsl': 0, 'wgsl': 1, 'metal': 2, 'dxil': 4}[args.graph_target], 'files': files}
@@ -118,6 +121,19 @@ def compile_stage(endpoint, args, lock, artifact, reflection, depfile):
     depfile.write_text('artifact: ' + ' '.join(escaped) + '\n')
 
 
+def require_request_bounds(files):
+    """Name the counts when a stage snapshot exceeds what one worker request accepts.
+
+    The worker cannot echo the identity of a request it cannot read, so checking here keeps
+    the failure a stated limit rather than an unmatched reply.
+    """
+    total = sum(len(text.encode('utf-8')) for text in files.values())
+    if len(files) > MAX_SOURCE_FILES or total > MAX_SOURCE_BYTES:
+        raise RuntimeError(f'Native shader snapshot has {len(files)} files and {total} source bytes; one worker '
+                           f'request accepts at most {MAX_SOURCE_FILES} files and {MAX_SOURCE_BYTES} bytes. '
+                           'Remove includes the program does not use and build again.')
+
+
 def exchange(endpoint, request):
     payload = json.dumps(request).encode('utf-8')
     if len(payload) > MAX_MESSAGE_BYTES:
@@ -128,7 +144,12 @@ def exchange(endpoint, request):
         if size == 0 or size > MAX_MESSAGE_BYTES:
             raise RuntimeError('Native shader worker returned an invalid frame size')
         result = json.loads(receive(stream, size))
-    if result.get('version') != 1 or result.get('identity') != request['identity']:
+    if result.get('version') != 1:
+        raise RuntimeError('Native shader worker protocol mismatch')
+    if result.get('identity') != request['identity']:
+        # A request the worker cannot read comes back unidentified; report the worker's reason.
+        if result.get('identity') == 0 and result.get('status') == STATUS_INVALID_REQUEST and result.get('diagnostics'):
+            raise RuntimeError(result['diagnostics'])
         raise RuntimeError('Native shader worker protocol mismatch')
     return result
 

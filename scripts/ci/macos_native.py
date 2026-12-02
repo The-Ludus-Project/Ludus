@@ -187,14 +187,18 @@ graph="$build/modules/graphics/renderer/ludus-graphs/ludus_renderer_render_tests
 out/shadow-analysis/bin/python tests/sdk_consumer/mesh_shadow/qualify.py out/shadow-worlds "$graph" \
   --editor "$build/apps/editor/ludus_editor_tests" --sdk out/renderer-sdk/mesh-shadow/ludus_sdk_mesh_shadow
 """),
-    Check('game-project-tooling', 'Verify installed macOS game-project tooling', needs=('sdk-install',),
-          run=r"""./scripts/install-sdk macos-clang-development
-out/host-tools/venv/bin/python -m venv out/project-tooling-venv
+    # The game-project, RG1 and release checks run this CLI; installing it on its own keeps a failure in one of
+    # them from reporting a missing CLI in the others.
+    Check('project-tooling-cli', 'Install the ludus project-tooling CLI', needs=('build',),
+          run=r"""out/host-tools/venv/bin/python -m venv out/project-tooling-venv
 out/project-tooling-venv/bin/python -m pip install --no-deps ./scripts/python
+"""),
+    Check('game-project-tooling', 'Verify installed macOS game-project tooling', needs=('sdk-install', 'project-tooling-cli'),
+          run=r"""./scripts/install-sdk macos-clang-development
 PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH" PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_project_setup test_engine_pin test_macos_project_tooling test_creation_engine test_ludus_tools test_ludus_project_ops test_ludus_cli test_render_graph test_render_graph_build test_render_graph_execution test_render_graph_authoring test_render_graph_buffers -v
 out/host-tools/venv/bin/python tests/sdk_consumer/verify_macos_project_tooling.py --sdk "$PWD/out/install/macos-clang-development" --tools "$PWD" --cli "$PWD/out/project-tooling-venv/bin/ludus"
 """),
-    Check('rg1-packages', 'Qualify installed RG1 Metal and WGSL packages', needs=('sdk-install',),
+    Check('rg1-packages', 'Qualify installed RG1 Metal and WGSL packages', needs=('sdk-install', 'project-tooling-cli'),
           run=r"""out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_graph_build.py \
   --cli "$PWD/out/project-tooling-venv/bin/ludus" --sdk "$PWD/out/install/macos-clang-development" \
   --slang "$PWD/out/shader-tools/slang/bin/slangc" --cxx "$PWD/out/host-tools/bin/clang++" \
@@ -209,7 +213,7 @@ out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_graph_execution.
     Check('render-graph-fixtures', 'Compile render-graph ray, compute and build fixtures with the installed helper', needs=('sdk-install',), env={'LUDUS_RG1_SLANG': '$GITHUB_WORKSPACE/out/shader-tools/slang/bin/slangc', 'LUDUS_RG1_CROSS': '$GITHUB_WORKSPACE/out/shader-tools/spirv-cross/bin/spirv-cross', 'LUDUS_RG1_HELPER': '$GITHUB_WORKSPACE/out/install/macos-clang-development/lib/cmake/Ludus/shaders'},
           run=r"""PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_render_graph_ray test_render_graph_compute test_render_graph_build -v
 """),
-    Check('release-packages', 'Verify signed macOS game release packages', needs=('sdk-install',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=30,
+    Check('release-packages', 'Verify signed macOS game release packages', needs=('sdk-install', 'project-tooling-cli'), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=30,
           run=r"""./init.sh --cli --preset macos-clang-release --preset-only --locked --no-system-install
 out/host-tools/venv/bin/cmake --preset macos-clang-release -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc"
 ./scripts/install-sdk macos-clang-release

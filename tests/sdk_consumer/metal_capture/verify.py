@@ -83,7 +83,11 @@ def check_capture(destination, manifest_path, expected_text):
     require(manifest.get("format") == "ludus-graphics-capture", f"{manifest_path.name}: unexpected format")
     require(manifest.get("version") in (2, 3), f"{manifest_path.name}: expected manifest version 2 or 3")
     if manifest["version"] == 3:
-        require(manifest.get("targetRole") == "Standalone", "Expected the standalone producer role")
+        # G4: the fixture names itself as a standalone producer.
+        require(
+            manifest.get("targetRole") == "Standalone" and manifest.get("targetName") == "metal_capture fixture",
+            f"{manifest_path.name}: the manifest does not name the standalone fixture as its target",
+        )
     require(manifest.get("backend") == "Metal", f"{manifest_path.name}: backend is not Metal")
     require(manifest.get("tool") == "Metal", f"{manifest_path.name}: tool is not Metal")
     require(str(manifest.get("toolVersion", "")).startswith("Metal "), f"{manifest_path.name}: no tool version")
