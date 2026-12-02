@@ -32,6 +32,8 @@ struct CloudLayerUniform final
     foundation::math::Vector4 TestSplit{};
     /// Per region: source radiance in xyz and extinction (density applied) per metre in w.
     foundation::StaticArray<foundation::math::Vector4, CloudLayerTestField::REGION_COUNT> TestRegions{};
+    /// CloudLayerWeather: coverage threshold, type and the map's offset in lattice cells, reduced modulo the period.
+    foundation::math::Vector4 Weather{};
 };
 
 /// Validate an Atmosphere's cloud layer (CloudLayerDescription) and pack it for one camera. A disabled layer, an

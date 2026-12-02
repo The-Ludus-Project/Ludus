@@ -236,7 +236,8 @@ lighting work builds on it. The editor workflow is in
   direction toward the Sun, the Atmosphere's forward convention. Within the
   edge fade of each side, density falls smoothly to zero; the base and top
   are sharp. Sizes are limited to 200 km, where the flat slab is still within
-  about 0.8 km of the ground sphere. The top must stay below the shell. The
+  about 0.8 km of the ground sphere. A weather layer is curved and may reach
+  1000 km ([Weather-driven cloud layer](#weather-driven-cloud-layer)). The top must stay below the shell. The
   renderer rejects invalid fields with `InvalidDescription` and keeps the
   last drawable view.
 - **Transport.** The slab's part of a view ray is clipped to its box and to
@@ -247,7 +248,32 @@ lighting work builds on it. The editor workflow is in
   reaches the point through the clear air, read from the transmittance table
   at the point's spherical altitude and zero in the planet's shadow. It is
   also attenuated by the slab's exact box path toward the Sun, at that step's
-  density.
+  density. The source also scatters the slab's multiply scattered light,
+  isotropically; see the next bullet.
+- **Multiple scattering.** Single scattering alone leaves an optically thick
+  deck nearly black from below, because almost no direct sunlight reaches its
+  base. Each step therefore adds the light the slab has already scattered,
+  from a conservative two-stream solution for an infinite, horizontally
+  homogeneous slab with the step's extinction σ. Arthur Schuster's
+  [*Radiation Through a Foggy Atmosphere*](https://ui.adsabs.harvard.edu/abs/1905ApJ....21....1S)
+  (Astrophysical Journal 21, 1905) introduced the two-stream method; the
+  closure below is Ludus's. Take hemispherically isotropic upward and
+  downward fluxes `F↑`, `F↓`, a backscattered fraction `(1 − g)/2` per
+  scattering and a diffusivity of 2. In optical depth `t` from the top,
+  `dF↓/dt = dF↑/dt = −k (F↓ − F↑)` with `k = 1 − g`. The net flux
+  `N = F↓ − F↑` is constant. The Sun's horizontal flux `F0 = μ0 E` enters the
+  top, where `μ0` is the cosine of the Sun's elevation from the layer's up and
+  `E` the illuminance after the air. A black bottom at `t = τ = σ · thickness`
+  gives `N = F0 / (1 + k τ)`, `F↓ = N (1 + k (τ − t))` and
+  `F↑ = N k (τ − t)`, so the slab transmits `1/(1 + kτ)` and reflects the rest.
+  The mean intensity of both streams is
+  `J = (F↓ + F↑)/(2π) = N (1 + 2k(τ − t))/(2π)`. Subtracting the unscattered
+  beam's share, `E T_sun/(4π)`, where `T_sun` is the step's transmittance
+  toward the Sun, leaves light that has scattered at least once. The step adds
+  `scattering × max(J − E T_sun/(4π), 0)`, so single scattering stays exact in
+  the Sun term and the two are not counted twice. The estimate ignores the
+  slab's sides and the ground's reflection, and treats the collimated Sun as
+  diffuse incidence. It brightens a thick base to roughly `F0 / (2π(1 + kτ))`.
 - **Composition.** With `C` the clear-sky result of the whole ray and
   `(L_air, T_air)` the clear air from the camera to the slab's entry, the
   pixel is `L_air + T_air * L_cloud + T_cloud * (C − L_air)`. The air inside
@@ -275,8 +301,9 @@ lighting work builds on it. The editor workflow is in
   orbital views, forward and ray-traced graphs, and RT1 reference captures
   omit the layer. Ray graphs do not report it as a World feature yet. The
   layer casts no shadows, leaves sky lighting and the specular environment
-  unchanged, and has no skylight or multiple scattering, so optically thick
-  clouds are darker than real ones. These items follow the remaining
+  unchanged, and has no skylight. Its multiply scattered light is the
+  horizontally homogeneous estimate above, so cloud sides and gaps get the
+  light of an infinite deck of the same density. These items follow the remaining
   #1319 controls and [#1708](https://github.com/The-Ludus-Project/Ludus/issues/1708).
 
 The `[cloud-layer]` renderer tests draw the default clustered deferred graph.
@@ -284,8 +311,8 @@ They compare the central pixel's linear RGBA8 export with a binary64
 reference and repeat each probe under day and sunset Suns. The probes look at
 the zenith, obliquely, and toward the slab near the horizon from 30 km and
 60 km outside its footprint. The reference integrates the slab with 4096 view
-steps, exact box paths toward the Sun, and the clear-sky quadrature's air
-transmittance and Earth shadow. It composes the measured clear pixel with the
+steps, exact box paths toward the Sun, the two-stream field above, and the
+clear-sky quadrature's air transmittance and Earth shadow. It composes the measured clear pixel with the
 rule above. The tolerance is one readback code plus 3% of the expected
 radiance. That covers half a code of rounding in each readback, the 32 shader
 steps, table interpolation and the 16-step air segment. A zero-density layer
@@ -368,6 +395,101 @@ air-segment work, which the traversal measurement in #1319 owns. The field
 adds no measurable cost there. The extra split part per step is empty
 except where the ray crosses the plane, and a disabled field takes the
 homogeneous path.
+
+### Weather-driven cloud layer
+
+A World climate's cloud channels drive the controlled layer above
+([#1706](https://github.com/The-Ludus-Project/Ludus/issues/1706), first
+slice). Climate authoring is in
+[Author a World climate](../modules/gameplay/weather.md#author-a-world-climate).
+
+- **From weather to a deck.** Every consumer samples the climate at one point:
+  the World origin, or the domain's centre when the domain does not contain
+  the origin (`GetCloudDeckSamplePosition`). `ResolveCloudDeck`
+  (`ludus/gameplay/weather/cloud_deck.h`) turns the sample into a deck. The
+  climate's temperature and humidity describe the air at the World origin.
+  The base lies at the lifting condensation level, 125 m per kelvin of
+  dew-point depression above the origin, with the Magnus dew point. It is
+  clamped to [0, 8 km], so saturated air puts the base at the origin's height.
+  Thickness grows linearly with cloud type, from 800 m for stratiform to 2400 m
+  for cumuliform. Coverage, type and the density multiplier pass through. The
+  base is measured above the Atmosphere anchor's tangent plane, so a World whose
+  Atmosphere anchor is sea level 2.75 km below the origin gets its cloud base
+  2.75 km higher. Mark G. Lawrence's
+  [relative humidity and dew point conversion](https://doi.org/10.1175/BAMS-86-2-225)
+  supplies the dew point and the 125 m/K rule.
+- **Layer.** With a climate, the Editor's World extraction replaces the
+  Atmosphere's manual cloud fields. The layer is 1000 km square, the largest
+  admitted for a weather layer (`CloudLayerWeather::MAX_LAYER_SIZE_METRES`),
+  with a 30 km edge fade, centred on the Atmosphere anchor. It uses
+  the default extinction, albedo and phase, with `CloudLayerWeather` enabled.
+  A weather layer follows the planet: its base and top are altitudes
+  `y + (x² + z²)/(2R)` above the anchor's level surface, with `R` the ground
+  radius. A deck 4 km up is visible about 400 km away from a 3 km summit, but a
+  flat slab, limited to 200 km, would end several degrees above the horizon,
+  leaving a band of clear sky under an overcast. The paraboloid stays within
+  5 cm of the sphere 100 km out and about 30 m 500 km out, and the view and Sun paths solve its
+  faces as quadratics in the cancellation-free form, which stays accurate in
+  float32. Where a ray from above dips through the base and out again, the
+  march keeps the first piece. The viewport shows the
+  authored weather at Play's first tick. Play advances the mounted climate on
+  its fixed ticks and resolves the deck again every tick.
+- **Coverage map.** `CloudLayerWeather` multiplies the layer's extinction at
+  a point by a deterministic factor. Its lattice coordinates are the point's
+  layer-frame X and Z divided by the feature size (default 6 km), minus the
+  displacement in cells. Lattice values are Chris Wellons' lowbias32 hash of
+  the wrapped cell and octave, using its top 24 bits. Three octaves of
+  quintic-faded value noise add with frequencies 1, 2, 4 and weights 1, ½,
+  ¼, each periodic every 64 · 2^k cells. A logistic remap with scale 0.092
+  makes the normalized sum `n` close to uniform, `u = 1 / (1 + e^((0.5 − n)/0.092))`,
+  with a CDF error of at most 0.02. The coverage density is
+  `w = clamp((u − (1 − c(1 + e))) / e, 0, 1)` with transition width
+  `e = 0.15`. Zero coverage is omitted at packing and draws the clear sky
+  exactly. Full coverage gives `w = 1` everywhere. The half-density contour
+  encloses about `c` of the area, within `e/2`.
+- **Cloud type.** A column of density `w` reaches the height fraction
+  `H = lerp(1, w, type)` of the slab. Density thins out over 10% of the
+  thickness above it, so the factor is `w · clamp((H − h)/0.1 + 1, 0, 1)`
+  for the height fraction `h`. Stratiform cloud fills the slab wherever it
+  has coverage. Cumuliform cloud keeps thin columns low and lets dense ones
+  reach the top. Full coverage is exactly the homogeneous layer for any type.
+- **Wind.** Play integrates the cloud wind in binary64, projected onto the
+  layer's X and Z axes. Each fixed tick uses the wind of the tick it leaves,
+  so changing or reversing wind moves the map without a jump. The renderer
+  reduces the displacement modulo the map's 64-cell period in binary64
+  before converting it to float32 cells, so long sessions keep full
+  precision. The Editor shows displacement zero.
+- **Transport.** The view march is the homogeneous one with the factor
+  applied to extinction and scattering, including the two-stream field.
+  Sunlight toward each step takes the mean factor of three midpoint samples
+  along the path toward the Sun. It is exact for a field that is constant
+  along that path, such as a stratiform column under a zenith Sun. Each view
+  ray places its samples at one hashed position within its 32 steps instead of
+  their midpoints. The position is lowbias32 of the direction's bits, so a
+  frame is deterministic. On long grazing paths the uniform steps otherwise
+  cut the map into contour bands; the hash turns them into fine grain.
+- **Limits.** One sample of the weather drives the whole layer, so regional
+  weather does not yet vary across the sky. There are no Perlin–Worley shapes
+  or erosion detail, and the layer still casts no shadows. The Editor
+  viewport does not follow the Environment tab's preview time, and the
+  weather and displacement are not saved with Play's state. The shared wind
+  provider ([#1705](https://github.com/The-Ludus-Project/Ludus/issues/1705))
+  will replace the climate's cloud wind as the advection input. The
+  remaining #1706 acceptance owns the WebGPU profile, fallbacks and cost
+  qualification.
+
+The weather tests are `[cloud-layer]` renderer tests and the `[clouds]`
+weather and player tests. A layer with no coverage must match the clear frame
+byte for byte. A layer with full coverage must match the homogeneous layer for
+three cloud types at an arbitrary displacement within one readback code per
+pixel, which covers the hashed sample positions and the curvature. With a
+zenith Sun and a nadir view from above the layer, which keeps the saturated
+solar disk out of the probed pixel, partial stratiform coverage must match a homogeneous layer whose density comes
+from an independent binary64 evaluation of the map, within one readback code. A
+map carried by the wind must match a still map seen from a camera moved the
+opposite way. A whole period of travel must draw the same frame. The player
+tests check the schedule, a wind reversal returning the map to zero and
+whole-tick accumulation.
 
 ### Auroral curtains
 

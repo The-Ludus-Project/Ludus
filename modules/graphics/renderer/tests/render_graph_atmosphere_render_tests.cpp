@@ -3,6 +3,7 @@
 // original, and Atmosphere reflections of a blocked sunset horizon. Split from
 // render_graph_default_render_tests.cpp so neither translation unit is the MSVC ASan build's long pole.
 
+#include "../shaders/renderer_atmosphere_layout.h"
 #include "../src/internal/atmosphere_sky_tables.h"
 #include "../src/internal/raster_mesh_lights.h"
 #include "../src/internal/render_graph_atmosphere.h"
@@ -892,9 +893,9 @@ struct CloudReference final
     bool IsHit = false;
 };
 
-/// Independent binary64 single scattering of the Sun through a homogeneous slab with sharp sides: a dense midpoint
-/// rule along the view ray, the slab's exact path toward the Sun, and the air's transmittance and the Earth's shadow
-/// from the clear-sky quadrature at each point.
+/// Independent binary64 scattering of the Sun through a homogeneous slab with sharp sides: a dense midpoint rule along
+/// the view ray, single scattering over the slab's exact path toward the Sun plus the slab's conservative two-stream
+/// field, and the air's transmittance and the Earth's shadow from the clear-sky quadrature at each point.
 CloudReference IntegrateCloudReference(const renderer::CloudLayerDescription& clouds,
                                        math::Vector3d eyeWorld,
                                        math::Vector3d directionWorld,
@@ -922,6 +923,12 @@ CloudReference IntegrateCloudReference(const renderer::CloudLayerDescription& cl
     const float64 asymmetry = static_cast<float64>(clouds.PhaseAsymmetry);
     const float64 phaseBase = 1 + asymmetry * asymmetry - 2 * asymmetry * math::Dot(directionWorld, sunWorld);
     const float64 phase = (1 - asymmetry * asymmetry) / (4 * math::kPi * phaseBase * std::sqrt(phaseBase));
+    // The conservative two-stream field of the slab
+    // (docs/architecture/world-environment.md#weather-driven-cloud-layer): net flux N = mu0 / (1 + k tau), mean
+    // intensity N (1 + 2 k (tau - t)) / (2 pi), less the unscattered beam's share.
+    const float64 thickness = static_cast<float64>(clouds.ThicknessMetres);
+    const float64 sunCosine = sunWorld.Y;
+    const float64 netFlux = sunCosine / (1 + (1 - asymmetry) * extinction * thickness);
     const float64 step = (far - near) / static_cast<float64>(VIEW_STEPS);
     for (usize sample = 0; sample < VIEW_STEPS; ++sample)
     {
@@ -935,8 +942,16 @@ CloudReference IntegrateCloudReference(const renderer::CloudLayerDescription& cl
         float64 airTransmittance = 0;
         if (ComputeEarthSolarTransmittance(pointKilometres, sunWorld, channel, SOLAR_STEPS, airTransmittance) == true)
         {
-            result.Radiance += std::exp(-extinction * (distance - near)) * scattering * phase * airTransmittance *
-                               std::exp(-extinction * sun.Far) * step;
+            const float64 sunTransmittance = std::exp(-extinction * sun.Far);
+            float64 diffuse = 0;
+            if (sunCosine > 0)
+            {
+                const float64 depthToBottom = extinction * (pointWorld.Y - base);
+                const float64 meanIntensity = netFlux * (1 + 2 * (1 - asymmetry) * depthToBottom) / (2 * math::kPi);
+                diffuse = math::Max(meanIntensity - sunTransmittance / (4 * math::kPi), 0.0);
+            }
+            result.Radiance += std::exp(-extinction * (distance - near)) * scattering *
+                               (phase * sunTransmittance + diffuse) * airTransmittance * step;
         }
     }
     result.Transmittance = std::exp(-extinction * (far - near));
@@ -965,7 +980,7 @@ renderer::CloudLayerDescription MakeCloudLayer(float32 extinctionPerMetre)
 }
 } // namespace
 
-TEST_CASE("Cloud layer composes analytic transmittance and single scattering with the clear sky",
+TEST_CASE("Cloud layer composes analytic transmittance, single scattering and its two-stream field with the clear sky",
           "[render-graph][atmosphere][cloud-layer][gpu][reference-compute]")
 {
     GraphGpuFixture fixture;
@@ -2174,4 +2189,215 @@ TEST_CASE("default deferred sky visibility hides a blocked sunset horizon from A
         }
         CHECK(CountDifferingFrames(lusl, slang) == 0);
     }
+}
+
+namespace
+{
+// Independent binary64 evaluation of CloudLayerWeather's declared coverage map (docs/architecture/
+// world-environment.md#weather-driven-cloud-layer): lowbias32 lattice values, quintic-faded value noise in three
+// octaves, a logistic remap and the coverage threshold. It shares only the layout constants with the shaders.
+float64 HashCloudWeatherReference(int64 x, int64 z, uint32 octave, uint32 period)
+{
+    const uint32 mask = period - 1;
+    constexpr uint32 HASH_X = 0x8da6b343U;
+    constexpr uint32 HASH_Z = 0xd8163841U;
+    constexpr uint32 HASH_OCTAVE = 0xcb1ab31fU;
+    uint32 value =
+        (static_cast<uint32>(x) & mask) * HASH_X ^ (static_cast<uint32>(z) & mask) * HASH_Z ^ octave * HASH_OCTAVE;
+    value ^= value >> 16;
+    value *= 0x7feb352dU;
+    value ^= value >> 15;
+    value *= 0x846ca68bU;
+    value ^= value >> 16;
+    constexpr float64 VALUE_SCALE = 1.0 / 16777216.0;
+    return static_cast<float64>(value >> 8) * VALUE_SCALE;
+}
+
+float64 SampleCloudWeatherOctaveReference(float64 x, float64 z, uint32 octave)
+{
+    const uint32 period = static_cast<uint32>(LUDUS_CLOUD_WEATHER_NOISE_PERIOD) << octave;
+    const float64 floorX = std::floor(x);
+    const float64 floorZ = std::floor(z);
+    const auto fade = [](float64 t) { return t * t * t * (t * (t * 6 - 15) + 10); };
+    const float64 u = fade(x - floorX);
+    const float64 v = fade(z - floorZ);
+    const int64 cellX = static_cast<int64>(floorX);
+    const int64 cellZ = static_cast<int64>(floorZ);
+    const float64 lower = HashCloudWeatherReference(cellX, cellZ, octave, period) * (1 - u) +
+                          HashCloudWeatherReference(cellX + 1, cellZ, octave, period) * u;
+    const float64 upper = HashCloudWeatherReference(cellX, cellZ + 1, octave, period) * (1 - u) +
+                          HashCloudWeatherReference(cellX + 1, cellZ + 1, octave, period) * u;
+    return lower * (1 - v) + upper * v;
+}
+
+/// Coverage density in [0, 1] at a layer point given in lattice cells after the displacement.
+float64 SampleCloudWeatherReference(float64 xCells, float64 zCells, float64 coverage)
+{
+    float64 sum = 0;
+    float64 weights = 0;
+    for (uint32 octave = 0; octave < LUDUS_CLOUD_WEATHER_OCTAVES; ++octave)
+    {
+        const float64 frequency = std::ldexp(1.0, static_cast<int>(octave));
+        sum += SampleCloudWeatherOctaveReference(xCells * frequency, zCells * frequency, octave) / frequency;
+        weights += 1 / frequency;
+    }
+    const float64 uniform = 1 / (1 + std::exp((0.5 - sum / weights) / LUDUS_CLOUD_WEATHER_LOGISTIC_SCALE));
+    const float64 threshold = 1 - coverage * (1 + LUDUS_CLOUD_WEATHER_COVERAGE_EDGE);
+    return math::Clamp((uniform - threshold) / LUDUS_CLOUD_WEATHER_COVERAGE_EDGE, 0.0, 1.0);
+}
+} // namespace
+
+TEST_CASE("Cloud layer weather reproduces clear sky and the homogeneous layer and follows its advected map",
+          "[render-graph][atmosphere][cloud-layer][gpu]")
+{
+    GraphGpuFixture fixture;
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(PollAtmosphereGraph(
+                fixture,
+                fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+    renderer::ViewDescription& camera = fixture.Cameras[0];
+    camera.Atmosphere.IsEnabled = true;
+    camera.Atmosphere.ShouldLightScene = false;
+    // A zenith Sun and a nadir view from above the layer keep both paths inside one column of the map, where a
+    // stratiform layer is homogeneous with the column's coverage density. Looking down keeps the solar disk, which
+    // saturates the readback, out of the probed pixel.
+    camera.Atmosphere.DirectionToSunWorld = {0, 1, 0};
+    constexpr float32 SOLAR_ILLUMINANCE = 8;
+    camera.Atmosphere.SolarIlluminance = {SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE};
+    constexpr float32 CAMERA_ABOVE_TOP_METRES = 1000;
+    constexpr float32 CAMERA_HEIGHT_METRES = CLOUD_BASE_METRES + CLOUD_THICKNESS_METRES + CAMERA_ABOVE_TOP_METRES;
+    const math::Vector3 nadirWorld{0, -1, 0};
+    const math::Vector3 viewUpWorld{0, 0, -1};
+    camera.CameraPosition = {0, CAMERA_HEIGHT_METRES, 0};
+    SetCloudCamera(camera, nadirWorld, viewUpWorld);
+    const renderer::SceneShaderInputs inputs;
+    uint64 revision = 0;
+    const auto draw = [&]() {
+        renderer::RenderGraphReport report;
+        REQUIRE(PollAtmosphereGraph(fixture,
+                                    fixture.Graph.Update({},
+                                                         {},
+                                                         {&camera, 1},
+                                                         ++revision,
+                                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                         report,
+                                                         &inputs)) == rhi::RasterStatus::Ready);
+        ReadAtmosphereFrame(fixture);
+        return fixture.Pixels;
+    };
+    constexpr float32 EXTINCTION_PER_METRE = 0.002F;
+    constexpr float64 FEATURE_METRES = 3000;
+    const auto makeWeather = [&](float32 coverage, float32 type, float64 displacementX, float64 displacementZ) {
+        renderer::CloudLayerDescription clouds = MakeCloudLayer(EXTINCTION_PER_METRE);
+        clouds.Weather =
+        {
+            .IsEnabled = true,
+            .Coverage = coverage,
+            .Type = type,
+            .FeatureSizeMetres = static_cast<float32>(FEATURE_METRES),
+            .DisplacementXMetres = displacementX,
+            .DisplacementZMetres = displacementZ,
+        };
+        return clouds;
+    };
+
+    camera.Atmosphere.Clouds = {};
+    const StaticArray<uint8, PIXEL_BYTES> clear = draw();
+    camera.Atmosphere.Clouds = MakeCloudLayer(EXTINCTION_PER_METRE);
+    const StaticArray<uint8, PIXEL_BYTES> homogeneous = draw();
+    REQUIRE((homogeneous == clear) == false);
+
+    // No coverage is exactly the clear sky. Full coverage is the homogeneous layer for any type and position, up to
+    // the weather layer's hashed sample positions within its steps and its curvature: one readback code per pixel.
+    constexpr float64 DISPLACEMENT_X_METRES = 1234.5;
+    constexpr float64 DISPLACEMENT_Z_METRES = -777.25;
+    camera.Atmosphere.Clouds = makeWeather(0, 0.5F, DISPLACEMENT_X_METRES, DISPLACEMENT_Z_METRES);
+    CHECK(draw() == clear);
+    const auto getLargestCodeDifference = [](const StaticArray<uint8, PIXEL_BYTES>& first,
+                                             const StaticArray<uint8, PIXEL_BYTES>& second) {
+        int32 largest = 0;
+        for (usize i = 0; i < PIXEL_BYTES; ++i)
+        {
+            const int32 difference = static_cast<int32>(first[i]) - static_cast<int32>(second[i]);
+            const int32 magnitude = difference < 0 ? -difference : difference;
+            largest = magnitude > largest ? magnitude : largest;
+        }
+        return largest;
+    };
+    constexpr int32 SAMPLE_CODE_TOLERANCE = 1;
+    for (const float32 type : {0.0F, 0.7F, 1.0F})
+    {
+        camera.Atmosphere.Clouds = makeWeather(1, type, DISPLACEMENT_X_METRES, DISPLACEMENT_Z_METRES);
+        CAPTURE(type);
+        CHECK(getLargestCodeDifference(draw(), homogeneous) <= SAMPLE_CODE_TOLERANCE);
+    }
+
+    // Partial stratiform coverage: the zenith column is a homogeneous layer with the map's density there. Pick a
+    // displacement whose column density lies well inside (0, 1) so the comparison exercises the threshold's ramp.
+    constexpr float32 PARTIAL_COVERAGE = 0.5F;
+    constexpr float64 SEARCH_STEP_CELLS = 0.173;
+    constexpr usize SEARCH_LIMIT = 4096;
+    constexpr float64 MINIMUM_DENSITY = 0.3;
+    constexpr float64 MAXIMUM_DENSITY = 0.7;
+    float64 offsetCells = 0;
+    float64 density = 0;
+    for (usize i = 0; i < SEARCH_LIMIT; ++i)
+    {
+        offsetCells = static_cast<float64>(i) * SEARCH_STEP_CELLS;
+        // The map at the camera's column is sampled at -displacement.
+        density = SampleCloudWeatherReference(-offsetCells, 0, static_cast<float64>(PARTIAL_COVERAGE));
+        if (density > MINIMUM_DENSITY && density < MAXIMUM_DENSITY)
+        {
+            break;
+        }
+    }
+    REQUIRE(density > MINIMUM_DENSITY);
+    REQUIRE(density < MAXIMUM_DENSITY);
+    const float64 displacementMetres = offsetCells * FEATURE_METRES;
+    camera.Atmosphere.Clouds = makeWeather(PARTIAL_COVERAGE, 0, displacementMetres, 0);
+    const StaticArray<uint8, PIXEL_BYTES> partial = draw();
+    camera.Atmosphere.Clouds = MakeCloudLayer(EXTINCTION_PER_METRE);
+    camera.Atmosphere.Clouds.Density = static_cast<float32>(density);
+    const StaticArray<uint8, PIXEL_BYTES> expected = draw();
+    const usize pixel = GetPixel(WIDTH / 2, HEIGHT / 2);
+    constexpr usize RGB_CHANNELS = 3;
+    // The binary64 reference and the shader's binary32 map differ by a few units in the last place of the density;
+    // one readback code covers them and the readback rounding.
+    constexpr int32 CODE_TOLERANCE = 1;
+    for (usize channel = 0; channel < RGB_CHANNELS; ++channel)
+    {
+        const int32 actual = partial[pixel + channel];
+        const int32 reference = expected[pixel + channel];
+        CAPTURE(channel, density, offsetCells, actual, reference);
+        CHECK(actual - reference <= CODE_TOLERANCE);
+        CHECK(reference - actual <= CODE_TOLERANCE);
+        CHECK(actual != clear[pixel + channel]);
+    }
+
+    // Advection: carrying the map by the wind equals moving the camera the opposite way over a still map, and a
+    // whole period of travel is the same map.
+    constexpr float64 WIND_TRAVEL_METRES = 0.37 * FEATURE_METRES;
+    camera.Atmosphere.Clouds = makeWeather(PARTIAL_COVERAGE, 0.6F, WIND_TRAVEL_METRES, 0);
+    const StaticArray<uint8, PIXEL_BYTES> carried = draw();
+    camera.Atmosphere.Clouds = makeWeather(PARTIAL_COVERAGE, 0.6F, 0, 0);
+    camera.CameraPosition.X = static_cast<float32>(-WIND_TRAVEL_METRES);
+    SetCloudCamera(camera, nadirWorld, viewUpWorld);
+    const StaticArray<uint8, PIXEL_BYTES> moved = draw();
+    for (usize channel = 0; channel < RGB_CHANNELS; ++channel)
+    {
+        CAPTURE(channel);
+        const int32 difference =
+            static_cast<int32>(carried[pixel + channel]) - static_cast<int32>(moved[pixel + channel]);
+        CHECK(difference <= CODE_TOLERANCE);
+        CHECK(-difference <= CODE_TOLERANCE);
+    }
+    camera.CameraPosition.X = 0;
+    SetCloudCamera(camera, nadirWorld, viewUpWorld);
+    constexpr float64 PERIOD_METRES = renderer::CloudLayerWeather::NOISE_PERIOD_CELLS * FEATURE_METRES;
+    camera.Atmosphere.Clouds = makeWeather(PARTIAL_COVERAGE, 0.6F, WIND_TRAVEL_METRES + PERIOD_METRES, 0);
+    CHECK(draw() == carried);
 }
