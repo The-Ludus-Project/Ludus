@@ -53,8 +53,14 @@ float64 ReadIrradiance(const rr::StaticLightingChart& chart, usize x, usize y)
     return DecodeBinary16(bits) * float64(chart.Scale.X);
 }
 
+struct Barycentric final
+{
+    float64 U;
+    float64 V;
+};
+
 // Independently emulate bilinear hardware sampling at the public UVs.
-float64 SampleIrradiance(const rr::StaticLightingChart& chart, uint32 triangle, float64 u, float64 v)
+float64 SampleIrradiance(const rr::StaticLightingChart& chart, uint32 triangle, Barycentric sample)
 {
     const uint32 columns = chart.Width / format::BAKE_CHART_TILE_PIXELS;
     const uint32 rows = chart.Height / format::BAKE_CHART_TILE_PIXELS;
@@ -68,8 +74,11 @@ float64 SampleIrradiance(const rr::StaticLightingChart& chart, uint32 triangle, 
     REQUIRE(format::TryGetBakeChartUv(layout, triangle, 0, firstU, firstV) == true);
     REQUIRE(format::TryGetBakeChartUv(layout, triangle, 1, secondU, secondV) == true);
     REQUIRE(format::TryGetBakeChartUv(layout, triangle, 2, thirdU, thirdV) == true);
-    const float64 x = (float64(firstU) * (1 - u - v) + float64(secondU) * u + float64(thirdU) * v) * chart.Width - .5;
-    const float64 y = (float64(firstV) * (1 - u - v) + float64(secondV) * u + float64(thirdV) * v) * chart.Height - .5;
+    const float64 weight = 1 - sample.U - sample.V;
+    const float64 x =
+        (float64(firstU) * weight + float64(secondU) * sample.U + float64(thirdU) * sample.V) * chart.Width - .5;
+    const float64 y =
+        (float64(firstV) * weight + float64(secondV) * sample.U + float64(thirdV) * sample.V) * chart.Height - .5;
     const usize left = static_cast<usize>(std::floor(x));
     const usize lower = static_cast<usize>(std::floor(y));
     const float64 horizontal = x - static_cast<float64>(left);
@@ -167,10 +176,10 @@ rr::StaticLightingChart RunBake(rr::StaticLightingBake& inoutBake,
 }
 
 // Direct-only analytic receiver. Black surfaces absorb every subsequent path.
-float64 EvaluatePointReference(const resources::SceneLight& light, float64 x, float64 y)
+float64 EvaluatePointReference(const resources::SceneLight& light, math::Vector3d positionWorld)
 {
-    const float64 dx = float64(light.PositionWorld.X) - x;
-    const float64 dy = float64(light.PositionWorld.Y) - y;
+    const float64 dx = float64(light.PositionWorld.X) - positionWorld.X;
+    const float64 dy = float64(light.PositionWorld.Y) - positionWorld.Y;
     const float64 height = float64(light.PositionWorld.Z);
     const float64 squaredDistance = dx * dx + dy * dy + height * height;
     const float64 squaredRange = float64(light.Range) * float64(light.Range);
@@ -183,7 +192,7 @@ TEST_CASE("Level-zero signed charts keep the smooth and high-contrast Yuksel fix
           "[static-lighting][corner-chart]")
 {
     constexpr usize CORNERS = rr::internal::BAKE_CORNERS_PER_TRIANGLE;
-    constexpr usize WIDTH = 2 * format::BAKE_CHART_TILE_PIXELS;
+    constexpr usize WIDTH = usize{2} * format::BAKE_CHART_TILE_PIXELS;
     constexpr usize HEIGHT = format::BAKE_CHART_TILE_PIXELS;
     constexpr usize BYTES = WIDTH * HEIGHT * rr::internal::CORNER_CHART_TEXEL_BYTES;
     constexpr uint32 INTERVALS = 256;
@@ -212,13 +221,13 @@ TEST_CASE("Level-zero signed charts keep the smooth and high-contrast Yuksel fix
         {
             CHECK(ReadIrradiance(chart, 2, 2) == -1);
             // Clamping only the fourth texel would introduce a 0.25 midpoint jump.
-            CHECK(SampleIrradiance(chart, 0, .5, .5) == 0);
+            CHECK(SampleIrradiance(chart, 0, {.5, .5}) == 0);
         }
         for (uint32 index = 0; index <= INTERVALS; ++index)
         {
             const float64 fraction = float64(index) / INTERVALS;
-            const float64 diagonal = SampleIrradiance(chart, 0, 1 - fraction, fraction);
-            const float64 axial = SampleIrradiance(chart, 1, 0, fraction);
+            const float64 diagonal = SampleIrradiance(chart, 0, {1 - fraction, fraction});
+            const float64 axial = SampleIrradiance(chart, 1, {0, fraction});
             const float64 exact = std::lerp(float64(first[1].Value.X), float64(first[2].Value.X), fraction);
             CHECK(diagonal == axial);
             CHECK(std::abs(diagonal - exact) <= .5 / 1024);
@@ -244,8 +253,8 @@ TEST_CASE("Placed corner bakes reduce smooth seams and keep physical discontinui
         REQUIRE(centroid.Format == rhi::RasterFormat::Rgba8Unorm);
         REQUIRE(corner.Format == rhi::RasterFormat::Rgba16Float);
         CHECK(corner.Pixels.GetSize() == 2 * centroid.Pixels.GetSize());
-        const float64 centroidJump = SampleIrradiance(centroid, 1, 0, .5) - SampleIrradiance(centroid, 0, .5, .5);
-        const float64 cornerJump = SampleIrradiance(corner, 1, 0, .5) - SampleIrradiance(corner, 0, .5, .5);
+        const float64 centroidJump = SampleIrradiance(centroid, 1, {0, .5}) - SampleIrradiance(centroid, 0, {.5, .5});
+        const float64 cornerJump = SampleIrradiance(corner, 1, {0, .5}) - SampleIrradiance(corner, 0, {.5, .5});
         if (receiverCase == ReceiverCase::Smooth)
         {
             float64 centroidError = 0;
@@ -255,15 +264,15 @@ TEST_CASE("Placed corner bakes reduce smooth seams and keep physical discontinui
             {
                 const float64 edgeX = 1 - 2 * point;
                 const float64 edgeY = 2 * point - 1;
-                const float64 exact = EvaluatePointReference(scene.Lights[0], edgeX, edgeY);
-                CHECK(std::abs(SampleIrradiance(corner, 0, 1 - point, point) - SampleIrradiance(corner, 1, 0, point)) <
-                      1e-12);
-                const float64 centroidLeft = SampleIrradiance(centroid, 0, 1 - point - INSET, point);
-                const float64 centroidRight = SampleIrradiance(centroid, 1, INSET, point);
-                const float64 cornerLeft = SampleIrradiance(corner, 0, 1 - point - INSET, point);
-                const float64 cornerRight = SampleIrradiance(corner, 1, INSET, point);
-                const float64 referenceLeft = EvaluatePointReference(scene.Lights[0], edgeX - 2 * INSET, edgeY);
-                const float64 referenceRight = EvaluatePointReference(scene.Lights[0], edgeX, edgeY + 2 * INSET);
+                const float64 exact = EvaluatePointReference(scene.Lights[0], {edgeX, edgeY, 0});
+                CHECK(std::abs(SampleIrradiance(corner, 0, {1 - point, point}) -
+                               SampleIrradiance(corner, 1, {0, point})) < 1e-12);
+                const float64 centroidLeft = SampleIrradiance(centroid, 0, {1 - point - INSET, point});
+                const float64 centroidRight = SampleIrradiance(centroid, 1, {INSET, point});
+                const float64 cornerLeft = SampleIrradiance(corner, 0, {1 - point - INSET, point});
+                const float64 cornerRight = SampleIrradiance(corner, 1, {INSET, point});
+                const float64 referenceLeft = EvaluatePointReference(scene.Lights[0], {edgeX - 2 * INSET, edgeY, 0});
+                const float64 referenceRight = EvaluatePointReference(scene.Lights[0], {edgeX, edgeY + 2 * INSET, 0});
                 centroidError += std::abs(centroidLeft - referenceLeft) + std::abs(centroidRight - referenceRight);
                 cornerError += std::abs(cornerLeft - referenceLeft) + std::abs(cornerRight - referenceRight);
                 CAPTURE(point,
@@ -274,7 +283,7 @@ TEST_CASE("Placed corner bakes reduce smooth seams and keep physical discontinui
                         cornerRight,
                         referenceLeft,
                         referenceRight);
-                CHECK(std::abs(SampleIrradiance(corner, 0, 1 - point, point) - exact) < .18);
+                CHECK(std::abs(SampleIrradiance(corner, 0, {1 - point, point}) - exact) < .18);
             }
             CHECK(std::abs(centroidJump) > .05);
             CHECK(cornerJump == 0);
@@ -285,8 +294,8 @@ TEST_CASE("Placed corner bakes reduce smooth seams and keep physical discontinui
         {
             for (const rr::StaticLightingChart* chart : {&centroid, &corner})
             {
-                CHECK(SampleIrradiance(*chart, 0, .49, .49) < .005);
-                CHECK(std::abs(SampleIrradiance(*chart, 1, .02, .49) - 2) < .005);
+                CHECK(SampleIrradiance(*chart, 0, {.49, .49}) < .005);
+                CHECK(std::abs(SampleIrradiance(*chart, 1, {.02, .49}) - 2) < .005);
             }
             CHECK(std::abs(cornerJump - 2) < .005);
         }
@@ -297,8 +306,8 @@ TEST_CASE("Placed corner bakes reduce smooth seams and keep physical discontinui
             const float64 tilted = 2 / std::sqrt(NORMAL_LENGTH_SQUARED);
             for (const rr::StaticLightingChart* chart : {&centroid, &corner})
             {
-                CHECK(std::abs(SampleIrradiance(*chart, 0, .49, .49) - 2) < .005);
-                CHECK(std::abs(SampleIrradiance(*chart, 1, .02, .49) - tilted) < .01);
+                CHECK(std::abs(SampleIrradiance(*chart, 0, {.49, .49}) - 2) < .005);
+                CHECK(std::abs(SampleIrradiance(*chart, 1, {.02, .49}) - tilted) < .01);
             }
             CHECK(std::abs(cornerJump - (tilted - 2)) < .01);
         }
@@ -362,10 +371,10 @@ constexpr uint32 CHART_QUADRATURE_SIDE = 32;
 constexpr uint32 REFERENCE_QUADRATURE_SIDE = 128;
 constexpr usize TRIANGLES_PER_STRIP = 2;
 constexpr usize PROFILE_TRIANGLE_COUNT = 2 * TRIANGLES_PER_STRIP;
-constexpr usize PROFILE_ATLAS_SIDE = 2 * format::BAKE_CHART_TILE_PIXELS;
+constexpr usize PROFILE_ATLAS_SIDE = usize{2} * format::BAKE_CHART_TILE_PIXELS;
 constexpr usize PROFILE_BYTES = PROFILE_ATLAS_SIDE * PROFILE_ATLAS_SIDE * rr::internal::CORNER_CHART_TEXEL_BYTES;
 
-float64 IntegratePanel(const PanelProfile& panel, float64 x, float64 y, uint32 intervals)
+float64 IntegratePanel(const PanelProfile& panel, math::Vector3d positionWorld, uint32 intervals)
 {
     const float64 step = 2 * PANEL_HALF_METRES / intervals;
     const float64 heightSquared = panel.Height * panel.Height;
@@ -374,15 +383,15 @@ float64 IntegratePanel(const PanelProfile& panel, float64 x, float64 y, uint32 i
     {
         const float64 sourceX = panel.CenterX - PANEL_HALF_METRES + (column + .5) * step;
         // The straight blocker edge is halfway between the source and receiver.
-        if (panel.HasBlocker == true && (x + sourceX) * .5 < BLOCKER_EDGE_X_METRES)
+        if (panel.HasBlocker == true && (positionWorld.X + sourceX) * .5 < BLOCKER_EDGE_X_METRES)
         {
             continue;
         }
         for (uint32 row = 0; row < intervals; ++row)
         {
             const float64 sourceY = -PANEL_HALF_METRES + (row + .5) * step;
-            const float64 dx = sourceX - x;
-            const float64 dy = sourceY - y;
+            const float64 dx = sourceX - positionWorld.X;
+            const float64 dy = sourceY - positionWorld.Y;
             const float64 distanceSquared = dx * dx + dy * dy + heightSquared;
             sum += heightSquared / (distanceSquared * distanceSquared);
         }
@@ -433,8 +442,7 @@ ProfileChart EncodePanelProfile(const PanelProfile& panel, float64 splitX, bool 
         for (usize corner = 0; corner < CORNERS; ++corner)
         {
             const math::Vector3d site = shouldUseCorners == true ? points[corner] : centroid;
-            irradiance[corner].Value.X =
-                static_cast<float32>(IntegratePanel(panel, site.X, site.Y, CHART_QUADRATURE_SIDE));
+            irradiance[corner].Value.X = static_cast<float32>(IntegratePanel(panel, site, CHART_QUADRATURE_SIDE));
         }
         rr::internal::EncodeStaticLightingCornerTile(layout,
                                                      triangle,
@@ -459,8 +467,8 @@ float64 SampleProfile(const ProfileChart& profile, float64 x)
     chart.Pixels = profile.Pixels;
     chart.Scale.X = profile.Scale;
     const float64 horizontal = (x - left) / (right - left);
-    return horizontal <= .5 ? SampleIrradiance(chart, first, horizontal, .5)
-                            : SampleIrradiance(chart, first + 1, horizontal - .5, 1 - horizontal);
+    return horizontal <= .5 ? SampleIrradiance(chart, first, {horizontal, .5})
+                            : SampleIrradiance(chart, first + 1, {horizontal - .5, 1 - horizontal});
 }
 
 struct ProfileError final
@@ -484,7 +492,7 @@ ProfileReference MakeReference(const PanelProfile& panel)
     for (usize index = 0; index <= PROFILE_INTERVALS; ++index)
     {
         const float64 x = std::lerp(LEFT_EDGE_X_METRES, RIGHT_EDGE_X_METRES, float64(index) / PROFILE_INTERVALS);
-        const float64 reference = IntegratePanel(panel, x, 0, REFERENCE_QUADRATURE_SIDE);
+        const float64 reference = IntegratePanel(panel, {x, 0, 0}, REFERENCE_QUADRATURE_SIDE);
         profile.Values[index] = reference;
         if (reference > profile.Features.Peak)
         {
@@ -593,9 +601,10 @@ TEST_CASE("A bounded unoccluded panel can reveal a peak missed by fixed receiver
     for (const PanelProfile& panel : {narrow, broad})
     {
         const ProfileReference reference = MakeReference(panel);
-        const float64 sparsePeak = std::max({IntegratePanel(panel, LEFT_EDGE_X_METRES, 0, CHART_QUADRATURE_SIDE),
-                                             IntegratePanel(panel, 0, 0, CHART_QUADRATURE_SIDE),
-                                             IntegratePanel(panel, RIGHT_EDGE_X_METRES, 0, CHART_QUADRATURE_SIDE)});
+        const float64 sparsePeak =
+            std::max({IntegratePanel(panel, {LEFT_EDGE_X_METRES, 0, 0}, CHART_QUADRATURE_SIDE),
+                      IntegratePanel(panel, {0, 0, 0}, CHART_QUADRATURE_SIDE),
+                      IntegratePanel(panel, {RIGHT_EDGE_X_METRES, 0, 0}, CHART_QUADRATURE_SIDE)});
         const uint64 start = time::NowTicks();
         const float64 leftBound = BoundPanelIrradiance(panel, LEFT_EDGE_X_METRES, 0);
         const float64 rightBound = BoundPanelIrradiance(panel, 0, RIGHT_EDGE_X_METRES);
