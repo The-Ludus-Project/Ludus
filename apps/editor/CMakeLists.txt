@@ -954,6 +954,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/main_window_layout.cpp
     src/main_window_tools.cpp
     src/main_window_play.cpp
+    src/internal/play_progress.h
+    src/play_progress.cpp
     src/main_window_project_files.cpp
     src/internal/recent_project_delegate.h
     src/recent_project_delegate.cpp

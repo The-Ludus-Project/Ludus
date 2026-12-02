@@ -3,10 +3,13 @@
 #include "internal/builtin_world.h"
 #include "internal/controller.h"
 #include "internal/main_window.h"
+#include "internal/play_progress.h"
 #include "internal/play_setup_dialog.h"
 #include "internal/play_start.h"
 #include "internal/playable_world.h"
+#include "internal/preview_viewport.h"
 #include "internal/render_preview.h"
+#include "internal/render_scene.h"
 #include "internal/world_document.h"
 #include "internal/world_workspace.h"
 
@@ -28,6 +31,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -145,6 +149,8 @@ constexpr foundation::math::Vector3d SECOND_EYE_WORLD{2, STANDING_EYE_METRES, 0}
 constexpr foundation::math::Vector3d MOVED_FIRST_EYE_WORLD{0, STANDING_EYE_METRES, -3};
 /// The exit code the fixture player reports when it fails.
 constexpr int FAILED_PLAYER_EXIT_CODE = 7;
+/// How long a cancelled wait is given to act anyway: three of Play's 100 ms World polls.
+constexpr int CANCELLED_WAIT_MILLISECONDS = 300;
 
 void WriteProjectDescriptor(const QString& path)
 {
@@ -206,8 +212,10 @@ PlayableRoom WritePlayableRoom(const QString& root, const QString& relative)
 }
 
 /// A tool adapter that answers every job at once except play_world. For play_world it records the request and the
-/// saved World the player would start, reports the player running, and waits for Stop. With a `fail` file beside
-/// it, the player fails instead with the exit code the file holds, as a crashed or refused player does.
+/// saved World the player would start, reports the player running and its first frame, and waits for Stop. With a
+/// `fail` file beside it, the player fails instead with the exit code the file holds, as a crashed or refused player
+/// does. A `hold` file naming `configuring`, `launching` or `first-frame` makes the job wait for Stop at that stage
+/// instead, as a slow preparation, launch or first frame does.
 ToolingPaths WritePlayAdapter(const QString& directory)
 {
     const QString adapter = QDir(directory).filePath(QStringLiteral("play_adapter.py"));
@@ -231,17 +239,24 @@ project = Path(request['project']).parent
 saved = (project / request['world']).read_text()
 with (here / 'launches.jsonl').open('a') as log:
     log.write(json.dumps(dict(world=request['world'], spawn=request['spawn'], saved=saved)) + '\n')
-for stage in ('configuring', 'launching', 'running'):
+hold = (here / 'hold').read_text() if (here / 'hold').exists() else ''
+def await_cancel(stage, message, exit_code):
+    for line in sys.stdin:
+        if json.loads(line).get('type') == 'cancel': break
+    finish('cancelled', stage, 'Cancelled', message, exit_code)
+    sys.exit(0)
+for stage in ('configuring', 'launching'):
     send('phase', stage=stage)
+    if hold == stage: await_cancel(stage, 'cancelled', None)
+send('phase', stage='running')
 send('runtime_started', pid=os.getpid(), executable='/fixture/ludus_first_person_player', cwd=str(project),
      args=['world.luplay', request['spawn']])
 if (here / 'fail').exists():
     finish('failed', 'running', 'RuntimeFailed', 'The first-person player could not continue.',
            int((here / 'fail').read_text()))
     sys.exit(0)
-for line in sys.stdin:
-    if json.loads(line).get('type') == 'cancel': break
-finish('cancelled', 'stopping', 'Cancelled', 'runtime stopped', 0)
+if hold != 'first-frame': send('runtime_ready')
+await_cancel('stopping', 'runtime stopped', 0)
 )py"));
     ToolingPaths tooling;
     tooling.PythonPath = QStringLiteral(LUDUS_TEST_PYTHON);
@@ -618,6 +633,86 @@ TEST_CASE("World Play checks the saved spawn and places a new one as an undoable
     view.StopPreview();
 }
 
+TEST_CASE("The Play notice names each stage, offers Cancel, then says how to control and stop the game",
+          "[editor][play][play-progress]")
+{
+    const QString world = QStringLiteral("Sponza");
+    const QString spawn = QStringLiteral("Courtyard");
+    CHECK(DescribePlayProgress(PlayProgressStage::Hidden, world, spawn, false).isEmpty() == true);
+    for (const PlayProgressStage stage : {PlayProgressStage::SavingWorld,
+                                          PlayProgressStage::WaitingForViewport,
+                                          PlayProgressStage::CheckingSpawn,
+                                          PlayProgressStage::PreparingWorld,
+                                          PlayProgressStage::StartingPlayer,
+                                          PlayProgressStage::WaitingForFirstFrame})
+    {
+        INFO(static_cast<int>(stage));
+        const QString text = DescribePlayProgress(stage, world, spawn, false);
+        CHECK(text.startsWith(QStringLiteral("Play: ")) == true);
+        CHECK(IsPlayWaitStage(stage) ==
+              (stage == PlayProgressStage::SavingWorld || stage == PlayProgressStage::WaitingForViewport ||
+               stage == PlayProgressStage::CheckingSpawn));
+    }
+    CHECK(IsPlayWaitStage(PlayProgressStage::Controllable) == false);
+    // Each stage names what it works on.
+    for (const PlayProgressStage stage :
+         {PlayProgressStage::SavingWorld, PlayProgressStage::WaitingForViewport, PlayProgressStage::PreparingWorld})
+    {
+        CHECK(DescribePlayProgress(stage, world, spawn, false).contains(world) == true);
+    }
+    const QString checking = DescribePlayProgress(PlayProgressStage::CheckingSpawn, world, spawn, false);
+    CHECK((checking.contains(world) == true && checking.contains(spawn) == true));
+    CHECK(DescribePlayProgress(PlayProgressStage::StartingPlayer, world, spawn, false)
+              .contains(QStringLiteral("player")) == true);
+    CHECK(DescribePlayProgress(PlayProgressStage::WaitingForFirstFrame, world, spawn, true)
+              .contains(QStringLiteral("viewport")) == true);
+    CHECK(DescribePlayProgress(PlayProgressStage::WaitingForFirstFrame, world, spawn, false)
+              .contains(QStringLiteral("window")) == true);
+    // The handoff names the movement keys, how to get the pointer back and how to stop, for each place the game
+    // plays.
+    const QString inViewport = DescribePlayProgress(PlayProgressStage::Controllable, world, spawn, true);
+    const QString inWindow = DescribePlayProgress(PlayProgressStage::Controllable, world, spawn, false);
+    for (const QString& text : {inViewport, inWindow})
+    {
+        CHECK(text.contains(world) == true);
+        CHECK(text.contains(QStringLiteral("WASD")) == true);
+        CHECK(text.contains(QStringLiteral("Space")) == true);
+        CHECK(text.contains(QStringLiteral("Shift+F6")) == true);
+        CHECK(text.contains(QStringLiteral("Stop")) == true);
+    }
+    CHECK(inViewport.contains(QStringLiteral("Shift+F1")) == true);
+    CHECK((inWindow.contains(QStringLiteral("Enter")) == true && inWindow.contains(QStringLiteral("Escape")) == true));
+
+    QWidget host;
+    PlayProgressNotice notice(&host);
+    QLabel* text = notice.findChild<QLabel*>(QStringLiteral("playProgressText"));
+    QPushButton* button = notice.findChild<QPushButton*>(QStringLiteral("playProgressStop"));
+    QProgressBar* busy = notice.findChild<QProgressBar*>(QStringLiteral("playProgressBusy"));
+    REQUIRE(text != nullptr);
+    REQUIRE(button != nullptr);
+    REQUIRE(busy != nullptr);
+    CHECK(notice.isHidden() == true);
+    QSignalSpy stops(&notice, &PlayProgressNotice::StopRequested);
+    notice.ShowStage(PlayProgressStage::PreparingWorld, world, spawn, false);
+    CHECK(notice.isHidden() == false);
+    CHECK(text->text() == DescribePlayProgress(PlayProgressStage::PreparingWorld, world, spawn, false));
+    CHECK(button->text() == QStringLiteral("Cancel"));
+    CHECK(busy->isHidden() == false);
+    button->click();
+    CHECK(stops.size() == 1);
+    notice.ShowStage(PlayProgressStage::Controllable, world, spawn, false);
+    CHECK(button->text() == QStringLiteral("Stop"));
+    CHECK(busy->isHidden() == true);
+    CHECK(notice.GetStage() == PlayProgressStage::Controllable);
+    notice.ShowStage(PlayProgressStage::Hidden, world, spawn, false);
+    CHECK(notice.isHidden() == true);
+    CHECK(notice.GetStage() == PlayProgressStage::Hidden);
+    // A restored layout cannot show a notice that has nothing to say.
+    notice.show();
+    notice.RestoreVisibility();
+    CHECK(notice.isHidden() == true);
+}
+
 TEST_CASE("Play without a custom game sets up the saved start, and Play opens its World", "[editor][play][play-start]")
 {
 #if !defined(Q_OS_MACOS)
@@ -706,13 +801,10 @@ TEST_CASE("Play without a custom game sets up the saved start, and Play opens it
     });
     play->trigger();
     CHECK(isSaveOffered == true);
-    QLabel* status = window.findChild<QLabel*>(QStringLiteral("workspaceStatus"));
-    REQUIRE(status != nullptr);
+    PlayProgressNotice* progress = window.findChild<PlayProgressNotice*>();
+    REQUIRE(progress != nullptr);
     REQUIRE(QTest::qWaitFor(
-                [&] {
-                    return world->Dirty() == false &&
-                           status->text() != QStringLiteral("Saving the World, then starting Play...");
-                },
+                [&] { return world->Dirty() == false && progress->GetStage() != PlayProgressStage::SavingWorld; },
                 PROJECT_WAIT_MILLISECONDS) == true);
     WorldDocument savedWorld;
     REQUIRE(LoadSavedProjectWorld(dir.path(), ROOM_WORLD, savedWorld, error) == true);
@@ -808,13 +900,107 @@ TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports
             CHECK(play->isEnabled() == true);
         };
 
-        // Play starts the saved spawn, not the selection; Stop returns the editor camera and selection.
+        // The Play notice names each stage in the window, with Cancel until the game takes input.
+        PlayProgressNotice* notice = window.findChild<PlayProgressNotice*>();
+        REQUIRE(notice != nullptr);
+        QLabel* noticeText = notice->findChild<QLabel*>(QStringLiteral("playProgressText"));
+        QPushButton* noticeButton = notice->findChild<QPushButton*>(QStringLiteral("playProgressStop"));
+        REQUIRE(noticeText != nullptr);
+        REQUIRE(noticeButton != nullptr);
+        CHECK(notice->isHidden() == true);
+        const QString worldName = QStringLiteral("room");
+        const QString spawnName = world->Document().Entity(room.FirstSpawn).value(QStringLiteral("name")).toString();
+        REQUIRE(spawnName.isEmpty() == false);
+        const auto checkStage = [&](PlayProgressStage stage, bool isInViewport) {
+            CHECK(notice->GetStage() == stage);
+            CHECK(notice->isHidden() == false);
+            CHECK(noticeText->text() == DescribePlayProgress(stage, worldName, spawnName, isInViewport));
+            CHECK(noticeButton->text() ==
+                  (stage == PlayProgressStage::Controllable ? QStringLiteral("Stop") : QStringLiteral("Cancel")));
+            // Stop in the Play menu and toolbar cancels a starting Play too.
+            CHECK(stop->isEnabled() == true);
+        };
+        const auto awaitStage = [notice, &controller](PlayProgressStage stage, Phase phase) {
+            return QTest::qWaitFor(
+                [notice, &controller, stage, phase] {
+                    return notice->GetStage() == stage && controller.State().OperationPhase == phase;
+                },
+                SESSION_WAIT_MILLISECONDS);
+        };
+        // A cancelled Play leaves the saved World, the selection and the editor view as they were.
+        const auto checkCancelled = [&](const char* step) {
+            INFO(step);
+            CHECK(notice->GetStage() == PlayProgressStage::Hidden);
+            CHECK(notice->isHidden() == true);
+            CHECK(world->GetSelectedEntity() == room.Floor);
+            checkEditorViewRestored(step);
+            QFile file(worldPath);
+            REQUIRE(file.open(QIODevice::ReadOnly) == true);
+            CHECK(file.readAll() == savedBytes);
+        };
+
+        // Cancel while Play checks the spawn: the check's later result starts nothing. The check reads the colliders
+        // the on-screen viewport shows, so an offscreen run skips straight to preparation and covers only the text.
+        if (PreviewViewport::CanPresent() == true)
+        {
+            REQUIRE(QTest::qWaitFor(
+                        [world, &room] {
+                            RenderScene scene;
+                            foundation::math::Vector3d eyeWorld;
+                            return world->GetPlaySpawnCheck(room.FirstSpawn, scene, eyeWorld);
+                        },
+                        SESSION_WAIT_MILLISECONDS) == true);
+            play->trigger();
+            // The check runs on a worker thread; its result cannot arrive before trigger returns.
+            checkStage(PlayProgressStage::CheckingSpawn, false);
+            noticeButton->click();
+            CHECK(controller.State().OperationPhase == Phase::Idle);
+            CHECK(status->text().startsWith(QStringLiteral("Play cancelled")) == true);
+            checkCancelled("after Cancel during the spawn check");
+        }
+        else
+        {
+            WARN("The spawn-check stage needs an on-screen World viewport; its Cancel is not exercised offscreen.");
+        }
+
+        // Cancel at each stage of the Play job: preparing the World, starting the player, its first frame.
+        struct HeldStage
+        {
+            const char* Hold;
+            PlayProgressStage Stage;
+            Phase JobPhase;
+        };
+        for (const HeldStage& held : {
+                 HeldStage{"configuring", PlayProgressStage::PreparingWorld, Phase::Configuring},
+                 HeldStage{"launching", PlayProgressStage::StartingPlayer, Phase::Launching},
+                 HeldStage{"first-frame", PlayProgressStage::WaitingForFirstFrame, Phase::Running},
+             })
+        {
+            INFO("Cancel while the job holds at " << held.Hold);
+            WriteFile(tools.filePath(QStringLiteral("hold")), QByteArray(held.Hold));
+            play->trigger();
+            REQUIRE(awaitStage(held.Stage, held.JobPhase) == true);
+            checkStage(held.Stage, false);
+            noticeButton->click();
+            REQUIRE(awaitPhase(Phase::Idle) == true);
+            CHECK(controller.State().Result.Kind == Outcome::Cancelled);
+            checkCancelled(held.Hold);
+        }
+        REQUIRE(QFile::remove(tools.filePath(QStringLiteral("hold"))) == true);
+        // Each cancelled job had asked for the game; the sessions below count their own launches.
+        CHECK(ReadLaunches(tools.path()).size() == 3);
+        REQUIRE(QFile::remove(tools.filePath(QStringLiteral("launches.jsonl"))) == true);
+
+        // Play starts the saved spawn, not the selection. At the first frame the notice says how to control the
+        // game; its Stop returns the editor camera and selection.
         play->trigger();
-        REQUIRE(awaitPhase(Phase::Running) == true);
+        REQUIRE(awaitStage(PlayProgressStage::Controllable, Phase::Running) == true);
+        checkStage(PlayProgressStage::Controllable, false);
         CHECK(world->GetSelectedEntity() == room.Floor);
-        stop->trigger();
+        noticeButton->click();
         REQUIRE(awaitPhase(Phase::Idle) == true);
         CHECK(controller.State().Result.Kind == Outcome::Cancelled);
+        CHECK(notice->isHidden() == true);
         CHECK(world->GetSelectedEntity() == room.Floor);
         checkEditorViewRestored("after the first Stop");
         QList<RecordedLaunch> launches = ReadLaunches(tools.path());
@@ -823,10 +1009,21 @@ TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports
         CHECK(launches.back().Spawn == room.FirstSpawn);
         CHECK(launches.back().SpawnEyeWorld == FIRST_EYE_WORLD);
 
-        // Moving the spawn and playing again saves the World first; the game starts from the new place.
+        // Moving the spawn and playing again saves the World first; the game starts from the new place. Cancel
+        // before the save leaves the World unsaved and the file as it was.
         REQUIRE(world->MovePlayerSpawn(room.FirstSpawn, MOVED_FIRST_EYE_WORLD) == true);
         REQUIRE(world->SelectEntity(room.Floor) == true);
         bool isSaveOffered = false;
+        ClickOnNextMessageBox(isSaveOffered, QStringLiteral("playSaveWorld"), QStringLiteral("Save and Play"));
+        play->trigger();
+        CHECK(isSaveOffered == true);
+        checkStage(PlayProgressStage::SavingWorld, false);
+        noticeButton->click();
+        QTest::qWait(CANCELLED_WAIT_MILLISECONDS);
+        CHECK(world->Dirty() == true);
+        CHECK(ReadLaunches(tools.path()).size() == 1);
+        checkCancelled("after Cancel during Save and Play");
+        isSaveOffered = false;
         ClickOnNextMessageBox(isSaveOffered, QStringLiteral("playSaveWorld"), QStringLiteral("Save and Play"));
         play->trigger();
         CHECK(isSaveOffered == true);
@@ -883,6 +1080,26 @@ TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports
         CHECK(savedWorld.readAll() == beforeFailure);
         savedWorld.close();
         REQUIRE(QFile::remove(tools.filePath(QStringLiteral("fail"))) == true);
+
+        // Play that opens the Starting World to play in its viewport waits for that viewport; Cancel ends the wait
+        // and starts nothing.
+        const QString otherWorld = QDir(root).filePath(QStringLiteral("assets/other.world.json"));
+        static_cast<void>(WriteWorld(root, QStringLiteral("assets/other.world.json"), 0));
+        REQUIRE(world->Open(otherWorld) == true);
+        world->SetPlayMode(PlayMode::InViewport);
+        play->trigger();
+        CHECK(world->Path() == worldPath);
+        CHECK(notice->GetStage() == PlayProgressStage::WaitingForViewport);
+        CHECK(noticeText->text() ==
+              DescribePlayProgress(PlayProgressStage::WaitingForViewport, worldName, spawnName, true));
+        noticeButton->click();
+        CHECK(notice->isHidden() == true);
+        QTest::qWait(CANCELLED_WAIT_MILLISECONDS);
+        CHECK(notice->isHidden() == true);
+        CHECK(controller.State().OperationPhase == Phase::Idle);
+        CHECK(ReadLaunches(tools.path()).size() == 4);
+        CHECK(play->isEnabled() == true);
+        world->SetPlayMode(PlayMode::SeparateWindow);
         world->StopPreview();
     }
 

@@ -18,6 +18,7 @@
 #include "internal/editor_icons.h"
 #include "internal/error_list.h"
 #include "internal/path_text.h"
+#include "internal/play_progress.h"
 #include "internal/profiling_panel.h"
 #include "internal/project_creation_dialog.h"
 #include "internal/project_explorer.h"
@@ -230,6 +231,8 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
         }
     });
     connect(World_, &WorldWorkspace::DocumentChanged, this, &MainWindow::RenderDocumentActions);
+    // A game in the viewport becomes controllable when the viewport shows its first frame.
+    connect(World_, &WorldWorkspace::PlayInViewportChanged, this, &MainWindow::renderPlayProgress);
     connect(World_, &WorldWorkspace::PlayRequested, this, [this](PlayMode mode) {
         const auto& state = Controller_->State();
         const auto base = QFileInfo(state.DescriptorPath).absolutePath();
@@ -907,6 +910,10 @@ void MainWindow::launchAfterPreview(LaunchAction action,
           Renderer_->ConfirmDiscard() == false)))
     {
         World_->EndPlayInViewport();
+        if (action == LaunchAction::BuiltInWorld)
+        {
+            showPlayStage(PlayProgressStage::Hidden);
+        }
         return;
     }
     mIsPlayRunInViewport = hostedWindowAddress.isEmpty() == false;
@@ -926,12 +933,23 @@ void MainWindow::launchAfterPreview(LaunchAction action,
     RenderCapabilities();
     const auto epoch = Controller_->State().ProjectEpoch;
     const auto digest = Controller_->State().SavedDigest;
+    // Stop or Cancel while audio shuts down retires the launch before its job exists.
+    const uint64 playGeneration = mPlayWaitGeneration;
     auto* timer = new QTimer(this);
     timer->setInterval(20);
     connect(timer,
             &QTimer::timeout,
             this,
-            [this, timer, epoch, digest, action, debugger, shouldSetUpDebugger, hostedWindowAddress, worldLaunch]() {
+            [this,
+             timer,
+             epoch,
+             digest,
+             playGeneration,
+             action,
+             debugger,
+             shouldSetUpDebugger,
+             hostedWindowAddress,
+             worldLaunch]() {
                 if (Audio_->PreviewFinished() == false)
                 {
                     return;
@@ -946,12 +964,25 @@ void MainWindow::launchAfterPreview(LaunchAction action,
                 Audio_->ResetPreview();
                 Audio_->setEnabled(Controller_->State().Document == DocumentState::ProjectLoaded);
                 RenderCapabilities();
-                if (epoch != Controller_->State().ProjectEpoch || digest != Controller_->State().SavedDigest)
+                const bool isCancelled = playGeneration != mPlayWaitGeneration;
+                if (isCancelled == true || epoch != Controller_->State().ProjectEpoch ||
+                    digest != Controller_->State().SavedDigest)
                 {
                     World_->EndPlayInViewport();
                     mIsPlayRunInViewport = false;
                     World_->SetPlayingElsewhere(false);
                     mIsRunElsewhere = false;
+                    if (action == LaunchAction::BuiltInWorld && isCancelled == false)
+                    {
+                        showPlayStage(PlayProgressStage::Hidden);
+                    }
+                    if (isCancelled == true && ResumeViewport_ == true && CloseConfirmed_ == false &&
+                        ResumeViewportEpoch_ == Controller_->State().ProjectEpoch)
+                    {
+                        // Nothing launched: the paused World viewport shows the editor view again.
+                        ResumeViewport_ = false;
+                        World_->ResumePreview();
+                    }
                     return;
                 }
                 switch (action)
@@ -961,6 +992,8 @@ void MainWindow::launchAfterPreview(LaunchAction action,
                         break;
                     case LaunchAction::BuiltInWorld:
                         Controller_->PlayWorld(worldLaunch);
+                        // A refused job leaves nothing to follow; a started one reports its first stage.
+                        renderPlayProgress();
                         break;
                     case LaunchAction::Play:
                         Controller_->Play();
@@ -975,8 +1008,18 @@ void MainWindow::launchAfterPreview(LaunchAction action,
 
 void MainWindow::stopRun()
 {
-    // Stop also retires a project Play still waiting for its World viewport.
+    // Stop also retires a project Play still waiting for its World save, viewport, spawn check or audio shutdown.
     ++mPlayWaitGeneration;
+    if (mPlayProgressOrNull->GetStage() != PlayProgressStage::Hidden &&
+        Controller_->State().OperationPhase == Phase::Idle)
+    {
+        // No job exists yet, so nothing was launched or written by Play. A launch still waiting for audio rolls the
+        // viewport back when its wait ends.
+        showPlayStage(PlayProgressStage::Hidden);
+        StatusLabel_->setText(QStringLiteral("Play cancelled before the game started. The saved World, the editor "
+                                             "camera and the selection are unchanged."));
+        return;
+    }
     if (mIsPlayRunInViewport == false || World_->IsPlayingInViewport() == false ||
         Controller_->State().OperationPhase != Phase::Running)
     {
@@ -1365,6 +1408,7 @@ void MainWindow::OnStateChanged()
             World_->ResumePreview();
         }
     }
+    renderPlayProgress();
     // If a close was requested and the workspace is now closeable, finish.
     RenderProperties();
     Timing_->Render();
@@ -1739,7 +1783,8 @@ void MainWindow::RenderCapabilities()
     BuildAction_->setEnabled(caps.CanBuild);
     BuildRunAction_->setEnabled(caps.CanBuildRun && AudioLaunchPending_ == false);
     BuildDebugAction_->setEnabled(caps.CanBuildDebug && AudioLaunchPending_ == false);
-    StopAction_->setEnabled(caps.CanStop);
+    // A built-in Play waiting before its job (save, viewport, spawn check) can be cancelled too.
+    StopAction_->setEnabled(caps.CanStop || mPlayProgressOrNull->GetStage() != PlayProgressStage::Hidden);
     SetupReleaseAction_->setEnabled(caps.CanReleaseInit);
     PackageReleaseAction_->setEnabled(caps.CanPackage);
 #if defined(Q_OS_WASM)

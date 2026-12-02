@@ -6193,6 +6193,10 @@ PlayViewportSource* WorldWorkspace::GetPlaySourceOrNull() const noexcept
 {
     return Render_->GetPlaySourceOrNull();
 }
+bool WorldWorkspace::IsShowingPlayFrames() const noexcept
+{
+    return Render_->IsShowingPlayFrames();
+}
 bool WorldWorkspace::PreviewRunning() const noexcept
 {
     return Render_->Preview().Running() || Scene_->PreviewRunning();

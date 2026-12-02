@@ -79,6 +79,8 @@ class WorldWorkspace;
 struct PlayStartSettings;
 struct SpawnFooting;
 enum class PlayMode : foundation::uint8;
+enum class PlayProgressStage : foundation::uint8;
+class PlayProgressNotice;
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -170,6 +172,11 @@ private:
     /// waited for. A newer Play request, a World or project switch, or a refused save stops the wait.
     /// @param shouldWaitForViewport As for launchBuiltInWorld: true when Play just opened the World.
     void playAfterSave(PlayMode mode, const QString& spawn, bool shouldWaitForViewport);
+    /// Show stage on the Play notice for the World and spawn names of the Play being started, and update Stop.
+    void showPlayStage(PlayProgressStage stage);
+    /// Follow the PlayWorld job and the game's first frame on the Play notice once the job is requested: preparing,
+    /// starting, waiting for the first frame, then the controls. Hides the notice when the job ends.
+    void renderPlayProgress();
     /// Show the World document and open the project-relative World in it, asking about unsaved changes first.
     [[nodiscard]] bool openProjectWorld(const QString& relativeWorld);
     void BuildUi();
@@ -523,8 +530,15 @@ private:
     QAction* const mPlaySettingsAction;
     /// Play > Play From Selected Spawn: play the open World from its selected spawn once, leaving the saved start.
     QAction* const mPlaySelectedSpawnAction;
-    /// Identifies the newest project Play waiting for the World viewport; a newer request or Stop retires older ones.
+    /// Identifies the newest project Play waiting before its job starts (World save, World viewport, spawn check,
+    /// audio shutdown); a newer request, Stop or Cancel retires older ones.
     uint64 mPlayWaitGeneration = 0;
+    /// The Play notice: the stage built-in World Play has reached, Cancel, then the game's controls.
+    PlayProgressNotice* mPlayProgressOrNull = nullptr;
+    /// The World and spawn display names, and where the game plays, of the Play the notice follows.
+    QString mPlayWorldName;
+    QString mPlaySpawnName;
+    bool mIsPlayProgressInViewport = false;
     /// The Live Play tooltip, restored when a project with a custom game opens after a built-in one.
     QString mLivePlayToolTip;
     QAction* RefreshPropertiesAction_ = nullptr;

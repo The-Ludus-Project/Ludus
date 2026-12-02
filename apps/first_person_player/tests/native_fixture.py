@@ -53,6 +53,10 @@ def run_fixture(player, path):
     output = run.stdout + run.stderr
     if run.returncode:
         raise RuntimeError(f"Player exited {run.returncode} in {path.name}: {output[-4000:]}")
+    # The Editor's Play job reports this stdout line as the first controllable frame
+    # (BUILTIN_PLAYER_READY_MARKER in scripts/python/editor_tool.py).
+    if "World ready." not in run.stdout:
+        raise RuntimeError(f"The player did not report its first presented frame on stdout: {output[-4000:]}")
     poses = {int(frame): tuple(map(float, values)) for frame, *values in re.findall(
         r"Fixture frame (\d+) eye (\S+) (\S+) (\S+) yaw (\S+) pitch (\S+)", output)}
     return output, poses
