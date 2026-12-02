@@ -957,6 +957,26 @@ uint GetEnvironmentLightIndex(SceneContext scene)
     uint index = Counts.w + GetEmitterCount(scene);
     return HasSceneData(scene, SCENE_DATA_LIGHTS) == true && index < GetLightCount(scene) ? index : SCENE_INVALID_INDEX;
 }
+/// Declared spatial coherence width in metres of a distant source's field across each of its directions: the
+/// directional light lightIndex (DirectLight::CoherenceWidthMeters) or, for GetEnvironmentLightIndex, the environment
+/// (SceneShaderInputs::EnvironmentCoherenceWidthMeters). Zero for every other source, for a source that declares no
+/// width, and without the lights scene data. A positive width declares a Gaussian Schell-model field; see
+/// render-graph-authoring.md, "Distant and environment emission".
+float GetDistantCoherenceWidth(SceneContext scene, uint lightIndex)
+{
+    if (HasSceneData(scene, SCENE_DATA_LIGHTS) == false)
+        return 0;
+    // The environment's width sits in the luminaire header after the light records; a directional light's in its
+    // source word.
+    if (lightIndex == GetEnvironmentLightIndex(scene))
+        return SceneValue(SurfaceLayout.y + Counts.w * LUDUS_GPU_PREVIEW_LIGHT_WORDS).y;
+    if (lightIndex >= Counts.w)
+        return 0;
+    uint offset = SurfaceLayout.y + lightIndex * LUDUS_GPU_PREVIEW_LIGHT_WORDS;
+    return SceneLightKind(uint(SceneValue(offset).w)) == SceneLightKind::Directional
+               ? SceneValue(offset + LUDUS_GRAPH_LIGHT_SOURCE_WORD).x
+               : 0;
+}
 static float ComputeMeshIncidentPdfSolidAngle(float distanceSquaredWorld, float areaWorld, float cosine)
 {
     return cosine > 0 && areaWorld > 0 ? distanceSquaredWorld / (areaWorld * cosine) : 0;

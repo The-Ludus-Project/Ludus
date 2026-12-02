@@ -101,6 +101,9 @@ bool NormalizeLight(DirectLight& inoutLight) noexcept
            math::IsFinite(light.AngularRadiusRadians) == true && light.AngularRadiusRadians >= 0 &&
            light.AngularRadiusRadians <= MAX_DIRECTIONAL_ANGULAR_RADIUS_RADIANS &&
            (light.Kind == LightKind::Directional || light.AngularRadiusRadians == 0) &&
+           math::IsFinite(light.CoherenceWidthMeters) == true && light.CoherenceWidthMeters >= 0 &&
+           light.CoherenceWidthMeters <= MAX_DISTANT_COHERENCE_WIDTH_METERS &&
+           (light.Kind == LightKind::Directional || light.CoherenceWidthMeters == 0) &&
            (light.Kind == LightKind::Point ||
             math::TryNormalize(light.Direction, light.Direction) == math::MathStatus::Success);
 }

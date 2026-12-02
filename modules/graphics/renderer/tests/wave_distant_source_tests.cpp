@@ -564,3 +564,288 @@ TEST_CASE("A distant relay through a mirror diffracts the plane wave at the unfo
         CHECK(math::Abs(actual - expected) < KNIFE_EDGE_RELATIVE_TOLERANCE * expected);
     }
 }
+
+namespace
+{
+/// Declared coherence widths of the partially coherent sweeps, widest first; zero declares none. At the 5 mm edge
+/// wavelength they shift the pattern 1 m below the slit by standard deviations of 1.6, 4 and 8 cm, so the 10 cm slit's
+/// fringes lose visibility.
+constexpr StaticArray<float64, 4> COHERENCE_WIDTHS_WORLD{{0, 0.05, 0.02, 0.01}};
+/// Midpoint strata of the two unit draws of SampleDistantCoherenceDirection over which the tests average the ensemble.
+/// Only the tilt across the slit matters, r cos(phi), so the angle needs as many strata as the radius: the periodic
+/// midpoint rule over phi must resolve the fringes that the largest radii sweep.
+constexpr usize COHERENCE_RADIUS_STRATA = 32;
+constexpr usize COHERENCE_ANGLE_STRATA = 32;
+/// The partially coherent sweeps take every other receiver of the coherent ones.
+constexpr int32 COHERENCE_RECEIVER_STRIDE = 2;
+/// Simpson intervals per axis of the mutual-intensity double integral over the slit.
+constexpr usize MUTUAL_INTENSITY_INTERVALS = 256;
+/// Power agreement of the partially coherent UTD and far-plane Fraunhofer sweeps with the Gaussian Schell-model slit:
+/// the coherent operators' own slit tolerances. Measured on an Apple M5: UTD 0.0022, Fraunhofer 0.0036.
+constexpr float64 PARTIAL_SLIT_POWER_TOLERANCE = 0.008;
+/// Simpson intervals over the normal distribution of the lattice reference's tilts, truncated at this many deviations.
+constexpr usize TILT_INTERVALS = 400;
+constexpr float64 TILT_DEVIATIONS = 6;
+
+/// A receiver behind the slit under a Gaussian Schell-model field of coherence width WidthWorld (zero: coherent).
+struct PartiallyCoherentSlit final
+{
+    float64 ReceiverX = 0;
+    float64 WidthWorld = 0;
+    float64 WavelengthWorld = 0;
+};
+/// Plane-wave power behind the slit for `slit`'s Gaussian Schell-model field:
+/// (1 / (lambda d)) times the double integral over the slit of the degree of coherence exp(-(s - t)^2 / (2 l^2)) and
+/// the paraxial Fresnel kernels' product cos(k ((x - s)^2 - (x - t)^2) / (2 d)), by Simpson quadrature. This propagates
+/// the field's mutual intensity directly; it does not decompose it into plane waves as the operators do.
+float64 EvaluateMutualIntensitySlitPower(const PartiallyCoherentSlit& slit)
+{
+    const float64 receiverX = slit.ReceiverX;
+    const float64 widthWorld = slit.WidthWorld;
+    const float64 wavelengthWorld = slit.WavelengthWorld;
+    const float64 halfWidthWorld = static_cast<float64>(SLIT_HALF_WIDTH_WORLD);
+    const float64 step = 2 * halfWidthWorld / static_cast<float64>(MUTUAL_INTENSITY_INTERVALS);
+    const float64 wavenumber = 2 * math::kPi / wavelengthWorld;
+    const auto weightOf = [](usize index) {
+        return index == 0 || index == MUTUAL_INTENSITY_INTERVALS ? 1.0 : (index % 2 == 1 ? 4.0 : 2.0);
+    };
+    float64 sum = 0;
+    for (usize first = 0; first <= MUTUAL_INTENSITY_INTERVALS; ++first)
+    {
+        const float64 s = -halfWidthWorld + static_cast<float64>(first) * step;
+        for (usize second = 0; second <= MUTUAL_INTENSITY_INTERVALS; ++second)
+        {
+            const float64 t = -halfWidthWorld + static_cast<float64>(second) * step;
+            const float64 coherence =
+                widthWorld > 0 ? math::Exp(-(s - t) * (s - t) / (2 * widthWorld * widthWorld)) : 1.0;
+            const float64 phase = wavenumber * ((receiverX - s) * (receiverX - s) - (receiverX - t) * (receiverX - t)) /
+                                  (2 * SCREEN_TO_RECEIVER_WORLD);
+            sum += weightOf(first) * weightOf(second) * coherence * math::Cos(phase);
+        }
+    }
+    return sum * step * step / 9 / (wavelengthWorld * SCREEN_TO_RECEIVER_WORLD);
+}
+/// A distant source of coherence width widthWorld through `scene` at receiverX: the operator's power averaged over the
+/// ensemble's directions, by midpoint quadrature over SampleDistantCoherenceDirection's two unit draws.
+float64 EvaluatePartiallyCoherentPower(const internal::ReferenceSceneData& scene,
+                                       float64 receiverX,
+                                       Operator connection,
+                                       float64 widthWorld)
+{
+    const float64 wavelengthWorld = GetWavelength(connection);
+    if (widthWorld == 0)
+    {
+        // Every draw of a coherent source returns its own direction.
+        return MeasurePower(EvaluateDistant(scene, receiverX, connection));
+    }
+    const float64 deviation = internal::ComputeDistantCoherenceDeviation(widthWorld, wavelengthWorld);
+    float64 sum = 0;
+    for (usize radius = 0; radius < COHERENCE_RADIUS_STRATA; ++radius)
+    {
+        for (usize angle = 0; angle < COHERENCE_ANGLE_STRATA; ++angle)
+        {
+            const math::Vector3d towardWorld = internal::SampleDistantCoherenceDirection(
+                TOWARD_LIGHT_WORLD,
+                deviation,
+                {
+                    .First = (static_cast<float64>(radius) + 0.5) / static_cast<float64>(COHERENCE_RADIUS_STRATA),
+                    .Second = (static_cast<float64>(angle) + 0.5) / static_cast<float64>(COHERENCE_ANGLE_STRATA),
+                });
+            internal::WaveConnectionChain chain;
+            REQUIRE(internal::TryMakeDistantWaveConnectionChain(scene,
+                                                                MakeReceiver(receiverX),
+                                                                towardWorld,
+                                                                wavelengthWorld,
+                                                                chain) == true);
+            sum += MeasurePower(EvaluateChain(scene, chain, connection));
+        }
+    }
+    return sum / static_cast<float64>(COHERENCE_RADIUS_STRATA * COHERENCE_ANGLE_STRATA);
+}
+} // namespace
+
+TEST_CASE("Distant coherence draws are the declared Gaussian Schell-model spread and keep coherent sources unchanged",
+          "[renderer][wave-distant]")
+{
+    // lambda / (2 pi l): a 5 mm wavelength and a 5 cm width spread directions by 0.0159 radians.
+    constexpr float64 WIDTH_WORLD = 0.05;
+    const float64 deviation = internal::ComputeDistantCoherenceDeviation(WIDTH_WORLD, EDGE_WAVELENGTH_WORLD);
+    CHECK(math::Abs(deviation - EDGE_WAVELENGTH_WORLD / (2 * math::kPi * WIDTH_WORLD)) < 1e-15);
+    CHECK(internal::ComputeDistantCoherenceDeviation(0, EDGE_WAVELENGTH_WORLD) == 0);
+    // A zero deviation returns the direction bit for bit, so lights without a declared width keep today's results.
+    const math::Vector3d oblique{0.6, 0, 0.8};
+    const math::Vector3d unchanged =
+        internal::SampleDistantCoherenceDirection(oblique, 0, { .First = 0.3, .Second = 0.7 });
+    CHECK(unchanged.X == oblique.X);
+    CHECK(unchanged.Y == oblique.Y);
+    CHECK(unchanged.Z == oblique.Z);
+    // The tilts' transverse components have zero mean and the declared variance on each axis, and stay unit vectors.
+    float64 sumX = 0;
+    float64 sumY = 0;
+    float64 squaresX = 0;
+    float64 squaresY = 0;
+    for (usize radius = 0; radius < COHERENCE_RADIUS_STRATA; ++radius)
+    {
+        for (usize angle = 0; angle < COHERENCE_ANGLE_STRATA; ++angle)
+        {
+            const math::Vector3d tilted = internal::SampleDistantCoherenceDirection(
+                TOWARD_LIGHT_WORLD,
+                deviation,
+                {
+                    .First = (static_cast<float64>(radius) + 0.5) / static_cast<float64>(COHERENCE_RADIUS_STRATA),
+                    .Second = (static_cast<float64>(angle) + 0.5) / static_cast<float64>(COHERENCE_ANGLE_STRATA),
+                });
+            CHECK(math::Abs(math::Dot(tilted, tilted) - 1) < 1e-12);
+            // Slopes against the axis: the tangents of the tilt angles.
+            sumX += tilted.X / tilted.Z;
+            sumY += tilted.Y / tilted.Z;
+            squaresX += tilted.X * tilted.X / (tilted.Z * tilted.Z);
+            squaresY += tilted.Y * tilted.Y / (tilted.Z * tilted.Z);
+        }
+    }
+    const float64 count = static_cast<float64>(COHERENCE_RADIUS_STRATA * COHERENCE_ANGLE_STRATA);
+    CAPTURE(sumX / count, sumY / count, math::Sqrt(squaresX / count), math::Sqrt(squaresY / count));
+    CHECK(math::Abs(sumX / count) < 1e-3 * deviation);
+    CHECK(math::Abs(sumY / count) < 1e-3 * deviation);
+    // Midpoint strata truncate the radial tail at 3.0 deviations, which loses about 3% of the variance.
+    constexpr float64 VARIANCE_TOLERANCE = 0.05;
+    CHECK(math::Abs(squaresX / count / (deviation * deviation) - 1) < VARIANCE_TOLERANCE);
+    CHECK(math::Abs(squaresY / count / (deviation * deviation) - 1) < VARIANCE_TOLERANCE);
+}
+
+TEST_CASE("A distant source's declared coherence width blurs UTD and Fraunhofer slit fringes as the Gaussian "
+          "Schell-model predicts",
+          "[renderer][wave-distant][wave-utd][wave-fraunhofer]")
+{
+    // A directional light through the 10 cm slit 1 m above the receivers. Each operator averages its coherent powers
+    // over the ensemble's directions; the reference propagates the field's mutual intensity through the slit. As the
+    // width falls, the fringes inside the slit's image lose visibility. UTD takes the plane wave in the slit's own
+    // scene; the Fraunhofer beam needs the far marker to be a plane wave over the slit, and the marker's 640 m source
+    // plane would widen UTD's envelope to the screen's outer edges.
+    for (const Operator connection :
+         StaticArray<Operator, 2>{{Operator::UtdEdgeDiffraction, Operator::FraunhoferEdgeDiffraction}})
+    {
+        CAPTURE(static_cast<uint32>(connection));
+        const internal::ReferenceSceneData scene =
+            MakeScene(Screen::Slit, connection == Operator::FraunhoferEdgeDiffraction);
+        float64 previousContrast = 2;
+        float64 previousAnalyticContrast = 2;
+        float64 worst = 0;
+        for (const float64 widthWorld : COHERENCE_WIDTHS_WORLD)
+        {
+            CAPTURE(widthWorld);
+            float64 brightest = 0;
+            float64 darkest = 2;
+            float64 analyticBrightest = 0;
+            float64 analyticDarkest = 2;
+            for (int32 step = -RECEIVER_STEPS; step < RECEIVER_STEPS; step += COHERENCE_RECEIVER_STRIDE)
+            {
+                const float64 receiverX = GetReceiverX(step);
+                const float64 actual = EvaluatePartiallyCoherentPower(scene, receiverX, connection, widthWorld);
+                const float64 expected = EvaluateMutualIntensitySlitPower(
+                {
+                    .ReceiverX = receiverX,
+                    .WidthWorld = widthWorld,
+                    .WavelengthWorld = GetWavelength(connection),
+                });
+                CAPTURE(receiverX, actual, expected);
+                CHECK(math::Abs(actual - expected) < PARTIAL_SLIT_POWER_TOLERANCE);
+                worst = math::Max(worst, math::Abs(actual - expected));
+                if (math::Abs(receiverX) < static_cast<float64>(SLIT_HALF_WIDTH_WORLD))
+                {
+                    brightest = math::Max(brightest, actual);
+                    darkest = math::Min(darkest, actual);
+                    analyticBrightest = math::Max(analyticBrightest, expected);
+                    analyticDarkest = math::Min(analyticDarkest, expected);
+                }
+            }
+            const float64 contrast = brightest - darkest;
+            const float64 analyticContrast = analyticBrightest - analyticDarkest;
+            CAPTURE(contrast, analyticContrast);
+            CHECK(contrast < previousContrast);
+            CHECK(analyticContrast < previousAnalyticContrast);
+            previousContrast = contrast;
+            previousAnalyticContrast = analyticContrast;
+        }
+        UNSCOPED_INFO("largest partially coherent slit error " << worst);
+        // The narrowest width leaves less than a quarter of the coherent fringe contrast.
+        constexpr float64 COHERENT_CONTRAST_FRACTION = 0.25;
+        float64 coherentBrightest = 0;
+        float64 coherentDarkest = 2;
+        for (int32 step = -RECEIVER_STEPS; step < RECEIVER_STEPS; step += COHERENCE_RECEIVER_STRIDE)
+        {
+            const float64 receiverX = GetReceiverX(step);
+            if (math::Abs(receiverX) < static_cast<float64>(SLIT_HALF_WIDTH_WORLD))
+            {
+                const float64 coherent = MeasurePower(EvaluateDistant(scene, receiverX, connection));
+                coherentBrightest = math::Max(coherentBrightest, coherent);
+                coherentDarkest = math::Min(coherentDarkest, coherent);
+            }
+        }
+        CHECK(previousContrast < COHERENT_CONTRAST_FRACTION * (coherentBrightest - coherentDarkest));
+    }
+}
+
+TEST_CASE("A distant source's declared coherence width blurs the lattice's beam as its tilted beams average",
+          "[renderer][wave-distant][wave-connection]")
+{
+    // The lattice propagates the declared beam (waist Sigma^2 = D / k at the receiver), so its reference is that beam's
+    // integral over the slit, tilted about the receiver: the opening shifts by d tan(theta) along x. The reference
+    // averages over theta by Simpson quadrature of the normal density, independently of the Box-Muller draws. The
+    // lattice's half-cell edge quantization bounds its error, so it may exceed its coherent error only by a margin.
+    const internal::ReferenceSceneData scene = MakeScene(Screen::Slit, false);
+    constexpr float64 WIDTH_WORLD = 0.1;
+    const float64 deviation = internal::ComputeDistantCoherenceDeviation(WIDTH_WORLD, LATTICE_WAVELENGTH_WORLD);
+    float64 coherentWorst = 0;
+    float64 partialWorst = 0;
+    float64 coherentContrast = 0;
+    float64 partialContrast = 0;
+    float64 coherentBrightest = 0;
+    float64 coherentDarkest = 2;
+    float64 partialBrightest = 0;
+    float64 partialDarkest = 2;
+    for (int32 step = -RECEIVER_STEPS; step < RECEIVER_STEPS; step += COHERENCE_RECEIVER_STRIDE)
+    {
+        const float64 receiverX = GetReceiverX(step);
+        const ComplexValue beta = ComputeBeta(
+        {
+            .SourceDistanceWorld = GetSourceDistance(scene, receiverX, LATTICE_WAVELENGTH_WORLD),
+            .WavelengthWorld = LATTICE_WAVELENGTH_WORLD,
+        });
+        const OpenInterval open = GetOpenInterval(Screen::Slit, receiverX);
+        const float64 coherentExpected = MeasurePower(EvaluateGaussianOpening(open, beta));
+        float64 partialExpected = 0;
+        const float64 tiltStep = 2 * TILT_DEVIATIONS / static_cast<float64>(TILT_INTERVALS);
+        for (usize index = 0; index <= TILT_INTERVALS; ++index)
+        {
+            const float64 normal = -TILT_DEVIATIONS + static_cast<float64>(index) * tiltStep;
+            const float64 weight = index == 0 || index == TILT_INTERVALS ? 1 : (index % 2 == 1 ? 4 : 2);
+            const float64 shiftWorld = SCREEN_TO_RECEIVER_WORLD * normal * deviation;
+            const OpenInterval shifted
+            {
+                .LowWorld = open.LowWorld - shiftWorld,
+                .HighWorld = open.HighWorld - shiftWorld,
+            };
+            partialExpected += weight * math::Exp(-normal * normal * 0.5) / math::Sqrt(2 * math::kPi) *
+                               MeasurePower(EvaluateGaussianOpening(shifted, beta)) * tiltStep / 3;
+        }
+        const float64 coherent = MeasurePower(EvaluateDistant(scene, receiverX, Operator::AngularSpectrum));
+        const float64 partial =
+            EvaluatePartiallyCoherentPower(scene, receiverX, Operator::AngularSpectrum, WIDTH_WORLD);
+        CAPTURE(receiverX, coherent, coherentExpected, partial, partialExpected);
+        coherentWorst = math::Max(coherentWorst, math::Abs(coherent - coherentExpected));
+        partialWorst = math::Max(partialWorst, math::Abs(partial - partialExpected));
+        if (math::Abs(receiverX) < static_cast<float64>(SLIT_HALF_WIDTH_WORLD))
+        {
+            coherentBrightest = math::Max(coherentBrightest, coherent);
+            coherentDarkest = math::Min(coherentDarkest, coherent);
+            partialBrightest = math::Max(partialBrightest, partial);
+            partialDarkest = math::Min(partialDarkest, partial);
+        }
+    }
+    coherentContrast = coherentBrightest - coherentDarkest;
+    partialContrast = partialBrightest - partialDarkest;
+    CAPTURE(coherentWorst, partialWorst, coherentContrast, partialContrast);
+    CHECK(partialWorst < coherentWorst + LATTICE_RELATIVE_MARGIN);
+    CHECK(partialContrast < coherentContrast);
+}

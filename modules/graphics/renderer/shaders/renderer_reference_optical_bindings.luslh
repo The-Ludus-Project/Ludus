@@ -86,4 +86,8 @@ extern slang "renderer_reference_optical_bindings.slang"
                                             in float32 wavelengthWorld,
                                             in WaveConnectionOperator connectionOperator,
                                             inout float32x2 inoutField);
+    float32 ComputeDistantCoherenceDeviation(in float32 coherenceWidthWorld, in float32 referenceWavelengthWorld);
+    float32x3 SampleDistantCoherenceDirection(in float32x3 towardLightWorld,
+                                              in float32 deviationRadians,
+                                              in float32x2 sample);
 };

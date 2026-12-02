@@ -93,6 +93,18 @@
 #define LUDUS_REFERENCE_SUBSURFACE_RADIUS_SLOT 4
 #define LUDUS_REFERENCE_SUBSURFACE_ANGLE_SLOT 5
 #define LUDUS_REFERENCE_SUBSURFACE_HIT_SLOT 6
+// Distant-light coherence (render-graph-authoring.md, "Distant and environment emission"). An optical connection from a
+// directional light or the environment with a positive declared coherence width draws its direction's tilt from the
+// two dimensions at COHERENCE_FIRST + COHERENCE_DIMENSIONS * depth + slot, after every subsurface dimension:
+// next-event estimation from its NEXT_EVENT slot, a light vertex's light segment from its LIGHT_VERTEX slot and an
+// environment relayed through glass from its RELAY slot. Lights without a width draw none, so their addresses and
+// output are unchanged.
+#define LUDUS_REFERENCE_COHERENCE_FIRST_DIMENSION                                                                      \
+    (LUDUS_REFERENCE_SUBSURFACE_FIRST_DIMENSION + LUDUS_REFERENCE_SUBSURFACE_DIMENSIONS * LUDUS_REFERENCE_MAX_DEPTH)
+#define LUDUS_REFERENCE_COHERENCE_DIMENSIONS 6
+#define LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT 0
+#define LUDUS_REFERENCE_COHERENCE_LIGHT_VERTEX_SLOT 2
+#define LUDUS_REFERENCE_COHERENCE_RELAY_SLOT 4
 // Probability that a skin vertex scatters below its surface; the remainder takes the surface lobes.
 #define LUDUS_REFERENCE_SUBSURFACE_EVENT_PROBABILITY 0.5
 // Probabilities of probing along the entry frame's normal and along each of its two tangents.
