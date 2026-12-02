@@ -90,6 +90,8 @@ bool RasterMetalBindings(NSArray<id<MTLBinding>>* bindings,
                          const internal::RasterShaderInfo& shader,
                          const internal::RasterPipelineInfo& pipeline) noexcept
 {
+    bool hasVisibleTable = false;
+    bool hasIntersectionTable = false;
     for (id<MTLBinding> binding in bindings)
     {
         if (binding.used == false)
@@ -104,12 +106,25 @@ bool RasterMetalBindings(NSArray<id<MTLBinding>>* bindings,
         {
             continue;
         }
-        if (shader.HasNativeRayStages == true && ((binding.type == MTLBindingTypeVisibleFunctionTable &&
-                                                   binding.index == LUDUS_METAL_RAY_FUNCTION_TABLE_BINDING) ||
-                                                  (binding.type == MTLBindingTypeIntersectionFunctionTable &&
-                                                   binding.index == LUDUS_METAL_RAY_INTERSECTION_TABLE_BINDING)))
+        if (shader.HasNativeRayStages == true)
         {
-            continue;
+            if (binding.type == MTLBindingTypeVisibleFunctionTable &&
+                binding.index == LUDUS_METAL_RAY_FUNCTION_TABLE_BINDING)
+            {
+                hasVisibleTable = true;
+                continue;
+            }
+            if (binding.type == MTLBindingTypeIntersectionFunctionTable &&
+                binding.index == LUDUS_METAL_RAY_INTERSECTION_TABLE_BINDING)
+            {
+                hasIntersectionTable = true;
+                continue;
+            }
+            if (binding.type == MTLBindingTypeBuffer && (binding.index == LUDUS_METAL_RAY_FUNCTION_TABLE_BINDING ||
+                                                         binding.index == LUDUS_METAL_RAY_INTERSECTION_TABLE_BINDING))
+            {
+                return false;
+            }
         }
         if (IsMetalBufferSizeTable(binding, shader.Stage) == true)
         {
@@ -170,6 +185,10 @@ bool RasterMetalBindings(NSArray<id<MTLBinding>>* bindings,
                            static_cast<uint64>(binding.type));
             return false;
         }
+    }
+    if (shader.HasNativeRayStages == true && (hasVisibleTable == false || hasIntersectionTable == false))
+    {
+        return false;
     }
     for (usize entry = 0; entry < shader.Layout.Count; ++entry)
     {
@@ -480,9 +499,9 @@ RasterStatus MetalComputePreparation::Build() noexcept
         {
             MTLLinkedFunctions* linked = [MTLLinkedFunctions new];
             linked.functions = @[
-                Shader.RayFunctions.Stages[0],
-                Shader.RayFunctions.Stages[1],
-                Shader.RayFunctions.Stages[2],
+                Shader.RayFunctions.Stages[LUDUS_METAL_RAY_GENERATION_INDEX],
+                Shader.RayFunctions.Stages[LUDUS_METAL_RAY_CLOSEST_HIT_INDEX],
+                Shader.RayFunctions.Stages[LUDUS_METAL_RAY_MISS_INDEX],
                 Shader.RayFunctions.IntersectionOrNull
             ];
             descriptor.linkedFunctions = linked;
@@ -701,6 +720,10 @@ RasterStatus ComputeEncode(const internal::ComputePacket& packet) noexcept
                            atBufferIndex:LUDUS_METAL_RAY_FUNCTION_TABLE_BINDING];
         [encoder setIntersectionFunctionTable:intersectionsOrNull
                                 atBufferIndex:LUDUS_METAL_RAY_INTERSECTION_TABLE_BINDING];
+        // The table is dispatch-local. Its binding alone can lose the intersection
+        // callback when the local reference dies before execution. Declare the GPU
+        // use so the retained Metal command buffer keeps this exact table alive.
+        [encoder useResource:intersectionsOrNull usage:MTLResourceUsageRead];
     }
     const MTLSize threads = MTLSizeMake(info.WorkgroupSize[0], info.WorkgroupSize[1], info.WorkgroupSize[2]);
     if (packet.Indirect != internal::RASTER_INVALID)

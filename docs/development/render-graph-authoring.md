@@ -912,6 +912,37 @@ them through a compute encoder, so physical encoder type alone does not identify
 the traversal or callback execution model. The final image copy remains raster. Any-hit, procedural intersection and callable stages
 remain outside this triangle callback profile.
 
+### Qualify dedicated ray stages
+
+The Metal triangle pipeline uses three visible function records for generation,
+closest hit and miss, and one intersection record for coverage. The device must
+enable hardware ray traversal and function pointers. Vulkan can expose inline
+queries independently. Direct3D 12, WebGPU and WebGL 2 also leave dedicated
+pipeline admission disabled. The viewport selects its authored raster fallback
+when dedicated stages are unavailable and identifies the missing capability.
+
+Native shader admission checks the reflected binding slots for both function
+tables. The cooker checks that the visible stage indices fill the fixed table
+and that triangle geometry uses intersection record zero. The triangle profile
+admits recursion depth one, zero bytes of authored native payload and eight
+bytes for barycentrics. A flat, shader-local `ScenePayload` can carry up to
+4,096 conservatively counted bytes, or the lower limit declared by the project.
+Each dispatch creates its own intersection table with the prepared scene and
+alpha bindings. The Metal command buffer retains that table until GPU execution
+finishes. The visible table stays immutable for the lifetime of its pipeline.
+
+The [dedicated-ray fixture](../../tests/sdk_consumer/dedicated_ray/main.lurender.json)
+cooks explicit hardware and inline-query configurations from the same callbacks.
+It compares the raw output for two overlapping triangles with distinct material
+records. A transparent foreground lets the rear record shade the sample. An
+opaque foreground shades from its own record and occludes an interval that ends
+before the rear triangle. Different payload values survive the closest-hit call,
+and a held Metal queue keeps the first trace pending while the second binds a
+new intersection table. The source-tree `ludus_dedicated_ray_acceptance` and
+installed `ludus_sdk_dedicated_ray_acceptance` checks exercise these cases. The
+Editor journey uses the saved one-cube World and its authored camera to exercise
+viewport selection and the raster fallback.
+
 ### Support developers and players without RT hardware
 
 The World viewport selects its renderer automatically. An authored project graph

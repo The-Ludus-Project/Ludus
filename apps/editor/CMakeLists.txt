@@ -1682,6 +1682,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${editor_ray_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_RAY_GRAPH_FIXTURE=\"${editor_renderer_ray_RUNTIME_PACKAGE}\"")
+        if(APPLE)
+            include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/dedicated_ray/graph.cmake")
+            ludus_compile_dedicated_ray_graph(ludus_editor_tests)
+            target_compile_definitions(ludus_editor_tests PRIVATE
+                LUDUS_DEDICATED_RAY_WORLD="${PROJECT_SOURCE_DIR}/tests/sdk_consumer/raster_baseline/cube.world.json"
+                LUDUS_DEDICATED_RAY_WORLD_ROOT="${PROJECT_SOURCE_DIR}/examples/live-edit-game")
+        endif()
         # The same sources' diagnostic capture variant, as `render-graph ray-path-capture` cooks it.
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_renderer_ray_capture
             MANIFEST "${editor_ray_staged}/main.lushader.json" RAY_PATH_CAPTURE RAY_PATH_CAPTURE_PACKAGE)

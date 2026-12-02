@@ -2380,3 +2380,8 @@ if(TARGET ludus_rhi_render_tests)
     add_test(NAME ludus_light_transformer_render_tests COMMAND ludus_light_transformer_render_tests)
     set_tests_properties(ludus_light_transformer_render_tests PROPERTIES LABELS "renderer;gpu;compute;light-transformer")
 endif()
+
+if(LUDUS_BUILD_TESTS AND APPLE AND LUDUS_SLANG_COMPILER AND LUDUS_SPIRV_CROSS)
+    include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/dedicated_ray/graph.cmake")
+    ludus_add_dedicated_ray_consumer(ludus_dedicated_ray_acceptance)
+endif()

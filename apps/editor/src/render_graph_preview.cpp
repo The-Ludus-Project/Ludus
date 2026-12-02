@@ -13,6 +13,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
+#include <ludus/graphics/rhi/ray.h>
 #include <ludus/graphics/rhi/rhi.h>
 #include <ludus/runtime/resources/scene.h>
 
@@ -1191,9 +1192,11 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
         shouldUseFallback = true;
     }
     QString rayRendererStatus;
+    bool hasNativeRayPipelineRequirement = false;
     if (hasRayTracingPass == true && state.ShouldForceRaster == false)
     {
         const bool hasNativeRayQueries = renderer::RequiresHardwareRayTracing(package->GetPlan());
+        hasNativeRayPipelineRequirement = renderer::RequiresNativeRayPipeline(package->GetPlan());
         renderer::RenderGraphRenderer selected = hasNativeRayQueries == true
                                                      ? renderer::RenderGraphRenderer::HardwareRayTracing
                                                      : renderer::RenderGraphRenderer::ComputeRayTracing;
@@ -1208,18 +1211,41 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
                                       .arg(DescribeRasterStatus(status)));
             }
         }
+        if (state.IsAttached == true && hasNativeRayPipelineRequirement == true &&
+            selected == renderer::RenderGraphRenderer::HardwareRayTracing)
+        {
+            rhi::RayCapabilities capabilities;
+            const rhi::RasterStatus status = rhi::GetRayCapabilities(state.Device, capabilities);
+            if (status != rhi::RasterStatus::Ready && status != rhi::RasterStatus::Unsupported)
+            {
+                return rejectLoad(RenderGraphPreviewLoad::Failed,
+                                  QStringLiteral("Renderer selection failed (%1); the shown frame is kept.")
+                                      .arg(DescribeRasterStatus(status)));
+            }
+            if (capabilities.RayPipelines == false)
+            {
+                selected = renderer::RenderGraphRenderer::Raster;
+            }
+        }
         if (selected == renderer::RenderGraphRenderer::Raster)
         {
             if (rasterFallbackPath.isEmpty() == true)
             {
-                return rejectLoad(RenderGraphPreviewLoad::Unsupported,
-                                  QStringLiteral("A raster runtime package is required for this renderer selection."));
+                return rejectLoad(
+                    RenderGraphPreviewLoad::Unsupported,
+                    hasNativeRayPipelineRequirement == true
+                        ? QStringLiteral("The hardware RT pipeline is unavailable on this GPU/API. "
+                                         "Build the authored raster fallback or open the World on a "
+                                         "device with native ray stages and function tables.")
+                        : QStringLiteral("A raster runtime package is required for this renderer selection."));
             }
             shouldUseFallback = true;
         }
         else
         {
-            rayRendererStatus = hasNativeRayQueries == true
+            rayRendererStatus = hasNativeRayPipelineRequirement == true
+                                    ? QStringLiteral("Hardware RT pipeline renderer (native ray stages).")
+                                : hasNativeRayQueries == true
                                     ? QStringLiteral("Compute raytracing renderer (native hardware BVH queries).")
                                     : QStringLiteral("Compute raytracing renderer (shader traversal).");
         }
@@ -1251,7 +1277,9 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
     }
     else if (shouldUseFallback == true)
     {
-        rendererStatus = QStringLiteral("Raster renderer (hardware raytracing unavailable on this GPU/API).");
+        rendererStatus = hasNativeRayPipelineRequirement == true
+                             ? QStringLiteral("Raster renderer (hardware RT pipeline unavailable on this GPU/API).")
+                             : QStringLiteral("Raster renderer (hardware raytracing unavailable on this GPU/API).");
     }
     else if (rayRendererStatus.isEmpty() == false)
     {

@@ -70,6 +70,7 @@
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/profile.h>
 #include <ludus/graphics/rhi/raster.h>
+#include <ludus/graphics/rhi/ray.h>
 #include <ludus/platform/entropy.h>
 #include <ludus/runtime/resources/scene.h>
 
@@ -5869,6 +5870,93 @@ TEST_CASE("Raster recovery loads the default package when the project package is
     CHECK(preview.GetLoadProblem().contains(QStringLiteral("missing-fallback.lurgrt")) == true);
     CHECK(preview.HasRasterRecovery() == false);
 }
+
+#if defined(LUDUS_DEDICATED_RAY_WORLD)
+TEST_CASE("Saved World selects the dedicated Metal ray graph and its authored raster fallback",
+          "[editor][render-graph][selection][dedicated-ray]")
+{
+    DeviceFixture device({}, true);
+    if (device.IsAvailable == false)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    const QString root = QStringLiteral(LUDUS_DEDICATED_RAY_WORLD_ROOT);
+    QFile schema(QDir(root).filePath(QStringLiteral("authoring/world.schema.json")));
+    QFile savedWorld(QStringLiteral(LUDUS_DEDICATED_RAY_WORLD));
+    REQUIRE(schema.open(QIODevice::ReadOnly) == true);
+    REQUIRE(savedWorld.open(QIODevice::ReadOnly) == true);
+    WorldDocument world;
+    QString error;
+    REQUIRE(world.LoadSchema(schema.readAll(), error) == true);
+    REQUIRE(world.Load(savedWorld.readAll(), error) == true);
+    RenderScene scene;
+    REQUIRE(RenderScene::Load(root, world, scene, error) == true);
+    REQUIRE(scene.Objects.size() == 1);
+    REQUIRE(scene.Cameras.size() == 1);
+    constexpr uint32 EXTENT = 96;
+    renderer::ViewDescription view;
+    REQUIRE(scene.View({ .Camera = 0, .Width = EXTENT, .Height = EXTENT, .ShouldUseConventionalDepth = true },
+                       view,
+                       error) == true);
+    RenderGraphExtraction extraction;
+    REQUIRE(MakeRenderGraphExtraction(scene, view, 1, extraction, error) == true);
+
+    rhi::RayCapabilities capabilities;
+    const rhi::RasterStatus status = rhi::GetRayCapabilities(device.Device, capabilities);
+    REQUIRE((status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Unsupported));
+    const bool hasDedicatedPipeline = status == rhi::RasterStatus::Ready && capabilities.RayPipelines == true;
+    const QString hardware = QStringLiteral(LUDUS_DEDICATED_RAY_HARDWARE);
+    const QString raster = GetDefaultRenderGraphRuntime();
+    RenderGraphPreview preview(
+        {default_graph::INTERFACE_IDENTITY.GetData(), default_graph::INTERFACE_IDENTITY.GetSize()},
+        shaders::renderer_composite::Vertex(),
+        shaders::renderer_composite::Fragment());
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetReferenceSize(QSize(EXTENT, EXTENT));
+    preview.SetExtraction(extraction);
+    if (hasDedicatedPipeline == false)
+    {
+        REQUIRE(preview.Load(hardware) == RenderGraphPreviewLoad::Unsupported);
+        CHECK(preview.GetStatus().contains(QStringLiteral("hardware RT pipeline is unavailable")) == true);
+    }
+    REQUIRE(preview.Load(hardware, raster) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&] { return preview.GetPresentedGeneration() == 1; }) == true);
+    INFO(preview.GetStatus().toStdString());
+    CHECK(preview.GetActivePackagePath() == (hasDedicatedPipeline == true ? hardware : raster));
+    CHECK(preview.GetPresentedRevision() == 1);
+    const auto hasRedWorldPixels = [](const QImage& image) {
+        for (int row = 0; row < image.height(); ++row)
+        {
+            for (int column = 0; column < image.width(); ++column)
+            {
+                const QColor pixel = image.pixelColor(column, row);
+                if (pixel.red() > pixel.green() && pixel.red() > pixel.blue())
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    CHECK(hasRedWorldPixels(preview.GetImage()) == true);
+    if (hasDedicatedPipeline == false)
+    {
+        CHECK(preview.GetStatus().contains(QStringLiteral("hardware RT pipeline unavailable")) == true);
+    }
+    if (hasDedicatedPipeline == true)
+    {
+        const QImage previous = preview.GetImage();
+        preview.SetForceRaster(true);
+        CHECK(preview.GetImage().cacheKey() == previous.cacheKey());
+        REQUIRE(TickUntil(preview, [&] { return preview.GetPresentedGeneration() == 2; }) == true);
+    }
+    CHECK(preview.GetActivePackagePath() == raster);
+    CHECK(preview.GetReport().ActiveRenderer == renderer::RenderGraphRenderer::Raster);
+    CHECK(preview.GetPresentedRevision() == 1);
+    CHECK(hasRedWorldPixels(preview.GetImage()) == true);
+    preview.Detach();
+}
+#endif
 
 TEST_CASE("Force raster switches the live hardware renderer and restores automatic selection",
           "[editor][render-graph][selection]")
