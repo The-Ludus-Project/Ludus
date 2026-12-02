@@ -58,6 +58,8 @@
 #define LUDUS_WAVE_UTD_SLOPE_SERIES_LIMIT 0.125
 // Two faces whose in-face directions are opposite within this cosine meet flat and never diffract.
 #define LUDUS_WAVE_UTD_FLAT_EDGE_COSINE 0.000001
+// Most faces that meet at a UTD edge: one for a thin half-plane, two for a wedge.
+#define LUDUS_WAVE_UTD_MAX_EDGE_FACES 2
 
 // Fraunhofer edge operator (wave_fraunhofer_diffraction.cpp and .slang).
 // Shortest segment as a fraction of 1/sqrt(|beta|), the Gaussian-beam kernel's length scale: about 0.5% power

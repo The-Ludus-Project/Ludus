@@ -14,6 +14,8 @@ static const uint32 SCENE_FAILURE_UNSPECIFIED = 0;
 static const uint32 SCENE_FAILURE_RANDOM_EXHAUSTED = 8;
 static const uint32 SCENE_FAILURE_AUTHORED_FIRST = 32;
 static const uint32 SCENE_FAILURE_REASON_COUNT = 64;
+/// Most faces that meet at a UtdEdge: one for a half-plane, two for a wedge.
+static const uint32 UTD_EDGE_FACE_CAPACITY = 2;
 
 extern slang
 {
@@ -333,6 +335,69 @@ extern slang
     float32 SampleSceneRandom(inout RayQueryContext queries);
     uint32 SampleSceneRandom(inout RayQueryContext queries, in uint32 minimumInclusive, in uint32 maximumExclusive);
     RandomAddress PixelRandomAddress(in uint32 pixel, in uint32 sample, in uint32 dimension);
+    /// Spectral camera (spectral_sensor.slang): a uniform wavelength draw in nanometres, the spectral value at
+    /// a wavelength of an authored linear RGB colour, and the linear RGB estimate of a spectral radiance at a
+    /// uniformly drawn wavelength.
+    float32 SampleWavelengthNanometers(in float32 randomValue, in uint32 heroIndex);
+    float32 EvaluateUpliftedSpectrum(in float32x3 linearRgb, in float32 wavelengthNanometers);
+    float32x3 ConvertSpectralRadiance(in float32 spectralRadiance, in float32 wavelengthNanometers);
+    float32x3 EvaluateSensorSensitivity(in float32 wavelengthNanometers);
+    /// Coherent single-wavelength fields (wave_field.slang, wave_utd_edge.slang). A complex field
+    /// is a float32x2 (real, imaginary) with exp(-i k r) phases. A WaveConnectionField holds one light
+    /// connection's direct and UTD edge-diffracted fields relative to the unobstructed field, so their sum is
+    /// squared once.
+    float32x2 MultiplyWaveField(in float32x2 first, in float32x2 second);
+    float32x2 DivideWaveField(in float32x2 numerator, in float32x2 denominator);
+    float32x2 MakeWavePhase(in float32 phase);
+    float32 ScaleWaveWavelengthWorld(in float32 designWavelengthWorld, in float32 wavelengthNanometers);
+    /// A straight edge segment and the unit in-face directions, perpendicular to it, of the faces meeting
+    /// along it. Build one from mesh triangles with TryMakeUtdEdge.
+    struct UtdEdge
+    {
+        float32x3 BeginWorld;
+        float32x3 EndWorld;
+        float32x3 FaceDirectionsWorld[UTD_EDGE_FACE_CAPACITY];
+        uint32 FaceCount;
+    };
+    struct UtdEdgeField
+    {
+        float32x2 Field;
+        float32x3 PointWorld;
+        bool IsDiffracting;
+    };
+    bool TryMakeUtdEdge(in float32x3 beginWorld,
+                        in float32x3 endWorld,
+                        in float32x3 firstOppositeWorld,
+                        in float32x3 secondOppositeWorld,
+                        in uint32 faceCount,
+                        out UtdEdge outEdge);
+    UtdEdgeField EvaluateUtdEdgeField(in UtdEdge edge,
+                                      in float32x3 sourceWorld,
+                                      in float32x3 receiverWorld,
+                                      in float32 wavelengthWorld);
+    struct WaveConnectionField
+    {
+        float32x2 Field;
+        float32x3 SourceWorld;
+        float32x3 PropagationWorld;
+        float32x3 ReceiverWorld;
+        float32 WavelengthWorld;
+        bool IsPlaneWave;
+        uint32 DiffractingEdgeCount;
+    };
+    WaveConnectionField BeginWaveConnectionField(in float32x3 sourceWorld,
+                                                 in float32x3 receiverWorld,
+                                                 in float32 wavelengthWorld,
+                                                 in bool isVisible);
+    WaveConnectionField BeginDistantWaveConnectionField(in float32x3 propagationWorld,
+                                                        in float32x3 receiverWorld,
+                                                        in float32 wavelengthWorld,
+                                                        in bool isVisible);
+    bool AddUtdEdgeToWaveConnectionField(inout WaveConnectionField inoutConnection, in UtdEdge edge);
+    float32 GetWaveConnectionPower(in WaveConnectionField connection);
+    float32x2 EvaluateWaveFreeSpaceField(in float32x3 sourceWorld,
+                                         in float32x3 receiverWorld,
+                                         in float32 wavelengthWorld);
     /// Draw a weighted component index from finite, nonnegative weights.
     /// Returns SCENE_INVALID_INDEX and latches a failure if the draw or weights are invalid.
     uint32 SampleSceneWeightedIndex(inout RayQueryContext queries, in float32x2 weights);

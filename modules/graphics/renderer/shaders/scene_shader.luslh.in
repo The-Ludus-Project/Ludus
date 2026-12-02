@@ -25,6 +25,8 @@
 @macro uint32 SCENE_FAILURE_RANDOM_EXHAUSTED = LUDUS_SCENE_FAILURE_RANDOM_EXHAUSTED from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_AUTHORED_FIRST = LUDUS_SCENE_FAILURE_AUTHORED_FIRST from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_REASON_COUNT = LUDUS_SCENE_FAILURE_REASON_COUNT from "scene_shader.slang"
+/// Most faces that meet at a UtdEdge: one for a half-plane, two for a wedge.
+@macro uint32 UTD_EDGE_FACE_CAPACITY = LUDUS_WAVE_UTD_MAX_EDGE_FACES from "wave_connection_layout.h"
 
 @extern from "scene_shader.slang"
 @declare SCENE_INTERFACE_VERSION SCENE_INVALID_INDEX
@@ -60,6 +62,27 @@
 @declare GetSurfaceLightIndex GetEnvironmentLightIndex EvaluateIncidentLightPdfSolidAngle
 @declare GetDistantCoherenceWidth
 @declare EvaluateIncidentEnvironmentPdfSolidAngle SampleUniformFloat01 SampleSceneRandom PixelRandomAddress
+/// Spectral camera (spectral_sensor.slang): a uniform wavelength draw in nanometres, the spectral value at
+/// a wavelength of an authored linear RGB colour, and the linear RGB estimate of a spectral radiance at a
+/// uniformly drawn wavelength.
+@declare SampleWavelengthNanometers EvaluateUpliftedSpectrum ConvertSpectralRadiance EvaluateSensorSensitivity
+/// Coherent single-wavelength fields (wave_field.slang, wave_utd_edge.slang). A complex field
+/// is a float32x2 (real, imaginary) with exp(-i k r) phases. A WaveConnectionField holds one light
+/// connection's direct and UTD edge-diffracted fields relative to the unobstructed field, so their sum is
+/// squared once.
+@declare MultiplyWaveField DivideWaveField MakeWavePhase ScaleWaveWavelengthWorld
+    /// A straight edge segment and the unit in-face directions, perpendicular to it, of the faces meeting
+    /// along it. Build one from mesh triangles with TryMakeUtdEdge.
+    struct UtdEdge
+    {
+        float32x3 BeginWorld;
+        float32x3 EndWorld;
+        float32x3 FaceDirectionsWorld[UTD_EDGE_FACE_CAPACITY];
+        uint32 FaceCount;
+    };
+@declare UtdEdgeField TryMakeUtdEdge EvaluateUtdEdgeField
+@declare WaveConnectionField BeginWaveConnectionField BeginDistantWaveConnectionField
+@declare AddUtdEdgeToWaveConnectionField GetWaveConnectionPower EvaluateWaveFreeSpaceField
 /// Draw a weighted component index from finite, nonnegative weights.
 /// Returns SCENE_INVALID_INDEX and latches a failure if the draw or weights are invalid.
 @declare SampleSceneWeightedIndex

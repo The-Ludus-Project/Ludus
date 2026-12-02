@@ -228,6 +228,12 @@ TEST_CASE("Scene shader API exposes the engine functions templates share", "[edi
     CHECK(reference.contains(QStringLiteral("TryMakeSceneEmitterChord")) == true);
     CHECK(reference.contains(QStringLiteral("struct EmitterLineProposal")) == true);
     CHECK(reference.contains(QStringLiteral("TryIntersectRayTriangle")) == true);
+    // Coherent single-wavelength connections for custom wave shading.
+    CHECK(reference.contains(QStringLiteral("struct WaveConnectionField")) == true);
+    CHECK(reference.contains(QStringLiteral("TryMakeUtdEdge")) == true);
+    CHECK(reference.contains(QStringLiteral("AddUtdEdgeToWaveConnectionField")) == true);
+    CHECK(reference.contains(QStringLiteral("ScaleWaveWavelengthWorld")) == true);
+    CHECK(reference.contains(QStringLiteral("ConvertSpectralRadiance")) == true);
 }
 
 TEST_CASE("Scene callback references display the pipeline payload without a project helper", "[editor][shader-api]")
