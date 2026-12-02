@@ -462,6 +462,143 @@ void ReadCoverage(MessageReader& inoutReader, HostedRecordingCoverage& outCovera
            IsValidRecordingSample(sample) == true;
 }
 
+[[nodiscard]] bool IsValidCaptureRequestKind(uint8 value) noexcept
+{
+    return value <= static_cast<uint8>(HostedCaptureRequestKind::Cancel);
+}
+
+[[nodiscard]] bool IsValidCaptureResult(uint8 value) noexcept
+{
+    return value <= static_cast<uint8>(HostedCaptureResult::UnknownCapture);
+}
+
+[[nodiscard]] bool IsValidCaptureState(uint8 value) noexcept
+{
+    return value <= static_cast<uint8>(HostedCaptureState::Cancelled);
+}
+
+[[nodiscard]] bool IsValidCaptureError(uint8 value) noexcept
+{
+    return value <= static_cast<uint8>(HostedCaptureError::StaleIdentity);
+}
+
+[[nodiscard]] bool IsValidCaptureTool(uint8 value) noexcept
+{
+    return value <= static_cast<uint8>(HostedCaptureTool::RenderDoc);
+}
+
+[[nodiscard]] bool IsZeroDirectory(const HostedCaptureDirectoryName& directory) noexcept
+{
+    for (const uint8 byte : directory)
+    {
+        if (byte != 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Reserved bytes after a capture request's kind.
+constexpr usize RESERVED_CAPTURE_REQUEST_BYTES = 7;
+
+[[nodiscard]] bool TryEncodeCaptureMessage(const Message& message, MessageWriter& inoutWriter) noexcept
+{
+    if (message.Kind == MessageKind::CaptureRequest)
+    {
+        const HostedCaptureRequest& request = message.CaptureRequest;
+        if (IsValidHostedCaptureRequest(request) == false)
+        {
+            return false;
+        }
+        inoutWriter.Write<uint8>(static_cast<uint8>(request.Kind));
+        WriteReserved(RESERVED_CAPTURE_REQUEST_BYTES, inoutWriter);
+        inoutWriter.Write<uint64>(request.Capture);
+        inoutWriter.Write<uint64>(request.Request);
+        inoutWriter.Write<uint64>(request.DeadlineMilliseconds);
+        inoutWriter.WriteBytes(request.Directory.GetData(), request.Directory.GetSize());
+        return true;
+    }
+    const HostedCaptureReport& report = message.CaptureReport;
+    usize nameLength = 0;
+    if (IsValidHostedCaptureReport(report) == false ||
+        TryGetNameLength<HOSTED_CAPTURE_PRODUCER_NAME_BYTES>(report.ProducerName, nameLength) == false)
+    {
+        return false;
+    }
+    inoutWriter.Write<uint8>(static_cast<uint8>(report.Kind));
+    inoutWriter.Write<uint8>(static_cast<uint8>(report.Result));
+    inoutWriter.Write<uint8>(static_cast<uint8>(report.State));
+    inoutWriter.Write<uint8>(static_cast<uint8>(report.Error));
+    inoutWriter.Write<uint8>(static_cast<uint8>(report.Tool));
+    inoutWriter.Write<uint8>(
+        static_cast<uint8>((report.IsArtifactPreserved == true ? CAPTURE_FLAG_ARTIFACT_PRESERVED : 0) |
+                           (report.IsManifestPublished == true ? CAPTURE_FLAG_MANIFEST_PUBLISHED : 0)));
+    inoutWriter.Write<uint8>(static_cast<uint8>(nameLength));
+    inoutWriter.Write<uint8>(0);
+    inoutWriter.Write<uint64>(report.Capture);
+    inoutWriter.Write<uint64>(report.Request);
+    inoutWriter.Write<uint64>(report.RequestedFrame);
+    inoutWriter.Write<uint64>(report.CapturedFrame);
+    inoutWriter.Write<uint64>(report.HostedSequence);
+    inoutWriter.Write<uint32>(report.SkippedFrames);
+    inoutWriter.Write<uint32>(report.HostedGeneration);
+    WriteName<HOSTED_CAPTURE_PRODUCER_NAME_BYTES>(report.ProducerName, inoutWriter);
+    return true;
+}
+
+[[nodiscard]] bool TryDecodeCaptureMessage(MessageReader& inoutReader, Message& inoutMessage) noexcept
+{
+    if (inoutMessage.Kind == MessageKind::CaptureRequest)
+    {
+        HostedCaptureRequest& request = inoutMessage.CaptureRequest;
+        const uint8 kind = inoutReader.Read<uint8>();
+        const bool hasZeroReserved = IsReservedZero(RESERVED_CAPTURE_REQUEST_BYTES, inoutReader);
+        request.Kind = static_cast<HostedCaptureRequestKind>(kind);
+        request.Capture = inoutReader.Read<uint64>();
+        request.Request = inoutReader.Read<uint64>();
+        request.DeadlineMilliseconds = inoutReader.Read<uint64>();
+        const uint8* directoryOrNull = inoutReader.ReadBytesOrNull(HOSTED_CAPTURE_DIRECTORY_NAME_BYTES);
+        if (directoryOrNull == nullptr)
+        {
+            return false;
+        }
+        std::memcpy(request.Directory.GetData(), directoryOrNull, HOSTED_CAPTURE_DIRECTORY_NAME_BYTES);
+        return IsValidCaptureRequestKind(kind) == true && hasZeroReserved == true &&
+               IsValidHostedCaptureRequest(request) == true;
+    }
+    HostedCaptureReport& report = inoutMessage.CaptureReport;
+    const uint8 kind = inoutReader.Read<uint8>();
+    const uint8 result = inoutReader.Read<uint8>();
+    const uint8 state = inoutReader.Read<uint8>();
+    const uint8 error = inoutReader.Read<uint8>();
+    const uint8 tool = inoutReader.Read<uint8>();
+    const uint8 flags = inoutReader.Read<uint8>();
+    const uint8 nameLength = inoutReader.Read<uint8>();
+    const bool hasZeroReserved = inoutReader.Read<uint8>() == 0;
+    report.Kind = static_cast<HostedCaptureRequestKind>(kind);
+    report.Result = static_cast<HostedCaptureResult>(result);
+    report.State = static_cast<HostedCaptureState>(state);
+    report.Error = static_cast<HostedCaptureError>(error);
+    report.Tool = static_cast<HostedCaptureTool>(tool);
+    report.IsArtifactPreserved = (flags & CAPTURE_FLAG_ARTIFACT_PRESERVED) != 0;
+    report.IsManifestPublished = (flags & CAPTURE_FLAG_MANIFEST_PUBLISHED) != 0;
+    report.Capture = inoutReader.Read<uint64>();
+    report.Request = inoutReader.Read<uint64>();
+    report.RequestedFrame = inoutReader.Read<uint64>();
+    report.CapturedFrame = inoutReader.Read<uint64>();
+    report.HostedSequence = inoutReader.Read<uint64>();
+    report.SkippedFrames = inoutReader.Read<uint32>();
+    report.HostedGeneration = inoutReader.Read<uint32>();
+    return IsValidCaptureRequestKind(kind) == true && IsValidCaptureResult(result) == true &&
+           IsValidCaptureState(state) == true && IsValidCaptureError(error) == true &&
+           IsValidCaptureTool(tool) == true &&
+           (flags & ~(CAPTURE_FLAG_ARTIFACT_PRESERVED | CAPTURE_FLAG_MANIFEST_PUBLISHED)) == 0 &&
+           hasZeroReserved == true &&
+           TryReadName<HOSTED_CAPTURE_PRODUCER_NAME_BYTES>(inoutReader, nameLength, report.ProducerName) == true &&
+           IsValidHostedCaptureReport(report) == true;
+}
+
 bool TryEncodePayload(const Message& message, MessageWriter& inoutWriter) noexcept
 {
     switch (message.Kind)
@@ -599,6 +736,9 @@ bool TryEncodePayload(const Message& message, MessageWriter& inoutWriter) noexce
         case MessageKind::RecordingAcknowledgement:
         case MessageKind::RecordingSample:
             return TryEncodeRecordingMessage(message, inoutWriter);
+        case MessageKind::CaptureRequest:
+        case MessageKind::CaptureReport:
+            return TryEncodeCaptureMessage(message, inoutWriter);
     }
     return false;
 }
@@ -639,14 +779,17 @@ usize GetPayloadBytes(MessageKind kind) noexcept
             return RECORDING_ACKNOWLEDGEMENT_PAYLOAD_BYTES;
         case MessageKind::RecordingSample:
             return RECORDING_SAMPLE_PAYLOAD_BYTES;
+        case MessageKind::CaptureRequest:
+            return CAPTURE_REQUEST_PAYLOAD_BYTES;
+        case MessageKind::CaptureReport:
+            return CAPTURE_REPORT_PAYLOAD_BYTES;
     }
     return 0;
 }
 
 bool IsKnownKind(uint16 value) noexcept
 {
-    return value >= static_cast<uint16>(MessageKind::Hello) &&
-           value <= static_cast<uint16>(MessageKind::RelativePointerMotion);
+    return value >= static_cast<uint16>(MessageKind::Hello) && value <= static_cast<uint16>(MessageKind::CaptureReport);
 }
 
 bool TryDecodeHello(MessageReader& inoutReader, usize payloadSize, Message& inoutMessage) noexcept
@@ -784,6 +927,9 @@ bool TryDecodePayload(MessageReader& inoutReader, usize payloadSize, Message& in
         case MessageKind::RecordingAcknowledgement:
         case MessageKind::RecordingSample:
             return TryDecodeRecordingMessage(inoutReader, inoutMessage);
+        case MessageKind::CaptureRequest:
+        case MessageKind::CaptureReport:
+            return TryDecodeCaptureMessage(inoutReader, inoutMessage);
     }
     return false;
 }
@@ -990,3 +1136,63 @@ bool TryParseChannelAddress(std::string_view address, Token& outToken, SocketPat
     return true;
 }
 } // namespace ludus::platform::hosted
+
+namespace ludus::platform
+{
+bool IsValidHostedCaptureRequest(const HostedCaptureRequest& request) noexcept
+{
+    if (hosted::IsValidCaptureRequestKind(static_cast<foundation::uint8>(request.Kind)) == false ||
+        request.Request == 0)
+    {
+        return false;
+    }
+    const bool isDirectoryEmpty = hosted::IsZeroDirectory(request.Directory);
+    switch (request.Kind)
+    {
+        case HostedCaptureRequestKind::Query:
+            return request.Capture == 0 && request.DeadlineMilliseconds == 0 && isDirectoryEmpty == true;
+        case HostedCaptureRequestKind::Capture:
+            return request.Capture != 0 && request.DeadlineMilliseconds != 0 &&
+                   request.DeadlineMilliseconds <= MAX_HOSTED_CAPTURE_DEADLINE_MILLISECONDS &&
+                   isDirectoryEmpty == false;
+        case HostedCaptureRequestKind::Cancel:
+            return request.Capture != 0 && request.DeadlineMilliseconds == 0 && isDirectoryEmpty == true;
+    }
+    return false;
+}
+
+bool IsValidHostedCaptureReport(const HostedCaptureReport& report) noexcept
+{
+    foundation::usize nameLength = 0;
+    if (hosted::IsValidCaptureRequestKind(static_cast<foundation::uint8>(report.Kind)) == false ||
+        hosted::IsValidCaptureResult(static_cast<foundation::uint8>(report.Result)) == false ||
+        hosted::IsValidCaptureState(static_cast<foundation::uint8>(report.State)) == false ||
+        hosted::IsValidCaptureError(static_cast<foundation::uint8>(report.Error)) == false ||
+        hosted::IsValidCaptureTool(static_cast<foundation::uint8>(report.Tool)) == false ||
+        hosted::TryGetNameLength<HOSTED_CAPTURE_PRODUCER_NAME_BYTES>(report.ProducerName, nameLength) == false)
+    {
+        return false;
+    }
+    // A progress report updates a capture the game admitted, so only its bridge sends one.
+    if (report.Request == 0 &&
+        (report.Kind != HostedCaptureRequestKind::Capture || report.Result != HostedCaptureResult::Ok))
+    {
+        return false;
+    }
+    const bool isQuery = report.Kind == HostedCaptureRequestKind::Query;
+    if (isQuery == true ? report.Capture != 0 : report.Capture == 0)
+    {
+        return false;
+    }
+    const bool hasNoFrames = report.RequestedFrame == 0 && report.CapturedFrame == 0 && report.SkippedFrames == 0;
+    const bool hasNoHostedFrame = report.HostedGeneration == 0 && report.HostedSequence == 0;
+    if (report.Result != HostedCaptureResult::Ok || isQuery == true)
+    {
+        const bool hasNoCodes = report.Result == HostedCaptureResult::Ok ||
+                                (report.Error == HostedCaptureError::None && report.Tool == HostedCaptureTool::None);
+        return report.State == HostedCaptureState::Idle && hasNoCodes == true && report.IsArtifactPreserved == false &&
+               report.IsManifestPublished == false && hasNoFrames == true && hasNoHostedFrame == true;
+    }
+    return report.CapturedFrame != 0 || hasNoHostedFrame == true;
+}
+} // namespace ludus::platform

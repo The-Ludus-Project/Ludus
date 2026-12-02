@@ -13,6 +13,7 @@
 #include <ludus/input/key.h>
 #include <ludus/input/keyboard_event.h>
 #include <ludus/platform/base/window.h>
+#include <ludus/platform/hosted_capture.h>
 #include <ludus/platform/hosted_recording.h>
 #include <ludus/platform/hosted_surface.h>
 
@@ -286,6 +287,34 @@ public:
 
     /// Recording events dropped at a full queue since Start(); zero when stopped.
     [[nodiscard]] foundation::uint64 GetDroppedRecordingEvents() const noexcept;
+
+    /// @brief Ask the window's capture bridge to query, start or cancel a capture.
+    ///
+    /// The window answers each request once with a capture report, and a started capture
+    /// sends a progress report on each later state change. A window without a capture bridge
+    /// answers itself (HostedCaptureResult::Unattached). Requests are never dropped silently:
+    /// a full send queue refuses one with Overflow.
+    /// @param request A Query; a Capture with an identity above every capture started this
+    /// session; or a Cancel of a started capture. Request above every earlier capture request.
+    /// @return Ok; NotConnected; InvalidArgument for a request IsValidHostedCaptureRequest()
+    /// rejects or non-increasing identities; InvalidState when stopped, after SendClose() or
+    /// with MAX_HOSTED_CAPTURE_REQUESTS requests unanswered; Overflow.
+    HostedEndpointStatus SendCaptureRequest(const HostedCaptureRequest& request) noexcept;
+
+    /// @brief Take the oldest capture report the window sent.
+    ///
+    /// Pump() receives them in arrival order, separately from surface and recording events.
+    /// They are kept after the window disconnects until Stop() or the next Start(). At most
+    /// 16 are queued, four of them kept for answers: a progress report arriving at a full
+    /// queue is dropped and counted (GetDroppedCaptureReports()). The window answers only
+    /// requests this endpoint sent and reports progress only for captures it started;
+    /// anything else is a protocol violation.
+    /// @param outReport The report; unchanged unless true is returned.
+    /// @return true when a report was taken.
+    [[nodiscard]] bool TryTakeCaptureReport(HostedCaptureReport& outReport) noexcept;
+
+    /// Capture progress reports dropped at a full queue since Start(); zero when stopped.
+    [[nodiscard]] foundation::uint64 GetDroppedCaptureReports() const noexcept;
 
     /// @brief The operating system's identifier of the admitted window's process.
     ///

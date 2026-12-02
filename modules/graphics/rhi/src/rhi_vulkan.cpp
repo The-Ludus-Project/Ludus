@@ -1,6 +1,7 @@
 #include "internal/adapter.h"
 #include "internal/backend.h"
 #include "internal/gpu_scope_backend.h"
+#include "internal/graphics_capture.h"
 #include "internal/graphics_capture_renderdoc.h"
 #include "internal/hosted_adapter.h"
 #include "internal/hosted_vulkan.h"
@@ -2147,6 +2148,11 @@ FrameStatus End() noexcept
     {
         // Announced with Present once this fence signals (CPU fence).
         GetActiveSurface().HostedProducer.Submit(frame.Fence);
+        internal::RecordHostedSubmission(
+        {
+            .Generation = GetActiveSurface().HostedProducer.GetRing().GetLastSubmittedGeneration(),
+            .Sequence = GetActiveSurface().HostedProducer.GetRing().GetLastSubmittedSequence(),
+        });
         GetActiveSurface().HostedFramebuffer = VK_NULL_HANDLE;
         static_cast<void>(GetActiveSurface().HostedProducer.Poll());
         ++GetActiveSurface().PresentedFrames;

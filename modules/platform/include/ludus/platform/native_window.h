@@ -9,6 +9,7 @@ namespace ludus::platform
 {
 class HostedSurfaceChannel;
 class HostedRecordingChannel;
+class HostedCaptureChannel;
 
 enum class WindowSystem : ludus::foundation::uint8
 {
@@ -75,5 +76,10 @@ struct NativeWindowInfo final
     /// it on the thread that pumps the window; see docs/architecture/editor-gui-systems.md,
     /// "Hosted recording".
     HostedRecordingChannel* HostedRecordingOrNull = nullptr;
+    /// Hosted only: the window's capture channel, valid while the window lives. A game's
+    /// capture bridge receives the editor's capture requests and returns its reports through
+    /// it. Use it on the thread that pumps the window; see docs/architecture/editor-gui-systems.md,
+    /// "Hosted capture".
+    HostedCaptureChannel* HostedCaptureOrNull = nullptr;
 };
 } // namespace ludus::platform

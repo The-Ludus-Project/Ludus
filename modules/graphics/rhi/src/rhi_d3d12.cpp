@@ -3,6 +3,7 @@
 #include "internal/d3d12_diagnostics.h"
 #include "internal/d3d12_raster.h"
 #include "internal/dxil_container.h"
+#include "internal/graphics_capture.h"
 #include "internal/hosted_adapter.h"
 #include "internal/hosted_d3d12.h"
 #include "internal/lifecycle.h"
@@ -1651,6 +1652,11 @@ FrameStatus End() noexcept
     if (GetActiveSurface().Hosted.IsConnected() == true)
     {
         GetActiveSurface().Hosted.Submit(value);
+        internal::RecordHostedSubmission(
+        {
+            .Generation = GetActiveSurface().Hosted.GetRing().GetLastSubmittedGeneration(),
+            .Sequence = GetActiveSurface().Hosted.GetRing().GetLastSubmittedSequence(),
+        });
         isPresented = GetActiveSurface().Target.ShouldPresentToSurface == true;
     }
     TrackSurfaceFrame(GetActiveSurface(), value);

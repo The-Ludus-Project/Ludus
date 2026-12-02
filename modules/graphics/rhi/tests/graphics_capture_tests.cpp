@@ -432,7 +432,8 @@ TEST_CASE("G1 skipped frames keep a capture armed until the next eligible frame"
     REQUIRE(ludus::test_support::ReadFile(session.GetPath(report.Manifest.GetData()), manifest) == true);
     const std::string_view text = manifest.GetView();
     CHECK(text.find("\"format\": \"ludus-graphics-capture\"") != std::string_view::npos);
-    CHECK(text.find("\"version\": 3") != std::string_view::npos);
+    CHECK(text.find("\"version\": 4") != std::string_view::npos);
+    CHECK(text.find("\"hostedSequence\": 0") != std::string_view::npos);
     CHECK(text.find("\"targetRole\": \"Unspecified\"") != std::string_view::npos);
     CHECK(text.find("\"shaderSource\": \"controlled source\"") != std::string_view::npos);
     CHECK(text.find("\"backend\": \"Metal\"") != std::string_view::npos);

@@ -278,7 +278,8 @@ sockets on macOS and Linux: `socket`, `bind`, `listen`, `accept`, `connect`,
 on macOS and `getsockopt(SO_PEERCRED)` on Linux and compared with `geteuid`.
 The endpoint creates its session directory with `mkdtemp` (mode 0700), restricts
 the socket with `chmod`, and removes both with `unlink` and `rmdir`. The game
-side reads the channel address with `getenv`. Every operation is nonblocking or
+side reads the channel address and the editor's capture directory
+(`LUDUS_HOSTED_CAPTURE_DIRECTORY`) with `getenv`. Every operation is nonblocking or
 bounded by an explicit timeout, messages and buffers have fixed capacities, and
 writes never raise SIGPIPE. Browser and Windows builds compile none of these
 calls; the endpoint reports Unavailable there. Socket-pair and listening-socket

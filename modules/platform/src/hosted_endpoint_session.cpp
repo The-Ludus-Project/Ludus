@@ -59,6 +59,17 @@ void EndpointSession::Configure(const Token& token, uint32 expectedUserId, const
     mRecordingFirst = 0;
     mRecordingCount = 0;
     mDroppedRecordingEvents = 0;
+    mOutstandingCaptures = {};
+    mOutstandingCaptureCount = 0;
+    mLastCaptureRequest = 0;
+    mLastStartedCapture = 0;
+    for (HostedCaptureReport& report : mCaptureReports)
+    {
+        report = {};
+    }
+    mCaptureReportFirst = 0;
+    mCaptureReportCount = 0;
+    mDroppedCaptureReports = 0;
 }
 
 void EndpointSession::SetConsumerAdapter(const HostedAdapterIdentity& adapter) noexcept
@@ -135,6 +146,61 @@ void EndpointSession::pushRecordingEvent(const HostedRecordingEvent& event, bool
     }
     mRecordingEvents[(mRecordingFirst + mRecordingCount) % MAX_RECORDING_EVENTS] = event;
     ++mRecordingCount;
+}
+
+bool EndpointSession::TryTakeCaptureReport(HostedCaptureReport& outReport) noexcept
+{
+    if (mCaptureReportCount == 0)
+    {
+        return false;
+    }
+    outReport = mCaptureReports[mCaptureReportFirst];
+    mCaptureReportFirst = (mCaptureReportFirst + 1) % MAX_CAPTURE_REPORTS;
+    --mCaptureReportCount;
+    return true;
+}
+
+bool EndpointSession::applyCaptureReport(const HostedCaptureReport& report) noexcept
+{
+    bool isAnswer = false;
+    if (report.Request == 0)
+    {
+        // Progress names a capture started on this channel; an earlier one is a late report
+        // the editor rejects, a later one was never requested.
+        if (report.Capture > mLastStartedCapture)
+        {
+            return false;
+        }
+    }
+    else
+    {
+        usize index = 0;
+        while (index < mOutstandingCaptureCount && mOutstandingCaptures[index].Request != report.Request)
+        {
+            ++index;
+        }
+        // Every answer answers exactly one outstanding request of the same kind and capture.
+        if (index == mOutstandingCaptureCount || mOutstandingCaptures[index].Kind != report.Kind ||
+            mOutstandingCaptures[index].Capture != report.Capture)
+        {
+            return false;
+        }
+        for (usize i = index + 1; i < mOutstandingCaptureCount; ++i)
+        {
+            mOutstandingCaptures[i - 1] = mOutstandingCaptures[i];
+        }
+        --mOutstandingCaptureCount;
+        isAnswer = true;
+    }
+    const usize capacity = isAnswer == true ? MAX_CAPTURE_REPORTS : MAX_CAPTURE_REPORTS - CAPTURE_ANSWER_RESERVE;
+    if (mCaptureReportCount >= capacity)
+    {
+        ++mDroppedCaptureReports;
+        return true;
+    }
+    mCaptureReports[(mCaptureReportFirst + mCaptureReportCount) % MAX_CAPTURE_REPORTS] = report;
+    ++mCaptureReportCount;
+    return true;
 }
 
 void EndpointSession::pushEvent(HostedSurfaceEvent&& event) noexcept
@@ -417,6 +483,10 @@ bool EndpointSession::applyWindowMessage(const Message& message) noexcept
     {
         return applyRecordingMessage(message);
     }
+    if (message.Kind == MessageKind::CaptureReport)
+    {
+        return applyCaptureReport(message.CaptureReport);
+    }
     if (message.Kind == MessageKind::Present)
     {
         // A frame of a later generation than any published one violates the protocol.
@@ -434,7 +504,7 @@ bool EndpointSession::applyWindowMessage(const Message& message) noexcept
     }
     if (message.Kind != MessageKind::Images || message.Generation <= mLastGeneration)
     {
-        // A window sends only Images, Present and recording messages after its Hello.
+        // A window sends only Images, Present, recording and capture messages after its Hello.
         return false;
     }
     HostedSurfaceEvent event;
@@ -885,6 +955,41 @@ HostedEndpointStatus EndpointSession::SendRecordingRequest(const HostedRecording
     }
     mOutstandingRequests[mOutstandingRequestCount] = request;
     ++mOutstandingRequestCount;
+    return HostedEndpointStatus::Ok;
+}
+
+HostedEndpointStatus EndpointSession::SendCaptureRequest(const HostedCaptureRequest& request) noexcept
+{
+    if (IsValidHostedCaptureRequest(request) == false || request.Request <= mLastCaptureRequest ||
+        (request.Kind == HostedCaptureRequestKind::Capture && request.Capture <= mLastStartedCapture) ||
+        (request.Kind == HostedCaptureRequestKind::Cancel && request.Capture > mLastStartedCapture))
+    {
+        return HostedEndpointStatus::InvalidArgument;
+    }
+    if (mPhase != SessionPhase::Connected)
+    {
+        return HostedEndpointStatus::NotConnected;
+    }
+    if (mIsCloseRequested == true || mOutstandingCaptureCount == MAX_HOSTED_CAPTURE_REQUESTS)
+    {
+        return HostedEndpointStatus::InvalidState;
+    }
+    Message message;
+    message.Kind = MessageKind::CaptureRequest;
+    message.CaptureRequest = request;
+    // As for recording, a request without send room is refused rather than queued.
+    const HostedEndpointStatus status = send(message);
+    if (status != HostedEndpointStatus::Ok)
+    {
+        return status;
+    }
+    mLastCaptureRequest = request.Request;
+    if (request.Kind == HostedCaptureRequestKind::Capture)
+    {
+        mLastStartedCapture = request.Capture;
+    }
+    mOutstandingCaptures[mOutstandingCaptureCount] = request;
+    ++mOutstandingCaptureCount;
     return HostedEndpointStatus::Ok;
 }
 } // namespace ludus::platform::hosted
