@@ -69,8 +69,9 @@ PulseAudio or ALSA playback service. It reports startup failure explicitly.
    Close/reopen or **Reload** reads those same runtime definitions. Dirty switching
    offers save/discard/cancel. Reload unsupported versions without rewriting them.
 
-Native preview is lazy and uses its own worker/control owner. Game launch waits
-for preview shutdown. Interactive GUI acceptance is still pending; see
+Native draft audition is lazy and runs in a separate audio session with its own
+worker and control owner. In-game stereo pan and attenuation use the listener
+pose supplied by the game. Game launch waits for preview shutdown. Interactive GUI acceptance is still pending; see
 [implementation evidence](../development/audio-content-evidence.md).
 
 ## Package explicit roots
@@ -100,6 +101,78 @@ python3 generate_fixtures.py out/flac --flac
 
 The optional FLAC fixture generation uses host `ffmpeg`; playback has no ffmpeg
 dependency. Runtime MIDI/tracker playback and browser content acquisition remain later milestones.
+
+## Qualify point-source stereo from a clean package
+
+Build the source tree's native `ludus_content_validate` target. In
+`examples/audio-content`, configure the installed-SDK sample with that tool's
+absolute path, then build and run the package test.
+
+```sh
+cmake --preset native-development -DLUDUS_AUDIO_CONTENT_VALIDATOR=/path/to/ludus_content_validate
+cmake --build --preset native-development
+ctest --preset native-development -R '^audio_point_source_package$' --no-tests=error -V
+```
+
+Set `LUDUS_SDK_DEVELOPMENT` as described above. The test generates a looping
+mono `sound/point-tone`, packages only that sound and its WAV, deletes the
+authored source directory, and launches `audio_content_sample --offline
+<revision-directory> --point-source`. The sample plays the resolved sound
+descriptor through Audio. The in-memory Audio DSP test tagged `[point-source]`
+runs the same pose schedule with an equivalent WAV.
+
+### Signal measurements
+
+The sound is a 1 kHz, 48 kHz PCM tone with 0.5 peak amplitude, 0.5 voice gain
+and 0.5 SFX bus gain. The default listener faces −Z with +Y up. The emitter
+starts at `(3, 0, -4)` meters and the listener starts with panning at the
+world origin and attenuation at `(0, 0, -4)`. The schedule holds each pose
+long enough to measure its settled output.
+
+- **Facing and split origins.** Reversing facing swaps left and right RMS and
+  preserves stereo power. Moving only the panning origin places the emitter
+  on the forward axis and centers it. Moving only the attenuation origin
+  increases distance from 3 to 5 meters. With the authored 1–9 meter
+  envelope, the combined RMS gain becomes `4/9` of its prior value and the
+  normalized split stays fixed. With the per-voice panning-origin override,
+  changing the attenuation origin leaves both channels fixed.
+- **Head and body yaw.** The head turns through 0°, ±15° and ±30° in both
+  directions, including the steps back to neutral. The emitter and listener
+  origins stay fixed. The control changes body heading by ±30° with head
+  yaw held at zero. Body heading is recorded by the fixture. Audio receives
+  the forward vector constructed from head yaw.
+- **Matched front and rear bearings.** Emitters at `(3, 0, -4)` and
+  `(3, 0, +4)` use panning-origin attenuation at the same 5-meter distance
+  and are sampled at matching loop phases. Their neutral right-power shares
+  are both 0.80. At +15° the shares are about 0.686 and 0.893, respectively.
+  At −15° they exchange ordering. The shared distance keeps their settled
+  stereo power fixed.
+
+Each settled sample window contains eight whole tone periods. Stereo power is
+`RMS(left)^2 + RMS(right)^2`. The independent expectation uses the horizontal
+right-vector projection to derive the normalized power split and squares the
+documented amplitude falloff to predict power. Channel RMS and total power must
+each agree within 0.2% relative error. The normalized right-power share must
+agree within 0.0001 absolute error. The exact coordinate and gain contract is
+in the [audio decision log](../architecture/audio-decision-log.md#spatial-mono-emitters-equal-power-pan-finite-attenuation).
+
+The fixture excludes the first 384 frames of every pose from settled
+measurements. After startup, it submits each update at frame 1 of that block,
+and the mixer applies it at frame 128. The 5 ms (240-frame) linear channel
+gain ramp reaches its target at frame 368. For the yaw replay and body
+controls, the test separately checks both channels across that entire block
+against the per-frame gain interpolation, using the previous settled block
+at matching source phase. The absolute sample tolerance is 0.000002. The
+log reports the first changed and last off-target frames detectable in the
+tone and the expected apply and target frames. The Linux offline mixer and
+installed-SDK sample observed the yaw changes from frame 129 through frame
+367, and the body-only controls stayed at the same gain.
+
+These checks qualify stereo routing and attenuation in the mixer and asset
+path. Neutral front and rear bearings with equal lateral projection and
+distance yield the same stereo cues. Turning the in-game listener can
+separate those bearings in the output. Perceptual performance for nearby or
+mirrored bearings depends on the signal, playback setup and listener.
 
 ## Render a dynamic music transition
 
