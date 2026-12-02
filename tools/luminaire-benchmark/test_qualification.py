@@ -1,0 +1,106 @@
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from benchmark import Panel
+from emission_comparison import AreaProposal, LinearGrid, grid, haar_axis, verify_joint_proposal
+from native_report import project, read_capture
+from qualify_room import DISTANCES, STRATA, make_probes, paired_report, penumbra
+
+
+class QualificationTests(unittest.TestCase):
+    def test_equal_pooled_changes_expose_the_penumbra_regression(self):
+        probes = [dict(id=f'{distance}-{stratum}', distance=distance, stratum=stratum,
+                       raw_capture=f'fixture/{distance}.lurgcap', pixel=[index, 11])
+                  for distance in DISTANCES for index, stratum in enumerate(STRATA)]
+        reference = np.full((6, 3), [1., 0., 0.])
+        reference_uncertainty = np.full((6, 3), [.05, 0., 0.])
+        baseline = 2 * reference
+        broadly_improved = 1.75 * reference
+        regression = reference * np.array([[1.5], [3.], [1.5], [1.5], [1.5], [1.5]])
+        first = paired_report(probes, reference, reference_uncertainty, baseline, broadly_improved,
+                              dark=.001, limit=.4)
+        second = paired_report(probes, reference, reference_uncertainty, baseline, regression,
+                               dark=.001, limit=.4)
+        self.assertEqual(first['signed_pooled_mean_change'], second['signed_pooled_mean_change'])
+        self.assertEqual(first['signed_pooled_mean_change'], -.25)
+        self.assertFalse(any(s['regressed_probes'] for s in first['strata']))
+        near_penumbra = second['strata'][1]
+        self.assertEqual(near_penumbra['signed_mean_change'], 1.)
+        self.assertEqual(near_penumbra['regressed_probes'], ['near-penumbra'])
+        failing = next(row for row in second['probes'] if row['id'] == 'near-penumbra')
+        self.assertEqual(failing['raw_capture'], 'fixture/near.lurgcap')
+        self.assertEqual(failing['pixel'], [1, 11])
+
+    def test_geometric_strata_and_penumbra_edges(self):
+        probes = list(make_probes(np.array([-.2, -.3, -.35]), np.array([.4, -.3, -.05]), 33))
+        for distance in DISTANCES:
+            self.assertEqual({p['stratum'] for p in probes if p['distance'] == distance}, set(STRATA))
+        selected = probes[:33]
+        measured = np.column_stack((np.linspace(1., 0., 33), np.zeros((33, 2))))
+        unoccluded = np.array([[1., 0., 0.]] * 33)
+        profile = penumbra(selected, measured, unoccluded, .001)
+        self.assertEqual(profile['status'], 'resolved')
+        self.assertAlmostEqual(profile['centre_50_metres'], selected[16]['point_world'][0])
+        self.assertEqual(penumbra(selected, measured * 0, unoccluded, .001)['status'], 'unresolved')
+
+    def test_haar_round_trip_and_defensive_proposal(self):
+        rng = np.random.default_rng(9)
+        values = rng.random((2, 8, 4, 3))
+        transformed = haar_axis(haar_axis(values, 1), 2)
+        self.assertTrue(np.allclose(haar_axis(haar_axis(transformed, 2, inverse=True), 1, inverse=True), values))
+        for weights in (np.zeros((4, 4)), np.arange(16.).reshape(4, 4)):
+            proposal = AreaProposal(weights)
+            samples, density = proposal.sample(rng, 10000)
+            self.assertAlmostEqual(proposal.mass.sum(), 1)
+            np.testing.assert_array_equal(proposal.pdf(samples), density)
+            self.assertGreaterEqual(density.min(), .1 / 4)
+            np.testing.assert_array_equal(proposal.pdf(np.array([[-1.1, 0.], [0., 1.]])), [0., 0.])
+        joint = verify_joint_proposal(lambda area, slope: np.ones((len(area), 3)), 19)
+        self.assertAlmostEqual(joint['area_marginal_mass'], 1.)
+        self.assertAlmostEqual(joint['slope_marginal_mass'], 1.)
+
+    def test_table_reproduces_knots_and_applies_angular_support(self):
+        panel = Panel()
+        interpolator = LinearGrid(grid(panel, panel.emission, (2, 2, 8, 8)))
+        area = panel.lower[[0, 8]] + 1 / 6
+        peak = area @ panel.matrix.T + panel.offset[[0, 8]]
+        knots = (2 * (np.arange(8) + .5) / 8 - 1) * .375
+        slope = knots[np.argmin(abs(peak[..., None] - knots), axis=-1)]
+        self.assertGreater(interpolator(area, slope).max(), 1.)
+        np.testing.assert_allclose(interpolator(area, slope), panel.emission(area, slope), rtol=1e-6)
+        np.testing.assert_array_equal(interpolator(area, np.array([[1., 0.], [0., -1.]])), np.zeros((2, 3)))
+
+    def test_native_decoder_checks_route_and_complete_counts(self):
+        from hashlib import sha256
+
+        def capture(flags, submitted, samples):
+            header = bytearray(256)
+            header[:8] = b'LURGCAP\0'
+            struct.pack_into('<12I', header, 8, 1, 256, 16, flags, 2, 2, 4, submitted, 0, 5, 8, 2048)
+            header[64:96] = b'a' * 32
+            header[96:128] = b'b' * 32
+            struct.pack_into('<16f', header, 128, *np.eye(4).ravel())
+            return header + struct.pack('<fffI', .2, 0., 0., samples) * 4
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            payload = capture(0, 4, 4)
+            path = root / 'native.lurgcap'
+            path.write_bytes(payload)
+            spec = dict(path=path.name, sha256=sha256(payload).hexdigest(), package_identity=(b'a' * 32).hex(),
+                        scene_identity=(b'b' * 32).hex(), output_resource=5, accumulation_pass=8)
+            _, metadata = read_capture(root, spec)
+            self.assertEqual(project([-.5, .5, .5], metadata), [0, 0])
+            with self.assertRaisesRegex(ValueError, 'output_resource'):
+                read_capture(root, dict(spec, output_resource=6))
+            path.write_bytes(capture(1, 3, 3))
+            with self.assertRaisesRegex(ValueError, 'complete'):
+                read_capture(root, spec)
+
+
+if __name__ == '__main__':
+    unittest.main()

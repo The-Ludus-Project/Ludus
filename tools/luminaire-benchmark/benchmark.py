@@ -65,18 +65,23 @@ class Panel:
     def receiver(self, point):
         return point[[0, 2]] / HALF_EXTENT, (CENTER[1] - point[1]) / HALF_EXTENT
 
-    def evaluate(self, point, area):
-        """RGB radiance and area-to-solid-angle Jacobian; area in panel units."""
-        tangent, height = self.receiver(point)
+    def emission(self, area, slope):
+        """Evaluate emitted RGB radiance at panel coordinates and outgoing slopes."""
         cell = np.floor((area + 1) * 1.5).astype(int)
         valid = np.all((cell >= 0) & (cell < 3), axis=-1)
         tile = np.clip(cell[:, 0] + 3 * cell[:, 1], 0, 8)
-        slope = (tangent - area) / height
         residual = slope - area @ self.matrix.T - self.offset[tile]
         standard = np.linalg.solve(self.cholesky[tile], residual[..., None])[..., 0]
         density = np.exp(-.5 * np.sum(standard**2, axis=-1)) / (2 * math.pi * np.linalg.det(self.cholesky[tile]))
         radiance = 6 * self.tables['strength'][tile, None] * self.tables['tint'][tile] * density[:, None]
         radiance[~valid] = 0
+        return radiance
+
+    def evaluate(self, point, area, emission=None):
+        """RGB radiance and area-to-solid-angle Jacobian; area in panel units."""
+        tangent, height = self.receiver(point)
+        slope = (tangent - area) / height
+        radiance = (self.emission if emission is None else emission)(area, slope)
         displacement = np.column_stack((-slope[:, 0], np.ones(len(area)), -slope[:, 1]))
         directions = displacement / np.linalg.norm(displacement, axis=-1)[:, None]
         jacobian = 1 / (height**2 * (1 + np.sum(slope**2, axis=-1))**1.5)
@@ -119,8 +124,8 @@ class Panel:
         density = (1 - EPSILON) * self.slice_density(point, area) + EPSILON * .25
         return area, density, valid
 
-    def contribution(self, point, normal, area, density, valid):
-        radiance, jacobian, directions = self.evaluate(point, area)
+    def contribution(self, point, normal, area, density, valid, emission=None):
+        radiance, jacobian, directions = self.evaluate(point, area, emission)
         value = radiance * (jacobian * np.maximum(directions @ normal, 0) / math.pi)[:, None]
         return np.divide(value, density[:, None], out=np.zeros_like(value), where=valid[:, None] & (density[:, None] > 0))
 
@@ -179,10 +184,12 @@ def write_room(destination, panel):
     manifest = destination / 'graph/main.lushader.json'
     manifest.write_text((destination / 'graph/main.lushader.json.in').read_text().replace('@LUDUS_DEFAULT_RENDER_GRAPH_PROFILES@', '["metal", "wgsl"]'))
     (destination / 'graph/main.lushader.json.in').unlink()
+    geometry = ['scene-v4.pbrt', *(f'receiver-{index}.obj' for index in range(len(quads)))]
+    source_files = {name: hashlib.sha256((destination / name).read_bytes()).hexdigest() for name in geometry}
     (destination / 'comparison.json').write_text(json.dumps(dict(schema=1, fixture_sha256=panel.identity(),
         scope='analytic-panel diagnostic; shared exact radiance; direct illumination; no authored scene emitters',
         purelight_revision=UPSTREAM_REVISION, purelight_status='requires retrained upstream flow; not pretrained rough-flower',
-        radiance_owner='graph/main_shaders/luminaire.slang', profiles=panel.profile,
+        radiance_owner='graph/main_shaders/luminaire.slang', profiles=panel.profile, source_files=source_files,
         probes_world=PROBES.tolist(), normals_world=NORMALS.tolist()), indent=2) + '\n')
 
 
