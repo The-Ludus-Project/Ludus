@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 import hashlib
+import importlib.util
 import os
 import shutil
 import struct
@@ -29,6 +30,9 @@ HELPER_ROOTS = ('cmake/shaders', 'modules/graphics/renderer/shaders',
                 'modules/foundation/math/shaders', 'modules/graphics/rhi/shaders',
                 'modules/graphics/renderer/include/ludus/graphics/renderer',
                 'modules/graphics/renderer/include/ludus/graphics/renderer/detail', 'config')
+# Authored files a ray kernel's worker request must still accept beside the engine helpers: the
+# whole former 64-file request limit, so an authored closure that once fit alone still fits.
+AUTHORED_RAY_SOURCE_ALLOWANCE = 64
 
 
 # A stand-in luslc for builds whose forward-profile recipes are LUSL: it writes a placeholder module and reports one
@@ -219,6 +223,28 @@ class RayHelperStagingTests(unittest.TestCase):
                 for name in ray.HELPER_INCLUDE.findall(data.decode('utf-8', 'replace')):
                     if (helper / name).is_file():
                         self.assertIn('_ludus_ray/' + name, snapshot.files, relative)
+
+    def test_engine_ray_helpers_leave_room_for_authored_sources_in_a_worker_request(self):
+        # A ray kernel's native worker request carries every staged engine helper plus its wrapper and
+        # authored closure. The engine ray helpers alone once filled the 64-file request.
+        native = importlib.util.spec_from_file_location('native_worker_limits', ROOT / 'cmake/shaders/native_worker.py')
+        worker = importlib.util.module_from_spec(native)
+        native.loader.exec_module(worker)
+        with tempfile.TemporaryDirectory() as temporary:
+            helper = stage_helper(Path(temporary) / 'helper')
+            recipes = json.loads((helper / 'recipes.json').read_text())
+            computes = {recipe['source'] for name, recipe in recipes.items()
+                        if name.startswith('renderer_gpu_preview') and name != 'renderer_gpu_preview_image'}
+            self.assertIn(recipes['renderer_gpu_preview']['source'], computes)
+            for compute in sorted(computes):
+                with self.subTest(compute=compute):
+                    snapshot = build.Snapshot(Path(temporary) / 'sources')
+                    staged = ray.stage_helpers(snapshot, helper, (
+                        *ray.HELPERS, *ray.POLYGONAL_LIGHT_HELPERS, *ray.LIGHT_TRANSFORMER_HELPERS, compute,
+                        recipes['renderer_gpu_preview_image']['source']), build)
+                    wrapper = 1
+                    self.assertLessEqual(len(staged) + wrapper + AUTHORED_RAY_SOURCE_ALLOWANCE,
+                                         worker.MAX_SOURCE_FILES, sorted(staged))
 
 
 class RayPipelineTests(unittest.TestCase):

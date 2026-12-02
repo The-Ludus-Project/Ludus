@@ -1,14 +1,17 @@
 """Regressions for per-target portable raster reflection and browser packing."""
 import copy
 import importlib.util
+import json
 from pathlib import Path
 import os
 import sys
 import struct
 import unittest
+from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'cmake/shaders'))
-from native_worker import capture_include_closure, MAX_SOURCE_FILES
+import native_worker
+from native_worker import capture_include_closure, MAX_SOURCE_BYTES, MAX_SOURCE_FILES
 from compile_raster import verify_wgsl_compute_storage, spirv_array_indexing, verify_native_metal_arrays, raster_interface, wgsl_contract, glsl_interface, share_glsl_fetch_samplers, glsl_varyings, verify_varyings, uniform_shape, wgsl_uniform_type, external_text_source, emit_text_artifact, MAX_INLINE_TEXT_BYTES
 
 class NativeWorkerSnapshotTests(unittest.TestCase):
@@ -79,6 +82,50 @@ class NativeWorkerSnapshotTests(unittest.TestCase):
                 capture_include_closure('part_0.slang', [chain])
             with self.assertRaisesRegex(RuntimeError, 'missing or uses a reserved filename'):
                 capture_include_closure('absent.slang', [chain])
+
+
+class ReplyStream:
+    """One framed worker reply over the socket calls exchange uses."""
+
+    def __init__(self, reply):
+        payload = json.dumps(reply).encode('utf-8')
+        self.data = struct.pack('<I', len(payload)) + payload
+
+    def sendall(self, data):
+        pass
+
+    def recv(self, count):
+        data, self.data = self.data[:count], self.data[count:]
+        return data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        return False
+
+
+class NativeWorkerRequestTests(unittest.TestCase):
+    """A stage snapshot over the worker limits fails with its counts, never as a protocol mismatch."""
+
+    def test_snapshot_bounds_are_checked_before_sending(self):
+        native_worker.require_request_bounds({f'part_{index}.slang': '' for index in range(MAX_SOURCE_FILES)})
+        with self.assertRaisesRegex(RuntimeError, f'has {MAX_SOURCE_FILES + 1} files .* at most {MAX_SOURCE_FILES} files'):
+            native_worker.require_request_bounds({f'part_{index}.slang': '' for index in range(MAX_SOURCE_FILES + 1)})
+        with self.assertRaisesRegex(RuntimeError, f'{MAX_SOURCE_BYTES + 1} source bytes'):
+            native_worker.require_request_bounds({'a.slang': 'x' * MAX_SOURCE_BYTES, 'b.slang': 'x'})
+
+    def test_unidentified_rejection_reports_the_worker_diagnostics(self):
+        request = {'version': 1, 'identity': 7}
+        rejected = {'version': 1, 'identity': 0, 'status': native_worker.STATUS_INVALID_REQUEST,
+                    'diagnostics': 'Shader worker rejected the request: limits'}
+        with patch.object(native_worker, 'connect', return_value=ReplyStream(rejected)):
+            with self.assertRaisesRegex(RuntimeError, '^Shader worker rejected the request: limits$'):
+                native_worker.exchange('endpoint', request)
+        for reply in (dict(rejected, identity=8), dict(rejected, diagnostics=''), dict(rejected, version=2)):
+            with self.subTest(reply=reply), patch.object(native_worker, 'connect', return_value=ReplyStream(reply)):
+                with self.assertRaisesRegex(RuntimeError, 'protocol mismatch'):
+                    native_worker.exchange('endpoint', request)
 
 
 class RasterReflectionTests(unittest.TestCase):

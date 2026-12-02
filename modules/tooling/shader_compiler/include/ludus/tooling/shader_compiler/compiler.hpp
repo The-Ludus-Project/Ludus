@@ -10,7 +10,11 @@
 namespace ludus::tooling::shader_compiler
 {
 /// Maximum number of source files in one immutable compilation snapshot.
-inline constexpr foundation::usize MAX_SOURCE_FILES = 64;
+///
+/// A render-graph ray kernel stages the engine's ray helpers (about 60 files) beside its
+/// authored sources, so the limit leaves room for authored include closures. It equals the
+/// JSON reader's object-member ceiling, which bounds the worker request's `files` object.
+inline constexpr foundation::usize MAX_SOURCE_FILES = 256;
 /// Maximum combined UTF-8 source bytes per snapshot, excluding terminators.
 inline constexpr foundation::usize MAX_SOURCE_BYTES = foundation::usize{4} * 1024 * 1024;
 /// Maximum size of one emitted shader artifact or reflection document.

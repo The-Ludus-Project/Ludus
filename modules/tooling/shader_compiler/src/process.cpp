@@ -24,7 +24,24 @@ void WriteHex(parsing::JsonWriter& inoutWriter, const Array<uint8>& bytes) noexc
     }
     inoutWriter.Raw("\"");
 }
+// A request that is malformed or over a limit is rejected without compiler diagnostics, and
+// one that cannot be read has no identity to echo. Name the limits so a client can report
+// the rejection instead of treating the unmatched identity as a protocol error.
+void WriteRejection(parsing::JsonWriter& inoutWriter) noexcept
+{
+    inoutWriter.Raw("\"Shader worker rejected the request: it is not a valid protocol request or exceeds the "
+                    "request limits of ");
+    inoutWriter.Integer(MAX_SOURCE_FILES);
+    inoutWriter.Raw(" source files and ");
+    inoutWriter.Integer(MAX_SOURCE_BYTES);
+    inoutWriter.Raw(" combined source bytes in a message of at most ");
+    inoutWriter.Integer(MAX_MESSAGE_BYTES);
+    inoutWriter.Raw(" bytes\"");
+}
 } // namespace
+// Request files arrive as members of one JSON object, which the reader bounds separately.
+static_assert(MAX_SOURCE_FILES <= parsing::MAX_JSON_OBJECT_MEMBERS,
+              "the worker request's files object must fit the JSON reader's member ceiling");
 bool Process(Compiler& inoutCompiler,
              BorrowedView<const uint8> bytes,
              uint32 connectionLanes,
@@ -143,7 +160,14 @@ bool Process(Compiler& inoutCompiler,
     writer.Raw(",\"source_read_mask\":");
     WriteHex(writer, result.SourceReadMask);
     writer.Raw(",\"diagnostics\":");
-    writer.String({reinterpret_cast<const char*>(result.Diagnostics.GetData()), result.Diagnostics.GetSize()});
+    if (result.Outcome == Status::InvalidRequest && result.Diagnostics.IsEmpty() == true)
+    {
+        WriteRejection(writer);
+    }
+    else
+    {
+        writer.String({reinterpret_cast<const char*>(result.Diagnostics.GetData()), result.Diagnostics.GetSize()});
+    }
     if (result.ConfigurationReadMask.IsEmpty() == false || result.GeneratedSource.IsEmpty() == false)
     {
         writer.Raw(",\"configuration_read_mask\":");
