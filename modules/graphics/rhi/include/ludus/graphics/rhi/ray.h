@@ -122,7 +122,7 @@ struct RayProceduralBounds final
 struct RayProceduralGeometryDescription final
 {
     /// Nonempty bounds, copied during creation, up to MaxProceduralBounds.
-    ludus::foundation::BorrowedView<const RayProceduralBounds> Bounds{};
+    ludus::foundation::BorrowedView<const RayProceduralBounds> Bounds;
     /// Peak byte limit for native bounds, structure and build scratch. Zero is invalid.
     ludus::foundation::usize ByteBudget = 0;
 };
@@ -133,9 +133,9 @@ struct RayMotionGeometryDescription final
 {
     /// Copied key-major packed XYZ scalars in meters, within +/-1000000.
     /// The extent must be exactly KeyframeCount * VertexCount * 3.
-    ludus::foundation::BorrowedView<const ludus::foundation::float32> KeyframePositions{};
+    ludus::foundation::BorrowedView<const ludus::foundation::float32> KeyframePositions;
     /// Copied local indices, all below VertexCount. Positive multiple of three.
-    ludus::foundation::BorrowedView<const ludus::foundation::uint32> Indices{};
+    ludus::foundation::BorrowedView<const ludus::foundation::uint32> Indices;
     /// Positive number of vertices in every key.
     ludus::foundation::usize VertexCount = 0;
     /// At least two and at most MaxMotionKeyframes.

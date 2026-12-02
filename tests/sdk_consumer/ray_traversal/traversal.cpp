@@ -26,7 +26,7 @@ namespace rhi = ludus::graphics::rhi;
 namespace
 {
 constexpr logging::LogCategory LOG_TRAVERSAL{"R16c/R17c"};
-constexpr usize BYTE_BUDGET = 16 * 1024 * 1024;
+constexpr usize BYTE_BUDGET = usize{16} * 1024 * 1024;
 constexpr usize TRIANGLE_VERTEX_COUNT = 3;
 constexpr usize COORDINATE_COUNT = 3;
 constexpr usize SPHERE_COUNT = 2;
