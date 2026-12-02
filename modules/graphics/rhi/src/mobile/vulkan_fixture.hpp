@@ -47,6 +47,7 @@ private:
         VkSurfaceKHR Native = VK_NULL_HANDLE;
         VkSwapchainKHR Swapchain = VK_NULL_HANDLE;
         VkExtent2D Extent{};
+        VkSurfaceTransformFlagBitsKHR Transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
         VkRenderPass Pass = VK_NULL_HANDLE;
         VkPipelineLayout PipelineLayout = VK_NULL_HANDLE;
         VkPipeline Pipeline = VK_NULL_HANDLE;
@@ -61,6 +62,8 @@ private:
         uint64 Host = 0;
         uint64 SwapchainGeneration = 0;
         foundation::time::Timestamp RetiredAt{};
+        foundation::time::Timestamp CheckGeometryUntil{};
+        foundation::time::Timestamp LastGeometryCheck{};
         uint32 AcquiredImage = 0;
         Flight Pending = Flight::Idle;
         bool ShouldResize = false;
@@ -76,6 +79,8 @@ private:
     [[nodiscard]] bool createCommands(Surface& inoutSurface) const noexcept;
     [[nodiscard]] bool collectFlight(Surface& inoutSurface, uint64 timeout = 0) noexcept;
     [[nodiscard]] bool observeResult(Surface& inoutSurface, VkResult result, const char* operation) noexcept;
+    void scheduleGeometryCheck(Surface& inoutSurface) const noexcept;
+    void checkGeometry(Surface& inoutSurface) noexcept;
     void drawSurface(Surface& inoutSurface) noexcept;
     void submit(Surface& inoutSurface) noexcept;
     void releaseSwapchain(Surface& inoutSurface) const noexcept;

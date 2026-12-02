@@ -13,6 +13,9 @@ using foundation::core::StaticArray;
 namespace time = foundation::time;
 
 constexpr time::Duration RETIREMENT_BUDGET = time::Seconds(2);
+constexpr time::Duration GEOMETRY_SETTLE_BUDGET = time::Seconds(1);
+constexpr uint64 GEOMETRY_CHECK_INTERVAL_MILLISECONDS = 50;
+constexpr time::Duration GEOMETRY_CHECK_INTERVAL = time::Milliseconds(GEOMETRY_CHECK_INTERVAL_MILLISECONDS);
 constexpr uint32 NO_FIXED_EXTENT = ~uint32{0};
 constexpr uint32 TRIANGLE_VERTICES = 3;
 constexpr uint32 FORMAT_CAPACITY = 64;
@@ -152,7 +155,37 @@ void VulkanFixture::Resize(uint64 generation) noexcept
     const usize slot = mRetirement.GetActive();
     if (slot != SurfaceRetirement::NO_SLOT && mSurfaces[slot].Generation == generation)
     {
-        mSurfaces[slot].ShouldResize = true;
+        scheduleGeometryCheck(mSurfaces[slot]);
+    }
+}
+
+void VulkanFixture::scheduleGeometryCheck(Surface& inoutSurface) const noexcept
+{
+    // On the Galaxy, a window command can precede the Vulkan surface extent
+    // update. Also check on VK_SUBOPTIMAL_KHR, as recommended by Android:
+    // https://developer.android.com/games/optimize/vulkan-prerotation
+    (void)time::TryAdd(time::Now(), GEOMETRY_SETTLE_BUDGET, inoutSurface.CheckGeometryUntil);
+}
+
+void VulkanFixture::checkGeometry(Surface& inoutSurface) noexcept
+{
+    const time::Timestamp now = time::Now();
+    if (inoutSurface.Swapchain == VK_NULL_HANDLE || inoutSurface.WindowOrNull == nullptr ||
+        inoutSurface.ShouldResize == true || now.Nanoseconds > inoutSurface.CheckGeometryUntil.Nanoseconds ||
+        now.Nanoseconds - inoutSurface.LastGeometryCheck.Nanoseconds < GEOMETRY_CHECK_INTERVAL.Nanoseconds)
+    {
+        return;
+    }
+    inoutSurface.LastGeometryCheck = now;
+    VkSurfaceCapabilitiesKHR capabilities{};
+    if (observeResult(inoutSurface,
+                      vkGetPhysicalDeviceSurfaceCapabilitiesKHR(mContext.Physical, inoutSurface.Native, &capabilities),
+                      "query resize capabilities") == true)
+    {
+        const VkExtent2D extent = SelectExtent(capabilities, inoutSurface.WindowOrNull);
+        inoutSurface.ShouldResize = extent.width != inoutSurface.Extent.width ||
+                                    extent.height != inoutSurface.Extent.height ||
+                                    capabilities.currentTransform != inoutSurface.Transform;
     }
 }
 
@@ -174,7 +207,12 @@ void VulkanFixture::report(const Surface& surface, const char* event, const char
 
 bool VulkanFixture::observeResult(Surface& inoutSurface, VkResult result, const char* operation) noexcept
 {
-    if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
+    if (result == VK_SUBOPTIMAL_KHR)
+    {
+        scheduleGeometryCheck(inoutSurface);
+        return true;
+    }
+    if (result == VK_SUCCESS)
     {
         return true;
     }
@@ -249,6 +287,7 @@ bool VulkanFixture::createSwapchain(Surface& inoutSurface) noexcept
         return false;
     }
     inoutSurface.Extent = SelectExtent(capabilities, inoutSurface.WindowOrNull);
+    inoutSurface.Transform = capabilities.currentTransform;
     if (inoutSurface.Extent.width == 0 || inoutSurface.Extent.height == 0)
     {
         return false;
@@ -276,7 +315,7 @@ bool VulkanFixture::createSwapchain(Surface& inoutSurface) noexcept
         .imageArrayLayers = 1,
         .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
-        .preTransform = capabilities.currentTransform,
+        .preTransform = inoutSurface.Transform,
         .compositeAlpha = alpha,
         .presentMode = VK_PRESENT_MODE_FIFO_KHR,
         .clipped = VK_TRUE,
@@ -555,6 +594,11 @@ void VulkanFixture::drawSurface(Surface& inoutSurface) noexcept
     {
         return;
     }
+    checkGeometry(inoutSurface);
+    if (inoutSurface.HasFailed == true)
+    {
+        return;
+    }
     if (inoutSurface.ShouldResize == true && inoutSurface.Swapchain != VK_NULL_HANDLE)
     {
         report(inoutSurface, "swapchain-retired", "resize-gpu-complete");
@@ -643,11 +687,15 @@ void VulkanFixture::releaseSwapchain(Surface& inoutSurface) const noexcept
     const VkSurfaceKHR native = inoutSurface.Native;
     const uint64 generation = inoutSurface.Generation;
     const uint64 host = inoutSurface.Host;
+    const time::Timestamp checkGeometryUntil = inoutSurface.CheckGeometryUntil;
+    const time::Timestamp lastGeometryCheck = inoutSurface.LastGeometryCheck;
     inoutSurface = {};
     inoutSurface.WindowOrNull = windowOrNull;
     inoutSurface.Native = native;
     inoutSurface.Generation = generation;
     inoutSurface.Host = host;
+    inoutSurface.CheckGeometryUntil = checkGeometryUntil;
+    inoutSurface.LastGeometryCheck = lastGeometryCheck;
 }
 
 void VulkanFixture::releaseSurface(Surface& inoutSurface) const noexcept

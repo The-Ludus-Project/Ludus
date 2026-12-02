@@ -190,7 +190,9 @@ version before depending on it, and reports a blocker if it differs.
   already specifies.
 - **Transform.** Android publishes the surface's current transform after
   rotation. The M2 fixture uses the surface's current transform for its
-  swapchain and records it with each drawable extent. Touch positions and UI
+  swapchain and records it with each drawable extent. After a resize command or
+  a suboptimal result, the fixture rechecks the capabilities while the window
+  settles. Touch positions and UI
   layout use the orientation the user sees. On iOS, UIKit
   rotates the layer, so the transform is always `Identity`.
 
