@@ -45,3 +45,9 @@
 // exponent bits, cutoff threshold bits). The result is (two-strategy weight, three-strategy weight,
 // MULTIPLE_IMPORTANCE_VERSION, rule-valid flag).
 #define LUDUS_RANDOM_PARITY_CASE_MULTIPLE_IMPORTANCE 15
+
+// Ray-triangle intersection: header.yzw = origin bits, operand.xyz = direction bits, then two vertex cases that
+// return zero: the first holds position0 in header.yzw and position1 in operand.xyz, the second position2 in
+// header.yzw. The result is (distance bits, barycentric x bits, barycentric y bits, hit flag).
+#define LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE 16
+#define LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE_VERTICES 17

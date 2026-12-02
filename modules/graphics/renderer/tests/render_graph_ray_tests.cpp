@@ -8845,7 +8845,7 @@ TEST_CASE("Point-and-line MIS weights sum to one and an unoccluded line density 
     CHECK(largestDensityError[0] <= DENSITY_RELATIVE_TOLERANCE);
     CHECK(largestDensityError[1] <= DENSITY_RELATIVE_TOLERANCE);
 
-    // Chords through a light triangle's vertices (design D6, section 5.1). IsEmitterChordQueryable rejects
+    // Chords through a light triangle's vertices (design D6, section 5.1). IsSceneEmitterChordQueryable rejects
     // the zero-length chord along the first edge through vertex 2, and any other vertex chord that
     // rounding leaves shorter than SCENE_UNIT_TOLERANCE. Such a chord latched a shader failure,
     // which the failure-pixel check above would now catch. On Sponza, the area point at vertex 0

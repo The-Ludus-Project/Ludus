@@ -18,7 +18,8 @@
 // c / A_T, so no extra inversion is needed; the point along the chord is drawn and evaluated instead
 // of integrating the line analytically; and a chord that crosses alpha-tested triangles is confirmed
 // with one TestVisibility ray (design D4). Directional, point, spot and environment lights keep the
-// ordinary point proposal, in both directions.
+// ordinary point proposal, in both directions. The chord and proposal records (SceneEmitterChord,
+// EmitterLineProposal, TryMakeSceneEmitterChord) come from the scene interface's emitter_chord.slang.
 
 // Out-of-line line queries. Thanks to the Slang authors, core module noinline attribute reference:
 // https://docs.shader-slang.org/en/latest/external/core-module-reference/attributes/noinline.html
@@ -35,39 +36,11 @@
 /// light from that triangle: the integrand carries the cosine, so it is negligible, and a chord seen
 /// edge-on from its own plane would make the line query fail as degenerate.
 static const float LINE_EMITTER_PLANE_COSINE_TOLERANCE = 0.000001;
-/// Bound on chord end parameters before clipping to the triangle; any finite triangle lies inside it.
-static const float LINE_CHORD_UNBOUNDED_PARAMETER = 1.0e30;
 /// The two line-sample directions in an emitter triangle's plane.
 enum LineDirection : uint
 {
     U = 0, ///< Along the emitter triangle's first edge, P1 - P0.
     V = 1, ///< Across the first edge, cross(n, P1 - P0) with n the geometric normal.
-};
-
-/// The chord of an emitter triangle through a point, as a line query segment and in barycentrics.
-struct EmitterChord
-{
-    LineSegment Segment;
-    float2 StartBarycentric;
-    float2 EndBarycentric;
-    float LengthWorld;
-};
-
-/// Draws of one line strategy: the selected light's point proposal and, for a mesh light, the chord
-/// through that point, its visible length and the chord parameter drawn over its visible intervals.
-/// The intervals themselves are read only inside FindLineProposal, right after the query: copying a
-/// LineVisibility between functions lost its intervals on Metal in merged kernels (PL1).
-struct LineProposal
-{
-    IncidentLightSample PointSample;
-    float SelectionPmf;
-    EmitterChord Chord;
-    float EmitterAreaWorld;
-    float VisibleLengthWorld;
-    float DrawnParameter;
-    bool HasMaskedOccluders;
-    bool IsMeshChord;
-    bool HasProposal;
 };
 
 /// A line strategy's drawn sample, evaluated at its point or direction: the unweighted integrand
@@ -85,67 +58,6 @@ struct LineSampleValue
     /// Zero for a delta light, which BSDF sampling never proposes.
     float BsdfDensity;
 };
-
-/// Chord of the triangle through barycentric (b1, b2), along alongWorld in the triangle's plane.
-/// Returns false for a degenerate triangle or nonfinite bounds. Where the line leaves the triangle at
-/// once, as at a vertex whose interior angle excludes alongWorld, the chord is returned with zero
-/// length; IsEmitterChordQueryable rejects it.
-bool TryMakeEmitterChord(TriangleData triangle, float2 barycentric, float3 alongWorld, out EmitterChord outChord)
-{
-    outChord = (EmitterChord)0;
-    float3 edge1World = triangle.Position1World - triangle.Position0World;
-    float3 edge2World = triangle.Position2World - triangle.Position0World;
-    float3 normalWorld = cross(edge1World, edge2World);
-    float normalLengthSquared = dot(normalWorld, normalWorld);
-    if (triangle.IsValid == false || normalLengthSquared <= 0)
-        return false;
-    // alongWorld = deltaB1 * edge1 + deltaB2 * edge2, so the barycentric weights move by these deltas.
-    float deltaB1 = dot(cross(alongWorld, edge2World), normalWorld) / normalLengthSquared;
-    float deltaB2 = dot(cross(edge1World, alongWorld), normalWorld) / normalLengthSquared;
-    float3 weights = float3(1 - barycentric.x - barycentric.y, barycentric.x, barycentric.y);
-    float3 deltas = float3(-deltaB1 - deltaB2, deltaB1, deltaB2);
-    float minimum = -LINE_CHORD_UNBOUNDED_PARAMETER;
-    float maximum = LINE_CHORD_UNBOUNDED_PARAMETER;
-    for (uint k = 0; k < 3; ++k)
-    {
-        if (deltas[k] > 0)
-            minimum = max(minimum, -weights[k] / deltas[k]);
-        else if (deltas[k] < 0)
-            maximum = min(maximum, -weights[k] / deltas[k]);
-    }
-    if (all(isfinite(float2(minimum, maximum))) == false)
-        return false;
-    // In exact arithmetic maximum == minimum only for a chord of zero length; rounding can reverse them.
-    maximum = max(maximum, minimum);
-    outChord.StartBarycentric = barycentric + float2(deltaB1, deltaB2) * minimum;
-    outChord.EndBarycentric = barycentric + float2(deltaB1, deltaB2) * maximum;
-    float3 pointWorld = triangle.Position0World + edge1World * barycentric.x + edge2World * barycentric.y;
-    outChord.Segment.StartWorld = pointWorld + alongWorld * minimum;
-    outChord.Segment.EndWorld = pointWorld + alongWorld * maximum;
-    outChord.Segment.TriangleIndex = triangle.TriangleIndex;
-    outChord.LengthWorld = length(outChord.Segment.EndWorld - outChord.Segment.StartWorld);
-    return true;
-}
-
-/// True when FindVisibleLineIntervals accepts the chord's length, the same length it computes from
-/// the segment. A shorter chord lies within SCENE_UNIT_TOLERANCE of a vertex where the line direction
-/// leaves the triangle, or on an edge along the line that rounding makes it leave at once. The
-/// strategy proposes nothing there and its density there is zero, so the set of such points, which
-/// has zero area in exact arithmetic, only leaves the strategy's support (point-line design D6). The
-/// area-uniform point lands on vertex P0 exactly when its radial draw is zero, a probability of 2^-24
-/// with 24-bit draws, and the chord across the first edge through an acute P0 has zero length.
-bool IsEmitterChordQueryable(EmitterChord chord)
-{
-    return chord.LengthWorld >= SCENE_UNIT_TOLERANCE;
-}
-
-/// Barycentrics of chord parameter t in [0, 1], clamped into the triangle against rounding.
-float2 GetChordBarycentric(EmitterChord chord, float t)
-{
-    float2 barycentric = max(lerp(chord.StartBarycentric, chord.EndBarycentric, t), float2(0));
-    float sum = barycentric.x + barycentric.y;
-    return sum > 1 ? barycentric / sum : barycentric;
-}
 
 /// A vector along line direction U or V in the triangle's plane. Its length does not matter: the
 /// chord through a point is the same for any positive multiple.
@@ -176,7 +88,7 @@ float ComputeLineDensitySolidAngle(float selectionPmf,
 /// LineDirection::U or LineDirection::V, find the chord's visible intervals and draw a chord parameter
 /// uniformly by length over them. Reserves dimensions firstDimension to firstDimension + 3, and
 /// positionDimension, at explicit addresses. Consumes one line query for a mesh light unless the
-/// receiver lies in the emitter's plane, the chord is too short to query (IsEmitterChordQueryable) or
+/// receiver lies in the emitter's plane, the chord is too short to query (IsSceneEmitterChordQueryable) or
 /// the receiver sees the whole chord below its horizon (all contribute zero). A failed line query
 /// latches queries.HasFailed. Returns false when there is nothing to estimate.
 bool FindLineProposal(SceneContext scene,
@@ -188,9 +100,9 @@ bool FindLineProposal(SceneContext scene,
                       uint firstDimension,
                       uint positionDimension,
                       inout RayQueryContext queries,
-                      out LineProposal outProposal)
+                      out EmitterLineProposal outProposal)
 {
-    outProposal = (LineProposal)0;
+    outProposal = (EmitterLineProposal)0;
     SceneLightSample sample = SampleLight(scene,
                                           receiver,
                                           launch,
@@ -216,15 +128,15 @@ bool FindLineProposal(SceneContext scene,
         return false;
     }
     if (emitter.IsValid == false || emitter.EmitterIndex >= GetEmitterCount(scene) ||
-        TryMakeEmitterChord(triangle,
-                            outProposal.PointSample.Barycentric,
-                            GetLineAlongWorld(triangle, direction),
-                            outProposal.Chord) == false)
+        TryMakeSceneEmitterChord(triangle,
+                                 outProposal.PointSample.Barycentric,
+                                 GetLineAlongWorld(triangle, direction),
+                                 outProposal.Chord) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_LIGHT_SAMPLE);
         return false;
     }
-    if (IsEmitterChordQueryable(outProposal.Chord) == false)
+    if (IsSceneEmitterChordQueryable(outProposal.Chord) == false)
     {
         outProposal.HasProposal = false;
         return false;
@@ -279,7 +191,7 @@ bool FindLineProposal(SceneContext scene,
                                      uint positionDimension,
                                      RayQueryContext initialQueries,
                                      out RayQueryContext outQueries,
-                                     out LineProposal outProposal)
+                                     out EmitterLineProposal outProposal)
 {
     RayQueryContext queries = initialQueries;
     bool hasProposal = FindLineProposal(scene,
@@ -306,7 +218,7 @@ bool ProposeLine(SceneContext scene,
                  uint firstDimension,
                  uint positionDimension,
                  inout RayQueryContext queries,
-                 out LineProposal outProposal)
+                 out EmitterLineProposal outProposal)
 {
     RayQueryContext updatedQueries;
     bool hasProposal = ProposeLineOutOfLine(scene,
@@ -334,7 +246,7 @@ bool EvaluateLineProposal(SceneContext scene,
                           MaterialSample material,
                           float3 shadingNormalWorld,
                           float3 viewDirectionWorld,
-                          LineProposal proposal,
+                          EmitterLineProposal proposal,
                           inout RayQueryContext queries,
                           out LineSampleValue outValue)
 {
@@ -362,7 +274,7 @@ bool EvaluateLineProposal(SceneContext scene,
     }
     if (proposal.VisibleLengthWorld <= 0)
         return false;
-    float2 barycentric = GetChordBarycentric(proposal.Chord, proposal.DrawnParameter);
+    float2 barycentric = GetSceneEmitterChordBarycentric(proposal.Chord, proposal.DrawnParameter);
     SurfaceHit endpoint = GetSurfaceHit(scene, proposal.Chord.Segment.TriangleIndex, barycentric);
     if (endpoint.IsValid == false)
     {
@@ -416,7 +328,7 @@ bool EvaluateLineProposal(SceneContext scene,
 /// point in that direction, find its visible intervals and, when the point's chord parameter lies in
 /// one of them, return the joint density of ComputeLineDensitySolidAngle. Returns zero without a query
 /// for a triangle that is not a mesh emitter, for a receiver in the emitter's plane and for a chord
-/// too short to query (IsEmitterChordQueryable), where ProposeLine proposes nothing. Otherwise
+/// too short to query (IsSceneEmitterChordQueryable), where ProposeLine proposes nothing. Otherwise
 /// consumes one line query; a failed query latches queries.HasFailed and returns zero. The intervals
 /// are read here, where they are queried (PL1).
 float FindLineDensity(SceneContext scene,
@@ -435,13 +347,13 @@ float FindLineDensity(SceneContext scene,
     float projectedDistanceWorld = abs(dot(triangle.GeometricNormalWorld, towardReceiverWorld));
     if (distanceWorld <= 0 || projectedDistanceWorld <= LINE_EMITTER_PLANE_COSINE_TOLERANCE * distanceWorld)
         return 0;
-    EmitterChord chord;
-    if (TryMakeEmitterChord(triangle, barycentric, GetLineAlongWorld(triangle, direction), chord) == false)
+    SceneEmitterChord chord;
+    if (TryMakeSceneEmitterChord(triangle, barycentric, GetLineAlongWorld(triangle, direction), chord) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_LIGHT_SAMPLE);
         return 0;
     }
-    if (IsEmitterChordQueryable(chord) == false)
+    if (IsSceneEmitterChordQueryable(chord) == false)
         return 0;
     float3 chordWorld = chord.Segment.EndWorld - chord.Segment.StartWorld;
     float parameter = dot(emitter.PositionWorld - chord.Segment.StartWorld, chordWorld) / dot(chordWorld, chordWorld);

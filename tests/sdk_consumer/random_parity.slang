@@ -2,6 +2,7 @@
 #include "multiple_importance.slang"
 #include "random_parity_layout.h"
 #include "raster_bindings.slang"
+#include "ray_triangle.slang"
 #include "stochastic_pairwise_mis.slang"
 #include "weighted_reservoir.slang"
 
@@ -188,6 +189,21 @@ uint4 EvaluateCase(uint index, uint4 header, uint4 operand)
             return uint4(asuint(RandomFloat01(operand.x)), 0, 0, 0);
         case LUDUS_RANDOM_PARITY_CASE_RESERVOIR:
             return EvaluateReservoir(index, bound, asfloat(operand.x));
+        case LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE: {
+            uint4 vertexHeader = Cases[(index + 1) * LUDUS_RANDOM_PARITY_WORDS_PER_CASE];
+            uint4 vertexOperand = Cases[(index + 1) * LUDUS_RANDOM_PARITY_WORDS_PER_CASE + 1];
+            uint4 lastVertexHeader = Cases[(index + 2) * LUDUS_RANDOM_PARITY_WORDS_PER_CASE];
+            float distance = -1;
+            float2 barycentric = float2(-1);
+            bool isHit = TryIntersectRayTriangle(asfloat(header.yzw),
+                                                 asfloat(operand.xyz),
+                                                 asfloat(vertexHeader.yzw),
+                                                 asfloat(vertexOperand.xyz),
+                                                 asfloat(lastVertexHeader.yzw),
+                                                 distance,
+                                                 barycentric);
+            return uint4(asuint(distance), asuint(barycentric.x), asuint(barycentric.y), isHit == true ? 1 : 0);
+        }
         case LUDUS_RANDOM_PARITY_CASE_RESERVOIR_CONSTANTS:
             return uint4(WEIGHTED_RESERVOIR_SELECTION_VERSION, WEIGHTED_RESERVOIR_MINIMUM_WEIGHT_BITS, 0, 0);
         default:

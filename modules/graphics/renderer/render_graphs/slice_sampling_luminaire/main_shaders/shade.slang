@@ -48,68 +48,11 @@ enum SliceSamplingEstimator : uint
     UniformArea = 2,    ///< Uniform panel-area sampling alone, the baseline of section 6.4.
 };
 
-struct ShadingPoint
-{
-    SurfaceHit Hit;
-    MaterialSample Material;
-    float3 ShadingNormalWorld;
-    float3 ViewDirectionWorld;
-    float3 Throughput; ///< Smooth-glass chain weight from the camera to Hit.
-};
-
-/// Rebuild this pixel's recorded surface, after tracing and recording it when isPrimary. Returns false when the pixel
-/// needs no light: a primary miss (outRadiance is the environment) or a failure (queries.HasFailed is set, outRadiance
-/// is 0). On success outRadiance is the surface's emission.
-bool TryLoadShadingPoint(SceneContext scene,
-                         RayLaunch launch,
-                         bool isPrimary,
-                         inout RayQueryContext queries,
-                         out ShadingPoint outPoint,
-                         out float3 outRadiance)
-{
-    outPoint = (ShadingPoint)0;
-    outRadiance = float3(0);
-    // A failed primary query is recorded too, so every comparison pass shows the error color for this sample.
-    if (isPrimary == true &&
-        TraceAndStorePrimaryHit(GraphBuffer0, scene, launch, queries, PRIMARY_RANDOM_DIMENSION_FIRST) ==
-            SceneQuery::Failure)
-        return false;
-    // The first pass traced this exact ray: same launch, camera and stored jitter.
-    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, outPoint.Hit);
-    if (recordStatus == SceneQuery::Failure)
-        return false;
-    if (recordStatus == SceneQuery::Miss)
-    {
-        outRadiance = EvaluateEnvironment(scene, outPoint.Hit.IncomingRay.DirectionWorld);
-        return false;
-    }
-    // Smooth glass is followed to the first surface the estimators can shade (FollowSpecularChain, up to
-    // SCENE_SPECULAR_CHAIN_EVENTS surface queries); every pass draws the same chain.
-    SpecularChain chain =
-        FollowSpecularChain(scene, launch, queries, outPoint.Hit, SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST);
-    outRadiance = chain.Radiance;
-    if (chain.IsSurface == false)
-        return false;
-    outPoint.Hit = chain.Hit;
-    outPoint.Throughput = chain.Throughput;
-    outPoint.ViewDirectionWorld = chain.ViewDirectionWorld;
-    outPoint.Material = EvaluateMaterial(scene, outPoint.Hit);
-    float normalLengthSquared = dot(outPoint.Material.ShadingNormalWorld, outPoint.Material.ShadingNormalWorld);
-    if (outPoint.Material.IsValid == false || normalLengthSquared <= 0)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
-        return false;
-    }
-    outPoint.ShadingNormalWorld = outPoint.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
-    outRadiance += outPoint.Throughput * EvaluateEmission(scene, outPoint.Hit, outPoint.ViewDirectionWorld);
-    return true;
-}
-
 /// One luminaire proposal of the estimator, with its BSDF, receiver cosine and shadow ray; zero for a null outcome,
 /// a direction below the surface or an occluded panel point.
 float3 SampleLuminaire(SceneContext scene,
                        RayLaunch launch,
-                       ShadingPoint shadingPoint,
+                       PrimaryShadingPoint shadingPoint,
                        SliceSamplingEstimator estimator,
                        inout RayQueryContext queries)
 {
@@ -186,10 +129,24 @@ float3
 ShadeEstimator(SceneContext scene, RayLaunch launch, SliceSamplingEstimator estimator, inout RayQueryContext queries)
 {
     RayQueryContext passQueries = queries;
-    ShadingPoint shadingPoint;
-    float3 radiance;
+    PrimaryShadingPoint shadingPoint;
+    float3 radiance = float3(0);
+    // The first pass traces and records the camera ray. A failed primary query is recorded too, so every comparison
+    // pass shows the error color for this sample.
     bool isPrimary = estimator == SliceSamplingEstimator::DefensiveSlice;
-    if (TryLoadShadingPoint(scene, launch, isPrimary, passQueries, shadingPoint, radiance) == true)
+    bool hasRecord =
+        isPrimary == false ||
+        TraceAndStorePrimaryHit(GraphBuffer0, scene, launch, passQueries, PRIMARY_RANDOM_DIMENSION_FIRST) !=
+            SceneQuery::Failure;
+    // Returns false for a primary miss (radiance is the environment) or a failure (radiance is 0); on success radiance
+    // is the surface's emission.
+    if (hasRecord == true && TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                                        scene,
+                                                        launch,
+                                                        SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                                        passQueries,
+                                                        shadingPoint,
+                                                        radiance) == true)
     {
         radiance += shadingPoint.Throughput * SampleLuminaire(scene, launch, shadingPoint, estimator, passQueries);
         if (IsRadianceFinite(radiance) == false || any(radiance < 0) == true)

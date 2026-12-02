@@ -42,7 +42,9 @@ QString ReadShaderApi(bool isScene)
                                             QStringLiteral(":/shader-api/orthonormal_basis.slang"),
                                             QStringLiteral(":/shader-api/stochastic_pairwise_mis.slang"),
                                             QStringLiteral(":/shader-api/stochastic_reuse.slang"),
-                                            QStringLiteral(":/shader-api/primary_hit_record.slang")};
+                                            QStringLiteral(":/shader-api/primary_hit_record.slang"),
+                                            QStringLiteral(":/shader-api/emitter_chord.slang"),
+                                            QStringLiteral(":/shader-api/ray_triangle.slang")};
         for (const QString& resource : samplingResources)
         {
             QFile sampling(resource);

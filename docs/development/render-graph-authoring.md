@@ -4320,6 +4320,16 @@ the zero-length chord through a vertex where the line leaves the triangle at onc
 Emission is evaluated at the drawn point, so textured
 emission is integrated but not importance sampled. There is no indirect bounce.
 
+Steps 2 and 4 use the scene interface's emitter chords (`emitter_chord.slang`),
+which the [point-and-line template](#combine-point-and-line-samples) shares.
+`TryMakeSceneEmitterChord(triangle, barycentric, alongWorld, chord)` builds the
+`SceneEmitterChord` through a point along a direction in the triangle's plane, as a
+`LineSegment` for `FindVisibleLineIntervals` with its end barycentrics and length.
+It fails for an invalid or degenerate triangle. `IsSceneEmitterChordQueryable`
+rejects a chord shorter than `SCENE_UNIT_TOLERANCE`, and
+`GetSceneEmitterChordBarycentric(chord, t)` maps a chord parameter back to the
+triangle. `EmitterLineProposal` records one line strategy's draws.
+
 The scene interface declares `surface_queries: 1` (the primary hit),
 `visibility_queries: 1` (a masked confirmation or a non-mesh shadow ray) and
 `line_queries: 1`. The template has no Graph settings.
@@ -5248,6 +5258,28 @@ jitter, and `SceneData` for an invalid surface. `TraceAndStorePrimaryHit` checks
 capacity before writing. `PrimaryHitRecord`, `StorePrimaryHitRecord` and
 `TryLoadPrimaryHitRecord` expose the record itself for graphs that need its fields.
 
+A shading pass that estimates direct lighting at the recorded surface can load it
+in one call. `TryLoadPrimaryShadingPoint` rebuilds the hit, follows smooth glass
+with `FollowSpecularChain` from the dimension you pass, so every pass that passes
+the same dimension draws the same chain, and evaluates the material:
+
+```slang
+PrimaryShadingPoint shadingPoint;
+float3 radiance;
+if (TryLoadPrimaryShadingPoint(GraphBuffer0, scene, launch, SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                               queries, shadingPoint, radiance) == false)
+    return radiance; // the environment on a miss, 0 on a failure
+// radiance holds the emission seen at shadingPoint.Hit, weighted by shadingPoint.Throughput.
+radiance += shadingPoint.Throughput * EstimateDirectLight(scene, launch, shadingPoint, queries);
+```
+
+`PrimaryShadingPoint` holds the hit, its `MaterialSample`, the normalized shading
+normal, the view direction and the glass chain's throughput. The call returns false
+for a primary miss or a chain that leaves the scene, with `radiance` set to the
+environment, and for a failure, with `radiance` 0. An invalid material fails with
+`SceneData`. The Veach-Guibas MIS, Salesin-Jarosz lines, Steinberg PLT and slice
+sampling templates use it.
+
 ### Reuse engine shader functions
 
 Templates are starting points that users copy and edit, so a function that more
@@ -5255,9 +5287,15 @@ than one graph needs belongs to the engine, not to a template. The scene interfa
 already includes `scene_shader.slang`, FoundationMath's
 [MIS weights](../modules/foundation/math.md#multiple-importance-sampling-weights),
 [stochastic pairwise MIS](../modules/foundation/math.md#stochastic-pairwise-mis),
-the [reusable cell sampler](#use-stochastic-pairwise-mis-for-large-spatial-kernels)
-and [primary hit records](#share-primary-hit-records-between-passes). Search them,
-and the [Shader API panel](#author-scene-compute-passes), before writing a helper.
+the [reusable cell sampler](#use-stochastic-pairwise-mis-for-large-spatial-kernels),
+[primary hit records and shading points](#share-primary-hit-records-between-passes),
+FoundationMath's [ray-triangle intersection](../modules/foundation/math.md#ray-triangle-intersection),
+the [emitter chords](#sample-lights-along-lines) of line sampling and the default
+`ScenePayload` (`scene_payload.slang`, see
+[Select the interface in the manifest](#select-the-interface-in-the-manifest)).
+Search them, and the [Shader API panel](#author-scene-compute-passes), before
+writing a helper. A ray pipeline whose callbacks need only `float3 Radiance` omits
+the manifest's `payload` and uses the default.
 
 When you write a template or engine shader:
 

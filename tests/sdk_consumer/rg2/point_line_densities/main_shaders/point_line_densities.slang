@@ -12,7 +12,7 @@
 // - row 9, columns 0-11: chords through the vertices of an area-uniform light point's triangle, seen
 //   from the surface at the image's lower center. Case c = column / 2 takes vertex c / 2 (barycentric
 //   (0, 0), (1, 0) or (0, 1)) and direction U for even c, V for odd c. Even columns write
-//   DEGENERATE_CHORD when IsEmitterChordQueryable rejects the chord, else QUERYABLE_CHORD; odd columns
+//   DEGENERATE_CHORD when IsSceneEmitterChordQueryable rejects the chord, else QUERYABLE_CHORD; odd columns
 //   write POSITIVE_DENSITY when EvaluateLineDensity there is positive, else zero. A rejected chord
 //   once latched a failure (the Sponza failure pixels, design section 5);
 // - rows 16-63: trace the camera ray through RECEIVER_JITTER_PIXEL; for a surface that is not a mesh
@@ -88,13 +88,13 @@ float3 ReadVertexChord(SceneContext scene, RayLaunch launch, inout RayQueryConte
     LineDirection direction = chordCase % LINE_DIRECTION_COUNT == 0 ? LineDirection::U : LineDirection::V;
     float2 barycentric = vertex == 0 ? float2(0, 0) : (vertex == 1 ? float2(1, 0) : float2(0, 1));
     TriangleData triangle = GetTriangle(scene, light.TriangleIndex);
-    EmitterChord chord;
-    if (TryMakeEmitterChord(triangle, barycentric, GetLineAlongWorld(triangle, direction), chord) == false)
+    SceneEmitterChord chord;
+    if (TryMakeSceneEmitterChord(triangle, barycentric, GetLineAlongWorld(triangle, direction), chord) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_LIGHT_SAMPLE);
         return float3(0);
     }
-    bool isQueryable = IsEmitterChordQueryable(chord);
+    bool isQueryable = IsSceneEmitterChordQueryable(chord);
     if (launch.PositionPixel.x % 2 == 0)
         return EncodeFixed24(isQueryable == true ? QUERYABLE_CHORD : DEGENERATE_CHORD);
     float lineDensity = EvaluateLineDensity(scene, receiver, light.TriangleIndex, barycentric, direction, queries);

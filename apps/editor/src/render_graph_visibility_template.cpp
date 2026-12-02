@@ -341,7 +341,11 @@ bool MergeVisibilitySceneInterface(RenderGraphSnapshot& inoutSnapshot,
                 QStringLiteral("The ray scene interface has an unsupported version. Use scene interface version 1.");
             return false;
         }
-        if (defaults.contains(QStringLiteral("payload")) == true)
+        // The template's hit and miss callbacks write ScenePayload.Radiance through the engine's default payload, so
+        // a shared authored payload must keep that field. A compute-only template never reads the payload.
+        const bool hasRayCallbacks = sourceTechnique.contains(QStringLiteral("closest_hit")) == true ||
+                                     sourceTechnique.contains(QStringLiteral("miss")) == true;
+        if (hasRayCallbacks == true)
         {
             const QString payloadFile = interface.value(QStringLiteral("payload")).toString();
             QByteArray payload;
