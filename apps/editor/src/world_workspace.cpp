@@ -15,6 +15,7 @@
 #include "internal/world_earth_time_zone.h"
 #include "internal/world_entity_search.h"
 #include "internal/world_probe_volume.h"
+#include "internal/world_property_editor.h"
 
 #include "internal/controller.h"
 #include "internal/edit_history.h"
@@ -3931,13 +3932,38 @@ void WorldWorkspace::applySharedCoating()
     Changed(QStringLiteral("Shared coating applied to %1 slots. Undo is available.").arg(affected.size()));
 }
 
+void WorldWorkspace::addPropertyEditor()
+{
+    QWidget* parentOrNull = Inspector_->parentWidget();
+    LUDUS_ASSERT(parentOrNull != nullptr);
+    WorldPropertyEditor* editor = new WorldPropertyEditor(Document_, mSelectedEntities, *parentOrNull);
+    if (mSelectedEntities.size() == 1 && editor->HasFields() == false)
+    {
+        delete editor;
+        return;
+    }
+    mPropertyEditorOrNull = editor;
+    Inspector_->addWidget(editor);
+    connect(editor, &WorldPropertyEditor::DraftChanged, this, [this]() { markInspectorPending(false); });
+    connect(editor, &WorldPropertyEditor::Reordered, this, [this]() {
+        Snapshot();
+        Changed(QStringLiteral("List reordered. Undo restores the previous order."));
+    });
+}
+
 void WorldWorkspace::RenderInspector()
 {
     Scene_->SetSelection(Selected_);
     Render_->SetSelection(Selected_, Pending_);
     mLightsPanel->SelectEntityLight(Selected_);
+    if (Pending_ == true && mPropertyEditorOrNull != nullptr && mPropertyEditorOrNull->HasDraft() == true)
+    {
+        // Finishing a scene refresh after an independent reorder must keep the staged edit and its input.
+        return;
+    }
     Fields_.clear();
     Name_ = nullptr;
+    mPropertyEditorOrNull = nullptr;
     while (auto* item = Inspector_->takeAt(0))
     {
         // The Add Component row lives as long as the workspace; only the rows built for this entity go.
@@ -3961,7 +3987,7 @@ void WorldWorkspace::RenderInspector()
             summaryText += QStringLiteral(" Add Component can add Static Collider to %1 selected mesh entities.")
                                .arg(colliderTargets.size());
         }
-        QLabel* summary = new QLabel(summaryText + QStringLiteral(" Select one entity to edit its properties."));
+        QLabel* summary = new QLabel(summaryText);
         summary->setWordWrap(true);
         Inspector_->addWidget(summary);
         if (colliderTargets.isEmpty() == false)
@@ -3970,6 +3996,7 @@ void WorldWorkspace::RenderInspector()
             mAttachRow->show();
         }
         finishComponentMenu();
+        addPropertyEditor();
         Inspector_->addStretch();
         return;
     }
@@ -4293,6 +4320,10 @@ void WorldWorkspace::RenderInspector()
         {
             const auto p = value.toObject();
             const auto pid = p.value(QStringLiteral("id")).toString();
+            if (p.value(QStringLiteral("type")) == QJsonValue(WORLD_NUMBER_LIST_TYPE))
+            {
+                continue;
+            }
             const auto type = p.value(QStringLiteral("type")).toString();
             const QJsonValue authored = values.value(pid);
             const QJsonValue current = authored.isUndefined() == true ? p.value(QStringLiteral("default")) : authored;
@@ -4615,6 +4646,7 @@ void WorldWorkspace::RenderInspector()
         Inspector_->addWidget(section);
     }
     finishComponentMenu();
+    addPropertyEditor();
     Inspector_->addStretch();
     recordAppliedFields();
     mLabelColumn->Update();
@@ -4752,7 +4784,7 @@ void WorldWorkspace::recordAppliedFields()
 }
 foundation::int32 WorldWorkspace::countUnappliedFields() const
 {
-    foundation::int32 count = 0;
+    foundation::int32 count = mPropertyEditorOrNull != nullptr ? mPropertyEditorOrNull->CountChangedFields() : 0;
     for (const QString& key : Fields_.keys())
     {
         const bool hasChanged =
@@ -4873,13 +4905,19 @@ void WorldWorkspace::Changed(const QString& message)
         Q_EMIT StatusMessage(Status_->text(), false);
     }
     const bool isBusy = SceneBusy();
+    const bool hasPropertyDraft = mPropertyEditorOrNull != nullptr && mPropertyEditorOrNull->HasDraft() == true;
+    const bool canEditSingleFields = hasPropertyDraft == false && (isBusy == false || DraftPreview_ == true);
     if (Name_ != nullptr)
     {
-        Name_->setEnabled(isBusy == false || DraftPreview_);
+        Name_->setEnabled(canEditSingleFields);
     }
-    for (auto* field : Fields_)
+    for (QWidget* field : Fields_)
     {
-        field->setEnabled(isBusy == false || DraftPreview_);
+        field->setEnabled(canEditSingleFields);
+    }
+    if (mPropertyEditorOrNull != nullptr)
+    {
+        mPropertyEditorOrNull->setEnabled(isBusy == false && (Pending_ == false || hasPropertyDraft == true));
     }
     mEntities->setEnabled(Pending_ == false && isBusy == false);
     mEntitySearch->setEnabled(mEntities->isEnabled());
@@ -5349,6 +5387,10 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
         {
             const auto p = definition.toObject();
             const auto pid = p.value(QStringLiteral("id")).toString();
+            if (p.value(QStringLiteral("type")) == QJsonValue(WORLD_NUMBER_LIST_TYPE))
+            {
+                continue;
+            }
             if (p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType())
             {
                 if (readCoverageRows(c.key(), pid, values, outError, outInvalidOrNull) == false)
@@ -5696,6 +5738,23 @@ bool WorldWorkspace::Apply()
     if (Pending_ == false)
     {
         return Document_.Loaded();
+    }
+    if (mPropertyEditorOrNull != nullptr && mPropertyEditorOrNull->HasDraft() == true)
+    {
+        if (mPropertyEditorOrNull->Apply() == false)
+        {
+            Changed(mPropertyEditorOrNull->GetError());
+            return false;
+        }
+        DraftTimer_.stop();
+        Pending_ = false;
+#if defined(Q_OS_WASM)
+        TraceAcceptedWorldEdit();
+#endif
+        Render();
+        Snapshot();
+        Changed(QStringLiteral("Changes applied. Save World writes them to the project."));
+        return true;
     }
     WorldDocument candidate = Document_;
     QString error;

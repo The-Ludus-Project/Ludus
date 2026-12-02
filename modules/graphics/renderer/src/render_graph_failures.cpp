@@ -84,10 +84,10 @@ const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
                    "such as touching or nested glass of different indices, or more than eight glass events. "
                    "Separate the surfaces or give touching glass one index; no sample was accepted.";
         case RenderGraphFailureReason::WaveOperatorSettings:
-            return "Multiple-edge UTD (WT_OPTICAL_CONNECTION 3) is not compiled with bidirectional wave tracing "
-                   "(WT_BIDIRECTIONAL 1): together their ray kernel would exceed the 2 MiB package limit. Set "
-                   "WT_BIDIRECTIONAL to 0, or WT_OPTICAL_CONNECTION to 1 for single-edge UTD, in Graph settings; no "
-                   "sample was accepted.";
+            return "The wave settings (WT_OPTICAL_CONNECTION, WT_BIDIRECTIONAL) select an optical operator that this "
+                   "ray kernel does not compile. The current wave-tracing template compiles every combination: recook "
+                   "the graph from the current SDK, or choose another operator in Graph settings; no sample was "
+                   "accepted.";
         case RenderGraphFailureReason::WaveConnection:
             return "The optical connection needs a finite positive distance and wavelength no greater than distance / "
                    "32. Reduce wavelength or move coincident light and surface endpoints apart.";

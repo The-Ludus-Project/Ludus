@@ -1,6 +1,6 @@
 # Exercise the same public solver corpus as the installed native consumer.
 add_executable(ludus_web_fluid_probe main.cpp ../../tests/sdk_consumer/fluid.cpp)
-target_link_libraries(ludus_web_fluid_probe PRIVATE Ludus::PhysicsFluid)
+target_link_libraries(ludus_web_fluid_probe PRIVATE Ludus::PhysicsFluid Ludus::FoundationContainers Ludus::FoundationMath)
 ludus_apply_project_defaults(ludus_web_fluid_probe)
 target_link_options(ludus_web_fluid_probe PRIVATE
     -fno-exceptions -sENVIRONMENT=node -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sASSERTIONS=1)

@@ -43,6 +43,21 @@ constexpr usize FINGERPRINT_ENVIRONMENT_BYTES = 3 * sizeof(float32);
     }
     return bytes;
 }
+// A distant light with a declared coherence width appends the width; a zero width hashes no extra bytes.
+[[nodiscard]] usize GetLightCoherenceFingerprintBytes(const DirectLight* lights, usize count) noexcept
+{
+    usize bytes = 0;
+    for (usize i = 0; i < count; ++i)
+    {
+        bytes += lights[i].CoherenceWidthMeters != 0 ? sizeof(float32) : 0;
+    }
+    return bytes;
+}
+// An environment with a declared coherence width appends the width; a zero width hashes no extra bytes.
+[[nodiscard]] constexpr usize GetEnvironmentCoherenceFingerprintBytes(float32 coherenceWidthMeters) noexcept
+{
+    return coherenceWidthMeters != 0 ? sizeof(float32) : 0;
+}
 /// Serialized width of one fingerprinted RGB or world-space vector.
 constexpr usize FINGERPRINT_VECTOR_BYTES = 3 * sizeof(float32);
 // Panel luminaire: source ID, center/tangent/bitangent, half extent and the five beam scalars. A scene without
@@ -340,7 +355,8 @@ bool SameReferenceLight(const DirectLight& a, const DirectLight& b) noexcept
 {
     return a.SourceId == b.SourceId && a.Kind == b.Kind && a.Color == b.Color && a.Intensity == b.Intensity &&
            a.Position == b.Position && a.Direction == b.Direction && a.Range == b.Range && a.InnerCos == b.InnerCos &&
-           a.OuterCos == b.OuterCos && a.AngularRadiusRadians == b.AngularRadiusRadians;
+           a.OuterCos == b.OuterCos && a.AngularRadiusRadians == b.AngularRadiusRadians &&
+           a.CoherenceWidthMeters == b.CoherenceWidthMeters;
 }
 bool SameReferenceIntegral(const ReferenceJob& a,
                            const ReferenceCaptureDescription& b,
@@ -356,8 +372,9 @@ bool SameReferenceIntegral(const ReferenceJob& a,
         d.Seed != b.Seed || d.CenterRays != b.CenterRays || d.LightSampling != b.LightSampling ||
         d.MaterialProfile != b.MaterialProfile || d.OpticalWavelengthWorld != b.OpticalWavelengthWorld ||
         d.OpticalConnection != b.OpticalConnection || d.OpticalSpectrum != b.OpticalSpectrum ||
-        d.OpticalPathSampling != b.OpticalPathSampling || a.Sky.Words != sky.Words || d.LightCount != lights.Count ||
-        internal::IsSameReferenceMedium(a.Medium, b.MediumOrNull) == false)
+        d.OpticalPathSampling != b.OpticalPathSampling ||
+        d.EnvironmentCoherenceWidthMeters != b.EnvironmentCoherenceWidthMeters || a.Sky.Words != sky.Words ||
+        d.LightCount != lights.Count || internal::IsSameReferenceMedium(a.Medium, b.MediumOrNull) == false)
     {
         return false;
     }
@@ -388,6 +405,11 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
         d.RouletteDepth == 0 || d.RouletteDepth > 64 || math::IsFinite(d.SecondaryDistance) == false ||
         d.SecondaryDistance <= 0 || d.SecondaryDistance > 2000000 ||
         internal::ReferenceColor(d.Environment, 10000) == false || d.TextureMip >= 16)
+    {
+        return Status::InvalidDescription;
+    }
+    if (math::IsFinite(d.EnvironmentCoherenceWidthMeters) == false || d.EnvironmentCoherenceWidthMeters < 0 ||
+        d.EnvironmentCoherenceWidthMeters > MAX_DISTANT_COHERENCE_WIDTH_METERS)
     {
         return Status::InvalidDescription;
     }
@@ -457,7 +479,29 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
             return medium;
         }
     }
-    return NormalizeDirectLights(d.Lights, d.LightCount, lights);
+    const Status normalized = NormalizeDirectLights(d.Lights, d.LightCount, lights);
+    if (normalized != Status::Ready)
+    {
+        return normalized;
+    }
+    // The distant-coherence model is paraxial: a declared width below the optical wavelength spreads directions by more
+    // than 1 / (2 pi) radians (render-graph-authoring.md, "Distant and environment emission").
+    if (d.OpticalWavelengthWorld > 0)
+    {
+        const bool isEnvironmentNarrow =
+            d.EnvironmentCoherenceWidthMeters > 0 && d.EnvironmentCoherenceWidthMeters < d.OpticalWavelengthWorld;
+        bool isLightNarrow = false;
+        for (usize i = 0; i < lights.Count; ++i)
+        {
+            const float32 widthMeters = lights.Lights[i].CoherenceWidthMeters;
+            isLightNarrow |= widthMeters > 0 && widthMeters < d.OpticalWavelengthWorld;
+        }
+        if (isEnvironmentNarrow == true || isLightNarrow == true)
+        {
+            return Status::InvalidDescription;
+        }
+    }
+    return Status::Ready;
 }
 void Put32(uint8* output, uint32 value) noexcept
 {
@@ -492,6 +536,8 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         triangleBytes + inoutJob.Scene.InstanceCount * FINGERPRINT_INSTANCE_BYTES +
         inoutJob.Description.LightCount * FINGERPRINT_LIGHT_BYTES +
         GetLightDiskFingerprintBytes(inoutJob.Lights, inoutJob.Description.LightCount) +
+        GetLightCoherenceFingerprintBytes(inoutJob.Lights, inoutJob.Description.LightCount) +
+        GetEnvironmentCoherenceFingerprintBytes(inoutJob.Description.EnvironmentCoherenceWidthMeters) +
         (inoutJob.LuminaireCount != 0 ? sizeof(uint32) + inoutJob.LuminaireCount * FINGERPRINT_LUMINAIRE_BYTES : 0) +
         FINGERPRINT_ENVIRONMENT_BYTES +
         (inoutJob.EnvironmentOrNull != nullptr ? 2 * sizeof(uint64) + 2 * sizeof(uint32) : 0) +
@@ -677,6 +723,10 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         {
             scalar(light.AngularRadiusRadians);
         }
+        if (light.CoherenceWidthMeters != 0)
+        {
+            scalar(light.CoherenceWidthMeters);
+        }
     }
     if (inoutJob.LuminaireCount != 0)
     {
@@ -698,6 +748,10 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         scalar(luminaire.BeamTwist);
     }
     vector(inoutJob.Description.Environment);
+    if (inoutJob.Description.EnvironmentCoherenceWidthMeters != 0)
+    {
+        scalar(inoutJob.Description.EnvironmentCoherenceWidthMeters);
+    }
     if (inoutJob.EnvironmentOrNull != nullptr)
     {
         Put64(stream.GetData() + offset, inoutJob.EnvironmentOrNull->FingerprintLow);
@@ -1302,8 +1356,10 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
             (sizeof(uint32) + content::scene_format::MATERIAL_SCATTERING_FLOATS * sizeof(float32)) +
         uint64(surfaceMaps) * FINGERPRINT_SURFACE_MAP_BYTES +
         uint64(subsurfaceMaterials) * FINGERPRINT_SUBSURFACE_BYTES + uint64(lights.Count) * FINGERPRINT_LIGHT_BYTES +
-        GetLightDiskFingerprintBytes(lights.Lights, lights.Count) + FINGERPRINT_ENVIRONMENT_BYTES +
-        (environmentOrNull != nullptr ? 2 * sizeof(uint64) + 2 * sizeof(uint32) : 0) +
+        GetLightDiskFingerprintBytes(lights.Lights, lights.Count) +
+        GetLightCoherenceFingerprintBytes(lights.Lights, lights.Count) +
+        GetEnvironmentCoherenceFingerprintBytes(description.EnvironmentCoherenceWidthMeters) +
+        FINGERPRINT_ENVIRONMENT_BYTES + (environmentOrNull != nullptr ? 2 * sizeof(uint64) + 2 * sizeof(uint32) : 0) +
         GetMediumFingerprintBytes(mediumTriangles * REFERENCE_MEDIUM_TRIANGLE_CORNERS) +
         GetReferenceSkyFingerprintBytes(sky);
     const uint64 nativeSetup =

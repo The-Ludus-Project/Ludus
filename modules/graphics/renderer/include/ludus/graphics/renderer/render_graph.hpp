@@ -272,7 +272,7 @@ enum class RenderGraphFailureReason : foundation::uint8
     FixedDimensionMaterial,     ///< An assigned surface lacks continuous reflection with a fixed sample dimension.
     LuslBounds,                 ///< A development LUSL callback indexed outside its declared bounds.
     WaveInterface,              ///< A relayed optical connection's dielectric media disagree or exceed its legs.
-    WaveOperatorSettings,       ///< Multiple-edge UTD with bidirectional wave tracing exceeds the ray-kernel limit.
+    WaveOperatorSettings,       ///< The wave settings select an optical operator the kernel does not compile.
 };
 /// First failure reason an authored shader may report with FailSceneQuery.
 inline constexpr foundation::uint32 RENDER_GRAPH_FAILURE_AUTHORED_FIRST = 32;

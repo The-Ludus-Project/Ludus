@@ -186,6 +186,7 @@ void ToolProcess::SendRequest()
         Launch_.HostedWindowAddress.isEmpty() == false)
     {
         request.insert(QStringLiteral("hosted_window"), Launch_.HostedWindowAddress);
+        request.insert(QStringLiteral("hosted_capture_layer"), Launch_.ShouldEnableHostedCaptureLayer);
     }
     if (Launch_.Operation == ToolOperation::Package)
     {

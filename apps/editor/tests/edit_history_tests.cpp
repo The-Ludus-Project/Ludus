@@ -206,6 +206,7 @@ TEST_CASE("Undo feedback names the command and the state a jump reaches", "[edit
     {
         .DocumentName = QStringLiteral("World"),
         .Names = {QStringLiteral("Create Entity"), QStringLiteral("Move Entity"), QStringLiteral("Rename Entity")},
+        .Details = {},
         .Cursor = 3,
         .CanJump = true,
     };
@@ -261,6 +262,7 @@ TEST_CASE("History panel asks to jump only to another available state", "[editor
     {
         .DocumentName = QStringLiteral("World"),
         .Names = {QStringLiteral("Create Entity"), QStringLiteral("Move Entity")},
+        .Details = {},
         .Cursor = 2,
         .CanJump = true,
     };
@@ -284,8 +286,14 @@ TEST_CASE("History panel asks to jump only to another available state", "[editor
     CHECK(jumps.takeFirst().at(0).toInt() == 1);
 
     // A document with no edits shows a hint instead of a lone initial row.
-    panel.SetState(
-        EditHistoryState{ .DocumentName = QStringLiteral("World"), .Names = {}, .Cursor = 0, .CanJump = true });
+    panel.SetState(EditHistoryState
+    {
+        .DocumentName = QStringLiteral("World"),
+        .Names = {},
+        .Details = {},
+        .Cursor = 0,
+        .CanJump = true,
+    });
     CHECK(list.isVisible() == false);
 }
 

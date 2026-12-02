@@ -16,7 +16,9 @@
 // whose rough scattering ended coherence, or to the camera. Directional lights and the environment connect from a
 // virtual source plane beyond the scene, one spatially coherent Gaussian beam per direction with its waist at the
 // receiver (render-graph-authoring.md, "Distant and environment emission"); the environment seen through glass relays
-// that beam back as an emitter's connection is relayed.
+// that beam back as an emitter's connection is relayed. A light that declares a spatial coherence width
+// (GetDistantCoherenceWidth) is a Gaussian Schell-model field: each connection tilts its direction by one draw of the
+// field's incoherent ensemble of plane waves (SampleDistantCoherenceDirection in wave_connection.slang).
 // WT_BIDIRECTIONAL 1 adds the light-vertex strategy of the reference capture's ReferenceOpticalPathSampling::
 // Bidirectional (reference_path.cpp owns its sources: Veach's thesis, Chapters 9-10, pbrt-v3 section 16.3, and
 // Steinberg and Pharr's Section 6.1): at every rough vertex a light ray from a point on the selected light lands on a
@@ -45,6 +47,16 @@ static const uint WAVE_LIGHT_VERTEX_DIMENSION_FIRST = WAVE_WAVELENGTH_DIMENSION 
 static const uint WAVE_LIGHT_VERTEX_SHAPE_FIRST = 1;
 static const uint WAVE_LIGHT_VERTEX_DIRECTION_FIRST = 4;
 static const uint WAVE_LIGHT_VERTEX_SIDE = 6;
+/// A distant light or environment with a declared coherence width (GetDistantCoherenceWidth) tilts the direction of its
+/// optical connection by two dimensions after every light-vertex dimension, one stride per vertex: next-event
+/// estimation, the light vertex's light segment and the environment relayed through glass. Lights without a width draw
+/// none (render-graph-authoring.md, "Distant and environment emission").
+static const uint WAVE_COHERENCE_DIMENSION_FIRST =
+    WAVE_LIGHT_VERTEX_DIMENSION_FIRST + WAVE_VERTEX_LIMIT * WAVE_RANDOM_VERTEX_STRIDE;
+static const uint WAVE_COHERENCE_VERTEX_STRIDE = 6;
+static const uint WAVE_COHERENCE_NEXT_EVENT = 0;
+static const uint WAVE_COHERENCE_LIGHT_VERTEX = 2;
+static const uint WAVE_COHERENCE_RELAY = 4;
 /// Shadow queries of a rough vertex with WT_BIDIRECTIONAL 1: next-event estimation, the light vertex's connection and
 /// its optical light segment. The last vertex draws no light vertex.
 static const uint WAVE_BIDIRECTIONAL_VISIBILITY_QUERIES_PER_VERTEX = 3;
@@ -122,12 +134,8 @@ EvaluateTemplateWaveChain(SceneContext scene, WaveConnectionChain chain, float w
                                      wavelengthWorld,
                                      WaveConnectionOperator::FraunhoferEdgeDiffraction,
                                      inoutField);
-    // Multiple-edge UTD with WT_BIDIRECTIONAL 1 is not compiled yet and reports
-    // LUDUS_SCENE_FAILURE_WAVE_OPERATOR_SETTINGS. Merged, its ray kernel exceeded the runtime package's 2 MiB artifact
-    // limit; with one kernel per program (scene_interface.kernel_linking) its shade kernel fits, and admitting it
-    // belongs to issue 2283.
-    if (connection == WaveConnectionOperator::UtdMultipleEdgeDiffraction && WT_BIDIRECTIONAL == WAVE_BIDIRECTIONAL)
-        return WaveQuery::Unsupported;
+    // Multiple-edge UTD with WT_BIDIRECTIONAL 1 fits because the manifest links one ray kernel per program
+    // (scene_interface.kernel_linking PerProgram): merged, it exceeded the runtime package's 2 MiB artifact limit.
     if (connection == WaveConnectionOperator::UtdMultipleEdgeDiffraction)
         return EvaluateWaveEdgeChain(scene,
                                      chain,
@@ -136,9 +144,29 @@ EvaluateTemplateWaveChain(SceneContext scene, WaveConnectionChain chain, float w
                                      inoutField);
     return EvaluateWaveChainConnection(scene, chain, wavelengthWorld, inoutField);
 }
+/// One plane wave of a distant source's Gaussian Schell-model ensemble for its declared coherence width, tilted by the
+/// two dimensions at coherenceDimension (SampleReferenceCoherenceDirection in reference_path.cpp). The angular spread
+/// belongs to WT_WAVELENGTH_NANOMETERS, the declared 550 nm optical wavelength, at every path wavelength.
+float3 SampleWaveCoherenceDirection(RayLaunch launch,
+                                    float3 towardLightWorld,
+                                    float coherenceWidthWorld,
+                                    uint coherenceDimension)
+{
+    if (coherenceWidthWorld <= 0)
+        return towardLightWorld;
+    return SampleDistantCoherenceDirection(
+        towardLightWorld,
+        ComputeDistantCoherenceDeviation(coherenceWidthWorld, GetOpticalWavelengthWorld(0)),
+        float2(SampleUniformFloat01(launch, coherenceDimension), SampleUniformFloat01(launch, coherenceDimension + 1)));
+}
+/// Power of the optical connection of `light` at `receiver`. A directional light or the environment of declared
+/// coherence width coherenceWidthWorld tilts its direction by the two dimensions at coherenceDimension.
 float EvaluateOpticalVisibility(SceneContext scene,
+                                RayLaunch launch,
                                 SurfaceHit receiver,
                                 IncidentLightSample light,
+                                float coherenceWidthWorld,
+                                uint coherenceDimension,
                                 float wavelengthWorld,
                                 inout RayQueryContext queries)
 {
@@ -155,8 +183,12 @@ float EvaluateOpticalVisibility(SceneContext scene,
     WaveConnectionChain chain;
     bool isChained = true;
     if (light.HasFiniteEndpoint == false)
-        isChained =
-            TryMakeDistantWaveConnection(scene, shadow.OriginWorld, light.DirectionWorld, wavelengthWorld, chain);
+        isChained = TryMakeDistantWaveConnection(
+            scene,
+            shadow.OriginWorld,
+            SampleWaveCoherenceDirection(launch, light.DirectionWorld, coherenceWidthWorld, coherenceDimension),
+            wavelengthWorld,
+            chain);
     else
     {
         float3 sourceWorld = light.PositionWorld;
@@ -178,8 +210,11 @@ float EvaluateOpticalVisibility(SceneContext scene,
     return dot(field, field);
 }
 /// Power of the emitter connection from sourceWorld, or with isDistant of the environment in the direction
-/// sourceWorld, relayed back through the glass events of `relay`.
+/// sourceWorld, relayed back through the glass events of `relay`. The environment's declared coherence width tilts
+/// its direction by the two dimensions at coherenceDimension.
 float EvaluateRelayedVisibility(SceneContext scene,
+                                RayLaunch launch,
+                                uint coherenceDimension,
                                 WaveRelay relay,
                                 float3 sourceWorld,
                                 bool isDistant,
@@ -203,7 +238,15 @@ float EvaluateRelayedVisibility(SceneContext scene,
         WaveConnectionChain chain;
         bool isChained;
         if (isDistant == true)
-            isChained = TryMakeDistantWaveRelayChain(scene, relay, sourceWorld, wavelengthWorld, chain);
+            isChained = TryMakeDistantWaveRelayChain(
+                scene,
+                relay,
+                SampleWaveCoherenceDirection(launch,
+                                             sourceWorld,
+                                             GetDistantCoherenceWidth(scene, GetEnvironmentLightIndex(scene)),
+                                             coherenceDimension),
+                wavelengthWorld,
+                chain);
         else
             isChained = TryMakeWaveRelayChain(relay, sourceWorld, chain);
         status = WaveQuery::Invalid;
@@ -527,7 +570,15 @@ float3 ConnectWaveLightVertex(SceneContext scene,
     connection.HasSample = true;
     if (TestVisibility(scene, queries, receiver, connection) != SceneQuery::Miss)
         return float3(0);
-    float transmission = EvaluateOpticalVisibility(scene, vertex, light, wavelengthWorld, queries);
+    float transmission = EvaluateOpticalVisibility(
+        scene,
+        launch,
+        vertex,
+        light,
+        GetDistantCoherenceWidth(scene, sample.Selection.LightIndex),
+        WAVE_COHERENCE_DIMENSION_FIRST + depth * WAVE_COHERENCE_VERTEX_STRIDE + WAVE_COHERENCE_LIGHT_VERTEX,
+        wavelengthWorld,
+        queries);
     return contribution * transmission;
 }
 enum WaveSurfaceOutput : uint
@@ -626,7 +677,16 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                                      pdf);
                 float transmission = output == WaveSurfaceOutput::Geometric
                                          ? (TestVisibility(scene, queries, hit, light) == SceneQuery::Miss ? 1 : 0)
-                                         : EvaluateOpticalVisibility(scene, hit, light, wavelengthWorld, queries);
+                                         : EvaluateOpticalVisibility(
+                                               scene,
+                                               launch,
+                                               hit,
+                                               light,
+                                               GetDistantCoherenceWidth(scene, sample.Selection.LightIndex),
+                                               WAVE_COHERENCE_DIMENSION_FIRST + depth * WAVE_COHERENCE_VERTEX_STRIDE +
+                                                   WAVE_COHERENCE_NEXT_EVENT,
+                                               wavelengthWorld,
+                                               queries);
                 if (output == WaveSurfaceOutput::Transmission)
                     return float3(transmission);
                 float weight = isBidirectional == true && hasRoughPrevious == true
@@ -706,7 +766,15 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                 float transmission =
                     output == WaveSurfaceOutput::Geometric
                         ? 1
-                        : EvaluateRelayedVisibility(scene, relay, sourceWorld, isEnvironment, wavelengthWorld, queries);
+                        : EvaluateRelayedVisibility(scene,
+                                                    launch,
+                                                    WAVE_COHERENCE_DIMENSION_FIRST +
+                                                        depth * WAVE_COHERENCE_VERTEX_STRIDE + WAVE_COHERENCE_RELAY,
+                                                    relay,
+                                                    sourceWorld,
+                                                    isEnvironment,
+                                                    wavelengthWorld,
+                                                    queries);
                 radiance += throughput * emission * transmission;
             }
         }

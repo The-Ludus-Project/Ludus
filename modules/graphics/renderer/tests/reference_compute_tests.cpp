@@ -3535,6 +3535,291 @@ TEST_CASE("A directional light's slit fringes match plane-wave Fresnel diffracti
 
 namespace
 {
+/// A receiver at ReceiverX, DistanceWorld behind a slit of half width HalfWidthWorld, under a Gaussian Schell-model
+/// field of coherence width WidthWorld.
+struct GaussianSchellSlit final
+{
+    float64 ReceiverX = 0;
+    float64 HalfWidthWorld = 0;
+    float64 DistanceWorld = 0;
+    float64 WidthWorld = 0;
+    float64 WavelengthWorld = 0;
+};
+/// Plane-wave power behind `slit`: (1 / (lambda d)) times the double integral over the slit
+/// of the degree of coherence exp(-(s - t)^2 / (2 l^2)) and cos(k ((x - s)^2 - (x - t)^2) / (2 d)), by Simpson
+/// quadrature. It propagates the field's mutual intensity directly, not the plane waves that the operators average.
+float64 EvaluateGaussianSchellSlitPower(const GaussianSchellSlit& slit)
+{
+    const float64 receiverX = slit.ReceiverX;
+    const float64 halfWidthWorld = slit.HalfWidthWorld;
+    const float64 distanceWorld = slit.DistanceWorld;
+    const float64 widthWorld = slit.WidthWorld;
+    const float64 wavelengthWorld = slit.WavelengthWorld;
+    constexpr usize INTERVALS = 256;
+    const float64 step = 2 * halfWidthWorld / static_cast<float64>(INTERVALS);
+    const float64 wavenumber = 2 * math::kPi / wavelengthWorld;
+    const auto weightOf = [](usize index) {
+        return index == 0 || index == INTERVALS ? 1.0 : (index % 2 == 1 ? 4.0 : 2.0);
+    };
+    float64 sum = 0;
+    for (usize first = 0; first <= INTERVALS; ++first)
+    {
+        const float64 s = -halfWidthWorld + static_cast<float64>(first) * step;
+        for (usize second = 0; second <= INTERVALS; ++second)
+        {
+            const float64 t = -halfWidthWorld + static_cast<float64>(second) * step;
+            const float64 coherence = math::Exp(-(s - t) * (s - t) / (2 * widthWorld * widthWorld));
+            const float64 phase = wavenumber * ((receiverX - s) * (receiverX - s) - (receiverX - t) * (receiverX - t)) /
+                                  (2 * distanceWorld);
+            sum += weightOf(first) * weightOf(second) * coherence * math::Cos(phase);
+        }
+    }
+    return sum * step * step / 9 / (wavelengthWorld * distanceWorld);
+}
+} // namespace
+
+TEST_CASE("Distant lights with a declared coherence width blur slit fringes as the Gaussian Schell-model predicts on "
+          "CPU and GPU",
+          "[renderer][gpu][reference-compute][wave-distant]")
+{
+    // The slit scene of the coherent case above: a 10 cm slit at z = 0, a white wall 1 m behind it and a 5 mm design
+    // wavelength. A directional light that declares a 4 cm coherence width is a Gaussian Schell-model field; each
+    // connection evaluates one plane wave of its ensemble (render-graph-authoring.md, "Distant and environment
+    // emission"). CPU oracle and GPU compute draw the same tilts. The UTD capture matches the slit power that the
+    // field's mutual intensity predicts, and its fringes keep less contrast than the coherent light's. The environment
+    // with a declared width runs the same draws through next-event estimation.
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    Session gpu;
+    const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
+    if (enabled == S::Unsupported)
+    {
+        SKIP("Compute storage is unavailable on this device");
+    }
+    REQUIRE(enabled == S::Ready);
+    Session cpu;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, cpu) == S::Ready);
+    namespace format = ludus::content::scene_format;
+    constexpr float32 HALF_EXTENT_WORLD = 2;
+    constexpr float32 SLIT_HALF_WIDTH_WORLD = 0.05F;
+    constexpr float32 WALL_DEPTH_WORLD = 1;
+    constexpr float32 OPTICAL_WAVELENGTH_WORLD = 0.005F;
+    constexpr float32 COHERENCE_WIDTH_WORLD = 0.04F;
+    constexpr usize SLIT_QUAD_COUNT = 3;
+    StaticArray<QuadItem, SLIT_QUAD_COUNT> quads{};
+    quads[0].CornersWorld = {{{-HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {-HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, WALL_DEPTH_WORLD}}};
+    quads[0].Model = format::MaterialModel::Diffuse;
+    quads[0].BaseColor = {0.8F, 0.8F, 0.8F};
+    for (usize side = 1; side < SLIT_QUAD_COUNT; ++side)
+    {
+        const float32 innerWorld = side == 1 ? -SLIT_HALF_WIDTH_WORLD : SLIT_HALF_WIDTH_WORLD;
+        const float32 outerWorld = side == 1 ? -HALF_EXTENT_WORLD : HALF_EXTENT_WORLD;
+        const float32 leftWorld = math::Min(innerWorld, outerWorld);
+        const float32 rightWorld = math::Max(innerWorld, outerWorld);
+        quads[side].CornersWorld = {{{leftWorld, -HALF_EXTENT_WORLD, 0},
+                                     {leftWorld, HALF_EXTENT_WORLD, 0},
+                                     {rightWorld, HALF_EXTENT_WORLD, 0},
+                                     {rightWorld, -HALF_EXTENT_WORLD, 0}}};
+        quads[side].Model = format::MaterialModel::Diffuse;
+        quads[side].BaseColor = {};
+    }
+    REQUIRE(cpu.Renderer.Release(cpu.Snapshot) == S::Ready);
+    REQUIRE(gpu.Renderer.Release(gpu.Snapshot) == S::Ready);
+    REQUIRE(BuildQuadSnapshot(cpu.Renderer, cpu.Program, quads.GetData(), SLIT_QUAD_COUNT, cpu.Snapshot) == S::Ready);
+    REQUIRE(BuildQuadSnapshot(gpu.Renderer, gpu.Program, quads.GetData(), SLIT_QUAD_COUNT, gpu.Snapshot) == S::Ready);
+    rr::DirectLight light;
+    light.SourceId = 1;
+    light.Kind = rr::LightKind::Directional;
+    light.Direction = {0, 0, 1};
+    light.Intensity = 3;
+    light.CoherenceWidthMeters = COHERENCE_WIDTH_WORLD;
+    rr::ReferenceCaptureDescription capture;
+    constexpr uint32 COLUMNS = 25;
+    // Rows see the same wall points, so each row is an independent estimate of its column's power.
+    constexpr uint32 ROWS = 8;
+    constexpr uint32 SAMPLES = 64;
+    capture.Width = COLUMNS;
+    capture.Height = ROWS;
+    capture.TargetSamples = SAMPLES;
+    capture.MaxDepth = 1;
+    capture.RouletteDepth = 1;
+    capture.Seed = 2283;
+    capture.CenterRays = true;
+    capture.Environment = {};
+    capture.Lights = &light;
+    capture.LightCount = 1;
+    constexpr float32 CAMERA_DEPTH_WORLD = 0.3F;
+    constexpr float32 HALF_WIDTH_WORLD = 0.24F;
+    constexpr float32 HALF_HEIGHT_WORLD = 0.0625F;
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[0].X = 1 / HALF_WIDTH_WORLD;
+    capture.WorldToClip.Columns[1].Y = 1 / HALF_HEIGHT_WORLD;
+    capture.WorldToClip.Columns[3].Z = -CAMERA_DEPTH_WORLD;
+    capture.CameraPosition = {0, 0, CAMERA_DEPTH_WORLD};
+    capture.OpticalWavelengthWorld = OPTICAL_WAVELENGTH_WORLD;
+    capture.OpticalConnection = rr::ReferenceOpticalConnection::UtdEdgeDiffraction;
+    // The paraxial model rejects widths below the wavelength, for a light and for the environment.
+    {
+        rr::DirectLight narrow = light;
+        narrow.CoherenceWidthMeters = OPTICAL_WAVELENGTH_WORLD * 0.5F;
+        rr::ReferenceCaptureDescription rejected = capture;
+        rejected.Lights = &narrow;
+        rr::ReferenceCapture attempt;
+        CHECK(cpu.Renderer.BeginReferenceCapture(cpu.Snapshot, rejected, attempt) == S::InvalidDescription);
+        rejected.Lights = &light;
+        rejected.EnvironmentCoherenceWidthMeters = OPTICAL_WAVELENGTH_WORLD * 0.5F;
+        CHECK(cpu.Renderer.BeginReferenceCapture(cpu.Snapshot, rejected, attempt) == S::InvalidDescription);
+    }
+    rr::ReferenceCaptureDescription open = capture;
+    open.OpticalWavelengthWorld = 0;
+    open.OpticalConnection = rr::ReferenceOpticalConnection::AngularSpectrum;
+    open.TargetSamples = 1;
+    StaticArray<QuadItem, 1> wall{{quads[0]}};
+    Session classical;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, classical) == S::Ready);
+    REQUIRE(classical.Renderer.Release(classical.Snapshot) == S::Ready);
+    REQUIRE(BuildQuadSnapshot(classical.Renderer, classical.Program, wall.GetData(), 1, classical.Snapshot) ==
+            S::Ready);
+    Array<rr::ReferencePixel> unobstructed;
+    rr::ReferenceCaptureInfo unobstructedInfo;
+    Capture(classical, open, surface, unobstructed, unobstructedInfo);
+    REQUIRE(unobstructedInfo.InvalidContributions == 0);
+    // CPU and GPU draw the same tilts, so only binary32 against float64 arithmetic separates them. Measured on an Apple
+    // M5: at most 2.5e-6 (UTD), 1.8e-6 (Fraunhofer), 1.0e-6 (lattice) and 7.2e-7 (environment).
+    constexpr float32 PARITY_TOLERANCE = 1e-4F;
+    // UTD against Fresnel-Kirchhoff on a slit, as for the coherent capture, plus four standard errors of the rows.
+    constexpr float64 ANALYTIC_POWER_TOLERANCE = 0.02;
+    constexpr float64 STANDARD_ERRORS = 4;
+    for (const rr::ReferenceOpticalConnection connection :
+         StaticArray<rr::ReferenceOpticalConnection, 3>{{rr::ReferenceOpticalConnection::UtdEdgeDiffraction,
+                                                         rr::ReferenceOpticalConnection::FraunhoferEdgeDiffraction,
+                                                         rr::ReferenceOpticalConnection::AngularSpectrum}})
+    {
+        CAPTURE(static_cast<uint32>(connection));
+        capture.OpticalConnection = connection;
+        Array<rr::ReferencePixel> oracle;
+        Array<rr::ReferencePixel> compute;
+        rr::ReferenceCaptureInfo oracleInfo;
+        rr::ReferenceCaptureInfo computeInfo;
+        Capture(cpu, capture, surface, oracle, oracleInfo);
+        Capture(gpu, capture, surface, compute, computeInfo);
+        CHECK(oracleInfo.InvalidContributions == 0);
+        CHECK(computeInfo.InvalidContributions == 0);
+        CHECK(computeInfo.VisibilityQueries == oracleInfo.VisibilityQueries);
+        const Comparison comparison = Compare(oracle, compute, capture.TargetSamples);
+        UNSCOPED_INFO("coherence-width parity, operator " << static_cast<uint32>(connection) << ": maximum "
+                                                          << comparison.MaximumRadiance << " mean "
+                                                          << comparison.MeanAbsoluteRadianceError);
+        CAPTURE(comparison.MaximumRadiance, comparison.MeanAbsoluteRadianceError);
+        CHECK(comparison.MaximumRadiance <= PARITY_TOLERANCE);
+        if (connection != rr::ReferenceOpticalConnection::UtdEdgeDiffraction)
+        {
+            continue;
+        }
+        // The coherent light's fringes, for the contrast comparison.
+        rr::DirectLight coherentLight = light;
+        coherentLight.CoherenceWidthMeters = 0;
+        rr::ReferenceCaptureDescription coherentCapture = capture;
+        coherentCapture.Lights = &coherentLight;
+        coherentCapture.TargetSamples = 1;
+        Array<rr::ReferencePixel> coherent;
+        rr::ReferenceCaptureInfo coherentInfo;
+        Capture(cpu, coherentCapture, surface, coherent, coherentInfo);
+        float64 brightest = 0;
+        float64 darkest = 2;
+        float64 coherentBrightest = 0;
+        float64 coherentDarkest = 2;
+        float64 largestDifference = 0;
+        for (uint32 column = 0; column < COLUMNS; ++column)
+        {
+            const float64 receiverX =
+                (2 * (static_cast<float64>(column) + 0.5) / COLUMNS - 1) * static_cast<float64>(HALF_WIDTH_WORLD);
+            const float64 expected = EvaluateGaussianSchellSlitPower(
+            {
+                .ReceiverX = receiverX,
+                .HalfWidthWorld = static_cast<float64>(SLIT_HALF_WIDTH_WORLD),
+                .DistanceWorld = static_cast<float64>(WALL_DEPTH_WORLD),
+                .WidthWorld = static_cast<float64>(COHERENCE_WIDTH_WORLD),
+                .WavelengthWorld = static_cast<float64>(OPTICAL_WAVELENGTH_WORLD),
+            });
+            float64 sum = 0;
+            float64 squares = 0;
+            for (uint32 row = 0; row < ROWS; ++row)
+            {
+                const usize pixel = usize{row} * COLUMNS + column;
+                const float32 normalization = unobstructed[pixel].Radiance.X;
+                REQUIRE(normalization > 0);
+                const float64 value = static_cast<float64>(oracle[pixel].Radiance.X / normalization);
+                sum += value;
+                squares += value * value;
+            }
+            const float64 mean = sum / ROWS;
+            const float64 standardError = math::Sqrt(math::Max(squares / ROWS - mean * mean, 0.0) / (ROWS - 1));
+            const float64 coherentValue =
+                static_cast<float64>(coherent[column].Radiance.X / unobstructed[column].Radiance.X);
+            INFO("column " << column << " x " << receiverX << " analytic " << expected << " estimated " << mean
+                           << " +- " << standardError << " coherent " << coherentValue);
+            CHECK(math::Abs(mean - expected) <= ANALYTIC_POWER_TOLERANCE + STANDARD_ERRORS * standardError);
+            largestDifference = math::Max(largestDifference, math::Abs(mean - expected));
+            if (math::Abs(receiverX) < static_cast<float64>(SLIT_HALF_WIDTH_WORLD))
+            {
+                brightest = math::Max(brightest, mean);
+                darkest = math::Min(darkest, mean);
+                coherentBrightest = math::Max(coherentBrightest, coherentValue);
+                coherentDarkest = math::Min(coherentDarkest, coherentValue);
+            }
+        }
+        // The partially coherent fringes keep less than half the coherent contrast inside the slit's image.
+        constexpr float64 CONTRAST_FRACTION = 0.5;
+        CAPTURE(brightest - darkest, coherentBrightest - coherentDarkest);
+        UNSCOPED_INFO("coherence-width slit: largest analytic difference "
+                      << largestDifference << ", contrast " << brightest - darkest << " against coherent "
+                      << coherentBrightest - coherentDarkest);
+        CHECK(brightest - darkest < CONTRAST_FRACTION * (coherentBrightest - coherentDarkest));
+    }
+    // The environment with a declared width: next-event estimation draws each direction's tilt from the same
+    // dimensions on both traversals.
+    constexpr float32 ENVIRONMENT_RADIANCE = 0.5F;
+    constexpr float32 ENVIRONMENT_PARITY_TOLERANCE = 1e-4F;
+    rr::ReferenceCaptureDescription environment = capture;
+    environment.Lights = nullptr;
+    environment.LightCount = 0;
+    environment.Environment = {ENVIRONMENT_RADIANCE, ENVIRONMENT_RADIANCE, ENVIRONMENT_RADIANCE};
+    environment.EnvironmentCoherenceWidthMeters = COHERENCE_WIDTH_WORLD;
+    environment.OpticalConnection = rr::ReferenceOpticalConnection::UtdEdgeDiffraction;
+    Array<rr::ReferencePixel> oracle;
+    Array<rr::ReferencePixel> compute;
+    rr::ReferenceCaptureInfo oracleInfo;
+    rr::ReferenceCaptureInfo computeInfo;
+    Capture(cpu, environment, surface, oracle, oracleInfo);
+    Capture(gpu, environment, surface, compute, computeInfo);
+    CHECK(oracleInfo.InvalidContributions == 0);
+    CHECK(computeInfo.InvalidContributions == 0);
+    const Comparison comparison = Compare(oracle, compute, environment.TargetSamples);
+    UNSCOPED_INFO("environment coherence-width parity: maximum " << comparison.MaximumRadiance << " mean "
+                                                                 << comparison.MeanAbsoluteRadianceError);
+    CAPTURE(comparison.MaximumRadiance, comparison.MeanAbsoluteRadianceError);
+    CHECK(comparison.MaximumRadiance <= ENVIRONMENT_PARITY_TOLERANCE);
+    CHECK(comparison.CpuMean.X > 0);
+}
+
+namespace
+{
 /// Paired comparison of two captures' indirect AOVs whose camera subpaths share their random addresses: the mean
 /// difference of each column and of the image, with standard errors from the spread of the per-pixel differences.
 /// Pixels are independent samples, so each error is that of the difference's mean; an unbiased pair of estimators of
