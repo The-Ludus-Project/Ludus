@@ -2097,6 +2097,38 @@ the shared host. The steady cost in the 1,017-emitter cases was the prefix
 kernel, roughly 9–10% of the frame, which warranted a direct-launch comparison.
 The independent two-emitter quadrature passed on the same adapter.
 
+The direct-launch prototype derives a tile grid by rounding each render
+dimension up to a multiple of 16, then launches one callback at each tile's
+original pixel origin. Both variants use the same score and shade passes,
+visibility input, table layout and sample addresses. The GPU encodes 640
+padded lanes at 257 × 145 and 1,216 at 513 × 289 for the direct prefix, compared
+with 46,400 and 166,464 for the current prefix.
+
+Each of three processes warmed each graph for 16 frames, then measured 80
+frame pairs, alternating which graph ran first. Only the frame timer was
+enabled in the paired comparison. A second diagnostic batch of 16 pairs
+measured the prefix with pass timestamps. The sparse/sparse control ran
+the same work in both graphs.
+
+| Render extent | Emitters | Direct paired frame gain | Sparse/sparse paired frame gain | Sparse prefix ms | Direct prefix ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 257 × 145 | 2 | 4.18% to 7.36% | 0.54% to 10.19% | 0.092–0.122 | 0.022–0.029 |
+| 257 × 145 | 1,017 | 6.06% to 7.93% | 1.37% to 3.71% | 0.487–0.522 | 0.276–0.306 |
+| 513 × 289 | 2 | 4.80% to 9.33% | −0.80% to 0.66% | 0.279–0.328 | 0.023–0.031 |
+| 513 × 289 | 1,017 | 6.86% to 7.50% | −1.19% to 1.61% | 0.716–1.416 | 0.179–0.428 |
+
+Ranges span the three process medians. Frame gains are the medians of
+per-pair savings as a percentage of the sparse frame. On the many-emitter
+fixture, the direct launch improved the whole GPU frame beyond the observed
+sparse/sparse variation at both extents. The small two-emitter frame gains
+overlapped that control's variation.
+
+The complete GPU tile buffers and raw linear accumulation matched byte for
+byte after 96 samples at every paired extent. The comparison included full
+and partial tiles, the 1,016-bin limit, the overflow bin, a zero-emitter case,
+and positive-emitter uniform fallback through the undersized table. The
+prototype also passed the independent two-emitter quadrature.
+
 <a id="run-the-three-pass-restir-di-example"></a>
 
 ### Use the built-in ReSTIR DI template
