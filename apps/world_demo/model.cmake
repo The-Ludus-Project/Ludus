@@ -7,6 +7,13 @@ function(ludus_add_world_demo_model)
         "${source}/levels/first-room.world.json" "${source}/levels/second-room.world.json")
     configure_file("${source}/levels.h.in" levels.h @ONLY)
 
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    set(layout "${source}/checkpoints/layout.py")
+    set(history "${source}/checkpoints/v1.json" "${source}/checkpoints/v2.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${layout}" ${history})
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${layout}" "${CMAKE_CURRENT_BINARY_DIR}/checkpoint_layout.h" ${history}
+        COMMAND_ERROR_IS_FATAL ANY)
+
     add_library(ludus_world_level STATIC "${source}/level.cpp" "${source}/world_level.cpp")
     target_include_directories(ludus_world_level PUBLIC "${source}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(ludus_world_level
@@ -14,7 +21,7 @@ function(ludus_add_world_demo_model)
         PRIVATE Ludus::FoundationParsingJson Ludus::FoundationMath)
 
     add_library(ludus_world_demo_model STATIC
-        "${source}/world.cpp" "${source}/room_scatter.cpp" "${source}/session_flow.cpp" "${source}/agent_scenario.cpp")
+        "${source}/session_checkpoint.cpp" "${source}/world.cpp" "${source}/room_scatter.cpp" "${source}/session_flow.cpp" "${source}/agent_scenario.cpp")
     target_include_directories(ludus_world_demo_model PUBLIC "${source}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(ludus_world_demo_model
         PUBLIC ludus_world_level Ludus::GameplayWorld Ludus::GameplayCamera Ludus::FoundationTime
@@ -61,4 +68,18 @@ function(ludus_add_world_cell_replay)
     endif()
     add_test(NAME ludus_world_cell_replay COMMAND ludus_world_cell_replay "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(ludus_world_cell_replay PROPERTIES LABELS "unit;world-demo;gameplay" TIMEOUT 30)
+endfunction()
+
+function(ludus_add_world_checkpoint_replay)
+    set(source "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+    add_executable(ludus_world_checkpoint_replay "${source}/tests/checkpoint_replay.cpp")
+    target_link_libraries(ludus_world_checkpoint_replay PRIVATE ludus_world_demo_model)
+    if(COMMAND ludus_apply_project_defaults)
+        ludus_apply_project_defaults(ludus_world_checkpoint_replay)
+    endif()
+    add_test(NAME ludus_world_checkpoint_replay COMMAND ludus_world_checkpoint_replay "${source}/tests/checkpoints")
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME ludus_world_checkpoint_history COMMAND
+        "${Python3_EXECUTABLE}" "${source}/tests/checkpoints/check_history.py")
+    set_tests_properties(ludus_world_checkpoint_replay ludus_world_checkpoint_history PROPERTIES LABELS "unit;world-demo;gameplay" TIMEOUT 30)
 endfunction()
