@@ -258,6 +258,17 @@ class BuildTests(unittest.TestCase):
             second = self.run_build(dxc=dxc)
         self.assertEqual((second['cache_hits'], second['cache_misses']), (3, 3))
 
+    def test_sampled_texture_budgets_apply_to_selected_targets_and_accept_zero(self):
+        value = self.value()
+        key = build.sampled_resources.BUDGET
+        target = value['profiles'][0]
+        value['budgets'][key] = {target: 0}
+        build.validate_manifest(value)
+        for invalid in ([target], {target: True}, {target: -1}, {'dxil': 2}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ToolingError, key):
+                value['budgets'][key] = invalid
+                build.validate_manifest(value)
+
     def test_offline_build_needs_no_native_client_and_ignores_unused_client_changes(self):
         self.assertFalse((self.helper / build.NATIVE_WORKER_HELPER).exists())
         first = self.run_build()

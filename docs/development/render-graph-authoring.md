@@ -8616,6 +8616,51 @@ keys it shares. Reuse a compatible program, move a value into an existing
 parameter, or split an explicitly chosen technique. Dropping a profile or
 silently selecting another technique is not a repair.
 
+#### Inspect and limit sampled shader bindings
+
+Set `budgets.sampled_textures_per_stage` in the shader build manifest to enforce
+a sampled-descriptor budget for one or more entries in `profiles`. For example,
+`"sampled_textures_per_stage": {"spirv": 2}` admits up to two sampled
+descriptors in each reflected SPIR-V stage. An omitted target has no authored
+budget. The build counts live sampled views in compiler reflection, including
+fixed descriptor-array elements. Samplers, storage textures and additional
+reads from the same descriptor leave the total unchanged.
+
+Inspect `sampled_resources` in the build report to join a stage's actual and
+allowed counts to its artifact and recipe keys in `inventory`. Each entry lists
+its reflected slot, name, kind and count. For merged scene-compute layouts, a
+slot can read an authored input in one pass and use the renderer's black fallback
+in a pass that leaves the same slot unwired. The report lists each route and its
+graph location. Other reflected bindings can have unavailable provenance.
+
+When a stage exceeds its budget, select the limit or binding row in the native
+Editor diagnostic navigator or Error List to inspect the stage or authored
+input. Remove an active sampled read and its unused input, or split the reads
+across stages that use separate layouts. The same report is in the installed
+CLI's JSON error. The budget check runs after target compilation and before
+package publication. It preserves the current package and drawable preview.
+The renderer separately admits the compiled layout against the enabled device
+profile. A compiler that rejects a stage before reflection supplies its own
+diagnostic.
+
+The Vulkan `NamedColorInputs` qualification uses the existing scene-compute
+graph. The enabled Vulkan RHI profile on Intel UHD Graphics 620 with Mesa
+26.0.8 reported 256 sampled descriptors per stage, and Slang 2026.1.2 compiled
+both counts. The at-limit stage reflects bindings 12 (`weights`) and 16 (`mask`).
+The writer samples the renderer's black fallback at binding 16 and writes the
+blue mask. Adding `diffraction` makes binding 17 live, so the authored cook
+budget rejects three descriptors against two. Removing that input and read
+restores the accepted package and preserves fallback attribution. A second load
+from the weights binding leaves the reflected count at two. The accepted
+variants produce cyan inside the writer's 8×8 dispatch footprint and black
+outside. The installed CLI fixture compares both admitted and rejected entries
+with Slang reflection and verifies that the prior package survives rejection.
+
+The fixture follows Seidel and Heidrich's discussion of abrupt shader resource
+exhaustion and Flanagan et al.'s approach of showing the evidence behind a
+derived result. [Hardware Shading: State-of-the-Art and Future Challenges, GH '00](https://www.graphicshardware.org/previous/www_2000/presentations/invited.pdf#page=39) ·
+[Static Debugging: Browsing the Web of Program Invariants, PLDI '96, §§2–3](https://doi.org/10.1145/231379.231387)
+
 #### Masked color and depth fixture record
 
 Measured on 14 November 2026 on an Apple M5 (10 CPUs) under a load average of
