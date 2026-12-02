@@ -249,6 +249,20 @@ void PackCloudLayerWeather(const CloudLayerWeather& weather, CloudLayerUniform& 
     inoutUniform.Phase.W = 1 / weather.FeatureSizeMetres;
 }
 
+bool IsCloudLayerValidationValid(const CloudLayerDescription& clouds) noexcept
+{
+    const CloudLayerValidation& validation = clouds.Validation;
+    const math::Vector3& sky = validation.ConstantSkyRadiance;
+    const float32 topMetres = clouds.BaseHeightMetres + clouds.ThicknessMetres;
+    const bool hasSmoothSupport = clouds.TestField.IsEnabled == false && clouds.Weather.IsEnabled == false &&
+                                  topMetres > clouds.BaseHeightMetres && clouds.SizeXMetres * 0.5F > 0 &&
+                                  clouds.SizeZMetres * 0.5F > 0;
+    return validation.ViewSteps <= CloudLayerValidation::MAXIMUM_VIEW_STEPS &&
+           (validation.ShouldUseSmoothDensity == false || hasSmoothSupport == true) && math::IsFinite(sky) == true &&
+           sky.X >= 0 && sky.Y >= 0 && sky.Z >= 0 && math::IsFinite(validation.AtmosphereSkyStrength) == true &&
+           validation.AtmosphereSkyStrength >= 0 && validation.AtmosphereSkyStrength <= 1;
+}
+
 bool IsCloudLayerValid(const CloudLayerDescription& clouds) noexcept
 {
     const auto isNonnegative = [](float32 value) noexcept { return math::IsFinite(value) == true && value >= 0; };
@@ -267,7 +281,7 @@ bool IsCloudLayerValid(const CloudLayerDescription& clouds) noexcept
            math::IsFinite(clouds.PhaseAsymmetry) == true &&
            math::Abs(clouds.PhaseAsymmetry) <= CloudLayerDescription::MAX_PHASE_ASYMMETRY &&
            math::IsFinite(clouds.AxisXWorld) == true && IsCloudLayerTestFieldValid(clouds.TestField) == true &&
-           IsCloudLayerWeatherValid(clouds) == true;
+           IsCloudLayerWeatherValid(clouds) == true && IsCloudLayerValidationValid(clouds) == true;
 }
 
 /// Write a validated two-region fixture's rows and flag; a disabled field leaves them zero.
@@ -442,6 +456,15 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
     uniform.Phase = {clouds.PhaseAsymmetry, 0, clouds.SingleScatteringAlbedo, 0};
     PackCloudLayerTestField(clouds.TestField, clouds.Density, uniform);
     PackCloudLayerWeather(clouds.Weather, uniform);
+    const CloudLayerValidation& validation = clouds.Validation;
+    uniform.Validation = {static_cast<float32>(validation.ViewSteps),
+                          validation.ShouldUseSmoothDensity == true ? 1.0F : 0.0F,
+                          validation.ShouldSkipEmptySpace == true ? 1.0F : 0.0F,
+                          validation.ShouldUseSingleScatteringOnly == true ? 1.0F : 0.0F};
+    uniform.IncidentSky = {validation.ConstantSkyRadiance.X,
+                           validation.ConstantSkyRadiance.Y,
+                           validation.ConstantSkyRadiance.Z,
+                           validation.AtmosphereSkyStrength};
     if (math::IsFinite(uniform.Medium) == false || math::IsFinite(uniform.CameraLocal) == false ||
         math::IsFinite(uniform.TestRegions[0]) == false || math::IsFinite(uniform.TestRegions[1]) == false ||
         math::IsFinite(uniform.Weather) == false)

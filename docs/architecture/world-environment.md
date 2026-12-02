@@ -301,10 +301,9 @@ lighting work builds on it. The editor workflow is in
   orbital views, forward and ray-traced graphs, and RT1 reference captures
   omit the layer. Ray graphs do not report it as a World feature yet. The
   layer casts no shadows, leaves sky lighting and the specular environment
-  unchanged, and has no skylight. Its multiply scattered light is the
+  unchanged. The validation skylight below is opt-in. Its multiply scattered light is the
   horizontally homogeneous estimate above, so cloud sides and gaps get the
-  light of an infinite deck of the same density. These items follow the remaining
-  #1319 controls and [#1708](https://github.com/The-Ludus-Project/Ludus/issues/1708).
+  light of an infinite deck of the same density. Cloud shadows are tracked in [#1708](https://github.com/The-Ludus-Project/Ludus/issues/1708).
 
 The `[cloud-layer]` renderer tests draw the default clustered deferred graph.
 They compare the central pixel's linear RGBA8 export with a binary64
@@ -328,7 +327,7 @@ A slab that fills the view adds about 10–15 ms of frame GPU time; GPU clocks
 vary between runs. A 60° view toward the slab near the horizon from 30 km
 adds about 1 ms. Cutting the view steps from 32 to 8 recovered only part of
 the full-view cost; the rest is not yet attributed. A disabled layer costs
-one uniform branch. The traversal measurement in #1319 owns any cheaper path.
+one uniform branch. See [exact empty-space skipping](#exact-empty-space-skipping) for a measured shortcut on the bounded test fields.
 
 #### Two-region controls
 
@@ -391,10 +390,129 @@ per-block median difference between the field and the homogeneous layer
 was about 0.9 ms, within the run-to-run spread. With an opaque surface
 behind the slab, the deferred resolve medians were about 45, 76 and 76 ms.
 That deferred-path cost of about 30 ms is the existing per-pixel cloud and
-air-segment work, which the traversal measurement in #1319 owns. The field
+air-segment work. The field
 adds no measurable cost there. The extra split part per step is empty
 except where the ray crosses the plane, and a disabled field takes the
 homogeneous path.
+
+#### Angular, density and skylight controls
+
+The native clustered deferred graph takes the optional
+`CloudLayerDescription::Validation` settings on a renderer view. World
+extraction keeps the default settings. An SDK caller can use the same
+cooked clustered deferred graph and set these fields on its
+`view.Atmosphere.Clouds` before updating the graph. The
+ordinary layer uses 32 view steps, the solar two-stream term, and no
+incident skylight.
+
+- **Angular response.** Disable the cloud's two-stream term and hold the
+  view and Sun elevations fixed. The light path stays inside the footprint
+  at both Sun azimuths, with the same length to the cloud top. The normalized
+  Henyey–Greenstein phase uses the dot product of the view ray and the
+  direction toward the Sun, which is also the dot product of the incoming
+  and outgoing photon directions. The isotropic control is `1 / (4π)`.
+  The test subtracts a pure absorber with matching extinction to isolate the
+  cloud radiance. A separate black and emissive backdrop pair measures the
+  background transmittance, and an empty-cloud frame gives clear-air
+  radiance. A binary64 quadrature integrates `σₛ p exp(−τ_view − τ_sun)`
+  with clear-air Sun transmittance and the camera-to-entry air segment.
+  Channel tolerances are one linear RGBA8 code plus 3% of the cloud
+  radiance. The directional ratio has a 12% tolerance for dividing two
+  differences of quantized readbacks.
+- **Compact density.** Center the profile in the slab and normalize each
+  coordinate by 75% of that axis's half-extent. With
+  `q = (x, y, z)` in this frame, the multiplier is
+  `[(1−x²)(1−y²)(1−z²)]² (1+xyz)/2` inside `[-1,1]³` and
+  zero outside. It multiplies extinction and scattering and has continuous
+  first derivatives at the support. Select it on a flat slab with the two-region
+  field and weather map disabled. The view samples use the original step
+  midpoints. The Sun path uses three midpoint samples with the view sample's
+  edge fade held fixed. Extinction probes switch the
+  Sun and albedo off, sweep the camera past the fixed support, and repeat
+  all matched rays after translating the layer and camera together.
+  Simpson integration over 32,768 subdivisions supplies the independent
+  transmittance for 8, 32 and 64 view steps. The test includes a grazing
+  ray, a miss and a path clipped by opaque depth. Its tolerance is two
+  linear readback codes including rounding.
+- **Incident sky.** The synthetic constant radiance fills the sphere and
+  analytically scatters as `albedo × (1 − T_cloud) × radiance` in the
+  homogeneous control. The atmospheric source samples the clear-sky table
+  at the camera altitude, using four equally spaced bins in zenith cosine
+  and eight azimuths. Each direction has the same solid angle. The
+  renderer weights it by the phase function and normalizes the discrete
+  phase sum over the whole sphere. Directions below the geometric horizon
+  have zero incident radiance. The table supplies diffuse atmospheric
+  radiance, excluding the solar disk and celestial background. The probe
+  holds this incident field constant inside the cloud and applies no
+  attenuation on incoming sky paths. It applies the same view-ray
+  extinction as the Sun source. The binary64 reference integrates the
+  clear atmosphere along these incident rays. The viewport test captures
+  clear air, pure absorption, Sun only and Sun plus skylight before tone
+  mapping. At twilight the Sun is below the geometric horizon throughout
+  the slab. The tolerance on the sky contribution is one linear readback
+  code plus 6% for table interpolation and quadrature.
+
+On Apple M5 Metal, the isotropic azimuth ratio was 1.000 (reference
+1.000) and the directional green-channel ratio was 5.000 (reference
+5.091). The directional azimuths read 0.07451 and 0.37255 nits after
+subtracting the absorber. Smooth-density transmittance at the center,
+grazing, and opaque-clipped probes was 0.6092, 0.9916 and 0.8875 against
+0.6117, 0.9953 and 0.8877. The maximum transmittance error was 0.00374
+at all three step budgets and the miss reproduced the clear frame.
+The measured incident-sky increments were (0.00784, 0.01569, 0.03137)
+nits in daylight and (0.00392, 0.00392, 0.00392) at twilight. The
+respective reference increments were (0.00864, 0.01675, 0.03079) and
+(0.00500, 0.00292, 0.00352). Both cases used cloud transmittance 0.54881.
+The clear-air pixel was (0.19216, 0.21961, 0.19608) in daylight and
+(0.02745, 0.00392, 0.00000) at twilight. The twilight Sun-only and
+absorber frames agreed byte for byte.
+
+#### Exact empty-space skipping
+
+The optional traversal clips the loop to the compact profile's support or
+to the occupied part of a two-region field with an empty region. It keeps
+boundary steps and their neighbors, preserves the original sample positions
+and applies opaque-depth clipping before selecting the steps. Each skipped
+interval has zero extinction and zero source, so the omitted contribution
+is exactly zero for any finite background. Dense fields and fields without
+a conservative support bound keep the full step range. The march runs
+through the last occupied step, even behind dense foreground extinction.
+
+The sparse fixture has 100 occupied metres at the rear of an 800 m box.
+On its central ray behind both regions the skip executes 5 of 32 loop
+iterations. Both paths execute 32 for the dense fixture. The native regression
+tests both fields with opaque depth inside the rear region and behind it.
+It includes a backdrop above one nit and a bright rear source behind
+dense extinction. It compares the entire image at an exposure of 1/16
+with Reinhard and sRGB, checks that the comparison stays below clipping,
+and decodes the output for the scene-linear error check. The analytic
+error bound is zero. The observed maximum error after decoding the
+quantized readback was zero.
+
+The opt-in Catch2 benchmark `Measure cloud traversal*` uses the same
+cooked graph with a 1920 × 1080 backdrop on Apple M5 Metal. Each case
+warms the shadow atlas and sky tables before timing the published view.
+Cases alternate order and report the median of seven device-clock
+samples for the whole frame and `Deferred/Lighting` pass.
+
+| Case | Resolve GPU time (ms) | Frame GPU time (ms) |
+| --- | ---: | ---: |
+| Clear | 11.82 | 11.87 |
+| Sparse, full (32 steps) | 25.75 | 25.86 |
+| Sparse, skip (5 steps on center ray) | 22.81 | 22.88 |
+| Dense, full (32 steps) | 35.80 | 35.86 |
+| Dense, skip requested (32 steps) | 36.23 | 36.28 |
+| Smooth density, 8 steps | 23.47 | 23.54 |
+| Smooth density, 32 steps | 34.20 | 34.27 |
+| Smooth density, 64 steps | 45.89 | 46.01 |
+| Day, Sun only | 33.95 | 34.01 |
+| Day, Sun and sky | 41.56 | 41.62 |
+| Twilight, Sun only | 21.25 | 21.32 |
+| Twilight, Sun and sky | 25.42 | 25.48 |
+
+Sparse skipping saves about 3 ms per frame in this fixture. The dense
+test shows no speedup. The optimization stays opt-in and the authored
+World profile keeps its full march.
 
 ### Weather-driven cloud layer
 

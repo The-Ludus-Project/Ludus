@@ -1,6 +1,7 @@
 #pragma once
 
 #include "math.slang"
+#include "orthonormal_basis.slang"
 #include "renderer_atmosphere_layout.h"
 #include "renderer_atmosphere_transport.slang"
 
@@ -32,6 +33,8 @@ static const float CLOUD_LAYER_MAXIMUM_PATH_METRES = LUDUS_CLOUD_LAYER_MAXIMUM_P
 static const float CLOUD_LAYER_METRES_PER_KILOMETRE = LUDUS_ATMOSPHERE_METRES_PER_KILOMETRE;
 // A ray direction component below this is parallel to the slab faces normal to that axis.
 static const float CLOUD_LAYER_PARALLEL_EPSILON = 0.000001;
+// Conservative float32 rounding allowance for the support tests, relative to the inputs' magnitudes.
+static const float CLOUD_LAYER_SUPPORT_ROUNDING_MARGIN = 0.000002;
 
 static const uint CLOUD_LAYER_UNIFORM_ROWS = LUDUS_CLOUD_LAYER_UNIFORM_ROWS;
 static const uint CLOUD_LAYER_SUN_STEPS = LUDUS_CLOUD_LAYER_SUN_STEPS;
@@ -71,6 +74,8 @@ struct CloudLayerParameters
     float4 TestRegion0; // Negative side of the plane. xyz: source radiance; w: extinction per metre.
     float4 TestRegion1; // Positive side of the plane, packed as TestRegion0.
     float4 Weather;     // x: coverage threshold 1 - c (1 + edge); y: type; zw: map offset in lattice cells.
+    float4 Validation;  // View steps override, smooth density, exact skipping, single scattering only.
+    float4 IncidentSky; // RGB: constant incident radiance; w: atmosphere sky table weight.
 };
 
 // The coefficients of the layer at one point before the edge fade: extinction per metre and the test source
@@ -104,6 +109,10 @@ CloudLayerParameters UnpackCloudLayer(in float4 rows[CLOUD_LAYER_UNIFORM_ROWS])
     cloud.TestRegion0 = rows[7];
     cloud.TestRegion1 = rows[8];
     cloud.Weather = rows[9];
+    const uint VALIDATION_ROW = 10;
+    const uint INCIDENT_SKY_ROW = 11;
+    cloud.Validation = rows[VALIDATION_ROW];
+    cloud.IncidentSky = rows[INCIDENT_SKY_ROW];
     return cloud;
 }
 
@@ -429,6 +438,127 @@ float ComputeCloudLayerFade(in CloudLayerParameters cloud, in float3 positionLoc
     return cloud.CameraLocal.w > 0 ? smoothstep(0, cloud.CameraLocal.w, inset) : 1;
 }
 
+// Thanks to Ken Perlin and Eric M. Hoffert, Hypertexture, SIGGRAPH 1989, §2, for multiplying a bounded
+// shape density by a spatial modulation. This fixture uses a separable C1 envelope and a deterministic
+// polynomial modulation so an independent quadrature can resolve its boundaries.
+// https://mrl.cs.nyu.edu/publications/hypertexture/hypertexture.pdf
+float3 GetCloudDensityHalfExtent(in CloudLayerParameters cloud)
+{
+    const float SUPPORT_FRACTION = 0.75;
+    return SUPPORT_FRACTION * float3(cloud.Medium.x, (cloud.AxisZWorld.w - cloud.UpWorld.w) * 0.5, cloud.Medium.y);
+}
+
+float3 GetCloudDensityCenter(in CloudLayerParameters cloud)
+{
+    return float3(0, (cloud.UpWorld.w + cloud.AxisZWorld.w) * 0.5, 0);
+}
+
+float EvaluateCloudDensityProfile(in CloudLayerParameters cloud, in float3 positionLocal)
+{
+    float3 normalizedLocal = (positionLocal - GetCloudDensityCenter(cloud)) / GetCloudDensityHalfExtent(cloud);
+    if (any(abs(normalizedLocal) >= 1))
+    {
+        return 0;
+    }
+    float3 envelope = 1 - normalizedLocal * normalizedLocal;
+    float modulation = 0.5 + 0.5 * normalizedLocal.x * normalizedLocal.y * normalizedLocal.z;
+    float shape = envelope.x * envelope.y * envelope.z;
+    return shape * shape * modulation;
+}
+
+float IntegrateCloudDensityPath(in CloudLayerParameters cloud,
+                                in float3 positionLocal,
+                                in float3 directionLocal,
+                                float lengthMetres)
+{
+    float sum = 0;
+    for (uint step = 0; step < CLOUD_LAYER_SUN_STEPS; ++step)
+    {
+        float distanceMetres = (float(step) + 0.5) * lengthMetres / CLOUD_LAYER_SUN_STEPS;
+        sum += EvaluateCloudDensityProfile(cloud, positionLocal + distanceMetres * directionLocal);
+    }
+    return sum * lengthMetres / CLOUD_LAYER_SUN_STEPS;
+}
+
+// Thanks to Gunter Knittel, TriangleCaster, Graphics Hardware 1999, §5, for skipping provably empty
+// intervals during front-to-back compositing. Keep every original step intersecting the support box.
+// Round outward by one additional step to protect the support boundary against float32 cancellation.
+// https://diglib.eg.org/handle/10.2312/EGGH.EGGH99.025-034
+void GetCloudDensityStepRange(in CloudLayerParameters cloud,
+                              in float3 directionLocal,
+                              float entryMetres,
+                              float exitMetres,
+                              float stepLength,
+                              uint stepCount,
+                              out uint outBegin,
+                              out uint outEnd)
+{
+    float near = 0;
+    float far = exitMetres - entryMetres;
+    float3 originLocal = cloud.CameraLocal.xyz - GetCloudDensityCenter(cloud);
+    float3 halfExtentLocal = GetCloudDensityHalfExtent(cloud);
+    // This acceleration bound must be conservative even for a near-parallel ray over a long path.
+    float3 atEntryLocal = originLocal + directionLocal * entryMetres;
+    float3 atExitLocal = originLocal + directionLocal * exitMetres;
+    float3 absoluteExtentLocal = max(abs(atEntryLocal), abs(atExitLocal));
+    halfExtentLocal += CLOUD_LAYER_SUPPORT_ROUNDING_MARGIN * (abs(originLocal) + absoluteExtentLocal + halfExtentLocal);
+    halfExtentLocal += (exitMetres - entryMetres) * CLOUD_LAYER_PARALLEL_EPSILON;
+    ClipCloudLayerAxis(atEntryLocal.x, directionLocal.x, -halfExtentLocal.x, halfExtentLocal.x, near, far);
+    ClipCloudLayerAxis(atEntryLocal.y, directionLocal.y, -halfExtentLocal.y, halfExtentLocal.y, near, far);
+    ClipCloudLayerAxis(atEntryLocal.z, directionLocal.z, -halfExtentLocal.z, halfExtentLocal.z, near, far);
+    if (far < near)
+    {
+        outBegin = 0;
+        outEnd = 0;
+        return;
+    }
+    outBegin = uint(max(floor(near / stepLength) - 1, 0));
+    outEnd = uint(min(ceil(far / stepLength) + 1, float(stepCount)));
+}
+
+// Keep the full step straddling the split and its neighbours. The ordinary split and sampling rules
+// still handle the boundary parts. Near-parallel and exterior crossings retain the full step range.
+void GetCloudRegionStepRange(in CloudLayerParameters cloud,
+                             in float3 directionLocal,
+                             float entryMetres,
+                             float exitMetres,
+                             float splitMetres,
+                             float stepLength,
+                             uint stepCount,
+                             inout uint inoutBegin,
+                             inout uint inoutEnd)
+{
+    if (splitMetres <= entryMetres || splitMetres >= exitMetres)
+    {
+        return;
+    }
+    float rate = dot(directionLocal, cloud.TestSplit.xyz);
+    bool isNegativeFirst = rate > 0;
+    float firstExtinction = isNegativeFirst == true ? cloud.TestRegion0.w : cloud.TestRegion1.w;
+    float lastExtinction = isNegativeFirst == true ? cloud.TestRegion1.w : cloud.TestRegion0.w;
+    if (firstExtinction > 0 && lastExtinction > 0)
+    {
+        return;
+    }
+    // Keep any step whose classification could differ due to the shader's float32 plane evaluation.
+    float scale = abs(cloud.TestSplit.w) +
+                  dot(abs(cloud.TestSplit.xyz), abs(cloud.CameraLocal.xyz) + abs(directionLocal) * exitMetres);
+    float marginSteps = max(1, ceil(CLOUD_LAYER_SUPPORT_ROUNDING_MARGIN * scale / (abs(rate) * stepLength)));
+    if (isfinite(marginSteps) == false || marginSteps >= float(stepCount))
+    {
+        return;
+    }
+    float splitStep = (splitMetres - entryMetres) / stepLength;
+    if (firstExtinction == 0)
+    {
+        inoutBegin = uint(max(floor(splitStep) - marginSteps, 0));
+    }
+    if (lastExtinction == 0)
+    {
+        inoutEnd = uint(min(ceil(splitStep) + marginSteps, float(stepCount)));
+    }
+}
+
 // Normalized over the sphere, in inverse steradians. The cosine is between the view direction and the direction
 // toward the Sun, so positive asymmetry brightens the cloud around the Sun.
 float EvaluateCloudLayerPhase(float asymmetry, float cosine)
@@ -437,6 +567,52 @@ float EvaluateCloudLayerPhase(float asymmetry, float cosine)
     float asymmetrySquared = asymmetry * asymmetry;
     float base = 1 + asymmetrySquared - 2 * asymmetry * cosine;
     return (1 - asymmetrySquared) / (SPHERE_SOLID_ANGLE_PER_PI * PI * base * sqrt(base));
+}
+
+// Thanks to Tomoyuki Nishita, Yoshinori Dobashi and Eihachiro Nakamae, Display of Clouds Taking into
+// Account Multiple Anisotropic Scattering and Sky Light, SIGGRAPH 1996, for separating the sky source
+// from higher scattering orders. This bounded probe uses the camera's atmospheric sky table at every
+// point in the slab, with no cloud attenuation on incoming sky paths. Solar disk light stays in the Sun term.
+// https://cgl.ethz.ch/Downloads/Seminar_Arbeiten/2002_03/nishitaSiggraph96clouds.pdf
+float3 EvaluateCloudIncidentSky(Texture2D<float4> skyTable,
+                                in CloudLayerParameters cloud,
+                                in float3 directionWorld,
+                                in float3 upWorld,
+                                in float3 sunWorld,
+                                in float3 solarIlluminance,
+                                float height)
+{
+    if (cloud.IncidentSky.w <= 0 || all(solarIlluminance == 0))
+    {
+        return cloud.IncidentSky.xyz;
+    }
+    const uint ZENITH_COUNT = 4;
+    const uint AZIMUTH_COUNT = 8;
+    float3 tangentWorld;
+    float3 bitangentWorld;
+    MakeOrthonormalBasis(upWorld, tangentWorld, bitangentWorld);
+    float horizon = ComputeHorizonCosine(height);
+    float3 incident = 0;
+    float phaseSum = 0;
+    for (uint row = 0; row < ZENITH_COUNT; ++row)
+    {
+        float cosine = 2 * (float(row) + 0.5) / ZENITH_COUNT - 1;
+        float radial = sqrt(1 - cosine * cosine);
+        for (uint column = 0; column < AZIMUTH_COUNT; ++column)
+        {
+            float azimuth = 2 * PI * (float(column) + 0.5) / AZIMUTH_COUNT;
+            float3 incomingWorld =
+                cosine * upWorld + radial * (cos(azimuth) * tangentWorld + sin(azimuth) * bitangentWorld);
+            float phase = EvaluateCloudLayerPhase(cloud.Phase.x, clamp(dot(directionWorld, incomingWorld), -1, 1));
+            phaseSum += phase;
+            if (cosine >= horizon)
+            {
+                incident += phase * SampleAtmosphereSky(skyTable, incomingWorld, upWorld, sunWorld, height);
+            }
+        }
+    }
+    // All directions have equal solid angle. Normalizing the discrete phase preserves a uniform incident field.
+    return cloud.IncidentSky.xyz + cloud.IncidentSky.w * (incident / phaseSum) * solarIlluminance;
 }
 
 // Mean radiance, per unit solar illuminance above the slab, of the light scattered at least once at a point of the
@@ -473,6 +649,7 @@ struct CloudLayerRay
     float3 RayLocal; // Unit view ray in the layer frame (+X, +Y up, +Z).
     float3 SunLocal; // Unit direction toward the Sun in the layer frame.
     float3 SolarIlluminance;
+    float3 IncidentSkyRadiance;
     float Phase;
     float ScatteringCosine;
     float Height;
@@ -482,10 +659,9 @@ struct CloudLayerRay
 };
 
 // Add one homogeneous part [startMetres, endMetres] of the view ray, sampled at ray.SampleOffset, to inoutSegment. Its
-// transmittance is exact for the part's constant density. The source is the test field's emission plus the
-// scattering coefficient times the light reaching the sample: the Sun through the air (transmittance table, zero in
-// the planet's shadow) and through the slab, weighted by the phase function, and the slab's multiply scattered light
-// (ComputeCloudLayerDiffuseRadiance), which scatters isotropically.
+// transmittance is exact for the part's constant density. The source can include test emission, single scattering
+// of the optional incident sky, direct Sun scattering attenuated by the air and the slab, and the slab's
+// multiply scattered solar light (ComputeCloudLayerDiffuseRadiance).
 void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable,
                               in CloudLayerParameters cloud,
                               in CloudLayerRay ray,
@@ -500,18 +676,25 @@ void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable,
     }
     float distanceMetres = startMetres + ray.SampleOffset * partLength;
     float3 positionLocal = cloud.CameraLocal.xyz + distanceMetres * ray.RayLocal;
+    CloudLayerMedium medium = SampleCloudLayerMedium(cloud, positionLocal);
+    bool hasTestField = HasCloudLayerTestField(cloud);
+    if (cloud.Validation.z > 0 && hasTestField == true && medium.Extinction == 0)
+    {
+        return;
+    }
     float fade = ComputeCloudLayerFade(cloud, positionLocal);
     float weather = ComputeCloudWeatherFactor(cloud, positionLocal);
-    CloudLayerMedium medium = SampleCloudLayerMedium(cloud, positionLocal);
-    float extinction = fade * medium.Extinction * weather;
-    float scattering =
-        HasCloudLayerTestField(cloud) == true ? extinction * cloud.Phase.z : fade * cloud.Medium.w * weather;
+    float profile = cloud.Validation.y > 0 ? EvaluateCloudDensityProfile(cloud, positionLocal) : 1;
+    float extinction = fade * medium.Extinction * weather * profile;
+    float scattering = hasTestField == true ? extinction * cloud.Phase.z : fade * cloud.Medium.w * weather * profile;
     float opticalDepth = extinction * partLength;
     float partTransmittance = exp(-opticalDepth);
     float integrated =
         opticalDepth < OPTICAL_DEPTH_LINEAR_THRESHOLD ? 1 - opticalDepth * 0.5 : (1 - partTransmittance) / opticalDepth;
     // The emission integrates to source * (1 - partTransmittance).
-    inoutSegment.Radiance += (inoutSegment.Transmittance * integrated * opticalDepth) * medium.Source;
+    float viewWeight = inoutSegment.Transmittance * integrated * partLength;
+    inoutSegment.Radiance += (inoutSegment.Transmittance * integrated * opticalDepth) * medium.Source +
+                             (viewWeight * scattering) * ray.IncidentSkyRadiance;
     float distance = distanceMetres / CLOUD_LAYER_METRES_PER_KILOMETRE;
     float altitude = ComputeAltitude(ray.Height, ray.ZenithCosine, distance);
     float radius = GROUND_RADIUS + ray.Height;
@@ -519,7 +702,7 @@ void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable,
         clamp((radius * ray.SolarZenithCosine + distance * ray.ScatteringCosine) / (GROUND_RADIUS + altitude), -1, 1);
     float sunNear;
     float sunFar;
-    if (scattering > 0 && sampleSolarCosine >= ComputeHorizonCosine(altitude) &&
+    if (scattering > 0 && any(ray.SolarIlluminance > 0) && sampleSolarCosine >= ComputeHorizonCosine(altitude) &&
         IntersectCloudLayer(cloud, positionLocal, ray.SunLocal, CLOUD_LAYER_MAXIMUM_PATH_METRES, sunNear, sunFar) ==
             true)
     {
@@ -528,24 +711,30 @@ void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable,
                 ? fade * (medium.Extinction * ComputeCloudWeatherPathMean(cloud, positionLocal, ray.SunLocal, sunFar) *
                           sunFar)
                 : fade * ComputeCloudLayerPathDepth(cloud, positionLocal, ray.SunLocal, medium.Extinction, sunFar);
+        if (cloud.Validation.y > 0)
+        {
+            sunDepth = fade * medium.Extinction * IntegrateCloudDensityPath(cloud, positionLocal, ray.SunLocal, sunFar);
+        }
         float3 solarAir = ray.SolarIlluminance * SampleTransmittance(transmittanceTable, altitude, sampleSolarCosine);
         float sunTransmittance = exp(-sunDepth);
         float diffuse =
-            ComputeCloudLayerDiffuseRadiance(cloud, positionLocal, extinction, ray.SunLocal.y, sunTransmittance);
-        inoutSegment.Radiance += (inoutSegment.Transmittance * integrated * partLength * scattering *
-                                  (ray.Phase * sunTransmittance + diffuse)) *
-                                 solarAir;
+            cloud.Validation.w > 0
+                ? 0
+                : ComputeCloudLayerDiffuseRadiance(cloud, positionLocal, extinction, ray.SunLocal.y, sunTransmittance);
+        inoutSegment.Radiance += (viewWeight * scattering * (ray.Phase * sunTransmittance + diffuse)) * solarAir;
     }
     inoutSegment.Transmittance *= partTransmittance;
 }
 
 // Integrate the slab along a camera ray. height is the camera's altitude in kilometres and the cosines are measured
 // at the camera against its radial up; maximumMetres clips the ray at the first opaque surface or ground. The
-// clipped interval takes CLOUD_LAYER_STEPS uniform steps. A test field's plane splits the step it crosses into two
-// homogeneous parts, so a piecewise-constant field is integrated exactly along the view.
+// clipped interval uses uniform steps. A test field's plane splits the step it crosses into two homogeneous parts,
+// so a piecewise-constant field is integrated exactly along the view. Skipping preserves these step locations.
 CloudLayerSegment IntegrateCloudLayer(Texture2D<float4> transmittanceTable,
+                                      Texture2D<float4> skyTable,
                                       in CloudLayerParameters cloud,
                                       in float3 directionWorld,
+                                      in float3 upWorld,
                                       in float3 sunWorld,
                                       in float3 solarIlluminance,
                                       float height,
@@ -572,6 +761,8 @@ CloudLayerSegment IntegrateCloudLayer(Texture2D<float4> transmittanceTable,
     segment.ExitMetres = exitMetres;
     ray.SunLocal = ToCloudLayerLocal(cloud, sunWorld);
     ray.SolarIlluminance = solarIlluminance;
+    ray.IncidentSkyRadiance =
+        EvaluateCloudIncidentSky(skyTable, cloud, directionWorld, upWorld, sunWorld, solarIlluminance, height);
     ray.ScatteringCosine = clamp(dot(directionWorld, sunWorld), -1, 1);
     ray.Phase = EvaluateCloudLayerPhase(cloud.Phase.x, ray.ScatteringCosine);
     ray.Height = height;
@@ -580,14 +771,44 @@ CloudLayerSegment IntegrateCloudLayer(Texture2D<float4> transmittanceTable,
     const float MIDPOINT = 0.5;
     ray.SampleOffset = HasCloudLayerWeather(cloud) == true ? HashCloudWeatherStepOffset(ray.RayLocal) : MIDPOINT;
     float splitMetres = GetCloudLayerSplitDistance(cloud, cloud.CameraLocal.xyz, ray.RayLocal, exitMetres);
-    float stepLength = (exitMetres - entryMetres) / CLOUD_LAYER_STEPS;
-    for (uint step = 0; step < CLOUD_LAYER_STEPS; ++step)
+    uint stepCount = cloud.Validation.x > 0 ? uint(cloud.Validation.x) : CLOUD_LAYER_STEPS;
+    float stepLength = (exitMetres - entryMetres) / stepCount;
+    uint beginStep = 0;
+    uint endStep = stepCount;
+    if (cloud.Validation.y > 0 && cloud.Validation.z > 0 && stepLength > 0)
+    {
+        GetCloudDensityStepRange(cloud,
+                                 ray.RayLocal,
+                                 entryMetres,
+                                 exitMetres,
+                                 stepLength,
+                                 stepCount,
+                                 beginStep,
+                                 endStep);
+    }
+    if (HasCloudLayerTestField(cloud) == true && cloud.Validation.z > 0 && stepLength > 0)
+    {
+        GetCloudRegionStepRange(cloud,
+                                ray.RayLocal,
+                                entryMetres,
+                                exitMetres,
+                                splitMetres,
+                                stepLength,
+                                stepCount,
+                                beginStep,
+                                endStep);
+    }
+    for (uint step = beginStep; step < endStep; ++step)
     {
         float startMetres = entryMetres + float(step) * stepLength;
-        float endMetres = step + 1 == CLOUD_LAYER_STEPS ? exitMetres : startMetres + stepLength;
+        float endMetres = step + 1 == stepCount ? exitMetres : startMetres + stepLength;
         float middleMetres = clamp(splitMetres, startMetres, endMetres);
         AccumulateCloudLayerPart(transmittanceTable, cloud, ray, startMetres, middleMetres, segment);
         AccumulateCloudLayerPart(transmittanceTable, cloud, ray, middleMetres, endMetres, segment);
+    }
+    if (segment.Transmittance == 1 && all(segment.Radiance == 0))
+    {
+        segment.ExitMetres = segment.EntryMetres;
     }
     return segment;
 }

@@ -35,6 +35,10 @@ struct CloudLayerUniform final
     foundation::StaticArray<foundation::math::Vector4, CloudLayerTestField::REGION_COUNT> TestRegions{};
     /// CloudLayerWeather: coverage threshold, type and the map's offset in lattice cells, reduced modulo the period.
     foundation::math::Vector4 Weather{};
+    /// Step count and flags for smooth density, empty-space skipping and single scattering.
+    foundation::math::Vector4 Validation{};
+    /// Constant incident sky radiance and the weight of the atmosphere sky table.
+    foundation::math::Vector4 IncidentSky{};
 };
 
 /// Validate an Atmosphere's cloud layer (CloudLayerDescription) and pack it for one camera. A disabled layer, an

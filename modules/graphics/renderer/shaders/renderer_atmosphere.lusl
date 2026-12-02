@@ -114,8 +114,10 @@ extern slang "renderer_cloud_layer.slang"
 
     CloudLayerParameters UnpackCloudLayer(in float32x4 rows[CLOUD_LAYER_ROWS]);
     CloudLayerSegment IntegrateCloudLayer(in Texture2D<float32x4> transmittanceTable,
+                                          in Texture2D<float32x4> skyTable,
                                           in CloudLayerParameters cloud,
                                           in float32x3 directionWorld,
+                                          in float32x3 upWorld,
                                           in float32x3 sunWorld,
                                           in float32x3 solarIlluminance,
                                           in float32 height,
@@ -356,8 +358,10 @@ float32x3 ComposeSkyCloudLayer(in float32x3 directionWorld, in float32x3 clearRa
     float32 boundary =
         isGroundHit == true ? GetDistanceToGround(height, zenithCosine) : GetDistanceToTop(height, zenithCosine);
     CloudLayerSegment cloud = IntegrateCloudLayer(atmosphereTransmittance,
+                                                  atmosphereSky,
                                                   UnpackCloudLayer(atmosphereView.CloudLayer),
                                                   directionWorld,
+                                                  upWorld,
                                                   sunWorld,
                                                   atmosphereView.SolarIlluminance.xyz,
                                                   height,
