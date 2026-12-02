@@ -107,16 +107,24 @@ State Prepare() noexcept
     }
     return State::Ready;
 }
-void Shutdown() noexcept
+const char* Shutdown() noexcept
 {
-    // Resource IDs are invalidated by the engine on shutdown/loss; drop ours and
-    // let the next Prepare recreate on a usable context.
+    // Destroy releases the renderer's references. The RHI owns any in-flight
+    // submissions and sweeps remaining handles if a failed render left a frame open.
+    const rhi::ResourceStatus pipeline = rhi::Destroy(gPipeline);
+    const rhi::ResourceStatus uniform = rhi::Destroy(gUniform);
+    const rhi::ResourceStatus fragment = rhi::Destroy(gFragment);
+    const rhi::ResourceStatus vertex = rhi::Destroy(gVertex);
     gVertex = {};
     gFragment = {};
     gUniform = {};
     gPipeline = {};
     gCreated = false;
     gFailed = false;
+    const bool hasOpenFrame =
+        pipeline == rhi::ResourceStatus::InvalidState || uniform == rhi::ResourceStatus::InvalidState ||
+        fragment == rhi::ResourceStatus::InvalidState || vertex == rhi::ResourceStatus::InvalidState;
+    return hasOpenFrame == true ? "handles-relinquished-to-rhi" : "renderer-handles-released";
 }
 rhi::FrameStatus Render(const platform::browser::WindowState& window, const Simulation& simulation) noexcept
 {

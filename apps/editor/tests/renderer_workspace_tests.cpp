@@ -765,7 +765,10 @@ TEST_CASE("Shader diagnostics mark the Source editor and jump to their column", 
     REQUIRE(sourceOrNull->GetDiagnosticCount() == 1);
     CHECK(sourceOrNull->AreDiagnosticsCurrent() == false);
 
-    // A successful result clears the markers.
+    // A successful result for the edited sources clears the markers. A result for the sources before the edit would be
+    // superseded and never publish, so validate the current draft first.
+    REQUIRE(workspace.Validate() == true);
+    REQUIRE(finished.wait(JOB_TIMEOUT_MILLISECONDS) == true);
     RenderGraphJobResult success = workspace.GetLastResult();
     success.IsSuccessful = true;
     success.Code.clear();

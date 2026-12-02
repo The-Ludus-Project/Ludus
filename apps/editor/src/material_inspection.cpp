@@ -133,6 +133,8 @@ QString DescribeMaterialModel(format::MaterialModel model)
             return QStringLiteral("Absorbing medium boundary");
         case format::MaterialModel::HairCard:
             return QStringLiteral("Hair card");
+        case format::MaterialModel::Eye:
+            return QStringLiteral("Eye");
         case format::MaterialModel::Skin:
             return QStringLiteral("Skin");
         case format::MaterialModel::CoatedConductor:
@@ -362,6 +364,77 @@ foundation::float64 GetShortestFloat32Decimal(float32 value)
         }
     }
     return static_cast<foundation::float64>(value);
+}
+
+QJsonObject MakeEyeNumberProperty(const format::EyeField& field)
+{
+    QString label = QStringLiteral("Wetness");
+    if (field.Member == &format::EyeParameters::CorneaIndex)
+    {
+        label = QStringLiteral("Cornea index of refraction");
+    }
+    else if (field.Member == &format::EyeParameters::IrisRadius)
+    {
+        label = QStringLiteral("Iris radius (globe radii)");
+    }
+    else if (field.Member == &format::EyeParameters::LimbusRadius)
+    {
+        label = QStringLiteral("Outer limbus radius (globe radii)");
+    }
+    else if (field.Member == &format::EyeParameters::IrisDepth)
+    {
+        label = QStringLiteral("Iris depth (globe radii)");
+    }
+    return {{QStringLiteral("type"), QStringLiteral("number")},
+            {QStringLiteral("label"), label},
+            {QStringLiteral("min"), GetShortestFloat32Decimal(field.Minimum)},
+            {QStringLiteral("max"), GetShortestFloat32Decimal(field.Maximum)}};
+}
+
+QJsonObject MakeWorldEye(format::EyeParameters eye)
+{
+    QJsonObject result;
+    for (const format::EyeField& field : format::EYE_FIELDS)
+    {
+        result.insert(QString::fromLatin1(field.Key), GetShortestFloat32Decimal(eye.*field.Member));
+    }
+    return result;
+}
+
+bool ReadWorldEye(const QJsonObject& eye, QString& outField, QString& outError)
+{
+    format::EyeParameters parameters;
+    if (eye.size() != static_cast<qsizetype>(format::EYE_FIELD_COUNT))
+    {
+        outError = QStringLiteral("Set the cornea index, iris radius, outer limbus radius, iris depth and wetness.");
+        return false;
+    }
+    for (const format::EyeField& field : format::EYE_FIELDS)
+    {
+        const QString key = QString::fromLatin1(field.Key);
+        const QJsonValue number = eye.value(key);
+        const QJsonObject property = MakeEyeNumberProperty(field);
+        if (number.isDouble() == false ||
+            (number.toDouble() >= property.value(QStringLiteral("min")).toDouble() &&
+             number.toDouble() <= property.value(QStringLiteral("max")).toDouble()) == false)
+        {
+            outField = key;
+            outError = QStringLiteral("%1: enter a value from %2 to %3.")
+                           .arg(property.value(QStringLiteral("label")).toString(),
+                                FormatScalar(field.Minimum),
+                                FormatScalar(field.Maximum));
+            return false;
+        }
+        parameters.*field.Member = static_cast<float32>(number.toDouble());
+    }
+    if (format::IsEyeParametersValid(parameters) == false)
+    {
+        outField = QStringLiteral("limbus_radius");
+        outError = QStringLiteral("Set the outer limbus radius at least %1 globe radii beyond the iris radius.")
+                       .arg(FormatScalar(format::MIN_EYE_LAYER_EXTENT));
+        return false;
+    }
+    return true;
 }
 
 QJsonObject MakeDefaultSkin(const resources::SceneMaterial* materialOrNull)

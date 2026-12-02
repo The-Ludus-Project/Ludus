@@ -25,7 +25,8 @@ namespace rhi = ludus::graphics::rhi;
 
 namespace
 {
-constexpr logging::LogCategory LOG_TRAVERSAL{"R16c/R17c"};
+// The fixture reports through Info lines only, which release builds compile out.
+[[maybe_unused]] constexpr logging::LogCategory LOG_TRAVERSAL{"R16c/R17c"};
 /// CTest's SKIP_RETURN_CODE for a host without a GPU instance or adapter.
 constexpr int SKIPPED = 77;
 constexpr usize BYTE_BUDGET = usize{16} * 1024 * 1024;
@@ -168,7 +169,7 @@ struct TraceTimings final
     float64 FullNanoseconds[TRACE_SAMPLE_COUNT]{};
     usize GpuSamples = 0;
 };
-float64 FindTraceP95(const float64 (&samples)[TRACE_SAMPLE_COUNT])
+[[maybe_unused]] float64 FindTraceP95(const float64 (&samples)[TRACE_SAMPLE_COUNT])
 {
     float64 largest = 0;
     float64 second = 0;
@@ -646,9 +647,10 @@ void TestOrientedBounds(rhi::DeviceHandle device, rhi::SurfaceHandle surface)
     rhi::RayAllocation orientedAllocation;
     const uint64 sharedBuildStarted = time::NowTicks();
     rhi::RayGeometryHandle shared = buildBox(boxGeometry, orientedAllocation);
-    uint64 orientedBuildTicks = time::NowTicks() - sharedBuildStarted;
-    uint64 axisAlignedBuildTicks = 0;
-    usize axisAlignedBytes = 0;
+    // The build costs feed only the log line below, which release builds compile out.
+    [[maybe_unused]] uint64 orientedBuildTicks = time::NowTicks() - sharedBuildStarted;
+    [[maybe_unused]] uint64 axisAlignedBuildTicks = 0;
+    [[maybe_unused]] usize axisAlignedBytes = 0;
     for (usize index = 0; index < CYLINDER_COUNT; ++index)
     {
         const TubePose& tube = tubes[index];

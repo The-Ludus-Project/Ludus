@@ -29,6 +29,7 @@ from .errors import ToolingError
 from . import render_graph as graph
 from . import render_graph_diagnostics as diagnostics
 from . import render_graph_build_inventory
+from . import render_graph_sampled_resources as sampled_resources
 from . import render_graph_ray as ray
 from . import render_graph_compute as compute
 from . import render_graph_forward as forward
@@ -58,7 +59,7 @@ AUTHORED_BUDGETS = ('configurations', 'programs')
 DERIVED_BUDGETS = ('artifacts', 'pipelines')
 # Optional authored budgets. budgets.specializations bounds the LUSL template specializations
 # of the whole package; luslc owns its upper limit (MAX_SPECIALIZATIONS).
-OPTIONAL_BUDGETS = ('specializations',)
+OPTIONAL_BUDGETS = ('specializations', sampled_resources.BUDGET)
 MAX_FILE = 128 * 1024
 MAX_BYTES = 4 * 1024 * 1024
 # A package combines independent stage closures, graph metadata and SDK helpers.
@@ -270,6 +271,13 @@ def validate_manifest(value, *, check_ray_targets=True):
     # Manifests written before the derived counts accepted their own budgets; those
     # legacy values are validated for type and otherwise ignored.
     keys(value['budgets'], AUTHORED_BUDGETS, 'budgets', DERIVED_BUDGETS + OPTIONAL_BUDGETS)
+    sampled_limits = value['budgets'].get(sampled_resources.BUDGET, {})
+    require(type(sampled_limits) is dict, 'Schema', f'budgets.{sampled_resources.BUDGET}',
+            'expected an object mapping selected target profiles to nonnegative integer counts')
+    for target, limit in sampled_limits.items():
+        require(target in value['profiles'] and type(limit) is int and limit >= 0,
+                'Schema', f'budgets.{sampled_resources.BUDGET}.{target}',
+                'select a manifest target and specify a nonnegative integer count')
     for key, maximum in LIMITS.items():
         if key not in value['budgets']:
             continue
@@ -1695,6 +1703,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                    'recipe_ids': sorted(r['id'] for r in matches)})
             counts['unique_stage_programs'] = len(set(entries.values()))
             counts['unique_pipeline_recipes'] = len({r['key'] for r in recipes})
+            sampled_report = sampled_resources.admit(value['budgets'].get(sampled_resources.BUDGET), plans,
+                                                      recipes, entries, compiled)
             package = stage / 'package'
             package.mkdir()
             (package / 'schemas.h').write_text(cpp_header(schemas, compiled))
@@ -1746,6 +1756,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             checkpoint(cancel)
             report = {'package': str(generation), 'generation': generation_key, 'cache_hits': hits, 'cache_misses': misses,
                       'elapsed_seconds': time.monotonic() - started, 'counts': counts, 'inventory': build_inventory}
+            if sampled_report:
+                report['sampled_resources'] = sampled_report
             if shader_buffer_layouts:
                 report['shader_buffer_layouts'] = shader_buffer_layouts
             # Warnings that do not reject the build; recomputed from sources, so cache hits report them too.

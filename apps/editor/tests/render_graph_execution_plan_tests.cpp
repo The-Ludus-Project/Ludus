@@ -382,10 +382,13 @@ TEST_CASE("plan freshness excludes layout and survives failed jobs with unverifi
     failed.IsCancelled = true;
     workspace.AcceptResult(failed);
     CHECK(GetOperations(workspace).topLevelItemCount() == 3);
+    // The workspace never publishes a plan whose inputs it cannot match to the current sources; the stale plan stays.
     RenderGraphJobResult unverified = accepted;
     unverified.Request.InputIdentity.clear();
-    // Validate publishes only requests with a matching identity. Exercise the
-    // accepted-plan component directly for older results with no identity.
+    workspace.AcceptResult(unverified);
+    CHECK(overlay.GetFreshness() == RenderGraphPlanFreshness::Stale);
+    CHECK(overlay.GetNodeAnnotation(QStringLiteral("raster")).Orders == QVector<int32>{1});
+    // The overlay itself labels a plan without an input identity as unverified.
     overlay.SetResult(unverified);
     CHECK(overlay.GetFreshness() == RenderGraphPlanFreshness::Unverified);
     CHECK(overlay.GetNodeAnnotation(QStringLiteral("new_unused")).HasActivity == false);

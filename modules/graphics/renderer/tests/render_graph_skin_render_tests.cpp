@@ -74,6 +74,7 @@ constexpr float32 FLAT_TOLERANCE_CODES = 2;
 enum class LeftQuad : uint8
 {
     DarkSkin,        ///< Dark skin beside the white skin: an albedo edge on one surface.
+    DarkEye,         ///< A dark eye beside the skin, sharing the G-buffer without a skin slot.
     DarkMetallic,    ///< A dark non-skin dielectric beside the skin: a material (profile) edge.
     DistantDarkSkin, ///< Dark skin 0.3 m behind the white skin: a depth edge.
     ShortDarkSkin,   ///< Dark skin a tenth as far-scattering as the white skin: its own skin profile.
@@ -138,6 +139,10 @@ struct SkinGraph final
         if (left == LeftQuad::DarkMetallic)
         {
             Materials[0].Scattering = {};
+        }
+        if (left == LeftQuad::DarkEye)
+        {
+            Materials[0].Scattering = scene_format::MakeEyeScattering({});
         }
         if (left == LeftQuad::ShortDarkSkin)
         {
@@ -316,7 +321,7 @@ TEST_CASE("Deferred skin spreads diffuse light across an albedo edge and conserv
 TEST_CASE("Deferred skin diffusion stops at other materials and at depth discontinuities",
           "[render-graph][clustered-deferred][skin][gpu]")
 {
-    for (const LeftQuad left : {LeftQuad::DarkMetallic, LeftQuad::DistantDarkSkin})
+    for (const LeftQuad left : {LeftQuad::DarkMetallic, LeftQuad::DarkEye, LeftQuad::DistantDarkSkin})
     {
         // The dark quad's taps never reach the white skin and the white skin's never reach the dark quad, so both
         // edge columns keep their unspread values: nothing bleeds in and the skin edge does not darken.

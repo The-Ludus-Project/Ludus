@@ -45,5 +45,25 @@ void ReportEvent(const Event& event) noexcept
                         target,
                         build);
 }
+void WriteGraphicsRecord(const graphics::rhi::mobile::GraphicsEvent& event, uint64 host) noexcept
+{
+    __android_log_print(ANDROID_LOG_INFO,
+                        "LudusM2",
+                        "event=%s pid=%d ms=%llu host=%llu window=%llu swapchain=%llu first=%llu second=%llu "
+                        "third=%llu fourth=%llu status=%d build=%s detail=%s",
+                        event.Name,
+                        getpid(),
+                        static_cast<unsigned long long>(ReadWallMilliseconds()),
+                        static_cast<unsigned long long>(host),
+                        static_cast<unsigned long long>(event.Window),
+                        static_cast<unsigned long long>(event.Swapchain),
+                        static_cast<unsigned long long>(event.First),
+                        static_cast<unsigned long long>(event.Second),
+                        static_cast<unsigned long long>(event.Third),
+                        static_cast<unsigned long long>(event.Fourth),
+                        event.Status,
+                        foundation::git_revision().data(),
+                        event.Detail);
+}
 #endif
 } // namespace ludus::mobile

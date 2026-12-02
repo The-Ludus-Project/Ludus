@@ -9,7 +9,21 @@
 
 namespace
 {
+#if defined(LUDUS_SMOKE_RETIREMENT_FIXTURE)
+// The test executable supplies this gate through its controlled JS provider.
+// clang-format off
+EM_JS(bool, CanRetireRenderer, (), {
+    return Module.smokeCanRetireRenderer();
+});
+// clang-format on
+bool IsRendererRetirementAllowed() noexcept
+{
+    return CanRetireRenderer();
+}
+ludus::smoke::Application gApplication{IsRendererRetirementAllowed};
+#else
 ludus::smoke::Application gApplication;
+#endif
 // Player-facing text stays concise; data attributes support deterministic QA.
 // The selected backend and bounded per-attempt errors are QA metadata only and
 // never appear in ordinary player text. An expected Auto fallback to WebGL 2 is
@@ -20,11 +34,11 @@ EM_JS(void, Present, (ludus::foundation::uint32 state, ludus::foundation::uint32
                      ludus::foundation::uint32 backend, ludus::foundation::uint32 webgpuError,
                      ludus::foundation::uint32 webglError), {
     const status = document.getElementById('status');
-    const names = ['stopped', 'loading', 'playing', 'failed', 'device lost'];
+    const names = ['stopped', 'loading', 'playing', 'failed', 'device lost', 'stopping'];
     const backends = ['vulkan', 'webgpu', 'webgl2'];
     let message = ['Stopped. Select Restart to play.', 'Loading graphics…',
         'Ready. Click the canvas to play.', 'Graphics could not start. Try restarting.',
-        'Graphics connection lost. Select Restart to try again.'][state];
+        'Graphics connection lost. Select Restart to try again.', 'Stopping graphics…'][state];
     // Both browser paths were attempted and failed: a concise, accessible, final
     // message that does not blame one API.
     if (state == 3 && webgpuError != 0 && webglError != 0) {
@@ -35,6 +49,7 @@ EM_JS(void, Present, (ludus::foundation::uint32 state, ludus::foundation::uint32
     if (instructions) instructions.hidden = state != 2;
     status.dataset.state = names[state];
     status.dataset.frames = frames;
+    status.dataset.error = error;
     status.dataset.x = x;
     status.dataset.y = y;
     // QA metadata (not player-facing).

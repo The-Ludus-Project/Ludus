@@ -196,6 +196,152 @@ TEST_CASE("A UTD knife edge matches Fresnel-Kirchhoff diffraction and halves the
     }
 }
 
+TEST_CASE("A wave connection field adds a mesh edge's UTD field to the direct field", "[renderer][wave-utd]")
+{
+    // The knife-edge screen as a mesh triangle: its third corner lies on the screen's side (-x) of the edge.
+    constexpr math::Vector3d SCREEN_CORNER_WORLD{-0.7, 0.3, 0};
+    internal::UtdEdge edge;
+    REQUIRE(internal::TryMakeUtdEdge({0, -1, 0}, {0, 1, 0}, SCREEN_CORNER_WORLD, {}, 1, edge) == true);
+    REQUIRE(edge.FaceCount == 1);
+    CHECK(edge.FaceDirectionsWorld[0].X == -1);
+    CHECK(edge.FaceDirectionsWorld[0].Y == 0);
+    CHECK(edge.FaceDirectionsWorld[0].Z == 0);
+    // The direct field is one when lit and zero in shadow, in the UTD field's normalization: the connection's power
+    // is Fresnel-Kirchhoff's, and a quarter at the shadow boundary from either side.
+    for (int32 step = -RECEIVER_STEPS; step <= RECEIVER_STEPS; ++step)
+    {
+        const float64 receiverX = static_cast<float64>(step) * RECEIVER_STEP_WORLD;
+        const float64 lineX = ProjectToScreen(receiverX);
+        const float64 v = ComputeFresnelNumber(-lineX, {lineX, receiverX});
+        if (v < KNIFE_EDGE_MINIMUM_V || v > KNIFE_EDGE_MAXIMUM_V || step == 0)
+        {
+            continue;
+        }
+        internal::WaveConnectionField connection =
+            internal::BeginWaveConnectionField(CENTRED_SOURCE_WORLD,
+                                               {receiverX, 0, RECEIVER_PLANE_WORLD},
+                                               DESIGN_WAVELENGTH_WORLD,
+                                               lineX > 0);
+        REQUIRE(internal::AddUtdEdgeToWaveConnectionField(connection, edge) == true);
+        CHECK(connection.DiffractingEdgeCount == 1);
+        const float64 expected = MeasurePower(EvaluateFresnelEdge(v));
+        CAPTURE(receiverX, v, expected);
+        CHECK(math::Abs(internal::GetWaveConnectionPower(connection) - expected) <
+              KNIFE_EDGE_RELATIVE_TOLERANCE * expected);
+    }
+    for (const float64 side : StaticArray<float64, 2>{{-1, 1}})
+    {
+        const float64 receiverX = side * BOUNDARY_OFFSET_WORLD;
+        const math::Vector3d receiverWorld{receiverX, 0, RECEIVER_PLANE_WORLD};
+        internal::WaveConnectionField connection =
+            internal::BeginWaveConnectionField(CENTRED_SOURCE_WORLD, receiverWorld, DESIGN_WAVELENGTH_WORLD, side > 0);
+        REQUIRE(internal::AddUtdEdgeToWaveConnectionField(connection, edge) == true);
+        CHECK(math::Abs(internal::GetWaveConnectionPower(connection) - BOUNDARY_POWER) < BOUNDARY_TOLERANCE);
+    }
+    // A distant source: the plane-wave field relative to the plane wave, added to the same direct term.
+    const math::Vector3d propagationWorld{0, 0, -1};
+    const math::Vector3d litWorld{0.05, 0, RECEIVER_PLANE_WORLD};
+    internal::WaveConnectionField distant =
+        internal::BeginDistantWaveConnectionField(propagationWorld, litWorld, DESIGN_WAVELENGTH_WORLD, true);
+    REQUIRE(internal::AddUtdEdgeToWaveConnectionField(distant, edge) == true);
+    const internal::UtdEdgeField plane =
+        internal::EvaluateUtdPlaneWaveEdgeField(edge,
+                                                {
+                                                    .PropagationWorld = propagationWorld,
+                                                },
+                                                litWorld,
+                                                DESIGN_WAVELENGTH_WORLD);
+    CHECK(distant.Field.Real == 1 + plane.Field.Real);
+    CHECK(distant.Field.Imaginary == plane.Field.Imaginary);
+}
+
+TEST_CASE("Mesh edges become UTD edges without winding, and flat or degenerate edges are rejected",
+          "[renderer][wave-utd]")
+{
+    // The right-angle wedge from its two face triangles, in either order: the exterior is the sector holding the
+    // source.
+    const math::Vector3d beginWorld{0, -1, 0};
+    const math::Vector3d endWorld{0, 1, 0};
+    const math::Vector3d topCornerWorld{0, 0.2, -0.5};
+    const math::Vector3d sideCornerWorld{-0.5, -0.4, 0};
+    constexpr math::Vector3d WEDGE_SOURCE_WORLD{-0.5, 0, 0.5};
+    const math::Vector3d receiverWorld{1.2, 0, RECEIVER_PLANE_WORLD};
+    StaticArray<WaveField, 2> fields{};
+    for (usize order = 0; order < 2; ++order)
+    {
+        internal::UtdEdge edge;
+        REQUIRE(internal::TryMakeUtdEdge(beginWorld,
+                                         endWorld,
+                                         order == 0 ? topCornerWorld : sideCornerWorld,
+                                         order == 0 ? sideCornerWorld : topCornerWorld,
+                                         2,
+                                         edge) == true);
+        internal::WaveConnectionField connection =
+            internal::BeginWaveConnectionField(WEDGE_SOURCE_WORLD, receiverWorld, DESIGN_WAVELENGTH_WORLD, true);
+        REQUIRE(internal::AddUtdEdgeToWaveConnectionField(connection, edge) == true);
+        fields[order] = connection.Field;
+    }
+    CHECK(math::Abs(fields[0].Real - fields[1].Real) < RECIPROCITY_TOLERANCE);
+    CHECK(math::Abs(fields[0].Imaginary - fields[1].Imaginary) < RECIPROCITY_TOLERANCE);
+    // Two coplanar faces form no silhouette, so a receiver on the source's side keeps its direct field.
+    internal::UtdEdge flat;
+    REQUIRE(internal::TryMakeUtdEdge(beginWorld, endWorld, {-0.5, 0, 0}, {0.5, 0, 0}, 2, flat) == true);
+    internal::WaveConnectionField connection =
+        internal::BeginWaveConnectionField(CENTRED_SOURCE_WORLD, {0.3, 0, 1}, DESIGN_WAVELENGTH_WORLD, true);
+    CHECK(internal::AddUtdEdgeToWaveConnectionField(connection, flat) == false);
+    CHECK(connection.Field.Real == 1);
+    CHECK(connection.Field.Imaginary == 0);
+    CHECK(connection.DiffractingEdgeCount == 0);
+    // A zero-length edge, a third corner on the edge line and unsupported face counts leave the edge empty.
+    internal::UtdEdge rejected;
+    CHECK(internal::TryMakeUtdEdge(beginWorld, beginWorld, topCornerWorld, {}, 1, rejected) == false);
+    CHECK(rejected.FaceCount == 0);
+    CHECK(internal::TryMakeUtdEdge(beginWorld, endWorld, {0, 3, 0}, {}, 1, rejected) == false);
+    CHECK(rejected.FaceCount == 0);
+    CHECK(internal::TryMakeUtdEdge(beginWorld, endWorld, topCornerWorld, sideCornerWorld, 0, rejected) == false);
+    CHECK(internal::TryMakeUtdEdge(beginWorld, endWorld, topCornerWorld, sideCornerWorld, 3, rejected) == false);
+    CHECK(rejected.FaceCount == 0);
+}
+
+TEST_CASE("The free-space field is the reference of relative wave fields", "[renderer][wave-utd]")
+{
+    // exp(-i k r) / r: a whole number of wavelengths has zero phase, and a quarter more delays it by a quarter turn.
+    constexpr float64 WHOLE_WAVELENGTHS = 100;
+    const math::Vector3d sourceWorld{0.1, -0.2, 0.3};
+    const float64 distanceWorld = WHOLE_WAVELENGTHS * DESIGN_WAVELENGTH_WORLD;
+    const WaveField whole = internal::EvaluateWaveFreeSpaceField(sourceWorld,
+                                                                 sourceWorld + math::Vector3d{0, distanceWorld, 0},
+                                                                 DESIGN_WAVELENGTH_WORLD);
+    CHECK(math::Abs(whole.Real - 1 / distanceWorld) < RECIPROCITY_TOLERANCE);
+    CHECK(math::Abs(whole.Imaginary) < RECIPROCITY_TOLERANCE);
+    const float64 quarterWorld = distanceWorld + DESIGN_WAVELENGTH_WORLD / 4;
+    const WaveField quarter = internal::EvaluateWaveFreeSpaceField(sourceWorld,
+                                                                   sourceWorld + math::Vector3d{0, 0, quarterWorld},
+                                                                   DESIGN_WAVELENGTH_WORLD);
+    CHECK(math::Abs(quarter.Real) < RECIPROCITY_TOLERANCE);
+    CHECK(math::Abs(quarter.Imaginary + 1 / quarterWorld) < RECIPROCITY_TOLERANCE);
+    // Its power falls off as the inverse square of the distance.
+    const math::Vector3d receiverWorld{-0.05, 0, RECEIVER_PLANE_WORLD};
+    const WaveField reference =
+        internal::EvaluateWaveFreeSpaceField(CENTRED_SOURCE_WORLD, receiverWorld, DESIGN_WAVELENGTH_WORLD);
+    const math::Vector3d offsetWorld = receiverWorld - CENTRED_SOURCE_WORLD;
+    CHECK(math::Abs(MeasurePower(reference) * math::Dot(offsetWorld, offsetWorld) - 1) < RECIPROCITY_TOLERANCE);
+    // Degenerate inputs give no field.
+    CHECK(MeasurePower(internal::EvaluateWaveFreeSpaceField(sourceWorld, sourceWorld, DESIGN_WAVELENGTH_WORLD)) == 0);
+    CHECK(MeasurePower(internal::EvaluateWaveFreeSpaceField(sourceWorld, receiverWorld, 0)) == 0);
+}
+
+TEST_CASE("Spectral wavelengths scale the design wavelength of 550 nm light", "[renderer][wave-utd][wave-spectral]")
+{
+    constexpr float64 BLUE_NANOMETERS = 440;
+    CHECK(internal::ScaleWaveWavelengthWorld(DESIGN_WAVELENGTH_WORLD,
+                                             LUDUS_WAVE_SPECTRAL_REFERENCE_WAVELENGTH_NANOMETERS) ==
+          DESIGN_WAVELENGTH_WORLD);
+    CHECK(math::Abs(internal::ScaleWaveWavelengthWorld(DESIGN_WAVELENGTH_WORLD, BLUE_NANOMETERS) -
+                    DESIGN_WAVELENGTH_WORLD * BLUE_NANOMETERS / LUDUS_WAVE_SPECTRAL_REFERENCE_WAVELENGTH_NANOMETERS) <
+          RECIPROCITY_TOLERANCE);
+}
+
 TEST_CASE("A UTD wedge is continuous across its shadow boundary and reciprocal", "[renderer][wave-utd]")
 {
     // The right-angle-wedge scene: faces along -z and -x from the +y edge, a 270 degree exterior (n = 3/2).

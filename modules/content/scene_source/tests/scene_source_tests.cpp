@@ -851,3 +851,24 @@ TEST_CASE("Scene source reads a coated conductor's coat and conductor", "[scene-
                    SceneSourceStatus::InvalidValue,
                    "conductor requires the mix or coated_conductor model");
 }
+
+TEST_CASE("Scene source reads and validates the typed eye controls", "[scene-source][eye]")
+{
+    constexpr std::string_view ORIGINAL = R"({"name": "Wall", "model": "diffuse", "base_color": [0.8, 0.5, 0.25]})";
+    constexpr std::string_view EYE =
+        R"({"name": "Wall", "model": "eye", "base_color": [1, 1, 1], "eye": {
+              "cornea_index": 1, "iris_radius": 0.43, "limbus_radius": 0.95, "iris_depth": 0.24, "wetness": 0.65
+            }})";
+    SceneSource scene;
+    SceneSourceError error;
+    std::string text = ReplaceInValid(ORIGINAL, EYE);
+    REQUIRE(ParseSceneSource(text, scene, error) == SceneSourceStatus::Success);
+    CHECK(scene.Materials[0].Model == SourceMaterialModel::Eye);
+    CHECK(scene.Materials[0].Eye.CorneaIndex == 1);
+    CHECK(scene.Materials[0].Eye.LimbusRadius == 0.95F);
+    constexpr std::string_view VALID_LIMBUS = "0.95";
+    const usize field = text.find(VALID_LIMBUS);
+    REQUIRE(field != std::string::npos);
+    text.replace(field, VALID_LIMBUS.size(), "0.42");
+    RequireFailure(text, SceneSourceStatus::InvalidValue, "eye.limbus_radius");
+}

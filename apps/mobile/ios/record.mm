@@ -56,6 +56,26 @@ void ReportEvent(const Event& event) noexcept
     }
 }
 
+void WriteGraphicsRecord(const graphics::rhi::mobile::GraphicsEvent& event, uint64 host) noexcept
+{
+    WriteRecord(
+        [NSString stringWithFormat:@"LudusM2 event=%s pid=%d ms=%llu host=%llu window=%llu swapchain=%llu first=%llu "
+                                   @"second=%llu third=%llu fourth=%llu status=%d build=%s detail=%s\n",
+                                   event.Name,
+                                   getpid(),
+                                   ReadWallMilliseconds(),
+                                   host,
+                                   event.Window,
+                                   event.Swapchain,
+                                   event.First,
+                                   event.Second,
+                                   event.Third,
+                                   event.Fourth,
+                                   event.Status,
+                                   foundation::git_revision().data(),
+                                   event.Detail]);
+}
+
 void ReportShell() noexcept
 {
     NSURL* documents =

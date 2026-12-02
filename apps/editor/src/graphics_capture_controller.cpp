@@ -357,8 +357,13 @@ QString GraphicsCaptureController::DescribeError(rhi::GraphicsCaptureError error
 
 GraphicsCaptureTargetOption GraphicsCaptureController::describeViewport() const
 {
+    return describeDeviceTarget(rhi::GraphicsCaptureTargetRole::EditorViewport);
+}
+
+GraphicsCaptureTargetOption GraphicsCaptureController::describeDeviceTarget(rhi::GraphicsCaptureTargetRole role) const
+{
     GraphicsCaptureTargetOption option;
-    option.Role = rhi::GraphicsCaptureTargetRole::EditorViewport;
+    option.Role = role;
     option.Label = DescribeRole(option.Role);
     option.ProducerIdentity = static_cast<uint64>(QCoreApplication::applicationPid());
     if (mPreview.isNull() == true || mPreview->HasDevice() == false)
@@ -378,10 +383,22 @@ GraphicsCaptureTargetOption GraphicsCaptureController::describeViewport() const
         return option;
     }
     const QString backend = DescribeBackend(device.Startup.SelectedBackend);
+    const bool isCompositor = role == rhi::GraphicsCaptureTargetRole::EditorCompositor;
     option.Capability =
-        QStringLiteral("%1 · %2 · %3")
-            .arg(backend, DescribeTool(capabilities.Tool))
+        QStringLiteral("%1%2 · %3 · %4")
+            .arg(isCompositor == true ? QStringLiteral("Qt Quick on ") : QString(),
+                 backend,
+                 DescribeTool(capabilities.Tool))
             .arg(capabilities.CanCaptureFrame == true ? QStringLiteral("ready") : QStringLiteral("unavailable"));
+    if (isCompositor == true && mPreview->IsCompositorAttached() == false)
+    {
+        // Readback presentation draws the viewport with the CPU, so no compositor frame reaches the device.
+        option.Capability = QStringLiteral("No GPU compositor");
+        option.Reason = QStringLiteral("The editor window does not composite on the viewport's GPU device here. "
+                                       "Open the editor on a desktop with the GPU viewport to capture its "
+                                       "compositor.");
+        return option;
+    }
     if (capabilities.CanCaptureFrame == false && capabilities.Unavailable == rhi::GraphicsCaptureError::Busy &&
         IsBusy() == true)
     {
@@ -398,6 +415,11 @@ QList<GraphicsCaptureTargetOption> GraphicsCaptureController::GetTargets() const
 {
     QList<GraphicsCaptureTargetOption> targets;
     targets.append(describeViewport());
+    // The compositor shares the viewport's device; it samples the game's image but not its draws.
+    if (mPreview.isNull() == false && mPreview->HasDevice() == true)
+    {
+        targets.append(describeDeviceTarget(rhi::GraphicsCaptureTargetRole::EditorCompositor));
+    }
     if (mHosted.GetProducerIdentity() != 0)
     {
         targets.append(describeHosted());
@@ -578,7 +600,10 @@ bool GraphicsCaptureController::tryArm()
     request.Target = mArmingTarget;
     rhi::GraphicsCaptureCapabilities capabilities;
     static_cast<void>(rhi::GetGraphicsCaptureCapabilities(mPreview->GetDevice(), capabilities));
-    const rhi::GraphicsCaptureError admitted = rhi::RequestGraphicsCapture(mPreview->GetDevice(), request, mIdentity);
+    const bool isCompositor = mArmingTarget.Role == rhi::GraphicsCaptureTargetRole::EditorCompositor;
+    const rhi::GraphicsCaptureError admitted =
+        isCompositor == true ? rhi::RequestExternalFrameCapture(mPreview->GetDevice(), request, mIdentity)
+                             : rhi::RequestGraphicsCapture(mPreview->GetDevice(), request, mIdentity);
     if (admitted != rhi::GraphicsCaptureError::None)
     {
         mReport.Error = admitted;
@@ -587,6 +612,11 @@ bool GraphicsCaptureController::tryArm()
     }
     mState = GraphicsCaptureControlState::Active;
     mStatus = QStringLiteral("Armed: capturing the next frame of %1.").arg(mArmingLabel);
+    if (isCompositor == true)
+    {
+        // The compositor draws on demand; ask it for the frame the capture waits for.
+        mPreview->RequestCompositorFrame();
+    }
     return true;
 }
 
@@ -798,6 +828,10 @@ void GraphicsCaptureController::Poll()
     {
         case rhi::GraphicsCaptureState::Idle:
         case rhi::GraphicsCaptureState::Armed:
+            if (report.Target.Role == rhi::GraphicsCaptureTargetRole::EditorCompositor && mPreview.isNull() == false)
+            {
+                mPreview->RequestCompositorFrame();
+            }
             mStatus = report.SkippedFrames == 0
                           ? QStringLiteral("Armed: capturing the next frame of %1.").arg(mArmingLabel)
                           : QStringLiteral("Armed: waiting for %1 to draw (%2 frames skipped).")

@@ -199,7 +199,8 @@ struct SettledPose final
            Abs(measured.GetRightFraction() - expected.GetRightFraction()) <= POWER_FRACTION_TOLERANCE;
 }
 
-[[nodiscard]] bool VerifyTransition(const PoseStep& step,
+// step and lastUnsettled feed only the log line, which release builds compile out.
+[[nodiscard]] bool VerifyTransition([[maybe_unused]] const PoseStep& step,
                                     const SettledPose& previous,
                                     const StereoBlock& transition,
                                     const StereoPower& after) noexcept
@@ -211,7 +212,7 @@ struct SettledPose final
     const uint32 louderChannel = beforeRight > beforeLeft ? 1U : 0U;
     const float64 referenceRms = louderChannel == 1 ? beforeRight : beforeLeft;
     usize firstChanged = BLOCK_FRAMES;
-    usize lastUnsettled = 0;
+    [[maybe_unused]] usize lastUnsettled = 0;
     float64 largestError = 0.0;
     for (usize frame = 0; frame < BLOCK_FRAMES; ++frame)
     {

@@ -1,0 +1,211 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Ludus eyeball comparison"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0,
+        1,
+        2,
+        3
+      ]
+    }
+  ],
+  "extensionsUsed": [
+    "KHR_lights_punctual"
+  ],
+  "extensions": {
+    "KHR_lights_punctual": {
+      "lights": [
+        {
+          "name": "Key",
+          "type": "directional",
+          "color": [
+            1,
+            0.96,
+            0.91
+          ],
+          "intensity": 3.1
+        },
+        {
+          "name": "Fill",
+          "type": "directional",
+          "color": [
+            0.82,
+            0.9,
+            1
+          ],
+          "intensity": 1.4
+        }
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "name": "Globe",
+      "mesh": 0
+    },
+    {
+      "name": "Key",
+      "rotation": [
+        -0.2898641799859027,
+        -0.12648618763021205,
+        0,
+        0.9486727578569308
+      ],
+      "extensions": {
+        "KHR_lights_punctual": {
+          "light": 0
+        }
+      }
+    },
+    {
+      "name": "Fill",
+      "rotation": [
+        0.075937722204296,
+        0.37968861102147994,
+        0,
+        0.921992419170029
+      ],
+      "extensions": {
+        "KHR_lights_punctual": {
+          "light": 1
+        }
+      }
+    },
+    {
+      "name": "Comparison camera",
+      "camera": 0,
+      "translation": [
+        0,
+        0,
+        0.32
+      ]
+    }
+  ],
+  "cameras": [
+    {
+      "type": "perspective",
+      "perspective": {
+        "yfov": 0.27,
+        "znear": 0.01,
+        "zfar": 2
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "Cambridge iris",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicFactor": 0,
+        "roughnessFactor": 0.36
+      }
+    }
+  ],
+  "textures": [
+    {
+      "source": 0,
+      "sampler": 0
+    }
+  ],
+  "samplers": [
+    {
+      "wrapS": 33071,
+      "wrapT": 33071
+    }
+  ],
+  "images": [
+    {
+      "uri": "iris.png"
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 134464,
+      "uri": "eyeball-comparison.bin"
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 28824,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 28824,
+      "byteLength": 28824,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 57648,
+      "byteLength": 19216,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 76864,
+      "byteLength": 57600,
+      "target": 34963
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 2402,
+      "type": "VEC3",
+      "min": [
+        -0.012,
+        -0.012,
+        -0.012
+      ],
+      "max": [
+        0.012,
+        0.012,
+        0.012
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 2402,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5126,
+      "count": 2402,
+      "type": "VEC2"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5125,
+      "count": 14400,
+      "type": "SCALAR"
+    }
+  ]
+}

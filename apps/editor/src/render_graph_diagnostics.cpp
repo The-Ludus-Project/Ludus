@@ -142,7 +142,8 @@ void RenderGraphDiagnostics::SetResult(const RenderGraphJobResult& result)
         const int32 first = result.Diagnostics.isEmpty() == false && count == result.Diagnostics.size() + 1 ? 1 : 0;
         for (int32 row = first; row < count; ++row)
         {
-            const QString severity = result.GetDiagnostic(row).value(QStringLiteral("severity")).toString().toLower();
+            const QJsonObject diagnostic = result.GetDiagnostic(row);
+            const QString severity = diagnostic.value(QStringLiteral("severity")).toString().toLower();
             if (severity == QStringLiteral("warning"))
             {
                 ++mWarnings;
@@ -151,7 +152,8 @@ void RenderGraphDiagnostics::SetResult(const RenderGraphJobResult& result)
             {
                 ++mErrors;
             }
-            else
+            else if (diagnostic.value(QStringLiteral("code")).toString() !=
+                     QStringLiteral("RenderGraphBuildSampledBinding"))
             {
                 continue;
             }
