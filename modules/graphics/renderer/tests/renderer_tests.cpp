@@ -2360,6 +2360,11 @@ TEST_CASE("Raster viewport works without compute and retries an exhausted frame 
 
 TEST_CASE("Raster viewport presents its encoded GPU image in the producer submission", "[renderer][viewport]")
 {
+#if !defined(LUDUS_RENDERER_TEST_SDR_COMPOSITE_WGSL)
+    // Surface presentation prepares the library's compiled SDR composite, which this host builds without WGSL.
+    // ludus_world_frame_renderer_pixels draws it on the native backend.
+    SKIP("The reference backend draws WGSL; this host compiles the SDR composite for its native backend only");
+#endif
     Session session(false);
     LitFixture lighting;
     lighting.Enable(session);

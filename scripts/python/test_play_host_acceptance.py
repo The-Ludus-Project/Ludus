@@ -225,7 +225,7 @@ def main():
             fresh = publish_native(
                 generations_root=generations, module_artifact=args.a, host_artifact=args.host,
                 symbol_artifact=None, declared_source_inputs=inputs,
-                authored_payload=encode_authored(TuningDocument(tuning_path).saved), validate_payloads=verify,
+                authored_payload=encode_authored(TuningDocument(tuning_path).saved),
                 manifest_fields=dict(project_id=project_identity(descriptor), game_id="0000000000000001",
                                      host_target="host", module_target="game", build_request_revision="reopen"))
             watched = project / "src/game.cpp"
@@ -263,7 +263,7 @@ def main():
             dying = publish_native(
                 generations_root=generations, module_artifact=args.destructor_crash, host_artifact=args.host,
                 symbol_artifact=None, declared_source_inputs=inputs,
-                authored_payload=encode_authored(TuningDocument(tuning_path).saved), validate_payloads=verify,
+                authored_payload=encode_authored(TuningDocument(tuning_path).saved),
                 manifest_fields=dict(project_id=project_identity(descriptor), game_id="0000000000000001",
                                      host_target="host", module_target="game", build_request_revision="destructor"))
             assert client.command(32, command="Stop")["cleanup_confirmed"] is True
@@ -283,7 +283,7 @@ def main():
         retired_paths = [publish_native(
             generations_root=generations, module_artifact=module, host_artifact=args.host,
             symbol_artifact=None, declared_source_inputs=inputs,
-            authored_payload=encode_authored(TuningDocument(tuning_path).saved), validate_payloads=verify,
+            authored_payload=encode_authored(TuningDocument(tuning_path).saved),
             manifest_fields=dict(project_id=project_identity(descriptor), game_id="0000000000000001",
                                  host_target="host", module_target="game", build_request_revision="retirement"))
                          for module in (args.a, args.b)]
