@@ -37,6 +37,10 @@ using scene_source::SourceObject;
     {
         return "hair_card";
     }
+    if (model == SourceMaterialModel::Eye)
+    {
+        return "eye";
+    }
     if (model == SourceMaterialModel::Skin)
     {
         return "skin";
@@ -118,6 +122,11 @@ void CopyRgb(math::Vector3d value, float64 (&outRgb)[IR_RGB_CHANNEL_COUNT]) noex
         // Hair reflects as a dielectric; the scattering slots carry the strand controls.
         material.Metallic = 0.0;
         material.Scattering = scene_format::MakeHairCardScattering(source.HairCard);
+    }
+    if (source.Model == SourceMaterialModel::Eye)
+    {
+        material.Metallic = 0;
+        material.Scattering = scene_format::MakeEyeScattering(source.Eye);
     }
     if (source.Model == SourceMaterialModel::Skin)
     {

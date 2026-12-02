@@ -55,6 +55,38 @@ ActionWakeIndex::Schedule(usize slot, uint64 deadline, bool canReceiveEvent, Act
     return Status::Success;
 }
 
+Status ActionWakeIndex::Reschedule(ActionWaitTicket ticket,
+                                   uint64 deadline,
+                                   bool canReceiveEvent,
+                                   ActionWaitTicket& outTicket) noexcept
+{
+    if (deadline <= mLastTick)
+    {
+        return Status::InvalidConfiguration;
+    }
+    Entry* entryOrNull = findOrNull(ticket);
+    if (entryOrNull == nullptr)
+    {
+        return Status::InvalidPhase;
+    }
+    if (TryAdd(mLastSequence, uint64{1}, mLastSequence) == false)
+    {
+        return Status::IdentityExhausted;
+    }
+    if (entryOrNull->IsCaptured == true)
+    {
+        --mUnconsumedCount;
+    }
+    else
+    {
+        removeScheduled(entryOrNull->Position);
+    }
+    *entryOrNull = { .Sequence = mLastSequence, .Tick = deadline, .CanReceiveEvent = canReceiveEvent };
+    siftUp(mScheduledCount++, ticket.Slot);
+    outTicket = {mOwner, entryOrNull->Sequence, ticket.Slot};
+    return Status::Success;
+}
+
 bool ActionWakeIndex::Signal(ActionWaitTicket ticket) noexcept
 {
     Entry* entryOrNull = findOrNull(ticket);

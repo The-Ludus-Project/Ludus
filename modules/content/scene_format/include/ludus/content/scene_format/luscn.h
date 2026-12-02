@@ -87,10 +87,13 @@ inline constexpr uint32 VERSION_13 = 13;
 inline constexpr uint32 VERSION_14 = 14;
 /// Version 15 admits coated conductors (MaterialModel::CoatedConductor) using the version-7 record layout.
 inline constexpr uint32 VERSION_15 = 15;
+/// Version 16 admits the raster Eye material using the version-7 record layout.
+inline constexpr uint32 VERSION_16 = 16;
 /// Earliest typed bundle version that can store a validated material model.
 [[nodiscard]] constexpr uint32 GetMaterialModelBundleVersion(MaterialModel model) noexcept
 {
-    return model == MaterialModel::CoatedConductor       ? VERSION_15
+    return model == MaterialModel::Eye                   ? VERSION_16
+           : model == MaterialModel::CoatedConductor     ? VERSION_15
            : model == MaterialModel::Skin                ? VERSION_14
            : model == MaterialModel::HairCard            ? VERSION_13
            : model == MaterialModel::MediumInterface     ? VERSION_12
@@ -168,7 +171,7 @@ inline constexpr float32 MAX_EMISSION = 10000.0F;
 struct Header final
 {
     char Magic[8];        ///< MAGIC.
-    uint32 Version;       ///< VERSION_1 through VERSION_15.
+    uint32 Version;       ///< VERSION_1 through VERSION_16.
     uint32 MeshCount;     ///< 1..BundleLimits::Meshes of the version.
     uint32 MaterialCount; ///< 1..BundleLimits::Materials of the version.
     uint32 TextureCount;  ///< 0..BundleLimits::Textures of the version.
@@ -463,7 +466,7 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 /// True for a version this header describes.
 [[nodiscard]] constexpr bool IsSupportedVersion(uint32 version) noexcept
 {
-    return version >= VERSION_1 && version <= VERSION_15;
+    return version >= VERSION_1 && version <= VERSION_16;
 }
 /// True when the version carries version 3 material emission terms, object source
 /// IDs and the lighting trailer (versions 3 through 15).

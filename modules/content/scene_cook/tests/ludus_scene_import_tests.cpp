@@ -977,3 +977,95 @@ TEST_CASE("The engine's character bust imports with its maps, licence and metre 
     REQUIRE(vVariance > 0);
     CHECK(covariance / math::Sqrt(heightVariance * vVariance) < MAX_HEIGHT_TO_V_CORRELATION);
 }
+
+TEST_CASE("The open-eye bust imports three slots, its licence and front-projected textures", "[scene_cook][gltf][eye]")
+{
+    namespace format = ludus::content::scene_format;
+    namespace resources = ludus::resources;
+    BestEffortResult result;
+    CookError error;
+    REQUIRE(ImportSceneBestEffort(GetTestScene("characters/open-eye-bust/open-eye-bust.gltf"), {}, result, error) ==
+            true);
+    CHECK(result.Summary.Errors == 0);
+    bool hasLicense = false;
+    for (const ludus::foundation::String& input : result.Inputs)
+    {
+        hasLicense = hasLicense == true || input.GetView() == "LICENSE.txt";
+    }
+    CHECK(hasLicense == true);
+
+    resources::SceneDefinition decoded;
+    REQUIRE(resources::SceneDefinition::Decode(result.Bundle.GetData(), result.Bundle.GetSize(), decoded) ==
+            resources::Status::Ok);
+    INFO(GetReport(result));
+    REQUIRE(decoded.Objects.GetSize() == 3);
+    REQUIRE(decoded.Materials.GetSize() == 3);
+    REQUIRE(decoded.Lights.GetSize() == 2);
+    bool hasDirectionalKey = false;
+    bool hasPointFill = false;
+    for (const resources::SceneLight& light : decoded.Lights)
+    {
+        hasDirectionalKey = hasDirectionalKey == true ||
+                            (light.Kind == resources::SceneLightKind::Directional && light.DirectionWorld.Y < -0.8F);
+        hasPointFill = hasPointFill == true || light.Kind == resources::SceneLightKind::Point;
+    }
+    CHECK(hasDirectionalKey == true);
+    CHECK(hasPointFill == true);
+    bool hasLeftEye = false;
+    bool hasRightEye = false;
+    usize skin = 0;
+    for (const resources::SceneObject& object : decoded.Objects)
+    {
+        const resources::SceneMesh& mesh = decoded.Meshes[object.Mesh];
+        const resources::SceneMaterial& slot = decoded.Materials[object.Material];
+        CHECK(slot.Scattering.Model == format::MaterialModel::MetallicRoughness);
+        REQUIRE(slot.Texture != format::NO_TEXTURE);
+        REQUIRE(slot.SurfaceTexture != format::NO_TEXTURE);
+        REQUIRE(mesh.Positions.GetSize() == mesh.Texcoords.GetSize());
+        if (slot.Name.View() == "Skin")
+        {
+            ++skin;
+            float32 height = 0;
+            for (const math::Vector3 positionMesh : mesh.Positions)
+            {
+                height = math::Max(height, positionMesh.Y);
+            }
+            CHECK(height > 0.31F);
+            CHECK(height < 0.33F);
+            continue;
+        }
+        REQUIRE((slot.Name.View() == "Eye left" || slot.Name.View() == "Eye right"));
+        hasLeftEye = hasLeftEye == true || slot.Name.View() == "Eye left";
+        hasRightEye = hasRightEye == true || slot.Name.View() == "Eye right";
+        const resources::SceneTexture& picture = decoded.Textures[slot.Texture];
+        constexpr usize RGBA_CHANNELS = 4;
+        const auto redAt = [&picture](usize x, usize y) {
+            return picture.Pixels[(y * picture.Width + x) * RGBA_CHANNELS];
+        };
+        // The bright red fleck belongs on the lower-right quadrant (glTF row zero is the top).
+        CHECK(redAt(154, 158) > redAt(154, 97) + 50);
+        constexpr float32 GLOBE_RADIUS_METRES = 0.012F;
+        constexpr float32 POSITION_TOLERANCE_METRES = 0.00001F;
+        constexpr float32 UV_TOLERANCE = 0.0001F;
+        const float32 centerXWorld = slot.Name.View() == "Eye left" ? -0.032F : 0.032F;
+        const math::Vector3 centerWorld{centerXWorld, 0.246F, 0.062F};
+        float32 maximumRadiusError = 0;
+        float32 maximumUvError = 0;
+        for (usize vertex = 0; vertex < mesh.Positions.GetSize(); ++vertex)
+        {
+            const math::Vector3 positionWorld = math::TransformPoint(object.Transform, mesh.Positions[vertex]);
+            const math::Vector3 fromCenterWorld = positionWorld - centerWorld;
+            maximumRadiusError =
+                math::Max(maximumRadiusError, math::Abs(math::Length(fromCenterWorld) - GLOBE_RADIUS_METRES));
+            const float32 expectedU = 0.5F + 0.5F * fromCenterWorld.X / GLOBE_RADIUS_METRES;
+            const float32 expectedV = 0.5F - 0.5F * fromCenterWorld.Y / GLOBE_RADIUS_METRES;
+            maximumUvError = math::Max(maximumUvError, math::Abs(mesh.Texcoords[vertex].X - expectedU));
+            maximumUvError = math::Max(maximumUvError, math::Abs(mesh.Texcoords[vertex].Y - expectedV));
+        }
+        CHECK(maximumRadiusError < POSITION_TOLERANCE_METRES);
+        CHECK(maximumUvError < UV_TOLERANCE);
+    }
+    CHECK(skin == 1);
+    CHECK(hasLeftEye == true);
+    CHECK(hasRightEye == true);
+}

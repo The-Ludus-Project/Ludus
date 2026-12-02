@@ -207,7 +207,7 @@ LevelWorkspace::LevelWorkspace(const ToolingPaths& tooling, QWidget* parent) : Q
         // A failure emits Stopped during teardown before its specific Failed signal.
         // Defer the generic stop fallback so the failure keeps its diagnostic.
         QTimer::singleShot(0, this, [this]() {
-            if (AwaitingViewport_ == true && Preview_.Running() == false)
+            if (AwaitingViewport_ == true && Preview_.Running() == false && mIsPreviewPaused == false)
             {
                 Rollback(QStringLiteral("The viewport stopped before rendering the candidate scene."));
             }
@@ -1152,6 +1152,12 @@ void LevelWorkspace::SetSelection(const QString& id)
 }
 void LevelWorkspace::StopPreview() noexcept
 {
+    mIsPreviewPaused = false;
+    Preview_.Stop();
+}
+void LevelWorkspace::PausePreview() noexcept
+{
+    mIsPreviewPaused = true;
     Preview_.Stop();
 }
 void LevelWorkspace::Render()

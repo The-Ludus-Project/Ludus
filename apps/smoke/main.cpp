@@ -8,12 +8,14 @@
 #include <ludus/foundation/profiling/profiling.hpp>
 #include <ludus/foundation/profiling/trace_system.hpp>
 
+#include <string_view>
+
 using namespace ludus::foundation::logging;
 
 // Ludus does not use C++ exceptions (see AGENTS.md); engine code is compiled
 // with -fno-exceptions, so there is nothing to catch here. Fatal conditions are
 // reported through LUDUS_LOG_FATAL and surfaced via the return code.
-int main()
+int main(int argumentCount, char** arguments)
 {
     // Initialize the diagnostic transport BEFORE any engine worker or the logger
     // is set up, so an assertion during startup/logger init is still captured and
@@ -45,7 +47,7 @@ int main()
     // trace on shutdown; in a Release (profiling-disabled) build every macro
     // compiles to nothing (see docs/architecture/profiling-final.md).
     ludus::foundation::profiling::RegisterThreadForTrace("Main");
-    const bool profilingCapture = ludus::foundation::profiling::BeginCapture();
+    const bool hasProfilingCapture = ludus::foundation::profiling::BeginCapture();
 
     LUDUS_LOG_INFO(LOG_CORE, "Ludus {} starting", ludus::foundation::version_string());
     LUDUS_LOG_INFO(LOG_CORE, "Revision: {}", ludus::foundation::git_revision());
@@ -57,17 +59,29 @@ int main()
                    ludus::foundation::kTarget.PointerBits,
                    ludus::foundation::kTarget.Endian == ludus::foundation::TargetEndian::Little ? "little" : "big");
 
+    const bool shouldQualifyLifecycle = argumentCount == 2 && std::string_view(arguments[1]) == "--qualify-lifecycle";
     ludus::smoke::Application application;
-    const bool started = application.Start();
-    auto state = application.GetState();
-    while (started && (state == ludus::smoke::State::Loading || state == ludus::smoke::State::Playing))
+    (void)application.Start();
+    using ludus::smoke::State;
+    State state = application.GetState();
+    while (state == State::Loading || state == State::Playing || state == State::Stopping)
     {
         state = application.Tick();
+        if (shouldQualifyLifecycle == true && state == State::Playing && application.GetFrames() > 0)
+        {
+            application.Shutdown();
+            state = application.GetState();
+        }
+    }
+    const bool hasQualificationFrame = application.GetFrames() > 0;
+    if (shouldQualifyLifecycle == true && hasQualificationFrame == false)
+    {
+        LUDUS_LOG_ERROR(LOG_CORE, "Smoke lifecycle qualification requires a rendered frame and a usable display");
     }
 
     // Close the capture and write a trace next to the executable. Guarded so a
     // profiling-disabled build (where BeginCapture returned false) does nothing.
-    if (profilingCapture)
+    if (hasProfilingCapture == true)
     {
         ludus::foundation::profiling::EndCapture();
         if (ludus::foundation::profiling::ExportPerfettoTrace("ludus_smoke_trace.json"))
@@ -76,7 +90,9 @@ int main()
         }
     }
 
-    application.Shutdown();
     LogSystem::Shutdown();
-    return state == ludus::smoke::State::Failed || state == ludus::smoke::State::DeviceLost ? 1 : 0;
+    return state == State::Failed || state == State::DeviceLost ||
+                   (shouldQualifyLifecycle == true && hasQualificationFrame == false)
+               ? 1
+               : 0;
 }

@@ -9,6 +9,7 @@
 #include <ludus/graphics/rhi/measurement.h>
 
 #include <fstream>
+#include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -549,6 +550,16 @@ TEST_CASE("Near directional shadows preserve the doorway across camera updates",
     REQUIRE((restored == Status::Pending || restored == Status::Ready));
     ++contentRevision;
     sample(0, 0, 0);
+    if (mode == ReplayMode::Near && shouldMeasure == false)
+    {
+        // Use the same untextured receiver as an Eye. The opaque blocker casts its shadow
+        // on the eye through the deferred visibility path, without help from a colour map.
+        materials[0].Scattering = ludus::content::scene_format::MakeEyeScattering({});
+        ++contentRevision;
+        const uint8 blocked = sample(-1, 0, 0);
+        const uint8 exposed = sample(0, 0, 0);
+        CHECK(blocked < exposed);
+    }
     if (shouldMeasure == true)
     {
         for (uint32 frame = 0; frame < 64; ++frame)

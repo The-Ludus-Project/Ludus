@@ -2,6 +2,7 @@
 #include "../src/internal/gpu_denoiser.h"
 #include "../src/internal/ltc_table.h"
 #include "../src/internal/reference_data.h"
+#include "../src/internal/render_graph_ray.h"
 #include "../src/internal/render_graph_ray_scene.h"
 #include "hair_card_coverage_fixture.h"
 
@@ -4685,6 +4686,77 @@ TEST_CASE("Every MIS heuristic of the Veach and Guibas template estimates the sa
     constexpr float32 RELATIVE_MEAN_TOLERANCE = .02F;
     CheckMeansAgree(mis, lightSampling, RELATIVE_MEAN_TOLERANCE);
     CheckMeansAgree(bsdfSampling, lightSampling, RELATIVE_MEAN_TOLERANCE);
+}
+
+TEST_CASE("A graph refuses a ray scene over its CPU ceiling again without rebuilding it",
+          "[render-graph][gpu][ray][capacity]")
+{
+    // Building a large World's ray scene and BVH takes seconds on the caller's thread. The editor offers the World
+    // again for every camera revision, and its waiting candidate asks for it on every tick, so a scene that cannot
+    // fit used to be rebuilt over and over (issue 2735). Each refusal is measured once per extent.
+    GraphGpuFixture fixture;
+    CornellBox room;
+    core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_VEACH_GUIBAS_MIS_TEMPLATE_DIRECTORY, "rg2_veach_guibas_mis_template.lurgrt"});
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    // Too small for any scene, while large enough to create the ray context.
+    constexpr usize TINY_RAY_CPU_BYTES = usize{256} * 1024;
+    renderer::internal::RenderGraphRayPass::SetNextGraphRayCpuBytesForTesting(TINY_RAY_CPU_BYTES);
+    renderer::RenderGraph graph;
+    rhi::RasterStatus status = graph.Initialize(fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT);
+    renderer::internal::RenderGraphRayPass::SetNextGraphRayCpuBytesForTesting(0);
+    const uint64 beginning = time::NowTicks();
+    while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < VEACH_GUIBAS_TIMEOUT)
+    {
+        status = graph.Poll();
+    }
+    REQUIRE(status == rhi::RasterStatus::Ready);
+    renderer::RenderGraphReport report;
+    const auto update = [&](uint64 sceneRevision, uint64 contentRevision) {
+        report = {};
+        return graph.Update({room.Meshes.GetData(), room.Meshes.GetSize()},
+                            {room.Items.GetData(), room.Items.GetSize()},
+                            {room.Cameras.GetData(), room.Cameras.GetSize()},
+                            sceneRevision,
+                            renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                            report,
+                            &room.Inputs,
+                            contentRevision);
+    };
+    const auto getBuilds = [&graph]() {
+        return renderer::internal::RenderGraphRayPass::GetGraphRaySceneBuildsForTesting(graph);
+    };
+    REQUIRE(update(1, 1) == rhi::RasterStatus::CapacityExceeded);
+    const renderer::SceneShaderDiagnostics refused = report.SceneDiagnostics;
+    INFO("scene budget " << static_cast<uint32>(refused.ExceededBudget) << " required " << refused.RequiredBytes
+                         << " available " << refused.AvailableBytes);
+    CHECK((refused.ExceededBudget == renderer::SceneMemoryBudget::CpuScene ||
+           refused.ExceededBudget == renderer::SceneMemoryBudget::CpuScratch) == true);
+    CHECK(getBuilds() == 1);
+
+    // A camera revision of the same content: the same refusal and diagnosis at once.
+    CHECK(update(2, 1) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(report.SceneDiagnostics.ExceededBudget == refused.ExceededBudget);
+    CHECK(report.SceneDiagnostics.RequiredBytes == refused.RequiredBytes);
+    CHECK(report.SceneRevision == 2);
+    CHECK(graph.GetLastFailureStage() == renderer::RenderGraphFailureStage::RayScene);
+    CHECK(getBuilds() == 1);
+
+    // Another size is measured once; then both sizes are remembered.
+    REQUIRE(graph.Resize(WIDTH / 2, HEIGHT / 2) == rhi::RasterStatus::Pending);
+    CHECK(update(3, 1) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(getBuilds() == 2);
+    static_cast<void>(graph.Resize(WIDTH, HEIGHT));
+    CHECK(update(4, 1) == rhi::RasterStatus::CapacityExceeded);
+    static_cast<void>(graph.Resize(WIDTH / 2, HEIGHT / 2));
+    CHECK(update(5, 1) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(getBuilds() == 2);
+
+    // Changed content is built again.
+    CHECK(update(6, 2) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(getBuilds() == 3);
 }
 
 TEST_CASE("The Veach and Guibas MIS output has less error than either sampling strategy alone",

@@ -1209,6 +1209,11 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     connect(Scene_, &LevelWorkspace::AssetsVerified, this, &WorldWorkspace::SceneVerified);
     connect(Scene_, &LevelWorkspace::PlacementValidationFinished, this, &WorldWorkspace::placementValidationFinished);
     connect(Scene_, &LevelWorkspace::ImportPreviewFinished, this, &WorldWorkspace::ShowImportPreview);
+    // After each handler above: a resume that waited for the busy scene runs once the scene is idle.
+    connect(Scene_, &LevelWorkspace::OperationFinished, this, &WorldWorkspace::resumePendingPreview);
+    connect(Scene_, &LevelWorkspace::AssetsVerified, this, &WorldWorkspace::resumePendingPreview);
+    connect(Scene_, &LevelWorkspace::PlacementValidationFinished, this, &WorldWorkspace::resumePendingPreview);
+    connect(Scene_, &LevelWorkspace::ImportPreviewFinished, this, &WorldWorkspace::resumePendingPreview);
     connect(Scene_, &LevelWorkspace::DocumentChanged, this, [this]() { Changed(); });
     connect(Scene_, &LevelWorkspace::PreviewStarting, this, [this]() {
         Render_->Stop();
@@ -2830,6 +2835,7 @@ void WorldWorkspace::addMaterialGroup()
     addMaterialModelControls(*rows, materialOrNull, scene);
     addHairCardControls(*rows, materialOrNull, scene);
     addSkinControls(*rows, materialOrNull, scene);
+    addEyeControls(*rows, materialOrNull, scene);
     addProjectBrdfControls(*rows, materialOrNull, scene);
     Inspector_->addWidget(section);
 }
@@ -2845,6 +2851,7 @@ void WorldWorkspace::addMaterialModelControls(QFormLayout& inoutRows,
     // an unresolved slot uses Create material from import instead.
     if (materialOrNull == nullptr || placement.contains(QStringLiteral("project_brdf")) == true ||
         placement.contains(QStringLiteral("hair_card")) == true || placement.contains(QStringLiteral("skin")) == true ||
+        placement.contains(QStringLiteral("eye")) == true ||
         materialOrNull->Scattering.Model == MaterialModel::Unresolved ||
         materialOrNull->Scattering.Model == MaterialModel::MediumInterface ||
         content::scene_format::IsCoatedModel(materialOrNull->Scattering.Model) == true)
@@ -2897,7 +2904,7 @@ void WorldWorkspace::addHairCardControls(QFormLayout& inoutRows,
     {
         // Any resolved surface can become a card; a project BRDF slot first returns to its inherited material.
         if (materialOrNull == nullptr || placement.contains(QStringLiteral("project_brdf")) == true ||
-            placement.contains(QStringLiteral("skin")) == true ||
+            placement.contains(QStringLiteral("skin")) == true || placement.contains(QStringLiteral("eye")) == true ||
             materialOrNull->Scattering.Model == MaterialModel::Unresolved ||
             materialOrNull->Scattering.Model == MaterialModel::MediumInterface ||
             materialOrNull->Scattering.Model == MaterialModel::HairCard)
@@ -3067,6 +3074,148 @@ void WorldWorkspace::showHairCardError(const QWidget* invalidOrNull, const QStri
     labelOrNull->setVisible(isHairCardField == true);
 }
 
+void WorldWorkspace::addEyeControls(QFormLayout& inoutRows,
+                                    const resources::SceneMaterial* materialOrNull,
+                                    const QJsonObject& placement)
+{
+    QWidget* group = inoutRows.parentWidget();
+    const QJsonValue authored = placement.value(QStringLiteral("eye"));
+    if (authored.isObject() == false)
+    {
+        if (materialOrNull == nullptr || materialOrNull->IsAlphaMasked == true ||
+            placement.contains(QStringLiteral("coating")) == true ||
+            placement.contains(QStringLiteral("project_brdf")) == true ||
+            placement.contains(QStringLiteral("hair_card")) == true ||
+            placement.contains(QStringLiteral("skin")) == true)
+        {
+            return;
+        }
+        using content::scene_format::MaterialModel;
+        const MaterialModel model = materialOrNull->Scattering.Model;
+        if (model != MaterialModel::Eye && model != MaterialModel::MetallicRoughness && model != MaterialModel::Diffuse)
+        {
+            return;
+        }
+        QPushButton* assign = new QPushButton(QStringLiteral("Make Eye"), group);
+        assign->setObjectName(QStringLiteral("worldAssignEye"));
+        assign->setToolTip(QStringLiteral("Use a refracting cornea on a spherical eyeball with front-projected UVs."));
+        connect(assign, &QPushButton::clicked, this, [this]() { assignEye(true); });
+        inoutRows.addRow(assign);
+        return;
+    }
+    const QJsonObject eye = authored.toObject();
+    for (const content::scene_format::EyeField& field : content::scene_format::EYE_FIELDS)
+    {
+        const QString key = QString::fromLatin1(field.Key);
+        const QString fieldKey = QStringLiteral("scene/eye/") + key;
+        QLineEdit* input = new QLineEdit(group);
+        SetCoatingInput(*input, eye.value(key));
+        input->setObjectName(QStringLiteral("worldField:") + fieldKey);
+        Fields_.insert(fieldKey, input);
+        connect(input, &QLineEdit::textEdited, this, [this]() { markInspectorPending(false); });
+        AddInspectorRow(inoutRows, MakeEyeNumberProperty(field).value(QStringLiteral("label")).toString(), *input);
+    }
+    QLabel* error = new QLabel(group);
+    error->setObjectName(QStringLiteral("worldEyeError"));
+    error->setTextFormat(Qt::PlainText);
+    error->setWordWrap(true);
+    error->setVisible(false);
+    inoutRows.addRow(error);
+    QPushButton* restore = new QPushButton(QStringLiteral("Use Inherited Material"), group);
+    restore->setObjectName(QStringLiteral("worldRestoreEye"));
+    connect(restore, &QPushButton::clicked, this, [this]() { assignEye(false); });
+    inoutRows.addRow(restore);
+}
+
+void WorldWorkspace::assignEye(bool isAssigned)
+{
+    if (Pending_ == true || SceneBusy() == true)
+    {
+        return;
+    }
+    const QJsonObject entity = Document_.Entity(Selected_);
+    QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+    if (isAssigned == true)
+    {
+        content::scene_format::EyeParameters eye;
+        const resources::SceneMaterial* materialOrNull =
+            GetSceneObjectMaterialOrNull(Scene_->PreviewScene(), Selected_);
+        if (materialOrNull != nullptr && materialOrNull->Scattering.Model == content::scene_format::MaterialModel::Eye)
+        {
+            eye = content::scene_format::GetEyeParameters(materialOrNull->Scattering);
+        }
+        scene.insert(QStringLiteral("eye"), MakeWorldEye(eye));
+    }
+    else
+    {
+        scene.remove(QStringLiteral("eye"));
+    }
+    QString error;
+    if (Document_.Edit(Selected_,
+                       entity.value(QStringLiteral("components")).toObject(),
+                       entity.value(QStringLiteral("name")).toString(),
+                       error,
+                       &scene,
+                       isAssigned == true ? "Make Eye" : "Restore Material") == false)
+    {
+        Changed(error);
+        return;
+    }
+    Snapshot();
+    Changed(isAssigned == true ? QStringLiteral("Eye assigned to this slot. Undo is available.")
+                               : QStringLiteral("Inherited material restored. Undo is available."));
+}
+
+bool WorldWorkspace::readEyeFields(QJsonObject& inoutScene, QString& outError, QWidget*& outInvalidOrNull)
+{
+    if (inoutScene.contains(QStringLiteral("eye")) == false)
+    {
+        return true;
+    }
+    QJsonObject eye = inoutScene.value(QStringLiteral("eye")).toObject();
+    for (const content::scene_format::EyeField& field : content::scene_format::EYE_FIELDS)
+    {
+        const QString key = QString::fromLatin1(field.Key);
+        QLineEdit* inputOrNull = qobject_cast<QLineEdit*>(Fields_.value(QStringLiteral("scene/eye/") + key));
+        if (inputOrNull == nullptr)
+        {
+            continue;
+        }
+        QJsonValue value;
+        bool hasChanged = false;
+        if (ReadMaterialNumberInput(MakeEyeNumberProperty(field), *inputOrNull, value, hasChanged, outError) == false)
+        {
+            outInvalidOrNull = inputOrNull;
+            return false;
+        }
+        if (hasChanged == true)
+        {
+            eye.insert(key, value);
+        }
+    }
+    QString invalidField;
+    if (ReadWorldEye(eye, invalidField, outError) == false)
+    {
+        outInvalidOrNull = Fields_.value(QStringLiteral("scene/eye/") + invalidField);
+        return false;
+    }
+    inoutScene.insert(QStringLiteral("eye"), eye);
+    return true;
+}
+
+void WorldWorkspace::showEyeError(const QWidget* invalidOrNull, const QString& error)
+{
+    QLabel* labelOrNull = findChild<QLabel*>(QStringLiteral("worldEyeError"));
+    if (labelOrNull == nullptr)
+    {
+        return;
+    }
+    const bool isEyeField =
+        invalidOrNull != nullptr && invalidOrNull->objectName().startsWith(QStringLiteral("worldField:scene/eye/"));
+    labelOrNull->setText(isEyeField == true ? error : QString());
+    labelOrNull->setVisible(isEyeField == true);
+}
+
 void WorldWorkspace::addSkinControls(QFormLayout& inoutRows,
                                      const resources::SceneMaterial* materialOrNull,
                                      const QJsonObject& placement)
@@ -3079,6 +3228,7 @@ void WorldWorkspace::addSkinControls(QFormLayout& inoutRows,
         // material.
         if (materialOrNull == nullptr || placement.contains(QStringLiteral("project_brdf")) == true ||
             placement.contains(QStringLiteral("hair_card")) == true ||
+            placement.contains(QStringLiteral("eye")) == true ||
             materialOrNull->Scattering.Model == MaterialModel::Unresolved ||
             materialOrNull->Scattering.Model == MaterialModel::MediumInterface ||
             materialOrNull->Scattering.Model == MaterialModel::HairCard)
@@ -3306,6 +3456,10 @@ void WorldWorkspace::addProjectBrdfControls(QFormLayout& inoutRows,
                                             const resources::SceneMaterial* materialOrNull,
                                             const QJsonObject& placement)
 {
+    if (placement.contains(QStringLiteral("eye")) == true)
+    {
+        return;
+    }
     using content::scene_format::MaterialModel;
     QWidget* group = inoutRows.parentWidget();
     const QJsonObject binding = placement.value(QStringLiteral("project_brdf")).toObject();
@@ -5540,7 +5694,8 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
     if (shouldReadMaterial == true && (readCoatingFields(scene, outError, outInvalidOrNull) == false ||
                                        readProjectBrdfRoughness(scene, outError, outInvalidOrNull) == false ||
                                        readHairCardFields(scene, outError, outInvalidOrNull) == false ||
-                                       readSkinFields(scene, outError, outInvalidOrNull) == false))
+                                       readSkinFields(scene, outError, outInvalidOrNull) == false ||
+                                       readEyeFields(scene, outError, outInvalidOrNull) == false))
     {
         return false;
     }
@@ -5778,11 +5933,13 @@ bool WorldWorkspace::Apply()
         }
         showHairCardError(invalid, error);
         showSkinError(invalid, error);
+        showEyeError(invalid, error);
         Changed(error);
         return false;
     }
     showHairCardError(nullptr, {});
     showSkinError(nullptr, {});
+    showEyeError(nullptr, {});
     const QJsonObject previousComponents = Document_.Entity(Selected_).value(QStringLiteral("components")).toObject();
     const QJsonObject appliedComponents = candidate.Entity(Selected_).value(QStringLiteral("components")).toObject();
     const QString probeComponent = GetGiProbeVolumeComponentId();
@@ -6291,6 +6448,9 @@ QString WorldWorkspace::GetPlayUnavailableText() const
 void WorldWorkspace::SetPlayingElsewhere(bool isPlayingElsewhere)
 {
     Render_->SetPlayingElsewhere(isPlayingElsewhere);
+    // Either preview may restart while the game plays, as when the scene of a World Play just opened commits.
+    Render_->Preview().SetPlayingElsewhere(isPlayingElsewhere);
+    Scene_->GetRenderPreview().SetPlayingElsewhere(isPlayingElsewhere);
 }
 void WorldWorkspace::showPlayUnavailable(const QString& reason)
 {
@@ -6340,12 +6500,19 @@ bool WorldWorkspace::IsPlayViewportReady() noexcept
 }
 bool WorldWorkspace::IsPreviewRunningOrStarting() const noexcept
 {
-    return PreviewRunning() == true || Render_->IsStarting() == true;
+    return PreviewRunning() == true || Render_->IsStarting() == true || mIsPreviewResumePending == true;
 }
 void WorldWorkspace::ResumePreview()
 {
-    if (Document_.Loaded() == false || SceneBusy())
+    mIsPreviewResumePending = false;
+    if (Document_.Loaded() == false)
     {
+        return;
+    }
+    if (SceneBusy() == true && (Scene_->IsAwaitingViewport() == false || mIsSceneRefreshDeferred == true))
+    {
+        // A game in its own window can end while the imported scene assembles or cooks; resume once it finishes.
+        mIsPreviewResumePending = true;
         return;
     }
     if (Document_.SceneLevel().isEmpty())
@@ -6357,13 +6524,36 @@ void WorldWorkspace::ResumePreview()
         Scene_->ResumePreview();
     }
 }
+void WorldWorkspace::resumePendingPreview()
+{
+    if (mIsPreviewResumePending == true && SceneBusy() == false)
+    {
+        ResumePreview();
+    }
+}
+void WorldWorkspace::PausePreview() noexcept
+{
+    stopViewports(true);
+}
 void WorldWorkspace::StopPreview() noexcept
 {
+    stopViewports(false);
+}
+void WorldWorkspace::stopViewports(bool shouldKeepSceneCandidate) noexcept
+{
+    mIsPreviewResumePending = false;
     closeTerrainAuthoring(false);
     Render_->GetViewport().EndFirstPerson();
     Scene_->GetViewport().EndFirstPerson();
     Render_->Stop();
-    Scene_->StopPreview();
+    if (shouldKeepSceneCandidate == true)
+    {
+        Scene_->PausePreview();
+    }
+    else
+    {
+        Scene_->StopPreview();
+    }
 }
 bool WorldWorkspace::ApplyLuminaireRepair(const RenderGraphLuminaireCoverage& repair)
 {

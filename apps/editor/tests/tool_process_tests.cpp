@@ -8,6 +8,8 @@
 #include "internal/tool_process.h"
 
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/threading/thread.hpp>
+#include <ludus/foundation/time/time.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -16,6 +18,8 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
+#include <QMetaObject>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -305,6 +309,93 @@ TEST_CASE("A job mismatch is a protocol error", "[editor][tool]")
         }
     }
     CHECK(sawError);
+}
+
+TEST_CASE("A ready timer delivered after an editor stall reads the queued ready line first", "[editor][tool]")
+{
+    // The adapter reports ready, leaves a marker saying so, then answers the request.
+    QTemporaryDir dir;
+    const QString marker = dir.filePath(QStringLiteral("ready-written"));
+    const QString adapter = WriteFakeAdapter(
+        dir,
+        QStringLiteral("import sys, json\n"
+                       "sys.stdout.write(json.dumps({'protocol':1,'type':'ready'})+'\\n'); sys.stdout.flush()\n"
+                       "open(%1, 'w').close()\n"
+                       "job = json.loads(sys.stdin.readline())['job']\n"
+                       "sys.stdout.write(json.dumps({'protocol':1,'job':job,'type':'result','outcome':'success',"
+                       "'stage':'configuring','code':'Ok','message':'done','cleanup_confirmed':True,"
+                       "'exit_code':0,'signal':None})+'\\n'); sys.stdout.flush()\n")
+            .arg(QStringLiteral("'%1'").arg(marker)));
+    ToolProcess tool;
+    ludus::foundation::Array<ProtocolEvent> events;
+    QObject::connect(&tool, &ToolProcess::Event, &tool, [&events](const ProtocolEvent& e) { events.Add(e); });
+    ToolLaunch launch;
+    launch.PythonPath = QStringLiteral("python3");
+    launch.AdapterPath = adapter;
+    launch.ToolingRoot = dir.path();
+    launch.ProjectPath = dir.filePath(QStringLiteral("ludus.project.json"));
+    launch.ExpectedSha256 = QString(64, QLatin1Char('a'));
+    launch.Operation = ToolOperation::Configure;
+    launch.Job = 1;
+    REQUIRE(tool.Start(launch) == true);
+
+    // A stalled GUI thread: the ready line reaches the pipe while the event loop does not run...
+    constexpr qint64 ADAPTER_START_LIMIT_MILLISECONDS = 30'000;
+    QElapsedTimer waited;
+    waited.start();
+    while (QFileInfo::exists(marker) == false && waited.elapsed() < ADAPTER_START_LIMIT_MILLISECONDS)
+    {
+        ludus::foundation::threading::SleepFor(ludus::foundation::time::Milliseconds(10));
+    }
+    REQUIRE(QFileInfo::exists(marker) == true);
+    // ...and when it runs again, the overdue ready timer is delivered before the stdout notification.
+    QTimer* readyTimer = tool.findChild<QTimer*>(QStringLiteral("toolProcessReadyTimer"));
+    REQUIRE(readyTimer != nullptr);
+    REQUIRE(QMetaObject::invokeMethod(readyTimer, "timeout") == true);
+
+    const auto hasEnded = [&events]() {
+        for (const ProtocolEvent& e : events)
+        {
+            if (e.Kind == ProtocolEvent::Type::Result || e.Kind == ProtocolEvent::Type::Error)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    REQUIRE(QTest::qWaitFor(hasEnded, 10'000) == true);
+    REQUIRE(events.GetSize() >= 2);
+    CHECK(events.GetFirst().Kind == ProtocolEvent::Type::Ready);
+    for (const ProtocolEvent& e : events)
+    {
+        INFO(e.Message.toStdString());
+        CHECK(e.Kind != ProtocolEvent::Type::Error);
+    }
+    CHECK(events.GetLast().Kind == ProtocolEvent::Type::Result);
+    CHECK(events.GetLast().Code == ResultCode::Ok);
+}
+
+TEST_CASE("An adapter that fails before reading its request reports why, not a job mismatch", "[editor][tool]")
+{
+    // editor_tool.py answers a missing or malformed request with a result that cannot echo a job.
+    const QString body = QStringLiteral(
+        "import sys, json\n"
+        "sys.stdout.write(json.dumps({'protocol':1,'type':'ready'})+'\\n'); sys.stdout.flush()\n"
+        "sys.stdin.readline()\n"
+        "sys.stdout.write(json.dumps({'protocol':1,'type':'result','outcome':'failed','stage':'configuring',"
+        "'code':'ProtocolError','message':'no request received within 60 seconds','cleanup_confirmed':True,"
+        "'exit_code':None,'signal':None})+'\\n'); sys.stdout.flush()\n");
+    const auto events = RunAdapter(body);
+    bool hasReason = false;
+    for (const ProtocolEvent& e : events)
+    {
+        if (e.Kind == ProtocolEvent::Type::Error && e.Code == ResultCode::ProtocolError)
+        {
+            CHECK(e.Message.contains(QStringLiteral("job mismatch")) == false);
+            hasReason = hasReason == true || e.Message.contains(QStringLiteral("no request received")) == true;
+        }
+    }
+    CHECK(hasReason == true);
 }
 
 TEST_CASE("Unknown event type is rejected in version 1", "[editor][tool]")

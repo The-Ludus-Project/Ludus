@@ -7,6 +7,13 @@
 
 namespace ludus::graphics::renderer::internal
 {
+/// CPU twin of the shader's ScaleWaveWavelengthWorld: the optical wavelength in metres of light of vacuum wavelength
+/// wavelengthNanometers, when designWavelengthWorld is the optical wavelength of 550 nm light.
+[[nodiscard]] LUDUS_INLINE float64 ScaleWaveWavelengthWorld(float64 designWavelengthWorld,
+                                                            float64 wavelengthNanometers) noexcept
+{
+    return designWavelengthWorld * (wavelengthNanometers / LUDUS_WAVE_SPECTRAL_REFERENCE_WAVELENGTH_NANOMETERS);
+}
 /// Most triangles a ballistic segment may ignore: the two faces of a diffracting wedge.
 inline constexpr usize WAVE_MAX_EXCLUDED_TRIANGLES = 2;
 /// Triangles a ballistic segment ignores, such as the faces whose shared edge the segment starts or ends on.

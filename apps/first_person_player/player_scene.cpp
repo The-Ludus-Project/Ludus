@@ -1,6 +1,7 @@
 #include "player_scene.h"
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/gameplay/traversal/walking_controller.h>
 
 namespace ludus::first_person
 {
@@ -164,17 +165,19 @@ bool PlayerScene::Build(const PlayableSnapshot& snapshot) noexcept
     Inputs.EnvironmentPixels = scene.Environment.Pixels.AsView();
     return true;
 }
-WalkingController::StartStatus
-StartWalking(const PlayableSnapshot& snapshot, const PlayerSpawn& spawn, WalkingController& outController) noexcept
+gameplay::traversal::WalkingController::StartStatus
+StartWalking(const PlayableSnapshot& snapshot,
+             const PlayerSpawn& spawn,
+             gameplay::traversal::WalkingController& outController) noexcept
 {
-    Array<StaticColliderInstance> instances;
+    Array<gameplay::traversal::StaticColliderInstance> instances;
     for (const usize index : snapshot.ColliderObjects)
     {
         const resources::SceneObject& object = snapshot.Scene.Objects[index];
         const resources::SceneMesh& mesh = snapshot.Scene.Meshes[object.Mesh];
         if (instances.TryAdd({mesh.Positions.AsView(), mesh.Indices.AsView(), object.Transform}) == false)
         {
-            return WalkingController::StartStatus::GeometryUnavailable;
+            return gameplay::traversal::WalkingController::StartStatus::GeometryUnavailable;
         }
     }
     return outController.Start(instances.AsView(), spawn.Pose.Position);

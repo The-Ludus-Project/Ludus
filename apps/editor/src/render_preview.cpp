@@ -20,11 +20,13 @@
 
 #include <ludus/content/scene_format/luscn.h>
 
+#include <ludus/gameplay/traversal/walking_controller.h>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/overlays.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/graph.h>
+#include <ludus/graphics/rhi/graphics_capture.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/graphics/rhi/raster.h>
@@ -827,6 +829,44 @@ void RenderPreview::ReportBrowserUnavailable(const QString& message)
     Q_EMIT Changed();
     Q_EMIT Failed(Status_);
 }
+void RenderPreview::SetCompositorAttached(bool isAttached) noexcept
+{
+    if (isAttached == false && mIsCompositorFrameOpen == true)
+    {
+        EndCompositorFrame(false);
+    }
+    mIsCompositorAttached = isAttached;
+}
+
+bool RenderPreview::IsCompositorAttached() const noexcept
+{
+    return mIsCompositorAttached;
+}
+
+void RenderPreview::BeginCompositorFrame() noexcept
+{
+    if (OwnsDevice_ == false || mIsCompositorAttached == false || mIsCompositorFrameOpen == true)
+    {
+        return;
+    }
+    mIsCompositorFrameOpen = rhi::BeginExternalCaptureFrame(Device_) == rhi::GraphicsCaptureError::None;
+}
+
+void RenderPreview::EndCompositorFrame(bool isSubmitted) noexcept
+{
+    if (mIsCompositorFrameOpen == false)
+    {
+        return;
+    }
+    mIsCompositorFrameOpen = false;
+    static_cast<void>(rhi::EndExternalCaptureFrame(Device_, isSubmitted));
+}
+
+void RenderPreview::RequestCompositorFrame()
+{
+    Q_EMIT CompositorFrameRequested();
+}
+
 void RenderPreview::Stop() noexcept
 {
     const bool wasRunning = Running();
@@ -834,6 +874,8 @@ void RenderPreview::Stop() noexcept
     mFramePump.Stop();
     if (OwnsDevice_)
     {
+        // An open compositor frame ends with the device; the capture owner abandons its capture.
+        mIsCompositorFrameOpen = false;
         // Borrowers such as the render-graph preview release their resources first.
         Q_EMIT DeviceStopping();
         releaseRayPathOverlay(true);
@@ -1383,6 +1425,28 @@ bool RenderPreview::HasActiveGpuCapture() const noexcept
 {
     return mActiveGpuCaptures != 0;
 }
+void RenderPreview::SetHostingPlay(bool isHosting) noexcept
+{
+    if (mIsHostingPlay != isHosting)
+    {
+        mIsHostingPlay = isHosting;
+        mFramePump.Wake();
+        Q_EMIT RenderAdmissionChanged();
+    }
+}
+void RenderPreview::SetPlayingElsewhere(bool isPlayingElsewhere) noexcept
+{
+    if (mIsPlayingElsewhere != isPlayingElsewhere)
+    {
+        mIsPlayingElsewhere = isPlayingElsewhere;
+        mFramePump.Wake();
+        Q_EMIT RenderAdmissionChanged();
+    }
+}
+bool RenderPreview::IsPausedForPlay() const noexcept
+{
+    return mIsHostingPlay == true || mIsPlayingElsewhere == true;
+}
 bool RenderPreview::HasOpenViewportSubmission() const noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
@@ -1591,7 +1655,7 @@ bool RenderPreview::BeginFirstPerson(const gameplay::camera::CameraSample& spawn
         outError = QStringLiteral("Set a valid Transform on the First Person Player and try again.");
         return false;
     }
-    using StartStatus = first_person::WalkingController::StartStatus;
+    using StartStatus = gameplay::traversal::WalkingController::StartStatus;
     switch (StartWorldWalk(Scene_, spawn.Pose.Position, mFirstPersonCollision))
     {
         case StartStatus::NoGeometry:
@@ -1619,6 +1683,9 @@ bool RenderPreview::BeginFirstPerson(const gameplay::camera::CameraSample& spawn
         case StartStatus::SpawnObstructed:
             outError = QStringLiteral("Move the First Person Player's eye above the floor and clear of walls "
                                       "before exploring.");
+            return false;
+        case StartStatus::InvalidDimensions:
+            outError = QStringLiteral("Set valid standing and crouched player dimensions before exploring.");
             return false;
         case StartStatus::Ready:
             break;

@@ -385,6 +385,9 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/stochastic_reuse.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/primary_hit_record.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/emitter_chord.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/spectral_sensor.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_field.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_utd_edge.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_payload.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/visibility_buffer.slang")
     qt_add_resources(${target} ludus_resampling_shader_api
@@ -710,6 +713,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/render_graph_visibility_template.cpp src/render_graph_compute_template.cpp
     src/render_graph_line_sampling_template.cpp src/render_graph_point_line_template.cpp
     src/render_graph_node_transfer.cpp src/render_graph_configuration_interface.cpp
+    src/internal/render_graph_light_transport.h src/render_graph_light_transport.cpp
     src/internal/render_graph_shader_creation.h src/render_graph_shader_cleanup.cpp src/render_graph_shader_creation.cpp
     src/render_graph_scene_authoring.cpp src/internal/render_graph_scene_bundle.h src/render_graph_scene_bundle.cpp
     src/render_graph_techniques.cpp
@@ -775,6 +779,7 @@ target_link_libraries(ludus_editor_presentation PUBLIC Qt6::Widgets Ludus::Found
 # configuration and is not part of this library.
 ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/renderer_workspace_selection.cpp src/renderer_workspace_node_details.cpp
+    src/renderer_workspace_light_transport.cpp
     src/renderer_workspace_buffer_sizing.cpp
     src/renderer_workspace_shader_tabs.cpp
     src/renderer_workspace_availability.cpp
@@ -786,6 +791,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_graph_quick_add.h src/render_graph_quick_add.cpp
     src/internal/render_graph_quick_add_graphs.h src/render_graph_quick_add_graphs.cpp
     src/internal/render_graph_settings_editor.h src/render_graph_settings_editor.cpp
+    src/internal/render_graph_light_transport_editor.h src/render_graph_light_transport_editor.cpp
     src/internal/render_graph_shader_assistance.h src/render_graph_shader_assistance.cpp
     src/internal/render_graph_source_watch.h src/render_graph_source_watch.cpp
     src/internal/render_graph_code_document.h src/render_graph_code_document.cpp
@@ -805,7 +811,7 @@ target_link_libraries(ludus_editor_render_graph_authoring
         Ludus::FoundationProfiling
     PRIVATE
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayCamera>"
-        "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:ludus_first_person_walking>")
+        "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>")
 
 # The content browser, its catalog and imports.
 ludus_editor_add_objects(ludus_editor_content
@@ -1042,7 +1048,7 @@ target_link_libraries(ludus_editor_application
         Ludus::GameplayWorld
         Ludus::GraphicsRenderer
         # Explore as Player uses the same walking controller as the built-in player.
-        ludus_first_person_walking
+        Ludus::GameplayTraversal
         Ludus::Resources
         Ludus::FoundationParsingJson
         Ludus::Platform
@@ -1580,10 +1586,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # Keep the small software rasterizer only as an independent test oracle.
     target_sources(ludus_editor_tests PRIVATE src/software_viewport.cpp)
     set_target_properties(ludus_editor_tests PROPERTIES AUTOMOC ON)
-    target_include_directories(ludus_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/modules/audio/tests")
+    target_include_directories(ludus_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support" "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${PROJECT_SOURCE_DIR}/modules/audio/tests" "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/traversal")
     target_compile_definitions(ludus_editor_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
         "LUDUS_EDITOR_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\""
         "LUDUS_EDITOR_PROJECT_ROOT=\"${PROJECT_SOURCE_DIR}\""
+        "LUDUS_EDITOR_TEST_SLANG=\"${LUDUS_SLANG_COMPILER}\""
         # The configured spirv-val (empty without one), for tests that build SPIR-V profiles.
         "LUDUS_EDITOR_TEST_SPIRV_VALIDATOR=\"${LUDUS_SPIRV_VALIDATOR}\"")
     target_compile_definitions(ludus_editor_tests PRIVATE
@@ -2077,7 +2085,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
 
     # Authoring uses the real workspace/document without requiring a viewport device.
     add_executable(ludus_render_graph_configuration_tests
-        tests/render_graph_upscale_tests.cpp tests/render_graph_configuration_tests.cpp tests/render_graph_template_tests.cpp tests/render_graph_luminaire_coverage_tests.cpp tests/world_lighting_coverage_tests.cpp tests/render_graph_template_registry_tests.cpp tests/render_graph_quick_add_tests.cpp tests/render_graph_rename_tests.cpp tests/render_graph_selection_tests.cpp tests/render_graph_canvas_tests.cpp tests/render_graph_navigation_tests.cpp tests/render_graph_history_tests.cpp tests/render_graph_layout_tests.cpp tests/render_graph_minimap_tests.cpp tests/render_graph_execution_plan_tests.cpp tests/render_graph_comment_tests.cpp tests/render_graph_reroute_tests.cpp tests/render_graph_resource_inspection_tests.cpp tests/render_graph_canvas_feedback_tests.cpp tests/render_graph_diagnostic_tests.cpp tests/render_graph_diagnostic_navigation_tests.cpp
+        tests/render_graph_upscale_tests.cpp tests/render_graph_configuration_tests.cpp tests/render_graph_template_tests.cpp tests/render_graph_luminaire_coverage_tests.cpp tests/world_lighting_coverage_tests.cpp tests/render_graph_template_registry_tests.cpp tests/render_graph_quick_add_tests.cpp tests/render_graph_rename_tests.cpp tests/render_graph_selection_tests.cpp tests/render_graph_light_transport_tests.cpp tests/render_graph_configuration_rename_tests.cpp tests/render_graph_canvas_tests.cpp tests/render_graph_navigation_tests.cpp tests/render_graph_history_tests.cpp tests/render_graph_layout_tests.cpp tests/render_graph_minimap_tests.cpp tests/render_graph_execution_plan_tests.cpp tests/render_graph_comment_tests.cpp tests/render_graph_reroute_tests.cpp tests/render_graph_resource_inspection_tests.cpp tests/render_graph_canvas_feedback_tests.cpp tests/render_graph_diagnostic_tests.cpp tests/render_graph_diagnostic_navigation_tests.cpp
         tests/render_graph_availability_tests.cpp
         # The workspace class and default graph compile here without the GPU preview; the
         # shared render-graph objects below are the same objects the editor links.
@@ -2101,7 +2109,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         Qt6::Widgets Qt6::Test Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationProfiling
         Catch2::Catch2
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayCamera>"
-        "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:ludus_first_person_walking>")
+        "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>")
     ludus_apply_project_defaults(ludus_render_graph_configuration_tests)
     ludus_enable_test_exceptions(ludus_render_graph_configuration_tests)
     # The combined canvas suite exceeds 180 s on macOS, including ASan; keep every case

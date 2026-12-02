@@ -102,10 +102,21 @@ public:
     /// Select a stable World/scene object ID for viewport framing; empty clears it.
     void SetSelection(const QString& id);
     void StopPreview() noexcept;
+    /// @brief Stop the viewport while a game plays in its own window, until ResumePreview.
+    ///
+    /// Unlike StopPreview, a scene operation waiting for this viewport's first frame keeps its candidate: it waits
+    /// again once ResumePreview restarts the viewport, instead of rolling back to the previous scene.
+    void PausePreview() noexcept;
     void ResumePreview()
     {
+        mIsPreviewPaused = false;
         Q_EMIT PreviewStarting();
         (void)Preview_.Start();
+    }
+    /// A scene operation is complete but for the first frame of this viewport, which commits it.
+    [[nodiscard]] LUDUS_INLINE bool IsAwaitingViewport() const noexcept
+    {
+        return AwaitingViewport_;
     }
     [[nodiscard]] QJsonObject Navigation() const
     {
@@ -346,6 +357,8 @@ private:
     RenderScene Scene_;
     RenderScene PreviousScene_;
     bool AwaitingViewport_ = false;
+    /// PausePreview stopped the viewport; its stop does not roll back an operation awaiting its first frame.
+    bool mIsPreviewPaused = false;
     QString Error_;
     RenderPreview Preview_;
     bool WorldOwned_ = false;

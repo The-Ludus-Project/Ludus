@@ -18,6 +18,7 @@
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_job.h"
 #include "internal/render_graph_library_capture.h"
+#include "internal/render_graph_light_transport.h"
 #include "internal/render_graph_live_build.h"
 #include "internal/render_graph_luminaire_coverage.h"
 #include "internal/render_graph_source.h"
@@ -60,6 +61,7 @@ namespace ludus::editor
 struct WorldSurfaceBake;
 struct ViewportRenderRecovery;
 class ViewportRenderRecoveryNotice;
+class RenderGraphLightTransportEditor;
 class RenderGraphQuickAdd;
 class RenderGraphRecovery;
 struct RenderGraphTemplate;
@@ -165,6 +167,13 @@ public:
     /// duplicate names, a full file or external source conflicts preserve the draft and report
     /// the repair in the status line. GUI thread only.
     [[nodiscard]] bool DuplicateSelectedConfiguration(const QString& name);
+    /// Rename the selected configuration to name and keep it selected
+    /// (RenderGraphDocument::RenameConfiguration): its file's default and render modes and every
+    /// Subgraph caller follow in the same undo step. When it is the configuration the World
+    /// viewport builds, GetConfiguration follows the new name, and Undo/Redo follow it back.
+    /// Invalid or duplicate names and external source conflicts preserve the draft and report the
+    /// repair in the status line. Save publishes; GUI thread only.
+    [[nodiscard]] bool RenameSelectedConfiguration(const QString& name);
     /// Copy the selected graph file, with every configuration, as a new `<name>.lurender.json`
     /// in this package and open its default configuration. Quick Add then lists it for Subgraph
     /// nodes. One undo step; Save publishes. Name or file conflicts, package limits or external
@@ -191,6 +200,18 @@ public:
     /// Last configurations, referenced configurations and source conflicts preserve the
     /// draft and report the repair in the status line. Save publishes; GUI thread only.
     [[nodiscard]] bool RemoveSelectedConfiguration();
+    /// Map the root graph's World viewport render modes to two of its configurations, or clear
+    /// them when both names are empty. Properties, the canvas Render Modes dialog and the
+    /// configuration menu share this edit (RenderGraphDocument::SetLightTransport). One undo step;
+    /// Save publishes. A rejected request preserves the draft and reports the repair in the
+    /// status line. The World viewport's Render mode menu follows DocumentChanged. GUI thread only.
+    [[nodiscard]] bool SetLightTransport(const RenderGraphLightTransport& transport);
+    /// Assign the selected root-graph configuration to mode, swapping the modes when the other one
+    /// already uses it (AssignRenderGraphLightTransport). When the other mode has no configuration,
+    /// opens the Render Modes dialog with this choice made instead, and returns false. Library
+    /// files, single-configuration graphs and source conflicts are reported in the status line.
+    /// GUI thread only.
+    bool UseSelectedConfigurationAs(RenderGraphLightTransportMode mode);
     /// Copy the selected authored-node group to the system clipboard; writes no project files.
     /// Requires one configuration and no external source conflict. Failure retains clipboard data.
     [[nodiscard]] bool CopySelectedNodes();
@@ -650,6 +671,15 @@ private:
     void editGraphSettingsOnCanvas();
     void populateGraphSettings(QFormLayout& outFields, QWidget& inoutParent);
     void setGraphSetting(const QString& identity, const QJsonValue& value, QWidget* editOrigin);
+    /// True when the selected file is the root graph, it has two configurations to map and no
+    /// external source conflict blocks edits. outReason says why not.
+    [[nodiscard]] bool canEditLightTransport(QString& outReason) const;
+    void populateLightTransport(QFormLayout& outFields, QWidget& inoutParent);
+    void addLightTransportActions(QMenu& inoutMenu);
+    void editLightTransportOnCanvas(RenderGraphLightTransportMode mode = RenderGraphLightTransportMode::Rgb,
+                                    const QString& configuration = {});
+    bool setLightTransport(const RenderGraphLightTransport& transport,
+                           RenderGraphLightTransportEditor* editOriginOrNull);
     [[nodiscard]] QWidget* createNodeOptionsEditor(QWidget& inoutParent);
     void editExposedOptionsOnCanvas();
     void editNodeOnCanvas(const QString& diagnosticField = {});
@@ -675,6 +705,7 @@ private:
     void syncCanvasSelection(const QStringList& nodes);
     void promptCreateConfiguration();
     void promptDuplicateConfiguration();
+    void promptRenameConfiguration();
     void promptDuplicateGraph();
     void promptConfigurationTemplate(const QString& templateIdentity = {});
     /// Ask in a message box over parent whether to apply the repair a failed template attempt
@@ -726,6 +757,7 @@ private:
     bool mIsValidated = false;
     bool mIsRendering = false;
     bool mIsGraphSettingsSectionExpanded = false;
+    bool mIsRenderModesSectionExpanded = true;
     bool mIsChromeVisible = true;
     /// The outline was open when the Source view hid it, and comes back with the next view.
     bool mIsOutlineRestoredAfterSource = false;

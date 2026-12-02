@@ -3,6 +3,18 @@ if (typeof window === 'undefined' && typeof process === 'object') {
   const scenario = process.argv[2] || 'success';
   const stats = {devices: 0, destroyed: 0, configured: 0, unconfigured: 0, acquired: 0, submitted: 0, drawn: 0, pipelines: 0};
   const colors = new Set();
+  const lifecycleEvents = [];
+  const consoleInfo = console.info;
+  console.info = message => {
+    if (message.includes('SMOKE_LIFECYCLE ')) lifecycleEvents.push(message);
+    consoleInfo(message);
+  };
+  let canRetireRenderer = scenario !== 'pending-retirement';
+  let retirementPolls = 0;
+  Module.smokeCanRetireRenderer = () => {
+    ++retirementPolls;
+    return canRetireRenderer;
+  };
   const status = {textContent: '', dataset: {}};
   const listeners = new Map();
   class Target {
@@ -122,11 +134,25 @@ if (typeof window === 'undefined' && typeof process === 'object') {
     return noFrameHandles() && !Object.values(WebGPU.Internals.jsObjects).some(object => ['shader','pipeline','uniform','bindings','layout','group'].includes(object?.kind));
   }
   let phase = 0, checkpoint = 0, oldX = 0;
+  let failureDiagnostics;
   const timer = setInterval(() => {
     if (!Module._Stop || !status.dataset.state) return;
     const state = status.dataset.state;
     if (scenario.endsWith('failure') || scenario === 'missing-webgpu') {
-      if (state === 'failed') {Module._Stop(); finish(stats.destroyed === stats.devices && stats.submitted === 0 && noOwnedHandles(), 'readable failure and cleanup');}
+      if (state === 'failed') {
+        const error = status.dataset.error;
+        const backendErrors = [status.dataset.webgpuError, status.dataset.webglError];
+        assert(Number(error) !== 0, 'failure diagnostic missing after cleanup');
+        if (scenario !== 'shader-failure' && scenario !== 'acquisition-failure') {
+          assert(Number(backendErrors[0]) !== 0 && Number(backendErrors[1]) !== 0, 'backend diagnostics missing after cleanup');
+        }
+        const diagnostics = JSON.stringify([error, ...backendErrors]);
+        if (phase === 0) {failureDiagnostics = diagnostics; Module._Stop(); phase = 1; return;}
+        assert(diagnostics === failureDiagnostics, 'repeated stop cleared the failure');
+        finish(stats.destroyed === stats.devices && noOwnedHandles() &&
+          Module.ludusBrowserWindows.size === 0 && (scenario === 'acquisition-failure' || stats.submitted === 0),
+          'readable failure and cleanup');
+      }
       return;
     }
     if (scenario === 'cancel-startup' || scenario === 'cancel-pipeline') {
@@ -138,6 +164,29 @@ if (typeof window === 'undefined' && typeof process === 'object') {
     }
     if (stats.submitted < 2) return;
     assert(noFrameHandles() && stats.submitted === stats.acquired && stats.drawn === stats.submitted, 'per-frame handle leak or incomplete submission');
+    if (scenario === 'pending-retirement') {
+      if (phase === 0) {
+        assert(state === 'playing' && Number(status.dataset.frames) >= 2, 'drew before readiness');
+        checkpoint = stats.submitted;
+        Module._Stop();
+        phase = 1;
+      } else if (phase === 1 && retirementPolls >= 3) {
+        assert(state === 'stopping' && stats.submitted === checkpoint, 'playing during pending retirement');
+        assert(lifecycleEvents.length === 1 && lifecycleEvents[0].includes('adapter=renderer event=stop-pending '),
+          'provider teardown started while renderer was pending');
+        assert(stats.devices === 1 && stats.destroyed === 0 && stats.unconfigured === 0 &&
+          Module.ludusBrowserWindows.size === 1 && !noOwnedHandles(), 'renderer or provider released while pending');
+        Module._Restart();
+        assert(lifecycleEvents.length === 1 && stats.devices === 1, 'restart bypassed pending retirement');
+        canRetireRenderer = true;
+        phase = 2;
+      } else if (phase === 2 && state !== 'stopping') {
+        assert(state === 'stopped' && stats.submitted === checkpoint, 'cleanup failed to publish stopped');
+        finish(stats.destroyed === stats.devices && noOwnedHandles() && Module.ludusBrowserWindows.size === 0,
+          'pending renderer retained the RHI and window until completion');
+      }
+      return;
+    }
     if (scenario === 'device-loss' || scenario === 'validation') {
       if (phase === 0) {
         phase = 1; checkpoint = stats.submitted;

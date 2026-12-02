@@ -1,9 +1,3 @@
-# Shared application code for the editor's walk preview and the built-in player.
-add_library(ludus_first_person_walking STATIC walking_controller.cpp)
-target_include_directories(ludus_first_person_walking PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(ludus_first_person_walking PUBLIC Ludus::PhysicsCollision)
-ludus_apply_project_defaults(ludus_first_person_walking)
-
 add_library(ludus_playable_snapshot STATIC playable_snapshot.cpp)
 target_include_directories(ludus_playable_snapshot PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_playable_snapshot
@@ -22,7 +16,8 @@ ludus_apply_project_defaults(ludus_player_cloud_weather)
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_first_person_walking_tests tests/walking_controller_tests.cpp)
-    target_link_libraries(ludus_first_person_walking_tests PRIVATE ludus_first_person_walking Catch2::Catch2WithMain)
+    target_include_directories(ludus_first_person_walking_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/traversal")
+    target_link_libraries(ludus_first_person_walking_tests PRIVATE Ludus::GameplayTraversal Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_first_person_walking_tests)
     ludus_enable_test_exceptions(ludus_first_person_walking_tests)
     add_test(NAME ludus_first_person_walking_tests COMMAND ludus_first_person_walking_tests)
@@ -55,7 +50,7 @@ endif()
 
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     add_executable(ludus_first_person_player main.cpp player_scene.cpp player_renderer.cpp)
-    target_link_libraries(ludus_first_person_player PRIVATE ludus_first_person_walking ludus_playable_snapshot
+    target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal ludus_playable_snapshot
         ludus_player_cloud_weather
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::SceneFormat)

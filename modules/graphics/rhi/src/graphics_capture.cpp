@@ -35,6 +35,8 @@ using foundation::usize;
 namespace filesystem = foundation::filesystem;
 namespace time = foundation::time;
 
+/// Native scope a manifest records for a capture of an external frame on the session's device.
+constexpr std::string_view EXTERNAL_FRAME_SCOPE = "external frame on the device";
 /// Version of the manifest record written beside each completed capture.
 constexpr uint64 MANIFEST_VERSION = 4;
 /// Bound on a serialized manifest, in bytes; all fields are bounded well below it.
@@ -74,6 +76,8 @@ struct CaptureRecord final
     bool IsCancelRequested = false;
     /// The adapter reported a verified artifact; the manifest is published at the next poll.
     bool HasVerifiedArtifact = false;
+    /// The request captures the next external frame (RequestExternalFrameCapture), not a device frame.
+    bool IsExternalFrame = false;
 };
 
 /// Capture record, native adapter and frame sequence of one owner slot (R14c).
@@ -82,6 +86,10 @@ struct CaptureState final
     CaptureRecord Record;
     internal::GraphicsCaptureAdapter* AdapterOrNull = nullptr;
     uint64 FrameSequence = 0;
+    /// External frames begun on this owner (BeginExternalCaptureFrame); zero before the first.
+    uint64 ExternalFrameSequence = 0;
+    /// An external frame is open between BeginExternalCaptureFrame and EndExternalCaptureFrame.
+    bool IsExternalFrameOpen = false;
     /// Hosted generation and Present sequence the open frame was submitted as; zero otherwise.
     uint32 HostedGeneration = 0;
     uint64 HostedSequence = 0;
@@ -479,7 +487,8 @@ void PublishManifest() noexcept
 /// Poll finalization, publish a verified artifact and expire deadlines, outside frames.
 void AdvanceRecord() noexcept
 {
-    if (IsActive(GetCapture().Record.Report.State) == false || internal::FrameOpen() == true)
+    if (IsActive(GetCapture().Record.Report.State) == false || internal::FrameOpen() == true ||
+        GetCapture().IsExternalFrameOpen == true)
     {
         return;
     }
@@ -603,37 +612,21 @@ void ReportGraphicsCaptureFinalization(GraphicsCaptureIdentity identity,
               finalization.Error == GraphicsCaptureError::Busy ? GraphicsCaptureError::Busy
                                                                : GraphicsCaptureError::NativeCaptureFailed);
 }
-void BeginGraphicsCaptureFrame(bool isTargetEmpty, bool isTargetOffscreen) noexcept
+namespace
 {
-    if (GetCapture().Record.Report.State != GraphicsCaptureState::Armed)
-    {
-        return;
-    }
-    if (GetCapture().Record.Deadline.IsExpired(time::Now()) == true)
-    {
-        Terminate(GraphicsCaptureState::Failed, GraphicsCaptureError::DeadlineExceeded);
-        return;
-    }
-    if (isTargetEmpty == true)
-    {
-        return;
-    }
+/// Start the armed request's native capture now, before the frame's command buffers exist.
+/// Fails the request when the adapter cannot start.
+void StartNativeCapture() noexcept
+{
     if (GetCapture().AdapterOrNull == nullptr)
     {
         Terminate(GraphicsCaptureState::Failed, GraphicsCaptureError::SessionEnded);
         return;
     }
-    const GraphicsCaptureAdapterState state = GetCapture().AdapterOrNull->QueryState();
-    const GraphicsCaptureError availability = GetAdapterAvailability(state);
+    const GraphicsCaptureError availability = GetAdapterAvailability(GetCapture().AdapterOrNull->QueryState());
     if (availability != GraphicsCaptureError::None)
     {
         Terminate(GraphicsCaptureState::Failed, availability);
-        return;
-    }
-    if (isTargetOffscreen == true && state.CanCaptureOffscreen == false)
-    {
-        CopyText("this tool cannot capture offscreen-only frames", GetCapture().Record.Report.Diagnostic);
-        Terminate(GraphicsCaptureState::Failed, GraphicsCaptureError::InvalidTarget);
         return;
     }
     const GraphicsCaptureStart start =
@@ -653,45 +646,10 @@ void BeginGraphicsCaptureFrame(bool isTargetEmpty, bool isTargetOffscreen) noexc
               started == GraphicsCaptureError::Busy ? GraphicsCaptureError::Busy
                                                     : GraphicsCaptureError::NativeCaptureFailed);
 }
-void FinishGraphicsCaptureBegin(bool isFrameOpen) noexcept
+/// Stop the capturing request's native capture after its frame: abandon a failed or cancelled
+/// frame, otherwise finalize it.
+void FinishNativeCapture(bool isSubmitted) noexcept
 {
-    GetCapture().HostedGeneration = 0;
-    GetCapture().HostedSequence = 0;
-    if (isFrameOpen == true)
-    {
-        ++GetCapture().FrameSequence;
-    }
-    if (GetCapture().Record.Report.State == GraphicsCaptureState::Capturing)
-    {
-        if (isFrameOpen == true)
-        {
-            GetCapture().Record.Report.CapturedFrame = GetCapture().FrameSequence;
-            return;
-        }
-        // A skipped acquisition must not consume the request: discard the empty capture.
-        AbandonNativeCapture();
-        GetCapture().Record.Report.State = GraphicsCaptureState::Armed;
-        GetCapture().Record.Report.IsArtifactPreserved = false;
-        GetCapture().Record.Report.Artifact = {};
-    }
-    if (GetCapture().Record.Report.State == GraphicsCaptureState::Armed && isFrameOpen == false)
-    {
-        ++GetCapture().Record.Report.SkippedFrames;
-    }
-}
-void RecordHostedSubmission(const HostedFrameIdentity& frame) noexcept
-{
-    GetCapture().HostedGeneration = frame.Generation;
-    GetCapture().HostedSequence = frame.Sequence;
-}
-void EndGraphicsCaptureFrame(bool isSubmitted) noexcept
-{
-    if (GetCapture().Record.Report.State != GraphicsCaptureState::Capturing)
-    {
-        return;
-    }
-    GetCapture().Record.Report.HostedGeneration = GetCapture().HostedGeneration;
-    GetCapture().Record.Report.HostedSequence = GetCapture().HostedSequence;
     if (GetCapture().AdapterOrNull == nullptr)
     {
         Terminate(GraphicsCaptureState::Failed, GraphicsCaptureError::SessionEnded);
@@ -723,6 +681,85 @@ void EndGraphicsCaptureFrame(bool isSubmitted) noexcept
                                                         : GraphicsCaptureError::NativeCaptureFailed);
     }
 }
+} // namespace
+void BeginGraphicsCaptureFrame(bool isTargetEmpty, bool isTargetOffscreen) noexcept
+{
+    // An external-frame request waits for the frame its caller brackets.
+    if (GetCapture().Record.Report.State != GraphicsCaptureState::Armed || GetCapture().Record.IsExternalFrame == true)
+    {
+        return;
+    }
+    if (GetCapture().Record.Deadline.IsExpired(time::Now()) == true)
+    {
+        Terminate(GraphicsCaptureState::Failed, GraphicsCaptureError::DeadlineExceeded);
+        return;
+    }
+    if (isTargetEmpty == true)
+    {
+        return;
+    }
+    if (GetCapture().AdapterOrNull == nullptr)
+    {
+        Terminate(GraphicsCaptureState::Failed, GraphicsCaptureError::SessionEnded);
+        return;
+    }
+    const GraphicsCaptureAdapterState state = GetCapture().AdapterOrNull->QueryState();
+    if (isTargetOffscreen == true && state.CanCaptureOffscreen == false &&
+        GetAdapterAvailability(state) == GraphicsCaptureError::None)
+    {
+        CopyText("this tool cannot capture offscreen-only frames", GetCapture().Record.Report.Diagnostic);
+        Terminate(GraphicsCaptureState::Failed, GraphicsCaptureError::InvalidTarget);
+        return;
+    }
+    StartNativeCapture();
+}
+void FinishGraphicsCaptureBegin(bool isFrameOpen) noexcept
+{
+    GetCapture().HostedGeneration = 0;
+    GetCapture().HostedSequence = 0;
+    if (isFrameOpen == true)
+    {
+        ++GetCapture().FrameSequence;
+    }
+    // Device frames neither start, skip nor end an external-frame request.
+    if (GetCapture().Record.IsExternalFrame == true)
+    {
+        return;
+    }
+    if (GetCapture().Record.Report.State == GraphicsCaptureState::Capturing)
+    {
+        if (isFrameOpen == true)
+        {
+            GetCapture().Record.Report.CapturedFrame = GetCapture().FrameSequence;
+            return;
+        }
+        // A skipped acquisition must not consume the request: discard the empty capture.
+        AbandonNativeCapture();
+        GetCapture().Record.Report.State = GraphicsCaptureState::Armed;
+        GetCapture().Record.Report.IsArtifactPreserved = false;
+        GetCapture().Record.Report.Artifact = {};
+    }
+    if (GetCapture().Record.Report.State == GraphicsCaptureState::Armed && isFrameOpen == false)
+    {
+        ++GetCapture().Record.Report.SkippedFrames;
+    }
+}
+void RecordHostedSubmission(const HostedFrameIdentity& frame) noexcept
+{
+    GetCapture().HostedGeneration = frame.Generation;
+    GetCapture().HostedSequence = frame.Sequence;
+}
+void EndGraphicsCaptureFrame(bool isSubmitted) noexcept
+{
+    if (GetCapture().Record.Report.State != GraphicsCaptureState::Capturing ||
+        GetCapture().Record.IsExternalFrame == true)
+    {
+        return;
+    }
+    GetCapture().Record.Report.HostedGeneration = GetCapture().HostedGeneration;
+    GetCapture().Record.Report.HostedSequence = GetCapture().HostedSequence;
+    FinishNativeCapture(isSubmitted);
+}
 void EndGraphicsCaptureSession(GraphicsCaptureError reason) noexcept
 {
     // A verified artifact no longer depends on native objects; its manifest is still
@@ -737,6 +774,8 @@ void EndGraphicsCaptureSession(GraphicsCaptureError reason) noexcept
     }
     GetCapture().AdapterOrNull = nullptr;
     GetCapture().FrameSequence = 0;
+    GetCapture().ExternalFrameSequence = 0;
+    GetCapture().IsExternalFrameOpen = false;
 }
 } // namespace internal
 
@@ -770,16 +809,20 @@ GraphicsCaptureError GetGraphicsCaptureCapabilities(DeviceHandle device,
     return GraphicsCaptureError::None;
 }
 
-GraphicsCaptureError RequestGraphicsCapture(DeviceHandle device,
-                                            const GraphicsCaptureRequest& request,
-                                            GraphicsCaptureIdentity& outIdentity) noexcept
+namespace
+{
+/// Admit a request for the device's next frame, or for the next external frame its caller brackets.
+[[nodiscard]] GraphicsCaptureError AdmitRequest(DeviceHandle device,
+                                                const GraphicsCaptureRequest& request,
+                                                bool isExternalFrame,
+                                                GraphicsCaptureIdentity& outIdentity) noexcept
 {
     const GraphicsCaptureError admission = ValidateDevice(device);
     if (admission != GraphicsCaptureError::None)
     {
         return admission;
     }
-    if (internal::FrameOpen() == true)
+    if (internal::FrameOpen() == true || GetCapture().IsExternalFrameOpen == true)
     {
         return GraphicsCaptureError::InvalidState;
     }
@@ -836,12 +879,81 @@ GraphicsCaptureError RequestGraphicsCapture(DeviceHandle device,
     GetCapture().Record.Report.Target.SurfaceGeneration = request.Target.SurfaceGeneration;
     CopyTargetText(request.Target.Name, GetCapture().Record.Report.Target.Name);
     CopyTargetText(request.Target.World, GetCapture().Record.Report.Target.World);
-    GetCapture().Record.Report.RequestedFrame = GetCapture().FrameSequence;
-    CopyText(GetCapture().AdapterOrNull->QueryState().CaptureScope, GetCapture().Record.NativeScope);
+    GetCapture().Record.IsExternalFrame = isExternalFrame;
+    GetCapture().Record.Report.RequestedFrame =
+        isExternalFrame == true ? GetCapture().ExternalFrameSequence : GetCapture().FrameSequence;
+    CopyText(isExternalFrame == true ? std::string_view(EXTERNAL_FRAME_SCOPE)
+                                     : std::string_view(GetCapture().AdapterOrNull->QueryState().CaptureScope),
+             GetCapture().Record.NativeScope);
     GetCapture().Record.SelectedBackend = backend::Kind();
     GetCapture().Record.Gpu = backend::TimingAdapter();
     GetCapture().Record.Gpu.Name[sizeof(GetCapture().Record.Gpu.Name) - 1] = '\0';
     outIdentity = identity;
+    return GraphicsCaptureError::None;
+}
+} // namespace
+
+GraphicsCaptureError RequestGraphicsCapture(DeviceHandle device,
+                                            const GraphicsCaptureRequest& request,
+                                            GraphicsCaptureIdentity& outIdentity) noexcept
+{
+    return AdmitRequest(device, request, false, outIdentity);
+}
+
+GraphicsCaptureError RequestExternalFrameCapture(DeviceHandle device,
+                                                 const GraphicsCaptureRequest& request,
+                                                 GraphicsCaptureIdentity& outIdentity) noexcept
+{
+    return AdmitRequest(device, request, true, outIdentity);
+}
+
+GraphicsCaptureError BeginExternalCaptureFrame(DeviceHandle device) noexcept
+{
+    const GraphicsCaptureError admission = ValidateDevice(device);
+    if (admission != GraphicsCaptureError::None)
+    {
+        return admission;
+    }
+    if (internal::FrameOpen() == true || GetCapture().IsExternalFrameOpen == true)
+    {
+        return GraphicsCaptureError::InvalidState;
+    }
+    GetCapture().IsExternalFrameOpen = true;
+    ++GetCapture().ExternalFrameSequence;
+    if (GetCapture().Record.Report.State != GraphicsCaptureState::Armed || GetCapture().Record.IsExternalFrame == false)
+    {
+        return GraphicsCaptureError::None;
+    }
+    if (GetCapture().Record.Deadline.IsExpired(time::Now()) == true)
+    {
+        Terminate(GraphicsCaptureState::Failed, GraphicsCaptureError::DeadlineExceeded);
+        return GraphicsCaptureError::None;
+    }
+    internal::StartNativeCapture();
+    if (GetCapture().Record.Report.State == GraphicsCaptureState::Capturing)
+    {
+        GetCapture().Record.Report.CapturedFrame = GetCapture().ExternalFrameSequence;
+    }
+    return GraphicsCaptureError::None;
+}
+
+GraphicsCaptureError EndExternalCaptureFrame(DeviceHandle device, bool isSubmitted) noexcept
+{
+    const GraphicsCaptureError admission = ValidateDevice(device);
+    if (admission != GraphicsCaptureError::None)
+    {
+        return admission;
+    }
+    if (GetCapture().IsExternalFrameOpen == false || internal::FrameOpen() == true)
+    {
+        return GraphicsCaptureError::InvalidState;
+    }
+    GetCapture().IsExternalFrameOpen = false;
+    if (GetCapture().Record.Report.State == GraphicsCaptureState::Capturing &&
+        GetCapture().Record.IsExternalFrame == true)
+    {
+        internal::FinishNativeCapture(isSubmitted);
+    }
     return GraphicsCaptureError::None;
 }
 

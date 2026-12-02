@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "Eyeball Comparison",
+  "provider": "cmake",
+  "source_dir": ".",
+  "preset": "linux-clang-development",
+  "target": "eyeball_comparison",
+  "run": {
+    "cwd": ".",
+    "args": []
+  }
+}

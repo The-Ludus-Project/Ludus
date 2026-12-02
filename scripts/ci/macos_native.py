@@ -132,6 +132,18 @@ out/host-tools/bin/clang-tidy -p out/build/macos-clang-debug --warnings-as-error
           run=r"""out/host-tools/venv/bin/cmake --install out/build/macos-clang-development
 out/host-tools/venv/bin/python scripts/python/engine.py bundle-sdk-dependencies macos-clang-development --prefix "$PWD/out/install/macos-clang-development"
 """),
+    Check('traversal-sdk', 'Verify installed first-person traversal and the native fixture window', needs=('sdk-install',),
+          run=r"""out/host-tools/venv/bin/cmake -S tests/sdk_consumer/traversal -B out/sdk-traversal -G Ninja \
+  -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" -DCMAKE_OBJCXX_COMPILER="$PWD/out/host-tools/bin/clang++" \
+  -DCMAKE_MAKE_PROGRAM="$PWD/out/host-tools/venv/bin/ninja" \
+  -DCMAKE_OSX_SYSROOT="$PWD/out/host-tools/macos-sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+  -DCMAKE_CXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem \"$PWD/out/host-tools/libcxx-include\" -Wall -Wextra -Werror" \
+  -DCMAKE_OBJCXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem \"$PWD/out/host-tools/libcxx-include\"" \
+  -DCMAKE_PREFIX_PATH="$PWD/out/install/macos-clang-development;$PWD/out/conan/macos-clang-development" \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo
+out/host-tools/venv/bin/cmake --build out/sdk-traversal
+out/host-tools/venv/bin/ctest --test-dir out/sdk-traversal --output-on-failure --no-tests=error
+"""),
     Check('memory-capture-sdk', 'Validate installed memory captures and checkpoint reports', needs=('sdk-install',),
           run=r"""out/host-tools/venv/bin/cmake -S tests/sdk_consumer/memory_activity -B out/sdk-memory-capture -G Ninja \
   -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" \

@@ -29,7 +29,7 @@
 #include "internal/viewport_statistics.h"
 #include "internal/world_surface_bake.h"
 
-#include <walking_controller.h>
+#include <ludus/gameplay/traversal/walking_controller.h>
 
 #include <QByteArray>
 #include <QElapsedTimer>
@@ -219,6 +219,21 @@ public:
     void BeginGpuCapture() noexcept;
     void EndGpuCapture() noexcept;
     [[nodiscard]] bool HasActiveGpuCapture() const noexcept;
+    /// @brief Mark that a game plays in this preview's viewport, from Play's start until it ends.
+    ///
+    /// No frame of the edit view is seen meanwhile, so the project graph that draws it prepares no new scene (see
+    /// IsPausedForPlay). Work already submitted still completes.
+    void SetHostingPlay(bool isHosting) noexcept;
+    /// @brief Mark that the author's game plays in its own window, from its launch until it exits.
+    ///
+    /// The viewport shows the World as edited meanwhile, but prepares no new graph scene for it (see IsPausedForPlay).
+    void SetPlayingElsewhere(bool isPlayingElsewhere) noexcept;
+    /// @brief Whether a game plays in this viewport or in its own window.
+    ///
+    /// The project graph that draws this view then prepares no new scene: a large World's ray scene takes seconds of
+    /// GUI-thread time, which would stall the Play the author waits for and the replies the game waits for. The view
+    /// prepares its current inputs once the game ends.
+    [[nodiscard]] bool IsPausedForPlay() const noexcept;
     [[nodiscard]] bool HasOpenViewportSubmission() const noexcept;
     /// Lowest admitted mouse rotation multiplier, relative to the default angular speed.
     static constexpr foundation::float32 MINIMUM_LOOK_SENSITIVITY = 0.1F;
@@ -441,6 +456,23 @@ public:
         return mDeviceSerial;
     }
     [[nodiscard]] graphics::rhi::RasterStatus PinDevice(graphics::rhi::NativeDeviceLease& outLease) noexcept;
+    /// @brief Record whether a Qt Quick compositor renders on this preview's device.
+    ///
+    /// The shared-device viewport sets it once Qt adopted the device and clears it before Qt's
+    /// scene graph goes away. Only then can the editor compositor be captured (G4).
+    void SetCompositorAttached(bool isAttached) noexcept;
+    /// True while a Qt Quick compositor renders on this preview's device.
+    [[nodiscard]] bool IsCompositorAttached() const noexcept;
+    /// @brief Open one compositor frame for an external-frame capture (rhi::BeginExternalCaptureFrame).
+    ///
+    /// Call from Qt's beforeFrameBegin, on the GUI thread. Does nothing without an owned device
+    /// or an attached compositor; a refused frame is not counted.
+    void BeginCompositorFrame() noexcept;
+    /// @brief Close the compositor frame opened by BeginCompositorFrame(), from Qt's afterFrameEnd.
+    /// @param isSubmitted False when Qt abandoned the frame.
+    void EndCompositorFrame(bool isSubmitted) noexcept;
+    /// Ask the compositor to draw a frame soon, so an armed compositor capture sees one.
+    void RequestCompositorFrame();
     [[nodiscard]] LUDUS_INLINE bool HasPendingFrame() const noexcept override
     {
         return mHasPendingFrame;
@@ -466,6 +498,8 @@ Q_SIGNALS:
     void DeviceRequested();
     /// Emitted before the owned device is destroyed; borrowers must release device resources.
     void DeviceStopping();
+    /// A compositor capture waits for a Qt Quick frame; the shared-device viewport schedules one.
+    void CompositorFrameRequested();
     /// A browser device failed before it reached Ready; the device is stopped, the start stays pending
     /// and no error is shown. The receiver must admit another API or call ReportBrowserUnavailable.
     void BrowserApiFailed(ludus::editor::BrowserViewportApi api, const QString& reason);
@@ -497,6 +531,8 @@ Q_SIGNALS:
     void ShadersRejected(foundation::uint64 revision, const QString& reason);
 
 private:
+    bool mIsCompositorAttached = false;
+    bool mIsCompositorFrameOpen = false;
     [[nodiscard]] PreviewViewOptions makeViewOptions(foundation::uint32 width,
                                                      foundation::uint32 height) const noexcept;
     /// Shared body of DescribeGraphView and DescribeConventionalView; failure preserves outView.
@@ -510,7 +546,7 @@ private:
     void invalidateView();
     EditorCameraController mCameraController;
     EditorCameraController mFirstPersonCamera;
-    first_person::WalkingController mFirstPersonCollision;
+    gameplay::traversal::WalkingController mFirstPersonCollision;
     bool mIsExploringFirstPerson = false;
     foundation::float32 mLookSensitivity = 1;
     foundation::float32 mFlySpeed = 1;
@@ -592,6 +628,8 @@ private:
     bool mIsValidationFrameNeeded = false;
     bool mIsRasterSubmissionOpen = false;
     foundation::usize mActiveGpuCaptures = 0;
+    bool mIsHostingPlay = false;
+    bool mIsPlayingElsewhere = false;
     bool mHasViewport = false;
     bool mHasPreparedView = false;
     bool mIsAwaitingProducer = false;
