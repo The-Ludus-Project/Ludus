@@ -48,6 +48,17 @@ enum class MotionType : uint8
     Dynamic,   ///< Finite positive mass and inertia; integrates gravity, forces and impulses.
 };
 
+/// @brief How a body's motion is checked for collision between ticks.
+///
+/// Discrete collision is the default. Only dynamic bodies may opt in, only against static colliders; the other
+/// requests are refused with Status::Unsupported when the body is created.
+enum class ContinuousMode : uint8
+{
+    Discrete,      ///< Contacts are found at tick boundaries only; a fast body can pass through a thin wall.
+    AgainstStatic, ///< Sweep the body's substep motion, linear and angular, against static colliders.
+    AgainstMoving, ///< Also sweep against kinematic and dynamic colliders: not supported, refused at creation.
+};
+
 /// @brief Where a dynamic body's mass properties come from.
 enum class MassSource : uint8
 {
@@ -99,6 +110,9 @@ struct BodyDescription final
     MassProperties ExplicitMass{}; ///< Body-frame mass properties for MassSource::Explicit.
     float64 GravityScale = 1.0;    ///< Multiplier of the world's gravity for a dynamic body.
     uint64 Binding = 0;            ///< Opaque game value copied into exported state, for example an entity.
+    /// Continuous collision. ContinuousMode::AgainstStatic needs a dynamic body without triangle-mesh colliders
+    /// and a free RigidWorldSettings::MaxContinuousBodies slot; the other cases are Status::Unsupported.
+    ContinuousMode Continuous = ContinuousMode::Discrete;
 };
 
 /// @brief Plain-value state of one body after the last completed tick.

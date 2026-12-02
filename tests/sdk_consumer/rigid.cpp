@@ -7,6 +7,7 @@
 #include <ludus/physics/rigid/body.h>
 #include <ludus/physics/rigid/commands.h>
 #include <ludus/physics/rigid/contacts.h>
+#include <ludus/physics/rigid/continuous.h>
 #include <ludus/physics/rigid/rigid_world.h>
 #include <ludus/physics/rigid/solver.h>
 #include <ludus/physics/rigid/status.h>
@@ -103,10 +104,78 @@ bool ExerciseInstalledContacts() noexcept
            diagnostics.PersistedPointCount == collision::MAX_CONTACT_PATCH_POINTS && diagnostics.NewPointCount == 0 &&
            world.GetSolverDiagnostics().IslandCount == 1;
 }
+
+/// Sweep a fast ball against a thin static wall headlessly: discrete collision would carry it through in one tick;
+/// the continuous sweep stops it before the wall and exports the hit.
+bool ExerciseInstalledContinuous() noexcept
+{
+    using namespace ludus::physics;
+    using ludus::foundation::BorrowedView;
+    constexpr ludus::foundation::uint32 CAPACITY = 4;
+    constexpr ludus::foundation::float64 BALL_RADIUS = 0.1;
+    constexpr ludus::foundation::float64 WALL_HALF_THICKNESS = 0.01;
+    constexpr ludus::foundation::float64 WALL_X = 1.0;
+    collision::GeometryStore store;
+    collision::ShapeHandle ball;
+    collision::ShapeHandle wall;
+    if (store.TryInitialize({ .MaxShapes = CAPACITY }) != collision::Status::Success ||
+        store.TryAddPrimitive(collision::MakeSphereShape(BALL_RADIUS), ball) != collision::Status::Success ||
+        store.TryAddPrimitive(collision::MakeBoxShape({WALL_HALF_THICKNESS, 2.0, 2.0}), wall) !=
+            collision::Status::Success)
+    {
+        return false;
+    }
+    rigid::RigidWorld world;
+    if (world.TryInitialize(store,
+                            {
+                                .MaxBodies = CAPACITY,
+                                .MaxColliders = CAPACITY,
+                                .MaxPendingCommands = CAPACITY,
+                                .GravityWorld = {},
+                                .MaxContinuousBodies = 1,
+                            }) != rigid::Status::Success)
+    {
+        return false;
+    }
+    const rigid::BodyColliderDescription wallCollider{ .Shape = wall };
+    const rigid::BodyColliderDescription ballCollider{ .Shape = ball };
+    rigid::BodyHandle wallBody;
+    rigid::BodyHandle ballBody;
+    if (world.TryCreateBody(
+            {
+                .Motion = rigid::MotionType::Static,
+                .Pose = { .PositionWorld = {WALL_X, 0.0, 0.0} },
+                .Colliders = BorrowedView<const rigid::BodyColliderDescription>(&wallCollider, 1),
+            },
+            wallBody) != rigid::Status::Success ||
+        world.TryCreateBody(
+            {
+                .LinearVelocityWorld = {80.0, 0.0, 0.0},
+                .Colliders = BorrowedView<const rigid::BodyColliderDescription>(&ballCollider, 1),
+                .Continuous = rigid::ContinuousMode::AgainstStatic,
+            },
+            ballBody) != rigid::Status::Success ||
+        world.Step().Result != rigid::Status::Success)
+    {
+        return false;
+    }
+    rigid::SweepState sweep;
+    rigid::SweepExportResult exported;
+    rigid::BodyState state;
+    if (world.TryExportSweeps(BorrowedView<rigid::SweepState>(&sweep, 1), exported) != rigid::Status::Success ||
+        world.TryGetBodyState(ballBody, state) != rigid::Status::Success)
+    {
+        return false;
+    }
+    return exported.IsComplete == true && exported.SweepCount == 1 && sweep.Body == ballBody &&
+           sweep.Outcome == rigid::SweepOutcome::Hit && sweep.TickFraction < 1.0 &&
+           state.Pose.PositionWorld.X < WALL_X - WALL_HALF_THICKNESS - BALL_RADIUS &&
+           world.GetContinuousDiagnostics().HitCount == 1;
+}
 } // namespace
 
-/// Step a rigid world headlessly: a falling sphere and an impulse, exported as plain values every tick, then a
-/// resting cube's contacts.
+/// Step a rigid world headlessly: a falling sphere and an impulse, exported as plain values every tick, a resting
+/// cube's contacts, and a continuous sweep against a thin wall.
 bool ExerciseInstalledRigid() noexcept
 {
     using namespace ludus::physics;
@@ -164,5 +233,5 @@ bool ExerciseInstalledRigid() noexcept
     // One second of free fall from 10 m, with a sideways push.
     return state.Body == body && state.Pose.PositionWorld.Y < 5.2 && state.Pose.PositionWorld.Y > 5.0 &&
            state.LinearVelocityWorld.X > 0.0 && world.GetNextTick() == TICK_COUNT &&
-           ExerciseInstalledContacts() == true;
+           ExerciseInstalledContacts() == true && ExerciseInstalledContinuous() == true;
 }

@@ -31,6 +31,7 @@ struct CodeFormatterTool final
     /// Deadline in milliseconds for the whole request; must be positive. On
     /// expiry the process is stopped and the source is retained.
     foundation::int32 TimeoutMilliseconds = DEFAULT_FORMAT_TIMEOUT_MILLISECONDS;
+    bool IsWholeText = false;
 };
 
 /// Replacement positions refer to the captured UTF-8 source, in ascending order.
@@ -83,6 +84,8 @@ private:
     void readOutput();
     void processFinished(foundation::int32 exitCode, bool hasCrashed);
     void decodeSlice();
+    void decodeWholeText();
+    void publish();
     void finish(bool isSuccessful, const QString& message);
     CodeDocumentController& mDocument;
     CodeFormatterTool mTool;
@@ -107,4 +110,6 @@ private:
 [[nodiscard]] CodeFormatterTool MakeShaderFormatter(const QString& program, const QString& sourcePath);
 /// Finds the configured host tool without installation or other side effects.
 [[nodiscard]] QString FindShaderFormatter();
+/// Pinned StyLua profile, with style discovery starting at the source path.
+[[nodiscard]] CodeFormatterTool MakeLuauFormatter(const QString& program, const QString& sourcePath);
 } // namespace ludus::editor

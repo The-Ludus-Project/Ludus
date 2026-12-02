@@ -19,6 +19,7 @@ import init_editor
 import init_failure
 import init_options
 import init_progress
+import init_script_editor
 import init_ui
 import init_window
 
@@ -199,7 +200,9 @@ class PlanTests(unittest.TestCase):
             stack.enter_context(patch.object(engine, "conan_cache_lock", return_value=contextlib.nullcontext()))
             stack.enter_context(patch.object(engine, "host_supports_apt_install", return_value=True))
             stack.enter_context(patch.object(engine, "capture_command_quiet", return_value=(0, "install ok installed")))
-            stack.enter_context(patch.object(engine, "load_tool_versions", return_value={"minimum": {"python": "3.10"}}))
+            tool_versions = {"minimum": {"python": "3.10"}, "script_editor": {}}
+            stack.enter_context(patch.object(engine, "load_tool_versions", return_value=tool_versions))
+            setup_script_editor = stack.enter_context(patch.object(init_script_editor, "setup_script_editor"))
             stack.enter_context(patch.object(engine, "command_doctor", return_value=0))
             stack.enter_context(patch.object(engine.platform, "system", return_value="Linux"))
             stack.enter_context(patch.object(init_editor.platform, "system", return_value="Linux"))
@@ -214,10 +217,11 @@ class PlanTests(unittest.TestCase):
             os.environ.pop("CI", None)
             output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             self.assertEqual(engine.command_init(args), 0)
+            self.assertEqual(setup_script_editor.call_count, int(args.with_scripting))
         return [line for line in output.getvalue().splitlines() if line.startswith("LUDUS_PROGRESS ")]
 
     def test_runner_announces_every_planned_step_in_order(self):
-        for options in ((), ("--no-system-install", "--preset-only"), ("--with-editor",),
+        for options in ((), ("--no-system-install", "--preset-only"), ("--with-editor",), ("--with-scripting",),
                         ("--with-editor", "--no-editor-preview", "--no-engine-refresh", "--run-tests"),
                         ("--validate", "--with-rad-debugger", "--with-editor"),
                         ("--validate", "--skip-checks", "--skip-sanitizers", "--skip-sdk")):
@@ -250,7 +254,8 @@ class SelectionTests(unittest.TestCase):
         for action in init._actions:
             if action.dest not in interface:
                 self.assertIn(action.dest, covered, f"{action.dest} is not forwarded by selection_to_argv")
-        for options in ((), ("--persona", "application", "--with-editor", "--no-editor-preview", "--locked"),
+        for options in ((), ("--persona", "application", "--with-editor", "--with-scripting",
+                             "--no-editor-preview", "--locked"),
                         ("--persona", "validation", "--skip-sdk", "--with-rad-debugger", "--no-system-install"),
                         ("--persona", "browser", "--with-web-probes")):
             with self.subTest(options=options):

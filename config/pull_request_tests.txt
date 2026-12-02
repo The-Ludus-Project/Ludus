@@ -116,6 +116,7 @@ ludus_ui_tests
 ludus_weather_format_tests
 ludus_world_agent_replay
 ludus_world_camera_view_tests
+ludus_world_cell_replay
 ludus_world_demo_allocation_tests
 ludus_world_demo_pacing_tests
 ludus_world_demo_tests

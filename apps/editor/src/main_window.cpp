@@ -270,6 +270,9 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
         launchAfterPreview(LaunchAction::Run, {}, false, address);
     });
     connect(Scripts_, &ScriptWorkspace::DocumentChanged, this, &MainWindow::RenderDocumentActions);
+    connect(Scripts_, &ScriptWorkspace::CookDiagnosticsChanged, this, [this]() {
+        mErrorList->ReplaceEntries(ErrorListProducer::ScriptCook, Scripts_->GetCookEntries());
+    });
     connect(Renderer_, &RendererWorkspace::DocumentChanged, this, &MainWindow::RenderDocumentActions);
     connect(Renderer_, &RendererWorkspace::DocumentChanged, this, &MainWindow::renderGraphCommands);
     connect(Renderer_, &RendererWorkspace::DocumentChanged, this, &MainWindow::RenderCapabilities);

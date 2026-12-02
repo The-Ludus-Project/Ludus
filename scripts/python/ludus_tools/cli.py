@@ -654,6 +654,34 @@ def cmd_capture(args) -> int:
     return EXIT_OK
 
 
+def cmd_capture_evidence(args) -> int:
+    from . import capture_evidence as evidence
+
+    if args.capture_action == 'still-export':
+        result = evidence.export_still(args.root, args.bundle, args.output, args.still)
+        if args.sidecar is not None:
+            from .graphics_capture import encode
+            with args.sidecar.open('xb') as stream:
+                stream.write(encode(result))
+    elif args.capture_action == 'still-inspect':
+        result = evidence.inspect_still(args.root, args.still, args.sidecar)
+    elif args.capture_action == 'lookup':
+        result = evidence.lookup(args.index, args.camera, args.exposure)
+    else:
+        left, right = (evidence.Output(evidence.view_path(args.root, bundle, True), args.output)
+                       for bundle in (args.before, args.after))
+        checks = {}
+        if args.reproduce:
+            checks['reproduction'] = evidence.reproduce(left, right, args.sample)
+        if args.note is not None:
+            checks['investigation'] = evidence.check_note(left, right, args.note)
+        result = {**evidence.compare(left, right, args.sample, args.linear_range, args.report), **checks}
+    _emit(args, {'evidence': result})
+    if not args.json:
+        print(_json.dumps(result, indent=2, ensure_ascii=False))
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ludus", description="Ludus host tooling CLI")
     p.add_argument("--version", action="version", version=f"ludus {__version__}")
@@ -676,6 +704,34 @@ def build_parser() -> argparse.ArgumentParser:
     verify_capture = capture_actions.add_parser("verify", help="check identities and locate the native viewer artifact")
     verify_capture.add_argument("bundle")
     verify_capture.set_defaults(func=cmd_capture)
+    still_export = capture_actions.add_parser('still-export', help='write a portable RGB still with capture provenance')
+    still_export.add_argument('root', type=Path)
+    still_export.add_argument('bundle', help='bundle directory relative to the evidence root')
+    still_export.add_argument('output', help='verified output descriptor in the bundle')
+    still_export.add_argument('still', type=Path)
+    still_export.add_argument('--sidecar', type=Path)
+    still_export.set_defaults(func=cmd_capture_evidence)
+    still_inspect = capture_actions.add_parser('still-inspect', help='recover the exact detached bundle from a still')
+    still_inspect.add_argument('root', type=Path)
+    still_inspect.add_argument('still', type=Path)
+    still_inspect.add_argument('--sidecar', type=Path)
+    still_inspect.set_defaults(func=cmd_capture_evidence)
+    lookup_capture = capture_actions.add_parser('lookup', help='find recorded outputs by camera and exposure')
+    lookup_capture.add_argument('index', type=Path)
+    lookup_capture.add_argument('--camera')
+    lookup_capture.add_argument('--exposure', type=float)
+    lookup_capture.set_defaults(func=cmd_capture_evidence)
+    compare_capture = capture_actions.add_parser('compare', help='compare matched outputs in scene-linear units')
+    compare_capture.add_argument('root', type=Path)
+    compare_capture.add_argument('before', help='bundle directory relative to the evidence root')
+    compare_capture.add_argument('after', help='bundle directory relative to the evidence root')
+    compare_capture.add_argument('output', help='verified output descriptor shared by the pair')
+    compare_capture.add_argument('--sample', type=int, nargs=2, metavar=('X', 'Y'), required=True)
+    compare_capture.add_argument('--range', type=float, dest='linear_range', help='± scene-linear range (default: four times the review tolerance)')
+    compare_capture.add_argument('--report', type=Path, help='write a standalone HTML report')
+    compare_capture.add_argument('--reproduce', action='store_true', help='verify the numeric exposure claim')
+    compare_capture.add_argument('--note', type=Path, help='check the producer investigation note')
+    compare_capture.set_defaults(func=cmd_capture_evidence)
     graphs = sub.add_parser("render-graph", help="graph contracts and offline shader packages (no GPU execution)").add_subparsers(dest="graph_action", required=True)
     layout = graphs.add_parser("buffer-layout", help="reflect the storage stride of one Buffer struct")
     layout.add_argument("manifest")

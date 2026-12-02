@@ -1,16 +1,18 @@
 # Physics rigid module
 
-`Ludus::PhysicsRigid` (`modules/physics/rigid/`) holds the first three slices
+`Ludus::PhysicsRigid` (`modules/physics/rigid/`) holds the first four slices
 of physics gate P2 in the [physics systems architecture](physics-systems.md#delivery-gates),
-tracked as P2.1, P2.2 and P2.3. A rigid world owns exactly one
+tracked as P2.1 to P2.4. A rigid world owns exactly one
 [collision world](physics-collision.md#geometry-store-and-collision-world) and
 adds static, kinematic and dynamic bodies to it. Bodies have mass frames, a
 fixed tick with substeps, ordered force, impulse and kinematic-target commands,
 interpolation poses and plain-value state export. Each tick also generates the
 bodies' [contacts](#contacts), matches them to the previous tick's, and
 [solves](#contact-solver) them with a warm-started soft-constraint solver with
-friction and restitution: bodies rest, stack, slide and bounce. Continuous
-collision and sleeping are the later P2 slices.
+friction and restitution: bodies rest, stack, slide and bounce. Opted-in fast
+bodies are [swept](#continuous-collision) against static geometry, including
+their rotation, so they cannot pass through thin walls. Sleeping is a later
+slice.
 
 The module depends on FoundationBase, FoundationContainers, FoundationIdentity,
 FoundationMath and PhysicsCollision. It contains no third-party physics code,
@@ -27,6 +29,7 @@ Public headers:
 | `<ludus/physics/rigid/body.h>` | `BodyHandle`, `MotionType`, `MassSource`, body and collider descriptions, `BodyState` and `BodyMassInfo` |
 | `<ludus/physics/rigid/commands.h>` | `CommandKey`, force, impulse and kinematic-target commands, and `CommandResult` |
 | `<ludus/physics/rigid/contacts.h>` | `ContactTable`, `ContactRetirement`, `ContactDiagnostics`, `ContactPointState` and `ContactExportResult` |
+| `<ludus/physics/rigid/continuous.h>` | `ContinuousRoute`, `SweepOutcome`, `ContinuousSettings`, `SweepState`, `SweepExportResult` and `ContinuousDiagnostics`; `ContinuousMode` is in `body.h` |
 | `<ludus/physics/rigid/solver.h>` | `ContactResponse`, `SurfaceMaterial`, `ContactSolverSettings`, `SolverDiagnostics` and the solver limits |
 | `<ludus/physics/rigid/rigid_world.h>` | `RigidWorldSettings`, `WorldPhase`, `StepResult`, diagnostics and `RigidWorld` |
 
@@ -517,6 +520,91 @@ the rows at a chosen substep and pass, into caller storage. Attaching it changes
 neither tick hashes nor allocations. The per-manifold kernels are separate from
 the serial phase drivers, so a benchmark can run them in another order.
 
+## Continuous collision
+
+Discrete collision is the default: contacts are found at tick boundaries, so a
+body that moves further than its size plus the contact offset in one tick can
+pass through a thin wall. A dynamic body created with
+`BodyDescription::Continuous = ContinuousMode::AgainstStatic` is swept instead:
+
+```cpp
+world.TryInitialize(store, { /* ... */ .MaxContinuousBodies = 8 });
+world.TryCreateBody(
+    {
+        .LinearVelocityWorld = {80.0, 0.0, 0.0},
+        .Colliders = BorrowedView<const rigid::BodyColliderDescription>(&bulletCollider, 1),
+        .Continuous = rigid::ContinuousMode::AgainstStatic,
+    },
+    bullet);
+// After each Step:
+rigid::SweepState sweep;
+rigid::SweepExportResult exported;
+world.TryExportSweeps(BorrowedView<rigid::SweepState>(&sweep, 1), exported);
+// sweep.Outcome, sweep.StopSeconds, sweep.HitCollider, sweep.HitNormalWorld, ...
+```
+
+### Capability matrix
+
+| Moving body | Obstacle | Behavior |
+| --- | --- | --- |
+| Dynamic, `AgainstStatic` | Static convex or triangle-mesh collider | Swept, linear and angular motion |
+| Dynamic, `AgainstStatic` | Kinematic or dynamic collider | Not swept; counted in `SkippedMovingCount`, left to discrete contacts |
+| Dynamic, `AgainstMoving` | Any | `TryCreateBody` returns `Unsupported` |
+| Static or kinematic with a continuous mode | Any | `Unsupported` |
+| Continuous body with a triangle-mesh collider | Any | `Unsupported` |
+| Any body, `Discrete` | Any | Discrete contacts only |
+
+`MaxContinuousBodies` reserves the live continuous bodies;
+creating one more returns `CapacityExceeded`, and destroying one frees its
+slot. Sensors are not solid and are never obstacles.
+
+### Sweeping the integrated motion
+
+After the substeps and restitution, each continuous body is swept along the
+motion the integrator actually produced. Within substep `k` its center of mass
+moved at the constant velocity `v_k` and turned at the constant angular
+velocity `w_k`, so any of its points moved at most `|v_k| + |w_k| R`, where `R`
+is the largest distance from the center of mass to its solid colliders. The
+sweep is conservative advancement (Mirtich, 1996): measure the distance `d` to
+every static obstacle with `CollisionReadView::MeasureSeparation` at the
+current time, then advance while no point can move further than
+`d - TargetSeparationMeters`. Every pass measures every candidate, so the
+earliest contact wins whatever order the obstacles are found in.
+
+| Outcome | When | The body |
+| --- | --- | --- |
+| `Miss` | The sweep reached the end of the tick | Keeps its integrated pose |
+| `Hit` | An obstacle came within the target gap plus a quarter of it | Placed at that time's pose |
+| `BudgetStop` | `PassBudget` passes were spent | Placed at the last time proven clear |
+
+A stopped body keeps its velocities. The gap it stops at (`TargetSeparationMeters`,
+5 mm by default) is inside the contact offset, so the next tick's
+contacts find the obstacle and the solver resolves the impact, with
+restitution if the materials have it. Every outcome is conservative: the body
+never passes the first contact. A query failure, which leaves the sweep unable
+to prove where the body may stop, faults the step with
+`FaultReason::ContinuousQueryFailed`.
+
+An obstacle the body already touches within the target gap at the start of
+the tick (`InitialOverlapCount`) is left to the discrete contacts while it
+stays that close, so a body resting on or sliding along a floor is not frozen
+by its own sweep.
+
+### Sweep export and diagnostics
+
+`TryExportSweeps` writes one `SweepState` per continuous body of the last
+completed tick, in body slot order: the route, the outcome, `StopSeconds` and
+`TickFraction`, the passes spent, the static candidates measured, initial
+overlaps and skipped moving colliders, the reach, the colliders, normal and
+position of a hit, the separation at the stop, and the start and stop poses.
+`GetContinuousDiagnostics` sums the tick's outcomes, passes and measurements.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `MaxContinuousBodies` | 0 | Live continuous bodies, in [0, `MAX_RIGID_WORLD_BODIES`] |
+| `Continuous.PassBudget` | 32 | Passes per body per tick, in [1, `MAX_CONTINUOUS_PASS_BUDGET`] (1024) |
+| `Continuous.TargetSeparationMeters` | 0.005 | Stop gap, in (0, `MAX_CONTINUOUS_TARGET_SEPARATION_METERS`] (0.1 m); keep it below the contact offset |
+
 ## Phases and failures
 
 ```text
@@ -550,7 +638,8 @@ event output arrives with events.
 Every table is reserved at initialization from `RigidWorldSettings`: body slots,
 collider attachments, pending commands, results, two generations of contact
 pairs, patches and points, the candidate scratch, the solver's body, manifold,
-point and island tables, and the material tables. Body creation, command
+point and island tables, the material tables, and each continuous body's substep
+motion, sweep record and candidate scratch. Body creation, command
 admission, `Step` with its contact detection, export and teleport never
 allocate; the allocation tests
 replace the global allocator to fail every initialization allocation in turn and
@@ -667,19 +756,51 @@ The solver suite, `rigid_solver_tests.cpp`, checks:
   slot order; the block's friction rows are on their bound; a short buffer
   reports an incomplete trace.
 
+The continuous suite, `rigid_continuous_tests.cpp`, checks:
+
+- **Thin wall:** a 0.1 m ball at 80 m/s toward a 2 cm wall stops 5 to 6.25 mm
+  before it at the analytic time, while the discrete control passes through;
+  the following ticks never reach the wall's far side.
+- **Repeated impacts:** a ball at 90 m/s between two walls 2 m apart, with
+  restitution 1, stays between them for 120 ticks, stopped and turned back at
+  every wall.
+- **Initial overlap:** a ball sunk 1 cm into a box or mesh floor and sliding at
+  30 m/s is a `Miss` with one initial overlap, not frozen.
+- **Angular contact:** a capsule of half height 1 m spinning 1.2 rad per tick
+  passes a post between two clear endpoint poses. The sweep stops it between
+  the analytic times its axis comes within the hit threshold and within the
+  target gap of the post, and an independent segment distance at the stop pose
+  keeps the target gap. The discrete control turns the full 1.2 rad; a post
+  just beyond the tip is a `Miss`.
+- **Grazing the tip:** the tip passing within half the target gap stops (a hit
+  after 9 passes), three target gaps clear is a `Miss` proven in 16 passes, and
+  a budget of three passes stops conservatively in both.
+- **Search boundary:** with the analytic contact exactly on a substep boundary,
+  and a thousandth of the tick before and after it, the sweep reports the same
+  post within its bracket; a budget of two passes stops before contact instead
+  of missing, and a post beyond the tip clears.
+- **Earliest obstacle:** of two posts, the earlier contact stops the sweep in
+  either creation order, within its analytic bracket.
+- **Budget:** budgets of one and two passes report `BudgetStop` at a fraction
+  short of contact, with the body really there.
+- **Capability matrix and settings:** every unsupported mode, the capacity and
+  its release, a kinematic wall skipped and counted, and settings validation.
+
 The command and world suites cover every applicable failure row, and
 `ludus_physics_rigid_allocation_tests` covers allocation injection and the
 zero-allocation tick, with contact detection, matching, solving, material
-changes, the private trace and export inside it.
+changes, the private trace, a continuous body's sweep and export inside it.
 
 ## Limits of this slice
 
-No joints, sleeping, continuous collision, rolling or spinning friction,
+No joints, sleeping, continuous collision against moving bodies, rolling or spinning friction,
 anisotropic friction, surface velocity, fixed axes, damping, shape replacement
 or momentum-preserving mass changes. The solver is serial. Tall stacks and
 large mass ratios need more substeps or iterations than the defaults (see the
 stress measurements). Contact candidates use poses widened by the contact
-offset, not velocities; fast bodies are continuous collision's job. Static bodies do not wake anything,
+offset, not velocities; fast bodies opt in to continuous collision. A sweep
+stops a body before the obstacle but leaves the rest of the tick's motion
+unused. Static bodies do not wake anything,
 because nothing sleeps yet. The
 first-order splitting of velocity and orientation updates bounds how well the
 direction of angular momentum is kept; the scene above records it.
@@ -710,6 +831,15 @@ direction of angular momentum is kept; the scene above records it.
   not the code or tuning, and adds two friction rows on the Coulomb disk,
   velocity-aligned friction, rigid rows within an allowed penetration and
   push-only restitution.
+- Conservative advancement: Brian Mirtich, *Impulse-based Dynamic Simulation
+  of Rigid Body Systems*, PhD thesis, University of California, Berkeley, 1996,
+  chapter 2. Ludus advances along the integrator's own substep motion with a
+  bound of `|v| + |w| R` and stops at the last time proven clear when the pass
+  budget runs out.
+- Earliest contact across all candidates along the in-between motion: Stéphane
+  Redon, Abderrahmane Kheddar and Sabine Coquillart,
+  [Fast Continuous Collision Detection between Rigid Bodies](https://doi.org/10.1111/1467-8659.t01-1-00587),
+  *Computer Graphics Forum* (Eurographics 2002) 21(3), sections 3-5.
 - The friction basis of a normal: Tom Duff, James Burgess, Per Christensen,
   Christophe Hery, Andrew Kensler, Max Liani and Ryusuke Villemin,
   [Building an Orthonormal Basis, Revisited](https://jcgt.org/published/0006/01/01/),

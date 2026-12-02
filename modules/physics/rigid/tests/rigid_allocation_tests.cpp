@@ -17,6 +17,7 @@
 #include <ludus/physics/rigid/body.h>
 #include <ludus/physics/rigid/commands.h>
 #include <ludus/physics/rigid/contacts.h>
+#include <ludus/physics/rigid/continuous.h>
 #include <ludus/physics/rigid/mass_properties.h>
 #include <ludus/physics/rigid/rigid_world.h>
 #include <ludus/physics/rigid/status.h>
@@ -172,6 +173,7 @@ TEST_CASE("Rigid world initialization fails every allocation without installing 
         .MaxIslands = CAPACITY,
         .MaxSurfaceMaterials = CAPACITY,
         .MaxMaterialPairOverrides = CAPACITY,
+        .MaxContinuousBodies = CAPACITY,
     };
     RigidWorld world;
     int64 failedAllocation = 0;
@@ -189,8 +191,8 @@ TEST_CASE("Rigid world initialization fails every allocation without installing 
         REQUIRE(world.GetCollisionWorld().IsInitialized() == false);
     }
     // Five body and command tables, two generations of three contact tables, the candidate scratch, four solver
-    // tables, two material tables, and the collision world's four.
-    CHECK(failedAllocation >= 18);
+    // tables, two material tables, three continuous tables, and the collision world's four.
+    CHECK(failedAllocation >= 21);
     CHECK(world.GetPhase() == WorldPhase::Idle);
 }
 
@@ -215,6 +217,7 @@ TEST_CASE("Bodies, commands, active ticks and export allocate nothing", "[rigid]
                                     .MaxIslands = CAPACITY,
                                     .MaxSurfaceMaterials = CAPACITY,
                                     .MaxMaterialPairOverrides = CAPACITY,
+                                    .MaxContinuousBodies = CAPACITY,
                                 }) == Status::Success);
     // The private solver trace records into caller storage; attaching it must not allocate either.
     StaticArray<internal::SolverTraceManifold, CONTACT_POINT_CAPACITY> traceManifolds{};
@@ -234,6 +237,7 @@ TEST_CASE("Bodies, commands, active ticks and export allocate nothing", "[rigid]
         BodyColliderDescription{ .Shape = hullShape, .Pose = { .PositionBody = {1.0, 0.0, 0.0} }, .Material = 2 },
     };
     StaticArray<BodyState, CAPACITY> states{};
+    StaticArray<SweepState, CAPACITY> sweeps{};
     StaticArray<ContactPointState, CONTACT_POINT_CAPACITY> contactPoints{};
     usize contactPointTotal = 0;
 
@@ -248,6 +252,24 @@ TEST_CASE("Bodies, commands, active ticks and export allocate nothing", "[rigid]
             .Colliders = BorrowedView<const BodyColliderDescription>(colliders.GetData(), 2),
         },
         dynamic);
+    // A fast continuous box swept against a static box: candidates, separation and the stop run in the region.
+    BodyHandle wall;
+    const Status createdWall = world.TryCreateBody(
+        {
+            .Motion = MotionType::Static,
+            .Pose = { .PositionWorld = {0.0, -20.0, 0.0} },
+            .Colliders = BorrowedView<const BodyColliderDescription>(colliders.GetData(), 1),
+        },
+        wall);
+    BodyHandle bullet;
+    const Status createdBullet = world.TryCreateBody(
+        {
+            .Pose = { .PositionWorld = {0.0, -12.0, 0.0} },
+            .LinearVelocityWorld = {0.0, -300.0, 0.0},
+            .Colliders = BorrowedView<const BodyColliderDescription>(colliders.GetData(), 1),
+            .Continuous = ContinuousMode::AgainstStatic,
+        },
+        bullet);
     BodyHandle kinematic;
     const Status createdKinematic = world.TryCreateBody(
         {
@@ -285,6 +307,10 @@ TEST_CASE("Bodies, commands, active ticks and export allocate nothing", "[rigid]
             world.TryExportContacts(BorrowedView<ContactPointState>(contactPoints.GetData(), CONTACT_POINT_CAPACITY),
                                     contacts);
         contactPointTotal += contacts.PointCount;
+        SweepExportResult swept;
+        const Status sweepStatus = world.TryExportSweeps(BorrowedView<SweepState>(sweeps.GetData(), CAPACITY), swept);
+        isEveryStepSuccessful =
+            isEveryStepSuccessful == true && sweepStatus == Status::Success && swept.IsComplete == true;
         isEveryStepSuccessful =
             isEveryStepSuccessful == true && force == Status::Success && impulse == Status::Success &&
             target == Status::Success && step.Result == Status::Success && exportStatus == Status::Success &&
@@ -295,6 +321,9 @@ TEST_CASE("Bodies, commands, active ticks and export allocate nothing", "[rigid]
     isTrackingAllocations = false;
 
     RigidWorldSolver::SetTrace(world, nullptr);
+    REQUIRE(createdWall == Status::Success);
+    REQUIRE(createdBullet == Status::Success);
+    CHECK(world.GetContinuousDiagnostics().HasSwept == true);
     REQUIRE(createdDynamic == Status::Success);
     REQUIRE(createdKinematic == Status::Success);
     CHECK(material == Status::Success);

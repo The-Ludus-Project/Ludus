@@ -658,7 +658,11 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     # hid which kernel stalled and could never qualify the complete pixel suite.
     # The render-graph frame cases run as their own test: together with the direct renderer
     # cases they reached 181.9 s of the 180 s sanitizer deadline (batch 44615321098, ASan 4/4).
-    set(renderer_pixel_exclusions "~[reference-compute]~[polygon-sampling]~[metropolis]~[steinberg-physical-optics]")
+    # The skin LUSL/Slang parity case draws 13 skin scenes, about 5 s each under ASan on lavapipe. The render-graph
+    # frame cases timed out inside it after 108 s and 119 s of other cases (batches 46429621684 and 46724598024, after
+    # more than 72 s and 61 s in it), so it runs as its own test.
+    set(renderer_pixel_exclusions
+        "~[reference-compute]~[polygon-sampling]~[metropolis]~[steinberg-physical-optics]~[skin-parity]")
     add_test(NAME ludus_renderer_pixels COMMAND ludus_renderer_render_tests
         "${renderer_pixel_exclusions}~[render-graph]" --durations yes)
     add_test(NAME ludus_renderer_graph_pixels COMMAND ludus_renderer_render_tests
@@ -719,7 +723,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         "[metropolis]" --durations yes)
     add_test(NAME ludus_renderer_physical_optics_parity COMMAND ludus_renderer_render_tests
         "[steinberg-physical-optics]" --durations yes)
-    set_tests_properties(ludus_renderer_pixels ludus_renderer_graph_pixels
+    add_test(NAME ludus_renderer_skin_parity COMMAND ludus_renderer_render_tests "[skin-parity]" --durations yes)
+    set_tests_properties(ludus_renderer_pixels ludus_renderer_graph_pixels ludus_renderer_skin_parity
         PROPERTIES LABELS "renderer;gpu" TIMEOUT ${renderer_test_raster_timeout_seconds})
     set_tests_properties(ludus_renderer_physical_optics_parity
         PROPERTIES LABELS "renderer;gpu" TIMEOUT 60)
@@ -728,8 +733,9 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     set_tests_properties(ludus_renderer_metropolis_parity
         PROPERTIES LABELS "renderer;gpu" TIMEOUT ${renderer_test_case_timeout_seconds})
     if(APPLE)
-        set_property(TEST ludus_renderer_pixels ludus_renderer_graph_pixels ludus_renderer_polygon_sampling_parity
-            ludus_renderer_metropolis_parity ludus_renderer_physical_optics_parity APPEND PROPERTY LABELS macos)
+        set_property(TEST ludus_renderer_pixels ludus_renderer_graph_pixels ludus_renderer_skin_parity
+            ludus_renderer_polygon_sampling_parity ludus_renderer_metropolis_parity ludus_renderer_physical_optics_parity
+            APPEND PROPERTY LABELS macos)
     endif()
 endif()
 
