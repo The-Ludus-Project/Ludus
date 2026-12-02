@@ -7,6 +7,12 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/rhi/lifetime.h>
+#if defined(LUDUS_WORLD_TEST_SURFACE_READBACK)
+#    include "internal/readback.h"
+#    include <ludus/foundation/base/pointer.hpp>
+#    include <ludus/platform/base/window.h>
+#    include <ludus/platform/native_window.h>
+#endif
 using namespace ludus::world_demo;
 namespace math = ludus::foundation::math;
 namespace rhi = ludus::graphics::rhi;
@@ -153,7 +159,7 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
     REQUIRE(WaitFor(gpu, [&] { return renderer.Present(gpu.Surface, again); }) == rhi::RasterStatus::Ready);
     REQUIRE(WaitFor(gpu, [&] { return rhi::GetStatus(gpu.Device, again); }) == rhi::RasterStatus::Ready);
 
-    // Read the presented display image: what the surface received, tone-mapped and encoded.
+    // Read the retained viewport image before comparing it with the presentation target.
     ludus::graphics::renderer::ViewportFrame lease;
     ludus::graphics::renderer::ViewportImage image;
     REQUIRE(WaitFor(gpu, [&] { return renderer.Acquire(lease, image); }) == rhi::RasterStatus::Ready);
@@ -184,6 +190,19 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
                 rhi::RasterStatus::Ready);
         REQUIRE(rhi::Release(gpu.Device, ticket) == rhi::RasterStatus::Ready);
     }
+
+#if defined(LUDUS_WORLD_TEST_SURFACE_READBACK)
+    // The headless Vulkan surface is a distinct render target. Its raw bytes should match
+    // the acquired image before presentation; real WSI presentation requires a window.
+    static ludus::foundation::StaticArray<uint8, WIDTH * HEIGHT * BYTES_PER_PIXEL> surfacePixels{};
+    REQUIRE(rhi::backend::ReadHeadlessPixels({surfacePixels.GetData(), surfacePixels.GetSize()}));
+    usize mismatches = 0;
+    for (usize index = 0; index < pixels.GetSize(); ++index)
+    {
+        mismatches += pixels[index] == surfacePixels[index] ? 0 : 1;
+    }
+    CHECK(mismatches == 0);
+#endif
 
     PlanarCameraView planar;
     REQUIRE(TryBuildPlanarCameraView(frame.Camera,
@@ -230,3 +249,63 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
     REQUIRE(renderer.Release(lease) == rhi::RasterStatus::Ready);
     renderer.Reset();
 }
+
+#if defined(LUDUS_WORLD_TEST_SURFACE_READBACK)
+TEST_CASE("World Demo presents its SDR image on a real Wayland swapchain across resize",
+          "[world-demo][renderer][gpu][.wayland]")
+{
+    namespace platform = ludus::platform;
+    namespace renderer = ludus::graphics::renderer;
+    platform::WindowManager windows;
+    REQUIRE(windows.Initialize({}) == true);
+    ludus::foundation::UniquePtr<platform::Window> window;
+    REQUIRE(windows.CreateWindow({ .Name = "World Demo SDR presentation" }, window) == true);
+    const platform::NativeWindowInfo native = window->GetNativeWindowInfo();
+    REQUIRE(native.System == platform::WindowSystem::Wayland);
+
+    Gpu gpu;
+    rhi::DeviceDescription device;
+    device.Required.PortableRaster = true;
+    REQUIRE(rhi::CreateDevice({}, native, device, gpu.Device, gpu.Surface) == rhi::DeviceStatus::Ready);
+    gpu.HasDevice = true;
+    FrameRenderer frameRenderer;
+    REQUIRE(WaitFor(gpu, [&] { return frameRenderer.Prepare(gpu.Device); }) == rhi::RasterStatus::Ready);
+    const RenderFrame frame = ExtractExample();
+
+    const rhi::FrameTarget targets[]{{native.Width, native.Height}, {native.Width / 2, native.Height / 2}};
+    for (const rhi::FrameTarget& target : targets)
+    {
+        REQUIRE(rhi::SetFrameTarget(gpu.Device, gpu.Surface, target) == rhi::DeviceStatus::Ready);
+        REQUIRE(rhi::BeginFrame(gpu.Device, gpu.Surface) == rhi::DeviceStatus::Ready);
+        rhi::FrameInfo acquired;
+        REQUIRE(rhi::GetFrameInfo(gpu.Device, gpu.Surface, acquired) == rhi::DeviceStatus::Ready);
+        CHECK(acquired.Width == target.Width);
+        CHECK(acquired.Height == target.Height);
+        const bool shouldRequireSrgb = std::getenv("LUDUS_TEST_WSI_SRGB") != nullptr;
+        if (shouldRequireSrgb == true)
+        {
+            CHECK(acquired.Encoding == rhi::SurfaceEncoding::Srgb);
+        }
+        UNSCOPED_INFO("Wayland attachment encoding "
+                      << (acquired.Encoding == rhi::SurfaceEncoding::Srgb ? "sRGB" : "UNORM") << ", extent "
+                      << acquired.Width << "x" << acquired.Height);
+        REQUIRE(rhi::EndFrame(gpu.Device) == rhi::DeviceStatus::Ready);
+        REQUIRE(frameRenderer.Update(frame, acquired.Width, acquired.Height) == rhi::RasterStatus::Ready);
+        rhi::SurfaceInfo before;
+        REQUIRE(rhi::GetSurfaceInfo(gpu.Device, gpu.Surface, before) == rhi::DeviceStatus::Ready);
+        rhi::SubmissionToken completion;
+        REQUIRE(WaitFor(gpu, [&] { return frameRenderer.Present(gpu.Surface, completion); }) ==
+                rhi::RasterStatus::Ready);
+        REQUIRE(WaitFor(gpu, [&] { return rhi::GetStatus(gpu.Device, completion); }) == rhi::RasterStatus::Ready);
+        rhi::SurfaceInfo after;
+        REQUIRE(rhi::GetSurfaceInfo(gpu.Device, gpu.Surface, after) == rhi::DeviceStatus::Ready);
+        CHECK(after.PresentedFrames == before.PresentedFrames + 1);
+        renderer::ViewportFrame lease;
+        renderer::ViewportImage image;
+        REQUIRE(frameRenderer.Acquire(lease, image) == rhi::RasterStatus::Ready);
+        CHECK(image.Width == acquired.Width);
+        CHECK(image.Height == acquired.Height);
+        REQUIRE(frameRenderer.Release(lease) == rhi::RasterStatus::Ready);
+    }
+}
+#endif

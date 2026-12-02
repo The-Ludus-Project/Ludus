@@ -1,0 +1,54 @@
+// Thanks to Bram Stolk, "sRGB versus Linear Colour Space",
+// https://stolk.org/blog/srgb-versus-linear-colour-space.html, for explaining how framebuffer
+// encoding replaces a shader transfer. Decode stored SDR codes before that write to avoid encoding twice.
+#include "math.luslh"
+
+extern slang "display_tone_mapping.slang"
+{
+    float32x3 EncodeSrgb(in float32x3 color);
+};
+
+struct Parameters
+{
+    float32 ShouldEncode;
+    float32 ShouldDecode;
+    float32 Reserved0;
+    float32 Reserved1;
+};
+
+ConstantBuffer<Parameters> parameters;
+Texture2D<float32x4> image;
+SamplerState imageSampler;
+
+struct CompositeInput
+{
+    float32x4 PositionUvClip;
+};
+
+struct CompositeVarying
+{
+    float32x4 PositionClip : ClipPosition;
+    float32x2 Uv;
+};
+
+[stage(vertex)]
+CompositeVarying VertexMain(in CompositeInput input)
+{
+    CompositeVarying output = { .PositionClip = float32x4(input.PositionUvClip.xy, 0.0, 1.0), .Uv = input.PositionUvClip.zw };
+    return output;
+}
+
+[stage(fragment)]
+float32x4 FragmentMain(in CompositeVarying input)
+{
+    float32x4 color = image.Sample(imageSampler, input.Uv);
+    if (parameters.ShouldEncode > 0.0)
+    {
+        color = float32x4(EncodeSrgb(saturate(color.rgb)), color.a);
+    }
+    if (parameters.ShouldDecode > 0.0)
+    {
+        color = float32x4(DecodeSrgb(color.r), DecodeSrgb(color.g), DecodeSrgb(color.b), color.a);
+    }
+    return color;
+}

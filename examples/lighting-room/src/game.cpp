@@ -161,6 +161,7 @@ bool PrepareSize(Room& inoutRoom, uint32 width, uint32 height) noexcept
     }
     inoutRoom.Width = width;
     inoutRoom.Height = height;
+    // The ForwardLit graph exports linear RGB without a ToneMap node.
     return WaitForReady(inoutRoom.Compositor.PreparePresentation(inoutRoom.Output, mapping, inoutRoom.Presentation),
                         [&]() { return inoutRoom.Compositor.GetStatus(inoutRoom.Presentation); });
 }

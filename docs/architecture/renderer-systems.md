@@ -598,6 +598,24 @@ creates no resource. Old unlit textured materials are not admitted to HDR target
 flat overlays remain available. Exposure is manual; auto exposure and tone-map curves
 beyond Reinhard and PBR Neutral remain planned.
 
+`PrepareSdrPresentation` copies a display-referred image without applying a tone
+curve. Declare whether the source RGB contains linear values or sRGB codes stored
+in a UNORM texture. With a UNORM destination, the shader encodes linear RGB and
+copies existing sRGB codes directly. With an sRGB destination, the shader passes
+linear RGB to the attachment and decodes existing sRGB codes before the
+attachment writes them. Alpha passes through in both cases. The destination
+encoding comes from the acquired surface for each frame or from the format of
+the explicitly selected offscreen attachment. On Vulkan and Metal,
+`RequestTextureReadback` can inspect the stored RGB codes and alpha of an sRGB
+color attachment directly. That readback does not sample the image.
+
+RasterViewport acquires a tone-mapped RGBA8 UNORM image containing sRGB codes.
+World Demo uses that same image for the final SDR copy in standalone and hosted
+Play. The packaged First Person Player uses the SDR copy for the default graph's
+PBR Neutral ToneMap export. Lighting Room uses the ForwardLit graph's linear
+export with `PreparePresentation`, which retains the established linear
+composition behavior.
+
 The Editor's Solid and Albedo viewport shows a very subtle vertical gradient behind the scene
 (`surface.viewportTop` to `surface.viewport`, `config/design-tokens.json`); Lit keeps the scene's own
 background. It costs no pass, draw or attachment: `RasterViewport::Initialize`'s `hasBackdrop` clears the scene

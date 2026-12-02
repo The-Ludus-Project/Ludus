@@ -117,6 +117,14 @@ if(LUDUS_BUILD_WORLD_DEMO)
         # Draws a real extraction on a headless device and reads the pixels back.
         add_executable(ludus_world_frame_renderer_tests tests/frame_renderer_tests.cpp)
         target_link_libraries(ludus_world_frame_renderer_tests PRIVATE ludus_world_frame_renderer Ludus::FoundationTime Catch2::Catch2WithMain)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            # This app is also built by installed SDK consumers. Resolve the source-tree
+            # RHI target at generation because the engine declares it after World Demo.
+            target_compile_definitions(ludus_world_frame_renderer_tests PRIVATE
+                "$<$<TARGET_EXISTS:ludus_graphics_rhi>:LUDUS_WORLD_TEST_SURFACE_READBACK=1>")
+            target_include_directories(ludus_world_frame_renderer_tests PRIVATE
+                "$<$<TARGET_EXISTS:ludus_graphics_rhi>:${CMAKE_CURRENT_SOURCE_DIR}/../../modules/graphics/rhi/src>")
+        endif()
         if(WIN32)
             ludus_attach_d3d12_agility(ludus_world_frame_renderer_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
                 "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
