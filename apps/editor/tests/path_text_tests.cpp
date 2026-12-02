@@ -210,3 +210,61 @@ TEST_CASE("A focused path row is outlined whole, so the ring never sits on its t
     CHECK(std::none_of(changed.begin(), changed.end(), isInside) == true);
     tree->setStyle(nullptr);
 }
+
+TEST_CASE("A focused row in a tree is outlined from the tree's left edge, over its indent, icon and text",
+          "[editor][path-text]")
+{
+    // The tree highlights every row from edge to edge but hands the delegate only the part after the branch
+    // indent, so a ring drawn from that part starts at the icon and leaves the indent outside it.
+    QWidget host;
+    ApplyWorkspaceStyle(&host);
+    EditorStyle style;
+    style.Refresh();
+    QVBoxLayout* layout = new QVBoxLayout(&host);
+    QTreeWidget* tree = new QTreeWidget(&host);
+    tree->setStyle(&style);
+    tree->setHeaderHidden(true);
+    tree->setItemDelegate(new PathItemDelegate(tree));
+    QLineEdit* other = new QLineEdit(&host);
+    layout->addWidget(tree);
+    layout->addWidget(other);
+    QPixmap icon(ROW_ICON_SIZE, ROW_ICON_SIZE);
+    icon.fill(Qt::white);
+    tree->setIconSize(QSize(ROW_ICON_SIZE, ROW_ICON_SIZE));
+    QTreeWidgetItem* group = new QTreeWidgetItem(tree, QStringList{QStringLiteral("Scripts")});
+    group->setIcon(0, QIcon(icon));
+    QTreeWidgetItem* child = new QTreeWidgetItem(group, QStringList{QStringLiteral("encounter")});
+    child->setIcon(0, QIcon(icon));
+    group->setExpanded(true);
+    tree->setMinimumSize(ROW_TREE_WIDTH, ROW_TREE_HEIGHT);
+    host.show();
+    host.activateWindow();
+    REQUIRE(QTest::qWaitForWindowActive(&host, WINDOW_ACTIVE_TIMEOUT_MILLISECONDS) == true);
+    for (QTreeWidgetItem* item : {group, child})
+    {
+        tree->setCurrentItem(item);
+        other->setFocus();
+        QApplication::processEvents();
+        const QImage withoutRing = tree->viewport()->grab().toImage();
+        tree->setFocus();
+        QApplication::processEvents();
+        REQUIRE(tree->hasFocus() == true);
+        const QImage withRing = tree->viewport()->grab().toImage();
+
+        const QRect row = tree->visualItemRect(item);
+        const int viewportRight = tree->viewport()->rect().right();
+        const QList<int> changed = GetChangedColumns(withoutRing, withRing, row.center().y());
+        REQUIRE(changed.isEmpty() == false);
+        INFO(item->text(0).toStdString() << ": text row " << row.left() << " to " << row.right() << "; ring "
+                                         << changed.first() << " to " << changed.last());
+        // The ring starts at the tree's left edge, left of the row's icon by at least the branch indent...
+        CHECK(changed.first() <= RING_EDGE_SLACK);
+        CHECK(changed.first() < row.left());
+        // ...runs to the right edge...
+        CHECK(changed.last() >= viewportRight - RING_EDGE_SLACK);
+        // ...and changes nothing between its two edges, so it neither covers nor clips a letter.
+        const auto isInside = [&](int x) { return x > RING_EDGE_SLACK && x < viewportRight - RING_EDGE_SLACK; };
+        CHECK(std::none_of(changed.begin(), changed.end(), isInside) == true);
+    }
+    tree->setStyle(nullptr);
+}

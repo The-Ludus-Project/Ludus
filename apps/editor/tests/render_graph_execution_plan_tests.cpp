@@ -276,6 +276,39 @@ TEST_CASE("Plan navigation resolves repeated library instances and restores view
     CHECK(workspace.GetDocument().GetDraft(GetRoot()) == before);
 }
 
+TEST_CASE("Native accessibility activation switches the graph view to the accepted Plan",
+          "[editor][render-graph][execution-plan]")
+{
+    QTemporaryDir project;
+    RendererWorkspace workspace({});
+    const QJsonObject plan = OpenWorkspace(workspace, project);
+    workspace.AcceptResult(MakeResult(workspace, plan));
+    workspace.SetChromeVisible(true);
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    QTabWidget* viewsOrNull = workspace.findChild<QTabWidget*>(QStringLiteral("renderGraphViews"));
+    QPushButton* planModeOrNull = workspace.findChild<QPushButton*>(QStringLiteral("renderGraphModePlan"));
+    QPushButton* canvasModeOrNull = workspace.findChild<QPushButton*>(QStringLiteral("renderGraphModeCanvas"));
+    REQUIRE(viewsOrNull != nullptr);
+    REQUIRE(planModeOrNull != nullptr);
+    REQUIRE(canvasModeOrNull != nullptr);
+    REQUIRE(viewsOrNull->currentWidget() == &canvas);
+
+    QAccessibleInterface* modeOrNull = QAccessible::queryAccessibleInterface(planModeOrNull);
+    REQUIRE(modeOrNull != nullptr);
+    QAccessibleActionInterface* actionsOrNull = modeOrNull->actionInterface();
+    REQUIRE(actionsOrNull != nullptr);
+    const QString toggle = QAccessibleActionInterface::toggleAction();
+    REQUIRE(actionsOrNull->actionNames().contains(toggle) == true);
+    actionsOrNull->doAction(toggle);
+    CHECK(planModeOrNull->isChecked() == true);
+    CHECK(viewsOrNull->currentWidget() == canvas.GetExecutionPlan().GetPage());
+    CHECK(canvas.GetExecutionPlan().GetPage()->isVisible() == true);
+
+    canvasModeOrNull->click();
+    CHECK(viewsOrNull->currentWidget() == &canvas);
+    CHECK(canvasModeOrNull->isChecked() == true);
+}
+
 TEST_CASE("Plan page activation reveals a collapsed node through shared canvas history with Properties hidden",
           "[editor][render-graph][execution-plan]")
 {
@@ -341,7 +374,7 @@ TEST_CASE("plan freshness excludes layout and survives failed jobs with unverifi
     CHECK(overlay.GetNodeAnnotation(QStringLiteral("new_unused")).IsPruned == false);
     CHECK(overlay.GetNodeAnnotation(QStringLiteral("new_unused")).Label.contains(QStringLiteral("stale")) == true);
     CHECK(overlay.GetNodeAnnotation(QStringLiteral("raster")).Orders == QVector<int32>{1});
-    RenderGraphJobResult failed = accepted;
+    RenderGraphJobResult failed = MakeResult(workspace, plan);
     failed.IsSuccessful = false;
     failed.Code = QStringLiteral("InvalidGraph");
     workspace.AcceptResult(failed);

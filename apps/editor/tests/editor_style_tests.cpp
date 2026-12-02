@@ -43,6 +43,7 @@
 #include <QTest>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -626,4 +627,22 @@ TEST_CASE("A ghost combo box draws no body at rest, and a toolbar separator is a
     }
     CHECK(ruleWidth == 1);
     CHECK(ruleHeight == RULE_LENGTH);
+}
+
+TEST_CASE("Item views leave the macOS focus halo off, since the editor rings their frame and current row",
+          "[editor][style]")
+{
+    // QTreeView asks the platform for its own halo around the whole view; the editor's ring would be a second
+    // marker in another colour and corner radius.
+    QWidget root;
+    ApplyWorkspaceStyle(&root);
+    QVBoxLayout* layout = new QVBoxLayout(&root);
+    QTreeWidget* tree = new QTreeWidget(&root);
+    QListWidget* list = new QListWidget(&root);
+    layout->addWidget(tree);
+    layout->addWidget(list);
+    root.show();
+    QApplication::processEvents();
+    CHECK(tree->testAttribute(Qt::WA_MacShowFocusRect) == false);
+    CHECK(list->testAttribute(Qt::WA_MacShowFocusRect) == false);
 }

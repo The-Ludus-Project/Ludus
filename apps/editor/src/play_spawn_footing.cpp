@@ -13,6 +13,7 @@
 
 #include <ludus/foundation/math/geometry.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/gameplay/traversal/walking_controller.h>
 
 namespace ludus::editor
 {
@@ -20,7 +21,7 @@ using namespace foundation;
 
 namespace
 {
-using StartStatus = first_person::WalkingController::StartStatus;
+using StartStatus = gameplay::traversal::WalkingController::StartStatus;
 
 /// Spacing of the candidate grid around a blocked spawn, in metres: finer than the player's 0.48 m wide box.
 constexpr float64 SEARCH_STEP_METRES = 0.25;
@@ -50,7 +51,7 @@ QString FindFloorObject(const RenderScene& scene, math::Vector3d eyeWorld)
 }
 
 /// Whether the player at candidateEyeWorld is clear and lands on a floor close below; outEyeWorld then stands on it.
-bool TryStandAt(first_person::WalkingController& inoutWalk,
+bool TryStandAt(gameplay::traversal::WalkingController& inoutWalk,
                 math::Vector3d candidateEyeWorld,
                 math::Vector3d& outEyeWorld) noexcept
 {
@@ -68,7 +69,7 @@ bool TryStandAt(first_person::WalkingController& inoutWalk,
 /// nearest to the authored eye. Distance includes the drop to the floor, so a place through a thin wall onto lower
 /// ground loses to an equally close one on the spawn's own floor. A ring wider than the best distance cannot hold a
 /// nearer place, which ends the search.
-bool FindClearEye(first_person::WalkingController& inoutWalk,
+bool FindClearEye(gameplay::traversal::WalkingController& inoutWalk,
                   math::Vector3d eyeWorld,
                   math::Vector3d& outEyeWorld,
                   float64& outDistanceMetres) noexcept
@@ -120,7 +121,7 @@ bool FindClearEye(first_person::WalkingController& inoutWalk,
 SpawnFooting CheckSpawnFooting(const RenderScene& scene, math::Vector3d eyeWorld)
 {
     SpawnFooting footing;
-    first_person::WalkingController walk;
+    gameplay::traversal::WalkingController walk;
     footing.Collision = CookWorldWalk(scene, walk);
     if (footing.Collision == StartStatus::NoGeometry)
     {
@@ -153,6 +154,7 @@ SpawnFooting CheckSpawnFooting(const RenderScene& scene, math::Vector3d eyeWorld
         case StartStatus::GeometryTooLarge:
         case StartStatus::GeometryOutOfRange:
         case StartStatus::SpawnOutOfRange:
+        case StartStatus::InvalidDimensions:
             footing.Problem = SpawnFootingProblem::CollisionUnavailable;
             return footing;
     }

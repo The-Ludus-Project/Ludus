@@ -13,6 +13,7 @@
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/gameplay/camera/control.hpp>
+#include <ludus/gameplay/traversal/walking_controller.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
@@ -25,6 +26,7 @@ namespace
 using namespace ludus;
 using namespace foundation;
 using namespace first_person;
+using gameplay::traversal::WalkingController;
 namespace rr = graphics::renderer;
 namespace rhi = graphics::rhi;
 namespace camera = gameplay::camera;
@@ -375,6 +377,8 @@ const char* DescribeCollisionRepair(WalkingController::StartStatus status) noexc
             return "Place the player's eye above the floor and clear of walls, then prepare the World again.";
         case StartStatus::SpawnOutOfRange:
             return "Move the player closer to the World origin and prepare the World again.";
+        case StartStatus::InvalidDimensions:
+            return "Set valid standing and crouched player dimensions and prepare the World again.";
         case StartStatus::Ready:
             return "";
     }

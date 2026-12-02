@@ -1103,15 +1103,19 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         modesLayout->addWidget(mode);
         modeGroup->addButton(mode, index);
     }
-    connect(modeGroup, &QButtonGroup::idClicked, this, [this, modeGroup](int index) {
+    // A native accessibility toggle changes the checked button without emitting clicked.
+    connect(modeGroup, &QButtonGroup::idToggled, this, [this](int32 index, bool isChecked) {
+        if (isChecked == true)
+        {
+            mViews->setCurrentIndex(index);
+        }
+    });
+    // The shared Code workspace replaces the Source toggle with an ordinary action.
+    connect(modeGroup, &QButtonGroup::idClicked, this, [this](int32 index) {
         if (index == SOURCE_VIEW && mShaderCodeArea.isNull() == false)
         {
-            QAbstractButton* current = modeGroup->button(mViews->currentIndex());
-            current->setChecked(true);
             static_cast<void>(ShowSourceView());
-            return;
         }
-        mViews->setCurrentIndex(index);
     });
     connect(mViews, &QTabWidget::currentChanged, modeGroup, [modeGroup](int index) {
         QAbstractButton* buttonOrNull = modeGroup->button(index);
@@ -3651,7 +3655,15 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
     mIsRendering = true;
     mTree->clear();
     QTreeWidgetItem* currentOrNull = nullptr;
-    const QString selectedConfiguration = mConfiguration->currentText();
+    QString selectedConfiguration = mConfiguration->currentText();
+    QStringList previousConfigurations;
+    for (int32 i = 1; i < mConfiguration->count(); ++i)
+    {
+        previousConfigurations.append(mConfiguration->itemText(i));
+    }
+    // Rebuild the list silently: a change signal from the half-built list would tell listeners, such as
+    // the World viewport's Render mode menu, that the graph has no configurations. They hear once below.
+    QSignalBlocker configurationBlocker(mConfiguration);
     mConfiguration->clear();
     mConfiguration->addItem(DEFAULT_CONFIGURATION);
     for (const QString& file : mDocument.GetFiles())
@@ -3734,8 +3746,27 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
         }
         mTree->scrollToItem(currentOrNull);
     }
+    if (mConfiguration->findText(selectedConfiguration) < 0)
+    {
+        // A renamed root configuration (Rename Configuration, its undo/redo or a Source edit) replaces
+        // exactly one name with one new name; keep building it rather than falling back to the default.
+        QStringList added;
+        for (int32 i = 1; i < mConfiguration->count(); ++i)
+        {
+            if (previousConfigurations.contains(mConfiguration->itemText(i)) == false)
+            {
+                added.append(mConfiguration->itemText(i));
+            }
+        }
+        if (added.size() == 1 && mConfiguration->count() - 1 == previousConfigurations.size())
+        {
+            selectedConfiguration = added.first();
+        }
+    }
     const int32 configurationIndex = mConfiguration->findText(selectedConfiguration);
     mConfiguration->setCurrentIndex(configurationIndex >= 0 ? configurationIndex : 0);
+    configurationBlocker.unblock();
+    Q_EMIT DocumentChanged();
     if (currentOrNull != nullptr)
     {
         mTree->setCurrentItem(currentOrNull, 0, QItemSelectionModel::NoUpdate);
@@ -3830,11 +3861,13 @@ void RendererWorkspace::renderInspector()
             mFields->addRow(hint);
         }
         populateGraphSettings(*mFields, *mInspector);
+        populateLightTransport(*mFields, *mInspector);
         FitPropertiesToWidth(*mInspector);
         return;
     }
     populateNodeFields(*mFields, *mInspector);
     populateGraphSettings(*mFields, *mInspector);
+    populateLightTransport(*mFields, *mInspector);
     FitPropertiesToWidth(*mInspector);
     int32 x = 0;
     int32 y = 0;
@@ -5352,6 +5385,12 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         duplicateConfiguration->setObjectName(QStringLiteral("renderGraphDuplicateConfiguration"));
         duplicateConfiguration->setEnabled(CanCreateSubgraph() == true && selectedConfiguration().isEmpty() == false);
         connect(duplicateConfiguration, &QAction::triggered, this, &RendererWorkspace::promptDuplicateConfiguration);
+        QAction* renameConfiguration = configurations->addAction(QStringLiteral("Rename Configuration..."));
+        renameConfiguration->setObjectName(QStringLiteral("renderGraphRenameConfiguration"));
+        renameConfiguration->setToolTip(QStringLiteral("Rename the displayed configuration. Its file's default, "
+                                                       "render modes and Subgraph callers follow."));
+        renameConfiguration->setEnabled(CanCreateSubgraph() == true && selectedConfiguration().isEmpty() == false);
+        connect(renameConfiguration, &QAction::triggered, this, &RendererWorkspace::promptRenameConfiguration);
         QAction* configurationTemplate = configurations->addAction(QStringLiteral("Apply Configuration Template..."));
         configurationTemplate->setObjectName(QStringLiteral("renderGraphApplyConfigurationTemplate"));
         configurationTemplate->setEnabled(CanCreateSubgraph());
@@ -5362,6 +5401,7 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         connect(removeConfiguration, &QAction::triggered, this, [this]() {
             static_cast<void>(RemoveSelectedConfiguration());
         });
+        addLightTransportActions(*configurations);
         if (isConfigurationContext == true)
         {
             // A configuration row in the graph tree duplicates that configuration; the file row keeps the
@@ -5372,6 +5412,12 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
                                                          "graph file."));
             duplicateSelected->setEnabled(CanCreateSubgraph() == true && selectedConfiguration().isEmpty() == false);
             connect(duplicateSelected, &QAction::triggered, this, &RendererWorkspace::promptDuplicateConfiguration);
+            QAction* renameSelected = menu.addAction(QStringLiteral("Rename Configuration..."));
+            renameSelected->setObjectName(QStringLiteral("renderGraphRenameSelectedConfiguration"));
+            renameSelected->setToolTip(QStringLiteral("Rename this configuration. Its file's default, render modes "
+                                                      "and Subgraph callers follow."));
+            renameSelected->setEnabled(CanCreateSubgraph() == true && selectedConfiguration().isEmpty() == false);
+            connect(renameSelected, &QAction::triggered, this, &RendererWorkspace::promptRenameConfiguration);
         }
         else
         {
@@ -6574,8 +6620,10 @@ void RendererWorkspace::ServicePreview()
     const bool hasVisibleConsumer =
         mPreviewSourceOrNull == nullptr || mPreviewSourceOrNull->ShouldRenderPresentation() == true ||
         mPreviewImage->visibleRegion().isEmpty() == false || mTextureViewerOrNull->visibleRegion().isEmpty() == false;
+    // A capture owns the viewport device, or the author's game plays: finish what was submitted, prepare nothing.
     const bool hasActiveCapture =
-        mPreviewSourceOrNull != nullptr && mPreviewSourceOrNull->HasActiveGpuCapture() == true;
+        mPreviewSourceOrNull != nullptr &&
+        (mPreviewSourceOrNull->HasActiveGpuCapture() == true || mPreviewSourceOrNull->IsPausedForPlay() == true);
     const RenderGraphPreviewWork work = hasActiveCapture == true     ? RenderGraphPreviewWork::FinishPending
                                         : hasVisibleConsumer == true ? RenderGraphPreviewWork::Render
                                                                      : RenderGraphPreviewWork::Prepare;

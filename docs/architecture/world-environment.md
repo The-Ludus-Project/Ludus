@@ -720,9 +720,8 @@ under clouds.
   adds no measurable time. A first version that clipped each direction to the
   curved layer and sampled the table per direction added about 8 ms.
 - **Limits.** Partial cover mixes clear sky and cloud in proportion; it does
-  not place the gaps the map draws. The air between the camera and distant
-  ground still scatters full sunlight (aerial perspective is not shadowed by
-  the cloud), so far mountains under an overcast stay blue. Inside the layer the base or top radiance
+  not place the gaps the map draws. The air's own haze is shaded separately
+  ([Haze under clouds](#haze-under-clouds)). Inside the layer the base or top radiance
   stands in for the cloud's own field. Skylight onto the deck, the ground's
   reflection and a sunlit deck's change under the planet's shadow are not
   modelled. The ground half of the environment still comes from the clear
@@ -740,6 +739,62 @@ a thick homogeneous deck and with half weather coverage, every channel must
 match within 1.5 readback codes plus 2%. An empty layer must reproduce the
 clear frame byte for byte. On Apple M5 Metal the largest difference was 0.53
 codes.
+
+### Haze under clouds
+
+The clear air between the camera and distant ground, and the sky's own
+haze, scattered full sunlight under an overcast. Far mountains stayed blue
+and the horizon stayed bright. A weather layer now shades the air's
+in-scattering with the same inputs the environment light uses
+([#2738](https://github.com/The-Ludus-Project/Ludus/issues/2738)).
+
+- **Model.** `IntegrateShadedAtmosphere` is the transport library's air
+  integration with an `AtmosphereCloudShade`: a horizontally homogeneous deck
+  at its mean cover `c`, from `PrepareAtmosphereCloudShade`. At an air step of
+  altitude `a` and solar cosine `μ`, the deck's span above the step is
+  `clamp(top − max(a, base), 0, thickness)`. The step's single- and
+  multiple-scattered sunlight keeps the share
+  `S = 1 − c(1 − e^(−σ · span / μ))`. Below the base the air also scatters the
+  base's two-stream radiance from the upper hemisphere,
+  `σs · c · L_base / 2` (half the sphere of an isotropic source), lit by the
+  Sun through the air down to the layer's middle height. `IntegrateAtmosphere`
+  is the same integration without a shade, so other callers are unchanged.
+- **Where it applies.** The aerial perspective in front of surfaces in the
+  deferred and skin resolves, the sky-view table, and the sky draw's air
+  segment in front of the cloud all use it. The sky's composition
+  `L_air + T_air · L_cloud + T_cloud · (C − L_air)` therefore subtracts air
+  shaded the same way. The model depends only on altitude and the Sun, like
+  the sky-view table's parametrization. The cached table's key holds the
+  shade's inputs: whether a weather layer is drawn, its extinction, base and
+  top, phase asymmetry and coverage threshold, and the Sun's cosine to the
+  layer's up. A coverage change redraws it; wind displacement does not.
+- **Scope.** Only a weather layer, the World's clouds, shades the air. The
+  homogeneous validation slab leaves it clear, so the analytic transport tests
+  of [Controlled cloud layer](#controlled-cloud-layer) keep their clear-air
+  reference. The multiple-scattering table, orbital views and every frame
+  without a weather layer are byte-identical.
+- **Cost.** Each air step adds one exponential, and the sky-view table is
+  redrawn only when the shade's inputs change. The 1080p `cloud_shadow_ground`
+  A/B with shadow, environment and haze together measured +7.1 and +7.4 ms
+  under a host load near 17. Without the haze it measured +6.6 and +6.9 ms
+  under a load near 30, so the haze adds at most about half a millisecond.
+- **Limits.** The shade ignores the map's gaps and the footprint, so there are
+  no light shafts, and air outside a small footprint is shaded as if under the
+  deck. Air above the deck takes no light reflected from its top. The planet's
+  shadow on the deck is the transmittance table's.
+
+The `[cloud-haze]` renderer test places the camera inside a thick deck's height
+range, outside its footprint, looking away from it. It looks at a black metal
+surface 20 km away, which reflects nothing, and at the sky just above it.
+Nearly all the air either view reaches lies below the deck's top, where its
+span is opaque toward the Sun, and above its base. So the haze and the sky
+must be the clear frame times `1 − c`, within 1.5 readback codes plus 3%, at
+two coverages; the largest difference was 0.75 codes. The second coverage
+also proves the table's key redraws it. The validation slab must leave the
+frame byte-identical, and a wind displacement must not change it. Below a
+1 km deck the haze and sky must exceed the shaded share
+`S · clear` by more than the readback rounding: the base's light measured 20
+to 30 codes.
 
 ### Auroral curtains
 

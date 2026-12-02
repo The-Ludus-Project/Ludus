@@ -1,4 +1,4 @@
-#include "walking_controller.h"
+#include <ludus/gameplay/traversal/walking_controller.h>
 
 #include <ludus/foundation/base/core.h>
 
@@ -6,11 +6,13 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/transform.hpp>
+#include <ludus/physics/collision/queries.h>
+#include <ludus/physics/collision/status.h>
 
 // The editor's original walking preview was the first consumer of PhysicsCollision's closest box cast.
 // See the sweep attribution beside CastTriangle in triangle_mesh_box_cast.cpp.
 
-namespace ludus::first_person
+namespace ludus::gameplay::traversal
 {
 using namespace foundation;
 namespace collision = physics::collision;
@@ -21,11 +23,14 @@ namespace
 constexpr usize TRIANGLE_CORNER_COUNT = 3;
 /// The cook source addresses world-space vertices with uint32 indices.
 constexpr usize MAX_COLLISION_VERTICES = 0xFFFFFFFFU;
-constexpr math::Vector3d BODY_HALF_EXTENT_METRES{0.24, 0.875, 0.24};
-constexpr math::Vector3d CENTER_TO_EYE_METRES{0, 0.725, 0};
 constexpr float64 STEP_HEIGHT_METRES = 0.35;
 constexpr float64 GROUND_SNAP_METRES = 0.09;
 constexpr float64 CONTACT_SKIN_METRES = 0.002;
+constexpr float64 MAX_ASSISTED_RISE_METRES = 1.1;
+constexpr float64 MAX_ASSISTED_REACH_METRES = 1.25;
+// Cross above the authored surface so the descent can distinguish a raised obstruction from the lift/traverse.
+constexpr float64 ASSISTED_TRAVERSE_CLEARANCE_METRES = 0.04;
+constexpr float64 ASSISTED_LANDING_TOLERANCE_METRES = 2 * CONTACT_SKIN_METRES;
 // A riser and its tread meet the falling box at one landing time, but their
 // separating axes are scaled by different triangle areas, so the two fractions
 // can differ by rounding.
@@ -34,9 +39,36 @@ constexpr float64 MIN_WALKABLE_NORMAL_Y = 0.7071067811865475;
 constexpr float64 GRAVITY_METRES_PER_SECOND_SQUARED = 9.81;
 constexpr float64 JUMP_SPEED_METRES_PER_SECOND = 4.5;
 constexpr float64 FALL_LIMIT_BELOW_WORLD_METRES = 5;
-constexpr float64 TICK_SECONDS = 1.0 / 120.0;
+constexpr float64 TICKS_PER_SECOND = 120;
+constexpr float64 TICK_SECONDS = 1 / TICKS_PER_SECOND;
 constexpr float64 MAX_ELAPSED_SECONDS = 0.1;
 constexpr uint32 MAX_SLIDE_CONTACTS = 3;
+
+math::Vector3d ComputeHalfExtent(const WalkingBodyDimensions& dimensions) noexcept
+{
+    return {dimensions.HalfWidthMetres, dimensions.HeightMetres * 0.5, dimensions.HalfWidthMetres};
+}
+
+math::Vector3d ComputeCenterToEye(const WalkingBodyDimensions& dimensions) noexcept
+{
+    return {0, dimensions.EyeHeightMetres - dimensions.HeightMetres * 0.5, 0};
+}
+
+bool AreBodyDimensionsValid(const WalkingBodyDimensions& dimensions) noexcept
+{
+    const math::Vector3d halfExtentMetres = ComputeHalfExtent(dimensions);
+    return halfExtentMetres.X > 0 && halfExtentMetres.X <= collision::MAX_QUERY_DISTANCE_METERS &&
+           halfExtentMetres.Y > 0 && halfExtentMetres.Y <= collision::MAX_QUERY_DISTANCE_METERS &&
+           dimensions.EyeHeightMetres > 0 && dimensions.EyeHeightMetres <= dimensions.HeightMetres;
+}
+
+bool AreDimensionsValid(const WalkingDimensions& dimensions) noexcept
+{
+    return AreBodyDimensionsValid(dimensions.Standing) == true && AreBodyDimensionsValid(dimensions.Crouched) == true &&
+           dimensions.Crouched.HeightMetres <= dimensions.Standing.HeightMetres &&
+           dimensions.Crouched.EyeHeightMetres <= dimensions.Standing.EyeHeightMetres &&
+           dimensions.Crouched.HalfWidthMetres <= dimensions.Standing.HalfWidthMetres;
+}
 
 math::Vector3d Widen(math::Vector3 value) noexcept
 {
@@ -110,11 +142,13 @@ WalkingController::StartStatus CookPartition(BorrowedView<const math::Vector3> p
 }
 } // namespace
 
-math::Aabb3 WalkingController::ComputeBodyBounds(math::Vector3d eyeWorld) noexcept
+math::Aabb3 WalkingController::ComputeBodyBounds(math::Vector3d eyeWorld,
+                                                 const WalkingBodyDimensions& dimensions) noexcept
 {
-    const math::Vector3d centerWorld = eyeWorld - CENTER_TO_EYE_METRES;
-    const math::Vector3d minimumWorld = centerWorld - BODY_HALF_EXTENT_METRES;
-    const math::Vector3d maximumWorld = centerWorld + BODY_HALF_EXTENT_METRES;
+    const math::Vector3d centerWorld = eyeWorld - ComputeCenterToEye(dimensions);
+    const math::Vector3d halfExtentMetres = ComputeHalfExtent(dimensions);
+    const math::Vector3d minimumWorld = centerWorld - halfExtentMetres;
+    const math::Vector3d maximumWorld = centerWorld + halfExtentMetres;
     return {{static_cast<float32>(minimumWorld.X),
              static_cast<float32>(minimumWorld.Y),
              static_cast<float32>(minimumWorld.Z)},
@@ -124,10 +158,11 @@ math::Aabb3 WalkingController::ComputeBodyBounds(math::Vector3d eyeWorld) noexce
 }
 
 WalkingController::StartStatus WalkingController::Start(BorrowedView<const StaticColliderInstance> instances,
-                                                        math::Vector3d eyeWorld) noexcept
+                                                        math::Vector3d eyeWorld,
+                                                        const WalkingDimensions& dimensions) noexcept
 {
     WalkingController candidate;
-    const StartStatus cooked = candidate.Cook(instances);
+    const StartStatus cooked = candidate.Cook(instances, dimensions);
     if (cooked != StartStatus::Ready)
     {
         return cooked;
@@ -141,9 +176,15 @@ WalkingController::StartStatus WalkingController::Start(BorrowedView<const Stati
     return StartStatus::Ready;
 }
 
-WalkingController::StartStatus WalkingController::Cook(BorrowedView<const StaticColliderInstance> instances) noexcept
+WalkingController::StartStatus WalkingController::Cook(BorrowedView<const StaticColliderInstance> instances,
+                                                       const WalkingDimensions& dimensions) noexcept
 {
+    if (AreDimensionsValid(dimensions) == false)
+    {
+        return StartStatus::InvalidDimensions;
+    }
     WalkingController candidate;
+    candidate.mDimensions = dimensions;
     const StartStatus built = candidate.build(instances);
     if (built != StartStatus::Ready)
     {
@@ -167,20 +208,27 @@ WalkingController::StartStatus WalkingController::Place(math::Vector3d eyeWorld)
     {
         return StartStatus::SpawnObstructed;
     }
-    const math::Vector3d centerWorld = eyeWorld - CENTER_TO_EYE_METRES;
+    const math::Vector3d centerWorld = eyeWorld - ComputeCenterToEye(mDimensions.Standing);
     if (IsWithinQueryEnvelope(centerWorld) == false)
     {
         return StartStatus::SpawnOutOfRange;
     }
-    if (cast(centerWorld, {}).IsPenetrating == true)
+    if (castBody(centerWorld, {}, ComputeHalfExtent(mDimensions.Standing)).IsPenetrating == true)
     {
         return StartStatus::SpawnObstructed;
     }
     mCenterWorld = centerWorld;
     mSpawnCenterWorld = centerWorld;
     mVerticalSpeed = 0;
-    mPendingSeconds = 0;
+    mPendingTicks = 0;
+    mStance = WalkingStance::Standing;
+    mLastStanceRequest = StanceRequest::None;
+    mPendingStanceRequest = StanceRequest::None;
+    mHasPendingAssistedStep = false;
+    mHasPendingLanding = false;
+    mWasAssistedStepHeld = false;
     mShouldJump = false;
+    mIsPlaced = true;
     mIsGrounded = cast(mCenterWorld, {0, -GROUND_SNAP_METRES, 0}).IsWalkable;
     return StartStatus::Ready;
 }
@@ -188,8 +236,9 @@ WalkingController::StartStatus WalkingController::Place(math::Vector3d eyeWorld)
 bool WalkingController::FindFloorBelow(float64& outDropMetres) const noexcept
 {
     // Fall to where the body's base reaches the lowest collider point, as far as a fall can land on anything.
-    const float64 fallMetres = mCenterWorld.Y - BODY_HALF_EXTENT_METRES.Y - mLowestWorldY + GROUND_SNAP_METRES;
-    if (hasGeometry() == false || fallMetres <= 0 || math::IsFinite(fallMetres) == false)
+    const float64 fallMetres =
+        mCenterWorld.Y - ComputeHalfExtent(getBodyDimensions()).Y - mLowestWorldY + GROUND_SNAP_METRES;
+    if (mIsPlaced == false || fallMetres <= 0 || math::IsFinite(fallMetres) == false)
     {
         return false;
     }
@@ -329,6 +378,7 @@ bool WalkingController::hasGeometry() const noexcept
 WalkingController::Hit WalkingController::castMesh(const collision::TriangleMesh& mesh,
                                                    math::Vector3d centerWorld,
                                                    math::Vector3d movementWorld,
+                                                   math::Vector3d halfExtentMetres,
                                                    bool isSupportMesh) noexcept
 {
     Hit hit;
@@ -339,7 +389,7 @@ WalkingController::Hit WalkingController::castMesh(const collision::TriangleMesh
     const collision::BoxCastInput input
     {
         .CenterMesh = centerWorld,
-        .HalfExtentsMesh = BODY_HALF_EXTENT_METRES,
+        .HalfExtentsMesh = halfExtentMetres,
         .TranslationMesh = movementWorld,
         .OverlapPolicy = collision::InitialOverlapPolicy::Report,
     };
@@ -369,8 +419,15 @@ WalkingController::Hit WalkingController::castMesh(const collision::TriangleMesh
 
 WalkingController::Hit WalkingController::cast(math::Vector3d centerWorld, math::Vector3d movementWorld) const noexcept
 {
-    const Hit support = castMesh(mSupportMesh, centerWorld, movementWorld, true);
-    const Hit obstacle = castMesh(mObstacleMesh, centerWorld, movementWorld, false);
+    return castBody(centerWorld, movementWorld, ComputeHalfExtent(getBodyDimensions()));
+}
+
+WalkingController::Hit WalkingController::castBody(math::Vector3d centerWorld,
+                                                   math::Vector3d movementWorld,
+                                                   math::Vector3d halfExtentMetres) const noexcept
+{
+    const Hit support = castMesh(mSupportMesh, centerWorld, movementWorld, halfExtentMetres, true);
+    const Hit obstacle = castMesh(mObstacleMesh, centerWorld, movementWorld, halfExtentMetres, false);
     if (support.HasContact == false || obstacle.IsPenetrating == true)
     {
         return obstacle.HasContact == true ? obstacle : support;
@@ -390,6 +447,102 @@ WalkingController::Hit WalkingController::cast(math::Vector3d centerWorld, math:
         nearest.IsWalkable = true;
     }
     return nearest;
+}
+
+const WalkingBodyDimensions& WalkingController::getBodyDimensions() const noexcept
+{
+    return mStance == WalkingStance::Standing ? mDimensions.Standing : mDimensions.Crouched;
+}
+
+StanceResult WalkingController::applyStance(StanceRequest request) noexcept
+{
+    const WalkingStance stance = request == StanceRequest::Stand ? WalkingStance::Standing : WalkingStance::Crouched;
+    if (stance == mStance)
+    {
+        return StanceResult::Applied;
+    }
+    const math::Vector3d halfExtentMetres =
+        ComputeHalfExtent(stance == WalkingStance::Standing ? mDimensions.Standing : mDimensions.Crouched);
+    math::Vector3d centerWorld = mCenterWorld;
+    centerWorld.Y += halfExtentMetres.Y - ComputeHalfExtent(getBodyDimensions()).Y;
+    if (castBody(centerWorld, {}, halfExtentMetres).IsPenetrating == true)
+    {
+        return StanceResult::InsufficientClearance;
+    }
+    mCenterWorld = centerWorld;
+    mStance = stance;
+    return StanceResult::Applied;
+}
+
+AssistedStepResult WalkingController::findAssistedLanding(const AssistedStepContext& context,
+                                                          math::Vector3d& outCenterWorld) const noexcept
+{
+    if (mIsPlaced == false || mIsGrounded == false || context.HasTarget == false ||
+        math::IsFinite(context.LandingFeetWorld) == false)
+    {
+        return AssistedStepResult::Unavailable;
+    }
+    const float64 halfHeightMetres = ComputeHalfExtent(getBodyDimensions()).Y;
+    const math::Vector3d feetWorld = mCenterWorld - math::Vector3d{0, halfHeightMetres, 0};
+    const math::Vector3d deltaWorld = context.LandingFeetWorld - feetWorld;
+    const math::Vector3d traverseWorld{deltaWorld.X, 0, deltaWorld.Z};
+    const float64 reachSquared = math::LengthSquared(traverseWorld);
+    if (deltaWorld.Y <= STEP_HEIGHT_METRES || deltaWorld.Y > MAX_ASSISTED_RISE_METRES || reachSquared <= 0 ||
+        reachSquared > MAX_ASSISTED_REACH_METRES * MAX_ASSISTED_REACH_METRES)
+    {
+        return AssistedStepResult::Unavailable;
+    }
+    if (context.IsEligible == false)
+    {
+        return AssistedStepResult::Ineligible;
+    }
+    const math::Vector3d liftWorld{0, deltaWorld.Y + ASSISTED_TRAVERSE_CLEARANCE_METRES, 0};
+    const math::Vector3d raisedWorld = mCenterWorld + liftWorld;
+    const math::Vector3d aboveLandingWorld = raisedWorld + traverseWorld;
+    if (IsWithinQueryEnvelope(raisedWorld) == false || IsWithinQueryEnvelope(aboveLandingWorld) == false ||
+        cast(mCenterWorld, liftWorld).HasContact == true || cast(raisedWorld, traverseWorld).HasContact == true)
+    {
+        return AssistedStepResult::PathObstructed;
+    }
+    constexpr math::Vector3d DESCENT_WORLD{0, -GROUND_SNAP_METRES, 0};
+    const Hit landing = cast(aboveLandingWorld, DESCENT_WORLD);
+    const float64 supportY = aboveLandingWorld.Y + DESCENT_WORLD.Y * landing.Fraction - halfHeightMetres;
+    if (landing.IsWalkable == false || landing.IsPenetrating == true ||
+        math::Abs(supportY - context.LandingFeetWorld.Y) > ASSISTED_LANDING_TOLERANCE_METRES)
+    {
+        return AssistedStepResult::LandingObstructed;
+    }
+    const math::Vector3d centerWorld =
+        aboveLandingWorld + DESCENT_WORLD * ComputeSafeFraction(DESCENT_WORLD, landing.Fraction);
+    if (cast(centerWorld, {}).IsPenetrating == true)
+    {
+        return AssistedStepResult::LandingObstructed;
+    }
+    outCenterWorld = centerWorld;
+    return AssistedStepResult::Ready;
+}
+
+AssistedStepResult WalkingController::applyAssistedStep(const AssistedStepContext& context) noexcept
+{
+    if (mHasPendingLanding == false || context.LandingFeetWorld != mPendingLandingFeetWorld)
+    {
+        return AssistedStepResult::Unavailable;
+    }
+    math::Vector3d landingCenterWorld;
+    const AssistedStepResult result = findAssistedLanding(context, landingCenterWorld);
+    if (result != AssistedStepResult::Ready)
+    {
+        return result;
+    }
+    mCenterWorld = landingCenterWorld;
+    mVerticalSpeed = 0;
+    return AssistedStepResult::Completed;
+}
+
+AssistedStepResult WalkingController::PreviewAssistedStep(const AssistedStepContext& context) const noexcept
+{
+    math::Vector3d centerWorld;
+    return findAssistedLanding(context, centerWorld);
 }
 
 bool WalkingController::tryStep(math::Vector3d movementWorld, math::Vector3d& outCenterWorld) const noexcept
@@ -484,6 +637,7 @@ void WalkingController::tick(math::Vector3d velocityWorld, bool shouldJump) noex
     if (mCenterWorld.Y < mLowestWorldY - FALL_LIMIT_BELOW_WORLD_METRES || IsWithinQueryEnvelope(mCenterWorld) == false)
     {
         mCenterWorld = mSpawnCenterWorld;
+        mStance = WalkingStance::Standing;
         mVerticalSpeed = 0;
         mIsGrounded = false;
     }
@@ -491,19 +645,54 @@ void WalkingController::tick(math::Vector3d velocityWorld, bool shouldJump) noex
 
 math::Vector3d WalkingController::Advance(math::Vector3d velocityWorld, float64 deltaSeconds, bool shouldJump) noexcept
 {
-    if (hasGeometry() == true && math::IsFinite(deltaSeconds) == true && deltaSeconds > 0 &&
-        math::IsFinite(velocityWorld) == true)
+    return Advance({ .VelocityWorld = velocityWorld, .ShouldJump = shouldJump }, deltaSeconds).EyeWorld;
+}
+
+WalkingUpdate WalkingController::Advance(const WalkingInput& input, float64 deltaSeconds) noexcept
+{
+    WalkingUpdate update;
+    if (mIsPlaced == true && math::IsFinite(deltaSeconds) == true && deltaSeconds > 0 &&
+        math::IsFinite(input.VelocityWorld) == true)
     {
-        velocityWorld.Y = 0;
-        mShouldJump = mShouldJump == true || shouldJump == true;
-        mPendingSeconds += math::Min(deltaSeconds, MAX_ELAPSED_SECONDS);
-        while (mPendingSeconds >= TICK_SECONDS)
+        if ((input.Stance == StanceRequest::Stand || input.Stance == StanceRequest::Crouch) &&
+            input.Stance != mLastStanceRequest)
         {
-            tick(velocityWorld, mShouldJump);
-            mShouldJump = false;
-            mPendingSeconds -= TICK_SECONDS;
+            mPendingStanceRequest = input.Stance;
+        }
+        mLastStanceRequest = input.Stance;
+        if (input.IsAssistedStepHeld == true && mWasAssistedStepHeld == false && mHasPendingAssistedStep == false)
+        {
+            mPendingLandingFeetWorld = input.AssistedStep.LandingFeetWorld;
+            mHasPendingLanding = input.AssistedStep.HasTarget;
+            mHasPendingAssistedStep = true;
+        }
+        mWasAssistedStepHeld = input.IsAssistedStepHeld;
+        mShouldJump = mShouldJump == true || input.ShouldJump == true;
+        mPendingTicks += math::Min(deltaSeconds, MAX_ELAPSED_SECONDS) * TICKS_PER_SECOND;
+        while (mPendingTicks >= 1)
+        {
+            mPendingTicks -= 1;
+            if (mPendingStanceRequest == StanceRequest::None && mHasPendingAssistedStep == false)
+            {
+                tick({input.VelocityWorld.X, 0, input.VelocityWorld.Z}, mShouldJump);
+                mShouldJump = false;
+                continue;
+            }
+            if (mPendingStanceRequest != StanceRequest::None)
+            {
+                update.StanceChange = applyStance(mPendingStanceRequest);
+                mPendingStanceRequest = StanceRequest::None;
+            }
+            if (mHasPendingAssistedStep == true)
+            {
+                mHasPendingAssistedStep = false;
+                update.AssistedStep = applyAssistedStep(input.AssistedStep);
+            }
         }
     }
-    return mCenterWorld + CENTER_TO_EYE_METRES;
+    update.EyeWorld = mCenterWorld + ComputeCenterToEye(getBodyDimensions());
+    update.FeetWorld = mCenterWorld - math::Vector3d{0, ComputeHalfExtent(getBodyDimensions()).Y, 0};
+    update.Stance = mStance;
+    return update;
 }
-} // namespace ludus::first_person
+} // namespace ludus::gameplay::traversal

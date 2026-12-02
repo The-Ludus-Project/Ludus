@@ -434,6 +434,123 @@ RenderGraphDocumentStatus RenderGraphDocument::DuplicateConfiguration(const QStr
     return status;
 }
 
+RenderGraphDocumentStatus RenderGraphDocument::RenameConfiguration(const QString& file,
+                                                                   const QString& configuration,
+                                                                   const QString& name,
+                                                                   QString& outError)
+{
+    outError = QStringLiteral("Select an existing configuration before renaming it.");
+    QJsonObject graph;
+    if (GetGraph(file, graph) == false)
+    {
+        return RenderGraphDocumentStatus::NotFound;
+    }
+    QJsonArray configurations = graph.value(QStringLiteral("configurations")).toArray();
+    const qsizetype index = FindConfiguration(configurations, configuration);
+    if (index < 0)
+    {
+        return RenderGraphDocumentStatus::NotFound;
+    }
+    if (name == configuration)
+    {
+        outError.clear();
+        return RenderGraphDocumentStatus::Ok;
+    }
+    if (IsIdentifier(name) == false)
+    {
+        outError = QStringLiteral("Cannot rename %1#%2 to '%3': use a name beginning with a letter, up to %4 ASCII "
+                                  "letters, digits, '_' or '-'.")
+                       .arg(file, configuration, name)
+                       .arg(MAX_IDENTIFIER_LENGTH);
+        return RenderGraphDocumentStatus::InvalidEdit;
+    }
+    if (FindConfiguration(configurations, name) >= 0)
+    {
+        outError = QStringLiteral("Cannot rename %1#%2 to %3: %1 already has a configuration named %3. Choose "
+                                  "another name, or delete or rename that configuration first.")
+                       .arg(file, configuration, name);
+        return RenderGraphDocumentStatus::InvalidEdit;
+    }
+    QJsonObject renamed = configurations.at(index).toObject();
+    renamed.insert(QStringLiteral("id"), name);
+    configurations.replace(index, renamed);
+    graph.insert(QStringLiteral("configurations"), configurations);
+    if (graph.value(QStringLiteral("default")).toString() == configuration)
+    {
+        graph.insert(QStringLiteral("default"), name);
+    }
+    // The render modes keep naming the same configurations, so the World viewport keeps its choices.
+    const QString transportField = QStringLiteral("light_transport");
+    if (graph.value(transportField).isObject() == true)
+    {
+        QJsonObject transport = graph.value(transportField).toObject();
+        for (const QString& mode : {QStringLiteral("rgb"), QStringLiteral("wave")})
+        {
+            if (transport.value(mode).toString() == configuration)
+            {
+                transport.insert(mode, name);
+            }
+        }
+        graph.insert(transportField, transport);
+    }
+    RenderGraphSnapshot candidate = mDraft;
+    candidate.Files.insert(file, EncodeCanonicalJson(graph));
+    // Callers anywhere in the package, including the renamed file itself, follow the new name.
+    for (const QString& source : GetFiles())
+    {
+        // Read the candidate, so a file that calls its own renamed configuration keeps the new id.
+        const QJsonDocument parsed = QJsonDocument::fromJson(candidate.Files.value(source));
+        if (source.endsWith(QStringLiteral(".lurender.json")) == false || parsed.isObject() == false)
+        {
+            continue;
+        }
+        QJsonObject callerGraph = parsed.object();
+        QJsonArray callers = callerGraph.value(QStringLiteral("configurations")).toArray();
+        bool hasChanged = false;
+        for (qsizetype callerIndex = 0; callerIndex < callers.size(); ++callerIndex)
+        {
+            QJsonObject caller = callers.at(callerIndex).toObject();
+            QJsonArray nodes = caller.value(QStringLiteral("nodes")).toArray();
+            bool hasChangedNodes = false;
+            for (qsizetype nodeIndex = 0; nodeIndex < nodes.size(); ++nodeIndex)
+            {
+                QJsonObject node = nodes.at(nodeIndex).toObject();
+                if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Subgraph") &&
+                    node.value(QStringLiteral("asset")).toString() == file &&
+                    node.value(QStringLiteral("configuration")).toString() == configuration)
+                {
+                    node.insert(QStringLiteral("configuration"), name);
+                    nodes.replace(nodeIndex, node);
+                    hasChangedNodes = true;
+                }
+            }
+            if (hasChangedNodes == true)
+            {
+                caller.insert(QStringLiteral("nodes"), nodes);
+                callers.replace(callerIndex, caller);
+                hasChanged = true;
+            }
+        }
+        if (hasChanged == true)
+        {
+            callerGraph.insert(QStringLiteral("configurations"), callers);
+            candidate.Files.insert(source, EncodeCanonicalJson(callerGraph));
+        }
+    }
+    const RenderGraphDocumentStatus status =
+        commit(candidate, "Rename Configuration", false, {}, {}, {file, configuration, {}}, {file, name, {}});
+    if (status == RenderGraphDocumentStatus::Ok)
+    {
+        mLastMove.clear();
+        outError.clear();
+    }
+    else
+    {
+        outError = QStringLiteral("The renamed graph exceeds the source or package limits. The draft was preserved.");
+    }
+    return status;
+}
+
 // Named source file, new name and outputs.
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)
 RenderGraphDocumentStatus
