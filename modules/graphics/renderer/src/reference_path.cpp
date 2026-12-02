@@ -2254,14 +2254,13 @@ rhi::RasterStatus EvaluateReferenceDiffuseProbe(const ReferenceJob& job,
     {
         return rhi::RasterStatus::Unsupported;
     }
-    const uint32 triangleIndex = address.TriangleIndex;
-    const uint32 sampleIndex = address.SampleIndex;
-    const ReferenceTriangle& triangle = job.Scene.Triangles[triangleIndex];
-    const math::Vector3 pointWorld = Position(triangle, 1.F / 3.F, 1.F / 3.F);
-    const math::Vector3 normalWorld = OrientReferenceGeometricNormal(triangle, 1.F / 3.F, 1.F / 3.F);
+    const ReferenceTriangle& triangle = job.Scene.Triangles[address.TriangleIndex];
+    const math::Vector2 barycentric = address.Barycentric;
+    const math::Vector3 pointWorld = Position(triangle, barycentric.X, barycentric.Y);
+    const math::Vector3 normalWorld = OrientReferenceGeometricNormal(triangle, barycentric.X, barycentric.Y);
     ReferencePath path;
-    path.Pixel = triangleIndex;
-    path.Sample = sampleIndex;
+    path.Pixel = address.Stream;
+    path.Sample = address.SampleIndex;
     // At a virtual white diffuse receiver, cosine sampling turns the irradiance
     // integral into PI times incoming radiance. Reuse the reference MIS/BSDF
     // transport after this first event. A selected-light bake includes analytic direct here.

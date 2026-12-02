@@ -69,7 +69,26 @@ struct StaticLightingBakeDescription final
     foundation::BorrowedView<const foundation::uint64> AnalyticLightIds;
     /// Optional world-space volume sampled from the same immutable scene. Requires a nonempty analytic selection.
     GiProbeGrid ProbeGrid{};
+    /// Opt in to experimental level-zero reconstruction with three one-sided corner probes per triangle.
+    /// Each corner takes SamplesPerTriangle paths. The chart uses signed RGBA16Float and the same UVs.
+    bool ShouldSampleChartCorners = false;
 };
+/// Byte width of one tightly packed irradiance texel. Returns zero for unsupported chart formats.
+[[nodiscard]] LUDUS_INLINE constexpr foundation::usize
+GetStaticLightingChartTexelBytes(rhi::RasterFormat format) noexcept
+{
+    constexpr foundation::usize CHANNELS = 4;
+    switch (format)
+    {
+        case rhi::RasterFormat::Rgba8Unorm:
+            return CHANNELS * sizeof(foundation::uint8);
+        case rhi::RasterFormat::Rgba16Float:
+            return CHANNELS * sizeof(foundation::uint16);
+        default:
+            return 0;
+    }
+}
+
 /// Borrowed completed chart payload; caller uploads it on the RHI owner thread.
 /// No GPU readback, texture owner or display image is produced by the bake.
 struct StaticLightingChart final
@@ -77,7 +96,8 @@ struct StaticLightingChart final
     foundation::uint32 Width = 0;  ///< Power-of-two chart width in texels.
     foundation::uint32 Height = 0; ///< Power-of-two chart height in texels.
     foundation::BorrowedView<const foundation::uint8>
-        Pixels; ///< RGBA8 linear irradiance with replicated per-triangle gutters; borrow ends at job destruction.
+        Pixels; ///< Tightly packed linear irradiance (see Format) with replicated gutters; borrowed through bake
+                ///< destruction.
     foundation::math::Vector3 Scale{1, 1, 1}; ///< Multiply normalized texture RGB by this irradiance scale.
     foundation::math::Vector4 UvTransform{1,
                                           1,
@@ -89,6 +109,8 @@ struct StaticLightingChart final
     foundation::math::Affine3 Transform{};     ///< Exact mesh-to-world used by the bake.
     /// Zero-area triangles of this object that the bake skipped; their chart tiles hold zero irradiance.
     foundation::uint32 SkippedTriangleCount = 0;
+    /// Rgba8Unorm for centroid charts, Rgba16Float (little-endian binary16) for experimental corner charts.
+    rhi::RasterFormat Format = rhi::RasterFormat::Rgba8Unorm;
 };
 /// Borrowed linear RGBA8 probe atlas. Bytes remain valid until the bake is destroyed.
 struct StaticGiProbeAtlas final
@@ -160,8 +182,8 @@ struct StaticLightingBakeProgress final
 /// area/environment direct diffuse and later indirect transport. Use AreTriangleChartsEnabled
 /// and HasStaticAreaDirect for that profile. An analytic selection produces additive charts for
 /// the selected lights only. Use ShouldAddToEnvironment and BakedDirectLightIds for those charts.
-/// Area specular is outside this profile. Per-triangle centroid irradiance is
-/// coarse spatial reconstruction; sample count controls transport variance.
+/// Area specular is outside this profile. The default sample site is the triangle centroid.
+/// The experimental corner mode interpolates signed level-zero texels. Sample count controls transport variance.
 /// No Renderer, GPU, Qt or native ray-query state is touched. Zero-area triangles
 /// are skipped and reported through GetDiagnostics rather than failing the bake.
 ///

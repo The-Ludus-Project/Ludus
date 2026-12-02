@@ -5,6 +5,7 @@
 #include "internal/static_lighting_job.h"
 
 #include <QDataStream>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -28,6 +29,8 @@ namespace
 constexpr uint32 BAKE_MAGIC = 0x43424c57;
 constexpr uint32 CHARTS_ONLY_VERSION = 1;
 constexpr uint32 BAKE_WITH_PROBES_VERSION = 2;
+constexpr uint32 CORNER_CHARTS_VERSION = 3;
+constexpr uint32 CORNER_CHARTS_WITH_PROBES_VERSION = 4;
 constexpr qsizetype LIGHTING_KEY_BYTES = 32;
 constexpr qsizetype BYTES_PER_KIBIBYTE = 1024;
 constexpr qsizetype MAX_BAKE_FILE_MEBIBYTES = 128;
@@ -56,7 +59,29 @@ bool IsChartValid(const WorldSurfaceChart& chart) noexcept
 
 qsizetype GetChartByteCount(const WorldSurfaceChart& chart) noexcept
 {
-    return static_cast<qsizetype>(chart.Width) * chart.Height * format::TEXEL_BYTES;
+    return static_cast<qsizetype>(chart.GetRowBytes()) * chart.Height;
+}
+
+bool HasValidCornerTexels(const QByteArray& bytes) noexcept
+{
+    // Codes are binary16 magnitudes in [0, 2]. Negative values extend only to -1.
+    // The exponent ordering lets us reject out-of-range, infinite and NaN codes without converting them.
+    constexpr uint16 SIGN_BIT = 0x8000;
+    constexpr uint16 NEGATIVE_LIMIT = 0xbc00;
+    constexpr uint16 POSITIVE_LIMIT = 0x4000;
+    constexpr int32 BYTE_BITS = 8;
+    constexpr qsizetype COMPONENT_BYTES = sizeof(uint16);
+    for (qsizetype i = 0; i < bytes.size(); i += COMPONENT_BYTES)
+    {
+        const uint16 lower = static_cast<uint8>(bytes[i]);
+        const uint16 upper = static_cast<uint8>(bytes[i + 1]);
+        const uint16 code = static_cast<uint16>(lower | (upper << BYTE_BITS));
+        if (code > ((code & SIGN_BIT) != 0 ? NEGATIVE_LIMIT : POSITIVE_LIMIT))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool ReadProbeAtlas(QDataStream& inoutStream, WorldProbeAtlas& outAtlas)
@@ -99,12 +124,15 @@ QSharedPointer<const WorldSurfaceBake> ReadSurfaceBake(const QString& path)
     uint32 version = 0;
     uint32 count = 0;
     stream >> magic >> version >> count;
-    if (magic != BAKE_MAGIC || (version != CHARTS_ONLY_VERSION && version != BAKE_WITH_PROBES_VERSION) || count == 0 ||
-        count > MAX_PREVIEW_OBJECTS)
+    const bool hasCornerCharts = version == CORNER_CHARTS_VERSION || version == CORNER_CHARTS_WITH_PROBES_VERSION;
+    const bool hasProbeAtlas = version == BAKE_WITH_PROBES_VERSION || version == CORNER_CHARTS_WITH_PROBES_VERSION;
+    if (magic != BAKE_MAGIC || (version != CHARTS_ONLY_VERSION && hasCornerCharts == false && hasProbeAtlas == false) ||
+        count == 0 || count > MAX_PREVIEW_OBJECTS)
     {
         return {};
     }
     const QSharedPointer<WorldSurfaceBake> bake = QSharedPointer<WorldSurfaceBake>::create();
+    bake->HasCornerCharts = hasCornerCharts;
     bake->LightingKey.resize(LIGHTING_KEY_BYTES);
     if (stream.readRawData(bake->LightingKey.data(), bake->LightingKey.size()) != bake->LightingKey.size())
     {
@@ -114,6 +142,7 @@ QSharedPointer<const WorldSurfaceBake> ReadSurfaceBake(const QString& path)
     for (uint32 index = 0; index < count; ++index)
     {
         WorldSurfaceChart chart;
+        chart.Format = hasCornerCharts == true ? rhi::RasterFormat::Rgba16Float : rhi::RasterFormat::Rgba8Unorm;
         stream >> chart.Width >> chart.Height >> chart.Scale.X >> chart.Scale.Y >> chart.Scale.Z;
         if (stream.status() != QDataStream::Ok || IsChartValid(chart) == false)
         {
@@ -125,13 +154,14 @@ QSharedPointer<const WorldSurfaceBake> ReadSurfaceBake(const QString& path)
             return {};
         }
         chart.Pixels.resize(bytes);
-        if (stream.readRawData(chart.Pixels.data(), bytes) != bytes)
+        if (stream.readRawData(chart.Pixels.data(), bytes) != bytes ||
+            (hasCornerCharts == true && HasValidCornerTexels(chart.Pixels) == false))
         {
             return {};
         }
         bake->Charts.append(chart);
     }
-    if (version == BAKE_WITH_PROBES_VERSION && ReadProbeAtlas(stream, bake->ProbeAtlas) == false)
+    if (hasProbeAtlas == true && ReadProbeAtlas(stream, bake->ProbeAtlas) == false)
     {
         return {};
     }
@@ -139,7 +169,12 @@ QSharedPointer<const WorldSurfaceBake> ReadSurfaceBake(const QString& path)
 }
 } // namespace
 
-WorldSurfaceBakeState::WorldSurfaceBakeState() noexcept = default;
+WorldSurfaceBakeState::WorldSurfaceBakeState() noexcept
+{
+#if !defined(Q_OS_WASM)
+    mShouldSampleCorners = qEnvironmentVariableIntValue("LUDUS_EXPERIMENTAL_CORNER_BAKE") == 1;
+#endif
+}
 WorldSurfaceBakeState::~WorldSurfaceBakeState() noexcept
 {
 #if !defined(Q_OS_WASM)
@@ -149,11 +184,34 @@ WorldSurfaceBakeState::~WorldSurfaceBakeState() noexcept
 
 void WorldSurfaceBakeState::SetWorldPath(const QString& path)
 {
-    const QString file = path.isEmpty() == true ? QString{} : path + QStringLiteral(".ludus-lighting");
-    if (mPath != file)
+    if (mWorldPath != path)
     {
-        mPath = file;
-        mSaved = ReadSurfaceBake(mPath);
+        mWorldPath = path;
+        readSavedBake();
+    }
+}
+
+void WorldSurfaceBakeState::SetChartCornersEnabled(bool areEnabled)
+{
+    if (mShouldSampleCorners != areEnabled)
+    {
+        mReady = GetReady();
+        supersedeBakeJob();
+        mFailure.clear();
+        mShouldSampleCorners = areEnabled;
+        readSavedBake();
+    }
+}
+
+void WorldSurfaceBakeState::readSavedBake()
+{
+    const QString suffix =
+        mShouldSampleCorners == true ? QStringLiteral(".ludus-lighting-corners") : QStringLiteral(".ludus-lighting");
+    mPath = mWorldPath.isEmpty() == true ? QString{} : mWorldPath + suffix;
+    mSaved = ReadSurfaceBake(mPath);
+    if (mSaved.isNull() == false && mSaved->HasCornerCharts != mShouldSampleCorners)
+    {
+        mSaved.clear();
     }
 }
 
@@ -177,7 +235,7 @@ void WorldSurfaceBakeState::SetProbeGrid(const renderer::GiProbeGrid& grid) noex
 
 QSharedPointer<const WorldSurfaceBake> WorldSurfaceBakeState::GetReady() const
 {
-    if (mReady.isNull() == false)
+    if (mReady.isNull() == false && mReady->HasCornerCharts == mShouldSampleCorners)
     {
         return mReady;
     }
@@ -186,7 +244,7 @@ QSharedPointer<const WorldSurfaceBake> WorldSurfaceBakeState::GetReady() const
     {
         return mSaved;
     }
-    return {};
+    return mReady;
 }
 
 QString WorldSurfaceBakeState::GetFailure() const
@@ -196,6 +254,13 @@ QString WorldSurfaceBakeState::GetFailure() const
 
 void WorldSurfaceBakeState::invalidateBake() noexcept
 {
+    supersedeBakeJob();
+    mReady.clear();
+    mFailure.clear();
+}
+
+void WorldSurfaceBakeState::supersedeBakeJob() noexcept
+{
 #if !defined(Q_OS_WASM)
     if (mBakeJobState == BakeJobState::Current)
     {
@@ -203,8 +268,6 @@ void WorldSurfaceBakeState::invalidateBake() noexcept
         mBakeJob.cancel();
     }
 #endif
-    mReady.clear();
-    mFailure.clear();
 }
 
 void WorldSurfaceBakeState::Poll(const RenderScene& scene)
@@ -220,8 +283,16 @@ void WorldSurfaceBakeState::Poll(const RenderScene& scene)
         {
             const BakeResult completed = mBakeJob.result();
             mLightingKey = completed.LightingKey;
-            mReady = completed.Bake;
+            if (completed.Bake.isNull() == false)
+            {
+                mReady = completed.Bake;
+            }
             mFailure = completed.Failure;
+            if (mFailure.isEmpty() == false)
+            {
+                mFailure += mReady.isNull() == true ? QStringLiteral(" Using realtime lighting.")
+                                                    : QStringLiteral(" Keeping the previous bake.");
+            }
         }
         mBakeJob = {};
         mBakeJobState = BakeJobState::Idle;
@@ -229,20 +300,23 @@ void WorldSurfaceBakeState::Poll(const RenderScene& scene)
     const bool hasProbeGrid = scene.ProbeGrid.Counts[0] != 0;
     const QSharedPointer<const WorldSurfaceBake> ready = GetReady();
     if (HasBakeInputs(scene) == false || mFailure.isEmpty() == false ||
-        (ready.isNull() == false && (hasProbeGrid == false || ready->ProbeAtlas.Pixels.isEmpty() == false)))
+        (ready.isNull() == false && ready->HasCornerCharts == mShouldSampleCorners &&
+         (hasProbeGrid == false || ready->ProbeAtlas.Pixels.isEmpty() == false)))
     {
         return;
     }
     // The worker owns the frozen extraction through hashing, tracing and encoding. Edits only
     // cancel this request. Poll starts the latest one once the old job has finished releasing its inputs.
     mBakeJobState = BakeJobState::Current;
-    mBakeJob = QtConcurrent::run([scene, key = mLightingKey, saved = mSaved](QPromise<BakeResult>& inoutPromise) {
-        BakeResult result = bakeScene(scene, key, saved, inoutPromise);
-        if (inoutPromise.isCanceled() == false)
-        {
-            static_cast<void>(inoutPromise.addResult(foundation::Move(result)));
-        }
-    });
+    mBakeJob =
+        QtConcurrent::run([scene, key = mLightingKey, saved = mSaved, shouldSampleCorners = mShouldSampleCorners](
+                              QPromise<BakeResult>& inoutPromise) {
+            BakeResult result = bakeScene(scene, key, saved, shouldSampleCorners, inoutPromise);
+            if (inoutPromise.isCanceled() == false)
+            {
+                static_cast<void>(inoutPromise.addResult(foundation::Move(result)));
+            }
+        });
 #else
     static_cast<void>(scene);
 #endif
@@ -252,6 +326,7 @@ void WorldSurfaceBakeState::Poll(const RenderScene& scene)
 WorldSurfaceBakeState::BakeResult WorldSurfaceBakeState::bakeScene(const RenderScene& scene,
                                                                    QByteArray key,
                                                                    const QSharedPointer<const WorldSurfaceBake>& saved,
+                                                                   bool shouldSampleCorners,
                                                                    const QPromise<BakeResult>& promise)
 {
     if (key.isEmpty() == true)
@@ -268,13 +343,15 @@ WorldSurfaceBakeState::BakeResult WorldSurfaceBakeState::bakeScene(const RenderS
     {
         return {key, {}, {}};
     }
-    const auto makeFailure = [&key](rhi::RasterStatus status) -> BakeResult {
-        return {key,
-                {},
-                QStringLiteral("Always-on bake failed (%1). Using realtime lighting. "
-                               "Simplify the World geometry or clear the bake option in Properties.")
-                    .arg(static_cast<uint32>(status))};
+    const auto makeFailure = [&key, shouldSampleCorners](rhi::RasterStatus status) -> BakeResult {
+        const QString action =
+            shouldSampleCorners == true
+                ? QStringLiteral("Restart the Editor with LUDUS_EXPERIMENTAL_CORNER_BAKE unset to use centroid charts.")
+                : QStringLiteral("Simplify the World geometry or clear the bake option in Properties.");
+        return {key, {}, QStringLiteral("Always-on bake failed (%1). %2").arg(static_cast<uint32>(status)).arg(action)};
     };
+    QElapsedTimer timer;
+    timer.start();
     preview_lighting::Inputs inputs;
     const rhi::RasterStatus prepared =
         preview_lighting::BuildInputs(scene, key, inputs, preview_lighting::InputsTarget::Surfaces);
@@ -291,6 +368,7 @@ WorldSurfaceBakeState::BakeResult WorldSurfaceBakeState::bakeScene(const RenderS
     description.SceneRevision = inputs.SceneRevision;
     description.DependencyRevision = inputs.DependencyRevision;
     description.ProbeGrid = scene.ProbeGrid;
+    description.ShouldSampleChartCorners = shouldSampleCorners;
     description.Surfaces = {inputs.Surfaces.GetData(), inputs.Surfaces.GetSize()};
     description.AnalyticLightIds = {scene.AlwaysOnLightIds.constData(),
                                     static_cast<usize>(scene.AlwaysOnLightIds.size())};
@@ -317,6 +395,7 @@ WorldSurfaceBakeState::BakeResult WorldSurfaceBakeState::bakeScene(const RenderS
     const UniquePtr<renderer::StaticLightingBake> completed = job.TakeBake();
     const QSharedPointer<WorldSurfaceBake> bake = QSharedPointer<WorldSurfaceBake>::create();
     bake->LightingKey = key;
+    bake->HasCornerCharts = shouldSampleCorners;
     if (hasProbeGrid == true)
     {
         renderer::StaticGiProbeAtlas source;
@@ -343,6 +422,7 @@ WorldSurfaceBakeState::BakeResult WorldSurfaceBakeState::bakeScene(const RenderS
         chart.Width = source.Width;
         chart.Height = source.Height;
         chart.Scale = source.Scale;
+        chart.Format = source.Format;
         if (IsChartValid(chart) == false)
         {
             return makeFailure(rhi::RasterStatus::InvalidDescription);
@@ -351,13 +431,15 @@ WorldSurfaceBakeState::BakeResult WorldSurfaceBakeState::bakeScene(const RenderS
                                   static_cast<qsizetype>(source.Pixels.GetSize()));
         bake->Charts.append(chart);
     }
+    bake->BuildNanoseconds = timer.nsecsElapsed();
     return {key, bake, {}};
 }
 #endif
 
 bool WorldSurfaceBakeState::Save()
 {
-    if (mReady.isNull() == true || mReady == mSaved || mPath.isEmpty() == true)
+    if (mReady.isNull() == true || mReady == mSaved || mPath.isEmpty() == true ||
+        mReady->HasCornerCharts != mShouldSampleCorners)
     {
         return true;
     }
@@ -374,8 +456,10 @@ bool WorldSurfaceBakeState::Save()
     // Retain the exact probe payload with its charts so reopening can reuse the whole bake.
     const WorldProbeAtlas& atlas = mReady->ProbeAtlas;
     const bool hasProbeAtlas = atlas.Pixels.isEmpty() == false;
-    stream << BAKE_MAGIC << (hasProbeAtlas == true ? BAKE_WITH_PROBES_VERSION : CHARTS_ONLY_VERSION)
-           << static_cast<uint32>(mReady->Charts.size());
+    const uint32 version = mReady->HasCornerCharts == true
+                               ? (hasProbeAtlas == true ? CORNER_CHARTS_WITH_PROBES_VERSION : CORNER_CHARTS_VERSION)
+                               : (hasProbeAtlas == true ? BAKE_WITH_PROBES_VERSION : CHARTS_ONLY_VERSION);
+    stream << BAKE_MAGIC << version << static_cast<uint32>(mReady->Charts.size());
     if (stream.writeRawData(mReady->LightingKey.constData(), mReady->LightingKey.size()) != mReady->LightingKey.size())
     {
         return false;

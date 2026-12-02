@@ -7011,8 +7011,8 @@ centroid reconstruction is spatially coarse. There is no denoiser or general
 lightmap unwrap. The private probe shares the CPU reference's BVH, opacity,
 surface/emission sampling, random primitives, MIS and continuation code.
 
-Ready charts are per placement and contain linear RGBA8 irradiance plus a
-per-channel scale, fully replicated four-texel triangle tiles, stable SourceId,
+Ready charts are per placement. The default packs linear RGBA8 irradiance and a
+per-channel scale into constant four-texel triangle tiles. Charts carry stable SourceId,
 exact scene/dependency revisions and mesh-to-world transform. GPU upload occurs
 on the RHI owner after worker completion. Assign the SceneFormat helper UVs to
 deindexed vertices (LUSCN v4 to v6 meshes are indexed and store no chart UVs, so
@@ -7076,17 +7076,75 @@ zero introduced a jump of 0.25 at the midpoint. The signed numerical reference
 kept the edge continuous. Across a real 0.25-to-0.75 irradiance discontinuity,
 forcing the edge to a shared 0.5 would introduce 0.25 error on each side.
 
-Defer a bake change until a per-placement bake can supply corner irradiance,
-identify edges where sharing is valid, and represent extrapolated values without
-clipping. A level-zero candidate should measure linear irradiance error against
-an independently sampled reference across smooth surfaces and across hard normals
-and visibility boundaries. Measure error near smooth edges as well as on them.
-Figure 6 shows how a change in gradient can reveal an edge whose values agree.
-Compare bake time, chart bytes and viewport time against centroid charts before
-extending the format. The CPU experiment measures reconstruction, and the paper's
-GPU timings (§4, Figure 13) cover a texture-only shader. The 4D coordinates and
-separate atlas levels become relevant if the bake needs minification beyond
-its existing level-zero sampling contract.
+The opt-in level-zero prototype uses the existing two-by-two interiors, one
+texel of replicated gutter and the existing chart UVs. It traces three receiver
+probes per triangle at one-sided positions, 1/1024 of the way from each corner
+to its centroid. Corners within the same placement, at equal positions and
+with equal oriented geometric normals, use common random samples. Their
+irradiance is shared only when the entire group agrees within 1% plus
+`1e-5` irradiance units per channel. The finite probes and tolerance can miss
+a weak or narrowly supported visibility change. They can also leave a seam
+when one-sided estimates disagree on a continuous surface.
+
+The atlas stores signed, filterable RGBA16Float. Each corner channel is
+rounded on a 1/1024 grid relative to its chart scale. The fourth texel uses
+the same integer grid, with a possible range of −1 to 2 before scaling.
+Binary16 represents every code in that range exactly, so texture storage
+introduces no additional error into the diagonal relation. Layout and
+sampling stay at level zero. A 16-texel tile occupies 64 bytes for an RGBA8
+centroid chart and 128 bytes for a corner chart. At the same paths per probe
+the corner bake traces three times the paths for each uncollapsed triangle.
+
+The renderer regressions tagged `[corner-chart]` use the production layout,
+bake and encoder. At 64 paths per receiver probe, the point-light control had
+a 0.2005 centroid jump and zero corner jump. The two-tile chart occupied
+128 and 256 bytes respectively, with one Linux serial run taking 0.13 and
+0.33 ms. Across five paired positions
+near that edge, the summed absolute irradiance error against independent
+analytic values fell from 1.925 to 0.365. A hard fold kept a jump near 0.845,
+and a shadow edge kept its 2.0 jump. The synthetic high-contrast chart kept
+its −1 extrapolated texel. Scheduled and incremental bakes produced identical
+payloads and progress totals.
+
+#### Offline receiver subdivision
+
+A narrow shadow transition from a small Lambertian panel tests the interior of
+a coarse receiver. The panel's uniform radiance can be interpreted as known
+one-bounce radiance from a uniformly lit matte surface. Independently integrate
+its finite area with a 128 × 128 quadrature at each of 161 reference positions.
+A blocker halfway to the receiver supplies a known projected edge, and a clear
+version serves as the smooth control. Chart probes use 32 × 32 quadrature.
+Both reconstructions use the same packed 512-byte budget and per-channel
+scale for the crossed four-triangle comparison. The offline centroid uses three repeated corner
+codes to equalize representation and isolate sample placement.
+
+| Reconstruction | Shadow mean absolute error, coarse / uniform / aligned | Maximum false light, uniform / aligned | Smooth mean absolute error, uniform / aligned |
+| --- | ---: | ---: | ---: |
+| Centroid | 0.00360 / 0.00313 / 0.00140 | 0.00790 / 0 | 0.00319 / 0.00332 |
+| Corners | 0.00266 / 0.00260 / 0.00413 | 0.00013 / 0.00784 | 0.00440 / 0.00505 |
+
+None of the four refined results reached half of the reference peak near the
+0.35 m transition. Alignment improved the centroid result. The aligned corner
+interpolation spread a partially lit sample into shadow. This is an offline
+comparison of reconstruction using known panel radiance.
+
+For the unoccluded peak control, the upper bound integrates the greatest
+possible parallel-plane transfer over each candidate region. At 0.1 m source
+height the sparse probes reached 0.00083 against a dense maximum of 0.15175
+and an upper bound of 0.16. A geometry-guided split at the projected source
+put the reconstructed peak at the correct profile position, within the
+0.0125 m grid spacing. Its peak value improved from 0.00063 to 0.02475 and
+the profile mean absolute error rose from 0.01210 to 0.01591. The same
+trigger excluded the broad control at 0.8 m height. The bound assumes an
+unoccluded finite panel parallel to the receiver.
+
+The corner representation stays experimental. The measurements support
+level-zero seam reduction on compatible edges and show where interior
+samples or better split placement remain necessary. Use the
+[native Editor comparison](../development/editor-workspace.md#compare-centroid-and-corner-charts)
+to exercise viewport publication. Broader native and app qualification,
+chart-aware minification, and nonuniform atlas allocation have their own
+workloads.
 
 ### Baked GI probe volume
 

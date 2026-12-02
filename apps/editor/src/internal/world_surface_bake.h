@@ -2,7 +2,7 @@
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/vector.hpp>
-#include <ludus/graphics/renderer/lighting.hpp>
+#include <ludus/graphics/renderer/static_lighting.hpp>
 
 #include <QByteArray>
 #include <QSharedPointer>
@@ -23,6 +23,12 @@ struct WorldSurfaceChart final
     foundation::math::Vector3 Scale{};
     foundation::uint32 Width = 0;
     foundation::uint32 Height = 0;
+    graphics::rhi::RasterFormat Format = graphics::rhi::RasterFormat::Rgba8Unorm;
+
+    [[nodiscard]] LUDUS_INLINE foundation::usize GetRowBytes() const noexcept
+    {
+        return foundation::usize{Width} * graphics::renderer::GetStaticLightingChartTexelBytes(Format);
+    }
 };
 
 /// CPU probe payload for the matching extraction, optionally retained beside the World.
@@ -40,6 +46,8 @@ struct WorldSurfaceBake final
     QByteArray LightingKey;
     QVector<WorldSurfaceChart> Charts;
     WorldProbeAtlas ProbeAtlas;
+    foundation::int64 BuildNanoseconds = 0; // Worker time for a freshly computed bake. Zero when loaded from disk.
+    bool HasCornerCharts = false;
 };
 
 /// GUI-thread owner shared by the built-in preview and its project graph consumer.
@@ -50,6 +58,8 @@ public:
     WorldSurfaceBakeState() noexcept;
     ~WorldSurfaceBakeState() noexcept;
     void SetWorldPath(const QString& path);
+    /// Select the experimental reconstruction for the same World. Keep drawing the previous bake until Ready.
+    void SetChartCornersEnabled(bool areEnabled);
     void SetScene(const RenderScene& scene);
     /// Invalidate the previous grid. The next poll resolves a bake for the current scene and grid.
     void SetProbeGrid(const graphics::renderer::GiProbeGrid& grid) noexcept;
@@ -60,6 +70,8 @@ public:
 
 private:
     void invalidateBake() noexcept;
+    void supersedeBakeJob() noexcept;
+    void readSavedBake();
 #if !defined(Q_OS_WASM)
     struct BakeResult final
     {
@@ -71,6 +83,7 @@ private:
     [[nodiscard]] static BakeResult bakeScene(const RenderScene& scene,
                                               QByteArray key,
                                               const QSharedPointer<const WorldSurfaceBake>& saved,
+                                              bool shouldSampleCorners,
                                               const QPromise<BakeResult>& promise);
     enum class BakeJobState : foundation::uint8
     {
@@ -81,7 +94,9 @@ private:
     QFuture<BakeResult> mBakeJob;
     BakeJobState mBakeJobState = BakeJobState::Idle;
 #endif
+    QString mWorldPath;
     QString mPath;
+    bool mShouldSampleCorners = false;
     QString mFailure;
     QByteArray mLightingKey;
     graphics::renderer::GiProbeGrid mProbeGrid{};

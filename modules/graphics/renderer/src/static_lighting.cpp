@@ -16,6 +16,7 @@
 
 #include "internal/probe_volume.h"
 #include "internal/reference_data.h"
+#include "internal/static_lighting_corners.h"
 
 namespace ludus::graphics::renderer
 {
@@ -27,7 +28,16 @@ namespace threading = foundation::threading;
 namespace
 {
 constexpr uint32 BAKE_RANDOM_DOMAIN = 0x42414B45; // Independent addressed BAKE stream.
-constexpr usize TRIANGLE_CORNERS = 3;
+constexpr usize TRIANGLE_CORNERS = internal::BAKE_CORNERS_PER_TRIANGLE;
+constexpr float32 MAX_CHART_IRRADIANCE = 10000;
+[[nodiscard]] uint32 GetChartSitesPerTriangle(const StaticLightingBakeDescription& description) noexcept
+{
+    return description.ShouldSampleChartCorners == true ? internal::BAKE_CORNERS_PER_TRIANGLE : 1U;
+}
+[[nodiscard]] usize GetChartTexelBytes(const StaticLightingBakeDescription& description) noexcept
+{
+    return description.ShouldSampleChartCorners == true ? internal::CORNER_CHART_TEXEL_BYTES : format::TEXEL_BYTES;
+}
 constexpr float32 AFFINE_ERROR_ALLOWANCE = 1e-6F; // Conservative FP32 transformed-position allowance.
 // Apple ARM64 cores use 128-byte cache lines; this also separates 64-byte x86 lines.
 constexpr usize RANGE_RECORD_ALIGNMENT = 128;
@@ -90,7 +100,8 @@ struct StaticLightingBake::State final
     Array<internal::ReferenceSurfaceData> Surfaces;
     Array<internal::ReferenceSum> Irradiance;
     Array<ChartRecord> Charts;
-    uint32 Triangle = 0;
+    internal::StaticLightingCorners Corners;
+    uint32 Site = 0;
     uint32 Sample = 0;
     internal::ProbeVolumeBake ProbeVolume;
     uint32 ProbeIndex = 0;
@@ -135,6 +146,7 @@ struct StaticLightingBake::State final
     State& operator=(const State&) = delete;
     [[nodiscard]] Status Prepare(const resources::SceneDefinition& scene,
                                  const StaticLightingBakeDescription& description) noexcept;
+    [[nodiscard]] Status SampleChartSite(uint32 site, uint32 sample, ReferenceCaptureInfo& inoutInfo) noexcept;
     [[nodiscard]] Status EncodeCharts() noexcept;
     [[nodiscard]] Status Merge() noexcept;
     [[nodiscard]] Status Release(bool shouldHelp) noexcept;
@@ -193,6 +205,7 @@ Status StaticLightingBake::State::Prepare(const resources::SceneDefinition& scen
     }
     usize triangleCount = 0;
     uint64 pixelBytes = 0;
+    const usize texelBytes = GetChartTexelBytes(description);
     for (const resources::SceneObject& object : scene.Objects)
     {
         if (object.SourceId == 0 || object.Mesh >= scene.Meshes.GetSize() ||
@@ -214,21 +227,26 @@ Status StaticLightingBake::State::Prepare(const resources::SceneDefinition& scen
             return Status::CapacityExceeded;
         }
         triangleCount += triangles;
-        pixelBytes += uint64(layout.Width) * layout.Height * format::TEXEL_BYTES;
+        pixelBytes += uint64(layout.Width) * layout.Height * texelBytes;
     }
+    const uint64 siteCount = uint64(triangleCount) * GetChartSitesPerTriangle(description);
+    const uint64 siteBytes =
+        siteCount * sizeof(internal::ReferenceSum) + (description.ShouldSampleChartCorners == true
+                                                          ? internal::StaticLightingCorners::GetSupportBytes(siteCount)
+                                                          : 0);
     const usize objectCount = scene.Objects.GetSize();
     ShouldBakeSelectedLights = description.AnalyticLightIds.IsEmpty() == false;
     const usize environmentCount = ShouldBakeSelectedLights == true ? 0 : scene.Environment.Pixels.GetSize();
     // Peak includes temporary BVH scratch, the per-triangle index arrays and retained node capacity.
     const uint64 requiredBytes =
-        sizeof(State) + pixelBytes +
+        sizeof(State) + pixelBytes + siteBytes +
         uint64(objectCount) *
             (sizeof(ChartRecord) + sizeof(internal::ReferenceSurfaceData) + sizeof(internal::ReferenceInstance)) +
-        uint64(triangleCount) * (sizeof(internal::ReferenceTriangle) + sizeof(internal::ReferenceSum) +
-                                 (internal::REFERENCE_TRIANGLE_INDEX_ARRAYS + 1) * sizeof(uint32) +
-                                 2 * sizeof(internal::ReferenceBvhNode)) +
+        uint64(triangleCount) *
+            (sizeof(internal::ReferenceTriangle) + (internal::REFERENCE_TRIANGLE_INDEX_ARRAYS + 1) * sizeof(uint32) +
+             2 * sizeof(internal::ReferenceBvhNode)) +
         sizeof(internal::EnvironmentData) + uint64(environmentCount) * (sizeof(math::Vector4) + sizeof(float64));
-    if (triangleCount > ~uint32{0} / 2 || requiredBytes > description.CpuByteBudget)
+    if (triangleCount > ~uint32{0} / 2 || siteCount > ~uint32{0} || requiredBytes > description.CpuByteBudget)
     {
         return Status::CapacityExceeded;
     }
@@ -337,8 +355,8 @@ Status StaticLightingBake::State::Prepare(const resources::SceneDefinition& scen
         }
     }
     if (state->Surfaces.TryResize(objectCount) == false || state->Charts.TryResize(objectCount) == false ||
-        state->Irradiance.TryResize(triangleCount) == false || job.Scene.Instances.TryResize(objectCount) == false ||
-        job.Scene.Triangles.TryResize(triangleCount) == false ||
+        state->Irradiance.TryResize(static_cast<usize>(siteCount)) == false ||
+        job.Scene.Instances.TryResize(objectCount) == false || job.Scene.Triangles.TryResize(triangleCount) == false ||
         job.Scene.Emitters.TryEnsureCapacity(triangleCount) == false)
     {
         return Status::OutOfMemory;
@@ -361,7 +379,7 @@ Status StaticLightingBake::State::Prepare(const resources::SceneDefinition& scen
         chart.SourceId = object.SourceId;
         chart.Transform = object.Transform;
         static_cast<void>(format::TryMakeBakeChartLayout(static_cast<uint32>(instance.TriangleCount), chart.Layout));
-        if (chart.Pixels.TryResize(usize(chart.Layout.Width) * chart.Layout.Height * format::TEXEL_BYTES) == false)
+        if (chart.Pixels.TryResize(usize(chart.Layout.Width) * chart.Layout.Height * texelBytes) == false)
         {
             return Status::OutOfMemory;
         }
@@ -561,6 +579,11 @@ Status StaticLightingBake::State::Prepare(const resources::SceneDefinition& scen
     {
         return selectionStatus;
     }
+    if (description.ShouldSampleChartCorners == true &&
+        Corners.Prepare({job.Scene.Triangles.GetData(), job.Scene.Triangles.GetSize()}) == false)
+    {
+        return Status::OutOfMemory;
+    }
     uint32 skippedTriangles = 0;
     uint32 affectedObjects = 0;
     for (const ChartRecord& chart : state->Charts)
@@ -589,36 +612,19 @@ Status StaticLightingBake::Step(uint32 maxPathSamples) noexcept
         return state.Progress;
     }
     uint32 remaining = maxPathSamples;
-    for (; remaining != 0 && state.Triangle < state.Job.Scene.Triangles.GetSize(); --remaining)
+    for (; remaining != 0 && state.Site < state.Irradiance.GetSize(); --remaining)
     {
-        if (IsCollapsed(state.Job.Scene.Triangles[state.Triangle]) == true)
-        {
-            // No surface to gather about; its tile keeps zero irradiance.
-            state.Sample = 0;
-            ++state.Triangle;
-            continue;
-        }
-        math::Vector3 irradiance;
-        const Status status =
-            internal::EvaluateReferenceDiffuseProbe(state.Job,
-                                                    state.Job.Info,
-                                                    {
-                                                        .TriangleIndex = state.Triangle,
-                                                        .SampleIndex = state.Sample,
-                                                        .ShouldIncludeAnalyticDirect = state.ShouldBakeSelectedLights,
-                                                    },
-                                                    irradiance);
+        const Status status = state.SampleChartSite(state.Site, state.Sample, state.Job.Info);
         if (status != Status::Ready)
         {
             state.Progress = status;
             return status;
         }
-        state.Irradiance[state.Triangle].Add(irradiance);
-        ++state.Sample;
-        if (state.Sample == state.Description.SamplesPerTriangle)
+        if (IsCollapsed(state.Job.Scene.Triangles[state.Site / GetChartSitesPerTriangle(state.Description)]) == true ||
+            ++state.Sample == state.Description.SamplesPerTriangle)
         {
             state.Sample = 0;
-            ++state.Triangle;
+            ++state.Site;
         }
     }
     const uint32 probeCount = internal::CountGiProbes(state.Description.ProbeGrid);
@@ -640,23 +646,48 @@ Status StaticLightingBake::Step(uint32 maxPathSamples) noexcept
             ++state.ProbeIndex;
         }
     }
-    if (state.Triangle < state.Job.Scene.Triangles.GetSize() || state.ProbeIndex < probeCount)
+    if (state.Site < state.Irradiance.GetSize() || state.ProbeIndex < probeCount)
     {
         return Status::Pending;
     }
     state.Progress = state.EncodeCharts();
     return state.Progress;
 }
+Status StaticLightingBake::State::SampleChartSite(uint32 site, uint32 sample, ReferenceCaptureInfo& inoutInfo) noexcept
+{
+    const internal::ReferenceProbeAddress address = Description.ShouldSampleChartCorners == true
+                                                        ? Corners.GetAddress(site, sample, ShouldBakeSelectedLights)
+                                                        : internal::ReferenceProbeAddress
+                                                        {
+                                                            .TriangleIndex = site,
+                                                            .SampleIndex = sample,
+                                                            .ShouldIncludeAnalyticDirect = ShouldBakeSelectedLights,
+                                                            .Stream = site,
+                                                        };
+    if (IsCollapsed(Job.Scene.Triangles[address.TriangleIndex]) == true)
+    {
+        return Status::Ready;
+    }
+    math::Vector3 irradiance;
+    const Status status = internal::EvaluateReferenceDiffuseProbe(Job, inoutInfo, address, irradiance);
+    if (status == Status::Ready)
+    {
+        Irradiance[site].Add(irradiance);
+    }
+    return status;
+}
 Status StaticLightingBake::State::EncodeCharts() noexcept
 {
-    State& state = *this;
-    for (ChartRecord& chart : state.Charts)
+    const usize sitesPerTriangle = GetChartSitesPerTriangle(Description);
+    const float32 samples = static_cast<float32>(Description.SamplesPerTriangle);
+    for (ChartRecord& chart : Charts)
     {
-        for (usize i = 0; i < chart.Layout.TriangleCount; ++i)
+        const usize first = chart.FirstTriangle * sitesPerTriangle;
+        const usize count = chart.Layout.TriangleCount * sitesPerTriangle;
+        for (usize i = first; i < first + count; ++i)
         {
-            const math::Vector3 mean =
-                state.Irradiance[chart.FirstTriangle + i].Value / float32(state.Description.SamplesPerTriangle);
-            if (internal::ReferenceColor(mean, 10000) == false)
+            const math::Vector3 mean = Irradiance[i].Value / samples;
+            if (internal::ReferenceColor(mean, MAX_CHART_IRRADIANCE) == false)
             {
                 return math::IsFinite(mean) == true ? Status::CapacityExceeded : Status::Failed;
             }
@@ -664,20 +695,33 @@ Status StaticLightingBake::State::EncodeCharts() noexcept
                            math::Max(chart.Scale.Y, mean.Y),
                            math::Max(chart.Scale.Z, mean.Z)};
         }
-        if (internal::ReferenceColor(chart.Scale, 10000) == false)
-        {
-            return Status::CapacityExceeded;
-        }
-        constexpr float32 MIN_IRRADIANCE_SCALE =
-            1e-6F; // Avoid zero-channel division without losing weak illumination to a unit-scale floor.
+        // Avoid division by zero while retaining precision in weakly lit channels.
+        constexpr float32 MIN_IRRADIANCE_SCALE = 1e-6F;
         chart.Scale = {math::Max(chart.Scale.X, MIN_IRRADIANCE_SCALE),
                        math::Max(chart.Scale.Y, MIN_IRRADIANCE_SCALE),
                        math::Max(chart.Scale.Z, MIN_IRRADIANCE_SCALE)};
+    }
+    if (Description.ShouldSampleChartCorners == true)
+    {
+        Corners.Share({Irradiance.GetData(), Irradiance.GetSize()}, samples);
+    }
+    for (ChartRecord& chart : Charts)
+    {
         const uint32 columns = chart.Layout.Width / format::BAKE_CHART_TILE_PIXELS;
         for (usize i = 0; i < chart.Layout.TriangleCount; ++i)
         {
-            const math::Vector3 mean =
-                state.Irradiance[chart.FirstTriangle + i].Value / float32(state.Description.SamplesPerTriangle);
+            const usize site = (chart.FirstTriangle + i) * sitesPerTriangle;
+            if (Description.ShouldSampleChartCorners == true)
+            {
+                internal::EncodeStaticLightingCornerTile(chart.Layout,
+                                                         i,
+                                                         {Irradiance.GetData() + site, sitesPerTriangle},
+                                                         samples,
+                                                         chart.Scale,
+                                                         {chart.Pixels.GetData(), chart.Pixels.GetSize()});
+                continue;
+            }
+            const math::Vector3 mean = Irradiance[site].Value / samples;
             const StaticArray<uint8, format::TEXEL_BYTES> rgba{
                 static_cast<uint8>(math::Clamp(mean.X / chart.Scale.X * 255.F + .5F, 0.F, 255.F)),
                 static_cast<uint8>(math::Clamp(mean.Y / chart.Scale.Y * 255.F + .5F, 0.F, 255.F)),
@@ -727,6 +771,8 @@ Status StaticLightingBake::GetChart(usize objectIndex, StaticLightingChart& outC
         .DependencyRevision = mStateOrNull->Description.DependencyRevision,
         .Transform = chart.Transform,
         .SkippedTriangleCount = chart.SkippedTriangleCount,
+        .Format = mStateOrNull->Description.ShouldSampleChartCorners == true ? rhi::RasterFormat::Rgba16Float
+                                                                             : rhi::RasterFormat::Rgba8Unorm,
     };
     return Status::Ready;
 }
@@ -793,7 +839,7 @@ Status StaticLightingBake::Submit(threading::JobSystem& inoutSystem,
             triangleCount += scene.Meshes[object.Mesh].Indices.GetSize() / TRIANGLE_CORNERS;
         }
     }
-    state->TotalSamples = triangleCount * description.SamplesPerTriangle +
+    state->TotalSamples = triangleCount * GetChartSitesPerTriangle(description) * description.SamplesPerTriangle +
                           uint64{internal::CountGiProbes(description.ProbeGrid)} * internal::GI_PROBE_SAMPLES;
     threading::JobGraph& graph = state->Graph;
     threading::JobHandle prepare;
@@ -889,10 +935,10 @@ void StaticLightingBake::GetProgress(StaticLightingBakeProgress& outProgress) co
         return;
     }
     const uint64 samples = state.Description.SamplesPerTriangle;
-    outProgress.CompletedSamples = uint64(state.Triangle) * samples + state.Sample +
+    outProgress.CompletedSamples = uint64(state.Site) * samples + state.Sample +
                                    uint64{state.ProbeIndex} * internal::GI_PROBE_SAMPLES + state.ProbeSample;
     outProgress.TotalSamples =
-        uint64(state.Job.Scene.Triangles.GetSize()) * samples +
+        uint64(state.Irradiance.GetSize()) * samples +
         uint64{internal::CountGiProbes(state.Description.ProbeGrid)} * internal::GI_PROBE_SAMPLES;
 }
 Status StaticLightingBake::GetProfile(StaticLightingBakeProfile& outProfile) const noexcept
@@ -970,26 +1016,23 @@ threading::JobOutcome StaticLightingBake::State::RunRange(void* context) noexcep
     State& state = *range.OwnerOrNull;
     range.HasRun = true;
     range.StartTicks = time::NowTicks();
-    // Preparation published the immutable job through the graph edge. Each range
-    // reads it concurrently and writes only Irradiance[first, last).
-    const uint64 triangleCount = state.Job.Scene.Triangles.GetSize();
+    // Preparation published immutable inputs. Each range exclusively owns its chart sites.
+    const uint64 siteCount = state.Irradiance.GetSize();
     const uint64 rangeCount = state.Ranges.GetSize();
-    const uint32 first = static_cast<uint32>(triangleCount * range.Index / rangeCount);
-    const uint32 last = static_cast<uint32>(triangleCount * (uint64(range.Index) + 1) / rangeCount);
+    const uint32 first = static_cast<uint32>(siteCount * range.Index / rangeCount);
+    const uint32 last = static_cast<uint32>(siteCount * (uint64(range.Index) + 1) / rangeCount);
     const uint32 samples = state.Description.SamplesPerTriangle;
+    const uint32 sitesPerTriangle = GetChartSitesPerTriangle(state.Description);
     std::atomic<uint64>& completed = state.ProgressOrNull[range.Index].CompletedSamples;
     threading::JobOutcome outcome = threading::JobOutcome::Succeeded;
     range.Result = Status::Ready;
-    for (uint32 triangle = first; triangle < last && outcome == threading::JobOutcome::Succeeded; ++triangle)
+    for (uint32 site = first; site < last && outcome == threading::JobOutcome::Succeeded; ++site)
     {
-        if (IsCollapsed(state.Job.Scene.Triangles[triangle]) == true)
+        if (IsCollapsed(state.Job.Scene.Triangles[site / sitesPerTriangle]) == true)
         {
-            // Skipped as in Step; count its samples so progress still reaches the total.
             completed.store(completed.load(std::memory_order_relaxed) + samples, std::memory_order_relaxed);
             continue;
         }
-        // Same per-triangle accumulation order as Step, so results are bit-identical.
-        internal::ReferenceSum sum;
         for (uint32 sample = 0; sample < samples; ++sample)
         {
             if (state.ShouldStop.load(std::memory_order_relaxed) == true)
@@ -998,16 +1041,7 @@ threading::JobOutcome StaticLightingBake::State::RunRange(void* context) noexcep
                 outcome = threading::JobOutcome::Cancelled;
                 break;
             }
-            math::Vector3 irradiance;
-            const Status status = internal::EvaluateReferenceDiffuseProbe(
-                state.Job,
-                range.Info,
-                {
-                    .TriangleIndex = triangle,
-                    .SampleIndex = sample,
-                    .ShouldIncludeAnalyticDirect = state.ShouldBakeSelectedLights,
-                },
-                irradiance);
+            const Status status = state.SampleChartSite(site, sample, range.Info);
             if (status != Status::Ready)
             {
                 // Stop sibling ranges early; Merge reports this failure over their cancellation.
@@ -1016,11 +1050,9 @@ threading::JobOutcome StaticLightingBake::State::RunRange(void* context) noexcep
                 state.RequestStop();
                 break;
             }
-            sum.Add(irradiance);
         }
         if (outcome == threading::JobOutcome::Succeeded)
         {
-            state.Irradiance[triangle] = sum;
             completed.store(completed.load(std::memory_order_relaxed) + samples, std::memory_order_relaxed);
         }
     }

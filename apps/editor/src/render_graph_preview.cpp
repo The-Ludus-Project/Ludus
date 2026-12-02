@@ -629,10 +629,10 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
             chart.Scale = source.Scale;
             chart.Irradiance = {reinterpret_cast<const uint8*>(source.Pixels.constData()),
                                 static_cast<usize>(source.Pixels.size()),
-                                static_cast<usize>(source.Width) * content::scene_format::TEXEL_BYTES,
+                                source.GetRowBytes(),
                                 source.Width,
                                 source.Height,
-                                rhi::RasterFormat::Rgba8Unorm};
+                                source.Format};
             extraction.SurfaceCharts.append(chart);
         }
     }

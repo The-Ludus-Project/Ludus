@@ -3110,7 +3110,7 @@ to realtime in the same inspector edit. **Dynamic Celestial** lights use
 realtime lighting.
 
 The native built-in **Lit** viewport computes a shared diffuse bake for the
-selected lights. It stores coarse per-triangle irradiance for the current
+selected lights. By default, it stores coarse per-triangle irradiance for the current
 placed geometry, including their bounced light. Each triangle receives one
 irradiance value, evaluated at its centre, so a large surface made of few
 triangles shows flat facets instead of a smooth falloff. For example, a
@@ -3164,6 +3164,23 @@ at 10:00 in [*Lighting with Unreal Engine Masterclass*](https://www.youtube.com/
 [Tom Looman’s notes](https://tomlooman.com/unreal-engine-lighting-guide/) record
 the UE4 setup. Lighting Room uses its own authored light units and reference
 readings.
+
+#### Compare centroid and corner charts
+
+Use the same native World and camera for both captures. Open the World in Lit
+and let the usual always-on bake finish. For the comparison run, launch the
+native Editor with `LUDUS_EXPERIMENTAL_CORNER_BAKE=1` in its environment and
+open the same World. The corner bake follows the same workflow and **Save
+World** writes a separate `.ludus-lighting-corners` sidecar. Reopening in the
+same mode can reuse that bake when the lighting inputs match. The standard
+centroid bake uses `.ludus-lighting`.
+
+The native regression named `Native World Lit presents signed charts` runs
+the comparison in one World session with a fixed camera. It measures the two
+sides of a visible floor diagonal, reports chart bytes and GPU timestamps
+when available, checks save and reopen, and exercises a rejected replacement.
+Set `LUDUS_CORNER_BAKE_CAPTURE_DIR` to retain the two presented images from
+the test. See the [renderer measurements and limitations](../architecture/renderer-systems.md#mesh-color-textures-for-static-irradiance).
 
 ### Qualifying baked lighting in Lighting Room
 
