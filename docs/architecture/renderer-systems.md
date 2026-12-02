@@ -6288,6 +6288,130 @@ conserves energy, which is follow-up work. The comparator studies of
 [#1373](https://github.com/The-Ludus-Project/Ludus/issues/1373) are separate
 follow-ups.
 
+#### Narrow-spot reflection study
+
+[#2542](https://github.com/The-Ludus-Project/Ludus/issues/2542) uses the
+front face of the same skin slab, 6 m square and 1 m thick, with the RGB
+distances (40, 20, 10) mm and base colour (0.8, 0.6, 0.4). A black baffle
+0.5 m in front of the slab clips a normally incident directional light to a
+uniform 64-sided spot of 10 mm circumradius. The incident power per channel is
+the directional irradiance times the polygon area. The nearest other slab
+surface is 1 m away, beyond the widest diffusion kernel's 0.8 m support.
+The independent transport estimate uses the same finite box and source
+polygon.
+
+The paired `[skin-narrow-spot]` capture uses depth 1 and 500 orthographic
+centre rays at 1 mm radial spacing. It subtracts raw radiance from a black
+metallic/roughness control with the same dielectric specular lobe, converts
+normal-view diffuse radiance to hemispherical exitance using the diffuse
+lobe's Schlick factor, and integrates with annular area weights. Visibility sampling of the small aperture contributes most of
+the capture variance at large radii. Integrating the declared diffusion
+kernel deterministically gives a more precise model error. The convolution
+uses disks of radii 9.988 and 10 mm to bracket the polygon's illumination
+pointwise and normalizes both by the same incident power. These bounds also
+cover the single-spoke approximation in the paired capture. Refining the
+radial quadrature from 1 to 0.25 mm changes any annulus by at most 0.026
+percentage points of incident power.
+
+The [offline photon walk](../../scripts/python/skin_narrow_spot_transport.py)
+samples exponential free flights, true absorption and isotropic collisions
+(`g = 0`). The effective interface passes rays without bending or internal
+reflection. At the front it applies the same single Schlick transmission as
+the diffusion fixture, with `F₀ = 0.04` and half-vector cosine
+`sqrt((1 + μ_exit) / 2)`. It scores first-order and higher-order escapes
+separately. Rays leaving the sides or back exit the box. The comparison is
+for the authored synthetic slab and its effective boundary.
+
+To assign bulk coefficients to the authored surface parameters, invert
+Chandrasekhar's index-matched half-space albedo `A = 1 − sqrt(1 − α) H(α, 1)`
+for the single-scattering albedo `α`, using [Kawabata's integral for
+`H`](https://arxiv.org/abs/1611.10197) (§2). Use Christensen and Burley's
+perpendicular-incidence scale `ℓ = d (1.85 − A + 7 |A − 0.8|³)` from
+[Pixar memo 15-04](https://www.seanet.com/~myandper/abstract/memo1504.htm)
+to set the extinction mean free path `ℓ`. The RGB absorption coefficients
+are (0.14565, 1.27005, 5.71664) m⁻¹ and the scattering coefficients are
+(23.66387, 37.01478, 46.97040) m⁻¹. This matches diffuse albedo before
+interface transmission while keeping the radial measurements independent of
+the calibration.
+
+Thanks to Matt Pharr and Pat Hanrahan,
+[*Monte Carlo Evaluation of Non-Linear Scattering Equations for Subsurface
+Reflection*, SIGGRAPH 2000, §§3–4](https://www.graphics.stanford.edu/papers/scatteringeqns/),
+for motivating the scattering-order comparison.
+
+The fixture uses a 3 % relative tolerance for integrated energy and a 10 %
+relative `L1` tolerance for the annulus profile in each radial interval.
+For the profile, sum absolute annulus errors and divide by the walk's
+integrated energy over 0–25 mm (near) or 25–500 mm (far). These thresholds
+characterize this fixture. The paired implementation check is separate and
+uses a floor of 0.005 percentage points of incident power plus six standard
+errors of the matched-seed differences per annulus and for the whole
+500 mm disk.
+
+On Apple M5 Metal (macOS 26.6, `macos-clang-profile`), the capture ran at
+512 samples per probe with six matched seeds (1373–1378). The maximum
+absolute CPU/GPU difference across the annuli and disk was
+`4.47e-8` of incident power. Each table entry gives RGB percentages of
+incident power. The CPU and GPU captures are identical at the displayed
+precision. The walk's total is the sum of its single and higher columns.
+
+| Radius (mm) | CPU and GPU capture | Diffusion integral | Walk, single order | Walk, higher orders |
+| --- | ---: | ---: | ---: | ---: |
+| 0–10 | 7.626 / 10.479 / 11.988 | 7.431 / 10.227 / 11.701 | 5.543 / 7.068 / 7.630 | 2.178 / 3.759 / 4.264 |
+| 10–25 | 12.141 / 14.530 / 13.224 | 11.895 / 14.216 / 12.885 | 5.143 / 5.072 / 4.394 | 6.132 / 8.995 / 8.333 |
+| 25–50 | 13.723 / 12.911 / 8.124 | 13.853 / 13.052 / 8.220 | 2.633 / 1.662 / 0.961 | 9.948 / 11.256 / 7.367 |
+| 50–100 | 19.232 / 13.233 / 5.005 | 17.011 / 11.863 / 4.596 | 1.146 / 0.406 / 0.136 | 14.704 / 11.486 / 4.340 |
+| 100–200 | 17.411 / 7.379 / 1.088 | 15.669 / 6.765 / 1.008 | 0.205 / 0.027 / 0.004 | 15.127 / 6.417 / 0.901 |
+| 200–350 | 11.417 / 1.918 / 0.012 | 7.911 / 1.424 / 0.003 | 0.008 / 0.000 / 0.000 | 8.438 / 1.366 / 0.032 |
+| 350–500 | 0.000 / 0.000 / 0.000 | 2.232 / 0.072 / 0.000 | 0.000 / 0.000 / 0.000 | 3.044 / 0.144 / 0.000 |
+| **0–500** | **81.550 / 60.449 / 39.442** | **76.003 / 57.619 / 38.413** | **14.679 / 14.235 / 13.126** | **59.571 / 43.422 / 25.237** |
+
+The direct captures' near profile errors against the walk are 5.1 %, 3.3 %
+and 2.4 % (RGB). The far errors are 22.8 %, 9.1 % and 6.8 %. Disk energy
+errors are +9.8 %, +4.8 % and +2.8 %. The capture disk's one-standard-error
+uncertainties are 5.93, 2.72 and 1.08 percentage points of incident power.
+Both traversals missed the aperture in the outermost annulus at this
+sample count. An exploratory capture at 2048 samples per probe measured
+red energy of 1.05 ± 0.67 percentage points there. These capture
+uncertainties motivate using the deterministic integral for the model
+tolerance.
+
+The model errors below use the midpoint of the deterministic bounds. The
+largest inscribed-to-circumscribed difference over the 500 mm disk is
+0.184 percentage points of incident power. The error thresholds apply
+to the integrated disk and the two radial intervals.
+
+| Channel | Near profile error | Far profile error | Signed disk energy error |
+| --- | ---: | ---: | ---: |
+| Red | 4.8 % | 7.5 % | +2.36 % |
+| Green | 3.0 % | 1.9 % | −0.07 % |
+| Blue | 1.4 % | 2.6 % | +0.13 % |
+
+The model meets those thresholds on the selected fixture. Within the far
+field, the red 350–500 mm annulus is 26.7 % below the walk. Over 99.99 % of
+the walk's energy there comes from higher scattering orders. The red
+0–25 mm interval receives 56 % of its energy from the first scattering
+order and has a 4.8 % profile error. This supports comparing the narrow
+spot against the dipole's separate scattering terms in
+[#2543](https://github.com/The-Ludus-Project/Ludus/issues/2543).
+
+**Transport sampling uncertainty.** Six independent batches of 262,144
+photons per channel give maximum one-standard-error uncertainties of
+0.0312, 0.0353 and 0.0334 percentage points of incident power across the
+red, green and blue annuli. The full 500 mm disk's corresponding
+uncertainties are 0.0201, 0.0409 and 0.0160 percentage points. A zero-count
+bin has a one-sided 95 % upper bound of 0.00019 percentage points. The
+first-order totals across the front face agree with the half-space
+first-order escape integral within 1.6 standard errors.
+
+To reproduce the measurements, run the renderer capture and the independent
+transport script from the repository root.
+
+```bash
+ctest --preset macos-clang-profile -R 'Reference skin matches CPU and GPU reflected energy around a narrow light spot' --verbose
+python3 scripts/python/skin_narrow_spot_transport.py
+```
+
 ## Implementation phases and acceptance
 
 Complete prepared-scene acceptance uses the existing installed-SDK reference

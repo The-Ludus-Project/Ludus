@@ -7169,6 +7169,207 @@ TEST_CASE("Reference skin spreads light across a shadow edge by the normalized d
     }
 }
 
+namespace
+{
+constexpr float64 SKIN_SPOT_RADIUS_WORLD = .01;
+constexpr uint32 SKIN_SPOT_APERTURE_SIDES = 64;
+constexpr float32 SKIN_SPOT_APERTURE_Z_WORLD = -.5F;
+constexpr float32 SKIN_SPOT_APERTURE_OUTER_RADIUS_WORLD = 5;
+constexpr uint32 SKIN_SPOT_COLUMNS = 500;
+constexpr float64 SKIN_SPOT_RADIAL_STEP_WORLD = .001;
+constexpr float64 SKIN_SPOT_OUTER_RADIUS_WORLD = SKIN_SPOT_RADIAL_STEP_WORLD * SKIN_SPOT_COLUMNS;
+constexpr uint32 SKIN_SPOT_SAMPLES = 512;
+constexpr usize SKIN_SPOT_ANNULUS_COUNT = 7;
+constexpr StaticArray<uint32, SKIN_SPOT_ANNULUS_COUNT> SKIN_SPOT_OUTER_COLUMNS{{10, 25, 50, 100, 200, 350, 500}};
+static_assert(SKIN_SPOT_OUTER_COLUMNS[SKIN_SPOT_ANNULUS_COUNT - 1] == SKIN_SPOT_COLUMNS);
+
+SkinSceneItem MakeSkinSpotAperture()
+{
+    SkinSceneItem aperture;
+    aperture.Surface.Model = format::MaterialModel::Diffuse;
+    aperture.Surface.BaseColor = {};
+    const auto makeCorner = [](uint32 side, float32 radiusWorld) {
+        const float64 angle = 2 * math::kPi * (side % SKIN_SPOT_APERTURE_SIDES) / SKIN_SPOT_APERTURE_SIDES;
+        return math::Vector3{radiusWorld * static_cast<float32>(math::Cos(angle)),
+                             radiusWorld * static_cast<float32>(math::Sin(angle)),
+                             SKIN_SPOT_APERTURE_Z_WORLD};
+    };
+    for (uint32 side = 0; side < SKIN_SPOT_APERTURE_SIDES; ++side)
+    {
+        const float32 innerRadiusWorld = static_cast<float32>(SKIN_SPOT_RADIUS_WORLD);
+        aperture.Pieces.Add({{makeCorner(side, innerRadiusWorld),
+                              makeCorner(side, SKIN_SPOT_APERTURE_OUTER_RADIUS_WORLD),
+                              makeCorner(side + 1, SKIN_SPOT_APERTURE_OUTER_RADIUS_WORLD),
+                              makeCorner(side + 1, innerRadiusWorld)}});
+    }
+    return aperture;
+}
+
+/// Convert the normal-view diffuse radiance to exitance by integrating the common Schlick factor over the hemisphere.
+/// The normalized factor is 2 * integral(mu * (1 - (1 - sqrt((1 + mu) / 2))^5), mu = 0..1).
+float64 GetSkinSpotExitancePerNormalRadiance()
+{
+    constexpr uint32 ANGULAR_NODES = 128;
+    float64 schlickLoss = 0;
+    for (uint32 node = 0; node < ANGULAR_NODES; ++node)
+    {
+        const float64 cosine = (node + .5) / ANGULAR_NODES;
+        const float64 complement = 1 - math::Sqrt((1 + cosine) / 2);
+        const float64 squared = complement * complement;
+        schlickLoss += 2 * cosine * squared * squared * complement / ANGULAR_NODES;
+    }
+    return math::kPi * (1 - schlickLoss);
+}
+
+using SkinSpotSeedEnergies = StaticArray<float64, REFERENCE_SEED_COUNT>;
+
+EnclosureEstimate MeasureSkinSpotEnergy(const SkinSpotSeedEnergies& energies)
+{
+    float64 mean = 0;
+    for (const float64 energy : energies)
+    {
+        mean += energy / REFERENCE_SEED_COUNT;
+    }
+    float64 squaredDeviations = 0;
+    for (const float64 energy : energies)
+    {
+        squaredDeviations += (energy - mean) * (energy - mean);
+    }
+    return {mean, math::Sqrt(squaredDeviations / (REFERENCE_SEED_COUNT * (REFERENCE_SEED_COUNT - 1)))};
+}
+
+void CheckSkinSpotEnergyPair(uint32 firstColumn,
+                             uint32 lastColumn,
+                             float32 math::Vector3::* channel,
+                             const SkinSpotSeedEnergies& cpu,
+                             const SkinSpotSeedEnergies& gpu)
+{
+    const EnclosureEstimate cpuEnergy = MeasureSkinSpotEnergy(cpu);
+    const EnclosureEstimate gpuEnergy = MeasureSkinSpotEnergy(gpu);
+    SkinSpotSeedEnergies differences{};
+    for (usize seed = 0; seed < REFERENCE_SEED_COUNT; ++seed)
+    {
+        differences[seed] = gpu[seed] - cpu[seed];
+    }
+    const EnclosureEstimate pairedDifference = MeasureSkinSpotEnergy(differences);
+    constexpr float64 PARITY_FLOOR = 5e-5; // Fraction of incident power, for rare threshold disagreements.
+    const char* channelName = channel == &math::Vector3::X ? "R" : (channel == &math::Vector3::Y ? "G" : "B");
+    WARN("Narrow spot " << firstColumn << "-" << lastColumn << " mm, " << channelName << ": CPU " << cpuEnergy.Mean
+                        << " +/- " << cpuEnergy.StandardError << ", GPU " << gpuEnergy.Mean << " +/- "
+                        << gpuEnergy.StandardError << ", paired difference " << pairedDifference.Mean << " +/- "
+                        << pairedDifference.StandardError << " (SE)");
+    CHECK(math::Abs(pairedDifference.Mean) <= PARITY_FLOOR + SKIN_STANDARD_ERRORS * pairedDifference.StandardError);
+}
+
+void CheckSkinSpotEnergy(const SkinSeedImages& cpu,
+                         const SkinSeedImages& gpu,
+                         const Array<rr::ReferencePixel>& specular)
+{
+    const float64 sideAngle = 2 * math::kPi / SKIN_SPOT_APERTURE_SIDES;
+    const float64 spotAreaWorld =
+        .5 * SKIN_SPOT_APERTURE_SIDES * math::Sin(sideAngle) * SKIN_SPOT_RADIUS_WORLD * SKIN_SPOT_RADIUS_WORLD;
+    const float64 incidentPower = Widen(SKIN_LIGHT_INTENSITY) * spotAreaWorld;
+    const float64 exitancePerRadiance = GetSkinSpotExitancePerNormalRadiance();
+    for (float32 math::Vector3::* channel : {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z})
+    {
+        uint32 firstColumn = 0;
+        SkinSpotSeedEnergies cpuTotal{};
+        SkinSpotSeedEnergies gpuTotal{};
+        for (uint32 lastColumn : SKIN_SPOT_OUTER_COLUMNS)
+        {
+            SkinSpotSeedEnergies cpuAnnulus{};
+            SkinSpotSeedEnergies gpuAnnulus{};
+            for (uint32 column = firstColumn; column < lastColumn; ++column)
+            {
+                const float64 radiusWorld = (column + .5) * SKIN_SPOT_RADIAL_STEP_WORLD;
+                const float64 areaWorld = 2 * math::kPi * radiusWorld * SKIN_SPOT_RADIAL_STEP_WORLD;
+                const float64 factor = areaWorld * exitancePerRadiance / incidentPower;
+                const float64 surfaceRadiance = Widen(specular[column].Radiance.*channel);
+                for (usize seed = 0; seed < REFERENCE_SEED_COUNT; ++seed)
+                {
+                    cpuAnnulus[seed] += (Widen(cpu[seed][column].Radiance.*channel) - surfaceRadiance) * factor;
+                    gpuAnnulus[seed] += (Widen(gpu[seed][column].Radiance.*channel) - surfaceRadiance) * factor;
+                }
+            }
+            CheckSkinSpotEnergyPair(firstColumn, lastColumn, channel, cpuAnnulus, gpuAnnulus);
+            for (usize seed = 0; seed < REFERENCE_SEED_COUNT; ++seed)
+            {
+                cpuTotal[seed] += cpuAnnulus[seed];
+                gpuTotal[seed] += gpuAnnulus[seed];
+            }
+            firstColumn = lastColumn;
+        }
+        CheckSkinSpotEnergyPair(0, SKIN_SPOT_COLUMNS, channel, cpuTotal, gpuTotal);
+        // The 500 mm disk captures over 98% of even the widest profile. Include seed noise: far-field probes rarely
+        // land inside the aperture and each hit represents a large annular area.
+        constexpr float64 NORMAL_TRANSMISSION = .96;
+        constexpr float64 HALF_SPACE_ALLOWANCE = .02;
+        const float64 halfSpaceEnergy = Widen(SKIN_ALBEDO.*channel) * NORMAL_TRANSMISSION;
+        for (const SkinSpotSeedEnergies* energies : {&cpuTotal, &gpuTotal})
+        {
+            const EnclosureEstimate energy = MeasureSkinSpotEnergy(*energies);
+            CHECK(math::Abs(energy.Mean - halfSpaceEnergy) <=
+                  HALF_SPACE_ALLOWANCE * halfSpaceEnergy + SKIN_STANDARD_ERRORS * energy.StandardError);
+        }
+    }
+}
+} // namespace
+
+TEST_CASE("Reference skin matches CPU and GPU reflected energy around a narrow light spot",
+          "[renderer][gpu][reference-compute][skin][skin-narrow-spot]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false || devices.HasGpu == false)
+    {
+        SKIP("A compute adapter is required for the paired narrow-spot capture");
+    }
+
+    const rr::DirectLight light = MakeSkinLight({0, 0, 1});
+    rr::ReferenceCaptureDescription capture = MakeSkinCapture(1, SKIN_FIRST_SEED);
+    capture.Width = SKIN_SPOT_COLUMNS;
+    capture.Height = 1;
+    capture.WorldToClip.Columns[0].X = static_cast<float32>(2 / SKIN_SPOT_OUTER_RADIUS_WORLD);
+    capture.WorldToClip.Columns[3].X = -1;
+    // Start camera rays at z = -0.25 m, between the aperture and the slab.
+    capture.WorldToClip.Columns[2].Z = 1;
+    capture.WorldToClip.Columns[3].Z = .25F;
+    capture.Lights = &light;
+    capture.LightCount = 1;
+
+    Array<SkinSceneItem> scene;
+    scene.Add(MakeSkinSlab({}, 1));
+    scene[0].Surface.Model = format::MaterialModel::MetallicRoughness;
+    scene[0].Surface.BaseColor = {};
+    scene.Add(MakeSkinSpotAperture());
+    BuildSkinScene(devices, scene);
+    Array<rr::ReferencePixel> specular;
+    Array<rr::ReferencePixel> gpuSpecular;
+    CaptureMediumPair(devices, capture, specular, gpuSpecular);
+    REQUIRE(specular[0].Radiance.X > 0);
+    for (uint32 column = 0; column < SKIN_SPOT_COLUMNS; ++column)
+    {
+        const math::Vector3 expected = column < SKIN_SPOT_OUTER_COLUMNS[0] ? specular[0].Radiance : math::Vector3{};
+        CAPTURE(column);
+        CHECK(specular[column].Radiance == expected);
+    }
+
+    scene[0].Surface = MakeSkinSurface(SKIN_DISTANCE_WORLD);
+    BuildSkinScene(devices, scene);
+    capture.TargetSamples = SKIN_SPOT_SAMPLES;
+    SkinSeedImages cpu;
+    SkinSeedImages gpu;
+    CaptureSkinSeeds(devices, capture, cpu, gpu);
+    CheckSkinSpotEnergy(cpu, gpu, specular);
+}
+
 TEST_CASE("Reference skin scatters only within its connected region on CPU and GPU",
           "[renderer][gpu][reference-compute][skin]")
 {
