@@ -2,16 +2,21 @@
 #include "internal/graphics_capture_controller.h"
 #include "internal/graphics_capture_panel.h"
 #include "internal/profiling_panel.h"
+#include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
+#include "internal/renderer_workspace.h"
+#include "internal/world_workspace.h"
 
 #include <ludus/graphics/rhi/graphics_capture.h>
 
 #include <QAction>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -27,6 +32,7 @@
 using namespace ludus::editor;
 using namespace ludus::foundation;
 namespace rhi = ludus::graphics::rhi;
+namespace renderer = ludus::graphics::renderer;
 
 namespace
 {
@@ -252,5 +258,162 @@ TEST_CASE("editor viewport capture records its target and a replaced device need
     CHECK(ReadManifest(controller.GetLastResult().Manifest).value(QStringLiteral("surfaceGeneration")).toInteger() ==
           static_cast<qint64>(current.SurfaceGeneration));
     preview.Stop();
+}
+TEST_CASE("The selected World viewport retains its graph while taking a native capture", "[.world-graphics-capture]")
+{
+    const QString root = QFileInfo(qEnvironmentVariable("LUDUS_G5_WORLD_PROJECT")).canonicalFilePath();
+    const QString packagePath = QFileInfo(qEnvironmentVariable("LUDUS_G5_RUNTIME_PACKAGE")).canonicalFilePath();
+    if (root.isEmpty() == true || packagePath.isEmpty() == true)
+    {
+        SKIP("Set LUDUS_G5_WORLD_PROJECT and LUDUS_G5_RUNTIME_PACKAGE to the isolated selected-World fixture.");
+    }
+    constexpr int32 TIMEOUT_MILLISECONDS = 60000;
+    const QDir project(root);
+    const QString worldPath = project.filePath(QStringLiteral("patch.world.json"));
+    const QString scenePath = project.filePath(QStringLiteral("patch.gltf"));
+    const ToolingPaths tooling{QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)};
+    RendererWorkspace rendererWorkspace(tooling);
+    WorldWorkspace world(tooling, nullptr);
+    world.UseProjectGraph(rendererWorkspace);
+    rendererWorkspace.SetPreviewSource(&world.GetRenderPreview());
+    QObject::connect(&world, &WorldWorkspace::RenderPreviewChanged, &rendererWorkspace, [&]() {
+        rendererWorkspace.SetPreviewSource(&world.GetRenderPreview());
+    });
+    rendererWorkspace.SetProject(root, 1);
+    rendererWorkspace.EnableWorldRendering();
+    world.SetProject(root, 1);
+    constexpr int32 WINDOW_WIDTH = 1000;
+    constexpr int32 WINDOW_HEIGHT = 700;
+    world.resize(WINDOW_WIDTH, WINDOW_HEIGHT);
+    world.show();
+
+    const auto waitFor = [&](const auto& isReady) {
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            QTest::qWait(1);
+            rendererWorkspace.ServicePreview();
+        }
+        return isReady();
+    };
+    REQUIRE(world.Open(worldPath) == true);
+    if (ReadManifest(worldPath).contains(QStringLiteral("scene")) == false)
+    {
+        REQUIRE(world.ImportScene(scenePath) == true);
+        REQUIRE(waitFor([&]() { return world.CanSave(); }) == true);
+        REQUIRE(world.Save() == true);
+        REQUIRE(waitFor([&]() { return world.IsSavePending() == false; }) == true);
+        REQUIRE(QFileInfo::exists(worldPath) == true);
+    }
+    world.ResumePreview();
+    const bool hasWorld = waitFor([&]() {
+        const RenderPreview& source = world.GetRenderPreview();
+        return source.Scene().Objects.isEmpty() == false && source.HasDevice() == true;
+    });
+    INFO(rendererWorkspace.GetRenderProblem().toStdString());
+    REQUIRE(hasWorld == true);
+
+    RenderPreview& preview = world.GetRenderPreview();
+    rendererWorkspace.SetPreviewSource(&preview);
+    rendererWorkspace.ServicePreview();
+    preview.SetExposureMode(ViewportExposureMode::Graph);
+    preview.SetStatisticsVisible(false);
+    QJsonObject navigation = preview.Navigation();
+    navigation.insert(QStringLiteral("camera"), QString());
+    navigation.insert(QStringLiteral("eyeX"), 0);
+    navigation.insert(QStringLiteral("eyeY"), 0);
+    navigation.insert(QStringLiteral("eyeZ"), 2);
+    navigation.insert(QStringLiteral("rotationX"), 0);
+    navigation.insert(QStringLiteral("rotationY"), 0);
+    navigation.insert(QStringLiteral("rotationZ"), 0);
+    navigation.insert(QStringLiteral("rotationW"), 1);
+    preview.RestoreNavigation(navigation);
+
+    RenderGraphPreview* graphOrNull = rendererWorkspace.GetPreviewOrNull();
+    REQUIRE(graphOrNull != nullptr);
+    RenderGraphPreview& graph = *graphOrNull;
+    graph.SetWorkLightEnabled(false);
+    graph.SetDirectPresentation(false);
+    QFile runtime(packagePath);
+    REQUIRE(runtime.open(QIODevice::ReadOnly) == true);
+    const QByteArray runtimeIdentity = QCryptographicHash::hash(runtime.readAll(), QCryptographicHash::Sha256).toHex();
+    const QJsonObject metadata = ReadManifest(packagePath + QStringLiteral(".resources.json"));
+    REQUIRE(metadata.value(QStringLiteral("runtime_sha256")).toString().toLatin1() == runtimeIdentity);
+    RenderGraphPreviewSource source;
+    source.RuntimeIdentity = runtimeIdentity;
+    source.Generation = metadata.value(QStringLiteral("generation")).toString().toLatin1();
+    REQUIRE(source.Generation.isEmpty() == false);
+    const RenderGraphPreviewLoad loaded = graph.Load(packagePath, {}, source);
+    REQUIRE((loaded == RenderGraphPreviewLoad::Staged || loaded == RenderGraphPreviewLoad::Waiting));
+    const bool hasFrame = waitFor([&]() {
+        return graph.HasPresentedCatalogue() == true && graph.GetActivePackagePath() == packagePath &&
+               graph.GetImage().isNull() == false;
+    });
+    INFO(graph.GetStatus().toStdString());
+    INFO(graph.GetActivePackagePath().toStdString());
+    REQUIRE(hasFrame == true);
+    REQUIRE(graph.GetActiveSource().RuntimeIdentity == runtimeIdentity);
+    REQUIRE(graph.GetActiveSource().Generation == source.Generation);
+    const QImage before = graph.GetImage();
+
+    GraphicsCapturePanel panel(&preview);
+    GraphicsCaptureController& controller = panel.GetController();
+    controller.SetProjectRoot(root);
+    controller.SetWorldIdentity(world.Path());
+    QByteArray submittedGraph;
+    bool hasDifferentSubmission = false;
+    QObject::connect(&graph, &RenderGraphPreview::SubmissionRecorded, &panel, [&](const QByteArray& submission) {
+        if (controller.IsBusy() == true)
+        {
+            hasDifferentSubmission = hasDifferentSubmission || submission != runtimeIdentity;
+            submittedGraph = submission;
+        }
+    });
+    QElapsedTimer captureTime;
+    captureTime.start();
+    panel.TriggerCapture();
+    REQUIRE(controller.IsBusy() == true);
+    // An unchanged raster graph is idle. Submit the accepted view again after arming.
+    renderer::ViewDescription view;
+    REQUIRE(graph.TryGetPresentedView(view) == true);
+    REQUIRE(view.Exposure == renderer::ExposureMode::Graph);
+    graph.SetCamera(view, graph.GetPresentedRevision() + 1);
+    REQUIRE(waitFor([&]() { return controller.IsBusy() == false; }) == true);
+    const qint64 captureMilliseconds = captureTime.elapsed();
+    INFO(controller.GetStatus().toStdString());
+    REQUIRE(controller.GetState() == GraphicsCaptureControlState::Complete);
+    REQUIRE(submittedGraph == runtimeIdentity);
+    REQUIRE(hasDifferentSubmission == false);
+    REQUIRE(graph.GetActiveSource().RuntimeIdentity == runtimeIdentity);
+    REQUIRE(graph.GetImage() == before);
+    const GraphicsCaptureResult result = controller.GetLastResult();
+    const QJsonObject manifest = ReadManifest(result.Manifest);
+    CHECK(manifest.value(QStringLiteral("targetRole")).toString() == QStringLiteral("EditorViewport"));
+    CHECK(manifest.value(QStringLiteral("world")).toString() == project.relativeFilePath(worldPath));
+    CHECK(manifest.value(QStringLiteral("surfaceGeneration")).toInteger() ==
+          static_cast<qint64>(preview.GetDeviceSerial()));
+    CHECK(manifest.value(QStringLiteral("capturedFrame")).toInteger() == static_cast<qint64>(result.CapturedFrame));
+
+    // The viewport still is a neighbouring frame. Native replay must inspect the captured export.
+    const QDir evidence(result.Directory);
+    REQUIRE(before.save(evidence.filePath(QStringLiteral("viewport.ppm"))) == true);
+    const QJsonObject observation{
+        {QStringLiteral("world"), project.relativeFilePath(worldPath)},
+        {QStringLiteral("navigation"), navigation},
+        {QStringLiteral("graphGeneration"), QString::fromLatin1(source.Generation)},
+        {QStringLiteral("runtimeSha256"), QString::fromLatin1(runtimeIdentity)},
+        {QStringLiteral("capturedFrame"), static_cast<qint64>(result.CapturedFrame)},
+        {QStringLiteral("captureMilliseconds"), captureMilliseconds},
+        {QStringLiteral("presentation"), QStringLiteral("offscreen viewport readback")},
+        {QStringLiteral("viewportWidth"), before.width()},
+        {QStringLiteral("viewportHeight"), before.height()},
+    };
+    QFile observationFile(evidence.filePath(QStringLiteral("viewport-observation.json")));
+    const QByteArray bytes = QJsonDocument(observation).toJson();
+    REQUIRE(observationFile.open(QIODevice::WriteOnly | QIODevice::NewOnly) == true);
+    REQUIRE(observationFile.write(bytes) == bytes.size());
+    world.StopPreview();
+    rendererWorkspace.SetPreviewSource(nullptr);
 }
 #endif
