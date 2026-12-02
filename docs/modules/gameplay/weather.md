@@ -175,9 +175,22 @@ and each preset's revision rises when its values change.
 manifest (version 2): `climate` is `null`, or the LUWTH `bytes` as lowercase hex
 with their `sha256`. `DecodePlayableSnapshot` checks the digest and admits the
 bytes with `TryLoadClimate`. The first-person player then mounts them at Play's
-tick rate and reports the weather at the spawn. Advancing the weather with the
-session's ticks arrives with the Play session clock of
+tick rate and reports the weather at the spawn. It advances the climate on
+Play's fixed ticks from the frame time to drive the clouds. Pausing and stepping
+that clock arrive with the Play session controls of
 [#1606](https://github.com/The-Ludus-Project/Ludus/issues/1606).
+
+**Clouds.** A World with both a climate and an Atmosphere draws the climate's
+clouds. The cloud coverage, type and density of the weather at the World
+origin shape one cloud layer over the World. Cloud wind carries it during Play.
+Temperature and humidity set its base: about 125 m above the World origin for
+every degree Celsius between the temperature and the dew point. The layer
+replaces the Atmosphere's manual cloud fields. The viewport shows the weather
+at Play's first tick. The deck rules, the coverage map and the current limits
+are in
+[Weather-driven cloud layer](../../architecture/world-environment.md#weather-driven-cloud-layer).
+A World without an Atmosphere has no sky, so its climate draws no clouds; add an
+Atmosphere from the World's **Add** menu.
 
 **Installed SDK.** `Ludus::WeatherFormat`, `Ludus::ContentWeather` and
 `Ludus::GameplayWeather` are SDK components. The installed consumer
@@ -210,6 +223,8 @@ The tool works with Properties hidden.
    Play, at **Inspect X** and **Inspect Z**. It shows the contributing regions
    with their weights, the temperature, humidity, cloud coverage,
    precipitation, ground wind and fog. The preview never changes the World.
+   A note under each preset's fields says how its cloud values reach the
+   viewport and Play.
 6. **Apply** commits the whole draft as one undoable **Edit Climate** step.
    **Revert** discards the draft. **Remove Climate…** names what it removes and
    asks first; Cancel is the default, and Undo restores the climate.

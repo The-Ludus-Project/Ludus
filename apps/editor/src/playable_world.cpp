@@ -98,7 +98,12 @@ QJsonObject EncodeAtmosphere(const graphics::renderer::AtmosphereDescription& sk
                                  {"extinctionPerMetre"_L1, clouds.ExtinctionPerMetre},
                                  {"albedo"_L1, clouds.SingleScatteringAlbedo},
                                  {"phaseAsymmetry"_L1, clouds.PhaseAsymmetry},
-                                 {"axisXWorld"_L1, MakeVector(clouds.AxisXWorld)}};
+                                 {"axisXWorld"_L1, MakeVector(clouds.AxisXWorld)},
+                                 {"weather"_L1,
+                                  QJsonObject{{"enabled"_L1, clouds.Weather.IsEnabled},
+                                              {"coverage"_L1, clouds.Weather.Coverage},
+                                              {"type"_L1, clouds.Weather.Type},
+                                              {"featureMetres"_L1, clouds.Weather.FeatureSizeMetres}}}};
     const graphics::renderer::AuroraLayerDescription& aurora = sky.Aurora;
     const QJsonObject auroraLayer{{"enabled"_L1, aurora.IsEnabled},
                                   {"emissionPerMetre"_L1, aurora.EmissionPerMetre},

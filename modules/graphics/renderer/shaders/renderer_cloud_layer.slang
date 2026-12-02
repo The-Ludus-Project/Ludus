@@ -12,8 +12,19 @@
 // applies to them. Ludus places the cloud between the clear air in front of its entry and the clear-sky result of
 // the whole ray, so the air is counted once instead of applying a second camera-to-cloud haze.
 // https://media.contentapi.ea.com/content/dam/eacom/frostbite/files/s2016-pbs-frostbite-sky-clouds-new.pdf
+// Thanks to Arthur Schuster, Radiation Through a Foggy Atmosphere, Astrophysical Journal 21, 1905, pp. 1-22, for
+// the two-stream method. Ludus's multiply scattered light in the slab is a conservative two-stream solution derived
+// in docs/architecture/world-environment.md#weather-driven-cloud-layer.
+// https://ui.adsabs.harvard.edu/abs/1905ApJ....21....1S
 // Thanks to Louis G. Henyey and Jesse L. Greenstein, Diffuse Radiation in the Galaxy, Astrophysical Journal 93,
 // 1941, pp. 70-83, for the phase function. https://doi.org/10.1086/144246
+// Thanks to Andrew Schneider and Nathan Vos, The Real-time Volumetric Cloudscapes of Horizon: Zero Dawn, SIGGRAPH
+// 2015 Advances in Real-Time Rendering, modeling and weather slides: a 2D coverage map thresholded by coverage, a
+// cloud-type height profile and wind advection of the map. Ludus keeps only that weather-map structure, with value
+// noise in place of their Perlin-Worley shapes and no erosion detail.
+// https://advances.realtimerendering.com/s2015/The%20Real-time%20Volumetric%20Cloudscapes%20of%20Horizon%20-%20Zero%20Dawn%20-%20ARTR.pdf
+// Thanks to Chris Wellons, Prospecting for Hash Functions (2018), for the lowbias32 integer hash of the lattice.
+// https://nullprogram.com/blog/2018/07/31/
 
 static const uint CLOUD_LAYER_STEPS = LUDUS_CLOUD_LAYER_STEPS;
 static const uint CLOUD_LAYER_AIR_STEPS = LUDUS_CLOUD_LAYER_AIR_STEPS;
@@ -23,10 +34,30 @@ static const float CLOUD_LAYER_METRES_PER_KILOMETRE = LUDUS_ATMOSPHERE_METRES_PE
 static const float CLOUD_LAYER_PARALLEL_EPSILON = 0.000001;
 
 static const uint CLOUD_LAYER_UNIFORM_ROWS = LUDUS_CLOUD_LAYER_UNIFORM_ROWS;
+static const uint CLOUD_LAYER_SUN_STEPS = LUDUS_CLOUD_LAYER_SUN_STEPS;
+
+static const uint CLOUD_WEATHER_NOISE_PERIOD = LUDUS_CLOUD_WEATHER_NOISE_PERIOD;
+static const uint CLOUD_WEATHER_OCTAVES = LUDUS_CLOUD_WEATHER_OCTAVES;
+static const float CLOUD_WEATHER_LOGISTIC_SCALE = LUDUS_CLOUD_WEATHER_LOGISTIC_SCALE;
+static const float CLOUD_WEATHER_COVERAGE_EDGE = LUDUS_CLOUD_WEATHER_COVERAGE_EDGE;
+static const float CLOUD_WEATHER_TOP_ROUNDING = LUDUS_CLOUD_WEATHER_TOP_ROUNDING;
+// Odd multipliers that mix a lattice cell's coordinates and octave into one hash input.
+static const uint CLOUD_WEATHER_HASH_X = 0x8da6b343u;
+static const uint CLOUD_WEATHER_HASH_Z = 0xd8163841u;
+static const uint CLOUD_WEATHER_HASH_OCTAVE = 0xcb1ab31fu;
+// lowbias32 shifts and multipliers.
+static const uint CLOUD_WEATHER_MIX_SHIFT_FIRST = 16;
+static const uint CLOUD_WEATHER_MIX_SHIFT_SECOND = 15;
+static const uint CLOUD_WEATHER_MIX_MULTIPLIER_FIRST = 0x7feb352du;
+static const uint CLOUD_WEATHER_MIX_MULTIPLIER_SECOND = 0x846ca68bu;
+// The top 24 bits of a hash map exactly to a float in [0, 1).
+static const uint CLOUD_WEATHER_VALUE_SHIFT = 8;
+static const float CLOUD_WEATHER_VALUE_SCALE = 1.0 / 16777216.0;
 
 // Packed by TryPackCloudLayer (render_graph_atmosphere.cpp) as CLOUD_LAYER_UNIFORM_ROWS float4 rows, in this field
 // order; uniforms carry the rows because browser raster uniforms admit no nested structures. A zero AxisXWorld.w
-// omits the layer. A nonzero Phase.y replaces the homogeneous extinction with CloudLayerTestField's two regions.
+// omits the layer. A nonzero Phase.y replaces the homogeneous extinction with CloudLayerTestField's two regions; a
+// positive Phase.w multiplies it by CloudLayerWeather's coverage map.
 struct CloudLayerParameters
 {
     float4 AxisXWorld;  // xyz: unit layer +X, w: one when the layer is drawn.
@@ -34,10 +65,12 @@ struct CloudLayerParameters
     float4 AxisZWorld;  // xyz: unit layer +Z; w: top height in metres.
     float4 CameraLocal; // xyz: eye in the layer frame in metres; w: edge fade in metres.
     float4 Medium;      // xy: half sizes along X and Z in metres; z: extinction and w: scattering, per metre.
-    float4 Phase;       // x: Henyey-Greenstein asymmetry; y: one with the test field; z: single-scattering albedo.
+    float4 Phase;       // x: Henyey-Greenstein asymmetry; y: one with the test field; z: single-scattering albedo;
+                        // w: inverse weather feature size per metre, zero for a homogeneous layer.
     float4 TestSplit;   // xyz: unit split normal in the layer frame; w: plane offset in metres.
     float4 TestRegion0; // Negative side of the plane. xyz: source radiance; w: extinction per metre.
     float4 TestRegion1; // Positive side of the plane, packed as TestRegion0.
+    float4 Weather;     // x: coverage threshold 1 - c (1 + edge); y: type; zw: map offset in lattice cells.
 };
 
 // The coefficients of the layer at one point before the edge fade: extinction per metre and the test source
@@ -70,6 +103,7 @@ CloudLayerParameters UnpackCloudLayer(in float4 rows[CLOUD_LAYER_UNIFORM_ROWS])
     cloud.TestSplit = rows[6];
     cloud.TestRegion0 = rows[7];
     cloud.TestRegion1 = rows[8];
+    cloud.Weather = rows[9];
     return cloud;
 }
 
@@ -82,6 +116,135 @@ bool HasCloudLayerTestField(in CloudLayerParameters cloud)
 float GetCloudLayerSplitSide(in CloudLayerParameters cloud, in float3 positionLocal)
 {
     return dot(positionLocal, cloud.TestSplit.xyz) - cloud.TestSplit.w;
+}
+
+bool HasCloudLayerWeather(in CloudLayerParameters cloud)
+{
+    return cloud.Phase.w > 0;
+}
+
+// Per-metre coefficient of the drop of the planet's surface below the anchor's tangent plane, 1 / (2 R): a weather
+// layer follows the planet, so its faces are paraboloids that stay within centimetres of the spheres over the
+// admitted footprint and reach the horizon. Other layers are flat boxes.
+float GetCloudLayerCurvature(in CloudLayerParameters cloud)
+{
+    const float DIAMETER_PER_RADIUS = 2;
+    return HasCloudLayerWeather(cloud) == true
+               ? 1 / (DIAMETER_PER_RADIUS * GROUND_RADIUS * CLOUD_LAYER_METRES_PER_KILOMETRE)
+               : 0;
+}
+
+// Height of a layer point above the anchor's level surface, which bounds the layer between its base and top.
+float GetCloudLayerAltitude(in CloudLayerParameters cloud, in float3 positionLocal)
+{
+    return positionLocal.y + GetCloudLayerCurvature(cloud) * dot(positionLocal.xz, positionLocal.xz);
+}
+
+// lowbias32's mix of one hash input to a value in [0, 1).
+float MixCloudWeatherHash(uint x)
+{
+    x ^= x >> CLOUD_WEATHER_MIX_SHIFT_FIRST;
+    x *= CLOUD_WEATHER_MIX_MULTIPLIER_FIRST;
+    x ^= x >> CLOUD_WEATHER_MIX_SHIFT_SECOND;
+    x *= CLOUD_WEATHER_MIX_MULTIPLIER_SECOND;
+    x ^= x >> CLOUD_WEATHER_MIX_SHIFT_FIRST;
+    return float(x >> CLOUD_WEATHER_VALUE_SHIFT) * CLOUD_WEATHER_VALUE_SCALE;
+}
+
+// lowbias32 of one lattice cell; the cell wraps every period cells, a power of two.
+float HashCloudWeatherCell(int2 cell, uint octave, uint period)
+{
+    uint2 wrapped = uint2(cell) & (period - 1);
+    return MixCloudWeatherHash(wrapped.x * CLOUD_WEATHER_HASH_X ^ wrapped.y * CLOUD_WEATHER_HASH_Z ^
+                               octave * CLOUD_WEATHER_HASH_OCTAVE);
+}
+
+// Position in [0, 1) of a weather layer's samples within their march steps, a hash of the view direction's bits. The
+// same direction always gets the same position, so a frame is deterministic; neighbouring directions get unrelated
+// positions, which turns the uniform steps' contour bands across the map into fine grain.
+float HashCloudWeatherStepOffset(in float3 directionLocal)
+{
+    uint3 bits = asuint(directionLocal);
+    return MixCloudWeatherHash(bits.x * CLOUD_WEATHER_HASH_X ^ bits.y * CLOUD_WEATHER_HASH_OCTAVE ^
+                               bits.z * CLOUD_WEATHER_HASH_Z);
+}
+
+// Quintic fade 6t^5 - 15t^4 + 10t^3 of the bilinear weights.
+float2 FadeCloudWeatherWeights(float2 t)
+{
+    const float FIFTH = 6;
+    const float FOURTH = 15;
+    const float THIRD = 10;
+    return t * t * t * (t * (t * FIFTH - FOURTH) + THIRD);
+}
+
+// Value noise in [0, 1) of one octave at a position in that octave's lattice cells.
+float SampleCloudWeatherOctave(float2 positionCells, uint octave)
+{
+    uint period = CLOUD_WEATHER_NOISE_PERIOD << octave;
+    float2 floorCells = floor(positionCells);
+    int2 cell = int2(floorCells);
+    float2 weight = FadeCloudWeatherWeights(positionCells - floorCells);
+    float corner00 = HashCloudWeatherCell(cell, octave, period);
+    float corner10 = HashCloudWeatherCell(cell + int2(1, 0), octave, period);
+    float corner01 = HashCloudWeatherCell(cell + int2(0, 1), octave, period);
+    float corner11 = HashCloudWeatherCell(cell + int2(1, 1), octave, period);
+    float lower = lerp(corner00, corner10, weight.x);
+    float upper = lerp(corner01, corner11, weight.x);
+    return lerp(lower, upper, weight.y);
+}
+
+// The map's coverage density in [0, 1] at a layer point before the vertical profile. Octave k samples at 2^k times
+// the first octave's frequency with weight 2^-k; a logistic remap makes the sum close to uniformly distributed, so
+// thresholding it at 1 - coverage covers about that fraction of the area.
+float SampleCloudWeatherCoverage(in CloudLayerParameters cloud, in float3 positionLocal)
+{
+    float2 positionCells = positionLocal.xz * cloud.Phase.w - cloud.Weather.zw;
+    float sum = 0;
+    float weightSum = 0;
+    float frequency = 1;
+    float amplitude = 1;
+    for (uint octave = 0; octave < CLOUD_WEATHER_OCTAVES; ++octave)
+    {
+        sum += amplitude * SampleCloudWeatherOctave(positionCells * frequency, octave);
+        weightSum += amplitude;
+        frequency *= 2;
+        amplitude *= 0.5;
+    }
+    float noise = sum / weightSum;
+    float uniformNoise = 1 / (1 + exp((0.5 - noise) / CLOUD_WEATHER_LOGISTIC_SCALE));
+    return saturate((uniformNoise - cloud.Weather.x) / CLOUD_WEATHER_COVERAGE_EDGE);
+}
+
+// Weather multiplier of the layer's extinction at a point: one without weather. A column of coverage density w
+// reaches the fraction lerp(1, w, type) of the slab's thickness and thins out over CLOUD_WEATHER_TOP_ROUNDING above
+// it. Full coverage gives exactly one at every point, so the homogeneous layer is reproduced.
+float ComputeCloudWeatherFactor(in CloudLayerParameters cloud, in float3 positionLocal)
+{
+    if (HasCloudLayerWeather(cloud) == false)
+    {
+        return 1;
+    }
+    float coverage = SampleCloudWeatherCoverage(cloud, positionLocal);
+    float columnTop = lerp(1, coverage, cloud.Weather.y);
+    float height = saturate((GetCloudLayerAltitude(cloud, positionLocal) - cloud.UpWorld.w) /
+                            (cloud.AxisZWorld.w - cloud.UpWorld.w));
+    return coverage * saturate((columnTop - height) / CLOUD_WEATHER_TOP_ROUNDING + 1);
+}
+
+// Mean weather multiplier over CLOUD_LAYER_SUN_STEPS midpoints of [0, lengthMetres] toward the Sun.
+float ComputeCloudWeatherPathMean(in CloudLayerParameters cloud,
+                                  in float3 positionLocal,
+                                  in float3 directionLocal,
+                                  float lengthMetres)
+{
+    float sum = 0;
+    for (uint step = 0; step < CLOUD_LAYER_SUN_STEPS; ++step)
+    {
+        float distanceMetres = (float(step) + 0.5) * lengthMetres / CLOUD_LAYER_SUN_STEPS;
+        sum += ComputeCloudWeatherFactor(cloud, positionLocal + distanceMetres * directionLocal);
+    }
+    return sum / CLOUD_LAYER_SUN_STEPS;
 }
 
 CloudLayerMedium SampleCloudLayerMedium(in CloudLayerParameters cloud, in float3 positionLocal)
@@ -161,7 +324,80 @@ void ClipCloudLayerAxis(float origin,
     inoutFar = min(inoutFar, max(first, second));
 }
 
-// The part of [0, maximumMetres] along originLocal + t * directionLocal inside the slab's box.
+// The interval [outFirst, outSecond] of t where a t^2 + b t + c <= 0 for a >= 0, or false when it is empty. A
+// negligible quadratic term is solved as linear, unbounded on one side up to CLOUD_LAYER_MAXIMUM_PATH_METRES. The
+// roots use the cancellation-free form q = -(b + sign(b) sqrt(b^2 - 4 a c)) / 2, roots q / a and c / q.
+bool SolveCloudLayerBelow(float a, float b, float c, out float outFirst, out float outSecond)
+{
+    const float UNBOUNDED = CLOUD_LAYER_MAXIMUM_PATH_METRES;
+    // Below this, a t^2 changes the altitude by under a millimetre over the longest admitted path.
+    const float NEGLIGIBLE_QUADRATIC = 1e-15;
+    outFirst = -UNBOUNDED;
+    outSecond = UNBOUNDED;
+    if (a < NEGLIGIBLE_QUADRATIC)
+    {
+        if (abs(b) < CLOUD_LAYER_PARALLEL_EPSILON)
+        {
+            return c <= 0;
+        }
+        float root = -c / b;
+        outFirst = b > 0 ? -UNBOUNDED : root;
+        outSecond = b > 0 ? root : UNBOUNDED;
+        return true;
+    }
+    float discriminant = b * b - 4 * a * c;
+    if (discriminant < 0)
+    {
+        return false;
+    }
+    const float HALF = 0.5;
+    float q = -HALF * (b + (b < 0 ? -1 : 1) * sqrt(discriminant));
+    float first = q / a;
+    float second = q != 0 ? c / q : first;
+    outFirst = min(first, second);
+    outSecond = max(first, second);
+    return true;
+}
+
+// Clip [inoutNear, inoutFar] to the curved layer between the base and top altitudes, where the altitude along the
+// ray is the quadratic a t^2 + b t + c. The part below the base splits the layer in two along a ray that dips
+// through it; the interval keeps the piece the ray reaches first.
+void ClipCloudLayerCurvedAltitude(in CloudLayerParameters cloud,
+                                  in float3 originLocal,
+                                  in float3 directionLocal,
+                                  inout float inoutNear,
+                                  inout float inoutFar)
+{
+    const float TWICE = 2;
+    float curvature = GetCloudLayerCurvature(cloud);
+    float a = curvature * dot(directionLocal.xz, directionLocal.xz);
+    float b = directionLocal.y + TWICE * curvature * dot(originLocal.xz, directionLocal.xz);
+    float c = GetCloudLayerAltitude(cloud, originLocal);
+    float first;
+    float second;
+    if (SolveCloudLayerBelow(a, b, c - cloud.AxisZWorld.w, first, second) == false)
+    {
+        inoutNear = 1;
+        inoutFar = 0;
+        return;
+    }
+    inoutNear = max(inoutNear, first);
+    inoutFar = min(inoutFar, second);
+    if (SolveCloudLayerBelow(a, b, c - cloud.UpWorld.w, first, second) == true)
+    {
+        if (inoutNear < first)
+        {
+            inoutFar = min(inoutFar, first);
+        }
+        else
+        {
+            inoutNear = max(inoutNear, second);
+        }
+    }
+}
+
+// The part of [0, maximumMetres] along originLocal + t * directionLocal inside the layer: the footprint's box, and
+// between the base and top altitudes, flat or following the planet (GetCloudLayerCurvature).
 bool IntersectCloudLayer(in CloudLayerParameters cloud,
                          in float3 originLocal,
                          in float3 directionLocal,
@@ -172,7 +408,14 @@ bool IntersectCloudLayer(in CloudLayerParameters cloud,
     float near = 0;
     float far = maximumMetres;
     ClipCloudLayerAxis(originLocal.x, directionLocal.x, -cloud.Medium.x, cloud.Medium.x, near, far);
-    ClipCloudLayerAxis(originLocal.y, directionLocal.y, cloud.UpWorld.w, cloud.AxisZWorld.w, near, far);
+    if (GetCloudLayerCurvature(cloud) > 0)
+    {
+        ClipCloudLayerCurvedAltitude(cloud, originLocal, directionLocal, near, far);
+    }
+    else
+    {
+        ClipCloudLayerAxis(originLocal.y, directionLocal.y, cloud.UpWorld.w, cloud.AxisZWorld.w, near, far);
+    }
     ClipCloudLayerAxis(originLocal.z, directionLocal.z, -cloud.Medium.y, cloud.Medium.y, near, far);
     outNear = near;
     outFar = far;
@@ -196,6 +439,34 @@ float EvaluateCloudLayerPhase(float asymmetry, float cosine)
     return (1 - asymmetrySquared) / (SPHERE_SOLID_ANGLE_PER_PI * PI * base * sqrt(base));
 }
 
+// Mean radiance, per unit solar illuminance above the slab, of the light scattered at least once at a point of the
+// slab, from a conservative two-stream solution for a horizontally homogeneous slab with the point's extinction. The
+// Sun's horizontal flux F0 = sunCosine enters the top; the bottom is black. With k = 1 - g, the slab's vertical optical
+// depth tau and t from the top, the net flux is N = F0 / (1 + k tau) and the mean intensity of both streams is
+// J = N (1 + 2 k (tau - t)) / (2 pi). Removing the unscattered beam's share, sunTransmittance / (4 pi), leaves the
+// light whose next scattering is second order or higher; single scattering stays exact in the Sun term.
+float ComputeCloudLayerDiffuseRadiance(in CloudLayerParameters cloud,
+                                       in float3 positionLocal,
+                                       float extinction,
+                                       float sunCosine,
+                                       float sunTransmittance)
+{
+    if (sunCosine <= 0 || extinction <= 0)
+    {
+        return 0;
+    }
+    const float STREAM_SOLID_ANGLE_PER_PI = 2;
+    const float SPHERE_SOLID_ANGLE_PER_PI = 4;
+    float k = 1 - cloud.Phase.x;
+    float thickness = cloud.AxisZWorld.w - cloud.UpWorld.w;
+    // tau - t is the optical depth between the point and the bottom.
+    float depthToBottom =
+        extinction * clamp(GetCloudLayerAltitude(cloud, positionLocal) - cloud.UpWorld.w, 0, thickness);
+    float netFlux = sunCosine / (1 + k * extinction * thickness);
+    float meanIntensity = netFlux * (1 + 2 * k * depthToBottom) / (STREAM_SOLID_ANGLE_PER_PI * PI);
+    return max(meanIntensity - sunTransmittance / (SPHERE_SOLID_ANGLE_PER_PI * PI), 0);
+}
+
 // The per-ray inputs of IntegrateCloudLayer shared by every part of its march.
 struct CloudLayerRay
 {
@@ -207,12 +478,14 @@ struct CloudLayerRay
     float Height;
     float ZenithCosine;
     float SolarZenithCosine;
+    float SampleOffset; // Position of each part's sample within the part: one half (the midpoint) or a hash.
 };
 
-// Add one homogeneous part [startMetres, endMetres] of the view ray, sampled at its midpoint, to inoutSegment. Its
+// Add one homogeneous part [startMetres, endMetres] of the view ray, sampled at ray.SampleOffset, to inoutSegment. Its
 // transmittance is exact for the part's constant density. The source is the test field's emission plus the
-// scattering coefficient times the phase function times the Sun reaching the midpoint through the air
-// (transmittance table, zero in the planet's shadow) and through the slab.
+// scattering coefficient times the light reaching the sample: the Sun through the air (transmittance table, zero in
+// the planet's shadow) and through the slab, weighted by the phase function, and the slab's multiply scattered light
+// (ComputeCloudLayerDiffuseRadiance), which scatters isotropically.
 void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable,
                               in CloudLayerParameters cloud,
                               in CloudLayerRay ray,
@@ -225,12 +498,14 @@ void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable,
     {
         return;
     }
-    float distanceMetres = 0.5 * (startMetres + endMetres);
+    float distanceMetres = startMetres + ray.SampleOffset * partLength;
     float3 positionLocal = cloud.CameraLocal.xyz + distanceMetres * ray.RayLocal;
     float fade = ComputeCloudLayerFade(cloud, positionLocal);
+    float weather = ComputeCloudWeatherFactor(cloud, positionLocal);
     CloudLayerMedium medium = SampleCloudLayerMedium(cloud, positionLocal);
-    float extinction = fade * medium.Extinction;
-    float scattering = HasCloudLayerTestField(cloud) == true ? extinction * cloud.Phase.z : fade * cloud.Medium.w;
+    float extinction = fade * medium.Extinction * weather;
+    float scattering =
+        HasCloudLayerTestField(cloud) == true ? extinction * cloud.Phase.z : fade * cloud.Medium.w * weather;
     float opticalDepth = extinction * partLength;
     float partTransmittance = exp(-opticalDepth);
     float integrated =
@@ -249,11 +524,17 @@ void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable,
             true)
     {
         float sunDepth =
-            fade * ComputeCloudLayerPathDepth(cloud, positionLocal, ray.SunLocal, medium.Extinction, sunFar);
-        float3 incident = ray.SolarIlluminance * SampleTransmittance(transmittanceTable, altitude, sampleSolarCosine) *
-                          exp(-sunDepth);
-        inoutSegment.Radiance +=
-            (inoutSegment.Transmittance * integrated * partLength * scattering * ray.Phase) * incident;
+            HasCloudLayerWeather(cloud) == true
+                ? fade * (medium.Extinction * ComputeCloudWeatherPathMean(cloud, positionLocal, ray.SunLocal, sunFar) *
+                          sunFar)
+                : fade * ComputeCloudLayerPathDepth(cloud, positionLocal, ray.SunLocal, medium.Extinction, sunFar);
+        float3 solarAir = ray.SolarIlluminance * SampleTransmittance(transmittanceTable, altitude, sampleSolarCosine);
+        float sunTransmittance = exp(-sunDepth);
+        float diffuse =
+            ComputeCloudLayerDiffuseRadiance(cloud, positionLocal, extinction, ray.SunLocal.y, sunTransmittance);
+        inoutSegment.Radiance += (inoutSegment.Transmittance * integrated * partLength * scattering *
+                                  (ray.Phase * sunTransmittance + diffuse)) *
+                                 solarAir;
     }
     inoutSegment.Transmittance *= partTransmittance;
 }
@@ -296,6 +577,8 @@ CloudLayerSegment IntegrateCloudLayer(Texture2D<float4> transmittanceTable,
     ray.Height = height;
     ray.ZenithCosine = zenithCosine;
     ray.SolarZenithCosine = solarZenithCosine;
+    const float MIDPOINT = 0.5;
+    ray.SampleOffset = HasCloudLayerWeather(cloud) == true ? HashCloudWeatherStepOffset(ray.RayLocal) : MIDPOINT;
     float splitMetres = GetCloudLayerSplitDistance(cloud, cloud.CameraLocal.xyz, ray.RayLocal, exitMetres);
     float stepLength = (exitMetres - entryMetres) / CLOUD_LAYER_STEPS;
     for (uint step = 0; step < CLOUD_LAYER_STEPS; ++step)

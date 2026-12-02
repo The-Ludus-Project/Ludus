@@ -5,6 +5,7 @@
 # (docs/modules/gameplay/weather.md). Installed in the SDK.
 add_library(ludus_gameplay_weather STATIC
     src/climate.cpp
+    src/cloud_deck.cpp
     src/weather_resolve.cpp
     src/weather_simulation.cpp
     src/weather_state_codec.cpp
@@ -14,6 +15,7 @@ set_target_properties(ludus_gameplay_weather PROPERTIES EXPORT_NAME GameplayWeat
 target_sources(ludus_gameplay_weather PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
     FILES
         include/ludus/gameplay/weather/climate.h
+        include/ludus/gameplay/weather/cloud_deck.h
         include/ludus/gameplay/weather/weather_simulation.h
 )
 target_link_libraries(ludus_gameplay_weather
@@ -41,6 +43,7 @@ endif()
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_gameplay_weather_tests
+        tests/cloud_deck_tests.cpp
         tests/weather_simulation_tests.cpp
         tests/weather_state_tests.cpp
         tests/weather_session_tests.cpp

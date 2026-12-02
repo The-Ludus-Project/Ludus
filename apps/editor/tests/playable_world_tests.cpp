@@ -7,6 +7,7 @@
 #include "world_climate_fixture.h"
 
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/gameplay/weather/cloud_deck.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 
 #include <QCryptographicHash>
@@ -175,6 +176,28 @@ TEST_CASE("Playable World freezes an applied glTF placement and admits only a co
         REQUIRE(Decode(withClimate, played) == true);
         REQUIRE(played.Climate.IsEmpty() == false);
         CHECK(played.Climate.GetFingerprint() == expected.GetFingerprint());
+        // The climate drives the cloud layer in place of the Atmosphere's manual fields: the Valley region's
+        // Overcast preset (16 C, 70 %, coverage 0.85, type 0.15, density 1.35) at the World origin on Play's
+        // first tick, with its base at the lifting condensation level above the origin.
+        const graphics::renderer::CloudLayerDescription& weatherClouds = played.Atmosphere.Clouds;
+        CHECK(weatherClouds.IsEnabled == true);
+        CHECK(weatherClouds.Weather.IsEnabled == true);
+        constexpr foundation::float64 CHANNEL_TOLERANCE = 1e-3;
+        CHECK(weatherClouds.Weather.Coverage == Catch::Approx(0.85).margin(CHANNEL_TOLERANCE));
+        CHECK(weatherClouds.Weather.Type == Catch::Approx(0.15).margin(CHANNEL_TOLERANCE));
+        CHECK(weatherClouds.Density == Catch::Approx(1.35).margin(CHANNEL_TOLERANCE));
+        gameplay::weather::WeatherConditions overcast;
+        overcast.TemperatureCelsius = 16;
+        overcast.RelativeHumidity = 0.7;
+        overcast.CloudType = 0.15;
+        const gameplay::weather::CloudDeck deck = gameplay::weather::ResolveCloudDeck(overcast);
+        constexpr foundation::float64 BASE_TOLERANCE_METRES = 1;
+        CHECK(weatherClouds.BaseHeightMetres ==
+              Catch::Approx(gameplay::weather::ComputeCloudBaseAboveAnchorMetres(played.Atmosphere.SurfaceAnchorWorld,
+                                                                                 played.Atmosphere.SurfaceUpWorld,
+                                                                                 deck))
+                  .margin(BASE_TOLERANCE_METRES));
+        CHECK(weatherClouds.ThicknessMetres == Catch::Approx(deck.ThicknessMetres).margin(BASE_TOLERANCE_METRES));
         // A tampered climate byte fails the digest and preserves the accepted generation.
         const QByteArray bytesKey = QByteArrayLiteral("\"bytes\":\"");
         const qsizetype climateAt = withClimate.indexOf(bytesKey);
