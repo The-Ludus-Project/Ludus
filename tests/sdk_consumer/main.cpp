@@ -47,6 +47,7 @@ bool ExerciseInstalledCollision() noexcept;
 bool ExerciseInstalledRigid() noexcept;
 bool ExerciseInstalledRigidQualification() noexcept;
 bool ExerciseInstalledRigidReplay() noexcept;
+bool ExerciseInstalledRigidExample() noexcept;
 bool ExerciseInstalledCurves() noexcept;
 bool ExerciseInstalledGeometry() noexcept;
 bool ExerciseInstalledCamera() noexcept;
@@ -330,6 +331,11 @@ int main()
     if (ExerciseInstalledRigidReplay() == false)
     {
         return 114;
+    }
+    // The runnable example of the rigid-body guide, checked against its generated expected samples.
+    if (ExerciseInstalledRigidExample() == false)
+    {
+        return 115;
     }
     if (ExerciseInstalledStrings() == false)
     {
