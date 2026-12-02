@@ -3,10 +3,12 @@ target_link_libraries(ludus_mobile_session PUBLIC Ludus::FoundationTime Ludus::F
 ludus_apply_project_defaults(ludus_mobile_session)
 option(LUDUS_MOBILE_WITHHOLD_READY "Exercise the M1 control with a visible shell and no engine boot" OFF)
 if(NOT LUDUS_MOBILE_HOST)
-    add_executable(ludus_mobile_session_tests tests/session_tests.cpp)
-    target_link_libraries(ludus_mobile_session_tests PRIVATE ludus_mobile_session)
-    ludus_apply_project_defaults(ludus_mobile_session_tests)
-    add_test(NAME ludus_mobile_session_tests COMMAND ludus_mobile_session_tests)
+    # A plain exception-free check, not a Catch2 suite: ludus_compile_policy reserves *_tests targets for
+    # Catch2 executables, which re-enable exceptions. The CTest name keeps the suite's name.
+    add_executable(ludus_mobile_session_check tests/session_tests.cpp)
+    target_link_libraries(ludus_mobile_session_check PRIVATE ludus_mobile_session)
+    ludus_apply_project_defaults(ludus_mobile_session_check)
+    add_test(NAME ludus_mobile_session_tests COMMAND ludus_mobile_session_check)
     set_tests_properties(ludus_mobile_session_tests PROPERTIES LABELS "unit;mobile")
     return()
 endif()
