@@ -616,6 +616,40 @@ bool TryMakeDistantWaveRelayChain(const ReferenceSceneData& scene,
     outChain = chain;
     return true;
 }
+// Thanks to Edward Collett and Emil Wolf, "Is complete spatial coherence necessary for the generation of highly
+// directional light beams?", Optics Letters 2(2), 27-29 (1978), https://doi.org/10.1364/OL.2.000027 , for the Gaussian
+// Schell-model source: a degree of coherence exp(-d^2 / (2 l^2)) between points d apart. A statistically homogeneous
+// field of that degree of coherence is an incoherent superposition of plane waves whose transverse wavenumbers are
+// normal with standard deviation 1 / l, which free propagation preserves; its intensity behind any screen is the
+// average of the coherent intensities of those plane waves. A distant source's connection therefore draws one such
+// direction per evaluation; the derivation and the choice to hold the angular spread fixed across wavelengths are
+// original (render-graph-authoring.md, "Distant and environment emission"). Thanks to G. E. P. Box and Mervin E.
+// Muller, "A Note on the Generation of Random Normal Deviates", The Annals of Mathematical Statistics 29(2), 610-611
+// (1958), https://doi.org/10.1214/aoms/1177706645 , for the normal deviates.
+float64 ComputeDistantCoherenceDeviation(float64 coherenceWidthWorld, float64 referenceWavelengthWorld) noexcept
+{
+    return coherenceWidthWorld > 0 ? referenceWavelengthWorld / (2 * math::kPi * coherenceWidthWorld) : 0.0;
+}
+math::Vector3d SampleDistantCoherenceDirection(math::Vector3d towardLightWorld,
+                                               float64 deviationRadians,
+                                               float64 firstSample,
+                                               float64 secondSample) noexcept
+{
+    if (deviationRadians <= 0)
+    {
+        return towardLightWorld;
+    }
+    const math::Vector3d helperWorld =
+        math::Abs(towardLightWorld.Y) < FRAME_HELPER_COSINE ? math::Vector3d{0, 1, 0} : math::Vector3d{1, 0, 0};
+    const math::Vector3d crossWorld = math::Cross(helperWorld, towardLightWorld);
+    const math::Vector3d axisXWorld = crossWorld * (1 / math::Sqrt(math::Dot(crossWorld, crossWorld)));
+    const math::Vector3d axisYWorld = math::Cross(towardLightWorld, axisXWorld);
+    const float64 radius = deviationRadians * math::Sqrt(-2 * math::Log(1 - firstSample));
+    const float64 angle = 2 * math::kPi * secondSample;
+    const math::Vector3d tiltedWorld =
+        towardLightWorld + axisXWorld * (radius * math::Cos(angle)) + axisYWorld * (radius * math::Sin(angle));
+    return tiltedWorld * (1 / math::Sqrt(math::Dot(tiltedWorld, tiltedWorld)));
+}
 rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
                                               const WaveConnectionChain& chain,
                                               float64 wavelengthWorld,

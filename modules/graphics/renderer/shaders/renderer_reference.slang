@@ -1098,6 +1098,8 @@ struct ReferenceIncidentLight
     float3 NormalWorld;
     float DistanceWorld;
     float EnvironmentPdfSolidAngle;
+    // A directional light's or the environment's declared coherence width in metres; zero for every other source.
+    float CoherenceWidthWorld;
     bool IsDelta;
     bool HasFiniteEndpoint;
     bool HasFailed;
@@ -1111,6 +1113,8 @@ struct LightProposal
     float3 NormalWorld;
     float DistanceWorld;
     float Pdf;
+    // The distant source's declared coherence width in metres (ReferenceIncidentLight::CoherenceWidthWorld).
+    float CoherenceWidthWorld;
     bool IsDelta;
     bool HasFiniteEndpoint;
     // A resampled mode drew the emissive category; the vertex resamples an emitter itself.
@@ -1310,6 +1314,7 @@ EvaluateAnalyticIncidentLightAt(uint pixel, uint sample, uint diskFirstDimension
     {
         result.DirectionWorld = -directionAndOuterWorld.xyz;
         result.DistanceWorld = Options.x;
+        result.CoherenceWidthWorld = SceneValue(light + LUDUS_GRAPH_LIGHT_SOURCE_WORD).x;
         float angularRadius = SceneValue(light + LUDUS_GRAPH_LIGHT_SOURCE_WORD).w;
         if (angularRadius > 0)
             SampleDirectionalDisk(pixel, sample, diskFirstDimension, angularRadius, result);
@@ -1410,6 +1415,8 @@ ReferenceIncidentLight SampleEnvironmentIncidentLightAt(float first, float secon
     ReferenceIncidentLight result = (ReferenceIncidentLight)0;
     SampleEnvironmentWorld(first, second, result.DirectionWorld, result.Radiance, result.EnvironmentPdfSolidAngle);
     result.DistanceWorld = Options.x;
+    // The environment's coherence width sits in the luminaire header after the light records.
+    result.CoherenceWidthWorld = SceneValue(SurfaceLayout.y + Counts.w * LUDUS_GPU_PREVIEW_LIGHT_WORDS).y;
     return result;
 }
 ReferenceIncidentLight SampleEnvironmentIncidentLight(uint pixel, uint sample, uint depth)
@@ -1472,6 +1479,7 @@ MakeLightProposal(ReferenceLightChoice choice, ReferenceIncidentLight incident, 
     result.ErrorWorld = incident.ErrorWorld;
     result.NormalWorld = incident.NormalWorld;
     result.DistanceWorld = incident.DistanceWorld;
+    result.CoherenceWidthWorld = incident.CoherenceWidthWorld;
     result.Pdf = EvaluateSampledLightProbability(choice, incident, positionWorld, lightCount);
     result.IsDelta = incident.IsDelta;
     result.HasFiniteEndpoint = incident.HasFiniteEndpoint;
@@ -1490,12 +1498,39 @@ MakeLightProposal(ReferenceLightChoice choice, ReferenceIncidentLight incident, 
     ReferenceIncidentLight incident = SampleReferenceIncidentLight(pixel, sample, depth, choice, positionWorld);
     return MakeLightProposal(choice, incident, positionWorld, lightCount);
 }
-// Trace one shadow segment for an accepted proposal; false reports an invalid ray.
+// First coherence dimension of `slot` at `depth` (LUDUS_REFERENCE_COHERENCE_* in renderer_reference_layout.h).
+uint GetCoherenceDimension(uint depth, uint slot)
+{
+    return LUDUS_REFERENCE_COHERENCE_FIRST_DIMENSION + LUDUS_REFERENCE_COHERENCE_DIMENSIONS * depth + slot;
+}
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+// One plane wave of a distant source's Gaussian Schell-model ensemble for a declared coherence width, tilted by the two
+// dimensions from `first` (SampleReferenceCoherenceDirection in reference_path.cpp).
+float3 SampleReferenceCoherenceDirection(uint pixel,
+                                         uint sample,
+                                         float3 towardLightWorld,
+                                         float coherenceWidthWorld,
+                                         uint first)
+{
+    if (coherenceWidthWorld <= 0)
+        return towardLightWorld;
+    return SampleDistantCoherenceDirection(
+        towardLightWorld,
+        ComputeDistantCoherenceDeviation(coherenceWidthWorld, Options.y),
+        float2(RandomValue(pixel, sample, first), RandomValue(pixel, sample, first + 1)));
+}
+#endif
+// Trace one shadow segment for an accepted proposal; false reports an invalid ray. A distant proposal's declared
+// coherence width tilts its optical connection by the two dimensions from coherenceDimension (GetCoherenceDimension
+// of the proposal's vertex: TracePath traces the shadow segment after its depth advanced).
 bool TraceProposal(inout PathSample inoutPath,
                    LightProposal proposal,
                    uint triangle,
                    float3 positionWorld,
+                   uint pixel,
+                   uint sample,
                    uint depth,
+                   uint coherenceDimension,
                    out float3 outTransmission)
 {
     outTransmission = 0;
@@ -1535,7 +1570,11 @@ bool TraceProposal(inout PathSample inoutPath,
         if (proposal.HasFiniteEndpoint == false)
             status = EvaluateDistantWaveConnection((SceneContext)0,
                                                    shadow.OriginWorld,
-                                                   shadow.DirectionWorld,
+                                                   SampleReferenceCoherenceDirection(pixel,
+                                                                                     sample,
+                                                                                     shadow.DirectionWorld,
+                                                                                     proposal.CoherenceWidthWorld,
+                                                                                     coherenceDimension),
                                                    GetOpticalWavelengthWorld(inoutPath),
                                                    GetWaveConnectionOperator(),
                                                    field);
@@ -1709,7 +1748,15 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
     if (HasPositiveComponent(contribution) == false)
         return true;
     float3 transmission;
-    if (TraceProposal(inoutPath, proposal, triangle, positionWorld, depth, transmission) == false)
+    if (TraceProposal(inoutPath,
+                      proposal,
+                      triangle,
+                      positionWorld,
+                      pixel,
+                      sample,
+                      depth,
+                      GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT),
+                      transmission) == false)
     {
         MarkInvalid(inoutPath,
                     depth,
@@ -2135,11 +2182,20 @@ struct ResampledLightSample
         proposal.NormalWorld = GetGeometricNormalWorld(emitter);
         proposal.DistanceWorld = light.DistanceWorld;
         proposal.Pdf = light.TechniqueDensity;
+        proposal.CoherenceWidthWorld = 0;
         proposal.IsDelta = false;
         proposal.HasFiniteEndpoint = true;
         proposal.IsEmissiveCategory = false;
         float3 transmission;
-        if (TraceProposal(inoutPath, proposal, triangle, positionWorld, depth, transmission) == false)
+        if (TraceProposal(inoutPath,
+                          proposal,
+                          triangle,
+                          positionWorld,
+                          pixel,
+                          sample,
+                          depth,
+                          GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT),
+                          transmission) == false)
         {
             MarkInvalid(inoutPath,
                         depth,
@@ -2661,7 +2717,15 @@ bool ConnectLightVertex(inout PathSample inoutPath,
         return true;
     // The light segment's optical connection, evaluated as next-event estimation at y1 evaluates it.
     float3 transmission;
-    if (TraceProposal(inoutPath, proposal, vertexTriangle, vertexWorld, depth, transmission) == false)
+    if (TraceProposal(inoutPath,
+                      proposal,
+                      vertexTriangle,
+                      vertexWorld,
+                      pixel,
+                      sample,
+                      depth,
+                      GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_LIGHT_VERTEX_SLOT),
+                      transmission) == false)
     {
         MarkInvalid(inoutPath,
                     depth,
@@ -2768,13 +2832,19 @@ PathSample TracePath(uint pixel, uint sample)
                 CountQuery(path, true);
                 float2 field = float2(0);
                 bool isAdmitted;
-                WaveQuery status = EvaluateDistantWaveRelay((SceneContext)0,
-                                                            relay,
-                                                            ray.DirectionWorld,
-                                                            GetOpticalWavelengthWorld(path),
-                                                            GetWaveConnectionOperator(),
-                                                            isAdmitted,
-                                                            field);
+                WaveQuery status = EvaluateDistantWaveRelay(
+                    (SceneContext)0,
+                    relay,
+                    SampleReferenceCoherenceDirection(
+                        pixel,
+                        sample,
+                        ray.DirectionWorld,
+                        SceneValue(SurfaceLayout.y + Counts.w * LUDUS_GPU_PREVIEW_LIGHT_WORDS).y,
+                        GetCoherenceDimension(depth - 1, LUDUS_REFERENCE_COHERENCE_RELAY_SLOT)),
+                    GetOpticalWavelengthWorld(path),
+                    GetWaveConnectionOperator(),
+                    isAdmitted,
+                    field);
                 float transmission;
                 if (TryResolveRelayTransmission(path, depth, status, isAdmitted, field, transmission) == false)
                     return path;
@@ -2964,6 +3034,8 @@ PathSample TracePath(uint pixel, uint sample)
         LightProposal proposal = (LightProposal)0;
         if (isSpecular == false)
             proposal = SampleLight(pixel, sample, depth, positionWorld);
+        // The shadow segment is traced after the continuation advances depth.
+        uint proposalCoherenceDimension = GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT);
         if (isfinite(proposal.Pdf) == false || proposal.Pdf < 0 || IsValidContribution(proposal.Radiance) == false)
         {
             MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_INVALID_LIGHT_SAMPLE);
@@ -3182,7 +3254,15 @@ PathSample TracePath(uint pixel, uint sample)
         if (hasShadow == true)
         {
             float3 transmission;
-            if (TraceProposal(path, proposal, triangle, positionWorld, depth, transmission) == false)
+            if (TraceProposal(path,
+                              proposal,
+                              triangle,
+                              positionWorld,
+                              pixel,
+                              sample,
+                              depth,
+                              proposalCoherenceDimension,
+                              transmission) == false)
             {
                 MarkInvalid(path,
                             depth,

@@ -353,6 +353,13 @@ struct ReferenceCaptureDescription final
     /// Constant linear environment radiance in [0,10000], independently sampled
     /// with uniform sphere density. No baked lighting, AO or prefiltered IBL is added.
     ludus::foundation::math::Vector3 Environment{};
+    /// Spatial coherence width in metres of the environment's field across each of its directions, in
+    /// [0,MAX_DISTANT_COHERENCE_WIDTH_METERS], as DirectLight::CoherenceWidthMeters declares it for a directional
+    /// light. Only a positive OpticalWavelengthWorld reads it; zero keeps each direction one coherent beam. With a
+    /// positive wavelength, a positive width below OpticalWavelengthWorld, here or on a light, is rejected as
+    /// InvalidDescription, because the paraxial model would spread directions by more than 1 / (2 pi) radians.
+    /// Recorded in the integral key: changing it replaces the job and resets accumulation.
+    ludus::foundation::float32 EnvironmentCoherenceWidthMeters = 0;
     /// Optional ready HDR map, retained at Begin/Update; replaces Environment.
     /// Reference transport samples raw source radiance and its solid-angle CDF,
     /// never raster prefiltered mips or diffuse SH. Same device is required.
@@ -399,7 +406,9 @@ struct ReferenceCaptureDescription final
     /// Zero retains geometric reference transport. Positive metres enable scalar paraxial Gaussian-mode
     /// coupling on light connections, including coherent diffraction by successive scene regions. Directional lights
     /// and the environment connect as one spatially coherent beam per direction from a plane beyond the scene's
-    /// bounding sphere, with its waist at the receiver; the UTD operator takes that source's plane wave.
+    /// bounding sphere, with its waist at the receiver; the UTD operator takes that source's plane wave. A declared
+    /// coherence width (DirectLight::CoherenceWidthMeters, EnvironmentCoherenceWidthMeters) tilts each connection's
+    /// direction by one draw of its Gaussian Schell-model ensemble of plane waves.
     /// The positive range starts at one nanometre; smaller values reject before capture preparation.
     /// Rough surface scattering stays classical and unpolarized, in RGB or, with OpticalSpectrum Visible, in uplifted
     /// spectra at each path's wavelength. Uses next-event estimation alone for light endpoints

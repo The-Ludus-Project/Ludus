@@ -347,6 +347,26 @@ float3 MakeWaveConnectionAxis(float3 directionWorld)
         abs(directionWorld.y) < WAVE_CONNECTION_FRAME_HELPER_COSINE ? float3(0, 1, 0) : float3(1, 0, 0);
     return normalize(cross(helperWorld, directionWorld));
 }
+/// Angular standard deviation in radians, per transverse axis, of a distant source of declared coherence width
+/// coherenceWidthWorld at referenceWavelengthWorld (ComputeDistantCoherenceDeviation in wave_connection.cpp): zero for
+/// a zero width.
+float ComputeDistantCoherenceDeviation(float coherenceWidthWorld, float referenceWavelengthWorld)
+{
+    return coherenceWidthWorld > 0 ? referenceWavelengthWorld / (2 * PI * coherenceWidthWorld) : 0;
+}
+/// One direction of a distant source's Gaussian Schell-model ensemble (SampleDistantCoherenceDirection in
+/// wave_connection.cpp, which cites the model): the unit towardLightWorld tilted along MakeWaveConnectionAxis and its
+/// complement by deviationRadians times two Box-Muller normal deviates of the unit draws in `sample`.
+float3 SampleDistantCoherenceDirection(float3 towardLightWorld, float deviationRadians, float2 sample)
+{
+    if (deviationRadians <= 0)
+        return towardLightWorld;
+    float3 axisXWorld = MakeWaveConnectionAxis(towardLightWorld);
+    float3 axisYWorld = cross(towardLightWorld, axisXWorld);
+    float radius = deviationRadians * sqrt(-2 * log(1 - sample.x));
+    float angle = 2 * PI * sample.y;
+    return normalize(towardLightWorld + axisXWorld * (radius * cos(angle)) + axisYWorld * (radius * sin(angle)));
+}
 /// Carry a leg's transverse frame across the interface event into the next leg, as TryMakeWaveConnectionFrames does:
 /// a reflection mirrors it about the interface normal (the difference of the directions) and reverses its handedness,
 /// a transmission rotates it with the direction. False for a reflection that does not turn the direction or a

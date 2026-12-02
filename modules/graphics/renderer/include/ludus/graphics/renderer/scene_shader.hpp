@@ -96,6 +96,11 @@ struct SceneShaderInputs final
     /// Environment, each channel must fit MAX_ENVIRONMENT_RADIANCE, the same
     /// source-radiance bound as EnvironmentMap. Preparation copies these samples.
     foundation::BorrowedView<const foundation::math::Vector3> EnvironmentPixels;
+    /// Spatial coherence width in metres of the environment's field across each of its directions, in
+    /// [0,MAX_DISTANT_COHERENCE_WIDTH_METERS], as DirectLight::CoherenceWidthMeters declares it for a directional
+    /// light. Scene shaders read it with GetDistantCoherenceWidth; only the wave-tracing template's optical
+    /// connections use it. Zero keeps each direction one coherent beam.
+    foundation::float32 EnvironmentCoherenceWidthMeters = 0;
     /// Optional charts parallel to RenderGraphItem order. Submit only data verified against the current geometry,
     /// materials and lights. Forward passes with a connected Baked Lighting input copy accepted charts on update.
     foundation::BorrowedView<const SceneSurfaceChart> SurfaceCharts;

@@ -1305,13 +1305,35 @@ kernels in bytes, against the 2,097,152-byte limit
 | `WT_BIDIRECTIONAL` `1` | 1,916,584 | 443,944 | 92,216 | 444,632 | 1,400,412 |
 | `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `1` (UTD) | 2,079,724 | 472,632 | 92,216 | 444,632 | 1,518,740 |
 | `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `2` (Fraunhofer) | 2,000,196 | 452,592 | 92,216 | 444,632 | 1,459,032 |
-| `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `3` (not compiled yet) | over the limit | 526,208 | 92,216 | 444,632 | 1,678,420 |
+| `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `3` (then gated) | over the limit | 526,208 | 92,216 | 444,632 | 1,678,420 |
 
 Bidirectional UTD's largest kernel keeps 578,412 bytes of headroom, against 17,428
 merged. Its SPIR-V runtime package grows from 2,089,348 to 2,538,104 bytes (21%). On
 Metal its largest kernel shrinks from 1,338,747 to 966,141 bytes, and its runtime
 package grows from 1,349,448 to 1,590,000 bytes (18%). The last row was measured with
 the template's gate for that combination removed from a scratch copy.
+
+The table records the change that introduced per-program kernels. Since then, the
+template compiles bidirectional multiple-edge UTD and declared
+[distant coherence widths](#distant-and-environment-emission)
+([issue 2283](https://github.com/The-Ludus-Project/Ludus/issues/2283)). The current
+kernels, in bytes, before and after that change:
+
+| Template cook | `MeasureTransmission` | `Primary` | `ShadeGeometric` | `ShadeWave` |
+| --- | ---: | ---: | ---: | ---: |
+| Default (lattice) | 444,836 → 453,624 | 92,208 | 445,640 | 795,124 → 815,124 |
+| `WT_OPTICAL_CONNECTION` `1` (UTD) | 473,524 → 482,296 | 92,208 | 445,640 | 868,640 → 888,624 |
+| `WT_OPTICAL_CONNECTION` `2` (Fraunhofer) | 453,484 → 462,272 | 92,208 | 445,640 | 828,752 → 848,752 |
+| `WT_OPTICAL_CONNECTION` `3` (multiple-edge UTD) | 527,100 → 535,872 | 92,208 | 445,640 | 975,268 → 995,252 |
+| `WT_BIDIRECTIONAL` `1` | 444,820 → 453,608 | 92,208 | 445,640 | 1,401,544 → 1,430,304 |
+| `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `1` | 473,508 → 482,280 | 92,208 | 445,640 | 1,519,872 → 1,548,616 |
+| `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `2` | 453,468 → 462,256 | 92,208 | 445,640 | 1,460,164 → 1,488,924 |
+| `WT_BIDIRECTIONAL` `1`, `WT_OPTICAL_CONNECTION` `3` | 121,744 → 535,856 | 92,208 | 445,640 | 1,018,308 → 1,708,296 |
+
+Before the change, the last row's kernels held the gate's failure path instead of the
+chained operator. Its largest kernel now keeps 388,856 bytes of headroom. The coherence
+draws add about 9 KB to `MeasureTransmission` and 20–29 KB to `ShadeWave`; no
+out-of-line helper was added.
 
 To measure a kernel's SPIR-V size on a Mac, copy the staged graph inputs
 (`<build>/modules/graphics/renderer/rg2-inputs/<graph>`) and set
@@ -5135,6 +5157,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | EvaluateEmission | Emission at a hit or sampled surface, respecting geometric sidedness |
 | GetLightInfo | Checked typed record for directional, point, spot, mesh or aggregate environment source |
 | IsSceneAnalyticLight | True for a directional, point or spot light. The catalog lists them first, so an analytic-light loop may stop at the first light this rejects |
+| GetDistantCoherenceWidth | Declared spatial coherence width in metres of a directional light (`DirectLight::CoherenceWidthMeters`) or, for `GetEnvironmentLightIndex`, of the environment (`SceneShaderInputs::EnvironmentCoherenceWidthMeters`); zero for other sources, for a source without a declared width, and without the lights scene data. See [distant and environment emission](#distant-and-environment-emission) |
 | GetLuminaireCount / GetLuminaireInfo | The World's [panel luminaires](#sample-a-directional-luminaire-with-slice-sampling) in source-identity order: center, half extent, orthonormal tangent/bitangent/normal frame and beam profile. The current catalog excludes panels while their directional beam proposal is specialized; zero without the lights scene data |
 | GetEmitter / GetEmitterTriangle / GetTriangle | Emitter range/area and checked world geometry for custom proposals |
 | GetGeometryHierarchyNodeCount / GetGeometryHierarchyNode / GetGeometryHierarchyTriangle | Immutable preorder BVH topology, world bounds and checked leaf-order triangle indices; see [geometry sampling](#sample-one-more-vertex-with-a-geometry-hierarchy) |
@@ -12296,18 +12319,21 @@ rebuilt where it is used, so the per-thread table stays small. GPU evidence:
     zero. The chained cook transmits `1.0e-3` to `3.0e-3` of the unobstructed power.
     The double Fresnel integral gives `6.8e-4` to `3.6e-3` over that receiver span
     and 380–780 nm; the test admits `5e-4` to `5e-3`.
-  - Cooked with `WT_BIDIRECTIONAL` `1`, every pixel reports `WaveOperatorSettings`.
+  - Cooked with `WT_BIDIRECTIONAL` `1`, the double-shadow transmission matches the
+    camera-subpath cook within `1e-6`, and the lit corner's bidirectional estimate agrees
+    with the camera-subpath estimate within four standard errors, for a lamp and a
+    directional light (`[wave-utd-multiple][wave-bidirectional]`).
 
-**Kernel size.** `WT_OPTICAL_CONNECTION` `3` with `WT_BIDIRECTIONAL` `1` is not compiled
-yet. Its merged ray kernel exceeded the runtime package's 2 MiB artifact limit, and
-out-of-line helpers made Metal graph kernels nondeterministic (PR #2460). That combination
-reports `WaveOperatorSettings`, whose message names the two settings to change. The
-template now cooks [one kernel per ray program](#link-one-kernel-per-ray-program), and
-that combination's `ShadeWave` kernel measures 1,678,420 bytes of SPIR-V, so admitting it
-is no longer blocked by size
-([issue 2283](https://github.com/The-Ludus-Project/Ludus/issues/2283)). The merged
-ray kernel's sizes in bytes (SPIR-V cooked from a scratch copy, since Linux cooks `spirv`;
-Metal from the Mac cook), against origin/develop:
+**Kernel size.** `WT_OPTICAL_CONNECTION` `3` with `WT_BIDIRECTIONAL` `1` was not compiled
+at first: its merged ray kernel exceeded the runtime package's 2 MiB artifact limit, and
+out-of-line helpers made Metal graph kernels nondeterministic (PR #2460), so the
+combination reported `WaveOperatorSettings`. The template now cooks
+[one kernel per ray program](#link-one-kernel-per-ray-program), where that combination's
+largest kernel fits, and it compiles and traces light subpaths with the chained operator
+([issue 2283](https://github.com/The-Ludus-Project/Ludus/issues/2283)). Its current
+per-program sizes are in that section. The merged ray kernel's sizes in bytes when the
+operator was added (SPIR-V cooked from a scratch copy, since Linux cooks `spirv`; Metal
+from the Mac cook), against origin/develop:
 
 | Cook | SPIR-V (develop) | SPIR-V (this change) | Metal (develop) | Metal (this change) |
 | --- | --- | --- | --- | --- |
@@ -12318,7 +12344,7 @@ Metal from the Mac cook), against origin/develop:
 | `WT_BIDIRECTIONAL` `1` | 1,902,684 | 1,903,164 | 1,209,225 | 1,209,437 |
 | `WT_BIDIRECTIONAL` `1`, `1` (UTD) | 2,039,328 | 2,066,304 | 1,311,099 | 1,329,402 |
 | `WT_BIDIRECTIONAL` `1`, `2` (Fraunhofer) | 1,986,232 | 1,986,776 | 1,273,103 | 1,273,311 |
-| `WT_BIDIRECTIONAL` `1`, `3` (not compiled, reports `WaveOperatorSettings`) | — | 1,487,472 | — | 941,815 |
+| `WT_BIDIRECTIONAL` `1`, `3` (then gated, reporting `WaveOperatorSettings`) | — | 1,487,472 | — | 941,815 |
 
 The limit is 2,097,152 bytes. Ungated, the bidirectional multiple-edge cook exceeded it.
 The UTD cook grows by about 20 KB, because the shared edge driver carries the candidate
@@ -12605,12 +12631,88 @@ beam's Fresnel kernel `1/(Sigma - i*d/k) - i*k/d` differs from the plane wave's
 `exp(-pi*v^2*d/(2*D))`. The lattice and Fraunhofer results therefore equal plane-wave
 diffraction where `d << D` and the edge's Fresnel number satisfies `v^2 << D/d`; for
 obstacles near the source plane they describe a beam of finite coherence width `w0`,
-not an ideal plane wave. The coherence width grows with the scene (`sqrt(D)`) instead
-of being a property of the light: a real sun's transverse coherence width is a few
-tens of micrometres, set by its angular diameter. A sun with a positive angular radius
-samples its disk, and the incoherent sum over sampled directions reduces fringe
-visibility, as the van Cittert–Zernike theorem predicts, but the per-direction beam
-stays coherent over `w0`.
+not an ideal plane wave. Without a declared width, the beam's coherence width grows
+with the scene (`sqrt(D)`) instead of being a property of the light. A sun with a
+positive angular radius samples its disk, and the incoherent sum over sampled
+directions reduces fringe visibility, as the van Cittert–Zernike theorem predicts, but
+the per-direction beam stays coherent over `w0`.
+
+**Declared coherence width.** A real distant source is partially coherent: sunlight's
+transverse coherence width is a few tens of micrometres
+([Mashaal, Goldstein, Feuermann and Gordon, "First direct measurement of the spatial
+coherence of sunlight", *Optics Letters* 37(17), 3516–3518, 2012](https://doi.org/10.1364/OL.37.003516)).
+A directional light (`DirectLight::CoherenceWidthMeters`) and the environment
+(`ReferenceCaptureDescription::EnvironmentCoherenceWidthMeters` for captures,
+`SceneShaderInputs::EnvironmentCoherenceWidthMeters` and the scene interface's
+`GetDistantCoherenceWidth` for graphs) may declare a width `l` in metres, in
+`[0, MAX_DISTANT_COHERENCE_WIDTH_METERS]`. Only optical wave transport reads it.
+
+- **Model.** A positive `l` declares a Gaussian Schell-model field across each of the
+  light's directions: the degree of coherence of two points a distance `s` apart across
+  the direction is `exp(-s^2 / (2*l^2))`, after Edward Collett and Emil Wolf, "Is
+  complete spatial coherence necessary for the generation of highly directional light
+  beams?", *Optics Letters* 2(2), 27–29 (1978),
+  [doi:10.1364/OL.2.000027](https://doi.org/10.1364/OL.2.000027). Thank you to the
+  authors.
+- **Estimator.** A statistically homogeneous field of that degree of coherence is an
+  incoherent superposition of plane waves whose transverse wavenumbers are normal with
+  standard deviation `1/l`, and free propagation keeps that spectrum. Its intensity
+  behind any screen is therefore the average of the coherent intensities of those plane
+  waves. Each distant connection draws one of them: it tilts the sampled direction `t`
+  along its two transverse axes by `sigma_theta = lambda/(2*pi*l)` times two standard
+  normal deviates (Box–Muller), and every operator connects along the tilted direction.
+  The lattice and Fraunhofer operators propagate the tilted beam, and UTD takes the
+  tilted plane wave. The derivation and estimator are original.
+- **Wavelength.** `l` belongs to the declared 550 nm optical wavelength
+  (`OpticalWavelengthWorld`, `WT_WAVELENGTH_NANOMETERS`). Spectral paths keep the same
+  angular spread, so their coherence width scales with their wavelength, as the van
+  Cittert–Zernike theorem gives for a thermal source of fixed angular size.
+- **Scope.** The tilt enters only the optical connection. Light sampling, shading and
+  geometric visibility keep the sampled direction. A sun's disk (`AngularRadiusRadians`)
+  already sums its directions incoherently, so declare the width that a delta light
+  lacks, or only the coherence its disk does not model.
+- **Default and limits.** Zero, the default, declares no width and draws nothing, so
+  existing captures, cooks and their random addresses are unchanged. The model is
+  paraxial: a capture rejects a positive width below `OpticalWavelengthWorld`, which
+  would spread directions by more than `1/(2*pi)` radians, as `InvalidDescription`.
+- **Random dimensions.** Reference captures draw each tilt from two dimensions after
+  every subsurface dimension (`LUDUS_REFERENCE_COHERENCE_*` in
+  `renderer_reference_layout.h`): next-event estimation, the light vertex's light segment
+  and the environment relayed through glass each have their own pair per depth. The
+  template draws them after its light-vertex dimensions.
+
+Code: `ComputeDistantCoherenceDeviation` and `SampleDistantCoherenceDirection`
+(`wave_connection.cpp` and `wave_connection.slang`), called by
+`SampleReferenceCoherenceDirection` (`reference_path.cpp`, `renderer_reference.slang`
+and `renderer_reference_transport.luslh`) and the template's
+`SampleWaveCoherenceDirection` (`shade.slang`).
+
+Evidence for declared coherence widths, on an Apple M5 with Metal. Each reference is the
+field's mutual intensity propagated through the screen, or the coherent Fresnel pattern
+averaged over normal tilts by quadrature; neither shares the operators' plane-wave draws:
+
+- `wave_distant_source_tests.cpp` (`[wave-distant]`, CPU): a directional light through a
+  10 cm slit 1 m above the receivers, at the 5 mm design wavelength, with widths of 5, 2
+  and 1 cm. Averaged over the ensemble's draws by quadrature, UTD and the far-plane
+  Fraunhofer operator match the Gaussian Schell-model slit power within `0.0023` and
+  `0.0038` (bound `0.008`). The fringe contrast inside the slit's image falls with every
+  narrower width, and the 1 cm width keeps less than a quarter of the coherent contrast.
+  The lattice's tilted beams match the averaged beam integral within its coherent error
+  plus `0.01`. A zero width returns the direction bit for bit.
+- `reference_compute_tests.cpp` (`[wave-distant]`): the same slit captured with a 4 cm
+  width at 64 samples per pixel. CPU oracle and GPU compute draw identical tilts and
+  agree within `2.5e-6` (UTD), `1.8e-6` (Fraunhofer), `1.0e-6` (lattice) and `7.2e-7`
+  (environment). The UTD capture matches the Gaussian Schell-model slit within `0.031`
+  (bound `0.02` plus four standard errors of the rows), and its fringe contrast is less
+  than half the coherent light's. A width below the wavelength is rejected.
+- `wave_scene_graph_tests.cpp` (`[wave-distant]`): the template's UTD cook with a
+  directional light of a sun-like 60 µm width past its half screen 1 m above the
+  receiver. Its 1.46 mrad spread blurs the knife edge over about 2.8 Fresnel units, so
+  the boundary's power rises from `0.255` (coherent) to `0.473 ± 0.009`, against
+  `0.493` from the knife-edge power averaged over the tilts and the template's
+  wavelength distribution. The UTD envelope, `3*sqrt(2)*w0` (about 2 mm here), omits
+  edges that the largest tilts move beyond it, which accounts for part of the
+  difference.
 
 **Strategies.** Next-event estimation at a rough vertex connects a directional or
 environment light through the selected operator. In the template and in captures, the

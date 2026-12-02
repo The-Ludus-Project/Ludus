@@ -1137,7 +1137,7 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET wave_scene_bidirectional_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_bidirectional_directory)
     target_compile_definitions(ludus_wave_graph_tests PRIVATE
         LUDUS_WAVE_SCENE_BIDIRECTIONAL_TEMPLATE_DIRECTORY="${wave_scene_bidirectional_directory}")
-    # WT_BIDIRECTIONAL 1 with WT_OPTICAL_CONNECTION 3, which the template reports as unsupported instead of compiling.
+    # WT_BIDIRECTIONAL 1 with WT_OPTICAL_CONNECTION 3, which fits because the template links one kernel per ray program.
     set(wave_scene_multiple_bidirectional_staged
         "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_utd_multiple_bidirectional_graph")
     ludus_stage_render_graph_inputs("${wave_scene_template}" "${wave_scene_multiple_bidirectional_staged}")
