@@ -277,6 +277,7 @@ GetGraphicsCaptureCapabilities(DeviceHandle device, GraphicsCaptureCapabilities&
 /// Call for every frame of the external renderer, before it creates the frame's command
 /// buffers, outside a device frame, on the owner thread. Counts the frame; does nothing more
 /// when no external-frame capture is armed. A capture whose deadline passed fails here.
+/// @param device Ready device session whose native device the external renderer shares.
 /// @return None; InvalidTarget or DeviceLost for an unusable device; InvalidState inside a
 /// device frame or an external frame that has not ended.
 [[nodiscard]] GraphicsCaptureError BeginExternalCaptureFrame(DeviceHandle device) noexcept;
@@ -285,6 +286,7 @@ GetGraphicsCaptureCapabilities(DeviceHandle device, GraphicsCaptureCapabilities&
 ///
 /// Call after the external renderer committed the frame's command buffers. A capture of this
 /// frame stops and finalizes as a device frame's does (on Metal, synchronously).
+/// @param device The device session passed to BeginExternalCaptureFrame().
 /// @param isSubmitted False when the external renderer abandoned the frame, which fails a
 /// capture of it with FrameFailed.
 /// @return None; InvalidTarget or DeviceLost for an unusable device; InvalidState without an
