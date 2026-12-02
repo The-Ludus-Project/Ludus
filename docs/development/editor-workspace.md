@@ -1265,7 +1265,8 @@ debugger, choose **Tools > Capture GPU Frame**, or use the **Frame capture**
 group in the Profiling window (**Tools > Profiling...**).
 
 1. Pick the **Capture target**. **Editor scene viewport** captures the editor's
-   own viewport device. The **Capability** row shows the backend, the capture
+   own viewport device, and **Editor compositor** one frame of the editor window
+   (see below). The **Capability** row shows the backend, the capture
    tool and whether it is ready, before anything is armed. While a game plays in
    the World viewport, it is listed separately as **Game playing in the
    viewport**, with its name and process ID (see below).
@@ -1308,6 +1309,17 @@ viewport.
 left one, is named in the status. A failed or cancelled capture keeps the
 viewport's last image and the previous completed capture. Capturing and
 **Record Profiling** exclude one another: each is disabled while the other runs.
+
+### Capture the editor window
+
+**Editor compositor** captures one frame of the editor window as Qt draws it on
+the GPU: the panels, overlays and the viewport image, including a game's image
+while one plays in the viewport. It shows what the editor displayed, not how the
+game drew it; capture **Game playing in the viewport** for the game's own draws.
+It shares the editor viewport's device and tool, so it needs the same launch
+setup. When the viewport is drawn without the GPU (readback), the compositor is
+listed as unavailable with the reason. The manifest names it as
+`EditorCompositor` with the scope `external frame on the device`.
 
 ### Capture the game playing in the viewport
 
@@ -2638,6 +2650,30 @@ material.
 The clustered deferred viewport shades the spread; other raster profiles, ray
 previews and reference captures use the skin's metallic/roughness surface. See
 [raster skin diffusion](../architecture/renderer-systems.md#raster-skin-diffusion).
+
+### Make a slot an eye
+
+Use **Import scene…** with `tests/scenes/characters/open-eye-bust/open-eye-bust.gltf`
+to import the lit [Open Eye Bust](../architecture/scene-source-format.md#character-bust).
+Use the **Front** view to frame the face. Select either **Eye left** or
+**Eye right** and choose **Make Eye** in **Material**. Repeat for the other
+eye and choose **Make Skin** on the skin slot to see both material models in the
+default clustered deferred viewport.
+
+Edit the cornea index, iris radius, outer limbus, iris depth or wetness and
+choose **Apply Changes**. A cornea index of 1 preserves the original iris
+projection. The outer limbus must extend at least 0.01 globe radii beyond the
+iris. A rejected value leaves the viewport at its last accepted material and
+shows the repair next to the eye controls. A valid edit clears that message.
+Assignment, editing and **Use Inherited Material** each support undo and redo.
+**Save World** retains the override on the original slot when reopening or
+reimporting. Reimport refreshes the original slot's logical resources and
+also adds fresh placements that inherit their source materials. See
+[What World saves on reimport](best-effort-scene-import.md#what-world-saves-on-reimport).
+
+Use an opaque spherical eyeball with the [front-projected UV layout](../architecture/renderer-systems.md#raster-eye).
+The eye keeps its imported texture and normal map. The separately rendered lids
+can cast a shadow across the eye as the light moves.
 
 ### Inspect a closure program
 

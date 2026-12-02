@@ -409,8 +409,8 @@ TEST_CASE("Coated conductors store a coat and a conductor alpha in LUSCN v15 and
     CHECK(format::SatisfiesMaterialRequirement(capabilities, format::MaterialRequirement{}) == true);
     CHECK(format::GetMaterialModelBundleVersion(format::MaterialModel::CoatedConductor) == format::VERSION_15);
     CHECK(format::IsSupportedVersion(format::VERSION_15) == true);
-    CHECK(format::IsSupportedVersion(format::VERSION_15 + 1) == false);
-    CHECK(format::LAST_MATERIAL_MODEL == format::MaterialModel::CoatedConductor);
+    CHECK(format::IsSupportedVersion(format::VERSION_16 + 1) == false);
+    CHECK(format::LAST_MATERIAL_MODEL == format::MaterialModel::Eye);
     // Each alpha, the coat index, the thickness and the conductor constants keep the shared bounds.
     for (const format::float32 invalid : {0.0F, 1.5F, std::numeric_limits<format::float32>::quiet_NaN()})
     {
@@ -535,4 +535,29 @@ TEST_CASE("Material program decode rejects invalid extents without replacing the
     format::MaterialProgramBytes expectedBytes{};
     format::EncodeMaterialProgram(expected, expectedBytes);
     CHECK(preservedBytes == expectedBytes);
+}
+
+TEST_CASE("An eye validates its cornea and ordered globe extents in LUSCN v16", "[scene_format][materials][eye]")
+{
+    const format::EyeParameters defaults;
+    const format::MaterialScattering eye = format::MakeEyeScattering(defaults);
+    CHECK(format::GetEyeParameters(eye) == defaults);
+    CHECK(format::IsStoredMaterialScatteringValid(eye) == true);
+    CHECK(format::GetMaterialModelBundleVersion(eye.Model) == format::VERSION_16);
+    CHECK(format::IsSupportedVersion(format::VERSION_16) == true);
+    CHECK(format::RequiresZeroMetallic(eye.Model) == true);
+    CHECK(format::GetSurfaceReflectionScattering(eye).Model == format::MaterialModel::MetallicRoughness);
+
+    format::EyeParameters parameters = defaults;
+    parameters.CorneaIndex = 1;
+    parameters.Wetness = 0;
+    CHECK(format::IsEyeParametersValid(parameters) == true);
+    parameters.CorneaIndex = 0.99F;
+    CHECK(format::IsEyeParametersValid(parameters) == false);
+    parameters = defaults;
+    parameters.LimbusRadius = parameters.IrisRadius;
+    CHECK(format::IsStoredMaterialScatteringValid(format::MakeEyeScattering(parameters)) == false);
+    parameters = defaults;
+    parameters.IrisDepth = std::numeric_limits<format::float32>::quiet_NaN();
+    CHECK(format::IsEyeParametersValid(parameters) == false);
 }

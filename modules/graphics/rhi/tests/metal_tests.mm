@@ -1161,6 +1161,77 @@ TEST_CASE("G2 Metal captures named offscreen frames to verified .gputrace docume
     }
 }
 
+TEST_CASE("G4 Metal captures an external frame submitted on the session's device",
+          "[rhi][macos][gpu][graphics-capture]")
+{
+    if (IsMetalCaptureEnabled() == false)
+    {
+        SKIP("Run with MTL_CAPTURE_ENABLED=1 (ctest: ludus_rhi_metal_capture_tests)");
+    }
+    @autoreleasepool
+    {
+        Guard guard;
+        rhi::DeviceDescription description;
+        description.Required.PortableRaster = true;
+        rhi::DeviceHandle device;
+        rhi::SurfaceHandle surface;
+        REQUIRE(rhi::CreateDevice({},
+                                  {
+                                      .Width = CAPTURE_EXTENT,
+                                      .Height = CAPTURE_EXTENT,
+                                  },
+                                  description,
+                                  device,
+                                  surface) == rhi::DeviceStatus::Ready);
+        rhi::NativeDeviceLease lease;
+        REQUIRE(rhi::AcquireNativeDevice(device, lease) == rhi::RasterStatus::Ready);
+        rhi::NativeDeviceInfo native;
+        REQUIRE(rhi::GetNativeDeviceInfo(lease, native) == rhi::RasterStatus::Ready);
+        id<MTLDevice> metalDevice = (__bridge id<MTLDevice>)native.Identity.Device.GetObject();
+        id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)native.Identity.CommandQueue.GetObject();
+        REQUIRE(metalDevice != nil);
+        REQUIRE(queue != nil);
+        // The external renderer, as Qt Quick would be: its own command buffer on the shared device.
+        constexpr NSUInteger BUFFER_BYTES = 256;
+        id<MTLBuffer> buffer = [metalDevice newBufferWithLength:BUFFER_BYTES options:MTLResourceStorageModeShared];
+        buffer.label = @"Editor/Compositor";
+        const auto submitExternalWork = [&]() {
+            id<MTLCommandBuffer> command = [queue commandBuffer];
+            command.label = @"Qt Quick frame";
+            id<MTLBlitCommandEncoder> encoder = [command blitCommandEncoder];
+            [encoder fillBuffer:buffer range:NSMakeRange(0, BUFFER_BYTES) value:0x5A];
+            [encoder endEncoding];
+            [command commit];
+            [command waitUntilCompleted];
+            REQUIRE(command.status == MTLCommandBufferStatusCompleted);
+        };
+
+        const CaptureDirectory directory;
+        rhi::GraphicsCaptureIdentity identity;
+        REQUIRE(rhi::RequestExternalFrameCapture(device, directory.MakeRequest(), identity) ==
+                rhi::GraphicsCaptureError::None);
+        REQUIRE(rhi::BeginExternalCaptureFrame(device) == rhi::GraphicsCaptureError::None);
+        CHECK(GetReport(identity).State == rhi::GraphicsCaptureState::Capturing);
+        submitExternalWork();
+        REQUIRE(rhi::EndExternalCaptureFrame(device, true) == rhi::GraphicsCaptureError::None);
+        const rhi::GraphicsCaptureReport report = GetReport(identity);
+        CAPTURE(report.Diagnostic.GetData());
+        REQUIRE(report.State == rhi::GraphicsCaptureState::Complete);
+        CHECK(report.CapturedFrame == 1);
+        CHECK(report.IsManifestPublished == true);
+        const std::string_view artifact{report.Artifact.GetData()};
+        CHECK(artifact.ends_with(".gputrace") == true);
+        NSString* manifest = [NSString stringWithContentsOfFile:directory.GetPath(report.Manifest.GetData())
+                                                       encoding:NSUTF8StringEncoding
+                                                          error:nil];
+        REQUIRE(manifest != nil);
+        CHECK([manifest containsString:@"\"captureScope\": \"external frame on the device\""] == YES);
+        CHECK(directory.GetEntries().count == 2);
+        REQUIRE(rhi::ReleaseNativeDevice(lease) == rhi::RasterStatus::Ready);
+        REQUIRE(rhi::DestroyDevice(device) == rhi::DeviceStatus::Ready);
+    }
+}
+
 TEST_CASE("G2 Metal discards the capture of a skipped Cocoa acquisition and stays armed",
           "[rhi][macos][cocoa][gpu][graphics-capture]")
 {

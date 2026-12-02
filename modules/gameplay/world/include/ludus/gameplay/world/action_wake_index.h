@@ -79,6 +79,14 @@ public:
                                   bool canReceiveEvent,
                                   ActionWaitTicket& outTicket) noexcept;
 
+    /// Replace a pending or captured wait in its slot with a new ticket and deadline.
+    /// A deadline at or before the last capture returns InvalidConfiguration. A stale ticket returns InvalidPhase.
+    /// On any failure, including IdentityExhausted, the old wait and outTicket are preserved.
+    [[nodiscard]] Status Reschedule(ActionWaitTicket ticket,
+                                    foundation::uint64 deadline,
+                                    bool canReceiveEvent,
+                                    ActionWaitTicket& outTicket) noexcept;
+
     /// Make a matching event wait eligible on the next capture. Returns false without change for a stale ticket,
     /// a deadline-only wait, an already selected event, a captured wait, or tick exhaustion.
     [[nodiscard]] bool Signal(ActionWaitTicket ticket) noexcept;

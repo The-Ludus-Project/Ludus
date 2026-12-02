@@ -591,6 +591,13 @@ conductor's complex index. Every field keeps the shared bounds of
 `IsMaterialScatteringValid`. See the
 [coated conductor layer](renderer-systems.md#coated-conductor-layer).
 
+LUSCN v16 admits the `Eye` material (tag 14) using the v7 record width. Its first
+`Eta` channel holds the relative cornea index. The three `K` channels hold the
+inner iris radius, outer limbus radius and iris depth in globe-radius units.
+`CoatingThickness` holds the dimensionless wetness. The other optical fields
+retain their defaults and metallic is zero. The same fields are validated when
+assembling a World override. See [raster eye](renderer-systems.md#raster-eye).
+
 LUSCN v14 admits skin, written for a
 [`skin` source material](scene-source-format.md#skin). The tag-12 material keeps
 the v7 record: its K vector holds the RGB scattering distance in metres, each in

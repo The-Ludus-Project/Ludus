@@ -1,6 +1,7 @@
 #pragma once
 #include <ludus/foundation/base/core.h>
 
+#include "../../shaders/wave_connection_layout.h"
 #include "wave_connection.h"
 
 // Edge-diffraction connections of the wave-tracing profile: the shared connection driver and the Uniform Theory
@@ -108,7 +109,7 @@ using AddWaveEdgeRegionFields = rhi::RasterStatus (*)(const ReferenceSceneData& 
                                          const ReferenceTriangle& triangle,
                                          const StaticArray<float64, WAVE_TRIANGLE_CORNERS>& weights) noexcept;
 /// Most faces that meet at a diffracting edge: one for a half-plane, two for a wedge.
-inline constexpr usize UTD_MAX_EDGE_FACES = 2;
+inline constexpr usize UTD_MAX_EDGE_FACES = LUDUS_WAVE_UTD_MAX_EDGE_FACES;
 /// A straight edge segment and the faces that meet along it.
 struct UtdEdge final
 {
@@ -154,6 +155,57 @@ struct UtdPlaneWave final
                                                          UtdPlaneWave wave,
                                                          math::Vector3d receiverWorld,
                                                          float64 wavelengthWorld) noexcept;
+/// CPU twin of the shader's TryMakeUtdEdge: the edge from beginWorld to endWorld of a triangle mesh, with one face per
+/// triangle that has the edge. Each opposite corner is that triangle's third corner; the face direction is its offset
+/// from the edge line, perpendicular to the edge and normalized. faceCount is 1 for a boundary edge (a half-plane) or
+/// 2 for an edge two triangles share (a wedge); secondOppositeWorld is ignored for one face. Returns false, with
+/// outEdge empty, for another face count, a zero-length edge or a triangle whose third corner lies on the edge line.
+[[nodiscard]] bool TryMakeUtdEdge(math::Vector3d beginWorld,
+                                  math::Vector3d endWorld,
+                                  math::Vector3d firstOppositeWorld,
+                                  math::Vector3d secondOppositeWorld,
+                                  uint32 faceCount,
+                                  UtdEdge& outEdge) noexcept;
+/// CPU twin of the shader's WaveConnectionField: one light-to-receiver connection's coherent field at a single
+/// wavelength, relative to the unobstructed free-space field of its source at the receiver (the normalization of
+/// UtdEdgeField::Field). The geometric-optics term is one when the straight connection is visible and zero when it is
+/// blocked; each diffracting edge adds its UtdEdgeField::Field. The power is |Field|^2: the factor that multiplies the
+/// connection's unobstructed (unshadowed) contribution.
+struct WaveConnectionField final
+{
+    /// Sum of the direct and diffracted fields, relative to the unobstructed field at ReceiverWorld.
+    WaveField Field{};
+    /// Point source, unused for a plane wave.
+    math::Vector3d SourceWorld{};
+    /// Unit propagation direction of a plane wave (a distant source), from the source towards the receiver.
+    math::Vector3d PropagationWorld{};
+    math::Vector3d ReceiverWorld{};
+    float64 WavelengthWorld = 0;
+    bool IsPlaneWave = false;
+    /// Edges whose fields were added because they diffract this connection.
+    uint32 DiffractingEdgeCount = 0;
+};
+/// A point source's connection, holding only its geometric-optics field: one when isVisible, otherwise zero.
+[[nodiscard]] WaveConnectionField BeginWaveConnectionField(math::Vector3d sourceWorld,
+                                                           math::Vector3d receiverWorld,
+                                                           float64 wavelengthWorld,
+                                                           bool isVisible) noexcept;
+/// A distant source's connection: a unit plane wave along the unit propagationWorld, relative to that plane wave at
+/// the receiver.
+[[nodiscard]] WaveConnectionField BeginDistantWaveConnectionField(math::Vector3d propagationWorld,
+                                                                  math::Vector3d receiverWorld,
+                                                                  float64 wavelengthWorld,
+                                                                  bool isVisible) noexcept;
+/// Add `edge`'s diffracted field to the connection (EvaluateUtdEdgeField or EvaluateUtdPlaneWaveEdgeField). Returns
+/// whether the edge diffracts it; a non-diffracting edge leaves the connection unchanged.
+bool AddUtdEdgeToWaveConnectionField(WaveConnectionField& inoutConnection, const UtdEdge& edge) noexcept;
+/// |Field|^2: the connection's power relative to its unobstructed power.
+[[nodiscard]] float64 GetWaveConnectionPower(const WaveConnectionField& connection) noexcept;
+/// CPU twin of the shader's EvaluateWaveFreeSpaceField: exp(-i k r) / r for a unit point source at sourceWorld, with r
+/// the distance in metres; the reference of every relative field above. Zero for a zero distance or a nonpositive
+/// wavelength.
+[[nodiscard]] WaveField
+EvaluateWaveFreeSpaceField(math::Vector3d sourceWorld, math::Vector3d receiverWorld, float64 wavelengthWorld) noexcept;
 /// UTD connection through the current scene: the ballistic field (one when the straight segment is clear,
 /// otherwise zero) plus the coherent single-diffraction fields of scene edges whose diffraction points lie in
 /// the connection's envelope cone. Fields are relative to the unobstructed free-space field. Accepts the

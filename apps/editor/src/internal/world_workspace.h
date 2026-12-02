@@ -458,6 +458,12 @@ private:
     [[nodiscard]] bool readSkinFields(QJsonObject& inoutScene, QString& outError, QWidget*& outInvalidOrNull);
     /// Show error beside the skin controls when invalidOrNull is one of their fields; clear it otherwise.
     void showSkinError(const QWidget* invalidOrNull, const QString& error);
+    void addEyeControls(QFormLayout& inoutRows,
+                        const resources::SceneMaterial* materialOrNull,
+                        const QJsonObject& placement);
+    void assignEye(bool isAssigned);
+    [[nodiscard]] bool readEyeFields(QJsonObject& inoutScene, QString& outError, QWidget*& outInvalidOrNull);
+    void showEyeError(const QWidget* invalidOrNull, const QString& error);
     [[nodiscard]] bool readProjectBrdfRoughness(QJsonObject& inoutScene, QString& outError, QWidget*& outInvalidOrNull);
     void mapImportedMaterial(const QString& source, const QString& replacement, const QString& label);
     void bindViewportInteraction();

@@ -6,6 +6,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from verify_sampled_resource_limit import qualify as qualify_sampled_limit
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -112,6 +114,8 @@ def main():
     relocated.parent.mkdir()
     shutil.copytree(package_path, relocated)
     run_cli('verify-package', relocated)
+    if 'spirv' in args.profiles:
+        qualify_sampled_limit(cli, flags, output / 'sampled-resource-limit', luslc=sdk / 'bin/luslc')
     print('Installed RG1 CLI/SDK, clean/warm/invalidation/failure, relocation and CPU packing passed.')
 
 

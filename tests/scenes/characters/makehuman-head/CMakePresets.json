@@ -1,0 +1,18 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "linux-clang-development",
+      "displayName": "MakeHuman head scene data",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/makehuman-head"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-clang-development",
+      "configurePreset": "linux-clang-development",
+      "targets": ["makehuman_head"]
+    }
+  ]
+}

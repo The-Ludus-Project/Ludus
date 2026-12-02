@@ -1022,6 +1022,54 @@ constexpr std::string_view SKIN_ROUGHNESS_KEY = "roughness";
     return true;
 }
 
+struct EyeOverride final
+{
+    bool IsAssigned = false;
+    format::EyeParameters Parameters{};
+
+    [[nodiscard]] bool operator==(const EyeOverride& other) const noexcept = default;
+};
+
+[[nodiscard]] bool ReadEyeOverride(const JsonTree& tree, JsonIndex node, EyeOverride& outEye) noexcept
+{
+    if (node == NO_JSON_NODE)
+    {
+        outEye = {};
+        return true;
+    }
+    if (tree.GetKind(node) != JsonKind::Object || tree.GetCount(node) != format::EYE_FIELD_COUNT)
+    {
+        return false;
+    }
+    EyeOverride eye;
+    eye.IsAssigned = true;
+    for (const format::EyeField& field : format::EYE_FIELDS)
+    {
+        PythonNumber number;
+        if (IsAuthoredNumber(tree, tree.GetMember(node, field.Key), number) == false ||
+            (number.ToFloat() >= 0 && number.ToFloat() <= static_cast<float64>(format::MAX_CORNEA_INDEX)) == false)
+        {
+            return false;
+        }
+        const float32 scalar = static_cast<float32>(number.ToFloat());
+        if (scalar < field.Minimum || scalar > field.Maximum)
+        {
+            return false;
+        }
+        eye.Parameters.*field.Member = scalar;
+    }
+    if (format::IsEyeParametersValid(eye.Parameters) == false)
+    {
+        return false;
+    }
+    outEye = eye;
+    return true;
+}
+
+constexpr const char* INVALID_EYE_PARAMETERS =
+    "Invalid eye. Set a cornea index from 1 to 2, iris depth from 0 to 0.5 globe radii, wetness from 0 to 1 "
+    "and a limbus at least 0.01 globe radii beyond the iris. Reset the eye or use the inherited material.";
+
 /// A level's created material for one resolved material resource ID (the level's "material_definitions" table):
 /// a typed model and its values that replace the imported scattering, base colour, metallic and roughness. The
 /// imported textures, emission, alpha mode and name are kept. An unassigned definition leaves the material unchanged.
@@ -1339,9 +1387,11 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
         const JsonIndex binding = tree.GetMember(item, "project_brdf");
         const JsonIndex hairCard = tree.GetMember(item, "hair_card");
         const JsonIndex skinNode = tree.GetMember(item, "skin");
+        const JsonIndex eyeNode = tree.GetMember(item, "eye");
         const usize optionalObjectFields =
             (coating == NO_JSON_NODE ? usize{0} : usize{1}) + (binding == NO_JSON_NODE ? usize{0} : usize{1}) +
-            (hairCard == NO_JSON_NODE ? usize{0} : usize{1}) + (skinNode == NO_JSON_NODE ? usize{0} : usize{1});
+            (hairCard == NO_JSON_NODE ? usize{0} : usize{1}) + (skinNode == NO_JSON_NODE ? usize{0} : usize{1}) +
+            (eyeNode == NO_JSON_NODE ? usize{0} : usize{1});
         if (tree.GetKind(item) != JsonKind::Object ||
             tree.GetCount(item) != REQUIRED_OBJECT_FIELDS + optionalObjectFields)
         {
@@ -1389,6 +1439,17 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
         {
             return inoutFailure.FailInvalid("A skin slot cannot also hold a coating, a project BRDF or a hair card. "
                                             "Remove the skin or use the inherited material.");
+        }
+        EyeOverride eye;
+        if (ReadEyeOverride(tree, eyeNode, eye) == false)
+        {
+            return inoutFailure.FailInvalid(INVALID_EYE_PARAMETERS);
+        }
+        if (eye.IsAssigned == true &&
+            (coating != NO_JSON_NODE || binding != NO_JSON_NODE || hair.IsAssigned == true || skin.IsAssigned == true))
+        {
+            return inoutFailure.FailInvalid("An eye slot cannot also hold a coating, a project BRDF, hair or skin. "
+                                            "Use the inherited material before assigning a different model.");
         }
         if (IsUuidString(tree, tree.GetMember(item, "id")) == false)
         {
@@ -3426,6 +3487,7 @@ struct MaterialVariant final
     float32 ProjectRoughness = 0;
     HairCardOverride HairCard;
     SkinOverride Skin;
+    EyeOverride Eye;
     /// The level's created material for the source material, shared by all of its variants.
     MaterialDefinition Definition;
 };
@@ -3526,11 +3588,25 @@ struct MaterialVariant final
                 return inoutFailure.FailInvalid("Invalid skin. Reset its scattering distance, base colour and "
                                                 "roughness, or use the inherited material.");
             }
-            // A hair card or skin replaces the slot's reflection model, so an inherited coating no longer applies.
+            EyeOverride eye;
+            if (ReadEyeOverride(tree, tree.GetMember(object, "eye"), eye) == false)
+            {
+                return inoutFailure.FailInvalid(INVALID_EYE_PARAMETERS);
+            }
+            const JsonIndex alphaMode = description.Tree.GetMember(description.Root, "alpha_mode");
+            if (eye.IsAssigned == true && alphaMode != NO_JSON_NODE &&
+                description.Tree.IsString(alphaMode, "opaque") == false)
+            {
+                return inoutFailure.FailInvalid(
+                    "An eye needs an opaque eyeball slot. Reimport the eyeball with OPAQUE alpha mode, "
+                    "or use the inherited material.");
+            }
+            // A typed slot override replaces the inherited reflection model and its coating.
             const JsonIndex local = tree.GetMember(object, "coating");
-            const JsonIndex instance = binding != NO_JSON_NODE || hair.IsAssigned == true || skin.IsAssigned == true
-                                           ? NO_JSON_NODE
-                                           : (local != NO_JSON_NODE ? local : shared);
+            const JsonIndex instance =
+                binding != NO_JSON_NODE || hair.IsAssigned == true || skin.IsAssigned == true || eye.IsAssigned == true
+                    ? NO_JSON_NODE
+                    : (local != NO_JSON_NODE ? local : shared);
             if (ReadCoatingOverride(tree, instance, coating) == false)
             {
                 return inoutFailure.FailInvalid("Invalid coating instance");
@@ -3558,7 +3634,8 @@ struct MaterialVariant final
             while (variantIndex < outVariants.GetSize() &&
                    (outVariants[variantIndex].Coating != coating ||
                     outVariants[variantIndex].ProjectRoughness != roughness ||
-                    outVariants[variantIndex].HairCard != hair || outVariants[variantIndex].Skin != skin))
+                    outVariants[variantIndex].HairCard != hair || outVariants[variantIndex].Skin != skin ||
+                    outVariants[variantIndex].Eye != eye))
             {
                 ++variantIndex;
             }
@@ -3569,7 +3646,7 @@ struct MaterialVariant final
                     return inoutFailure.FailInvalid("Scene material capacity exceeded. Reset a slot override or reuse "
                                                     "existing material parameters.");
                 }
-                if (outVariants.TryAdd(MaterialVariant{sourceIndex, coating, roughness, hair, skin, definition}) ==
+                if (outVariants.TryAdd(MaterialVariant{sourceIndex, coating, roughness, hair, skin, eye, definition}) ==
                     false)
                 {
                     return inoutFailure.FailOutOfMemory();
@@ -3694,6 +3771,11 @@ struct MaterialVariant final
             // A World skin slot stores its scattering distance in the typed record of LUSCN v14.
             isVersion7 = true;
             typedVersion = math::Max(typedVersion, format::GetMaterialModelBundleVersion(format::MaterialModel::Skin));
+        }
+        if (variant.Eye.IsAssigned == true)
+        {
+            isVersion7 = true;
+            typedVersion = math::Max(typedVersion, format::GetMaterialModelBundleVersion(format::MaterialModel::Eye));
         }
     }
     bool isVersion6 = isVersion7;
@@ -3963,7 +4045,12 @@ struct MaterialVariant final
                 roughness = static_cast<float64>(skin.Roughness);
             }
         }
-        const bool isDielectricOverride = hair.IsAssigned == true || skin.IsAssigned == true;
+        if (variant.Eye.IsAssigned == true)
+        {
+            source.Scattering = format::MakeEyeScattering(variant.Eye.Parameters);
+        }
+        const bool isDielectricOverride =
+            hair.IsAssigned == true || skin.IsAssigned == true || variant.Eye.IsAssigned == true;
         const bool isRepeat = tree.IsString(tree.GetMember(description.Root, "address"), "repeat");
         writer.AppendUint32(texture.empty() == true ? format::NO_TEXTURE : FindIndex(textures, texture));
         writer.AppendUint32(isRepeat == true ? format::ADDRESS_REPEAT : format::ADDRESS_CLAMP);
