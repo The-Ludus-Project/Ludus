@@ -12,6 +12,7 @@
 #include "internal/document_history.h"
 
 #include <QAbstractListModel>
+#include <QHash>
 #include <QString>
 #include <QStringList>
 #include <QWidget>
@@ -19,6 +20,7 @@
 class QLabel;
 class QListView;
 class QPropertyAnimation;
+class QPushButton;
 class QTimer;
 
 namespace ludus::editor
@@ -30,6 +32,8 @@ struct EditHistoryState final
     QString DocumentName;
     /// Retained entry names, oldest first.
     QStringList Names;
+    /// Optional descriptions of accepted changes, indexed like Names.
+    QHash<foundation::int32, QStringList> Details = {};
     /// Entries currently applied: 0 when every retained entry is undone, Names.size() when none is.
     foundation::int32 Cursor = 0;
     /// True when entries can be chosen to jump to them; text fields keep their own history and cannot.
@@ -39,9 +43,9 @@ struct EditHistoryState final
 };
 
 /// Snapshot of a document history for presentation, in O(entries).
-template <typename T, foundation::usize CAPACITY>
+template <typename T, foundation::usize CAPACITY, typename Change>
 [[nodiscard]] EditHistoryState MakeEditHistoryState(const QString& documentName,
-                                                    const DocumentHistory<T, CAPACITY>& history)
+                                                    const DocumentHistory<T, CAPACITY, Change>& history)
 {
     EditHistoryState state;
     state.DocumentName = documentName;
@@ -130,10 +134,13 @@ Q_SIGNALS:
 
 private:
     void requestJump(const QModelIndex& index);
+    void updateInspectAction();
+    void inspectChange(const QModelIndex& index);
     void renderCaption();
     EditHistoryModel* mModel;
     QListView* mList;
     QLabel* mCaption;
+    QPushButton* mInspect;
     QLabel* mEmpty;
 };
 

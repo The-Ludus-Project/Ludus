@@ -13,6 +13,7 @@
 #include "internal/editor_files.h"
 #include "internal/renderer_workspace.h"
 #include "internal/script_workspace.h"
+#include "internal/world_property_editor.h"
 #include "internal/world_workspace.h"
 
 #include <QAbstractItemDelegate>
@@ -290,14 +291,17 @@ EditHistoryState MainWindow::getHistoryState(HistoryTarget target) const
 {
     switch (target)
     {
-        case HistoryTarget::World:
-            return MakeEditHistoryState(QStringLiteral("World"), World_->Document().GetHistory());
+        case HistoryTarget::World: {
+            EditHistoryState state = MakeEditHistoryState(QStringLiteral("World"), World_->Document().GetHistory());
+            AddWorldPropertyHistory(World_->Document(), state);
+            return state;
+        }
         case HistoryTarget::Renderer:
             return MakeEditHistoryState(QStringLiteral("Render Graph"), Renderer_->GetDocument().GetHistory());
         case HistoryTarget::Project:
             return MakeEditHistoryState(QStringLiteral("Project Settings"), Controller_->GetProjectHistory());
         case HistoryTarget::None:
-            return EditHistoryState{ .DocumentName = {}, .Names = {}, .Cursor = 0, .CanJump = true };
+            return EditHistoryState{ .DocumentName = {}, .Names = {}, .Details = {}, .Cursor = 0, .CanJump = true };
         case HistoryTarget::TextField:
         case HistoryTarget::CodeEditor:
         case HistoryTarget::Script:

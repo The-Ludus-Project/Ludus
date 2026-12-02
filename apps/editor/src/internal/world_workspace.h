@@ -44,6 +44,7 @@ struct SceneMaterial;
 
 namespace ludus::editor
 {
+class WorldPropertyEditor;
 class WorldEntitySearch;
 // Desktop, project-owned schema UI. No runtime pools or project code are loaded.
 class PlayViewportSource;
@@ -404,6 +405,7 @@ private:
     /// A field's value as text, for telling whether it changed since the inspector was built.
     [[nodiscard]] static QString readFieldState(const QWidget& field);
     void recordAppliedFields();
+    void addPropertyEditor();
     [[nodiscard]] foundation::int32 countUnappliedFields() const;
     /// Show the Apply and Reset footer, with how many fields changed, only while there are unapplied edits.
     void updateCommitFooter();
@@ -590,6 +592,7 @@ private:
 
     QString Root_;
     QString Path_;
+    WorldPropertyEditor* mPropertyEditorOrNull = nullptr;
     QString Selected_;
     QStringList mSelectedEntities;
     QByteArray Disk_;

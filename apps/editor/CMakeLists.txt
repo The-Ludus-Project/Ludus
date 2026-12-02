@@ -908,6 +908,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/import_report.h
     src/import_report.cpp
     src/internal/world_workspace.h
+    src/internal/world_property_editor.h
     src/internal/caption_label.h
     src/caption_label.cpp
     src/internal/world_lights_panel.h
@@ -927,6 +928,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
     src/world_document.cpp
+    src/world_properties.cpp
+    src/world_property_editor.cpp
     src/internal/world_coverage.h
     src/world_coverage.cpp
     src/world_probe_volume.cpp
@@ -1479,6 +1482,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_climate_tests.cpp
         tests/world_environment_tests.cpp
         tests/world_properties_layout_tests.cpp
+        tests/world_property_transactions_tests.cpp
         tests/world_names_layout_tests.cpp
         tests/world_start_view_tests.cpp
         tests/viewport_debug_tests.cpp
@@ -1890,7 +1894,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
                 ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
         endforeach()
     endfunction()
-    set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]")
+    set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]~[property-transactions]")
+    add_test(NAME ludus_editor_world_property_transactions COMMAND ludus_editor_tests "[property-transactions]")
+    set_tests_properties(ludus_editor_world_property_transactions PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
     if(WIN32)
         # This journey runs in ludus_editor_hosted_play with a native viewport.
         string(APPEND editor_shard_filter "~[native-hosted-frames]")

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <ludus/foundation/base/types.h>
+#include <ludus/foundation/base/core.h>
 
 #include <optional>
 
@@ -15,10 +15,18 @@ namespace ludus::editor
 /// Name an edit shows when its owner gives none: Undo/Redo labels read "Undo Edit".
 inline constexpr const char* UNNAMED_EDIT_NAME = "Edit";
 
+inline constexpr foundation::usize DEFAULT_DOCUMENT_HISTORY_CAPACITY = 64;
+
+struct NoDocumentHistoryChange final
+{
+};
+
 /// Bounded linear undo history of before/after values. Every entry carries a readable command name (for
 /// example "Rename Entity") that the editor shows in Undo/Redo labels, undo feedback and the History panel.
 /// Names are pointers to strings with static storage duration, so naming costs one pointer store per commit.
-template <typename T, foundation::usize CAPACITY = 64>
+template <typename T,
+          foundation::usize CAPACITY = DEFAULT_DOCUMENT_HISTORY_CAPACITY,
+          typename Change = NoDocumentHistoryChange>
 class DocumentHistory
 {
     static_assert(CAPACITY > 0);
@@ -56,25 +64,70 @@ public:
         }
         else
         {
-            for (auto index = Cursor_; index < Count_; ++index)
-            {
-                Entries_[index].reset();
-            }
-            Count_ = Cursor_;
-            if (Count_ == CAPACITY)
-            {
-                for (foundation::usize index = 1; index < CAPACITY; ++index)
-                {
-                    Entries_[index - 1] = Entries_[index];
-                }
-                --Count_;
-                --Cursor_;
-            }
-            Entries_[Count_++] = Entry{before, after, name != nullptr ? name : UNNAMED_EDIT_NAME};
-            Cursor_ = Count_;
-            MergeAllowed_ = true;
+            append(Entry{before, after, name != nullptr ? name : UNNAMED_EDIT_NAME, {}, false});
         }
         ++Revision_;
+        return true;
+    }
+
+    /// Record an owner-defined change that replays through JumpToWith.
+    /// The name has static storage duration, just as for Commit.
+    [[nodiscard]] bool CommitChange(Change change, const char* nameOrNull) noexcept
+    {
+        if (Revision_ == ~foundation::uint64{0})
+        {
+            return false;
+        }
+        append(Entry{{}, {}, nameOrNull != nullptr ? nameOrNull : UNNAMED_EDIT_NAME, foundation::Move(change), true});
+        ++Revision_;
+        BreakGroup();
+        return true;
+    }
+
+    [[nodiscard]] const Change* GetChangeOrNull(foundation::usize index) const noexcept
+    {
+        return index < Count_ && Entries_[index]->HasPatch == true ? &Entries_[index]->Patch : nullptr;
+    }
+
+    /// Stage a jump using the owner's patch replay and the ordinary snapshot checks for legacy entries.
+    template <typename Replay>
+    [[nodiscard]] bool JumpToWith(T& inoutCurrent, foundation::usize cursor, Replay replay) noexcept
+    {
+        if (cursor > Count_ || Revision_ == ~foundation::uint64{0})
+        {
+            return false;
+        }
+        if (cursor == Cursor_)
+        {
+            return true;
+        }
+        T candidate = inoutCurrent;
+        foundation::usize position = Cursor_;
+        while (position != cursor)
+        {
+            const bool isUndo = cursor < position;
+            const Entry& entry = *Entries_[isUndo == true ? position - 1 : position];
+            if (entry.HasPatch == true)
+            {
+                if (replay(candidate, entry.Patch, isUndo) == false)
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                if (candidate != (isUndo == true ? entry.After : entry.Before))
+                {
+                    return false;
+                }
+                candidate = isUndo == true ? entry.Before : entry.After;
+            }
+            position = isUndo == true ? position - 1 : position + 1;
+        }
+        inoutCurrent = foundation::Move(candidate);
+        Cursor_ = cursor;
+        ++Revision_;
+        BreakGroup();
         return true;
     }
 
@@ -210,7 +263,28 @@ private:
         T Before;
         T After;
         const char* Name;
+        Change Patch;
+        bool HasPatch;
     };
+    void append(Entry entry) noexcept
+    {
+        for (foundation::usize index = Cursor_; index < Count_; ++index)
+        {
+            Entries_[index].reset();
+        }
+        Count_ = Cursor_;
+        if (Count_ == CAPACITY)
+        {
+            for (foundation::usize index = 1; index < CAPACITY; ++index)
+            {
+                Entries_[index - 1] = foundation::Move(Entries_[index]);
+            }
+            --Count_;
+        }
+        Entries_[Count_++] = foundation::Move(entry);
+        Cursor_ = Count_;
+        MergeAllowed_ = true;
+    }
     std::optional<Entry> Entries_[CAPACITY];
     foundation::usize Cursor_ = 0;
     foundation::usize Count_ = 0;
