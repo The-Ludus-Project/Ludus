@@ -10212,12 +10212,37 @@ with their saved collapse states; returning through history restores that visit.
 
 Validate the selected root configuration, then enable **Execution Plan** in the
 canvas toolbar. The Plan page lists accepted serial operations in compiler order,
-with the expanded instance/node and authored source beside each entry. The raw
-accepted JSON remains below the list. Double-click an entry, press Enter, or use
-**Reveal on Canvas** to navigate to its real authored node. The jump creates one
+with the expanded instance/node and authored source beside each entry. **Raw JSON**
+shows the accepted compiler plan. Double-click an operation, press Enter, or use
+**Reveal on Canvas** to navigate to its authored node. The jump creates one
 Back/Forward visit, follows the exact subgraph caller chain and temporarily reveals
 collapsed stages. Opening a shared library directly has no unique caller context;
 its badges say **Plan unavailable** until a specific instance is visited.
+
+Open **Resources** to inspect declared texture and buffer uses for that same
+accepted configuration and source revision. Each qualified resource row includes
+the first and last pass uses and the number of pass uses and roots. Select a
+resource and press Enter to move to its **Read**, **Write**, **Export** and
+**Present** relationships. Each relationship shows the operation's qualified path
+and the resource version. An initialized import can have an Export root reading version `@0`
+with **No pass use**. Resource spans describe logical plan order. GPU execution
+time and allocation retirement depend on the runtime.
+
+Use **Reveal First Use**, **Reveal Last Use**, or Enter on an individual use to
+visit its authored operation. **Go to Writer** selects the declared writer of
+the version read by the selected use or root. In **Operations**, the list below
+the selected operation shows only that operation's resource relationships. Press
+Enter on one to open the matching Resources row. The Plan keeps both selections
+when you switch panes, including when a later validation fails. Back from a
+canvas visit restores the previous canvas view. Return to Plan to resume the
+selected relationship. The Plan explains when a retained target cannot be
+revealed in the current draft.
+
+The Editor uses the same declared-use report as
+`ludus --json render-graph dump <graph> --resource-uses`. Its visible operation
+numbers start at 1. The CLI JSON indexes the same operations from 0. When a
+compatible tool omits the report or the report exceeds the Editor response
+budget, the operations and raw accepted plan remain available.
 
 Badges use one-based order numbers. A Subgraph badge aggregates its descendant
 operations; collapsed stage summaries count distinct operations and list their

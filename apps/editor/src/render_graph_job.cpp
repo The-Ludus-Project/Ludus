@@ -164,6 +164,12 @@ bool RenderGraphJob::Start(const ToolingPaths& tooling, const RenderGraphJobRequ
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.insert(QStringLiteral("PYTHONPATH"), package);
     environment.insert(QStringLiteral("PYTHONDONTWRITEBYTECODE"), QStringLiteral("1"));
+    if (request.Action == QStringLiteral("dump"))
+    {
+        // Older tooling ignores this capability request and still returns the ordinary plan.
+        environment.insert(QStringLiteral("LUDUS_EDITOR_RENDER_GRAPH_OUTPUT_LIMIT"), QString::number(MAX_OUTPUT_BYTES));
+        environment.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
+    }
     mProcessOrNull->setProcessEnvironment(environment);
     mProcessOrNull->setProcessChannelMode(QProcess::SeparateChannels);
     connect(mProcessOrNull, &QProcess::readyReadStandardOutput, this, [this]() {
