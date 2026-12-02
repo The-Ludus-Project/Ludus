@@ -18,7 +18,11 @@ State Prepare() noexcept
     (void)text_demo::RunOnce();
     return State::Ready;
 }
-void Shutdown() noexcept {}
+const char* Shutdown() noexcept
+{
+    // The native smoke clear submits through the RHI and owns no GPU handles.
+    return "no-renderer-owned-gpu-handles";
+}
 graphics::rhi::FrameStatus Render(const platform::browser::WindowState&, const Simulation&) noexcept
 {
     const auto begun = graphics::rhi::BeginFrameStatus();

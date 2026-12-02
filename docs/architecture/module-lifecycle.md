@@ -26,14 +26,14 @@ use the private [completion record](../../apps/smoke/internal/lifecycle_completi
 or an equivalent generation-tagged backend record. Adapters retain control
 storage through callback retirement and dispose of results they cannot publish.
 
-Window, RHI, and renderer start in that order. Renderer preparation now belongs
-to startup rather than every playing frame. Their existing Shutdown facades retire
-synchronously, so the application retains its synchronous Shutdown API. The
-runner supports Pending and Unsafe stop results. The smoke owner runs the window
-event pump through the runner during Loading. Connecting an asynchronous stop
-facade to this application will also require a Stopping UI state and continued
-owner-loop pumping. Stopped means the facade's documented retirement contract; this
-change adds no GPU-fence or worker-join guarantees to existing backends.
+Window, RHI, and renderer start in that order. Smoke begins rendering only
+after renderer preparation and RHI startup have completed. While an adapter
+returns Pending during shutdown, the native loop and browser RAF continue
+pumping the runner in Stopping. The renderer's providers stay alive during this
+interval. A new attempt can begin once the previous cleanup finishes. Smoke
+retains both the primary failure and the browser backend errors copied before
+RHI shutdown resets them. See [smoke qualification](../examples/smoke.md#qualify-shutdown)
+for the adapter boundaries, backend completion evidence, and controlled replay.
 
 The tests use fake modules to cover every partial failure, exact provider
 availability at every callback of a diamond plan for each failing node and
@@ -491,7 +491,7 @@ include/build-budget gates.
 | --- | --- |
 | 1 | Private synchronous runner, authored plan validator, attempted journal, structured primary/cleanup results. Fake modules prove failed-attempt cleanup and exact provider availability. Implemented in the smoke runner; cross-scope (Ready ancestor) providers and their scope checks arrive with nested scopes. |
 | 2 | Pending start/stop, stop latch, generation-aware durable completion, explicit progress pump. Deterministic delayed-completion tests prove cancellation and lifetime retention. |
-| 3 | Adapt smoke's window/RHI/renderer ownership. Native and browser readiness/failure behavior remains explicit; capture failure diagnostics before module reset. |
+| 3 | Smoke owns window, RHI, and renderer through the runner. Native and browser qualification check readiness, retained diagnostics, and retirement order at the adapter boundaries. |
 | 4 | Apply to a second actual host/session and native audio when useful. Retain GameHost's existing reload transaction and cleanup-unknown behavior. |
 | 5 | Publish a narrow reusable SDK API only if consumers need it; benchmark baseline overhead and user-visible lifecycle timing. |
 

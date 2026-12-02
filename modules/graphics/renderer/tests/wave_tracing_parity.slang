@@ -21,6 +21,11 @@ WaveTracingParityMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
                                                      EvaluateUpliftedSpectrum(spectrumCase.yzw, spectrumCase.x)));
         Results[spectrumDestination + 1] =
             asuint(float4(EvaluateCieXyz1931(spectrumCase.x), SampleWavelengthNanometers(spectrumCase.y, 0)));
+        Results[spectrumDestination + 2] =
+            asuint(float4(ScaleWaveWavelengthWorld(LUDUS_WAVE_PARITY_SPECTRUM_DESIGN_WAVELENGTH_WORLD, spectrumCase.x),
+                          0,
+                          0,
+                          0));
         return;
     }
     if (Cases[0].w == LUDUS_WAVE_PARITY_REGION_TAG || Cases[0].w == LUDUS_WAVE_PARITY_CONNECTION_TAG ||

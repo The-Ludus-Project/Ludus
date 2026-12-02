@@ -112,6 +112,60 @@ as a masked dielectric at cutoff 0.5. The ribbons' UVs run along V from root
 to tip. [Use Make Hair Card in the World inspector](../development/editor-workspace.md#make-a-slot-a-hair-card)
 to set the strand direction and highlights.
 
+The original Ludus **Open Eye Bust** is
+`characters/open-eye-bust/open-eye-bust.gltf`. It is 32 cm tall and has a skin
+mesh with open lids and two separate 24 mm eyeball meshes. The `Eye left` and
+`Eye right` slots share colour and normal maps and each has an independent
+World override. The skin slot has its own colour and tangent-space normal maps.
+A steep directional key casts the lid shadow, and a cool point light fills
+the shadowed side. The importer includes the
+fixture's MIT `LICENSE.txt` in its input record. The importer regression checks
+the slot names, sizes, projected UVs and the eye map's asymmetric lower-right
+iris fleck. See [Make a slot an eye](../development/editor-workspace.md#make-a-slot-an-eye).
+
+### MakeHuman head
+
+Open `tests/scenes/characters/makehuman-head/ludus.project.json` in the Editor,
+then open `authoring/makehuman-head.world.json` in **World → Open World…**.
+The World opens at a portrait camera with editable **Skin**, **Hair**,
+**Eye left** and **Eye right** slots. It includes the cooked textures and
+materials. Use **View → Go to start view** to restore the portrait camera.
+
+The default **Raster** graph shows corneal refraction, eyelid shadows, skin
+diffusion and the cutout hair silhouette. The
+[Forward lit template](../development/render-graph-authoring.md#use-the-forward-lit-template)
+shows the Hair Card strand highlights. In the default graph, hair uses the
+ordinary deferred lighting lobes. The Forward lit template uses the ordinary
+eye surface.
+
+Thanks to the MakeHuman Community for the CC0 hm08 base and system assets.
+The fixture crops the head and shoulders, fits the published `short02` hair
+with its MakeHuman proxy weights, and uses the original eye placements and
+blue-green iris atlas with Ludus's front-projected globes. The asset revisions
+and licences are in `art/LICENSE.txt`. [MakeHuman system assets](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html)
+
+### Eyeball comparison
+
+Open `tests/scenes/materials/eyeball-comparison/ludus.project.json` in the Editor,
+then open `authoring/eyeball-comparison.world.json` in **World → Open World…**.
+The project includes its cooked assets and material assignments. Use the default
+**Raster** graph and choose **View → Go to start view** to restore the
+comparison camera.
+
+The World follows the [ASWF shader-ball approach](https://www.aswf.io/blog/getting-started-with-the-usd-working-group/)
+of testing a material on a controlled shape, with three instances of the same
+24 mm globe under shared lighting. From left to right, the materials are
+metallic/roughness PBR, Eye with cornea index 1.0, and Eye with index 1.376. At
+the 35° starting angle, the first two keep the iris on the authored projection.
+The third shifts it. Orbit to compare the shift at other angles. The two Eye
+variants share the same limbus and wetness settings.
+
+Thanks to Lech Swirski and Neil Dodgson for the iris texture from the MIT-licensed
+model published with their ETRA 2014 paper on rendering synthetic ground truth
+eye images. The comparison uses a cropped and resized version of their light
+iris texture on the Ludus globe. The upstream revision and licence are recorded
+in `art/LICENSE.txt`. [Cambridge eye-rendering project](https://www.cl.cam.ac.uk/research/rainbow/projects/eyerender/)
+
 ### Keeping the files and the GPU fixtures in step
 
 The GPU tests build their geometry in `modules/graphics/renderer/tests`. The
@@ -444,6 +498,34 @@ of the same connected skin surface by the normalized diffusion profile
 ([reference skin subsurface scattering](renderer-systems.md#reference-skin-subsurface-scattering));
 GPU previews and render-graph ray passes shade its surface reflection only. See
 [hair and skin rendering](renderer-systems.md#hair-and-skin-rendering).
+
+### Eye
+
+A material with `"model": "eye"` requires an `eye` object and the usual
+`base_color`. It accepts optional `roughness`. Omit `metallic`. The authoring
+values below are the defaults offered by the World inspector.
+
+```json
+{
+  "name": "Eye",
+  "model": "eye",
+  "base_color": [1, 1, 1],
+  "roughness": 0.36,
+  "eye": {
+    "cornea_index": 1.376,
+    "iris_radius": 0.43,
+    "limbus_radius": 0.52,
+    "iris_depth": 0.24,
+    "wetness": 0.65
+  }
+}
+```
+
+The dimensionless index is in [1, 2]. The iris radius is at least 0.01 of a
+globe radius. The outer limbus is at least 0.01 beyond it and at most 0.95.
+Depth is in [0, 0.5] globe radii measured back from the corneal apex. Wetness
+is in [0, 1]. The [raster eye geometry and UV contract](renderer-systems.md#raster-eye)
+applies to meshes using this material.
 
 ### Coated conductor
 

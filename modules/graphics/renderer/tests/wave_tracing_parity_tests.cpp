@@ -1252,6 +1252,18 @@ TEST_CASE("Distant wave connections match the CPU oracle on GPU",
 
 namespace
 {
+/// Binary32 rounding of a connection's power beside the square of its rounded field.
+constexpr float64 CONNECTION_POWER_ROUNDOFF = 1e-5;
+/// Relative error of a binary32 GPU distance (a few units in the last place of length()). The free-space field's
+/// absolute phase 2 pi r / wavelength inherits it times the number of wavelengths, unlike the relative fields, whose
+/// phases come from path differences.
+constexpr float64 FREE_SPACE_DISTANCE_ROUNDOFF = 1e-6;
+float64 MeasureParityFieldDistance(WaveField first, WaveField second)
+{
+    const float64 real = first.Real - second.Real;
+    const float64 imaginary = first.Imaginary - second.Imaginary;
+    return math::Sqrt(real * real + imaginary * imaginary);
+}
 /// One synthetic UTD edge under a point source or a plane wave, and the receivers of each GPU case.
 struct EdgeFieldSweep final
 {
@@ -1260,12 +1272,19 @@ struct EdgeFieldSweep final
     /// The point source, or the plane wave's unit propagation direction.
     math::Vector3d IncidenceWorld{};
     StaticArray<math::Vector3d, CASE_COUNT> ReceiversWorld{};
+    /// Whether each receiver sees the source directly: the geometric-optics term of its WaveConnectionField.
+    StaticArray<bool, CASE_COUNT> AreDirectlyVisible{};
     float64 WavelengthWorld = 0;
 };
 /// Evaluate the edge's diffracted field for each receiver on the GPU (EvaluateUtdIncidentEdgeField) and with the CPU
 /// oracle on the same float32 inputs. outFields.ReceiversWorld holds those float32 receivers; outIncidenceWorld the
-/// float32 incidence. Returns false when no GPU adapter is available.
-bool RunEdgeFieldSweep(const EdgeFieldSweep& sweep, EdgeConnectionFields& outFields, math::Vector3d& outIncidenceWorld)
+/// float32 incidence. outConnections holds each receiver's WaveConnectionField (the direct term plus the edge rebuilt
+/// by TryMakeUtdEdge from triangle corners), on the GPU and with the CPU twins. Returns false when no GPU adapter is
+/// available.
+bool RunEdgeFieldSweep(const EdgeFieldSweep& sweep,
+                       EdgeConnectionFields& outFields,
+                       EdgeConnectionFields& outConnections,
+                       math::Vector3d& outIncidenceWorld)
 {
     namespace internal = ludus::graphics::renderer::internal;
     rhi::Shutdown();
@@ -1300,6 +1319,7 @@ bool RunEdgeFieldSweep(const EdgeFieldSweep& sweep, EdgeConnectionFields& outFie
             (LUDUS_WAVE_PARITY_REGION_CONE_FIRST + index * LUDUS_WAVE_PARITY_REGION_CONE_RECORDS) * WORDS_PER_RECORD;
         writeVector(base, sweep.IncidenceWorld);
         writeVector(base + WORDS_PER_RECORD, sweep.ReceiversWorld[index]);
+        words[base + WORDS_PER_RECORD + 3] = sweep.AreDirectlyVisible[index] == true ? 1 : 0;
     }
     Array<uint32> results;
     if (RunParityKernel(words, results) == false)
@@ -1334,14 +1354,54 @@ bool RunEdgeFieldSweep(const EdgeFieldSweep& sweep, EdgeConnectionFields& outFie
         outFields.Cpu[index] = field.Field;
         outFields.Gpu[index] = {ReadFloat(results, destination), ReadFloat(results, destination + 1)};
         outFields.ReceiversWorld[index] = receiverWorld;
+        // The public authoring path: the edge from triangle corners, then the direct term plus its diffracted field.
+        const math::Vector3d alongWorld =
+            edge.BeginWorld + (edge.EndWorld - edge.BeginWorld) * LUDUS_WAVE_PARITY_UTD_EDGE_OPPOSITE_ALONG;
+        internal::UtdEdge rebuilt;
+        REQUIRE(internal::TryMakeUtdEdge(
+                    edge.BeginWorld,
+                    edge.EndWorld,
+                    alongWorld + edge.FaceDirectionsWorld[0] * LUDUS_WAVE_PARITY_UTD_EDGE_OPPOSITE_OFFSET,
+                    alongWorld + edge.FaceDirectionsWorld[1] * LUDUS_WAVE_PARITY_UTD_EDGE_OPPOSITE_OFFSET,
+                    edge.FaceCount,
+                    rebuilt) == true);
+        internal::WaveConnectionField connection =
+            sweep.IsPlaneWave == true ? internal::BeginDistantWaveConnectionField(outIncidenceWorld,
+                                                                                  receiverWorld,
+                                                                                  wavelengthWorld,
+                                                                                  sweep.AreDirectlyVisible[index])
+                                      : internal::BeginWaveConnectionField(outIncidenceWorld,
+                                                                           receiverWorld,
+                                                                           wavelengthWorld,
+                                                                           sweep.AreDirectlyVisible[index]);
+        REQUIRE(internal::AddUtdEdgeToWaveConnectionField(connection, rebuilt) == true);
+        const usize connectionDestination = destination + WORDS_PER_RECORD;
+        const WaveField gpuConnection{ReadFloat(results, connectionDestination),
+                                      ReadFloat(results, connectionDestination + 1)};
+        const float64 gpuPower = ReadFloat(results, connectionDestination + 2);
+        REQUIRE(results[connectionDestination + 3] == connection.DiffractingEdgeCount);
+        CHECK(math::Abs(gpuPower - (gpuConnection.Real * gpuConnection.Real +
+                                    gpuConnection.Imaginary * gpuConnection.Imaginary)) < CONNECTION_POWER_ROUNDOFF);
+        if (sweep.IsPlaneWave == false)
+        {
+            // The reference of every relative field: exp(-i k r) / r, within the binary32 parity bound per unit
+            // amplitude.
+            const WaveField freeSpace =
+                internal::EvaluateWaveFreeSpaceField(outIncidenceWorld, receiverWorld, wavelengthWorld);
+            const usize freeSpaceDestination = destination + 2 * WORDS_PER_RECORD;
+            const WaveField gpuFreeSpace{ReadFloat(results, freeSpaceDestination),
+                                         ReadFloat(results, freeSpaceDestination + 1)};
+            const math::Vector3d offsetWorld = receiverWorld - outIncidenceWorld;
+            const float64 distanceWorld = math::Sqrt(math::Dot(offsetWorld, offsetWorld));
+            const float64 tolerance =
+                FREE_SPACE_DISTANCE_ROUNDOFF * (1 + 2 * math::kPi * distanceWorld / wavelengthWorld);
+            CHECK(MeasureParityFieldDistance(freeSpace, gpuFreeSpace) * distanceWorld < tolerance);
+        }
+        outConnections.Cpu[index] = connection.Field;
+        outConnections.Gpu[index] = gpuConnection;
+        outConnections.ReceiversWorld[index] = receiverWorld;
     }
     return true;
-}
-float64 MeasureParityFieldDistance(WaveField first, WaveField second)
-{
-    const float64 real = first.Real - second.Real;
-    const float64 imaginary = first.Imaginary - second.Imaginary;
-    return math::Sqrt(real * real + imaginary * imaginary);
 }
 /// Angle of pointWorld about the fixtures' +y edge from face 0 along -x (wave_test::MakeEdgeArcDirection).
 float64 MeasureEdgeArcAngle(math::Vector3d pointWorld)
@@ -1469,9 +1529,18 @@ TEST_CASE("UTD edge fields match analytic diffraction references on GPU",
         sweep.IncidenceWorld = wave_test::MakeEdgeArcDirection(WEDGE_SOURCE_ANGLE) * -1.0;
         placeOnArc(RIGHT_ANGLE_WEDGE_INDEX * math::kPi);
     }
+    // The direct connection's visibility: the source and the receiver lie less than a half turn apart about the edge.
+    const float64 sweepSourceAngle =
+        MeasureEdgeArcAngle(sweep.IsPlaneWave == true ? sweep.IncidenceWorld * -1.0 : sweep.IncidenceWorld);
+    for (usize index = 0; index < CASE_COUNT; ++index)
+    {
+        sweep.AreDirectlyVisible[index] =
+            MeasureIncidentBallistic(sweepSourceAngle, MeasureEdgeArcAngle(sweep.ReceiversWorld[index])) > 0;
+    }
     EdgeConnectionFields fields;
+    EdgeConnectionFields connections;
     math::Vector3d incidenceWorld;
-    if (RunEdgeFieldSweep(sweep, fields, incidenceWorld) == false)
+    if (RunEdgeFieldSweep(sweep, fields, connections, incidenceWorld) == false)
     {
         SKIP("GPU adapter unavailable");
     }
@@ -1507,6 +1576,15 @@ TEST_CASE("UTD edge fields match analytic diffraction references on GPU",
         }
     }
     const float64 largest = CheckAnalyticFields(fields, ballistic, expected, ANALYTIC_CPU_TOLERANCE);
+    // WaveConnectionField's direct term plus the TryMakeUtdEdge edge meets the same references: the direct and UTD
+    // fields share one normalization, so their sum squared once is the diffracted power.
+    for (usize index = 0; index < CASE_COUNT; ++index)
+    {
+        INFO("connection " << index);
+        CHECK(ballistic[index] == (sweep.AreDirectlyVisible[index] == true ? 1.0 : 0.0));
+        CHECK(MeasureParityFieldDistance(connections.Cpu[index], expected[index]) < ANALYTIC_CPU_TOLERANCE);
+        CHECK(MeasureParityFieldDistance(connections.Gpu[index], expected[index]) < ANALYTIC_GPU_TOLERANCE);
+    }
     if (reference == Reference::PlaneWaveWedge)
     {
         // The GPU against the exact series: the CPU bound at ten wavelengths plus the binary32 budget.
@@ -1807,6 +1885,9 @@ TEST_CASE("The spectral camera matches its CPU twin on GPU",
         checkClose(ReadFloat(results, destination + 6), static_cast<float64>(xyz.Z));
         checkClose(ReadFloat(results, destination + 7),
                    static_cast<float64>(internal::SampleWavelengthNanometers(colour.X)));
+        checkClose(ReadFloat(results, destination + 2 * WORDS_PER_RECORD),
+                   internal::ScaleWaveWavelengthWorld(LUDUS_WAVE_PARITY_SPECTRUM_DESIGN_WAVELENGTH_WORLD,
+                                                      static_cast<float64>(wavelength)));
         if (uplifted == 0)
         {
             ++clampedCount;

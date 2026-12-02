@@ -6,6 +6,9 @@
 #include "ltc_table_parity_layout.h"
 #include "projected_solid_angle_parity.h"
 #include "projected_solid_angle_parity_layout.h"
+#include "raster_eye_parity.h"
+
+#include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 
 #include <ludus/foundation/containers/array.hpp>
@@ -23,6 +26,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -826,4 +830,68 @@ TEST_CASE("GPU LTC table lookups match the C++ lookup", "[renderer][gpu][ltc]")
     // Lavapipe measured a p99 of about 2e-5; Vulkan bounds atan only to 4096 ulps.
     REQUIRE(GetPercentile(errors, 0.99F) <= 5.0e-5F);
     REQUIRE(GetPercentile(errors, 1.0F) <= 1.0e-4F);
+}
+
+TEST_CASE("Raster eye projection agrees with Snell's law at the apex", "[renderer][eye][gpu]")
+{
+    namespace format = ludus::content::scene_format;
+    const format::EyeParameters eye;
+    constexpr usize ANGLE_COUNT = 7;
+    constexpr StaticArray<float64, ANGLE_COUNT> ANGLES_DEGREES{{-60, -45, -25, 0, 25, 45, 60}};
+    constexpr usize INDEX_COUNT = 2;
+    const StaticArray<float32, INDEX_COUNT> indices{{1, eye.CorneaIndex}};
+    constexpr usize EYE_CASE_COUNT = ANGLE_COUNT * INDEX_COUNT;
+    constexpr usize INPUT_WORDS_PER_CASE = 2;
+    Array<float32> input;
+    REQUIRE(input.TryResize(EYE_CASE_COUNT * INPUT_WORDS_PER_CASE * FLOATS_PER_WORD) == true);
+    usize start = 0;
+    for (const float32 index : indices)
+    {
+        for (const float64 degrees : ANGLES_DEGREES)
+        {
+            const float64 radians = degrees * std::acos(-1.0) / 180;
+            input[start++] = static_cast<float32>(std::sin(radians));
+            input[start++] = 0;
+            input[start++] = static_cast<float32>(std::cos(radians));
+            input[start++] = 0.36F;
+            input[start++] = index;
+            input[start++] = eye.IrisRadius;
+            input[start++] = eye.LimbusRadius;
+            input[start++] = eye.IrisDepth;
+        }
+    }
+    Array<uint8> bytes;
+    if (RunParityKernel(ludus::shaders::raster_eye_parity::Compute(),
+                        input,
+                        static_cast<uint32>(EYE_CASE_COUNT),
+                        EYE_CASE_COUNT * FLOATS_PER_WORD * sizeof(float32),
+                        bytes) == false)
+    {
+        SKIP("No native GPU adapter");
+    }
+    constexpr float64 UV_TOLERANCE = 0.00002;
+    usize sampleIndex = 0;
+    for (const float32 index : indices)
+    {
+        for (const float64 degrees : ANGLES_DEGREES)
+        {
+            INFO("Cornea index " << index << ", view from " << degrees << " degrees");
+            StaticArray<float32, FLOATS_PER_WORD> result{};
+            std::memcpy(result.GetData(), bytes.GetData() + sampleIndex * sizeof(result), sizeof(result));
+            ++sampleIndex;
+            const float64 incidentRadians = degrees * std::acos(-1.0) / 180;
+            const float64 refractedRadians = std::asin(std::sin(incidentRadians) / static_cast<float64>(index));
+            const float64 offset =
+                static_cast<float64>(eye.IrisDepth) * (std::tan(incidentRadians) - std::tan(refractedRadians));
+            const float64 expectedU = 0.5 + 0.5 * offset;
+            CHECK(std::abs(static_cast<float64>(result[0]) - expectedU) <= UV_TOLERANCE);
+            CHECK(result[1] == 0.5F);
+            CHECK(result[2] == 0);
+            CHECK(result[3] < 0.1F);
+            if (index == 1)
+            {
+                CHECK(result[0] == 0.5F);
+            }
+        }
+    }
 }

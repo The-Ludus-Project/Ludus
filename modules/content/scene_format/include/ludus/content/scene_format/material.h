@@ -44,6 +44,8 @@ static const MaterialModelTag LUDUS_MATERIAL_MODEL_HAIR_CARD = 11;
 static const MaterialModelTag LUDUS_MATERIAL_MODEL_SKIN = 12;
 /// Rough dielectric coat over an opaque rough conductor (metallic paint) wire tag, shared with shader code.
 static const MaterialModelTag LUDUS_MATERIAL_MODEL_COATED_CONDUCTOR = 13;
+/// Raster eye: a refracting cornea over an iris and sclera.
+static const MaterialModelTag LUDUS_MATERIAL_MODEL_EYE = 14;
 /// Maximum authored cosine exponent before applying perceptual roughness.
 static const MaterialScalar LUDUS_PROJECT_BRDF_MAX_POWER = 32;
 /// Minimum total lobe weight, to keep normalization bounded in binary32.
@@ -133,9 +135,12 @@ enum class MaterialModel : foundation::uint32
     /// the coat. Base colour, metallic and roughness are the raster approximation; reference evaluators read
     /// only the scattering fields. See "Coated conductor layer" in docs/architecture/renderer-systems.md.
     CoatedConductor = LUDUS_MATERIAL_MODEL_COATED_CONDUCTOR,
+    /// Raster eye with a projected iris behind a spherical cornea. Reference surface reflection uses
+    /// the ordinary dielectric metallic/roughness approximation.
+    Eye = LUDUS_MATERIAL_MODEL_EYE,
 };
 /// Highest stored MaterialModel tag; readers reject larger tags.
-inline constexpr MaterialModel LAST_MATERIAL_MODEL = MaterialModel::CoatedConductor;
+inline constexpr MaterialModel LAST_MATERIAL_MODEL = MaterialModel::Eye;
 /// Report whether the model uses the complex-IOR GGX lobe and its authored alpha.
 [[nodiscard]] constexpr bool HasRoughConductorLobe(MaterialModel model) noexcept
 {
@@ -162,6 +167,7 @@ inline constexpr MaterialModel LAST_MATERIAL_MODEL = MaterialModel::CoatedConduc
         case MaterialModel::DiffuseConductorMix:
         case MaterialModel::HairCard:
         case MaterialModel::Skin:
+        case MaterialModel::Eye:
             return LUDUS_MATERIAL_CAPABILITY_CONTINUOUS_REFLECTION | LUDUS_MATERIAL_CAPABILITY_FIXED_DIMENSION_SAMPLER;
         case MaterialModel::CoatedDiffuse:
         case MaterialModel::CoatedConductor:
@@ -448,19 +454,87 @@ struct DielectricDispersion final
     const foundation::float32 spread = relativeF * relativeF - relativeC * relativeC;
     return dispersion.IndexD + (dispersion.IndexD - 1) / dispersion.AbbeNumber * ((relative * relative - 1) / spread);
 }
-/// Report whether the model is a dielectric whose material record must store zero metallic: hair cards
-/// and skin. Decoders and renderers reject such a record with a nonzero metallic fraction.
+/// Largest supported relative cornea index.
+inline constexpr foundation::float32 MAX_CORNEA_INDEX = 2;
+/// Minimum iris radius and limbus width in eyeball radii.
+inline constexpr foundation::float32 MIN_EYE_LAYER_EXTENT = 0.01F;
+/// Largest outer limbus radius in eyeball radii.
+inline constexpr foundation::float32 MAX_EYE_LIMBUS_RADIUS = 0.95F;
+/// Largest iris plane recess below the corneal apex, in eyeball radii.
+inline constexpr foundation::float32 MAX_EYE_IRIS_DEPTH = 0.5F;
+/// Default cornea index for the open-eye bust and newly assigned World eyes.
+inline constexpr foundation::float32 DEFAULT_CORNEA_INDEX = 1.376F;
+/// Default inner limbus radius in globe radii.
+inline constexpr foundation::float32 DEFAULT_EYE_IRIS_RADIUS = 0.43F;
+/// Default outer limbus radius in globe radii, matching the unshifted base map.
+inline constexpr foundation::float32 DEFAULT_EYE_LIMBUS_RADIUS = 0.52F;
+/// Default iris depth behind the corneal apex, in globe radii.
+inline constexpr foundation::float32 DEFAULT_EYE_IRIS_DEPTH = 0.24F;
+/// Default sclera and lid-line wetness for a newly assigned eye.
+inline constexpr foundation::float32 DEFAULT_EYE_WETNESS = 0.65F;
+/// Authoring controls for the raster eye. Extents use the radius of the projected globe as one unit.
+struct EyeParameters final
+{
+    foundation::float32 CorneaIndex = DEFAULT_CORNEA_INDEX;   ///< Relative index from air into the cornea.
+    foundation::float32 IrisRadius = DEFAULT_EYE_IRIS_RADIUS; ///< Inner limbus radius around the optical axis.
+    foundation::float32 LimbusRadius =
+        DEFAULT_EYE_LIMBUS_RADIUS;                          ///< Outer edge of the smooth iris-to-sclera transition.
+    foundation::float32 IrisDepth = DEFAULT_EYE_IRIS_DEPTH; ///< Iris plane recess below the corneal apex.
+    foundation::float32 Wetness = DEFAULT_EYE_WETNESS;      ///< Sclera and lid-line smoothness control in [0, 1].
+    /// Compare all authored controls exactly for material variant deduplication.
+    [[nodiscard]] constexpr bool operator==(const EyeParameters& other) const noexcept = default;
+};
+/// One serialized eye control and its inclusive scalar range, shared by World and source authoring.
+struct EyeField final
+{
+    const char* Key;                             ///< Required JSON member.
+    foundation::float32 EyeParameters::* Member; ///< Matching value in the typed record.
+    foundation::float32 Minimum;                 ///< Inclusive lower bound.
+    foundation::float32 Maximum;                 ///< Inclusive upper bound.
+};
+/// Number of authored scalar fields in the Eye object.
+inline constexpr foundation::usize EYE_FIELD_COUNT = 5;
+/// JSON schema of the eye's scalar controls. The limbus relationship is checked by IsEyeParametersValid.
+inline constexpr foundation::StaticArray<EyeField, EYE_FIELD_COUNT> EYE_FIELDS{{
+    {"cornea_index", &EyeParameters::CorneaIndex, 1, MAX_CORNEA_INDEX},
+    {"iris_radius", &EyeParameters::IrisRadius, MIN_EYE_LAYER_EXTENT, MAX_EYE_LIMBUS_RADIUS - MIN_EYE_LAYER_EXTENT},
+    {"limbus_radius", &EyeParameters::LimbusRadius, 2 * MIN_EYE_LAYER_EXTENT, MAX_EYE_LIMBUS_RADIUS},
+    {"iris_depth", &EyeParameters::IrisDepth, 0, MAX_EYE_IRIS_DEPTH},
+    {"wetness", &EyeParameters::Wetness, 0, 1},
+}};
+/// Validate finite eye controls. The limbus must extend at least MIN_EYE_LAYER_EXTENT beyond the iris.
+[[nodiscard]] constexpr bool IsEyeParametersValid(const EyeParameters& eye) noexcept
+{
+    return eye.CorneaIndex >= 1 && eye.CorneaIndex <= MAX_CORNEA_INDEX && eye.IrisRadius >= MIN_EYE_LAYER_EXTENT &&
+           eye.LimbusRadius >= eye.IrisRadius + MIN_EYE_LAYER_EXTENT && eye.LimbusRadius <= MAX_EYE_LIMBUS_RADIUS &&
+           eye.IrisDepth >= 0 && eye.IrisDepth <= MAX_EYE_IRIS_DEPTH && eye.Wetness >= 0 && eye.Wetness <= 1;
+}
+/// Store the eye controls in the v7 optical fields admitted for Eye starting with LUSCN v16.
+[[nodiscard]] constexpr MaterialScattering MakeEyeScattering(EyeParameters eye) noexcept
+{
+    MaterialScattering scattering;
+    scattering.Model = MaterialModel::Eye;
+    scattering.Eta[0] = eye.CorneaIndex;
+    scattering.K = {{eye.IrisRadius, eye.LimbusRadius, eye.IrisDepth}};
+    scattering.CoatingThickness = eye.Wetness;
+    return scattering;
+}
+/// Recover authored eye controls. @pre scattering.Model == MaterialModel::Eye.
+[[nodiscard]] constexpr EyeParameters GetEyeParameters(const MaterialScattering& scattering) noexcept
+{
+    return {scattering.Eta[0], scattering.K[0], scattering.K[1], scattering.K[2], scattering.CoatingThickness};
+}
+/// Report whether the model is a dielectric whose material record must store zero metallic: hair cards,
+/// skin and eyes. Decoders and renderers reject such a record with a nonzero metallic fraction.
 [[nodiscard]] constexpr bool RequiresZeroMetallic(MaterialModel model) noexcept
 {
-    return model == MaterialModel::HairCard || model == MaterialModel::Skin;
+    return model == MaterialModel::HairCard || model == MaterialModel::Skin || model == MaterialModel::Eye;
 }
-/// The scattering a ray or reference evaluator applies to a surface. Hair cards and skin reflect through
-/// the metallic/roughness dielectric lobes there, since the strand highlight and the skin diffusion are
-/// raster techniques; every other model is returned unchanged.
+/// The scattering a ray evaluator applies to a surface. Hair cards, skin and eyes use metallic/roughness
+/// dielectric surface reflection here. Reference transport can separately account for skin diffusion.
 [[nodiscard]] constexpr MaterialScattering GetSurfaceReflectionScattering(const MaterialScattering& scattering) noexcept
 {
-    return scattering.Model == MaterialModel::HairCard || scattering.Model == MaterialModel::Skin ? MaterialScattering{}
-                                                                                                  : scattering;
+    return RequiresZeroMetallic(scattering.Model) == true ? MaterialScattering{} : scattering;
 }
 /// Number of scalar float32 fields in the explicit MaterialScattering wire schema.
 inline constexpr foundation::usize MATERIAL_SCATTERING_FLOATS = MATERIAL_RGB_CHANNELS + MATERIAL_RGB_CHANNELS + 2 + 2;
@@ -489,6 +563,14 @@ inline constexpr foundation::usize MATERIAL_SCATTERING_FLOATS = MATERIAL_RGB_CHA
     if (scattering.Model == MaterialModel::HairCard)
     {
         return IsHairCardValid(scattering);
+    }
+    if (scattering.Model == MaterialModel::Eye)
+    {
+        const EyeParameters eye = GetEyeParameters(scattering);
+        const MaterialScattering expected = MakeEyeScattering(eye);
+        return IsEyeParametersValid(eye) == true && scattering.Eta[1] == expected.Eta[1] &&
+               scattering.Eta[2] == expected.Eta[2] && scattering.AlphaU == expected.AlphaU &&
+               scattering.AlphaV == expected.AlphaV && scattering.CoatingEta == expected.CoatingEta;
     }
     if (scattering.Model == MaterialModel::ProjectBrdf)
     {
@@ -599,5 +681,6 @@ enum MaterialModel : MaterialModelTag
     HairCard = LUDUS_MATERIAL_MODEL_HAIR_CARD, ///< Raster hair card; ray evaluators receive MetallicRoughness.
     Skin = LUDUS_MATERIAL_MODEL_SKIN,          ///< Ray evaluators receive MetallicRoughness; K is scattering distance.
     CoatedConductor = LUDUS_MATERIAL_MODEL_COATED_CONDUCTOR, ///< Rough dielectric coat over a rough conductor.
+    Eye = LUDUS_MATERIAL_MODEL_EYE,                          ///< Raster eye; ray evaluators receive MetallicRoughness.
 };
 #endif // __cplusplus

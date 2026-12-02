@@ -101,6 +101,7 @@ extern slang "renderer_reference_bindings.slang"
         HairCard = 11,
         Skin = 12,
         CoatedConductor = 13,
+        Eye = 14,
     };
     struct MaterialProgramInputs
     {

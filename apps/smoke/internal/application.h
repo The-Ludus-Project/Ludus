@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/base/pointer.hpp>
+#include <ludus/foundation/time/timers.hpp>
 
 #include <ludus/platform/base/window.h>
 
@@ -18,56 +19,62 @@ enum class State : foundation::uint8
     Loading,
     Playing,
     Failed,
-    DeviceLost
+    DeviceLost,
+    Stopping
 };
 // One main-thread application, matching the RHI's single-session contract.
 class Application final
 {
 public:
-    Application() noexcept;
+    using RendererRetirementGate = bool (*)() noexcept;
+    explicit Application(RendererRetirementGate canRetireRendererOrNull = nullptr) noexcept;
     ~Application();
     Application(const Application&) = delete;
     Application& operator=(const Application&) = delete;
     Application(Application&&) = delete;
     Application& operator=(Application&&) = delete;
-    // Browser backend policy. Native ignores it (Vulkan). Default Auto attempts
-    // WebGPU, then one WebGL 2 fallback; forced values diagnose a single path.
+    // Native uses Auto. Browser Auto attempts WebGPU and one WebGL 2 fallback.
+    // Returns false for an immediate start failure or while retirement blocks a
+    // new attempt. Tick continues pumping any pending cleanup.
     bool Start(graphics::rhi::BackendSelection selection = graphics::rhi::BackendSelection::Auto) noexcept;
     State Tick() noexcept;
+    // Stop advances immediately and returns if an adapter is still retiring.
+    // The owner must keep calling Tick until Stopping ends.
     void Shutdown() noexcept;
-    [[nodiscard]] State GetState() const noexcept
+    [[nodiscard]] LUDUS_INLINE State GetState() const noexcept
     {
         return mState;
     }
-    [[nodiscard]] graphics::rhi::StartupError GetError() const noexcept
+    [[nodiscard]] LUDUS_INLINE graphics::rhi::StartupError GetError() const noexcept
     {
         return mError;
     }
-    [[nodiscard]] const Simulation& GetSimulation() const noexcept
+    [[nodiscard]] LUDUS_INLINE const Simulation& GetSimulation() const noexcept
     {
         return mSimulation;
     }
-    [[nodiscard]] foundation::uint32 GetFrames() const noexcept
+    [[nodiscard]] LUDUS_INLINE foundation::uint32 GetFrames() const noexcept
     {
         return mFrames;
     }
-    [[nodiscard]] const lifecycle::Runner& GetLifecycle() const noexcept
+    [[nodiscard]] LUDUS_INLINE const lifecycle::Runner& GetLifecycle() const noexcept
     {
         return mLifecycle;
     }
     // Bounded per-attempt diagnostics for QA, captured before the RHI session is
     // torn down on failure so they survive into the status report.
-    [[nodiscard]] graphics::rhi::StartupError GetWebGpuError() const noexcept
+    [[nodiscard]] LUDUS_INLINE graphics::rhi::StartupError GetWebGpuError() const noexcept
     {
         return mWebGpuError;
     }
-    [[nodiscard]] graphics::rhi::StartupError GetWebGl2Error() const noexcept
+    [[nodiscard]] LUDUS_INLINE graphics::rhi::StartupError GetWebGl2Error() const noexcept
     {
         return mWebGl2Error;
     }
 
 private:
-    void Fail(State, graphics::rhi::StartupError, foundation::usize nodeId = 1) noexcept;
+    void advanceLifecycle(bool shouldPumpWindow) noexcept;
+    void reportRuntimeFailure(graphics::rhi::StartupError error, foundation::usize nodeId) noexcept;
     static void pumpWindow(void* contextOrNull) noexcept;
     static lifecycle::StartResult startWindow(void*, foundation::uint64) noexcept;
     static lifecycle::StartResult startRhi(void*, foundation::uint64) noexcept;
@@ -75,13 +82,15 @@ private:
     static lifecycle::StartResult prepareRenderer(void*, foundation::uint64) noexcept;
     static lifecycle::StopResult stopWindow(void*, foundation::uint64) noexcept;
     static lifecycle::StopResult stopRhi(void*, foundation::uint64) noexcept;
-    static lifecycle::StopResult stopRenderer(void*, foundation::uint64) noexcept;
+    static lifecycle::StopResult beginStopRenderer(void*, foundation::uint64) noexcept;
+    static lifecycle::StopResult pollStopRenderer(void*, foundation::uint64) noexcept;
     foundation::UniquePtr<platform::Window> mWindow;
-    static constexpr foundation::usize NodeCount = 3;
-    lifecycle::Node mNodes[NodeCount];
-    lifecycle::NodeRecord mRecords[NodeCount];
-    foundation::usize mJournal[NodeCount]{};
+    static constexpr foundation::usize NODE_COUNT = 3;
+    lifecycle::Node mNodes[NODE_COUNT];
+    lifecycle::NodeRecord mRecords[NODE_COUNT];
+    foundation::usize mJournal[NODE_COUNT]{};
     lifecycle::Runner mLifecycle;
+    RendererRetirementGate mCanRetireRendererOrNull;
     graphics::rhi::BackendSelection mSelection = graphics::rhi::BackendSelection::Auto;
     Simulation mSimulation;
     State mState = State::Stopped;
