@@ -161,6 +161,13 @@ public:
         return sum * (1.0 / walks);
     }
 
+    struct PositionFreeDirections final
+    {
+        Double3 ViewWorld;
+        /// A zero direction selects furnace illumination.
+        Double3 LightWorld{};
+    };
+
     /// Position-free estimate per path of furnace energy or f(view, light) times the light cosine. A zero
     /// light direction selects the furnace. Report both truncations from the same path to measure the tail.
     struct PositionFreeEstimates final
@@ -168,23 +175,24 @@ public:
         Double3 Early{};
         Double3 Full{};
     };
-    [[nodiscard]] PositionFreeEstimates
-    EvaluatePositionFree(Double3 view, Double3 light, OracleRandom& inoutRandom) const noexcept
+    [[nodiscard]] PositionFreeEstimates EvaluatePositionFree(const PositionFreeDirections& directions,
+                                                             OracleRandom& inoutRandom) const noexcept
     {
         constexpr foundation::uint32 EARLY_ORDER = 16;
         constexpr foundation::uint32 FULL_ORDER = 32;
-        const bool isFurnace = light.Z == 0;
-        const foundation::float64 lightRate = isFurnace == true ? 0 : computeFlightRate(light);
+        const bool isFurnace = directions.LightWorld.Z == 0;
+        const foundation::float64 lightRate = isFurnace == true ? 0 : computeFlightRate(directions.LightWorld);
         PositionFreeEstimates result;
         Double3 energy{1, 1, 1};
-        Double3 ray = view * -1;
+        Double3 ray = directions.ViewWorld * -1;
         PositionFreeSmithDepth<FULL_ORDER> depth(computeFlightRate(ray));
         for (foundation::uint32 order = 1; order <= FULL_ORDER; ++order)
         {
             Double3 contribution{};
             if (isFurnace == false)
             {
-                contribution = Multiply(energy, evaluatePhase(ray * -1, light)) * depth.ComputeEscape(lightRate);
+                contribution =
+                    Multiply(energy, evaluatePhase(ray * -1, directions.LightWorld)) * depth.ComputeEscape(lightRate);
             }
             ray = scatter(ray, energy, inoutRandom);
             const foundation::float64 rate = computeFlightRate(ray);

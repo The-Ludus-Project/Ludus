@@ -128,15 +128,21 @@ math::Vector3 ComputeBroadLobeAlbedo(const TrialMaterial& material, float32 cosi
             computeChannel(material.Reflectance.Z)};
 }
 
-math::Vector3 EvaluatePunctualCompensation(const TrialMaterial& material, float32 cosineView, float32 cosineLight)
+struct SurfaceCosines final
+{
+    float32 View;
+    float32 Light;
+};
+
+math::Vector3 EvaluatePunctualCompensation(const TrialMaterial& material, const SurfaceCosines& cosines)
 {
     const float32 averageDeficit = internal::LookupGgxAverageDeficit(material.Roughness * material.Roughness);
     if (averageDeficit <= LUDUS_GGX_MINIMUM_AVERAGE_DEFICIT)
     {
         return {};
     }
-    const float32 projectedDeficit = cosineLight * ComputeDeficit(material.Roughness, cosineLight);
-    return ComputeBroadLobeAlbedo(material, cosineView) * (projectedDeficit / (math::kPiF * averageDeficit));
+    const float32 projectedDeficit = cosines.Light * ComputeDeficit(material.Roughness, cosines.Light);
+    return ComputeBroadLobeAlbedo(material, cosines.View) * (projectedDeficit / (math::kPiF * averageDeficit));
 }
 
 float32 ComputeRgbError(math::Vector3 candidate, math::Vector3 reference, float32 floor)
@@ -284,7 +290,7 @@ float64 IntegratePrefilterMass(float64 squaredAlpha)
     return result * step;
 }
 
-math::Vector3 EvaluateSplitSum(const TrialMaterial& material, float32 cosineView, float64 filteredRadiance)
+math::Vector3 EvaluateSplitSum(const TrialMaterial& material, math::Vector3 viewWorld, float64 filteredRadiance)
 {
     // Ideal prefilter at the exact roughness, with the shipped DFG fit from renderer_lit.luslh.
     constexpr math::Vector4 OFFSET{1, 0.0425F, 1.04F, -0.04F};
@@ -292,7 +298,7 @@ math::Vector3 EvaluateSplitSum(const TrialMaterial& material, float32 cosineView
     constexpr float32 VIEW_EXPONENT = -9.28F;
     const math::Vector4 coefficients = OFFSET + SLOPE * material.Roughness;
     const float32 approximation =
-        math::Min(coefficients.X * coefficients.X, std::exp2(VIEW_EXPONENT * cosineView)) * coefficients.X +
+        math::Min(coefficients.X * coefficients.X, std::exp2(VIEW_EXPONENT * viewWorld.Z)) * coefficients.X +
         coefficients.Y;
     const float32 x = -OFFSET.Z * approximation + coefficients.Z;
     const float32 y = OFFSET.Z * approximation + coefficients.W;
@@ -376,8 +382,9 @@ TEST_CASE("Compare raster rough-metal compensation by light family", "[.raster-g
                     const math::Vector3 lightWorld = MakeDirectionWorld(lightDegrees);
                     const Radiance bsdf = EvaluateReference(material, viewWorld, lightWorld);
                     const Radiance reference{bsdf.Single * lightWorld.Z, bsdf.Added * lightWorld.Z};
-                    const Radiance candidate{reference.Single,
-                                             EvaluatePunctualCompensation(material, viewWorld.Z, lightWorld.Z)};
+                    const Radiance candidate{
+                        reference.Single,
+                        EvaluatePunctualCompensation(material, { .View = viewWorld.Z, .Light = lightWorld.Z })};
                     // At a narrow mirror peak, subtracting two rounded binary32 radiances cannot resolve the added
                     // term to the reporting tolerance. Those cases still compare the total.
                     constexpr float32 BINARY32_RELATIVE_PRECISION = 0x1p-23F;
@@ -452,7 +459,7 @@ TEST_CASE("Compare raster rough-metal compensation by light family", "[.raster-g
                           static_cast<float64>(NORMALIZATION_TOLERANCE));
                     const float64 sourceRadiance = static_cast<float64>(MATCHED_IRRADIANCE) / fine.Irradiance;
                     const Radiance splitSumCandidate{
-                        EvaluateSplitSum(material, viewWorld.Z, fine.PrefilteredRadiance * sourceRadiance),
+                        EvaluateSplitSum(material, viewWorld, fine.PrefilteredRadiance * sourceRadiance),
                         candidate.Added};
                     RecordError(splitSumErrors, splitSumCandidate, reference);
                     if (roughness == 0.8F && viewDegrees == 75 && fresnel.X == COLORED_FRESNEL.X)
@@ -480,6 +487,7 @@ TEST_CASE("Measure environment highlight stretch about a fixed mirror axis", "[.
     constexpr float32 SOURCE_RADIUS_DEGREES = 2;
     constexpr float32 ANGLE_STEP_DEGREES = 2;
     constexpr usize ANGLE_COUNT = 89;
+    constexpr float32 CENTER_SAMPLE = static_cast<float32>(ANGLE_COUNT - 1) * 0.5F;
     constexpr uint32 CAP_STRATA = 48;
     constexpr usize PROFILE_COUNT = 3;
     using Profile = StaticArray<float32, ANGLE_COUNT>;
@@ -536,8 +544,7 @@ TEST_CASE("Measure environment highlight stretch about a fixed mirror axis", "[.
             StaticArray<Profile, PROFILE_COUNT> profiles{};
             for (usize index = 0; index < ANGLE_COUNT; ++index)
             {
-                const float32 degrees =
-                    (static_cast<float32>(index) - static_cast<float32>(ANGLE_COUNT / 2)) * ANGLE_STEP_DEGREES;
+                const float32 degrees = (static_cast<float32>(index) - CENTER_SAMPLE) * ANGLE_STEP_DEGREES;
                 const math::Vector3 directionWorld = MakeDirectionWorld(degrees);
                 const EnvironmentSource source{reflectionWorld * directionWorld.Z + axisWorld * directionWorld.X,
                                                SOURCE_RADIUS_DEGREES};
@@ -546,7 +553,7 @@ TEST_CASE("Measure environment highlight stretch about a fixed mirror axis", "[.
                 profiles[0][index] = ComputeChannelSum(integral.Reference.Single + integral.Reference.Added);
                 profiles[1][index] = ComputeChannelSum(integral.Reference.Single + added);
                 profiles[2][index] =
-                    ComputeChannelSum(EvaluateSplitSum(material, viewWorld.Z, integral.PrefilteredRadiance) + added);
+                    ComputeChannelSum(EvaluateSplitSum(material, viewWorld, integral.PrefilteredRadiance) + added);
             }
             const Highlight target = measure(profiles[0]);
             const Highlight broad = measure(profiles[1]);

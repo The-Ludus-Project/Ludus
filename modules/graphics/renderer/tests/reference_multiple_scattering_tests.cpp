@@ -516,6 +516,12 @@ TEST_CASE("Cross-check the raster trial target with position-free Smith transpor
         for (const float64 viewDegrees : {0.0, 45.0, 75.0})
         {
             const math::Vector3 viewWorld = MakeView(viewDegrees);
+            const MicrofacetRandomWalk::PositionFreeDirections furnaceDirections{ .ViewWorld = Widen(viewWorld) };
+            const MicrofacetRandomWalk::PositionFreeDirections compactLightDirections
+            {
+                .ViewWorld = Widen(viewWorld),
+                .LightWorld = Widen(lightWorld),
+            };
             StaticArray<float64, BATCH_COUNT> furnaces{};
             StaticArray<float64, BATCH_COUNT> directionalEnergy{};
             Double3 directionalRgb{};
@@ -527,9 +533,9 @@ TEST_CASE("Cross-check the raster trial target with position-free Smith transpor
                 for (uint32 index = 0; index < PATHS_PER_BATCH; ++index)
                 {
                     const MicrofacetRandomWalk::PositionFreeEstimates furnace =
-                        lossless.EvaluatePositionFree(Widen(viewWorld), {}, random);
+                        lossless.EvaluatePositionFree(furnaceDirections, random);
                     const MicrofacetRandomWalk::PositionFreeEstimates direction =
-                        gold.EvaluatePositionFree(Widen(viewWorld), Widen(lightWorld), random);
+                        gold.EvaluatePositionFree(compactLightDirections, random);
                     furnaces[batch] += furnace.Full.X / PATHS_PER_BATCH;
                     directionalEnergy[batch] +=
                         (direction.Full.X + direction.Full.Y + direction.Full.Z) / PATHS_PER_BATCH;

@@ -15,7 +15,7 @@ template <foundation::usize MaximumDownwardSegments>
 class PositionFreeSmithDepth final
 {
 public:
-    explicit PositionFreeSmithDepth(foundation::float64 firstRate) noexcept : mCount(1)
+    explicit PositionFreeSmithDepth(foundation::float64 firstRate) noexcept
     {
         mRates[0] = firstRate;
         mWeights[0] = 1;
@@ -61,6 +61,6 @@ public:
 private:
     foundation::StaticArray<foundation::float64, MaximumDownwardSegments> mRates{};
     foundation::StaticArray<foundation::float64, MaximumDownwardSegments> mWeights{};
-    foundation::usize mCount;
+    foundation::usize mCount = 1;
 };
 } // namespace ludus::renderer_tests
