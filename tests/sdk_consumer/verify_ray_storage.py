@@ -31,11 +31,19 @@ def check_sensitivity(manifest, helper, compiler, cross, consumer):
     # Run the real installed compiler, then redirect just the consumer's red channel in its output.
     # Keep normal inputs, the writer, reflection, the SDK runtime and the CPU oracle intact.
     lower = render_graph_language._lower
+    perturbed_modules = 0
 
     def lower_with_wrong_field(*args, **kwargs):
+        nonlocal perturbed_modules
         module, report = lower(*args, **kwargs)
-        if module.count(b'neighbor.Second.y') != 1:
+        reads = module.count(b'neighbor.Second.y')
+        if reads == 0 and b'neighbor.' not in module:
+            # Engine recipes, such as the GPU preview image, lower through the same function and never read the
+            # fixture's fields; leave them intact.
+            return module, report
+        if reads != 1:
             raise ValueError('expected one lowered read of the second field for the red channel')
+        perturbed_modules += 1
         return module.replace(b'neighbor.Second.y', b'neighbor.First.y'), report
 
     with tempfile.TemporaryDirectory(prefix='ray-storage-') as temporary:
@@ -43,6 +51,8 @@ def check_sensitivity(manifest, helper, compiler, cross, consumer):
         with patch.object(render_graph_language, '_lower', lower_with_wrong_field):
             built = render_graph_build.build_package(manifest, root / 'package', helper=helper, compiler=compiler,
                                                      spirv_cross=cross)
+        if perturbed_modules == 0:
+            raise ValueError('the build lowered no module that reads the second field')
         runtime = root / 'perturbed.lurgrt'
         render_graph_execution.cook_runtime(built['package'], runtime)
         result = subprocess.run([consumer, root, runtime.name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
