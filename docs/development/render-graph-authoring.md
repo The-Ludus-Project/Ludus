@@ -11511,6 +11511,13 @@ serves one request at a time and reports a concurrency of one.
 The native executable also accepts `--stdio`: each request/reply has a four-byte
 little-endian byte length followed by versioned UTF-8 JSON, bounded to 16 MiB.
 It supports multiple requests until EOF and needs no Unix socket in this mode.
+One request carries a stage's whole source snapshot: at most
+`shader_compiler::MAX_SOURCE_FILES` (256) files and `MAX_SOURCE_BYTES` (4 MiB)
+combined. A ray kernel's snapshot holds the engine ray helpers (about 60 files)
+plus the authored include closure. The graph build checks both limits before
+sending and names the counts. A worker that cannot read a request replies with
+status `InvalidRequest`, identity 0 and diagnostics naming these limits. The
+client reports those diagnostics, not a protocol mismatch.
 `--version` reports the pinned Slang version. An occupied socket is refused;
 normal termination removes the worker's socket. SIGTERM or SIGINT stops the
 worker at once, even during a compile, and the client sees a failed request.

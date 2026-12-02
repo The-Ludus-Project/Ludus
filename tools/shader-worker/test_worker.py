@@ -171,6 +171,23 @@ def check_protocol_recovery(endpoint):
     assert NATIVE.exchange(endpoint, {'version': 99, 'identity': 10})['status'] == STATUS_INVALID_REQUEST
 
 
+def check_source_file_limit(endpoint):
+    """A snapshot at the file limit compiles; one file more is a named rejection, not a protocol error."""
+    files = {'main.slang': '[shader("compute")] [numthreads(1, 1, 1)] void ComputeMain() {}\n'}
+    files.update({f'unused_{index}.slang': '// never included\n' for index in range(NATIVE.MAX_SOURCE_FILES - 1)})
+    request = {'version': 1, 'identity': 41, 'source': 'main.slang', 'entry': 'ComputeMain', 'stage': STAGE_COMPUTE,
+               'target': 0, 'files': files}
+    reply = NATIVE.exchange(endpoint, request)
+    assert reply['status'] == STATUS_READY and reply['identity'] == 41, reply['diagnostics']
+    files['one_too_many.slang'] = '// never included\n'
+    try:
+        NATIVE.exchange(endpoint, dict(request, identity=42))
+    except RuntimeError as error:
+        assert f'request limits of {NATIVE.MAX_SOURCE_FILES} source files' in str(error), str(error)
+    else:
+        raise AssertionError('An over-limit snapshot was accepted')
+
+
 LUSL_SOURCE = '''groupshared float32 result = 0;
 [stage(compute), threads(1, 1, 1)]
 void Main(in uint32x3 dispatchThread : DispatchThreadId)
@@ -377,6 +394,7 @@ def run_windows(args):
             assert subprocess.run([str(worker), '--serve', invalid], timeout=10).returncode == 2
         check_dxil(endpoint)
         check_protocol_recovery(endpoint)
+        check_source_file_limit(endpoint)
         check_stops_during_compile(worker, lambda name: prefix + name)
         # A worker that exits fails the next exchange; the caller keeps its published state.
         process.terminate()
@@ -440,6 +458,7 @@ def main():
             check_concurrent_connections(args.worker.resolve(), root / 'concurrent.sock',
                                          min(max(1, (os.cpu_count() or 1) // 2), MAX_CONNECTION_LANES))
             check_protocol_recovery(str(endpoint))
+            check_source_file_limit(str(endpoint))
             check_lusl(str(endpoint))
             # Exercise the canonical renderer recipe owner through real CMake,
             # including shared include roots and independently checked reflection.
