@@ -5,6 +5,8 @@
 #include "fixture.hpp"
 #include "surface_retirement.hpp"
 
+#include <ludus/foundation/base/types.h>
+
 #include <cstdio>
 
 namespace ludus::mobile
@@ -13,7 +15,7 @@ namespace
 {
 using namespace graphics::rhi::mobile;
 
-enum class FixtureFrame
+enum class FixtureFrame : foundation::uint8
 {
     None,
     Clear,
