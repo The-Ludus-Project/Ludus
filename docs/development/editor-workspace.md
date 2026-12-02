@@ -2649,8 +2649,10 @@ projection. The outer limbus must extend at least 0.01 globe radii beyond the
 iris. A rejected value leaves the viewport at its last accepted material and
 shows the repair next to the eye controls. A valid edit clears that message.
 Assignment, editing and **Use Inherited Material** each support undo and redo.
-**Save World** retains the slot override when reopening the World or reimporting
-the same source.
+**Save World** retains the override on the original slot when reopening or
+reimporting. Reimport refreshes the original slot's logical resources and
+also adds fresh placements that inherit their source materials. See
+[What World saves on reimport](best-effort-scene-import.md#what-world-saves-on-reimport).
 
 Use an opaque spherical eyeball with the [front-projected UV layout](../architecture/renderer-systems.md#raster-eye).
 The eye keeps its imported texture and normal map. The separately rendered lids

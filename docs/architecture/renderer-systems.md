@@ -2198,10 +2198,10 @@ normal map for reflection.
 
 The clustered deferred path stores the composited material in its existing
 G-buffer. Eye pixels keep zero metallic and no skin profile, so the separable
-skin pass cannot sample across their boundary. Authored lights and the existing
-shadow map shade the eye under the lid. The colour texture carries iris and
-sclera pigmentation and the lid-line mask. Shadow strength comes from the
-lighting and geometry.
+skin pass cannot sample across their boundary. An authored directional light
+casts the lid shadow through the default graph's existing shadow map. The
+colour texture carries iris and sclera pigmentation and the lid-line mask.
+Shadow strength comes from the lighting and geometry.
 
 This uses one spherical interface and an opaque planar iris, ordinary dielectric
 Fresnel, and the viewport's existing shadow resolution. It omits light-ray

@@ -116,8 +116,9 @@ The original Ludus **Open Eye Bust** is
 `characters/open-eye-bust/open-eye-bust.gltf`. It is 32 cm tall and has a skin
 mesh with open lids and two separate 24 mm eyeball meshes. The `Eye left` and
 `Eye right` slots share colour and normal maps and each has an independent
-World override. The skin slot has its own colour and tangent-space normal maps. The two point
-lights give the lid geometry a side-lit shadow. The importer includes the
+World override. The skin slot has its own colour and tangent-space normal maps.
+A steep directional key casts the lid shadow, and a cool point light fills
+the shadowed side. The importer includes the
 fixture's MIT `LICENSE.txt` in its input record. The importer regression checks
 the slot names, sizes, projected UVs and the eye map's asymmetric lower-right
 iris fleck. See [Make a slot an eye](../development/editor-workspace.md#make-a-slot-an-eye).

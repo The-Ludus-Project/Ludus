@@ -1140,3 +1140,23 @@ The timings cover the G-buffer pass in isolation. At the same 30° view angle
 the index-one iris occupied the same pupil columns as PBR, while the default
 cornea shifted the pupil towards the left of the image. The separate GPU
 projection check measured a maximum UV error of `9.54e-9` across its 14 rays.
+
+The native Editor benchmark on the same Intel UHD Graphics 620 used the Vulkan
+clustered deferred World at 1600×1080 with one bust and both authored eyes.
+Across 160 timed frames per variant, the median GPU frame was 74.58 ms for PBR
+and 74.04 ms for Eye. The median of the eight paired block differences (Eye
+minus PBR) was −0.73 ms, with a range from −1.22 to +6.03 ms. Both variants
+peaked at 62,208,000 logical deferred attachment bytes.
+
+To isolate the lid shadow, compare two captures with the same camera, materials
+and illumination, temporarily disabling only the directional key's raster shadow
+map. The shadow follows the upper lid across the iris and sclera. In the two
+eye regions, 174 iris-coloured and 179 sclera-coloured pixels brightened by more
+than six summed 8-bit RGB codes when the key's shadow map was disabled.
+
+For a boundary check at the same camera, enable the skin slot at the default
+RGB scattering distances. On the two iris regions, enabling skin changed the
+1,105 sampled iris-coloured pixels by at most one 8-bit RGB code. With skin
+enabled, switching the eyes to PBR left all 23,345 sampled skin-coloured
+pixels around the lids unchanged. These display checks allow for rounding
+in the separate diffuse and specular targets.

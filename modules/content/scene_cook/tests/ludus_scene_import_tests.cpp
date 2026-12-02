@@ -1000,7 +1000,17 @@ TEST_CASE("The open-eye bust imports three slots, its licence and front-projecte
     INFO(GetReport(result));
     REQUIRE(decoded.Objects.GetSize() == 3);
     REQUIRE(decoded.Materials.GetSize() == 3);
-    CHECK(decoded.Lights.GetSize() == 2);
+    REQUIRE(decoded.Lights.GetSize() == 2);
+    bool hasDirectionalKey = false;
+    bool hasPointFill = false;
+    for (const resources::SceneLight& light : decoded.Lights)
+    {
+        hasDirectionalKey = hasDirectionalKey == true ||
+                            (light.Kind == resources::SceneLightKind::Directional && light.DirectionWorld.Y < -0.8F);
+        hasPointFill = hasPointFill == true || light.Kind == resources::SceneLightKind::Point;
+    }
+    CHECK(hasDirectionalKey == true);
+    CHECK(hasPointFill == true);
     bool hasLeftEye = false;
     bool hasRightEye = false;
     usize skin = 0;

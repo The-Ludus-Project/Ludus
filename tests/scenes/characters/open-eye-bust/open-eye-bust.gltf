@@ -23,15 +23,14 @@
     "KHR_lights_punctual": {
       "lights": [
         {
-          "type": "point",
+          "type": "directional",
           "name": "Key",
           "color": [
             1,
             0.91,
             0.8
           ],
-          "intensity": 4,
-          "range": 2
+          "intensity": 2.5
         },
         {
           "type": "point",
@@ -41,7 +40,7 @@
             0.83,
             1
           ],
-          "intensity": 1.0,
+          "intensity": 0.4,
           "range": 2
         }
       ]
@@ -76,6 +75,12 @@
         -0.14,
         0.43,
         0.17
+      ],
+      "rotation": [
+        -0.5483064593311009,
+        -0.15352580861270826,
+        0,
+        0.8220643847933117
       ],
       "extensions": {
         "KHR_lights_punctual": {

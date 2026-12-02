@@ -196,14 +196,17 @@ def write_scene():
         "scenes": [{"nodes": [0, 1, 2, 3, 4]}],
         "extensionsUsed": ["KHR_lights_punctual"],
         "extensions": {"KHR_lights_punctual": {"lights": [
-            {"type": "point", "name": "Key", "color": [1, .91, .80], "intensity": 4, "range": 2},
-            {"type": "point", "name": "Fill", "color": [.72, .83, 1], "intensity": 1.0, "range": 2},
+            {"type": "directional", "name": "Key", "color": [1, .91, .80], "intensity": 2.5},
+            {"type": "point", "name": "Fill", "color": [.72, .83, 1], "intensity": .4, "range": 2},
         ]}},
         "nodes": [
             {"name": "Skin", "mesh": 0},
             {"name": "Eye left", "mesh": 1, "translation": [-EYE_X * .001, EYE_Y * .001, EYE_Z * .001]},
             {"name": "Eye right", "mesh": 2, "translation": [EYE_X * .001, EYE_Y * .001, EYE_Z * .001]},
-            {"name": "Key", "translation": [-.14, .43, .17], "extensions": {"KHR_lights_punctual": {"light": 0}}},
+            # Steep directional key visibly separates the upper lid shadow from the corneal highlight.
+            {"name": "Key", "translation": [-.14, .43, .17],
+             "rotation": [-0.5483064593311009, -0.15352580861270826, 0, 0.8220643847933117],
+             "extensions": {"KHR_lights_punctual": {"light": 0}}},
             {"name": "Fill", "translation": [.24, .22, .22], "extensions": {"KHR_lights_punctual": {"light": 1}}},
         ],
         "meshes": [{"primitives": [primitive_record]} for primitive_record in (skin, eye, {**eye, "material": 2})],

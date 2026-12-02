@@ -8888,13 +8888,53 @@ TEST_CASE("World eye assignments and optical edits survive save, reopen and reim
     REQUIRE(reopened.Open(path) == true);
     WaitForValidatedScene(reopened);
     CHECK(format::GetEyeParameters(getScattering(reopened, eye)) == edited);
-    REQUIRE(reopened.ImportScene(source) == true);
-    WaitForValidatedScene(reopened);
-    CHECK(format::GetEyeParameters(getScattering(reopened, eye)) == edited);
-    CHECK(getScattering(reopened, slots.last()).Model == format::MaterialModel::MetallicRoughness);
-    if (benchmarkRoot.isEmpty() == false)
+    if (benchmarkRoot.isEmpty() == true)
     {
-        // Author the second slot too so the timing covers both eyes.
+        const QJsonObject originalSlot = reopened.Document().Entity(eye).value(QStringLiteral("scene")).toObject();
+        const QString originalMaterial = originalSlot.value(QStringLiteral("material")).toString();
+        QJsonObject revised = QJsonDocument::fromJson(Read(source)).object();
+        QJsonArray materials = revised.value(QStringLiteral("materials")).toArray();
+        for (qsizetype index = 0; index < materials.size(); ++index)
+        {
+            QJsonObject material = materials.at(index).toObject();
+            if (material.value(QStringLiteral("name")).toString().startsWith(QStringLiteral("Eye ")) == false)
+            {
+                continue;
+            }
+            QJsonObject surface = material.value(QStringLiteral("pbrMetallicRoughness")).toObject();
+            surface.insert(QStringLiteral("roughnessFactor"), 0.42);
+            material.insert(QStringLiteral("pbrMetallicRoughness"), surface);
+            materials[index] = material;
+        }
+        revised.insert(QStringLiteral("materials"), materials);
+        Write(source, QJsonDocument(revised).toJson());
+        REQUIRE(reopened.ImportScene(source) == true);
+        WaitForValidatedScene(reopened);
+        CHECK(format::GetEyeParameters(getScattering(reopened, eye)) == edited);
+        CHECK(getScattering(reopened, slots.last()).Model == format::MaterialModel::MetallicRoughness);
+        CHECK(reopened.Document().Entity(eye).value(QStringLiteral("scene")).toObject() == originalSlot);
+
+        const RenderScene& scene = GetLevel(reopened).PreviewScene();
+        const ludus::resources::SceneMaterial* refreshedOrNull = GetSceneObjectMaterialOrNull(scene, eye);
+        REQUIRE(refreshedOrNull != nullptr);
+        CHECK(refreshedOrNull->Roughness == 0.42F);
+        // Reimport publishes to the same resource ID and adds new, unedited placements.
+        qsizetype matchingSlots = 0;
+        for (const PreviewObject& object : scene.Objects)
+        {
+            const QJsonObject placement =
+                reopened.Document().Entity(object.Id).value(QStringLiteral("scene")).toObject();
+            if (placement.value(QStringLiteral("material")).toString() == originalMaterial)
+            {
+                ++matchingSlots;
+                CHECK(placement.contains(QStringLiteral("eye")) == (object.Id == eye));
+            }
+        }
+        CHECK(matchingSlots == 2);
+    }
+    else
+    {
+        // Keep one placement of the bust and author its other eye for timing.
         REQUIRE(reopened.SelectEntity(slots.last()) == true);
         QPushButton* assignOtherOrNull = reopened.findChild<QPushButton*>(QStringLiteral("worldAssignEye"));
         REQUIRE(assignOtherOrNull != nullptr);
