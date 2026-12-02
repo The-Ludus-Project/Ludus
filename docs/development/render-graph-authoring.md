@@ -2129,6 +2129,34 @@ and partial tiles, the 1,016-bin limit, the overflow bin, a zero-emitter case,
 and positive-emitter uniform fallback through the undersized table. The
 prototype also passed the independent two-emitter quadrature.
 
+The same cooked ray package presented in the native Editor World viewport
+on Metal with a cooked World containing 1,017 mesh emitters. The viewport
+reported the hardware-ray generation as its presented generation. It
+published a new frame after camera movement and presented the resized
+273 × 161 target.
+
+A standalone app built against the installed Profile SDK and activated the
+same cooked ray package through `RenderGraphActivation::StageSelected`. At
+257 × 145 and 1,017 emitters, the app recorded 64 GPU frames after 16 warmup
+frames. The separately run direct and sparse routes had medians of 5.477 ms
+and 5.460 ms, with p10–p90 ranges of 4.517–8.340 ms and 4.695–8.275 ms.
+The paired benchmark above is the basis for the gain estimate. The app also
+selected and drew its separately authored visibility-buffer raster package
+automatically when its test capability profile reported no native ray
+queries. The raster app's GPU frame median was 0.034 ms. The capability
+profile was controlled at the SDK's ray query admission boundary on the same
+Metal device.
+
+The complete direct prefix interval, including the wrapper and publication,
+accounted for at most 4.9% of a many-emitter frame at 257 × 145 and 2.9% at
+513 × 289, using matching process medians. These are ceilings on the
+possible gain from changing the serial bin loop. The prototype established
+a launch-size effect. Loop-specific cost remains unresolved within that
+envelope. The profiling decision stops at the direct launch. A
+workgroup scan would need loop-specific evidence to justify comparing its
+scratch and synchronization costs, and fusion depends on a qualifying scan
+and observed scored-weight traffic.
+
 <a id="run-the-three-pass-restir-di-example"></a>
 
 ### Use the built-in ReSTIR DI template
