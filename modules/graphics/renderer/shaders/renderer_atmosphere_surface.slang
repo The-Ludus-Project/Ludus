@@ -65,13 +65,57 @@ float3 EvaluateAtmosphereSun(in float3 positionWorld)
            EvaluateAtmosphereSunCloudTransmittance(positionWorld);
 }
 
+// What every environment direction of a pixel shares: the cloud layer's environment terms and the solar
+// illuminance reaching it through the air down to its middle height. Prepare it once and sample many directions.
+struct AtmosphereEnvironment
+{
+    CloudLayerEnvironment Cloud;
+    float3 CloudUpWorld;
+    float3 SolarAtCloud;
+};
+
+AtmosphereEnvironment PrepareAtmosphereEnvironment()
+{
+    AtmosphereEnvironment environment;
+    CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
+    float sunCosine = clamp(dot(cloud.UpWorld.xyz, deferredView.AtmosphereSunWorld.xyz), -1, 1);
+    environment.Cloud = PrepareCloudLayerEnvironment(cloud, sunCosine);
+    environment.CloudUpWorld = cloud.UpWorld.xyz;
+    environment.SolarAtCloud = 0;
+    const float HALF = 0.5;
+    float layerHeight = HALF * (cloud.UpWorld.w + cloud.AxisZWorld.w) * ATMOSPHERE_KILOMETRES_PER_METRE;
+    if (environment.Cloud.Cover > 0 && sunCosine >= ComputeHorizonCosine(layerHeight))
+    {
+        environment.SolarAtCloud = deferredView.AtmosphereIlluminance.rgb *
+                                   SampleTransmittance(atmosphereTransmittanceTexture, layerHeight, sunCosine);
+    }
+    return environment;
+}
+
+// The environment's radiance from directionWorld: the clear sky from the sky-view table, composed with the cloud
+// layer the direction crosses (EvaluateCloudLayerEnvironment). Diffuse sky light, the sky visibility pass and
+// specular reflections all read it, so an overcast lights surfaces with its grey base instead of the blue sky it
+// hides. Without a layer the sky is returned unchanged.
+float3 SamplePreparedAtmosphereEnvironment(in float3 directionWorld, in AtmosphereEnvironment environment)
+{
+    float3 sky = deferredView.AtmosphereIlluminance.rgb * SampleAtmosphereSky(atmosphereSkyTexture,
+                                                                              directionWorld,
+                                                                              deferredView.AtmosphereRadialUpWorld.xyz,
+                                                                              deferredView.AtmosphereSunWorld.xyz,
+                                                                              deferredView.AtmosphereRadialUpWorld.w);
+    if (environment.Cloud.Cover <= 0)
+    {
+        return sky;
+    }
+    float radiance;
+    float transmittance =
+        EvaluateCloudLayerEnvironment(environment.Cloud, dot(directionWorld, environment.CloudUpWorld), radiance);
+    return sky * transmittance + environment.SolarAtCloud * radiance;
+}
+
 float3 SampleAtmosphereEnvironment(in float3 directionWorld)
 {
-    return deferredView.AtmosphereIlluminance.rgb * SampleAtmosphereSky(atmosphereSkyTexture,
-                                                                        directionWorld,
-                                                                        deferredView.AtmosphereRadialUpWorld.xyz,
-                                                                        deferredView.AtmosphereSunWorld.xyz,
-                                                                        deferredView.AtmosphereRadialUpWorld.w);
+    return SamplePreparedAtmosphereEnvironment(directionWorld, PrepareAtmosphereEnvironment());
 }
 
 // Quadrature samples of the environment integrals, successive azimuths a golden angle apart.
@@ -98,6 +142,7 @@ float3 EvaluateAtmosphereSpecular(in float3 normalWorld,
     float3 radiance = 0;
     float weightSum = 0;
     float alpha = roughness * roughness;
+    AtmosphereEnvironment environment = PrepareAtmosphereEnvironment();
     float alphaSquared = alpha * alpha;
     for (uint sampleIndex = 0; sampleIndex < ATMOSPHERE_ENVIRONMENT_SAMPLES; ++sampleIndex)
     {
@@ -107,7 +152,7 @@ float3 EvaluateAtmosphereSpecular(in float3 normalWorld,
         float3 halfWorld = OrientAtmosphereSample(reflectionWorld, halfCosine, azimuth);
         float3 specularWorld = reflect(-reflectionWorld, halfWorld);
         float weight = max(dot(reflectionWorld, specularWorld), 0);
-        radiance += weight * SampleAtmosphereEnvironment(specularWorld);
+        radiance += weight * SamplePreparedAtmosphereEnvironment(specularWorld, environment);
         weightSum += weight;
     }
     float2 dfg = EvaluateEnvironmentDfg(roughness, cosineView);
@@ -124,11 +169,14 @@ void EvaluateAtmosphereEnvironment(in float3 normalWorld,
 {
     // Cosine quadrature for diffuse, used when the scene has no sky visibility maps.
     float3 irradiance = 0;
+    AtmosphereEnvironment environment = PrepareAtmosphereEnvironment();
     for (uint sampleIndex = 0; sampleIndex < ATMOSPHERE_ENVIRONMENT_SAMPLES; ++sampleIndex)
     {
         float quantile = (float(sampleIndex) + 0.5) / ATMOSPHERE_ENVIRONMENT_SAMPLES;
         float azimuth = float(sampleIndex) * ATMOSPHERE_ENVIRONMENT_GOLDEN_ANGLE;
-        irradiance += SampleAtmosphereEnvironment(OrientAtmosphereSample(normalWorld, sqrt(1 - quantile), azimuth));
+        irradiance +=
+            SamplePreparedAtmosphereEnvironment(OrientAtmosphereSample(normalWorld, sqrt(1 - quantile), azimuth),
+                                                environment);
     }
     outIrradiance = irradiance * (PI / ATMOSPHERE_ENVIRONMENT_SAMPLES);
     outSpecular = EvaluateAtmosphereSpecular(normalWorld, viewDirectionWorld, roughness, f0, cosineView);

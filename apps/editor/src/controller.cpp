@@ -452,6 +452,8 @@ void EditorController::StartJob(ActionKind kind, ToolOperation operation, const 
     }
     launch.Operation = operation;
     launch.Job = State_.ActiveJob;
+    launch.ShouldEnableHostedCaptureLayer =
+        launch.HostedWindowAddress.isEmpty() == false && mIsHostedCaptureLayerEnabled == true;
 
     if (Tool_.Start(launch) == false)
     {
@@ -601,6 +603,11 @@ void EditorController::BuildRun(const QString& hostedWindowAddress)
         options.HostedWindowAddress = hostedWindowAddress;
         StartJob(ActionKind::BuildRun, ToolOperation::BuildRun, options);
     }
+}
+
+void EditorController::SetHostedCaptureLayer(bool isEnabled) noexcept
+{
+    mIsHostedCaptureLayerEnabled = isEnabled;
 }
 
 bool EditorController::CanPlayWorld() const

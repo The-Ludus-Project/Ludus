@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
 import platform
 import stat
 import tempfile
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -17,6 +20,12 @@ from .release_model import fail
 
 BUTLER_VERSION = "15.31.0"
 MAX_DOWNLOAD = 128 * 1024 * 1024
+DOWNLOAD_TIMEOUT_SECONDS = 30
+# Seconds to wait before each repeated download. A broth or CDN hiccup (connection
+# reset, 5xx, rate limit, truncated body) must not fail an install; a 4xx or a
+# digest mismatch is deterministic and fails at once.
+DOWNLOAD_RETRY_DELAYS_SECONDS = (2, 5)
+RETRYABLE_HTTP_STATUS = frozenset((408, 429, 500, 502, 503, 504))
 
 
 @dataclass(frozen=True)
@@ -71,6 +80,31 @@ def _copy_bounded(source, output) -> str:
     return digest.hexdigest()
 
 
+def _is_transient_download_error(error: BaseException) -> bool:
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in RETRYABLE_HTTP_STATUS
+    return isinstance(error, (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException))
+
+
+def _download_archive(artifact: ButlerArtifact, archive: Path) -> None:
+    """Fetch and digest-check the archive, repeating transient network failures."""
+    opener = urllib.request.build_opener(_HttpsRedirect())
+    attempt_count = len(DOWNLOAD_RETRY_DELAYS_SECONDS) + 1
+    for attempt in range(attempt_count):
+        try:
+            with opener.open(artifact.url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as source, archive.open("xb") as output:
+                if urllib.parse.urlsplit(source.geturl()).scheme.lower() != "https":
+                    fail("butler download redirected outside HTTPS", "MissingTools")
+                if _copy_bounded(source, output) != artifact.archive_sha256:
+                    fail("butler archive digest mismatch", "MissingTools")
+            return
+        except (OSError, http.client.HTTPException) as error:
+            archive.unlink(missing_ok=True)
+            if _is_transient_download_error(error) is False or attempt + 1 == attempt_count:
+                fail(f"butler download failed after {attempt + 1} attempt(s): {error}", "MissingTools")
+            time.sleep(DOWNLOAD_RETRY_DELAYS_SECONDS[attempt])
+
+
 def install_butler(destination: Path) -> Path:
     """Download and verify the host pin, then publish destination/butler without replacing it.
 
@@ -97,12 +131,7 @@ def install_butler(destination: Path) -> Path:
         with tempfile.TemporaryDirectory(prefix=".butler-", dir=destination) as temporary:
             staging = Path(temporary)
             archive = staging / "archive.zip"
-            opener = urllib.request.build_opener(_HttpsRedirect())
-            with opener.open(artifact.url, timeout=30) as source, archive.open("xb") as output:
-                if urllib.parse.urlsplit(source.geturl()).scheme.lower() != "https":
-                    fail("butler download redirected outside HTTPS", "MissingTools")
-                if _copy_bounded(source, output) != artifact.archive_sha256:
-                    fail("butler archive digest mismatch", "MissingTools")
+            _download_archive(artifact, archive)
             candidate = staging / "butler"
             with zipfile.ZipFile(archive) as reader:
                 entries = [entry for entry in reader.infolist() if entry.filename == "butler"]

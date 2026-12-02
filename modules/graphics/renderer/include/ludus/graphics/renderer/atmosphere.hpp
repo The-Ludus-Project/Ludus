@@ -158,9 +158,10 @@ struct CloudLayerValidation final
 /// it by single scattering of the Atmosphere's Sun, attenuated by the air and by the slab towards the Sun, plus the
 /// slab's multiply scattered light from a conservative two-stream solution for a horizontally homogeneous slab, and
 /// composes it with the clear sky along each view ray. The layer also attenuates the linked Sun's direct light on
-/// lit surfaces by its transmittance along each receiver's ray toward the Sun (AtmosphereDescription::SunSourceId);
-/// other lights, sky lighting and the specular environment are unchanged. See docs/architecture/world-environment.md
-/// for the transport contract and its current limits.
+/// lit surfaces by its transmittance along each receiver's ray toward the Sun (AtmosphereDescription::SunSourceId),
+/// and replaces the sky it hides in the environment that lights surfaces (diffuse sky light and reflections) with its
+/// two-stream base or top radiance, at the layer's mean cover. Other lights are unchanged. See
+/// docs/architecture/world-environment.md for the transport contract and its current limits.
 struct CloudLayerDescription final
 {
     /// Default base height in metres, a low stratocumulus deck.

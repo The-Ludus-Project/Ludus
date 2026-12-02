@@ -1,3 +1,4 @@
+#include "internal/controller.h"
 #include "internal/editor_commands.h"
 #include "internal/editor_icons.h"
 #include "internal/main_window.h"
@@ -47,13 +48,16 @@ void MainWindow::setupProfiling()
     };
     connect(World_, &WorldWorkspace::PlayInViewportChanged, mProfilingPanel, updateHosted);
     connect(&mProfilingPanel->GetController(), &ProfilingController::Changed, World_, updateHosted);
-    // The capture target list names the game by its process, so a replacement game is a new target.
-    const auto updateCaptureHosted = [this, &capture]() {
-        PlayViewportSource* playOrNull = World_->GetPlaySourceOrNull();
-        capture.SetHostedProducer(playOrNull == nullptr ? 0 : playOrNull->GetProducerProcessId(), {});
-    };
+    // The capture target list names the game by its process and Play session, so a replacement
+    // game is a new target; a capture pending for the old one ends without being redirected.
+    const auto updateCaptureHosted = [this, &capture]() { capture.SetHostedTarget(World_->GetPlaySourceOrNull(), {}); };
     connect(World_, &WorldWorkspace::PlayInViewportChanged, mProfilingPanel, updateCaptureHosted);
 #endif
+    // Play starts games with Metal's capture layer when the Frame capture group asks for it.
+    Controller_->SetHostedCaptureLayer(GraphicsCaptureController::IsHostedCaptureLayerEnabled());
+    connect(&capture, &GraphicsCaptureController::HostedCaptureLayerChanged, Controller_, [this](bool isEnabled) {
+        Controller_->SetHostedCaptureLayer(isEnabled);
+    });
     connect(mCaptureFrameAction, &QAction::triggered, this, [this]() {
         showToolWindow(mProfilingDock);
         mProfilingPanel->GetCapturePanel().TriggerCapture();

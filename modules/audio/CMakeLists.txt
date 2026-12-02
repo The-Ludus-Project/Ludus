@@ -83,6 +83,17 @@ install(
     FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
 )
 
+# A private fixture shared by the offline DSP suite and the source-tree sample.
+if(LUDUS_BUILD_TESTS OR (LUDUS_BUILD_SMOKE_APP AND NOT EMSCRIPTEN))
+    set(_point_source_sample "${PROJECT_SOURCE_DIR}/examples/audio-content")
+    add_library(ludus_audio_point_source_fixture STATIC "${_point_source_sample}/point_source.cpp")
+    target_include_directories(ludus_audio_point_source_fixture PUBLIC "${_point_source_sample}")
+    target_link_libraries(ludus_audio_point_source_fixture
+        PUBLIC Ludus::Audio
+        PRIVATE Ludus::FoundationLogging Ludus::FoundationMath)
+    ludus_apply_project_defaults(ludus_audio_point_source_fixture)
+endif()
+
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
 
@@ -99,6 +110,7 @@ if(LUDUS_BUILD_TESTS)
             tests/lifecycle_tests.cpp
             tests/gym_tests.cpp
             tests/dsp_tests.cpp
+            tests/point_source_tests.cpp
             tests/bus_tests.cpp
             tests/adapter_tests.cpp
             tests/batch_order_tests.cpp
@@ -111,6 +123,7 @@ if(LUDUS_BUILD_TESTS)
     target_link_libraries(
         ludus_audio_tests
         PRIVATE Ludus::FoundationThreading Ludus::FoundationTime
+            Ludus::FoundationLogging ludus_audio_point_source_fixture
             Ludus::Audio
             Ludus::FoundationBase
             Catch2::Catch2WithMain

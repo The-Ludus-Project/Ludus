@@ -471,9 +471,92 @@ bool DecodeStatic(Bytes pattern, const icu::Locale& locale, Array<char>& outText
     return outText.TryResize(static_cast<usize>(sink.NumberOfBytesAppended()));
 }
 
-bool Check(const Request& request, ResponseWriter& outWriter) noexcept
+// ICU positions are UTF-16 code-unit offsets. Keep each argument movable, but
+// keep branch delimiters, plural replacement and apostrophe syntax in order.
+enum class InterchangeCode : uint32
 {
-    if (outWriter.WriteWord(RESPONSE_MAGIC) == false || outWriter.WriteWord(PROTOCOL_VERSION) == false ||
+    Argument,
+    Syntax,
+};
+
+struct InterchangeSpan final
+{
+    uint32 Begin;
+    uint32 End;
+    InterchangeCode Code;
+};
+
+bool WriteInterchangeSpans(Bytes text, ResponseWriter& inoutWriter) noexcept
+{
+    UErrorCode status = U_ZERO_ERROR;
+    icu::MessagePattern pattern(UMSGPAT_APOS_DOUBLE_OPTIONAL, status);
+    pattern.parse(ToUnicode(text), nullptr, status);
+    if (U_FAILURE(status))
+    {
+        return false;
+    }
+    Array<InterchangeSpan> spans;
+    for (int32 index = 0; index < pattern.countParts(); ++index)
+    {
+        const icu::MessagePattern::Part& part = pattern.getPart(index);
+        const UMessagePatternPartType type = part.getType();
+        int32 end = part.getLimit();
+        InterchangeCode code = InterchangeCode::Syntax;
+        if (type == UMSGPAT_PART_TYPE_ARG_START)
+        {
+            const UMessagePatternArgType argumentType = part.getArgType();
+            if (argumentType == UMSGPAT_ARG_TYPE_NONE || argumentType == UMSGPAT_ARG_TYPE_SIMPLE)
+            {
+                index = pattern.getLimitPartIndex(index);
+                code = InterchangeCode::Argument;
+            }
+            else
+            {
+                do
+                {
+                    ++index;
+                } while (pattern.getPartType(index) != UMSGPAT_PART_TYPE_MSG_START);
+            }
+            end = pattern.getPart(index).getLimit();
+        }
+        else if (type == UMSGPAT_PART_TYPE_MSG_LIMIT && part.getLength() != 0)
+        {
+            // An accepted branch ends at the enclosing argument or introduces the next branch.
+            UMessagePatternPartType nextType = pattern.getPartType(++index);
+            while (nextType != UMSGPAT_PART_TYPE_ARG_LIMIT && nextType != UMSGPAT_PART_TYPE_MSG_START)
+            {
+                nextType = pattern.getPartType(++index);
+            }
+            end = pattern.getPart(index).getLimit();
+        }
+        else if (type != UMSGPAT_PART_TYPE_REPLACE_NUMBER && type != UMSGPAT_PART_TYPE_SKIP_SYNTAX)
+        {
+            continue;
+        }
+        if (spans.TryAdd({static_cast<uint32>(part.getIndex()), static_cast<uint32>(end), code}) == false)
+        {
+            return false;
+        }
+    }
+    if (inoutWriter.WriteWord(static_cast<uint32>(spans.GetSize())) == false)
+    {
+        return false;
+    }
+    for (const InterchangeSpan& span : spans)
+    {
+        if (inoutWriter.WriteWord(span.Begin) == false || inoutWriter.WriteWord(span.End) == false ||
+            inoutWriter.WriteWord(static_cast<uint32>(span.Code)) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Check(const Request& request, bool shouldIncludeSpans, ResponseWriter& outWriter) noexcept
+{
+    if (outWriter.WriteWord(RESPONSE_MAGIC) == false ||
+        outWriter.WriteWord(shouldIncludeSpans == true ? PROTOCOL_VERSION + 1 : PROTOCOL_VERSION) == false ||
         WriteIdentity(outWriter) == false ||
         outWriter.WriteWord(static_cast<uint32>(request.Locales.GetSize())) == false)
     {
@@ -518,6 +601,15 @@ bool Check(const Request& request, ResponseWriter& outWriter) noexcept
         {
             return false;
         }
+        if (shouldIncludeSpans == true)
+        {
+            const bool hasSpans = rejection == Rejection::Accepted;
+            if ((hasSpans == true && WriteInterchangeSpans(item.Pattern, outWriter) == false) ||
+                (hasSpans == false && outWriter.WriteWord(0) == false))
+            {
+                return false;
+            }
+        }
     }
     return true;
 }
@@ -535,7 +627,10 @@ bool ReadFile(std::string_view directory, std::string_view name, Array<uint8>& o
     return read.Outcome.Succeeded() == true && read.BytesRead == outBytes.GetSize();
 }
 
-int32 Run(std::string_view directory, std::string_view requestName, std::string_view responseName) noexcept
+int32 Run(std::string_view directory,
+          std::string_view requestName,
+          std::string_view responseName,
+          bool shouldIncludeSpans) noexcept
 {
     if (InitializeIcu() == false)
     {
@@ -553,7 +648,7 @@ int32 Run(std::string_view directory, std::string_view requestName, std::string_
             LUDUS_LOG_ERROR(LOG_PROFILE, "Malformed or unreadable profile request {}", requestName);
             result = 2;
         }
-        else if (Check(request, response) == false)
+        else if (Check(request, shouldIncludeSpans, response) == false)
         {
             result = 3;
         }
@@ -589,13 +684,21 @@ int main(int argumentCount, char** arguments)
         return 2;
     }
     int result = 2;
-    if (argumentCount == 4)
+    constexpr ludus::foundation::int32 BASE_ARGUMENT_COUNT = 4;
+    constexpr ludus::foundation::int32 SPAN_ARGUMENT_COUNT = BASE_ARGUMENT_COUNT + 1;
+    if (argumentCount == BASE_ARGUMENT_COUNT ||
+        (argumentCount == SPAN_ARGUMENT_COUNT &&
+         std::string_view(arguments[BASE_ARGUMENT_COUNT]) == "--interchange-spans"))
     {
-        result = ludus::icu_probe::Run(arguments[1], arguments[2], arguments[3]);
+        result = ludus::icu_probe::Run(arguments[1],
+                                       arguments[2],
+                                       arguments[BASE_ARGUMENT_COUNT - 1],
+                                       argumentCount == SPAN_ARGUMENT_COUNT);
     }
     else
     {
-        LUDUS_LOG_ERROR(ludus::icu_probe::LOG_PROFILE, "usage: ludus_localization_profile DIRECTORY REQUEST RESPONSE");
+        LUDUS_LOG_ERROR(ludus::icu_probe::LOG_PROFILE,
+                        "usage: ludus_localization_profile DIRECTORY REQUEST RESPONSE [--interchange-spans]");
     }
     LogSystem::Shutdown();
     return result;

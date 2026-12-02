@@ -70,4 +70,27 @@ if(NOT EMSCRIPTEN)
             "${Python3_EXECUTABLE}" -m unittest discover -s "${PROJECT_SOURCE_DIR}/scripts/python"
             -p test_localization_release.py -v)
     set_tests_properties(ludus_localization_profile PROPERTIES LABELS "localization;build-contract" TIMEOUT 600)
+    add_test(NAME ludus_localization_xliff_and_package
+        COMMAND "${CMAKE_COMMAND}" -E env "LUDUS_LOCALIZATION_PROFILE_CHECKER=$<TARGET_FILE:ludus_localization_profile>"
+            "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/python/test_localization_l5.py" -v)
+    set_tests_properties(ludus_localization_xliff_and_package PROPERTIES LABELS "localization" TIMEOUT 60)
+
+    if(LUDUS_BUILD_TESTS AND LUDUS_BUILD_UNICODE AND TARGET Ludus::Audio)
+        set(dialogue_source "${PROJECT_SOURCE_DIR}/modules/localization/content/tests")
+        set(dialogue_package "${CMAKE_CURRENT_BINARY_DIR}/dialogue-package")
+        add_executable(ludus_localized_dialogue_tests "${dialogue_source}/packaged_dialogue.cpp")
+        target_link_libraries(ludus_localized_dialogue_tests PRIVATE Ludus::LocalizationContent Ludus::Audio
+            Ludus::Unicode Catch2::Catch2WithMain)
+        target_compile_definitions(ludus_localized_dialogue_tests PRIVATE LUDUS_L5_FIXTURE_PACKAGE="${dialogue_package}")
+        ludus_apply_project_defaults(ludus_localized_dialogue_tests)
+        ludus_enable_test_exceptions(ludus_localized_dialogue_tests)
+        add_test(NAME ludus_localized_dialogue_cook
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/python/test_localization_l5.py"
+                --cook "${dialogue_package}" "$<TARGET_FILE:ludus_localization_profile>")
+        set_tests_properties(ludus_localized_dialogue_cook PROPERTIES
+            FIXTURES_SETUP localization_dialogue LABELS "localization" TIMEOUT 60)
+        add_test(NAME ludus_localized_dialogue_tests COMMAND ludus_localized_dialogue_tests)
+        set_tests_properties(ludus_localized_dialogue_tests PROPERTIES
+            FIXTURES_REQUIRED localization_dialogue LABELS "localization" TIMEOUT 60)
+    endif()
 endif()

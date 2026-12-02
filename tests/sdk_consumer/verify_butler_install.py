@@ -21,7 +21,11 @@ def main():
         destination = root / 'tools with spaces'
         env = {'PATH': os.defpath, 'HOME': str(root)}
         installed = subprocess.run([str(cli), '--json', 'tools', 'install-butler', str(destination)],
-            cwd=root, env=env, capture_output=True, text=True, check=True, timeout=180)
+            cwd=root, env=env, capture_output=True, text=True, timeout=180)
+        if installed.returncode != 0:
+            # Show the CLI's structured error; a bare exit status hides whether the download or a check failed.
+            raise SystemExit(f'install-butler exited with {installed.returncode}\n'
+                             f'stdout: {installed.stdout.strip()}\nstderr: {installed.stderr.strip()}')
         result = json.loads(installed.stdout)
         binary = Path(result['executable'])
         assert binary == destination / 'butler'

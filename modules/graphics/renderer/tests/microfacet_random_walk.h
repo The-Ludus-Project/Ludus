@@ -1,5 +1,7 @@
 #pragma once
 
+#include "position_free_smith_depth.h"
+
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/scalar.hpp>
 
@@ -159,7 +161,81 @@ public:
         return sum * (1.0 / walks);
     }
 
+    struct PositionFreeDirections final
+    {
+        Double3 ViewWorld;
+        /// A zero direction selects furnace illumination.
+        Double3 LightWorld{};
+    };
+
+    /// Position-free estimate per path of furnace energy or f(view, light) times the light cosine. A zero
+    /// light direction selects the furnace. Report both truncations from the same path to measure the tail.
+    struct PositionFreeEstimates final
+    {
+        Double3 Early{};
+        Double3 Full{};
+    };
+    [[nodiscard]] PositionFreeEstimates EvaluatePositionFree(const PositionFreeDirections& directions,
+                                                             OracleRandom& inoutRandom) const noexcept
+    {
+        constexpr foundation::uint32 EARLY_ORDER = 16;
+        constexpr foundation::uint32 FULL_ORDER = 32;
+        const bool isFurnace = directions.LightWorld.Z == 0;
+        const foundation::float64 lightRate = isFurnace == true ? 0 : computeFlightRate(directions.LightWorld);
+        PositionFreeEstimates result;
+        Double3 energy{1, 1, 1};
+        Double3 ray = directions.ViewWorld * -1;
+        PositionFreeSmithDepth<FULL_ORDER> depth(computeFlightRate(ray));
+        for (foundation::uint32 order = 1; order <= FULL_ORDER; ++order)
+        {
+            Double3 contribution{};
+            if (isFurnace == false)
+            {
+                contribution =
+                    Multiply(energy, evaluatePhase(ray * -1, directions.LightWorld)) * depth.ComputeEscape(lightRate);
+            }
+            ray = scatter(ray, energy, inoutRandom);
+            const foundation::float64 rate = computeFlightRate(ray);
+            if (isFurnace == true && ray.Z > 0)
+            {
+                contribution = energy * depth.ComputeEscape(rate);
+            }
+            result.Full = result.Full + contribution;
+            if (order <= EARLY_ORDER)
+            {
+                result.Early = result.Early + contribution;
+            }
+            if (order == FULL_ORDER)
+            {
+                break;
+            }
+            if (ray.Z > 0)
+            {
+                depth.AdvanceUp(rate);
+            }
+            else
+            {
+                depth.AdvanceDown(rate);
+            }
+        }
+        return result;
+    }
+
 private:
+    // In optical depth, an upward ray has rate Lambda and a downward ray has rate 1 + Lambda.
+    [[nodiscard]] foundation::float64 computeFlightRate(Double3 ray) const noexcept
+    {
+        const foundation::float64 cosine = std::fabs(ray.Z);
+        constexpr foundation::float64 RATE_COSINE_FLOOR = 1e-12;
+        const foundation::float64 safeCosine = std::fmax(cosine, RATE_COSINE_FLOOR);
+        const foundation::float64 projectedSlopeSquared = mAlpha * mAlpha * std::fmax(0.0, 1 - cosine * cosine);
+        // Rationalize the expression so nearly vertical upward rays do not lose their small positive rate.
+        const foundation::float64 lambda =
+            projectedSlopeSquared /
+            (2 * safeCosine * (std::sqrt(safeCosine * safeCosine + projectedSlopeSquared) + safeCosine));
+        return ray.Z > 0 ? lambda : 1 + lambda;
+    }
+
     static constexpr foundation::float64 ESCAPED = 1e300;
     static constexpr foundation::float64 INITIAL_HEIGHT_MARGIN = 1;
     static constexpr foundation::float64 POLE_COSINE = 0.999999;
