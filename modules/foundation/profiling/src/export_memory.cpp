@@ -16,7 +16,7 @@ constexpr uint64 DECIMAL_RADIX = 10;
 constexpr uint8 ASCII_CONTROL_LIMIT = 0x20;
 constexpr uint8 HEX_NIBBLE_BITS = 4;
 constexpr uint8 HEX_NIBBLE_MASK = 0xf;
-constexpr uint64 ACTIVITY_SCHEMA_VERSION = 1;
+constexpr uint64 MEMORY_CAPTURE_SCHEMA_VERSION = 1;
 
 class ArtifactOutput final
 {
@@ -135,6 +135,8 @@ const char* GetLossName(ActivityLoss loss) noexcept
             return "invalid-ownership";
         case ActivityLoss::Reentry:
             return "reentry";
+        case ActivityLoss::SequenceExhausted:
+            return "sequence-exhausted";
     }
     return "invalid";
 }
@@ -178,12 +180,12 @@ void WriteCounters(ArtifactOutput& inoutOutput, const AllocationStatistics& coun
     inoutOutput.WriteText("}");
 }
 
-void WriteDefinitions(ArtifactOutput& inoutOutput, const SealedActivity& activity) noexcept
+void WriteDefinitions(ArtifactOutput& inoutOutput, const SealedMemoryCapture& capture) noexcept
 {
     inoutOutput.WriteText(",\"domains\":[");
-    for (usize index = 0; index < activity.Domains.GetSize(); ++index)
+    for (usize index = 0; index < capture.Domains.GetSize(); ++index)
     {
-        const CapturedDomain& entry = activity.Domains[index];
+        const CapturedDomain& entry = capture.Domains[index];
         inoutOutput.WriteSeparator(index);
         inoutOutput.WriteText("{\"id\":");
         inoutOutput.WriteNumber(entry.Definition.Id);
@@ -207,9 +209,9 @@ void WriteDefinitions(ArtifactOutput& inoutOutput, const SealedActivity& activit
         inoutOutput.WriteText("}");
     }
     inoutOutput.WriteText("],\"sites\":[");
-    for (usize index = 0; index < activity.Sites.GetSize(); ++index)
+    for (usize index = 0; index < capture.Sites.GetSize(); ++index)
     {
-        const SiteDefinition& site = activity.Sites[index];
+        const SiteDefinition& site = capture.Sites[index];
         inoutOutput.WriteSeparator(index);
         inoutOutput.WriteText("{\"id\":");
         inoutOutput.WriteNumber(index + 1);
@@ -226,10 +228,18 @@ void WriteDefinitions(ArtifactOutput& inoutOutput, const SealedActivity& activit
     inoutOutput.WriteText("]");
 }
 
-void WriteEvent(ArtifactOutput& inoutOutput, usize sequence, const ActivityEvent& event) noexcept
+void WriteOwner(ArtifactOutput& inoutOutput, AllocationOwner owner) noexcept
+{
+    inoutOutput.WriteText(",\"owner\":");
+    inoutOutput.WriteNumber(owner.Id);
+    inoutOutput.WriteText(",\"ownerGeneration\":");
+    inoutOutput.WriteNumber(owner.Generation);
+}
+
+void WriteEvent(ArtifactOutput& inoutOutput, const ActivityEvent& event, bool hasOwnership) noexcept
 {
     inoutOutput.WriteText("{\"sequence\":");
-    inoutOutput.WriteNumber(sequence);
+    inoutOutput.WriteNumber(event.Sequence);
     inoutOutput.WriteText(",\"kind\":");
     inoutOutput.WriteString(GetKindName(event.Kind));
     inoutOutput.WriteText(",\"ticks\":");
@@ -248,44 +258,136 @@ void WriteEvent(ArtifactOutput& inoutOutput, usize sequence, const ActivityEvent
     inoutOutput.WriteNumber(event.Alignment);
     inoutOutput.WriteText(",\"lifetime\":");
     inoutOutput.WriteNumber(event.Lifetime);
+    if (hasOwnership == true)
+    {
+        WriteOwner(inoutOutput, event.Owner);
+    }
     inoutOutput.WriteText("}");
+}
+
+const char* GetCheckpointValidityName(CheckpointValidity validity) noexcept
+{
+    switch (validity)
+    {
+        case CheckpointValidity::Exact:
+            return "exact";
+        case CheckpointValidity::TableLost:
+            return "table-lost";
+        case CheckpointValidity::InvalidCounters:
+            return "invalid-counters";
+        case CheckpointValidity::CounterMismatch:
+            return "counter-mismatch";
+    }
+    return "invalid";
+}
+
+void WriteLedger(ArtifactOutput& inoutOutput, const SealedMemoryCapture& capture) noexcept
+{
+    inoutOutput.WriteText(",\"ledger\":{\"epoch\":");
+    inoutOutput.WriteNumber(capture.LedgerEpoch);
+    inoutOutput.WriteText(",\"beginTicks\":");
+    inoutOutput.WriteNumber(capture.LedgerBeginTicks);
+    inoutOutput.WriteText(",\"proof\":\"quiescent-empty\",\"domains\":[");
+    usize count = 0;
+    for (AllocationDomainId id = 1; id <= MAX_ALLOCATION_DOMAINS; ++id)
+    {
+        if ((memory_internal::GetDomainBit(id) & capture.LedgerSelection) != 0)
+        {
+            inoutOutput.WriteSeparator(count++);
+            inoutOutput.WriteNumber(id);
+        }
+    }
+    inoutOutput.WriteText("]}");
+}
+
+void WriteCheckpoints(ArtifactOutput& inoutOutput, const SealedMemoryCapture& capture) noexcept
+{
+    inoutOutput.WriteText(",\"checkpoints\":[");
+    for (usize index = 0; index < capture.Checkpoints.GetSize() && inoutOutput.IsValid() == true; ++index)
+    {
+        const MemoryCheckpoint& checkpoint = capture.Checkpoints[index];
+        inoutOutput.WriteSeparator(index);
+        inoutOutput.WriteText("{\"id\":");
+        inoutOutput.WriteNumber(index + 1);
+        inoutOutput.WriteText(",\"name\":");
+        inoutOutput.WriteString(checkpoint.Name.GetData());
+        WriteOwner(inoutOutput, checkpoint.Owner);
+        inoutOutput.WriteText(",\"expectation\":");
+        inoutOutput.WriteString(checkpoint.Expectation == MemoryCheckpointExpectation::OwnerReleased ? "owner-released"
+                                                                                                     : "observe");
+        inoutOutput.WriteText(",\"ticks\":");
+        inoutOutput.WriteNumber(checkpoint.Ticks);
+        inoutOutput.WriteText(",\"sequence\":");
+        inoutOutput.WriteNumber(checkpoint.Sequence);
+        inoutOutput.WriteText(",\"tableLoss\":");
+        inoutOutput.WriteString(GetLossName(checkpoint.TableLoss));
+        inoutOutput.WriteText(",\"domains\":[");
+        for (usize domain = 0; domain < capture.Domains.GetSize(); ++domain)
+        {
+            const CheckpointDomain& sample = checkpoint.Domains[domain];
+            inoutOutput.WriteSeparator(domain);
+            inoutOutput.WriteText("{\"id\":");
+            inoutOutput.WriteNumber(capture.Domains[domain].Definition.Id);
+            inoutOutput.WriteText(",\"validity\":");
+            inoutOutput.WriteString(GetCheckpointValidityName(sample.Validity));
+            inoutOutput.WriteText(",\"counters\":");
+            WriteCounters(inoutOutput, sample.Counters);
+            inoutOutput.WriteText("}");
+        }
+        inoutOutput.WriteText("],\"live\":[");
+        for (usize entry = 0; entry < checkpoint.EntryCount && inoutOutput.IsValid() == true; ++entry)
+        {
+            inoutOutput.WriteSeparator(entry);
+            WriteEvent(inoutOutput, checkpoint.Entries[entry], true);
+        }
+        inoutOutput.WriteText("]}");
+    }
+    inoutOutput.WriteText("]");
 }
 } // namespace
 
-bool WriteActivityArtifact(const SealedActivity& activity, MemoryArtifactWriter writer, void* contextOrNull) noexcept
+bool WriteMemoryArtifact(const SealedMemoryCapture& capture, MemoryArtifactWriter writer, void* contextOrNull) noexcept
 {
     ArtifactOutput output(writer, contextOrNull);
-    output.WriteText("{\"schema\":\"ludus-memory-activity\",\"version\":");
-    output.WriteNumber(ACTIVITY_SCHEMA_VERSION);
+    const bool hasOwnership = capture.LedgerEpoch != 0;
+    output.WriteText(hasOwnership == true ? "{\"schema\":\"ludus-memory-complete\",\"version\":"
+                                          : "{\"schema\":\"ludus-memory-activity\",\"version\":");
+    output.WriteNumber(MEMORY_CAPTURE_SCHEMA_VERSION);
     output.WriteText(",\"buildFlavorId\":");
     output.WriteNumber(LUDUS_BUILD_FLAVOR_ID);
     output.WriteText(",\"capture\":");
-    output.WriteNumber(activity.Capture);
-    output.WriteText(",\"baseline\":\"unproven\",\"clockUnit\":\"ns\",\"beginTicks\":");
-    output.WriteNumber(activity.BeginTicks);
+    output.WriteNumber(capture.Capture);
+    output.WriteText(hasOwnership == true ? ",\"baseline\":\"proven\",\"clockUnit\":\"ns\",\"beginTicks\":"
+                                          : ",\"baseline\":\"unproven\",\"clockUnit\":\"ns\",\"beginTicks\":");
+    output.WriteNumber(capture.BeginTicks);
     output.WriteText(",\"endTicks\":");
-    output.WriteNumber(activity.EndTicks);
+    output.WriteNumber(capture.EndTicks);
     output.WriteText(",\"liveSlots\":");
-    output.WriteNumber(activity.Slots);
+    output.WriteNumber(capture.Slots);
     output.WriteText(",\"eventLimit\":");
-    output.WriteNumber(activity.EventLimit);
+    output.WriteNumber(capture.Journal.Limit);
     output.WriteText(",\"toolingBytes\":");
-    output.WriteNumber(activity.ToolingBytes);
-    WriteDefinitions(output, activity);
+    output.WriteNumber(capture.ToolingBytes);
+    WriteDefinitions(output, capture);
 
+    if (hasOwnership == true)
+    {
+        WriteLedger(output, capture);
+        WriteCheckpoints(output, capture);
+    }
     output.WriteText(",\"events\":[");
-    const usize eventCount = activity.Recorder.GetEventCount();
+    const usize eventCount = capture.Journal.Count;
     for (usize index = 0; index < eventCount && output.IsValid() == true; ++index)
     {
         output.WriteSeparator(index);
-        WriteEvent(output, index + 1, activity.Recorder.GetEvent(index));
+        WriteEvent(output, capture.Journal.Events[index], hasOwnership);
     }
     output.WriteText("],\"seal\":{\"eventCount\":");
     output.WriteNumber(eventCount);
     output.WriteText(",\"loss\":");
-    output.WriteString(GetLossName(activity.Recorder.GetLoss()));
+    output.WriteString(GetLossName(capture.Journal.Loss));
     output.WriteText(",\"firstLostOperation\":");
-    output.WriteNumber(activity.Recorder.GetFirstLostOperation());
+    output.WriteNumber(capture.Journal.FirstLostOperation);
     output.WriteText("}}\n");
     return output.Flush();
 }

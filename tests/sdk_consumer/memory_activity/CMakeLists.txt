@@ -15,3 +15,12 @@ add_test(NAME ludus_installed_memory_activity COMMAND
     "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/verify.py"
     "$<TARGET_FILE:ludus_memory_activity_consumer>" "${CMAKE_CURRENT_BINARY_DIR}/artifacts")
 set_tests_properties(ludus_installed_memory_activity PROPERTIES TIMEOUT 60)
+
+add_executable(ludus_memory_checkpoints_consumer checkpoints.cpp)
+target_link_libraries(ludus_memory_checkpoints_consumer PRIVATE Ludus::FoundationProfiling)
+target_compile_features(ludus_memory_checkpoints_consumer PRIVATE cxx_std_23)
+set_target_properties(ludus_memory_checkpoints_consumer PROPERTIES CXX_EXTENSIONS OFF)
+add_test(NAME ludus_installed_memory_checkpoints COMMAND
+    "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/verify_checkpoints.py"
+    "$<TARGET_FILE:ludus_memory_checkpoints_consumer>" "${CMAKE_CURRENT_BINARY_DIR}/artifacts")
+set_tests_properties(ludus_installed_memory_checkpoints PROPERTIES TIMEOUT 60)

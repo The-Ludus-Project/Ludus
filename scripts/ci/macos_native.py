@@ -131,6 +131,17 @@ out/host-tools/bin/clang-tidy -p out/build/macos-clang-debug --warnings-as-error
     Check('sdk-install', 'Install the macOS development SDK', needs=('build',),
           run=r"""out/host-tools/venv/bin/cmake --install out/build/macos-clang-development
 """),
+    Check('memory-capture-sdk', 'Validate installed memory captures and checkpoint reports', needs=('sdk-install',),
+          run=r"""out/host-tools/venv/bin/cmake -S tests/sdk_consumer/memory_activity -B out/sdk-memory-capture -G Ninja \
+  -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" \
+  -DCMAKE_MAKE_PROGRAM="$PWD/out/host-tools/venv/bin/ninja" \
+  -DCMAKE_OSX_SYSROOT="$PWD/out/host-tools/macos-sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+  -DCMAKE_CXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem \"$PWD/out/host-tools/libcxx-include\" -Wall -Wextra -Werror" \
+  -DCMAKE_PREFIX_PATH="$PWD/out/install/macos-clang-development;$PWD/out/conan/macos-clang-development" \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo
+out/host-tools/venv/bin/cmake --build out/sdk-memory-capture
+out/host-tools/venv/bin/ctest --test-dir out/sdk-memory-capture --output-on-failure --no-tests=error
+"""),
     Check('metal-shader-helper', 'Verify installed Metal shader helper', needs=('sdk-install',),
           run=r"""out/host-tools/venv/bin/python tests/sdk_consumer/verify_metal_shader_build.py --sdk "$PWD/out/install/macos-clang-development" --cmake "$PWD/out/host-tools/venv/bin/cmake" --ninja "$PWD/out/host-tools/venv/bin/ninja" --cxx "$PWD/out/host-tools/bin/clang++" --slang "$PWD/out/shader-tools/slang/bin/slangc" --conan "$PWD/out/conan/macos-clang-development" --sysroot "$PWD/out/host-tools/macos-sdk" --libcxx "$PWD/out/host-tools/libcxx-include"
 """),

@@ -20,6 +20,14 @@ void* AllocationDomain::TryAllocate(usize bytes, usize alignment) const noexcept
 
 void* AllocationDomain::TryAllocateAtSite(usize bytes, usize alignment, AllocationSiteId site) const noexcept
 {
+    return TryAllocateAtSiteForOwner(bytes, alignment, site, {});
+}
+
+void* AllocationDomain::TryAllocateAtSiteForOwner(usize bytes,
+                                                  usize alignment,
+                                                  AllocationSiteId site,
+                                                  AllocationOwner owner) const noexcept
+{
     if (IsValidAlignment(alignment) == false || mAllocate == nullptr || mFree == nullptr)
     {
         memory_internal::RecordRejection(AllocationAccounting::GetCounters(*this));
@@ -41,7 +49,7 @@ void* AllocationDomain::TryAllocateAtSite(usize bytes, usize alignment, Allocati
     {
         const memory_internal::ActivityKind kind =
             pointerOrNull == nullptr ? memory_internal::ActivityKind::Failure : memory_internal::ActivityKind::Allocate;
-        observationOrNull->Record(kind, mObservationDomain, pointerOrNull, bytes, alignment, site);
+        observationOrNull->Record(kind, mObservationDomain, pointerOrNull, bytes, alignment, site, owner);
     }
     return pointerOrNull;
 }
