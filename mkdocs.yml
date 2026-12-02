@@ -85,6 +85,7 @@ nav:
       - Hashing: wiki/guides/hashing.md
       - Deterministic randomness: wiki/guides/randomness.md
       - High-resolution time: wiki/guides/time.md
+      - Simulate rigid bodies: wiki/guides/rigid-bodies.md
       - Audio workflow: architecture/audio-authoring.md
       - Package and publish a game: development/editor-game-releases.md
       - Troubleshooting: wiki/guides/troubleshooting.md
