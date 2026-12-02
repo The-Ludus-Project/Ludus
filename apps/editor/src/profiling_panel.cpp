@@ -7,6 +7,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -24,7 +25,8 @@ ProfilingPanel::ProfilingPanel(RenderPreview* preview, QAction* recordAction, QW
       mDestination(new QLineEdit(this)), mTarget(new QLabel(this)), mStatus(new QLabel(this)),
       mRetry(new QPushButton(QStringLiteral("Retry Save..."), this)),
       mDiscard(new QPushButton(QStringLiteral("Discard Unsaved Recording"), this)),
-      mReveal(new QPushButton(QStringLiteral("Reveal Last Trace"), this))
+      mReveal(new QPushButton(QStringLiteral("Reveal Last Trace"), this)),
+      mCapturePanel(new GraphicsCapturePanel(preview, this))
 {
     LUDUS_REQUIRE(recordAction != nullptr);
     setObjectName(QStringLiteral("profilingPanel"));
@@ -66,9 +68,16 @@ ProfilingPanel::ProfilingPanel(RenderPreview* preview, QAction* recordAction, QW
     buttons->addWidget(mReveal);
     buttons->addWidget(viewer);
     layout->addLayout(buttons);
+    QGroupBox* capture = new QGroupBox(QStringLiteral("Frame capture"), this);
+    capture->setObjectName(QStringLiteral("graphicsCaptureGroup"));
+    QVBoxLayout* captureLayout = new QVBoxLayout(capture);
+    captureLayout->addWidget(mCapturePanel);
+    layout->addWidget(capture);
     layout->addStretch();
     connect(recordAction, &QAction::triggered, this, &ProfilingPanel::toggleRecording);
     connect(&mController, &ProfilingController::Changed, this, &ProfilingPanel::refresh);
+    // A vendor capture and a Perfetto recording exclude one another on the same target.
+    connect(&mCapturePanel->GetController(), &GraphicsCaptureController::Changed, this, &ProfilingPanel::refresh);
     connect(mRetry, &QPushButton::clicked, this, [this]() {
         const QString destination = QFileDialog::getSaveFileName(this,
                                                                  QStringLiteral("Save Perfetto Recording"),
@@ -90,10 +99,15 @@ ProfilingPanel::ProfilingPanel(RenderPreview* preview, QAction* recordAction, QW
 void ProfilingPanel::SetProjectRoot(const QString& root)
 {
     mProjectRoot = root;
+    mCapturePanel->GetController().SetProjectRoot(root);
 }
 ProfilingController& ProfilingPanel::GetController() noexcept
 {
     return mController;
+}
+GraphicsCapturePanel& ProfilingPanel::GetCapturePanel() noexcept
+{
+    return *mCapturePanel;
 }
 
 void ProfilingPanel::toggleRecording()
@@ -101,6 +115,11 @@ void ProfilingPanel::toggleRecording()
     if (mController.GetState() == ProfilingState::Recording)
     {
         mController.Stop();
+        return;
+    }
+    if (mCapturePanel->GetController().IsBusy() == true)
+    {
+        refresh();
         return;
     }
     QString destination = mDestination->text().trimmed();
@@ -124,12 +143,23 @@ void ProfilingPanel::refresh()
     mRecordAction->setIconText(isRecording == true ? QStringLiteral("Stop Profiling")
                                                    : QStringLiteral("Record Profiling"));
     mRecordAction->setChecked(isRecording);
-    mRecordAction->setEnabled(state != ProfilingState::Finalizing && mController.HasUnsavedSnapshot() == false);
+    const bool isCapturing = mCapturePanel->GetController().IsBusy();
+    mRecordAction->setEnabled(state != ProfilingState::Finalizing && mController.HasUnsavedSnapshot() == false &&
+                              (isCapturing == false || isRecording == true));
+    mCapturePanel->GetController().SetBusyReason(
+        isBusy == true ? QStringLiteral("A profiling recording is in progress. Stop it, then Capture.") : QString());
     mMode->setEnabled(isBusy == false);
     mDestination->setEnabled(isBusy == false);
-    mStatus->setText(mController.GetStatus().isEmpty() == true
-                         ? QStringLiteral("Ready. Choose CPU, GPU or Both, then Record (F9).")
-                         : mController.GetStatus());
+    if (isCapturing == true && isBusy == false)
+    {
+        mStatus->setText(QStringLiteral("A frame capture is in progress. Record after it finishes or is cancelled."));
+    }
+    else
+    {
+        mStatus->setText(mController.GetStatus().isEmpty() == true
+                             ? QStringLiteral("Ready. Choose CPU, GPU or Both, then Record (F9).")
+                             : mController.GetStatus());
+    }
     mTarget->setText(mController.GetTargetDescription());
     mRetry->setEnabled(mController.HasUnsavedSnapshot());
     mDiscard->setEnabled(state == ProfilingState::Failed);

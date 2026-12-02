@@ -804,6 +804,7 @@ struct CaptureDirectory final
         {
             .Destination = {Path.UTF8String, std::strlen(Path.UTF8String)},
             .DeadlineMilliseconds = CAPTURE_DEADLINE_MILLISECONDS,
+            .Target = {},
         };
     }
     [[nodiscard]] NSArray<NSString*>* GetEntries() const

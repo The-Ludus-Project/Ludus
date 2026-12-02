@@ -4,6 +4,7 @@
 #include <ludus/foundation/filesystem/filesystem.hpp>
 #include <ludus/foundation/filesystem/persistence.hpp>
 #include <ludus/foundation/strings/static_string.hpp>
+#include <ludus/foundation/strings/utf8.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/foundation/time/timers.hpp>
 #include <ludus/graphics/rhi/graphics_capture.h>
@@ -35,7 +36,7 @@ namespace filesystem = foundation::filesystem;
 namespace time = foundation::time;
 
 /// Version of the manifest record written beside each completed capture.
-constexpr uint64 MANIFEST_VERSION = 2;
+constexpr uint64 MANIFEST_VERSION = 3;
 /// Bound on a serialized manifest, in bytes; all fields are bounded well below it.
 constexpr usize MANIFEST_BYTES = 4096;
 /// Artifact stem capacity, in bytes: "ludus-capture-" and two 20-digit decimal identities.
@@ -240,6 +241,60 @@ template <usize N>
     }
     return "Unknown";
 }
+[[nodiscard]] std::string_view GetTargetRoleName(GraphicsCaptureTargetRole role) noexcept
+{
+    switch (role)
+    {
+        case GraphicsCaptureTargetRole::Unspecified:
+            return "Unspecified";
+        case GraphicsCaptureTargetRole::EditorViewport:
+            return "EditorViewport";
+        case GraphicsCaptureTargetRole::HostedProducer:
+            return "HostedProducer";
+        case GraphicsCaptureTargetRole::EditorCompositor:
+            return "EditorCompositor";
+        case GraphicsCaptureTargetRole::Standalone:
+            return "Standalone";
+    }
+    return "Unknown";
+}
+/// Terminated, valid UTF-8 caller text without control characters. Rejecting control characters
+/// rules out the six-byte "\u00XX" escape, so the manifest writer escapes at most quotes and
+/// backslashes and each field stays within its share of MANIFEST_BYTES. The bytes after the
+/// terminator are not read.
+template <usize N>
+[[nodiscard]] bool IsValidTargetText(const foundation::StaticArray<char, N>& text) noexcept
+{
+    usize length = 0;
+    while (length < N && text[length] != '\0')
+    {
+        if (static_cast<uint8>(text[length]) < FIRST_PRINTABLE_CHARACTER)
+        {
+            return false;
+        }
+        ++length;
+    }
+    foundation::Utf8View validated;
+    usize errorOffset = 0;
+    return length < N &&
+           foundation::ValidateUtf8({text.GetData(), length}, validated, errorOffset) == foundation::StringStatus::Ok;
+}
+[[nodiscard]] bool IsValidTarget(const GraphicsCaptureTarget& target) noexcept
+{
+    return GetTargetRoleName(target.Role) != "Unknown" && IsValidTargetText(target.Name) == true &&
+           IsValidTargetText(target.World) == true;
+}
+/// Copy validated target text, clearing the bytes after its terminator.
+template <usize N>
+void CopyTargetText(const foundation::StaticArray<char, N>& source, foundation::StaticArray<char, N>& outText) noexcept
+{
+    bool hasEnded = false;
+    for (usize i = 0; i < N; ++i)
+    {
+        hasEnded = hasEnded == true || source[i] == '\0';
+        outText[i] = hasEnded == true ? '\0' : source[i];
+    }
+}
 [[nodiscard]] std::string_view GetBuildConfigurationName() noexcept
 {
 #if defined(LUDUS_BUILD_DEBUG)
@@ -384,6 +439,12 @@ void PublishManifest() noexcept
     writer.WriteNumber({"skippedFrames"}, GetCapture().Record.Report.SkippedFrames);
     writer.WriteText({"artifact"}, GetText(GetCapture().Record.Report.Artifact));
     writer.WriteText({"shaderSource"}, GetText(GetCapture().Record.Report.ShaderSource));
+    const GraphicsCaptureTarget& target = GetCapture().Record.Report.Target;
+    writer.WriteText({"targetRole"}, GetTargetRoleName(target.Role));
+    writer.WriteText({"targetName"}, GetText(target.Name));
+    writer.WriteNumber({"producerIdentity"}, target.ProducerIdentity);
+    writer.WriteNumber({"surfaceGeneration"}, target.SurfaceGeneration);
+    writer.WriteText({"world"}, GetText(target.World));
     filesystem::WriteDirectory directory;
     filesystem::PublicationResult published;
     if (writer.Finish(bytes) == true && MakeManifestName(GetCapture().Record.Stem.GetView(), manifestName) == true &&
@@ -709,7 +770,8 @@ GraphicsCaptureError RequestGraphicsCapture(DeviceHandle device,
         return GraphicsCaptureError::InvalidState;
     }
     if (IsValidDestination(request.Destination) == false || request.DeadlineMilliseconds == 0 ||
-        request.DeadlineMilliseconds > MAX_GRAPHICS_CAPTURE_DEADLINE_MILLISECONDS)
+        request.DeadlineMilliseconds > MAX_GRAPHICS_CAPTURE_DEADLINE_MILLISECONDS ||
+        IsValidTarget(request.Target) == false)
     {
         return GraphicsCaptureError::InvalidRequest;
     }
@@ -755,6 +817,11 @@ GraphicsCaptureError RequestGraphicsCapture(DeviceHandle device,
     GetCapture().Record.Report.Identity = identity;
     GetCapture().Record.Report.State = GraphicsCaptureState::Armed;
     GetCapture().Record.Report.Tool = GetCapture().AdapterOrNull->GetTool();
+    GetCapture().Record.Report.Target.Role = request.Target.Role;
+    GetCapture().Record.Report.Target.ProducerIdentity = request.Target.ProducerIdentity;
+    GetCapture().Record.Report.Target.SurfaceGeneration = request.Target.SurfaceGeneration;
+    CopyTargetText(request.Target.Name, GetCapture().Record.Report.Target.Name);
+    CopyTargetText(request.Target.World, GetCapture().Record.Report.Target.World);
     GetCapture().Record.Report.RequestedFrame = GetCapture().FrameSequence;
     CopyText(GetCapture().AdapterOrNull->QueryState().CaptureScope, GetCapture().Record.NativeScope);
     GetCapture().Record.SelectedBackend = backend::Kind();
