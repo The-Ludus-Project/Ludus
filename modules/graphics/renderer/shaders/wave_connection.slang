@@ -158,6 +158,8 @@ TraceWaveBallistic(SceneContext scene, EllipticalCone rayCone, uint2 excluded, o
     outIsBlocked = false;
     rayCone.RadiusWorld = 0;
     rayCone.Slope = 0;
+    // A ray has no cross-section: an astigmatic envelope's ellipse would only condition the bounds test worse.
+    rayCone.MinorToMajor = 1;
     uint nodeCount = GetGeometryHierarchyNodeCount(scene);
     uint stack[LUDUS_REFERENCE_STACK_SIZE];
     uint stackCount = nodeCount == 0 ? 0 : 1;

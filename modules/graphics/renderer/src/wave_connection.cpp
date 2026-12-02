@@ -290,6 +290,8 @@ rhi::RasterStatus TraceWaveBallistic(const ReferenceSceneData& scene,
 {
     rayCone.RadiusWorld = 0;
     rayCone.Slope = 0;
+    // A ray has no cross-section: an astigmatic envelope's ellipse would only condition the bounds test worse.
+    rayCone.MinorToMajor = 1;
     StaticArray<uint32, LUDUS_REFERENCE_STACK_SIZE> stack;
     usize stackCount = scene.Nodes.IsEmpty() == true ? 0 : 1;
     stack[0] = 0;
