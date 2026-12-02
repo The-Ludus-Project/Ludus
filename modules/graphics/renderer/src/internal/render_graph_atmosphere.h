@@ -94,6 +94,8 @@ struct AtmosphereTableShaders final
     rhi::RasterShaderDescription Sky{};           ///< Sky-view table fragment.
     rhi::RasterShaderDescription Display{};       ///< Background display fragment.
     rhi::RasterShaderDescription Surface{};       ///< Deferred resolve fragment of Atmosphere-lit surfaces.
+    /// Cloud shadow map fragment. An empty description keeps the built-in renderer_atmosphere_cloud_shadow recipe.
+    rhi::RasterShaderDescription CloudShadow{};
 };
 /// Test builds only (LUDUS_RENDERER_TEST_READBACK): atmosphere programs prepared after this call draw with
 /// shadersOrNull's programs instead of the built-in recipes; nullptr restores the recipes. The programs must keep the
@@ -122,6 +124,7 @@ private:
         Display,
         Surface,
         SkyVisibility,
+        CloudShadow,
         Count,
     };
     enum class Phase : foundation::uint8
@@ -151,6 +154,9 @@ private:
     foundation::StaticArray<PassResources, static_cast<foundation::usize>(Stage::Count)> mPasses{};
     rhi::DeviceHandle mDevice{};
     rhi::RasterShaderHandle mVertex{};
+    /// The transmittance table in its first LUDUS_ATMOSPHERE_TRANSMITTANCE_HEIGHT rows, drawn once, then the cloud
+    /// shadow map (LUDUS_CLOUD_SHADOW_MAP_SIZE square from LUDUS_CLOUD_SHADOW_MAP_ROW), which each view with a cloud
+    /// layer draws again before its resolve. Every pass that reads the table can read the map without another binding.
     rhi::TextureHandle mTransmittance{};
     rhi::TextureViewHandle mTransmittanceView{};
     rhi::BindingSetHandle mTransmittanceBindings{};
@@ -191,7 +197,10 @@ private:
     rhi::BufferHandle mUniform{};
     rhi::BindingSetHandle mSkyBindings{};
     rhi::BindingSetHandle mDisplayBindings{};
+    rhi::BindingSetHandle mCloudShadowBindings{};
     bool mIsOrbital = false;
+    bool mHasCloudLayer = false;
+    bool mHasCloudShadowBindings = false;
     bool mHasUniform = false;
     bool mHasSkyBindings = false;
     bool mHasDisplayBindings = false;

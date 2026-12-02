@@ -7,6 +7,7 @@
 #include "../src/internal/atmosphere_sky_tables.h"
 #include "../src/internal/raster_mesh_lights.h"
 #include "../src/internal/render_graph_atmosphere.h"
+#include "baseline_renderer_atmosphere_cloud_shadow.h"
 #include "baseline_renderer_atmosphere_deferred.h"
 #include "baseline_renderer_atmosphere_display.h"
 #include "baseline_renderer_atmosphere_multiple.h"
@@ -1491,7 +1492,8 @@ renderer::internal::AtmosphereTableShaders GetSlangAtmosphereShaders() noexcept
             shaders::baseline_renderer_atmosphere_multiple::Fragment(),
             shaders::baseline_renderer_atmosphere_sky::Fragment(),
             shaders::baseline_renderer_atmosphere_display::Fragment(),
-            shaders::baseline_renderer_atmosphere_deferred::Fragment()};
+            shaders::baseline_renderer_atmosphere_deferred::Fragment(),
+            shaders::baseline_renderer_atmosphere_cloud_shadow::Fragment()};
 }
 
 // Atmosphere programs prepared while this lives draw the given shaders.
@@ -2268,7 +2270,9 @@ TEST_CASE("Cloud layer shadows the linked Sun by the transmittance of independen
         camera.Atmosphere.SunSourceId = lights[0].SourceId;
         ++contentRevision;
         setup.Clear = draw();
-        REQUIRE(setup.Clear[pixel + RED] > setup.Ambient[pixel + RED] + 100);
+        // The direct term must dwarf the readbacks' rounding, also under the 1.7 degree Sun.
+        constexpr int32 SMALLEST_DIRECT_CODES = 50;
+        REQUIRE(setup.Clear[pixel + RED] > setup.Ambient[pixel + RED] + SMALLEST_DIRECT_CODES);
         REQUIRE(setup.Clear[pixel + RED] < 250);
         setup.ReceiverWorld = {0, static_cast<float64>(RECEIVER_HEIGHT_METRES), static_cast<float64>(receiverZ)};
         setup.SunWorld = {0, static_cast<float64>(solarElevationSine), static_cast<float64>(cosine)};
@@ -2334,6 +2338,27 @@ TEST_CASE("Cloud layer shadows the linked Sun by the transmittance of independen
         REQUIRE(lowTransmittance > 0.2);
         REQUIRE(lowTransmittance < 0.6);
         checkShadow(low, draw(), lowTransmittance, EXACT_TOLERANCE);
+    }
+
+    SECTION("beyond the cloud shadow map")
+    {
+        // A 1.7 degree Sun enters the base about 33 km away, past the map's half-width
+        // (LUDUS_CLOUD_SHADOW_MAP_SIZE * LUDUS_CLOUD_SHADOW_MAP_TEXEL_METRES / 2). The receiver then takes the
+        // mean-cover fallback, exact for a homogeneous layer that covers the whole light ray.
+        constexpr float32 LOW_SINE = 0.03F;
+        const ShadowSetup low = setUp(0, LOW_SINE);
+        renderer::CloudLayerDescription clouds = MakeCloudLayer(0.00005F);
+        clouds.SizeXMetres = renderer::CloudLayerDescription::MAX_SIZE_METRES;
+        clouds.SizeZMetres = renderer::CloudLayerDescription::MAX_SIZE_METRES;
+        camera.Atmosphere.Clouds = clouds;
+        const float64 entryMetres = static_cast<float64>(CLOUD_BASE_METRES - RECEIVER_HEIGHT_METRES) *
+                                    std::sqrt(1 - static_cast<float64>(LOW_SINE * LOW_SINE)) /
+                                    static_cast<float64>(LOW_SINE);
+        REQUIRE(entryMetres > LUDUS_CLOUD_SHADOW_MAP_SIZE * LUDUS_CLOUD_SHADOW_MAP_TEXEL_METRES / 2);
+        const float64 transmittance = ComputeCloudShadowReference(clouds, low.ReceiverWorld, low.SunWorld);
+        REQUIRE(transmittance > 0.2);
+        REQUIRE(transmittance < 0.8);
+        checkShadow(low, draw(), transmittance, EXACT_TOLERANCE);
     }
 
     SECTION("footprint edge")

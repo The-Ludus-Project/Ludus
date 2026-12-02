@@ -63,9 +63,9 @@ if(LUDUS_SLANG_COMPILER)
     # The compiled LUSL skin diffusion and atmosphere recipes bring their slot tables.
     ludus_compile_renderer_shaders(TARGET ludus_graphics_renderer SHADERS
         renderer_atmosphere_transmittance renderer_atmosphere_multiple renderer_atmosphere_sky
-        renderer_atmosphere_display renderer_atmosphere_deferred renderer_atmosphere_sky_visibility
-        renderer_skin_deferred renderer_atmosphere_skin_deferred renderer_skin_blur renderer_skin_composite
-        renderer_sdr_composite)
+        renderer_atmosphere_display renderer_atmosphere_cloud_shadow renderer_atmosphere_deferred
+        renderer_atmosphere_sky_visibility renderer_skin_deferred renderer_atmosphere_skin_deferred renderer_skin_blur
+        renderer_skin_composite renderer_sdr_composite)
     target_compile_definitions(ludus_graphics_renderer PRIVATE LUDUS_RENDERER_ATMOSPHERE_SHADERS=1
         LUDUS_RENDERER_SKIN_SHADERS=1 LUDUS_RENDERER_SDR_COMPOSITE=1)
 else()
@@ -216,7 +216,7 @@ function(ludus_compile_renderer_slang_baselines target)
     ludus_get_renderer_shader_roots(directory includes)
     foreach(recipe IN LISTS ARGN)
         # The four atmosphere recipes share one Slang original.
-        string(REGEX REPLACE "^renderer_atmosphere_(transmittance|multiple|sky|display)$" "renderer_atmosphere"
+        string(REGEX REPLACE "^renderer_atmosphere_(transmittance|multiple|sky|display|cloud_shadow)$" "renderer_atmosphere"
             source "${recipe}")
         # The reduction is the second entry point of the reference kernel's original.
         string(REGEX REPLACE "^renderer_reference_reduce$" "renderer_reference" source "${source}")
@@ -262,6 +262,8 @@ function(ludus_compile_renderer_slang_baselines target)
             set(entries VERTEX DeferredVertexMain FRAGMENT AtmosphereSkyMain)
         elseif(recipe STREQUAL "renderer_atmosphere_display")
             set(entries VERTEX DeferredVertexMain FRAGMENT AtmosphereDisplayMain)
+        elseif(recipe STREQUAL "renderer_atmosphere_cloud_shadow")
+            set(entries VERTEX DeferredVertexMain FRAGMENT AtmosphereCloudShadowMain)
         elseif(recipe MATCHES "^renderer_reference(_optical|_repeat_closest|_repeat_visibility|_permuted)?$")
             set(entries COMPUTE TraceMain)
         elseif(recipe STREQUAL "renderer_reference_reduce")
@@ -688,7 +690,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         renderer_overlay renderer_grid renderer_selection_mask renderer_selection_outline
         renderer_skin_blur renderer_skin_composite renderer_material renderer_flat renderer_output renderer_shadow
         renderer_atmosphere_transmittance renderer_atmosphere_multiple renderer_atmosphere_sky
-        renderer_atmosphere_display renderer_atmosphere_deferred renderer_skin_deferred renderer_atmosphere_skin_deferred)
+        renderer_atmosphere_display renderer_atmosphere_cloud_shadow renderer_atmosphere_deferred renderer_skin_deferred
+        renderer_atmosphere_skin_deferred)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_material)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_clustered)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_clustered_shadow)
@@ -1010,7 +1013,8 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_atmosphere_display)
     ludus_compile_renderer_slang_baselines(ludus_render_graph_dxil_tests renderer_skin_blur renderer_skin_composite
         renderer_atmosphere_transmittance renderer_atmosphere_multiple renderer_atmosphere_sky
-        renderer_atmosphere_display renderer_atmosphere_deferred renderer_skin_deferred renderer_atmosphere_skin_deferred)
+        renderer_atmosphere_display renderer_atmosphere_cloud_shadow renderer_atmosphere_deferred renderer_skin_deferred
+        renderer_atmosphere_skin_deferred)
     set(RG2_TEST_PROFILES "[\"dxil\"]")
     ludus_add_render_graph_pixel_fixtures(ludus_render_graph_dxil_tests)
     ludus_add_default_render_graph_fixtures(ludus_render_graph_dxil_tests)

@@ -84,6 +84,19 @@ Texture2D<float4> atmosphereMultiple LUDUS_SHADER_TEXTURE_REGISTER(3);
     return float4(segment.Radiance, 1);
 }
 
+// The cloud shadow map (LUDUS_CLOUD_SHADOW_MAP_SIZE texels per side) in the transmittance table's texture from row
+// LUDUS_CLOUD_SHADOW_MAP_ROW: each texel's transmittance toward the Sun from the layer's base under it
+// (ComputeCloudShadowMapTexel), drawn every frame the view has a cloud layer.
+[shader("fragment")] float4 AtmosphereCloudShadowMain(in DeferredVarying input) : SV_Target0
+{
+    CloudLayerParameters cloud = UnpackCloudLayer(atmosphereView.CloudLayer);
+    float transmittance =
+        ComputeCloudShadowMapTexel(cloud,
+                                   ToCloudLayerLocal(cloud, atmosphereView.DirectionToSunWorld.xyz),
+                                   uint2(input.PositionClip.xy) - uint2(0, LUDUS_CLOUD_SHADOW_MAP_ROW));
+    return float4(transmittance, transmittance, transmittance, 1);
+}
+
 float3 GetViewDirectionWorld(in float2 positionPixel)
 {
     if (any(atmosphereView.CameraForwardWorld.xyz != 0))

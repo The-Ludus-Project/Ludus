@@ -60,6 +60,16 @@
 #define LUDUS_CLOUD_WEATHER_LOGISTIC_SCALE 0.092
 #define LUDUS_CLOUD_WEATHER_COVERAGE_EDGE 0.15
 #define LUDUS_CLOUD_WEATHER_TOP_ROUNDING 0.1
+// Cloud shadow map (renderer_cloud_layer.slang, ComputeCloudShadowMapTexel): texels per side and metres per texel of
+// the square, camera-centred map of the layer's transmittance toward the Sun from its base, the base tolerance in
+// metres within which a light ray counts as entering through the base, and how far below the base a texel's light
+// ray starts. The map occupies the rows of the transmittance table's texture after the table itself, from
+// LUDUS_CLOUD_SHADOW_MAP_ROW, so every pass that reads the table can read the map without another binding.
+#define LUDUS_CLOUD_SHADOW_MAP_SIZE 512
+#define LUDUS_CLOUD_SHADOW_MAP_ROW LUDUS_ATMOSPHERE_TRANSMITTANCE_HEIGHT
+#define LUDUS_CLOUD_SHADOW_MAP_TEXEL_METRES 100.0
+#define LUDUS_CLOUD_SHADOW_MAP_BASE_TOLERANCE_METRES 1.0
+#define LUDUS_CLOUD_SHADOW_MAP_BELOW_BASE_METRES 0.5
 // Upper bound in metres of any path through an admitted slab, used to clip rays toward the Sun.
 #define LUDUS_CLOUD_LAYER_MAXIMUM_PATH_METRES 1000000.0
 
