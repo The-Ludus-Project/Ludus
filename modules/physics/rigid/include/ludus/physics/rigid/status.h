@@ -39,7 +39,8 @@ enum class Status : uint8
     DegenerateShape,       ///< A shape encloses no usable volume, so it cannot be a mass source.
     PastTick,              ///< A command targets a tick that has already been simulated.
     DuplicateCommand,      ///< A pending command already uses the same tick, producer and sequence key.
-    Faulted,               ///< The world entered the Faulted phase; only diagnostics and destruction remain.
+    Faulted,               ///< The world entered the Faulted phase; only diagnostics, destruction and a checkpoint
+                           ///< restore remain.
 };
 
 /// @brief Convert a PhysicsCollision status to the PhysicsRigid value of the same meaning.

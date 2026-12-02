@@ -8,6 +8,7 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/physics/collision/collision_checkpoint.h>
 #include <ludus/physics/collision/collision_world.h>
 #include <ludus/physics/collision/convex_shape.h>
 #include <ludus/physics/collision/debug_overlay.h>
@@ -550,4 +551,58 @@ TEST_CASE("Convex colliders, overlap and contact queries and Any/All modes alloc
     isTrackingAllocations = false;
     CHECK(isEverySuccess == true);
     CHECK(gCounters.Allocations == 0);
+}
+
+TEST_CASE("Checkpoint reservation fails every allocation; capture and restore allocate nothing",
+          "[collision][alloc][checkpoint]")
+{
+    constexpr uint32 CAPACITY = 8;
+    GeometryStore store;
+    REQUIRE(store.TryInitialize({ .MaxShapes = CAPACITY }) == Status::Success);
+    ShapeHandle cube;
+    REQUIRE(store.TryAddPrimitive(MakeBoxShape({0.5, 0.5, 0.5}), cube) == Status::Success);
+    CollisionWorld world;
+    REQUIRE(world.TryInitialize(store, { .MaxColliders = CAPACITY }) == Status::Success);
+    CollisionWorldCheckpoint checkpoint;
+    ludus::foundation::int64 failedAllocation = 0;
+    for (;; ++failedAllocation)
+    {
+        gFailAfter = failedAllocation;
+        const Status status = checkpoint.TryReserve(world);
+        gFailAfter = -1;
+        if (status == Status::Success)
+        {
+            break;
+        }
+        REQUIRE(status == Status::AllocationFailure);
+        REQUIRE(checkpoint.TryCapture(world) == Status::InvalidPhase);
+    }
+    // Slots, free slots, hierarchy nodes and free nodes.
+    CHECK(failedAllocation == 4);
+    ColliderHandle first;
+    REQUIRE(world.TryCreateCollider({ .Shape = cube }, first) == Status::Success);
+    gCounters = {};
+    isTrackingAllocations = true;
+    bool isEverySuccess = checkpoint.TryCapture(world) == Status::Success;
+    for (uint32 index = 1; index < CAPACITY; ++index)
+    {
+        ColliderHandle collider;
+        isEverySuccess = isEverySuccess == true && world.TryCreateCollider(
+                                                       {
+                                                           .Shape = cube,
+                                                           .Pose =
+                                                           {
+                                                               .PositionWorld = {2.0 * index, 0.0, 0.0},
+                                                           },
+                                                       },
+                                                       collider) == Status::Success;
+    }
+    isEverySuccess = isEverySuccess == true && world.TryDestroyCollider(first) == Status::Success;
+    isEverySuccess = isEverySuccess == true && checkpoint.TryRestore(world) == Status::Success;
+    isEverySuccess = isEverySuccess == true && checkpoint.TryCapture(world) == Status::Success;
+    isTrackingAllocations = false;
+    CHECK(isEverySuccess == true);
+    CHECK(world.GetColliderCount() == 1);
+    CHECK(gCounters.Allocations == 0);
+    CHECK(gCounters.Frees == 0);
 }
