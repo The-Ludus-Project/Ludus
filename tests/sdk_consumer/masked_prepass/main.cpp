@@ -2,6 +2,7 @@
 #if defined(LUDUS_SDK_EXPOSURE_CAPTURE)
 #    include "ExposureHigh.h"
 #    include "ExposureLow.h"
+#    include <ludus/content/json.h>
 #endif
 #include "masked_Default.h"
 #include "masked_ZPrepass.h"
@@ -45,6 +46,7 @@ struct ExposureRequest final
     std::string_view Directory;
     bool IsHigh = false;
     bool IsShifted = false;
+    bool ShouldReadPatchEmission = false;
     bool ShouldRepeatTexture = false;
     bool ShouldChangeTexture = false;
 };
@@ -230,6 +232,22 @@ bool RunPair(rhi::DeviceHandle device, rhi::SurfaceHandle surface, const Exposur
     camera.Depth = renderer::DepthConvention::ReverseZ;
     camera.OrthographicCamera = true;
 #if defined(LUDUS_SDK_EXPOSURE_CAPTURE)
+    if (exposureOrNull != nullptr && exposureOrNull->ShouldReadPatchEmission == true)
+    {
+        constexpr usize MAX_WORLD_FIXTURE_BYTES = 4096;
+        ludus::content::Bytes bytes;
+        ludus::content::Diagnostic diagnostic;
+        ludus::content::JsonDocument document;
+        float64 emission = 0;
+        if (ludus::content::ReadFile(exposureOrNull->Directory, "world.json", MAX_WORLD_FIXTURE_BYTES, bytes) !=
+                ludus::content::Status::Ok ||
+            document.Read(bytes.String(), diagnostic) != ludus::content::Status::Ok ||
+            document.Root().Get("emission").At(1).At(1).Number(emission) == false || emission < 0 || emission > 1)
+        {
+            return Fail("Restore world.json with the patch's green emission in [0, 1] and repeat the capture.");
+        }
+        materials[1].Emission.Y = static_cast<float32>(emission);
+    }
     constexpr usize TRANSLATION_COLUMN = 3;
     constexpr float32 SHIFTED_CAMERA_CLIP_OFFSET = 0.125F;
     if (exposureOrNull != nullptr && exposureOrNull->IsShifted == true)
@@ -357,7 +375,8 @@ int main(int argumentCount, char** arguments)
         if ((argumentCount != CAPTURE_ARGUMENT_COUNT && argumentCount != UPDATE_ARGUMENT_COUNT) ||
             std::string_view(arguments[1]) != "--capture-exposure")
         {
-            static_cast<void>(Fail("Use --capture-exposure DIRECTORY low|high center|shifted [updated|unchanged]"));
+            static_cast<void>(
+                Fail("Use --capture-exposure DIRECTORY low|high center|shifted [updated|unchanged|saved-world]"));
             return 1;
         }
         constexpr usize EXPOSURE_ARGUMENT_INDEX = 3;
@@ -375,11 +394,12 @@ int main(int argumentCount, char** arguments)
         {
             constexpr usize RESOURCE_ARGUMENT_INDEX = 5;
             const std::string_view updateText(arguments[RESOURCE_ARGUMENT_INDEX]);
-            if (updateText != "updated" && updateText != "unchanged")
+            if (updateText != "updated" && updateText != "unchanged" && updateText != "saved-world")
             {
                 return 1;
             }
-            exposure.ShouldRepeatTexture = true;
+            exposure.ShouldReadPatchEmission = updateText == "saved-world";
+            exposure.ShouldRepeatTexture = exposure.ShouldReadPatchEmission == false;
             exposure.ShouldChangeTexture = updateText == "updated";
         }
         exposureOrNull = &exposure;
