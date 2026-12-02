@@ -22,6 +22,7 @@
 #include "internal/preview_viewport.h"
 #include "internal/reference_capture_window.h"
 #include "internal/render_graph_defaults.h"
+#include "internal/render_graph_diagnostics.h"
 #include "internal/render_graph_library_capture.h"
 #include "internal/render_graph_navigation.h"
 #include "internal/render_graph_preview.h"
@@ -115,6 +116,7 @@
 #include <QMouseEvent>
 #include <QObject>
 #include <QPlainTextEdit>
+#include <QProcess>
 #include <QPushButton>
 #include <QQuickWindow>
 #include <QSaveFile>
@@ -2408,6 +2410,193 @@ QString CopyShaderHelperFixture(const QTemporaryDir& project)
     return helper;
 }
 } // namespace
+
+#if defined(Q_OS_LINUX)
+TEST_CASE("Vulkan sampled resource diagnostics locate the binding and preserve the drawable graph",
+          "[editor][render-graph][sampled-resource-limit]")
+{
+    const QString compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
+    const QString validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
+    const QString python = QString::fromUtf8(LUDUS_TEST_PYTHON);
+    if (QFileInfo(compiler).isExecutable() == false || QFileInfo(validator).isExecutable() == false ||
+        QFileInfo(python).isExecutable() == false)
+    {
+        SKIP("Pinned SPIR-V shader tools are required.");
+    }
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("No Vulkan adapter on this host.");
+    }
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString variants = project.filePath(QStringLiteral("graphs"));
+    constexpr int32 BUILD_TIMEOUT_MILLISECONDS = 60000;
+    QProcess prepare;
+    prepare.start(python,
+                  {QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/sdk_consumer/verify_sampled_resource_limit.py"),
+                   QStringLiteral("--prepare"),
+                   variants});
+    REQUIRE(prepare.waitForFinished(BUILD_TIMEOUT_MILLISECONDS) == true);
+    INFO(prepare.readAllStandardError().toStdString());
+    REQUIRE(prepare.exitCode() == 0);
+    const QString root = QStringLiteral("main.lurender.json");
+    const QString shader = QStringLiteral("main_shaders/named_sampled_colors.slang");
+    const QString configuration = QStringLiteral("NamedColorInputs");
+    const auto read = [](const QString& path) {
+        QFile file(path);
+        REQUIRE(file.open(QIODevice::ReadOnly) == true);
+        return file.readAll();
+    };
+
+    RendererWorkspace workspace({python, {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(variants).filePath(QStringLiteral("at/") + root)) == true);
+    workspace.SetLivePreview(false);
+    workspace.SetConfiguration(configuration);
+    RenderGraphBuildSettings settings = workspace.GetBuildSettings();
+    settings.ShouldOverrideTools = true;
+    settings.Tools.Helper = CopyShaderHelperFixture(project);
+    settings.Tools.Compiler = compiler;
+    settings.Tools.Validator = validator;
+    workspace.SetBuildSettings(settings);
+    RenderGraphPreview* previewOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(previewOrNull != nullptr);
+    REQUIRE(previewOrNull->Attach(device.Device, device.Surface) == true);
+    previewOrNull->SetReferenceSize({WIDTH, HEIGHT});
+    RenderGraphExtraction extraction = MakeExtraction({1, 1, 1, 1}, 1);
+    extraction.View.OrthographicCamera = true;
+    previewOrNull->SetExtraction(extraction);
+    rhi::DeviceInfo deviceInfo;
+    REQUIRE(rhi::GetDeviceInfo(device.Device, deviceInfo) == rhi::DeviceStatus::Ready);
+    REQUIRE(deviceInfo.Startup.SelectedBackend == rhi::Backend::Vulkan);
+    INFO(deviceInfo.Adapter.Name.GetData());
+    CAPTURE(deviceInfo.Profile.Binding.MaxSampledTexturesPerStage);
+    QSignalSpy finished(&workspace, &RendererWorkspace::JobFinished);
+    const auto build = [&]() {
+        finished.clear();
+        REQUIRE(workspace.BuildAndPreview() == true);
+        REQUIRE((finished.count() != 0 || finished.wait(BUILD_TIMEOUT_MILLISECONDS) == true));
+        INFO(workspace.GetLastResult().Message.toStdString());
+    };
+    const auto edit = [&](const QString& variant) {
+        const QDir source(QDir(variants).filePath(variant));
+        for (const QString& file : {root, shader})
+        {
+            const QByteArray bytes = read(source.filePath(file));
+            if (bytes != workspace.GetDocument().GetDraft(file))
+            {
+                REQUIRE(workspace.GetDocument().SetText(file, bytes) == RenderGraphDocumentStatus::Ok);
+            }
+        }
+    };
+    const auto requireFrameAfter = [&](uint64 previous) {
+        static_cast<void>(TickUntil(*previewOrNull, [&]() {
+            const renderer::RenderGraphCandidateState candidate = previewOrNull->GetReport().Candidate;
+            return previewOrNull->GetPresentedGeneration() > previous ||
+                   candidate == renderer::RenderGraphCandidateState::Failed ||
+                   candidate == renderer::RenderGraphCandidateState::RestartRequired ||
+                   previewOrNull->GetLoadProblem().isEmpty() == false;
+        }));
+        INFO(previewOrNull->GetDisplayStatus().toStdString());
+        REQUIRE(previewOrNull->GetPresentedGeneration() > previous);
+    };
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    requireFrameAfter(0);
+    const uint64 generation = previewOrNull->GetPresentedGeneration();
+    const QImage image = previewOrNull->GetImage();
+    REQUIRE(image.size() == QSize(WIDTH, HEIGHT));
+    constexpr int32 FULL_CHANNEL = 255;
+    CHECK(image.pixelColor(0, 0) == QColor(0, FULL_CHANNEL, FULL_CHANNEL));
+    CHECK(image.pixelColor(WIDTH - 1, HEIGHT - 1) == QColor(0, 0, 0));
+    const QJsonObject report = workspace.GetLastResult().Payload.value(QStringLiteral("build")).toObject();
+    const QJsonArray admitted = report.value(QStringLiteral("sampled_resources")).toArray();
+    REQUIRE(admitted.size() == 1);
+    const QJsonObject stage = admitted.first().toObject();
+    const int32 allowed = stage.value(QStringLiteral("allowed")).toInt();
+    REQUIRE(allowed > 0);
+    CHECK(deviceInfo.Profile.Binding.MaxSampledTexturesPerStage > static_cast<uint32>(allowed));
+    const QString reflectionPath =
+        QDir(report.value(QStringLiteral("package")).toString())
+            .filePath(
+                QStringLiteral("programs/%1/reflection.json").arg(stage.value(QStringLiteral("artifact")).toString()));
+    const QJsonArray entryPoints =
+        QJsonDocument::fromJson(read(reflectionPath)).object().value(QStringLiteral("entryPoints")).toArray();
+    REQUIRE(entryPoints.size() == 1);
+    const QJsonArray reflected = entryPoints.first().toObject().value(QStringLiteral("bindings")).toArray();
+    const QJsonArray bindings = stage.value(QStringLiteral("bindings")).toArray();
+    REQUIRE(bindings.size() == allowed);
+    for (const QJsonValueConstRef value : bindings)
+    {
+        const QJsonObject binding = value.toObject();
+        bool isLive = false;
+        for (const QJsonValueConstRef reflectedValue : reflected)
+        {
+            const QJsonObject entry = reflectedValue.toObject();
+            const QJsonObject slot = entry.value(QStringLiteral("binding")).toObject();
+            isLive =
+                isLive == true || (entry.value(QStringLiteral("name")) == binding.value(QStringLiteral("name")) &&
+                                   slot.value(QStringLiteral("index")) == binding.value(QStringLiteral("binding")) &&
+                                   slot.value(QStringLiteral("used")).toInt() == 1);
+        }
+        CHECK(isLive == true);
+    }
+    const auto publishedHash = [&]() {
+        return QCryptographicHash::hash(read(workspace.GetRuntimePackagePath()), QCryptographicHash::Sha256).toHex();
+    };
+    const QByteArray published = publishedHash();
+    const QByteArray atGraph = workspace.GetDocument().GetDraft(root);
+    const QByteArray atShader = workspace.GetDocument().GetDraft(shader);
+
+    edit(QStringLiteral("over"));
+    build();
+    REQUIRE(workspace.GetLastResult().Code == QStringLiteral("RenderGraphBuildSampledResourceLimit"));
+    const QJsonObject diagnostic = workspace.GetLastResult().GetDiagnostic(0);
+    const QJsonObject rejected = diagnostic.value(QStringLiteral("sampled_resources")).toObject();
+    CHECK(rejected.value(QStringLiteral("actual")).toInt() == allowed + 1);
+    CHECK(rejected.value(QStringLiteral("allowed")).toInt() == allowed);
+    const QJsonArray rejectedBindings = rejected.value(QStringLiteral("bindings")).toArray();
+    REQUIRE(rejectedBindings.size() == allowed + 1);
+    for (qsizetype binding = 0; binding < bindings.size(); ++binding)
+    {
+        CHECK(rejectedBindings.at(binding) == bindings.at(binding));
+    }
+    CHECK(diagnostic.value(QStringLiteral("repair")).toString().contains(QStringLiteral("unused graph input")));
+    const QList<ErrorListEntry> rows = MakeRenderGraphErrorEntries(workspace.GetLastResult());
+    REQUIRE(rows.size() == allowed + 2);
+    CHECK(rows.last().Description.contains(QStringLiteral("shade.diffraction")));
+    CHECK(rows.last().Description.contains(QStringLiteral("black fallback")));
+    REQUIRE(workspace.ActivateDiagnostic(rows.last().SourceIndex) == true);
+    CHECK(workspace.GetSelection() == root + QStringLiteral("#") + configuration + QStringLiteral("/shade"));
+    CHECK(workspace.GetCanvas().GetDiagnostics().GetErrorCount() == 1);
+    CHECK(publishedHash() == published);
+    CHECK(previewOrNull->GetPresentedGeneration() == generation);
+    CHECK(previewOrNull->GetImage() == image);
+
+    REQUIRE(workspace.GetDocument().SetText(root, atGraph) == RenderGraphDocumentStatus::Ok);
+    REQUIRE(workspace.GetDocument().SetText(shader, atShader) == RenderGraphDocumentStatus::Ok);
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    CHECK(workspace.GetCanvas().GetDiagnostics().GetErrorCount() == 0);
+    CHECK(publishedHash() == published);
+    requireFrameAfter(generation);
+    const uint64 repairedGeneration = previewOrNull->GetPresentedGeneration();
+    CHECK(previewOrNull->GetImage() == image);
+    edit(QStringLiteral("repeat"));
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    const QJsonArray repeated = workspace.GetLastResult()
+                                    .Payload.value(QStringLiteral("build"))
+                                    .toObject()
+                                    .value(QStringLiteral("sampled_resources"))
+                                    .toArray();
+    REQUIRE(repeated.size() == 1);
+    CHECK(repeated.first().toObject().value(QStringLiteral("bindings")).toArray() == bindings);
+    requireFrameAfter(repairedGeneration);
+    CHECK(previewOrNull->GetImage() == image);
+}
+#endif
 
 TEST_CASE("Cold project shader timeout keeps the default rendering the current World",
           "[editor][render-graph][world-graph][fallback]")
