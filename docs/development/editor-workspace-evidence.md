@@ -30,11 +30,13 @@ missing or newly occupied destination, and a failed write.
 
 The World model fixture passed 32 assertions for two opposing parent changes,
 a disjoint rename, Undo and Redo, and reloading the external hierarchy before
-reapplying a compatible rename. Five saved launch cases used the native World
-Demo headless path with its windowed entry disabled in the local harness. A
+reapplying a compatible rename. Five saved launch cases ran the native World
+Demo executable in headless mode. A
 working-directory edit and a level-argument edit each launched a valid World
 alone. Combining them selected a missing file. Saving the compatible pair
-reproduced the expected 12-tick replay hash.
+reproduced the expected 12-tick replay hash. A focused Qt Editor run passed 42 cases
+and 975 assertions, including switching and closing, scoped Save and Undo, and
+a fresh reload after the author cancelled the first conflict inspection.
 
 ## Starting revision
 

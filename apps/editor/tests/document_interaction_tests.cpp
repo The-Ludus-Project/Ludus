@@ -653,6 +653,9 @@ TEST_CASE("Project Settings compares dependent working directory and level argum
     REQUIRE(controller.Store().Save(path, baseline, controller.Store().Load(path).Digest).Ok() == true);
     controller.OpenProject(path);
     ShowReady(window, controller);
+    QWidget* settingsOrNull = window.findChild<QWidget*>(QStringLiteral("projectSettingsScroll"));
+    REQUIRE(settingsOrNull != nullptr);
+    REQUIRE(window.GetDocumentWell().OpenDocument(settingsOrNull) == true);
     ProjectDescriptor draft = baseline;
     draft.RunCwd = QStringLiteral("B");
     controller.EditDraft(draft);
@@ -663,7 +666,12 @@ TEST_CASE("Project Settings compares dependent working directory and level argum
     QAction* save = Action(window, "document.save");
     for (const bool shouldReload : {false, true})
     {
-        QTimer::singleShot(0, &window, [shouldReload]() {
+        REQUIRE(window.GetDocumentWell().GetActiveDocumentOrNull() == settingsOrNull);
+        REQUIRE(save->isEnabled() == true);
+        bool hasOpenedInspection = false;
+        QObject inspectionTimerContext;
+        QTimer::singleShot(0, &inspectionTimerContext, [shouldReload, &hasOpenedInspection]() {
+            hasOpenedInspection = true;
             QDialog* inspection = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             REQUIRE(inspection != nullptr);
             QListWidget* fields = inspection->findChild<QListWidget*>(QStringLiteral("projectSaveChangedFields"));
@@ -690,6 +698,7 @@ TEST_CASE("Project Settings compares dependent working directory and level argum
             }
         });
         save->trigger();
+        REQUIRE(hasOpenedInspection == true);
         CHECK(controller.Store().Load(path).Bytes == external);
         if (shouldReload == false)
         {

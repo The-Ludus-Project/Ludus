@@ -8939,7 +8939,7 @@ TEST_CASE("World conflict identifies two independently valid parent edits that f
     baseline.AcknowledgeSave();
     const QString first = QStringLiteral("c0000000-0000-4000-8000-000000000000");
     const QString second = QStringLiteral("c0000000-0000-4000-8000-000000000001");
-    const auto reparent = [&error](WorldDocument& inoutDocument, const QString& child, const QString& parent) {
+    const auto reparent = [&error](const QString& child, WorldDocument& inoutDocument, const QString& parent) {
         const QJsonObject entity = inoutDocument.Entity(child);
         QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
         placement.insert(QStringLiteral("parent"), parent);
@@ -8951,10 +8951,10 @@ TEST_CASE("World conflict identifies two independently valid parent edits that f
     };
     WorldDocument draft = baseline;
     WorldDocument disk = baseline;
-    REQUIRE(reparent(draft, first, second) == true);
+    REQUIRE(reparent(first, draft, second) == true);
     SECTION("Disk reparents the other sibling")
     {
-        REQUIRE(reparent(disk, second, first) == true);
+        REQUIRE(reparent(second, disk, first) == true);
         const QJsonObject before = draft.Draft();
         const QByteArray external = disk.Encode();
         const QString summary = DescribeWorldParentConflict(draft, external);
