@@ -995,8 +995,17 @@ TEST_CASE("Relayed wave connections match the CPU oracle on GPU",
     const math::Vector3d glassWorld{math::Sin(turn), 0, math::Cos(turn)};
     const math::Vector3d entryWorld{0, 0, 0.4};
     const math::Vector3d exitWorld = entryWorld + glassWorld * (PLATE_THICKNESS_WORLD / refractedCosine);
-    const auto addRectangle = [&](math::Vector3d nearWorld, math::Vector3d normalWorld, math::Vector3d tangentWorld) {
-        const math::Vector3d farWorld = nearWorld + normalWorld * FAR_WORLD;
+    // A rectangle from nearWorld along normalWorld (Normal) and both ways along tangentWorld (Tangent).
+    struct PlateRectangle final
+    {
+        math::Vector3d NearWorld{};
+        math::Vector3d NormalWorld{};
+        math::Vector3d TangentWorld{};
+    };
+    const auto addRectangle = [&](const PlateRectangle& rectangle) {
+        const math::Vector3d nearWorld = rectangle.NearWorld;
+        const math::Vector3d tangentWorld = rectangle.TangentWorld;
+        const math::Vector3d farWorld = nearWorld + rectangle.NormalWorld * FAR_WORLD;
         AddParityTriangle(scene,
                           nearWorld - tangentWorld * FAR_WORLD,
                           farWorld - tangentWorld * FAR_WORLD,
@@ -1012,7 +1021,12 @@ TEST_CASE("Relayed wave connections match the CPU oracle on GPU",
         // shifted stationary point both apply.
         const math::Vector3d normalWorld{math::Cos(math::kPi / 6), math::Sin(math::kPi / 6), 0};
         const math::Vector3d tangentWorld{-normalWorld.Y, normalWorld.X, 0};
-        addRectangle(exitWorld + math::Vector3d{0, 0, 0.2}, normalWorld, tangentWorld);
+        addRectangle(
+        {
+            .NearWorld = exitWorld + math::Vector3d{0, 0, 0.2},
+            .NormalWorld = normalWorld,
+            .TangentWorld = tangentWorld,
+        });
         REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
         sweep.VerticesWorld = {{{0, 0, 0}, entryWorld, exitWorld, exitWorld + math::Vector3d{0, 0, 0.8}}};
         sweep.RefractiveIndices = {{1, PLATE_INDEX, 1}};
@@ -1028,9 +1042,12 @@ TEST_CASE("Relayed wave connections match the CPU oracle on GPU",
     {
         // Halfway through the glass, across the plane of incidence: the leg's frame is magnified by m there.
         const math::Vector3d normalWorld{glassWorld.Z, 0, -glassWorld.X};
-        addRectangle(entryWorld + glassWorld * (0.5 * PLATE_THICKNESS_WORLD / refractedCosine),
-                     normalWorld,
-                     math::Vector3d{0, 1, 0});
+        addRectangle(
+        {
+            .NearWorld = entryWorld + glassWorld * (0.5 * PLATE_THICKNESS_WORLD / refractedCosine),
+            .NormalWorld = normalWorld,
+            .TangentWorld = {0, 1, 0},
+        });
         REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
         sweep.VerticesWorld = {{{0, 0, 0}, entryWorld, exitWorld, exitWorld + math::Vector3d{0, 0, 0.8}}};
         sweep.RefractiveIndices = {{1, PLATE_INDEX, 1}};

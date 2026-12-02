@@ -100,12 +100,26 @@ Symmetric MakeIsotropic(float64 value)
 {
     return {value, 0, value};
 }
-/// The reduced distance l / n of a glass path l in a plate whose plane of incidence has transverse unit direction
-/// (tangentX, tangentY): l / (n m^2) tangentially, l / n sagittally.
-Symmetric MakePlateDistance(float64 glassPathWorld, float64 magnification, float64 tangentX, float64 tangentY)
+/// A transverse unit direction (X, Y) in the first leg's coordinates.
+struct PlaneTangent final
 {
-    const float64 sagittal = glassPathWorld / GLASS_INDEX;
-    const float64 tangential = sagittal / (magnification * magnification);
+    float64 X = 1;
+    float64 Y = 0;
+};
+/// One plate's glass path and its anamorphic magnification m = cos(theta_t) / cos(theta_i).
+struct PlateGlass final
+{
+    float64 PathWorld = 0;
+    float64 Magnification = 1;
+};
+/// The reduced distance l / n of a glass path l in a plate whose plane of incidence has transverse unit direction
+/// `tangent`: l / (n m^2) tangentially, l / n sagittally.
+Symmetric MakePlateDistance(PlateGlass glass, PlaneTangent tangent)
+{
+    const float64 tangentX = tangent.X;
+    const float64 tangentY = tangent.Y;
+    const float64 sagittal = glass.PathWorld / GLASS_INDEX;
+    const float64 tangential = sagittal / (glass.Magnification * glass.Magnification);
     return {sagittal + (tangential - sagittal) * tangentX * tangentX,
             (tangential - sagittal) * tangentX * tangentY,
             sagittal + (tangential - sagittal) * tangentY * tangentY};
@@ -123,10 +137,17 @@ struct EdgeDepths final
     Symmetric Source{};
     Symmetric Receiver{};
 };
-/// U / U0 of the Gaussian beam behind the half plane nu . x >= edge (beta at the edge, see the file comment).
-WaveField
-EvaluateGaussianHalfPlane(const EdgeDepths& depths, float64 normalAngle, float64 edgeWorld, float64 wavelength)
+/// A knife edge's line: the half plane nu . x >= EdgeWorld, with nu at NormalAngle in the leg's transverse basis.
+struct KnifeEdgeLine final
 {
+    float64 NormalAngle = 0;
+    float64 EdgeWorld = 0;
+};
+/// U / U0 of the Gaussian beam behind the half plane (beta at the edge, see the file comment).
+WaveField EvaluateGaussianHalfPlane(const EdgeDepths& depths, KnifeEdgeLine line, float64 wavelength)
+{
+    const float64 normalAngle = line.NormalAngle;
+    const float64 edgeWorld = line.EdgeWorld;
     const float64 wavenumber = 2 * math::kPi / wavelength;
     const Symmetric waist = Add(depths.Source, depths.Receiver);
     // (C + i Bs)^-1 by its adjugate.
@@ -238,7 +259,16 @@ PlateChain MakePlateChain()
 /// The x-z plate's reduced distance from the source to the end of the glass, in the first leg's coordinates.
 Symmetric MeasurePlateDistance(const PlateCrossing& plate)
 {
-    return Add(MakeIsotropic(SOURCE_GAP_WORLD), MakePlateDistance(plate.GlassPathWorld, plate.Magnification, 1, 0));
+    return Add(MakeIsotropic(SOURCE_GAP_WORLD),
+               MakePlateDistance(
+                   {
+                       .PathWorld = plate.GlassPathWorld,
+                       .Magnification = plate.Magnification,
+                   },
+                   {
+                       .X = 1,
+                       .Y = 0,
+                   }));
 }
 
 void AddTriangle(internal::ReferenceSceneData& inoutScene,
@@ -259,30 +289,6 @@ void AddTriangle(internal::ReferenceSceneData& inoutScene,
     triangle.Area = 1;
     triangle.GeometricNormal = {0, 0, 1};
     REQUIRE(inoutScene.Triangles.TryAdd(triangle) == true);
-}
-/// A half plane across a leg at axis point centreWorld, in the leg's transverse basis (axisXWorld, axisYWorld): it
-/// covers nu . x >= edgeWorld for the unit normal nu at normalAngle.
-internal::ReferenceSceneData MakeKnifeEdge(math::Vector3d centreWorld,
-                                           math::Vector3d axisXWorld,
-                                           math::Vector3d axisYWorld,
-                                           float64 normalAngle,
-                                           float64 edgeWorld)
-{
-    const math::Vector3d normalWorld = axisXWorld * math::Cos(normalAngle) + axisYWorld * math::Sin(normalAngle);
-    const math::Vector3d tangentWorld = axisYWorld * math::Cos(normalAngle) - axisXWorld * math::Sin(normalAngle);
-    const math::Vector3d nearWorld = centreWorld + normalWorld * edgeWorld;
-    const math::Vector3d farWorld = centreWorld + normalWorld * FAR_WORLD;
-    internal::ReferenceSceneData scene;
-    AddTriangle(scene,
-                nearWorld - tangentWorld * FAR_WORLD,
-                farWorld - tangentWorld * FAR_WORLD,
-                farWorld + tangentWorld * FAR_WORLD);
-    AddTriangle(scene,
-                nearWorld - tangentWorld * FAR_WORLD,
-                farWorld + tangentWorld * FAR_WORLD,
-                nearWorld + tangentWorld * FAR_WORLD);
-    REQUIRE(internal::BuildReferenceBvh(scene) == rhi::RasterStatus::Ready);
-    return scene;
 }
 enum class Operator : uint8
 {
@@ -326,6 +332,28 @@ struct KnifeEdgeSweep final
     /// The stigmatic mode's references: the scalar reduced distances, which ignore the anamorphic magnification.
     EdgeDepths Stigmatic{};
 };
+/// The half plane of `sweep` across its leg at its axis point, in its transverse basis: it covers nu . x >= edgeWorld
+/// for the unit normal nu at sweep.NormalAngle.
+internal::ReferenceSceneData MakeKnifeEdge(const KnifeEdgeSweep& sweep, float64 edgeWorld)
+{
+    const math::Vector3d normalWorld =
+        sweep.AxisXWorld * math::Cos(sweep.NormalAngle) + sweep.AxisYWorld * math::Sin(sweep.NormalAngle);
+    const math::Vector3d tangentWorld =
+        sweep.AxisYWorld * math::Cos(sweep.NormalAngle) - sweep.AxisXWorld * math::Sin(sweep.NormalAngle);
+    const math::Vector3d nearWorld = sweep.CentreWorld + normalWorld * edgeWorld;
+    const math::Vector3d farWorld = sweep.CentreWorld + normalWorld * FAR_WORLD;
+    internal::ReferenceSceneData scene;
+    AddTriangle(scene,
+                nearWorld - tangentWorld * FAR_WORLD,
+                farWorld - tangentWorld * FAR_WORLD,
+                farWorld + tangentWorld * FAR_WORLD);
+    AddTriangle(scene,
+                nearWorld - tangentWorld * FAR_WORLD,
+                farWorld + tangentWorld * FAR_WORLD,
+                nearWorld + tangentWorld * FAR_WORLD);
+    REQUIRE(internal::BuildReferenceBvh(scene) == rhi::RasterStatus::Ready);
+    return scene;
+}
 /// Sweep the edge across the beam and compare each operator with its astigmatic reference. Astigmatism must change the
 /// UTD power by MEASURABLE_POWER_DIFFERENCE and the Gaussian field by more than twice the Fraunhofer tolerance for
 /// some edge; where it changes the Gaussian field by more than LATTICE_RESOLVED_CHANGE, the lattice must be closer to
@@ -344,8 +372,7 @@ void CheckKnifeEdgeSweep(const internal::WaveConnectionChain& chain, const Knife
         // The half plane covers Fresnel numbers below v = -edge * scale.
         const float64 edgeWorld = -fresnelNumber / fresnelScale;
         CAPTURE(sweep.NormalAngle, edgeWorld);
-        const internal::ReferenceSceneData scene =
-            MakeKnifeEdge(sweep.CentreWorld, sweep.AxisXWorld, sweep.AxisYWorld, sweep.NormalAngle, edgeWorld);
+        const internal::ReferenceSceneData scene = MakeKnifeEdge(sweep, edgeWorld);
         // UTD: a point source's Fresnel knife edge at the astigmatic distance parameter.
         const float64 utd = MeasurePower(EvaluateChain(scene, chain, Operator::UtdEdgeDiffraction));
         const float64 utdExpected = MeasurePower(wave_test::EvaluateFresnelEdge(fresnelNumber));
@@ -360,9 +387,13 @@ void CheckKnifeEdgeSweep(const internal::WaveConnectionChain& chain, const Knife
         // Fraunhofer: the Gaussian beam's area integral.
         const WaveField fraunhofer = EvaluateChain(scene, chain, Operator::FraunhoferEdgeDiffraction);
         const WaveField fraunhoferExpected =
-            EvaluateGaussianHalfPlane(sweep.Astigmatic, sweep.NormalAngle, edgeWorld, EDGE_WAVELENGTH_WORLD);
+            EvaluateGaussianHalfPlane(sweep.Astigmatic,
+                                      { .NormalAngle = sweep.NormalAngle, .EdgeWorld = edgeWorld },
+                                      EDGE_WAVELENGTH_WORLD);
         const WaveField fraunhoferStigmatic =
-            EvaluateGaussianHalfPlane(sweep.Stigmatic, sweep.NormalAngle, edgeWorld, EDGE_WAVELENGTH_WORLD);
+            EvaluateGaussianHalfPlane(sweep.Stigmatic,
+                                      { .NormalAngle = sweep.NormalAngle, .EdgeWorld = edgeWorld },
+                                      EDGE_WAVELENGTH_WORLD);
         CAPTURE(fraunhofer.Real, fraunhofer.Imaginary, fraunhoferExpected.Real, fraunhoferExpected.Imaginary);
         CHECK(math::Abs(fraunhofer.Real - fraunhoferExpected.Real) < FRAUNHOFER_FIELD_TOLERANCE);
         CHECK(math::Abs(fraunhofer.Imaginary - fraunhoferExpected.Imaginary) < FRAUNHOFER_FIELD_TOLERANCE);
@@ -371,9 +402,13 @@ void CheckKnifeEdgeSweep(const internal::WaveConnectionChain& chain, const Knife
         // The lattice: the same Gaussian integral at its own wavelength, within its discretization.
         const WaveField lattice = EvaluateChain(scene, chain, Operator::AngularSpectrum);
         const WaveField latticeExpected =
-            EvaluateGaussianHalfPlane(sweep.Astigmatic, sweep.NormalAngle, edgeWorld, LATTICE_WAVELENGTH_WORLD);
+            EvaluateGaussianHalfPlane(sweep.Astigmatic,
+                                      { .NormalAngle = sweep.NormalAngle, .EdgeWorld = edgeWorld },
+                                      LATTICE_WAVELENGTH_WORLD);
         const WaveField latticeStigmatic =
-            EvaluateGaussianHalfPlane(sweep.Stigmatic, sweep.NormalAngle, edgeWorld, LATTICE_WAVELENGTH_WORLD);
+            EvaluateGaussianHalfPlane(sweep.Stigmatic,
+                                      { .NormalAngle = sweep.NormalAngle, .EdgeWorld = edgeWorld },
+                                      LATTICE_WAVELENGTH_WORLD);
         CAPTURE(lattice.Real, lattice.Imaginary, latticeExpected.Real, latticeExpected.Imaginary);
         CHECK(math::Abs(lattice.Real - latticeExpected.Real) < LATTICE_FIELD_TOLERANCE);
         CHECK(math::Abs(lattice.Imaginary - latticeExpected.Imaginary) < LATTICE_FIELD_TOLERANCE);
@@ -633,8 +668,10 @@ TEST_CASE("Two plates whose planes of incidence differ shear the footprint", "[r
     AppendLeg(chain, second.ExitWorld, receiverWorld, 1);
     const Symmetric throughGlass =
         Add(Add(MakeIsotropic(SOURCE_GAP_WORLD + PLATE_GAP_WORLD),
-                MakePlateDistance(first.GlassPathWorld, first.Magnification, 1, 0)),
-            MakePlateDistance(second.GlassPathWorld, second.Magnification, diagonal, diagonal));
+                MakePlateDistance({ .PathWorld = first.GlassPathWorld, .Magnification = first.Magnification },
+                                  { .X = 1, .Y = 0 })),
+            MakePlateDistance({ .PathWorld = second.GlassPathWorld, .Magnification = second.Magnification },
+                              { .X = diagonal, .Y = diagonal }));
     internal::WaveConnectionFrames frames;
     REQUIRE(internal::TryMakeWaveConnectionFrames(chain, frames) == true);
     const internal::WaveAstigmatism total = internal::MeasureWaveAstigmatism(chain, frames);
@@ -720,7 +757,9 @@ TEST_CASE("An astigmatic Fraunhofer edge matches the matrix Gaussian-beam integr
         WaveField field{};
         REQUIRE(internal::EvaluateFraunhoferEdgeField(edge, beam, isAxisBlocked, field) == rhi::RasterStatus::Ready);
         field.Real += isAxisBlocked == true ? 0.0 : 1.0;
-        const WaveField expected = EvaluateGaussianHalfPlane(depths, NORMAL_ANGLE, edgeWorld, EDGE_WAVELENGTH_WORLD);
+        const WaveField expected = EvaluateGaussianHalfPlane(depths,
+                                                             { .NormalAngle = NORMAL_ANGLE, .EdgeWorld = edgeWorld },
+                                                             EDGE_WAVELENGTH_WORLD);
         CAPTURE(edgeWorld, field.Real, field.Imaginary, expected.Real, expected.Imaginary);
         CHECK(math::Abs(field.Real - expected.Real) < FRAUNHOFER_FIELD_TOLERANCE);
         CHECK(math::Abs(field.Imaginary - expected.Imaginary) < FRAUNHOFER_FIELD_TOLERANCE);
