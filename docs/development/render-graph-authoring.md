@@ -13217,11 +13217,11 @@ receiver. In a leg's own coordinates the beam matrix is `M * Q(s) * M^T`.
   receiver, as the stigmatic mode does. Without an anamorphic interface, `D(s)` is
   the scalar reduced depth times the identity and the mode is the stigmatic one;
   such chains run the stigmatic operators unchanged.
-- **Wavelength dependence.** `M` and `D(s)` are geometric: they depend only on the
-  directions and indices of the legs. `Sigma0`, the envelope and every operator scale
-  with `1/k`, as the stigmatic mode does, so each path's sampled wavelength sets them
-  ([spectral connections](#spectral-optical-connections)). The glass index is
-  constant across wavelengths here, as it is for the stigmatic mode.
+- **Wavelength dependence.** `M` and `D(s)` depend only on the legs' directions and
+  indices. A spectral path refracts at its own wavelength's index, so dispersive glass
+  changes its refraction angles and with them `M` and `D(s)`
+  ([spectral connections](#spectral-optical-connections)). `Sigma0`, the envelope and
+  every operator scale with `1/k`, as for the stigmatic mode.
 - **Interaction dependence.** Only transmissions between different indices at
   oblique incidence change `M`. Mirror and glass reflections keep it, but mirror the
   carried frame. Rough vertices end coherence; the next connection starts a new
@@ -13293,18 +13293,33 @@ edge's shadow boundary.
 
 **Evidence.** On an Apple M5 with Metal:
 
-- `wave_astigmatism_tests.cpp` (`[wave-astigmatic]`, CPU) checks a plate of index 1.5
-  tilted by one radian. Its reduced-distance matrix matches the textbook
-  tangential and sagittal plate distances to `1e-9`, and a normal-incidence slab
-  stays stigmatic exactly. The envelope holds three amplitude radii of the exact beam
-  at every depth and direction, and equals `6*w0` per principal axis at the receiver.
-  Knife edges behind and inside the plate, and behind two plates whose planes of
-  incidence differ by 45 degrees, are compared with each operator's reference: the
-  matrix Gaussian-beam integral for Fraunhofer (within `0.003`) and the lattice
-  (within `0.03`), and the point source's Fresnel knife edge at the astigmatic
-  distance parameter for UTD (within 1.5% of the power). In each sweep the stigmatic
-  mode's references differ by more than `0.02` of the power.
-- See the PR for GPU parity and kernel sizes.
+- `wave_astigmatism_tests.cpp` (`[wave-astigmatic]`, CPU) checks a plate of index 1.5 tilted
+  by one radian. Its reduced-distance matrix matches the textbook tangential and
+  sagittal plate distances to `1e-9`, and a normal-incidence slab stays stigmatic
+  exactly. The envelope holds three amplitude radii of the exact beam at every depth
+  and direction, and is `6*w0` along each principal axis at the receiver.
+- The same file sweeps knife edges behind the plate, inside it, and behind two plates
+  whose planes of incidence differ by 45 degrees, across and oblique to the plane of
+  incidence. Each operator is compared with an independent reference built from the
+  textbook plate distances:
+  - UTD matches the point source's Fresnel knife edge at the astigmatic distance
+    parameter within 1.5% of the power, where the stigmatic mode's prediction differs
+    by 0.04–0.20.
+  - Fraunhofer matches the matrix Gaussian-beam integral within `0.003`, where the
+    stigmatic beam differs by `0.015`–`0.12`.
+  - The lattice stays within `0.15` of that integral; on a normal-incidence slab its
+    own half-cell quantization already reaches `0.125`. Inside the glass, where
+    astigmatism changes the field by `0.09`–`0.12`, its squared error against the
+    astigmatic reference is 5 to 18 times smaller than against the stigmatic one.
+- `wave_tracing_parity_tests.cpp` (`[wave-relay][parity]`) runs the production chain
+  kernels on the GPU for an oblique knife edge behind the tilted plate and an edge
+  inside it, with all four operators and 16 shifted chains each. The largest
+  field-component difference from the float64 oracle is `4.5e-6`; the test admits
+  `5e-4`.
+- The glass-sphere relays of `reference_compute_tests.cpp` and the dispersive prism, in
+  reference captures and in the template (`wave_scene_graph_tests.cpp`), now take the
+  astigmatic mode at their oblique refractions; their CPU/GPU and analytic bounds are
+  unchanged and pass.
 
 ### Distant and environment emission
 

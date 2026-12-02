@@ -158,8 +158,7 @@ float2 EvaluateFraunhoferSegment(WaveEdgeConnection connection,
         float2 determinant = MultiplyWaveField(kernel.XX, kernel.YY) - MultiplyWaveField(kernel.XY, kernel.XY);
         float2 scale = DivideWaveField(float2(1, 0), ComputeWaveFieldSquareRoot(determinant) * distanceWorld);
         // Split where w passes closest to zero, so that each part turns by under three quarters (EvaluateSegment).
-        float splitWorld =
-            min(endWorld, max(beginWorld, -DivideWaveField(crossTerm * line.OffsetWorld, along).x));
+        float splitWorld = min(endWorld, max(beginWorld, -DivideWaveField(crossTerm * line.OffsetWorld, along).x));
         float2 arc = MeasureFraunhoferArc(MultiplyWaveField(along * beginWorld + crossTerm * line.OffsetWorld, scale),
                                           MultiplyWaveField(along * splitWorld + crossTerm * line.OffsetWorld, scale)) +
                      MeasureFraunhoferArc(MultiplyWaveField(along * splitWorld + crossTerm * line.OffsetWorld, scale),
