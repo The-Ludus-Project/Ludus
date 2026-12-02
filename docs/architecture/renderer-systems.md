@@ -3765,6 +3765,116 @@ removes. RGB optical constants remain a declared proxy for spectral Fresnel.
 The CPU and GPU checks are in `tests/reference_multiple_scattering_tests.cpp`
 and `tests/reference_compute_tests.cpp`.
 
+#### Raster GGX compensation trial
+
+The [raster trial](https://github.com/The-Ludus-Project/Ludus/issues/1365)
+tested legacy metallic-roughness conductors with metallic set to one. The
+punctual path uses the reference profile's reciprocal lobe with the dedicated
+grazing-resolved albedo table. The broad-light path uses the same RGB
+directional compensation albedo and multiplies it by incident irradiance
+divided by π. This substitutes a cosine distribution for the incident deficit
+term. It preserves uniform-furnace energy when the single-scatter integral is
+correct, while reusing the projected polygon or environment cosine integral.
+The trial uses the existing single-scatter polygon LTC and separately evaluates
+the environment's fixed normal-equals-view split sum. It follows the
+[Imageworks compensation analysis](../development/ltc-table.md#can-the-moments-drive-ggx-energy-compensation)
+and the broad-lobe treatment discussed in Steve McAuley's
+[*A Journey Through Implementing Multiscattering BRDFs and Area Lights*, SIGGRAPH 2019](https://advances.realtimerendering.com/s2019/).
+
+Run `ludus_reference_material_tests '[.raster-ggx-trial]' --durations yes`
+for the scene-linear comparison. The punctual sweep uses unit incident RGB
+at 0°, −45°, −75° and −89.75° with views at 0°, 45°, 75°, 85° and 89.75°,
+and perceptual roughness 0.06, 0.25, 0.5, 0.8 and 1. This includes the
+Imageworks grazing regression at roughness 0.06 and 89.75°. Subtracting the
+binary32 single-scatter result from the combined result loses the added
+lobe at some narrow mirror peaks. Those cases contribute to the total error
+only. The two Schlick reflectances are neutral RGB (0.65, 0.65, 0.65)
+and colored RGB (0.95, 0.65, 0.24).
+
+The finite-source comparison covers roughness 0.5, 0.8 and 1 and views from
+0° to 85°. It normalizes square and elongated rectangular emitters at a
+distance of one metre (half-extents 0.65 × 0.65 m and 1.3 × 0.18 m), and
+two environment caps (radii 4° and 42°, centered at −35°), to the same
+incident cosine-weighted irradiance of 0.25. The environment Lambertian
+control compares midpoint quadrature with the analytic projected solid
+angle of each cap. The polygon's projected integral is cross-checked
+against independent differential-area quadrature. The reference values
+are integrals of the CPU BSDF for the paired RT1 profile, using separate
+single and incremental multiple-scatter terms and comparing 96² and 192²
+strata. The published RT1 captures above establish CPU/GPU agreement for
+that profile. The finite-source sweep used CPU integration.
+
+The trial budget was 7% worst-channel total error, 10% worst-channel added
+error and 0.005 absolute error in normalized RGB. Radiance denominators
+are floored at 0.01 for the total and 0.001 for the added term. Values in
+the table are maxima across the two conductors and the stated sweeps.
+
+| Light and single-scatter baseline | Total RGB error | Added RGB error | Normalized RGB error |
+| --- | ---: | ---: | ---: |
+| Punctual, matched direct GGX | 0.00002% | 0.042% | 0.000001 |
+| Polygonal, existing LTC | 103.2% | 27.1% | 0.0392 |
+| Environment, independently integrated direct GGX | 6.83% | 16.7% | 0.00494 |
+| Environment, ideal split sum with shipped DFG fit | 85.5% | 16.7% | 0.0333 |
+
+At roughness 0.8 and view 75°, the square and elongated rectangles give the
+colored metal's red channel added radiances 0.02226 and 0.02215 under RT1.
+The broad-lobe approximation gives 0.02008 in both cases. The LTC first lobe
+gives 0.04287 and 0.05155, compared with RT1's 0.04442 and 0.05151.
+The compact and broad environment give red incremental terms 0.02191 and
+0.02130 under RT1. The broad-lobe approximation again gives 0.02008 for both.
+The single terms are 0.08639 and 0.07286 when integrated directly and
+0.04234 and 0.04293 under ideal split sum.
+
+The grazing shape control uses a unit-radiance 2° cap, roughness 0.5 and a
+fixed mirror direction. At normal incidence both axes gave the same RT1
+half-maximum width of 38.75°. At a 75° view the widths along and across the
+grazing plane were 30.25° and 10.57°. Ideal split sum plus the broad term
+gave 36.98° and 36.92°, outside the 6° width budget on both axes. Its
+peak RGB sum was 0.00929 in both directions, compared with 0.02825 and
+0.02797 for RT1. Integrating the two one-dimensional angular profiles gave
+0.00724 and 0.00704 radiance-radians, compared with 0.01687 and 0.00673 for
+RT1. The across-plane totals are close while peak and width differ.
+The trial integrates the split-sum prefilter at the exact roughness before
+sampling or mip quantization. It isolates the fixed normal-equals-view
+assumption described by Brian Karis, [*Real Shading in Unreal Engine 4*, slides 29–38](https://cdn2.unrealengine.com/Resources/files/2013SiggraphPresentationsNotes-26915738.pdf).
+
+The position-free Smith check integrates optical depth analytically using
+a Laplace transform of the successive collision-depth distributions.
+This follows Benedikt Bitterli and Eugene d'Eon,
+[*A Position-Free Path Integral for Homogeneous Slabs and Multiple Scattering on Smith Microfacets*, §§4 and 6](https://doi.org/10.1111/cgf.14589).
+Across roughness 0.25, 0.8 and 1, views 0°, 45° and 75°, and eight batches of
+8,192 paths per case, the lossless furnace returned 1 to the precision shown
+in the report. Increasing the truncation from 16 to 32 scattering orders
+changed the means by less than 0.001. For complex-IOR gold and −45° incidence,
+the paired RT1 lobe differed from the position-free estimate by up to 7.9%
+in summed RGB at roughness 0.25 and view 75°. The position-free estimate
+there was 0.5592 with standard error 0.00027. This directional difference
+exists even when the furnace closes. Use the paired RT1 approximation as
+the raster target while retaining the independent Smith result as a
+measurement of the target's own error.
+
+The device-cost budget for a trial candidate is one shared 16.25 KiB
+directional-albedo table and at most 0.25 ms additional p95 GPU time at
+1920 × 1080. The broad approximation uses no additional LTC data or
+environment mips. The native test `'[.raster-ggx-trial-gpu]'` compares the
+one-directional-light arithmetic and the same arithmetic with the
+punctual and broad additions in one linear RGBA8 offscreen pass. On
+Apple M5 Metal, three runs of 64 interleaved frame pairs after eight
+warmup pairs gave p95 pass time of 0.299 → 0.983 ms and p95 frame time
+of 0.319 → 1.004 ms. The added work was about 0.685 ms, above the
+0.25 ms budget. The bound table uses 16,640 bytes. The measured pass
+contains a full-screen triangle shaded as metal, with precomputed broad
+irradiance. This is the cost of the trial shader and its frame setup.
+Polygon integration, environment baking, material decoding and a
+full World frame require separate measurements on any admitted variant.
+
+The tested candidate stays in the offline and offscreen trials. The added lobe fails the
+finite-light quality budget and the split-sum route loses the grazing
+shape. No candidate qualified for an Editor World or installed SDK graph
+replay. Measured-material fitting and a blinded appearance comparison
+remain open. They would inform the choice of a qualified candidate or any
+change to the default shading of authored materials.
+
 #### White furnace sphere scene
 
 The paired white furnace scene places one smooth-shaded triangle sphere in a
