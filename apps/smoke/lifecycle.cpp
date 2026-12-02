@@ -158,7 +158,10 @@ BeginStatus Runner::Begin() noexcept
     {
         return BeginStatus::GenerationExhausted;
     }
-    mIsStopRequested.store(false, std::memory_order_release);
+    if (mState == State::Stopped)
+    {
+        mStopLatch.store(StopLatch::Open);
+    }
     mNext = 0;
     mJournalSize = 0;
     mAttemptedCount = 0;
@@ -171,21 +174,19 @@ BeginStatus Runner::Begin() noexcept
 
 void Runner::RequestStop() noexcept
 {
-    mIsStopRequested.store(true, std::memory_order_release);
+    StopLatch expected = StopLatch::Open;
+    (void)mStopLatch.compare_exchange_strong(expected, StopLatch::Requested);
 }
 
 void Runner::enterCleanup() noexcept
 {
+    mStopLatch.store(StopLatch::Closed);
     mState = mJournalSize == 0 ? State::Stopped : State::Stopping;
 }
 
 void Runner::observeStopRequest() noexcept
 {
-    if (mIsStopRequested.load(std::memory_order_acquire) == false)
-    {
-        return;
-    }
-    if (mState == State::Starting || mState == State::Ready || mState == State::Idle)
+    if (mStopLatch.load() == StopLatch::Requested)
     {
         mOutcome = mState == State::Starting ? Outcome::Cancelled : Outcome::Completed;
         enterCleanup();
@@ -252,16 +253,11 @@ void Runner::startOne() noexcept
         ++mAttemptedCount;
         record.State = NodeState::Starting;
     }
-    const StartResult result =
-        isBegin == true ? node.BeginStart(node.ContextOrNull) : node.PollStart(node.ContextOrNull);
+    const StartResult result = isBegin == true ? node.BeginStart(node.ContextOrNull, mGeneration)
+                                               : node.PollStart(node.ContextOrNull, mGeneration);
     record.Error = result.Error;
     record.WaitReason = result.WaitReason;
-    if (result.Status == StartStatus::Ready)
-    {
-        record.State = NodeState::Ready;
-        ++mNext;
-    }
-    else if (result.Status == StartStatus::Failed)
+    if (result.Status == StartStatus::Failed)
     {
         record.State = NodeState::Failed;
         mFailure =
@@ -272,6 +268,16 @@ void Runner::startOne() noexcept
         };
         mOutcome = Outcome::StartFailed;
         enterCleanup();
+        return;
+    }
+
+    // Stop takes precedence over publishing a success. The adapter still owns
+    // any resources acquired by the callback and will be stopped via the journal.
+    observeStopRequest();
+    if (mState == State::Starting && result.Status == StartStatus::Ready)
+    {
+        record.State = NodeState::Ready;
+        ++mNext;
     }
 }
 
@@ -281,7 +287,8 @@ void Runner::stopOne() noexcept
     NodeRecord& record = mRecords[node.Id];
     const bool isBegin = record.State != NodeState::Stopping;
     record.State = NodeState::Stopping;
-    const StopResult result = isBegin == true ? node.BeginStop(node.ContextOrNull) : node.PollStop(node.ContextOrNull);
+    const StopResult result = isBegin == true ? node.BeginStop(node.ContextOrNull, mGeneration)
+                                              : node.PollStop(node.ContextOrNull, mGeneration);
     record.Error = result.Error;
     record.WaitReason = result.WaitReason;
     if (result.Status == StopStatus::Stopped)
@@ -296,7 +303,7 @@ void Runner::stopOne() noexcept
     }
 }
 
-State Runner::Advance(usize callbackBudget) noexcept
+State Runner::Advance(usize callbackBudget, ProgressPump pump) noexcept
 {
     if (mIsAdvancing == true)
     {
@@ -304,19 +311,23 @@ State Runner::Advance(usize callbackBudget) noexcept
     }
     mIsAdvancing = true;
     observeStopRequest();
+    if (pump.RunOrNull != nullptr && (mState == State::Starting || mState == State::Ready || mState == State::Stopping))
+    {
+        pump.RunOrNull(pump.ContextOrNull);
+        observeStopRequest();
+    }
     while (callbackBudget > 0)
     {
+        observeStopRequest();
         if (mState == State::Starting)
         {
             if (mNext == mPlan.size())
             {
-                mState = State::Ready;
                 break;
             }
             const usize id = mPlan[mNext].Id;
             startOne();
             --callbackBudget;
-            observeStopRequest();
             if (mState != State::Starting || mRecords[id].State == NodeState::Starting)
             {
                 break;

@@ -85,10 +85,18 @@ struct StopResult
     foundation::uint32 WaitReason = 0;
 };
 
-/// Start callback. Receives Node::ContextOrNull and must return promptly.
-using StartCallback = StartResult (*)(void* contextOrNull) noexcept;
-/// Stop callback. Receives Node::ContextOrNull and must return promptly.
-using StopCallback = StopResult (*)(void* contextOrNull) noexcept;
+/// Start callback. Receives the node context and the current attempt generation.
+using StartCallback = StartResult (*)(void* contextOrNull, foundation::uint64 generation) noexcept;
+/// Stop callback. Receives the node context and the same generation as its start.
+using StopCallback = StopResult (*)(void* contextOrNull, foundation::uint64 generation) noexcept;
+
+/// Optional owner-thread progress for platform events and still-live providers.
+/// The callback returns promptly and can dispatch completions or request stop.
+struct ProgressPump
+{
+    void (*RunOrNull)(void* contextOrNull) noexcept = nullptr;
+    void* ContextOrNull = nullptr;
+};
 
 /// One authored lifecycle node: a resource-owning service instance.
 ///
@@ -342,18 +350,23 @@ public:
 
     /// Advances startup or cleanup by up to callbackBudget callbacks.
     ///
+    /// Observes stop requests before pumping and before publishing readiness.
+    /// A start callback that reports failure preserves that primary cause.
     /// Yields immediately after a Pending result. Publishing Ready requires no
-    /// extra callback. A pending stop request is observed before the first and
-    /// after every start callback.
-    /// @param callbackBudget Maximum callbacks to invoke; 0 only observes requests.
+    /// extra callback.
+    /// @param callbackBudget Maximum node callbacks to invoke.
+    /// @param pump Optional progress callback. Runs once before the node callbacks
+    ///             while Starting, Ready or Stopping, outside the callback budget.
     /// @return The runner state after advancing. A reentrant call from a callback
     ///         invokes nothing and returns the current state.
-    State Advance(foundation::usize callbackBudget = 1) noexcept;
+    State Advance(foundation::usize callbackBudget = 1, ProgressPump pump = {}) noexcept;
 
     /// Requests that the current attempt stop. Thread-safe and coalescing.
     ///
-    /// The owner thread observes the request on its next Advance. A request made
-    /// while Idle or Stopped is observed by the next Advance after Begin.
+    /// The owner thread observes the latch on its next Advance. A request made
+    /// while Idle also prevents startup unless Advance already handled it.
+    /// Requests during or after cleanup are coalesced into the retiring attempt.
+    /// A subsequent successful Begin opens the latch for its new attempt.
     void RequestStop() noexcept;
 
     /// Records a runtime failure and enters cleanup.
@@ -425,6 +438,13 @@ public:
     [[nodiscard]] Report GetReport() const noexcept;
 
 private:
+    enum class StopLatch : foundation::uint8
+    {
+        Open,
+        Requested,
+        Closed
+    };
+
     bool validate() noexcept;
     bool validateProviders() noexcept;
     bool isProviderCycle(const Node& consumer, foundation::usize providerId) noexcept;
@@ -437,7 +457,7 @@ private:
     std::span<const Node> mPlan;
     std::span<NodeRecord> mRecords;
     std::span<foundation::usize> mJournal;
-    std::atomic<bool> mIsStopRequested{false};
+    std::atomic<StopLatch> mStopLatch{StopLatch::Open};
     State mState = State::Idle;
     Outcome mOutcome = Outcome::None;
     Failure mFailure;

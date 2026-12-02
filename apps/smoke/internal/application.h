@@ -68,13 +68,14 @@ public:
 
 private:
     void Fail(State, graphics::rhi::StartupError, foundation::usize nodeId = 1) noexcept;
-    static lifecycle::StartResult StartWindow(void*) noexcept;
-    static lifecycle::StartResult StartRhi(void*) noexcept;
-    static lifecycle::StartResult PollRhi(void*) noexcept;
-    static lifecycle::StartResult PrepareRenderer(void*) noexcept;
-    static lifecycle::StopResult StopWindow(void*) noexcept;
-    static lifecycle::StopResult StopRhi(void*) noexcept;
-    static lifecycle::StopResult StopRenderer(void*) noexcept;
+    static void pumpWindow(void* contextOrNull) noexcept;
+    static lifecycle::StartResult startWindow(void*, foundation::uint64) noexcept;
+    static lifecycle::StartResult startRhi(void*, foundation::uint64) noexcept;
+    static lifecycle::StartResult pollRhi(void*, foundation::uint64) noexcept;
+    static lifecycle::StartResult prepareRenderer(void*, foundation::uint64) noexcept;
+    static lifecycle::StopResult stopWindow(void*, foundation::uint64) noexcept;
+    static lifecycle::StopResult stopRhi(void*, foundation::uint64) noexcept;
+    static lifecycle::StopResult stopRenderer(void*, foundation::uint64) noexcept;
     foundation::UniquePtr<platform::Window> mWindow;
     static constexpr foundation::usize NodeCount = 3;
     lifecycle::Node mNodes[NodeCount];
