@@ -23,10 +23,10 @@ Requirements: AU01-AU04, AU08, AU14-AU15. No prerequisite.
 - [x] Lock miniaudio 0.11.23 source/hash/license/options and audit exact C APIs,
   allocation callbacks and low-level resampler call graph. Verify a native
   callback-only playback probe with stable owner lifetime.
-- [ ] Probe pinned Emscripten 4.0.23 Wasm AudioWorklet plus shared queues/worker:
+- [x] Probe pinned Emscripten 4.0.23 Wasm AudioWorklet plus shared queues/worker:
   real gesture, actual output layout/rate, isolation headers, no per-block JS
   allocation by Ludus and cancellation of async startup.
-- [ ] Establish browser shutdown through actual context close and renderer/
+- [x] Establish browser shutdown through actual context close and renderer/
   worker quiescence, including suspended/unstarted context and late callbacks.
   Verify stack/cookie lifetime in the executable probe, not only source reading.
 - [x] Integrate deterministic cached/offline dependencies, C language flags and
@@ -211,17 +211,17 @@ Missing device/compositor access is a pending gate, not evidence of playback.
 Requirements: AU01-AU04, AU09, AU13, AU15-AU17. Prerequisites: A0 web lifecycle
 probe, A1-A4. Native device hardware is not a dependency.
 
-- [ ] Add separate audio web preset/build/package manifest and fixture server
+- [x] Add separate audio web preset/build/package manifest and fixture server
   with isolation headers; preserve existing web presets and graphics behavior.
-- [ ] Run the common mixer in Wasm AudioWorklet and common decoder in a private
+- [x] Run the common mixer in Wasm AudioWorklet and common decoder in a private
   Wasm worker. Audit all shared object paths, atomics and allocation/logging seams.
-- [ ] Implement async encoded fetch/preparation, source/rate parity, gesture
+- [x] Implement async encoded fetch/preparation, source/rate parity, gesture
   resume, suspension, setup/processor failures and control-state reporting.
-- [ ] Integrate proven close/quiescence teardown including late setup callbacks,
+- [x] Integrate proven close/quiescence teardown including late setup callbacks,
   suspended shutdown and repeated system creation; no buffers freed speculatively.
-- [ ] Document actual memory/stack limits and all emitted worker/worklet/wasm
+- [x] Document actual memory/stack limits and all emitted worker/worklet/wasm
   files. Fail clearly without isolation or worklet support.
-- [ ] Extend demo with genuine DOM gesture, pan/loop/music/mute/modifier controls
+- [x] Extend demo with genuine DOM gesture, pan/loop/music/mute/modifier controls
   plus split listener/group/reentry gym scenarios and filterable silence causes.
   No need for Text rendering to show HTML controls.
 
@@ -283,5 +283,5 @@ Fill this during implementation. A checked box is not evidence by itself.
 | Reconcile | Post-A3 gap closure: sub-span scheduled start + per-voice start offset (`control_owner.cpp`); completed/boundary-reset silence-cause flags (NotStarted/Stopping/DistanceZero/UserMuted) in `SelectAndCharge`, cleared on terminate; typed `EventDescriptor` + `ValidateDescriptor` + `TriggerDescriptor` + `AudioSystem::IsClipReady`; incremental cold-worker `internal/decode_scheduler.{hpp,cpp}`. Added `tests/scheduler_tests.cpp`, `tests/descriptor_tests.cpp`, `tests/diagnostics_tests.cpp`. | Debug 28/28 ctest; audio **72 cases / 19480 assertions**. ASan+UBSan leak-free; TSan clean (SPSC flood + full suite); zero warm-path allocation; format/tidy (18) clean; 5 public headers self-sufficient; no regressions. Verified: StartFrame=300 silent in [0,300) then audible; NotStarted/UserMuted/GroupQuota flags + per-boundary clear on unmute; descriptor field-specific rejection + deterministic seeded variation; muted finite advance-expiry with no unmute backlog; cold decode ≤4096-frame units, no-starvation, deadline-first + round-robin, between-unit cancellation. | Behavioral/numeric correctness passed. |
 | A4 | Partial: the incremental cold-worker **scheduling discipline** (`decode_scheduler`) is implemented and unit-tested offline. The full streaming subsystem (stream rings, device/renderer consumption, worker OS thread, starvation fade/hold-cursor, FLAC seek loops, browser encoded preload, `PrepareStream`/`PlayStream`) is **NOT implemented**. | Scheduler tests green (`[audio][worker]`): ≤4096 units, no-starvation, deadline-first, round-robin, cancellation, bounded pass + runway. | Full music streaming, real decoder-produced chunk rings, starvation/EOF/refill through the renderer, and TSan on a real worker thread remain **pending**. |
 | A5 | Not started | None | Real Linux device gate pending |
-| A6 | Not started | None | Real browser output and async teardown gate pending |
+| A6 | Dedicated packaged browser mixer and decoder worker. | [A6 target matrix and commands](../../../docs/development/audio-content-evidence.md#a6-packaged-browser-audio). | Real Chromium and Firefox PCM, teardown and recovery passed. Other browser/platform coverage remains unverified. |
 | A7 | Not started | None | Measurements, SDK, quality and validation pending |

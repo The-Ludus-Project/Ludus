@@ -16,6 +16,7 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/base/pointer.hpp> // ludus::foundation::core::UniquePtr
 
 #include <ludus/audio/audio_source.h>
@@ -76,6 +77,10 @@ class AudioSystem final
 {
 public:
     AudioSystem() noexcept;
+    /// Destroy the system on its owner. A browser device requires completed
+    /// shutdown before destruction so its asynchronous guests can retire.
+    /// A browser owner that violates this precondition retains shared storage
+    /// until the page is unloaded.
     ~AudioSystem() noexcept;
 
     AudioSystem(const AudioSystem&) = delete;
@@ -92,6 +97,9 @@ public:
     /// @note Call on the sole control owner. Device mode uses CoreAudio on macOS
     /// and PulseAudio/ALSA on Linux, with float32 stereo at the requested session
     /// rate. The period is a hint; miniaudio may convert the hardware format/rate.
+    /// The dedicated browser build returns Pending for Device mode. Call
+    /// ResumeFromUserGesture from a trusted event, then Service until Ready or
+    /// Failed. Browser Device mode reports the actual context rate after opening.
     /// No null-device or Disabled fallback is selected implicitly.
     [[nodiscard]] Status Initialize(const SystemConfig& config) noexcept;
 
@@ -100,12 +108,43 @@ public:
     [[nodiscard]] uint32 GetSession() const noexcept;
     [[nodiscard]] uint32 GetSampleRate() const noexcept;
 
+    /// Report device setup/playback status on the owner. Browser setup returns
+    /// Pending, and suspension returns Suspended. The first device failure stays
+    /// observable through shutdown. Returns NotReady without an initialized device.
+    [[nodiscard]] Status GetDeviceStatus() const noexcept;
+
     // --- Preparation (cold; design sections 3, 9) -----------------------
     /// @brief Decode/convert encoded bytes into owned finite PCM at the session rate.
     ///
-    /// The caller's bytes are borrowed only for the duration of this call.
+    /// The caller's bytes are borrowed only for this call. Browser Device mode
+    /// returns Unsupported. Use BeginPrepareBrowserClip for worker preparation.
     [[nodiscard]] Status
     PrepareClip(std::span<const uint8> encoded, const ClipDescriptor& descriptor, ClipHandle& outClip) noexcept;
+
+    /// Stage one resident clip for the private Wasm decoder in a Ready browser
+    /// device. Copies encoded bytes within BROWSER_ENCODED_CAP_BYTES before
+    /// returning Pending. A second outstanding request returns QueueFull.
+    /// Other builds return Unsupported. The owner polls the result separately.
+    [[nodiscard]] Status BeginPrepareBrowserClip(foundation::BorrowedView<const uint8> encoded,
+                                                 const ClipDescriptor& descriptor) noexcept;
+
+    /// Install the current browser decoder result on the owner when Ready.
+    /// Returns Pending while decoding or suspended, or the decode/admission result
+    /// once. Only Ok produces a handle. Shutdown cancels unpublished results.
+    [[nodiscard]] Status PollPreparedBrowserClip(ClipHandle& outClip) noexcept;
+
+    /// Stage a browser stream by copying the borrowed encoded bytes during this call.
+    /// The private Wasm worker opens and prefills the stream. Shares the single
+    /// outstanding preparation slot and encoded byte budget with browser clips.
+    /// Returns Pending for an accepted request, or Unsupported outside the
+    /// dedicated browser build.
+    [[nodiscard]] Status BeginPrepareBrowserStream(foundation::BorrowedView<const uint8> encoded,
+                                                   const StreamDescriptor& descriptor) noexcept;
+
+    /// Publish the prepared browser stream when Ready. Only Ok produces a
+    /// handle. Pending leaves the stream unpublished and shutdown discards it.
+    /// Use PlayStream or PlayStreamGroup after successful preparation.
+    [[nodiscard]] Status PollPreparedBrowserStream(StreamHandle& outStream) noexcept;
 
     /// Copy encoded bytes, open a seekable decoder and prefill bounded PCM chunks.
     /// @param encoded Bytes borrowed only during this cold owner-side call.
@@ -250,13 +289,17 @@ public:
     // --- Browser gesture / shutdown (design section 10) -----------------
     /// @brief Must be called inside a genuine DOM activation handler on the browser.
     ///
-    /// Schedules resume; returns Pending/result.
+    /// Starts or resumes the browser context and returns Pending or a failure
+    /// status. Service reports the resulting state on the owner.
     [[nodiscard]] Status ResumeFromUserGesture() noexcept;
 
     /// Close admission, quiesce native callbacks and join the decode worker before
     /// reclaiming assets. Linux/macOS teardown is synchronous on the control owner.
     /// @return Ok after native teardown (also on repeated completed shutdown),
-    /// or NotReady before initialization. Native completion leaves Disabled state.
+    /// Pending on the browser until Service observes context close and both
+    /// guests retire, or NotReady before initialization. A completed shutdown
+    /// leaves Disabled state. Keep the browser system alive and service it until
+    /// GetShutdownState reports Complete.
     [[nodiscard]] Status BeginShutdown() noexcept;
     [[nodiscard]] ShutdownState GetShutdownState() const noexcept;
 

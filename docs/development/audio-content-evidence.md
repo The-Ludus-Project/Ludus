@@ -15,6 +15,155 @@ world binding are outside this implementation. Implementation checkboxes describ
 delivered code; the remaining acceptance gates below prevent a release-complete
 claim. The PR remains a draft until those gates are reviewed.
 
+## A6 packaged browser audio
+
+The dedicated preset builds the common Audio mixer and miniaudio WAV/FLAC decoder
+with pinned Emscripten 4.0.23. It ships a demo and acceptance fixture without
+changing the ordinary browser graphics presets. Browser Content catalog and
+Editor integration are owned by [C8](../architecture/audio-content-milestones.md#c8-browser-and-final-acceptance).
+
+```sh
+./init.sh --cli web-emscripten-audio-development --preset-only
+./scripts/build web-emscripten-audio-development
+./scripts/serve-browser-audio
+```
+
+Open `http://127.0.0.1:8080` and click **Start or resume audio**. The demo exposes
+resident music and effect playback, stream playback, pan, resident playback rate,
+looping, music mute, ducking, and a voice-selection gym. The gym separates the
+panning and attenuation listeners, lets two voices compete for one group slot,
+and shows the selected silence causes while the lower-priority voice reenters.
+
+The package directory is
+`out/build/web-emscripten-audio-development/apps/browser_audio/package`.
+Serve its complete contents over HTTPS or localhost with COOP `same-origin` and
+COEP `require-corp`. The fixture server also sends CORP `same-origin`. The
+manifest covers the page, controls, WAV and FLAC fixtures, licenses,
+`browser-audio.wasm`, and `browser-audio.js`. The main page, AudioWorklet and
+private Worker use that same JavaScript file and share one compiled Wasm module.
+`capture.js` is an optional pass-through PCM probe enabled by the `verify` query
+parameter.
+
+### Owner and guest lifetime
+
+- The control owner initializes Device mode, invokes `ResumeFromUserGesture`
+  from a trusted DOM activation and calls `Service` on subsequent turns. The
+  session remains Starting while the node and decoder bootstrap. Suspended
+  transport retains voice cursors and refuses new playback. A processor error
+  sets the terminal device status for the current generation and silences it.
+- Call `BeginPrepareBrowserClip` or `BeginPrepareBrowserStream` with a bounded
+  encoded view. The owner copies one pending request and the Worker decodes or
+  opens/prefills it. A result stays private until the matching poll installs it
+  on the owner. Existing resident voices advance independently. Streams use the
+  common per-stream chunk rings, worker refill order and starvation behavior.
+  The demo fetches through a bounded response reader and cancels unpublished
+  page work on close. The mixer works at the actual AudioContext rate.
+- `BeginShutdown` closes admission and retires both guest gates immediately.
+  These per-generation guards live outside Wasm. Each guest releases its active
+  bit after leaving Wasm, including fault paths. If already suspended, shutdown
+  requires no further mixer callback. The host also awaits real
+  `AudioContext.close()` and drains outstanding setup continuations. Only then
+  does it terminate the Worker and allow the owner to reclaim Wasm stacks,
+  callback storage, pending preparation and PCM. A failed close keeps storage
+  live. Keep servicing until `GetShutdownState` is Complete before destruction.
+
+The fixed Wasm memory is 256 MiB, including the 1 MiB main stack. Worklet and
+Worker reservations are 128 KiB and 256 KiB respectively, each including its
+SDK TLS and alignment area. The resident published PCM budget is 64 MiB.
+Installed encoded streams share the 32 MiB encoded admission limit with one
+pending preparation. Transient source copies, candidate PCM, decoder scratch,
+and the stream chunk rings consume additional space within the fixed heap.
+The Worklet uses fixed planar stereo staging and accepts host quanta through
+512 frames. Out-of-range quanta stay silent. Its shared command/snapshot
+handoffs use lock-free atomics. The normal process path does not allocate,
+wait, post messages, or log. The browser owns its own JS call stack and device
+scheduling.
+
+### Browser qualification
+
+```sh
+npm install --prefix out/host-tools/browser-audio-tests --no-save playwright@1.65.2
+PLAYWRIGHT_BROWSERS_PATH="$PWD/out/host-tools/browser-audio-browsers" \
+  out/host-tools/browser-audio-tests/node_modules/.bin/playwright install chromium firefox
+./scripts/test-browser-audio all
+```
+
+The test writes versioned JSON evidence and package digests to
+`out/browser-audio-evidence`. It captures PCM from a real second Worklet in the
+connected graph. It fits independently generated frequencies, levels and phase,
+reports render-frame gaps where observable, and exercises genuine activation,
+suspension, 44.1/48 kHz contexts, missing headers, failed fetch, worker and owner
+stalls, queue wrap/full controls, partial setup, processor failure and fresh
+sessions. The capture counters measure graph render progress and continuity.
+The browser does not expose the underlying device's underruns or hard callback
+deadlines through this fixture.
+
+#### A6 target matrix
+
+Both runs used macOS 26.6 arm64, Playwright 1.65.2 and the pinned Emscripten
+revision `aaa43392544d695232b70eda706d751f18980c2a`. The packaged Wasm digest was
+`c37e9a334b4ea2170916728925ad8905e8ac8b523b8a6523dcbf0eba746805cc`.
+Both engines checked 48 kHz WAV and 44.1 kHz FLAC preparation, 44.1 and 48 kHz
+contexts, resident playback at 0.5×, 1× and 2× speed, and the streamed WAV
+beyond its initial prefill. The stream reported zero starvation events.
+The failed setup generation rendered zero engine frames, then a fresh
+gesture-driven session produced the expected PCM. The live processor
+failure produced silence and froze that generation's engine clock while
+the downstream tap continued. The owner retained the first setup or
+processor failure through close.
+
+| Browser | Main-thread stall | Decoder stall | Maximum load, baseline and stack probe |
+| --- | ---: | ---: | --- |
+| Chromium 159.0.8154.6 | 10,624 frames | 8,064 frames | 11,648 and 11,776 frames in 250.9 and 250.5 ms |
+| Firefox 159.0 | 10,624 frames | 7,168 frames | 12,032 and 12,032 frames in 251.5 and 250.1 ms |
+
+Both capture paths observed zero quantum gaps during these windows.
+Maximum load admitted 256 voices in one group and selected 56 resident
+voices. Both stacks left 125 KiB of reserved space beyond the observed
+Worklet writes, TLS and the excluded stack-cookie area. Safari, other
+platforms, physical speaker output and hard device deadlines remain
+unverified.
+
+#### Compiled stack and queue handoffs
+
+Following the distinction between compiled stack analysis and measurement in
+[Carbonneaux et al., *End-to-End Verification of Stack-Space Bounds for C Programs*, §§1–2](https://www.cs.yale.edu/homes/hoffmann/papers/veristack2014.pdf),
+the preset emits LLVM `.su` files for the mixer and miniaudio. Disassemble the
+same `browser-audio.wasm` with the pinned SDK's `wasm-dis` or run
+`llvm-objdump -d --demangle` to follow the linked, inlined
+`BrowserDevice::Render` body. The inspected block uses 80 bytes for
+`RenderPreparedFrames` and 2,496 additional bytes for the output metrics and
+voice snapshots in `PublishRender`. That 2,576-byte path is used by ordinary
+playback and the no-voice render. Saturated selection uses an additional
+1,040-byte frame inside the separate control stage. Whole-batch consumption
+uses 384 bytes there. The four linked indirect calls in resident DSP
+dispatch to the preselected miniaudio linear resampler's rate, reset,
+input-count and processing functions. Their emitted per-function stack
+records are zero bytes. This inspection covers the observed mixer paths.
+Development assertion/reporting branches, host JS/native stacks, additional
+graph configurations and decoder stack usage are outside that derived
+figure. Prewarming and decoder opening happen outside the Worklet.
+
+The separate diagnostic run colored the Worklet stack before startup and
+inspected it after both guest gates retired. Both browsers wrote a high-water
+of **2,568 bytes**, with 48 bytes of SDK TLS excluded and 16 bytes excluded
+at the low end for the cookie and alignment. Stack coloring reports bytes
+written, so untouched frame space can remain invisible. The fixture requires
+the observation plus TLS to stay below half the reservation. Baseline and
+diagnostic runs both checked stable engine PCM under the same load.
+
+The ring fixture deferred publication across physical slot 511 → 0 and
+observed the previous gain throughout the hold. After the first batch the
+gain was 0.5. While consumption was held, a second batch plus filler used
+all 512 slots. An extra record returned `QueueFull`, the applied count
+remained 513, and output held its preceding level. Release advanced the
+applied count once to 1,025 and output reflected gain 0.25. The linked Wasm
+contained atomic load/store pairs for both counters. The producer stores the
+write cursor after copying every record and the Worklet acquires it before
+reading. The Worklet publishes the read cursor after copying a record and
+the producer acquires it before reusing a slot. The two pairs target distinct
+addresses in the same shared owner object.
+
 ## C6 rendered transition timing
 
 Before extending the lifecycle for [#1226](https://github.com/The-Ludus-Project/Ludus/issues/1226),

@@ -7,6 +7,9 @@
 // pp. 238-261, for publication/retirement ownership and receiver progress.
 // These are design influences: Ludus retains fixed SPSC rings with immutable
 // publication, not Page's SPU/DMA path or Somberg's three-buffer implementation.
+// Thanks to Boehm and Adve, Foundations of the C++ Concurrency Memory Model,
+// PLDI 2008, §6, for the synchronizes-with analysis in both directions.
+// https://www.cs.sfu.ca/~alaa/courses/cmpt450/fall2021/papers/boehm-pldi-2008.pdf
 // Reviewed source scope: docs/architecture/audio-research.md.
 
 // Fixed-capacity single-producer / single-consumer ring for audio command
@@ -87,6 +90,16 @@ public:
     // store on the write counter publishes them.
     [[nodiscard]] bool TryPublishBatch(std::span<const RecordType> records) noexcept
     {
+        return TryPublishBatchAtBarrier(records, []() noexcept {});
+    }
+
+    // The qualification fixture can hold the producer after every payload
+    // store but before the single release. The regular call inlines an empty
+    // barrier. The observer must leave the ring untouched.
+    template <typename PublicationBarrier>
+    [[nodiscard]] bool TryPublishBatchAtBarrier(std::span<const RecordType> records,
+                                                PublicationBarrier beforePublication) noexcept
+    {
         const uint32 count = static_cast<uint32>(records.size());
         if (count == 0)
         {
@@ -107,15 +120,15 @@ public:
         {
             mSlots[(write + i) & Mask()] = records[i];
         }
+        beforePublication();
         const uint32 newWrite = write + count;
         mWrite.store(newWrite, std::memory_order_release);
 
         const uint32 depth = newWrite - read;
-        uint32 hw = mHighWater.load(std::memory_order_relaxed);
-        while (depth > hw && mHighWater.compare_exchange_weak(hw, depth, std::memory_order_relaxed) == false)
+        // The producer is the sole writer, including on the render-to-owner rings.
+        if (depth > mHighWater.load(std::memory_order_relaxed))
         {
-            // hw refreshed by the failed exchange; retry only on the producer
-            // thread's own high-water bookkeeping, never on the hot queue path.
+            mHighWater.store(depth, std::memory_order_relaxed);
         }
         return true;
     }

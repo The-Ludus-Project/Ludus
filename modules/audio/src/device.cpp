@@ -1,5 +1,6 @@
 #include "internal/impl.hpp"
 #include <ludus/foundation/base/config.h>
+#include <ludus/foundation/containers/static_array.hpp>
 
 #include <new>
 
@@ -44,6 +45,28 @@ AudioSystem::Impl::~Impl() noexcept
     }
     ReleaseStorage();
 }
+bool AudioSystem::Impl::InitializeDeviceRenderer(Impl& outRenderer) noexcept
+{
+    outRenderer.Control = this;
+    outRenderer.Config = Config;
+    outRenderer.Session = Session;
+    outRenderer.SampleRate = SampleRate;
+    outRenderer.State = SystemState::Ready;
+    outRenderer.SystemMode = Mode::Device;
+    outRenderer.LogicalCapacity = LogicalCapacity;
+    outRenderer.MixedCapacity = MixedCapacity;
+    outRenderer.BusCount = BusCount;
+    outRenderer.GroupCount = GroupCount;
+    for (uint32 i = 0; i < BusCount; ++i)
+    {
+        outRenderer.Buses[i] = Buses[i];
+    }
+    for (uint32 i = 0; i < GroupCount; ++i)
+    {
+        outRenderer.Groups[i] = Groups[i];
+    }
+    return outRenderer.EnsurePhysicalInitialized();
+}
 Status AudioSystem::Impl::StartDevice() noexcept
 {
 #if LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_TARGET_OS == LUDUS_OS_MACOS
@@ -55,25 +78,7 @@ Status AudioSystem::Impl::StartDevice() noexcept
         delete renderer;
         return Status::OutOfMemory;
     }
-    renderer->Control = this;
-    renderer->Config = Config;
-    renderer->Session = Session;
-    renderer->SampleRate = SampleRate;
-    renderer->State = SystemState::Ready;
-    renderer->SystemMode = Mode::Device;
-    renderer->LogicalCapacity = LogicalCapacity;
-    renderer->MixedCapacity = MixedCapacity;
-    renderer->BusCount = BusCount;
-    renderer->GroupCount = GroupCount;
-    for (uint32 i = 0; i < BusCount; ++i)
-    {
-        renderer->Buses[i] = Buses[i];
-    }
-    for (uint32 i = 0; i < GroupCount; ++i)
-    {
-        renderer->Groups[i] = Groups[i];
-    }
-    if (renderer->EnsurePhysicalInitialized() == false)
+    if (InitializeDeviceRenderer(*renderer) == false)
     {
         delete renderer;
         delete native;
@@ -184,51 +189,7 @@ Status AudioSystem::Impl::StartWorker() noexcept
             uint32 first = 0;
             while (state->WorkerStop.load(std::memory_order_acquire) == false)
             {
-                // One bounded decode unit per instance, rotate tie order. Prioritize
-                // smaller published runway before every round; never decode on renderer.
-                internal::StreamData* ordered[STREAM_CAPACITY]{};
-                uint32 count = 0;
-                for (uint32 i = 0; i < STREAM_CAPACITY; ++i)
-                {
-                    auto* stream = state->WorkerStreams[(i + first) % STREAM_CAPACITY].load(std::memory_order_acquire);
-                    if (stream == nullptr)
-                    {
-                        continue;
-                    }
-                    uint32 pos = count;
-                    const auto runway =
-                        stream->Written.load(std::memory_order_relaxed) - stream->Read.load(std::memory_order_acquire);
-                    while (pos > 0)
-                    {
-                        const auto other = ordered[pos - 1]->Written.load(std::memory_order_relaxed) -
-                                           ordered[pos - 1]->Read.load(std::memory_order_acquire);
-                        if (other <= runway)
-                        {
-                            break;
-                        }
-                        ordered[pos] = ordered[pos - 1];
-                        --pos;
-                    }
-                    ordered[pos] = stream;
-                    ++count;
-                }
-                for (uint32 i = 0; i < count; ++i)
-                {
-                    auto* stream = ordered[i];
-                    stream->Refill();
-                    if (stream->Cancel.load(std::memory_order_acquire))
-                    {
-                        for (uint32 slot = 0; slot < STREAM_CAPACITY; ++slot)
-                        {
-                            if (state->WorkerStreams[slot].load(std::memory_order_relaxed) == stream)
-                            {
-                                state->WorkerStreams[slot].store(nullptr, std::memory_order_release);
-                                break;
-                            }
-                        }
-                    }
-                }
-                first = (first + 1) % STREAM_CAPACITY;
+                state->RefillStreams(first);
                 const timespec delay{0, 1000000};
                 nanosleep(&delay, nullptr);
             }
@@ -263,6 +224,83 @@ void AudioSystem::Impl::CloseWorker() noexcept
     }
 #endif
 }
+void AudioSystem::Impl::RefillStreams(uint32& inoutStartingIndex) noexcept
+{
+    // Decode one bounded unit per instance, lowest runway first. Rotating
+    // equal-runway ties keeps all streams moving. The worker owns removal.
+    foundation::StaticArray<internal::StreamData*, STREAM_CAPACITY> ordered{};
+    uint32 count = 0;
+    for (uint32 index = 0; index < StreamInstances; ++index)
+    {
+        internal::StreamData* streamOrNull =
+            WorkerStreams[(index + inoutStartingIndex) % StreamInstances].load(std::memory_order_acquire);
+        if (streamOrNull == nullptr)
+        {
+            continue;
+        }
+        uint32 position = count;
+        const uint32 runway =
+            streamOrNull->Written.load(std::memory_order_relaxed) - streamOrNull->Read.load(std::memory_order_acquire);
+        while (position > 0)
+        {
+            const internal::StreamData& other = *ordered[position - 1];
+            const uint32 otherRunway =
+                other.Written.load(std::memory_order_relaxed) - other.Read.load(std::memory_order_acquire);
+            if (otherRunway <= runway)
+            {
+                break;
+            }
+            ordered[position] = ordered[position - 1];
+            --position;
+        }
+        ordered[position] = streamOrNull;
+        ++count;
+    }
+    for (uint32 index = 0; index < count; ++index)
+    {
+        internal::StreamData* stream = ordered[index];
+        stream->Refill();
+        if (stream->Cancel.load(std::memory_order_acquire) == true)
+        {
+            for (uint32 slot = 0; slot < StreamInstances; ++slot)
+            {
+                if (WorkerStreams[slot].load(std::memory_order_relaxed) == stream)
+                {
+                    WorkerStreams[slot].store(nullptr, std::memory_order_release);
+                    break;
+                }
+            }
+        }
+    }
+    inoutStartingIndex = (inoutStartingIndex + 1) % StreamInstances;
+}
+
+uint32 AudioSystem::Impl::FindAvailableStreamSlot() const noexcept
+{
+    constexpr uint32 LAST_REUSABLE_GENERATION = 0xFFFFFFFEU;
+    for (uint32 index = 0; index < StreamInstances; ++index)
+    {
+        const internal::StreamSlot& stream = Streams[index];
+        if (stream.InUse == false && stream.Generation < LAST_REUSABLE_GENERATION)
+        {
+            return index;
+        }
+    }
+    return StreamInstances;
+}
+
+StreamHandle AudioSystem::Impl::PublishPreparedStream(uint32 index, internal::StreamData& inoutData) noexcept
+{
+    internal::StreamSlot& stream = Streams[index];
+    ++stream.Generation;
+    stream.InUse = true;
+    stream.Played = false;
+    stream.Retiring = false;
+    stream.Data = &inoutData;
+    WorkerStreams[index].store(&inoutData, std::memory_order_release);
+    return {Session, index, stream.Generation};
+}
+
 uint32 AudioSystem::Impl::FindStream(StreamHandle handle) const noexcept
 {
     if (handle.IsValid() == false || handle.Session != Session || handle.Slot >= StreamInstances)
