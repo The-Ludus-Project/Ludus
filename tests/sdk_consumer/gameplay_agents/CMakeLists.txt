@@ -15,3 +15,5 @@ ludus_add_world_hitch_replay()
 ludus_add_world_agent_replay()
 ludus_add_world_cell_replay()
 ludus_add_world_checkpoint_replay()
+
+add_subdirectory(waypoints)
