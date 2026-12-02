@@ -19,6 +19,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -150,26 +151,17 @@ bool EncodeClimate(const WorldDocument& world, const QString& relativeWorld, QJs
 bool ExtractEntities(const WorldDocument& world, QJsonArray& outEntities, QJsonArray& outWarnings, QString& outError)
 {
     bool hasSpawn = false;
-    const QSet<QString> supported{"transform"_L1,
-                                  "light"_L1,
-                                  "renderable"_L1,
-                                  "firstPersonPlayer"_L1,
-                                  GetStaticColliderComponentId(),
-                                  GetWorldAtmosphereComponentId()};
+    for (const RasterPlayOmission& omission : CollectRasterPlayOmissions(world))
+    {
+        outWarnings.append(QStringLiteral("%1 / %2 is outside the built-in Raster player profile.")
+                               .arg(omission.Entity, omission.Component));
+    }
     for (const QJsonValue value : world.Draft().value("entities"_L1).toArray())
     {
         const QJsonObject entity = value.toObject();
         const QString key = world.GetEntityKey(entity);
         const QJsonObject components = entity.value("components"_L1).toObject();
         QJsonObject record{{"id"_L1, key}, {"name"_L1, entity.value("name"_L1)}};
-        for (const QString& component : components.keys())
-        {
-            if (supported.contains(component) == false)
-            {
-                outWarnings.append(
-                    QStringLiteral("%1 / %2 is outside the built-in Raster player profile.").arg(key, component));
-            }
-        }
         if (components.contains("firstPersonPlayer"_L1) == true)
         {
             gameplay::camera::CameraSample camera;
@@ -211,6 +203,70 @@ bool ExtractEntities(const WorldDocument& world, QJsonArray& outEntities, QJsonA
     return hasSpawn;
 }
 } // namespace
+
+QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
+{
+    // The components the player's snapshot carries; ExtractEntities and the snapshot encoder read exactly these.
+    const QSet<QString> supported{"transform"_L1,
+                                  "light"_L1,
+                                  "renderable"_L1,
+                                  "firstPersonPlayer"_L1,
+                                  GetStaticColliderComponentId(),
+                                  GetWorldAtmosphereComponentId()};
+    QHash<QString, QString> labels;
+    for (const QJsonValue component : world.Schema().value("components"_L1).toArray())
+    {
+        const QJsonObject definition = component.toObject();
+        labels.insert(definition.value("id"_L1).toString(), definition.value("label"_L1).toString());
+    }
+    QList<RasterPlayOmission> omissions;
+    for (const QJsonValue value : world.Draft().value("entities"_L1).toArray())
+    {
+        const QJsonObject entity = value.toObject();
+        const QJsonObject components = entity.value("components"_L1).toObject();
+        for (const QString& component : components.keys())
+        {
+            if (supported.contains(component) == true)
+            {
+                continue;
+            }
+            const QString label = labels.value(component);
+            omissions.append(
+            {
+                .Entity = world.GetEntityKey(entity),
+                .EntityName = entity.value("name"_L1).toString(),
+                .Component = component,
+                .ComponentLabel = label.isEmpty() == true ? component : label,
+            });
+        }
+    }
+    return omissions;
+}
+
+QString DescribeRasterPlayOmissions(const QString& worldName, const QList<RasterPlayOmission>& omissions)
+{
+    if (omissions.isEmpty() == true)
+    {
+        return {};
+    }
+    // Enough names to recognize the content; the count covers the rest, and Output lists every one.
+    constexpr qsizetype MAX_NAMED_OMISSIONS = 3;
+    QStringList named;
+    for (qsizetype i = 0; i < omissions.size() && i < MAX_NAMED_OMISSIONS; ++i)
+    {
+        const RasterPlayOmission& omission = omissions[i];
+        named.append(QStringLiteral("%1 on %2")
+                         .arg(omission.ComponentLabel,
+                              omission.EntityName.isEmpty() == true ? omission.Entity : omission.EntityName));
+    }
+    QString list = named.join(QStringLiteral(", "));
+    if (omissions.size() > MAX_NAMED_OMISSIONS)
+    {
+        list += QStringLiteral(" and %1 more").arg(omissions.size() - MAX_NAMED_OMISSIONS);
+    }
+    return QStringLiteral("Engine Raster plays %1 without %2. The game leaves them out; the World keeps them.")
+        .arg(worldName, list);
+}
 
 // NOLINTBEGIN(bugprone-easily-swappable-parameters): named project paths and renderer, matching the header.
 bool PreparePlayableWorld(const QString& root,

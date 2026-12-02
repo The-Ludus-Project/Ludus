@@ -267,6 +267,11 @@ The first Play opens **Set Up Play**. It reads saved Worlds and never edits one.
   World has several. **Show in World** opens the World and selects the spawn
   while the dialog stays open.
 - **Renderer** is **Engine Raster**. The project's own render graph is unchanged.
+  When the World has components the built-in Raster player does not draw or
+  use, a note under the Renderer names them, such as **Engine Raster plays
+  sponza without GI Probe Volume on GI Probe Volume**. The game leaves them out;
+  the World keeps them. The note does not block the setup. Preparation lists
+  every such component in **Output**.
 
 When the choices cannot start the game, the dialog says why and how to fix it.
 A World without a First Person Player offers **Place Player Spawn**. It opens the
@@ -285,6 +290,12 @@ then starts the game. If the World cannot be saved, Play does not start and the
 status bar says so. The game then starts from the saved spawn
 in the place the **Play mode** box chooses. If the saved World or spawn no longer
 exists, **Set Up Play** opens again with the reason above the choices.
+
+If `ludus.start.json` asks for a renderer the built-in player cannot draw,
+**Set Up Play** keeps the saved World and spawn and names that renderer in the
+Renderer row. The row offers **Use Raster for Play**, and the choices cannot be
+saved until you choose it. **Set Up & Play** then saves the same start with
+`raster`. The project's render graph and Worlds are not changed.
 
 Before preparing the World, Play checks that the player can stand at the spawn.
 It uses the player's own collision box and walkable-slope rule against the
@@ -326,7 +337,8 @@ Person Player once and leaves the saved start unchanged.
 `world` is a project-relative path with `/` separators that ends in
 `.world.json` and has no `.` or `..` segment. `spawn` is the First Person
 Player's entity key, up to 128 bytes. `controller` and `renderer` accept only
-the values shown. The file is at most 16 KiB. The editor rejects unknown fields
+the values shown; another renderer name of up to 128 bytes opens Set Up Play
+with **Use Raster for Play**. The file is at most 16 KiB. The editor rejects unknown fields
 and other versions and names the field to repair. A separate file keeps the
 `ludus.project.json` contract unchanged for tools that reject unknown descriptor
 fields.
@@ -349,6 +361,9 @@ Play skips the stages it does not need.
 | Snapshot | **Play: preparing a snapshot of** the World **for the player...** | The Play job writes the private World snapshot the player reads. |
 | Player | **Play: starting the first-person player...** | The Play job starts the player process. |
 | First frame | **Play: waiting for the game's first frame...** | The player runs but has not shown a frame yet. |
+
+When Engine Raster leaves components of the Starting World out of the game, a
+second line on the notice names them, as Set Up Play does, until the game ends.
 
 **Cancel** on the notice, **Play → Stop** and **Shift+F6** stop Play at every
 stage. Before the Play job starts, Cancel ends the wait and launches nothing.
