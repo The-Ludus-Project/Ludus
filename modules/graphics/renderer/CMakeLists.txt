@@ -709,13 +709,17 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
             "    set_tests_properties(\"${renderer_utd_test}\" PROPERTIES TIMEOUT ${renderer_utd_case_timeout_seconds})\n"
             "endif()\n")
         # The elliptical cone extrema took 390 s and 459 s, then exceeded 600 s, under ASan on lavapipe (batches
-        # 46349958975, 46340216577, 46429621684). Give it the same further cold preparation budget.
-        set(renderer_cone_test "ludus_renderer_reference: Elliptical cone GPU extrema match the independent float64 oracle")
-        file(APPEND "${renderer_reference_labels_file}"
-            "list(FIND LUDUS_RENDERER_REFERENCE_CASES \"${renderer_cone_test}\" renderer_cone_test_index)\n"
-            "if(NOT renderer_cone_test_index EQUAL -1)\n"
-            "    set_tests_properties(\"${renderer_cone_test}\" PROPERTIES TIMEOUT ${renderer_utd_case_timeout_seconds})\n"
-            "endif()\n")
+        # 46349958975, 46340216577, 46429621684). Give it the same further cold preparation budget. So do the distant
+        # wave connections, which took 523.6 s and then exceeded 600 s (the #2668 and #2678 sanitizer evidence).
+        foreach(renderer_slow_test
+                "ludus_renderer_reference: Elliptical cone GPU extrema match the independent float64 oracle"
+                "ludus_renderer_reference: Distant wave connections match the CPU oracle on GPU")
+            file(APPEND "${renderer_reference_labels_file}"
+                "list(FIND LUDUS_RENDERER_REFERENCE_CASES \"${renderer_slow_test}\" renderer_slow_test_index)\n"
+                "if(NOT renderer_slow_test_index EQUAL -1)\n"
+                "    set_tests_properties(\"${renderer_slow_test}\" PROPERTIES TIMEOUT ${renderer_utd_case_timeout_seconds})\n"
+                "endif()\n")
+        endforeach()
     endif()
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${renderer_reference_labels_file}")
     add_test(NAME ludus_renderer_polygon_sampling_parity COMMAND ludus_renderer_render_tests
