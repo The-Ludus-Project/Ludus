@@ -523,12 +523,14 @@ these alongside the text catalogs.
 
 In a native or session-filesystem application, link
 `Ludus::LocalizationContent`. Open the asset index with the digest and release
-identity from the verified completion manifest. `ReadAsset` resolves the
-exact resource ID, kind and requested locale and verifies the selected
-payload before returning it. Publish the subtitle catalogs through a
+identity from the verified completion manifest. Pass the resource ID,
+requested locale and expected kind in `LocalizedAssetSelection`.
+`ReadAsset` resolves that selection and verifies the payload before returning it. Publish the subtitle catalogs through a
 `LocalizationContext` with the same release identity. At the line boundary,
 pass the whole-line message descriptor and arguments to
-`DialoguePlayback::BeginLine`, along with the separately chosen voice locale.
+`DialoguePlayback::BeginLine`. Use `DialogueLineSelection` to specify the line,
+the independently chosen voice locale, whether voice is enabled, and the
+subtitle input revision.
 Send its pinned WAV to Audio on the control thread and call `GetSubtitle` with
 the current recording frame. The active line retains its speaker, recording
 and subtitle even if a new subtitle locale is published while it plays.

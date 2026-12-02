@@ -27,6 +27,14 @@ enum class LocalizedAssetKind : uint8
     Font,        ///< Encoded font bytes.
 };
 
+/// @brief An exact cooked asset lookup. String views are borrowed for the call to ReadAsset.
+struct LocalizedAssetSelection final
+{
+    std::string_view Identity; ///< Stable authored asset ID.
+    std::string_view Locale;   ///< Requested locale before explicit fallback.
+    LocalizedAssetKind Kind{}; ///< Required resource kind.
+};
+
 /// A selected localized asset. The provider locale borrows its index's lifetime.
 struct LocalizedAssetRevision final
 {
@@ -61,16 +69,12 @@ public:
     /// Uses the cooked fallback choice. Failure preserves both outputs. outRevision's locale
     /// borrows the current index. Do I/O off render and audio callback threads.
     [[nodiscard]] content::Status ReadAsset(std::string_view root,
-                                            std::string_view identity,
-                                            std::string_view locale,
-                                            LocalizedAssetKind kind,
+                                            const LocalizedAssetSelection& selection,
                                             content::Bytes& outBytes,
                                             LocalizedAssetRevision& outRevision) const& noexcept;
     /// Deleted because a temporary can own the asset revision's locale storage.
     [[nodiscard]] content::Status ReadAsset(std::string_view root,
-                                            std::string_view identity,
-                                            std::string_view locale,
-                                            LocalizedAssetKind kind,
+                                            const LocalizedAssetSelection& selection,
                                             content::Bytes& outBytes,
                                             LocalizedAssetRevision& outRevision) const&& = delete;
 
@@ -93,6 +97,15 @@ struct DialogueLineInfo final
     bool HasTimedCues{};             ///< True if the recording/subtitle pair has a validated cue profile.
 };
 
+/// @brief Inputs borrowed for the call that begins a dialogue line.
+struct DialogueLineSelection final
+{
+    std::string_view Line;        ///< Stable semantic line ID chosen by the narrative owner.
+    std::string_view VoiceLocale; ///< Independently requested voice locale, ignored when voice is disabled.
+    bool IsVoiceEnabled{};        ///< Whether to acquire the line's voice recording.
+    uint64 ViewRevision{};        ///< Nonzero application revision of the inputs to subtitle preparation.
+};
+
 /// @brief Coordinates one active dialogue line on the presentation owner thread.
 /// Holds the selected recording and prepared subtitle together until EndLine.
 /// The application owns audio playback, gameplay timing and publication of
@@ -107,16 +120,12 @@ public:
 
     /// @brief Pins a line using the currently published subtitle catalogs and independent voice locale.
     /// The descriptor and arguments in subtitle must describe the line's cooked
-    /// whole-line message. viewRevision is the application's nonzero visible-input
-    /// revision. A voice-disabled line still prepares its complete subtitle.
+    /// whole-line message. A voice-disabled line still prepares its complete subtitle.
     /// An active line returns Conflict. Any other failure leaves playback idle.
     [[nodiscard]] content::Status BeginLine(const LocalizedContent& cooked,
                                             std::string_view root,
-                                            std::string_view line,
-                                            std::string_view voiceLocale,
-                                            bool isVoiceEnabled,
+                                            const DialogueLineSelection& selection,
                                             LocalizationContext& inoutSubtitles,
-                                            uint64 viewRevision,
                                             const VisibleMessage& subtitle) noexcept;
 
     /// Returns pinned metadata, or an empty record when idle. Views last until EndLine.

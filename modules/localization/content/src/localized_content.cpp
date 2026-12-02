@@ -151,18 +151,16 @@ LocalizedContent::Open(std::string_view root, const content::Digest& expected, u
 }
 
 content::Status LocalizedContent::ReadAsset(std::string_view root,
-                                            std::string_view identity,
-                                            std::string_view locale,
-                                            LocalizedAssetKind kind,
+                                            const LocalizedAssetSelection& selection,
                                             content::Bytes& outBytes,
                                             LocalizedAssetRevision& outRevision) const& noexcept
 {
-    if (mIndex.Get() == nullptr || content::ValidId(identity) == false || locale.empty() == true)
+    if (mIndex.Get() == nullptr || content::ValidId(selection.Identity) == false || selection.Locale.empty() == true)
     {
         return content::Status::Invalid;
     }
-    const JsonValue asset = mIndex->Document.Root().Get("assets").Get(identity);
-    const JsonValue variant = asset.Get("locales").Get(locale);
+    const JsonValue asset = mIndex->Document.Root().Get("assets").Get(selection.Identity);
+    const JsonValue variant = asset.Get("locales").Get(selection.Locale);
     if (variant.Valid() == false)
     {
         return content::Status::NotFound;
@@ -172,7 +170,7 @@ content::Status LocalizedContent::ReadAsset(std::string_view root,
     std::string_view path;
     std::string_view digest;
     uint64 size = 0;
-    if (asset.Get("kind").String(kindLabel) == false || kindLabel != GetKindLabel(kind) ||
+    if (asset.Get("kind").String(kindLabel) == false || kindLabel != GetKindLabel(selection.Kind) ||
         ReadRevision(variant, "revision", selected.Revision) == false ||
         variant.Get("locale").String(selected.ProviderLocale) == false || selected.ProviderLocale.empty() == true ||
         variant.Get("path").String(path) == false || variant.Get("sha256").String(digest) == false ||
@@ -197,18 +195,15 @@ content::Status LocalizedContent::ReadAsset(std::string_view root,
 
 content::Status DialoguePlayback::BeginLine(const LocalizedContent& cooked,
                                             std::string_view root,
-                                            std::string_view line,
-                                            std::string_view voiceLocale,
-                                            bool isVoiceEnabled,
+                                            const DialogueLineSelection& selection,
                                             LocalizationContext& inoutSubtitles,
-                                            uint64 viewRevision,
                                             const VisibleMessage& subtitle) noexcept
 {
     if (mLine.Line.empty() == false)
     {
         return content::Status::Conflict;
     }
-    if (cooked.mIndex.Get() == nullptr || content::ValidId(line) == false || viewRevision == 0)
+    if (cooked.mIndex.Get() == nullptr || content::ValidId(selection.Line) == false || selection.ViewRevision == 0)
     {
         return content::Status::Invalid;
     }
@@ -223,7 +218,7 @@ content::Status DialoguePlayback::BeginLine(const LocalizedContent& cooked,
         return content::Status::Conflict;
     }
     const JsonValue lines = cooked.mIndex->Document.Root().Get("dialogue");
-    const JsonValue record = lines.Get(line);
+    const JsonValue record = lines.Get(selection.Line);
     if (record.Valid() == false)
     {
         return content::Status::NotFound;
@@ -232,7 +227,7 @@ content::Status DialoguePlayback::BeginLine(const LocalizedContent& cooked,
     const JsonValue text = record.Get("subtitles").Get(published.GetLocale());
     std::string_view domain;
     std::string_view key;
-    if (record.Get("id").String(selected.Line) == false || selected.Line != line ||
+    if (record.Get("id").String(selected.Line) == false || selected.Line != selection.Line ||
         record.Get("speaker").String(selected.Speaker) == false || content::ValidId(selected.Speaker) == false ||
         record.Get("domain").String(domain) == false || domain != subtitle.Descriptor.Key.Domain ||
         record.Get("key").String(key) == false || key != subtitle.Descriptor.Key.Key ||
@@ -244,20 +239,25 @@ content::Status DialoguePlayback::BeginLine(const LocalizedContent& cooked,
     }
     content::Bytes voiceBytes;
     JsonValue cues;
-    if (isVoiceEnabled == true)
+    if (selection.IsVoiceEnabled == true)
     {
         std::string_view identity;
         if (record.Get("voice").String(identity) == false)
         {
             return content::Status::Invalid;
         }
-        const content::Status read =
-            cooked.ReadAsset(root, identity, voiceLocale, LocalizedAssetKind::AudioSource, voiceBytes, selected.Voice);
+        const LocalizedAssetSelection voiceSelection =
+        {
+            .Identity = identity,
+            .Locale = selection.VoiceLocale,
+            .Kind = LocalizedAssetKind::AudioSource,
+        };
+        const content::Status read = cooked.ReadAsset(root, voiceSelection, voiceBytes, selected.Voice);
         if (read != content::Status::Ok)
         {
             return read;
         }
-        const JsonValue voice = record.Get("voices").Get(voiceLocale);
+        const JsonValue voice = record.Get("voices").Get(selection.VoiceLocale);
         uint64 revision = 0;
         uint64 rate = 0;
         std::string_view provider;
@@ -301,7 +301,7 @@ content::Status DialoguePlayback::BeginLine(const LocalizedContent& cooked,
     }
     LocalizationSnapshot prepared;
     const Status status =
-        inoutSubtitles.PrepareActiveView(viewRevision,
+        inoutSubtitles.PrepareActiveView(selection.ViewRevision,
                                          BorrowedView<const VisibleMessage>(messages.GetData(), messages.GetSize()),
                                          prepared);
     if (status != Status::Ok)

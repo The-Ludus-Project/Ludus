@@ -134,8 +134,21 @@ TEST_CASE("Cooked dialogue keeps English voice and French subtitles pinned durin
     LocalizationContext subtitles(LANGUAGE_BUDGET, foundation::GetSystemAllocationDomain());
     PublishCatalog(subtitles, "fr-FR", "packages/fixture/station/fr-FR.loc", INITIAL_PREFERENCE);
     DialoguePlayback playback;
-    REQUIRE(playback.BeginLine(cooked, PACKAGE, "lines/north", "en-US", isVoiceEnabled, subtitles, 1, NORTH) ==
-            content::Status::Ok);
+    const DialogueLineSelection firstLine =
+    {
+        .Line = "lines/north",
+        .VoiceLocale = "en-US",
+        .IsVoiceEnabled = isVoiceEnabled,
+        .ViewRevision = 1,
+    };
+    const DialogueLineSelection nextLine =
+    {
+        .Line = "lines/signal",
+        .VoiceLocale = "en-US",
+        .IsVoiceEnabled = isVoiceEnabled,
+        .ViewRevision = 2,
+    };
+    REQUIRE(playback.BeginLine(cooked, PACKAGE, firstLine, subtitles, NORTH) == content::Status::Ok);
     const DialogueLineInfo first = playback.GetLine();
     REQUIRE(first.Line == "lines/north");
     REQUIRE(first.Speaker == "mara");
@@ -156,8 +169,7 @@ TEST_CASE("Cooked dialogue keeps English voice and French subtitles pinned durin
         const audio::VoiceHandle voice = PlayPinnedVoice(audioSystem, playback);
         RenderChunk(audioSystem);
         PublishCatalog(subtitles, "en-US", "packages/fixture/station/en-US.loc", ENGLISH_PREFERENCE);
-        REQUIRE(playback.BeginLine(cooked, PACKAGE, "lines/signal", "en-US", true, subtitles, 2, SIGNAL) ==
-                content::Status::Conflict);
+        REQUIRE(playback.BeginLine(cooked, PACKAGE, nextLine, subtitles, SIGNAL) == content::Status::Conflict);
         REQUIRE(playback.GetLine().Voice.Revision == first.Voice.Revision);
         REQUIRE(playback.GetLine().SubtitleRevision == first.SubtitleRevision);
         REQUIRE(playback.GetLine().SubtitleLocale == "fr-FR");
@@ -175,8 +187,7 @@ TEST_CASE("Cooked dialogue keeps English voice and French subtitles pinned durin
         REQUIRE(GetSubtitle(playback, PLAYBACK_CHUNK_FRAMES) == FRENCH_NORTH);
     }
     playback.EndLine();
-    REQUIRE(playback.BeginLine(cooked, PACKAGE, "lines/signal", "en-US", isVoiceEnabled, subtitles, 2, SIGNAL) ==
-            content::Status::Ok);
+    REQUIRE(playback.BeginLine(cooked, PACKAGE, nextLine, subtitles, SIGNAL) == content::Status::Ok);
     REQUIRE(playback.GetLine().Speaker == "ivo");
     REQUIRE(playback.GetLine().SubtitleLocale == "en-US");
     REQUIRE(playback.GetLine().HasTimedCues == isVoiceEnabled);

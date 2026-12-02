@@ -1,4 +1,6 @@
 #include "internal/main_window.h"
+
+#include <ludus/foundation/base/config.h>
 #if defined(LUDUS_EDITOR_CRASH_CAPTURE)
 #    include "internal/crash_reporting.h"
 #endif
@@ -17,7 +19,7 @@
 #include "internal/editor_files.h"
 #include "internal/editor_icons.h"
 #include "internal/error_list.h"
-#if !defined(__EMSCRIPTEN__)
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
 #    include "internal/localization_workflow.h"
 #endif
 #include "internal/path_text.h"
@@ -857,7 +859,7 @@ void MainWindow::BuildMenus()
         OpenSavedGraphComparison(*this, {});
     });
 #endif
-#if !defined(__EMSCRIPTEN__)
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
     toolsMenu->addAction(QStringLiteral("Localization…"), this, [this]() {
         OpenLocalizationWorkflow(*this,
                                  QFileInfo(Controller_->State().DescriptorPath).absolutePath(),
