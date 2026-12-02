@@ -1,5 +1,4 @@
-// World features: the single owner of each feature's text and detection (world_feature.hpp), the authoring guide's
-// table that repeats it, and the CPU tables ray kernels read (render_graph_world_features.cpp).
+// World-feature descriptions, support detection and the CPU tables ray kernels read.
 
 #include "../shaders/renderer_gpu_preview_layout.h"
 #include "../src/internal/atmosphere_sky_tables.h"
@@ -16,8 +15,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
-#include <cstdio>
-#include <string>
 #include <string_view>
 
 using namespace ludus::foundation;
@@ -48,25 +45,6 @@ renderer::AtmosphereDescription MakeAtmosphere()
 float32 GetChannel(math::Vector4 value, usize channel)
 {
     return channel == 0 ? value.X : (channel == 1 ? value.Y : value.Z);
-}
-
-std::string ReadGuide()
-{
-    std::string text;
-    std::FILE* fileOrNull = std::fopen(LUDUS_RENDER_GRAPH_AUTHORING_GUIDE, "rb");
-    if (fileOrNull == nullptr)
-    {
-        return text;
-    }
-    constexpr usize CHUNK_BYTES = 4096;
-    StaticArray<char, CHUNK_BYTES> chunk{};
-    usize read = 0;
-    while ((read = std::fread(chunk.GetData(), 1, chunk.GetSize(), fileOrNull)) != 0)
-    {
-        text.append(chunk.GetData(), read);
-    }
-    static_cast<void>(std::fclose(fileOrNull));
-    return text;
 }
 } // namespace
 
@@ -121,28 +99,6 @@ TEST_CASE("World-feature support follows the compiled kernel's calls", "[render-
     }
     CHECK(renderer::GetWorldFeatureSupport(programs, static_cast<renderer::WorldFeature>(255)) ==
           renderer::WorldFeatureSupport::NotRendered);
-}
-
-TEST_CASE("The authoring guide's World features table repeats the renderer's descriptions",
-          "[render-graph][world-features]")
-{
-    const std::string guide = ReadGuide();
-    REQUIRE(guide.empty() == false);
-    CHECK(guide.find(renderer::WORLD_FEATURE_WARNING_CODE) != std::string::npos);
-    for (const renderer::WorldFeature feature : FEATURES)
-    {
-        const renderer::WorldFeatureDescription description = renderer::DescribeWorldFeature(feature);
-        const std::string function =
-            *description.Function != '\0' ? std::string("`") + description.Function + "`" : "—";
-        const std::string row = std::string("| ") + description.Name + " | " + function + " | ";
-        INFO("expected a table row starting " << row);
-        const usize start = guide.find(row);
-        REQUIRE(start != std::string::npos);
-        const std::string line = guide.substr(start, guide.find('\n', start) - start);
-        CHECK(line.find(description.Callback) != std::string::npos);
-        CHECK(line.find(description.Omission) != std::string::npos);
-        CHECK(line.find(description.Approximation) != std::string::npos);
-    }
 }
 
 TEST_CASE("The aerial perspective table starts clear and matches analytic optical depth",

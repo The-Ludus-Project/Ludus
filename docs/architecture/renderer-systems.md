@@ -6280,13 +6280,214 @@ glow red-orange, and the image gains about 4 %. At 64 samples the skin images ar
 dominated by variance: half of the events scatter below the surface, and the
 tangent probes of a nearly flat neighbourhood rarely hit it.
 
-**Backlit-ear decision.** Light does reach a backlit ear through the profile, but
-it arrives on top of a full front reflection: the thin-slab cases transmit
-`1 − CDF(t)/CDF(20d)` of the diffuse (0.94 at 5 mm) and the backlit bust gains
-energy. Thin features therefore need a dedicated transmission model that
-conserves energy, which is follow-up work. The comparator studies of
-[#1373](https://github.com/The-Ludus-Project/Ludus/issues/1373) are separate
-follow-ups.
+#### Plane-parallel slab comparison
+
+A controlled slab test isolates the thickness effect seen in the backlit ear.
+Both slabs use base colour (0.8, 0.6, 0.4), roughness 0.5 and scattering
+distances (40, 20, 10) mm. The 5 mm and 50 mm boxes differ only in thickness.
+The camera views the central face at normal incidence. Each capture uses one
+directional light normal to the faces, with RGB irradiance (3, 3, 3), a
+black environment and a maximum path depth of one. Front lighting measures
+reflection and rear lighting measures transmission at the same camera. Each
+box extends 3 m either side of its centre, beyond the 0.8 m maximum profile
+radius from any camera sample. The black opaque metallic/roughness control isolates the front
+dielectric lobe, which is subtracted from the front-lit result. The
+zero-distance skin control uses the original base colour and returns the
+expected front diffuse. Both controls give exactly zero in the rear-lit view.
+
+The independent comparator uses a laterally infinite homogeneous slab with
+index-matched, non-reflecting interfaces and vacuum outside except for the
+incident beam. Extinction is 200 m⁻¹ in each channel, giving optical depths
+of 1 and 10. Scattering is isotropic, with single-scattering albedos (0.8,
+0.6, 0.4) and absorption coefficients (40, 80, 120) m⁻¹. These are declared
+synthetic coefficients. Ludus authors a surface base colour and diffusion
+distances here, which do not uniquely determine volume coefficients. The
+comparison includes the effect of the chosen optical parameters and boundary
+conditions. The Ludus diffuse retains its normal-incidence dielectric factor
+of 0.96.
+
+The comparator launches 1,048,576 normally incident walks per thickness and
+channel. It samples exponentially distributed free paths, then absorbs or
+scatters at each collision. Each scattering event scores the phase density
+times the uncollided escape probability toward each axial detector. The
+detectors integrate over the laterally uniform slab and report scene-linear
+radiance in the normal direction. Swapping the illuminated face and keeping
+the camera fixed gives the same transmission by slab symmetry. First-scatter
+radiance is checked against the closed forms for reflection and transmission.
+Pure absorption gives zero scattered radiance at both thicknesses. Ballistic
+transmission is a collimated term with irradiance fraction `exp(−τ)`, about
+0.368 and 0.0000454 at these optical depths. The scattered radiance reported
+here excludes that analytic term. The scattering-order formulation and
+random walk follow Pat Hanrahan and Wolfgang Krueger, SIGGRAPH ’93, §§5–6,
+pp. 169–171. [*Reflection from Layered Surfaces due to Subsurface Scattering*](https://www.cs.cornell.edu/courses/cs667/2004sp/readings/hanrahan-krueger.pdf)
+
+On Apple M5 Metal (macOS 26.6), the CPU oracle and GPU-compute captures
+used the same six seeds at 256 samples per pixel over 64×2 orthographic centre
+rays. Each entry is a raw scene-linear radiance mean ± one standard error
+(across seed means for Ludus and individual walks for the comparator).
+The signed model errors Δ are the Ludus means minus the comparator mean.
+
+| Thickness | Lighting and signal | Channel | Plane-parallel | CPU diffusion | GPU diffusion | Δ CPU / Δ GPU |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 5 mm | Front, reflected | R | 0.157392 ± 0.000217 | 0.74179 ± 0.00665 | 0.741777 ± 0.00665 | +0.584399 / +0.584386 |
+| 5 mm | Front, reflected | G | 0.0958913 ± 0.000154 | 0.555167 ± 0.00501 | 0.555147 ± 0.00501 | +0.459275 / +0.459256 |
+| 5 mm | Front, reflected | B | 0.0539235 ± 0.000107 | 0.368634 ± 0.00308 | 0.368608 ± 0.00309 | +0.31471 / +0.314685 |
+| 5 mm | Rear, transmitted | R | 0.141431 ± 0.000204 | 0.693181 ± 0.004 | 0.693181 ± 0.004 | +0.551751 / +0.551751 |
+| 5 mm | Rear, transmitted | G | 0.0848589 ± 0.000141 | 0.491035 ± 0.00331 | 0.491035 ± 0.00331 | +0.406176 / +0.406176 |
+| 5 mm | Rear, transmitted | B | 0.0469029 ± 9.55e-05 | 0.293095 ± 0.00217 | 0.293095 ± 0.00217 | +0.246192 / +0.246192 |
+| 50 mm | Front, reflected | R | 0.243619 ± 0.000261 | 0.74179 ± 0.00665 | 0.741777 ± 0.00665 | +0.498171 / +0.498158 |
+| 50 mm | Front, reflected | G | 0.127485 ± 0.000167 | 0.555167 ± 0.00501 | 0.555147 ± 0.00501 | +0.427682 / +0.427663 |
+| 50 mm | Front, reflected | B | 0.066565 ± 0.000111 | 0.368634 ± 0.00308 | 0.368608 ± 0.00309 | +0.302069 / +0.302043 |
+| 50 mm | Rear, transmitted | R | 0.00175524 ± 2.17e-05 | 0.415244 ± 0.00267 | 0.415244 ± 0.00267 | +0.413489 / +0.413489 |
+| 50 mm | Rear, transmitted | G | 0.000315758 ± 6.19e-06 | 0.190084 ± 0.00127 | 0.190084 ± 0.00127 | +0.189769 / +0.189769 |
+| 50 mm | Rear, transmitted | B | 0.000101954 ± 2.58e-06 | 0.0523708 ± 0.000364 | 0.0523708 ± 0.000364 | +0.0522689 / +0.0522689 |
+
+The CPU and GPU means differ by at most about 2.6e-5 scene-linear radiance units.
+The fixture also checks raw pixel and AOV parity at the tolerances above.
+The comparator reflects more as the slab thickens. Its red transmission
+falls by a factor of 81, versus 1.67 for normalized diffusion.
+The signed errors exceed six combined standard errors in every channel
+and measurement.
+
+Run the fixture with
+`ctest --test-dir <build> -V -R "Reference skin slab reflection and transmission"`.
+Its output includes the means, the two sampling errors and the signed
+model differences.
+
+**Backlit-ear decision.** For the selected slab material, a thin-feature model
+must reduce far-side diffuse transmission as optical thickness grows and
+share its energy budget with front reflection. The current profile keeps the
+full half-space reflection even when it sends substantial diffuse light to
+the opposite face. The 4% backlit bust brightening therefore leaves the ear's
+true transmitted amount unresolved. Use the slab comparison for the controlled
+thickness trend and calibrate the optical coefficients and interfaces before
+using absolute values as skin targets. Validate the hemispherical energy budget
+and recapture the authored ear for the visual decision. That work is tracked in
+[#2552](https://github.com/The-Ludus-Project/Ludus/issues/2552).
+
+#### Narrow-spot reflection study
+
+[#2542](https://github.com/The-Ludus-Project/Ludus/issues/2542) uses the
+front face of the same skin slab, 6 m square and 1 m thick, with the RGB
+distances (40, 20, 10) mm and base colour (0.8, 0.6, 0.4). A black baffle
+0.5 m in front of the slab clips a normally incident directional light to a
+uniform 64-sided spot of 10 mm circumradius. The incident power per channel is
+the directional irradiance times the polygon area. The nearest other slab
+surface is 1 m away, beyond the widest diffusion kernel's 0.8 m support.
+The independent transport estimate uses the same finite box and source
+polygon.
+
+The paired `[skin-narrow-spot]` capture uses depth 1 and 500 orthographic
+centre rays at 1 mm radial spacing. It subtracts raw radiance from a black
+metallic/roughness control with the same dielectric specular lobe, converts
+normal-view diffuse radiance to hemispherical exitance using the diffuse
+lobe's Schlick factor, and integrates with annular area weights. Visibility sampling of the small aperture contributes most of
+the capture variance at large radii. Integrating the declared diffusion
+kernel deterministically gives a more precise model error. The convolution
+uses disks of radii 9.988 and 10 mm to bracket the polygon's illumination
+pointwise and normalizes both by the same incident power. These bounds also
+cover the single-spoke approximation in the paired capture. Refining the
+radial quadrature from 1 to 0.25 mm changes any annulus by at most 0.026
+percentage points of incident power.
+
+The [offline photon walk](../../scripts/python/skin_narrow_spot_transport.py)
+samples exponential free flights, true absorption and isotropic collisions
+(`g = 0`). The effective interface passes rays without bending or internal
+reflection. At the front it applies the same single Schlick transmission as
+the diffusion fixture, with `F₀ = 0.04` and half-vector cosine
+`sqrt((1 + μ_exit) / 2)`. It scores first-order and higher-order escapes
+separately. Rays leaving the sides or back exit the box. The comparison is
+for the authored synthetic slab and its effective boundary.
+
+To assign bulk coefficients to the authored surface parameters, invert
+Chandrasekhar's index-matched half-space albedo `A = 1 − sqrt(1 − α) H(α, 1)`
+for the single-scattering albedo `α`, using [Kawabata's integral for
+`H`](https://arxiv.org/abs/1611.10197) (§2). Use Christensen and Burley's
+perpendicular-incidence scale `ℓ = d (1.85 − A + 7 |A − 0.8|³)` from
+[Pixar memo 15-04](https://www.seanet.com/~myandper/abstract/memo1504.htm)
+to set the extinction mean free path `ℓ`. The RGB absorption coefficients
+are (0.14565, 1.27005, 5.71664) m⁻¹ and the scattering coefficients are
+(23.66387, 37.01478, 46.97040) m⁻¹. This matches diffuse albedo before
+interface transmission while keeping the radial measurements independent of
+the calibration.
+
+Thanks to Matt Pharr and Pat Hanrahan,
+[*Monte Carlo Evaluation of Non-Linear Scattering Equations for Subsurface
+Reflection*, SIGGRAPH 2000, §§3–4](https://www.graphics.stanford.edu/papers/scatteringeqns/),
+for motivating the scattering-order comparison.
+
+The fixture uses a 3 % relative tolerance for integrated energy and a 10 %
+relative `L1` tolerance for the annulus profile in each radial interval.
+For the profile, sum absolute annulus errors and divide by the walk's
+integrated energy over 0–25 mm (near) or 25–500 mm (far). These thresholds
+characterize this fixture. The paired implementation check is separate and
+uses a floor of 0.005 percentage points of incident power plus six standard
+errors of the matched-seed differences per annulus and for the whole
+500 mm disk.
+
+On Apple M5 Metal (macOS 26.6, `macos-clang-profile`), the capture ran at
+512 samples per probe with six matched seeds (1373–1378). The maximum
+absolute CPU/GPU difference across the annuli and disk was
+`4.47e-8` of incident power. Each table entry gives RGB percentages of
+incident power. The CPU and GPU captures are identical at the displayed
+precision. The walk's total is the sum of its single and higher columns.
+
+| Radius (mm) | CPU and GPU capture | Diffusion integral | Walk, single order | Walk, higher orders |
+| --- | ---: | ---: | ---: | ---: |
+| 0–10 | 7.626 / 10.479 / 11.988 | 7.431 / 10.227 / 11.701 | 5.543 / 7.068 / 7.630 | 2.178 / 3.759 / 4.264 |
+| 10–25 | 12.141 / 14.530 / 13.224 | 11.895 / 14.216 / 12.885 | 5.143 / 5.072 / 4.394 | 6.132 / 8.995 / 8.333 |
+| 25–50 | 13.723 / 12.911 / 8.124 | 13.853 / 13.052 / 8.220 | 2.633 / 1.662 / 0.961 | 9.948 / 11.256 / 7.367 |
+| 50–100 | 19.232 / 13.233 / 5.005 | 17.011 / 11.863 / 4.596 | 1.146 / 0.406 / 0.136 | 14.704 / 11.486 / 4.340 |
+| 100–200 | 17.411 / 7.379 / 1.088 | 15.669 / 6.765 / 1.008 | 0.205 / 0.027 / 0.004 | 15.127 / 6.417 / 0.901 |
+| 200–350 | 11.417 / 1.918 / 0.012 | 7.911 / 1.424 / 0.003 | 0.008 / 0.000 / 0.000 | 8.438 / 1.366 / 0.032 |
+| 350–500 | 0.000 / 0.000 / 0.000 | 2.232 / 0.072 / 0.000 | 0.000 / 0.000 / 0.000 | 3.044 / 0.144 / 0.000 |
+| **0–500** | **81.550 / 60.449 / 39.442** | **76.003 / 57.619 / 38.413** | **14.679 / 14.235 / 13.126** | **59.571 / 43.422 / 25.237** |
+
+The direct captures' near profile errors against the walk are 5.1 %, 3.3 %
+and 2.4 % (RGB). The far errors are 22.8 %, 9.1 % and 6.8 %. Disk energy
+errors are +9.8 %, +4.8 % and +2.8 %. The capture disk's one-standard-error
+uncertainties are 5.93, 2.72 and 1.08 percentage points of incident power.
+Both traversals missed the aperture in the outermost annulus at this
+sample count. An exploratory capture at 2048 samples per probe measured
+red energy of 1.05 ± 0.67 percentage points there. These capture
+uncertainties motivate using the deterministic integral for the model
+tolerance.
+
+The model errors below use the midpoint of the deterministic bounds. The
+largest inscribed-to-circumscribed difference over the 500 mm disk is
+0.184 percentage points of incident power. The error thresholds apply
+to the integrated disk and the two radial intervals.
+
+| Channel | Near profile error | Far profile error | Signed disk energy error |
+| --- | ---: | ---: | ---: |
+| Red | 4.8 % | 7.5 % | +2.36 % |
+| Green | 3.0 % | 1.9 % | −0.07 % |
+| Blue | 1.4 % | 2.6 % | +0.13 % |
+
+The model meets those thresholds on the selected fixture. Within the far
+field, the red 350–500 mm annulus is 26.7 % below the walk. Over 99.99 % of
+the walk's energy there comes from higher scattering orders. The red
+0–25 mm interval receives 56 % of its energy from the first scattering
+order and has a 4.8 % profile error. This supports comparing the narrow
+spot against the dipole's separate scattering terms in
+[#2543](https://github.com/The-Ludus-Project/Ludus/issues/2543).
+
+**Transport sampling uncertainty.** Six independent batches of 262,144
+photons per channel give maximum one-standard-error uncertainties of
+0.0312, 0.0353 and 0.0334 percentage points of incident power across the
+red, green and blue annuli. The full 500 mm disk's corresponding
+uncertainties are 0.0201, 0.0409 and 0.0160 percentage points. A zero-count
+bin has a one-sided 95 % upper bound of 0.00019 percentage points. The
+first-order totals across the front face agree with the half-space
+first-order escape integral within 1.6 standard errors.
+
+To reproduce the measurements, run the renderer capture and the independent
+transport script from the repository root.
+
+```bash
+ctest --preset macos-clang-profile -R 'Reference skin matches CPU and GPU reflected energy around a narrow light spot' --verbose
+python3 scripts/python/skin_narrow_spot_transport.py
+```
 
 ## Implementation phases and acceptance
 

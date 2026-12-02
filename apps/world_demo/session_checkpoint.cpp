@@ -67,7 +67,12 @@ constexpr uint8 V2_DEFAULT_WAIT_TICKS = 60;
 static_assert(REGROW_DELAY_TICKS == V2_DEFAULT_WAIT_TICKS);
 namespace v1 = checkpoint::v1;
 namespace v2 = checkpoint::v2;
-static_assert(v2::VERSION == SESSION_CHECKPOINT_VERSION);
+namespace v3 = checkpoint::v3;
+static_assert(v3::VERSION == SESSION_WEIGHTED_CHECKPOINT_VERSION);
+static_assert(v3::BYTES == SESSION_WEIGHTED_OVERRIDE_BYTES);
+static_assert(v3::WeightedVariant::WIDTH == sizeof(RegrowVariantId));
+static_assert(v3::Scope::OFFSET == v2::Scope::OFFSET && v3::Variant::OFFSET == v2::Variant::OFFSET &&
+              v3::RegrowClock::OFFSET == v2::RegrowClock::OFFSET);
 static_assert(v1::BYTES == SESSION_TOMBSTONE_OVERRIDE_BYTES && v2::BYTES == SESSION_TOMBSTONE_OVERRIDE_BYTES);
 static_assert(v1::Scope::OFFSET == v2::Scope::OFFSET && v1::Variant::OFFSET == v2::Variant::OFFSET);
 
@@ -86,6 +91,15 @@ void EncodeOverride(const Tombstone& tombstone, std::span<uint8> record) noexcep
                                                                         : tombstone.RemainingRegrowTicks;
     }
     record[v2::RegrowClock::OFFSET] = clock;
+    if (record.size() == v3::BYTES)
+    {
+        CheckpointWriter weighted(record.subspan(v3::RegrowContentIdentity::OFFSET));
+        weighted.Write(tombstone.RegrowContentIdentity);
+        for (const uint8 byte : tombstone.WeightedVariant)
+        {
+            weighted.Write(byte);
+        }
+    }
 }
 
 // Thanks to Lerner and Habermann, “Beyond Schema Evolution to Database Reorganization”, §§2.3, 3.1:
@@ -135,6 +149,31 @@ RandomCheckpointStatus DecodeOverride(uint32 version,
             }
         }
     }
+    uint64 identity = 0;
+    RegrowVariantId variantId{};
+    if (version == v3::VERSION)
+    {
+        CheckpointReader weighted(record.subspan(v3::RegrowContentIdentity::OFFSET));
+        if (weighted.TryRead(identity) == false)
+        {
+            inoutDiagnostic.FieldId = v3::RegrowContentIdentity::ID;
+            return RandomCheckpointStatus::InvalidRecord;
+        }
+        for (uint8& byte : variantId)
+        {
+            if (weighted.TryRead(byte) == false)
+            {
+                inoutDiagnostic.FieldId = v3::WeightedVariant::ID;
+                return RandomCheckpointStatus::InvalidRecord;
+            }
+        }
+        const bool hasVariant = variantId != RegrowVariantId{};
+        if ((identity != 0) != hasVariant || (identity != 0 && record[v3::Variant::OFFSET] != 0))
+        {
+            inoutDiagnostic.FieldId = v3::WeightedVariant::ID;
+            return RandomCheckpointStatus::InvalidRecord;
+        }
+    }
     outTombstone =
     {
         .Scope = scope,
@@ -142,30 +181,32 @@ RandomCheckpointStatus DecodeOverride(uint32 version,
         .Variant = record[v2::Variant::OFFSET],
         .IsHarvested = isHarvested,
         .RemainingRegrowTicks = remaining,
+        .RegrowContentIdentity = identity,
+        .WeightedVariant = variantId,
     };
     return RandomCheckpointStatus::Success;
 }
 } // namespace
-uint64 Session::GetCheckpointContentIdentity() noexcept
-{
-    return computeCheckpointContentIdentity(SESSION_CHECKPOINT_VERSION);
-}
 RandomCheckpointStatus Session::TrySaveCheckpoint(std::span<uint8> destination, usize& outWritten) noexcept
 {
     recordTombstones();
     foundation::core::StaticArray<RandomEventRecord, MAX_SESSION_TOMBSTONES> counters{};
+    bool hasWeightedTombstones = false;
     for (usize i = 0; i < mTombstoneCount; ++i)
     {
+        hasWeightedTombstones |= mTombstones[i].RegrowContentIdentity != 0;
         counters[i] = RandomEventRecord
         {
             .Owner = { .Domain = RANDOM_DOMAIN_SCATTER_REGROW, .Scope = mTombstones[i].Scope },
             .NextEvent = mTombstones[i].RegrowOrdinal,
         };
     }
+    const uint32 version = hasWeightedTombstones == true ? v3::VERSION : v2::VERSION;
+    const usize overrideSize = hasWeightedTombstones == true ? v3::BYTES : v2::BYTES;
     const foundation::math::RandomCheckpoint random
     {
         .RootSeed = Seed.Value,
-        .ContentIdentity = GetCheckpointContentIdentity(),
+        .ContentIdentity = computeCheckpointContentIdentity(version),
         .Streams = {},
         .Events = {counters.data(), mTombstoneCount},
         .Identities = {},
@@ -176,8 +217,7 @@ RandomCheckpointStatus Session::TrySaveCheckpoint(std::span<uint8> destination, 
     {
         return measured;
     }
-    const usize total =
-        SESSION_ENVELOPE_BYTES + randomBytes + sizeof(uint32) + mTombstoneCount * SESSION_TOMBSTONE_OVERRIDE_BYTES;
+    const usize total = SESSION_ENVELOPE_BYTES + randomBytes + sizeof(uint32) + mTombstoneCount * overrideSize;
     LUDUS_ASSERT(total <= MAX_SESSION_CHECKPOINT_BYTES);
     if (destination.size() < total)
     {
@@ -185,7 +225,7 @@ RandomCheckpointStatus Session::TrySaveCheckpoint(std::span<uint8> destination, 
     }
     CheckpointWriter envelope(destination.first(SESSION_ENVELOPE_BYTES));
     envelope.Write(SESSION_CHECKPOINT_MAGIC);
-    envelope.Write(SESSION_CHECKPOINT_VERSION);
+    envelope.Write(version);
     envelope.Write(static_cast<uint32>(total));
     usize written = 0;
     const RandomCheckpointStatus status =
@@ -199,8 +239,7 @@ RandomCheckpointStatus Session::TrySaveCheckpoint(std::span<uint8> destination, 
     overrides.Write(static_cast<uint32>(mTombstoneCount));
     for (usize i = 0; i < mTombstoneCount; ++i)
     {
-        const std::span<uint8> record = overrideBytes.subspan(sizeof(uint32) + i * SESSION_TOMBSTONE_OVERRIDE_BYTES,
-                                                              SESSION_TOMBSTONE_OVERRIDE_BYTES);
+        const std::span<uint8> record = overrideBytes.subspan(sizeof(uint32) + i * overrideSize, overrideSize);
         EncodeOverride(mTombstones[i], record);
     }
     outWritten = total;
@@ -221,7 +260,7 @@ RandomCheckpointStatus Session::TryRestoreCheckpoint(std::span<const uint8> sour
         return RandomCheckpointStatus::Malformed;
     }
     diagnostic.SourceVersion = version;
-    if (version != checkpoint::v1::VERSION && version != checkpoint::v2::VERSION)
+    if (version != v1::VERSION && version != v2::VERSION && version != v3::VERSION)
     {
         return RandomCheckpointStatus::UnsupportedFormat;
     }
@@ -247,9 +286,10 @@ RandomCheckpointStatus Session::TryRestoreCheckpoint(std::span<const uint8> sour
     }
     const std::span<const uint8> overrideBytes = body.subspan(contents.ByteCount);
     CheckpointReader overrides(overrideBytes);
+    const usize overrideSize = version == v3::VERSION ? v3::BYTES : v2::BYTES;
     uint32 overrideCount = 0;
     if (overrides.TryRead(overrideCount) == false || overrideCount > MAX_SESSION_TOMBSTONES ||
-        overrides.GetRemaining() != static_cast<usize>(overrideCount) * SESSION_TOMBSTONE_OVERRIDE_BYTES)
+        overrides.GetRemaining() != static_cast<usize>(overrideCount) * overrideSize)
     {
         return RandomCheckpointStatus::Malformed;
     }
@@ -261,9 +301,7 @@ RandomCheckpointStatus Session::TryRestoreCheckpoint(std::span<const uint8> sour
     foundation::core::StaticArray<Tombstone, MAX_SESSION_TOMBSTONES> staged{};
     for (usize i = 0; i < contents.EventCount; ++i)
     {
-        const std::span<const uint8> record =
-            overrideBytes.subspan(sizeof(uint32) + i * SESSION_TOMBSTONE_OVERRIDE_BYTES,
-                                  SESSION_TOMBSTONE_OVERRIDE_BYTES);
+        const std::span<const uint8> record = overrideBytes.subspan(sizeof(uint32) + i * overrideSize, overrideSize);
         const RandomCheckpointStatus decoded = DecodeOverride(version, record, counters[i], staged[i], diagnostic);
         if (decoded != RandomCheckpointStatus::Success)
         {

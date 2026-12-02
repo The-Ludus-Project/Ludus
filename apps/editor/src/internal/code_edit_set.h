@@ -19,6 +19,7 @@ struct CodeHistoryState final
 {
     QByteArray Text;
     QList<CodeTextSelection> Selections;
+    CodeTransactionId Transaction{};
 
     [[nodiscard]] bool operator==(const CodeHistoryState& other) const noexcept
     {

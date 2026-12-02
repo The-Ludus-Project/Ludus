@@ -912,6 +912,37 @@ them through a compute encoder, so physical encoder type alone does not identify
 the traversal or callback execution model. The final image copy remains raster. Any-hit, procedural intersection and callable stages
 remain outside this triangle callback profile.
 
+### Qualify dedicated ray stages
+
+The Metal triangle pipeline uses three visible function records for generation,
+closest hit and miss, and one intersection record for coverage. The device must
+enable hardware ray traversal and function pointers. Vulkan can expose inline
+queries independently. Direct3D 12, WebGPU and WebGL 2 also leave dedicated
+pipeline admission disabled. The viewport selects its authored raster fallback
+when dedicated stages are unavailable and identifies the missing capability.
+
+Native shader admission checks the reflected binding slots for both function
+tables. The cooker checks that the visible stage indices fill the fixed table
+and that triangle geometry uses intersection record zero. The triangle profile
+admits recursion depth one, zero bytes of authored native payload and eight
+bytes for barycentrics. A flat, shader-local `ScenePayload` can carry up to
+4,096 conservatively counted bytes, or the lower limit declared by the project.
+Each dispatch creates its own intersection table with the prepared scene and
+alpha bindings. The Metal command buffer retains that table until GPU execution
+finishes. The visible table stays immutable for the lifetime of its pipeline.
+
+The [dedicated-ray fixture](../../tests/sdk_consumer/dedicated_ray/main.lurender.json)
+cooks explicit hardware and inline-query configurations from the same callbacks.
+It compares the raw output for two overlapping triangles with distinct material
+records. A transparent foreground lets the rear record shade the sample. An
+opaque foreground shades from its own record and occludes an interval that ends
+before the rear triangle. Different payload values survive the closest-hit call,
+and a held Metal queue keeps the first trace pending while the second binds a
+new intersection table. The source-tree `ludus_dedicated_ray_acceptance` and
+installed `ludus_sdk_dedicated_ray_acceptance` checks exercise these cases. The
+Editor journey uses the saved one-cube World and its authored camera to exercise
+viewport selection and the raster fallback.
+
 ### Support developers and players without RT hardware
 
 The World viewport selects its renderer automatically. An authored project graph
@@ -6011,15 +6042,20 @@ graph may draw. The builder records ray support from the engine-owned scene
 functions called by the compiled kernel. The clustered deferred renderer also
 draws native raster features.
 
+<!-- BEGIN GENERATED WORLD FEATURES -->
+
 | Feature | Scene function | Where to call it | Without it | Ray approximation |
 | --- | --- | --- | --- | --- |
 | Atmosphere sky | `EvaluateEnvironment(scene, directionWorld)` | Return it where a ray leaves the scene: in the miss callback, or where ray generation finds no surface. EvaluateLightAlongRay, SampleLight and FollowSpecularChain call it for you. | The background is the World environment, and the Atmosphere's Sun is not dimmed by the air. | A distant sky resolved at the camera's altitude when the scene is prepared, without the night sky, replaces the World environment; the linked Sun keeps the illuminance that reaches the camera. |
 | Aerial perspective | `ApplyAerialPerspective(scene, originWorld, hitWorld, radiance)` | Call it on the radiance a camera ray brings back from a surface, in the closest-hit callback or in ray generation after shading, with the ray origin and the hit position. | Distant surfaces are neither hazed nor dimmed by the air. | Every segment uses the haze seen from the camera's altitude, read from a table resolved when the scene is prepared, up to 32 km. |
 | Northern lights | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The sky has no auroral curtains. | — |
 
-`graphics::renderer::DescribeWorldFeature` owns this text, and the editor shows
-the same table. A renderer test compares this page with it, so edit both
-together.
+<!-- END GENERATED WORLD FEATURES -->
+
+The editor and this table take their text from
+`graphics::renderer::DescribeWorldFeature`. After changing a description,
+regenerate the table with `cmake --build <build> --target ludus_generate_world_feature_docs`
+from a native build.
 
 Each graph has one support level per feature:
 

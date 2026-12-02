@@ -7,7 +7,9 @@ placement of one authored layer, and regrows it with an advancing ordinal
 ([milestone 1](#milestone-1-procedural-placement) is delivered across its three
 pull requests). The session checkpoints its seed, regrow counters and
 tombstones through FoundationMath's `random_checkpoint.hpp` (milestone 2).
-Deferred to later milestones: weighted selection and automatic seed acquisition.
+The first integer-weighted consumer is the world demo's
+[authored regrowth policy](../examples/world-demo.md#harvesting-and-regrowth).
+Automatic seed acquisition remains deferred.
 FoundationMath ships `addressed_random.hpp`: checked domain-key derivation and
 address construction, Philox4x32-10 raw/block/float samples, and bounded sampling
 with a prepared-bound option. Existing PCG32 v1 behavior remains authoritative in
@@ -26,14 +28,15 @@ renderer ([milestone 1](#milestone-1-procedural-placement)). It makes no through
 or statistical certification claim. `random.hpp`'s `TryMakeRandomStream` seeds
 a stream per domain and scope, and `random_checkpoint.hpp` provides the explicit
 PCG payload codec and the [checkpoint format](#replay-persistence-networking-and-entropy).
-Probability/weighted distributions, broader game-world integration, designer
-policies and security entropy remain future work.
+FoundationMath ships integer-weighted selection. Broader probability distributions,
+game-world integration, designer policies and security entropy remain future work.
 
 The specification below describes the complete target architecture. Code uses
 `TryMakeRandomKey`, `TryMakeRandomAddress`, `SampleUInt32`, `SampleFloat01`,
 `TrySampleBlock`, `TryPrepareBound32`, `TrySampleBounded`, `TryMakeRandomStream`,
 `TryEncodeRandomState`, `TryDecodeRandomState`, `TryWriteRandomCheckpoint`,
-`TryReadRandomCheckpoint`, `TryRestoreRandomStreams`,
+`TryReadRandomCheckpoint`, `TryRestoreRandomStreams`, `TryGetWeightTotal`,
+`TrySelectWeightedIndex`, `TryNextWeightedIndex`,
 `TryAddReservoirCandidate`, and `TryComputeReservoirContributionWeight`; illustrative API
 names elsewhere in this proposal are not additional shipped entry points.
 
@@ -378,12 +381,23 @@ layout and a failure-safe storage plan; defer that adapter until needed.
 
 ## Weighted selection and authored gameplay policies
 
-Ship the smallest adequate weighted selector first: integer weights, validated
-total, one unbiased ticket in `[0,total)`, and the first cumulative weight strictly
-greater than the ticket. Zero weights are never selected; an empty or all-zero
-table, total overflow, and invalid indices fail without consuming randomness.
-Initially constrain the total to `UINT32_MAX`. Larger totals need an explicitly
-designed unbiased 64-bit bounded sampler, not lossy float normalization.
+Cumulative integer selection version 1 uses a checked positive `uint32`
+total and one unbiased ticket in `[0,total)`. Before each entry the prefix
+equals the sum of all preceding weights. The entry owns the half-open interval
+from that prefix to the prefix plus its weight. The first upper endpoint
+strictly above the ticket selects its unique interval. Zero weights have empty
+intervals. An invalid, empty or all-zero table, an overflowing total or an
+out-of-range ticket preserves the output.
+
+`TryNextWeightedIndex` admits the table before calling the stream's
+`TryNextBounded`. It consumes one accepted raw word and any rejection retries.
+A total of one still consumes one word. Addressed owners can combine
+`TryGetWeightTotal`, their chosen bounded draw and `TrySelectWeightedIndex`.
+The world demo uses this path with its placement-owned regrow ordinal.
+[Renderer prepared categorical selection](renderer-sampling.md#distribution-library)
+uses the same half-open interval principle but needs a normalized PMF and its
+own numerical and preparation contract. Larger integer totals need a
+separately versioned 64-bit bounded sampler.
 
 Use a linear scan for small tables. For larger immutable tables, store integer
 cumulative weights and binary-search them. Cook stable entry ordering and weights;
@@ -750,9 +764,9 @@ first persistence consumer.
 | Work | Owner | Required result |
 | --- | --- | --- |
 | Stable integration contract and one addressed consumer | Game/world and content | Inventory existing consumers; assign persistent domain/dimension meanings and scope identities; define event commit/exhaustion rules; integrate a procedural or parallel gameplay consumer with scheduling and presentation isolation regressions. |
-| State codec and replay compatibility | Game/world | Delivered in FoundationMath: the named setup helper, the 20-byte PCG payload and the [checkpoint format](#replay-persistence-networking-and-entropy) with atomic stream restore; the world demo checkpoints its seed, regrow counters and tombstones with reload and rejection tests. Remaining: checkpoint saved policy state with its consumer, and streams and identity allocators once a world consumer owns them. |
+| State codec and replay compatibility | Game/world | Delivered in FoundationMath: the named setup helper, the 20-byte PCG payload and the [checkpoint format](#replay-persistence-networking-and-entropy) with atomic stream restore; the world demo checkpoints its seed, regrow counters and tombstones with reload and rejection tests. The world demo also checkpoints its weighted regrow recipe identity and stable variant. Streams and identity allocators are ready for world consumers that own them. |
 | Procedural persistence | Game/world and content | Persist generation recipes/revisions and stable nested identities; save mutations as overrides; retain, migrate or clearly reject unsupported recipes. |
-| Required samplers | FoundationMath and content cooker | Begin with small integer cumulative weighted selection; add probability, shuffle or spread functions only when the selected consumer needs them, with versioned consumption, checked arithmetic and failure-preservation tests. |
+| Required samplers | FoundationMath and content cooker | Integer cumulative selection is delivered with exhaustive small-ticket, checked-total and versioned stream tests. Add probability, shuffle or spread functions as consumers need them. |
 | Authored policies and planning models | Game/domain and tools | Persist the required bag/no-repeat/pity/cooldown or decision state; let planners read the same immutable outcome model without advancing live RNG; isolate rollout domains. |
 | Optional automatic seed acquisition | Platform and application setup | Add checked OS/browser secure bytes when automatic seeds are required; acquire and record one root seed; report failure without an implicit fallback. Explicit deterministic seeds remain valid. |
 | Observation and qualification | Runtime/tools and validation tooling | Add bounded logical-context tracing and per-owner raw-draw counts where needed; complete consumer save/isolation regressions, native/web acceptance and offline statistical qualification; record representative performance baselines before optimization. |
@@ -785,9 +799,9 @@ static placements in `apps/world_demo`. It is also the P0 slice of the
 [procedural content generation architecture](procedural-content-generation.md#p0-room-scoped-scatter),
 which owns the recipe, placement identity, thinning rule and kernel. This
 section owns the randomness contracts that consumer exercises: domains, root
-seed, event rules and isolation. Weighted selection, the state codec and seed
-acquisition stay in later milestones; the scatter chooses among equally likely
-variants with `TrySampleBounded`.
+seed, event rules and isolation. Base scatter still chooses among equally likely
+variants with `TrySampleBounded`. The weighted regrow policy uses the same
+placement scope and ordinal with dimension 1.
 
 **Root seed.** The game session takes an explicit `uint64` world seed, with a fixed
 default, and records it with the session. Every room derives its scatter keys
@@ -805,7 +819,8 @@ dimensions. Rendering samples only the cosmetic domain.
 **Event rules.** Harvesting a placement records a tombstone for its identity. A
 tombstone is a world mutation, not a random event, and survives leaving and
 re-entering the room, because regeneration reapplies it. Regrowing a harvested
-placement draws its new variant at `(regrow domain, placement scope, ordinal, 0)`:
+placement addresses its next choice by `(regrow domain, placement scope, ordinal,
+dimension)`, with dimension 0 for uniform regrowth and 1 for weighted regrowth.
 
 - The per-placement regrow ordinal starts at one and advances exactly once, in
   the commit phase of the tick that commits the regrow.
@@ -852,7 +867,7 @@ rejected before generation, with nothing published.
    `scatter_layer` may be marked `harvestable` in the level data (at most one per
    room); overlapping a placement records a tombstone keyed by its packed scatter
    scope, which regeneration reapplies, so it survives leaving and re-entering the
-   room. A harvested placement regrows by drawing a new variant with
+   room. The original uniform policy regrows by drawing a new variant with
    `TrySampleBounded` at `(RANDOM_DOMAIN_SCATTER_REGROW, placement scope, ordinal,
    0)`; the per-placement ordinal starts at 1 and advances exactly once in the
    `Commit` phase of the committing tick. Tombstones and ordinals enter the replay

@@ -642,14 +642,18 @@ add_library(ludus_editor_code STATIC
     src/internal/fuzzy_match.h src/fuzzy_match.cpp
     src/internal/code_completion_sources.h src/code_completion_sources.cpp
     src/internal/code_assistance.h src/code_assistance.cpp
-    src/internal/script_language_service.h src/script_language_service.cpp)
+    src/internal/script_language_service.h src/script_language_service.cpp
+    src/internal/native_code_workspace.h src/native_code_workspace.cpp)
 file(READ "${PROJECT_SOURCE_DIR}/config/tool_versions.json" editor_tool_versions)
+string(JSON editor_clangd_version GET "${editor_tool_versions}" minimum clang)
 string(JSON editor_formatter_version GET "${editor_tool_versions}" minimum clang-format)
 string(JSON editor_stylua_version GET "${editor_tool_versions}" script_editor stylua version)
 string(JSON editor_luau_lsp_version GET "${editor_tool_versions}" script_editor luau-lsp version)
 get_filename_component(editor_compiler_directory "${CMAKE_CXX_COMPILER}" DIRECTORY)
 set(editor_formatter_program "${editor_compiler_directory}/clang-format${CMAKE_EXECUTABLE_SUFFIX}")
+set(editor_clangd_program "${editor_compiler_directory}/clangd${CMAKE_EXECUTABLE_SUFFIX}")
 if(EMSCRIPTEN)
+    set(editor_clangd_program "")
     set(editor_formatter_program "")
 endif()
 configure_file(src/internal/formatter_config.h.in
@@ -1387,7 +1391,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_accessibility_tests PROPERTIES LABELS "unit;editor;native;accessibility"
             TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
     endif()
-    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_editor_benchmark.cpp)
+    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_editor_benchmark.cpp)
     target_include_directories(ludus_code_editor_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(ludus_code_editor_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
     configure_file(tests/formatter_fixture.py generated/formatter_fixture.py COPYONLY)
@@ -1399,6 +1403,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_TEST_PYTHON=\"${Python3_EXECUTABLE}\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
         "LUDUS_FORMATTER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/formatter_fixture.py\"")
+    target_compile_definitions(ludus_code_editor_tests PRIVATE
+        "LUDUS_TEST_CMAKE=\"${CMAKE_COMMAND}\""
+        "LUDUS_TEST_NINJA=\"${CMAKE_MAKE_PROGRAM}\""
+        "LUDUS_TEST_CXX=\"${CMAKE_CXX_COMPILER}\""
+        "LUDUS_TEST_SYSROOT=\"${CMAKE_OSX_SYSROOT}\"")
     target_link_libraries(ludus_code_editor_tests PRIVATE ludus_editor_code Qt6::Test
         Ludus::FoundationBase Ludus::ShaderLanguage Catch2::Catch2 ludus_editor_tree_sitter)
     ludus_apply_project_defaults(ludus_code_editor_tests)
@@ -1682,6 +1691,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${editor_ray_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_RAY_GRAPH_FIXTURE=\"${editor_renderer_ray_RUNTIME_PACKAGE}\"")
+        if(APPLE)
+            include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/dedicated_ray/graph.cmake")
+            ludus_compile_dedicated_ray_graph(ludus_editor_tests "${RG2_TEST_PROFILES}")
+            target_compile_definitions(ludus_editor_tests PRIVATE
+                LUDUS_DEDICATED_RAY_WORLD="${PROJECT_SOURCE_DIR}/tests/sdk_consumer/raster_baseline/cube.world.json"
+                LUDUS_DEDICATED_RAY_WORLD_ROOT="${PROJECT_SOURCE_DIR}/examples/live-edit-game")
+        endif()
         # The same sources' diagnostic capture variant, as `render-graph ray-path-capture` cooks it.
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_renderer_ray_capture
             MANIFEST "${editor_ray_staged}/main.lushader.json" RAY_PATH_CAPTURE RAY_PATH_CAPTURE_PACKAGE)

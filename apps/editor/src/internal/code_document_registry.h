@@ -7,9 +7,11 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QMap>
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QVector>
 
@@ -46,12 +48,22 @@ struct CodeWorkspaceFileEdit final
 {
     QString AbsolutePath;
     QList<CodeWorkspaceReplacement> Replacements;
+    QString ExpectedText{}; ///< Required for semantic draft edits.
+};
+
+/// Source identity/selection for a semantic transaction that stays in the draft buffers.
+struct CodeWorkspaceDraftOrigin final
+{
+    QString Path;
+    CodeDocumentIdentity Identity;
+    CodeTextSelection Before;
+    CodeTextSelection After;
 };
 
 /// The outcome of CodeDocumentRegistry::ApplyWorkspaceEdit.
 enum class CodeWorkspaceEditStatus : foundation::uint8
 {
-    /// Every file applied as one transaction and was saved.
+    /// Every file applied as one transaction.
     Ok,
     /// Nothing was applied: a file failed to open, map or validate, or the edit
     /// touched more than CODE_MAX_WORKSPACE_EDIT_FILES files. No file changed.
@@ -97,8 +109,10 @@ public:
     /// caller then shows the failure and offers Open Externally). The returned
     /// host is owned by the registry; the caller must call ReleaseHost once per
     /// successful acquire when its view closes.
-    [[nodiscard]] CodeFileDocument*
-    AcquireHost(const QString& absolutePath, CodeFileLoadStatus& outStatus, QString& outExplanation);
+    [[nodiscard]] CodeFileDocument* AcquireHost(const QString& absolutePath,
+                                                CodeFileLoadStatus& outStatus,
+                                                QString& outExplanation,
+                                                const QString& readOnlyExplanation = {});
 
     /// Release one view's reference to a host. The host is destroyed when its
     /// last reference is released and its buffer is clean; a dirty host is kept
@@ -166,9 +180,17 @@ public:
     /// applied and the status is Rejected. On Ok every file applied its slice as
     /// one undo step carrying the shared transaction id and was saved; a save
     /// failure leaves the applied edit in a dirty host and returns
-    /// AppliedButSaveFailed. Hosts opened only to apply are released afterwards;
+    /// AppliedButSaveFailed. When originOrNull is set, it validates the original
+    /// identity and expected texts, and the transaction stays in the drafts.
+    /// Hosts opened only to apply are released afterwards;
     /// an already-open host keeps its view's undo history. GUI thread only.
-    [[nodiscard]] CodeWorkspaceEditStatus ApplyWorkspaceEdit(const QList<CodeWorkspaceFileEdit>& fileEdits);
+    [[nodiscard]] CodeWorkspaceEditStatus ApplyWorkspaceEdit(const QList<CodeWorkspaceFileEdit>& fileEdits,
+                                                             const CodeWorkspaceDraftOrigin* originOrNull = nullptr);
+
+    /// Move every file in the workspace edit together when their history heads match.
+    [[nodiscard]] bool ApplyWorkspaceHistory(CodeTransactionId transaction,
+                                             bool shouldRedo,
+                                             QMap<QString, QList<CodeTextSelection>>& outSelections);
 
 Q_SIGNALS:
     /// A host's dirty state may have changed, so owners can refresh Save All and
@@ -194,6 +216,7 @@ private:
     // The next workspace-edit transaction id to mint; 0 is reserved for "no
     // transaction", so minting pre-increments (CE11).
     foundation::uint64 mNextTransaction = 0;
+    QMap<foundation::uint64, QStringList> mWorkspaceHistory;
     // Keyed by canonical path within the current epoch.
     QHash<QString, HostEntry> mHosts;
 

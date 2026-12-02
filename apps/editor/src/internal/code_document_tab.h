@@ -107,6 +107,7 @@ public:
 Q_SIGNALS:
     /// The user made an edit that must mirror to sibling tabs and update dirty.
     void Edited();
+    void WorkspaceHistoryRequested(bool shouldRedo);
     /// A first edit, save or explicit action promoted this tab to permanent.
     void BecamePermanent();
     /// A bound-edit failure message to surface without losing the draft (CE20).

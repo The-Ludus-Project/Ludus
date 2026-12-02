@@ -29,7 +29,8 @@ QString Shorten(QStringView text)
 CodeWorkspaceEditPreview::CodeWorkspaceEditPreview(const QString& summary,
                                                    const QString& sourceName,
                                                    const QList<CodeWorkspaceFileChange>& changes,
-                                                   QWidget* parentOrNull)
+                                                   QWidget* parentOrNull,
+                                                   const QString& warning)
     : QDialog(parentOrNull), mFiles(new QTreeWidget(this))
 {
     setObjectName(QStringLiteral("codeWorkspaceEditPreview"));
@@ -38,6 +39,7 @@ CodeWorkspaceEditPreview::CodeWorkspaceEditPreview(const QString& summary,
     QLabel* heading = new QLabel(this);
     heading->setObjectName(QStringLiteral("codeWorkspaceEditSummary"));
     heading->setWordWrap(true);
+    heading->setTextFormat(Qt::PlainText);
     layout->addWidget(heading);
     mFiles->setObjectName(QStringLiteral("codeWorkspaceEditFiles"));
     mFiles->setHeaderHidden(true);
@@ -83,8 +85,21 @@ CodeWorkspaceEditPreview::CodeWorkspaceEditPreview(const QString& summary,
     QDialogButtonBox* buttons = new QDialogButtonBox(this);
     QPushButton* apply = buttons->addButton(QStringLiteral("Apply"), QDialogButtonBox::AcceptRole);
     apply->setObjectName(QStringLiteral("codeWorkspaceEditApply"));
-    apply->setDefault(true);
-    buttons->addButton(QDialogButtonBox::Cancel);
+    QPushButton* cancel = buttons->addButton(QDialogButtonBox::Cancel);
+    if (warning.isEmpty() == false)
+    {
+        QLabel* notice = new QLabel(warning, this);
+        notice->setObjectName(QStringLiteral("codeWorkspaceEditWarning"));
+        notice->setTextFormat(Qt::PlainText);
+        notice->setWordWrap(true);
+        layout->addWidget(notice);
+        cancel->setDefault(true);
+        cancel->setFocus();
+    }
+    else
+    {
+        apply->setDefault(true);
+    }
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     layout->addWidget(buttons);

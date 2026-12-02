@@ -9,12 +9,17 @@
 // queued jobs never observe later edits to alpha-test resource bindings.
 namespace ludus::graphics::rhi::backend
 {
+static_assert(LUDUS_METAL_RAY_GENERATION_INDEX < LUDUS_METAL_RAY_CLOSEST_HIT_INDEX &&
+              LUDUS_METAL_RAY_CLOSEST_HIT_INDEX < LUDUS_METAL_RAY_MISS_INDEX &&
+              LUDUS_METAL_RAY_MISS_INDEX < LUDUS_METAL_RAY_STAGE_COUNT);
+static_assert(LUDUS_METAL_RAY_INTERSECTION_INDEX < LUDUS_METAL_RAY_INTERSECTION_COUNT);
+
 bool LoadMetalRayFunctions(id<MTLLibrary> library, MetalRayFunctions& outFunctions) noexcept
 {
     MetalRayFunctions candidate;
-    candidate.Stages[0] = [library newFunctionWithName:@LUDUS_METAL_RAY_GENERATION];
-    candidate.Stages[1] = [library newFunctionWithName:@LUDUS_METAL_RAY_CLOSEST_HIT];
-    candidate.Stages[2] = [library newFunctionWithName:@LUDUS_METAL_RAY_MISS];
+    candidate.Stages[LUDUS_METAL_RAY_GENERATION_INDEX] = [library newFunctionWithName:@LUDUS_METAL_RAY_GENERATION];
+    candidate.Stages[LUDUS_METAL_RAY_CLOSEST_HIT_INDEX] = [library newFunctionWithName:@LUDUS_METAL_RAY_CLOSEST_HIT];
+    candidate.Stages[LUDUS_METAL_RAY_MISS_INDEX] = [library newFunctionWithName:@LUDUS_METAL_RAY_MISS];
     candidate.IntersectionOrNull = [library newFunctionWithName:@LUDUS_METAL_RAY_INTERSECTION];
     for (id<MTLFunction> stageOrNull : candidate.Stages)
     {
@@ -60,9 +65,9 @@ MetalRayIntersectionTable CreateMetalRayIntersections(id<MTLComputePipelineState
 {
     MTLIntersectionFunctionTableDescriptor* description =
         [MTLIntersectionFunctionTableDescriptor intersectionFunctionTableDescriptor];
-    description.functionCount = 1;
+    description.functionCount = LUDUS_METAL_RAY_INTERSECTION_COUNT;
     id<MTLIntersectionFunctionTable> tableOrNull = [pipeline newIntersectionFunctionTableWithDescriptor:description];
-    [tableOrNull setFunction:functions.IntersectionOrNull atIndex:0];
+    [tableOrNull setFunction:functions.IntersectionOrNull atIndex:LUDUS_METAL_RAY_INTERSECTION_INDEX];
     return tableOrNull;
 }
 } // namespace ludus::graphics::rhi::backend

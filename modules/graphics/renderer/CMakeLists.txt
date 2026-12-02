@@ -171,6 +171,29 @@ add_custom_target(ludus_generate_lusl_layouts
     COMMAND "${Python3_EXECUTABLE}" "${lusl_layout_generator}"
     COMMENT "Regenerating the LUSL views of shared layout headers"
     VERBATIM)
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(ludus_world_feature_doc_data EXCLUDE_FROM_ALL
+        "${PROJECT_SOURCE_DIR}/tools/world-feature-docs/main.cpp")
+    target_include_directories(ludus_world_feature_doc_data PRIVATE include)
+    target_link_libraries(ludus_world_feature_doc_data PRIVATE Ludus::FoundationBase)
+    ludus_apply_project_defaults(ludus_world_feature_doc_data)
+    set(world_feature_docs_generator "${PROJECT_SOURCE_DIR}/scripts/python/generate_world_feature_docs.py")
+    set(world_feature_guide "${PROJECT_SOURCE_DIR}/docs/development/render-graph-authoring.md")
+    add_custom_target(ludus_generate_world_feature_docs
+        COMMAND "${Python3_EXECUTABLE}" "${world_feature_docs_generator}"
+            --tool "$<TARGET_FILE:ludus_world_feature_doc_data>" --guide "${world_feature_guide}"
+        DEPENDS ludus_world_feature_doc_data
+        COMMENT "Regenerating the render-graph guide's World features table"
+        VERBATIM)
+    if(LUDUS_BUILD_TESTS)
+        set_target_properties(ludus_world_feature_doc_data PROPERTIES EXCLUDE_FROM_ALL FALSE)
+        add_test(NAME world_feature_docs_current
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/python/generate_world_feature_docs.py"
+                --tool "$<TARGET_FILE:ludus_world_feature_doc_data>" --guide "${world_feature_guide}" --check)
+        set_tests_properties(world_feature_docs_current PROPERTIES LABELS "unit;renderer;generated-source" TIMEOUT 30)
+    endif()
+endif()
+
 if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME lusl_layout_headers_current
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/cmake/shaders/generate_lusl_layouts.py" --check)
@@ -368,9 +391,6 @@ if(LUDUS_BUILD_TESTS)
         tests/world_feature_tests.cpp
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>"
     )
-    # world_feature_tests.cpp checks the authoring guide's World features table against DescribeWorldFeature.
-    target_compile_definitions(ludus_renderer_tests PRIVATE
-        LUDUS_RENDER_GRAPH_AUTHORING_GUIDE="${PROJECT_SOURCE_DIR}/docs/development/render-graph-authoring.md")
     target_include_directories(ludus_renderer_tests PRIVATE ../rhi/src ../rhi/tests "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
     target_link_libraries(ludus_renderer_tests PRIVATE Ludus::GraphicsRenderer ludus_rhi_reference_backend ludus_renderer_test_oracles
         Ludus::FoundationStrings Ludus::FoundationContainers Ludus::FoundationThreadingProfiling
@@ -709,13 +729,20 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
             "    set_tests_properties(\"${renderer_utd_test}\" PROPERTIES TIMEOUT ${renderer_utd_case_timeout_seconds})\n"
             "endif()\n")
         # The elliptical cone extrema took 390 s and 459 s, then exceeded 600 s, under ASan on lavapipe (batches
-        # 46349958975, 46340216577, 46429621684). Give it the same further cold preparation budget.
-        set(renderer_cone_test "ludus_renderer_reference: Elliptical cone GPU extrema match the independent float64 oracle")
-        file(APPEND "${renderer_reference_labels_file}"
-            "list(FIND LUDUS_RENDERER_REFERENCE_CASES \"${renderer_cone_test}\" renderer_cone_test_index)\n"
-            "if(NOT renderer_cone_test_index EQUAL -1)\n"
-            "    set_tests_properties(\"${renderer_cone_test}\" PROPERTIES TIMEOUT ${renderer_utd_case_timeout_seconds})\n"
-            "endif()\n")
+        # 46349958975, 46340216577, 46429621684). Give it the same further cold preparation budget. So do the distant
+        # wave connections, which took 523.6 s and then exceeded 600 s (the #2668 and #2678 sanitizer evidence), and
+        # the wave region traversal, whose four scenes took 549.5 s and then exceeded 600 s (the #2678 and #2696
+        # sanitizer evidence).
+        foreach(renderer_slow_test
+                "ludus_renderer_reference: Elliptical cone GPU extrema match the independent float64 oracle"
+                "ludus_renderer_reference: Distant wave connections match the CPU oracle on GPU"
+                "ludus_renderer_reference: Wave region GPU traversal matches the CPU scene BVH")
+            file(APPEND "${renderer_reference_labels_file}"
+                "list(FIND LUDUS_RENDERER_REFERENCE_CASES \"${renderer_slow_test}\" renderer_slow_test_index)\n"
+                "if(NOT renderer_slow_test_index EQUAL -1)\n"
+                "    set_tests_properties(\"${renderer_slow_test}\" PROPERTIES TIMEOUT ${renderer_utd_case_timeout_seconds})\n"
+                "endif()\n")
+        endforeach()
     endif()
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${renderer_reference_labels_file}")
     add_test(NAME ludus_renderer_polygon_sampling_parity COMMAND ludus_renderer_render_tests
@@ -2379,4 +2406,9 @@ if(TARGET ludus_rhi_render_tests)
     endif()
     add_test(NAME ludus_light_transformer_render_tests COMMAND ludus_light_transformer_render_tests)
     set_tests_properties(ludus_light_transformer_render_tests PROPERTIES LABELS "renderer;gpu;compute;light-transformer")
+endif()
+
+if(LUDUS_BUILD_TESTS AND APPLE AND LUDUS_SLANG_COMPILER AND LUDUS_SPIRV_CROSS)
+    include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/dedicated_ray/graph.cmake")
+    ludus_add_dedicated_ray_consumer(ludus_dedicated_ray_acceptance)
 endif()

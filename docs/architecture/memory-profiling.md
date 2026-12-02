@@ -1,7 +1,8 @@
 # Ludus Memory Profiling Architecture
 
-**Status:** Proposed design. No memory recorder or new allocator is implemented
-by this document. Phase 0 is implemented: the owner repair by
+Phases 0–3 are implemented. See [Activity captures](#run-an-activity-capture)
+for allocation traffic and [Complete captures](#run-a-complete-capture) for
+persistent ownership checkpoints. Phase 0 repaired ownership in
 [smart pointer](smart-pointers.md#delivery-slices-and-validation) slice 1, and the
 trace slab alignment/lifetime repair and baselines in
 [memory phase 0](../development/memory-phase-0.md). Phase 1, domain counters,
@@ -235,48 +236,20 @@ Ownership counters are independent of the CPU profiler's
 silently disable Memory accounting. The SDK owns any memory-capture capability
 switch, and public ownership/byte ABI stays consistent across its consumers.
 
-The full design uses the control vocabulary below. See
-[Run an Activity capture](#run-an-activity-capture) for the current Activity
-controls and sink-based export.
+The [Activity](#run-an-activity-capture) and
+[Complete](#run-a-complete-capture) controls use opaque numeric IDs. Ledger
+setup and retirement, begin, checkpoint, and end require the coordinator to
+stop admission and join every whole operation on all attached domains.
+A frame marker alone does not establish a safe point. If one producer cannot
+stop, leave observation attached and retry after its operations can finish.
 
-```cpp
-MemoryCaptureStatus BeginMemoryCapture(const MemoryCaptureConfig& config,
-                                       MemoryCaptureId& result) noexcept;
-MemoryCaptureStatus TakeMemoryCheckpoint(MemoryCaptureId capture,
-                                        MemoryCheckpointId& result) noexcept;
-MemoryCaptureStatus EndMemoryCapture(MemoryCaptureId capture) noexcept;
-MemoryCaptureStatus ExportMemoryCapture(MemoryCaptureId capture,
-                                       std::string_view path) noexcept;
-MemoryCaptureStatus ReleaseMemoryCapture(MemoryCaptureId capture) noexcept;
-```
-
-Begin config specifies included domains, Activity/Complete mode, byte budgets,
-and optional attribution. IDs are opaque numeric values. Begin/checkpoint/end
-require caller-established quiescence of every domain attached to the detail
-state. The capture owner documents how it establishes that boundary; a frame
-marker or boolean argument is not proof. These low-level controls cannot detect
-every violation by a caller. The application coordinator must establish the
-boundary before calling them. Unsupported modes return an explicit status.
-Do not offer a default "capture everything exactly" button.
-
-Failure statuses include unavailable capability, invalid config, already active,
-unproven baseline, exhausted storage, incomplete capture, and I/O failure.
-Failed begin/checkpoint leave output IDs unchanged and do not publish a partial
-session/checkpoint. A completed checkpoint can contain explicitly invalid
-metrics; its successful creation does not certify their accuracy. End can
-successfully detach and seal while returning
-`Incomplete`; the status describes artifact health, not a still-active session.
-A failed attempt to establish quiescence leaves the session attached. Export
-accepts a sealed session and is repeatable. Retain at most one session initially:
-it is active or sealed. Begin requires the previous sealed capture to be released,
-so end always owns its reserved sealed slot and no unexported artifact is silently
-destroyed. Release rejects an active capture and reclaims only sealed storage
-outside hooks. Control/export/release calls are serialized by the capture owner.
-
-The continuous complete/validation ledger has its own storage lifetime. Ending
-or releasing a capture does not detach that ledger or reclaim its live table.
-Its private setup/retirement requires the same domain-wide safe point; discarding
-it discards its baseline proof. No capture ID is a raw session pointer.
+Failed begin or checkpoint requests leave output IDs unchanged unless an
+`Incomplete` checkpoint was retained. Inspect per-domain validity before
+using the snapshot. End can also return `Incomplete` after a successful
+seal. Releasing the sealed capture retires its journal and retained snapshots.
+Only one active or sealed capture is retained at a time. The continuous ledger
+stays attached until an explicit stop at a safe point. Discarding it discards
+the proof for that epoch.
 
 ## Reference recording algorithm
 
@@ -346,10 +319,9 @@ selecting a subset of a wider continuous ledger omits other domains deliberately
 operation sequences remain increasing but need not be contiguous. Export that
 selection explicitly and do not infer loss from sequence gaps alone.
 
-Activity mode has no initial live-allocation list. Complete mode is permitted
-only after observation before a selected domain's first allocation, or a valid
-quiescent zero-block boundary followed by uninterrupted table coverage. Starting
-in `main` is insufficient. Each domain carries its own baseline proof. A late
+Activity mode has no initial live-allocation list. Complete mode starts its ledger at a valid quiescent empty boundary.
+This includes observing a domain before its first allocation. Starting in
+`main` alone cannot prove that a domain is empty. Each domain carries its own baseline proof. A late
 capture cannot invent the origins of older allocations.
 
 On journal exhaustion, stop detailed publication and store the first lost
@@ -362,11 +334,10 @@ a new proven baseline if the table itself lost ownership information.
 
 The recursion guard precedes locks. Reentry continues through the backend and
 domain accounting where safe, records sticky loss without reentering the detail
-mutex, and never recursively allocates recording storage. A loss detected before
-the mutex uses preallocated atomic health fields: reason, affected domain, and
-available time/boundary evidence. It cannot fabricate an exact lost operation
-sequence. An artifact with unknown loss onset conservatively invalidates the
-possibly affected interval. Capture storage is excluded from its own journal
+mutex, and never recursively allocates recording storage. Reentry uses a preallocated atomic flag before the mutex. The
+artifact reports the onset as unknown and treats the capture's journal history
+as incomplete. The shared ledger treats table loss as loss of ownership proof
+for every attached domain. Previously retained exact checkpoints remain usable. Capture storage is excluded from its own journal
 but explicitly reported as Tooling overhead.
 Profiler failure never rejects an otherwise successful engine allocation.
 
@@ -564,6 +535,70 @@ build tree, and runs the offline validator against independent expectations.
 It covers a same-live-bytes burst, restart, remote free, sink retry, journal
 and table exhaustion, a baseline-unknown free, and rejection of corrupt artifacts.
 
+## Run a Complete capture
+
+Register the domains and allocation sites, then stop admission and finish all
+whole operations on the domains that the ledger will observe. Call
+`StartMemoryLedger` with the registered IDs and optional slot limit. Every
+domain must have valid counters and zero live requested bytes and blocks.
+If the call returns `UnprovenBaseline`, reach a valid empty boundary before
+retrying or use Activity for traffic. Resume producers through synchronization
+once the ledger is attached. The set of attached domains and site definitions
+stays fixed until `StopMemoryLedger`.
+
+Use `AllocationDomain::TryAllocateAtSiteForOwner` to distinguish explicitly
+process-lifetime storage from a scoped owner. Give scoped owners an ID greater
+than one and a nonzero generation. Use a new generation on owner ID reuse.
+Use `PROCESS_LIFETIME_ALLOCATION_OWNER` for intentionally persistent storage.
+The allocation's origin stays the same when another thread frees it.
+
+At a safe point over **all** ledger domains, call `BeginCompleteMemoryCapture`
+with one or more of their IDs. The first snapshot includes allocations that
+predate the journal. Take named checkpoints with `TakeMemoryCheckpoint`
+at owner boundaries such as **Gallery loaded** and **Gallery unloaded**.
+Give the latter the matching owner and generation and the `OwnerReleased`
+expectation. The initial and terminal snapshots use two of the eight
+checkpoint slots. An exhausted intermediate slot returns `StorageExhausted`
+with the output ID unchanged. End, export, and release through the same
+controls as Activity. Each new journal can select a different subset of the
+same ledger, and lifetime identities remain valid across captures in its epoch.
+The exported selection explains gaps for deliberately omitted domains.
+
+`python3 tools/memory-report/report.py capture.json` compares consecutive
+checkpoints by ledger epoch and lifetime sequence. The table gives each
+released, newly live, and surviving allocation's bytes, allocation site and age
+at the relevant checkpoint. A release age comes from the earlier snapshot.
+The readable report flags scoped survivors for investigation when the matching
+owner generation was expected to release its storage. Add `--json` to read
+the owner generation, checkpoint sequences, proof and validity, or process the
+report in CI.
+
+Journal exhaustion leaves the continuous table running. Exact endpoints
+still support live-set differences, while the report marks journal and
+completed-lifetime attribution across the loss as incomplete. If the table
+itself loses ownership coverage, later snapshots omit live entries for
+invalid domains and differences identify unavailable domains. To recover
+exactness after table loss, stop the ledger and establish a new valid empty
+boundary. Stop the ledger at a safe point before teardown. A sealed artifact
+remains exportable after the ledger stops.
+
+For a complete journal with verified endpoints, the site lifetime summary
+groups completed and unfinished allocations by domain and site. It records
+counts, requested bytes and age ranges without keeping an unbounded list of
+completed allocations. In the installed-SDK Gallery fixture, all five
+allocations use the same site and request 64 bytes each. Three lifetimes
+complete and two survive the named unload. Treating the whole site as
+short-lived would misclassify 128 bytes at that boundary. The report
+distinguishes 64 bytes of planned process storage from 64 bytes retained by
+the unloaded owner. This workload adapts the site-and-size question from
+[Barrett and Zorn, PLDI 1993](https://doi.org/10.1145/155090.155108) and the
+timeline and finding drill-down from [MTuner](https://github.com/RudjiGames/MTuner#features).
+
+The [installed SDK workload](#installed-sdk-workload) runs both Activity and
+Complete consumers. The latter uses a fixed allocation pool to force address
+reuse, validates ages against independently sampled clock bounds, checks
+restart after journal and table loss, and rejects corrupted snapshots.
+
 ## Validation and delivery
 
 The reference implementation must pass repository warning/format/tidy, public
@@ -611,7 +646,7 @@ instead of concealing it; change architecture only on representative evidence.
 | 0 | Repair owned-pointer move/deleter behavior and trace slab alignment/lifecycle before dependent migrations. The aliased Array resize prerequisite is already implemented. Establish current allocation/footprint baselines. **Implemented:** owner repair by [smart pointer](smart-pointers.md#delivery-slices-and-validation) slice 1; trace repair and baselines in [memory phase 0](../development/memory-phase-0.md). |
 | 1 | Extend the existing system-backed AllocationDomain boundary with checked counters/registry; explicit Array migration; coverage manifest and quiescent gauge export. **Implemented:** [memory phase 1](../development/memory-phase-1.md), including the measured single-domain contention cost. |
 | 2 | [Bounded Activity recorder](#run-an-activity-capture), site definitions, safe-point begin/end, artifact validation and traffic reports |
-| 3 | Proven-domain persistent table, exact checkpoints and survivor differences; shared validation table; independent restart/loss tests |
+| 3 | [Complete captures](#run-a-complete-capture) with persistent ownership observation, exact checkpoints and survivor differences, and independent restart and loss controls |
 | 4 | Resource/arena/GPU/process providers and owner-lifetime reports for demonstrated consumers |
 | Conditional | Safe stack sampling, streaming journal, live attachment, or measured table sharding; each needs a separate consumer and proof |
 

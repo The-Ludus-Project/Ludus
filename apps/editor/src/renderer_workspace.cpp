@@ -259,6 +259,7 @@ QByteArray DescribeWorldFeatureIdentity(const RenderGraphPreview* previewOrNull)
     {
         return identity;
     }
+    identity += previewOrNull->GetActiveSource().Configuration.toUtf8() + '\n';
     identity += QByteArray::number(previewOrNull->GetUnrenderedWorldFeatures());
     for (usize index = 0; index < renderer::WORLD_FEATURE_COUNT; ++index)
     {
@@ -2652,8 +2653,7 @@ void RendererWorkspace::refreshRenderWarning(const RenderScene& scene)
     mUnrenderedWorldFeatures = mPreviewOrNull != nullptr ? mPreviewOrNull->GetUnrenderedWorldFeatures() : 0;
     refreshWorldFeatures();
     const QString omittedFeatureWarning =
-        DescribeUnrenderedWorldFeatures(mIsDefaultPreview == true ? QString{} : configuration,
-                                        mUnrenderedWorldFeatures);
+        mPreviewOrNull != nullptr ? mPreviewOrNull->GetWorldFeatureWarning() : QString{};
     if (warning != mRenderWarning || omittedFeatureWarning != mOmittedFeatureWarning)
     {
         mRenderWarning = warning;

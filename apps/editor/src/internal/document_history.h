@@ -174,6 +174,21 @@ public:
         const std::optional<Entry>& entry = Entries_[index];
         return entry.has_value() == true ? entry->Name : UNNAMED_EDIT_NAME;
     }
+    /// Whether the current value matches the head being undone or redone.
+    [[nodiscard]] bool CanMove(const T& current, bool shouldRedo) const noexcept
+    {
+        if ((shouldRedo == true && CanRedo() == false) || (shouldRedo == false && CanUndo() == false))
+        {
+            return false;
+        }
+        const std::optional<Entry>& entry = Entries_[shouldRedo == true ? Cursor_ : Cursor_ - 1];
+        return entry.has_value() == true && current == (shouldRedo == true ? entry->Before : entry->After);
+    }
+    /// The retained state after the edit at index, or null outside the history.
+    [[nodiscard]] const T* GetAfterOrNull(foundation::usize index) const noexcept
+    {
+        return index < Count_ && Entries_[index].has_value() == true ? &Entries_[index]->After : nullptr;
+    }
     /// Name of the edit Undo would revert, or nullptr when nothing can be undone.
     [[nodiscard]] const char* GetUndoNameOrNull() const noexcept
     {

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "programs": [
+    {"asset": "0000000000000001", "revision": 1, "source": "encounter.luau", "entrypoint": true, "imports": []}
+  ]
+}

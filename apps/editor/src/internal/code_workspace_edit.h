@@ -52,6 +52,7 @@ struct CodeWorkspaceEditContext final
     LanguagePositionEncoding Encoding = LanguagePositionEncoding::Utf16;
     /// Whether edits may reach package files other than the edited source.
     bool CanEditOtherFiles = false;
+    const CodeNavigationSourceResolver* ResolverOrNull = nullptr;
 };
 
 /// Read an LSP `WorkspaceEdit` (`changes` or `documentChanges`) into one change

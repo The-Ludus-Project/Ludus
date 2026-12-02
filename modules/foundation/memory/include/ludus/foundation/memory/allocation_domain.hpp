@@ -15,6 +15,16 @@ namespace ludus::foundation
 /// Process-local allocation call-site identity; zero denotes unknown attribution.
 using AllocationSiteId = uint32;
 
+/// Immutable process-local owner attribution for an allocation lifetime.
+struct AllocationOwner final
+{
+    uint64 Id = 0;         ///< Zero is unknown, one denotes process lifetime, higher values name scoped owners.
+    uint64 Generation = 0; ///< Nonzero for scoped owners; increment on reuse of an owner ID.
+};
+
+/// Explicit attribution for storage expected to remain for the process lifetime.
+inline constexpr AllocationOwner PROCESS_LIFETIME_ALLOCATION_OWNER{1, 0};
+
 namespace memory_internal
 {
 class Observation;
@@ -83,6 +93,18 @@ public:
     /// active capture's definitions is recorded as unknown.
     /// @return Storage or nullptr under the same contract as TryAllocate.
     [[nodiscard]] void* TryAllocateAtSite(usize bytes, usize alignment, AllocationSiteId site) const noexcept;
+
+    /// @brief Attempts TryAllocateAtSite with immutable owner attribution for Complete capture.
+    /// @param bytes Requested storage size in bytes.
+    /// @param alignment Nonzero power-of-two storage alignment.
+    /// @param site Registered profiling site, or zero for unknown.
+    /// @param owner Explicit process lifetime, a scoped owner and generation, or a zero pair for unknown.
+    /// Invalid pairs are recorded as unknown. Attribution changes neither accounting nor backend behavior.
+    /// @return Storage or nullptr under the same contract as TryAllocate.
+    [[nodiscard]] void* TryAllocateAtSiteForOwner(usize bytes,
+                                                  usize alignment,
+                                                  AllocationSiteId site,
+                                                  AllocationOwner owner) const noexcept;
 
     /// @brief Releases an allocation through its original backend; nullptr is a no-op.
     ///

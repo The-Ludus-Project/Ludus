@@ -233,13 +233,28 @@ CodeAssistance::CodeAssistance(CodeEditor& inoutEditor, CodeDocumentController& 
         // Ready will synchronize the current draft. The previous process may
         // have exited before it received the latest edit.
         mClient.SetDocument({}, {});
+        mIsWorkspaceIndexReady = false;
         mEditor.SetLanguageServerStatus(QStringLiteral("%1 starting").arg(mProfile->ServerName));
     });
     connect(&mClient, &LanguageClient::Ready, this, [this]() {
-        mEditor.SetLanguageServerStatus(QStringLiteral("%1 ready").arg(mProfile->ServerName));
+        mEditor.SetLanguageServerStatus(QStringLiteral("%1 %2").arg(
+            mProfile->ServerName,
+            mProfile->WorkspaceIndexProgressToken.isEmpty() == true ? QStringLiteral("ready")
+                                                                    : QStringLiteral("indexing")));
         applyAvailability();
         requestCurrent();
         synchronizeAnalysis();
+    });
+    connect(&mClient, &LanguageClient::WorkspaceIndexProgress, this, [this](bool isComplete) {
+        mIsWorkspaceIndexReady = isComplete;
+        mEditor.SetLanguageServerStatus(
+            QStringLiteral("%1 %2").arg(mProfile->ServerName,
+                                        isComplete == true ? QStringLiteral("ready") : QStringLiteral("indexing")));
+        if (isComplete == true && mIsRename == true && mRequest == 0 && isCurrent() == true)
+        {
+            Q_EMIT StatusChanged({});
+            requestCurrent();
+        }
     });
     connect(&mClient,
             &LanguageClient::RequestUnavailable,
@@ -528,6 +543,7 @@ void CodeAssistance::SetProjectModules(const QMap<QString, QString>& modules)
 
 void CodeAssistance::ClearContext()
 {
+    mIsWorkspaceIndexReady = false;
     mClient.Stop();
     mClient.SetDocument({}, {});
     mServer.clear();
@@ -554,9 +570,10 @@ void CodeAssistance::SetContext(const QString& server,
                                 const QStringList& serverArguments,
                                 const CodeNavigationSources& navigationSources,
                                 const LanguageServerProfile& profile,
-                                const QString& alternateUri)
+                                const QString& alternateUri,
+                                bool shouldStartWithoutIntent)
 {
-    if (isCurrent() == false)
+    if (shouldStartWithoutIntent == false && isCurrent() == false)
     {
         return;
     }
@@ -699,6 +716,12 @@ void CodeAssistance::requestCurrent()
     if (mIsRename == true)
     {
         kind = LanguageRequestKind::PrepareRename;
+        if (mProfile->WorkspaceIndexProgressToken.isEmpty() == false && mIsWorkspaceIndexReady == false)
+        {
+            Q_EMIT StatusChanged(QStringLiteral("Rename is waiting for the project index. If indexing stalls, "
+                                                "configure the active build and try again."));
+            return;
+        }
         if (mClient.IsReady() == true && mClient.CanRequest(LanguageRequestKind::Rename) == false)
         {
             mHasIntent = false;
@@ -781,7 +804,8 @@ void CodeAssistance::receive(int32 request, const QJsonValue& value)
                                                        mEditor.GetNavigation().GetSource(),
                                                        mNavigationSources,
                                                        message,
-                                                       mClient.GetPositionEncoding());
+                                                       mClient.GetPositionEncoding(),
+                                                       mNavigationSourceResolverOrNull);
         Q_EMIT StatusChanged(message);
         if (IsCodeGoToNavigation(mNavigationKind) == true && mNavigationTargets.size() == 1)
         {
@@ -1019,6 +1043,11 @@ QList<QString> CodeAssistance::collectOpenBuffers() const
     return texts;
 }
 
+void CodeAssistance::SetNavigationSourceResolver(const CodeNavigationSourceResolver* resolverOrNull) noexcept
+{
+    mNavigationSourceResolverOrNull = resolverOrNull;
+}
+
 void CodeAssistance::SetWorkspaceEditHost(CodeWorkspaceEditHost* hostOrNull) noexcept
 {
     mWorkspaceEditHostOrNull = hostOrNull;
@@ -1038,6 +1067,7 @@ CodeWorkspaceEditContext CodeAssistance::makeWorkspaceEditContext(const QString&
         .Sources = mNavigationSources,
         .Encoding = mClient.GetPositionEncoding(),
         .CanEditOtherFiles = mWorkspaceEditHostOrNull != nullptr,
+        .ResolverOrNull = mNavigationSourceResolverOrNull,
     };
 }
 
@@ -1199,6 +1229,12 @@ bool CodeAssistance::isRenameCurrent(const RenameRequest& rename) const
 
 void CodeAssistance::acceptRename(const QString& name, bool shouldPreview)
 {
+    if (mProfile->WorkspaceIndexProgressToken.isEmpty() == false && mIsWorkspaceIndexReady == false)
+    {
+        mRename = {};
+        Q_EMIT StatusChanged(QStringLiteral("The project index is updating. Press F2 when indexing finishes."));
+        return;
+    }
     if (isRenameCurrent(mRename) == false)
     {
         mRename = {};
@@ -1262,7 +1298,25 @@ void CodeAssistance::receiveRename(int32 request, const QJsonValue& value)
         return;
     }
     const bool isSpanningFiles = changes.size() > 1 || changes.constFirst().File.isEmpty() == false;
-    if (rename.ShouldPreview == false && isSpanningFiles == false)
+    QString warning;
+    if (mNavigationSourceResolverOrNull != nullptr)
+    {
+        // clangd can return a cross-file edit even when an existing local name
+        // captures one of the renamed references. Surface the risk in the preview.
+        const QRegularExpression token(QStringLiteral(R"(\b%1\b)").arg(QRegularExpression::escape(rename.NewName)),
+                                       QRegularExpression::UseUnicodePropertiesOption);
+        for (const CodeWorkspaceFileChange& change : changes)
+        {
+            if (token.match(change.Text).hasMatch() == true)
+            {
+                warning = QStringLiteral("'%1' already appears in an affected file. A renamed reference can bind to "
+                                         "that name. Check its definition and test the project before saving.")
+                              .arg(rename.NewName);
+                break;
+            }
+        }
+    }
+    if (rename.ShouldPreview == false && isSpanningFiles == false && warning.isEmpty() == true)
     {
         applyRename(rename, changes);
         return;
@@ -1275,7 +1329,8 @@ void CodeAssistance::receiveRename(int32 request, const QJsonValue& value)
         new CodeWorkspaceEditPreview(QStringLiteral("Rename '%1' to '%2'").arg(rename.OldName, rename.NewName),
                                      sourceName,
                                      changes,
-                                     &mEditor);
+                                     &mEditor,
+                                     warning);
     preview->setAttribute(Qt::WA_DeleteOnClose);
     connect(preview, &QDialog::accepted, this, [this, rename, changes]() { applyRename(rename, changes); });
     connect(preview, &QDialog::rejected, this, [this]() {

@@ -294,8 +294,12 @@ void CaptureSceneWavePass(const WaveDevice& device,
     cameras[0].OrthographicCamera = true;
     cameras[0].WorldToClip.Columns[0].X = 10000;
     cameras[0].WorldToClip.Columns[1].Y = 10000;
-    cameras[0].WorldToClip.Columns[2].Z = -2;
-    cameras[0].WorldToClip.Columns[3].Z = 3;
+    // Keep the receiver at z = 1 inside the clip interval. A hit on the far plane can round past the ray limit.
+    constexpr float32 NEAR_PLANE_Z_WORLD = 1.5F;
+    constexpr float32 FAR_PLANE_Z_WORLD = 0.5F;
+    constexpr float32 WORLD_TO_CLIP_DEPTH_SCALE = 1 / (FAR_PLANE_Z_WORLD - NEAR_PLANE_Z_WORLD);
+    cameras[0].WorldToClip.Columns[2].Z = WORLD_TO_CLIP_DEPTH_SCALE;
+    cameras[0].WorldToClip.Columns[3].Z = -NEAR_PLANE_Z_WORLD * WORLD_TO_CLIP_DEPTH_SCALE;
     renderer::DirectLight source;
     source.SourceId = 123;
     source.Kind = renderer::LightKind::Point;
@@ -1296,6 +1300,28 @@ TEST_CASE("Scene wave graph reaches an unobstructed receiver without Metal multi
         CAPTURE(index);
         CHECK(math::IsFinite(SumChannels(pixels[index])) == true);
         CHECK(SumChannels(pixels[index]) > 0);
+    }
+}
+#endif
+
+#if defined(LUDUS_PLATFORM_LINUX)
+TEST_CASE("Vulkan wave export lights every pixel of an unobstructed 64 x 64 receiver",
+          "[renderer][gpu][wave-tracing][graph][reference-compute]")
+{
+    constexpr uint32 RECEIVER_EXTENT = 64;
+    WaveDevice device;
+    CreateWaveDevice(device);
+    Array<math::Vector3> pixels;
+    CaptureSceneWavePass(device, 0, nullptr, WAVE_PASS, pixels, RECEIVER_EXTENT, RECEIVER_EXTENT);
+    for (usize index = 0; index < pixels.GetSize(); ++index)
+    {
+        const usize x = index % RECEIVER_EXTENT;
+        const usize y = index / RECEIVER_EXTENT;
+        const math::Vector3& radiance = pixels[index];
+        CAPTURE(x, y, radiance.X, radiance.Y, radiance.Z);
+        const float32 totalRadiance = SumChannels(radiance);
+        CHECK(math::IsFinite(totalRadiance) == true);
+        CHECK(totalRadiance > 0);
     }
 }
 #endif

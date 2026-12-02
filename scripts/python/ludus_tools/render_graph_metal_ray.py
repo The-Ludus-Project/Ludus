@@ -40,9 +40,9 @@ void {name}(inout NativeRayStagePacket packet)
     if (Dimensions.z == 0) FailSceneQuery(packet.Queries, LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
 }}
 '''
-    for name, arguments, assignments, index in (
-        ('ShadeNativeClosest', 'SurfaceHit hit', 'packet.Hit = hit;', 1),
-        ('ShadeNativeMiss', 'Ray ray', 'packet.RayWorld = ray;', 2)):
+    for name, arguments, assignments, stage in (
+        ('ShadeNativeClosest', 'SurfaceHit hit', 'packet.Hit = hit;', 'CLOSEST_HIT'),
+        ('ShadeNativeMiss', 'Ray ray', 'packet.RayWorld = ray;', 'MISS')):
         stages += f'''void {name}(SceneContext scene, {arguments}, inout RayQueryContext queries,
                                inout ScenePayload payload)
 {{
@@ -51,7 +51,7 @@ void {name}(inout NativeRayStagePacket packet)
     {assignments}
     packet.Queries = queries;
     packet.Payload = payload;
-    InvokeNativeRayStage(NativeRayFunctions, packet, {index});
+    InvokeNativeRayStage(NativeRayFunctions, packet, LUDUS_METAL_RAY_{stage}_INDEX);
     queries = packet.Queries;
     payload = packet.Payload;
 }}
@@ -70,7 +70,7 @@ void {name}(inout NativeRayStagePacket packet)
         LudusNativeClosestHit(packet);
         LudusNativeMiss(packet);
     }
-    InvokeNativeRayStage(NativeRayFunctions, packet, 0);
+    InvokeNativeRayStage(NativeRayFunctions, packet, LUDUS_METAL_RAY_GENERATION_INDEX);
     queries = packet.Queries;
     return packet.Radiance;
 }
