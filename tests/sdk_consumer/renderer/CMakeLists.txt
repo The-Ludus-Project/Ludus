@@ -401,6 +401,10 @@ if(NOT EMSCRIPTEN)
     add_subdirectory(../environment environment)
 endif()
 
+if(NOT EMSCRIPTEN)
+    add_subdirectory(../ray_traversal ray-traversal)
+endif()
+
 if(APPLE AND NOT EMSCRIPTEN)
     enable_language(OBJCXX)
     include(../dedicated_ray/graph.cmake)
