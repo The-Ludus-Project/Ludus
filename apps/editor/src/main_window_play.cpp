@@ -20,6 +20,7 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/gameplay/traversal/walking_controller.h>
 #include <ludus/physics/collision/triangle_mesh.h>
 
 #include <QCoreApplication>
@@ -77,9 +78,9 @@ QString GetEntityName(const WorldDocument& world, const QString& entity)
 }
 
 /// Why Static Collider surfaces cannot be prepared for Play, with the fix.
-QString DescribeCollisionProblem(first_person::WalkingController::StartStatus status)
+QString DescribeCollisionProblem(gameplay::traversal::WalkingController::StartStatus status)
 {
-    using StartStatus = first_person::WalkingController::StartStatus;
+    using StartStatus = gameplay::traversal::WalkingController::StartStatus;
     constexpr foundation::float64 METRES_PER_KILOMETRE = 1000;
     const foundation::float64 rangeKilometres =
         static_cast<foundation::float64>(physics::collision::MAX_COORDINATE_METERS) / METRES_PER_KILOMETRE;
@@ -96,6 +97,8 @@ QString DescribeCollisionProblem(first_person::WalkingController::StartStatus st
         case StartStatus::SpawnOutOfRange:
             return QStringLiteral("Move the First Person Player within %1 km of the World origin.")
                 .arg(rangeKilometres);
+        case StartStatus::InvalidDimensions:
+            return QStringLiteral("Set valid standing and crouched player dimensions before playing.");
         case StartStatus::Ready:
         case StartStatus::NoGeometry:
         case StartStatus::GeometryUnavailable:

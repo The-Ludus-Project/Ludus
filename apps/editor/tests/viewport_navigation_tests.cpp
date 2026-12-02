@@ -3,6 +3,7 @@
 #include "internal/preview_viewport.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
+#include "traversal_fixture.h"
 #include "viewport_fixture.h"
 #include "viewport_pacing.h"
 
@@ -18,6 +19,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
+#include <ludus/gameplay/traversal/walking_controller.h>
 
 #include <QAction>
 #include <QApplication>
@@ -310,6 +312,55 @@ TEST_CASE("First person navigation collides without changing the authored camera
     QApplication::sendEvent(&viewport, &focusLost);
     CHECK(preview.IsExploringFirstPerson() == false);
     CHECK(preview.Navigation() == editorNavigation);
+}
+
+TEST_CASE("Explore replays ordinary walking through the assisted traversal fixture",
+          "[editor][navigation][first-person]")
+{
+    namespace traversal = ludus::gameplay::traversal::fixture;
+    const traversal::Room room(traversal::LandingLayout::Lip);
+    RenderScene scene = MakeNavigationScene();
+    scene.StaticColliderEntityIds.insert(scene.Objects[0].Id);
+    PreviewMesh& mesh = scene.Meshes[0];
+    mesh.Positions.clear();
+    for (const traversal::Surface& surface : room.GetSurfaces())
+    {
+        constexpr usize LAST_QUAD_VERTEX = traversal::QUAD_VERTEX_COUNT - 1;
+        AddCollisionQuad(mesh, surface[0], surface[1], surface[2], surface[LAST_QUAD_VERTEX]);
+    }
+    RenderPreview preview;
+    REQUIRE(preview.SetScene(scene) == true);
+    camera::CameraSample spawn = scene.Cameras[0].Sample;
+    constexpr math::Vector3d SPAWN_EYE_WORLD{-1.55, traversal::STANDING_EYE_HEIGHT_METRES, 0};
+    spawn.Pose = { .Position = SPAWN_EYE_WORLD, .Orientation = {} };
+    QString error;
+    REQUIRE(preview.BeginFirstPerson(spawn, error) == true);
+    ludus::gameplay::traversal::WalkingController directWalk;
+    REQUIRE(room.Start(directWalk, SPAWN_EYE_WORLD) ==
+            ludus::gameplay::traversal::WalkingController::StartStatus::Ready);
+
+    constexpr float32 FRAME_SECONDS = 0.1F;
+    constexpr float32 SPEED = static_cast<float32>(traversal::WALK_SPEED_METRES_PER_SECOND);
+    constexpr math::Vector3d VELOCITY_WORLD{SPEED, 0, 0};
+    constexpr uint32 FRAMES_TO_LEDGE = 18;
+    for (uint32 frame = 0; frame < FRAMES_TO_LEDGE; ++frame)
+    {
+        preview.AdvanceFirstPerson({1, 0, 0}, FRAME_SECONDS, SPEED, false);
+        CHECK(preview.GetVisibleCameraSample().Pose.Position ==
+              directWalk.Advance(VELOCITY_WORLD, FRAME_SECONDS, false));
+    }
+    const camera::CameraSample atLedge = preview.GetVisibleCameraSample();
+    constexpr float64 MARGIN_METRES = 0.01;
+    CHECK(atLedge.Pose.Position.X ==
+          Catch::Approx(static_cast<float64>(traversal::LEDGE_X) -
+                        ludus::gameplay::traversal::WalkingDimensions{}.Standing.HalfWidthMetres)
+              .margin(MARGIN_METRES));
+    CHECK(atLedge.Pose.Position.Y ==
+          Catch::Approx(static_cast<float64>(traversal::APPROACH_FOOT_Y) + traversal::STANDING_EYE_HEIGHT_METRES)
+              .margin(MARGIN_METRES));
+    preview.Look(20, 0);
+    CHECK(preview.GetVisibleCameraSample().Pose.Position == atLedge.Pose.Position);
+    CHECK(preview.GetVisibleCameraSample().Pose.Orientation != atLedge.Pose.Orientation);
 }
 
 TEST_CASE("Explore walks up a step and a fast move cannot tunnel through a thin wall",

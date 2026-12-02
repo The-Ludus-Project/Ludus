@@ -11,6 +11,7 @@
 
 #include <ludus/foundation/identity/uuid.hpp>
 #include <ludus/foundation/math/transform.hpp>
+#include <ludus/gameplay/traversal/walking_controller.h>
 #include <ludus/platform/entropy.h>
 
 #include <QDir>
@@ -27,7 +28,7 @@ namespace ludus::editor::tests
 namespace
 {
 using namespace foundation;
-using StartStatus = first_person::WalkingController::StartStatus;
+using StartStatus = gameplay::traversal::WalkingController::StartStatus;
 
 /// A standing eye height in metres: the player's 1.75 m box rests on a floor at y = 0.
 constexpr float64 STANDING_EYE_METRES = 1.6;

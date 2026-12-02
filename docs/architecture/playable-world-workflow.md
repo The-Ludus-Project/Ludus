@@ -472,6 +472,88 @@ batch **Verify Play in the World viewport** check runs it with the other
 out/build/macos-clang-development/apps/editor/ludus_editor_tests '[first-play-fixture]'
 ```
 
+## Crouch and assisted step-up in a game
+
+Link the installed `Ludus::GameplayTraversal` target and include
+`<ludus/gameplay/traversal/walking_controller.h>`.
+`ludus::gameplay::traversal::WalkingController` takes borrowed static mesh
+instances when cooking and owns its cooked collision.
+`Start` and `Place` take a standing eye position in world metres. Configure
+each stance's height, eye offset and half-width through `WalkingDimensions`.
+Crouching keeps the feet in place. A stand request that intersects the ceiling
+reports `InsufficientClearance` and preserves the crouched pose. Submit a new
+stand request after walking clear.
+
+Author an assisted landing point on its support surface. A request can reach
+up to 1.25 m horizontally and rise more than the ordinary 0.35 m stair limit,
+up to 1.1 m. The controller sweeps the current body up and across, then checks
+support and clearance at the named landing. It reports `PathObstructed` for
+blocked travel, `LandingObstructed` for blocked or missing support at the
+authored height, and `Ineligible` when the game denies the step. The caller
+supplies the current target and eligibility on every input sample while a
+press may be pending. Removing or moving the landing point cancels that press. Consume
+`Completed` once to commit a gameplay consequence. The input must be released
+before another request can fire. Keep look, helper availability, hand
+availability, and cues in the game. Explore as Player and the built-in walking
+controls continue to use ordinary walk, automatic stairs and jump.
+
+### Installed SDK traversal fixture
+
+Configure the sample against a macOS Development SDK with the same compiler
+and SDK flags used to build that SDK. The source directory can be copied out
+of the checkout. The replay CTest uses public targets and also runs on Linux.
+
+```sh
+cmake -S tests/sdk_consumer/traversal -B out/sdk-traversal -G Ninja \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH=/path/to/installed-sdk \
+  -DCMAKE_CXX_COMPILER=/path/to/sdk-clang++ -DCMAKE_OBJCXX_COMPILER=/path/to/sdk-clang++
+cmake --build out/sdk-traversal
+ctest --test-dir out/sdk-traversal --output-on-failure
+./out/sdk-traversal/ludus_sdk_traversal
+```
+
+On macOS, move the mouse over the window to look before, during and after
+requests. Press **4** to start before the low ceiling. Press **C**, walk under
+it, and try **V**. Walk clear and stand again, then walk up the ordinary stair.
+Use **2** and **3** to start at the same lip with taller and shorter bodies.
+In both cases the landing probe is visible. Press **E** to see the taller
+body refused and the shorter body land. **5** starts at the same ledge with
+an obstruction on the landing. Use **A** or **D** to go around the ledge.
+The deterministic replay and native window smoke tests exercise the same
+geometry and public controller as the interactive sample.
+
+### Compare the ledge cues
+
+In the sample, **1** starts at the clear ledge. The ordinary prompt asks the
+player to request a step. **P** adds a preview that marks the intended
+landing and explains the current availability. **H** toggles the helper.
+**G** takes back or hands off the bag. **B** switches the landing obstruction
+while the standing player stays at the approach. The cue refreshes from the
+current state, clears when the player moves out of range or dismisses it with
+**Esc**, and commits nothing. **E** always runs a fresh eligibility and
+collision check.
+
+Compare equivalent first encounters with the ordinary prompt and preview.
+Before the request, ask where the player expects to land and whether it is
+available. Include a missing helper, the reversible bag handoff, and a
+blocked landing with a free hand. Record the cue variant, predicted landing
+and denial reason, unnecessary presses, stale cues, typed result, final pose
+and side-route choice. Use the same free-hand and outcome rules when running
+the trial in Dolomites. If repeat attempts have an unclear cause, keep one
+cue variant and compare neutral think-aloud with quiet play followed by
+immediate review. Align explanations with the displayed cue and request
+timing, distinguishing missed cues from misunderstood eligibility and
+correct collision predictions. Record moderator help and compare behavior
+between protocols. Change wording or placement only when the same error
+recurs for a clear reason, then retest with a fresh player.
+
+The preview adopts the action-and-outcome cue described by Muresan, McIntosh
+and Hornbæk. The lip fixture applies Kingsley's separate visibility and fit
+checks. The trial protocol follows the issue's bag-handoff and observation
+comparisons. [Feedforward study](https://doi.org/10.1145/3603623) ·
+[SAMMIE](https://doi.org/10.2312/eg.19821027) ·
+[Traversal issue and playtest references](https://github.com/The-Ludus-Project/Ludus/issues/1622)
+
 ## Delivery and acceptance
 
 | Slice | Independent result and evidence |
