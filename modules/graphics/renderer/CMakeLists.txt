@@ -400,7 +400,8 @@ if(LUDUS_BUILD_TESTS)
     ludus_apply_project_defaults(ludus_renderer_tests)
     ludus_enable_test_exceptions(ludus_renderer_tests)
     add_executable(ludus_reference_material_tests tests/reference_material_tests.cpp
-        tests/reference_multiple_scattering_tests.cpp tests/hair_card_tests.cpp tests/skin_diffusion_tests.cpp)
+        tests/reference_multiple_scattering_tests.cpp tests/raster_ggx_trial_tests.cpp
+        tests/hair_card_tests.cpp tests/skin_diffusion_tests.cpp)
     target_link_libraries(ludus_reference_material_tests PRIVATE Ludus::GraphicsRenderer Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_reference_material_tests)
     ludus_enable_test_exceptions(ludus_reference_material_tests)
@@ -453,6 +454,23 @@ endif()
 # The Windows raster closure uses ludus_render_graph_dxil_tests below.
 # The complete renderer oracle suite also needs translated reference kernels.
 if(TARGET ludus_rhi_render_tests AND NOT WIN32)
+    target_sources(ludus_reference_material_tests PRIVATE tests/raster_ggx_trial_gpu_tests.cpp)
+    set_source_files_properties(tests/raster_ggx_trial_gpu_tests.cpp PROPERTIES COMPILE_DEFINITIONS
+        "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
+    target_link_libraries(ludus_reference_material_tests PRIVATE Ludus::FoundationThreading Ludus::FoundationTime)
+    foreach(variant IN ITEMS baseline compensated)
+        if(variant STREQUAL "compensated")
+            set(trial_define LUDUS_RASTER_GGX_TRIAL=1)
+        else()
+            set(trial_define LUDUS_RASTER_GGX_TRIAL=0)
+        endif()
+        ludus_compile_shader(TARGET ludus_reference_material_tests NAME "raster_ggx_trial_${variant}"
+            SOURCE tests/raster_ggx_trial.slang VERTEX VertexMain FRAGMENT FragmentMain RASTER FRAGMENT_STORAGE
+            DEFINES "${trial_define}" INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+            "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+            "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
+            DEPENDS shaders/ggx_albedo_table.slang shaders/ggx_albedo_table_layout.h)
+    endforeach()
     # The four-pass authored wave graph spends more than 120 s in cold lavapipe LLVM compilation.
     set(renderer_test_scene_cold_gpu_timeout_seconds 300)
     set(renderer_test_template_timeout_seconds 600)
