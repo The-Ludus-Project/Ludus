@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "namespace": "ludus::unlock_fixture",
+  "config": [
+    {"id": 1, "name": "UnlockCost", "type": "uint32", "min": 1, "max": 3, "default": 2},
+    {"id": 2, "name": "WaitCost", "type": "uint32", "min": 1, "max": 3, "default": 3}
+  ],
+  "state": [
+    {"id": 1, "name": "ChoseUnlock", "type": "bool", "default": false},
+    {"id": 2, "name": "SawOpenDoor", "type": "bool", "default": false},
+    {"id": 3, "name": "SawAppliedUnlock", "type": "bool", "default": false}
+  ],
+  "event": [
+    {"id": 1, "name": "Door", "type": "EntityRef"},
+    {"id": 2, "name": "DoorRevision", "type": "uint32", "min": 1, "max": 2, "default": 1},
+    {"id": 3, "name": "IsDoorOpen", "type": "bool", "default": false},
+    {"id": 4, "name": "HasKey", "type": "bool", "default": false},
+    {"id": 5, "name": "ForceProposal", "type": "bool", "default": false},
+    {"id": 6, "name": "InjectFault", "type": "bool", "default": false},
+    {"id": 7, "name": "WasUnlockApplied", "type": "bool", "default": false}
+  ],
+  "operations": [
+    {
+      "id": 1, "name": "RequestUnlockWithKey", "phase": 1, "capability": 1,
+      "arguments": [
+        {"id": 1, "name": "Door", "type": "EntityRef"},
+        {"id": 2, "name": "DoorRevision", "type": "uint32", "min": 1, "max": 2, "default": 1}
+      ]
+    }
+  ]
+}

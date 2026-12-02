@@ -48,8 +48,10 @@
 #define LUDUS_CLOUD_LAYER_AIR_STEPS 16
 // float4 rows of the packed layer in the sky and deferred uniforms (CloudLayerUniform).
 #define LUDUS_CLOUD_LAYER_UNIFORM_ROWS 12
-// Midpoint samples of procedural density along the path toward the Sun.
+// Midpoint samples of procedural density along a ray toward the Sun. A receiver's shadow ray can cross
+// more of the layer than a ray from a scattering point, so it uses a larger step budget.
 #define LUDUS_CLOUD_LAYER_SUN_STEPS 3
+#define LUDUS_CLOUD_LAYER_SHADOW_STEPS 16
 // Weather coverage map (CloudLayerWeather): lattice cells per period of the first octave, octave count, the
 // logistic scale that makes the noise's distribution close to uniform, the coverage threshold's transition width
 // and the fraction of the slab's thickness over which a cumuliform column's top thins out.

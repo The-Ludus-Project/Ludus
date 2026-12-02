@@ -300,10 +300,13 @@ lighting work builds on it. The editor workflow is in
 - **Limits.** Perspective cameras inside the shell only. Orthographic and
   orbital views, forward and ray-traced graphs, and RT1 reference captures
   omit the layer. Ray graphs do not report it as a World feature yet. The
-  layer casts no shadows, leaves sky lighting and the specular environment
-  unchanged. The validation skylight below is opt-in. Its multiply scattered light is the
-  horizontally homogeneous estimate above, so cloud sides and gaps get the
-  light of an infinite deck of the same density. Cloud shadows are tracked in [#1708](https://github.com/The-Ludus-Project/Ludus/issues/1708).
+  layer shadows the matched direct Sun
+  ([Cloud shadows](#cloud-shadows-on-the-direct-sun)). Diffuse sky lighting
+  on surfaces and the specular environment still use the clear sky. Skylight
+  scattered within the cloud is an opt-in validation control. The cloud's
+  multiply scattered solar light uses the horizontally homogeneous estimate
+  above, so cloud sides and gaps get the light of an infinite deck of the same
+  density.
 
 The `[cloud-layer]` renderer tests draw the default clustered deferred graph.
 They compare the central pixel's linear RGBA8 export with a binary64
@@ -427,7 +430,8 @@ incident skylight.
   first derivatives at the support. Select it on a flat slab with the two-region
   field and weather map disabled. The view samples use the original step
   midpoints. The Sun path uses three midpoint samples with the view sample's
-  edge fade held fixed. Extinction probes switch the
+  edge fade held fixed. Surface shadows sample the same profile with 16
+  midpoints. Extinction probes switch the
   Sun and albedo off, sweep the camera past the fixed support, and repeat
   all matched rays after translating the layer and camera together.
   Simpson integration over 32,768 subdivisions supplies the independent
@@ -588,7 +592,7 @@ slice). Climate authoring is in
   cut the map into contour bands; the hash turns them into fine grain.
 - **Limits.** One sample of the weather drives the whole layer, so regional
   weather does not yet vary across the sky. There are no Perlin–Worley shapes
-  or erosion detail, and the layer still casts no shadows. The Editor
+  or erosion detail. The Editor
   viewport does not follow the Environment tab's preview time, and the
   weather and displacement are not saved with Play's state. The shared wind
   provider ([#1705](https://github.com/The-Ludus-Project/Ludus/issues/1705))
@@ -608,6 +612,68 @@ map carried by the wind must match a still map seen from a camera moved the
 opposite way. A whole period of travel must draw the same frame. The player
 tests check the schedule, a wind reversal returning the map to zero and
 whole-tick accumulation.
+
+### Cloud shadows on the direct Sun
+
+The cloud layer attenuates the Atmosphere's linked Sun on lit surfaces
+([#1708](https://github.com/The-Ludus-Project/Ludus/issues/1708), first
+slice). This slice uses the design's non-temporal comparison path: it marches
+the light ray at every lit pixel instead of resolving a transmittance map.
+
+- **Where it applies.** `EvaluateAtmosphereSun` gives the matched direct Sun's
+  illuminance at a receiver. It is the only place the clustered deferred
+  resolve, its skin resolve and the LUSL lit recipes take the Sun's colour. It
+  multiplies three visibility terms once each: the solar illuminance, the air's
+  transmittance table toward the Sun, and the cloud layer's transmittance.
+  Geometric shadowing stays with the light's shadow map. Unlinked directional
+  lights, local lights, the sky's diffuse light and the specular environment
+  are unchanged. The solar disk still follows the view ray. The World viewport
+  and the SDK player draw the same graph, so both show the shadow.
+- **Transmittance.** The receiver's world position moves into the layer frame,
+  anchored at the view's camera like the drawn layer. The ray toward the Sun is
+  clipped to the layer exactly as a view ray is: the footprint box and the flat
+  or curved faces. The optical depth uses the drawn layer's density rule: the
+  extinction at the ray's entry, split at a test field's plane, times the
+  mean of the selected density profile and the edge fade at the crossed
+  part's midpoint. Inside the cloud the Sun term uses three midpoint
+  samples for the weather map or the compact profile. A receiver's light ray
+  can cross the whole layer, often a kilometre or more slanted, where the
+  weather map's finest octave changes several times. It takes 16 midpoint
+  samples of either profile.
+- **Declared receivers, update and fallback.** Any receiver altitude works:
+  below, inside or above the layer, or beside the footprint, where the light
+  ray misses the layer and transmits everything. There is no map, history or
+  generation to go stale. The shadow is evaluated each frame from the frame's
+  own layer uniform, so it moves with the wind and with a new climate tick at
+  once. Without a layer (none authored, zero coverage, an orthographic or
+  orbital view) the transmittance is exactly one.
+- **Limits.** The shadow darkens only the direct Sun. Under an overcast the
+  ground keeps the clear sky's diffuse light. The design's separate,
+  low-frequency sky and environment update owns light from the cloud base.
+  The cost is per lit pixel. On Apple M5 at 1920 × 1080, a weather layer
+  over a sunlit ground that fills the view added about 5 ms of GPU frame time
+  (10.0 → 14.8 ms and 10.2 → 15.3 ms in two in-process A/B runs of the
+  `cloud_shadow_ground` benchmark). Halving the samples to 8 saved under 1 ms,
+  so most of the cost does not scale with the map samples. A bounded
+  light-space transmittance map, sampled once per pixel, is the next step
+  before this profile ships to lower-end targets. It needs no new memory
+  until then.
+
+The `[cloud-shadow]` renderer test lights a grey receiver below the layer with
+a linked red Sun and an unlinked green control light from the same direction.
+The receiver's red radiance minus its sky-only radiance must equal the clear
+Sun's direct term times an independent binary64 transmittance, within 1.5
+readback codes plus a stated fraction of the direct term. The cases are:
+
+- an empty layer, which must reproduce the clear frame byte for byte;
+- a thick homogeneous layer under a 30° Sun, `e^−2`;
+- a 6° Sun through 5 km of thinner cloud, `e^−1`;
+- a receiver whose light ray leaves through the footprint's side halfway up;
+- two wind displacements of a stratiform weather map, against a 1024-step
+  march of the map along the light ray.
+
+The green control must not change. Moving the camera along its view
+re-anchors the layer frame without moving the shadow.
 
 ### Auroral curtains
 

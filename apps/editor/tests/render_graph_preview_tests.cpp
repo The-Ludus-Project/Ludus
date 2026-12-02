@@ -1584,8 +1584,7 @@ TEST_CASE("a graph that omits World features names them, the functions that draw
     CHECK(named.contains(QStringLiteral("cannot draw")) == false);
     const QString sky =
         DescribeUnrenderedWorldFeatures({}, renderer::GetWorldFeatureBit(renderer::WorldFeature::AtmosphereSky));
-    CHECK(sky.startsWith(QStringLiteral("World features not rendered: Atmosphere sky. The selected graph "
-                                        "configuration")) == true);
+    CHECK(sky.startsWith(QStringLiteral("World features not rendered: Atmosphere sky. The drawing graph")) == true);
     CHECK(sky.contains(QStringLiteral("ApplyAerialPerspective")) == false);
     CHECK(DescribeUnrenderedWorldFeatures(QStringLiteral("main"), 0).isEmpty() == true);
     // Over the viewport it is one short line that links to the Error List row holding the text above.
@@ -5802,7 +5801,20 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     const QString forward = QStringLiteral(LUDUS_EDITOR_FORWARD_GRAPH_FIXTURE);
     const QString raster = GetDefaultRenderGraphRuntime();
     REQUIRE(raster.isEmpty() == false);
-    REQUIRE(preview.Load(forward, raster) == RenderGraphPreviewLoad::Staged);
+    QFile runtime(forward);
+    QFile names(GetTargetNamesPath(forward));
+    REQUIRE(runtime.open(QIODevice::ReadOnly) == true);
+    REQUIRE(names.open(QIODevice::ReadOnly) == true);
+    const QByteArray bytes = runtime.readAll();
+    const RenderGraphPreviewSource source =
+    {
+        .InputIdentity = QByteArrayLiteral("forward-source"),
+        .Configuration = QStringLiteral("Forward"),
+        .Generation =
+            QJsonDocument::fromJson(names.readAll()).object().value(QStringLiteral("generation")).toString().toLatin1(),
+        .RuntimeIdentity = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex(),
+    };
+    REQUIRE(preview.Load(forward, raster, source) == RenderGraphPreviewLoad::Staged);
     // The forward graph has no clustered deferred programs, so it draws the World and omits the Atmosphere.
     const bool hasForwardFrame = TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; });
     INFO(preview.GetStatus().toStdString());
@@ -5813,7 +5825,28 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     CHECK(preview.CanSwitchToRasterFallback() == true);
 
     const uint64 forwardGeneration = preview.GetPresentedGeneration();
+    const QImage forwardImage = preview.GetImage();
+    const QString forwardWarning = preview.GetWorldFeatureWarning();
+    CHECK(forwardWarning.contains(QStringLiteral("Graph configuration “Forward”")) == true);
+    CHECK(forwardWarning.contains(QStringLiteral("Atmosphere sky")) == true);
+    renderer::WorldFeatureSupport support{};
+    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::AtmosphereSky, support) == true);
+    CHECK(support == renderer::WorldFeatureSupport::NotRendered);
+
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    RenderGraphPreviewSource replacement = source;
+    replacement.Configuration = QStringLiteral("Rejected");
+    const QString rejected = WriteBytes(directory, QStringLiteral("truncated.lurgrt"), bytes.left(TRUNCATED_BYTES));
+    CHECK(preview.Load(rejected, raster, replacement) == RenderGraphPreviewLoad::Malformed);
+    CHECK(preview.GetImage() == forwardImage);
+    CHECK(preview.GetPresentedGeneration() == forwardGeneration);
+    CHECK(preview.GetWorldFeatureWarning() == forwardWarning);
+    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::AtmosphereSky, support) == true);
+    CHECK(support == renderer::WorldFeatureSupport::NotRendered);
+
     preview.SetForceRaster(true);
+    CHECK(preview.GetWorldFeatureWarning() == forwardWarning);
     // The default graph replaces the forward graph and draws the same revision with the Atmosphere.
     const bool hasForcedFrame =
         TickUntil(preview, [&]() { return preview.GetPresentedGeneration() > forwardGeneration; });
@@ -5821,13 +5854,17 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     REQUIRE(hasForcedFrame == true);
     CHECK(preview.GetPresentedRevision() == 1);
     CHECK(preview.GetActivePackagePath() == raster);
-    CHECK(preview.GetRequestedPackagePath() == forward);
+    CHECK(preview.GetRequestedPackagePath() == rejected);
     CHECK(preview.GetReport().ActiveRenderer == renderer::RenderGraphRenderer::Raster);
     CHECK(isSkyOmitted() == false);
+    CHECK(preview.GetWorldFeatureWarning().isEmpty() == true);
+    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::AtmosphereSky, support) == true);
+    CHECK(support == renderer::WorldFeatureSupport::Supported);
     CHECK(preview.GetStatus().contains(QStringLiteral("Force raster")) == true);
     CHECK(preview.CanSwitchToRasterFallback() == false);
 
-    // Turning it off selects the requested graph again, which draws the World without the Atmosphere.
+    // Reopen the valid project graph. Turning Force raster off makes it draw the World again.
+    REQUIRE(preview.Load(forward, raster, source) == RenderGraphPreviewLoad::Staged);
     const uint64 forcedGeneration = preview.GetPresentedGeneration();
     preview.SetForceRaster(false);
     const bool hasRequestedFrame =

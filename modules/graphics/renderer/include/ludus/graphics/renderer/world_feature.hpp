@@ -8,7 +8,7 @@
 /// engine-owned scene-interface functions. The graph builder records which of those functions the compiled kernels
 /// call, so a graph's support follows its code, not a manifest flag. This header owns every feature's name, function,
 /// editor text and warning code; the "World features" section of docs/development/render-graph-authoring.md shows the
-/// same table.
+/// table generated from DescribeWorldFeature.
 namespace ludus::graphics::renderer
 {
 /// An optional World feature a render graph can draw. Values are stable indices into the editor's table.
@@ -67,7 +67,6 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
 /// @return Pointers to static text; empty strings for a value outside the enum.
 [[nodiscard]] LUDUS_INLINE constexpr WorldFeatureDescription DescribeWorldFeature(WorldFeature feature) noexcept
 {
-    // Keep docs/development/render-graph-authoring.md#world-features in step; world_feature_tests.cpp compares them.
     constexpr WorldFeatureDescription ATMOSPHERE_SKY
     {
         .Name = "Atmosphere sky",

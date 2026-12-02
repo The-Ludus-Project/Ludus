@@ -21,6 +21,25 @@ AtmosphereLocalFrame GetAtmosphereLocalFrame(in float3 positionWorld)
     return frame;
 }
 
+// The cloud layer's transmittance from positionWorld toward the Sun (ComputeCloudLayerSunTransmittance), evaluated
+// per receiver with the same density rule as the drawn layer. The layer frame is anchored at the view's camera.
+float EvaluateAtmosphereSunCloudTransmittance(in float3 positionWorld)
+{
+    CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
+    if (cloud.AxisXWorld.w <= 0)
+    {
+        return 1;
+    }
+    float3 positionLocal =
+        cloud.CameraLocal.xyz + ToCloudLayerLocal(cloud, positionWorld - deferredView.AtmosphereCameraWorld.xyz);
+    return ComputeCloudLayerSunTransmittance(cloud,
+                                             positionLocal,
+                                             ToCloudLayerLocal(cloud, deferredView.AtmosphereSunWorld.xyz));
+}
+
+// The matched direct Sun's illuminance at positionWorld: the Atmosphere's solar illuminance through the air
+// (transmittance table, zero below the horizon) and through the cloud layer. Geometric shadowing stays with the
+// light's shadow map, so each visibility term applies once to this one light.
 float3 EvaluateAtmosphereSun(in float3 positionWorld)
 {
     AtmosphereLocalFrame frame = GetAtmosphereLocalFrame(positionWorld);
@@ -36,13 +55,14 @@ float3 EvaluateAtmosphereSun(in float3 positionWorld)
         float impactSquared = radius * radius * saturate(1 - sunCosine * sunCosine);
         if (sunCosine >= 0 || impactSquared >= TOP_RADIUS * TOP_RADIUS)
         {
-            return deferredView.AtmosphereIlluminance.rgb;
+            return deferredView.AtmosphereIlluminance.rgb * EvaluateAtmosphereSunCloudTransmittance(positionWorld);
         }
         sunCosine = -sqrt(saturate(1 - impactSquared / (TOP_RADIUS * TOP_RADIUS)));
         frame.Height = SHELL_HEIGHT;
     }
     return deferredView.AtmosphereIlluminance.rgb *
-           SampleTransmittance(atmosphereTransmittanceTexture, frame.Height, sunCosine);
+           SampleTransmittance(atmosphereTransmittanceTexture, frame.Height, sunCosine) *
+           EvaluateAtmosphereSunCloudTransmittance(positionWorld);
 }
 
 float3 SampleAtmosphereEnvironment(in float3 directionWorld)

@@ -38,6 +38,7 @@ static const float CLOUD_LAYER_SUPPORT_ROUNDING_MARGIN = 0.000002;
 
 static const uint CLOUD_LAYER_UNIFORM_ROWS = LUDUS_CLOUD_LAYER_UNIFORM_ROWS;
 static const uint CLOUD_LAYER_SUN_STEPS = LUDUS_CLOUD_LAYER_SUN_STEPS;
+static const uint CLOUD_LAYER_SHADOW_STEPS = LUDUS_CLOUD_LAYER_SHADOW_STEPS;
 
 static const uint CLOUD_WEATHER_NOISE_PERIOD = LUDUS_CLOUD_WEATHER_NOISE_PERIOD;
 static const uint CLOUD_WEATHER_OCTAVES = LUDUS_CLOUD_WEATHER_OCTAVES;
@@ -241,19 +242,20 @@ float ComputeCloudWeatherFactor(in CloudLayerParameters cloud, in float3 positio
     return coverage * saturate((columnTop - height) / CLOUD_WEATHER_TOP_ROUNDING + 1);
 }
 
-// Mean weather multiplier over CLOUD_LAYER_SUN_STEPS midpoints of [0, lengthMetres] toward the Sun.
+// Mean weather multiplier over `steps` midpoints of [0, lengthMetres] toward the Sun.
 float ComputeCloudWeatherPathMean(in CloudLayerParameters cloud,
                                   in float3 positionLocal,
                                   in float3 directionLocal,
-                                  float lengthMetres)
+                                  float lengthMetres,
+                                  uint steps)
 {
     float sum = 0;
-    for (uint step = 0; step < CLOUD_LAYER_SUN_STEPS; ++step)
+    for (uint step = 0; step < steps; ++step)
     {
-        float distanceMetres = (float(step) + 0.5) * lengthMetres / CLOUD_LAYER_SUN_STEPS;
+        float distanceMetres = (float(step) + 0.5) * lengthMetres / float(steps);
         sum += ComputeCloudWeatherFactor(cloud, positionLocal + distanceMetres * directionLocal);
     }
-    return sum / CLOUD_LAYER_SUN_STEPS;
+    return sum / float(steps);
 }
 
 CloudLayerMedium SampleCloudLayerMedium(in CloudLayerParameters cloud, in float3 positionLocal)
@@ -469,15 +471,16 @@ float EvaluateCloudDensityProfile(in CloudLayerParameters cloud, in float3 posit
 float IntegrateCloudDensityPath(in CloudLayerParameters cloud,
                                 in float3 positionLocal,
                                 in float3 directionLocal,
-                                float lengthMetres)
+                                float lengthMetres,
+                                uint stepCount)
 {
     float sum = 0;
-    for (uint step = 0; step < CLOUD_LAYER_SUN_STEPS; ++step)
+    for (uint step = 0; step < stepCount; ++step)
     {
-        float distanceMetres = (float(step) + 0.5) * lengthMetres / CLOUD_LAYER_SUN_STEPS;
+        float distanceMetres = (float(step) + 0.5) * lengthMetres / float(stepCount);
         sum += EvaluateCloudDensityProfile(cloud, positionLocal + distanceMetres * directionLocal);
     }
-    return sum * lengthMetres / CLOUD_LAYER_SUN_STEPS;
+    return sum * lengthMetres / float(stepCount);
 }
 
 // Thanks to Gunter Knittel, TriangleCaster, Graphics Hardware 1999, §5, for skipping provably empty
@@ -643,6 +646,48 @@ float ComputeCloudLayerDiffuseRadiance(in CloudLayerParameters cloud,
     return max(meanIntensity - sunTransmittance / (SPHERE_SOLID_ANGLE_PER_PI * PI), 0);
 }
 
+// Optical depth of the layer along [0, lengthMetres] from startLocal in directionLocal, a path toward the Sun inside
+// the layer. Apply the edge fade to the selected field: split the two-region field at its plane and sample
+// procedural density at stepCount midpoints.
+float ComputeCloudLayerLightDepth(in CloudLayerParameters cloud,
+                                  in float3 startLocal,
+                                  in float3 directionLocal,
+                                  float lengthMetres,
+                                  float fade,
+                                  uint stepCount)
+{
+    if (cloud.Validation.y > 0)
+    {
+        return fade * cloud.Medium.z *
+               IntegrateCloudDensityPath(cloud, startLocal, directionLocal, lengthMetres, stepCount);
+    }
+    CloudLayerMedium medium = SampleCloudLayerMedium(cloud, startLocal);
+    return HasCloudLayerWeather(cloud) == true
+               ? fade * (medium.Extinction *
+                         ComputeCloudWeatherPathMean(cloud, startLocal, directionLocal, lengthMetres, stepCount) *
+                         lengthMetres)
+               : fade * ComputeCloudLayerPathDepth(cloud, startLocal, directionLocal, medium.Extinction, lengthMetres);
+}
+
+// Transmittance of the layer from a receiver at positionLocal toward the Sun (unit sunLocal), the cloud's share of
+// the matched direct Sun's visibility. The light ray is clipped to the layer like a view ray, so a receiver below,
+// inside, above or beside the footprint takes exactly the part of the layer the ray crosses; the edge fade is the
+// one at the crossed part's midpoint. A disabled layer, or a ray that misses it, transmits everything.
+float ComputeCloudLayerSunTransmittance(in CloudLayerParameters cloud, in float3 positionLocal, in float3 sunLocal)
+{
+    float near;
+    float far;
+    if (cloud.AxisXWorld.w <= 0 ||
+        IntersectCloudLayer(cloud, positionLocal, sunLocal, CLOUD_LAYER_MAXIMUM_PATH_METRES, near, far) == false)
+    {
+        return 1;
+    }
+    const float HALF = 0.5;
+    float3 startLocal = positionLocal + near * sunLocal;
+    float fade = ComputeCloudLayerFade(cloud, positionLocal + HALF * (near + far) * sunLocal);
+    return exp(-ComputeCloudLayerLightDepth(cloud, startLocal, sunLocal, far - near, fade, CLOUD_LAYER_SHADOW_STEPS));
+}
+
 // The per-ray inputs of IntegrateCloudLayer shared by every part of its march.
 struct CloudLayerRay
 {
@@ -707,14 +752,7 @@ void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable,
             true)
     {
         float sunDepth =
-            HasCloudLayerWeather(cloud) == true
-                ? fade * (medium.Extinction * ComputeCloudWeatherPathMean(cloud, positionLocal, ray.SunLocal, sunFar) *
-                          sunFar)
-                : fade * ComputeCloudLayerPathDepth(cloud, positionLocal, ray.SunLocal, medium.Extinction, sunFar);
-        if (cloud.Validation.y > 0)
-        {
-            sunDepth = fade * medium.Extinction * IntegrateCloudDensityPath(cloud, positionLocal, ray.SunLocal, sunFar);
-        }
+            ComputeCloudLayerLightDepth(cloud, positionLocal, ray.SunLocal, sunFar, fade, CLOUD_LAYER_SUN_STEPS);
         float3 solarAir = ray.SolarIlluminance * SampleTransmittance(transmittanceTable, altitude, sampleSolarCosine);
         float sunTransmittance = exp(-sunDepth);
         float diffuse =

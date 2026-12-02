@@ -198,6 +198,50 @@ inline math::Vector3d ToDouble(math::Vector3 value)
     return {static_cast<float64>(value.X), static_cast<float64>(value.Y), static_cast<float64>(value.Z)};
 }
 
+/// Binary64 Simpson integration of the compact density profile over the clipped ray, with sharp slab edges.
+inline float64 IntegrateCloudDensityReference(const renderer::CloudLayerDescription& clouds,
+                                              math::Vector3d eyeLocal,
+                                              math::Vector3d directionLocal,
+                                              float64 maximumMetres)
+{
+    constexpr usize REFERENCE_STEPS = 32768;
+    constexpr float64 SUPPORT_HALF_EXTENT_SCALE = 0.375;
+    const float64 thicknessMetres = static_cast<float64>(clouds.ThicknessMetres);
+    const math::Vector3d centerLocal{0, static_cast<float64>(clouds.BaseHeightMetres) + thicknessMetres * 0.5, 0};
+    const math::Vector3d halfSupportLocal = math::Vector3d{static_cast<float64>(clouds.SizeXMetres),
+                                                           thicknessMetres,
+                                                           static_cast<float64>(clouds.SizeZMetres)} *
+                                            SUPPORT_HALF_EXTENT_SCALE;
+    CloudInterval support;
+    if (ClipCloudReference(eyeLocal,
+                           directionLocal,
+                           centerLocal - halfSupportLocal,
+                           centerLocal + halfSupportLocal,
+                           maximumMetres,
+                           support) == false)
+    {
+        return 1;
+    }
+    const auto evaluateDensity = [&](float64 distanceMetres) {
+        const math::Vector3d pointLocal = eyeLocal + directionLocal * distanceMetres - centerLocal;
+        const float64 x = pointLocal.X / halfSupportLocal.X;
+        const float64 y = pointLocal.Y / halfSupportLocal.Y;
+        const float64 z = pointLocal.Z / halfSupportLocal.Z;
+        const float64 shape = (1 - x * x) * (1 - y * y) * (1 - z * z);
+        return shape * shape * (1 + x * y * z) * 0.5;
+    };
+    const float64 step = (support.Far - support.Near) / REFERENCE_STEPS;
+    float64 integratedDensity = evaluateDensity(support.Near) + evaluateDensity(support.Far);
+    for (usize index = 1; index < REFERENCE_STEPS; ++index)
+    {
+        const float64 distanceMetres = support.Near + static_cast<float64>(index) * step;
+        const float64 simpsonWeight = index % 2 == 0 ? 2 : 4;
+        integratedDensity += simpsonWeight * evaluateDensity(distanceMetres);
+    }
+    const float64 extinction = static_cast<float64>(clouds.ExtinctionPerMetre) * static_cast<float64>(clouds.Density);
+    return std::exp(-extinction * integratedDensity * step / 3);
+}
+
 inline renderer::CloudLayerDescription MakeCloudLayer(float32 extinctionPerMetre)
 {
     renderer::CloudLayerDescription clouds;

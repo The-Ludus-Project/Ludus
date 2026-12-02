@@ -6,6 +6,7 @@
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/random_checkpoint.hpp>
 #include <ludus/foundation/time/timers.hpp>
@@ -217,6 +218,12 @@ struct Placement final
 };
 /// Dimension of a regrow variant draw in the regrow domain; the ordinal is the address event.
 inline constexpr uint16 REGROW_VARIANT_DIMENSION = 0;
+/// Weighted-policy v1 uses its own dimension in the regrow domain.
+inline constexpr uint16 WEIGHTED_REGROW_VARIANT_DIMENSION = 1;
+/// Replay version of the World demo's weighted regrow policy.
+inline constexpr uint32 WEIGHTED_REGROW_POLICY_VERSION = 1;
+/// Exact stable variant identity: UUID with a zero prefix, or zero-padded legacy label.
+using RegrowVariantId = StaticArray<uint8, sizeof(Name::Text)>;
 /// Ticks after a committed harvest before a placement becomes eligible to regrow (one second at TICKS_PER_SECOND).
 inline constexpr uint64 REGROW_DELAY_TICKS = 60;
 /// Harvest and regrow state of one accepted placement, keyed positionally to the placement's packed scatter scope.
@@ -244,12 +251,16 @@ struct Tombstone final
     uint64 Scope = 0;
     /// Regrow ordinal carried across the room round-trip.
     uint32 RegrowOrdinal = 1;
-    /// Current variant carried across the room round-trip.
+    /// Current variant index for a legacy, unweighted tombstone.
     uint8 Variant = 0;
     /// Whether the placement is currently harvested.
     bool IsHarvested = false;
     /// Remaining simulation ticks in this room when saved. Zero is due on its first tick.
     uint8 RemainingRegrowTicks = 0;
+    /// Ordered weighted recipe identity. Zero denotes the legacy uniform policy.
+    uint64 RegrowContentIdentity = 0;
+    /// Stable selected variant in the weighted recipe. Zero-filled for the legacy policy.
+    RegrowVariantId WeightedVariant{};
 };
 /// Most addressed commands one world holds at once: pending, captured, and delivered with an outcome not yet
 /// consumed. Admission reserves the eventual outcome, so outcome publication never overflows.
@@ -296,18 +307,23 @@ using CommandScopes = CancellationScopes<MAX_COMMAND_SCOPES>;
 inline constexpr usize MAX_SESSION_TOMBSTONES = MAX_ROOM_PLACEMENTS * 2;
 /// Leading word of a session checkpoint: the bytes `LWDS` in file order.
 inline constexpr uint32 SESSION_CHECKPOINT_MAGIC = 0x5344574cu;
-/// Version of the session checkpoint envelope below.
-inline constexpr uint32 SESSION_CHECKPOINT_VERSION = 2;
+/// First session checkpoint envelope that persists weighted overrides.
+inline constexpr uint32 SESSION_WEIGHTED_CHECKPOINT_VERSION = 3;
+/// Latest supported session checkpoint envelope.
+inline constexpr uint32 SESSION_CHECKPOINT_VERSION = SESSION_WEIGHTED_CHECKPOINT_VERSION;
 /// uint32 envelope fields before the random checkpoint: magic, version and total bytes.
 inline constexpr usize SESSION_CHECKPOINT_ENVELOPE_FIELDS = 3;
 /// Encoded bytes of one tombstone override: packed scope uint64, variant uint8 and version-specific regrow state uint8.
 inline constexpr usize SESSION_TOMBSTONE_OVERRIDE_BYTES = sizeof(uint64) + sizeof(uint8) + sizeof(uint8);
+/// A weighted-capable override appends an ordered recipe identity and a stable variant identity.
+inline constexpr usize SESSION_WEIGHTED_OVERRIDE_BYTES =
+    SESSION_TOMBSTONE_OVERRIDE_BYTES + sizeof(uint64) + sizeof(RegrowVariantId);
 /// @brief Largest session checkpoint: the envelope, a random checkpoint with one regrow counter per tombstone, the
 /// override count and one override per tombstone. Session::TrySaveCheckpoint never writes more.
 inline constexpr usize MAX_SESSION_CHECKPOINT_BYTES =
     SESSION_CHECKPOINT_ENVELOPE_FIELDS * sizeof(uint32) + foundation::math::RANDOM_CHECKPOINT_HEADER_BYTES +
     MAX_SESSION_TOMBSTONES * foundation::math::RANDOM_CHECKPOINT_EVENT_RECORD_BYTES + sizeof(uint32) +
-    MAX_SESSION_TOMBSTONES * SESSION_TOMBSTONE_OVERRIDE_BYTES;
+    MAX_SESSION_TOMBSTONES * SESSION_WEIGHTED_OVERRIDE_BYTES;
 /// Identifies the wire field that failed validation or migration. Field zero indicates a record-level failure.
 struct SessionCheckpointDiagnostic final
 {
@@ -496,6 +512,7 @@ public:
     }
 
 private:
+    friend class Session;
     friend struct internal::WorldTestAccess;
     enum class CommandKind : uint8
     {
@@ -514,6 +531,8 @@ private:
                                         foundation::BorrowedView<const Tombstone> tombstones) noexcept;
     void harvestAndSchedule() noexcept;
     void commitHarvestAndRegrow() noexcept;
+    [[nodiscard]] bool tryApplyTombstone(const Tombstone& tombstone) noexcept;
+    [[nodiscard]] bool tryCaptureTombstone(usize index, Tombstone& outTombstone) const noexcept;
     [[nodiscard]] Status Commit() noexcept;
     void Intent(TickInput input) noexcept;
     void MoveAndCollide() noexcept;
@@ -573,6 +592,9 @@ private:
     uint64 mCosmeticKey = 0;
     foundation::math::RandomKey mRegrowKey;
     foundation::math::PreparedBound32 mRegrowVariantBound;
+    StaticArray<uint32, MAX_ROOM_SCATTER_VARIANTS> mRegrowWeights{};
+    StaticArray<RegrowVariantId, MAX_ROOM_SCATTER_VARIANTS> mRegrowVariantIds{};
+    uint64 mRegrowContentIdentity = 0;
     uint8 mHarvestableLayer = 0;
     bool mHasHarvestableLayer = false;
     uint64 mRegrowExhaustions = 0;
@@ -736,8 +758,8 @@ public:
     [[nodiscard]] Status PollLoad() noexcept;
     /// Replace the active world with the ready candidate at a frame boundary. Retires the old world's commands
     /// first (GetRetiredCommandOutcomes), so every admitted command keeps exactly one outcome.
-    /// @return false, changing nothing, without a ready candidate or when the retired outcomes would not fit
-    /// beside unconsumed ones.
+    /// @return false and preserve the active world when the candidate is unavailable or retired outcomes would
+    /// not fit. An incompatible weighted regrow override rejects the candidate and marks its load failed.
     [[nodiscard]] bool Activate() noexcept;
     /// Borrow the source that LevelSource::Provided loads resolve to. The caller keeps the bytes alive while a
     /// load request may still be preflighted from it.
@@ -820,12 +842,9 @@ public:
     {
         return {mTombstones, mTombstoneCount};
     }
-    /// @brief Identity of the content a session checkpoint belongs to: the random domain manifest, the room
-    /// catalog's ordinals and the scatter layout and regrow address versions. A checkpoint from other content is
-    /// rejected rather than reinterpreted.
-    [[nodiscard]] static uint64 GetCheckpointContentIdentity() noexcept;
     /// @brief Save the session's random state: the root seed, each tombstone's regrow ordinal as an event counter of
-    /// the regrow domain, and each tombstone's harvest and variant override.
+    /// the regrow domain, and each tombstone's harvest and variant override. Weighted overrides also store
+    /// the ordered recipe identity and exact variant ID, checked when that room is loaded.
     ///
     /// The active world's placements are first recorded into the tombstone store, as leaving its room would.
     /// Layout: "Session checkpoints" in docs/examples/world-demo.md.
@@ -855,7 +874,8 @@ private:
     [[nodiscard]] static uint64 computeCheckpointContentIdentity(uint32 version) noexcept;
     /// Snapshot the active world's harvested/regrown placements into the session tombstone store, keyed by scope.
     void recordTombstones() noexcept;
-    [[nodiscard]] bool canActivate() const noexcept;
+    [[nodiscard]] bool preflightActivation() noexcept;
+    [[nodiscard]] bool activateCandidate() noexcept;
     /// Raise the boundary's observations from completed state.
     void observeFlow() noexcept;
     /// Check and reserve everything the selected transition needs before any exit action.

@@ -701,6 +701,71 @@ tick. The inspector exposes the key guard or residency dependency that prevented
 progress. Designer edits change the definition/condition; native rule changes
 change one domain operation. Neither requires tracing an engine-wide event bus.
 
+### Installed SDK unlock encounter
+
+The headless replay in `tests/sdk_consumer/gameplay_agents/unlock` exercises
+`UnlockWithKey` through the same game-owned operation with a native C++
+handler and a paired-cooked Luau handler. Both propose through the generated
+Behavior contract. Each proposal carries the door identity and the revision
+the actor observed. The game supplies the source actor and execution identity
+and admits completed proposals to the World demo's typed addressed mailbox.
+
+- **Proposer.** During Gameplay, each actor receives a copied view from the last
+  completed tick and chooses an action. The actor needs a key for the locked
+  door before the unlock cost can enter the choice. Waiting is always
+  available. The provider's `Accepted` means it staged a request.
+- **Game owner.** The owner checks execution, cancellation, identity, door
+  revision and current inventory at application. It publishes one state
+  change that spends one of that actor's keys, opens the door and advances its
+  revision. A failed check leaves the inventory and door unchanged. A
+  terminal request is identified by execution, actor, request tick and token.
+  The replay allows one request per actor per tick.
+- **Observer.** EndTick publishes the updated state and ordered application
+  outcomes for tick N. Both actors see the same snapshot during tick N.
+  At tick N+1 they can see the open door and the successful unlock from
+  tick N. Cancellation after capture prevents application. Replacement closes
+  the old scopes and VM, clears captured work and advances the execution.
+  The owner discards a late result carrying the retired execution even if
+  the replacement uses the same door, scope slot and provider token.
+- **Fault.** An injected fault after request admission discards the staged
+  behavior state and command before publication. The owner retains the last
+  completed tick and stops advancing the encounter until replacement.
+
+This division of obligations applies the cooperating-participant contract from
+[Helm, Holland and Gangopadhyay, *Contracts: Specifying Behavioral Compositions
+in Object-Oriented Systems*](https://d3ccyth396mz21.cloudfront.net/publications/contracts-specifying-behavioral-compositions-in-object-oriented-systems--1).
+Both actors share the goal of opening the door. A's unlock costs 2, B's costs
+1, and waiting costs 3 for either actor. The replay uses the action preconditions
+and cost distinction in sections 2.1–2.2 of
+[Kapadia et al., *A Behavior Authoring Framework for Multi-Actor
+Simulations*](https://people.cs.rutgers.edu/~mk1353/pdfs/2011-cga-behavior.pdf).
+Equal-priority participants dispatch by stable authored actor ID, using the
+native agent replay's tie-break independent of entity insertion order.
+
+The following trace is checked by both providers with both insertion orders.
+Inventories are shown as (A, B). All unlocks in the trace have provider token 1.
+
+| Scenario | Tick | Actions in dispatch order | Application outcomes in order | End-of-tick inventory and door |
+| --- | --- | --- | --- | --- |
+| A owns the keys | 1 | A unlocks, B waits | A applied | (1, 0), open |
+| Exact retry after application | 2 | A and B see tick 1's success and wait | A's tick 1 request is a duplicate | (1, 0), open |
+| Keys move to B, costs stay fixed | 1 | A waits, B unlocks | B applied | (0, 1), open |
+| B applied at tick 1 | 2 | A and B see tick 1's success and wait | None | (0, 1), open |
+| B deliberately proposes without a key | 1 | B proposes unlock | B rejected for missing key | (1, 0), locked |
+| Eligible actor follows the rejection | 2 | A unlocks, B waits | A applied | (0, 0), open |
+| A applied at tick 2 | 3 | B sees tick 2's success and waits | None | (0, 0), open |
+| Both actors have a key | 1 | A and B propose unlock | A applied, B rejected for changed door | (0, 1), open |
+
+The replay also checks a staged fault at attempted tick 2, cancellation after
+capture at tick 1, and late delivery into replacement tick 1 followed by a
+successful replacement request at tick 2. Run the same installed-SDK checks as
+the native batch with `python3 tools/script-provider/verify_consumer.py <sdk-prefix>`.
+Use a prefix built with `LUDUS_BUILD_BEHAVIOR=ON` and the matching pinned host
+tools. To run this encounter by itself, configure
+`tests/sdk_consumer/gameplay_agents/unlock` against the prefix with the
+[native SDK consumer settings](../development/project-sdk-workflow.md), build,
+then run `ctest --test-dir <build-dir> -R ludus_gameplay_unlock_replay --output-on-failure --no-tests=error`.
+
 ## Persistence networking and replay
 
 Define an explicit persistent object ID for each authored or retained spawned
@@ -790,7 +855,7 @@ the first game's minimum requirements or establish AAA-scale readiness.
 | G1 | Typed addressed messages, cancellation scopes and minimal session FSM; prove ordering, queue bounds, pause/step and failed replacement behavior. Implemented in the [world reference](../examples/world-demo.md#addressed-commands-and-session-flow); `FlowChanged` subscriptions and gameplay-produced messages remain open. |
 | G2 | Native actions, game-owned reservations, cadence and indexed wakeup. The [World demo replay](../examples/world-demo.md#native-agent-replay) checks the same ordered outcomes in serial and at varied presentation rates, including cancellation after capture, contested observations and event/timeout races. |
 | G3 | Two streamable cells with dependency validation, persistent references and safe unload; test teleport, late completion, migration and retained render/job leases. |
-| G4 | Native/provider behavior integration using the existing scripting stages; prove command outcomes, fault containment, cancellation and generation retirement. |
+| G4 | The [installed SDK unlock encounter](#installed-sdk-unlock-encounter) checks native and Luau command application, fault containment, cancellation and generation retirement against the same trace. |
 | G5 | Measured storage/parallel/detail extension for a named game workload; publish before/after latency, peak memory and semantic equivalence. |
 
 Keep each stage independently useful; streaming or a VM is not required for G1.

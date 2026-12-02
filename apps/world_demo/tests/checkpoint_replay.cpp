@@ -167,9 +167,9 @@ bool CheckRejection(Checkpoint broken, uint32 version, uint32 field)
     const Checkpoint original = broken;
     SessionCheckpointDiagnostic diagnostic;
     return target.TryRestoreCheckpoint(broken, &diagnostic) == RandomCheckpointStatus::InvalidRecord &&
-           diagnostic.SourceVersion == version && diagnostic.DestinationVersion == 2 && diagnostic.FieldId == field &&
-           target.World().GetReplayHash() == hash && target.Seed.Value == DEFAULT_WORLD_SEED &&
-           target.GetTombstones().empty() == true && broken == original;
+           diagnostic.SourceVersion == version && diagnostic.DestinationVersion == SESSION_CHECKPOINT_VERSION &&
+           diagnostic.FieldId == field && target.World().GetReplayHash() == hash &&
+           target.Seed.Value == DEFAULT_WORLD_SEED && target.GetTombstones().empty() == true && broken == original;
 }
 } // namespace
 

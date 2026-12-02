@@ -1013,6 +1013,33 @@ Remaining G4 work:
 - Verify that bundles moved to another directory can be reopened from a handoff
   note.
 
+### Pair an Editor World capture with the staged SDK graph
+
+Build `ludus_editor_tests` with native preview support on macOS. Give the
+runner one verified SDK exposure, material, or shader-revision bundle and a
+fresh evidence directory. Use `--emission 0.75` for the brighter material
+capture. The runner imports a single emissive patch into a temporary World,
+opens the selected World in the Editor workspace, and loads the SDK bundle's
+verified runtime graph.
+
+```sh
+python tests/sdk_consumer/masked_prepass/verify_editor_viewport.py \
+  out/build/macos-clang-development/apps/editor/ludus_editor_tests \
+  out/exposure-review/center-high out/editor-exposure
+ludus capture verify out/editor-exposure/bundle
+```
+
+The test uses Qt's offscreen viewport readback and resubmits the accepted
+camera after the capture controller arms. The Metal trace records a native
+frame from the Editor viewport device. The runner checks the submitted graph
+digest, the World and native frame identities, and the presence of the exact
+SDK resolve shader bytes in the trace. The attached still samples a stable
+neighbouring frame and compares its patch with the SDK readback. The World
+geometry, camera and extent of this Editor fixture differ from the SDK sample.
+Use the native viewer to inspect the captured frame's actual attachments and
+record source display and stepping. The report also records request latency
+and bytes written for each run.
+
 ## Shader artifacts and performance interpretation
 
 Keep generated MSL/SPIR-V/WGSL, entry points, source/include identity, compiler
