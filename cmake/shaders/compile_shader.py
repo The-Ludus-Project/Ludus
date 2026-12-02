@@ -209,6 +209,25 @@ def relative_line_directives(code, roots):
     return code
 
 
+# WGSL constant expressions hold only finite values, so Dawn rejects a constant bitcast to NaN or
+# infinity when it creates the shader module ("value nan cannot be represented as 'f32'"). Desktop
+# targets accept the same source, so check the emitted text before a browser first loads it.
+WGSL_CONSTANT_FLOAT_BITCAST = re.compile(
+    r'bitcast<f32>\(\s*(?:\(\s*)*(?:[ui]32\(\s*)?(-?(?:0[xX][0-9a-fA-F]+|\d+))[ui]?\s*\)')
+FLOAT32_EXPONENT_BITS = 0x7f800000
+FLOAT32_BITS_MASK = 0xffffffff
+
+
+def verify_wgsl_finite_constants(code):
+    """Reject a scalar constant bitcast whose bits are a non-finite binary32 value."""
+    for match in WGSL_CONSTANT_FLOAT_BITCAST.finditer(code):
+        bits = int(match[1], 0) & FLOAT32_BITS_MASK
+        if bits & FLOAT32_EXPONENT_BITS == FLOAT32_EXPONENT_BITS:
+            raise RuntimeError(f'WGSL emitted a constant non-finite float bitcast ({match[0]}), which WebGPU '
+                               'rejects at shader creation. Derive NaN or infinity bits from a runtime value.')
+    return code
+
+
 METAL_NOINLINE = '__attribute__((noinline)) '
 METAL_LINE_DIRECTIVE = re.compile(r'^[ \t]*#line\s+(\d+)(?:\s+"([^"]+)")?\s*$')
 METAL_FUNCTION_DEFINITION = re.compile(r'^(?!struct\b|return\b|typedef\b|\[\[)[A-Za-z_][\w:<>, ]*?[\s*&]([A-Za-z_]\w*)\s*\(')
@@ -582,7 +601,7 @@ def main():
                '-entry', args.fragment, '-o', str(wgsl), '-reflection-json', str(output / 'wgsl.reflection.json'), '-depfile', str(depfile), *extra]
     commands.append(command); run(command); dependencies.append(depfile.read_text().split(':', 1)[1].strip())
     sizes = {stage: uniform_size(output / f'{stage}.reflection.json') for stage in ('vertex', 'fragment', 'wgsl')}
-    code = wgsl.read_text()
+    code = verify_wgsl_finite_constants(wgsl.read_text())
     bindings = re.findall(r'@binding\((\d+)\)\s+@group\((\d+)\)\s+var<(\w+)>', code)
     if any(binding != ('0', '0', 'uniform') for binding in bindings) or len(bindings) > 1:
         raise RuntimeError('Emitted WGSL resources do not fit the fullscreen binding contract')
