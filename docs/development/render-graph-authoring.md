@@ -2002,7 +2002,7 @@ per-tile and per-cell light work this template adapts to one exact emitter CDF p
 skip the scan. Thanks to Andrew Lauritzen for the distinction between sparse
 work within a dispatch and gaps between dependent dispatches in
 [*Future Directions for Compute-for-Graphics*](https://openproblems.realtimerendering.com/s2017/04-Future%20Compute%20SIGGRAPH%202017.pptx),
-SIGGRAPH 2017, slides 24–31. The cost of either effect in this template is unmeasured.
+SIGGRAPH 2017, slides 24–31.
 
 1. In an optimized native Editor build with profiling enabled, open a scene with
    many mesh emitters and a few-emitter control. Keep the camera, render extent
@@ -2026,6 +2026,76 @@ overflow bin and uniform fallback. Use the
 [two-emitter quadrature regression](../../modules/graphics/renderer/tests/render_graph_ray_tests.cpp)
 as an independent lighting check. Keep the current launch until the trace
 identifies a cost worth changing the scene pipeline to address.
+
+Build `ludus_render_graph_ray_tests` with the `macos-clang-profile` preset to
+run the native baseline and lighting control.
+
+```sh
+out/build/macos-clang-profile/modules/graphics/renderer/ludus_render_graph_ray_tests '[.tiled-emitter-profile]'
+out/build/macos-clang-profile/modules/graphics/renderer/ludus_render_graph_ray_tests '[tiled-nee]'
+```
+
+The profiling case loads the cooked template and renders a fixed orthographic
+receiver with one triangle per mesh emitter. It sweeps emitter counts through
+the 1,016-bin cap at 257 × 145, repeats two counts at 513 × 289, and exercises
+uniform selection for tiles without a complete table record at 17 × 17. It
+discards 12 warmup frames and records 32 one-sample frames per scene. The
+`tiled-profile` row reports the admitted emitter count, unpadded image
+invocations, scheduled lanes, tile counts, and scored bins and packed CDF words
+per admitted tile. A separate readback after timing checks the first and last
+admitted tile records. The two-emitter quadrature remains an independent
+lighting check.
+
+Each `tiled-sample` row gives nanoseconds for the whole acquired GPU frame,
+`tiles`, `prefix` and `shade`, then the signed end-to-start separation and
+uncovered time for each adjacent kernel pair. Uncovered time excludes intervening
+recorded operations and can include work outside the recorded slices. The last
+column gives the per-timestamp CPU-clock uncertainty bound. Two timestamps
+contribute to the uncertainty of their difference. A missing calibrated interval
+is reported as `unavailable`. Run the
+profiling case in separate processes to check whether the result repeats. Keep
+the emitter-count sweep separate from the extent sweep so the launch size and
+effective bin work can be interpreted independently. This follows the input-size
+distinction in Coppa, Demetrescu and Finocchi's
+[*Input-Sensitive Profiling*](https://season-lab.github.io/papers/pldi055-coppa.pdf),
+PLDI 2012, §2.
+
+The native baseline at `9b3fefea6` used an Apple M5 (8 GPU cores), macOS 26.6
+build 25G72, AGXG17G 353.14, Clang 23.1.3, and Slang 2026.1.2. The Metal
+Profile build used `RelWithDebInfo` (`-O2`). Each row includes 96 measured
+frames from three independent processes after warmup. GPU frame time covers
+the cooked graph and its acquired offscreen frame, with a fixed 96 × 64
+surface. The varying extent is the graph's view-relative color target.
+
+| Render extent | Emitters | Padded lanes | Admitted tiles | Scored bins / packed words per admitted tile | Tiles ms | Prefix ms | Shade ms | Frame ms | Frame p10–p90 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 17 × 17 | 2 | 1,088 | 2 | 2 / 1 | 0.088 | 0.027 | 0.162 | 0.353 | 0.275–1.779 |
+| 257 × 145 | 0 | 46,400 | 170 | 0 / 0 | 0.125 | 0.113 | 0.325 | 0.654 | 0.517–1.871 |
+| 257 × 145 | 2 | 46,400 | 170 | 2 / 1 | 0.184 | 0.103 | 1.440 | 1.864 | 0.965–3.170 |
+| 257 × 145 | 508 | 46,400 | 170 | 508 / 127 | 1.796 | 0.301 | 0.927 | 3.749 | 1.893–6.381 |
+| 257 × 145 | 1,015 | 46,400 | 170 | 1,015 / 254 | 3.941 | 0.506 | 0.953 | 5.911 | 3.725–9.139 |
+| 257 × 145 | 1,016 | 46,400 | 170 | 1,016 / 254 | 4.188 | 0.515 | 0.970 | 5.836 | 4.902–7.907 |
+| 257 × 145 | 1,017 | 46,400 | 170 | 1,015 / 254 | 4.450 | 0.577 | 1.162 | 6.386 | 5.004–8.697 |
+| 513 × 289 | 2 | 166,464 | 627 | 2 / 1 | 0.375 | 0.286 | 3.607 | 4.673 | 3.607–7.887 |
+| 513 × 289 | 1,017 | 166,464 | 627 | 1,015 / 254 | 4.313 | 0.839 | 2.621 | 8.322 | 5.073–15.333 |
+
+GPU durations are medians across frames. The 1,017-emitter rows use the overflow
+bin. Two of four tiles at 17 × 17 have no record and select uniformly. The
+zero-emitter row has no distribution. At fixed launch size, the median prefix
+rose from 0.103 ms at two emitters to 0.515 ms at the cap. At two emitters,
+increasing the extent from 170 to 627 tiles raised the median from 0.103 ms
+to 0.286 ms. These comparisons show costs that grow both with the launch and
+with the effective bin work.
+
+Every measured frame had all three compute intervals at ordinals 1–3 of
+`Main/lighting/tiles`. Calibrated adjacent intervals were available for 858
+of 864 measured frames. The two typical uncovered gaps were each below
+1 µs in every workload's median, near the clock uncertainty. In the
+1,017-emitter runs, the larger of the two gap p90 values was 1.24 µs at
+257 × 145 and 21.09 µs at 513 × 289. Occasional larger gaps occurred on
+the shared host. The steady cost in the 1,017-emitter cases was the prefix
+kernel, roughly 9–10% of the frame, which warranted a direct-launch comparison.
+The independent two-emitter quadrature passed on the same adapter.
 
 <a id="run-the-three-pass-restir-di-example"></a>
 
