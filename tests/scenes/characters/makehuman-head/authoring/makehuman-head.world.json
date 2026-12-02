@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "schema": "ludus.world.default.v1",
+  "entities": [
+    {
+      "id": "161c08ed-f814-4635-9894-32c208727039",
+      "name": "Skin",
+      "components": {},
+      "scene": {
+        "material": "material/fed5a059-bdae-5c73-9693-5b02cbacba02",
+        "mesh": "mesh/cc860959-17a8-5db5-bf70-8c5166090b0c",
+        "parent": "",
+        "basis": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "skin": {
+          "scattering_distance": [
+            0.0015,
+            0.00094,
+            0.00057
+          ]
+        }
+      }
+    },
+    {
+      "id": "7a33c874-d65f-4e96-b9bc-e0ace81a12e5",
+      "name": "Hair",
+      "components": {},
+      "scene": {
+        "material": "material/bc3f293b-8398-548c-8d7c-ecff2cae44e8",
+        "mesh": "mesh/1fd4a95f-01d9-5739-bece-a59c1ba2ff8b",
+        "parent": "",
+        "basis": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "hair_card": {
+          "strand_direction_degrees": 90,
+          "primary_shift_degrees": -5,
+          "secondary_shift_degrees": 7.5,
+          "primary_weight": 0.012,
+          "secondary_weight": 0.025
+        }
+      }
+    },
+    {
+      "id": "5c514c6e-5ab1-4e6f-b46f-57206733d8ee",
+      "name": "Eye right",
+      "components": {},
+      "scene": {
+        "material": "material/63aa304b-1a5b-503d-b668-16beec7e6e89",
+        "mesh": "mesh/e9e2ea1e-7e86-5600-b40c-4a9f08b03ed9",
+        "parent": "",
+        "basis": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "eye": {
+          "cornea_index": 1.376,
+          "iris_radius": 0.43,
+          "limbus_radius": 0.52,
+          "iris_depth": 0.24,
+          "wetness": 0.65
+        }
+      }
+    },
+    {
+      "id": "ab1bcd62-2f7b-4652-961f-eb865dd6cd1f",
+      "name": "Eye left",
+      "components": {},
+      "scene": {
+        "material": "material/db23644c-0fce-580a-b465-c234f5679894",
+        "mesh": "mesh/d76e61a6-0530-596e-8c34-18b0813cece5",
+        "parent": "",
+        "basis": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "eye": {
+          "cornea_index": 1.376,
+          "iris_radius": 0.43,
+          "limbus_radius": 0.52,
+          "iris_depth": 0.24,
+          "wetness": 0.65
+        }
+      }
+    }
+  ],
+  "scene": {
+    "camera": {
+      "eye": [
+        0,
+        0.17,
+        0.72
+      ],
+      "target": [
+        0,
+        0.17,
+        0.05
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "fov": 0.56
+    },
+    "id": "57fd3ca8-c2a8-4ea5-b3a9-f4c9e3988823",
+    "imports": [
+      "scene/549050d8-c6be-4a6f-a16e-80e5a7acad07"
+    ],
+    "name": "MakeHuman Head",
+    "profile": "resident-reference-v1",
+    "version": 1
+  }
+}

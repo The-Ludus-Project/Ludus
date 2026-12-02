@@ -1527,6 +1527,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         const bool hasProjectBrdf = scene.contains(QStringLiteral("project_brdf"));
         const bool hasHairCard = scene.contains(QStringLiteral("hair_card"));
         const bool hasSkin = scene.contains(QStringLiteral("skin"));
+        const bool hasEye = scene.contains(QStringLiteral("eye"));
         constexpr qsizetype BOUND_PLACEMENT_FIELDS = 4;
         constexpr qsizetype INLINE_PLACEMENT_FIELDS = 7;
         const qsizetype placementFields = Schema_.contains(QStringLiteral("scene_transform")) == true
@@ -1545,9 +1546,10 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                     QStringLiteral("coating"),
                     QStringLiteral("project_brdf"),
                     QStringLiteral("hair_card"),
-                    QStringLiteral("skin")}) == false ||
+                    QStringLiteral("skin"),
+                    QStringLiteral("eye")}) == false ||
             scene.size() != placementFields + (hasCoating == true ? 1 : 0) + (hasProjectBrdf == true ? 1 : 0) +
-                                (hasHairCard == true ? 1 : 0) + (hasSkin == true ? 1 : 0) ||
+                                (hasHairCard == true ? 1 : 0) + (hasSkin == true ? 1 : 0) + (hasEye == true ? 1 : 0) ||
             ResourceId(scene.value(QStringLiteral("mesh")), QStringLiteral("mesh")) == false ||
             ResourceId(scene.value(QStringLiteral("material")), QStringLiteral("material")) == false ||
             scene.value(QStringLiteral("parent")).isString() == false)
@@ -1580,6 +1582,18 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                            "Remove the skin or use the inherited material."));
             }
             if (ValidateSkin(scene.value(QStringLiteral("skin")), error) == false)
+            {
+                return false;
+            }
+        }
+        if (hasEye == true)
+        {
+            if (hasCoating == true || hasProjectBrdf == true || hasHairCard == true || hasSkin == true)
+            {
+                return Fail(error, QStringLiteral("Use the inherited material before assigning a new eye model."));
+            }
+            QString invalidField;
+            if (ReadWorldEye(scene.value(QStringLiteral("eye")).toObject(), invalidField, error) == false)
             {
                 return false;
             }
@@ -2127,6 +2141,10 @@ bool WorldDocument::ImportScene(const QJsonObject& level, QString& outError, con
         {
             instance.insert(QStringLiteral("skin"), object.value(QStringLiteral("skin")));
         }
+        if (object.contains(QStringLiteral("eye")) == true)
+        {
+            instance.insert(QStringLiteral("eye"), object.value(QStringLiteral("eye")));
+        }
         const auto binding = Schema_.value(QStringLiteral("scene_transform")).toObject();
         if (binding.isEmpty())
         {
@@ -2510,6 +2528,10 @@ QJsonObject WorldDocument::SceneLevel() const
         if (scene.contains(QStringLiteral("skin")) == true)
         {
             object.insert(QStringLiteral("skin"), scene.value(QStringLiteral("skin")));
+        }
+        if (scene.contains(QStringLiteral("eye")) == true)
+        {
+            object.insert(QStringLiteral("eye"), scene.value(QStringLiteral("eye")));
         }
         objects.append(object);
     }
