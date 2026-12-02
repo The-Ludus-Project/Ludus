@@ -13,7 +13,7 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     defaultConfig {
-        applicationId 'org.ludus.mobile.smoke'
+        applicationId providers.gradleProperty('smokeApplicationId').getOrElse('org.ludus.mobile.smoke')
         minSdk 29
         targetSdk gradle.mobilePins.platform.split('-').last().toInteger()
         versionCode 1

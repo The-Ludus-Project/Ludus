@@ -1,0 +1,215 @@
+#include "metal_fixture.h"
+
+#import <Metal/Metal.h>
+
+namespace
+{
+using namespace ludus::graphics::rhi::mobile;
+constexpr NSUInteger TRIANGLE_VERTICES = 3;
+constexpr ludus::foundation::float64 CLEAR_RED = 0.04;
+constexpr ludus::foundation::float64 CLEAR_GREEN = 0.13;
+constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
+} // namespace
+
+@implementation LudusMetalFixture {
+    CAMetalLayer* _layer;
+    id<MTLCommandQueue> _queue;
+    id<MTLRenderPipelineState> _pipeline;
+    id<MTLCommandBuffer> _pending;
+    ReportGraphics _report;
+    CGSize _extent;
+    uint64 _generation;
+    uint64 _drawableGeneration;
+    bool mHasPresentedClear;
+    bool mHasPresentedTriangle;
+    bool mShouldDrawTriangle;
+    bool mHasFailed;
+    bool mShouldRestartFixture;
+}
+
+- (instancetype)initWithLayer:(CAMetalLayer*)layer generation:(uint64)generation report:(ReportGraphics)report
+{
+    self = [super init];
+    if (self == nil)
+    {
+        return nil;
+    }
+    _layer = layer;
+    _report = report;
+    _generation = generation;
+    _layer.device = MTLCreateSystemDefaultDevice();
+    _layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    _layer.framebufferOnly = YES;
+    _layer.allowsNextDrawableTimeout = YES;
+    _queue = [_layer.device newCommandQueue];
+    _report({"lease-acquired", _generation});
+    if (_queue == nil)
+    {
+        _report({"unsupported", _generation, 0, "Metal device or command queue"});
+        mHasFailed = true;
+    }
+    if constexpr (LUDUS_MOBILE_CLEAR_ONLY == 0)
+    {
+        if (mHasFailed == false)
+        {
+            [self prepareTriangle];
+        }
+    }
+    return self;
+}
+
+- (void)prepareTriangle
+{
+    NSString* source = @"#include <metal_stdlib>\n"
+                       @"using namespace metal;\n"
+                       @"vertex float4 fixtureVertex(uint index [[vertex_id]]) {\n"
+                       @"  const float2 positions[] = { {0.0, 0.62}, {-0.62, -0.56}, {0.62, -0.56} };\n"
+                       @"  return float4(positions[index], 0.0, 1.0);\n"
+                       @"}\n"
+                       @"fragment float4 fixtureFragment() { return float4(1.0, 0.71, 0.25, 1.0); }\n";
+    NSError* errorOrNull = nil;
+    id<MTLLibrary> library = [_layer.device newLibraryWithSource:source options:nil error:&errorOrNull];
+    if (library != nil)
+    {
+        MTLRenderPipelineDescriptor* description = [[MTLRenderPipelineDescriptor alloc] init];
+        description.vertexFunction = [library newFunctionWithName:@"fixtureVertex"];
+        description.fragmentFunction = [library newFunctionWithName:@"fixtureFragment"];
+        description.colorAttachments[0].pixelFormat = _layer.pixelFormat;
+        _pipeline = [_layer.device newRenderPipelineStateWithDescriptor:description error:&errorOrNull];
+    }
+    if (_pipeline == nil)
+    {
+        const char* messageOrNull = errorOrNull.localizedDescription.UTF8String;
+        _report({"unsupported", _generation, 0, messageOrNull == nullptr ? "Metal triangle pipeline" : messageOrNull});
+        mHasFailed = true;
+    }
+}
+
+- (bool)collect
+{
+    if (_pending == nil)
+    {
+        return true;
+    }
+    const MTLCommandBufferStatus status = _pending.status;
+    if (status == MTLCommandBufferStatusError)
+    {
+        _report({"metal-error",
+                 _generation,
+                 _drawableGeneration,
+                 "command buffer",
+                 0,
+                 0,
+                 0,
+                 0,
+                 static_cast<ludus::foundation::int32>(_pending.error.code)});
+        mHasFailed = true;
+    }
+    else if (status == MTLCommandBufferStatusCompleted)
+    {
+        if (mHasPresentedClear == false || (mShouldDrawTriangle == true && mHasPresentedTriangle == false))
+        {
+            _report({"first-present",
+                     _generation,
+                     _drawableGeneration,
+                     mShouldDrawTriangle == true ? "triangle" : "clear"});
+        }
+        mHasPresentedClear = true;
+        mHasPresentedTriangle = mHasPresentedTriangle == true || mShouldDrawTriangle == true;
+    }
+    else
+    {
+        return false;
+    }
+    _pending = nil;
+    return true;
+}
+
+- (void)draw
+{
+    if ([self collect] == false || mHasFailed == true || _layer == nil || _layer.drawableSize.width <= 0 ||
+        _layer.drawableSize.height <= 0)
+    {
+        return;
+    }
+    @autoreleasepool
+    {
+        id<CAMetalDrawable> drawable = [_layer nextDrawable];
+        if (drawable == nil)
+        {
+            return;
+        }
+        const CGSize extent =
+            CGSizeMake(static_cast<CGFloat>(drawable.texture.width), static_cast<CGFloat>(drawable.texture.height));
+        if (CGSizeEqualToSize(_extent, extent) == false)
+        {
+            if (_drawableGeneration != 0)
+            {
+                _report({"swapchain-retired", _generation, _drawableGeneration, "resize-gpu-complete"});
+            }
+            _extent = extent;
+            ++_drawableGeneration;
+            mHasPresentedClear = false;
+            mHasPresentedTriangle = false;
+            _report({"geometry",
+                     _generation,
+                     _drawableGeneration,
+                     "Metal drawable",
+                     drawable.texture.width,
+                     drawable.texture.height});
+        }
+        if (mShouldRestartFixture == true)
+        {
+            mHasPresentedClear = false;
+            mHasPresentedTriangle = false;
+            mShouldRestartFixture = false;
+        }
+        id<MTLCommandBuffer> command = [_queue commandBuffer];
+        MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        MTLRenderPassColorAttachmentDescriptor* color = pass.colorAttachments[0];
+        color.texture = drawable.texture;
+        color.loadAction = MTLLoadActionClear;
+        color.storeAction = MTLStoreActionStore;
+        color.clearColor = MTLClearColorMake(CLEAR_RED, CLEAR_GREEN, CLEAR_BLUE, 1.0);
+        id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
+        if (encoder == nil)
+        {
+            _report({"metal-error", _generation, _drawableGeneration, "render encoder"});
+            mHasFailed = true;
+            return;
+        }
+        mShouldDrawTriangle = _pipeline != nil && mHasPresentedClear == true;
+        if (mShouldDrawTriangle == true)
+        {
+            [encoder setRenderPipelineState:_pipeline];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:TRIANGLE_VERTICES];
+        }
+        [encoder endEncoding];
+        [command presentDrawable:drawable];
+        _pending = command;
+        [command commit];
+    }
+}
+
+- (void)suspend
+{
+    // UIKit backgrounds us on this same thread. No command is committed after
+    // suspension; the last commit must be scheduled before returning to UIKit.
+    [_pending waitUntilScheduled];
+    mShouldRestartFixture = true;
+    _report({"suspend", _generation, _drawableGeneration, "Metal scheduled"});
+}
+
+- (void)retire
+{
+    if (_layer == nil)
+    {
+        return;
+    }
+    _report({"retire-begin", _generation, _drawableGeneration, _pending == nil ? "idle" : "Metal command buffer"});
+    [_pending waitUntilCompleted];
+    (void)[self collect];
+    _layer = nil;
+    _report({"lease-released", _generation, _drawableGeneration, mHasFailed == true ? "Metal error" : "gpu-complete"});
+}
+@end
