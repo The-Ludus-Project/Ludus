@@ -96,4 +96,31 @@ TEST_CASE("Captured tickets cannot cross owners or resume a rearmed slot", "[wor
     CHECK(wakes[0].Reason == ActionWakeReason::Deadline);
     REQUIRE(index.Consume(newWait));
 }
+TEST_CASE("Rescheduling replaces a pending wait while preserving equal-tick order", "[world][agents]")
+{
+    ActionWakeIndex index;
+    REQUIRE(index.TryInitialize({ .SlotCount = 2 }) == Status::Success);
+    ActionWaitTicket first;
+    ActionWaitTicket second;
+    REQUIRE(index.Schedule(1, 2, false, second) == Status::Success);
+    REQUIRE(index.Schedule(0, 1, false, first) == Status::Success);
+    REQUIRE(index.Signal(first) == false);
+    const ActionWaitTicket retired = first;
+
+    REQUIRE(index.Reschedule(first, 2, true, first) == Status::Success);
+    CHECK(retired != first);
+    CHECK(index.Reschedule(retired, 1, false, first) == Status::InvalidPhase);
+    CHECK(index.GetScheduledCount() == 2);
+    CHECK(index.Cancel(retired) == false);
+
+    BorrowedView<const ActionWake> wakes;
+    REQUIRE(index.Capture(1, wakes) == Status::Success);
+    CHECK(wakes.IsEmpty());
+    REQUIRE(index.Capture(2, wakes) == Status::Success);
+    REQUIRE(wakes.GetSize() == 2);
+    CHECK(wakes[0].Ticket == first);
+    CHECK(wakes[1].Ticket == second);
+    REQUIRE(index.Consume(first));
+    REQUIRE(index.Consume(second));
+}
 } // namespace

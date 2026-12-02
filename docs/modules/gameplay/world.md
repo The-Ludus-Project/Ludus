@@ -1,9 +1,9 @@
 # Gameplay world storage
 
-`Ludus::GameplayWorld` supplies identity and typed sparse pools for a game-owned
-world. It depends on FoundationBase and FoundationContainers and is exported in
-the installed SDK. Gameplay, input, serialization, scheduling and rendering remain
-in the consuming game.
+`Ludus::GameplayWorld` supplies entity identity, typed sparse pools and native
+action primitives for a game-owned world. The installed SDK exports the target
+with its foundation dependencies. The game owns the fixed-tick phase boundary,
+input, serialization and presentation.
 
 Initialize an `EntityRegistry` with a fixed entity capacity, then initialize each
 `ComponentPool<T>` against it during construction. Both operations return explicit
@@ -83,3 +83,48 @@ only the heap root. Call it from the simulation owner thread and keep action
 payloads and reservation policy in the game. See the
 [World demo replay](../../examples/world-demo.md#native-agent-replay) for a native
 and installed-SDK example.
+
+## Follow an authored waypoint route
+
+Resolve the actor, immutable route revision, arrival role and ordered waypoint
+keys through the game's World bindings. Pass their active `EntityId` values and
+the resolved world-space positions to `FollowWaypointAction::Prepare` from
+`ludus/gameplay/world/follow_waypoint_action.h`. Preparation copies up to
+`MAX_FOLLOW_WAYPOINT_COUNT` points. An accepted route's points and positions are a
+snapshot. Publish edits as a new route identity and prepare that revision at a
+simulation boundary. Retiring an identity makes any run still using it stale.
+
+Reserve a different stable `ActionWakeIndex` slot for each action and keep the
+index alive for the actions' lifetimes. On each fixed tick, capture the due batch
+and dispatch each wake to its slot's action. Dispatch checks the ticket and live
+actor, route, arrival and current waypoint references before calling the
+game's mover. Apply the intent synchronously for its addressed actor. The
+mover chooses speed and sweeps against the game's collision world. Hold the pose
+when it is already inside the arrival radius, and return the actual
+collision-resolved pose and whether an obstruction prevented progress. The
+action visits at most one point per tick. The last point inside the radius
+produces `Arrived`. Consecutive obstructed ticks at one point produce `Blocked`
+at the route's limit. Progress to another point or an unobstructed tick clears
+that obstruction count.
+
+Read the target and result with `GetProgress` and use `TakeCompletion` once to
+apply a terminal outcome. For regroup or other destination effects, match the
+result's actor, route, arrival role and run identity to the current request.
+The game owns any group or volume checks. If an actor or target becomes stale,
+inspect `Diagnostic` and `InvalidReference`, resolve the affected binding again
+and prepare a new run. `Cancel` accepts the addressed run identity and publishes
+`Cancelled`. Preparing a valid replacement revokes the old wake and retires any
+undelivered outcome. A rejected replacement preserves the prior action.
+`Reset` clears progress and undelivered outcomes, and the slot is ready to reuse.
+
+The native installed-SDK replay at `tests/sdk_consumer/gameplay_agents/waypoints`
+uses a compact fork based on the Dolomites Survival first-leg scenario. The two
+followers have distinct standing points within a shared regroup volume. The
+replay checks the short branch's safe passage beside the ledge, the long branch,
+a blocked sweep, and cancellation, replacement, reset and route retirement
+while the other follower moves. It compares completed-tick poses, waypoints and
+outcomes with serial execution at 30, 60 and 144 Hz presentation. The native SDK
+installation check runs this replay. To run it alone, configure that directory
+against an installed `Ludus` package, build, then run
+`ctest --test-dir <build-dir> -R ludus_gameplay_waypoint_replay -V --no-tests=error`
+to inspect each follower’s waypoint transitions and terminal result.
