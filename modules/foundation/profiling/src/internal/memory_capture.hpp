@@ -26,19 +26,57 @@ struct CapturedDomain
     AllocationStatistics End;
 };
 
-struct SealedActivity
+using CheckpointName = StaticString<MAX_MEMORY_CHECKPOINT_NAME_BYTES>;
+
+enum class CheckpointValidity : uint8
+{
+    Exact,
+    TableLost,
+    InvalidCounters,
+    CounterMismatch,
+};
+
+struct CheckpointDomain
+{
+    AllocationStatistics Counters;
+    CheckpointValidity Validity;
+};
+
+struct MemoryCheckpoint
+{
+    CheckpointName Name;
+    AllocationOwner Owner;
+    MemoryCheckpointExpectation Expectation;
+    uint64 Ticks;
+    uint64 Sequence;
+    memory_internal::ActivityLoss TableLoss;
+    usize EntryCount;
+    StaticArray<CheckpointDomain, MAX_ALLOCATION_DOMAINS> Domains;
+    StaticArray<memory_internal::ActivityEvent, memory_internal::MAX_LIVE_ENTRIES> Entries;
+};
+
+[[nodiscard]] bool SampleMemoryCheckpoint(const memory_internal::Observation& recorder,
+                                          memory_internal::DomainSelection selection,
+                                          BorrowedView<const CapturedDomain> domains,
+                                          memory_internal::DomainSelection& inoutMismatchedDomains,
+                                          MemoryCheckpoint& outCheckpoint) noexcept;
+
+struct SealedMemoryCapture
 {
     MemoryCaptureId Capture;
     uint64 BeginTicks;
     uint64 EndTicks;
     usize Slots;
-    usize EventLimit;
     usize ToolingBytes;
     BorrowedView<const CapturedDomain> Domains;
     BorrowedView<const SiteDefinition> Sites;
-    const memory_internal::Observation& Recorder;
+    const memory_internal::ActivityJournal& Journal;
+    uint64 LedgerEpoch;
+    uint64 LedgerBeginTicks;
+    memory_internal::DomainSelection LedgerSelection;
+    BorrowedView<const MemoryCheckpoint> Checkpoints;
 };
 
 [[nodiscard]] bool
-WriteActivityArtifact(const SealedActivity& activity, MemoryArtifactWriter writer, void* contextOrNull) noexcept;
+WriteMemoryArtifact(const SealedMemoryCapture& capture, MemoryArtifactWriter writer, void* contextOrNull) noexcept;
 } // namespace ludus::foundation::profiling::internal

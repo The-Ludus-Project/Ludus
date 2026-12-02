@@ -39,7 +39,7 @@ else()
 endif()
 
 target_sources(ludus_foundation_profiling PRIVATE
-    src/clock.cpp src/memory_capture.cpp src/export_memory.cpp src/internal/memory_capture.hpp)
+    src/clock.cpp src/memory_capture.cpp src/memory_checkpoint.cpp src/export_memory.cpp src/internal/memory_capture.hpp)
 
 if(EMSCRIPTEN AND NOT LUDUS_PROFILING_ENABLED)
     target_sources(ludus_foundation_profiling PRIVATE src/profiling_disabled.cpp)
