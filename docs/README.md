@@ -85,6 +85,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Read and publish files through the filesystem](wiki/guides/filesystem.md)
 - [Runtime profiling](development/runtime-profiling.md)
 - [Save, validate and build render graphs](development/render-graph-authoring.md)
+- [Simulate rigid bodies](wiki/guides/rigid-bodies.md)
 - [Troubleshooting](wiki/guides/troubleshooting.md)
 - [Use deterministic randomness](wiki/guides/randomness.md)
 - [Use high-resolution time](wiki/guides/time.md)
