@@ -1,5 +1,6 @@
 // Explicit native Cocoa acceptance; the default offscreen suite does not claim
 // native window integration. Requires a prepared Development SDK and tools.
+#include "internal/code_keymap.h"
 #include "internal/controller.h"
 #include "internal/main_window.h"
 
@@ -42,6 +43,7 @@ bool WaitMac(Predicate&& predicate)
 TEST_CASE("Cocoa editor creates checks repairs builds runs stops and reopens a macOS game", "[.macos-journey]")
 {
     REQUIRE(QApplication::platformName() == QStringLiteral("cocoa"));
+    CodeKeymap().SetActiveProfile(CodeKeymapProfile::Ludus);
     const auto sdk = qEnvironmentVariable("LUDUS_SETUP_TEST_SDK");
     REQUIRE(sdk.isEmpty() == false);
     QTemporaryDir directory;
@@ -136,6 +138,7 @@ TEST_CASE("Cocoa editor creates checks repairs builds runs stops and reopens a m
 TEST_CASE("Cocoa editor authors and verifies a macOS Release app", "[.macos-release-journey]")
 {
     REQUIRE(QApplication::platformName() == QStringLiteral("cocoa"));
+    CodeKeymap().SetActiveProfile(CodeKeymapProfile::Ludus);
     const auto sdk = qEnvironmentVariable("LUDUS_RELEASE_TEST_SDK");
     REQUIRE(sdk.isEmpty() == false);
     QTemporaryDir directory;

@@ -1,4 +1,5 @@
 // Native acceptance of the World Properties -> explicit game adapter -> Release handoff.
+#include "internal/code_keymap.h"
 #include "internal/controller.h"
 #include "internal/main_window.h"
 #include "internal/world_workspace.h"
@@ -16,10 +17,12 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
 #include <QProcess>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -115,8 +118,12 @@ void WaitForWorkspace(WorldWorkspace& inoutWorld)
 
 void WaitForJob(EditorController& inoutController)
 {
-    REQUIRE(QTest::qWaitFor([&inoutController] { return inoutController.Caps().CanCloseImmediately; }, BUILD_TIMEOUT) ==
-            true);
+    REQUIRE(QTest::qWaitFor(
+                [&inoutController] {
+                    return inoutController.Caps().CanCloseImmediately &&
+                           inoutController.State().Result.Kind != Outcome::None;
+                },
+                BUILD_TIMEOUT) == true);
     INFO(inoutController.JobDetails().toStdString());
     INFO(inoutController.Log().Text().toStdString());
     REQUIRE(inoutController.State().Result.Kind == Outcome::Success);
@@ -227,6 +234,7 @@ Package(EditorController& inoutController, const QString& project, const QString
     REQUIRE(inoutController.Caps().CanPackage == true);
     inoutController.PackageRelease(QStringLiteral("macos-release"), version, releaseSdk);
     WaitForJob(inoutController);
+    packages.refresh();
     QStringList created;
     for (const QString& folder : packages.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
     {
@@ -243,6 +251,7 @@ Package(EditorController& inoutController, const QString& project, const QString
 TEST_CASE("Cocoa Play and relocated Release render the saved glTF World", "[.macos-gltf-delivery]")
 {
     REQUIRE(QApplication::platformName() == QStringLiteral("cocoa"));
+    CodeKeymap().SetActiveProfile(CodeKeymapProfile::Ludus);
     const QString developmentSdk = qEnvironmentVariable("LUDUS_SETUP_TEST_SDK");
     const QString releaseSdk = qEnvironmentVariable("LUDUS_RELEASE_TEST_SDK");
     REQUIRE(developmentSdk.isEmpty() == false);
@@ -269,7 +278,7 @@ TEST_CASE("Cocoa Play and relocated Release render the saved glTF World", "[.mac
     controller.SetupRelease(QStringLiteral("macos"), {});
     WaitForJob(controller);
 
-    const QDir project(creation.Destination);
+    const QDir project(QFileInfo(creation.Destination).canonicalFilePath());
     REQUIRE(project.mkpath("fixture"_L1) == true);
     REQUIRE(project.mkpath("source"_L1) == true);
     for (const QString& file :
@@ -298,7 +307,11 @@ TEST_CASE("Cocoa Play and relocated Release render the saved glTF World", "[.mac
     WorldWorkspace* worldOrNull = window.findChild<WorldWorkspace*>();
     REQUIRE(worldOrNull != nullptr);
     const QString worldPath = project.filePath("sign.world.json"_L1);
-    REQUIRE(worldOrNull->Create(worldPath) == true);
+    const bool isCreated = worldOrNull->Create(worldPath);
+    const QLabel* statusOrNull = worldOrNull->findChild<QLabel*>(QStringLiteral("worldStatus"));
+    REQUIRE(statusOrNull != nullptr);
+    INFO(statusOrNull->text().toStdString());
+    REQUIRE(isCreated == true);
     REQUIRE(worldOrNull->Save() == true);
     WaitForWorkspace(*worldOrNull);
     REQUIRE(worldOrNull->ImportScene(source) == true);
@@ -312,7 +325,9 @@ TEST_CASE("Cocoa Play and relocated Release render the saved glTF World", "[.mac
     REQUIRE(initial.value("scale"_L1).toArray() == QJsonArray{1, 1, 1});
     REQUIRE(worldOrNull->Save() == true);
     WaitForWorkspace(*worldOrNull);
+    REQUIRE(QTest::qWaitFor([&controller] { return controller.Caps().CanProjectSetup; }, BUILD_TIMEOUT) == true);
     controller.SetupProject(developmentSdk, {}, false);
+    REQUIRE(controller.State().ActiveJob != 0);
     WaitForJob(controller);
     RunVerifier(root, {QStringLiteral("prepare-release"), project.absolutePath(), root, releaseSdk});
     worldOrNull->SetPlayMode(PlayMode::SeparateWindow);
@@ -378,7 +393,16 @@ TEST_CASE("Cocoa Play and relocated Release render the saved glTF World", "[.mac
     const QString held = Package(controller, project.absolutePath(), releaseSdk, QStringLiteral("0.2.1"));
     verifyRelease(held, finalPlacement.Bits, "red"_L1, originalSha, {});
 
+    // Import places an instance and publishes the shared catalog. Reimport in
+    // another World in this project so the release still has just its authored Sign.
+    REQUIRE(worldOrNull->Create(project.filePath("reimport.world.json"_L1)) == true);
+    REQUIRE(worldOrNull->Save() == true);
+    WaitForWorkspace(*worldOrNull);
     REQUIRE(worldOrNull->ImportScene(source) == true);
+    WaitForWorkspace(*worldOrNull);
+    REQUIRE(worldOrNull->Save() == true);
+    WaitForWorkspace(*worldOrNull);
+    REQUIRE(worldOrNull->Open(worldPath) == true);
     WaitForWorkspace(*worldOrNull);
     REQUIRE(GetPlacementBits(GetPlacement(worldOrNull->Document(), instance)) == finalPlacement.Bits);
     REQUIRE(worldOrNull->Save() == true);
@@ -393,5 +417,35 @@ TEST_CASE("Cocoa Play and relocated Release render the saved glTF World", "[.mac
                   {QStringLiteral("--previous"), previousEvidence});
     REQUIRE(controller.CloseProject() == true);
     window.close();
+}
+#endif
+
+#if defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+TEST_CASE("Play saved World waits for the imported scene to validate and save", "[editor][world][play]")
+{
+    using namespace ludus::editor;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QDir project(QFileInfo(directory.path()).canonicalFilePath());
+    const QString root = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    const QString source = root + QStringLiteral("/modules/content/scene_cook/tests/fixtures/gltf/maps/scene.gltf");
+    ToolingPaths paths;
+    paths.ToolingRoot = root;
+    WorldWorkspace workspace(paths, nullptr);
+    workspace.SetProject(project.absolutePath(), 1);
+    REQUIRE(workspace.Create(project.filePath(QStringLiteral("sign.world.json"))) == true);
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(workspace.ImportScene(source) == true);
+    constexpr ludus::foundation::int32 TIMEOUT_MILLISECONDS = 15'000;
+    REQUIRE(QTest::qWaitFor([&workspace] { return workspace.CanSave(); }, TIMEOUT_MILLISECONDS) == true);
+    REQUIRE(workspace.Dirty() == true);
+    QPushButton* playOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldPlay"));
+    REQUIRE(playOrNull != nullptr);
+    QSignalSpy launches(&workspace, &WorldWorkspace::PlayRequested);
+    playOrNull->click();
+    CHECK(launches.isEmpty() == true);
+    REQUIRE(QTest::qWaitFor([&launches] { return launches.count() == 1; }, TIMEOUT_MILLISECONDS) == true);
+    CHECK(workspace.IsSavePending() == false);
+    CHECK(workspace.Dirty() == false);
 }
 #endif

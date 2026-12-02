@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import struct
 import subprocess
@@ -66,10 +67,14 @@ def verify_frame(folder, bits, color):
 
 def verify_closure(payload):
     resources = load(payload / "assets/catalog.json")["resources"]
-    [instance] = load(payload / "instances.json")
-    [scene] = [key for key, record in resources.items() if record["kind"] == "scene"]
+    lineage = load(payload / "instances.json")
+    instance = lineage["instance"]
+    scene = lineage["scene"]
     material = instance["material"]
-    check({material, instance["mesh"]} <= set(resources[scene]["dependencies"]),
+    dependencies = lineage["dependencies"]
+    check(scene.startswith("scene/") and lineage["path"] == "scene.luscn"
+          and (payload / lineage["path"]).is_file(), "Saved World does not resolve an assembled scene")
+    check({material, instance["mesh"]} <= dependencies.keys(),
           "The published scene does not resolve the saved instance's mesh and material")
     visited = set()
 
@@ -89,16 +94,19 @@ def verify_closure(payload):
         check(set(record["dependencies"]) == set(record["dependency_keys"]),
               f"Incomplete dependency bindings for {identity}")
 
-    visit(scene, "saved World")
+    for child, key in dependencies.items():
+        check(child in resources and resources[child]["key"] == key,
+              f"Cooked artifact revision mismatch for {child}, referred to by scene {scene}")
+        visit(child, scene)
     check(visited == resources.keys(), "Published catalog includes an unreachable artifact")
     texture = load(payload / resources[material]["path"])["emission_texture"]
     check(texture in resources[material]["dependency_keys"], "Emission map bypasses the cooked material closure")
     [license_id] = [key for key in visited if resources[key]["kind"] == "license"]
-    return instance, resources, material, texture, license_id
+    return lineage, resources, material, texture, license_id
 
 
 def inspect_payload(payload, source_notice, *, remove_texture=False):
-    instance, resources, material, texture, license_id = verify_closure(payload)
+    lineage, resources, material, texture, license_id = verify_closure(payload)
     check((payload / resources[license_id]["path"]).read_bytes() == source_notice,
           "Cooked license artifact disagrees with the CC0 source notice")
     if remove_texture:
@@ -112,15 +120,16 @@ def inspect_payload(payload, source_notice, *, remove_texture=False):
         else:
             raise RuntimeError("Closure accepted an omitted indirect texture")
     return {
-        "instance": instance, "emission": texture, "emissionKey": resources[texture]["key"],
-        "resources": resources, "sceneSha256": sha(payload / "scene.luscn"),
+        "lineage": lineage, "emission": texture, "emissionKey": resources[texture]["key"],
+        "resources": resources, "scene": {"path": "scene.luscn", "bytes": (payload / "scene.luscn").stat().st_size,
+                                         "sha256": sha(payload / "scene.luscn")},
     }
 
 
 def sdk_identity(sdk):
     manifest = load(sdk / "share/Ludus/LudusSdkManifest.json")
     return {key: manifest[key] for key in ("version", "source_revision", "target_triple", "compiler_version",
-                                          "sdk_variant", "dependencies")}
+                                          "sdk_variant", "distro_baseline", "dependencies")}
 
 
 def shipped_notices(extraction, sdk_manifest, sdk_share, executable):
@@ -206,13 +215,17 @@ def release(args):
         verify_frame(launch, args.bits, args.color)
         evidence["notices"] = shipped_notices(relocated, sdk, args.sdk / "share/Ludus", application)
         evidence.update({"archiveSha256": sha(archive), "sdk": sdk, "platform": manifest["targetPlatform"],
-                         "renderer": "forward_lit/Metal", "placementBits": f"{args.bits:#010x}",
+                         "renderer": "forward_lit/Metal", "hostOS": platform.mac_ver()[0], "placementBits": f"{args.bits:#010x}",
                          "source": SOURCE + "/scene.gltf", "gltfVersion": "2.0",
                          "sourceSha256": args.source_sha, "assetNotice": str(notice_path.relative_to(relocated)),
                          "color": args.color, "payloadRoot": str(payload.relative_to(relocated))})
         if args.previous:
             previous = load(args.previous)
-            check(evidence["instance"] == previous["instance"] and evidence["emission"] == previous["emission"],
+            current = evidence["lineage"]
+            old = previous["lineage"]
+            check(current["instance"] == old["instance"] and current["scene"] == old["scene"]
+                  and current["dependencies"].keys() == old["dependencies"].keys()
+                  and evidence["emission"] == previous["emission"],
                   "Explicit reimport changed the saved instance or a logical asset identity")
             check(evidence["emissionKey"] != previous["emissionKey"],
                   "Explicit reimport did not publish a new emission texture key")
@@ -232,12 +245,14 @@ def prepare_release(project, tools, sdk):
 
 def configure(sdk, tools, source, build):
     executable = tools / "out/host-tools/venv/bin"
+    baseline = sdk_identity(sdk)["distro_baseline"].removeprefix("macos-")
     run([executable / "cmake", "-S", source, "-B", build, "-G", "Ninja",
          "-DCMAKE_BUILD_TYPE=Release",
          "-DLudus_DIR=" + str(sdk / "lib/cmake/Ludus"),
          "-DCMAKE_MAKE_PROGRAM=" + str(executable / "ninja"),
          "-DCMAKE_CXX_COMPILER=" + str(tools / "out/host-tools/bin/clang++"),
          "-DCMAKE_OSX_SYSROOT=" + str(tools / "out/host-tools/macos-sdk"),
+         "-DCMAKE_OSX_DEPLOYMENT_TARGET=" + baseline,
          "-DCMAKE_CXX_FLAGS=-isystem " + str(tools / "out/host-tools/libcxx-include"),
          "-DLUDUS_SLANG_COMPILER=" + str(tools / "out/shader-tools/slang/bin/slangc")], source)
     run([executable / "cmake", "--build", build, "--target", "GltfDelivery"], source)
@@ -265,13 +280,15 @@ def standalone(args):
                    if before["resources"].get(name) != after["resources"].get(name)}
         check(not changed, "Earliest observed difference is in cooked artifacts: "
               + json.dumps(changed, sort_keys=True))
-        check(before["sceneSha256"] == after["sceneSha256"], "First difference is the assembled scene.luscn")
+        check(before["scene"] == after["scene"], "First difference is the assembled scene.luscn")
+        check(before["lineage"] == after["lineage"], "Saved instance or scene dependency identities differ")
         by_path = {record["path"]: [record["bytes"], record["sha256"]]
                    for record in before["resources"].values()}
         print(json.dumps({"sdk": sdk_identity(relocated), "renderer": "forward_lit/Metal",
+                          "hostOS": platform.mac_ver()[0],
                           "source": SOURCE + "/scene.gltf", "gltfVersion": "2.0",
                           "sourceSha256": sha(args.tools / SOURCE / "scene.gltf"),
-                          "sceneSha256": before["sceneSha256"], "cookedFiles": by_path}, sort_keys=True))
+                          "scene": before["scene"], "cookedFiles": by_path}, sort_keys=True))
 
 
 def replace_emission(source):

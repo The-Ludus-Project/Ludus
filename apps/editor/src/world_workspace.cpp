@@ -713,8 +713,9 @@ void ShowCompactNumber(QLineEdit& inoutField, const QJsonValue& value, const QSt
 /// Whether field still shows value as the inspector put it there, so Apply keeps the stored number exactly.
 bool IsShownUnchanged(const QLineEdit& field, const QJsonValue& value)
 {
-    return field.text() == Display(value) ||
-           (IsCompactNumberField(field) == true && field.text() == DisplayCompact(value));
+    // A user can deliberately type the rounded display text as a new exact value.
+    return field.text() == Display(value) || (IsCompactNumberField(field) == true && field.isModified() == false &&
+                                              field.text() == DisplayCompact(value));
 }
 /// Editor preference holding the Play mode; project data never records it.
 [[nodiscard]] LUDUS_INLINE QString GetPlayModeKey()

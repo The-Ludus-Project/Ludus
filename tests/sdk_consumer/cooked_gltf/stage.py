@@ -35,16 +35,28 @@ def stage(cooker, project, output, mode):
             root = temporary
             entry = str(project / "source")
         subprocess.run([cooker, root, entry, published, mode], check=True)
-        # The content catalog is already pruned by SceneCook. The source-bearing
-        # level and release dump stay on the build side.
+        # PublishLevel's scene record points to the Editor's import provenance,
+        # which carries the authoring path. The runtime scene is the assembled
+        # bundle. Keep its logical ID and exact dependency bindings, with the
+        # source-bearing import record and level retained on the build side.
+        release = json.loads((published / "scene-release.json").read_text())
+        catalog = json.loads((published / "assets/catalog.json").read_text())
+        resources = catalog["resources"]
+        [identity] = [key for key, record in resources.items() if record["kind"] == "scene"]
+        dependencies = resources.pop(identity)["dependency_keys"]
         payload = temporary / "payload"
         payload.mkdir()
         shutil.copy2(published / "scene.luscn", payload)
-        shutil.copytree(published / "assets", payload / "assets", ignore=shutil.ignore_patterns(".scene-writer.lock"))
-        level = json.loads((published / "scene-release.json").read_text())["level"]
-        lineage = [{"id": item["id"], "mesh": item["mesh"], "material": item["material"]}
-                   for item in level["objects"]]
-        (payload / "instances.json").write_text(json.dumps(lineage), encoding="utf-8")
+        for record in resources.values():
+            relative = record["path"]
+            target = payload / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(published / relative, target)
+        (payload / "assets/catalog.json").write_text(json.dumps(catalog, sort_keys=True), encoding="utf-8")
+        [instance] = release["level"]["objects"]
+        lineage = {"scene": identity, "path": "scene.luscn", "dependencies": dependencies,
+                   "instance": {key: instance[key] for key in ("id", "mesh", "material")}}
+        (payload / "instances.json").write_text(json.dumps(lineage, sort_keys=True), encoding="utf-8")
         if output.exists():
             shutil.rmtree(output)
         payload.rename(output)

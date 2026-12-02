@@ -2,6 +2,7 @@
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
 
+#include <span>
 #include <string_view>
 
 namespace

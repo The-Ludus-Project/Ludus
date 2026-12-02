@@ -1440,35 +1440,6 @@ TEST_CASE("World Apply clicked while the draft preview assembles applies after t
     REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.CanSave(); }, OPERATION_TIMEOUT_MILLISECONDS));
     CHECK(applyOrNull->isEnabled() == false);
 }
-TEST_CASE("Play saved World waits for the imported scene to validate and save", "[editor][world][play]")
-{
-    QTemporaryDir directory;
-    static_cast<void>(Fixture(directory));
-    ToolingPaths tools;
-    tools.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
-    const QString source = directory.filePath(QStringLiteral("external"));
-    REQUIRE(ludus::editor::tests::CreateFixtureSource(source) == true);
-    constexpr ludus::foundation::int32 TIMEOUT_MILLISECONDS = 15'000;
-    const QString level = QStringLiteral("scenes/play.lulevel");
-    QString error;
-    REQUIRE(ludus::editor::tests::PrepareImportedLevel(directory.path(), level, source, error) == true);
-
-    WorldWorkspace workspace(tools, nullptr);
-    workspace.SetProject(directory.path(), 1);
-    REQUIRE(workspace.Open(directory.filePath(level)) == true);
-    REQUIRE(QTest::qWaitFor([&workspace] { return workspace.CanSave(); }, TIMEOUT_MILLISECONDS) == true);
-    REQUIRE(workspace.Dirty() == true);
-    REQUIRE(QFileInfo::exists(workspace.Path()) == false);
-    QPushButton* playOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldPlay"));
-    REQUIRE(playOrNull != nullptr);
-    QSignalSpy launches(&workspace, &WorldWorkspace::PlayRequested);
-    playOrNull->click();
-    CHECK(launches.isEmpty() == true);
-    REQUIRE(QTest::qWaitFor([&launches] { return launches.count() == 1; }, TIMEOUT_MILLISECONDS) == true);
-    CHECK(workspace.IsSavePending() == false);
-    CHECK(workspace.Dirty() == false);
-    CHECK(QFileInfo::exists(workspace.Path()) == true);
-}
 TEST_CASE("Converted cooked levels edit placement and gameplay in World and survive reopening",
           "[editor][world][unified]")
 {

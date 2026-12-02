@@ -435,8 +435,10 @@ The Cocoa Editor journey creates a native game and configures its executable
 and `--level sign.world.json` Run Arguments. It imports the same source into
 World, changes X in Properties, saves, and uses **Play saved World** in a
 separate process. Its build-side adapter projects the saved static instance and
-publishes the scene through the existing SceneCook catalog. The game's render
-uses the resulting cooked geometry and material. The test reads the placement
+publishes the scene through the existing SceneCook catalog. The package maps the
+saved scene ID to the assembled bundle and its exact runtime dependencies. The
+offline import provenance stays with the project. The game renders the cooked
+geometry and material. The test reads the placement
 as binary32 at the field, save/reopen and game boundaries. It also records
 compact display and persisted JSON for repeated edits in English and German
 locales. The decimal input grammar uses a dot in both locales.
@@ -455,5 +457,7 @@ digest, SDK identity, runtime artifact paths and matching notice paths. Removing
 the indirect emission map in a disposable copy must identify both the missing
 texture and its referring material. A build after changing the raw emissive
 image still renders the approved red revision. After explicit reimport, the new
-package renders green and the prior archive still renders red. The saved
-instance, material and texture identities survive the replacement.
+package renders green and the prior archive still renders red. The reimport takes
+place in a second World that shares the project catalog. The release World retains
+its single authored instance and resolves the updated material and texture under
+their original IDs.
