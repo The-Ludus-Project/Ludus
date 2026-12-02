@@ -96,4 +96,26 @@ const LanguageServerProfile& GetLuauServerProfile()
     };
     return PROFILE;
 }
+const LanguageServerProfile& GetClangdServerProfile(bool isC)
+{
+    static const LanguageServerProfile CPP_PROFILE
+    {
+        .LanguageId = QStringLiteral("cpp"),
+        .ProductName = QStringLiteral("LLVM"),
+        .ServerName = QStringLiteral("clangd"),
+        .AssistanceTitle = QStringLiteral("C/C++ assistance"),
+        .AssistanceNoun = QStringLiteral("C/C++ assistance"),
+        .ContextNoun = QStringLiteral("active CMake compile database"),
+        .SyntaxNoun = QStringLiteral("C/C++ syntax"),
+        .StartRepair = QStringLiteral("Install the pinned LLVM tools or choose a matching clangd executable."),
+        .ConfigurationResponder = &ConfigureNoSection,
+        .WorkspaceIndexProgressToken = QStringLiteral("backgroundIndexProgress"),
+    };
+    static const LanguageServerProfile C_PROFILE = []() {
+        LanguageServerProfile profile = CPP_PROFILE;
+        profile.LanguageId = QStringLiteral("c");
+        return profile;
+    }();
+    return isC == true ? C_PROFILE : CPP_PROFILE;
+}
 } // namespace ludus::editor

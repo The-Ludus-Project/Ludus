@@ -535,6 +535,7 @@ void MainWindow::BuildUi()
     Renderer_ = new RendererWorkspace(Controller_->Tooling(), mDocuments);
     mCodeArea = new CodeEditorArea(mDocuments);
     mCodeArea->setObjectName(QStringLiteral("codeEditorArea"));
+    connect(mCodeArea, &CodeEditorArea::ConfigureNativeCodeRequested, this, [this]() { ConfigureAction_->trigger(); });
     Renderer_->SetCodeEditorArea(*mCodeArea);
     connect(Renderer_, &RendererWorkspace::ShaderCodeWorkspaceRequested, this, [this]() {
         static_cast<void>(mDocuments->OpenDocument(mCodeArea));

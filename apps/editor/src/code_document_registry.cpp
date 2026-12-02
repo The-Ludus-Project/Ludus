@@ -7,6 +7,7 @@
 #include <QByteArray>
 #include <QDir>
 #include <QFileInfo>
+#include <QSet>
 #include <QStandardPaths>
 
 #include <utility>
@@ -27,6 +28,7 @@ namespace
 /// The idle gap after the last edit before a recovery checkpoint is flushed, so
 /// a burst of typing coalesces into one background write rather than one per key.
 constexpr int32 RECOVERY_DEBOUNCE_MILLISECONDS = 1500;
+constexpr int32 WORKSPACE_HISTORY_LIMIT = 64;
 } // namespace
 
 QString CodeDocumentRegistry::recoveryStateDirectory()
@@ -72,6 +74,7 @@ void CodeDocumentRegistry::SetProjectEpoch(uint64 epoch)
         return;
     }
     mEpoch = epoch;
+    mWorkspaceHistory.clear();
     // Drop every host whose remaining references are zero; a referenced host is
     // left for its open views to close, after which ReleaseHost removes it.
     QHash<QString, HostEntry>::iterator iterator = mHosts.begin();
@@ -88,13 +91,21 @@ void CodeDocumentRegistry::SetProjectEpoch(uint64 epoch)
     }
 }
 
-CodeFileDocument*
-CodeDocumentRegistry::AcquireHost(const QString& absolutePath, CodeFileLoadStatus& outStatus, QString& outExplanation)
+CodeFileDocument* CodeDocumentRegistry::AcquireHost(const QString& absolutePath,
+                                                    CodeFileLoadStatus& outStatus,
+                                                    QString& outExplanation,
+                                                    const QString& readOnlyExplanation)
 {
     const QString key = canonicalKey(absolutePath);
     QHash<QString, HostEntry>::iterator existing = mHosts.find(key);
     if (existing != mHosts.end())
     {
+        if (readOnlyExplanation.isEmpty() == false && existing->Host->IsReadOnly() == false)
+        {
+            outStatus = CodeFileLoadStatus::Failed;
+            outExplanation = tr("Close the existing editable views of this SDK header, then open it again.");
+            return nullptr;
+        }
         ++existing->ReferenceCount;
         outStatus = existing->Host->IsReadOnly() == true ? CodeFileLoadStatus::ReadOnly : CodeFileLoadStatus::Ok;
         outExplanation = existing->Host->GetExplanation();
@@ -108,7 +119,9 @@ CodeDocumentRegistry::AcquireHost(const QString& absolutePath, CodeFileLoadStatu
         return nullptr;
     }
     HostEntry entry;
-    entry.Host = std::make_shared<CodeFileDocument>(std::move(result), mEpoch);
+    entry.Host = std::make_shared<CodeFileDocument>(std::move(result), mEpoch, readOnlyExplanation);
+    outStatus = entry.Host->IsReadOnly() == true ? CodeFileLoadStatus::ReadOnly : CodeFileLoadStatus::Ok;
+    outExplanation = entry.Host->GetExplanation();
     entry.ReferenceCount = 1;
     CodeFileDocument* host = entry.Host.get();
     mHosts.insert(key, std::move(entry));
@@ -360,6 +373,8 @@ struct PreparedWorkspaceFile final
     CodeFileDocument* HostOrNull = nullptr;
     QList<CodeTextEdit> Edits;
     QList<QByteArray> InsertedBytes;
+    CodeTextSelection Before{0, 0};
+    CodeTextSelection After{0, 0};
 };
 
 /// Map one file's editor-coordinate replacements to byte edits against its
@@ -404,7 +419,8 @@ struct PreparedWorkspaceFile final
 }
 } // namespace
 
-CodeWorkspaceEditStatus CodeDocumentRegistry::ApplyWorkspaceEdit(const QList<CodeWorkspaceFileEdit>& fileEdits)
+CodeWorkspaceEditStatus CodeDocumentRegistry::ApplyWorkspaceEdit(const QList<CodeWorkspaceFileEdit>& fileEdits,
+                                                                 const CodeWorkspaceDraftOrigin* originOrNull)
 {
     if (fileEdits.isEmpty() == true || fileEdits.size() > CODE_MAX_WORKSPACE_EDIT_FILES)
     {
@@ -428,9 +444,25 @@ CodeWorkspaceEditStatus CodeDocumentRegistry::ApplyWorkspaceEdit(const QList<Cod
         }
     };
 
+    if (originOrNull != nullptr)
+    {
+        const CodeFileDocument* originHostOrNull = FindHostOrNull(originOrNull->Path);
+        if (originHostOrNull == nullptr || originHostOrNull->GetSnapshot().Identity != originOrNull->Identity)
+        {
+            return CodeWorkspaceEditStatus::Rejected;
+        }
+    }
+    QSet<QString> seen;
     bool isRejected = false;
     for (const CodeWorkspaceFileEdit& fileEdit : fileEdits)
     {
+        const QString key = canonicalKey(fileEdit.AbsolutePath);
+        if (seen.contains(key) == true)
+        {
+            isRejected = true;
+            break;
+        }
+        seen.insert(key);
         PreparedWorkspaceFile file;
         CodeFileLoadStatus status = CodeFileLoadStatus::Failed;
         QString explanation;
@@ -442,10 +474,25 @@ CodeWorkspaceEditStatus CodeDocumentRegistry::ApplyWorkspaceEdit(const QList<Cod
         }
         // Record it so releaseAll balances the acquire even on the failure path.
         prepared.append(std::move(file));
-        if (prepared.last().HostOrNull->IsReadOnly() == true || PrepareFileEdits(fileEdit, prepared.last()) == false)
+        PreparedWorkspaceFile& current = prepared.last();
+        const CodeDocumentSnapshot snapshot = current.HostOrNull->GetSnapshot();
+        QString currentText;
+        if (current.HostOrNull->IsReadOnly() == true ||
+            (originOrNull != nullptr &&
+             (current.HostOrNull->HasExternalChange() == true ||
+              DecodeCodeText(QByteArray::fromRawData(snapshot.Text.GetDataOrNull(),
+                                                     static_cast<qsizetype>(snapshot.Text.GetSize())),
+                             currentText) == false ||
+              currentText != fileEdit.ExpectedText)) ||
+            PrepareFileEdits(fileEdit, current) == false)
         {
             isRejected = true;
             break;
+        }
+        if (originOrNull != nullptr && key == originOrNull->Path)
+        {
+            current.Before = originOrNull->Before;
+            current.After = originOrNull->After;
         }
     }
 
@@ -455,12 +502,11 @@ CodeWorkspaceEditStatus CodeDocumentRegistry::ApplyWorkspaceEdit(const QList<Cod
     {
         const PreparedWorkspaceFile& file = prepared.at(index);
         const CodeDocumentSnapshot snapshot = file.HostOrNull->GetSnapshot();
-        const CodeTextSelection beforeSelections[] = {CodeTextSelection{0, 0}};
         const CodeEditSet set =
         {
             .Edits = {file.Edits.constData(), static_cast<usize>(file.Edits.size())},
-            .Before = {{beforeSelections, 1}},
-            .After = {},
+            .Before = {{&file.Before, 1}},
+            .After = originOrNull == nullptr ? CodeSelectionSet{} : CodeSelectionSet{{&file.After, 1}},
             .Transaction = {},
         };
         QByteArray probe;
@@ -480,24 +526,41 @@ CodeWorkspaceEditStatus CodeDocumentRegistry::ApplyWorkspaceEdit(const QList<Cod
     // save. Validation above guarantees each ApplyEdits returns Ok.
     const CodeTransactionId transaction{++mNextTransaction};
     bool didSaveFail = false;
+    QStringList changed;
     for (int32 index = 0; index < prepared.size(); ++index)
     {
         PreparedWorkspaceFile& file = prepared[index];
         const CodeDocumentSnapshot snapshot = file.HostOrNull->GetSnapshot();
-        const CodeTextSelection beforeSelections[] = {CodeTextSelection{0, 0}};
         const CodeEditSet set =
         {
             .Edits = {file.Edits.constData(), static_cast<usize>(file.Edits.size())},
-            .Before = {{beforeSelections, 1}},
-            .After = {},
-            .Transaction = transaction,
+            .Before = {{&file.Before, 1}},
+            .After = originOrNull == nullptr ? CodeSelectionSet{} : CodeSelectionSet{{&file.After, 1}},
+            .Transaction = originOrNull == nullptr ? CodeTransactionId{} : transaction,
         };
         static_cast<void>(file.HostOrNull->ApplyEdits(snapshot.Identity, set, false));
+        if (originOrNull != nullptr)
+        {
+            file.HostOrNull->BreakUndoGroup();
+            if (file.HostOrNull->GetWorkspaceHistoryTransaction(false) == transaction)
+            {
+                changed.append(file.HostOrNull->GetCanonicalPath());
+            }
+        }
         QString saveError;
-        if (file.HostOrNull->Save(saveError) == false)
+        if (originOrNull == nullptr && file.HostOrNull->Save(saveError) == false)
         {
             didSaveFail = true;
         }
+    }
+
+    if (changed.isEmpty() == false)
+    {
+        if (mWorkspaceHistory.size() == WORKSPACE_HISTORY_LIMIT)
+        {
+            mWorkspaceHistory.erase(mWorkspaceHistory.begin());
+        }
+        mWorkspaceHistory.insert(transaction.Value, changed);
     }
 
     // Mirror and record dirty state, then release the one reference each acquire
@@ -507,5 +570,42 @@ CodeWorkspaceEditStatus CodeDocumentRegistry::ApplyWorkspaceEdit(const QList<Cod
     ScheduleRecoveryCheckpoint();
     releaseAll();
     return didSaveFail == true ? CodeWorkspaceEditStatus::AppliedButSaveFailed : CodeWorkspaceEditStatus::Ok;
+}
+bool CodeDocumentRegistry::ApplyWorkspaceHistory(CodeTransactionId transaction,
+                                                 bool shouldRedo,
+                                                 QMap<QString, QList<CodeTextSelection>>& outSelections)
+{
+    const QStringList paths = mWorkspaceHistory.value(transaction.Value);
+    if (paths.isEmpty() == true)
+    {
+        return false;
+    }
+    QList<CodeFileDocument*> hosts;
+    for (const QString& path : paths)
+    {
+        CodeFileDocument* hostOrNull = FindHostOrNull(path);
+        if (hostOrNull == nullptr || hostOrNull->HasExternalChange() == true ||
+            hostOrNull->GetWorkspaceHistoryTransaction(shouldRedo) != transaction ||
+            hostOrNull->CanMoveHistory(shouldRedo) == false)
+        {
+            return false;
+        }
+        hosts.append(hostOrNull);
+    }
+    for (CodeFileDocument* host : hosts)
+    {
+        QList<CodeTextSelection> selections;
+        if (shouldRedo == true)
+        {
+            static_cast<void>(host->Redo(selections));
+        }
+        else
+        {
+            static_cast<void>(host->Undo(selections));
+        }
+        outSelections.insert(host->GetCanonicalPath(), selections);
+    }
+    ScheduleRecoveryCheckpoint();
+    return true;
 }
 } // namespace ludus::editor

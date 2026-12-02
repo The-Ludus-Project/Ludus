@@ -71,6 +71,11 @@ CodeDocumentTab::CodeDocumentTab(CodeFileDocument* hostOrNull,
     });
     connect(mController, &CodeDocumentController::Failed, this, &CodeDocumentTab::Failed);
     connect(mEditor, &CodeEditor::UndoRequested, this, [this]() {
+        if (mHostOrNull != nullptr && mHostOrNull->GetWorkspaceHistoryTransaction(false).IsSet() == true)
+        {
+            Q_EMIT WorkspaceHistoryRequested(false);
+            return;
+        }
         QList<CodeTextSelection> selections;
         if (mHostOrNull != nullptr && mHostOrNull->Undo(selections) == true)
         {
@@ -84,6 +89,11 @@ CodeDocumentTab::CodeDocumentTab(CodeFileDocument* hostOrNull,
         }
     });
     connect(mEditor, &CodeEditor::RedoRequested, this, [this]() {
+        if (mHostOrNull != nullptr && mHostOrNull->GetWorkspaceHistoryTransaction(true).IsSet() == true)
+        {
+            Q_EMIT WorkspaceHistoryRequested(true);
+            return;
+        }
         QList<CodeTextSelection> selections;
         if (mHostOrNull != nullptr && mHostOrNull->Redo(selections) == true)
         {

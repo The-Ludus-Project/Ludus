@@ -114,10 +114,12 @@ CodeFileLoadResult LoadCodeFile(const QString& absolutePath) noexcept
     return result;
 }
 
-CodeFileDocument::CodeFileDocument(CodeFileLoadResult&& result, uint64 epoch)
-    : mCanonicalPath(std::move(result.CanonicalPath)), mSaved(result.Bytes), mDraft(std::move(result.Bytes)),
-      mProfile(result.Profile), mExplanation(std::move(result.Explanation)), mIsReadOnly(result.Profile.IsReadOnly),
-      mEpoch(epoch), mDiskSize(result.FileSize), mDiskModifiedMsecs(result.ModifiedMsecsSinceEpoch),
+CodeFileDocument::CodeFileDocument(CodeFileLoadResult&& result, uint64 epoch, const QString& readOnlyExplanation)
+    : mCanonicalPath(std::move(result.CanonicalPath)), mReadOnlyExplanation(readOnlyExplanation), mSaved(result.Bytes),
+      mDraft(std::move(result.Bytes)), mProfile(result.Profile),
+      mExplanation(readOnlyExplanation.isEmpty() == true ? std::move(result.Explanation) : readOnlyExplanation),
+      mIsReadOnly(result.Profile.IsReadOnly == true || readOnlyExplanation.isEmpty() == false), mEpoch(epoch),
+      mDiskSize(result.FileSize), mDiskModifiedMsecs(result.ModifiedMsecsSinceEpoch),
       mDiskHash(std::move(result.ContentHash))
 {
 }
@@ -165,7 +167,12 @@ CodeEditStatus CodeFileDocument::applyByteEdits(const CodeEditSet& edits, bool s
         return CodeEditStatus::Ok;
     }
     const CodeHistoryState previous = { .Text = mDraft, .Selections = CopyCodeSelectionSet(edits.Before) };
-    const CodeHistoryState next = { .Text = candidate, .Selections = CopyCodeSelectionSet(edits.After) };
+    const CodeHistoryState next =
+    {
+        .Text = candidate,
+        .Selections = CopyCodeSelectionSet(edits.After),
+        .Transaction = edits.Transaction,
+    };
     const bool canMerge = shouldMerge == true && mHasMergeableGroup == true;
     if (mHistory.Commit(previous, next, canMerge) == false)
     {
@@ -191,6 +198,22 @@ void CodeFileDocument::BreakUndoGroup() noexcept
 bool CodeFileDocument::CanUndo() const noexcept
 {
     return mHistory.CanUndo();
+}
+
+bool CodeFileDocument::CanMoveHistory(bool shouldRedo) const noexcept
+{
+    return IsReadOnly() == false && mHistory.CanMove({mDraft, mDraftSelections}, shouldRedo);
+}
+
+CodeTransactionId CodeFileDocument::GetWorkspaceHistoryTransaction(bool shouldRedo) const noexcept
+{
+    if ((shouldRedo == true && CanRedo() == false) || (shouldRedo == false && CanUndo() == false))
+    {
+        return {};
+    }
+    const CodeHistoryState* stateOrNull =
+        mHistory.GetAfterOrNull(shouldRedo == true ? mHistory.GetCursor() : mHistory.GetCursor() - 1);
+    return stateOrNull == nullptr ? CodeTransactionId{} : stateOrNull->Transaction;
 }
 
 bool CodeFileDocument::CanRedo() const noexcept
@@ -273,8 +296,8 @@ bool CodeFileDocument::ReloadFromDisk(QString& outError)
     mSaved = reloaded.Bytes;
     mDraft = reloaded.Bytes;
     mProfile = reloaded.Profile;
-    mIsReadOnly = reloaded.Profile.IsReadOnly;
-    mExplanation = reloaded.Explanation;
+    mIsReadOnly = reloaded.Profile.IsReadOnly == true || mReadOnlyExplanation.isEmpty() == false;
+    mExplanation = mReadOnlyExplanation.isEmpty() == true ? reloaded.Explanation : mReadOnlyExplanation;
     mDiskSize = reloaded.FileSize;
     mDiskModifiedMsecs = reloaded.ModifiedMsecsSinceEpoch;
     mDiskHash = reloaded.ContentHash;

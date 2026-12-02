@@ -5,6 +5,7 @@
 #include "internal/code_editor.h"
 #include "internal/code_file_document.h"
 #include "internal/code_navigation.h"
+#include "internal/native_code_workspace.h"
 
 #include <QApplication>
 #include <QDialog>
@@ -46,7 +47,8 @@ constexpr const char* STATE_ACTIVE = "active";
 }
 } // namespace
 
-CodeEditorArea::CodeEditorArea(QWidget* parentOrNull) : QWidget(parentOrNull), mRegistry(this)
+CodeEditorArea::CodeEditorArea(QWidget* parentOrNull)
+    : QWidget(parentOrNull), mRegistry(this), mNativeCode(new NativeCodeWorkspace(*this))
 {
     setObjectName(QStringLiteral("codeEditorArea"));
     QVBoxLayout* layout = new QVBoxLayout(this);
@@ -89,6 +91,10 @@ CodeEditorArea::~CodeEditorArea()
     for (QObject* descendant : descendants)
     {
         QObject::disconnect(descendant, nullptr, this, nullptr);
+    }
+    for (CodeDocumentTab* tab : GetTabs())
+    {
+        mNativeCode->Detach(*tab);
     }
     mGroups.clear();
     mTabHosts.clear();
@@ -172,6 +178,57 @@ void CodeEditorArea::SetProject(const QString& projectRoot, uint64 epoch)
     // Bind recovery after the epoch bump so the journal is read against the new
     // project, not the one whose hosts were just dropped.
     mRegistry.BindRecoveryProject(projectRoot);
+}
+
+void CodeEditorArea::SetNativeProject(const QString& root, const QString& descriptor, const QString& preset)
+{
+    mNativeCode->SetProject(root, descriptor, preset);
+}
+
+CodeEditStatus CodeEditorArea::ApplyNativeWorkspaceEdit(CodeDocumentTab& inoutOrigin,
+                                                        const QList<CodeWorkspaceFileEdit>& edits,
+                                                        const CodeWorkspaceDraftOrigin& origin)
+{
+    if (mRegistry.ApplyWorkspaceEdit(edits, &origin) != CodeWorkspaceEditStatus::Ok)
+    {
+        return CodeEditStatus::Conflict;
+    }
+    const int32 group = activeGroupIndex();
+    for (const CodeWorkspaceFileEdit& edit : edits)
+    {
+        CodeFileDocument* hostOrNull = mRegistry.FindHostOrNull(edit.AbsolutePath);
+        if (hostOrNull == nullptr)
+        {
+            continue;
+        }
+        const QList<CodeDocumentTab*> views = viewsOf(hostOrNull);
+        if (views.isEmpty() == true)
+        {
+            static_cast<void>(openIn(group, edit.AbsolutePath, false));
+        }
+        for (CodeDocumentTab* tab : views)
+        {
+            tab->MirrorFromHost();
+            tab->MakePermanent();
+            updateTabDecoration(tab);
+        }
+    }
+    inoutOrigin.GetController().RestoreSelectionSet({&origin.After, 1});
+    static_cast<void>(ActivateTab(inoutOrigin));
+    Q_EMIT TabsChanged();
+    return CodeEditStatus::Ok;
+}
+
+void CodeEditorArea::SaveAllCodeBuffers()
+{
+    for (CodeDocumentTab* tab : GetTabs())
+    {
+        if (hostOf(tab) != nullptr && tab->IsDirty() == true && SaveTab(tab) == false)
+        {
+            static_cast<void>(ActivateTab(*tab));
+            return;
+        }
+    }
 }
 
 void CodeEditorArea::RestoreRecoveredBuffers()
@@ -275,6 +332,9 @@ void CodeEditorArea::addTabToGroup(int32 group, CodeDocumentTab* tab, bool isPre
         mRegistry.ScheduleRecoveryCheckpoint();
         Q_EMIT TabsChanged();
     });
+    connect(tab, &CodeDocumentTab::WorkspaceHistoryRequested, this, [this, tab](bool shouldRedo) {
+        moveWorkspaceHistory(*tab, shouldRedo);
+    });
     CodeConflictBanner& banner = tab->GetBanner();
     connect(&banner, &CodeConflictBanner::CompareRequested, this, [this, tab]() { showComparison(tab); });
     connect(&banner, &CodeConflictBanner::KeepMineRequested, this, [this, tab]() {
@@ -308,6 +368,10 @@ void CodeEditorArea::removeTab(CodeDocumentTab* tab)
     {
         return;
     }
+    if (tab->GetSessionKey().isEmpty() == true)
+    {
+        mNativeCode->Detach(*tab);
+    }
     tab->CancelStagedOpen();
     for (int32 groupIndex = 0; groupIndex < mGroups.size(); ++groupIndex)
     {
@@ -340,6 +404,45 @@ void CodeEditorArea::removeTab(CodeDocumentTab* tab)
     }
     Q_EMIT TabsChanged();
     onCurrentChanged();
+}
+
+void CodeEditorArea::moveWorkspaceHistory(CodeDocumentTab& inoutTab, bool shouldRedo)
+{
+    const CodeFileDocument* hostOrNull = hostOf(&inoutTab);
+    if (hostOrNull == nullptr)
+    {
+        return;
+    }
+    QMap<QString, QList<CodeTextSelection>> selections;
+    if (mRegistry.ApplyWorkspaceHistory(hostOrNull->GetWorkspaceHistoryTransaction(shouldRedo),
+                                        shouldRedo,
+                                        selections) == false)
+    {
+        CodeConflictBanner& banner = inoutTab.GetBanner();
+        if (banner.IsShowingConflict() == false)
+        {
+            banner.ShowExplanation(tr("This workspace edit cannot be undone or redone while one of its files "
+                                      "has changed or its history is unavailable. Revert later edits first."));
+        }
+        return;
+    }
+    for (CodeDocumentTab* tab : GetTabs())
+    {
+        const CodeFileDocument* editedOrNull = hostOf(tab);
+        if (editedOrNull != nullptr && selections.contains(editedOrNull->GetCanonicalPath()) == true)
+        {
+            tab->MirrorFromHost();
+            updateTabDecoration(tab);
+        }
+    }
+    const QList<CodeTextSelection> originSelections = selections.value(hostOrNull->GetCanonicalPath());
+    inoutTab.GetController().RestoreSelectionSet(
+        {originSelections.constData(), static_cast<foundation::usize>(originSelections.size())});
+    if (inoutTab.GetBanner().IsShowingConflict() == false)
+    {
+        inoutTab.GetBanner().Dismiss();
+    }
+    Q_EMIT TabsChanged();
 }
 
 void CodeEditorArea::mirrorEdit(CodeDocumentTab* source)
@@ -407,10 +510,16 @@ void CodeEditorArea::onCurrentChanged()
 CodeDocumentTab*
 CodeEditorArea::openIn(int32 group, const QString& absolutePath, bool isPreview, bool shouldStageOpening)
 {
+    const QString readOnlyExplanation = mNativeCode->GetReadOnlyExplanation(absolutePath);
     // Reuse an existing tab of this file in the group; a permanent open promotes
     // a reused preview tab.
     if (CodeDocumentTab* existing = findTabInGroup(group, absolutePath); existing != nullptr)
     {
+        if (readOnlyExplanation.isEmpty() == false && existing->IsReadOnly() == false)
+        {
+            Q_EMIT OpenFailed(absolutePath, tr("Close the editable view of this SDK header, then open it again."));
+            return nullptr;
+        }
         if (shouldStageOpening == false)
         {
             existing->FinishStagedOpen();
@@ -426,7 +535,7 @@ CodeEditorArea::openIn(int32 group, const QString& absolutePath, bool isPreview,
     }
     CodeFileLoadStatus status = CodeFileLoadStatus::Failed;
     QString explanation;
-    CodeFileDocument* host = mRegistry.AcquireHost(absolutePath, status, explanation);
+    CodeFileDocument* host = mRegistry.AcquireHost(absolutePath, status, explanation, readOnlyExplanation);
     if (host == nullptr)
     {
         Q_EMIT OpenFailed(absolutePath, explanation);
@@ -434,6 +543,7 @@ CodeEditorArea::openIn(int32 group, const QString& absolutePath, bool isPreview,
     }
     CodeDocumentTab* tab = new CodeDocumentTab(host, absolutePath, this, shouldStageOpening);
     mTabHosts.insert(tab, host);
+    mNativeCode->Attach(*tab);
     mExternalChanges.Watch(host->GetCanonicalPath());
     // A preview open replaces the group's current preview tab.
     if (isPreview == true && mGroups.at(group).PreviewOrNull != nullptr)
@@ -749,6 +859,7 @@ bool CodeEditorArea::SaveTab(CodeDocumentTab* tab)
         showConflict(host);
         return false;
     }
+    const bool hadDraft = host->IsDirty();
     QString error;
     if (host->Save(error) == false)
     {
@@ -765,6 +876,10 @@ bool CodeEditorArea::SaveTab(CodeDocumentTab* tab)
     // The buffer is clean: remove its journal file now rather than after the
     // idle debounce, so a crash right after Save cannot offer stale text.
     mRegistry.StartRecoveryCheckpoint();
+    if (hadDraft == true)
+    {
+        mNativeCode->SourceSaved(*tab);
+    }
     Q_EMIT TabsChanged();
     return true;
 }
@@ -783,6 +898,7 @@ bool CodeEditorArea::CanSaveActiveTab() const
 
 void CodeEditorArea::CheckExternalChanges()
 {
+    mNativeCode->RefreshSetup();
     QList<CodeFileDocument*> checked;
     for (CodeDocumentTab* tab : GetTabs())
     {
