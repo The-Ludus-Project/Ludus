@@ -1,9 +1,8 @@
 # Mobile application lifecycle and surfaces
 
-Status: Mobile M0 contract for
-[#1229](https://github.com/The-Ludus-Project/Ludus/issues/1229), 2026-11-19.
-No backend implements it yet. It binds the iOS/iPadOS UIKit host and the Android
-GameActivity host in the [mobile support plan](../development/mobile-support-plan.md).
+This contract guides the iOS/iPadOS UIKit host and the Android GameActivity host.
+The M1 host implements the session and tick boundary. The M2 graphics fixture
+exercises native presentation. See the [mobile support plan](../development/mobile-support-plan.md).
 Desktop backends keep their current contracts ([macOS](macos-platform.md),
 Wayland, Win32). A later change may move them onto this vocabulary.
 
@@ -18,9 +17,9 @@ instead of restating them:
 - Surface publication, zero-size surfaces and acquisition: [RHI threads and surfaces](rhi-gdi.md#threads-surfaces-and-rendering-conventions).
 - Touch contacts and their cancellation: [touch input](touch-input.md).
 
-Names in the code blocks are proposals that the M1 implementation PR may refine.
-The semantics, capacities, threads and failure behavior are frozen here. Change
-them by updating this page in a reviewed PR, not in the implementation.
+The code blocks describe the intended public API. The M1 and M2 fixtures
+use private types for the behaviors they exercise. Changes to lifecycle
+semantics, capacities, threads or failure behavior belong in this contract.
 
 ## Rules every adapter keeps
 
@@ -28,9 +27,9 @@ them by updating this page in a reviewed PR, not in the implementation.
    reached. A consumer that lost queued records resynchronizes from the snapshot
    and never guesses missing transitions. Keyboard focus baselines follow the same
    rule ([keyboard M0](keyboard-input-decision-log.md#m0-revalidate-checkout-and-freeze-the-small-api)).
-2. **Surface loss is a synchronous handshake.** The OS callback that ends a
-   surface does not return until Ludus has stopped using it. A queued
-   notification on its own is never enough.
+2. **Surface loss synchronously disables acquire and present.** The OS callback
+   detaches the generation before returning. Resources and an owned native lease
+   remain with that generation until its submitted work permits destruction.
 3. **No busy loops.** When no frame can be produced, the loop blocks in an OS
    wait: a paused display link, an infinite looper wait, or the pacer's wait.
 4. **Suspension is not simulated time.** Resuming never catches up the time
@@ -159,31 +158,42 @@ version before depending on it, and reports a blocker if it differs.
   presentation) is RHI's own state and does not change the generation.
   `VK_ERROR_SURFACE_LOST_KHR` retires the generation, and RHI waits for the next
   `SurfaceCreated`.
-- **Destroy handshake, Android.** Before the native thread acknowledges
-  `APP_CMD_TERM_WINDOW`, RHI waits, with bounded fence waits, for GPU work that
-  references the swapchain. It then destroys `VkSwapchainKHR` and `VkSurfaceKHR`,
-  and Platform releases its `ANativeWindow` reference. If a fence wait times out,
-  RHI treats the device as lost for that surface: it submits and presents nothing
-  more, and it still releases the surface before acknowledging.
+- **Destroy handshake, Android.** Before acknowledging `APP_CMD_TERM_WINDOW`,
+  the native thread removes the generation from frame scheduling and returns its
+  borrowed window access. The retired RHI entry owns a separate native-window
+  reference. Retirement polls only the completion state of already-queued work.
+  It releases the swapchain, Vulkan surface and native lease in that order.
+  A different window can present while an old entry retires. When the same window
+  is delivered again, swapchain creation waits for the old entry to release it.
+  A completion timeout retains the entry and reports the failing generation.
+  The bounded fixture has one active slot and space for up to two older leases
+  under ordinary replacement. When all slots are occupied, the host retries
+  admission after collection.
 - **Destroy handshake, iOS.** UIKit keeps the layer while the scene is in the
   background, but the app must not request or present drawables there. Metal
   rejects command buffers committed from the background. On `Background`, RHI
   stops acquiring drawables, waits until submitted command buffers are scheduled,
   and only then lets the main-thread callback return. `sceneDidDisconnect`
   releases the view and is the iOS destroy handshake. It also runs synchronously
-  on the main thread.
+  on the main thread after the last retained Metal command buffer reaches a
+  terminal state.
 - **Presentation retirement.** The current Vulkan backend requires
-  `VK_EXT_swapchain_maintenance1` for safe retirement. The M0 inventory records
-  whether the Galaxy driver exposes it. If it does not, M2 specifies and
-  validates another retirement contract before presenting. Removing the check is
-  not an option.
+  `VK_EXT_swapchain_maintenance1`, its instance dependencies and a true
+  `swapchainMaintenance1` feature bit. The fixture reports an unsupported
+  capability before presenting if any is missing. The present fence proves
+  when swapchain presentation resources can be destroyed. The render fence
+  independently gates command buffer reuse. See Khronos’s
+  [present fence contract](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainPresentFenceInfoKHR.html).
 - **Drawable acquisition is bounded.** If `nextDrawable` returns nil, or it hits
   the layer's acquisition timeout, the frame is skipped with a status. The loop
   does not retry inside the same frame. A zero extent skips acquisition, as RHI
   already specifies.
 - **Transform.** Android publishes the surface's current transform after
-  rotation. M2 decides whether the swapchain pre-rotates. Either way, touch
-  positions and UI layout use the orientation the user sees. On iOS, UIKit
+  rotation. The M2 fixture uses the surface's current transform for its
+  swapchain and records it with each drawable extent. After a resize command or
+  a suboptimal result, the fixture rechecks the capabilities while the window
+  settles. Touch positions and UI
+  layout use the orientation the user sees. On iOS, UIKit
   rotates the layer, so the transform is always `Identity`.
 
 ## Extent, scale, safe areas and configuration

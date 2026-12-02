@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import platform
 from statistics import median
+from time import perf_counter_ns
 import subprocess
 import sys
 
@@ -21,7 +22,9 @@ LAST_FRAME = 96
 PRE_FRAMES = 6
 BUDGET_NS = 3_000_000
 DELAY_NS = 5_000_000
-CLUSTER_BUCKET_NS = 25_000_000
+CLUSTER_BUDGET_NS = 20_000_000
+SCRIPTED_STEADY_NS = 5_000_000
+SCRIPTED_SPIKE_NS = 30_000_000
 LIVE_SUMMARY_POST_FRAMES = 9
 REPEAT_QUERIES = 2048
 REPEAT_FRAMES = 24
@@ -29,12 +32,15 @@ LAG_QUERIES = 12
 LAG_SEARCH = 3
 ORDER_ONSET = 46
 SUSTAINED_FRAMES = 3
+CLUSTER_CASES = ("isolated", "cluster", "cluster-incomplete")
+SHORT_WORKER_CASES = ("worker-short-before", "worker-short-after", "worker-short-missing")
 CASES = (
     "control", "delay", "burst", "repeat", "repeat-control", "cooccurring", "distractor-only",
-    "isolated", "cluster", "pressure", "incomplete", "frequent-path", "costlier-path",
+    *CLUSTER_CASES, "pressure", "incomplete", "frequent-path", "costlier-path",
     "action", "idle-action", "order-change", "order-reversal", "leading-burst",
     "following-burst", "caller-control", "caller-shift", "caller-one", "worker-delay", "worker-queue", "worker-undelayed",
     "worker-no-other", "worker-wrong-order", "worker-missing",
+    *SHORT_WORKER_CASES,
 )
 
 
@@ -328,6 +334,11 @@ def query_lag(capture: Capture, anchor: int) -> dict:
     return {"status": "complete", "matches": matches}
 
 
+def event_within_scope(event: Event, scope: Scope) -> bool:
+    return (scope.start.thread == event.thread and scope.start.row < event.row < scope.stop.row
+            and scope.start.time <= event.time <= scope.stop.time)
+
+
 def query_worker(capture: Capture, anchor: int) -> dict:
     frame = capture.frame(anchor)
     if frame is None:
@@ -339,15 +350,11 @@ def query_worker(capture: Capture, anchor: int) -> dict:
         return {"status": "unavailable"}
     required, publish, wait = required[0], publish[0], waits[0]
 
-    def within(scope: Scope, event: Event) -> bool:
-        return (scope.start.thread == event.thread and scope.start.row < event.row < scope.stop.row
-                and scope.start.time <= event.time <= scope.stop.time)
-
     starts = {flow.flow: flow for flow in capture.flows if flow.phase == "s"}
     incoming = [flow for flow in capture.flows if flow.phase == "f"]
-    dispatches = [(starts[flow.flow], flow) for flow in incoming if flow.flow in starts and within(required, flow)]
+    dispatches = [(starts[flow.flow], flow) for flow in incoming if flow.flow in starts and event_within_scope(flow, required)]
     dependencies = [(starts[flow.flow], flow) for flow in incoming if flow.flow in starts
-                    and within(publish, flow) and within(required, starts[flow.flow])]
+                    and event_within_scope(flow, publish) and event_within_scope(starts[flow.flow], required)]
     if len(dispatches) != 1 or len(dependencies) != 1 or publish.stop.time > wait.stop.time:
         return {"status": "unavailable"}
     dispatch, started = dispatches[0]
@@ -363,6 +370,117 @@ def query_worker(capture: Capture, anchor: int) -> dict:
             "worker_occupancy": [describe_scope(scope) for scope in blockers],
             "dispatch_flow": {"id": started.flow, "rows": [dispatch.row, started.row]},
             "dependency_flow": {"id": received.flow, "rows": [signal.row, received.row]}}
+
+
+def query_short_worker(capture: Capture, anchor: int) -> dict:
+    frame = capture.frame(anchor)
+    if frame is None:
+        return {"status": "unavailable"}
+    names = ("HitchRequiredJob", "HitchPublishForFrame", "HitchIndependentJob", "HitchPublishIndependent",
+             "JobSystem::Wait", "HitchWaitForFrame")
+    scopes = {name: capture.scopes_in(frame, name) for name in names}
+    if any(len(matches) != 1 for matches in scopes.values()):
+        return {"status": "unavailable"}
+    required, publish, independent, independent_publish, wait, frame_wait = (scopes[name][0] for name in names)
+    if not (event_within_scope(wait.start, frame_wait) and event_within_scope(wait.stop, frame_wait)):
+        return {"status": "unavailable"}
+
+    starts = {event.flow: event for event in capture.flows if event.phase == "s" and event.name == "JobDispatch"}
+    ends = [event for event in capture.flows if event.phase == "f" and event.name == "JobDispatch"]
+    submits = capture.scopes_in(frame, "JobSystem::Submit")
+
+    def trace_row(event: Event) -> dict:
+        return {"row": event.row, "nanoseconds_from_frame_start": event.time - frame.start.time}
+
+    def task_path(job: Scope, completion: Scope) -> dict:
+        dispatch_ends = [event for event in ends if event_within_scope(event, job)]
+        completion_ends = [event for event in ends if event_within_scope(event, completion)]
+        if len(dispatch_ends) != 1 or len(completion_ends) != 1:
+            return {"status": "unresolved"}
+        dispatch, received = dispatch_ends[0], completion_ends[0]
+        submitted, signalled = starts.get(dispatch.flow), starts.get(received.flow)
+        path = {
+            "dispatch_flow_id": dispatch.flow, "dispatch_end": trace_row(dispatch),
+            "completion_flow_id": received.flow, "completion_end": trace_row(received),
+            "job_start": trace_row(job.start), "job_end": trace_row(job.stop),
+            "completion": trace_row(completion.stop),
+        }
+        if submitted is None or signalled is None:
+            return {"status": "unresolved", **path,
+                    "missing_start_flow_ids": [event.flow for event in (dispatch, received) if event.flow not in starts]}
+        if not (any(event_within_scope(submitted, submit) for submit in submits)
+                and event_within_scope(signalled, job)
+                and submitted.time <= dispatch.time and signalled.time <= received.time):
+            return {"status": "unresolved", **path}
+        return {"status": "complete", **path, "dispatch_start": trace_row(submitted),
+                "completion_start": trace_row(signalled)}
+
+    tasks = {job.start.name: task_path(job, completion) for job, completion in
+             ((required, publish), (independent, independent_publish))}
+    has_dependency = (all(path["status"] == "complete" for path in tasks.values())
+                      and wait.start.time <= publish.stop.time <= wait.stop.time)
+    return {
+        "status": "complete" if has_dependency else "unresolved",
+        "frame": describe_frame(anchor, frame),
+        "frame_bucket": {"candidate_tasks": list(tasks), "status": "ambiguous"},
+        "wait": {"start": trace_row(wait.start), "end": trace_row(wait.stop)},
+        "tasks": tasks,
+        "waited_for": required.start.name if has_dependency else None,
+    }
+
+
+def validate_short_workers(captures: dict[str, Capture]) -> dict:
+    start = perf_counter_ns()
+    results = {name: query_short_worker(captures[name], ANCHOR) for name in SHORT_WORKER_CASES}
+    analysis_time = perf_counter_ns() - start
+    before, after, missing = results.values()
+    required, independent = "HitchRequiredJob", "HitchIndependentJob"
+    for result, should_be_before in ((before, True), (after, False)):
+        require(result["status"] == "complete" and result["waited_for"] == required,
+                "short worker wait did not resolve to the required flow")
+        paths = result["tasks"]
+        wait_ns = result["wait"]["start"]["nanoseconds_from_frame_start"]
+        completion_ns = paths[independent]["completion"]["nanoseconds_from_frame_start"]
+        require(completion_ns < wait_ns if should_be_before else wait_ns < completion_ns,
+                "unrelated completion did not reverse across Wait entry")
+        require(result["frame_bucket"]["candidate_tasks"] == [required, independent],
+                "the two completions were not in the same frame")
+        require(result["frame"]["duration_ns"] > BUDGET_NS, "short-worker frame was not over budget")
+        require(all(0 <= path["completion"]["nanoseconds_from_frame_start"] <= result["frame"]["duration_ns"]
+                    for path in paths.values()), "short completion fell outside frame 48")
+    require(before["tasks"][required]["completion_flow_id"] == after["tasks"][required]["completion_flow_id"],
+            "the required dependency identity changed between runs")
+    require(missing["status"] == "unresolved" and missing["waited_for"] is None,
+            "missing flow endpoint was attributed")
+    missing_tasks = missing["tasks"]
+    missing_required = missing_tasks[required]
+    require(missing_required["completion_flow_id"] == before["tasks"][required]["completion_flow_id"]
+            and missing_required["missing_start_flow_ids"] == [missing_required["completion_flow_id"]]
+            and missing_tasks[independent]["status"] == "complete"
+            and missing["frame_bucket"]["candidate_tasks"] == before["frame_bucket"]["candidate_tasks"],
+            "the missing-endpoint trial did not preserve both tasks and exactly one known missing start")
+    for case in SHORT_WORKER_CASES:
+        capture = captures[case]
+        require(capture.coverage["eventsDropped"] == capture.coverage["eventsEvicted"] == 0,
+                f"{case}: fixture endpoint omission was confounded by recorder loss")
+        flow_starts = {event.flow for event in capture.flows if event.name == "JobDispatch" and event.phase == "s"}
+        flow_ends = {event.flow for event in capture.flows if event.name == "JobDispatch" and event.phase == "f"}
+        expected_missing = {missing_required["completion_flow_id"]} if case == SHORT_WORKER_CASES[-1] else set()
+        require(flow_starts <= flow_ends and flow_ends - flow_starts == expected_missing,
+                f"{case}: unexpected unmatched worker flows")
+    resolved = (before, after)
+    return {
+        "cases": results,
+        "analysis_ns": analysis_time,
+        "resolved_trials": sum(result["status"] == "complete" for result in resolved),
+        "false_bucket_candidates_if_both_are_attributed": sum(
+            task != required for result in resolved for task in result["frame_bucket"]["candidate_tasks"]
+        ),
+        "false_exact_dependencies": sum(result["waited_for"] not in (required, None) for result in results.values()),
+        "missed_complete_flows": sum(
+            path["status"] != "complete" for result in resolved for path in result["tasks"].values()
+        ),
+    }
 
 
 def query_sequence(capture: Capture, anchor: int, worker: dict) -> dict:
@@ -424,8 +542,40 @@ def dump(path: Path, value: dict) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def validate_cluster(captures: dict[str, Capture], runs: dict) -> dict:
+    schedules = {"isolated": [ANCHOR], "cluster": [ANCHOR, ANCHOR + 1, ANCHOR + 2],
+                 "cluster-incomplete": [ANCHOR, ANCHOR + 1, ANCHOR + 2]}
+    first_comparable = {"isolated": 2, "cluster": 2, "cluster-incomplete": ANCHOR + 2}
+    results = {}
+    for case, spikes in schedules.items():
+        capture = captures[case]
+        complete = capture.complete_frames()
+        frame_ids = list(range(first_comparable[case], LAST_FRAME + 1))
+        require(capture.coverage["frameBudgetNanoseconds"] == CLUSTER_BUDGET_NS, f"{case}: wrong shared budget")
+        require(capture.scopes == {}, f"{case}: live scope timestamps were mixed with the scripted clock")
+        require(list(complete) == frame_ids, f"{case}: wrong set of complete intervals")
+        expected = {frame: SCRIPTED_SPIKE_NS if frame in spikes else SCRIPTED_STEADY_NS for frame in frame_ids}
+        observed = {frame: interval.duration for frame, interval in complete.items()}
+        require(observed == expected, f"{case}: raw frame timestamps disagree with the schedule")
+        above = over_budget(capture)
+        require([row["frame_id"] for row in above] == [frame for frame in spikes if frame in complete],
+                f"{case}: exact over-budget frames disagree with the schedule")
+        require(runs[case]["world_hash"] == runs["control"]["world_hash"]
+                and runs[case]["queries"] == runs["control"]["queries"], f"{case}: World workload differed")
+        results[case] = {"raw_statistics": sample_profile(list(observed.values())),
+                         "over_budget": above, "over_budget_count": len(above),
+                         "unavailable_intervals": sorted(set(range(2, LAST_FRAME + 1)) - set(complete))}
+    require(results["isolated"]["raw_statistics"] == results["cluster"]["raw_statistics"],
+            "raw isolated and clustered summary distributions differ")
+    require(captures["cluster-incomplete"].coverage["preTriggerCoverage"] == "unavailable",
+            "partial cluster was reported as complete pre-trigger coverage")
+    return {"timestamp_source": "scripted frame-marker-only Perfetto capture",
+            "frame_budget_ns": CLUSTER_BUDGET_NS, "cases": results}
+
+
 def validate(output: Path, runs: dict) -> dict:
-    required_cases = ("control", "delay", "incomplete", "pressure", "burst", "cooccurring", "distractor-only")
+    required_cases = ("control", "delay", "incomplete", "pressure", "burst", "cooccurring", "distractor-only",
+                      *SHORT_WORKER_CASES)
     captures = {case: Capture.read(output / f"{case}.json") for case in CASES}
     for case in CASES:
         capture = captures[case]
@@ -479,16 +629,8 @@ def validate(output: Path, runs: dict) -> dict:
             all(intervention[name]["duration_ns"] < BUDGET_NS for name in ("distractor-only", "control")),
             "interventions did not isolate the over-budget World workload")
 
-    above = {name: over_budget(captures[name]) for name in ("isolated", "cluster")}
-    require([row["frame_id"] for row in above["isolated"]] == [ANCHOR], "isolated hitch schedule differs")
-    require([row["frame_id"] for row in above["cluster"]] == [ANCHOR, ANCHOR + 1, ANCHOR + 2],
-            "cluster hitch schedule differs")
-    raw_distributions = {name: sample_profile([frame.duration for frame in captures[name].complete_frames().values()])
-                         for name in above}
-    distributions = {name: sample_profile([
-        (frame.duration // CLUSTER_BUCKET_NS) * CLUSTER_BUCKET_NS
-        for frame in captures[name].complete_frames().values()]) for name in above}
-    require(distributions["isolated"] == distributions["cluster"], "bucketed distribution profiles differ")
+    cluster = validate_cluster(captures, runs)
+    short_workers = validate_short_workers(captures)
 
     paths = {name: compare_paths(captures[name]) for name in ("control", "frequent-path", "costlier-path")}
     require(all(not result["unavailable_frame_ids"] for result in paths.values()), "missing path markers")
@@ -570,8 +712,12 @@ def validate(output: Path, runs: dict) -> dict:
             and missing_scope["range_widened"]["calls"] == 1 and missing_scope["unavailable"] == "unavailable",
             "empty scope results did not distinguish range from absence and lost evidence")
     return {"scheduled_cases_passed": True, "frame_budget_ns": BUDGET_NS, "anchor_frame": ANCHOR,
-            "fixed_delay_ns": DELAY_NS, "cluster": above, "cluster_bucketing_ns": CLUSTER_BUCKET_NS,
-            "cluster_raw_distributions": raw_distributions, "cluster_bucketed_distributions": distributions,
+            "fixed_delay_ns": DELAY_NS,
+            "cluster": {name: case["over_budget"] for name, case in cluster["cases"].items()},
+            "cluster_raw_distributions": {name: case["raw_statistics"] for name, case in cluster["cases"].items()},
+            "cluster_frame_budget_ns": cluster["frame_budget_ns"], "cluster_timestamp_source": cluster["timestamp_source"],
+            "cluster_unavailable_intervals": {name: case["unavailable_intervals"] for name, case in cluster["cases"].items()},
+            "short_workers": short_workers,
             "intervention": intervention, "repeated_work": repeated, "path_frequency_and_cost": paths, "lag": lag, "order": order,
             "action": action, "callers": callers, "cohorts": cohorts, "workers": workers, "worker_sequence": sequence, "empty_scope": missing_scope,
             "coverage": {name: capture.coverage for name, capture in captures.items()}}
@@ -629,14 +775,33 @@ def report_observer_effect(runs: dict, modes: tuple[str, ...]) -> dict:
     return report
 
 
+def check_scheduled(root: Path, runs: dict) -> dict:
+    captures = {case: Capture.read(root / f"{case}.json") for case in (*CLUSTER_CASES, *SHORT_WORKER_CASES)}
+    return {"cluster": validate_cluster(captures, runs), "short_workers": validate_short_workers(captures)}
+
+
+def capture_identity(executable: Path, output: Path, build_id: str) -> dict:
+    return {
+        "schema": 1, "units": "ns", "build_id": build_id,
+        "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
+        "host": platform.platform(), "trace_reader": f"Python {platform.python_version()} Chrome JSON",
+        "trace_sha256": {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                         for path in sorted(output.glob("*.json")) if path.stem not in ("matched", "matched-incomplete")},
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="generate the captures and verify the scripted schedules")
-    run.add_argument("executable", type=Path)
-    run.add_argument("output", type=Path)
     run.add_argument("--repetitions", type=int, default=5)
-    run.add_argument("--build-id", required=True, help="commit and build profile, or installed SDK identity")
+    focused = commands.add_parser("run-scheduled", help="record and verify only the cluster and short worker cases")
+    for capture_command in (run, focused):
+        capture_command.add_argument("executable", type=Path)
+        capture_command.add_argument("output", type=Path)
+        capture_command.add_argument("--build-id", required=True, help="commit and build profile, or installed SDK identity")
+    offline = commands.add_parser("check-scheduled", help="verify the exact cluster and short worker cases offline")
+    offline.add_argument("captures", type=Path)
     inspect = commands.add_parser("compare", help="recompute a trigger-aligned scope comparison from saved traces")
     inspect.add_argument("trace", type=Path)
     inspect.add_argument("control", type=Path)
@@ -655,6 +820,20 @@ def main() -> int:
             if args.expect is not None:
                 require(result == json.loads(args.expect.read_text(encoding="utf-8")), "saved summary is stale")
             print(json.dumps(result, indent=2))
+        elif args.command == "check-scheduled":
+            root = args.captures
+            runs = {case: read_run_log(case, (root / f"{case}.log").read_text(encoding="utf-8"))
+                    for case in ("control", *CLUSTER_CASES)}
+            print(json.dumps(check_scheduled(root, runs), indent=2))
+        elif args.command == "run-scheduled":
+            args.output.mkdir(parents=True)
+            executable = args.executable.resolve()
+            runs = {case: run_case(executable, args.output, case, "export")
+                    for case in ("control", *CLUSTER_CASES, *SHORT_WORKER_CASES)}
+            report = check_scheduled(args.output, runs)
+            report.update(capture_identity(executable, args.output, args.build_id))
+            dump(args.output / "report.json", report)
+            print(args.output / "report.json")
         else:
             require(1 <= args.repetitions <= 25, "repetitions must be between 1 and 25")
             args.output.mkdir(parents=True)
@@ -678,14 +857,8 @@ def main() -> int:
                 report["live_analysis"] = check_live_summary(executable, args.output, runs["burst"])
             except (KeyError, ValueError) as error:
                 errors.append(str(error))
-            trace_hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                            for path in sorted(args.output.glob("*.json")) if path.stem not in
-                            ("matched", "matched-incomplete")}
-            report.update({"schema": 1, "units": "ns", "build_id": args.build_id,
-                           "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
-                           "host": platform.platform(), "trace_reader": f"Python {platform.python_version()} Chrome JSON",
-                           "trace_sha256": trace_hashes, "runs": runs,
-                           "observer_effect": report_observer_effect(observer_runs, modes),
+            report.update(capture_identity(executable, args.output, args.build_id))
+            report.update({"runs": runs, "observer_effect": report_observer_effect(observer_runs, modes),
                            "validation_errors": errors})
             dump(args.output / "report.json", report)
             print(args.output / "report.json")

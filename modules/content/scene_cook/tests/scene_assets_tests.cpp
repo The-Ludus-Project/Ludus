@@ -3175,3 +3175,44 @@ TEST_CASE("Typed PBRT cooks smooth dielectrics and rejects rough transmission", 
         CHECK(ToText(result.Bundle) == preserved);
     }
 }
+
+TEST_CASE("World eye overrides create a LUSCN v16 variant and validate the iris extent", "[scene_assets][eye]")
+{
+    namespace format = ludus::content::scene_format;
+    namespace resources = ludus::resources;
+    GoldenProject golden;
+    std::string level = ToText(golden.Level);
+    const usize slot = level.find(R"("transform":[)");
+    REQUIRE(slot != std::string::npos);
+    level.insert(
+        slot,
+        R"("eye":{"cornea_index":1,"iris_radius":0.43,"limbus_radius":0.95,"iris_depth":0.24,"wetness":0.8},)");
+    AssetError error;
+    Array<uint8> bundle;
+    REQUIRE(ValidateLevel(ToSpan(level), error) == true);
+    REQUIRE(AssembleLevel(golden.Project.string(), ToSpan(level), {}, bundle, error) == true);
+    uint32 version = 0;
+    REQUIRE(
+        ludus::foundation::core::TryReadLittleEndian<uint32>({bundle.GetData() + format::MAGIC.size(), sizeof(uint32)},
+                                                             version) == true);
+    CHECK(version == format::VERSION_16);
+    resources::SceneDefinition scene;
+    REQUIRE(resources::SceneDefinition::Decode(bundle.GetData(), bundle.GetSize(), scene) == resources::Status::Ok);
+    usize eyes = 0;
+    for (const resources::SceneMaterial& material : scene.Materials)
+    {
+        if (material.Scattering.Model == format::MaterialModel::Eye)
+        {
+            ++eyes;
+            CHECK(material.Metallic == 0);
+            CHECK(format::GetEyeParameters(material.Scattering) == format::EyeParameters{1, 0.43F, 0.95F, 0.24F, 0.8F});
+        }
+    }
+    CHECK(eyes == 1);
+    constexpr std::string_view VALID_LIMBUS = R"("limbus_radius":0.95)";
+    const usize limbus = level.find(VALID_LIMBUS);
+    REQUIRE(limbus != std::string::npos);
+    level.replace(limbus, VALID_LIMBUS.size(), R"("limbus_radius":0.42)");
+    CHECK(ValidateLevel(ToSpan(level), error) == false);
+    CHECK(error.Message.View().find("limbus at least 0.01 globe radii beyond the iris") != std::string_view::npos);
+}

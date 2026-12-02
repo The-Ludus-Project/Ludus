@@ -2,6 +2,7 @@
 #include "../src/internal/gpu_denoiser.h"
 #include "../src/internal/ltc_table.h"
 #include "../src/internal/reference_data.h"
+#include "../src/internal/render_graph_ray.h"
 #include "../src/internal/render_graph_ray_scene.h"
 #include "hair_card_coverage_fixture.h"
 
@@ -79,6 +80,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -4378,6 +4380,299 @@ private:
     }
 };
 
+// The diagnostic decodes the template's private tile_table.slang record. A mismatch fails
+// the benchmark instead of silently reporting stale work counts for a different layout.
+constexpr uint32 TILED_PROFILE_TILE_PIXELS = 16;
+constexpr usize TILED_PROFILE_RECORD_WORDS = 256;
+constexpr usize TILED_PROFILE_HEADER_WORDS = 2;
+constexpr usize TILED_PROFILE_BINS_PER_WORD = 4;
+constexpr usize TILED_PROFILE_BIN_CAPACITY =
+    (TILED_PROFILE_RECORD_WORDS - TILED_PROFILE_HEADER_WORDS) * TILED_PROFILE_BINS_PER_WORD;
+constexpr usize TILED_PROFILE_RECORD_UINTS = TILED_PROFILE_RECORD_WORDS * TILED_PROFILE_BINS_PER_WORD;
+constexpr usize TILED_PROFILE_RECORD_BYTES = TILED_PROFILE_RECORD_UINTS * sizeof(uint32);
+constexpr usize TILED_PROFILE_PREFIX_PASS = 2;
+constexpr usize TILED_PROFILE_KERNEL_COUNT = 3;
+constexpr uint32 TILED_PROFILE_WARMUP = 12;
+constexpr uint32 TILED_PROFILE_SAMPLES = 44;
+
+struct TiledEmitterProfileScene final
+{
+    static constexpr usize MATERIAL_COUNT = 2;
+    StaticArray<math::Vector3, VERTEX_COUNT> ReceiverPositionsMesh{{{-4, -4, .5F}, {4, -4, .5F}, {0, 4, .5F}}};
+    StaticArray<uint32, INDEX_COUNT> Indices{{0, 2, 1}};
+    StaticArray<uint32, MATERIAL_COUNT> Bindings{{0, 1}};
+    StaticArray<renderer::SceneShaderMaterial, MATERIAL_COUNT> Materials{};
+    StaticArray<renderer::RenderGraphMesh, MATERIAL_COUNT> Meshes{};
+    Array<renderer::RenderGraphItem> Items;
+    StaticArray<renderer::ViewDescription, TABLE_COUNT> Cameras{};
+    renderer::SceneShaderInputs Inputs;
+
+    TiledEmitterProfileScene(const GraphGpuFixture& fixture, usize emitterCount)
+    {
+        Materials[1].Emission = {8, 8, 8};
+        Materials[1].IsEmissionTwoSided = true;
+        Inputs.Materials = {Materials.GetData(), Materials.GetSize()};
+        Meshes[0].Geometry = {ReceiverPositionsMesh.GetData(),
+                              ReceiverPositionsMesh.GetSize(),
+                              Indices.GetData(),
+                              Indices.GetSize()};
+        Meshes[0].MaterialBindings = {&Bindings[0], 1};
+        Meshes[1] = fixture.Meshes[0];
+        Meshes[1].Geometry.Indices = Indices.GetData();
+        Meshes[1].MaterialBindings = {&Bindings[1], 1};
+        REQUIRE(Items.TryResize(emitterCount + 1) == true);
+        Items[0] = fixture.Items[0];
+        Cameras[0].OrthographicCamera = true;
+        constexpr usize EMITTER_COLUMNS = 32;
+        for (usize emitter = 0; emitter < emitterCount; ++emitter)
+        {
+            renderer::RenderGraphItem& item = Items[emitter + 1];
+            item.SourceId = emitter + 2;
+            item.MeshIndex = 1;
+            item.MeshToWorld.Translation = {2 + static_cast<float32>(emitter % EMITTER_COLUMNS),
+                                            static_cast<float32>(emitter / EMITTER_COLUMNS),
+                                            -.4F};
+        }
+    }
+};
+
+struct TiledEmitterGap final
+{
+    bool IsAvailable = false;
+    int64 SeparationNanoseconds = 0;
+    uint64 UncoveredNanoseconds = 0;
+};
+
+struct TiledEmitterFrameTiming final
+{
+    float64 FrameNanoseconds = 0;
+    StaticArray<float64, TILED_PROFILE_KERNEL_COUNT> KernelNanoseconds{};
+    StaticArray<uint32, TILED_PROFILE_KERNEL_COUNT> Ordinals{};
+    StaticArray<TiledEmitterGap, TILED_PROFILE_KERNEL_COUNT - 1> Gaps{};
+    uint64 ClockUncertaintyNanoseconds = 0;
+};
+
+TiledEmitterGap MeasureTiledEmitterGap(const rhi::GpuPassTimings& timings, usize first, usize last)
+{
+    const rhi::GpuPassTiming& before = timings.Passes[first];
+    const rhi::GpuPassTiming& after = timings.Passes[last];
+    TiledEmitterGap result;
+    uint64 coveredUntil = before.EndTicks;
+    uint64 previousStart = before.StartTicks;
+    for (usize operation = first; operation <= last; ++operation)
+    {
+        const rhi::GpuPassTiming& pass = timings.Passes[operation];
+        if (pass.HasCpuInterval == false || pass.StartTicks < previousStart)
+        {
+            return {};
+        }
+        previousStart = pass.StartTicks;
+        // Subtract the stage intervals of any recorded operations inside the span.
+        const uint64 start = math::Min(pass.StartTicks, after.StartTicks);
+        if (operation > first && start > coveredUntil)
+        {
+            result.UncoveredNanoseconds += start - coveredUntil;
+        }
+        coveredUntil = math::Max(coveredUntil, pass.EndTicks);
+    }
+    result.IsAvailable = true;
+    result.SeparationNanoseconds = static_cast<int64>(after.StartTicks) - static_cast<int64>(before.EndTicks);
+    return result;
+}
+
+TiledEmitterFrameTiming ReadTiledEmitterTiming(const PreparedGraph& graph, rhi::DeviceHandle device)
+{
+    TiledEmitterFrameTiming result;
+    rhi::GpuTiming frame;
+    REQUIRE(rhi::GetGpuTiming(device, frame) == rhi::RasterStatus::Ready);
+    REQUIRE(frame.State == rhi::GpuTimingState::Available);
+    REQUIRE(frame.DurationNanoseconds > 0);
+    result.FrameNanoseconds = frame.DurationNanoseconds;
+    rhi::GpuPassTimings timings;
+    REQUIRE(rhi::GetGpuPassTimings(device, timings) == rhi::RasterStatus::Ready);
+    REQUIRE(timings.State == rhi::GpuTimingState::Available);
+    REQUIRE(timings.DroppedPasses == 0);
+    result.ClockUncertaintyNanoseconds = timings.ClockUncertaintyNanoseconds;
+    const BorrowedView<const char> sequence = graph.Plan.PassNames[1];
+    const std::string_view scope{sequence.GetDataOrNull(), sequence.GetSize()};
+    usize previous = 0;
+    usize kernel = 0;
+    for (usize operation = 0; operation < timings.Count; ++operation)
+    {
+        const rhi::GpuPassTiming& pass = timings.Passes[operation];
+        if (pass.Kind != rhi::GpuPassKind::Compute)
+        {
+            continue;
+        }
+        REQUIRE(kernel < result.KernelNanoseconds.GetSize());
+        const std::string_view outer{pass.Scope.Name.GetData()};
+        const std::string_view inner{pass.InnerScope.Name.GetData()};
+        CAPTURE(kernel, operation, scope, outer, inner, pass.ScopePassIndex);
+        // Ordered ray-sequence compute callbacks appear in cooked pass order inside the tiles scope.
+        REQUIRE(outer == scope);
+        REQUIRE(inner == "GPU preview transport");
+        REQUIRE(pass.Timing.State == rhi::GpuTimingState::Available);
+        result.KernelNanoseconds[kernel] = pass.Timing.DurationNanoseconds;
+        result.Ordinals[kernel] = pass.ScopePassIndex;
+        if (kernel > 0)
+        {
+            REQUIRE(result.Ordinals[kernel] > result.Ordinals[kernel - 1]);
+            result.Gaps[kernel - 1] = MeasureTiledEmitterGap(timings, previous, operation);
+        }
+        previous = operation;
+        ++kernel;
+    }
+    REQUIRE(kernel == result.KernelNanoseconds.GetSize());
+    return result;
+}
+
+void CheckTiledEmitterRecord(rhi::DeviceHandle device, rhi::BufferHandle table, usize tileIndex, usize emitterCount)
+{
+    StaticArray<uint32, TILED_PROFILE_RECORD_UINTS> words{};
+    const usize offset = tileIndex * TILED_PROFILE_RECORD_BYTES;
+    rhi::ReadbackTicket ticket;
+    rhi::RasterStatus status = rhi::RequestBufferReadback(device, table, offset, TILED_PROFILE_RECORD_BYTES, ticket);
+    const uint64 beginning = time::NowTicks();
+    while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < FRAME_TIMEOUT_NANOSECONDS)
+    {
+        threading::SleepFor(COMPLETION_POLL_INTERVAL);
+        status = rhi::GetStatus(device, ticket);
+    }
+    REQUIRE(status == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::CopyReadback(device, ticket, reinterpret_cast<uint8*>(words.GetData()), TILED_PROFILE_RECORD_BYTES) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Release(device, ticket) == rhi::RasterStatus::Ready);
+    const usize bins = math::Min(emitterCount, TILED_PROFILE_BIN_CAPACITY);
+    CHECK(words[0] == bins);
+    CHECK(words[1] == emitterCount);
+    CHECK((words[3] == 0) == (bins == 0));
+    if (bins > 0)
+    {
+        // Finite nonnegative binary32 values preserve numerical order in their uint32 encoding.
+        constexpr uint32 POSITIVE_INFINITY_BITS = 0x7f800000U;
+        REQUIRE(words[2] > 0);
+        REQUIRE(words[2] < POSITIVE_INFINITY_BITS);
+        uint32 previous = 0;
+        for (usize bin = 0; bin < bins; ++bin)
+        {
+            const uint32 cumulative = words[TILED_PROFILE_HEADER_WORDS * TILED_PROFILE_BINS_PER_WORD + bin];
+            REQUIRE(cumulative > previous);
+            previous = cumulative;
+        }
+        CHECK(previous == words[2]);
+    }
+}
+
+void ProfileTiledEmitters(const GraphGpuFixture& fixture, ExportExtent extent, usize emitterCount)
+{
+    const PackageLocation location{LUDUS_RG3_TILED_VBUFFER_NEE_TEMPLATE_DIRECTORY,
+                                   "rg2_tiled_vbuffer_nee_template.lurgrt"};
+    const TiledEmitterProfileScene scene(fixture, emitterCount);
+    PreparedGraph graph(fixture, location, scene, 1, extent);
+    REQUIRE(graph.Plan.Passes.GetSize() == TILED_PROFILE_KERNEL_COUNT + 1);
+    REQUIRE(graph.Plan.PassNames.GetSize() == graph.Plan.Passes.GetSize());
+    const uint64 pixels = uint64{extent.Width} * extent.Height;
+    renderer::RenderGraphRayWorkload workload;
+    REQUIRE(graph.Graph.GetRayWorkload(workload) == rhi::RasterStatus::Ready);
+    REQUIRE(workload.Lights == emitterCount);
+    REQUIRE(workload.Pixels == pixels * TILED_PROFILE_KERNEL_COUNT);
+    StaticArray<TiledEmitterFrameTiming, TILED_PROFILE_SAMPLES - TILED_PROFILE_WARMUP> frames{};
+    for (uint32 frame = 0; frame < TILED_PROFILE_SAMPLES; ++frame)
+    {
+        REQUIRE(rhi::ArmGpuTiming(fixture.Device) == rhi::RasterStatus::Ready);
+        REQUIRE(rhi::ArmGpuPassTimings(fixture.Device) == rhi::RasterStatus::Ready);
+        RenderFrame(graph.Graph, fixture);
+        const TiledEmitterFrameTiming timing = ReadTiledEmitterTiming(graph, fixture.Device);
+        if (frame >= TILED_PROFILE_WARMUP)
+        {
+            frames[frame - TILED_PROFILE_WARMUP] = timing;
+        }
+    }
+    REQUIRE(graph.Graph.GetSubmittedRaySamples() == TILED_PROFILE_SAMPLES);
+    const usize tileColumns = (extent.Width + TILED_PROFILE_TILE_PIXELS - 1) / TILED_PROFILE_TILE_PIXELS;
+    const usize tileRows = (extent.Height + TILED_PROFILE_TILE_PIXELS - 1) / TILED_PROFILE_TILE_PIXELS;
+    const usize tiles = tileColumns * tileRows;
+    const bool hasOverflow = emitterCount > TILED_PROFILE_BIN_CAPACITY;
+    const usize bins = math::Min(emitterCount, TILED_PROFILE_BIN_CAPACITY);
+    const usize scoredBins = hasOverflow == true ? bins - 1 : bins;
+    const usize packedWords = (bins + TILED_PROFILE_BINS_PER_WORD - 1) / TILED_PROFILE_BINS_PER_WORD;
+    rhi::BufferHandle table;
+    usize bufferBytes = 0;
+    const uint32 resource = graph.Plan.Passes[TILED_PROFILE_PREFIX_PASS].Buffer0;
+    REQUIRE(graph.Graph.GetPersistentBuffer(resource, table, bufferBytes) == rhi::RasterStatus::Ready);
+    const usize eligibleTiles = math::Min(tiles, bufferBytes / TILED_PROFILE_RECORD_BYTES);
+    REQUIRE(eligibleTiles > 0);
+    // Read a full tile and the last admitted tile after timing, with no shader instrumentation.
+    CheckTiledEmitterRecord(fixture.Device, table, 0, emitterCount);
+    CheckTiledEmitterRecord(fixture.Device, table, eligibleTiles - 1, emitterCount);
+    const usize uniformTiles = emitterCount > 0 ? tiles - eligibleTiles : 0;
+    const uint32 groupWidth = graph.Programs.RayCompute.WorkgroupSize[0];
+    const uint32 groupHeight = graph.Programs.RayCompute.WorkgroupSize[1];
+    REQUIRE(groupWidth > 0);
+    REQUIRE(groupHeight > 0);
+    const uint64 lanes = ((extent.Width + groupWidth - 1) / groupWidth * groupWidth) *
+                         uint64{(extent.Height + groupHeight - 1) / groupHeight * groupHeight};
+    const BorrowedView<const char> sequence = graph.Plan.PassNames[1];
+    const std::string_view scope{sequence.GetDataOrNull(), sequence.GetSize()};
+    const StaticArray<uint32, TILED_PROFILE_KERNEL_COUNT>& ordinals = frames[0].Ordinals;
+    WARN("tiled-profile " << extent.Width << 'x' << extent.Height << " emitters=" << workload.Lights
+                          << " pixels=" << pixels << " lanes=" << lanes << " tiles=" << tiles
+                          << " eligible_tiles=" << eligibleTiles << " uniform_tiles=" << uniformTiles
+                          << " scored_bins=" << scoredBins << " packed_words=" << packedWords
+                          << " path=" << (hasOverflow == true ? "overflow" : (bins == 0 ? "no-emitters" : "cdf"))
+                          << " scope=" << scope << " ordinals=" << ordinals[0] << ',' << ordinals[1] << ','
+                          << ordinals[2]);
+    std::string rows;
+    for (const TiledEmitterFrameTiming& timing : frames)
+    {
+        for (usize kernel = 0; kernel < ordinals.GetSize(); ++kernel)
+        {
+            REQUIRE(timing.Ordinals[kernel] == ordinals[kernel]);
+        }
+        rows += "\ntiled-sample " + std::to_string(timing.FrameNanoseconds);
+        for (const float64 duration : timing.KernelNanoseconds)
+        {
+            rows += ' ' + std::to_string(duration);
+        }
+        for (const TiledEmitterGap& gap : timing.Gaps)
+        {
+            if (gap.IsAvailable == true)
+            {
+                rows += ' ' + std::to_string(gap.SeparationNanoseconds);
+                rows += ' ' + std::to_string(gap.UncoveredNanoseconds);
+            }
+            else
+            {
+                rows += " unavailable unavailable";
+            }
+        }
+        rows += ' ' + std::to_string(timing.ClockUncertaintyNanoseconds);
+    }
+    rows += '\n';
+    REQUIRE(std::fputs(rows.c_str(), stdout) >= 0);
+}
+
+TEST_CASE("Profile the cooked tiled visibility-buffer emitter passes", "[.tiled-emitter-profile]")
+{
+    const GraphGpuFixture fixture(true);
+    rhi::MeasurementAdapter adapter;
+    REQUIRE(rhi::GetMeasurementAdapter(fixture.Device, adapter) == rhi::RasterStatus::Ready);
+    WARN("tiled-adapter " << adapter.Name << " driver=" << adapter.DriverVersion);
+    constexpr ExportExtent UNDERSIZED{17, 17};
+    constexpr ExportExtent SMALL{257, 145};
+    constexpr ExportExtent LARGE{513, 289};
+    constexpr usize HALF_CAPACITY = TILED_PROFILE_BIN_CAPACITY / 2;
+    ProfileTiledEmitters(fixture, UNDERSIZED, 2);
+    ProfileTiledEmitters(fixture, SMALL, 0);
+    ProfileTiledEmitters(fixture, SMALL, 2);
+    ProfileTiledEmitters(fixture, SMALL, HALF_CAPACITY);
+    ProfileTiledEmitters(fixture, SMALL, TILED_PROFILE_BIN_CAPACITY - 1);
+    ProfileTiledEmitters(fixture, SMALL, TILED_PROFILE_BIN_CAPACITY);
+    ProfileTiledEmitters(fixture, SMALL, TILED_PROFILE_BIN_CAPACITY + 1);
+    ProfileTiledEmitters(fixture, LARGE, 2);
+    ProfileTiledEmitters(fixture, LARGE, TILED_PROFILE_BIN_CAPACITY + 1);
+}
+
 /// Render frameCount frames of the template and read each output's running mean after the last one.
 void RenderVeachGuibasOutputs(PreparedGraph& inoutTemplate,
                               const GraphGpuFixture& fixture,
@@ -4685,6 +4980,77 @@ TEST_CASE("Every MIS heuristic of the Veach and Guibas template estimates the sa
     constexpr float32 RELATIVE_MEAN_TOLERANCE = .02F;
     CheckMeansAgree(mis, lightSampling, RELATIVE_MEAN_TOLERANCE);
     CheckMeansAgree(bsdfSampling, lightSampling, RELATIVE_MEAN_TOLERANCE);
+}
+
+TEST_CASE("A graph refuses a ray scene over its CPU ceiling again without rebuilding it",
+          "[render-graph][gpu][ray][capacity]")
+{
+    // Building a large World's ray scene and BVH takes seconds on the caller's thread. The editor offers the World
+    // again for every camera revision, and its waiting candidate asks for it on every tick, so a scene that cannot
+    // fit used to be rebuilt over and over (issue 2735). Each refusal is measured once per extent.
+    GraphGpuFixture fixture;
+    CornellBox room;
+    core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_VEACH_GUIBAS_MIS_TEMPLATE_DIRECTORY, "rg2_veach_guibas_mis_template.lurgrt"});
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    // Too small for any scene, while large enough to create the ray context.
+    constexpr usize TINY_RAY_CPU_BYTES = usize{256} * 1024;
+    renderer::internal::RenderGraphRayPass::SetNextGraphRayCpuBytesForTesting(TINY_RAY_CPU_BYTES);
+    renderer::RenderGraph graph;
+    rhi::RasterStatus status = graph.Initialize(fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT);
+    renderer::internal::RenderGraphRayPass::SetNextGraphRayCpuBytesForTesting(0);
+    const uint64 beginning = time::NowTicks();
+    while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < VEACH_GUIBAS_TIMEOUT)
+    {
+        status = graph.Poll();
+    }
+    REQUIRE(status == rhi::RasterStatus::Ready);
+    renderer::RenderGraphReport report;
+    const auto update = [&](uint64 sceneRevision, uint64 contentRevision) {
+        report = {};
+        return graph.Update({room.Meshes.GetData(), room.Meshes.GetSize()},
+                            {room.Items.GetData(), room.Items.GetSize()},
+                            {room.Cameras.GetData(), room.Cameras.GetSize()},
+                            sceneRevision,
+                            renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                            report,
+                            &room.Inputs,
+                            contentRevision);
+    };
+    const auto getBuilds = [&graph]() {
+        return renderer::internal::RenderGraphRayPass::GetGraphRaySceneBuildsForTesting(graph);
+    };
+    REQUIRE(update(1, 1) == rhi::RasterStatus::CapacityExceeded);
+    const renderer::SceneShaderDiagnostics refused = report.SceneDiagnostics;
+    INFO("scene budget " << static_cast<uint32>(refused.ExceededBudget) << " required " << refused.RequiredBytes
+                         << " available " << refused.AvailableBytes);
+    CHECK((refused.ExceededBudget == renderer::SceneMemoryBudget::CpuScene ||
+           refused.ExceededBudget == renderer::SceneMemoryBudget::CpuScratch) == true);
+    CHECK(getBuilds() == 1);
+
+    // A camera revision of the same content: the same refusal and diagnosis at once.
+    CHECK(update(2, 1) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(report.SceneDiagnostics.ExceededBudget == refused.ExceededBudget);
+    CHECK(report.SceneDiagnostics.RequiredBytes == refused.RequiredBytes);
+    CHECK(report.SceneRevision == 2);
+    CHECK(graph.GetLastFailureStage() == renderer::RenderGraphFailureStage::RayScene);
+    CHECK(getBuilds() == 1);
+
+    // Another size is measured once; then both sizes are remembered.
+    REQUIRE(graph.Resize(WIDTH / 2, HEIGHT / 2) == rhi::RasterStatus::Pending);
+    CHECK(update(3, 1) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(getBuilds() == 2);
+    static_cast<void>(graph.Resize(WIDTH, HEIGHT));
+    CHECK(update(4, 1) == rhi::RasterStatus::CapacityExceeded);
+    static_cast<void>(graph.Resize(WIDTH / 2, HEIGHT / 2));
+    CHECK(update(5, 1) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(getBuilds() == 2);
+
+    // Changed content is built again.
+    CHECK(update(6, 2) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(getBuilds() == 3);
 }
 
 TEST_CASE("The Veach and Guibas MIS output has less error than either sampling strategy alone",

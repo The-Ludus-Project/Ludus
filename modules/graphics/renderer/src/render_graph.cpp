@@ -348,6 +348,13 @@ struct RayLaunchSize final
     uint32 Width;
     uint32 Height;
 };
+/// Extents at which one graph remembers a refused ray scene: a viewport and the smaller one it shows while a notice
+/// or panel takes space, with room to spare.
+constexpr usize REFUSED_SCENE_CAPACITY = 4;
+#if defined(LUDUS_RENDERER_TEST_READBACK)
+/// CPU ceiling for the ray contexts of graphs initialized next; zero keeps RENDER_GRAPH_RAY_CPU_BYTES.
+usize nextRayCpuBytesForTesting = 0;
+#endif
 RayLaunchSize GetRayLaunchSize(const format::Pass& pass,
                                const StaticArray<format::Resource, format::MAX_RESOURCES>& resources) noexcept
 {
@@ -1184,6 +1191,10 @@ struct RenderGraph::State final
     /// Render/Encode calls rejected while the technique's pipelines were still preparing.
     StaticArray<uint64, format::TECHNIQUE_COUNT> RecipeMisses{};
     bool HasRaySetup = false;
+    /// CPU preparation ceiling the ray context is created with; tests lower it to reach a refusal cheaply.
+    usize RayCpuBytes = RENDER_GRAPH_RAY_CPU_BYTES;
+    /// Updates that built a ray scene, for tests that check a refused scene is not built again.
+    uint64 RaySceneBuilds = 0;
     StaticArray<bool, format::TECHNIQUE_COUNT> IsBound{};
     RenderGraphPrograms Programs{};
     /// Capture-variant RayCompute bindings with the appended capture slot; Programs borrows them.
@@ -1597,6 +1608,27 @@ struct RenderGraph::State final
     RenderGraphReport Report{};
     /// Cause of the latest Update rejection; separate from Report, which preflight rejection preserves.
     RenderGraphSceneRejection LastRejection = RenderGraphSceneRejection::None;
+    /// @brief Scene inputs whose ray scene exceeded a fixed capacity at some extents, and how Update refused them.
+    ///
+    /// Building the ray scene and BVH of a large World takes seconds on the caller's thread, and the outcome depends
+    /// only on these inputs, the ray launch extents and the graph's fixed CPU ceiling. Update refuses the same inputs
+    /// at the same extents again at once, so a caller that offers them again (another camera revision, a candidate
+    /// waiting for a scene, or a viewport switching between two sizes) does not rebuild what cannot fit. Other
+    /// scene inputs replace these.
+    struct RefusedScene final
+    {
+        bool IsSet = false;
+        uint64 ContentRevision = 0;
+        RenderGraphSceneRevisions Revisions{};
+        AtmosphereDescription RayAtmosphere{};
+        RenderGraphCoveragePolicy CoveragePolicy = RenderGraphCoveragePolicy::RejectIncomplete;
+        StaticArray<RayLaunchSize, format::MAX_PASSES> LaunchSizes{};
+        Status Result = Status::CapacityExceeded;
+        RenderGraphReport Report{};
+    };
+    StaticArray<RefusedScene, REFUSED_SCENE_CAPACITY> RefusedScenes{};
+    /// Entry the next refusal overwrites once every entry is in use.
+    usize NextRefusedScene = 0;
     /// Step the running Poll or Update has reached; Poll and Update record it when they fail.
     RenderGraphFailureStage Step = RenderGraphFailureStage::None;
     /// Step at which the latest Poll or Update failed (GetLastFailureStage).
@@ -3329,6 +3361,12 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
         NameGraphTexture(device, candidate->Textures[i], i);
         ++candidate->Allocation.CreatedAllocations;
     }
+#if defined(LUDUS_RENDERER_TEST_READBACK)
+    if (nextRayCpuBytesForTesting != 0)
+    {
+        candidate->RayCpuBytes = nextRayCpuBytesForTesting;
+    }
+#endif
     mState.Swap(candidate);
     status = Poll();
     if (IsAccepted(status) == false)
@@ -3560,7 +3598,7 @@ Status RenderGraph::pollPreparation() noexcept
                     state.Programs.RayCompute,
                     state.Programs.RayImageVertex,
                     state.Programs.RayImageFragment,
-                    {RENDER_GRAPH_RAY_CPU_BYTES,
+                    {state.RayCpuBytes,
                      RENDER_GRAPH_RAY_GPU_BYTES,
                      1,
                      {state.StorageBuffers.GetData(), state.StorageBufferCount},
@@ -3976,6 +4014,44 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             return prepared;
         }
     }
+    // The ray launch extents of the resources this update prepares, which a refused scene was measured at.
+    StaticArray<RayLaunchSize, format::MAX_PASSES> launchSizes{};
+    for (usize pass = 0; pass < state.Header.PassCount; ++pass)
+    {
+        if (state.Passes[pass].Program == format::Technique::RayTracing)
+        {
+            launchSizes[pass] =
+                GetRayLaunchSize(state.Passes[pass],
+                                 state.Resizing.Get() != nullptr ? state.Resizing->Resources : state.Resources);
+        }
+    }
+    for (State::RefusedScene& refused : state.RefusedScenes)
+    {
+        const bool isSameScene =
+            refused.IsSet == true && refused.CoveragePolicy == policy &&
+            (hasRevisions == true ? refused.Revisions == revisions
+                                  : contentRevision != 0 && refused.ContentRevision == contentRevision) &&
+            (hasWorldTables == false || internal::AreRayAtmospheresEqual(refused.RayAtmosphere, rayAtmosphere));
+        if (isSameScene == false)
+        {
+            refused = {};
+            continue;
+        }
+        bool isSameExtent = true;
+        for (usize pass = 0; pass < state.Header.PassCount; ++pass)
+        {
+            isSameExtent = isSameExtent == true && refused.LaunchSizes[pass].Width == launchSizes[pass].Width &&
+                           refused.LaunchSizes[pass].Height == launchSizes[pass].Height;
+        }
+        if (isSameExtent == true)
+        {
+            state.Step = RenderGraphFailureStage::RayScene;
+            state.Report = refused.Report;
+            state.Report.SceneRevision = sceneRevision;
+            outReport = state.Report;
+            return refused.Result;
+        }
+    }
     LUDUS_PROFILE_SCOPE(RenderGraphBuildScene);
     state.Step = RenderGraphFailureStage::ItemValues;
     for (usize itemIndex = 0; itemIndex < items.GetSize(); ++itemIndex)
@@ -4387,6 +4463,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         }
     }
     state.Step = RenderGraphFailureStage::RayScene;
+    ++state.RaySceneBuilds;
     for (usize pass = 0; pass < state.Header.PassCount; ++pass)
     {
         if (state.Passes[pass].Program != format::Technique::RayTracing)
@@ -4469,6 +4546,31 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             &invocation);
         if (IsAccepted(created) == false)
         {
+            // Only a fixed ceiling makes the refusal certain to repeat: device-wide resources and allocation
+            // failures depend on what else lives at the time, so those inputs are built again when offered.
+            const SceneMemoryBudget budget = state.Report.SceneDiagnostics.ExceededBudget;
+            if (created == Status::CapacityExceeded &&
+                (budget == SceneMemoryBudget::None || budget == SceneMemoryBudget::CpuScene ||
+                 budget == SceneMemoryBudget::CpuScratch || budget == SceneMemoryBudget::DeviceStorageRange))
+            {
+                usize entry = state.NextRefusedScene;
+                for (usize i = 0; i < state.RefusedScenes.GetSize(); ++i)
+                {
+                    entry = state.RefusedScenes[i].IsSet == false ? i : entry;
+                }
+                state.NextRefusedScene = (entry + 1) % state.RefusedScenes.GetSize();
+                state.RefusedScenes[entry] =
+                {
+                    .IsSet = true,
+                    .ContentRevision = contentRevision,
+                    .Revisions = revisions,
+                    .RayAtmosphere = rayAtmosphere,
+                    .CoveragePolicy = policy,
+                    .LaunchSizes = launchSizes,
+                    .Result = created,
+                    .Report = state.Report,
+                };
+            }
             outReport = state.Report;
             return created;
         }
@@ -5054,6 +5156,14 @@ Status RenderGraph::GetResourceAllocation(uint32 resource,
     return Status::Ready;
 }
 #if defined(LUDUS_RENDERER_TEST_READBACK)
+void internal::RenderGraphRayPass::SetNextGraphRayCpuBytesForTesting(usize bytes) noexcept
+{
+    nextRayCpuBytesForTesting = bytes;
+}
+uint64 internal::RenderGraphRayPass::GetGraphRaySceneBuildsForTesting(const RenderGraph& graph) noexcept
+{
+    return graph.mState.Get() != nullptr ? graph.mState->RaySceneBuilds : 0;
+}
 Status internal::RenderGraphRayPass::GetGraphAccumulationForTesting(RenderGraph& inoutGraph,
                                                                     uint32 pass,
                                                                     rhi::BufferHandle& outBuffer) noexcept

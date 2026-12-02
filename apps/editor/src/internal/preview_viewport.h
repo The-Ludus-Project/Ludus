@@ -213,6 +213,8 @@ public:
     /// editor, which has no compiler worker or shader source tree.
     [[nodiscard]] PreviewShaderReload* GetShaderReloadOrNull() const noexcept;
     [[nodiscard]] foundation::uint64 PresentedFrames() const noexcept;
+    /// Provenance at the ImagePresented observation point. Empty for a frame from another source.
+    [[nodiscard]] WorldLightingFrame GetPresentedWorldLightingFrame() const;
     /// True when either the shared-device or the offscreen readback path can show frames.
     [[nodiscard]] static bool CanPresent() noexcept;
     /// Select the presentation path from the Qt version and platform plugin. Setting the

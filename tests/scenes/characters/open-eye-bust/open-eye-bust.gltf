@@ -1,0 +1,351 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Ludus open eye bust",
+    "copyright": "2026 The Ludus Project (MIT)"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ]
+    }
+  ],
+  "extensionsUsed": [
+    "KHR_lights_punctual"
+  ],
+  "extensions": {
+    "KHR_lights_punctual": {
+      "lights": [
+        {
+          "type": "directional",
+          "name": "Key",
+          "color": [
+            1,
+            0.91,
+            0.8
+          ],
+          "intensity": 2.5
+        },
+        {
+          "type": "point",
+          "name": "Fill",
+          "color": [
+            0.72,
+            0.83,
+            1
+          ],
+          "intensity": 0.4,
+          "range": 2
+        }
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "name": "Skin",
+      "mesh": 0
+    },
+    {
+      "name": "Eye left",
+      "mesh": 1,
+      "translation": [
+        -0.032,
+        0.246,
+        0.062
+      ]
+    },
+    {
+      "name": "Eye right",
+      "mesh": 2,
+      "translation": [
+        0.032,
+        0.246,
+        0.062
+      ]
+    },
+    {
+      "name": "Key",
+      "translation": [
+        -0.14,
+        0.43,
+        0.17
+      ],
+      "rotation": [
+        -0.5483064593311009,
+        -0.15352580861270826,
+        0,
+        0.8220643847933117
+      ],
+      "extensions": {
+        "KHR_lights_punctual": {
+          "light": 0
+        }
+      }
+    },
+    {
+      "name": "Fill",
+      "translation": [
+        0.24,
+        0.22,
+        0.22
+      ],
+      "extensions": {
+        "KHR_lights_punctual": {
+          "light": 1
+        }
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 4,
+            "NORMAL": 5,
+            "TEXCOORD_0": 6
+          },
+          "indices": 7,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 4,
+            "NORMAL": 5,
+            "TEXCOORD_0": 6
+          },
+          "indices": 7,
+          "material": 2
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "Skin",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicFactor": 0,
+        "roughnessFactor": 0.52
+      },
+      "normalTexture": {
+        "index": 1
+      }
+    },
+    {
+      "name": "Eye left",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 2
+        },
+        "metallicFactor": 0,
+        "roughnessFactor": 0.36
+      },
+      "normalTexture": {
+        "index": 3
+      }
+    },
+    {
+      "name": "Eye right",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 2
+        },
+        "metallicFactor": 0,
+        "roughnessFactor": 0.36
+      },
+      "normalTexture": {
+        "index": 3
+      }
+    }
+  ],
+  "samplers": [
+    {
+      "wrapS": 33071,
+      "wrapT": 33071
+    }
+  ],
+  "textures": [
+    {
+      "source": 0,
+      "sampler": 0
+    },
+    {
+      "source": 1,
+      "sampler": 0
+    },
+    {
+      "source": 2,
+      "sampler": 0
+    },
+    {
+      "source": 3,
+      "sampler": 0
+    }
+  ],
+  "images": [
+    {
+      "uri": "skin.png"
+    },
+    {
+      "uri": "skin-normal.png"
+    },
+    {
+      "uri": "eye.png"
+    },
+    {
+      "uri": "eye-normal.png"
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 3498432,
+      "uri": "open-eye-bust.bin"
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 720840,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 720840,
+      "byteLength": 720840,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 1441680,
+      "byteLength": 480560,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 1922240,
+      "byteLength": 1441728,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 3363968,
+      "byteLength": 28824,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 3392792,
+      "byteLength": 28824,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 3421616,
+      "byteLength": 19216,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 3440832,
+      "byteLength": 57600,
+      "target": 34963
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 60070,
+      "type": "VEC3",
+      "min": [
+        -0.11700000613927841,
+        0.004000000189989805,
+        -0.08100000023841858
+      ],
+      "max": [
+        0.11700000613927841,
+        0.320992648601532,
+        0.0989493727684021
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 60070,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5126,
+      "count": 60070,
+      "type": "VEC2"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5125,
+      "count": 360432,
+      "type": "SCALAR"
+    },
+    {
+      "bufferView": 4,
+      "componentType": 5126,
+      "count": 2402,
+      "type": "VEC3",
+      "min": [
+        -0.012,
+        -0.012,
+        -0.012
+      ],
+      "max": [
+        0.012,
+        0.012,
+        0.012
+      ]
+    },
+    {
+      "bufferView": 5,
+      "componentType": 5126,
+      "count": 2402,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 6,
+      "componentType": 5126,
+      "count": 2402,
+      "type": "VEC2"
+    },
+    {
+      "bufferView": 7,
+      "componentType": 5125,
+      "count": 14400,
+      "type": "SCALAR"
+    }
+  ]
+}

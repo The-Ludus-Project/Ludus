@@ -19,5 +19,6 @@ enum class State : foundation::uint8
 graphics::rhi::DeviceRequirements Requirements() noexcept;
 State Prepare() noexcept;
 graphics::rhi::FrameStatus Render(const platform::browser::WindowState&, const Simulation&) noexcept;
-void Shutdown() noexcept;
+// Retire renderer-owned state and return the scope of the completed release.
+[[nodiscard]] const char* Shutdown() noexcept;
 } // namespace ludus::smoke::renderer

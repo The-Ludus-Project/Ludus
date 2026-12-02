@@ -13,14 +13,7 @@ struct WaveConnectionGrid
 };
 /// Adapter uses the same fixed-mip endpoint coverage as ordinary scene visibility.
 bool IsWaveTriangleCovered(SceneContext scene, uint triangleIndex, float2 barycentric);
-float2 MultiplyWaveField(float2 first, float2 second)
-{
-    return float2(first.x * second.x - first.y * second.y, first.x * second.y + first.y * second.x);
-}
-float2 MakeWavePhase(float phase)
-{
-    return float2(cos(phase), sin(phase));
-}
+#include "wave_field.slang"
 void TransformWaveLine(inout WaveConnectionGrid inoutGrid, uint offset, uint stride, bool isInverse)
 {
     uint reversed = 0;

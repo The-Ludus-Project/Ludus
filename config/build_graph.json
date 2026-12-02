@@ -13,6 +13,11 @@
   "rules": [
     {
       "kind": "variant",
+      "sources": ["apps/smoke/main_web.cpp"],
+      "reason": "Only the Node smoke fixture connects the controlled renderer retirement gate."
+    },
+    {
+      "kind": "variant",
       "sources": [
         "modules/foundation/filesystem/src/*",
         "modules/foundation/threading/src/*",

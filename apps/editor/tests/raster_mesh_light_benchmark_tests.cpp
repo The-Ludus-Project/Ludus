@@ -2,28 +2,37 @@
 // Thanks to Joshua Barczak, "Comments on Future Directions for Compute in Graphics", The Burning Basis Vector
 // (2017), "Visibility Buffers and Shading", https://www.joshbarczak.com/blog/?p=1317, for motivating a matched
 // clustered-forward control before testing an opaque visibility resolve.
+#include "internal/material_inspection.h"
 #include "internal/offscreen_frame_reader.h"
+#include "internal/project_store.h"
 #include "internal/render_graph_defaults.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
 #include "internal/viewport_device_description.h"
+#include "internal/world_workspace.h"
 #include "renderer_composite.h"
 #include "viewport_fixture.h"
 
+#include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/measurement.h>
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTest>
 #include <QThread>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 using namespace ludus::editor;
@@ -33,6 +42,23 @@ namespace rhi = ludus::graphics::rhi;
 namespace shaders = ludus::shaders;
 namespace
 {
+void OpenFixtureWorld(const QDir& project, const QString& worldPath, WorldWorkspace& inoutWorkspace)
+{
+    ProjectStore projects;
+    REQUIRE(projects.Load(project.filePath(QStringLiteral("ludus.project.json"))).Ok() == true);
+    inoutWorkspace.SetProject(project.absolutePath(), 1);
+    REQUIRE(inoutWorkspace.Open(project.filePath(worldPath)) == true);
+    constexpr int32 START_VIEW_TIMEOUT_MILLISECONDS = 20000;
+    QElapsedTimer wait;
+    wait.start();
+    while (inoutWorkspace.GetRenderPreview().HasStartView() == false &&
+           wait.elapsed() < START_VIEW_TIMEOUT_MILLISECONDS)
+    {
+        QTest::qWait(1);
+    }
+    REQUIRE(inoutWorkspace.GetRenderPreview().GoToStartView() == true);
+}
+
 // About the 1.7 Mpx editor viewport of the reported Staircase2 capture.
 constexpr uint32 BENCHMARK_WIDTH = 1600;
 constexpr uint32 BENCHMARK_HEIGHT = 1080;
@@ -148,6 +174,107 @@ MeasureHairOverdraw(const RenderGraphExtraction& extraction, qsizetype hairMater
 }
 } // namespace
 
+TEST_CASE("The eyeball comparison World loads three matched material variants", "[editor][world][eye]")
+{
+    namespace format = ludus::content::scene_format;
+    const QDir project(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/materials/eyeball-comparison"));
+    WorldWorkspace workspace;
+    OpenFixtureWorld(project, QStringLiteral("authoring/eyeball-comparison.world.json"), workspace);
+    RenderPreview& viewport = workspace.GetRenderPreview();
+    PreviewStartView camera;
+    REQUIRE(viewport.TryDescribeStartView(camera) == true);
+    const RenderScene& scene = viewport.Scene();
+    constexpr qsizetype VARIANT_COUNT = 3;
+    REQUIRE(scene.Objects.size() == VARIANT_COUNT);
+    REQUIRE(scene.Definition != nullptr);
+    CHECK(scene.Definition->Lights.GetSize() == 2);
+    const PreviewObject& control = scene.Objects[0];
+    const PreviewObject& unitIndex = scene.Objects[1];
+    const PreviewObject& defaultIndex = scene.Objects[2];
+    CHECK(control.Transform.Translation.X < unitIndex.Transform.Translation.X);
+    CHECK(unitIndex.Transform.Translation.X < defaultIndex.Transform.Translation.X);
+    const ludus::resources::SceneMaterial* controlMaterialOrNull = GetSceneObjectMaterialOrNull(scene, control.Id);
+    REQUIRE(controlMaterialOrNull != nullptr);
+    REQUIRE(controlMaterialOrNull->Texture != format::NO_TEXTURE);
+    CHECK(controlMaterialOrNull->Scattering.Model == format::MaterialModel::MetallicRoughness);
+    for (const PreviewObject* eye : {&unitIndex, &defaultIndex})
+    {
+        CHECK(eye->Mesh == control.Mesh);
+        const ludus::resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(scene, eye->Id);
+        REQUIRE(materialOrNull != nullptr);
+        CHECK(materialOrNull->Texture == controlMaterialOrNull->Texture);
+        REQUIRE(materialOrNull->Scattering.Model == format::MaterialModel::Eye);
+        format::EyeParameters expected;
+        expected.CorneaIndex = eye == &unitIndex ? 1 : format::DEFAULT_CORNEA_INDEX;
+        CHECK(format::GetEyeParameters(materialOrNull->Scattering) == expected);
+    }
+    constexpr float32 VIEW_ANGLE_DEGREES = 35;
+    const float32 expectedCosine = math::Cos(math::DegreesToRadians(VIEW_ANGLE_DEGREES));
+    const math::Vector3 cameraWorld{static_cast<float32>(camera.EyeWorld.X),
+                                    static_cast<float32>(camera.EyeWorld.Y),
+                                    static_cast<float32>(camera.EyeWorld.Z)};
+    for (const PreviewObject& eye : scene.Objects)
+    {
+        math::Vector3 toCameraWorld;
+        REQUIRE(math::TryNormalize(cameraWorld - eye.Transform.Translation, toCameraWorld) ==
+                math::MathStatus::Success);
+        CHECK(math::Dot(toCameraWorld, eye.Transform.Columns[2]) == Catch::Approx(expectedCosine));
+    }
+}
+
+TEST_CASE("The MakeHuman World opens with skin, masked hair and two typed eyes", "[editor][world][eye]")
+{
+    namespace format = ludus::content::scene_format;
+    namespace resources = ludus::resources;
+    const QDir project(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/characters/makehuman-head"));
+    WorldWorkspace workspace;
+    OpenFixtureWorld(project, QStringLiteral("authoring/makehuman-head.world.json"), workspace);
+    const RenderScene& scene = workspace.GetRenderPreview().Scene();
+    constexpr qsizetype SLOT_COUNT = 4;
+    REQUIRE(scene.Objects.size() == SLOT_COUNT);
+    REQUIRE(scene.Definition != nullptr);
+    CHECK(scene.Definition->Lights.GetSize() == 2);
+    bool hasSkin = false;
+    bool hasHair = false;
+    int32 leftMesh = -1;
+    int32 rightMesh = -1;
+    for (const PreviewObject& object : scene.Objects)
+    {
+        const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(scene, object.Id);
+        REQUIRE(materialOrNull != nullptr);
+        CHECK(materialOrNull->Texture != format::NO_TEXTURE);
+        if (object.Name == QStringLiteral("Skin"))
+        {
+            hasSkin = materialOrNull->Scattering.Model == format::MaterialModel::Skin;
+        }
+        else if (object.Name == QStringLiteral("Hair"))
+        {
+            hasHair = materialOrNull->Scattering.Model == format::MaterialModel::HairCard;
+            CHECK(materialOrNull->IsAlphaMasked == true);
+            CHECK(materialOrNull->SurfaceTexture != format::NO_TEXTURE);
+        }
+        else
+        {
+            REQUIRE(materialOrNull->Scattering.Model == format::MaterialModel::Eye);
+            CHECK(format::GetEyeParameters(materialOrNull->Scattering) == format::EyeParameters{});
+            if (object.Name == QStringLiteral("Eye left"))
+            {
+                leftMesh = object.Mesh;
+            }
+            else
+            {
+                REQUIRE(object.Name == QStringLiteral("Eye right"));
+                rightMesh = object.Mesh;
+            }
+        }
+    }
+    CHECK(hasSkin == true);
+    CHECK(hasHair == true);
+    CHECK(leftMesh >= 0);
+    CHECK(rightMesh >= 0);
+    CHECK(leftMesh != rightMesh);
+}
+
 TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchmark]")
 {
     const QString root = qEnvironmentVariable("LUDUS_RASTER_BENCHMARK_PROJECT");
@@ -164,7 +291,10 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
     namespace format = ludus::content::scene_format;
     const bool shouldCompareSkin = qEnvironmentVariableIsSet("LUDUS_RASTER_BENCHMARK_SKIN_CONTROL");
     const bool shouldCompareHair = qEnvironmentVariableIsSet("LUDUS_RASTER_BENCHMARK_HAIR_CONTROL");
-    REQUIRE((shouldCompareSkin == false || shouldCompareHair == false));
+    const bool shouldCompareEye = qEnvironmentVariableIsSet("LUDUS_RASTER_BENCHMARK_EYE_CONTROL");
+    REQUIRE((static_cast<uint32>(shouldCompareSkin) + static_cast<uint32>(shouldCompareHair) +
+                 static_cast<uint32>(shouldCompareEye) <=
+             1));
     // Optional JSON file holding an editor navigation state (RenderPreview::RestoreNavigation) instead of the
     // default framing of the whole World, for example an orbit pivot, yaw, pitch and zoom inside the scene.
     const QString navigationPath = qEnvironmentVariable("LUDUS_RASTER_BENCHMARK_NAVIGATION");
@@ -191,7 +321,7 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
     }
     renderer::ViewDescription view;
     REQUIRE(viewport.DescribeConventionalView(BENCHMARK_WIDTH, BENCHMARK_HEIGHT, view, error) == true);
-    if (shouldCompareHair == true)
+    if (shouldCompareHair == true || shouldCompareEye == true)
     {
         view.WorldGrid.IsVisible = false;
     }
@@ -218,7 +348,12 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
         const renderer::RenderGraphPrograms programs =
             package.GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
         INFO("Supply a cooked lit raster runtime package.");
-        REQUIRE((programs.HasClusteredForward == true || shouldCompareHair == true));
+        REQUIRE((programs.HasClusteredForward == true || shouldCompareHair == true ||
+                 (shouldCompareEye == true && programs.HasClusteredDeferred == true)));
+        if (shouldCompareEye == true)
+        {
+            REQUIRE(programs.HasClusteredDeferred == true);
+        }
         if (shouldCompareHair == true)
         {
             REQUIRE(programs.HasClusteredDeferred == false);
@@ -362,11 +497,12 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
         const renderer::RenderGraphAllocationReport allocations = graph.GetAllocationReport();
         // The control changes only the scattering model. Geometry, texture, mask, camera and lights are shared.
         QJsonObject materialControl;
-        if (shouldCompareSkin == true || shouldCompareHair == true)
+        if (shouldCompareSkin == true || shouldCompareHair == true || shouldCompareEye == true)
         {
             QVector<renderer::SceneShaderMaterial> controlMaterials = extraction.Materials;
-            const format::MaterialModel model =
-                shouldCompareHair == true ? format::MaterialModel::HairCard : format::MaterialModel::Skin;
+            const format::MaterialModel model = shouldCompareHair == true  ? format::MaterialModel::HairCard
+                                                : shouldCompareEye == true ? format::MaterialModel::Eye
+                                                                           : format::MaterialModel::Skin;
             qsizetype materialCount = 0;
             qsizetype hairMaterial = -1;
             for (qsizetype materialIndex = 0; materialIndex < controlMaterials.size(); ++materialIndex)
@@ -379,6 +515,7 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
                     hairMaterial = materialIndex;
                 }
             }
+            REQUIRE(materialCount > 0);
             renderer::SceneShaderInputs controlInputs = extraction.ShaderInputs;
             controlInputs.Materials = {controlMaterials.constData(), static_cast<usize>(controlMaterials.size())};
             uint64 revision = extraction.Revision;
@@ -406,12 +543,25 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
             };
             QJsonArray controlBlocks;
             QJsonArray authoredBlocks;
+            uint64 controlDeferredPeakBytes = 0;
+            uint64 authoredDeferredPeakBytes = 0;
+            const auto getDeferredBytes = [&graph]() {
+                const renderer::RenderGraphAllocationReport allocation = graph.GetAllocationReport();
+                return allocation.DeferredAttachmentBytes + allocation.DeferredSkinAttachmentBytes +
+                       allocation.DeferredSkyVisibilityAttachmentBytes;
+            };
             for (uint32 block = 0; block < MATERIAL_CONTROL_BLOCKS; ++block)
             {
                 prepare(controlInputs);
                 controlBlocks.append(measureBlock());
+                const uint64 controlBytes = getDeferredBytes();
+                controlDeferredPeakBytes =
+                    controlBytes > controlDeferredPeakBytes ? controlBytes : controlDeferredPeakBytes;
                 prepare(extraction.ShaderInputs);
                 authoredBlocks.append(measureBlock());
+                const uint64 authoredBytes = getDeferredBytes();
+                authoredDeferredPeakBytes =
+                    authoredBytes > authoredDeferredPeakBytes ? authoredBytes : authoredDeferredPeakBytes;
             }
             if (imagePath.isEmpty() == false)
             {
@@ -422,8 +572,12 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
                 REQUIRE(readImage().save(controlPath, "PNG") == true);
             }
             materialControl = {
-                {shouldCompareHair == true ? QStringLiteral("hair_materials") : QStringLiteral("skin_materials"),
+                {shouldCompareHair == true  ? QStringLiteral("hair_materials")
+                 : shouldCompareEye == true ? QStringLiteral("eye_materials")
+                                            : QStringLiteral("skin_materials"),
                  materialCount},
+                {QStringLiteral("control_peak_deferred_bytes"), static_cast<qint64>(controlDeferredPeakBytes)},
+                {QStringLiteral("authored_peak_deferred_bytes"), static_cast<qint64>(authoredDeferredPeakBytes)},
                 {QStringLiteral("control_gpu_frame_ms"), controlBlocks},
                 {QStringLiteral("authored_gpu_frame_ms"), authoredBlocks}};
             if (shouldCompareHair == true)
@@ -476,7 +630,8 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
             {QStringLiteral("pass_names"), passNames},
             {QStringLiteral("pass_ms"), passFrames},
             {QStringLiteral("skin_control"), shouldCompareSkin == true ? materialControl : QJsonObject{}},
-            {QStringLiteral("hair_control"), shouldCompareHair == true ? materialControl : QJsonObject{}}};
+            {QStringLiteral("hair_control"), shouldCompareHair == true ? materialControl : QJsonObject{}},
+            {QStringLiteral("eye_control"), shouldCompareEye == true ? materialControl : QJsonObject{}}};
     }
     static_cast<void>(rhi::DestroyDevice(device));
     rhi::Shutdown();

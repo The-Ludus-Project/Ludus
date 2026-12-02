@@ -807,6 +807,11 @@ bool PreviewGpuGeneration::shouldBakeLighting() const noexcept
 #endif
 }
 
+QByteArray PreviewGpuGeneration::GetPublishedBakeKey() const
+{
+    return mHasPublishedBake == true && mSurfaceBake.isNull() == false ? mSurfaceBake->LightingKey : QByteArray{};
+}
+
 QString PreviewGpuGeneration::DescribeBake() const
 {
     if (mBakeFailure.isEmpty() == false)

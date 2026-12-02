@@ -1096,3 +1096,67 @@ Fast-system bias comparisons, occlusion, distance sweeps, edits and CPU/GPU
 statistical image parity remain unqualified. Report the portable adaptation's
 limitations and all training costs rather than calling its measurements a
 reproduction of PureLight's published performance.
+
+## Measure raster eyes against PBR
+
+The [Open Eye Bust](../architecture/scene-source-format.md#character-bust) eye
+comparison uses the same geometry, textures, lighting and camera for both
+variants. The control uses the imported metallic/roughness material on both
+eyes. GPU timing alternates the variants in one process. The memory report
+compares peak live logical deferred attachment bytes observed after the warmed
+frames. It excludes native allocation padding, textures shared between variants
+and one-time scene publication. The eye adds no transient attachment or pass.
+
+Use a preview-enabled native `ludus_editor_tests` build:
+
+```bash
+build=out/build/linux-clang-development
+mkdir -p out/eye-bust
+export QT_QPA_PLATFORM=offscreen
+LUDUS_EYE_BUST_PROJECTS="$PWD/out/eye-bust" \
+    "$build/apps/editor/ludus_editor_tests" '[eye][world]~[render-graph]'
+cat > out/eye-bust/navigation.json <<'JSON'
+{"x": 0, "y": 0.22, "z": 0.04, "radius": 0.16, "yaw": 25, "pitch": 0, "zoom": 2.2}
+JSON
+LUDUS_RASTER_BENCHMARK_PROJECT="$(ls -dt out/eye-bust/eye-bust-* | head -1)" \
+LUDUS_RASTER_BENCHMARK_WORLD=../authoring/starter.world.json \
+LUDUS_RASTER_BENCHMARK_NAVIGATION=out/eye-bust/navigation.json \
+LUDUS_RASTER_BENCHMARK_EYE_CONTROL=1 \
+LUDUS_RASTER_BENCHMARK_OUTPUT=out/eye-bust/timing.json \
+LUDUS_RASTER_BENCHMARK_IMAGE=out/eye-bust/eye.png \
+    "$build/apps/editor/ludus_editor_tests" '[.raster-mesh-light-benchmark]'
+```
+
+The report records the device, resolution and render profile, the paired
+`eye_control` timing blocks, and both variants' peak deferred attachment bytes.
+The image files show the typed and PBR versions at the same view angle.
+
+A material-pass measurement on Intel UHD Graphics 620 (Mesa 26.0.8, Vulkan
+through WebGPU) used the clustered deferred G-buffer fragment at 640×384 with
+one fixture eyeball, 40 alternating draws and five warm-up pairs. The median
+GPU scope took about 0.013 ms for PBR and 0.018 ms for Eye. Both had 6,881,280
+logical attachment bytes (three RGBA16F targets and one 32-bit depth target).
+The timings cover the G-buffer pass in isolation. At the same 30° view angle
+the index-one iris occupied the same pupil columns as PBR, while the default
+cornea shifted the pupil towards the left of the image. The separate GPU
+projection check measured a maximum UV error of `9.54e-9` across its 14 rays.
+
+The native Editor benchmark on the same Intel UHD Graphics 620 used the Vulkan
+clustered deferred World at 1600×1080 with one bust and both authored eyes.
+Across 160 timed frames per variant, the median GPU frame was 74.58 ms for PBR
+and 74.04 ms for Eye. The median of the eight paired block differences (Eye
+minus PBR) was −0.73 ms, with a range from −1.22 to +6.03 ms. Both variants
+peaked at 62,208,000 logical deferred attachment bytes.
+
+To isolate the lid shadow, compare two captures with the same camera, materials
+and illumination, temporarily disabling only the directional key's raster shadow
+map. The shadow follows the upper lid across the iris and sclera. In the two
+eye regions, 174 iris-coloured and 179 sclera-coloured pixels brightened by more
+than six summed 8-bit RGB codes when the key's shadow map was disabled.
+
+For a boundary check at the same camera, enable the skin slot at the default
+RGB scattering distances. On the two iris regions, enabling skin changed the
+1,105 sampled iris-coloured pixels by at most one 8-bit RGB code. With skin
+enabled, switching the eyes to PBR left all 23,345 sampled skin-coloured
+pixels around the lids unchanged. These display checks allow for rounding
+in the separate diffuse and specular targets.

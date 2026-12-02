@@ -10,6 +10,7 @@
 
 #include "internal/code_document.h"
 #include "internal/document_history.h"
+#include "internal/render_graph_light_transport.h"
 #include "internal/render_graph_scene_query_budgets.h"
 #include "internal/render_graph_shader_language.h"
 #include "internal/render_graph_source.h"
@@ -380,6 +381,15 @@ public:
     /// step; failure preserves the draft and history. GUI thread only; Save publishes.
     [[nodiscard]] RenderGraphDocumentStatus
     DuplicateConfiguration(const QString& file, const QString& configuration, const QString& name, QString& outError);
+    /// Rename a configuration of file to name as one undoable draft edit. The same edit updates
+    /// file's `default` and `light_transport` names and every Subgraph node in the package whose
+    /// asset is file and whose configuration is the old name, so callers and the World viewport's
+    /// render modes keep resolving. Unique ASCII identifiers apply as for DuplicateConfiguration.
+    /// An unchanged name succeeds without history. Failure preserves the draft and history, and
+    /// outError names the repair. Undo/Redo reselect the configuration under its old/new name.
+    /// GUI thread only; Save publishes.
+    [[nodiscard]] RenderGraphDocumentStatus
+    RenameConfiguration(const QString& file, const QString& configuration, const QString& name, QString& outError);
     /// Copy a whole graph file, with every configuration, as a new package-root `<name>.lurender.json`
     /// whose graph id is name. Subgraph references to the copied file itself are retargeted to the
     /// copy; references to other files are kept. Existing files are never replaced, and the copy
@@ -388,6 +398,14 @@ public:
     /// GUI thread only; Save publishes.
     [[nodiscard]] RenderGraphDocumentStatus
     DuplicateGraph(const QString& file, const QString& name, QString& outAsset, QString& outError);
+    /// Map file's World viewport render modes to two of its configurations, or clear the mapping
+    /// when both names are empty, as one undoable draft edit of the `light_transport` field.
+    /// Both names must be set together, differ and name configurations of file; otherwise the
+    /// draft and history are preserved and outError names the repair. An unchanged mapping
+    /// succeeds without history. Only the root graph's mapping drives the World viewport's
+    /// Render mode menu. GUI thread only; Save publishes.
+    [[nodiscard]] RenderGraphDocumentStatus
+    SetLightTransport(const QString& file, const RenderGraphLightTransport& transport, QString& outError);
     /// Copy authored nodes, their internal edges and displayed layout into a bounded payload.
     /// External connections and configuration interfaces are excluded. outPayload survives failure;
     /// outError describes a failure. GUI thread only.

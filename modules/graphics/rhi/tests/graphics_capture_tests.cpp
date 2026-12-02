@@ -1067,3 +1067,67 @@ TEST_CASE("G3 RenderDoc rejects stale files and abandons a failed native stop", 
     CHECK(gRenderDoc.Discards == (gRenderDoc.CanEnd == false ? 1U : 0U));
 }
 #endif
+
+TEST_CASE("G4 an external-frame capture covers the frame its caller brackets", "[rhi][graphics-capture]")
+{
+    CaptureSession session;
+    session.Adapter.Mode = Finalization::Polled;
+    // Every external frame is counted, whether or not a capture waits for it.
+    REQUIRE(BeginExternalCaptureFrame(session.Device) == GraphicsCaptureError::None);
+    GraphicsCaptureIdentity refused;
+    CHECK(RequestExternalFrameCapture(session.Device, session.MakeRequest(), refused) ==
+          GraphicsCaptureError::InvalidState);
+    CHECK(BeginExternalCaptureFrame(session.Device) == GraphicsCaptureError::InvalidState);
+    REQUIRE(EndExternalCaptureFrame(session.Device, true) == GraphicsCaptureError::None);
+    CHECK(EndExternalCaptureFrame(session.Device, true) == GraphicsCaptureError::InvalidState);
+    CHECK(BeginExternalCaptureFrame(DeviceHandle{}) == GraphicsCaptureError::InvalidTarget);
+
+    GraphicsCaptureIdentity identity;
+    REQUIRE(RequestExternalFrameCapture(session.Device, session.MakeRequest(), identity) == GraphicsCaptureError::None);
+    // Device frames neither start nor skip an external-frame request.
+    session.RenderFrame();
+    CHECK(session.Adapter.Begins == 0);
+    GraphicsCaptureReport report = GetReport(identity);
+    CHECK(report.State == GraphicsCaptureState::Armed);
+    CHECK(report.SkippedFrames == 0);
+    CHECK(report.RequestedFrame == 1);
+
+    // The external frame may not begin inside a device frame.
+    REQUIRE(BeginFrame(session.Device, session.Surface) == DeviceStatus::Ready);
+    CHECK(BeginExternalCaptureFrame(session.Device) == GraphicsCaptureError::InvalidState);
+    REQUIRE(EndFrame(session.Device) == DeviceStatus::Ready);
+
+    REQUIRE(BeginExternalCaptureFrame(session.Device) == GraphicsCaptureError::None);
+    CHECK(session.Adapter.Begins == 1);
+    CHECK(session.Adapter.Started == identity);
+    report = GetReport(identity);
+    CHECK(report.State == GraphicsCaptureState::Capturing);
+    CHECK(report.CapturedFrame == 2);
+    // A device frame inside the bracket belongs to the capture and does not end it.
+    session.RenderFrame();
+    CHECK(session.Adapter.Ends == 0);
+    CHECK(GetReport(identity).State == GraphicsCaptureState::Capturing);
+    REQUIRE(EndExternalCaptureFrame(session.Device, true) == GraphicsCaptureError::None);
+    CHECK(session.Adapter.Ends == 1);
+    report = GetReport(identity);
+    CHECK(report.State == GraphicsCaptureState::Complete);
+    CHECK(report.CapturedFrame == 2);
+    CHECK(report.HostedSequence == 0);
+    String manifest;
+    REQUIRE(ludus::test_support::ReadFile(session.GetPath(report.Manifest.GetData()), manifest) == true);
+    CHECK(manifest.GetView().find("\"captureScope\": \"external frame on the device\"") != std::string_view::npos);
+    CHECK(manifest.GetView().find("\"requestedFrame\": 1") != std::string_view::npos);
+
+    // An abandoned external frame fails its capture; a cancelled one ends after the bracket.
+    REQUIRE(RequestExternalFrameCapture(session.Device, session.MakeRequest(), identity) == GraphicsCaptureError::None);
+    REQUIRE(BeginExternalCaptureFrame(session.Device) == GraphicsCaptureError::None);
+    REQUIRE(EndExternalCaptureFrame(session.Device, false) == GraphicsCaptureError::None);
+    report = GetReport(identity);
+    CHECK(report.State == GraphicsCaptureState::Failed);
+    CHECK(report.Error == GraphicsCaptureError::FrameFailed);
+    REQUIRE(RequestExternalFrameCapture(session.Device, session.MakeRequest(), identity) == GraphicsCaptureError::None);
+    REQUIRE(BeginExternalCaptureFrame(session.Device) == GraphicsCaptureError::None);
+    REQUIRE(CancelGraphicsCapture(identity) == GraphicsCaptureError::None);
+    REQUIRE(EndExternalCaptureFrame(session.Device, true) == GraphicsCaptureError::None);
+    CHECK(GetReport(identity).State == GraphicsCaptureState::Cancelled);
+}

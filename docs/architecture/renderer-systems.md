@@ -2173,6 +2173,50 @@ The [shared character bust](scene-source-format.md#character-bust) supplies the
 interactive World fixture and the
 [matched hair timing and overdraw comparison](../development/benchmark-scenes.md#measure-raster-hair-on-the-character-bust).
 
+#### Raster eye
+
+The authored raster material path uses the `Eye` model (LUSCN v16) on a
+spherical cornea and a recessed iris plane. The opaque eye mesh has a circular
+front projection, with optical forward along local +Z, positive X to the
+texture's right and positive Y towards the top. Use UV0, centred at (0.5, 0.5),
+with its unit square spanning the globe diameter, and use uniform scale. The
+equator maps to the inscribed circle. The shared colour map carries iris inside
+radius 0.52 and sclera outside it. An optional alpha mask marks the lid line
+where wetness should increase the reflection's sharpness. Alpha one keeps the
+ordinary sclera roughness and alpha zero gives the full lid-line effect.
+
+At each pixel the shader reconstructs the spherical normal from the projected
+UV and transforms the camera ray to the globe basis. It applies Snell's law
+from air into the cornea, intersects the transmitted and unrefracted rays with
+the iris plane, and adds their difference to the authored projection. With a
+cornea index of one those intercepts coincide. The intersection is smoothly
+suppressed when either ray is nearly parallel to the iris plane. A smoothstep
+between the authored iris and outer limbus radii blends the two colour samples.
+Wetness reduces the sclera's roughness and pulls the lid line towards the sharp
+corneal roughness. The lit shader samples the material's usual tangent-space
+normal map for reflection.
+
+The clustered deferred path stores the composited material in its existing
+G-buffer. Eye pixels keep zero metallic and no skin profile, so the separable
+skin pass cannot sample across their boundary. An authored directional light
+casts the lid shadow through the default graph's existing shadow map. The
+colour texture carries iris and sclera pigmentation and the lid-line mask.
+Shadow strength comes from the lighting and geometry.
+
+This uses one spherical interface and an opaque planar iris, ordinary dielectric
+Fresnel, and the viewport's existing shadow resolution. It omits light-ray
+refraction, caustics, internal volume transport, dispersion and a separate tear
+meniscus. Ray and reference captures use ordinary dielectric metallic/roughness
+lobes. Thanks to Jorge Jimenez for the spherical intersection and projected UV
+approach in *Digital Ira and Beyond: Creating Photoreal Real-Time Digital
+Characters*, SIGGRAPH 2014 Courses, §8. [Course notes](https://vgl.ict.usc.edu/Publications/2014/Digital%20Ira%20and%20Beyond%20Creating%20Photoreal%20Real-Time%20Digital%20Characters.pdf)
+
+The GPU projection regression checks the apex at 0°, ±25°, ±45° and ±60°.
+It compares the shader's final iris U against
+`0.5 + depth × (tan(θ) − tan(asin(sin(θ) / index))) / 2` within `0.00002`
+of the UV domain. Unit index must return the authored UV exactly.
+See [Measure raster eyes against PBR](../development/benchmark-scenes.md#measure-raster-eyes-against-pbr).
+
 #### Raster skin diffusion
 
 A `Skin` material (`content::scene_format::MaterialModel::Skin`, LUSCN v14)
@@ -5547,6 +5591,20 @@ authored emitters and their existing diffuse/LTC evaluation.
 Renderer ray scene/scratch/preview byte rejections report the exceeded ceiling,
 required bytes and available bytes in `RenderGraphReport::SceneDiagnostics`.
 Native/RHI and raster cache failures can report only their status.
+
+A graph remembers the scene inputs it refused for a fixed ceiling: a
+`CapacityExceeded` ray pass whose diagnosis is `CpuScene`, `CpuScratch`,
+`DeviceStorageRange` or no byte ceiling. It keeps them per ray launch extent,
+for up to four extents. `RenderGraph::Update` refuses the same content
+(`contentRevision`, or the scene revisions), coverage policy and ray Atmosphere
+at a remembered extent again at once, with the same report, instead of building
+the ray scene and BVH again. Building that scene for a large World takes seconds
+on the caller's thread. The editor offers its World again for every camera
+revision, and a candidate generation waiting for a scene asks for it on every
+tick, so a refused World was rebuilt again and again and stalled the editor for
+the whole session (issue 2735). Other content replaces the remembered inputs.
+Refusals that depend on what else is alive, such as `RhiResources`,
+`GpuPreview` or an allocation failure, are prepared again when offered.
 
 The `[scene-capacity]` regression in `render_graph_ray_tests.cpp` prepares a
 generated 102,400-triangle scene ([importable as a test scene](scene-source-format.md#engine-test-scenes))

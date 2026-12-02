@@ -277,7 +277,7 @@ its own time model:
 
 A user's game cannot reuse the reviewed driver without copying sample code.
 The second accumulator in
-[walking_controller.cpp](../../apps/first_person_player/walking_controller.cpp)
+[walking_controller.cpp](../../modules/gameplay/traversal/src/walking_controller.cpp)
 already differs in representation, rate, clamp and catch-up policy.
 
 **Recommendation.** Move the game-independent pieces, `TickPolicy`,

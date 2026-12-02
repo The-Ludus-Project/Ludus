@@ -828,7 +828,7 @@ jobs:
             --validator "$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val" \
             --spirv-cross "$PWD/out/shader-tools/spirv-cross/bin/spirv-cross" \
             --conan "$PWD/out/conan/linux-clang-development"
-      - name: Validate Vulkan Wayland surface loss under Weston
+      - name: Validate Vulkan Wayland surface loss and smoke shutdown under Weston
         run: |
           set -euo pipefail
           export XDG_RUNTIME_DIR="$(mktemp -d "$RUNNER_TEMP/ludus-wayland.XXXXXX")"
@@ -851,7 +851,11 @@ jobs:
             out/build/linux-clang-development/modules/graphics/rhi/ludus_graphics_rhi_tests '[wayland][surface]' \
             2>&1 | tee out/rhi-wayland-validation.log
           grep -Fq 'All tests passed' out/rhi-wayland-validation.log
-          if grep -E 'Validation Error|VUID-' out/rhi-wayland-validation.log; then
+          (cd out && VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation timeout 60s \
+            build/linux-clang-development/apps/smoke/ludus_smoke --qualify-lifecycle) \
+            2>&1 | tee out/smoke-native-lifecycle.log
+          python3 apps/smoke/tests/check_lifecycle_trace.py out/smoke-native-lifecycle.log --backend vulkan
+          if grep -E 'Validation Error|VUID-' out/rhi-wayland-validation.log out/smoke-native-lifecycle.log; then
             echo '::error::Vulkan validation reported an error during Wayland surface retirement.'
             exit 1
           fi

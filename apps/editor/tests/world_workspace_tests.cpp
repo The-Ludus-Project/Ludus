@@ -1536,6 +1536,63 @@ TEST_CASE("Renderer preview follows the viewport the World shows", "[editor][wor
     world->StopPreview();
 }
 
+TEST_CASE("A viewport resume asked while the imported scene is busy runs once the scene is idle",
+          "[editor][world][play]")
+{
+    // A game in its own window pauses the World viewport, and its end resumes it. When the imported scene was busy
+    // at that moment (here, verifying its assets for a save), the resume used to be dropped and the viewport stayed
+    // paused (issue 2735).
+    QTemporaryDir directory;
+    static_cast<void>(Fixture(directory));
+    ToolingPaths tools;
+    tools.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    QString prepareError;
+    const QString external = QDir(directory.path()).filePath(QStringLiteral("external"));
+    REQUIRE(ludus::editor::tests::CreateFixtureSource(external));
+    REQUIRE(ludus::editor::tests::PrepareImportedLevel(directory.path(),
+                                                       QStringLiteral("scenes/room.lulevel"),
+                                                       external,
+                                                       prepareError));
+    INFO(prepareError.toStdString());
+    const QString levelPath =
+        QDir(QFileInfo(directory.path()).canonicalFilePath()).filePath(QStringLiteral("scenes/room.lulevel"));
+    WorldWorkspace workspace(tools, nullptr);
+    workspace.SetProject(directory.path(), 1);
+    REQUIRE(workspace.Open(levelPath));
+    LevelWorkspace* sceneOrNull = workspace.findChild<LevelWorkspace*>();
+    REQUIRE(sceneOrNull != nullptr);
+    constexpr ludus::foundation::int32 OPERATION_TIMEOUT_MILLISECONDS = 15000;
+    REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.CanSave(); }, OPERATION_TIMEOUT_MILLISECONDS));
+    REQUIRE(workspace.Document().SceneLevel().isEmpty() == false);
+
+    // The game starts in its own window: the viewport pauses.
+    workspace.StopPreview();
+    CHECK(workspace.IsPreviewRunningOrStarting() == false);
+    // While it plays, the author saves: the scene verifies its assets.
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(sceneOrNull->Busy() == true);
+    QSignalSpy starting(&workspace, &WorldWorkspace::PreviewStarting);
+    // The game ends during the verification. The resume waits, and a Play started now would resume it afterwards.
+    workspace.ResumePreview();
+    CHECK(starting.isEmpty() == true);
+    CHECK(workspace.IsPreviewRunningOrStarting() == true);
+    REQUIRE(QTest::qWaitFor([&starting]() { return starting.isEmpty() == false; }, OPERATION_TIMEOUT_MILLISECONDS));
+    CHECK(sceneOrNull->Busy() == false);
+
+    // Stopping withdraws a waiting resume.
+    REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.CanSave(); }, OPERATION_TIMEOUT_MILLISECONDS));
+    workspace.StopPreview();
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(sceneOrNull->Busy() == true);
+    workspace.ResumePreview();
+    workspace.StopPreview();
+    CHECK(workspace.IsPreviewRunningOrStarting() == false);
+    const qsizetype resumes = starting.size();
+    REQUIRE(QTest::qWaitFor([sceneOrNull]() { return sceneOrNull->Busy() == false; }, OPERATION_TIMEOUT_MILLISECONDS));
+    QCoreApplication::processEvents();
+    CHECK(starting.size() == resumes);
+    workspace.StopPreview();
+}
 TEST_CASE("World Apply clicked while the draft preview assembles applies after that preview",
           "[editor][world][unified]")
 {
@@ -2043,10 +2100,19 @@ TEST_CASE("The World viewport is labelled while the game plays in its own window
     view.StopPreview();
     QLabel* status = view.findChild<QLabel*>(QStringLiteral("worldPreviewStatus"));
     REQUIRE(status != nullptr);
+    RenderPanel* renderOrNull = view.findChild<RenderPanel*>();
+    LevelWorkspace* sceneOrNull = view.findChild<LevelWorkspace*>();
+    REQUIRE(renderOrNull != nullptr);
+    REQUIRE(sceneOrNull != nullptr);
     view.SetPlayingElsewhere(true);
     CHECK(status->text().startsWith(QStringLiteral("Playing in a separate window.")));
+    // Neither preview prepares a new graph scene while the game plays: a large World's takes seconds of GUI time.
+    CHECK(renderOrNull->Preview().IsPausedForPlay() == true);
+    CHECK(sceneOrNull->GetRenderPreview().IsPausedForPlay() == true);
     view.SetPlayingElsewhere(false);
     CHECK(status->text() == QStringLiteral("Viewport paused. World data is preserved."));
+    CHECK(renderOrNull->Preview().IsPausedForPlay() == false);
+    CHECK(sceneOrNull->GetRenderPreview().IsPausedForPlay() == false);
 }
 TEST_CASE("Viewport status messages reach the status bar without resizing the World viewport", "[editor][world][play]")
 {
@@ -8928,6 +8994,163 @@ TEST_CASE("The World entity list sizes to its rows and leaves leftover height to
         ->setCurrentItem(entitiesOrNull->topLevelItem(0), 0, QItemSelectionModel::ClearAndSelect);
     QApplication::processEvents();
     CHECK(sectionsOrNull->sizes() == afterDrag);
+}
+
+TEST_CASE("World eye assignments and optical edits survive save, reopen and reimport", "[editor][world][eye]")
+{
+    namespace format = ludus::content::scene_format;
+    const QString benchmarkRoot = qEnvironmentVariable("LUDUS_EYE_BUST_PROJECTS");
+    if (benchmarkRoot.isEmpty() == false)
+    {
+        REQUIRE(QDir().mkpath(benchmarkRoot) == true);
+    }
+    QTemporaryDir directory(benchmarkRoot.isEmpty() == true
+                                ? QDir::temp().filePath(QStringLiteral("eye-bust-XXXXXX"))
+                                : QDir(benchmarkRoot).filePath(QStringLiteral("eye-bust-XXXXXX")));
+    WorldWorkspace workspace;
+    const QString path = Fixture(directory);
+    QJsonObject world = QJsonDocument::fromJson(Read(path)).object();
+    world.insert(QStringLiteral("entities"), QJsonArray());
+    Write(path, QJsonDocument(world).toJson());
+    workspace.SetProject(directory.path(), 1);
+    REQUIRE(workspace.Open(path) == true);
+    WaitForValidatedScene(workspace);
+    const QString fixtureName = QStringLiteral("open-eye-bust");
+    const QDir fixture(QDir(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT))
+                           .filePath(QStringLiteral("tests/scenes/characters/") + fixtureName));
+    const QDir copy(directory.filePath(fixtureName));
+    REQUIRE(QDir().mkpath(copy.path()) == true);
+    for (const QString& file : fixture.entryList(QDir::Files))
+    {
+        REQUIRE(QFile::copy(fixture.filePath(file), copy.filePath(file)) == true);
+    }
+    const QString source = copy.filePath(QStringLiteral("open-eye-bust.gltf"));
+    REQUIRE(workspace.ImportScene(source) == true);
+    WaitForValidatedScene(workspace);
+    QStringList slots;
+    for (const PreviewObject& object : GetLevel(workspace).PreviewScene().Objects)
+    {
+        const ludus::resources::SceneMaterial* materialOrNull =
+            GetSceneObjectMaterialOrNull(GetLevel(workspace).PreviewScene(), object.Id);
+        if (materialOrNull != nullptr && materialOrNull->Name.View().starts_with("Eye "))
+        {
+            slots.append(object.Id);
+        }
+    }
+    REQUIRE(slots.size() == 2);
+    const QString eye = slots.first();
+    const auto getScattering = [](const WorldWorkspace& view, const QString& id) {
+        const ludus::resources::SceneMaterial* materialOrNull =
+            GetSceneObjectMaterialOrNull(GetLevel(view).PreviewScene(), id);
+        REQUIRE(materialOrNull != nullptr);
+        CHECK(materialOrNull->Texture != format::NO_TEXTURE);
+        CHECK(materialOrNull->SurfaceTexture != format::NO_TEXTURE);
+        return materialOrNull->Scattering;
+    };
+    CHECK(getScattering(workspace, eye).Model == format::MaterialModel::MetallicRoughness);
+    REQUIRE(workspace.SelectEntity(eye) == true);
+    QPushButton* assignOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldAssignEye"));
+    REQUIRE(assignOrNull != nullptr);
+    assignOrNull->click();
+    WaitForValidatedScene(workspace);
+    const format::EyeParameters defaults;
+    CHECK(getScattering(workspace, eye).Model == format::MaterialModel::Eye);
+    CHECK(format::GetEyeParameters(getScattering(workspace, eye)) == defaults);
+    CHECK(getScattering(workspace, slots.last()).Model == format::MaterialModel::MetallicRoughness);
+    workspace.Undo();
+    WaitForValidatedScene(workspace);
+    CHECK(getScattering(workspace, eye).Model == format::MaterialModel::MetallicRoughness);
+    workspace.Redo();
+    WaitForValidatedScene(workspace);
+    CHECK(getScattering(workspace, eye).Model == format::MaterialModel::Eye);
+
+    const QString corneaField = QStringLiteral("scene/eye/cornea_index");
+    const QString irisField = QStringLiteral("scene/eye/iris_radius");
+    const QString limbusField = QStringLiteral("scene/eye/limbus_radius");
+    const QString depthField = QStringLiteral("scene/eye/iris_depth");
+    const QString wetnessField = QStringLiteral("scene/eye/wetness");
+    Type(Field(workspace, corneaField), QStringLiteral("1.5"));
+    Type(Field(workspace, irisField), QStringLiteral("0.46"));
+    Type(Field(workspace, limbusField), QStringLiteral("0.95"));
+    Type(Field(workspace, depthField), QStringLiteral("0.3"));
+    Type(Field(workspace, wetnessField), QStringLiteral("0.8"));
+    REQUIRE(workspace.Apply() == true);
+    WaitForValidatedScene(workspace);
+    const format::EyeParameters edited{1.5F, 0.46F, 0.95F, 0.3F, 0.8F};
+    CHECK(format::GetEyeParameters(getScattering(workspace, eye)) == edited);
+    workspace.Undo();
+    WaitForValidatedScene(workspace);
+    CHECK(format::GetEyeParameters(getScattering(workspace, eye)) == defaults);
+    workspace.Redo();
+    WaitForValidatedScene(workspace);
+    CHECK(format::GetEyeParameters(getScattering(workspace, eye)) == edited);
+
+    REQUIRE(workspace.Save() == true);
+    WaitForValidatedScene(workspace);
+    workspace.StopPreview();
+    WorldWorkspace reopened;
+    reopened.SetProject(directory.path(), 2);
+    REQUIRE(reopened.Open(path) == true);
+    WaitForValidatedScene(reopened);
+    CHECK(format::GetEyeParameters(getScattering(reopened, eye)) == edited);
+    if (benchmarkRoot.isEmpty() == true)
+    {
+        const QJsonObject originalSlot = reopened.Document().Entity(eye).value(QStringLiteral("scene")).toObject();
+        const QString originalMaterial = originalSlot.value(QStringLiteral("material")).toString();
+        QJsonObject revised = QJsonDocument::fromJson(Read(source)).object();
+        QJsonArray materials = revised.value(QStringLiteral("materials")).toArray();
+        for (qsizetype index = 0; index < materials.size(); ++index)
+        {
+            QJsonObject material = materials.at(index).toObject();
+            if (material.value(QStringLiteral("name")).toString().startsWith(QStringLiteral("Eye ")) == false)
+            {
+                continue;
+            }
+            QJsonObject surface = material.value(QStringLiteral("pbrMetallicRoughness")).toObject();
+            surface.insert(QStringLiteral("roughnessFactor"), 0.42);
+            material.insert(QStringLiteral("pbrMetallicRoughness"), surface);
+            materials[index] = material;
+        }
+        revised.insert(QStringLiteral("materials"), materials);
+        Write(source, QJsonDocument(revised).toJson());
+        REQUIRE(reopened.ImportScene(source) == true);
+        WaitForValidatedScene(reopened);
+        CHECK(format::GetEyeParameters(getScattering(reopened, eye)) == edited);
+        CHECK(getScattering(reopened, slots.last()).Model == format::MaterialModel::MetallicRoughness);
+        CHECK(reopened.Document().Entity(eye).value(QStringLiteral("scene")).toObject() == originalSlot);
+
+        const RenderScene& scene = GetLevel(reopened).PreviewScene();
+        const ludus::resources::SceneMaterial* refreshedOrNull = GetSceneObjectMaterialOrNull(scene, eye);
+        REQUIRE(refreshedOrNull != nullptr);
+        CHECK(refreshedOrNull->Roughness == 0.42F);
+        // Reimport publishes to the same resource ID and adds new, unedited placements.
+        qsizetype matchingSlots = 0;
+        for (const PreviewObject& object : scene.Objects)
+        {
+            const QJsonObject placement =
+                reopened.Document().Entity(object.Id).value(QStringLiteral("scene")).toObject();
+            if (placement.value(QStringLiteral("material")).toString() == originalMaterial)
+            {
+                ++matchingSlots;
+                CHECK(placement.contains(QStringLiteral("eye")) == (object.Id == eye));
+            }
+        }
+        CHECK(matchingSlots == 2);
+    }
+    else
+    {
+        // Keep one placement of the bust and author its other eye for timing.
+        REQUIRE(reopened.SelectEntity(slots.last()) == true);
+        QPushButton* assignOtherOrNull = reopened.findChild<QPushButton*>(QStringLiteral("worldAssignEye"));
+        REQUIRE(assignOtherOrNull != nullptr);
+        assignOtherOrNull->click();
+        WaitForValidatedScene(reopened);
+        REQUIRE(reopened.Save() == true);
+        WaitForValidatedScene(reopened);
+        directory.setAutoRemove(false);
+        WARN(QStringLiteral("Eye benchmark World: %1").arg(path).toStdString());
+    }
+    reopened.StopPreview();
 }
 
 TEST_CASE("World conflict identifies two independently valid parent edits that form a cycle together",
