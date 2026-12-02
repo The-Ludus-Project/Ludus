@@ -361,6 +361,69 @@ Status PrepareJsonLayer(Context& inoutContext,
     }
     return inoutContext.Prepare(expectedLayer, {assignmentsOrNull, count}, true, expectedRevision, outDiagnostic);
 }
+Status LoadStartupJson(Context& inoutContext,
+                       std::string_view input,
+                       std::string_view schemaIdentity,
+                       const AllocationDomain& domain,
+                       StartupDiagnostic& outDiagnostic) noexcept
+{
+    constexpr uint64 STARTUP_VERSION = 1;
+    constexpr usize STARTUP_JSON_DEPTH = 6;
+    constexpr usize FIRST_STARTUP_LAYER = static_cast<usize>(Layer::Engine);
+    constexpr usize LAST_STARTUP_LAYER = static_cast<usize>(Layer::Quality);
+
+    outDiagnostic = {};
+    parsing::JsonLimits limits;
+    limits.MaxInputBytes = MAX_BUNDLE_BYTES;
+    limits.MaxDepth = STARTUP_JSON_DEPTH;
+    parsing::JsonDocument document(domain);
+    parsing::ParseError parseError;
+    if (document.Read(input, parseError, limits) != parsing::ParseStatus::Ok)
+    {
+        outDiagnostic.Detail.ByteOffset = parseError.Offset;
+        return Status::InvalidBundle;
+    }
+
+    const parsing::JsonValue root = document.Root();
+    const parsing::JsonValue layers = root.Get("layers");
+    const parsing::JsonValue selection = root.Get("selection");
+    const bool hasExpectedFields =
+        selection.Valid() == true
+            ? root.Fields({"version", "layers", "selection"}) == true && selection.Object() == true
+            : root.Fields({"version", "layers"});
+    uint64 version = 0;
+    if (hasExpectedFields == false || root.Get("version").Integer(version) == false || version != STARTUP_VERSION ||
+        layers.Object() == false)
+    {
+        return Status::InvalidBundle;
+    }
+
+    usize layerCount = 0;
+    for (usize index = FIRST_STARTUP_LAYER; index <= LAST_STARTUP_LAYER; ++index)
+    {
+        const Layer layer = static_cast<Layer>(index);
+        const parsing::JsonValue value = layers.Get(LayerName(layer));
+        if (value.Valid() == false)
+        {
+            continue;
+        }
+        ++layerCount;
+        Diagnostic diagnostic;
+        Status status =
+            PrepareJsonLayer(inoutContext, value, layer, schemaIdentity, inoutContext.Revision(), domain, diagnostic);
+        if (status == Status::Ok)
+        {
+            status = inoutContext.Commit(inoutContext.Revision(), diagnostic);
+        }
+        if (status != Status::Ok)
+        {
+            outDiagnostic = { .HasLayer = true, .FailedLayer = layer, .Detail = diagnostic };
+            return status;
+        }
+    }
+    return layerCount == layers.MemberCount() ? Status::Ok : Status::InvalidSource;
+}
+
 Status WriteLayer(const Context& context,
                   Layer layer,
                   std::string_view schemaIdentity,

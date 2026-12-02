@@ -4,6 +4,17 @@
 
 #include <QComboBox>
 #include <QFile>
+#if defined(LUDUS_CONFIGURATION_TEST_HOST)
+#    include "internal/project_store.h"
+
+#    include <QFileInfo>
+#    include <QLabel>
+#    include <QLineEdit>
+#    include <QProcess>
+#    include <QProcessEnvironment>
+#    include <QPushButton>
+#    include <QTest>
+#endif
 #include <QTableWidget>
 #include <QTemporaryDir>
 
@@ -102,3 +113,187 @@ TEST_CASE("Configuration workspace selects engine schemas explicitly and from lo
     REQUIRE(loaded.SelectSchema("ludus.host.v1"));
     CHECK(loaded.findChild<QTableWidget*>(QStringLiteral("configurationSettings"))->rowCount() == 2);
 }
+
+#if defined(LUDUS_CONFIGURATION_TEST_HOST)
+namespace
+{
+constexpr int CONFIGURATION_WAIT_MILLISECONDS = 30'000;
+constexpr ludus::foundation::uint64 PROJECT_FRAME_LIMIT = 5;
+constexpr ludus::foundation::uint64 PREFERENCE_FRAME_LIMIT = 2;
+const QString TOOLING_ROOT = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+const QString PYTHON = QStringLiteral(LUDUS_TEST_PYTHON);
+
+QByteArray ReadBytes(const QString& path)
+{
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::ReadOnly));
+    return file.readAll();
+}
+
+void WriteBytes(const QString& path, const QByteArray& bytes)
+{
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly));
+    REQUIRE(file.write(bytes) == bytes.size());
+    REQUIRE(file.flush());
+}
+
+void RunConfigurationFixture(const QStringList& arguments)
+{
+    QStringList invocation{
+        QStringLiteral("-B"),
+        TOOLING_ROOT + QStringLiteral("/modules/runtime/game_host/tests/configuration_acceptance.py"),
+        QStringLiteral(LUDUS_CONFIGURATION_TEST_HOST),
+        QStringLiteral(LUDUS_CONFIGURATION_TEST_MODULE),
+    };
+    invocation.append(arguments);
+    QProcess process;
+#    if defined(Q_OS_MACOS)
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("LUDUS_DSYMUTIL"), QStringLiteral(LUDUS_CONFIGURATION_TEST_DSYMUTIL));
+    process.setProcessEnvironment(environment);
+#    endif
+    process.start(PYTHON, invocation);
+    REQUIRE(process.waitForFinished(CONFIGURATION_WAIT_MILLISECONDS));
+    INFO(process.readAllStandardError().toStdString());
+    REQUIRE(process.exitStatus() == QProcess::NormalExit);
+    REQUIRE(process.exitCode() == 0);
+}
+
+void CheckFramePreview(const ConfigurationWorkspace& workspace, ludus::foundation::uint64 frames, Layer source)
+{
+    const Context* preview = workspace.Preview();
+    REQUIRE(preview != nullptr);
+    Binding binding;
+    Explanation explanation;
+    REQUIRE(preview->Bind("host.max_frames", binding) == Status::Ok);
+    REQUIRE(preview->Explain(binding, explanation) == Status::Ok);
+    CHECK(explanation.Requested.Unsigned == frames);
+    CHECK(explanation.IsDefault == false);
+    CHECK(explanation.Winner == source);
+}
+} // namespace
+
+// Thanks to Karl Wiegers, SE Radio 518, 07:12–10:10 (https://se-radio.net/?p=6107),
+// for deriving requirements from an author task. This journey follows the task through a real launch.
+// Thanks to Oliver Hanappi, Waldemar Hummer and Schahram Dustdar, "Asserting Reliable Convergence for
+// Configuration Management Scripts", OOPSLA 2016, §§4–6 (https://doi.org/10.1145/2983990.2984000).
+// We compare sparse bytes and runtime behavior after a transient publication failure and after repeated Save.
+TEST_CASE("Project Configuration cooks, retries Save and launches the previewed sparse settings",
+          "[editor][configuration][project-configuration]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    const QString root = directory.path();
+    RunConfigurationFixture({QStringLiteral("--prepare-project"), root});
+    const QString descriptor = directory.filePath(QStringLiteral("ludus.project.json"));
+    const ProjectStore store;
+    const LoadOutcome opened = store.Load(descriptor);
+    REQUIRE(opened.Ok());
+    CHECK(opened.Parse.Descriptor.RunArgs.isEmpty());
+    const ProjectConfigurationPaths paths{root};
+
+    ConfigurationWorkspace workspace;
+    workspace.SetProject(descriptor, PYTHON, TOOLING_ROOT);
+    QLabel* projectStatus = workspace.findChild<QLabel*>(QStringLiteral("configurationProjectStatus"));
+    QLabel* editStatus = workspace.findChild<QLabel*>(QStringLiteral("configurationStatus"));
+    QPushButton* cook = workspace.findChild<QPushButton*>(QStringLiteral("configurationCook"));
+    QPushButton* apply = workspace.findChild<QPushButton*>(QStringLiteral("configurationApply"));
+    QPushButton* reset = workspace.findChild<QPushButton*>(QStringLiteral("configurationReset"));
+    QPushButton* save = workspace.findChild<QPushButton*>(QStringLiteral("configurationSave"));
+    QLineEdit* value = workspace.findChild<QLineEdit*>(QStringLiteral("configurationValue"));
+    QLineEdit* profile = workspace.findChild<QLineEdit*>(QStringLiteral("configurationProfile"));
+    QTableWidget* table = workspace.findChild<QTableWidget*>(QStringLiteral("configurationSettings"));
+    REQUIRE(projectStatus != nullptr);
+    REQUIRE(editStatus != nullptr);
+    REQUIRE(cook != nullptr);
+    REQUIRE(apply != nullptr);
+    REQUIRE(reset != nullptr);
+    REQUIRE(save != nullptr);
+    REQUIRE(value != nullptr);
+    REQUIRE(profile != nullptr);
+    REQUIRE(table != nullptr);
+
+    REQUIRE(QTest::qWaitFor([&]() { return cook->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
+    CHECK(projectStatus->text().contains(QStringLiteral("missing or stale")));
+    CHECK_FALSE(QFileInfo::exists(directory.filePath(QStringLiteral(".ludus"))));
+    CHECK(ReadBytes(descriptor) == opened.Bytes);
+
+    cook->click();
+    REQUIRE(QTest::qWaitFor([&]() { return cook->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
+    INFO(projectStatus->text().toStdString());
+    REQUIRE(QFileInfo::exists(paths.Startup()));
+    CheckFramePreview(workspace, PROJECT_FRAME_LIMIT, Layer::Project);
+    REQUIRE(workspace.Edit("host.headless", QStringLiteral("true")));
+    save->click();
+    const QByteArray previous = ReadBytes(paths.Preferences());
+    CHECK(previous.contains("host.headless"));
+
+    table->setCurrentCell(1, 0);
+    value->setText(QString::number(PREFERENCE_FRAME_LIMIT));
+    apply->click();
+    CheckFramePreview(workspace, PREFERENCE_FRAME_LIMIT, Layer::Preference);
+    CHECK(editStatus->text().contains(QStringLiteral("Save to use")));
+    workspace.FailNextPreferenceCommitForTest();
+    save->click();
+    CHECK(workspace.Dirty());
+    CHECK(editStatus->text().contains(QStringLiteral("retry Save")));
+    CHECK(ReadBytes(paths.Preferences()) == previous);
+    CheckFramePreview(workspace, PREFERENCE_FRAME_LIMIT, Layer::Preference);
+
+    save->click();
+    REQUIRE_FALSE(workspace.Dirty());
+    const QByteArray retried = ReadBytes(paths.Preferences());
+    CHECK(retried.contains("host.headless"));
+    CHECK(retried.contains("host.max_frames"));
+    save->click();
+    CHECK(ReadBytes(paths.Preferences()) == retried);
+    const QStringList launch{QStringLiteral("--launch-project"),
+                             root,
+                             QStringLiteral("--tooling-root"),
+                             TOOLING_ROOT,
+                             QStringLiteral("--frames")};
+    workspace.SetProject(descriptor, PYTHON, TOOLING_ROOT);
+    REQUIRE(QTest::qWaitFor([&]() { return cook->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
+    CheckFramePreview(workspace, PREFERENCE_FRAME_LIMIT, Layer::Preference);
+    RunConfigurationFixture(launch + QStringList{QString::number(PREFERENCE_FRAME_LIMIT)});
+
+    WriteBytes(paths.Preferences(), previous);
+    workspace.SetProject(descriptor, PYTHON, TOOLING_ROOT);
+    REQUIRE(QTest::qWaitFor([&]() { return cook->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
+    REQUIRE(workspace.Edit("host.max_frames", QString::number(PREFERENCE_FRAME_LIMIT)));
+    save->click();
+    CHECK(ReadBytes(paths.Preferences()) == retried);
+    CheckFramePreview(workspace, PREFERENCE_FRAME_LIMIT, Layer::Preference);
+    RunConfigurationFixture(launch + QStringList{QString::number(PREFERENCE_FRAME_LIMIT)});
+
+    workspace.SetProject({}, {}, {});
+    workspace.SetProject(descriptor, PYTHON, TOOLING_ROOT);
+    REQUIRE(QTest::qWaitFor([&]() { return cook->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
+    table->setCurrentCell(1, 0);
+    reset->click();
+    save->click();
+    const QByteArray inherited = ReadBytes(paths.Preferences());
+    CHECK_FALSE(inherited.contains("host.max_frames"));
+    CHECK(inherited.contains("host.headless"));
+    CheckFramePreview(workspace, PROJECT_FRAME_LIMIT, Layer::Project);
+    RunConfigurationFixture(launch + QStringList{QString::number(PROJECT_FRAME_LIMIT)});
+
+    const QByteArray cooked = ReadBytes(paths.Startup());
+    const QString source = directory.filePath(QStringLiteral("config/game.toml"));
+    QByteArray changed = ReadBytes(source);
+    changed.replace("max_frames = 5", "max_frames = 7");
+    WriteBytes(source, changed);
+    workspace.SetProject(descriptor, PYTHON, TOOLING_ROOT);
+    REQUIRE(QTest::qWaitFor([&]() { return cook->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
+    CHECK(projectStatus->text().contains(QStringLiteral("game.toml changed")));
+    CHECK(ReadBytes(paths.Startup()) == cooked);
+    CHECK(ReadBytes(paths.Preferences()) == inherited);
+    profile->setText(QStringLiteral("unknown"));
+    cook->click();
+    REQUIRE(QTest::qWaitFor([&]() { return cook->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
+    CHECK(projectStatus->text().contains(QStringLiteral("unknown profile")));
+    CHECK(ReadBytes(paths.Startup()) == cooked);
+    CHECK(ReadBytes(descriptor) == opened.Bytes);
+}
+#endif

@@ -574,6 +574,22 @@ void MainWindow::BuildUi()
         Renderer_->SetPreviewSource(&World_->GetRenderPreview());
     });
     Configuration_ = new ConfigurationWorkspace(mDocuments);
+#if !defined(Q_OS_WASM)
+    QWidget* startup = new QWidget(buildSection);
+    QVBoxLayout* startupLayout = new QVBoxLayout(startup);
+    startupLayout->setContentsMargins(0, 0, 0, 0);
+    QLabel* startupStatus = value(QStringLiteral("projectConfigurationStatus"), startup);
+    startupStatus->setTextFormat(Qt::PlainText);
+    startupStatus->setWordWrap(true);
+    startupLayout->addWidget(startupStatus);
+    QPushButton* openConfiguration = new QPushButton(QStringLiteral("Open Configuration"), startup);
+    startupLayout->addWidget(openConfiguration, 0, Qt::AlignLeft);
+    connect(Configuration_, &ConfigurationWorkspace::ProjectStatusChanged, startupStatus, &QLabel::setText);
+    connect(openConfiguration, &QPushButton::clicked, this, [this]() {
+        static_cast<void>(mDocuments->OpenDocument(Configuration_));
+    });
+    build.addRow(QStringLiteral("Startup configuration"), startup);
+#endif
 
     // Properties follows the active document: the World's entity inspector, the render
     // graph's node inspector, or a hint. Page order matches PropertiesPage.

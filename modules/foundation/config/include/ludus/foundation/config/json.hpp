@@ -43,6 +43,25 @@ void EncodeValue(parsing::JsonWriter& writer, const Value& value) noexcept;
                                       uint64 expectedRevision,
                                       const AllocationDomain& domain,
                                       Diagnostic& outDiagnostic) noexcept;
+/// Details of a rejected startup bundle. A known failed rank carries its layer diagnostic.
+struct StartupDiagnostic final
+{
+    bool HasLayer = false;             ///< Whether FailedLayer identifies a rejected rank.
+    Layer FailedLayer = Layer::Engine; ///< Rank being decoded or committed, when known.
+    Diagnostic Detail;                 ///< Parse offset or rejected layer record, when available.
+};
+
+/// Load a bounded version-1 startup bundle into a caller-owned, unsealed context.
+/// Ranks are applied in Engine-to-Quality order, regardless of JSON member order.
+/// Optional cook selection metadata is for authoring tools and does not contribute settings.
+/// On failure the caller must discard the candidate context, which may contain earlier ranks.
+/// @p domain supplies temporary parser storage. @p outDiagnostic describes the failed input.
+[[nodiscard]] Status LoadStartupJson(Context& inoutContext,
+                                     std::string_view input,
+                                     std::string_view schemaIdentity,
+                                     const AllocationDomain& domain,
+                                     StartupDiagnostic& outDiagnostic) noexcept;
+
 /// @brief Sparse explicit assignments only (including explicit values equal to defaults).
 ///
 /// Output view is preserved on failure; caller buffer may contain a partial prefix.

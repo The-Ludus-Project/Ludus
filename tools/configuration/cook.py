@@ -8,6 +8,7 @@ manifest instead of a single Project or Preference file.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -41,15 +42,21 @@ def flatten(table: dict, prefix: str = "", depth: int = 0) -> dict:
     return values
 
 
-def read_toml(source: Path) -> dict:
+def read_toml(source: Path, observed: dict[Path, str] | None = None) -> dict:
     try:
         import tomllib
     except ImportError as error:
         raise ValueError("TOML cooking requires Python 3.11+; use a newer interpreter") from error
+    if observed is not None and (source.is_symlink() or not source.is_file()):
+        raise ValueError(f"{source}: use a regular project TOML file")
     with source.open("rb") as stream:
         data = stream.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise ValueError(f"{source}: TOML input exceeds {MAX_BYTES} bytes")
+    if observed is not None:
+        digest = hashlib.sha256(data).hexdigest()
+        if observed.setdefault(source, digest) != digest:
+            raise ValueError(f"{source} changed while cooking; retry Cook")
     try:
         return tomllib.loads(data.decode("utf-8"))
     except ValueError as error:
@@ -78,11 +85,11 @@ def encode(document: dict) -> bytes:
 
 
 def cook_layer(sources: list[tuple[Path, str]], validator: Path, schema: dict, layer: str,
-               schema_id: str | None = None) -> bytes:
+               schema_id: str | None = None, observed: dict[Path, str] | None = None) -> bytes:
     descriptors = {setting["key"]: setting for setting in schema["settings"]}
     values = {}
     for source, origin in sorted(sources, key=lambda file: file[1]):
-        for key, value in flatten(read_toml(source)).items():
+        for key, value in flatten(read_toml(source, observed)).items():
             if key in values:
                 previous_origin = values[key][1]
                 raise ValueError(f"duplicate {layer} setting '{key}' in '{previous_origin}' and '{origin}'; "
@@ -154,8 +161,9 @@ def compatible_names(value: object, choices: dict, location: str) -> list[str]:
 
 
 def cook_startup(manifest: Path, output: Path, validator: Path, profile: str,
-                 device: str | None, quality: str | None, schema_id: str | None = None) -> bytes:
-    document = read_toml(manifest)
+                 device: str | None, quality: str | None, schema_id: str | None = None,
+                 observed: dict[Path, str] | None = None) -> bytes:
+    document = read_toml(manifest, observed)
     if (document.keys() - {"version", "engine", "project", "profiles", "devices", "qualities"}
             or type(document.get("version")) is not int or document["version"] != STARTUP_VERSION):
         raise ValueError("startup manifest must use version = 1 and only documented fields")
@@ -203,8 +211,25 @@ def cook_startup(manifest: Path, output: Path, validator: Path, profile: str,
     for layer, files in selected.items():
         if files:
             sources = [(manifest.parent / name, name) for name in files]
-            layers[layer] = json.loads(cook_layer(sources, validator, schema, layer, schema_id))
+            layers[layer] = json.loads(cook_layer(sources, validator, schema, layer, schema_id, observed))
     return encode({"version": STARTUP_VERSION, "layers": layers})
+
+
+def publish(output: Path, result: bytes, before_commit=None) -> None:
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=output.parent, prefix=f".{output.name}.", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(result)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if before_commit is not None:
+            before_commit()
+        os.replace(temporary, output)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def main() -> int:
@@ -225,7 +250,6 @@ def main() -> int:
         parser.error("--device and --quality require --profile")
     if args.profile is not None and args.layer is not None:
         parser.error("--layer applies to single-file cooking; omit it when using --profile")
-    temporary = None
     try:
         if args.output.resolve() == args.source.resolve() or args.output.is_symlink():
             raise ValueError("output must be a separate regular file")
@@ -235,20 +259,11 @@ def main() -> int:
         else:
             result = cook_startup(args.source, args.output, validator, args.profile[0],
                                   (args.device or [None])[0], (args.quality or [None])[0], args.schema_id)
-        with tempfile.NamedTemporaryFile(dir=args.output.parent, prefix=f".{args.output.name}.", delete=False) as stream:
-            temporary = Path(stream.name)
-            stream.write(result)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, args.output)
-        temporary = None
+        publish(args.output, result)
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"configuration: {error}", file=sys.stderr)
         return 1
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

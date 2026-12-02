@@ -46,6 +46,7 @@ from typing import Any, Callable, Optional
 import editor_project
 from ludus_tools.descriptor import parse_descriptor_bytes
 from ludus_tools.errors import ToolingError
+from ludus_tools.project_configuration import launch_arguments
 
 
 PROTOCOL_VERSION = 1
@@ -1077,8 +1078,8 @@ class Operation:
             rad.require_host(engine)
             if descriptor.preset not in rad.DEBUG_PRESETS:
                 raise engine.EngineError("Debugging requires a native Debug or Development preset")
-            rad.validate_arguments(descriptor.run_args, engine)
-        except engine.EngineError as exc:
+            rad.validate_arguments(launch_arguments(self._project_path.parent, descriptor.run_args), engine)
+        except (engine.EngineError, ValueError) as exc:
             raise _StageFailed(self._stage, "InvalidProject", None, str(exc)) from exc
         if not os.environ.get("DISPLAY"):
             raise _StageFailed(self._stage, "MissingTools", None, "RAD needs an X11/XWayland display")
@@ -1119,7 +1120,11 @@ class Operation:
         self._stage = "launching"
         self._writer.phase(self._stage)
         session = self._debug_session
-        argv = session.prepare_launch(artifact, plan.run_cwd, plan.descriptor.run_args)
+        try:
+            arguments = launch_arguments(self._project_path.parent, plan.descriptor.run_args)
+        except ValueError as error:
+            raise _StageFailed(self._stage, "InvalidProject", None, str(error)) from error
+        argv = session.prepare_launch(artifact, plan.run_cwd, arguments)
         provider = "managed " + session.managed_pin["version"] if session.managed_pin else "external (unverified)"
         self._writer.output(self._stage, "stdout",
             f"RAD: {session.binary} ({provider})\nSession: {session.directory}\n"
@@ -1377,7 +1382,11 @@ class Operation:
             return self._run_runtime(player, Path(directory), [snapshot, spawn], env, is_builtin=True)
 
     def _launch_runtime(self, plan: Plan, artifact: Path) -> OperationResult:
-        return self._run_runtime(artifact, plan.run_cwd, plan.descriptor.run_args, plan.env)
+        try:
+            arguments = launch_arguments(self._project_path.parent, plan.descriptor.run_args)
+        except ValueError as error:
+            raise _StageFailed("launching", "InvalidProject", None, str(error)) from error
+        return self._run_runtime(artifact, plan.run_cwd, arguments, plan.env)
 
     def _run_runtime(self, artifact: Path, cwd: Path, arguments: list[str], env: dict[str, str],
                      *, is_builtin: bool = False) -> OperationResult:

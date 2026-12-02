@@ -1,5 +1,7 @@
 #pragma once
 
+#include "internal/project_configuration.h"
+
 #include <ludus/foundation/config/config.hpp>
 
 #include <QByteArray>
@@ -10,6 +12,8 @@ QT_BEGIN_NAMESPACE
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QProcess;
+class QPushButton;
 class QTableWidget;
 QT_END_NAMESPACE
 
@@ -36,6 +40,16 @@ public:
     void Save(bool choosePath = false);
     [[nodiscard]] bool Edit(std::string_view name, const QString& text, bool reset = false);
     [[nodiscard]] bool ConfirmDiscard();
+    [[nodiscard]] bool ConfirmProjectSwitch(const QString& descriptor);
+#if !defined(Q_OS_WASM)
+    // Project binding is read-only. The caller confirms discard before switching projects.
+    void SetProject(const QString& descriptor, const QString& python, const QString& toolingRoot);
+    // Exercise the same saved-file transaction as the workspace Save action.
+    void FailNextPreferenceCommitForTest() noexcept
+    {
+        mShouldFailPreferenceCommit = true;
+    }
+#endif
     // Replace the preview with an empty context for `identity`. Asks before
     // discarding unsaved preferences; returns false when cancelled or unknown.
     [[nodiscard]] bool SelectSchema(std::string_view identity);
@@ -49,8 +63,43 @@ public:
         return Context_;
     }
 
+Q_SIGNALS:
+    void OpenManifestRequested(const QString& path);
+    void ProjectStatusChanged(const QString& message);
+
 private:
     void Render();
+#if !defined(Q_OS_WASM)
+    void addProjectControls();
+    void updateProjectControls();
+    void setProjectStatus(const QString& message);
+    void openManifest();
+    void cookStartup();
+    void startProjectTool(const QStringList& arguments);
+    void loadCookedStartup();
+    void readSelectionNames();
+    void loadSavedProjectPreferences();
+    void cancelProjectTool();
+    ProjectConfigurationPaths mProjectPaths;
+    QString mPython;
+    QString mToolingRoot;
+    QString mValidator;
+    QProcess* mProjectToolOrNull = nullptr;
+    QWidget* mProjectControlsOrNull = nullptr;
+    QLabel* mProjectStatusOrNull = nullptr;
+    QLineEdit* mProfileOrNull = nullptr;
+    QLineEdit* mDeviceOrNull = nullptr;
+    QLineEdit* mQualityOrNull = nullptr;
+    QPushButton* mCookOrNull = nullptr;
+    QPushButton* mRefreshOrNull = nullptr;
+    QPushButton* mManifestOrNull = nullptr;
+    bool mIsProjectConfigured = false;
+    bool mShouldFailPreferenceCommit = false;
+#endif
+    QLabel* mDescriptionOrNull = nullptr;
+    QPushButton* mLoadProjectOrNull = nullptr;
+    QPushButton* mLoadPreferencesOrNull = nullptr;
+    QPushButton* mSaveOrNull = nullptr;
     [[nodiscard]] bool resetContext(const runtime::configuration::SchemaEntry& schema);
     bool Report(foundation::config::Status status, const foundation::config::Diagnostic& error = {});
     foundation::config::Context* Context_ = nullptr;
