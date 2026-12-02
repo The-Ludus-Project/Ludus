@@ -50,13 +50,13 @@ const restartButton = document.getElementById('restart');
 document.getElementById('restart').addEventListener('click', () => Module._Restart?.());
 stopButton.addEventListener('click', () => Module._Stop?.());
 const fullscreen = document.getElementById('fullscreen');
-// Keep play controls (Stop, Fullscreen) inactive until the demo is playing;
-// Restart stays available so a stopped/failed demo can be retried.
+// Stop can cancel loading. During retirement the owner loop continues to pump.
 function syncControls() {
   const playing = statusEl.dataset.state === 'playing';
-  stopButton.disabled = !playing;
+  const loading = statusEl.dataset.state === 'loading';
+  stopButton.disabled = !playing && !loading;
   fullscreen.disabled = !playing && !document.fullscreenElement;
-  restartButton.disabled = statusEl.dataset.state === 'loading';
+  restartButton.disabled = loading || statusEl.dataset.state === 'stopping';
 }
 new MutationObserver(syncControls).observe(statusEl, {attributes: true, attributeFilter: ['data-state']});
 syncControls();
