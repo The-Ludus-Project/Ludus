@@ -688,6 +688,69 @@ float ComputeCloudLayerSunTransmittance(in CloudLayerParameters cloud, in float3
     return exp(-ComputeCloudLayerLightDepth(cloud, startLocal, sunLocal, far - near, fade, CLOUD_LAYER_SHADOW_STEPS));
 }
 
+// The layer in the environment light, seen from the view's camera: what every environment direction shares, prepared
+// once per pixel. Environment light is low frequency, so the layer counts at its mean cover (one for a homogeneous
+// layer, the weather coverage otherwise) instead of its map, and a direction's crossed length is the layer's vertical
+// span on its side of the camera divided by the direction's up cosine: the footprint's edges and the curvature only
+// change near-horizon paths, which cross opaque cloud either way. The cloud's radiance per unit solar illuminance at
+// the layer comes from the same conservative two-stream deck as ComputeCloudLayerDiffuseRadiance: with k = 1 - g, tau
+// the deck's vertical optical depth and mu0 the Sun's cosine, N = mu0 / (1 + k tau). Looking up, the base sends the
+// light the deck transmitted diffusely, (N - mu0 exp(-tau / mu0)) / pi; looking down, the top sends the light it
+// reflected, N k tau / pi.
+struct CloudLayerEnvironment
+{
+    float Cover;        // Mean cover in [0, 1]; zero without a drawn layer.
+    float Extinction;   // Per metre.
+    float SpanAbove;    // Metres of the layer above the camera.
+    float SpanBelow;    // Metres of the layer below the camera.
+    float BaseRadiance; // Per unit solar illuminance at the layer.
+    float TopRadiance;  // Per unit solar illuminance at the layer.
+};
+
+CloudLayerEnvironment PrepareCloudLayerEnvironment(in CloudLayerParameters cloud, float sunCosine)
+{
+    CloudLayerEnvironment environment;
+    environment.Cover = 0;
+    environment.Extinction = 0;
+    environment.SpanAbove = 0;
+    environment.SpanBelow = 0;
+    environment.BaseRadiance = 0;
+    environment.TopRadiance = 0;
+    if (cloud.AxisXWorld.w <= 0)
+    {
+        return environment;
+    }
+    float base = cloud.UpWorld.w;
+    float top = cloud.AxisZWorld.w;
+    float altitude = GetCloudLayerAltitude(cloud, cloud.CameraLocal.xyz);
+    environment.Cover =
+        HasCloudLayerWeather(cloud) == true ? saturate((1 - cloud.Weather.x) / (1 + CLOUD_WEATHER_COVERAGE_EDGE)) : 1;
+    environment.Extinction = cloud.Medium.z;
+    environment.SpanAbove = max(top - max(altitude, base), 0);
+    environment.SpanBelow = max(min(altitude, top) - base, 0);
+    if (sunCosine > 0)
+    {
+        float k = 1 - cloud.Phase.x;
+        float depth = cloud.Medium.z * (top - base);
+        float netFlux = sunCosine / (1 + k * depth);
+        environment.BaseRadiance = max(netFlux - sunCosine * exp(-depth / sunCosine), 0) / PI;
+        environment.TopRadiance = netFlux * k * depth / PI;
+    }
+    return environment;
+}
+
+// The fraction of the clear sky that shows through the layer along a direction whose cosine to the layer's up is
+// upCosine, and in outRadiance the cloud's radiance in that direction, already weighted by the cloud's share.
+float EvaluateCloudLayerEnvironment(in CloudLayerEnvironment environment, float upCosine, out float outRadiance)
+{
+    const float SMALLEST_COSINE = 0.0001;
+    float span = upCosine >= 0 ? environment.SpanAbove : environment.SpanBelow;
+    float crossed = span / max(abs(upCosine), SMALLEST_COSINE);
+    float opacity = span > 0 ? environment.Cover * (1 - exp(-environment.Extinction * crossed)) : 0;
+    outRadiance = opacity * (upCosine >= 0 ? environment.BaseRadiance : environment.TopRadiance);
+    return 1 - opacity;
+}
+
 // The per-ray inputs of IntegrateCloudLayer shared by every part of its march.
 struct CloudLayerRay
 {

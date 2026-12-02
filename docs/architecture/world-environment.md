@@ -301,8 +301,9 @@ lighting work builds on it. The editor workflow is in
   orbital views, forward and ray-traced graphs, and RT1 reference captures
   omit the layer. Ray graphs do not report it as a World feature yet. The
   layer shadows the matched direct Sun
-  ([Cloud shadows](#cloud-shadows-on-the-direct-sun)). Diffuse sky lighting
-  on surfaces and the specular environment still use the clear sky. Skylight
+  ([Cloud shadows](#cloud-shadows-on-the-direct-sun)) and replaces the sky it
+  hides in surfaces' diffuse sky light and reflections
+  ([Light under clouds](#light-under-clouds)). Skylight
   scattered within the cloud is an opt-in validation control. The cloud's
   multiply scattered solar light uses the horizontally homogeneous estimate
   above, so cloud sides and gaps get the light of an infinite deck of the same
@@ -647,10 +648,9 @@ the light ray at every lit pixel instead of resolving a transmittance map.
   own layer uniform, so it moves with the wind and with a new climate tick at
   once. Without a layer (none authored, zero coverage, an orthographic or
   orbital view) the transmittance is exactly one.
-- **Limits.** The shadow darkens only the direct Sun. Under an overcast the
-  ground keeps the clear sky's diffuse light. The design's separate,
-  low-frequency sky and environment update owns light from the cloud base.
-  The cost is per lit pixel. On Apple M5 at 1920 × 1080, a weather layer
+- **Limits.** The shadow darkens only the direct Sun. Light from the cloud
+  base reaches surfaces through the environment
+  ([Light under clouds](#light-under-clouds)). The cost is per lit pixel. On Apple M5 at 1920 × 1080, a weather layer
   over a sunlit ground that fills the view added about 5 ms of GPU frame time
   (10.0 → 14.8 ms and 10.2 → 15.3 ms in two in-process A/B runs of the
   `cloud_shadow_ground` benchmark). Halving the samples to 8 saved under 1 ms,
@@ -673,7 +673,73 @@ readback codes plus a stated fraction of the direct term. The cases are:
   march of the map along the light ray.
 
 The green control must not change. Moving the camera along its view
-re-anchors the layer frame without moving the shadow.
+re-anchors the layer frame without moving the shadow. The cloud also changes
+the receiver's sky light, so each case draws its sky-only frame under the same
+layer, and the tolerance is two readback codes.
+
+### Light under clouds
+
+Once the cloud blocks the direct Sun, the clear sky's diffuse light would leave
+an overcast scene dark blue instead of soft grey. The environment that lights
+surfaces therefore sees the cloud too
+([#2726](https://github.com/The-Ludus-Project/Ludus/issues/2726)). This is the
+design's low-frequency update from the same sky and cloud radiance, and it
+declares the first profile's approximation for clear-air incident scattering
+under clouds.
+
+- **One place.** `SampleAtmosphereEnvironment` returns the environment's
+  radiance from a direction. The cosine quadrature of diffuse sky light, the
+  reduced-resolution sky visibility pass and the specular reflection lobe all
+  read it, so they stay consistent. The sky draw and aerial perspective keep
+  their own per-pixel cloud composition and do not read it, so nothing counts
+  the cloud twice. Without a layer the function returns the sky-view table
+  unchanged.
+- **Model.** The environment is seen from the view's camera, like the sky-view
+  table. Environment light is low frequency, so the layer counts at its mean
+  cover `c`: one for a homogeneous layer, the weather coverage otherwise. It
+  does not use the map at each point. A direction with cosine `u` to the
+  layer's up crosses `L = span / |u|`, where `span` is the layer's height range
+  on that side of the camera. The footprint's edges and the curvature are
+  ignored: they only change near-horizon paths, which cross opaque cloud
+  either way. The clear sky shows through the
+  fraction `T = 1 − c(1 − e^(−σL))`. The rest shows the deck's radiance from
+  the same conservative two-stream solution as the cloud's multiply scattered
+  light, with `k = 1 − g`, `τ = σ · thickness`, `μ0` the Sun's cosine to the
+  layer's up and `N = μ0 / (1 + kτ)`. Looking up, the base sends the light the
+  deck transmitted diffusely, `(N − μ0 e^(−τ/μ0)) / π`. Looking down, the top
+  sends the light it reflected, `N k τ / π`. Both scale with the solar
+  illuminance through the air down to the layer's middle height. The direction
+  composes as `T · sky + (1 − T) · L_cloud`.
+- **Cost.** `PrepareAtmosphereEnvironment` evaluates once per pixel what every
+  direction shares: the layer's uniform, the solar illuminance at the layer
+  (one transmittance-table sample) and both deck radiances. Each environment
+  direction then costs a division and an exponential. On Apple M5 at
+  1920 × 1080, the `cloud_shadow_ground` A/B under a host load near 30 measured
+  the cloud shadow and environment together at +6.6 and +6.9 ms. With the
+  environment term disabled it measured +7.4 and +8.8 ms, so the environment
+  adds no measurable time. A first version that clipped each direction to the
+  curved layer and sampled the table per direction added about 8 ms.
+- **Limits.** Partial cover mixes clear sky and cloud in proportion; it does
+  not place the gaps the map draws. The air between the camera and distant
+  ground still scatters full sunlight (aerial perspective is not shadowed by
+  the cloud), so far mountains under an overcast stay blue. Inside the layer the base or top radiance
+  stands in for the cloud's own field. Skylight onto the deck, the ground's
+  reflection and a sunlit deck's change under the planet's shadow are not
+  modelled. The ground half of the environment still comes from the clear
+  sky's table.
+
+The `[cloud-environment]` renderer test looks straight down at a grey,
+upward-facing receiver with no direct light, so the frame is the
+environment's horizontal irradiance times one scale for every channel. The
+clear frame's blue channel calibrates that scale against an independent
+binary64 hemisphere quadrature. The quadrature uses 256 × 64 directions of
+equal projected solid angle, the CPU sky tables, the exact ray clip of the
+flat slab or curved shell (so it also bounds the span-over-cosine
+approximation), and the Sun's air transmittance by quadrature. With
+a thick homogeneous deck and with half weather coverage, every channel must
+match within 1.5 readback codes plus 2%. An empty layer must reproduce the
+clear frame byte for byte. On Apple M5 Metal the largest difference was 0.53
+codes.
 
 ### Auroral curtains
 
