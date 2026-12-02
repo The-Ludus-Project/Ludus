@@ -1,5 +1,6 @@
 """Pinned host selection, acquisition failures and installed-CLI contracts; no network."""
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -46,6 +47,8 @@ class ButlerTests(unittest.TestCase):
             mock = patch('ludus_tools.butler.' + target, return_value=value)
             mock.start()
             self.addCleanup(mock.stop)
+        self.sleep = patch('ludus_tools.butler.time.sleep').start()
+        self.addCleanup(patch.stopall)
 
     def test_verified_install_ignores_optional_files_and_preserves_neighbors(self):
         self.destination.mkdir()
@@ -61,6 +64,41 @@ class ButlerTests(unittest.TestCase):
         self.archive = b'wrong archive'
         with self.assertRaisesRegex(ToolingError, 'archive digest mismatch'):
             butler.install_butler(self.destination)
+        self.assertFalse(self.destination.exists())
+        self.opener.open.assert_called_once()
+
+    def test_transient_download_failures_are_retried(self):
+        class TruncatedResponse(Response):
+            def read(self, count):
+                raise http.client.IncompleteRead(b'partial')
+        outcomes = iter([urllib.error.URLError('connection reset'),
+                         urllib.error.HTTPError(self.artifact.url, 503, 'Service Unavailable', {}, None),
+                         TruncatedResponse(self.archive)])
+        def respond(*args, **kwargs):
+            outcome = next(outcomes, None)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome if outcome is not None else Response(self.archive)
+        patch.object(butler, 'DOWNLOAD_RETRY_DELAYS_SECONDS', (2, 5, 7)).start()
+        self.opener.open.side_effect = respond
+        self.assertEqual(butler.install_butler(self.destination).read_bytes(), self.binary)
+        self.assertEqual(self.opener.open.call_count, 4)
+        self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [2, 5, 7])
+        self.assertEqual([p.name for p in self.destination.iterdir()], ['butler'])
+
+    def test_persistent_transient_failure_stops_after_bounded_attempts(self):
+        self.opener.open.side_effect = urllib.error.URLError('offline')
+        with self.assertRaisesRegex(ToolingError, 'after 3 attempt'):
+            butler.install_butler(self.destination)
+        self.assertEqual(self.opener.open.call_count, len(butler.DOWNLOAD_RETRY_DELAYS_SECONDS) + 1)
+        self.assertFalse(self.destination.exists())
+
+    def test_client_errors_are_not_retried(self):
+        self.opener.open.side_effect = urllib.error.HTTPError(self.artifact.url, 404, 'Not Found', {}, None)
+        with self.assertRaisesRegex(ToolingError, 'after 1 attempt'):
+            butler.install_butler(self.destination)
+        self.opener.open.assert_called_once()
+        self.sleep.assert_not_called()
         self.assertFalse(self.destination.exists())
 
     def test_binary_mismatch_preserves_existing_directory(self):
@@ -196,3 +234,7 @@ class HostSelectionTests(unittest.TestCase):
             handler.redirect_request(request, None, 302, 'Found', {}, 'http://example.org/unsafe')
         result = handler.redirect_request(request, None, 302, 'Found', {}, 'https://example.org/safe')
         self.assertEqual(result.full_url, 'https://example.org/safe')
+
+
+if __name__ == '__main__':
+    unittest.main()
