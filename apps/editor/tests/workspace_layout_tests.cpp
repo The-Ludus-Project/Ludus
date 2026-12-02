@@ -941,12 +941,19 @@ TEST_CASE("The Project Explorer opens a little wider on a MacBook Air and keeps 
     constexpr int PERCENT = 100;
     QTemporaryDir directory;
     EditorController controller(ToolingPaths{}, nullptr, directory.filePath(QStringLiteral("recent.json")));
+    QWidget layoutHost;
     MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+    // The hosted Windows runner's 1024-pixel display clamps a native top-level window to about 1028 pixels, where the
+    // explorer keeps its narrow-window share; a child of a host keeps the requested size.
+    window.setParent(&layoutHost, Qt::Widget);
+    layoutHost.show();
     window.resize(WINDOW_WIDTH, WINDOW_HEIGHT);
     window.show();
     QApplication::processEvents();
+    REQUIRE(window.width() == WINDOW_WIDTH);
     const QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
     const QDockWidget* properties = Dock(window, QStringLiteral("propertiesDock"));
+    INFO("explorer " << explorer->width() << ", properties " << properties->width());
     CHECK(explorer->width() >= MINIMUM_DEFAULT_EXPLORER_PIXELS);
     CHECK(explorer->width() <= MAXIMUM_DEFAULT_EXPLORER_PIXELS);
     CHECK((window.width() - explorer->width() - properties->width()) * PERCENT >=

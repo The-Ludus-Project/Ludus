@@ -198,6 +198,8 @@ TEST_CASE("A focused path row is outlined whole, so the ring never sits on its t
     const QRect row = tree->visualItemRect(item);
     const QList<int> changed = GetChangedColumns(withoutRing, withRing, row.center().y());
     REQUIRE(changed.isEmpty() == false);
+    INFO("row " << row.left() << " to " << row.right() << "; " << changed.size() << " changed columns from "
+                << changed.first() << " to " << changed.last());
     // The ring reaches both edges of the row, with the icon and the text inside it...
     CHECK(changed.first() <= row.left() + RING_EDGE_SLACK);
     CHECK(changed.last() >= row.right() - RING_EDGE_SLACK);
