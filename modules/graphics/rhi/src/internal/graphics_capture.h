@@ -117,6 +117,17 @@ void BeginGraphicsCaptureFrame(bool isTargetEmpty, bool isTargetOffscreen) noexc
 /// Facade hook after backend acquisition. An unopened frame abandons a started capture and
 /// keeps the request armed.
 void FinishGraphicsCaptureBegin(bool isFrameOpen) noexcept;
+/// A frame's identity in a hosted surface: the generation and Present sequence that carry it.
+struct HostedFrameIdentity final
+{
+    /// Hosted surface generation the frame was rendered into.
+    foundation::uint32 Generation = 0;
+    /// Present sequence the editor's consumer receives the frame with.
+    foundation::uint64 Sequence = 0;
+};
+/// Backend hook inside End(), after a frame was submitted to a hosted surface. The frame's
+/// capture records its identity (G4).
+void RecordHostedSubmission(const HostedFrameIdentity& frame) noexcept;
 /// Facade hook after backend submission; isSubmitted is false when the frame failed.
 void EndGraphicsCaptureFrame(bool isSubmitted) noexcept;
 /// Facade hook before native teardown on loss, failure or shutdown. Abandons an active

@@ -94,6 +94,11 @@ Texture2D<float4> atmosphereSkyTexture LUDUS_SHADER_TEXTURE_REGISTER(LUDUS_ATMOS
 LUDUS_SHADER_BINDING(LUDUS_ATMOSPHERE_DEFERRED_TRANSMITTANCE_SLOT)
 Texture2D<float4>
     atmosphereTransmittanceTexture LUDUS_SHADER_TEXTURE_REGISTER(LUDUS_ATMOSPHERE_DEFERRED_TRANSMITTANCE_SLOT);
+#        ifdef LUDUS_DEFERRED_SKY_VISIBILITY_INPUT
+// The reduced-resolution sky lighting of the view (renderer_atmosphere_surface.slang, UpsampleSkyVisibility).
+LUDUS_SHADER_BINDING(LUDUS_ATMOSPHERE_DEFERRED_SKY_VISIBILITY_SLOT)
+Texture2D<float4> skyVisibilityTexture LUDUS_SHADER_TEXTURE_REGISTER(LUDUS_ATMOSPHERE_DEFERRED_SKY_VISIBILITY_SLOT);
+#        endif
 #    elif defined(LUDUS_CLUSTERED)
 LUDUS_SHADER_BINDING(8) Texture2D<float4> environmentTexture : register(t8);
 LUDUS_SHADER_BINDING(9) SamplerState environmentSampler : register(s9);
@@ -1180,6 +1185,33 @@ SkyVisibility EvaluateSkyVisibility(in float3 normalWorld, in float3 reflectionW
     sky.Specular = totalLobe > 0 ? visibleLobe / totalLobe : sky.Ground;
     return sky;
 }
+#    ifdef LUDUS_DEFERRED_SKY_VISIBILITY_INPUT
+// Whether the view has sky visibility maps, without evaluating them: the resolve then reads its sky lighting from
+// the reduced-resolution target. The other members keep EvaluateSkyVisibility's values for a view without maps.
+SkyVisibility GetSkyVisibilityAvailability(Varying input)
+{
+    SkyVisibility sky;
+    sky.IsAvailable = GetSkyVisibilityFirstRegion() >= 0 && (GetEyeFlags(input) & 1) != 0;
+    sky.Irradiance = 1;
+    sky.Specular = 1;
+    sky.Ground = 1;
+    sky.Radiance = 0;
+    return sky;
+}
+// Sky irradiance (RGB) and reflection lobe visibility (A) of a resolved pixel, interpolated from the reduced-resolution
+// target, or evaluated here when no texel of the target lies on the pixel's surface.
+float4 LoadSkyVisibilityLighting(in float3 normalWorld, in float3 viewDirectionWorld, float roughness, Varying input)
+{
+    float weight;
+    float4 lighting = UpsampleSkyVisibility(int2(input.PositionClip.xy), input.PositionWorld, normalWorld, weight);
+    if (weight > 0)
+    {
+        return lighting;
+    }
+    SkyVisibility sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
+    return float4(ComposeVisibleAtmosphereIrradiance(normalWorld, sky.Radiance, sky.Ground), sky.Specular);
+}
+#    endif
 #endif
 // Separate lighting terms of one shaded surface, for the deferred resolve's lighting views.
 struct LightingTerms
@@ -1240,23 +1272,46 @@ float4 ShadeMaterialTerms(in SurfaceSample surface,
     float3 f0 = lerp(float3(0.04), baseColor.rgb, metallic);
     float3 f = f0 + (1 - f0) * ComputeFifth(1 - nv);
 #ifdef LUDUS_DEFERRED_MESH_LIGHTS
+#    ifdef LUDUS_DEFERRED_SKY_VISIBILITY_INPUT
+    // The Sky visibility lighting view shows the cosine-weighted visibility itself, which the reduced-resolution target
+    // does not keep, so it evaluates every pixel; every other view reads the target.
+    bool isSkyVisibilityView = int(deferredView.LightingView.x + 0.5) == int(DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY);
+    SkyVisibility sky = GetSkyVisibilityAvailability(input);
+    if (isSkyVisibilityView == true)
+    {
+        sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
+    }
+#    else
     SkyVisibility sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
+#    endif
 #endif
 #ifdef LUDUS_ATMOSPHERE_SURFACE
     float3 irradiance = 0;
     float3 specularEnvironment = 0;
     if (nv > 0 && sky.IsAvailable == true)
     {
-        EvaluateVisibleAtmosphereEnvironment(normalWorld,
-                                             viewDirectionWorld,
-                                             roughness,
-                                             f0,
-                                             nv,
-                                             sky.Radiance,
-                                             sky.Ground,
-                                             sky.Specular,
-                                             irradiance,
-                                             specularEnvironment);
+#    ifdef LUDUS_DEFERRED_SKY_VISIBILITY_INPUT
+        if (isSkyVisibilityView == false)
+        {
+            float4 skyLighting = LoadSkyVisibilityLighting(normalWorld, viewDirectionWorld, roughness, input);
+            irradiance = skyLighting.rgb;
+            specularEnvironment =
+                EvaluateAtmosphereSpecular(normalWorld, viewDirectionWorld, roughness, f0, nv) * skyLighting.a;
+        }
+        else
+#    endif
+        {
+            EvaluateVisibleAtmosphereEnvironment(normalWorld,
+                                                 viewDirectionWorld,
+                                                 roughness,
+                                                 f0,
+                                                 nv,
+                                                 sky.Radiance,
+                                                 sky.Ground,
+                                                 sky.Specular,
+                                                 irradiance,
+                                                 specularEnvironment);
+        }
     }
     else if (nv > 0)
     {

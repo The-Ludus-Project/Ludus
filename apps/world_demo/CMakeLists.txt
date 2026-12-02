@@ -54,6 +54,7 @@ if(LUDUS_BUILD_TESTS)
     if(NOT EMSCRIPTEN)
         ludus_add_world_agent_replay()
         ludus_add_world_cell_replay()
+        ludus_add_world_checkpoint_replay()
     endif()
     # Replays the committed identity migration manifest against the committed version-1 levels.
     file(READ levels/identity-migration.json LUDUS_IDENTITY_MIGRATION)

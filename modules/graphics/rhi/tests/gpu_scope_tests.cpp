@@ -44,7 +44,7 @@ TEST_CASE("GPU pass batch keeps physical identities and pending storage bounded"
     REQUIRE(buffer.BeginScope(scope) == true);
     rhi::GpuScopeDescription nested;
     REQUIRE(rhi::MakeGpuScope(3, {"Nested", sizeof("Nested") - 1}, nested) == true);
-    // A nested scope labels native work; timing stays with the outermost scope.
+    // A nested scope labels native work and each pass's InnerScope; timing stays with the outermost scope.
     REQUIRE(buffer.BeginScope(nested) == true);
     CHECK(buffer.GetScopeOrNull()->Identity == 3);
     for (usize index = 0; index < rhi::MAX_GPU_TIMED_PASSES; ++index)
@@ -64,6 +64,8 @@ TEST_CASE("GPU pass batch keeps physical identities and pending storage bounded"
     CHECK(report.Passes[1].Scope.Identity == 2);
     CHECK(report.Passes[1].Scope.LogicalPassCount == 2);
     CHECK(report.Passes[1].ScopePassIndex == 1);
+    CHECK(report.Passes[1].InnerScope.Identity == 3);
+    CHECK(std::strcmp(report.Passes[1].InnerScope.Name.GetData(), "Nested") == 0);
     // A later frame cannot write the pending batch, even with a new scope.
     buffer.BeginFrame();
     REQUIRE(buffer.BeginScope(scope) == true);
@@ -107,6 +109,8 @@ TEST_CASE("GPU scope stacks are bounded and discarded with a new epoch", "[rhi][
     CHECK(buffer.GetScopeOrNull()->Identity == rhi::MAX_GPU_SCOPE_DEPTH);
     REQUIRE(buffer.AddPass(rhi::GpuPassKind::Raster) == 0);
     CHECK(buffer.GetReport().Passes[0].Scope.Identity == 1);
+    // The innermost open scope labels the pass's sub-pass beside the outermost scope's stable identity.
+    CHECK(buffer.GetReport().Passes[0].InnerScope.Identity == rhi::MAX_GPU_SCOPE_DEPTH);
     CHECK(buffer.GetPosition().Epoch == empty.Epoch);
     // Submission discards the open stack, so earlier lexical scopes see a different epoch.
     CHECK(buffer.CloseScopes() == rhi::MAX_GPU_SCOPE_DEPTH);

@@ -248,6 +248,8 @@ struct Tombstone final
     uint8 Variant = 0;
     /// Whether the placement is currently harvested.
     bool IsHarvested = false;
+    /// Remaining simulation ticks in this room when saved. Zero is due on its first tick.
+    uint8 RemainingRegrowTicks = 0;
 };
 /// Most addressed commands one world holds at once: pending, captured, and delivered with an outcome not yet
 /// consumed. Admission reserves the eventual outcome, so outcome publication never overflows.
@@ -295,10 +297,10 @@ inline constexpr usize MAX_SESSION_TOMBSTONES = MAX_ROOM_PLACEMENTS * 2;
 /// Leading word of a session checkpoint: the bytes `LWDS` in file order.
 inline constexpr uint32 SESSION_CHECKPOINT_MAGIC = 0x5344574cu;
 /// Version of the session checkpoint envelope below.
-inline constexpr uint32 SESSION_CHECKPOINT_VERSION = 1;
+inline constexpr uint32 SESSION_CHECKPOINT_VERSION = 2;
 /// uint32 envelope fields before the random checkpoint: magic, version and total bytes.
 inline constexpr usize SESSION_CHECKPOINT_ENVELOPE_FIELDS = 3;
-/// Encoded bytes of one tombstone override: packed scope uint64, variant uint8 and harvested flag uint8.
+/// Encoded bytes of one tombstone override: packed scope uint64, variant uint8 and version-specific regrow state uint8.
 inline constexpr usize SESSION_TOMBSTONE_OVERRIDE_BYTES = sizeof(uint64) + sizeof(uint8) + sizeof(uint8);
 /// @brief Largest session checkpoint: the envelope, a random checkpoint with one regrow counter per tombstone, the
 /// override count and one override per tombstone. Session::TrySaveCheckpoint never writes more.
@@ -306,6 +308,13 @@ inline constexpr usize MAX_SESSION_CHECKPOINT_BYTES =
     SESSION_CHECKPOINT_ENVELOPE_FIELDS * sizeof(uint32) + foundation::math::RANDOM_CHECKPOINT_HEADER_BYTES +
     MAX_SESSION_TOMBSTONES * foundation::math::RANDOM_CHECKPOINT_EVENT_RECORD_BYTES + sizeof(uint32) +
     MAX_SESSION_TOMBSTONES * SESSION_TOMBSTONE_OVERRIDE_BYTES;
+/// Identifies the wire field that failed validation or migration. Field zero indicates a record-level failure.
+struct SessionCheckpointDiagnostic final
+{
+    uint32 SourceVersion = 0;
+    uint32 DestinationVersion = 0;
+    uint32 FieldId = 0;
+};
 class GameWorld final
 {
 public:
@@ -832,13 +841,18 @@ public:
     /// The whole checkpoint is validated first, so any rejection leaves the session unchanged. The discarded active
     /// world's commands are retired as on Activate (GetRetiredCommandOutcomes).
     /// @param source The checkpoint bytes; bytes after its recorded length are ignored.
+    /// @param outDiagnosticOrNull Receives the source and target schema versions and failing override field ID
+    ///        when known. Field zero indicates no field-specific failure.
     /// @return Success; Malformed or UnsupportedFormat for an unknown envelope; the random checkpoint's rejection
     /// (UnsupportedContract, IncompatibleContent, ...); OwnerMismatch when a counter has no matching override or
-    /// belongs to another domain; InvalidRecord for a zero ordinal or a harvested flag other than 0 or 1;
+    /// belongs to another domain; InvalidRecord for a zero ordinal or an invalid regrow state;
     /// CapacityExceeded when the retired outcomes would not fit beside unconsumed ones.
-    [[nodiscard]] foundation::math::RandomCheckpointStatus TryRestoreCheckpoint(std::span<const uint8> source) noexcept;
+    [[nodiscard]] foundation::math::RandomCheckpointStatus
+    TryRestoreCheckpoint(std::span<const uint8> source,
+                         SessionCheckpointDiagnostic* outDiagnosticOrNull = nullptr) noexcept;
 
 private:
+    [[nodiscard]] static uint64 computeCheckpointContentIdentity(uint32 version) noexcept;
     /// Snapshot the active world's harvested/regrown placements into the session tombstone store, keyed by scope.
     void recordTombstones() noexcept;
     [[nodiscard]] bool canActivate() const noexcept;

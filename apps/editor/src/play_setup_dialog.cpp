@@ -20,6 +20,11 @@ namespace ludus::editor
 {
 namespace
 {
+QString GetRasterRendererText()
+{
+    return QStringLiteral("Engine Raster");
+}
+
 /// The World's display name: its file name without `.world.json`.
 QString GetWorldName(const QString& relativeWorld)
 {
@@ -35,7 +40,9 @@ PlaySetupDialog::PlaySetupDialog(const PlaySetupContext& context,
                                  QWidget* parentOrNull)
     : QDialog(parentOrNull), mContext(context), mSaved(saved), mNotice(new QLabel(this)), mWorldLabel(new QLabel(this)),
       mSpawn(new QComboBox(this)), mShowSpawn(new QPushButton(QStringLiteral("Show in World"), this)),
-      mProblem(new QLabel(this)), mPlaceSpawn(new QPushButton(QStringLiteral("Place Player Spawn"), this)),
+      mRenderer(new QLabel(this)), mUseRaster(new QPushButton(QStringLiteral("Use Raster for Play"), this)),
+      mRendererNote(new QLabel(this)), mProblem(new QLabel(this)),
+      mPlaceSpawn(new QPushButton(QStringLiteral("Place Player Spawn"), this)),
       mAccept(new QPushButton(purpose == Purpose::Settings ? QStringLiteral("Save") : QStringLiteral("Set Up && Play"),
                               this))
 {
@@ -88,12 +95,29 @@ PlaySetupDialog::PlaySetupDialog(const PlaySetupContext& context,
     spawnRow->addWidget(mShowSpawn);
     form->addRow(QStringLiteral("Player Spawn"), spawnRow);
 
-    QLabel* renderer = new QLabel(QStringLiteral("Engine Raster"), this);
-    renderer->setObjectName(QStringLiteral("playSetupRenderer"));
-    renderer->setToolTip(QStringLiteral("The built-in player draws with the engine Raster configuration: material "
-                                        "maps, analytic lights, shadows and static Atmosphere. The project's own "
-                                        "render graph is not replaced."));
-    form->addRow(QStringLiteral("Renderer"), renderer);
+    mRenderer->setObjectName(QStringLiteral("playSetupRenderer"));
+    mRenderer->setText(GetRasterRendererText());
+    mRenderer->setWordWrap(true);
+    mRenderer->setToolTip(QStringLiteral("The built-in player draws with the engine Raster configuration: material "
+                                         "maps, analytic lights, shadows and static Atmosphere. The project's own "
+                                         "render graph is not replaced."));
+    mUseRaster->setObjectName(QStringLiteral("playSetupUseRaster"));
+    mUseRaster->setAutoDefault(false);
+    mUseRaster->setToolTip(QStringLiteral("Play the game with Engine Raster, the renderer the built-in player draws. "
+                                          "The project's render graph and Worlds are not changed."));
+    mUseRaster->hide();
+    connect(mUseRaster, &QPushButton::clicked, this, &PlaySetupDialog::useRaster);
+    mRendererNote->setObjectName(QStringLiteral("playSetupRendererNote"));
+    mRendererNote->setWordWrap(true);
+    mRendererNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    mRendererNote->hide();
+    QHBoxLayout* rendererRow = new QHBoxLayout;
+    rendererRow->addWidget(mRenderer, 1);
+    rendererRow->addWidget(mUseRaster, 0, Qt::AlignTop);
+    QVBoxLayout* rendererColumn = new QVBoxLayout;
+    rendererColumn->addLayout(rendererRow);
+    rendererColumn->addWidget(mRendererNote);
+    form->addRow(QStringLiteral("Renderer"), rendererColumn);
     layout->addLayout(form);
 
     QHBoxLayout* problemRow = new QHBoxLayout;
@@ -133,6 +157,7 @@ void PlaySetupDialog::SetWorld(const QString& relativeWorld)
     mLoadError.clear();
     mIsBuiltInWorld = false;
     mSpawns.clear();
+    mOmissions.clear();
     if (relativeWorld.isEmpty() == true)
     {
         mWorldName.clear();
@@ -154,6 +179,10 @@ void PlaySetupDialog::SetWorld(const QString& relativeWorld)
         {
             mIsBuiltInWorld = world.HasBuiltInSchema();
             mSpawns = CollectPlaySpawns(world);
+            if (mIsBuiltInWorld == true)
+            {
+                mOmissions = CollectRasterPlayOmissions(world);
+            }
         }
     }
     const QString preferred =
@@ -192,6 +221,15 @@ void PlaySetupDialog::SetNotice(const QString& notice)
     mNotice->setVisible(notice.isEmpty() == false);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a renderer name, then the sentence about it.
+void PlaySetupDialog::RequireRendererRepair(const QString& requestedRenderer, const QString& problem)
+{
+    mRendererProblem = problem;
+    mRenderer->setText(QStringLiteral("\"%1\" (the built-in player cannot draw it)").arg(requestedRenderer));
+    mUseRaster->show();
+    refresh();
+}
+
 PlayStartSettings PlaySetupDialog::GetSettings() const
 {
     return
@@ -206,7 +244,7 @@ PlayStartSettings PlaySetupDialog::GetSettings() const
 bool PlaySetupDialog::CanAccept() const noexcept
 {
     return mWorld.isEmpty() == false && mLoadError.isEmpty() == true && mIsBuiltInWorld == true &&
-           mSpawn->currentData().toString().isEmpty() == false;
+           mSpawn->currentData().toString().isEmpty() == false && mRendererProblem.isEmpty() == true;
 }
 
 QString PlaySetupDialog::GetProblemText() const
@@ -264,6 +302,10 @@ void PlaySetupDialog::refresh()
                             .arg(mWorldName)
                             .arg(mSpawns.size());
     }
+    else if (mRendererProblem.isEmpty() == false)
+    {
+        problem = mRendererProblem;
+    }
     else if (mWorld == mContext.OpenWorld && mContext.IsOpenWorldDirty == true)
     {
         // Not a blocker: Play offers to save first. Say so here so the choice is not a surprise.
@@ -272,10 +314,21 @@ void PlaySetupDialog::refresh()
     }
     mProblem->setText(problem);
     mProblem->setVisible(problem.isEmpty() == false);
+    const QString note = DescribeRasterPlayOmissions(mWorldName, mOmissions);
+    mRendererNote->setText(note);
+    mRendererNote->setVisible(note.isEmpty() == false);
     mPlaceSpawn->setVisible(canPlaceSpawn == true);
     mSpawn->setEnabled(mSpawns.isEmpty() == false);
     mShowSpawn->setEnabled(spawn.isEmpty() == false);
     mAccept->setEnabled(CanAccept() == true);
+}
+
+void PlaySetupDialog::useRaster()
+{
+    mRendererProblem.clear();
+    mRenderer->setText(GetRasterRendererText());
+    mUseRaster->hide();
+    refresh();
 }
 
 void PlaySetupDialog::save()

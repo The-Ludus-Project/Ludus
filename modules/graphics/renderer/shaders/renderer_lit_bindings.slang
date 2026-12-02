@@ -53,6 +53,11 @@ Texture2D<float4> atmosphereSkyTexture LUDUS_SHADER_TEXTURE_REGISTER(LUDUS_ATMOS
 LUDUS_SHADER_BINDING(LUDUS_ATMOSPHERE_DEFERRED_TRANSMITTANCE_SLOT)
 Texture2D<float4>
     atmosphereTransmittanceTexture LUDUS_SHADER_TEXTURE_REGISTER(LUDUS_ATMOSPHERE_DEFERRED_TRANSMITTANCE_SLOT);
+#        if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
+// The reduced-resolution sky lighting of the view (renderer_atmosphere_surface.slang, UpsampleSkyVisibility).
+LUDUS_SHADER_BINDING(LUDUS_ATMOSPHERE_DEFERRED_SKY_VISIBILITY_SLOT)
+Texture2D<float4> skyVisibilityTexture LUDUS_SHADER_TEXTURE_REGISTER(LUDUS_ATMOSPHERE_DEFERRED_SKY_VISIBILITY_SLOT);
+#        endif
 #    elif LUDUS_CLUSTERED != 0
 LUDUS_SHADER_BINDING(8) Texture2D<float4> environmentTexture : register(t8);
 LUDUS_SHADER_BINDING(9) SamplerState environmentSampler : register(s9);

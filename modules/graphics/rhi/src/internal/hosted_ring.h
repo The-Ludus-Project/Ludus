@@ -132,6 +132,16 @@ public:
     {
         return mSlots[slot].Generation;
     }
+    /// Generation of the most recent submission; zero before the first.
+    [[nodiscard]] LUDUS_INLINE foundation::uint32 GetLastSubmittedGeneration() const noexcept
+    {
+        return mLastSubmittedGeneration;
+    }
+    /// Frame sequence of the most recent submission, as its Present carries it; zero before the first.
+    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetLastSubmittedSequence() const noexcept
+    {
+        return mLastSequence;
+    }
     [[nodiscard]] LUDUS_INLINE foundation::uint32 GetWidth(foundation::usize slot) const noexcept
     {
         return mSlots[slot].Width;
@@ -189,6 +199,7 @@ public:
     {
         mSlots[mCurrentSlot].Images[image] = HostedImageState::Submitted;
         ++mLastSequence;
+        mLastSubmittedGeneration = mSlots[mCurrentSlot].Generation;
         const HostedSubmission submission{ .Slot = mCurrentSlot, .Image = image, .Sequence = mLastSequence };
         mSubmissions[(mSubmissionFirst + mSubmissionCount) % MAX_HOSTED_SUBMISSIONS] = submission;
         ++mSubmissionCount;
@@ -287,6 +298,7 @@ private:
     foundation::usize mCurrentSlot = 0;
     foundation::uint32 mLastGeneration = 0;
     foundation::uint64 mLastSequence = 0;
+    foundation::uint32 mLastSubmittedGeneration = 0;
     foundation::StaticArray<HostedSubmission, MAX_HOSTED_SUBMISSIONS> mSubmissions{};
     foundation::usize mSubmissionFirst = 0;
     foundation::usize mSubmissionCount = 0;

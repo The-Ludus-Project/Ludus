@@ -7,6 +7,8 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/graphics/rhi/graphics_capture.h>
+#include <ludus/graphics/rhi/hosted_capture.h>
 #include <ludus/graphics/rhi/hosted_surface.h>
 #include <ludus/graphics/rhi/native_interop.h>
 #include <ludus/graphics/rhi/rhi.h>
@@ -14,6 +16,7 @@
 #include "hosted_test_harness.h"
 #include "hosted_test_protocol.h"
 
+#import <Foundation/Foundation.h>
 #import <Metal/MTLBlitCommandEncoder.h>
 #import <Metal/MTLBuffer.h>
 #import <Metal/MTLCommandBuffer.h>
@@ -94,6 +97,64 @@ void CheckTestColor(const StaticArray<uint8, BYTES_PER_PIXEL>& pixel)
         CHECK(difference <= hosted_test::COLOR_TOLERANCE);
         CHECK(-difference <= hosted_test::COLOR_TOLERANCE);
     }
+}
+
+/// Longest wait for a capture to finish, including the trace's finalization.
+constexpr uint64 CAPTURE_TIMEOUT_NANOSECONDS = 60'000 * hosted_test::NANOSECONDS_PER_MILLISECOND;
+/// Capture deadline the editor's side sends, in milliseconds.
+constexpr uint64 CAPTURE_DEADLINE_MILLISECONDS = 30'000;
+
+/// The editor's capture root and one request directory in it, removed with their captures.
+struct CaptureRoot final
+{
+    NSString* Path =
+        [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"ludus-hosted-capture-%@",
+                                                                                          [NSUUID UUID].UUIDString]];
+    ludus::platform::HostedCaptureDirectoryName Name{};
+    NSString* RequestPath = nil;
+
+    CaptureRoot()
+    {
+        NSMutableString* hex = [NSMutableString string];
+        for (usize i = 0; i < Name.GetSize(); ++i)
+        {
+            Name[i] = static_cast<uint8>(0xA0 + i);
+            [hex appendFormat:@"%02x", Name[i]];
+        }
+        RequestPath = [Path stringByAppendingPathComponent:hex];
+        REQUIRE([[NSFileManager defaultManager] createDirectoryAtPath:RequestPath
+                                          withIntermediateDirectories:YES
+                                                           attributes:nil
+                                                                error:nil] == YES);
+    }
+    ~CaptureRoot()
+    {
+        [[NSFileManager defaultManager] removeItemAtPath:Path error:nil];
+    }
+    CaptureRoot(const CaptureRoot&) = delete;
+    CaptureRoot& operator=(const CaptureRoot&) = delete;
+    CaptureRoot(CaptureRoot&&) = delete;
+    CaptureRoot& operator=(CaptureRoot&&) = delete;
+};
+
+/// Pump until the endpoint receives a capture report, returning frames as they arrive so
+/// the game keeps rendering. Records the Present sequences the consumer acquired.
+bool TakeCaptureReport(hosted_test::HostedSession& inoutSession,
+                       ludus::platform::HostedCaptureReport& outReport,
+                       NSMutableSet<NSNumber*>* inoutSequences,
+                       uint64 timeout = hosted_test::EVENT_TIMEOUT_NANOSECONDS)
+{
+    return inoutSession.PumpUntil(
+        [&]() {
+            rhi::HostedFrame frame;
+            if (inoutSession.GetConsumer().AcquireFrame(frame) == rhi::HostedConsumerStatus::Ok)
+            {
+                [inoutSequences addObject:@(frame.Sequence)];
+                REQUIRE(inoutSession.GetConsumer().ReleaseFrame(frame) == rhi::HostedConsumerStatus::Ok);
+            }
+            return inoutSession.GetEndpoint().TryTakeCaptureReport(outReport) == true;
+        },
+        timeout);
 }
 
 void RequireMetalDevice(const ConsumerDevice& consumer)
@@ -313,4 +374,107 @@ TEST_CASE("The hosted consumer validates its device and frames", "[rhi][hosted][
     CHECK(consumer.AcquireFrame(frame) == rhi::HostedConsumerStatus::Empty);
     CHECK(consumer.ReleaseFrame(frame) == rhi::HostedConsumerStatus::InvalidState);
     CHECK(consumer.Pump() == rhi::HostedConsumerStatus::NotConnected);
+}
+
+TEST_CASE("A hosted game captures its own frame and names the Present that carried it",
+          "[rhi][hosted][macos][gpu][graphics-capture]")
+{
+    const ConsumerDevice consumer;
+    RequireMetalDevice(consumer);
+    const CaptureRoot root;
+    hosted_test::HostedSession session;
+    session.Start(consumer.GetIdentity(), "capture", root.Path.UTF8String);
+    NSMutableSet<NSNumber*>* sequences = [NSMutableSet set];
+
+    // Query first: the game names its tool and whether a Capture would be admitted.
+    ludus::platform::HostedCaptureRequest query;
+    query.Kind = ludus::platform::HostedCaptureRequestKind::Query;
+    query.Request = 1;
+    REQUIRE(session.GetEndpoint().SendCaptureRequest(query) == ludus::platform::HostedEndpointStatus::Ok);
+    ludus::platform::HostedCaptureReport report;
+    REQUIRE(TakeCaptureReport(session, report, sequences));
+    REQUIRE(report.Result == ludus::platform::HostedCaptureResult::Ok);
+    CHECK(report.Kind == ludus::platform::HostedCaptureRequestKind::Query);
+    CHECK(rhi::GetGraphicsCaptureTool(report.Tool) == rhi::GraphicsCaptureTool::Metal);
+    CHECK(std::string_view(report.ProducerName.GetData()) == hosted_test::HOSTED_TEST_PRODUCER_NAME);
+    if (report.Error != ludus::platform::HostedCaptureError::None)
+    {
+        // A host whose Metal capture layer cannot attach answers with the RHI's reason.
+        SKIP("The game cannot capture on this host: error " << static_cast<int32>(report.Error));
+    }
+
+    ludus::platform::HostedCaptureRequest capture;
+    capture.Kind = ludus::platform::HostedCaptureRequestKind::Capture;
+    capture.Capture = 1;
+    capture.Request = 2;
+    capture.DeadlineMilliseconds = CAPTURE_DEADLINE_MILLISECONDS;
+    capture.Directory = root.Name;
+    REQUIRE(session.GetEndpoint().SendCaptureRequest(capture) == ludus::platform::HostedEndpointStatus::Ok);
+    REQUIRE(TakeCaptureReport(session, report, sequences));
+    CHECK(report.Request == 2);
+    CHECK(report.Capture == 1);
+    REQUIRE(rhi::GetGraphicsCaptureError(report.Error) == rhi::GraphicsCaptureError::None);
+    // Progress follows until the capture is terminal.
+    while (report.State != ludus::platform::HostedCaptureState::Complete &&
+           report.State != ludus::platform::HostedCaptureState::Failed &&
+           report.State != ludus::platform::HostedCaptureState::Cancelled)
+    {
+        REQUIRE(TakeCaptureReport(session, report, sequences, CAPTURE_TIMEOUT_NANOSECONDS));
+        CHECK(report.Request == 0);
+        CHECK(report.Capture == 1);
+    }
+    INFO("error " << static_cast<int32>(report.Error));
+    REQUIRE(report.State == ludus::platform::HostedCaptureState::Complete);
+    CHECK(report.IsManifestPublished);
+    CHECK(report.CapturedFrame >= report.RequestedFrame);
+    CHECK(report.HostedGeneration == 1);
+    REQUIRE(report.HostedSequence != 0);
+    // The captured frame is the Present the editor received with that sequence.
+    REQUIRE(session.PumpUntil([&]() {
+        rhi::HostedFrame frame;
+        if (session.GetConsumer().AcquireFrame(frame) == rhi::HostedConsumerStatus::Ok)
+        {
+            [sequences addObject:@(frame.Sequence)];
+            REQUIRE(session.GetConsumer().ReleaseFrame(frame) == rhi::HostedConsumerStatus::Ok);
+        }
+        return [sequences containsObject:@(report.HostedSequence)] == YES ||
+               [[sequences valueForKeyPath:@"@max.self"] unsignedLongLongValue] > report.HostedSequence;
+    }));
+
+    // The game wrote into the editor's directory and named itself in the manifest.
+    NSArray<NSString*>* entries = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:root.RequestPath error:nil];
+    NSString* manifestName = nil;
+    for (NSString* entry in entries)
+    {
+        if ([entry hasSuffix:@".manifest.json"] == YES)
+        {
+            manifestName = entry;
+        }
+    }
+    REQUIRE(manifestName != nil);
+    NSString* manifest =
+        [NSString stringWithContentsOfFile:[root.RequestPath stringByAppendingPathComponent:manifestName]
+                                  encoding:NSUTF8StringEncoding
+                                     error:nil];
+    REQUIRE(manifest != nil);
+    CHECK([manifest containsString:@"\"version\": 4"] == YES);
+    CHECK([manifest containsString:@"\"targetRole\": \"HostedProducer\""] == YES);
+    CHECK([manifest containsString:[NSString stringWithFormat:@"\"producerIdentity\": %llu",
+                                                              session.GetEndpoint().GetPeerProcessId()]] == YES);
+    CHECK([manifest containsString:[NSString stringWithFormat:@"\"hostedSequence\": %llu", report.HostedSequence]] ==
+          YES);
+    CHECK([manifest containsString:@"\"hostedGeneration\": 1"] == YES);
+
+    // A Cancel of the finished capture names no running one.
+    ludus::platform::HostedCaptureRequest cancel;
+    cancel.Kind = ludus::platform::HostedCaptureRequestKind::Cancel;
+    cancel.Capture = 1;
+    cancel.Request = 3;
+    REQUIRE(session.GetEndpoint().SendCaptureRequest(cancel) == ludus::platform::HostedEndpointStatus::Ok);
+    REQUIRE(TakeCaptureReport(session, report, sequences));
+    CHECK(report.Result == ludus::platform::HostedCaptureResult::UnknownCapture);
+
+    hosted_test::ProducerStatistics statistics;
+    session.Close(statistics);
+    CHECK(session.GetConsumer().GetRefusal() == rhi::HostedConsumerRefusal::None);
 }

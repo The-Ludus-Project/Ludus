@@ -146,6 +146,22 @@ bool ReadVector(JsonValue value, math::Vector3& outValue) noexcept
            ReadScalar(value.At(1), outValue.Y) == true && ReadScalar(value.At(2), outValue.Z) == true;
 }
 
+/// A snapshot written before the climate drove the cloud layer has no "weather" object and keeps it homogeneous.
+/// Play integrates the map's displacement from zero, so the snapshot carries none.
+bool ReadCloudWeather(JsonValue weather, graphics::renderer::CloudLayerWeather& outWeather) noexcept
+{
+    if (weather.Valid() == false)
+    {
+        outWeather = {};
+        return true;
+    }
+    outWeather = {};
+    return weather.Get("enabled").Boolean(outWeather.IsEnabled) == true &&
+           ReadScalar(weather.Get("coverage"), outWeather.Coverage) == true &&
+           ReadScalar(weather.Get("type"), outWeather.Type) == true &&
+           ReadScalar(weather.Get("featureMetres"), outWeather.FeatureSizeMetres) == true;
+}
+
 /// A snapshot written before the cloud layer existed has no "clouds" object and keeps the layer off.
 bool ReadCloudLayer(JsonValue clouds, graphics::renderer::CloudLayerDescription& outClouds) noexcept
 {
@@ -164,7 +180,8 @@ bool ReadCloudLayer(JsonValue clouds, graphics::renderer::CloudLayerDescription&
            ReadScalar(clouds.Get("extinctionPerMetre"), outClouds.ExtinctionPerMetre) == true &&
            ReadScalar(clouds.Get("albedo"), outClouds.SingleScatteringAlbedo) == true &&
            ReadScalar(clouds.Get("phaseAsymmetry"), outClouds.PhaseAsymmetry) == true &&
-           ReadVector(clouds.Get("axisXWorld"), outClouds.AxisXWorld) == true;
+           ReadVector(clouds.Get("axisXWorld"), outClouds.AxisXWorld) == true &&
+           ReadCloudWeather(clouds.Get("weather"), outClouds.Weather) == true;
 }
 
 bool ReadAuroraLayer(JsonValue aurora, graphics::renderer::AuroraLayerDescription& outAurora) noexcept

@@ -2310,9 +2310,16 @@ renderer. Live deformed ray scenes follow RT3.
 
 ## Lighting and the default pass sequence
 
-Use a conventional forward baseline with bounded CPU-selected per-object lights.
-Selection is stable and deterministic, with a declared maximum and an overflow
-counter/quality policy. L5 adds an opt-in CPU/texture clustered profile across the
+The [ForwardLit graph](../development/render-graph-authoring.md#use-the-forward-lit-template)
+passes the same scene light list to each material. L4 retains the eight lowest
+source IDs from up to 128 analytic lights and reports the number omitted in
+`GetReport().Resources.DroppedLights`. A nearby point light can therefore be
+omitted even when it is the only light in range of a particular mesh. Unity’s
+2018 lightweight forward pipeline selected up to eight lights **per object**.
+That distinction matters when choosing a profile for a scene with many local
+lights. [Tim Cooper, *2018 and Graphics*, “Lightweight Rendering Pipeline”](https://web.archive.org/web/20180121165007/https://blogs.unity3d.com/2018/01/18/2018-and-graphics/)
+
+L5 adds an opt-in CPU/texture clustered profile across the
 portable backends. Future compute assignment requires a compute/storage-capable
 profile and its own measurement gate. Cluster bounds and light lists
 must be conservative, capacity-checked and inspectable; overflow uses a declared

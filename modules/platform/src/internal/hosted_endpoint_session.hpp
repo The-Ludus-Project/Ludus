@@ -10,6 +10,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/input/keyboard_event.h>
+#include <ludus/platform/hosted_capture.h>
 #include <ludus/platform/hosted_recording.h>
 #include <ludus/platform/hosted_surface.h>
 #include <ludus/platform/hosted_window.h>
@@ -44,6 +45,12 @@ inline constexpr usize MAX_RECORDING_EVENTS = 128;
 /// Queue entries kept for acknowledgements, one per request that may be outstanding.
 inline constexpr usize RECORDING_ACKNOWLEDGEMENT_RESERVE = MAX_HOSTED_RECORDING_REQUESTS;
 static_assert(RECORDING_ACKNOWLEDGEMENT_RESERVE < MAX_RECORDING_EVENTS);
+/// Capture reports queued for the editor. Progress reports beyond the room kept for answers
+/// are dropped and counted; a capture changes state at most a few times.
+inline constexpr usize MAX_CAPTURE_REPORTS = 16;
+/// Queue entries kept for answers, one per request that may be outstanding.
+inline constexpr usize CAPTURE_ANSWER_RESERVE = MAX_HOSTED_CAPTURE_REQUESTS;
+static_assert(CAPTURE_ANSWER_RESERVE < MAX_CAPTURE_REPORTS);
 
 /// Lifecycle of a session.
 enum class SessionPhase : uint8
@@ -104,6 +111,18 @@ public:
         return mDroppedRecordingEvents;
     }
 
+    /// @brief Take the oldest received capture report.
+    ///
+    /// Capture reports outlive a disconnection, like recording events; Configure() discards them.
+    /// @return false when none is queued; `outReport` is unchanged then.
+    [[nodiscard]] bool TryTakeCaptureReport(HostedCaptureReport& outReport) noexcept;
+
+    /// Progress reports dropped because the editor had not taken the queue, since Configure().
+    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetDroppedCaptureReports() const noexcept
+    {
+        return mDroppedCaptureReports;
+    }
+
     /// Process identifier of the admitted peer, read from the operating system at admission;
     /// zero before one is admitted. Kept after a disconnection until Configure().
     [[nodiscard]] LUDUS_INLINE foundation::uint64 GetPeerProcessId() const noexcept
@@ -146,6 +165,7 @@ public:
     HostedEndpointStatus SendClose() noexcept;
     HostedEndpointStatus SendRelease(uint32 generation, uint32 image) noexcept;
     HostedEndpointStatus SendRecordingRequest(const HostedRecordingRequest& request) noexcept;
+    HostedEndpointStatus SendCaptureRequest(const HostedCaptureRequest& request) noexcept;
 
 private:
     void refuse(HostedRefusal refusal) noexcept;
@@ -154,6 +174,7 @@ private:
     [[nodiscard]] bool applyWindowMessage(const Message& message) noexcept;
     [[nodiscard]] bool applyRecordingMessage(const Message& message) noexcept;
     void pushRecordingEvent(const HostedRecordingEvent& event, bool isAcknowledgement) noexcept;
+    [[nodiscard]] bool applyCaptureReport(const HostedCaptureReport& report) noexcept;
     [[nodiscard]] bool tryAttachHandles(const Message& message, HostedSurfaceImages& inoutImages) noexcept;
     void pushEvent(HostedSurfaceEvent&& event) noexcept;
     void clearSurfaceState() noexcept;
@@ -218,5 +239,15 @@ private:
     usize mRecordingFirst = 0;
     usize mRecordingCount = 0;
     foundation::uint64 mDroppedRecordingEvents = 0;
+    /// Capture requests sent and not yet answered, in send order.
+    foundation::StaticArray<HostedCaptureRequest, MAX_HOSTED_CAPTURE_REQUESTS> mOutstandingCaptures = {};
+    usize mOutstandingCaptureCount = 0;
+    foundation::uint64 mLastCaptureRequest = 0;
+    /// Highest capture started this session: a report of a later one violates the protocol.
+    foundation::uint64 mLastStartedCapture = 0;
+    foundation::StaticArray<HostedCaptureReport, MAX_CAPTURE_REPORTS> mCaptureReports = {};
+    usize mCaptureReportFirst = 0;
+    usize mCaptureReportCount = 0;
+    foundation::uint64 mDroppedCaptureReports = 0;
 };
 } // namespace ludus::platform::hosted

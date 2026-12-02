@@ -395,6 +395,21 @@ foundation::uint64 HostedWindowEndpoint::GetDroppedRecordingEvents() const noexc
     return mState.Get() == nullptr ? 0 : mState->Session.GetDroppedRecordingEvents();
 }
 
+HostedEndpointStatus HostedWindowEndpoint::SendCaptureRequest(const HostedCaptureRequest& request) noexcept
+{
+    return mState.Get() == nullptr ? HostedEndpointStatus::InvalidState : mState->Session.SendCaptureRequest(request);
+}
+
+bool HostedWindowEndpoint::TryTakeCaptureReport(HostedCaptureReport& outReport) noexcept
+{
+    return mState.Get() != nullptr && mState->Session.TryTakeCaptureReport(outReport) == true;
+}
+
+foundation::uint64 HostedWindowEndpoint::GetDroppedCaptureReports() const noexcept
+{
+    return mState.Get() == nullptr ? 0 : mState->Session.GetDroppedCaptureReports();
+}
+
 foundation::uint64 HostedWindowEndpoint::GetPeerProcessId() const noexcept
 {
     return mState.Get() == nullptr ? 0 : mState->Session.GetPeerProcessId();
@@ -475,6 +490,19 @@ bool HostedWindowEndpoint::TryTakeRecordingEvent([[maybe_unused]] HostedRecordin
     return false;
 }
 foundation::uint64 HostedWindowEndpoint::GetDroppedRecordingEvents() const noexcept
+{
+    return 0;
+}
+HostedEndpointStatus
+HostedWindowEndpoint::SendCaptureRequest([[maybe_unused]] const HostedCaptureRequest& request) noexcept
+{
+    return HostedEndpointStatus::InvalidState;
+}
+bool HostedWindowEndpoint::TryTakeCaptureReport([[maybe_unused]] HostedCaptureReport& outReport) noexcept
+{
+    return false;
+}
+foundation::uint64 HostedWindowEndpoint::GetDroppedCaptureReports() const noexcept
 {
     return 0;
 }

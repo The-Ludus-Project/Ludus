@@ -47,7 +47,17 @@
 #define LUDUS_CLOUD_LAYER_STEPS 32
 #define LUDUS_CLOUD_LAYER_AIR_STEPS 16
 // float4 rows of the packed layer in the sky and deferred uniforms (CloudLayerUniform).
-#define LUDUS_CLOUD_LAYER_UNIFORM_ROWS 9
+#define LUDUS_CLOUD_LAYER_UNIFORM_ROWS 10
+// Midpoint samples of a weather-driven layer's coverage along the path toward the Sun (CloudLayerWeather).
+#define LUDUS_CLOUD_LAYER_SUN_STEPS 3
+// Weather coverage map (CloudLayerWeather): lattice cells per period of the first octave, octave count, the
+// logistic scale that makes the noise's distribution close to uniform, the coverage threshold's transition width
+// and the fraction of the slab's thickness over which a cumuliform column's top thins out.
+#define LUDUS_CLOUD_WEATHER_NOISE_PERIOD 64
+#define LUDUS_CLOUD_WEATHER_OCTAVES 3
+#define LUDUS_CLOUD_WEATHER_LOGISTIC_SCALE 0.092
+#define LUDUS_CLOUD_WEATHER_COVERAGE_EDGE 0.15
+#define LUDUS_CLOUD_WEATHER_TOP_ROUNDING 0.1
 // Upper bound in metres of any path through an admitted slab, used to clip rays toward the Sun.
 #define LUDUS_CLOUD_LAYER_MAXIMUM_PATH_METRES 1000000.0
 
@@ -55,3 +65,6 @@
 #define LUDUS_ATMOSPHERE_DEFERRED_MULTIPLE_SLOT 7
 #define LUDUS_ATMOSPHERE_DEFERRED_SKY_SLOT 8
 #define LUDUS_ATMOSPHERE_DEFERRED_TRANSMITTANCE_SLOT 10
+// Atmosphere-lit resolves read their sky lighting from the reduced-resolution sky visibility target here: the slot
+// the non-atmosphere resolve gives its environment sampler, which the atmosphere configuration leaves unused.
+#define LUDUS_ATMOSPHERE_DEFERRED_SKY_VISIBILITY_SLOT 9

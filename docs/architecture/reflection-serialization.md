@@ -18,9 +18,9 @@ Editor property inspector. The SDK consumer demonstrates generated JSON codecs
 from an installed package. Native and browser targets compile the same bindings.
 
 This is a foundation for the larger architecture below. Strings, containers,
-reference graphs, registered plugins, migrations, undo history, tagged binary
+reference graphs, registered plugins, general-purpose migrations, undo history, generic tagged binary
 saves, and cooked resource layouts require their own owner-backed vertical slices.
-The sample's checkpoint and authored tuning formats retain their existing codecs;
+The live-edit sample's checkpoint and authored tuning formats retain their existing codecs;
 the new scalar JSON envelope does not silently replace either format.
 
 ## Ownership and dependency boundaries
@@ -200,9 +200,13 @@ needs a real consumer and acceptance evidence before it is considered complete.
    is the owned string and container consumer. Its production reader stages
    both tables, validates the owner invariants, and reports diagnostic paths
    and peak requested heap bytes before publishing a replacement.
-2. Add schema history and migrations around a real durable-save consumer. Specify
-   and fixture-test exact binary framing, fixed scalar widths, byte order, kind
-   tags, limits, and approved retired-field handling before declaring a format.
+2. The [world demo session checkpoint](../examples/world-demo.md#session-checkpoints)
+   reads frozen LWDS v1 and v2 layouts and writes v2. It migrates the retired
+   harvested flag to a room-relative regrow timer under v1's omitted-delay
+   semantics. The model checks retired field identities at configure time and
+   exercises the production reader against fixed bytes and generated old saves.
+   A third supported wire version would need its own migration and fixtures
+   covering both consecutive steps.
 3. Add graph persistence with document-local record IDs, declared ownership, and
    two-pass creation/linking. Persist authored/resource IDs in their own domains,
    remap saved entities to newly constructed entities, reject ownership cycles

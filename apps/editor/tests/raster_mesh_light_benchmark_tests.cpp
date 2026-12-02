@@ -310,9 +310,11 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
             cpuRenderMilliseconds.append(cpuMilliseconds);
             if (passNames.isEmpty() == true)
             {
+                // Name each physical pass by its innermost scope, as the viewport statistics do, so the deferred
+                // sub-passes of one graph pass stay apart.
                 for (usize pass = 0; pass < passes.Count; ++pass)
                 {
-                    passNames.append(QString::fromUtf8(passes.Passes[pass].Scope.Name.GetData()));
+                    passNames.append(QString::fromUtf8(passes.Passes[pass].InnerScope.Name.GetData()));
                 }
             }
             QJsonArray passMilliseconds;
