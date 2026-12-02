@@ -34,10 +34,10 @@ Application::Application() noexcept : mLifecycle(mNodes, mRecords, mJournal)
         .Name = "Window",
         .ContextOrNull = this,
         .Providers = {},
-        .BeginStart = StartWindow,
-        .PollStart = StartWindow,
-        .BeginStop = StopWindow,
-        .PollStop = StopWindow,
+        .BeginStart = startWindow,
+        .PollStart = startWindow,
+        .BeginStop = stopWindow,
+        .PollStop = stopWindow,
     };
     mNodes[1] =
     {
@@ -45,10 +45,10 @@ Application::Application() noexcept : mLifecycle(mNodes, mRecords, mJournal)
         .Name = "RHI",
         .ContextOrNull = this,
         .Providers = RhiProviders,
-        .BeginStart = StartRhi,
-        .PollStart = PollRhi,
-        .BeginStop = StopRhi,
-        .PollStop = StopRhi,
+        .BeginStart = startRhi,
+        .PollStart = pollRhi,
+        .BeginStop = stopRhi,
+        .PollStop = stopRhi,
     };
     mNodes[2] =
     {
@@ -56,10 +56,10 @@ Application::Application() noexcept : mLifecycle(mNodes, mRecords, mJournal)
         .Name = "Renderer",
         .ContextOrNull = this,
         .Providers = RendererProviders,
-        .BeginStart = PrepareRenderer,
-        .PollStart = PrepareRenderer,
-        .BeginStop = StopRenderer,
-        .PollStop = StopRenderer,
+        .BeginStart = prepareRenderer,
+        .PollStart = prepareRenderer,
+        .BeginStop = stopRenderer,
+        .PollStop = stopRenderer,
     };
 }
 Application::~Application()
@@ -68,9 +68,10 @@ Application::~Application()
     LUDUS_REQUIRE(mLifecycle.GetState() == lifecycle::State::Idle ||
                   mLifecycle.GetState() == lifecycle::State::Stopped);
 }
-lifecycle::StartResult Application::StartWindow(void* context) noexcept
+lifecycle::StartResult Application::startWindow(void* contextOrNull, uint64) noexcept
 {
-    auto& app = *static_cast<Application*>(context);
+    LUDUS_REQUIRE(contextOrNull != nullptr);
+    Application& app = *static_cast<Application*>(contextOrNull);
     platform::WindowManager manager;
     if (manager.Initialize({}) == false || manager.CreateWindow(
                                                {
@@ -88,20 +89,21 @@ lifecycle::StartResult Application::StartWindow(void* context) noexcept
     }
     return {};
 }
-lifecycle::StartResult Application::StartRhi(void* context) noexcept
+lifecycle::StartResult Application::startRhi(void* contextOrNull, uint64 generation) noexcept
 {
-    auto& app = *static_cast<Application*>(context);
+    LUDUS_REQUIRE(contextOrNull != nullptr);
+    Application& app = *static_cast<Application*>(contextOrNull);
     const auto result = rhi::Start({ .Name = "Smoke App", .Version = 1 },
                                    app.mWindow->GetNativeWindowInfo(),
                                    app.mSelection,
                                    renderer::Requirements());
     if (result == rhi::StartStatus::Ready || result == rhi::StartStatus::Pending)
     {
-        return PollRhi(context);
+        return pollRhi(contextOrNull, generation);
     }
     return { .Status = lifecycle::StartStatus::Failed, .Error = MakeStartupError(rhi::GetStartup().Error) };
 }
-lifecycle::StartResult Application::PollRhi(void*) noexcept
+lifecycle::StartResult Application::pollRhi(void*, uint64) noexcept
 {
     const auto startup = rhi::GetStartup();
     if (startup.State == rhi::StartupState::Ready)
@@ -114,7 +116,7 @@ lifecycle::StartResult Application::PollRhi(void*) noexcept
     }
     return { .Status = lifecycle::StartStatus::Failed, .Error = MakeStartupError(startup.Error) };
 }
-lifecycle::StartResult Application::PrepareRenderer(void*) noexcept
+lifecycle::StartResult Application::prepareRenderer(void*, uint64) noexcept
 {
     const auto state = renderer::Prepare();
     if (state == renderer::State::Loading)
@@ -131,25 +133,37 @@ lifecycle::StartResult Application::PrepareRenderer(void*) noexcept
     }
     return {};
 }
-lifecycle::StopResult Application::StopWindow(void* context) noexcept
+lifecycle::StopResult Application::stopWindow(void* contextOrNull, uint64) noexcept
 {
-    static_cast<Application*>(context)->mWindow.Reset();
+    LUDUS_REQUIRE(contextOrNull != nullptr);
+    static_cast<Application*>(contextOrNull)->mWindow.Reset();
     return {};
 }
-lifecycle::StopResult Application::StopRhi(void* context) noexcept
+lifecycle::StopResult Application::stopRhi(void* contextOrNull, uint64) noexcept
 {
-    auto& app = *static_cast<Application*>(context);
+    LUDUS_REQUIRE(contextOrNull != nullptr);
+    Application& app = *static_cast<Application*>(contextOrNull);
     const auto startup = rhi::GetStartup();
     app.mWebGpuError = startup.WebGpu.Error;
     app.mWebGl2Error = startup.WebGL2.Error;
     rhi::Shutdown();
     return {};
 }
-lifecycle::StopResult Application::StopRenderer(void*) noexcept
+lifecycle::StopResult Application::stopRenderer(void*, uint64) noexcept
 {
     renderer::Shutdown();
     return {};
 }
+void Application::pumpWindow(void* contextOrNull) noexcept
+{
+    LUDUS_REQUIRE(contextOrNull != nullptr);
+    Application& app = *static_cast<Application*>(contextOrNull);
+    if (app.mWindow.Get() != nullptr && app.mWindow->HandleEvent({}) == false)
+    {
+        app.mLifecycle.RequestStop();
+    }
+}
+
 void Application::Shutdown() noexcept
 {
     mLifecycle.RequestStop();
@@ -209,16 +223,19 @@ State Application::Tick() noexcept
         return mState;
     }
     LUDUS_PROFILE_SCOPE(Frame);
-    if (mWindow->HandleEvent({}) == false)
-    {
-        Shutdown();
-        return mState;
-    }
-    // The one frame timestamp; suspension resets below apply before it is sampled.
-    const time::Timestamp now = time::Now();
     if (mState == State::Loading)
     {
-        const auto state = mLifecycle.Advance(NodeCount);
+        const lifecycle::State state = mLifecycle.Advance(NodeCount,
+                                                          {
+                                                              .RunOrNull = pumpWindow,
+                                                              .ContextOrNull = this,
+                                                          });
+        if (mLifecycle.GetOutcome() == lifecycle::Outcome::Cancelled ||
+            mLifecycle.GetOutcome() == lifecycle::Outcome::Completed)
+        {
+            Shutdown();
+            return mState;
+        }
         if (mLifecycle.GetOutcome() == lifecycle::Outcome::StartFailed)
         {
             const rhi::StartupError error = GetStartupError(mLifecycle.GetFailure());
@@ -231,6 +248,13 @@ State Application::Tick() noexcept
         }
         mState = State::Playing;
     }
+    else if (mWindow->HandleEvent({}) == false)
+    {
+        Shutdown();
+        return mState;
+    }
+    // The one frame timestamp; suspension resets below apply before it is sampled.
+    const time::Timestamp now = time::Now();
     const auto startup = rhi::GetStartup();
     if (startup.State == rhi::StartupState::Failed || startup.State == rhi::StartupState::DeviceLost)
     {
