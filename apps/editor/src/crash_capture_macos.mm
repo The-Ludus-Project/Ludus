@@ -14,6 +14,7 @@
 #include <client/settings.h>
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <cerrno>
 #include <cstring>
@@ -58,6 +59,20 @@ std::string MakeAttachmentArgument(const std::string& directory, std::string_vie
     return "--attachment=" + directory + "/" + std::string(fileName);
 }
 
+// Create the attachment directory, or accept an existing one only when it is a real directory (not a symlink)
+// owned by this user and closed to others. Anything else could redirect the handler's attachment writes.
+bool PreparePrivateDirectory(const std::string& path) noexcept
+{
+    constexpr mode_t OWNER_ONLY_DIRECTORY = S_IRWXU;
+    if (mkdir(path.c_str(), OWNER_ONLY_DIRECTORY) != 0 && errno != EEXIST)
+    {
+        return false;
+    }
+    struct stat status = {};
+    return lstat(path.c_str(), &status) == 0 && S_ISDIR(status.st_mode) == true && status.st_uid == geteuid() &&
+           (status.st_mode & (S_IRWXG | S_IRWXO)) == 0;
+}
+
 bool SetDatabasePermissions(crashpad::CrashReportDatabase& inoutDatabase, bool canUpload) noexcept
 {
     // Pausing preserves the pending queue. SetUploadsEnabled(false) alone would mark
@@ -98,8 +113,7 @@ bool StartCrashCapture(const char* handlerPath,
     // and uploads them only under the same consent as the minidump. A missing file is skipped, never fatal.
     const std::string attachments =
         std::string(databasePath) + "/" + std::string(crash_diagnostics::ATTACHMENT_DIRECTORY_NAME);
-    constexpr mode_t OWNER_ONLY_DIRECTORY = S_IRWXU;
-    if (mkdir(attachments.c_str(), OWNER_ONLY_DIRECTORY) == 0 || errno == EEXIST)
+    if (PreparePrivateDirectory(attachments) == true)
     {
         arguments.push_back(MakeAttachmentArgument(attachments, crash_diagnostics::MANIFEST_FILE_NAME));
         arguments.push_back(MakeAttachmentArgument(attachments, crash_diagnostics::SENTRY_EVENT_FILE_NAME));

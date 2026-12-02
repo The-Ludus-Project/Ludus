@@ -248,7 +248,10 @@ Crashpad stores the attachments with the report. It uploads them, compressed, on
 under the same consent and destination as the minidump. If the handler cannot read
 the evidence or write a file, it removes the attachment and leaves the minidump
 unchanged. A child process that publishes no locator gets a manifest that marks
-every section `unavailable`.
+every section `unavailable`. The attachments are written to `<database>/diagnostics`.
+Both the Editor at startup and the handler before each write require it to be a
+real directory, not a symlink, owned by the current user and closed to others.
+Otherwise, the report carries no attachments.
 
 The `apps/editor` `crash_diagnostics` module owns the contract. Manifest version
 1 contains only these sections:

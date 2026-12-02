@@ -266,6 +266,34 @@ class CrashCaptureTests(unittest.TestCase):
         self.assertNotIn(EVENT_PART, parts)
         self.wait_for(lambda: self.counts()["uploaded"] == 1)
 
+    def test_symlinked_diagnostics_directory_is_never_written(self):
+        # A symlink where the attachment directory belongs must not redirect the postprocessor's writes.
+        target = self.root / "elsewhere"
+        target.mkdir(mode=0o700)
+        (self.database / "diagnostics").symlink_to(target, target_is_directory=True)
+        child = self.launch(True, action="assert")
+        child.communicate(timeout=15)
+        self.assertEqual(child.returncode, -signal.SIGABRT)
+        _path, body, content_type = Receiver.events.get(timeout=15)
+        parts = parse_multipart(content_type, body)
+        self.assertEqual(parts["upload_file_minidump"][:4], b"MDMP")
+        self.assertNotIn(MANIFEST_PART, parts)
+        self.assertNotIn(EVENT_PART, parts)
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_shared_diagnostics_directory_is_never_written(self):
+        # An existing directory that other users can write is not trusted with attachments.
+        (self.database / "diagnostics").mkdir()
+        (self.database / "diagnostics").chmod(0o777)
+        child = self.launch(True, action="assert")
+        child.communicate(timeout=15)
+        self.assertEqual(child.returncode, -signal.SIGABRT)
+        _path, body, content_type = Receiver.events.get(timeout=15)
+        parts = parse_multipart(content_type, body)
+        self.assertEqual(parts["upload_file_minidump"][:4], b"MDMP")
+        self.assertNotIn(MANIFEST_PART, parts)
+        self.assertEqual(list((self.database / "diagnostics").iterdir()), [])
+
     def test_missing_handler_fails_without_crashing_fixture(self):
         child = self.launch(False, handler=self.root / "missing-handler")
         _output, errors = child.communicate(timeout=15)

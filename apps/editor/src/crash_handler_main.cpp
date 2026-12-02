@@ -200,13 +200,23 @@ void Postprocess(const crashpad::ProcessSnapshot& snapshot)
     }
 }
 
+// The client validated the directory at startup, but it may have been replaced since. Write only into a real
+// directory (not a symlink) owned by this user and closed to others; anything else is left untouched.
+bool IsPrivateDirectory(const PathText& path) noexcept
+{
+    struct stat status = {};
+    return lstat(path.GetData(), &status) == 0 && S_ISDIR(status.st_mode) == true && status.st_uid == geteuid() &&
+           (status.st_mode & (S_IRWXG | S_IRWXO)) == 0;
+}
+
 class CrashDiagnosticsSource final : public crashpad::UserStreamDataSource
 {
 public:
     std::unique_ptr<crashpad::MinidumpUserExtensionStreamDataSource>
     ProduceStreamData(crashpad::ProcessSnapshot* processSnapshot) override
     {
-        if (processSnapshot != nullptr && attachmentDirectory.GetView().empty() == false)
+        if (processSnapshot != nullptr && attachmentDirectory.GetView().empty() == false &&
+            IsPrivateDirectory(attachmentDirectory) == true)
         {
             Postprocess(*processSnapshot);
         }
