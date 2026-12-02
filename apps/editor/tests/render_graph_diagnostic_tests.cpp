@@ -212,8 +212,6 @@ TEST_CASE("Error List keeps details collapsed until Details is opened for a row 
         .Details = {},
         .Backends = {},
         .Count = 1,
-        .StructuralField = {},
-        .Sites = {},
     };
     list.ReplaceEntries(ErrorListProducer::RenderGraph, {plain});
     QCoreApplication::processEvents();
@@ -315,8 +313,6 @@ TEST_CASE("Error List reports new errors and warnings once per changed result", 
         .Details = {},
         .Backends = {},
         .Count = 1,
-        .StructuralField = {},
-        .Sites = {},
     };
     ErrorListEntry warning = message;
     warning.Severity = ErrorListSeverity::Warning;

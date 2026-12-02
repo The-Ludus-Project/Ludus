@@ -59,6 +59,17 @@ struct ErrorListSourceSite final
     bool operator==(const ErrorListSourceSite&) const = default;
 };
 
+/// Source destinations from a render-graph job, with optional grouping and activation.
+struct ErrorListSourceProvenance final
+{
+    QString StructuralField;
+    QList<ErrorListSourceSite> Sites;
+    foundation::uint64 Request = 0;
+    /// Selected site in the diagnostic, or -1 for ordinary canvas navigation.
+    foundation::int32 SelectedSite = -1;
+    foundation::int32 Occurrences = 1;
+};
+
 /// One copied diagnostic.
 struct ErrorListEntry final
 {
@@ -83,12 +94,7 @@ struct ErrorListEntry final
     QStringList Backends;
     /// How many identical diagnostics the row stands for; always at least one.
     foundation::int32 Count = 1;
-    QString StructuralField;
-    QList<ErrorListSourceSite> Sites;
-    foundation::uint64 Request = 0;
-    /// Selected site in SourceIndex's diagnostic, or -1 for ordinary canvas/build navigation.
-    foundation::int32 SourceSite = -1;
-    foundation::int32 Occurrences = 1;
+    ErrorListSourceProvenance SourceProvenance = {};
 };
 
 /// Most build diagnostics parsed from one output text.

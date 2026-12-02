@@ -361,9 +361,11 @@ void MainWindow::activateErrorEntry(const ErrorListEntry& entry)
     {
         // RendererWorkspace owns the authored-location mapping (graph node, source line or
         // the manifest record of a generated wrapper); its rows match the Error List's.
-        if (entry.SourceSite >= 0)
+        if (entry.SourceProvenance.SelectedSite >= 0)
         {
-            if (Renderer_->ActivateDiagnosticSite(entry.Request, entry.SourceIndex, entry.SourceSite) == false)
+            if (Renderer_->ActivateDiagnosticSite(entry.SourceProvenance.Request,
+                                                  entry.SourceIndex,
+                                                  entry.SourceProvenance.SelectedSite) == false)
             {
                 statusBar()->showMessage(QStringLiteral("The source location is no longer current. Validate again."),
                                          STATUS_MESSAGE_MILLISECONDS);

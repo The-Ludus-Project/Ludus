@@ -61,8 +61,9 @@ constexpr foundation::int32 MINIMUM_TABLE_ROWS = 2;
            left.Description == right.Description && left.File == right.File && left.Location == right.Location &&
            left.Origin == right.Origin && left.SourceIndex == right.SourceIndex && left.Details == right.Details &&
            left.Backends == right.Backends && left.Count == right.Count &&
-           left.StructuralField == right.StructuralField && left.Sites == right.Sites &&
-           left.Occurrences == right.Occurrences;
+           left.SourceProvenance.StructuralField == right.SourceProvenance.StructuralField &&
+           left.SourceProvenance.Sites == right.SourceProvenance.Sites &&
+           left.SourceProvenance.Occurrences == right.SourceProvenance.Occurrences;
 }
 
 [[nodiscard]] ErrorListSeverity ParseSeverity(const QString& text)
@@ -132,7 +133,7 @@ constexpr foundation::int32 MINIMUM_TABLE_ROWS = 2;
 /// Full text for the collapsed Details pane; empty when the row says everything it knows.
 [[nodiscard]] QString DescribeDetails(const ErrorListEntry& entry)
 {
-    if (entry.Sites.isEmpty() == false)
+    if (entry.SourceProvenance.Sites.isEmpty() == false)
     {
         return entry.Details;
     }
@@ -191,8 +192,6 @@ QList<ErrorListEntry> MakeRenderPreviewErrorEntries(const QString& problem, cons
         .Details = {},
         .Backends = {},
         .Count = 1,
-        .StructuralField = {},
-        .Sites = {},
     }};
 }
 
@@ -215,8 +214,6 @@ QList<ErrorListEntry> MakeRenderPreviewWarningEntries(const QString& warning, co
         .Details = {},
         .Backends = {},
         .Count = 1,
-        .StructuralField = {},
-        .Sites = {},
     }};
 }
 
@@ -253,8 +250,6 @@ QList<ErrorListEntry> MakeRenderGraphErrorEntries(const RenderGraphJobResult& re
             .Details = {},
             .Backends = {},
             .Count = 1,
-            .StructuralField = {},
-            .Sites = {},
         });
     }
     const foundation::int32 diagnosticCount = result.GetDiagnosticCount();
@@ -302,14 +297,12 @@ QList<ErrorListEntry> MakeRenderGraphErrorEntries(const RenderGraphJobResult& re
             .Details = {},
             .Backends = target.isEmpty() == true ? QStringList{} : QStringList{target},
             .Count = 1,
-            .StructuralField = {},
-            .Sites = {},
         };
         const QJsonArray sites = diagnostic.value(QStringLiteral("sites")).toArray();
         if (sites.isEmpty() == false)
         {
-            entry.Request = result.Request.Request;
-            entry.StructuralField = diagnostic.value(QStringLiteral("group")).toString();
+            entry.SourceProvenance.Request = result.Request.Request;
+            entry.SourceProvenance.StructuralField = diagnostic.value(QStringLiteral("group")).toString();
             entry.Details = description;
             entry.Description = diagnostic.value(QStringLiteral("message")).toString();
             const QString configuration = location.value(QStringLiteral("configuration")).toString();
@@ -325,7 +318,7 @@ QList<ErrorListEntry> MakeRenderGraphErrorEntries(const RenderGraphJobResult& re
                                                site.value(QStringLiteral("source")).toString(),
                                                site.value(QStringLiteral("path")).toString(),
                                                position);
-                entry.Sites.append({label, row, index, line > 0});
+                entry.SourceProvenance.Sites.append({label, row, index, line > 0});
             }
         }
         // The same problem reported again, usually by another backend, is one row.
@@ -335,22 +328,23 @@ QList<ErrorListEntry> MakeRenderGraphErrorEntries(const RenderGraphJobResult& re
             // Thanks to Xiong et al., "JsonCurer", TVCG 30(6), pp. 3008-3021,
             // doi:10.1109/TVCG.2024.3388556. Aggregate established schema errors by field,
             // retaining each occurrence's original validator row and source path.
-            if (entry.StructuralField.isEmpty() == false && existing.StructuralField == entry.StructuralField &&
+            if (entry.SourceProvenance.StructuralField.isEmpty() == false &&
+                existing.SourceProvenance.StructuralField == entry.SourceProvenance.StructuralField &&
                 existing.Code == entry.Code && existing.File == entry.File && existing.Severity == entry.Severity)
             {
-                ++existing.Occurrences;
+                ++existing.SourceProvenance.Occurrences;
                 existing.Description = QStringLiteral("%1 occurrences of an invalid %2")
-                                           .arg(existing.Occurrences)
-                                           .arg(entry.StructuralField);
+                                           .arg(existing.SourceProvenance.Occurrences)
+                                           .arg(entry.SourceProvenance.StructuralField);
                 existing.Details += QStringLiteral("\n\n") + entry.Details;
-                existing.Sites.append(entry.Sites);
+                existing.SourceProvenance.Sites.append(entry.SourceProvenance.Sites);
                 isDuplicate = true;
                 break;
             }
             // Independently authored occurrences can produce identical mismatch messages.
-            if (entry.Sites.isEmpty() == false || existing.Severity != entry.Severity || existing.Code != entry.Code ||
-                existing.Description != entry.Description || existing.File != entry.File ||
-                existing.Location != entry.Location || existing.Origin != entry.Origin)
+            if (entry.SourceProvenance.Sites.isEmpty() == false || existing.Severity != entry.Severity ||
+                existing.Code != entry.Code || existing.Description != entry.Description ||
+                existing.File != entry.File || existing.Location != entry.Location || existing.Origin != entry.Origin)
             {
                 continue;
             }
@@ -422,8 +416,6 @@ QList<ErrorListEntry> ParseBuildErrorEntries(const QString& output)
             .Details = {},
             .Backends = {},
             .Count = 1,
-            .StructuralField = {},
-            .Sites = {},
         });
     }
     return entries;
@@ -583,7 +575,7 @@ foundation::int32 ErrorList::GetCount(ErrorListSeverity severity) const
     foundation::int32 count = 0;
     for (const ErrorListEntry& entry : mEntries)
     {
-        count += entry.Severity == severity ? entry.Occurrences : 0;
+        count += entry.Severity == severity ? entry.SourceProvenance.Occurrences : 0;
     }
     return count;
 }
@@ -616,7 +608,7 @@ bool ErrorList::ActivateVisibleRow(foundation::int32 row)
     }
     const foundation::int32 index = itemOrNull->data(ENTRY_ROLE).toInt();
     mTable->selectRow(row);
-    if (mEntries.at(index).Occurrences > 1)
+    if (mEntries.at(index).SourceProvenance.Occurrences > 1)
     {
         QToolButton* buttonOrNull = qobject_cast<QToolButton*>(mTable->cellWidget(row, LOCATION_COLUMN));
         if (buttonOrNull == nullptr)
@@ -730,21 +722,21 @@ void ErrorList::render()
                                  ? QStringLiteral("Line and column %1").arg(entry.Location)
                                  : entry.Location);
         mTable->setItem(row, LOCATION_COLUMN, location);
-        if (entry.Sites.isEmpty() == false)
+        if (entry.SourceProvenance.Sites.isEmpty() == false)
         {
             QToolButton* button = new QToolButton(mTable);
-            button->setText(QStringLiteral("Sites (%1)").arg(entry.Sites.size()));
+            button->setText(QStringLiteral("Sites (%1)").arg(entry.SourceProvenance.Sites.size()));
             button->setAccessibleName(QStringLiteral("Authored source locations"));
             button->setPopupMode(QToolButton::InstantPopup);
             QMenu* menu = new QMenu(button);
-            for (const ErrorListSourceSite& site : entry.Sites)
+            for (const ErrorListSourceSite& site : entry.SourceProvenance.Sites)
             {
                 QAction* action = menu->addAction(site.Label);
                 action->setEnabled(site.HasRange);
                 connect(action, &QAction::triggered, this, [this, entry, site]() {
                     ErrorListEntry selected = entry;
                     selected.SourceIndex = site.Row;
-                    selected.SourceSite = site.Site;
+                    selected.SourceProvenance.SelectedSite = site.Site;
                     Q_EMIT EntryActivated(selected);
                 });
             }

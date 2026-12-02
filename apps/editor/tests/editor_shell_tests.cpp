@@ -1653,8 +1653,6 @@ TEST_CASE("graph focus restores the active document and panel choices and resolv
         .Details = {},
         .Backends = {},
         .Count = 1,
-        .StructuralField = {},
-        .Sites = {},
     };
     errors->ReplaceEntries(ErrorListProducer::Build, {problem});
     REQUIRE(Well(window).OpenDocument(renderer) == true);

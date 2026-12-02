@@ -623,8 +623,8 @@ QString DescribeProblemCount(const RenderGraphJobResult& result)
     int32 warningCount = 0;
     for (const ErrorListEntry& entry : MakeRenderGraphErrorEntries(result))
     {
-        errorCount += entry.Severity == ErrorListSeverity::Error ? entry.Occurrences : 0;
-        warningCount += entry.Severity == ErrorListSeverity::Warning ? entry.Occurrences : 0;
+        errorCount += entry.Severity == ErrorListSeverity::Error ? entry.SourceProvenance.Occurrences : 0;
+        warningCount += entry.Severity == ErrorListSeverity::Warning ? entry.SourceProvenance.Occurrences : 0;
     }
     QString text = errorCount == 1 ? QStringLiteral("1 error") : QStringLiteral("%1 errors").arg(errorCount);
     if (warningCount > 0)

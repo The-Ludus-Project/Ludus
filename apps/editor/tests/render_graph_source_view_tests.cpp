@@ -290,17 +290,19 @@ TEST_CASE("Graph Source follows the exact mismatch snapshot through repair, undo
     REQUIRE(failed.Code == QStringLiteral("RenderGraphTypeMismatch"));
     const QList<ErrorListEntry> entries = MakeRenderGraphErrorEntries(failed);
     REQUIRE(entries.size() == 1);
-    REQUIRE(entries.first().Sites.size() == 2);
+    REQUIRE(entries.first().SourceProvenance.Sites.size() == 2);
     const QJsonArray sites = failed.GetDiagnostic(0).value(QStringLiteral("sites")).toArray();
     REQUIRE(sites.size() == 2);
-    for (const ErrorListSourceSite& destination : entries.first().Sites)
+    for (const ErrorListSourceSite& destination : entries.first().SourceProvenance.Sites)
     {
-        REQUIRE(workspace.ActivateDiagnosticSite(entries.first().Request, destination.Row, destination.Site) == true);
+        REQUIRE(workspace.ActivateDiagnosticSite(entries.first().SourceProvenance.Request,
+                                                 destination.Row,
+                                                 destination.Site) == true);
         const QJsonObject site = sites.at(destination.Site).toObject();
         CHECK(workspace.GetSourceLine() == site.value(QStringLiteral("line")).toInt());
         CHECK(workspace.GetSourceColumn() == site.value(QStringLiteral("column")).toInt());
     }
-    REQUIRE(workspace.ActivateDiagnosticSite(entries.first().Request, 0, 0) == true);
+    REQUIRE(workspace.ActivateDiagnosticSite(entries.first().SourceProvenance.Request, 0, 0) == true);
     CodeEditor* editorOrNull = workspace.findChild<CodeEditor*>(QStringLiteral("renderGraphSource"));
     REQUIRE(editorOrNull != nullptr);
     QTextCursor cursor = editorOrNull->textCursor();
@@ -317,10 +319,10 @@ TEST_CASE("Graph Source follows the exact mismatch snapshot through repair, undo
                      QByteArrayLiteral("\"scene.scene\""));
     const QString file = QFileInfo(graph).fileName();
     REQUIRE(workspace.GetDocument().GetDraft(file) == repaired);
-    CHECK(workspace.ActivateDiagnosticSite(entries.first().Request, 0, 0) == false);
+    CHECK(workspace.ActivateDiagnosticSite(entries.first().SourceProvenance.Request, 0, 0) == false);
     workspace.Undo();
     REQUIRE(workspace.GetDocument().GetDraft(file) == broken);
-    CHECK(workspace.ActivateDiagnosticSite(entries.first().Request, 0, 0) == false);
+    CHECK(workspace.ActivateDiagnosticSite(entries.first().SourceProvenance.Request, 0, 0) == false);
     workspace.Redo();
     REQUIRE(workspace.GetDocument().GetDraft(file) == repaired);
     REQUIRE(workspace.Save() == true);
@@ -385,8 +387,8 @@ TEST_CASE("Error List groups invalid port types and activates the selected occur
     result.Diagnostics.removeFirst();
     list.ReplaceEntries(ErrorListProducer::RenderGraph, MakeRenderGraphErrorEntries(result));
     CHECK(list.GetCount(ErrorListSeverity::Error) == 1);
-    REQUIRE(list.GetEntries().first().Sites.size() == 1);
-    CHECK(list.GetEntries().first().Sites.first().Label.contains(QStringLiteral("Second")) == true);
+    REQUIRE(list.GetEntries().first().SourceProvenance.Sites.size() == 1);
+    CHECK(list.GetEntries().first().SourceProvenance.Sites.first().Label.contains(QStringLiteral("Second")) == true);
 
     QJsonObject first = result.Diagnostics.first().toObject();
     first.remove(QStringLiteral("group"));
@@ -397,5 +399,5 @@ TEST_CASE("Error List groups invalid port types and activates the selected occur
     result.Diagnostics = QJsonArray{first, second};
     list.ReplaceEntries(ErrorListProducer::RenderGraph, MakeRenderGraphErrorEntries(result));
     REQUIRE(list.GetVisibleCount() == 2);
-    CHECK(list.GetEntries().last().Sites.first().Row == 1);
+    CHECK(list.GetEntries().last().SourceProvenance.Sites.first().Row == 1);
 }
