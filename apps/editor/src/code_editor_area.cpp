@@ -859,7 +859,7 @@ bool CodeEditorArea::SaveTab(CodeDocumentTab* tab)
         showConflict(host);
         return false;
     }
-    const bool hadDraft = host->IsDirty();
+    const bool hasDirtyDraft = host->IsDirty();
     QString error;
     if (host->Save(error) == false)
     {
@@ -876,7 +876,7 @@ bool CodeEditorArea::SaveTab(CodeDocumentTab* tab)
     // The buffer is clean: remove its journal file now rather than after the
     // idle debounce, so a crash right after Save cannot offer stale text.
     mRegistry.StartRecoveryCheckpoint();
-    if (hadDraft == true)
+    if (hasDirtyDraft == true)
     {
         mNativeCode->SourceSaved(*tab);
     }
