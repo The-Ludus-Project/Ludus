@@ -1893,6 +1893,14 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # This journey runs in ludus_editor_hosted_play with a native viewport.
         string(APPEND editor_shard_filter "~[native-hosted-frames]")
     endif()
+    # Shards split the cases in declaration order, so the viewport measurement journeys all fell in shard 3: it took
+    # 592.5 s and then 600 s of its 600 s under Linux ASan while the others took 24 to 184 s (batch 46724598024 and
+    # the evidence for #2668). Reference capture and power measurements, about 211 s there, get their own test.
+    set(editor_measurement_filter
+        "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
+    if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
+        string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]")
+    endif()
     ludus_add_software_vulkan_thread_stack(ludus_editor_tests)
     ludus_add_editor_test_shards(ludus_editor_tests 4 600 "unit;editor" "${editor_shard_filter}")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
@@ -1908,6 +1916,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             set_tests_properties(ludus_editor_graphics_capture PROPERTIES LABELS "editor;macos;gpu"
                 ENVIRONMENT "${editor_test_environment};MTL_CAPTURE_ENABLED=1" TIMEOUT 180 RESOURCE_LOCK ludus_editor)
         endif()
+        add_test(NAME ludus_editor_reference_measurements COMMAND ludus_editor_tests --order decl
+            "${editor_measurement_filter}" --durations yes)
+        set_tests_properties(ludus_editor_reference_measurements PROPERTIES LABELS "unit;editor"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT 600 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_reference_emissive_patches COMMAND ludus_editor_tests
             "[reference-compute][emissive-patches]" --durations yes)
         add_test(NAME ludus_editor_reference_oracle_parity COMMAND ludus_editor_tests

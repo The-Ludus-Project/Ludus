@@ -45,6 +45,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QDockWidget>
+#include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -56,11 +57,13 @@
 #include <QIcon>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QObject>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
@@ -128,6 +131,35 @@ constexpr foundation::int32 NOTICE_READY_MILLISECONDS = 6000;
 /// Fewest characters of a build profile name the profile field keeps when the page is narrow.
 constexpr foundation::int32 MIN_PROFILE_CHARACTERS = 20;
 LUDUS_DEFINE_LOG_CATEGORY(LOG_EDITOR_LAYOUT, "Editor.Layout");
+
+/// Makes Return and Enter activate a view's current row on every platform. On macOS QAbstractItemView takes them as
+/// an edit request and never emits activated, so the Start page's Missing group could not be opened from the
+/// keyboard there. The filter consumes the key, so the other platforms do not activate the row twice.
+/// Thanks to the Qt Company for QAbstractItemView::keyPressEvent (Qt 6.8.3):
+/// https://github.com/qt/qtbase/blob/v6.8.3/src/widgets/itemviews/qabstractitemview.cpp#L2531-L2555
+class ReturnKeyActivationFilter final : public QObject
+{
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        QAbstractItemView* view = qobject_cast<QAbstractItemView*>(watched);
+        if (view != nullptr && event->type() == QEvent::KeyPress)
+        {
+            const QKeyEvent* key = static_cast<const QKeyEvent*>(event);
+            const bool isActivationKey = key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter;
+            if (isActivationKey == true && (key->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier &&
+                view->currentIndex().isValid() == true)
+            {
+                Q_EMIT view->activated(view->currentIndex());
+                return true;
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
 } // namespace
 
 void MainWindow::BuildUi()
@@ -898,6 +930,7 @@ void MainWindow::BuildUi()
     };
     connect(RecentList_, &QListWidget::itemClicked, this, toggleMissingGroup);
     connect(RecentList_, &QListWidget::itemActivated, this, toggleMissingGroup);
+    RecentList_->installEventFilter(new ReturnKeyActivationFilter(RecentList_));
     connect(RecentList_, &QListWidget::currentItemChanged, this, [this]() {
         RecentOpenButton_->setEnabled(Controller_->Caps().CanOpen && hasSelectedRecentProject());
         mRecentRemoveButtonOrNull->setEnabled(Controller_->Caps().CanOpen && hasSelectedRecentProject());
