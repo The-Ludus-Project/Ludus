@@ -884,6 +884,58 @@ minimal external reproducer, record what the reviewer expects to be visible
 before opening each export. Inspect the actual native viewer and record source
 visibility, resource pixels, and replay independently for both exports.
 
+### Distinguish an emissive edit from an exposure edit
+
+Start with an ordinary, configured and built masked-prepass SDK consumer.
+Run the material trial before using that build for the shader revision trial.
+
+```sh
+python tests/sdk_consumer/masked_prepass/verify_capture_edits.py material \
+  out/build/masked-consumer "$SDK/share/Ludus/LudusSdkManifest.json" out/material-trial
+```
+
+Give the reviewer only `out/material-trial/review`. Compare `baseline` with
+`capture-a` and `capture-b` at (40, 32) in the 96 × 64 display export. The
+two intervention names are randomized. Identify the earliest changed input
+for each brighter patch and verify that both restored captures match baseline.
+Record the observed values, time, assistance and any unavailable intermediate
+before opening the producer's `producer-results.json` answer key. Run
+`verify_capture_edits.py check-material PATH/TO/review` to repeat the numeric
+diagnosis from the relocated evidence alone.
+
+Each bundle includes the saved material values, graph, a separate tone-map
+bypass readback and the native frame. On Linux, use the replay command above
+with `LUDUS_RENDERDOC_CAPTURE_DIRECTORY` set to the relocated `review` directory
+and `LUDUS_RENDERDOC_CAPTURE_TRIAL=material`. It checks the patch and background
+in EmissionCoverage and depth, the resolve shader and its bound exposure
+(`deferredView.Options.z`), and the full display readback.
+
+### Reopen a captured shader revision after a helper edit
+
+Use a dedicated masked-prepass build. The runner configures and rebuilds it
+twice, leaving the second helper at the same authored path in the build.
+The staged binary executes each revision before the detached checks begin.
+
+```sh
+python tests/sdk_consumer/masked_prepass/verify_capture_edits.py revisions \
+  out/build/masked-consumer "$SDK/share/Ludus/LudusSdkManifest.json" out/revision-trial
+```
+
+Relocate `out/revision-trial` and run
+`verify_capture_edits.py check-revisions PATH/TO/revision-trial`. Open the native artifacts named in
+`revisions.json` relative to their respective `first` and `second` bundles.
+Inspect the Deferred/Lighting draw at (40, 32). The first helper routes the
+green patch to red and the second routes it to blue. Both retain the program,
+entry and authored source path. The report binds the checked pixels to the
+captured frame, graph generation, artifact, authored text and package source
+map. It includes the diagnostics from substituting the newer map into a copy
+of the first bundle and from removing the matching map. On Metal the fixture
+also checks for the exact generated shader in the native trace. Record viewer
+source display, executable stepping and replay separately. For Linux replay,
+set `LUDUS_RENDERDOC_CAPTURE_TRIAL=revisions` and point the same replay command
+at the relocated revision trial. To return this dedicated build to the ordinary
+graph, configure it with `-DLUDUS_SDK_CAPTURE_LIGHTING_SOURCE=` and rebuild.
+
 ## Shader artifacts and performance interpretation
 
 Keep generated MSL/SPIR-V/WGSL, entry points, source/include identity, compiler

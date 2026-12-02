@@ -54,42 +54,47 @@ def decode_display(value):
     return tone_mapped / (1 - tone_mapped) if value < 255 else math.nan
 
 
-def read_fixture(directory, camera, exposure, display_file, texture):
+def read_fixture(directory, camera, exposure, display_file, texture, patch_emission, patch_channel):
     display = evidence.take_file(directory / display_file, WIDTH * HEIGHT * 4)
     bypass = evidence.take_file(directory / 'linear-control.rgba8', WIDTH * HEIGHT * 4)
     _, (x, y) = CAMERAS[camera]
     sample = (y * WIDTH + x) * 4
-    expected = [0, encode_display(0.5 * exposure), 0]
+    expected = [0, 0, 0]
+    expected[patch_channel] = encode_display(patch_emission * exposure)
     if texture == 'updated':
         expected = [0, 0, encode_display(0.75 * exposure)]
     require(all(abs(actual - wanted) <= 2 for actual, wanted in zip(display[sample:sample + 3], expected)),
             f'{camera} at exposure {exposure}: displayed emissive patch differs from the independent calculation')
-    require(abs(bypass[sample + 1] / 255 - 0.5) <= 1 / 255, 'Tone-map bypass does not match the known patch')
+    require(abs(bypass[sample + 1] / 255 - patch_emission) <= 1 / 255, 'Tone-map bypass does not match the known patch')
     require(display[:3] == b'\0\0\0' and bypass[:3] == b'\0\0\0', 'Background pixel changed')
     rgb = bytes(channel for pixel in range(0, len(display), 4) for channel in display[pixel:pixel + 3])
-    scene_linear = b''.join(struct.pack('<f', decode_display(value)) for value in display[1::4])
+    scene_linear = b''.join(struct.pack('<f', decode_display(value)) for value in display[patch_channel::4])
     tone_bypass = b''.join(struct.pack('<f', value / 255) for value in bypass[1::4])
     return rgb, scene_linear, tone_bypass
 
 
-def capture_run(executable, directory, variant, camera, launcher, resource_trial=None):
+def capture_run(executable, directory, variant, camera, launcher, resource_trial=None, *, saved_world=None):
     directory.mkdir()
     environment = os.environ.copy()
     if sys.platform == 'darwin':
         environment['MTL_CAPTURE_ENABLED'] = '1'
     command = [*launcher, str(executable), '--capture-exposure', str(directory), variant, camera]
-    if resource_trial is not None:
+    if saved_world is not None:
+        (directory / 'world.json').write_bytes(saved_world)
+        command.append('saved-world')
+    elif resource_trial is not None:
         command.append(resource_trial)
     started = time.perf_counter()
     subprocess.run(command, cwd=executable.parent, env=environment, check=True, timeout=240)
     seconds = time.perf_counter() - started
     manifests = sorted(directory.glob('*.manifest.json'), key=lambda path: evidence.document(path)['request'])
-    require(len(manifests) == (2 if resource_trial else 1), f'Unexpected completed capture count in {directory}')
+    require(len(manifests) == (2 if resource_trial in ('updated', 'unchanged') else 1), f'Unexpected completed capture count in {directory}')
     return manifests, seconds
 
 
 def record_capture(build, directory, manifest, variant, camera, sdk, elapsed, destination, *,
-                   display_file='display.rgba8', texture='original', scene_revision=1):
+                   display_file='display.rgba8', texture='original', scene_revision=1, patch_emission=0.5, patch_channel=1,
+                   retain_resolve_map=False):
     graph_name = 'ExposureLow' if variant == 'low' else 'ExposureHigh'
     generated = build / 'ludus-graphs/ludus_sdk_masked_prepass' / graph_name
     graph_package = generated / f'{graph_name}.lurgrt'
@@ -100,7 +105,7 @@ def record_capture(build, directory, manifest, variant, camera, sdk, elapsed, de
     require(metadata['generation'] == build_report['generation'] and
             metadata['runtime_sha256'] == capture.digest(graph_package.read_bytes()), 'Cooked graph identity differs')
     exposure = EXPOSURES[variant]
-    rgb, linear, bypass = read_fixture(directory, camera, exposure, display_file, texture)
+    rgb, linear, bypass = read_fixture(directory, camera, exposure, display_file, texture, patch_emission, patch_channel)
     attachments = directory / f'inputs-{scene_revision}'
     attachments.mkdir()
     files = []
@@ -112,7 +117,13 @@ def record_capture(build, directory, manifest, variant, camera, sdk, elapsed, de
         files.append(dict(path=name, kind=kind, sha256=capture.digest(data)))
         return name
 
-    world = record('world.json', 'world', capture.encode(WORLD))
+    emission = [WORLD['emission'][0], [0, patch_emission, 0], WORLD['emission'][2]]
+    world_bytes = capture.encode({**WORLD, 'emission': emission})
+    if (directory / 'world.json').is_file():
+        saved_world = (directory / 'world.json').read_bytes()
+        require(saved_world == world_bytes, 'The executed World differs from the expected fixture edit.')
+        world_bytes = saved_world
+    world = record('world.json', 'world', world_bytes)
     graph = record('executed.lurgrt', 'graph', graph_package.read_bytes())
     record('graph-resources.json', 'graph', capture.encode(metadata))
     authored_graph = build / graph_name / 'main.lurender.json'
@@ -127,7 +138,8 @@ def record_capture(build, directory, manifest, variant, camera, sdk, elapsed, de
     record('sdk.json', 'recipe', sdk.read_bytes())
     camera_input = record('camera.json', 'recipe', capture.encode({'clipOffsetX': CAMERAS[camera][0], 'depth': 'reverse-Z'}))
     display = record('display.rgb8', 'output', rgb)
-    linear_file = record('post-exposure-green.f32le', 'output', linear)
+    channel = ('red', 'green', 'blue')[patch_channel]
+    linear_file = record(f'post-exposure-{channel}.f32le', 'output', linear)
     control = record('tone-map-bypass-green.f32le', 'resource', bypass)
     recipe_data = {'tolerance': TOLERANCE, 'exposure': exposure, 'camera': camera, 'sample': CAMERAS[camera][1]}
     if texture == 'original':
@@ -142,7 +154,7 @@ def record_capture(build, directory, manifest, variant, camera, sdk, elapsed, de
                     'sceneRevision': scene_revision}))
     record('timing.json', 'diagnostic', capture.encode({'captureProcessSeconds': elapsed}))
     record(OUTPUT, 'output', capture.encode({'format': evidence.OUTPUT_FORMAT, 'version': 1,
-           'stage': 'clustered-deferred display export, inverse sRGB and Reinhard, green channel',
+           'stage': f'clustered-deferred display export, inverse sRGB and Reinhard, {channel} channel',
            'encoding': evidence.LINEAR, 'colorTransform': DISPLAY_TRANSFORM, 'extent': [WIDTH, HEIGHT],
            'world': world, 'graph': graph, 'graphFamily': family, 'cameraInput': camera_input, 'camera': camera,
            'exposure': exposure, 'recipe': recipe, 'display': display, 'linear': linear_file}))
@@ -162,10 +174,19 @@ def record_capture(build, directory, manifest, variant, camera, sdk, elapsed, de
         artifact = record(f"shaders/{program['id']}/{descriptor['artifact']}", 'artifact', artifact_bytes)
         authored_source = descriptor.get('source_map', {}).get('function')
         source_path = generation / 'sources' / authored_source if isinstance(authored_source, str) else None
-        source = (record(f"shaders/{program['id']}/{source_path.name}", 'source', source_path.read_bytes())
-                  if source_path is not None and source_path.is_file() else None)
+        directory_name = f"shaders/{program['id']}"
+        keep_map = retain_resolve_map and program['id'] == 'DeferredLighting'
+        source = None
+        if source_path is not None and source_path.is_file():
+            relative = authored_source if keep_map else source_path.name
+            source = record(f'{directory_name}/{relative}', 'source', source_path.read_bytes())
+        debug = None
+        if keep_map:
+            debug = record(f'{directory_name}/stage.json', 'debug', (stage_directory / 'stage.json').read_bytes())
+            wrapper = descriptor['source_map']['wrapper']
+            record(f'{directory_name}/{wrapper}', 'source', (stage_directory / wrapper).read_bytes())
         shaders.append(dict(program=program['id'], stage=descriptor['stage'], entry=descriptor['entry'],
-                            artifact=artifact, source=source, debug=None))
+                            artifact=artifact, source=source, debug=debug))
     require(shaders, 'No matching shader stages were exported')
     receipt = attachments / 'producer.json'
     receipt.write_bytes(capture.encode({'format': capture.RECEIPT_FORMAT, 'version': 1,
