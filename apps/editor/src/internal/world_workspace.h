@@ -142,6 +142,11 @@ public:
         return Pending_ == false && SceneBusy() == false && Document_.CanRedo();
     }
     void StopPreview() noexcept;
+    /// @brief Stop the World viewport while the game plays in its own window; ResumePreview restarts it.
+    ///
+    /// A scene that waits for the viewport's first frame keeps its candidate across the pause, as when Play opened
+    /// the World moments before.
+    void PausePreview() noexcept;
     /// The Play mode chosen next to Play saved World. Read from the editor's preferences at
     /// construction; InViewport when none was saved.
     [[nodiscard]] PlayMode GetPlayMode() const noexcept;
@@ -330,6 +335,8 @@ private:
     [[nodiscard]] bool isSceneWorkerActive() const noexcept;
     /// Run a ResumePreview that waited for the busy scene, once the scene is idle.
     void resumePendingPreview();
+    /// Stop both viewports; a paused scene keeps a candidate that waits for the viewport's first frame.
+    void stopViewports(bool shouldKeepSceneCandidate) noexcept;
     void RefreshScene();
     /// Adopt or report a background placement cook; run a full assembly it deferred.
     void placementValidationFinished(PlacementValidationResult result);

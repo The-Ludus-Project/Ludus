@@ -954,7 +954,8 @@ void MainWindow::launchAfterPreview(LaunchAction action,
         // A viewport still resuming from the previous session resumes after this one too.
         ResumeViewport_ = World_->IsPreviewRunningOrStarting();
         ResumeViewportEpoch_ = Controller_->State().ProjectEpoch;
-        World_->StopPreview();
+        // A World scene that waits for the viewport's first frame keeps its candidate until the game exits.
+        World_->PausePreview();
         World_->SetPlayingElsewhere(true);
         mIsRunElsewhere = true;
     }

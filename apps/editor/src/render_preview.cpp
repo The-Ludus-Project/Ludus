@@ -1392,9 +1392,18 @@ void RenderPreview::SetHostingPlay(bool isHosting) noexcept
         Q_EMIT RenderAdmissionChanged();
     }
 }
-bool RenderPreview::IsHostingPlay() const noexcept
+void RenderPreview::SetPlayingElsewhere(bool isPlayingElsewhere) noexcept
 {
-    return mIsHostingPlay;
+    if (mIsPlayingElsewhere != isPlayingElsewhere)
+    {
+        mIsPlayingElsewhere = isPlayingElsewhere;
+        mFramePump.Wake();
+        Q_EMIT RenderAdmissionChanged();
+    }
+}
+bool RenderPreview::IsPausedForPlay() const noexcept
+{
+    return mIsHostingPlay == true || mIsPlayingElsewhere == true;
 }
 bool RenderPreview::HasOpenViewportSubmission() const noexcept
 {

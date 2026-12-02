@@ -1961,10 +1961,19 @@ TEST_CASE("The World viewport is labelled while the game plays in its own window
     view.StopPreview();
     QLabel* status = view.findChild<QLabel*>(QStringLiteral("worldPreviewStatus"));
     REQUIRE(status != nullptr);
+    RenderPanel* renderOrNull = view.findChild<RenderPanel*>();
+    LevelWorkspace* sceneOrNull = view.findChild<LevelWorkspace*>();
+    REQUIRE(renderOrNull != nullptr);
+    REQUIRE(sceneOrNull != nullptr);
     view.SetPlayingElsewhere(true);
     CHECK(status->text().startsWith(QStringLiteral("Playing in a separate window.")));
+    // Neither preview prepares a new graph scene while the game plays: a large World's takes seconds of GUI time.
+    CHECK(renderOrNull->Preview().IsPausedForPlay() == true);
+    CHECK(sceneOrNull->GetRenderPreview().IsPausedForPlay() == true);
     view.SetPlayingElsewhere(false);
     CHECK(status->text() == QStringLiteral("Viewport paused. World data is preserved."));
+    CHECK(renderOrNull->Preview().IsPausedForPlay() == false);
+    CHECK(sceneOrNull->GetRenderPreview().IsPausedForPlay() == false);
 }
 TEST_CASE("Viewport status messages reach the status bar without resizing the World viewport", "[editor][world][play]")
 {

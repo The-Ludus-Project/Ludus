@@ -6240,6 +6240,9 @@ QString WorldWorkspace::GetPlayUnavailableText() const
 void WorldWorkspace::SetPlayingElsewhere(bool isPlayingElsewhere)
 {
     Render_->SetPlayingElsewhere(isPlayingElsewhere);
+    // Either preview may restart while the game plays, as when the scene of a World Play just opened commits.
+    Render_->Preview().SetPlayingElsewhere(isPlayingElsewhere);
+    Scene_->GetRenderPreview().SetPlayingElsewhere(isPlayingElsewhere);
 }
 void WorldWorkspace::showPlayUnavailable(const QString& reason)
 {
@@ -6298,7 +6301,7 @@ void WorldWorkspace::ResumePreview()
     {
         return;
     }
-    if (SceneBusy() == true)
+    if (SceneBusy() == true && (Scene_->IsAwaitingViewport() == false || mIsSceneRefreshDeferred == true))
     {
         // A game in its own window can end while the imported scene assembles or cooks; resume once it finishes.
         mIsPreviewResumePending = true;
@@ -6320,14 +6323,29 @@ void WorldWorkspace::resumePendingPreview()
         ResumePreview();
     }
 }
+void WorldWorkspace::PausePreview() noexcept
+{
+    stopViewports(true);
+}
 void WorldWorkspace::StopPreview() noexcept
+{
+    stopViewports(false);
+}
+void WorldWorkspace::stopViewports(bool shouldKeepSceneCandidate) noexcept
 {
     mIsPreviewResumePending = false;
     closeTerrainAuthoring(false);
     Render_->GetViewport().EndFirstPerson();
     Scene_->GetViewport().EndFirstPerson();
     Render_->Stop();
-    Scene_->StopPreview();
+    if (shouldKeepSceneCandidate == true)
+    {
+        Scene_->PausePreview();
+    }
+    else
+    {
+        Scene_->StopPreview();
+    }
 }
 bool WorldWorkspace::ApplyLuminaireRepair(const RenderGraphLuminaireCoverage& repair)
 {
