@@ -17,12 +17,15 @@
 namespace ludus::foundation::profiling
 {
 
-/// Snapshot of recorder health (§21). All counters are best-effort relaxed reads.
+/// Recorder health (§21). Active recording counts are best-effort snapshots.
 struct TraceHealth
 {
-    uint64 EventsRecorded = 0;
-    uint64 EventsDropped = 0; ///< over-capacity drops during capture
-    uint64 ThreadsRegistered = 0;
+    uint64 EventsRecorded = 0;            ///< Events accepted since arming, including events later evicted.
+    uint64 EventsDropped = 0;             ///< over-capacity drops during capture
+    uint64 ThreadsRegistered = 0;         ///< Thread-name entries registered since process startup.
+    uint64 EventsEvicted = 0;             ///< Accepted events overwritten by rolling retention.
+    uint64 EvictedThroughNanoseconds = 0; ///< Latest evicted timestamp, valid when EventsEvicted is nonzero.
+    usize ReservedBytes = 0; ///< Recorder chunk slab bytes, excluding export scratch and registration tables.
 };
 
 /// @brief Register the calling thread with the tracer so its events are attributed and its partial chunk is flushed
@@ -38,6 +41,9 @@ void RegisterThreadForTrace(std::string_view threadName) noexcept;
 /// Optional — thread destruction does this automatically.
 void UnregisterThreadForTrace() noexcept;
 
+/// Default size of the CPU recorder slab, in chunks.
+inline constexpr usize DEFAULT_TRACE_CHUNKS = 64;
+
 /// @brief Arm a capture session.
 ///
 /// Reserves one slab of `maxChunks` 64-byte-aligned chunks (about 96 KiB each; zero is treated as one) so recording
@@ -47,13 +53,45 @@ void UnregisterThreadForTrace() noexcept;
 /// then stays disabled and the engine runs normally (§21).
 /// @note Capture control calls (Begin/End/Export) must be serialized by the caller. Producer threads may keep
 /// emitting events across them.
-bool BeginCapture(usize maxChunks = 64) noexcept;
+bool BeginCapture(usize maxChunks = DEFAULT_TRACE_CHUNKS) noexcept;
+
+/// Fixed-budget policy for an opt-in rolling CPU capture.
+struct HitchCaptureOptions
+{
+    usize MaxChunks =
+        DEFAULT_TRACE_CHUNKS;          ///< Maximum number of chunks in the existing recorder slab; must be positive.
+    uint64 FrameBudgetNanoseconds = 0; ///< Trigger on the first interval strictly above this positive budget.
+    uint64 PreTriggerFrames = 0;       ///< Complete intervals requested before the triggering interval.
+    uint64 PostTriggerFrames = 0;      ///< Intervals to record after the triggering interval before sealing.
+};
+
+/// Result of supplying a boundary to the hitch capture controller.
+enum class HitchFrameResult : uint8
+{
+    Inactive,        ///< No active hitch capture.
+    InvalidBoundary, ///< ID or timestamp is out of order; the boundary was ignored.
+    Armed,           ///< Recording and waiting for an over-budget interval.
+    Triggered,       ///< First over-budget interval identified; collecting the requested post-trigger frames.
+    Complete,        ///< Capture sealed and available for export; recorder health may still report missing coverage.
+};
+
+/// Begin a bounded rolling CPU capture. Reclaims the oldest published chunks as necessary.
+/// Returns false on invalid options, disabled profiling, an active capture, or allocation failure.
+/// Serialize all capture controls, including RecordHitchFrame, with Begin/End and export.
+[[nodiscard]] bool BeginHitchCapture(const HitchCaptureOptions& options) noexcept;
+
+/// Supply a frame boundary and record a numbered FrameMark on the calling thread.
+/// Call from the same controller thread with positive consecutive IDs and nondecreasing timestamps sampled immediately
+/// before the call with NowTicks(). The first boundary seeds the comparison. Later IDs identify the interval ending at
+/// that boundary. Complete seals the trace. Call ExportPerfettoTrace after recording, from outside the frame loop.
+/// EndCapture can stop an unfinished window early. Export reports the available interval and trigger status.
+[[nodiscard]] HitchFrameResult RecordHitchFrame(uint64 frameId, uint64 boundaryNanoseconds) noexcept;
 
 /// @brief End the active capture session and join its producers.
 ///
 /// Disarms recording, waits for threads that are writing an event, and publishes every thread's partial chunk, so
-/// all events accepted before this returns are available to ExportPerfettoTrace(), including those of threads that
-/// are still running. Safe to call when no capture is active.
+/// all retained events are available to ExportPerfettoTrace(), including those of threads that are still running. Safe
+/// to call when no capture is active.
 /// @note Waits only for an in-progress event write; a producer thread suspended in the middle of one delays the return.
 void EndCapture() noexcept;
 
@@ -71,7 +109,7 @@ void EndCapture() noexcept;
 /// the bytes before page teardown; see tools/web-observability-probe/shell.html.
 bool ExportPerfettoTrace(std::string_view path) noexcept;
 
-// Health snapshot.
+/// Read the reserved slab size and capture health without draining any events.
 [[nodiscard]] TraceHealth GetTraceHealth() noexcept;
 
 } // namespace ludus::foundation::profiling

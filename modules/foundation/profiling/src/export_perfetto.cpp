@@ -155,7 +155,10 @@ struct ChromeEvent
     uint64 TicksNs = 0;
     uint64 FlowId = 0;
     uint64 CounterValue = 0;
-    bool Incomplete = false;
+    bool IsIncomplete = false;
+    bool IsHitchTrigger = false;
+    uint32 SiteId = 0;
+    uint64 FrameId = 0;
 };
 
 void AppendThreadName(std::string& inoutJson, bool& inoutIsFirst, uint32 threadId, std::string_view name) noexcept
@@ -207,9 +210,25 @@ void AppendEventObject(std::string& out, bool& first, const ChromeEvent& event) 
         AppendUint(out, event.CounterValue);
         out += '}';
     }
-    if (event.Incomplete)
+    if (event.FrameId != 0)
     {
-        out += ",\"args\":{\"incomplete\":true}";
+        out += ",\"args\":{\"frameId\":";
+        AppendUint(out, event.FrameId);
+        if (event.IsHitchTrigger == true)
+        {
+            out += ",\"hitchTrigger\":true";
+        }
+        out += '}';
+    }
+    if (event.Phase == 'B' || event.Phase == 'E' || event.IsIncomplete == true)
+    {
+        out += ",\"args\":{\"siteId\":";
+        AppendUint(out, event.SiteId);
+        if (event.IsIncomplete == true)
+        {
+            out += ",\"incomplete\":true";
+        }
+        out += '}';
     }
     out += '}';
 }
@@ -469,6 +488,50 @@ void AppendMemoryGaugeMetadata(std::string& inoutJson, const SeenDomains& seenDo
     inoutJson += "]}}";
 }
 
+void AppendHitchCoverage(std::string& inoutJson,
+                         const internal::HitchWindow& window,
+                         const TraceHealth& health,
+                         uint64 firstCompleteBoundary,
+                         uint64 lastCompleteBoundary) noexcept
+{
+    const uint64 trigger = window.TriggerFrameId;
+    const bool hasPreTriggerCoverage = trigger > window.Options.PreTriggerFrames && firstCompleteBoundary != 0 &&
+                                       firstCompleteBoundary < trigger - window.Options.PreTriggerFrames &&
+                                       lastCompleteBoundary >= trigger;
+    const bool hasPostTriggerCoverage = trigger != 0 && lastCompleteBoundary >= trigger &&
+                                        firstCompleteBoundary <= trigger &&
+                                        lastCompleteBoundary - trigger >= window.Options.PostTriggerFrames;
+    inoutJson += ",\"ludusHitchCapture\":{\"frameBudgetNanoseconds\":";
+    AppendUint(inoutJson, window.Options.FrameBudgetNanoseconds);
+    inoutJson += ",\"preTriggerFrames\":";
+    AppendUint(inoutJson, window.Options.PreTriggerFrames);
+    inoutJson += ",\"postTriggerFrames\":";
+    AppendUint(inoutJson, window.Options.PostTriggerFrames);
+    inoutJson += ",\"triggerFrameId\":";
+    AppendUint(inoutJson, trigger);
+    inoutJson += ",\"lastObservedFrameId\":";
+    AppendUint(inoutJson, window.LastFrameId);
+    inoutJson += ",\"firstCompleteBoundaryFrameId\":";
+    AppendUint(inoutJson, firstCompleteBoundary);
+    inoutJson += ",\"lastCompleteBoundaryFrameId\":";
+    AppendUint(inoutJson, lastCompleteBoundary);
+    inoutJson += ",\"preTriggerCoverage\":";
+    inoutJson += hasPreTriggerCoverage == true ? "\"complete\"" : "\"unavailable\"";
+    inoutJson += ",\"postTriggerCoverage\":";
+    inoutJson += hasPostTriggerCoverage == true ? "\"complete\"" : "\"unavailable\"";
+    inoutJson += ",\"eventsRecorded\":";
+    AppendUint(inoutJson, health.EventsRecorded);
+    inoutJson += ",\"eventsDropped\":";
+    AppendUint(inoutJson, health.EventsDropped);
+    inoutJson += ",\"eventsEvicted\":";
+    AppendUint(inoutJson, health.EventsEvicted);
+    inoutJson += ",\"evictedThroughNanoseconds\":";
+    AppendUint(inoutJson, health.EvictedThroughNanoseconds);
+    inoutJson += ",\"reservedBytes\":";
+    AppendUint(inoutJson, health.ReservedBytes);
+    inoutJson += '}';
+}
+
 } // namespace
 
 bool HasUnexportedTrace() noexcept
@@ -591,13 +654,11 @@ bool SerializePerfettoTrace(Array<uint8>& outBytes,
         }
     }
 
-    // Per-thread open-scope DEPTH used to synthesize End events for scopes still
-    // open at capture end (incomplete; §6/G13). The viewer pairs B/E by order, so
-    // only the *count* of unclosed Begins per thread matters here — the previous
-    // pair of parallel per-thread stacks (ticks and names) pushed values that
-    // were never read. A single depth counter is equivalent and clearer (and
-    // removes the std::string dependency entirely).
-    usize openDepth = 0;
+    const TraceHealth traceHealth = shouldIncludeCpu == true ? recorder.Health() : TraceHealth{};
+    const internal::HitchWindow& hitchWindow = recorder.GetHitchWindow();
+    uint64 firstCompleteBoundary = 0;
+    uint64 lastCompleteBoundary = 0;
+    foundation::Array<uint32> openSites;
     uint32 currentThread = events.IsEmpty() == true ? 0 : events.GetFirst().ThreadId;
     GaugeGroup gaugeGroup;
     SeenDomains seenDomains{};
@@ -605,19 +666,22 @@ bool SerializePerfettoTrace(Array<uint8>& outBytes,
 
     uint64 lastTicks = events.IsEmpty() == true ? 0 : events.GetFirst().Ticks;
 
-    auto flushOpen = [&](uint32 threadId) noexcept {
-        // Close any scopes left open on this thread with a synthesized,
-        // incomplete End at the last-seen timestamp (§6/G13: labelled, never a
-        // silently fabricated duration).
-        while (openDepth > 0)
+    const auto closeIncomplete = [&]() noexcept {
+        const uint32 site = openSites.GetLast();
+        ChromeEvent end;
+        end.Name = recorder.SiteName(site);
+        end.Phase = 'E';
+        end.ThreadId = currentThread;
+        end.TicksNs = lastTicks;
+        end.SiteId = site;
+        end.IsIncomplete = true;
+        AppendEventObject(out, first, end);
+        openSites.RemoveLast();
+    };
+    const auto flushOpen = [&]() noexcept {
+        while (openSites.IsEmpty() == false)
         {
-            ChromeEvent synth;
-            synth.Phase = 'E';
-            synth.ThreadId = threadId;
-            synth.TicksNs = lastTicks;
-            synth.Incomplete = true;
-            AppendEventObject(out, first, synth);
-            --openDepth;
+            closeIncomplete();
         }
     };
 
@@ -629,7 +693,7 @@ bool SerializePerfettoTrace(Array<uint8>& outBytes,
         }
         if (e.ThreadId != currentThread)
         {
-            flushOpen(currentThread);
+            flushOpen();
             currentThread = e.ThreadId;
         }
         lastTicks = e.Ticks;
@@ -643,25 +707,45 @@ bool SerializePerfettoTrace(Array<uint8>& outBytes,
         switch (static_cast<TraceEventKind>(e.Kind))
         {
             case TraceEventKind::Begin:
-                ce.Phase = 'B';
-                AppendEventObject(out, first, ce);
-                ++openDepth;
-                break;
-            case TraceEventKind::End:
-                ce.Phase = 'E';
-                AppendEventObject(out, first, ce);
-                if (openDepth > 0)
+                if (openSites.TryAdd(e.SiteId) == false)
                 {
-                    --openDepth;
+                    return false;
                 }
+                ce.Phase = 'B';
+                ce.SiteId = e.SiteId;
+                AppendEventObject(out, first, ce);
                 break;
+            case TraceEventKind::End: {
+                ce.SiteId = e.SiteId;
+                if (openSites.IsEmpty() == true || openSites.GetLast() != e.SiteId)
+                {
+                    // An orphan must never pop a different viewer scope.
+                    ce.IsIncomplete = true;
+                }
+                else
+                {
+                    ce.Phase = 'E';
+                    openSites.RemoveLast();
+                }
+                AppendEventObject(out, first, ce);
+                break;
+            }
             case TraceEventKind::Instant:
-                ce.Phase = 'i';
                 AppendEventObject(out, first, ce);
                 break;
             case TraceEventKind::FrameMark:
                 ce.Name = std::string_view{"FrameMark"};
-                ce.Phase = 'i';
+                ce.FrameId = e.Aux;
+                ce.IsHitchTrigger = ce.FrameId != 0 && ce.FrameId == hitchWindow.TriggerFrameId;
+                if (ce.FrameId != 0 && traceHealth.EventsDropped == 0 &&
+                    (traceHealth.EventsEvicted == 0 || e.Ticks > traceHealth.EvictedThroughNanoseconds))
+                {
+                    if (firstCompleteBoundary == 0)
+                    {
+                        firstCompleteBoundary = ce.FrameId;
+                    }
+                    lastCompleteBoundary = ce.FrameId;
+                }
                 AppendEventObject(out, first, ce);
                 break;
             case TraceEventKind::FlowOut:
@@ -687,7 +771,7 @@ bool SerializePerfettoTrace(Array<uint8>& outBytes,
         }
     }
     CloseGaugeGroup(out, gaugeGroup);
-    flushOpen(currentThread);
+    flushOpen();
     (void)lastTicks;
 
     // Thanks to Perfetto contributors, "Visualizing external trace formats", Chrome JSON:
@@ -762,6 +846,10 @@ bool SerializePerfettoTrace(Array<uint8>& outBytes,
     if (hasMemoryGauges == true)
     {
         AppendMemoryGaugeMetadata(out, seenDomains);
+    }
+    if (shouldIncludeCpu == true && hitchWindow.Options.FrameBudgetNanoseconds != 0)
+    {
+        AppendHitchCoverage(out, hitchWindow, traceHealth, firstCompleteBoundary, lastCompleteBoundary);
     }
     out += ",\"ludusGpuTiming\":{\"clockRelationship\":\"duration-only; ts attributes CPU submission, not GPU "
            "execution\",\"method\":\"device frame probe; optional physical pass timestamps\",\"sampleCount\":";

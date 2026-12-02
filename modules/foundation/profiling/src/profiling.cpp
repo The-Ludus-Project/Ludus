@@ -220,14 +220,34 @@ void EndCapture() noexcept
     internal::TraceRecorder::Instance().EndCapture();
 }
 
+bool BeginHitchCapture(const HitchCaptureOptions& options) noexcept
+{
+    if constexpr (LUDUS_PROFILING_ENABLED != 0)
+    {
+        if (options.MaxChunks == 0 || options.FrameBudgetNanoseconds == 0)
+        {
+            return false;
+        }
+        if (internal::CurrentThreadRecorder().IsRegistered == false)
+        {
+            RegisterThreadForTrace("Main");
+        }
+        return internal::TraceRecorder::Instance().BeginCapture(options.MaxChunks, options);
+    }
+    else
+    {
+        return false;
+    }
+}
+
+HitchFrameResult RecordHitchFrame(uint64 frameId, uint64 boundaryNanoseconds) noexcept
+{
+    return internal::TraceRecorder::Instance().RecordHitchFrame(frameId, boundaryNanoseconds);
+}
+
 TraceHealth GetTraceHealth() noexcept
 {
-    const internal::TraceHealth health = internal::TraceRecorder::Instance().Health();
-    TraceHealth out;
-    out.EventsRecorded = health.EventsRecorded;
-    out.EventsDropped = health.EventsDropped;
-    out.ThreadsRegistered = health.ThreadsRegistered;
-    return out;
+    return internal::TraceRecorder::Instance().Health();
 }
 
 } // namespace ludus::foundation::profiling

@@ -234,4 +234,82 @@ TEST_CASE("integration emission exports site slices, caller flows, counters and 
     CHECK(json.find("\"ph\":\"C\",\"name\":\"IntegrationCounter\",\"args\":{\"value\":7}") != std::string::npos);
 }
 
+TEST_CASE("rolling hitch export distinguishes evicted history from retained nested scopes", "[profiling][hitch]")
+{
+    using internal::kEventsPerChunk;
+    using internal::TraceChunk;
+    using internal::TraceEventKind;
+    using internal::TraceRecorder;
+    using ludus::foundation::uint16;
+    using ludus::foundation::uint32;
+
+    constexpr usize CHUNKS = 2;
+    constexpr uint64 BUDGET = 100;
+    constexpr uint64 PRE_FRAMES = 2;
+    constexpr uint64 POST_FRAMES = 1;
+    constexpr uint64 EARLY_BOUNDARY = 10;
+    constexpr uint64 NEXT_BOUNDARY = EARLY_BOUNDARY + BUDGET;
+    constexpr uint64 EVICTED_THROUGH = NEXT_BOUNDARY + kEventsPerChunk - 2;
+    constexpr uint64 TRIGGER_BOUNDARY = EVICTED_THROUGH + BUDGET;
+    constexpr uint64 POST_BOUNDARY = TRIGGER_BOUNDARY + 10;
+    constexpr uint64 TRIGGER_FRAME = 3;
+    constexpr uint64 POST_FRAME = TRIGGER_FRAME + 1;
+    REQUIRE(BeginHitchCapture(
+    {
+        .MaxChunks = CHUNKS,
+        .FrameBudgetNanoseconds = BUDGET,
+        .PreTriggerFrames = PRE_FRAMES,
+        .PostTriggerFrames = POST_FRAMES,
+    }));
+    CHECK(RecordHitchFrame(0, EARLY_BOUNDARY) == HitchFrameResult::InvalidBoundary);
+    CHECK(RecordHitchFrame(1, EARLY_BOUNDARY) == HitchFrameResult::Armed);
+    CHECK(RecordHitchFrame(TRIGGER_FRAME, NEXT_BOUNDARY) == HitchFrameResult::InvalidBoundary);
+    CHECK(RecordHitchFrame(2, NEXT_BOUNDARY) == HitchFrameResult::Armed);
+
+    static constexpr ZoneDescriptor PARENT{"WrappingParent"};
+    static constexpr ZoneDescriptor CHILD{"RetainedChild"};
+    static constexpr ZoneDescriptor SIBLING{"RetainedSibling"};
+    RegisterSite(PARENT);
+    RegisterSite(CHILD);
+    RegisterSite(SIBLING);
+    TraceRecorder& recorder = TraceRecorder::Instance();
+    const auto emit = [&recorder](uint64 ticks, uint32 site, TraceEventKind kind) {
+        return recorder.Emit({ticks, site, static_cast<uint16>(kind), 0, 0});
+    };
+    REQUIRE(emit(NEXT_BOUNDARY, PARENT.SiteId, TraceEventKind::Begin));
+    for (usize index = 0; index < kEventsPerChunk - 3; ++index)
+    {
+        (void)emit(NEXT_BOUNDARY + index + 1, 0, TraceEventKind::Instant);
+    }
+
+    REQUIRE(emit(EVICTED_THROUGH + 1, CHILD.SiteId, TraceEventKind::Begin));
+    for (usize index = 0; index < kEventsPerChunk - 1; ++index)
+    {
+        (void)emit(EVICTED_THROUGH + 1, 0, TraceEventKind::Instant);
+    }
+    REQUIRE(emit(EVICTED_THROUGH + 2, PARENT.SiteId, TraceEventKind::End));
+    REQUIRE(emit(EVICTED_THROUGH + 3, CHILD.SiteId, TraceEventKind::End));
+    REQUIRE(emit(EVICTED_THROUGH + 4, SIBLING.SiteId, TraceEventKind::Begin));
+    REQUIRE(emit(EVICTED_THROUGH + 5, SIBLING.SiteId, TraceEventKind::End));
+    CHECK(RecordHitchFrame(TRIGGER_FRAME, TRIGGER_BOUNDARY) == HitchFrameResult::Triggered);
+    CHECK(RecordHitchFrame(POST_FRAME, POST_BOUNDARY) == HitchFrameResult::Complete);
+    CHECK(RecordHitchFrame(POST_FRAME + 1, POST_BOUNDARY) == HitchFrameResult::Inactive);
+
+    const TraceHealth health = GetTraceHealth();
+    CHECK(health.EventsEvicted == kEventsPerChunk);
+    CHECK(health.EventsDropped == 0);
+    CHECK(health.ReservedBytes == CHUNKS * sizeof(TraceChunk));
+    const std::string path = tempPath("rolling_hitch");
+    REQUIRE(ExportPerfettoTrace(path));
+    const std::string json = readFile(path);
+    std::remove(path.c_str());
+    CHECK(json.find("\"ph\":\"i\",\"name\":\"WrappingParent\"", 0) != std::string::npos);
+    CHECK(json.find("\"ph\":\"E\",\"name\":\"WrappingParent\"") == std::string::npos);
+    CHECK(json.find("\"ph\":\"E\",\"name\":\"RetainedChild\"") != std::string::npos);
+    CHECK(json.find("\"ph\":\"E\",\"name\":\"RetainedSibling\"") != std::string::npos);
+    CHECK(json.find("\"preTriggerCoverage\":\"unavailable\"") != std::string::npos);
+    CHECK(json.find("\"postTriggerCoverage\":\"complete\"") != std::string::npos);
+    CHECK(json.find("\"hitchTrigger\":true") != std::string::npos);
+}
+
 #endif // LUDUS_PROFILING_ENABLED

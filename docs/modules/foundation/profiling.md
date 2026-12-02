@@ -1,8 +1,8 @@
 # FoundationProfiling
 
-CPU trace instrumentation for the Ludus engine. Implements **Phase 0 (shared
-clock)** and **Phase 1 (CPU Trace MVP + Perfetto export)** of the finalized
-[profiling architecture](../../architecture/profiling-final.md).
+CPU trace instrumentation for the Ludus engine. The
+[profiling architecture](../../architecture/profiling-final.md) defines the shared
+clock, bounded CPU capture and Perfetto export.
 
 ## What this module provides now
 
@@ -19,6 +19,10 @@ clock)** and **Phase 1 (CPU Trace MVP + Perfetto export)** of the finalized
 - Capture lifecycle (`BeginCapture` / `EndCapture`) and Chrome/Perfetto JSON
   export (`ExportPerfettoTrace`) — open the file in <https://ui.perfetto.dev>.
   The export names each registered thread's track.
+- Rolling hitch capture (`BeginHitchCapture` / `RecordHitchFrame`). The controller
+  supplies consecutive frame boundaries, and the recorder seals after the configured
+  post-trigger intervals. See the [native World replay](../../development/runtime-profiling.md#qualify-a-bounded-cpu-hitch-capture)
+  for the coverage model and qualification commands.
 - An [integration emission API](#integration-emission-api) for runtime systems,
   such as the job scheduler, that identify their work at run time.
 
@@ -26,13 +30,13 @@ clock)** and **Phase 1 (CPU Trace MVP + Perfetto export)** of the finalized
 
 - `BeginCapture(maxChunks)` reserves one slab of `maxChunks` 96 KiB chunks from
   the system allocation domain at the chunks' 64-byte alignment, using checked
-  size arithmetic. It returns `false` and leaves capture disarmed when a capture
-  is active, the size overflows or the reservation fails. It discards any events
-  from a previous capture that were not exported.
+  size arithmetic. An active capture rejects a new request and continues
+  recording. A size overflow or reservation failure leaves recording disabled.
+  A successful arm discards any unexported events from a previous capture.
 - `EndCapture()` joins the capture. It disarms recording, waits for producer
   threads that are writing an event, and publishes every thread's partial chunk.
-  All events accepted before it returns are exported, including those of threads
-  that are still running or that exited during the capture.
+  The export includes retained events from threads that are still running
+  and threads that exited during the capture.
 - Thread exit (or `UnregisterThreadForTrace`) publishes the thread's partial chunk.
 - `BeginCapture`, `EndCapture` and `ExportPerfettoTrace` are control calls. Call
   them from one coordinating thread, or serialize them yourself. Producers may
@@ -139,9 +143,9 @@ code (gate G1).
   exclusive time and calls-per-frame are **derived off-line** (by Perfetto or a
   future analysis pass), never stored on the hot path.
 - Visualization is external (Perfetto now, Tracy later). No in-engine timeline.
-- Counters/gauges (Phase 2), hitch capture (Phase 3), flow correlation logic
-  (Phase 4), GPU Perfetto export (Phase 5; RHI probes already exist) and allocation recording beyond
-  the domain gauges above are **not** in this module yet, by design.
+- Domain gauges record snapshots of allocator telemetry. The
+  [memory profiling architecture](../../architecture/memory-profiling.md) owns
+  allocation lifetime recording.
 
 The proposed [memory profiling architecture](../../architecture/memory-profiling.md)
 defines a distinct bounded memory recorder, domain-baseline and loss contracts,
@@ -154,11 +158,10 @@ implemented; the CPU stream does not record allocation lifetimes.
 These are the smallest defensible deviations from the architecture document,
 recorded per the implementation brief:
 
-1. **Synchronous drain instead of a dedicated collector thread.** For Phase 1 —
-   explicit capture *sessions*, not the continuous rolling ring of Phase 3 — the
-   collector drains on the calling thread at export time. A background collector
-   thread buys nothing here and adds join/lifetime surface; it lands with Phase 3,
-   where continuous capture needs it.
+1. **Synchronous drain after seal.** A serialized controller handles frame
+   boundaries and the export drains retained chunks on its calling thread.
+   For a hitch capture, exhausted producers can reuse the oldest published
+   chunk under the existing chunk handoff mutex.
 2. **Mutex-guarded chunk handoff and an explicit producer join.** Memory
    profiling [phase 0](../../development/memory-phase-0.md) replaced the
    lock-free chunk stacks, which were ABA-prone with several concurrent free-list

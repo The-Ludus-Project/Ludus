@@ -127,6 +127,112 @@ check that a lane measured what it claims:
 GPU scenarios fail if the engine selects a known software adapter, or if the
 adapter, enabled profile or backend changes between runs.
 
+## Qualify a bounded CPU hitch capture
+
+The native World replay uses the real CPU-only World demo model, the normal
+JobSystem profiler hooks and the existing Perfetto JSON exporter. Build it in
+the optimized **Profile** preset. The fixture is opt-in and requires no shader
+compiler, graphics device or editor. It can also be built in the
+`tests/sdk_consumer/gameplay_agents` project against a profiling-enabled
+installed SDK using the same `LUDUS_BUILD_HITCH_FIXTURE` CMake option.
+
+```bash
+cmake --preset macos-clang-profile -DLUDUS_BUILD_HITCH_FIXTURE=ON
+cmake --build --preset macos-clang-profile --target ludus_world_hitch_replay
+python3 scripts/python/hitch_profile.py run \
+  out/build/macos-clang-profile/apps/world_demo/ludus_world_hitch_replay \
+  out/hitch-qualification --build-id "$(git rev-parse HEAD) macos-clang-profile"
+```
+
+On Linux, substitute `linux-clang-profile`. Use a new output directory for
+each run. The executable accepts a scenario, `off`, `record` or `export`, and a
+trace path. The driver saves the trace set, per-frame tick samples and query
+counts, build and trace identities, and the observer-effect samples. It rotates
+recording modes across repetitions. Frame tails use consecutive CPU loop
+boundaries. File serialization runs after the measured loop and is timed
+separately. These are CPU workload measurements, with no presentation or
+overlay, and have no calibrated platform performance threshold.
+
+The fixture budget is 3 ms. Frame 48 is the named comparison anchor; the fixed
+hitch adds 5 ms inside one call to `HitchFixedCall`. Frame IDs refer to
+intervals ending at the corresponding boundary. The pressure case wraps the
+same two-chunk slab used by the incomplete case. The earlier pressure should
+retain the six intervals before the trigger, while later pressure should
+mark part of that window unavailable. The export records the slab's exact
+bytes and the count of overwritten events. Those bytes exclude the export
+buffers and are independent of total elapsed recording time.
+
+Open `delay.json` and `control.json` in [Perfetto](https://ui.perfetto.dev).
+Search for `HitchComparisonAnchor` to find the report's anchor, then open the
+`HitchFixedCall` slice on the main thread. Use the offline comparison to
+recompute counts and durations from the exact raw events, including the
+original `traceEvents` row indices. A matched-frame call-count delta of zero
+and inclusive and exclusive deltas of approximately 5 ms are expected.
+
+```bash
+python3 scripts/python/hitch_profile.py compare \
+  out/hitch-qualification/delay.json out/hitch-qualification/control.json \
+  --expect out/hitch-qualification/matched.json
+python3 scripts/python/hitch_profile.py compare \
+  out/hitch-qualification/incomplete.json out/hitch-qualification/control.json \
+  --expect out/hitch-qualification/matched-incomplete.json
+```
+
+Use `--before 2` to narrow the window, or `--scope HitchWorldQuery` to inspect
+a different operation. A previously saved report from the wider window will
+fail the `--expect` check. The trace JSON uses microseconds with fractional
+precision. The offline query converts those timestamps to integer nanoseconds.
+It leaves unavailable rows out of the matched count and keeps scope identity
+and Chrome event row indices beside the measured costs.
+
+The driver also checks the following comparisons against their scheduled work:
+
+- Single-frame and repeating World queries report executed calls and verify the
+  tick replay hash against equivalent controls. Separate interventions remove
+  the extra queries and the coincident distractor. Only removing the extra
+  queries should clear the hitch.
+- An isolated spike and a three-frame cluster use the same 95 complete
+  intervals. For this paced comparison the budget is 20 ms, the target
+  intervals are 5 and 30 ms, and the median, p95 and maximum are compared
+  at the lower edge of fixed 25 ms buckets. The report keeps the raw distribution and the
+  chronological list crossing 20 ms. A host
+  scheduling interruption can change the raw distribution or invalidate the
+  scheduled comparison. Retain the raw evidence in that case.
+- Worker captures start from frame 48, inspect its main-thread `JobSystem::Wait`
+  and follow the existing `JobDispatch` flow into `HitchRequiredJob` and from it
+  into `HitchPublishForFrame`. The drill-down exposes dispatch-to-start,
+  execution and wait times, exact flow IDs and the related raw event rows.
+  Separate cases move the delay from execution to the worker queue, remove each
+  job's delay in turn, and make flow evidence unavailable by shrinking the slab.
+- The path report compares increased selection frequency with unchanged
+  frequency and increased cost. The ordering report requires three consecutive
+  comparable frames to establish a sustained reversal. The lag report searches
+  three frames on either side of the hitch and reports signed offsets. Incomplete
+  continuity leaves lag and ordering unavailable.
+- The action-aligned test replays the same headless input turn twice, applying
+  the delay at the turn and during the preceding idle stretch. The authored
+  first-person route and presentation measurements are tracked in
+  [#1838](https://github.com/The-Ludus-Project/Ludus/issues/1838).
+
+The optional live analysis trial passes a bounded stream of per-frame query
+counts to a fixture-owned consumer. It compares its peak and coverage to the
+offline count derived from the raw CPU scopes. The stalled variant fills the
+summary queue and counts its lost observations. The report includes queued
+bytes, analysis time and all frame samples for the recorder-off, recording,
+live and stalled variants. The raw trace retains its own slab and reports
+its own coverage.
+
+For a review handoff, record a claim and the evidence that could change it.
+For example, compare the hypothesis that the required worker delayed frame 48
+with the hypothesis that the nearby independent worker was responsible.
+Predict which intervention clears the frame budget before opening
+`worker-undelayed.json` and `worker-no-other.json`. Check the main-thread
+wait and its dependency flow in `report.json` against the row indices in
+`worker-delay.json`. Use `worker-missing.json` to record which conclusion
+remains unresolved when the required endpoints are unavailable. Supply the
+trace hashes and saved comparison with a review so a second contributor can
+verify it without the producer's build directory.
+
 ## Check a GPU budget on target hardware
 
 Choose a minimum supported device, a renderer profile, an internal render

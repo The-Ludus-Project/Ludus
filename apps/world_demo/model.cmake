@@ -83,3 +83,18 @@ function(ludus_add_world_checkpoint_replay)
         "${Python3_EXECUTABLE}" "${source}/tests/checkpoints/check_history.py")
     set_tests_properties(ludus_world_checkpoint_replay ludus_world_checkpoint_history PROPERTIES LABELS "unit;world-demo;gameplay" TIMEOUT 30)
 endfunction()
+
+option(LUDUS_BUILD_HITCH_FIXTURE "Build the opt-in native World CPU hitch profiling fixture" OFF)
+function(ludus_add_world_hitch_replay)
+    if(NOT LUDUS_BUILD_HITCH_FIXTURE OR EMSCRIPTEN)
+        return()
+    endif()
+    add_executable(ludus_world_hitch_replay
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tests/hitch_replay.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tests/hitch_summary.cpp")
+    target_link_libraries(ludus_world_hitch_replay PRIVATE ludus_world_demo_model
+        Ludus::FoundationProfiling Ludus::FoundationThreadingProfiling)
+    if(COMMAND ludus_apply_project_defaults)
+        ludus_apply_project_defaults(ludus_world_hitch_replay)
+    endif()
+endfunction()
