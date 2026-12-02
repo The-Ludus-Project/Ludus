@@ -26,7 +26,7 @@ constexpr usize DEPENDENT = 2;
 constexpr usize NODE_COUNT = 3;
 constexpr uint32 RESOURCE = 1;
 
-enum class PumpPlacement
+enum class PumpPlacement : uint8
 {
     BeforeObservation,
     AfterObservation
@@ -277,7 +277,7 @@ enum class Event : uint8
     Retire
 };
 
-enum class Completion
+enum class Completion : uint8
 {
     Waiting,
     Queued,
@@ -285,7 +285,7 @@ enum class Completion
     Disposed
 };
 
-enum class Acknowledgment
+enum class Acknowledgment : uint8
 {
     NotOwed,
     Owed,
