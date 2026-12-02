@@ -3,14 +3,21 @@
 
 #include "internal/theme_preferences.h"
 
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFont>
 #include <QFontMetrics>
+#include <QItemSelectionModel>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QListView>
+#include <QListWidget>
+#include <QMenu>
 #include <QPainter>
 #include <QPalette>
+#include <QPersistentModelIndex>
 #include <QPropertyAnimation>
+#include <QPushButton>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -195,7 +202,8 @@ Qt::ItemFlags EditHistoryModel::flags(const QModelIndex& index) const
 
 EditHistoryPanel::EditHistoryPanel(QWidget* parentOrNull)
     : QWidget(parentOrNull), mModel(new EditHistoryModel(this)), mList(new EditHistoryList(this)),
-      mCaption(new QLabel(this)), mEmpty(new QLabel(this))
+      mCaption(new QLabel(this)), mInspect(new QPushButton(QStringLiteral("Inspect Change"), this)),
+      mEmpty(new QLabel(this))
 {
     setObjectName(QStringLiteral("editHistoryPanel"));
     QVBoxLayout* layout = new QVBoxLayout(this);
@@ -218,6 +226,24 @@ EditHistoryPanel::EditHistoryPanel(QWidget* parentOrNull)
     mEmpty->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     layout->addWidget(mCaption);
     layout->addWidget(mList, 1);
+    mInspect->setObjectName(QStringLiteral("historyInspectChange"));
+    layout->addWidget(mInspect);
+    connect(mList->selectionModel(), &QItemSelectionModel::currentChanged, this, [this]() { updateInspectAction(); });
+    connect(mInspect, &QPushButton::clicked, this, [this]() { inspectChange(mList->currentIndex()); });
+    mList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(mList, &QListView::customContextMenuRequested, this, [this](const QPoint& point) {
+        const QPersistentModelIndex index(mList->indexAt(point));
+        if (index.isValid() == false || mModel->GetState().Details.contains(index.row() - 1) == false)
+        {
+            return;
+        }
+        QMenu menu(mList);
+        const QAction* inspect = menu.addAction(mInspect->text());
+        if (menu.exec(mList->viewport()->mapToGlobal(point)) == inspect)
+        {
+            inspectChange(index);
+        }
+    });
     layout->addWidget(mEmpty, 1);
     connect(mList, &QListView::clicked, this, &EditHistoryPanel::requestJump);
     connect(mList, &QListView::activated, this, &EditHistoryPanel::requestJump);
@@ -226,8 +252,9 @@ EditHistoryPanel::EditHistoryPanel(QWidget* parentOrNull)
 
 void EditHistoryPanel::SetState(const EditHistoryState& state)
 {
-    if (state == mModel->GetState() && mList->currentIndex().row() == state.Cursor)
+    if (state == mModel->GetState())
     {
+        // Focus changes can refresh history while the author tabs from an older row to Inspect Change.
         return;
     }
     mModel->SetState(state);
@@ -248,6 +275,44 @@ void EditHistoryPanel::requestJump(const QModelIndex& index)
         return;
     }
     Q_EMIT JumpRequested(index.row());
+}
+
+void EditHistoryPanel::updateInspectAction()
+{
+    const EditHistoryState& state = mModel->GetState();
+    mInspect->setVisible(state.Details.isEmpty() == false);
+    mInspect->setEnabled(state.Details.contains(mList->currentIndex().row() - 1) == true);
+}
+
+void EditHistoryPanel::inspectChange(const QModelIndex& index)
+{
+    const EditHistoryState& state = mModel->GetState();
+    if (index.isValid() == false || state.Details.contains(index.row() - 1) == false)
+    {
+        return;
+    }
+    QDialog* dialog = new QDialog(this);
+    dialog->setObjectName(QStringLiteral("historyChangeDetails"));
+    dialog->setWindowTitle(QStringLiteral("Change Details"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    QVBoxLayout* layout = new QVBoxLayout(dialog);
+    QLabel* heading = new QLabel(state.Names.at(index.row() - 1), dialog);
+    heading->setTextFormat(Qt::PlainText);
+    heading->setWordWrap(true);
+    layout->addWidget(heading);
+
+    QListWidget* details = new QListWidget(dialog);
+    details->setObjectName(QStringLiteral("historyChangeValues"));
+    details->setAccessibleName(heading->text());
+    details->setWordWrap(true);
+    details->addItems(state.Details.value(index.row() - 1));
+    details->setCurrentRow(0);
+    layout->addWidget(details);
+    QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog->open();
+    details->setFocus();
 }
 
 void EditHistoryPanel::renderCaption()
@@ -280,6 +345,7 @@ void EditHistoryPanel::renderCaption()
     mCaption->setVisible(state.DocumentName.isEmpty() == false);
     mList->setVisible(hasRows == true && hasEdits == true);
     mEmpty->setVisible(hasRows == false || hasEdits == false);
+    updateInspectAction();
 }
 
 UndoFeedbackToast::UndoFeedbackToast(QWidget* parentOrNull)

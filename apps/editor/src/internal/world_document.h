@@ -10,11 +10,13 @@
 
 #include "internal/document_history.h"
 #include "internal/light_switches.h"
+#include "internal/world_properties.h"
 
 #include <QByteArray>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLatin1StringView>
+#include <QSharedPointer>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -52,7 +54,7 @@ public:
     /// Edits Undo can revert; the oldest is dropped when another is committed.
     static constexpr foundation::usize HISTORY_CAPACITY = 32;
     /// Undo history of the World draft.
-    using History = DocumentHistory<QJsonObject, HISTORY_CAPACITY>;
+    using History = DocumentHistory<QJsonObject, HISTORY_CAPACITY, QVector<WorldPropertyChange>>;
     /// Largest world schema accepted from a project or the built-in adapter.
     static constexpr foundation::int64 MAX_SCHEMA_BYTES = 65536;
     [[nodiscard]] bool LoadSchema(const QByteArray& bytes, QString& error);
@@ -79,20 +81,18 @@ public:
     {
         return mHistory.CanRedo();
     }
-    [[nodiscard]] bool Undo() noexcept
-    {
-        return mHistory.Undo(Draft_);
-    }
-    [[nodiscard]] bool Redo() noexcept
-    {
-        return mHistory.Redo(Draft_);
-    }
-    /// Undo or redo every edit between the current state and history position `cursor` as one step.
-    /// All-or-nothing; see DocumentHistory::JumpTo.
-    [[nodiscard]] bool JumpToHistory(foundation::usize cursor) noexcept
-    {
-        return mHistory.JumpTo(Draft_, cursor);
-    }
+    [[nodiscard]] bool Undo() noexcept;
+    [[nodiscard]] bool Redo() noexcept;
+    /// Stage and publish an entire history jump, including any field-value changes.
+    [[nodiscard]] bool JumpToHistory(foundation::usize cursor) noexcept;
+    /// Prepare on the owner thread, leaving the accepted World, draft edits and previous plan intact on failure.
+    [[nodiscard]] bool PrepareProperties(const QVector<WorldPropertyEdit>& edits,
+                                         PreparedWorldProperties& outPlan,
+                                         QString& outError) const;
+    /// Publish a prepared plan once, if its owner and revision still match. Failure preserves the plan.
+    [[nodiscard]] bool CommitProperties(PreparedWorldProperties& inoutPlan, QString& outError);
+    /// Display path through scene parents with the stable object key.
+    [[nodiscard]] QString GetQualifiedEntityName(const QString& key) const;
     /// The undo history with its command names, for presentation.
     [[nodiscard]] LUDUS_INLINE const History& GetHistory() const noexcept
     {
@@ -262,7 +262,8 @@ public:
     /// values held by the schema's scene_transform component binding. Two drafts that compare
     /// equal here differ at most in scene placement, which SceneLevel turns into object transforms.
     [[nodiscard]] QJsonObject MakeDraftWithoutScenePlacements() const;
-    [[nodiscard]] bool Validate(const QJsonObject& candidate, QString& error) const;
+    [[nodiscard]] bool
+    Validate(const QJsonObject& candidate, QString& outError, QString* outInvalidEntityOrNull = nullptr) const;
     [[nodiscard]] QByteArray Encode() const;
     // Restored candidates must keep the open World's version and document identity.
     /// @param name Undo history name with static storage duration, such as "Paint Terrain".
@@ -278,6 +279,12 @@ public:
 private:
     [[nodiscard]] bool commit(const QJsonObject& candidate, QString& outError, const char* name);
     [[nodiscard]] bool replaceEntity(const QJsonObject& entity, QString& outError, const char* name);
+    [[nodiscard]] bool stageProperties(const QJsonObject& current,
+                                       const QVector<WorldPropertyChange>& changes,
+                                       bool isUndo,
+                                       QJsonObject& outCandidate,
+                                       QString& outError) const;
+    QSharedPointer<const WorldPropertySession> mPropertySession;
     QJsonObject Schema_;
     QJsonObject Draft_;
     QJsonObject Saved_;

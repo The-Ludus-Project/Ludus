@@ -1419,8 +1419,14 @@ straight to that state as one step; the note then reads, for example,
 *Undid 3 edits, back to: Create Entity*. A new edit after a jump clears the
 undone rows, as after Undo. Text fields and the script graph keep their own history,
 so the History window explains that instead of listing rows. The list refreshes
-only while the window is shown; recording an edit stores a name pointer and does
-no other work.
+only while the window is shown.
+
+A shared Properties edit names the changed fields and object count in History.
+Use the arrow keys to highlight a row and Tab to **Inspect Change**, or open
+that action from the row's context menu. The details list gives each object's
+qualified name and stable key with its before and after values and units.
+Use the arrow keys to read individual changes. Escape closes the details and
+leaves the current history position in place.
 
 Every edit records a name. Edits on the same field that merge into one undo step keep
 the first edit's name. A new command that commits to a document history passes a short
@@ -1565,6 +1571,7 @@ The schema root has `id`, `label`, `components` and `assets`, and may declare th
 | --- | --- |
 | `boolean` | Checkbox and boolean default |
 | `number` | Finite ordered `min`/`max` within ±1e30; complete numeric input parsed by Ludus's float32 converter; untouched loaded numeric values retain their JSON value |
+| `number_list` | Ordered array of up to 32 entries such as `[{"key":"near","value":2}]`. Keys are unique stable IDs within the list. Values use the same bounds, units and numeric input as `number`. Properties can edit values and reorder the authored keys. |
 | `integer` | Finite ordered `min`/`max` within ±2147483647; integral values only |
 | `string` | UTF-8 text of at most 512 bytes |
 | `enum` | `choices`: 1–64 unique strings, each at most 128 UTF-8 bytes; default is one of them |
@@ -1594,6 +1601,17 @@ float32 text: 43.46527099609375 reads "43.46527". The field's tooltip keeps
 every stored digit. An untouched field writes its JSON value back exactly.
 Entity and asset choices show their names. The key stays in the item's tooltip,
 and a short piece of it is added only when two entries share a name.
+
+Select multiple entities in the World hierarchy to edit shared numeric fields
+with matching units. Properties lists the affected objects and marks a field
+**Mixed values** when their accepted numbers differ. Enter a replacement to
+set that field on the full selection. Number-list rows name their owner and key
+and can join the same draft as shared scalar fields. **Review Changes** stages
+the values. **Apply Changes** publishes the batch as one Undo step.
+
+List move buttons apply their own undoable reorder. If a list moves after
+review, the original prepared batch is rejected and Properties retains the
+draft. Review or apply again to target the same key at its current position.
 
 Each declared asset has `id`, `label` and `kind`. The list is supplied by the
 project schema; it is not automatically populated from Content Browser and does
