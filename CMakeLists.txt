@@ -663,7 +663,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ProceduralCore ProceduralEnvironment ProceduralArchitecture ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WeatherFormat ContentWeather GameplayWeather AudioContent Resources GameplayWorld GameplayCamera GameplaySequencer Animation GameApi PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui Localization)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ProceduralCore ProceduralEnvironment ProceduralArchitecture ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WeatherFormat ContentWeather GameplayWeather AudioContent Resources GameplayWorld GameplayCamera GameplaySequencer Animation AnimationFormat AnimationCook GameApi PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui Localization)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
@@ -756,6 +756,10 @@ ludus_sdk_register_dependency(miniaudio "0.11.23" "MIT-0" bundled)
 ludus_sdk_register_dependency(stb_image "2.30" "MIT-or-Unlicense" bundled)
 ludus_sdk_register_dependency(MikkTSpace "3e895b49d05ea07e4c2133156cfa94369e19e409" "Zlib" bundled)
 ludus_sdk_register_dependency(xxHash "0.8.3" "BSD-2-Clause" bundled)
+# Header-only ACL 2.1.0 and its RTM 2.2.0 compile into Ludus::Animation (decoder) and
+# Ludus::AnimationCook (compressor); see third_party/acl/SOURCE-LOCK.json.
+ludus_sdk_register_dependency(ACL "2.1.0" "MIT" bundled)
+ludus_sdk_register_dependency(RTM "2.2.0" "MIT" bundled)
 ludus_sdk_register_dependency(Threads     "system"    "system"             system)
 
 # System prerequisites that cannot reasonably be bundled.
