@@ -155,15 +155,46 @@ float3 SampleAtmosphereMultiple(Texture2D<float4> table, float altitude, float s
                                   0);
 }
 
-AtmosphereSegment IntegrateAtmosphere(Texture2D<float4> transmittanceTable,
-                                      Texture2D<float4> multipleTable,
-                                      float height,
-                                      float zenithCosine,
-                                      float solarZenithCosine,
-                                      float scatteringCosine,
-                                      float distance,
-                                      uint stepCount,
-                                      bool hasMultiple)
+// The cloud layer's shade on the air (renderer_cloud_layer.slang, PrepareAtmosphereCloudShade), a horizontally
+// homogeneous deck at its mean cover: heights in kilometres above the ground, extinction per kilometre, and the
+// base's radiance per unit solar illuminance at the top of the atmosphere. Cover zero leaves the air clear.
+struct AtmosphereCloudShade
+{
+    float Cover;
+    float Extinction;
+    float BaseHeight;
+    float TopHeight;
+    float3 BaseRadiance;
+};
+
+AtmosphereCloudShade GetClearAtmosphereShade()
+{
+    AtmosphereCloudShade shade;
+    shade.Cover = 0;
+    shade.Extinction = 0;
+    shade.BaseHeight = 0;
+    shade.TopHeight = 0;
+    shade.BaseRadiance = 0;
+    return shade;
+}
+
+// A solar cosine below this takes the deck's path toward the Sun as horizontal.
+static const float ATMOSPHERE_SHADE_SMALLEST_COSINE = 0.0001;
+
+// IntegrateAtmosphere with the air in the cloud layer's shade: each step's single- and multiple-scattered sunlight is
+// scaled by the deck's mean transmittance toward the Sun, 1 - cover (1 - exp(-extinction * span / mu)) for the span of
+// deck above the step and the step's solar cosine mu, and below the base the air also scatters the base's radiance
+// from the upper hemisphere, cover * base / 2. A clear shade gives IntegrateAtmosphere's result exactly.
+AtmosphereSegment IntegrateShadedAtmosphere(Texture2D<float4> transmittanceTable,
+                                            Texture2D<float4> multipleTable,
+                                            float height,
+                                            float zenithCosine,
+                                            float solarZenithCosine,
+                                            float scatteringCosine,
+                                            float distance,
+                                            uint stepCount,
+                                            bool hasMultiple,
+                                            in AtmosphereCloudShade shade)
 {
     const float phaseNumerator = 3;
     const float rayleighDenominator = 16;
@@ -196,21 +227,59 @@ AtmosphereSegment IntegrateAtmosphere(Texture2D<float4> transmittanceTable,
         float3 rayleigh = density.x * RAYLEIGH_SCATTERING;
         float3 aerosol = density.y * AEROSOL_SCATTERING;
         float3 weightedStep = segment.Transmittance * integrated * stepLength;
+        float sunShade = 1;
+        if (shade.Cover > 0)
+        {
+            // The deck's mean transmittance toward the Sun from this altitude, and below its base the deck's light.
+            float thickness = shade.TopHeight - shade.BaseHeight;
+            float span = clamp(shade.TopHeight - max(altitude, shade.BaseHeight), 0, thickness);
+            float crossed = span / max(sampleSolarCosine, ATMOSPHERE_SHADE_SMALLEST_COSINE);
+            sunShade = 1 - shade.Cover * (1 - exp(-shade.Extinction * crossed));
+            if (altitude < shade.BaseHeight)
+            {
+                const float UPPER_HEMISPHERE_SHARE = 0.5;
+                segment.Radiance +=
+                    weightedStep * (rayleigh + aerosol) * shade.BaseRadiance * (shade.Cover * UPPER_HEMISPHERE_SHARE);
+            }
+        }
         if (sampleSolarCosine >= ComputeHorizonCosine(altitude))
         {
             segment.Radiance += weightedStep * SampleTransmittance(transmittanceTable, altitude, sampleSolarCosine) *
-                                (rayleigh * rayleighPhase + aerosol * aerosolPhase);
+                                (rayleigh * rayleighPhase + aerosol * aerosolPhase) * sunShade;
         }
         if (hasMultiple)
         {
             segment.Radiance += weightedStep * SampleAtmosphereMultiple(multipleTable, altitude, sampleSolarCosine) *
-                                (rayleigh + aerosol);
+                                (rayleigh + aerosol) * sunShade;
         }
         segment.ScatteringFraction += weightedStep * (rayleigh + aerosol);
         segment.Transmittance *= stepTransmittance;
         previous = next;
     }
     return segment;
+}
+
+// The clear air's segment: IntegrateShadedAtmosphere without a cloud shade.
+AtmosphereSegment IntegrateAtmosphere(Texture2D<float4> transmittanceTable,
+                                      Texture2D<float4> multipleTable,
+                                      float height,
+                                      float zenithCosine,
+                                      float solarZenithCosine,
+                                      float scatteringCosine,
+                                      float distance,
+                                      uint stepCount,
+                                      bool hasMultiple)
+{
+    return IntegrateShadedAtmosphere(transmittanceTable,
+                                     multipleTable,
+                                     height,
+                                     zenithCosine,
+                                     solarZenithCosine,
+                                     scatteringCosine,
+                                     distance,
+                                     stepCount,
+                                     hasMultiple,
+                                     GetClearAtmosphereShade());
 }
 
 float3 SampleAtmosphereSky(Texture2D<float4> skyTable,

@@ -325,6 +325,8 @@ private:
         Cancel,
     };
     [[nodiscard]] WorldCloseDecision requestCloseDecision();
+    [[nodiscard]] bool openWorld(const QString& path, bool hasConfirmedDiscard);
+    void inspectParentConflict(const QString& description);
     void removeDiscardedRecovery();
     [[nodiscard]] bool Inside(const QString& path, bool existing) const;
     /// A blocking scene operation runs, or a full assembly waits for a background placement cook;

@@ -1047,6 +1047,8 @@ fails prints `KNOWN:<check>:#<issue>` without failing the consumer, and
 | Oblique frictional impact (Bender et al. 2012) | Kinetic energy computed from the mass frame and exported state | No gain beyond 1e-3 | Energy falls 91%, 91% and 78% in the centered, oblique and spinning cases; the centered frictionless rebound is exactly `e v`; an overlapping start gains 0.085 J from push-out |
 | Yaw torque on two pads (Ding and Schroeder 2020) | Static yaw limit `mu W r` from the pad geometry | 1e-4 rad held, 1% moment, 1e-3 W net force | Held to 1e-5 rad at 80% of the limit with friction's moment exact; turns at 130%; the same yawed 23 degrees |
 | Normal and friction coupling (Kaufman et al. 2008) | Two-pad statics of an off-center push, with friction's depth in the lever | 1% per pad; 1 mm hold | Loads within 0.002%, the friction force equals and opposes the push, the same yawed 23 degrees; frictionless and centered controls agree |
+| Transient angular contact (Snyder et al. 1993) | A capsule spinning a fifth of a turn per tick past a post that both endpoint poses clear: first contact from the axis-to-center distance | Stop within the analytic bracket to 1e-9 of the tick; kept gap 0.1% | Conservative advancement (static route) hits at 0.38988 of the tick, inside 0.38899-0.39031, keeping 5.4 mm; the discrete control turns through the post; a post beyond the tip is a miss; a one-pass budget stops at 0.275; `AgainstMoving` is refused as unsupported |
+| Contact on a search boundary (Chen et al. 2024) | The analytic contact placed on the boundary between the second and third substeps, and 1e-3 of the tick before and after it | Same hit, bracketed to 1e-9; never a miss | All three hit the post inside their brackets; a two-pass budget stops before contact rather than missing; a post 15 mm beyond the tip is a miss |
 
 The command and world suites cover every applicable failure row, and
 `ludus_physics_rigid_allocation_tests` covers allocation injection and the
@@ -1099,6 +1101,13 @@ direction of angular momentum is kept; the scene above records it.
   chapter 2. Ludus advances along the integrator's own substep motion with a
   bound of `|v| + |w| R` and stops at the last time proven clear when the pass
   budget runs out.
+- Contact found over a time interval rather than at samples: John M. Snyder,
+  Adam R. Woodbury, Kurt Fleischer, Bena Currin and Alan H. Barr,
+  [Interval Methods for Multi-Point Collisions Between Time-Dependent Curved Surfaces](https://www.microsoft.com/en-us/research/wp-content/uploads/2017/01/p321-snyder.pdf),
+  SIGGRAPH '93, pages 321-334; first contact checked against interval
+  boundaries: Xuwen Chen et al.,
+  [A Time-Dependent Inclusion-Based Method for Continuous Collision Detection between Parametric Surfaces](https://xw-c.github.io/publications/siga24TDIF.pdf),
+  SIGGRAPH Asia 2024. Both inform the installed-SDK angular fixtures.
 - Earliest contact across all candidates along the in-between motion: Stéphane
   Redon, Abderrahmane Kheddar and Sabine Coquillart,
   [Fast Continuous Collision Detection between Rigid Bodies](https://doi.org/10.1111/1467-8659.t01-1-00587),

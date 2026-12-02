@@ -399,6 +399,11 @@ if(LUDUS_BUILD_TESTS)
     target_compile_options(ludus_renderer_tests PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
     ludus_apply_project_defaults(ludus_renderer_tests)
     ludus_enable_test_exceptions(ludus_renderer_tests)
+    # The reference backend reports WebGPU and draws WGSL. ludus_compile_shader emits WGSL for the library's SDR
+    # composite only on Linux hosts with the shader tools; macOS and Windows builds carry Metal or DXIL alone.
+    if(LUDUS_SLANG_COMPILER AND NOT CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Windows)$")
+        target_compile_definitions(ludus_renderer_tests PRIVATE LUDUS_RENDERER_TEST_SDR_COMPOSITE_WGSL=1)
+    endif()
     add_executable(ludus_reference_material_tests tests/reference_material_tests.cpp
         tests/reference_multiple_scattering_tests.cpp tests/raster_ggx_trial_tests.cpp
         tests/hair_card_tests.cpp tests/skin_diffusion_tests.cpp)
@@ -1198,7 +1203,7 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET wave_scene_bidirectional_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_bidirectional_directory)
     target_compile_definitions(ludus_wave_graph_tests PRIVATE
         LUDUS_WAVE_SCENE_BIDIRECTIONAL_TEMPLATE_DIRECTORY="${wave_scene_bidirectional_directory}")
-    # WT_BIDIRECTIONAL 1 with WT_OPTICAL_CONNECTION 3, which the template reports as unsupported instead of compiling.
+    # WT_BIDIRECTIONAL 1 with WT_OPTICAL_CONNECTION 3, which fits because the template links one kernel per ray program.
     set(wave_scene_multiple_bidirectional_staged
         "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_utd_multiple_bidirectional_graph")
     ludus_stage_render_graph_inputs("${wave_scene_template}" "${wave_scene_multiple_bidirectional_staged}")

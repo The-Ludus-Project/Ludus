@@ -14,19 +14,21 @@
 // Strides count float4 words, not bytes. Update the version when changing layout.
 #define LUDUS_GPU_PREVIEW_SURFACE_WORDS 12
 #define LUDUS_GPU_PREVIEW_LIGHT_WORDS 4
-// Panel luminaires follow the light records: LUMINAIRE_HEADER_WORDS words whose first X holds the count bits, then
+// Panel luminaires follow the light records: LUMINAIRE_HEADER_WORDS words whose first X holds the count bits and whose
+// first Y holds the environment's coherence width in metres (zero: none declared), then
 // LUMINAIRE_WORDS per luminaire: center/half extent, tangent/radiance scale, bitangent/beam width, then beam
 // steering/spread/twist and 0. The frame is orthonormal; the panel emits along cross(tangent, bitangent).
 #define LUDUS_GPU_PREVIEW_LUMINAIRE_HEADER_WORDS 1
 #define LUDUS_GPU_PREVIEW_LUMINAIRE_WORDS 4
 // Word of a luminaire record holding beam steering, spread and twist.
 #define LUDUS_GPU_PREVIEW_LUMINAIRE_BEAM_WORD 3
-// 20: the coated-conductor model, whose conductor alpha is scattering word X; 19: the Oren-Nayar closure-program
-// lobe; 18: the camera matrix maps clip to eye-relative world (ClipToEye); 17: optional RT1 camera sky; 16: an RT1
-// reference medium (renderer_reference_layout.h); 15: closure programs after the environment; 12: panel luminaires
-// after the lights; 9: emitter bounds after the emitter records; 8: BVH leaf order in order word Z, beside native
-// opacity ranges in X.
-#define LUDUS_GPU_PREVIEW_KERNEL_VERSION 20
+// 21: a directional light's coherence width in light word LIGHT_SOURCE_WORD X and the environment's in the luminaire
+// header's Y (render-graph-authoring.md, "Distant and environment emission"); 20: the coated-conductor model, whose
+// conductor alpha is scattering word X; 19: the Oren-Nayar closure-program lobe; 18: the camera matrix maps clip to
+// eye-relative world (ClipToEye); 17: optional RT1 camera sky; 16: an RT1 reference medium
+// (renderer_reference_layout.h); 15: closure programs after the environment; 12: panel luminaires after the lights; 9:
+// emitter bounds after the emitter records; 8: BVH leaf order in order word Z, beside native opacity ranges in X.
+#define LUDUS_GPU_PREVIEW_KERNEL_VERSION 21
 // Closure programs (material_program.h) follow the environment. Each has a header word (instruction, lobe and
 // constant counts in X, Y and Z bits), its constants, one word per instruction (opcode, destination and operand A
 // bits, then operands B | C << PROGRAM_OPERAND_SHIFT), then PROGRAM_LOBE_WORDS per lobe: (operation, weight and
@@ -92,6 +94,8 @@
 #define LUDUS_GRAPH_MATERIAL_KIND_WORD 5
 #define LUDUS_GRAPH_SOURCE_WORD 7
 #define LUDUS_GRAPH_EMITTER_WORD 9
+// Light word with the source identity bits in Y and Z and a directional light's angular radius in W. Its X holds a spot
+// light's inner cosine, and a directional light's coherence width in metres (zero: none declared).
 #define LUDUS_GRAPH_LIGHT_SOURCE_WORD 3
 #define LUDUS_GRAPH_SOURCE_HIGH_SHIFT 32
 #define LUDUS_GRAPH_TEXTURE_CHANNELS 4

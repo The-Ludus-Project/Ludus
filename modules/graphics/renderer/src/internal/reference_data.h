@@ -455,6 +455,10 @@ static_assert(LUDUS_REFERENCE_DIRECTIONAL_DISK_FIRST_DIMENSION +
                   LUDUS_REFERENCE_DIRECTIONAL_DISK_DIMENSIONS * LUDUS_REFERENCE_MAX_DEPTH - 1 <=
               math::RandomMaxDimension);
 static_assert(LUDUS_REFERENCE_WAVELENGTH_DIMENSION <= math::RandomMaxDimension);
+static_assert(LUDUS_REFERENCE_COHERENCE_FIRST_DIMENSION +
+                      LUDUS_REFERENCE_COHERENCE_DIMENSIONS * LUDUS_REFERENCE_MAX_DEPTH - 1 <=
+                  math::RandomMaxDimension,
+              "every distant-coherence dimension must fit addressed-random layout v1");
 /// Dimensions per scattering event of `sampling`'s sampler version.
 [[nodiscard]] inline constexpr uint32 GetReferenceDimensionsPerBounce(ReferenceLightSampling sampling) noexcept
 {

@@ -1643,7 +1643,7 @@ StartupError Start(const ApplicationInfo& app, const WindowInfo& window, uint32 
     {
         return StartupError::RenderingUnavailable;
     }
-    RegisterRenderDocCaptureAdapter(GetVulkan().Instance);
+    RegisterRenderDocCaptureAdapter(Backend::Vulkan, GetVulkan().Instance);
     internal::Complete(
         token,
         StartupError::None,

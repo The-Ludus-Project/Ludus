@@ -156,6 +156,7 @@ Status BuildMaterialGraphRayScene(const RenderGraphSceneDescription& source,
         input.Inputs.EnvironmentPixels = {};
         input.Inputs.EnvironmentWidth = 0;
         input.Inputs.EnvironmentHeight = 0;
+        input.Inputs.EnvironmentCoherenceWidthMeters = 0;
     }
 
     SceneShaderDiagnostics localDiagnostics;
@@ -171,7 +172,11 @@ Status BuildMaterialGraphRayScene(const RenderGraphSceneDescription& source,
         ((input.Inputs.EnvironmentWidth == 0) != (input.Inputs.EnvironmentHeight == 0)) ||
         input.Meshes.GetSize() > content::render_graph_format::MAX_MESHES ||
         input.Items.GetSize() > content::render_graph_format::MAX_ITEMS ||
-        input.Inputs.Materials.GetSize() > MAX_SLOTS || ReferenceColor(input.Inputs.Environment, MAX_EMISSION) == false)
+        input.Inputs.Materials.GetSize() > MAX_SLOTS ||
+        ReferenceColor(input.Inputs.Environment, MAX_EMISSION) == false ||
+        math::IsFinite(input.Inputs.EnvironmentCoherenceWidthMeters) == false ||
+        input.Inputs.EnvironmentCoherenceWidthMeters < 0 ||
+        input.Inputs.EnvironmentCoherenceWidthMeters > MAX_DISTANT_COHERENCE_WIDTH_METERS)
     {
         return Status::InvalidDescription;
     }
@@ -282,6 +287,7 @@ Status BuildMaterialGraphRayScene(const RenderGraphSceneDescription& source,
         return Status::InvalidDescription;
     }
     candidate->Description.Environment = input.Inputs.Environment;
+    candidate->Description.EnvironmentCoherenceWidthMeters = input.Inputs.EnvironmentCoherenceWidthMeters;
     LightSelection lights;
     Status status = NormalizeDirectLights(input.Inputs.Lights.GetDataOrNull(), input.Inputs.Lights.GetSize(), lights);
     if (status != Status::Ready)

@@ -15,6 +15,7 @@
 #include "internal/preview_viewport.h"
 #include "internal/project_explorer.h"
 #include "internal/render_graph_preview.h"
+#include "internal/render_graph_resolution_settings.h"
 #include "internal/render_panel.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
@@ -31,6 +32,7 @@
 #include "internal/world_lighting_coverage.h"
 #include "internal/world_lights_panel.h"
 #include "internal/world_material_creation.h"
+#include "internal/world_parent_conflict.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_surface_bake.h"
 #include "internal/world_workspace.h"
@@ -87,6 +89,7 @@
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QTabWidget>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimeZone>
@@ -963,6 +966,136 @@ TEST_CASE("World menu Save and history own the active document and Close Project
     CHECK_FALSE(world->Dirty());
 }
 
+TEST_CASE("Document shortcuts follow the active Settings or World after interleaved edits", "[editor][world][document]")
+{
+    QTemporaryDir directory;
+    const QString worldPath = Fixture(directory);
+    const QString project = directory.filePath(QStringLiteral("ludus.project.json"));
+    ProjectDescriptor descriptor;
+    descriptor.Name = QStringLiteral("Studio");
+    descriptor.SourceDir = QStringLiteral(".");
+    descriptor.RunCwd = QStringLiteral(".");
+    descriptor.Target = QStringLiteral("sample");
+    descriptor.Preset = QStringLiteral("linux-clang-development");
+    Write(project, SerializeDescriptor(descriptor));
+    EditorController controller({QStringLiteral("/missing/python"), QStringLiteral("/missing/tool"), directory.path()});
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.ini")));
+    controller.OpenProject(project);
+    window.show();
+    window.activateWindow();
+    QTest::qWait(100);
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    QWidget* settings = window.findChild<QWidget*>(QStringLiteral("projectSettingsScroll"));
+    QLineEdit* name = window.findChild<QLineEdit*>(QStringLiteral("projectName"));
+    QPushButton* settingsSave = window.findChild<QPushButton*>(QStringLiteral("projectSaveSettings"));
+    REQUIRE(world != nullptr);
+    REQUIRE(settings != nullptr);
+    REQUIRE(name != nullptr);
+    REQUIRE(settingsSave != nullptr);
+    REQUIRE(window.GetDocumentWell().OpenDocument(settings) == true);
+    Type(name, QStringLiteral("First setting"));
+    settingsSave->setFocus();
+    REQUIRE(world->Open(worldPath) == true);
+    REQUIRE(window.GetDocumentWell().OpenDocument(world) == true);
+    QTreeWidget* entities = world->findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+    REQUIRE(entities != nullptr);
+    entities->setCurrentItem(entities->topLevelItem(0), 0, QItemSelectionModel::ClearAndSelect);
+    Type(Field(*world, QStringLiteral("transform/x")), QStringLiteral("4"));
+    REQUIRE(world->Apply() == true);
+    const QJsonObject worldDraft = world->Document().Draft();
+    REQUIRE(window.GetDocumentWell().OpenDocument(settings) == true);
+    Type(name, QStringLiteral("Second setting"));
+    settingsSave->setFocus();
+    QTest::keySequence(settingsSave, QKeySequence(QKeySequence::Undo));
+    CHECK(controller.State().Draft.Name == QStringLiteral("First setting"));
+    CHECK(controller.State().Dirty() == true);
+    CHECK(world->Document().Draft() == worldDraft);
+    REQUIRE(window.GetDocumentWell().OpenDocument(world) == true);
+    entities->setFocus();
+    QTest::keySequence(entities, QKeySequence(QKeySequence::Undo));
+    CHECK(world->Dirty() == false);
+    CHECK(controller.State().Draft.Name == QStringLiteral("First setting"));
+    REQUIRE(window.GetDocumentWell().OpenDocument(settings) == true);
+    settingsSave->setFocus();
+    QTest::keySequence(settingsSave, QKeySequence(QKeySequence::Redo));
+    CHECK(controller.State().Draft.Name == QStringLiteral("Second setting"));
+    CHECK(world->Dirty() == false);
+    CHECK(world->CanRedo() == true);
+    CHECK(Read(worldPath) == Starter());
+    CHECK(Read(project) == SerializeDescriptor(descriptor));
+}
+
+TEST_CASE("Error List focus and navigation select different Save targets", "[editor][world][document]")
+{
+    QTemporaryDir directory;
+    const QString worldPath = Fixture(directory);
+    const QString project = directory.filePath(QStringLiteral("ludus.project.json"));
+    ProjectDescriptor descriptor;
+    descriptor.Name = QStringLiteral("Studio");
+    descriptor.SourceDir = QStringLiteral(".");
+    descriptor.RunCwd = QStringLiteral(".");
+    descriptor.Target = QStringLiteral("sample");
+    descriptor.Preset = QStringLiteral("linux-clang-development");
+    Write(project, SerializeDescriptor(descriptor));
+    EditorController controller({QStringLiteral("/missing/python"), QStringLiteral("/missing/tool"), directory.path()});
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.ini")));
+    controller.OpenProject(project);
+    window.show();
+    window.activateWindow();
+    QTest::qWait(100);
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    RendererWorkspace* graph = window.findChild<RendererWorkspace*>();
+    ErrorList* errors = window.findChild<ErrorList*>();
+    REQUIRE(world != nullptr);
+    REQUIRE(graph != nullptr);
+    REQUIRE(errors != nullptr);
+    const QVector<RenderGraphResolutionSelection> choices = FindRenderGraphResolutionSettings(graph->GetDocument());
+    REQUIRE(choices.isEmpty() == false);
+    QString error;
+    REQUIRE(graph->SetResolutionSettings(choices.first(), QStringLiteral("Viewport"), QJsonArray{1, 2}, error) == true);
+    const QString graphPath = QDir(graph->GetDocument().GetPackageRoot()).filePath(graph->GetDocument().GetRootGraph());
+    REQUIRE(QFile::exists(graphPath) == false);
+    REQUIRE(world->Open(worldPath) == true);
+    REQUIRE(window.GetDocumentWell().OpenDocument(world) == true);
+    QTreeWidget* entities = world->findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+    REQUIRE(entities != nullptr);
+    entities->setCurrentItem(entities->topLevelItem(0), 0, QItemSelectionModel::ClearAndSelect);
+    Type(Field(*world, QStringLiteral("transform/x")), QStringLiteral("4"));
+    REQUIRE(world->Apply() == true);
+    const QByteArray worldDraft = world->Document().Encode();
+    const QList<ErrorListEntry> entries =
+        MakeRenderPreviewWarningEntries(QStringLiteral("Review the graph"), graphPath);
+    errors->ReplaceEntries(ErrorListProducer::RenderPreview, entries);
+    REQUIRE(errors->SelectEntry(entries.first().Code) == true);
+    QAction* save = window.findChild<QAction*>(QStringLiteral("document.save"));
+    REQUIRE(save != nullptr);
+    SECTION("Focusing the list keeps World active")
+    {
+        REQUIRE(window.GetDocumentWell().GetActiveDocumentOrNull() == world);
+        CHECK(save->text().contains(QStringLiteral("World")) == true);
+        REQUIRE(QApplication::focusWidget() != nullptr);
+        QTest::keySequence(QApplication::focusWidget(), QKeySequence(QKeySequence::Save));
+        CHECK(Read(worldPath) == worldDraft);
+        CHECK(world->Dirty() == false);
+        CHECK(graph->IsDirty() == true);
+        CHECK(QFile::exists(graphPath) == false);
+    }
+    SECTION("Opening the graph warning routes Save to the graph")
+    {
+        QTableWidget* tableOrNull = errors->findChild<QTableWidget*>(QStringLiteral("errorListTable"));
+        REQUIRE(tableOrNull != nullptr);
+        REQUIRE(errors->ActivateVisibleRow(tableOrNull->currentRow()) == true);
+        REQUIRE(window.GetDocumentWell().GetActiveDocumentOrNull() == graph);
+        REQUIRE(QApplication::focusWidget() != nullptr);
+        QTest::keySequence(QApplication::focusWidget(), QKeySequence(QKeySequence::Save));
+        CHECK(graph->IsDirty() == false);
+        CHECK(QFile::exists(graphPath) == true);
+        CHECK(world->Dirty() == true);
+        CHECK(world->Document().Encode() == worldDraft);
+        CHECK(Read(worldPath) == Starter());
+    }
+}
+
 TEST_CASE("World tags and asset kinds allow custom schemas while rejecting the wrong resource type", "[editor][world]")
 {
     auto schema = QJsonDocument::fromJson(Schema()).object();
@@ -1019,6 +1152,12 @@ TEST_CASE("World recovery rejects damaged payloads and stale schemas without rep
     CHECK_FALSE(restored.Recover());
     CHECK(restored.Document().Draft() == before);
     Write(schemaPath, Schema());
+    const QByteArray external = Starter() + ' ';
+    Write(path, external);
+    CHECK(restored.Recover() == false);
+    CHECK(restored.Document().Draft() == before);
+    CHECK(Read(path) == external);
+    Write(path, Starter());
     REQUIRE(restored.Recover());
     REQUIRE(restored.Dirty());
     // Never replace an applied dirty draft with recovery without a loss-of-work decision.
@@ -8855,4 +8994,69 @@ TEST_CASE("The World entity list sizes to its rows and leaves leftover height to
         ->setCurrentItem(entitiesOrNull->topLevelItem(0), 0, QItemSelectionModel::ClearAndSelect);
     QApplication::processEvents();
     CHECK(sectionsOrNull->sizes() == afterDrag);
+}
+
+TEST_CASE("World conflict identifies two independently valid parent edits that form a cycle together",
+          "[editor][world][document]")
+{
+    WorldDocument baseline = UnboundDocument();
+    QString error;
+    REQUIRE(baseline.ImportScene(ImportedLevel(2), error) == true);
+    baseline.AcknowledgeSave();
+    const QString first = QStringLiteral("c0000000-0000-4000-8000-000000000000");
+    const QString second = QStringLiteral("c0000000-0000-4000-8000-000000000001");
+    const auto reparent = [&error](const QString& child, WorldDocument& inoutDocument, const QString& parent) {
+        const QJsonObject entity = inoutDocument.Entity(child);
+        QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+        placement.insert(QStringLiteral("parent"), parent);
+        return inoutDocument.Edit(child,
+                                  entity.value(QStringLiteral("components")).toObject(),
+                                  entity.value(QStringLiteral("name")).toString(),
+                                  error,
+                                  &placement);
+    };
+    WorldDocument draft = baseline;
+    WorldDocument disk = baseline;
+    REQUIRE(reparent(first, draft, second) == true);
+    SECTION("Disk reparents the other sibling")
+    {
+        REQUIRE(reparent(second, disk, first) == true);
+        const QJsonObject before = draft.Draft();
+        const QByteArray external = disk.Encode();
+        const QString summary = DescribeWorldParentConflict(draft, external);
+        CHECK(summary.contains(first) == true);
+        CHECK(summary.contains(second) == true);
+        CHECK(summary.contains(QStringLiteral("Saved parent  (World root)")) == true);
+        CHECK(summary.contains(QStringLiteral("cycle")) == true);
+        CHECK(draft.Draft() == before);
+        CHECK(disk.Encode() == external);
+        REQUIRE(draft.Undo() == true);
+        CHECK(draft.Draft() == baseline.Draft());
+        REQUIRE(draft.Redo() == true);
+        CHECK(draft.Draft() == before);
+
+        REQUIRE(draft.Load(external, error) == true);
+        CHECK(draft.Dirty() == false);
+        const QJsonObject child = draft.Entity(first);
+        REQUIRE(draft.Edit(first,
+                           child.value(QStringLiteral("components")).toObject(),
+                           QStringLiteral("Compatible edit"),
+                           error) == true);
+        WorldDocument reopened = baseline;
+        REQUIRE(reopened.Load(draft.Encode(), error) == true);
+        CHECK(reopened.Entity(first).value(QStringLiteral("name")).toString() == QStringLiteral("Compatible edit"));
+        CHECK(reopened.ScenePlacement(reopened.Entity(first)).value(QStringLiteral("parent")).toString().isEmpty() ==
+              true);
+        CHECK(reopened.ScenePlacement(reopened.Entity(second)).value(QStringLiteral("parent")).toString() == first);
+    }
+    SECTION("Disk changes an independent name")
+    {
+        const QJsonObject entity = disk.Entity(second);
+        REQUIRE(disk.Edit(second,
+                          entity.value(QStringLiteral("components")).toObject(),
+                          QStringLiteral("Renamed"),
+                          error) == true);
+        CHECK(DescribeWorldParentConflict(draft, disk.Encode()).contains(QStringLiteral("pass World validation")) ==
+              true);
+    }
 }

@@ -751,6 +751,35 @@ float EvaluateCloudLayerEnvironment(in CloudLayerEnvironment environment, float 
     return 1 - opacity;
 }
 
+// The layer's shade on the air for IntegrateShadedAtmosphere: the environment model's mean cover and extinction
+// (PrepareCloudLayerEnvironment), the base and top in kilometres above the anchor's ground, and the base's two-stream
+// radiance lit by the Sun through the air down to the layer's middle height, per unit solar illuminance at the top of
+// the atmosphere. Only a weather layer, the World's clouds, shades the air: a disabled layer and the homogeneous
+// validation slab leave it clear, so the slab's analytic transport tests keep their clear-air reference.
+AtmosphereCloudShade
+PrepareAtmosphereCloudShade(in CloudLayerParameters cloud, Texture2D<float4> transmittanceTable, in float3 sunWorld)
+{
+    AtmosphereCloudShade shade = GetClearAtmosphereShade();
+    if (cloud.AxisXWorld.w <= 0 || HasCloudLayerWeather(cloud) == false)
+    {
+        return shade;
+    }
+    float sunCosine = clamp(dot(cloud.UpWorld.xyz, sunWorld), -1, 1);
+    CloudLayerEnvironment environment = PrepareCloudLayerEnvironment(cloud, sunCosine);
+    shade.Cover = environment.Cover;
+    shade.Extinction = environment.Extinction * CLOUD_LAYER_METRES_PER_KILOMETRE;
+    shade.BaseHeight = cloud.UpWorld.w / CLOUD_LAYER_METRES_PER_KILOMETRE;
+    shade.TopHeight = cloud.AxisZWorld.w / CLOUD_LAYER_METRES_PER_KILOMETRE;
+    const float HALF = 0.5;
+    float middleHeight = HALF * (shade.BaseHeight + shade.TopHeight);
+    if (environment.BaseRadiance > 0 && sunCosine >= ComputeHorizonCosine(middleHeight))
+    {
+        shade.BaseRadiance =
+            SampleTransmittance(transmittanceTable, middleHeight, sunCosine) * environment.BaseRadiance;
+    }
+    return shade;
+}
+
 // The per-ray inputs of IntegrateCloudLayer shared by every part of its march.
 struct CloudLayerRay
 {

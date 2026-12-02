@@ -22,6 +22,7 @@
 #include <ludus/physics/rigid/body.h>
 #include <ludus/physics/rigid/commands.h>
 #include <ludus/physics/rigid/contacts.h>
+#include <ludus/physics/rigid/continuous.h>
 #include <ludus/physics/rigid/rigid_world.h>
 #include <ludus/physics/rigid/solver.h>
 #include <ludus/physics/rigid/status.h>
@@ -1810,6 +1811,277 @@ bool RunFrictionCoupling(const CouplingCase& coupling) noexcept
 } // namespace
 
 /// Run every analytic qualification fixture of PhysicsRigid and print its evidence line. Returns whether all pass.
+namespace
+{
+/// The spinning-capsule continuous collision fixture: a capsule along body +Y, centered at the origin, turning about
+/// +Z by a fifth of a turn per tick, and one static post. Its endpoint poses are clear of the post; only the motion
+/// between them passes through it. Thanks to John M. Snyder, Adam R. Woodbury, Kurt Fleischer, Bena Currin and Alan
+/// H. Barr, "Interval Methods for Multi-Point Collisions Between Time-Dependent Curved Surfaces", SIGGRAPH 1993,
+/// pages 321-334, for contact found over a time interval rather than at samples, and to Xuwen Chen et al., "A
+/// Time-Dependent Inclusion-Based Method for Continuous Collision Detection between Parametric Surfaces", SIGGRAPH
+/// Asia 2024, for checking first contact against the search's interval boundaries.
+constexpr float64 CAPSULE_HALF_HEIGHT = 1.0;
+constexpr float64 CAPSULE_RADIUS = 0.05;
+constexpr float64 POST_RADIUS = 0.05;
+constexpr float64 TURN_PER_TICK = 1.2;
+constexpr float64 POST_DISTANCE = 0.8;
+constexpr float64 POST_ANGLE = 0.6;
+constexpr float64 CCD_TARGET = rigid::DEFAULT_CONTINUOUS_TARGET_SEPARATION_METERS;
+/// The sweep stops once a surface is within the target gap plus a quarter of it (ContinuousSettings).
+constexpr float64 CCD_HIT_THRESHOLD = 1.25 * CCD_TARGET;
+/// The substep boundary between the second and third of four substeps.
+constexpr float64 BOUNDARY_FRACTION = 0.5;
+constexpr float64 BOUNDARY_OFFSET = 1.0e-3;
+/// Declared tolerances: fractions of the tick, the exported turn (float32 orientation), and the kept gap.
+constexpr float64 FRACTION_TOLERANCE = 1.0e-9;
+constexpr float64 TURN_TOLERANCE = 1.0e-5;
+constexpr float64 GAP_TOLERANCE = 1.0e-3;
+
+/// Where a post stands: distance from the spin axis and angle past body +Y in the direction of the spin.
+struct PostPlacement final
+{
+    float64 Distance = POST_DISTANCE;
+    float64 Angle = POST_ANGLE;
+};
+
+Vector3d GetPostCenter(const PostPlacement& post) noexcept
+{
+    return {-post.Distance * math::Sin(post.Angle), post.Distance * math::Cos(post.Angle), 0.0};
+}
+
+/// Analytic first fraction of the tick at which the capsule's axis comes within `gap` of the post's surface: the
+/// axis at turn theta lies `distance * sin(angle - theta)` from the post's center.
+float64 GetContactFraction(const PostPlacement& post, float64 gap) noexcept
+{
+    const float64 sine = (CAPSULE_RADIUS + POST_RADIUS + gap) / post.Distance;
+    return (post.Angle - math::Atan2(sine, math::Sqrt(1.0 - sine * sine))) / TURN_PER_TICK;
+}
+
+/// The post angle that puts the analytic contact at `fraction` of the tick.
+float64 GetAngleForContactAt(float64 fraction) noexcept
+{
+    const float64 sine = (CAPSULE_RADIUS + POST_RADIUS + CCD_TARGET) / POST_DISTANCE;
+    return fraction * TURN_PER_TICK + math::Atan2(sine, math::Sqrt(1.0 - sine * sine));
+}
+
+/// Independent gap between the capsule turned by `turn` and a post: from the post's center to the axis segment.
+float64 GetCapsuleGap(float64 turn, Vector3d postCenter) noexcept
+{
+    const Vector3d axis{-math::Sin(turn), math::Cos(turn), 0.0};
+    const float64 along = math::Max(-CAPSULE_HALF_HEIGHT, math::Min(CAPSULE_HALF_HEIGHT, math::Dot(postCenter, axis)));
+    return math::Length(postCenter - axis * along) - CAPSULE_RADIUS - POST_RADIUS;
+}
+
+const char* GetRouteName(rigid::ContinuousRoute route) noexcept
+{
+    return route == rigid::ContinuousRoute::ConservativeAdvancementStatic ? "conservative-advancement-static" : "other";
+}
+
+const char* GetOutcomeName(rigid::SweepOutcome outcome) noexcept
+{
+    return outcome == rigid::SweepOutcome::Hit ? "hit"
+                                               : (outcome == rigid::SweepOutcome::Miss ? "miss" : "budget-stop");
+}
+
+/// One step of the spinning capsule against a post, through public headers only.
+struct AngularSweep final
+{
+    rigid::SweepState Sweep{};
+    float64 Turn = 0.0;
+    bool IsPostHit = false;
+    bool HasRun = false;
+};
+
+AngularSweep RunAngularSweep(const PostPlacement& post, rigid::ContinuousMode mode, uint32 passBudget) noexcept
+{
+    constexpr uint32 CAPACITY = 4;
+    AngularSweep result;
+    collision::GeometryStore store;
+    collision::ShapeHandle capsuleShape;
+    collision::ShapeHandle postShape;
+    rigid::RigidWorld world;
+    if (store.TryInitialize({ .MaxShapes = CAPACITY }) != collision::Status::Success ||
+        store.TryAddPrimitive(collision::MakeCapsuleShape(CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS), capsuleShape) !=
+            collision::Status::Success ||
+        store.TryAddPrimitive(collision::MakeSphereShape(POST_RADIUS), postShape) != collision::Status::Success ||
+        world.TryInitialize(store,
+                            {
+                                .MaxBodies = CAPACITY,
+                                .MaxColliders = CAPACITY,
+                                .MaxPendingCommands = CAPACITY,
+                                .GravityWorld = {},
+                                .MaxContinuousBodies = 1,
+                                .Continuous = { .PassBudget = passBudget },
+                            }) != rigid::Status::Success)
+    {
+        return result;
+    }
+    const rigid::BodyColliderDescription postCollider{ .Shape = postShape };
+    const rigid::BodyColliderDescription capsuleCollider{ .Shape = capsuleShape };
+    rigid::BodyHandle postBody;
+    rigid::BodyHandle capsule;
+    if (world.TryCreateBody(
+            {
+                .Motion = rigid::MotionType::Static,
+                .Pose = { .PositionWorld = GetPostCenter(post) },
+                .Colliders = BorrowedView<const rigid::BodyColliderDescription>(&postCollider, 1),
+            },
+            postBody) != rigid::Status::Success ||
+        world.TryCreateBody(
+            {
+                .AngularVelocityWorld = {0.0, 0.0, TURN_PER_TICK / rigid::DEFAULT_TICK_SECONDS},
+                .Colliders = BorrowedView<const rigid::BodyColliderDescription>(&capsuleCollider, 1),
+                .Continuous = mode,
+            },
+            capsule) != rigid::Status::Success ||
+        world.Step().Result != rigid::Status::Success)
+    {
+        return result;
+    }
+    rigid::BodyState state;
+    rigid::SweepExportResult exported;
+    collision::ColliderHandle postColliderHandle;
+    usize colliderCount = 0;
+    if (world.TryGetBodyState(capsule, state) != rigid::Status::Success ||
+        world.TryExportSweeps(BorrowedView<rigid::SweepState>(&result.Sweep, 1), exported) != rigid::Status::Success ||
+        world.TryGetBodyColliders(postBody,
+                                  BorrowedView<collision::ColliderHandle>(&postColliderHandle, 1),
+                                  colliderCount) != rigid::Status::Success)
+    {
+        return result;
+    }
+    result.Turn = 2.0 * math::Atan2(static_cast<float64>(state.Pose.OrientationWorld.Z),
+                                    static_cast<float64>(state.Pose.OrientationWorld.W));
+    result.IsPostHit = result.Sweep.HitCollider == postColliderHandle;
+    result.HasRun = exported.SweepCount == (mode == rigid::ContinuousMode::Discrete ? 0U : 1U);
+    return result;
+}
+
+/// Whether a continuous mode outside the capability matrix (continuous collision against moving bodies) is refused
+/// at creation with Unsupported, creating nothing.
+bool IsAgainstMovingRefused() noexcept
+{
+    constexpr uint32 CAPACITY = 2;
+    collision::GeometryStore store;
+    collision::ShapeHandle capsuleShape;
+    rigid::RigidWorld world;
+    if (store.TryInitialize({ .MaxShapes = CAPACITY }) != collision::Status::Success ||
+        store.TryAddPrimitive(collision::MakeCapsuleShape(CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS), capsuleShape) !=
+            collision::Status::Success ||
+        world.TryInitialize(store,
+                            {
+                                .MaxBodies = CAPACITY,
+                                .MaxColliders = CAPACITY,
+                                .MaxPendingCommands = CAPACITY,
+                                .MaxContinuousBodies = 1,
+                            }) != rigid::Status::Success)
+    {
+        return false;
+    }
+    const rigid::BodyColliderDescription collider{ .Shape = capsuleShape };
+    rigid::BodyHandle body;
+    return world.TryCreateBody(
+               {
+                   .Colliders = BorrowedView<const rigid::BodyColliderDescription>(&collider, 1),
+                   .Continuous = rigid::ContinuousMode::AgainstMoving,
+               },
+               body) == rigid::Status::Unsupported &&
+           world.GetBodyCount() == 0;
+}
+
+/// A transient contact during angular motion (issue #1193): the analytic first contact, a discrete control that
+/// passes through, a near miss beyond the capsule's tip, and a budget exhausted before contact.
+bool RunAngularTransientContact() noexcept
+{
+    const PostPlacement post{};
+    const float64 earliest = GetContactFraction(post, CCD_HIT_THRESHOLD);
+    const float64 latest = GetContactFraction(post, CCD_TARGET);
+    const AngularSweep hit =
+        RunAngularSweep(post, rigid::ContinuousMode::AgainstStatic, rigid::DEFAULT_CONTINUOUS_PASS_BUDGET);
+    const AngularSweep discrete =
+        RunAngularSweep(post, rigid::ContinuousMode::Discrete, rigid::DEFAULT_CONTINUOUS_PASS_BUDGET);
+    const PostPlacement beyondTip{ .Distance = CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS + POST_RADIUS + 0.05 };
+    const AngularSweep miss =
+        RunAngularSweep(beyondTip, rigid::ContinuousMode::AgainstStatic, rigid::DEFAULT_CONTINUOUS_PASS_BUDGET);
+    const AngularSweep exhausted = RunAngularSweep(post, rigid::ContinuousMode::AgainstStatic, 1);
+    const Vector3d center = GetPostCenter(post);
+    const bool isUnsupportedRefused = IsAgainstMovingRefused();
+    Evidence evidence("angular-ccd-transient");
+    evidence.Set("route", GetRouteName(hit.Sweep.Route))
+        .Set("outcome", GetOutcomeName(hit.Sweep.Outcome))
+        .Set("fraction", hit.Sweep.TickFraction)
+        .Set("analytic-earliest", earliest)
+        .Set("analytic-latest", latest)
+        .Set("passes", static_cast<float64>(hit.Sweep.PassCount))
+        .Set("kept-gap", GetCapsuleGap(hit.Turn, center))
+        .Set("discrete-turn", discrete.Turn)
+        .Set("near-miss", GetOutcomeName(miss.Sweep.Outcome))
+        .Set("budget-1", GetOutcomeName(exhausted.Sweep.Outcome))
+        .Set("budget-1-fraction", exhausted.Sweep.TickFraction)
+        .Set("against-moving", isUnsupportedRefused == true ? "unsupported" : "admitted");
+    return evidence
+        .Require("ran",
+                 hit.HasRun == true && discrete.HasRun == true && miss.HasRun == true && exhausted.HasRun == true)
+        .Require("route", hit.Sweep.Route == rigid::ContinuousRoute::ConservativeAdvancementStatic)
+        .Require("hit-post", hit.Sweep.Outcome == rigid::SweepOutcome::Hit && hit.IsPostHit == true)
+        .Require("not-early", hit.Sweep.TickFraction >= earliest - FRACTION_TOLERANCE)
+        .Require("not-past-contact", hit.Sweep.TickFraction <= latest + FRACTION_TOLERANCE)
+        .Require("pose-at-stop", math::Abs(hit.Turn - hit.Sweep.TickFraction * TURN_PER_TICK) < TURN_TOLERANCE)
+        .Require("gap-kept", GetCapsuleGap(hit.Turn, center) >= CCD_TARGET * (1.0 - GAP_TOLERANCE))
+        .Require("discrete-passes-through", math::Abs(discrete.Turn - TURN_PER_TICK) < TURN_TOLERANCE)
+        .Require("near-miss",
+                 miss.Sweep.Outcome == rigid::SweepOutcome::Miss &&
+                     math::Abs(miss.Turn - TURN_PER_TICK) < TURN_TOLERANCE)
+        .Require("budget-stop",
+                 exhausted.Sweep.Outcome == rigid::SweepOutcome::BudgetStop && exhausted.Sweep.TickFraction < latest &&
+                     math::Abs(exhausted.Turn - exhausted.Sweep.TickFraction * TURN_PER_TICK) < TURN_TOLERANCE)
+        .Require("against-moving-unsupported", isUnsupportedRefused == true)
+        .Finish();
+}
+
+/// First contact on a search interval boundary (issue #2029): the analytic contact placed exactly on the boundary
+/// between the second and third substeps and just before and after it. Every placement reports the same hit and
+/// never passes contact; a budget of two passes, exhausted before the contact interval, stops instead of missing.
+bool RunAngularSearchBoundary() noexcept
+{
+    bool isPassing = true;
+    for (const float64 offset : {-BOUNDARY_OFFSET, 0.0, BOUNDARY_OFFSET})
+    {
+        const PostPlacement post{ .Angle = GetAngleForContactAt(BOUNDARY_FRACTION + offset) };
+        const float64 latest = GetContactFraction(post, CCD_TARGET);
+        const float64 earliest = GetContactFraction(post, CCD_HIT_THRESHOLD);
+        const AngularSweep sweep =
+            RunAngularSweep(post, rigid::ContinuousMode::AgainstStatic, rigid::DEFAULT_CONTINUOUS_PASS_BUDGET);
+        const AngularSweep exhausted = RunAngularSweep(post, rigid::ContinuousMode::AgainstStatic, 2);
+        const AngularSweep miss = RunAngularSweep(
+            { .Distance = CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS + POST_RADIUS + 3.0 * CCD_TARGET, .Angle = post.Angle },
+            rigid::ContinuousMode::AgainstStatic,
+            rigid::DEFAULT_CONTINUOUS_PASS_BUDGET);
+        Evidence evidence("angular-ccd-search-boundary");
+        evidence.Set("contact-fraction", latest)
+            .Set("outcome", GetOutcomeName(sweep.Sweep.Outcome))
+            .Set("fraction", sweep.Sweep.TickFraction)
+            .Set("passes", static_cast<float64>(sweep.Sweep.PassCount))
+            .Set("budget-2", GetOutcomeName(exhausted.Sweep.Outcome))
+            .Set("budget-2-fraction", exhausted.Sweep.TickFraction)
+            .Set("nearby-miss", GetOutcomeName(miss.Sweep.Outcome));
+        isPassing =
+            evidence.Require("ran", sweep.HasRun == true && exhausted.HasRun == true && miss.HasRun == true)
+                    .Require("same-hit", sweep.Sweep.Outcome == rigid::SweepOutcome::Hit && sweep.IsPostHit == true)
+                    .Require("bracketed",
+                             sweep.Sweep.TickFraction >= earliest - FRACTION_TOLERANCE &&
+                                 sweep.Sweep.TickFraction <= latest + FRACTION_TOLERANCE)
+                    .Require("budget-never-misses",
+                             exhausted.Sweep.Outcome != rigid::SweepOutcome::Miss &&
+                                 exhausted.Sweep.TickFraction <= latest + FRACTION_TOLERANCE)
+                    .Require("nearby-miss", miss.Sweep.Outcome == rigid::SweepOutcome::Miss)
+                    .Finish() == true &&
+            isPassing == true;
+    }
+    return isPassing;
+}
+} // namespace
+
 bool ExerciseInstalledRigidQualification() noexcept
 {
     bool isPassing = true;
@@ -1833,6 +2105,9 @@ bool ExerciseInstalledRigidQualification() noexcept
         }
     }
     isPassing = RunAsymmetricSpin() == true && isPassing == true;
+    // Angular continuous collision through the installed SDK: issues #1193 and #2029.
+    isPassing = RunAngularTransientContact() == true && isPassing == true;
+    isPassing = RunAngularSearchBoundary() == true && isPassing == true;
     isPassing = RunPresentationReplay() == true && isPassing == true;
     // Extension controls from the review of issue #2030.
     isPassing = RunComplementarityOracle() == true && isPassing == true;
