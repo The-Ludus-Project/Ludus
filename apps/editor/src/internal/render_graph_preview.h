@@ -418,6 +418,8 @@ public:
     /// World features the latest extraction uses that the active graph does not render; zero without an active graph.
     /// See DescribeUnrenderedWorldFeatures.
     [[nodiscard]] graphics::renderer::WorldFeatureMask GetUnrenderedWorldFeatures() const noexcept;
+    /// Warning for the drawing graph, with its verified configuration name when available.
+    [[nodiscard]] QString GetWorldFeatureWarning() const;
     /// How much of a World feature the active graph draws (RenderGraph::GetWorldFeatureSupport). False, leaving
     /// outSupport unchanged, without an active graph.
     [[nodiscard]] bool GetWorldFeatureSupport(graphics::renderer::WorldFeature feature,

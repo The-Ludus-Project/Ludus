@@ -228,7 +228,7 @@ QString DescribeUnrenderedWorldFeatures(const QString& configuration, renderer::
         return {};
     }
     const QString graph = configuration.isEmpty() == true
-                              ? QStringLiteral("The selected graph configuration")
+                              ? QStringLiteral("The drawing graph")
                               : QStringLiteral("Graph configuration “%1”").arg(configuration);
     const bool hasMissingAurora = (features & renderer::GetWorldFeatureBit(renderer::WorldFeature::Aurora)) != 0;
     const QString rayHelp = functions.isEmpty() == true
@@ -2667,6 +2667,11 @@ renderer::WorldFeatureMask RenderGraphPreview::GetUnrenderedWorldFeatures() cons
 {
     const renderer::RenderGraph* activeOrNull = mState->Activation.GetActiveOrNull();
     return activeOrNull != nullptr ? activeOrNull->GetReport().UnrenderedWorldFeatures : 0;
+}
+
+QString RenderGraphPreview::GetWorldFeatureWarning() const
+{
+    return DescribeUnrenderedWorldFeatures(GetActiveSource().Configuration, GetUnrenderedWorldFeatures());
 }
 
 bool RenderGraphPreview::GetWorldFeatureSupport(renderer::WorldFeature feature,

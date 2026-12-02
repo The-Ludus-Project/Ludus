@@ -171,6 +171,29 @@ add_custom_target(ludus_generate_lusl_layouts
     COMMAND "${Python3_EXECUTABLE}" "${lusl_layout_generator}"
     COMMENT "Regenerating the LUSL views of shared layout headers"
     VERBATIM)
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(ludus_world_feature_doc_data EXCLUDE_FROM_ALL
+        "${PROJECT_SOURCE_DIR}/tools/world-feature-docs/main.cpp")
+    target_include_directories(ludus_world_feature_doc_data PRIVATE include)
+    target_link_libraries(ludus_world_feature_doc_data PRIVATE Ludus::FoundationBase)
+    ludus_apply_project_defaults(ludus_world_feature_doc_data)
+    set(world_feature_docs_generator "${PROJECT_SOURCE_DIR}/scripts/python/generate_world_feature_docs.py")
+    set(world_feature_guide "${PROJECT_SOURCE_DIR}/docs/development/render-graph-authoring.md")
+    add_custom_target(ludus_generate_world_feature_docs
+        COMMAND "${Python3_EXECUTABLE}" "${world_feature_docs_generator}"
+            --tool "$<TARGET_FILE:ludus_world_feature_doc_data>" --guide "${world_feature_guide}"
+        DEPENDS ludus_world_feature_doc_data
+        COMMENT "Regenerating the render-graph guide's World features table"
+        VERBATIM)
+    if(LUDUS_BUILD_TESTS)
+        set_target_properties(ludus_world_feature_doc_data PROPERTIES EXCLUDE_FROM_ALL FALSE)
+        add_test(NAME world_feature_docs_current
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/python/generate_world_feature_docs.py"
+                --tool "$<TARGET_FILE:ludus_world_feature_doc_data>" --guide "${world_feature_guide}" --check)
+        set_tests_properties(world_feature_docs_current PROPERTIES LABELS "unit;renderer;generated-source" TIMEOUT 30)
+    endif()
+endif()
+
 if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME lusl_layout_headers_current
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/cmake/shaders/generate_lusl_layouts.py" --check)
@@ -368,9 +391,6 @@ if(LUDUS_BUILD_TESTS)
         tests/world_feature_tests.cpp
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>"
     )
-    # world_feature_tests.cpp checks the authoring guide's World features table against DescribeWorldFeature.
-    target_compile_definitions(ludus_renderer_tests PRIVATE
-        LUDUS_RENDER_GRAPH_AUTHORING_GUIDE="${PROJECT_SOURCE_DIR}/docs/development/render-graph-authoring.md")
     target_include_directories(ludus_renderer_tests PRIVATE ../rhi/src ../rhi/tests "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
     target_link_libraries(ludus_renderer_tests PRIVATE Ludus::GraphicsRenderer ludus_rhi_reference_backend ludus_renderer_test_oracles
         Ludus::FoundationStrings Ludus::FoundationContainers Ludus::FoundationThreadingProfiling
