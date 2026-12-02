@@ -172,9 +172,13 @@ build it.
 World authoring works on the session's in-memory (MEMFS) file system, where a
 project folder opened from disk is mounted in place. **Import scene…** offers a
 scene folder, read in place like a [project folder](#project-folders-on-disk),
-or one `.zip` (stored or deflated entries, no ZIP64) or a `.pbrt` with its
-companion files, which are copied into MEMFS. The linked SceneCook importer
-then cooks the scene to LUSCN in process, exactly as on the desktop; MEMFS has no `flock`, so the cook lock is skipped there
+or **Scene files or .zip…**, which copies an archive or an entry and its
+flat companion files into MEMFS. The file picker accepts `.pbrt`, `.gltf`,
+`.glb`, `.obj` and `.luscene.json` entries. Use a folder or a ZIP for assets
+that reference subdirectories. ZIP entries may be stored or deflated, with
+no ZIP64. See the [scene picker and desktop handoff guide](../wiki/guides/browser-editor.md#import-a-static-gltf-scene-and-hand-it-off).
+The linked SceneCook importer then cooks the scene to LUSCN in process, exactly
+as on the desktop. MEMFS has no `flock`, so the cook lock is skipped there
 (one thread owns the file system). MEMFS also has no hard links: immutable
 artifacts use an existence check followed by rename without yielding. Existing
 identical artifacts are reused, while conflicting contents reject publication.
