@@ -1,10 +1,24 @@
-#include "walking_controller.h"
+#include "traversal_fixture.h"
+
+#include <ludus/foundation/math/vector.hpp>
+#include <ludus/gameplay/traversal/walking_controller.h>
+#include <ludus/physics/collision/queries.h>
+#include <ludus/physics/collision/triangle_mesh.h>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-using ludus::first_person::StaticColliderInstance;
-using ludus::first_person::WalkingController;
+using ludus::gameplay::traversal::AssistedStepContext;
+using ludus::gameplay::traversal::AssistedStepResult;
+using ludus::gameplay::traversal::StanceRequest;
+using ludus::gameplay::traversal::StanceResult;
+using ludus::gameplay::traversal::StaticColliderInstance;
+using ludus::gameplay::traversal::WalkingDimensions;
+using ludus::gameplay::traversal::WalkingInput;
+using ludus::gameplay::traversal::WalkingStance;
+using ludus::gameplay::traversal::WalkingUpdate;
+namespace traversal = ludus::gameplay::traversal::fixture;
+namespace collision = ludus::physics::collision;
 using ludus::foundation::float32;
 using ludus::foundation::float64;
 using ludus::foundation::uint32;
@@ -12,6 +26,7 @@ using ludus::foundation::usize;
 using ludus::foundation::math::Affine3;
 using ludus::foundation::math::Vector3;
 using ludus::foundation::math::Vector3d;
+using ludus::gameplay::traversal::WalkingController;
 
 namespace
 {
@@ -132,4 +147,201 @@ TEST_CASE("One cook tests several spawns and finds the floor each one lands on",
         eyeWorld = walk.Advance({}, FRAME_SECONDS, false);
     }
     CHECK(eyeWorld.Y == Catch::Approx(EYE_HEIGHT_METRES).margin(CONTACT_MARGIN_METRES));
+}
+
+TEST_CASE("Crouch retains footing and standing requires clearance", "[first-person][traversal]")
+{
+    const traversal::Room room;
+    WalkingController walk;
+    REQUIRE(room.Start(walk, traversal::TUNNEL_SPAWN_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    const WalkingUpdate standing = walk.Advance({}, 0);
+    const WalkingUpdate crouched = walk.Advance({ .Stance = StanceRequest::Crouch }, traversal::TICK_SECONDS);
+    REQUIRE(crouched.StanceChange == StanceResult::Applied);
+    CHECK(crouched.Stance == WalkingStance::Crouched);
+    CHECK(crouched.FeetWorld == standing.FeetWorld);
+    CHECK(crouched.EyeWorld.Y ==
+          Catch::Approx(traversal::TUNNEL_SPAWN_EYE_WORLD.Y - WalkingDimensions{}.Standing.EyeHeightMetres +
+                        WalkingDimensions{}.Crouched.EyeHeightMetres));
+
+    constexpr Vector3d FORWARD_WORLD{traversal::WALK_SPEED_METRES_PER_SECOND, 0, 0};
+    constexpr usize FRAMES_TO_TUNNEL = 30;
+    WalkingUpdate inside;
+    for (usize frame = 0; frame < FRAMES_TO_TUNNEL; ++frame)
+    {
+        inside = walk.Advance({ .VelocityWorld = FORWARD_WORLD }, FRAME_SECONDS);
+    }
+    REQUIRE(inside.EyeWorld.X == Catch::Approx(-3.05));
+    const WalkingUpdate denied = walk.Advance({ .Stance = StanceRequest::Stand }, traversal::TICK_SECONDS);
+    CHECK(denied.StanceChange == StanceResult::InsufficientClearance);
+    CHECK(denied.Stance == WalkingStance::Crouched);
+    CHECK(denied.EyeWorld == inside.EyeWorld);
+    CHECK(denied.FeetWorld == inside.FeetWorld);
+    for (usize frame = 0; frame < FRAMES_TO_TUNNEL; ++frame)
+    {
+        inside = walk.Advance({ .VelocityWorld = FORWARD_WORLD }, FRAME_SECONDS);
+    }
+    REQUIRE(inside.EyeWorld.X > -1.75);
+    const WalkingUpdate clear = walk.Advance({ .Stance = StanceRequest::Stand }, traversal::TICK_SECONDS);
+    CHECK(clear.StanceChange == StanceResult::Applied);
+    CHECK(clear.Stance == WalkingStance::Standing);
+    CHECK(clear.FeetWorld == inside.FeetWorld);
+    CHECK(clear.EyeWorld.Y > inside.EyeWorld.Y);
+
+    for (usize frame = 0; frame < FRAMES_TO_TUNNEL; ++frame)
+    {
+        inside = walk.Advance({ .VelocityWorld = FORWARD_WORLD }, FRAME_SECONDS);
+    }
+    CHECK(inside.EyeWorld.X > static_cast<float64>(traversal::STAIR_X));
+    CHECK(inside.FeetWorld.Y == Catch::Approx(traversal::APPROACH_FOOT_Y).margin(CONTACT_MARGIN_METRES));
+}
+
+TEST_CASE("An assisted press resolves once using the current target and eligibility", "[first-person][traversal]")
+{
+    const traversal::Room room;
+    WalkingController walk;
+    REQUIRE(room.Start(walk, traversal::LEDGE_APPROACH_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    const WalkingUpdate approach = walk.Advance({}, 0);
+    const AssistedStepContext eligible = traversal::MakeContext();
+    CHECK(walk.PreviewAssistedStep(eligible) == AssistedStepResult::Ready);
+    CHECK(walk.Advance({}, 0).EyeWorld == approach.EyeWorld);
+
+    WalkingInput input{ .AssistedStep = eligible, .IsAssistedStepHeld = true };
+    CHECK(walk.Advance(input, HALF_TICK_SECONDS).AssistedStep == AssistedStepResult::None);
+    input.AssistedStep.IsEligible = false;
+    const WalkingUpdate denied = walk.Advance(input, HALF_TICK_SECONDS);
+    CHECK(denied.AssistedStep == AssistedStepResult::Ineligible);
+    CHECK(denied.EyeWorld == approach.EyeWorld);
+    CHECK(denied.FeetWorld == approach.FeetWorld);
+    input.AssistedStep.IsEligible = true;
+    CHECK(walk.Advance(input, FRAME_SECONDS).AssistedStep == AssistedStepResult::None);
+    input.IsAssistedStepHeld = false;
+    CHECK(walk.Advance(input, HALF_TICK_SECONDS).AssistedStep == AssistedStepResult::None);
+    input.IsAssistedStepHeld = true;
+    const WalkingUpdate landed = walk.Advance(input, HALF_TICK_SECONDS);
+    REQUIRE(landed.AssistedStep == AssistedStepResult::Completed);
+    CHECK(landed.FeetWorld.X == Catch::Approx(traversal::LANDING_FEET_WORLD.X));
+    CHECK(landed.FeetWorld.Y == Catch::Approx(traversal::LANDING_FEET_WORLD.Y).margin(CONTACT_MARGIN_METRES));
+    CHECK(landed.FeetWorld.Z == traversal::LANDING_FEET_WORLD.Z);
+    CHECK(walk.Advance(input, FRAME_SECONDS).AssistedStep == AssistedStepResult::None);
+
+    REQUIRE(walk.Place(traversal::LEDGE_APPROACH_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    CHECK(walk.Advance(input, HALF_TICK_SECONDS).AssistedStep == AssistedStepResult::None);
+    input.AssistedStep.LandingFeetWorld.X += 0.1;
+    const WalkingUpdate changed = walk.Advance(input, HALF_TICK_SECONDS);
+    CHECK(changed.AssistedStep == AssistedStepResult::Unavailable);
+    CHECK(changed.EyeWorld == approach.EyeWorld);
+}
+
+TEST_CASE("Preview and assisted step reject blocked and unsupported landings", "[first-person][traversal]")
+{
+    using traversal::LandingLayout;
+    const WalkingInput input{ .AssistedStep = traversal::MakeContext(), .IsAssistedStepHeld = true };
+    WalkingController walk;
+    const traversal::Room blocked(LandingLayout::Blocked);
+    REQUIRE(blocked.Start(walk, traversal::LEDGE_APPROACH_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    CHECK(walk.PreviewAssistedStep(input.AssistedStep) == AssistedStepResult::LandingObstructed);
+    const WalkingUpdate blockedStep = walk.Advance(input, traversal::TICK_SECONDS);
+    CHECK(blockedStep.AssistedStep == AssistedStepResult::LandingObstructed);
+    CHECK(blockedStep.EyeWorld == traversal::LEDGE_APPROACH_EYE_WORLD);
+
+    const traversal::Room unsupported(LandingLayout::Unsupported);
+    REQUIRE(unsupported.Start(walk, traversal::LEDGE_APPROACH_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    CHECK(walk.PreviewAssistedStep(input.AssistedStep) == AssistedStepResult::LandingObstructed);
+    const WalkingUpdate unsupportedStep = walk.Advance(input, traversal::TICK_SECONDS);
+    CHECK(unsupportedStep.AssistedStep == AssistedStepResult::LandingObstructed);
+    CHECK(unsupportedStep.EyeWorld == traversal::LEDGE_APPROACH_EYE_WORLD);
+}
+
+TEST_CASE("An eye-visible landing fits the short body and rejects the tall body", "[first-person][traversal]")
+{
+    const traversal::Room room(traversal::LandingLayout::Lip);
+    const WalkingDimensions tall;
+    const WalkingDimensions shortBody = traversal::MakeShortDimensions();
+    const Vector3d tallEyeWorld = traversal::LEDGE_APPROACH_EYE_WORLD;
+    const Vector3d shortEyeWorld{tallEyeWorld.X,
+                                 static_cast<float64>(traversal::APPROACH_FOOT_Y) + shortBody.Standing.EyeHeightMetres,
+                                 0};
+    const float64 clearance = static_cast<float64>(traversal::LIP_Y) - traversal::LANDING_FEET_WORLD.Y;
+    REQUIRE(clearance - shortBody.Standing.HeightMetres > CONTACT_MARGIN_METRES);
+    REQUIRE(tall.Standing.HeightMetres - clearance > CONTACT_MARGIN_METRES);
+
+    for (const Vector3d eyeWorld : {tallEyeWorld, shortEyeWorld})
+    {
+        // Raycast the authored triangles independently of the controller's box sweeps.
+        const Vector3d toProbeWorld = traversal::LANDING_PROBE_WORLD - eyeWorld;
+        const float64 distance = ludus::foundation::math::Length(toProbeWorld);
+        const collision::RaycastInput ray
+        {
+            .OriginMesh = eyeWorld,
+            .DirectionMesh = toProbeWorld * (1 / distance),
+            .MaxDistanceMeters = distance,
+        };
+        for (const traversal::Surface& surface : room.GetSurfaces())
+        {
+            collision::TriangleMesh mesh;
+            REQUIRE(collision::TriangleMesh::TryCook(
+                        { .PositionsMesh = surface.AsView(), .Indices = traversal::QUAD_INDICES.AsView() },
+                        {},
+                        mesh)
+                        .Result == collision::Status::Success);
+            collision::RaycastResult hit;
+            REQUIRE(mesh.RaycastClosest(ray, hit) == collision::Status::Success);
+            CHECK(hit.HasHit == false);
+        }
+    }
+
+    const WalkingInput input{ .AssistedStep = traversal::MakeContext(), .IsAssistedStepHeld = true };
+    WalkingController walk;
+    REQUIRE(room.Start(walk, tallEyeWorld, tall) == WalkingController::StartStatus::Ready);
+    const WalkingUpdate denied = walk.Advance(input, traversal::TICK_SECONDS);
+    CHECK(denied.AssistedStep == AssistedStepResult::PathObstructed);
+    CHECK(denied.EyeWorld == tallEyeWorld);
+    REQUIRE(room.Start(walk, shortEyeWorld, shortBody) == WalkingController::StartStatus::Ready);
+    const WalkingUpdate accepted = walk.Advance(input, traversal::TICK_SECONDS);
+    CHECK(accepted.AssistedStep == AssistedStepResult::Completed);
+    CHECK(accepted.FeetWorld.X == Catch::Approx(traversal::LANDING_FEET_WORLD.X));
+    CHECK(accepted.FeetWorld.Y == Catch::Approx(traversal::LANDING_FEET_WORLD.Y).margin(CONTACT_MARGIN_METRES));
+}
+
+TEST_CASE("Assisted traversal is stable across presentation cadence and restart discards queued input",
+          "[first-person][traversal]")
+{
+    const traversal::Room room;
+    WalkingController walk;
+    const WalkingInput input{ .AssistedStep = traversal::MakeContext(), .IsAssistedStepHeld = true };
+    REQUIRE(room.Start(walk, traversal::LEDGE_APPROACH_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    const WalkingUpdate slow = walk.Advance(input, FRAME_SECONDS);
+    REQUIRE(slow.AssistedStep == AssistedStepResult::Completed);
+
+    REQUIRE(walk.Place(traversal::LEDGE_APPROACH_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    REQUIRE(walk.Advance(input, HALF_TICK_SECONDS).AssistedStep == AssistedStepResult::None);
+    REQUIRE(walk.Advance(input, HALF_TICK_SECONDS).AssistedStep == AssistedStepResult::Completed);
+    REQUIRE(walk.Advance(input, traversal::TICK_SECONDS).AssistedStep == AssistedStepResult::None);
+    CHECK(walk.Advance({}, 0).EyeWorld == slow.EyeWorld);
+
+    REQUIRE(walk.Place(traversal::LEDGE_APPROACH_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    WalkingInput queued = input;
+    queued.Stance = StanceRequest::Crouch;
+    REQUIRE(walk.Advance(queued, HALF_TICK_SECONDS).AssistedStep == AssistedStepResult::None);
+    REQUIRE(walk.Place(traversal::LEDGE_APPROACH_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    const WalkingUpdate restarted = walk.Advance({ .AssistedStep = input.AssistedStep }, traversal::TICK_SECONDS);
+    CHECK(restarted.AssistedStep == AssistedStepResult::None);
+    CHECK(restarted.StanceChange == StanceResult::None);
+    CHECK(restarted.Stance == WalkingStance::Standing);
+    walk.Reset();
+    CHECK(walk.Advance(input, FRAME_SECONDS).AssistedStep == AssistedStepResult::None);
+    CHECK(walk.PreviewAssistedStep(input.AssistedStep) == AssistedStepResult::Unavailable);
+}
+
+TEST_CASE("Rejecting invalid dimensions preserves the accepted walk", "[first-person][traversal]")
+{
+    const traversal::Room room;
+    WalkingController walk;
+    REQUIRE(room.Start(walk, traversal::LEDGE_APPROACH_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    WalkingDimensions invalid;
+    invalid.Crouched.HeightMetres = invalid.Standing.HeightMetres + 1;
+    CHECK(room.Start(walk, traversal::TUNNEL_SPAWN_EYE_WORLD, invalid) ==
+          WalkingController::StartStatus::InvalidDimensions);
+    CHECK(walk.Advance({}, 0).EyeWorld == traversal::LEDGE_APPROACH_EYE_WORLD);
+    CHECK(walk.PreviewAssistedStep(traversal::MakeContext()) == AssistedStepResult::Ready);
 }

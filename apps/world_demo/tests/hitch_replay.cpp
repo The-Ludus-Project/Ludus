@@ -1,4 +1,5 @@
 // Opt-in native benchmark shared by the source tree and installed SDK.
+#include "hitch_short_worker.h"
 #include "hitch_summary.h"
 #include "internal/world.h"
 
@@ -9,8 +10,6 @@
 #include <ludus/foundation/profiling/trace_system.hpp>
 #include <ludus/foundation/threading/job_profiling.hpp>
 #include <ludus/foundation/threading/jobs.hpp>
-#include <ludus/foundation/threading/thread.hpp>
-#include <ludus/foundation/time/time.hpp>
 
 #include <cstdio>
 #include <string_view>
@@ -33,7 +32,7 @@ constexpr uint64 OTHER_DELAY_NS = 500'000;
 constexpr uint64 CLUSTER_STEADY_NS = 5'000'000;
 constexpr uint64 CLUSTER_BUDGET_NS = 20'000'000;
 constexpr uint64 CLUSTER_SPIKE_NS = 30'000'000;
-constexpr time::Duration CLUSTER_SLEEP = time::Microseconds(500);
+constexpr uint64 SHORT_WORKER_FRAME_NS = 10'000'000;
 constexpr uint64 PRESSURE_MARKS = 16'384;
 constexpr uint64 PRESSURE_FRAME = ANCHOR_FRAME - 2;
 constexpr uint64 CLUSTER_END_FRAME = ANCHOR_FRAME + 2;
@@ -78,7 +77,9 @@ struct Scenario
     bool HasBurst = false;
     bool HasRepeat = false;
     bool HasDistractor = false;
+    bool HasScriptedClock = false;
     bool HasCluster = false;
+    bool HasMissingClusterPrefix = false;
     bool HasShortHistory = false;
     bool HasLoad = false;
     bool HasFrequentPath = false;
@@ -91,6 +92,7 @@ struct Scenario
     bool HasFollowingBurst = false;
     CallerReplay Callers = CallerReplay::None;
     JobReplay Jobs = JobReplay::None;
+    ShortWorkerOrder ShortWorker = ShortWorkerOrder::None;
 };
 
 constexpr Scenario SCENARIOS[] = {
@@ -101,8 +103,9 @@ constexpr Scenario SCENARIOS[] = {
     { .Name = "repeat-control", .HasRepeat = true },
     { .Name = "cooccurring", .HasBurst = true, .HasDistractor = true },
     { .Name = "distractor-only", .HasDistractor = true },
-    { .Name = "isolated", .HasDelay = true },
-    { .Name = "cluster", .HasDelay = true, .HasCluster = true },
+    { .Name = "isolated", .HasScriptedClock = true },
+    { .Name = "cluster", .HasScriptedClock = true, .HasCluster = true },
+    { .Name = "cluster-incomplete", .HasScriptedClock = true, .HasCluster = true, .HasMissingClusterPrefix = true },
     { .Name = "pressure", .HasDelay = true, .HasLoad = true },
     { .Name = "incomplete", .HasDelay = true, .HasShortHistory = true, .HasLoad = true },
     { .Name = "frequent-path", .HasFrequentPath = true },
@@ -122,6 +125,9 @@ constexpr Scenario SCENARIOS[] = {
     { .Name = "worker-no-other", .Jobs = JobReplay::RemoveIndependentDelay },
     { .Name = "worker-wrong-order", .Jobs = JobReplay::BurstAfterWait },
     { .Name = "worker-missing", .Jobs = JobReplay::Missing },
+    { .Name = "worker-short-before", .ShortWorker = ShortWorkerOrder::BeforeWait },
+    { .Name = "worker-short-after", .ShortWorker = ShortWorkerOrder::AfterWait },
+    { .Name = "worker-short-missing", .ShortWorker = ShortWorkerOrder::MissingEndpoint },
 };
 
 struct FrameSample
@@ -130,17 +136,11 @@ struct FrameSample
     usize Queries = 0;
 };
 
-void PaceCluster(uint64 start, uint64 duration) noexcept
+uint64 AdvanceScriptedBoundary(const Scenario& scenario, uint64 frame, uint64 previousBoundary) noexcept
 {
-    const uint64 elapsed = NowTicks() - start;
-    if (elapsed + CLUSTER_SLEEP.Nanoseconds < duration)
-    {
-        SleepFor({ .Nanoseconds = duration - elapsed - CLUSTER_SLEEP.Nanoseconds });
-    }
-    while (NowTicks() - start < duration)
-    {
-        // Keep the final submillisecond portion close to the chosen boundary.
-    }
+    const uint64 lastSpike = scenario.HasCluster == true ? CLUSTER_END_FRAME : ANCHOR_FRAME;
+    const bool isSpike = frame >= ANCHOR_FRAME && frame <= lastSpike;
+    return previousBoundary + (isSpike == true ? CLUSTER_SPIKE_NS : CLUSTER_STEADY_NS);
 }
 
 void SpinUntil(uint64 start, uint64 duration) noexcept
@@ -279,6 +279,7 @@ void RunSecondCaller(bool shouldDelay) noexcept
 
 bool RunFrame(GameWorld& inoutWorld,
               WorkerReplay& inoutWorkers,
+              ShortWorkerReplay& inoutShortWorkers,
               const Scenario& scenario,
               uint64 frame,
               FrameSample& outSample) noexcept
@@ -364,6 +365,11 @@ bool RunFrame(GameWorld& inoutWorld,
     {
         return false;
     }
+    if (scenario.ShortWorker != ShortWorkerOrder::None && frame == ANCHOR_FRAME &&
+        inoutShortWorkers.RunFrameWait() == false)
+    {
+        return false;
+    }
     if (scenario.HasDistractor == true && frame == ANCHOR_FRAME)
     {
         LUDUS_PROFILE_SCOPE(HitchDistractor);
@@ -371,12 +377,37 @@ bool RunFrame(GameWorld& inoutWorld,
     }
     {
         LUDUS_PROFILE_SCOPE(HitchFixedCall);
-        if ((scenario.HasDelay == true &&
-             (frame == ANCHOR_FRAME ||
-              (scenario.HasCluster == true && frame > ANCHOR_FRAME && frame <= CLUSTER_END_FRAME))) ||
+        if ((scenario.HasDelay == true && frame == ANCHOR_FRAME) ||
             (scenario.HasIdleDelay == true && frame == ACTION_FRAME))
         {
             SpinUntil(NowTicks(), INJECTED_DELAY_NS);
+        }
+    }
+    return true;
+}
+
+bool RecordScriptedBoundaries(const Scenario& scenario,
+                              const core::StaticArray<FrameSample, FRAME_COUNT + 1>& samples) noexcept
+{
+    // The World replay ran with instrumentation disarmed. This capture has a
+    // single clock domain: the controlled frame timeline used by the query.
+    if (BeginHitchCapture(
+    {
+        .MaxChunks = CAPTURE_CHUNKS,
+        .FrameBudgetNanoseconds = CLUSTER_BUDGET_NS,
+        .PreTriggerFrames = PRE_TRIGGER_FRAMES,
+        .PostTriggerFrames = FRAME_COUNT,
+    }) == false)
+    {
+        return false;
+    }
+    const uint64 firstFrame = scenario.HasMissingClusterPrefix == true ? ANCHOR_FRAME + 1 : 1;
+    for (uint64 frame = firstFrame; frame <= FRAME_COUNT; ++frame)
+    {
+        if (RecordHitchFrame(frame, samples[frame].BoundaryNanoseconds) == HitchFrameResult::InvalidBoundary)
+        {
+            EndCapture();
+            return false;
         }
     }
     return true;
@@ -401,7 +432,8 @@ int RunReplay(const Scenario& scenario, std::string_view mode, std::string_view 
         return 1;
     }
     WorkerReplay workers;
-    if (workers.Prepare(scenario.Jobs) == false)
+    ShortWorkerReplay shortWorkers;
+    if (workers.Prepare(scenario.Jobs) == false || shortWorkers.Prepare(scenario.ShortWorker) == false)
     {
         return 1;
     }
@@ -426,14 +458,13 @@ int RunReplay(const Scenario& scenario, std::string_view mode, std::string_view 
     {
         return 1;
     }
-    const bool isClusterTrial = scenario.Name == "isolated" || scenario.HasCluster == true;
     const bool shouldSealAtAnchor = scenario.Name == "delay" || scenario.HasLoad == true;
     RegisterThreadForTrace("Hitch world main");
-    if (shouldRecord == true &&
+    if (shouldRecord == true && scenario.HasScriptedClock == false &&
         BeginHitchCapture(
         {
             .MaxChunks = chunks,
-            .FrameBudgetNanoseconds = isClusterTrial == true ? CLUSTER_BUDGET_NS : FRAME_BUDGET_NS,
+            .FrameBudgetNanoseconds = FRAME_BUDGET_NS,
             .PreTriggerFrames = PRE_TRIGGER_FRAMES,
             .PostTriggerFrames = shouldSealAtAnchor == true ? FRAME_COUNT - ANCHOR_FRAME : FRAME_COUNT,
         }) == false)
@@ -443,7 +474,7 @@ int RunReplay(const Scenario& scenario, std::string_view mode, std::string_view 
 
     const uint64 frameCount = scenario.HasRepeat == true ? REPEAT_FRAME_COUNT : FRAME_COUNT;
     core::StaticArray<FrameSample, FRAME_COUNT + 1> samples{};
-    uint64 previousBoundary = NowTicks();
+    uint64 previousBoundary = scenario.HasScriptedClock == true ? 0 : NowTicks();
     for (uint64 frame = 1; frame <= frameCount; ++frame)
     {
         if (scenario.HasLoad == true && ((scenario.HasShortHistory == true && frame == PRESSURE_FRAME) ||
@@ -452,19 +483,19 @@ int RunReplay(const Scenario& scenario, std::string_view mode, std::string_view 
             // The deliberate retention pressure is outside the measured World frame scope.
             RunLoad();
         }
-        if (RunFrame(session.World(), workers, scenario, frame, samples[frame]) == false)
+        if (RunFrame(session.World(), workers, shortWorkers, scenario, frame, samples[frame]) == false)
         {
             EndCapture();
             return 1;
         }
-        if (isClusterTrial == true)
+        if (scenario.ShortWorker != ShortWorkerOrder::None && frame == ANCHOR_FRAME)
         {
-            const bool isClusterSpike =
-                (scenario.Name == "isolated" && frame == ANCHOR_FRAME) ||
-                (scenario.HasCluster == true && frame >= ANCHOR_FRAME && frame <= CLUSTER_END_FRAME);
-            PaceCluster(previousBoundary, isClusterSpike == true ? CLUSTER_SPIKE_NS : CLUSTER_STEADY_NS);
+            // Close the frame at a fixed pacing deadline. The frame owner
+            // does not wait for the independent graph here.
+            SpinUntil(previousBoundary, SHORT_WORKER_FRAME_NS);
         }
-        const uint64 boundary = NowTicks();
+        const uint64 boundary =
+            scenario.HasScriptedClock == true ? AdvanceScriptedBoundary(scenario, frame, previousBoundary) : NowTicks();
         samples[frame].BoundaryNanoseconds = boundary;
         previousBoundary = boundary;
         if (shouldAnalyzeLive == true && frame >= ANCHOR_FRAME - PRE_TRIGGER_FRAMES &&
@@ -472,13 +503,17 @@ int RunReplay(const Scenario& scenario, std::string_view mode, std::string_view 
         {
             liveSummary.Submit(frame, samples[frame].Queries);
         }
-        if (shouldRecord == true && RecordHitchFrame(frame, boundary) == HitchFrameResult::InvalidBoundary)
+        if (shouldRecord == true && scenario.HasScriptedClock == false &&
+            RecordHitchFrame(frame, boundary) == HitchFrameResult::InvalidBoundary)
         {
             EndCapture();
             return 1;
         }
     }
-    if (scenario.Jobs != JobReplay::None && workers.JoinIndependent() == false)
+    if ((scenario.Jobs != JobReplay::None && workers.JoinIndependent() == false) ||
+        shortWorkers.JoinIndependent() == false ||
+        (shouldRecord == true && scenario.HasScriptedClock == true &&
+         RecordScriptedBoundaries(scenario, samples) == false))
     {
         EndCapture();
         return 1;
