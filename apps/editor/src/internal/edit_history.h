@@ -33,7 +33,7 @@ struct EditHistoryState final
     /// Retained entry names, oldest first.
     QStringList Names;
     /// Optional descriptions of accepted changes, indexed like Names.
-    QHash<foundation::int32, QStringList> Details = {};
+    QHash<foundation::int32, QStringList> Details;
     /// Entries currently applied: 0 when every retained entry is undone, Names.size() when none is.
     foundation::int32 Cursor = 0;
     /// True when entries can be chosen to jump to them; text fields keep their own history and cannot.
