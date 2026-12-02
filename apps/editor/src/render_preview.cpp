@@ -1383,6 +1383,28 @@ bool RenderPreview::HasActiveGpuCapture() const noexcept
 {
     return mActiveGpuCaptures != 0;
 }
+void RenderPreview::SetHostingPlay(bool isHosting) noexcept
+{
+    if (mIsHostingPlay != isHosting)
+    {
+        mIsHostingPlay = isHosting;
+        mFramePump.Wake();
+        Q_EMIT RenderAdmissionChanged();
+    }
+}
+void RenderPreview::SetPlayingElsewhere(bool isPlayingElsewhere) noexcept
+{
+    if (mIsPlayingElsewhere != isPlayingElsewhere)
+    {
+        mIsPlayingElsewhere = isPlayingElsewhere;
+        mFramePump.Wake();
+        Q_EMIT RenderAdmissionChanged();
+    }
+}
+bool RenderPreview::IsPausedForPlay() const noexcept
+{
+    return mIsHostingPlay == true || mIsPlayingElsewhere == true;
+}
 bool RenderPreview::HasOpenViewportSubmission() const noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)

@@ -6582,8 +6582,10 @@ void RendererWorkspace::ServicePreview()
     const bool hasVisibleConsumer =
         mPreviewSourceOrNull == nullptr || mPreviewSourceOrNull->ShouldRenderPresentation() == true ||
         mPreviewImage->visibleRegion().isEmpty() == false || mTextureViewerOrNull->visibleRegion().isEmpty() == false;
+    // A capture owns the viewport device, or the author's game plays: finish what was submitted, prepare nothing.
     const bool hasActiveCapture =
-        mPreviewSourceOrNull != nullptr && mPreviewSourceOrNull->HasActiveGpuCapture() == true;
+        mPreviewSourceOrNull != nullptr &&
+        (mPreviewSourceOrNull->HasActiveGpuCapture() == true || mPreviewSourceOrNull->IsPausedForPlay() == true);
     const RenderGraphPreviewWork work = hasActiveCapture == true     ? RenderGraphPreviewWork::FinishPending
                                         : hasVisibleConsumer == true ? RenderGraphPreviewWork::Render
                                                                      : RenderGraphPreviewWork::Prepare;

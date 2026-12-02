@@ -5548,6 +5548,20 @@ Renderer ray scene/scratch/preview byte rejections report the exceeded ceiling,
 required bytes and available bytes in `RenderGraphReport::SceneDiagnostics`.
 Native/RHI and raster cache failures can report only their status.
 
+A graph remembers the scene inputs it refused for a fixed ceiling: a
+`CapacityExceeded` ray pass whose diagnosis is `CpuScene`, `CpuScratch`,
+`DeviceStorageRange` or no byte ceiling. It keeps them per ray launch extent,
+for up to four extents. `RenderGraph::Update` refuses the same content
+(`contentRevision`, or the scene revisions), coverage policy and ray Atmosphere
+at a remembered extent again at once, with the same report, instead of building
+the ray scene and BVH again. Building that scene for a large World takes seconds
+on the caller's thread. The editor offers its World again for every camera
+revision, and a candidate generation waiting for a scene asks for it on every
+tick, so a refused World was rebuilt again and again and stalled the editor for
+the whole session (issue 2735). Other content replaces the remembered inputs.
+Refusals that depend on what else is alive, such as `RhiResources`,
+`GpuPreview` or an allocation failure, are prepared again when offered.
+
 The `[scene-capacity]` regression in `render_graph_ray_tests.cpp` prepares a
 generated 102,400-triangle scene ([importable as a test scene](scene-source-format.md#engine-test-scenes))
 through the three-pass `ComputeBvh`

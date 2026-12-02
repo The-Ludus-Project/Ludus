@@ -40,6 +40,11 @@ public:
     GetAccumulationForTesting(Renderer& inoutRenderer, GpuPreview preview, rhi::BufferHandle& outBuffer) noexcept;
     // Borrow a completed graph pass's raw history for parity checks. The graph and
     // completed frame remain alive; no production readback or installed API is added.
+    // Set the CPU ceiling the ray contexts of graphs initialized next are created with; zero restores
+    // RENDER_GRAPH_RAY_CPU_BYTES. Not thread-safe: a test sets it, initializes its graph, then restores it.
+    static void SetNextGraphRayCpuBytesForTesting(foundation::usize bytes) noexcept;
+    // Updates of the graph that built a ray scene, so a test can tell a rebuild from an immediate refusal.
+    [[nodiscard]] static foundation::uint64 GetGraphRaySceneBuildsForTesting(const RenderGraph& graph) noexcept;
     [[nodiscard]] static rhi::RasterStatus GetGraphAccumulationForTesting(RenderGraph& inoutGraph,
                                                                           foundation::uint32 pass,
                                                                           rhi::BufferHandle& outBuffer) noexcept;

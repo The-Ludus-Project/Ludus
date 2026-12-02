@@ -874,6 +874,10 @@ struct RenderGraphPreview::State final
     bool HasExtraction = false;
     uint64 UpdatedRevision = 0;
     rhi::RasterStatus ExtractionUpdateStatus = rhi::RasterStatus::NotReady;
+    /// The candidate that refused UpdatedRevision while no generation drew. A candidate waiting for a scene keeps
+    /// asking for one (NeedsUpdate); offering it the extraction it refused would only repeat the refusal, after
+    /// rebuilding the scene, on every tick.
+    uint64 RefusingCandidateSerial = 0;
     uint64 MaterialStatusRevision = 0;
     QString MaterialStatus;
     uint64 OpenSubmissionGeneration = 0;
@@ -2107,8 +2111,12 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
     {
         Q_EMIT Changed();
     }
-    if (state.HasExtraction == true && (state.Extraction.Revision != state.UpdatedRevision ||
-                                        report.Candidate == renderer::RenderGraphCandidateState::NeedsUpdate))
+    const bool hasCandidateRefused = state.Extraction.Revision == state.UpdatedRevision &&
+                                     state.RefusingCandidateSerial != 0 &&
+                                     state.RefusingCandidateSerial == state.Candidate.Serial;
+    if (state.HasExtraction == true &&
+        (state.Extraction.Revision != state.UpdatedRevision ||
+         (report.Candidate == renderer::RenderGraphCandidateState::NeedsUpdate && hasCandidateRefused == false)))
     {
         // One editor view feeds every generation camera; the drawing generation sets the count.
         const uint32 cameraCount = report.ActiveGeneration != 0 ? state.Active.Cameras : state.Candidate.Cameras;
@@ -2195,6 +2203,8 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         {
             state.UpdatedRevision = state.Extraction.Revision;
             state.ExtractionUpdateStatus = updated;
+            state.RefusingCandidateSerial =
+                IsAccepted(updated) == false && report.ActiveGeneration == 0 ? state.Candidate.Serial : 0;
             // Update reports the drawing generation's result, or the candidate's while none is active.
             const QString& uniformProblem =
                 report.ActiveGeneration != 0 ? state.ActiveItems.Problem : state.CandidateItems.Problem;

@@ -76,7 +76,9 @@ ENGINE_PIN_MAX_BYTES = 8 * 1024        # one engine_pin control frame
 CHILD_READ_CHUNK = 4 * 1024             # raw bytes per child read
 MAX_PROTOCOL_LINE = 256 * 1024          # inbound control line cap (framing)
 STDERR_CAP = 64 * 1024                  # adapter stderr per operation
-READY_REQUEST_TIMEOUT = 5.0             # seconds to receive the one request
+# Seconds to receive the one request. The editor sends it from its GUI thread, which can stall for seconds while it
+# opens a large World; a closed stdin still ends the wait at once when the editor exits.
+READY_REQUEST_TIMEOUT = 60.0
 TERM_DEADLINE = 2.0                     # seconds before escalating TERM -> KILL
 
 # Keep uncertain leaders waitable. Reaping before descendant absence is proved
@@ -1507,7 +1509,7 @@ def _read_one_request(control_fd: int, deadline: float) -> tuple[dict, bytes]:
                     except (ValueError, UnicodeDecodeError) as exc:
                         raise ProtocolError("malformed request frame") from exc
                     return message, remaining
-        raise ProtocolError("no request received within 5 seconds")
+        raise ProtocolError(f"no request received within {READY_REQUEST_TIMEOUT:g} seconds")
     finally:
         sel.close()
 

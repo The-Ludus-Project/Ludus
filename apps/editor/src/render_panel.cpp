@@ -319,6 +319,7 @@ PlayViewportStartResult RenderPanel::BeginPlayOn(PreviewViewport& inoutViewport,
     mPlayViewportOrNull = &inoutViewport;
     mPlayPreviewOrNull = &inoutPreview;
     mIsPlaying = true;
+    inoutPreview.SetHostingPlay(true);
     PlayViewportStartResult result{ .Address = mPlayOrNull->GetChannelAddress() };
     setStatus(QStringLiteral("Starting the game in this viewport. The World stays as edited until its first "
                              "frame arrives."),
@@ -344,6 +345,7 @@ void RenderPanel::EndPlay() noexcept
     // Edit frames return; every game frame read ends through the play source.
     mPlayViewportOrNull->SetFrameSource(nullptr);
     mPlayPreviewOrNull->SetPresentationVisible(true);
+    mPlayPreviewOrNull->SetHostingPlay(false);
     mPlayViewportOrNull = nullptr;
     mPlayPreviewOrNull = nullptr;
     mPlayOrNull->Stop();
