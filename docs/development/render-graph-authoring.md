@@ -10534,10 +10534,25 @@ the copy, and Save publishes it. Invalid names, a full file, package source
 limits or an unresolved external source conflict preserve the draft and show the
 repair in the status line.
 
+Choose **Configurations > Rename Configuration...** on the canvas, or **Rename
+Configuration...** on a configuration row in the graph tree, to give the selected
+configuration a new name. The dialog starts with the current name; the naming
+rules above apply, and the name must not belong to another configuration of the
+same file. In the same undo step the rename updates the file's `default` when it
+names the configuration, the file's `light_transport` names, and every Subgraph
+node in the loaded package that calls the configuration, including calls from
+its own file. Calls into other configurations keep their targets. When the World
+viewport builds the renamed root configuration, it keeps building it under the
+new name. Undo restores the old name and selects it again, Redo reapplies the
+rename, and Save publishes every changed file. An invalid or used name, or an
+unresolved external source conflict, preserves the draft and shows the repair in
+the status line.
+
 The root graph's RGB and Wave [render modes](#switch-between-rgb-and-wave-rendering)
 follow these edits: deleting a mapped configuration clears them in the same undo
-step, a duplicated configuration is not mapped, and a duplicated graph keeps the
-declaration for its copied configurations.
+step, renaming one keeps it mapped under its new name, a duplicated configuration
+is not mapped, and a duplicated graph keeps the declaration for its copied
+configurations.
 
 Left-drag empty canvas space to box-select nodes. Shift-drag adds to the selection;
 Shift-click adds a node and Ctrl-click toggles one. **Select All** and **Escape**
@@ -11945,6 +11960,8 @@ Configuration edits keep the declaration valid:
 
 - **Delete Configuration** on a mapped configuration clears both modes in the
   same undoable edit, and the status line says so. Undo restores both.
+- **Rename Configuration** on a mapped configuration updates the declaration in
+  the same undoable edit, so the mode keeps its configuration under the new name.
 - **Duplicate Configuration** leaves the modes on the original configurations;
   the copy is not mapped.
 - **Duplicate Graph** keeps the declaration in the copy, where it names the

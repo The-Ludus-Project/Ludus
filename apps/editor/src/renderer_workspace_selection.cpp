@@ -284,6 +284,39 @@ bool RendererWorkspace::DuplicateSelectedConfiguration(const QString& name)
     return true;
 }
 
+bool RendererWorkspace::RenameSelectedConfiguration(const QString& name)
+{
+    if (CanCreateSubgraph() == false || selectedConfiguration().isEmpty() == true)
+    {
+        mStatus->setText(
+            QStringLiteral("Select a configuration and resolve external source conflicts before renaming it."));
+        return false;
+    }
+    const QString file = mSelectedFile;
+    const QString configuration = mSelectedConfiguration;
+    QString error;
+    const RenderGraphDocumentStatus status = mDocument.RenameConfiguration(file, configuration, name, error);
+    if (status != RenderGraphDocumentStatus::Ok)
+    {
+        mStatus->setText(error);
+        return false;
+    }
+    if (name == configuration)
+    {
+        return true;
+    }
+    mSelectedConfiguration = name;
+    mSelectedNode.clear();
+    mSelectedNodes.clear();
+    // The World viewport's configuration menu follows the rename (renderTree).
+    documentEdited(status);
+    mViews->setCurrentWidget(mCanvas);
+    mStatus->setText(QStringLiteral("Renamed %1#%2 to %1#%3, with its default, render modes and Subgraph callers. "
+                                    "Undo restores the old name; Save publishes it.")
+                         .arg(file, configuration, name));
+    return true;
+}
+
 bool RendererWorkspace::DuplicateSelectedGraph(const QString& name)
 {
     QJsonObject graph;
@@ -654,6 +687,24 @@ void RendererWorkspace::promptDuplicateConfiguration()
     if (isAccepted == true)
     {
         static_cast<void>(DuplicateSelectedConfiguration(name));
+    }
+}
+
+void RendererWorkspace::promptRenameConfiguration()
+{
+    bool isAccepted = false;
+    const QString name =
+        QInputDialog::getText(this,
+                              QStringLiteral("Rename Configuration"),
+                              QStringLiteral("Rename %1#%2 to:\nIts default, render modes and Subgraph callers follow.")
+                                  .arg(mSelectedFile, mSelectedConfiguration),
+                              QLineEdit::Normal,
+                              mSelectedConfiguration,
+                              &isAccepted)
+            .trimmed();
+    if (isAccepted == true)
+    {
+        static_cast<void>(RenameSelectedConfiguration(name));
     }
 }
 

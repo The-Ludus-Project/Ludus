@@ -167,6 +167,13 @@ public:
     /// duplicate names, a full file or external source conflicts preserve the draft and report
     /// the repair in the status line. GUI thread only.
     [[nodiscard]] bool DuplicateSelectedConfiguration(const QString& name);
+    /// Rename the selected configuration to name and keep it selected
+    /// (RenderGraphDocument::RenameConfiguration): its file's default and render modes and every
+    /// Subgraph caller follow in the same undo step. When it is the configuration the World
+    /// viewport builds, GetConfiguration follows the new name, and Undo/Redo follow it back.
+    /// Invalid or duplicate names and external source conflicts preserve the draft and report the
+    /// repair in the status line. Save publishes; GUI thread only.
+    [[nodiscard]] bool RenameSelectedConfiguration(const QString& name);
     /// Copy the selected graph file, with every configuration, as a new `<name>.lurender.json`
     /// in this package and open its default configuration. Quick Add then lists it for Subgraph
     /// nodes. One undo step; Save publishes. Name or file conflicts, package limits or external
@@ -694,6 +701,7 @@ private:
     void syncCanvasSelection(const QStringList& nodes);
     void promptCreateConfiguration();
     void promptDuplicateConfiguration();
+    void promptRenameConfiguration();
     void promptDuplicateGraph();
     void promptConfigurationTemplate(const QString& templateIdentity = {});
     /// Ask in a message box over parent whether to apply the repair a failed template attempt

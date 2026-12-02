@@ -3639,7 +3639,12 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
     mIsRendering = true;
     mTree->clear();
     QTreeWidgetItem* currentOrNull = nullptr;
-    const QString selectedConfiguration = mConfiguration->currentText();
+    QString selectedConfiguration = mConfiguration->currentText();
+    QStringList previousConfigurations;
+    for (int32 i = 1; i < mConfiguration->count(); ++i)
+    {
+        previousConfigurations.append(mConfiguration->itemText(i));
+    }
     mConfiguration->clear();
     mConfiguration->addItem(DEFAULT_CONFIGURATION);
     for (const QString& file : mDocument.GetFiles())
@@ -3721,6 +3726,23 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
             mTree->expandItem(item);
         }
         mTree->scrollToItem(currentOrNull);
+    }
+    if (mConfiguration->findText(selectedConfiguration) < 0)
+    {
+        // A renamed root configuration (Rename Configuration, its undo/redo or a Source edit) replaces
+        // exactly one name with one new name; keep building it rather than falling back to the default.
+        QStringList added;
+        for (int32 i = 1; i < mConfiguration->count(); ++i)
+        {
+            if (previousConfigurations.contains(mConfiguration->itemText(i)) == false)
+            {
+                added.append(mConfiguration->itemText(i));
+            }
+        }
+        if (added.size() == 1 && mConfiguration->count() - 1 == previousConfigurations.size())
+        {
+            selectedConfiguration = added.first();
+        }
     }
     const int32 configurationIndex = mConfiguration->findText(selectedConfiguration);
     mConfiguration->setCurrentIndex(configurationIndex >= 0 ? configurationIndex : 0);
@@ -5338,6 +5360,12 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         duplicateConfiguration->setObjectName(QStringLiteral("renderGraphDuplicateConfiguration"));
         duplicateConfiguration->setEnabled(CanCreateSubgraph() == true && selectedConfiguration().isEmpty() == false);
         connect(duplicateConfiguration, &QAction::triggered, this, &RendererWorkspace::promptDuplicateConfiguration);
+        QAction* renameConfiguration = configurations->addAction(QStringLiteral("Rename Configuration..."));
+        renameConfiguration->setObjectName(QStringLiteral("renderGraphRenameConfiguration"));
+        renameConfiguration->setToolTip(QStringLiteral("Rename the displayed configuration. Its file's default, "
+                                                       "render modes and Subgraph callers follow."));
+        renameConfiguration->setEnabled(CanCreateSubgraph() == true && selectedConfiguration().isEmpty() == false);
+        connect(renameConfiguration, &QAction::triggered, this, &RendererWorkspace::promptRenameConfiguration);
         QAction* configurationTemplate = configurations->addAction(QStringLiteral("Apply Configuration Template..."));
         configurationTemplate->setObjectName(QStringLiteral("renderGraphApplyConfigurationTemplate"));
         configurationTemplate->setEnabled(CanCreateSubgraph());
@@ -5359,6 +5387,12 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
                                                          "graph file."));
             duplicateSelected->setEnabled(CanCreateSubgraph() == true && selectedConfiguration().isEmpty() == false);
             connect(duplicateSelected, &QAction::triggered, this, &RendererWorkspace::promptDuplicateConfiguration);
+            QAction* renameSelected = menu.addAction(QStringLiteral("Rename Configuration..."));
+            renameSelected->setObjectName(QStringLiteral("renderGraphRenameSelectedConfiguration"));
+            renameSelected->setToolTip(QStringLiteral("Rename this configuration. Its file's default, render modes "
+                                                      "and Subgraph callers follow."));
+            renameSelected->setEnabled(CanCreateSubgraph() == true && selectedConfiguration().isEmpty() == false);
+            connect(renameSelected, &QAction::triggered, this, &RendererWorkspace::promptRenameConfiguration);
         }
         else
         {
