@@ -385,6 +385,9 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/stochastic_reuse.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/primary_hit_record.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/emitter_chord.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/spectral_sensor.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_field.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_utd_edge.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_payload.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/visibility_buffer.slang")
     qt_add_resources(${target} ludus_resampling_shader_api

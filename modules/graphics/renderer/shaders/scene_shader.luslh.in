@@ -63,7 +63,7 @@
 /// a wavelength of an authored linear RGB colour, and the linear RGB estimate of a spectral radiance at a
 /// uniformly drawn wavelength.
 @declare SampleWavelengthNanometers EvaluateUpliftedSpectrum ConvertSpectralRadiance EvaluateSensorSensitivity
-/// Coherent single-wavelength fields (wave_connection.slang, wave_edge_diffraction.slang). A complex field
+/// Coherent single-wavelength fields (wave_field.slang, wave_utd_edge.slang). A complex field
 /// is a float32x2 (real, imaginary) with exp(-i k r) phases. A WaveConnectionField holds one light
 /// connection's direct and UTD edge-diffracted fields relative to the unobstructed field, so their sum is
 /// squared once.

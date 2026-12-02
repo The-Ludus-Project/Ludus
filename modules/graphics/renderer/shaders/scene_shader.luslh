@@ -339,7 +339,7 @@ extern slang
     float32 EvaluateUpliftedSpectrum(in float32x3 linearRgb, in float32 wavelengthNanometers);
     float32x3 ConvertSpectralRadiance(in float32 spectralRadiance, in float32 wavelengthNanometers);
     float32x3 EvaluateSensorSensitivity(in float32 wavelengthNanometers);
-    /// Coherent single-wavelength fields (wave_connection.slang, wave_edge_diffraction.slang). A complex field
+    /// Coherent single-wavelength fields (wave_field.slang, wave_utd_edge.slang). A complex field
     /// is a float32x2 (real, imaginary) with exp(-i k r) phases. A WaveConnectionField holds one light
     /// connection's direct and UTD edge-diffracted fields relative to the unobstructed field, so their sum is
     /// squared once.

@@ -11973,7 +11973,9 @@ sampling. The mode changes only what each path carries and how contributions com
   power is then resolved to RGB.
 
 Scene shaders reach these helpers through `scene_shader.slang`, which generated
-wrappers include. LUSL programs include `scene_shader.luslh`.
+wrappers include. LUSL programs include `scene_shader.luslh`. They are defined in
+`wave_field.slang`, `wave_utd_edge.slang` and `spectral_sensor.slang`, which the
+Editor's Shader API panel lists.
 
 | Operation | Meaning |
 | --- | --- |
