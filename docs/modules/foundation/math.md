@@ -101,6 +101,16 @@ operation for GPU callers; its output is zeroed/partial on failure.
 The [one-more-vertex graph](../../development/render-graph-authoring.md#sample-one-more-vertex-with-a-geometry-hierarchy)
 uses these axes for seven-point spatial importance evaluation.
 
+### Integer-weighted choices
+
+Use `TryNextWeightedIndex` from `random.hpp` for an ordered table of
+relative `uint32` weights and a caller-owned `RandomStream`. An addressed owner
+can validate the table with `TryGetWeightTotal` and map its own bounded ticket
+with `TrySelectWeightedIndex`. A zero weight gives an entry no tickets.
+Keep the order stable and resolve the returned index to a stable item identity
+before persisting the choice. See the
+[weighted selection contract](../../architecture/randomness.md#weighted-selection-and-authored-gameplay-policies).
+
 ### Random samples independent of job order
 
 For checked examples, address ownership and reproduction requirements, see the

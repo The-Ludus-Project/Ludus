@@ -11,6 +11,7 @@ def render(versions):
     previous = {}
     retired = set()
     schema = "LWDS.tombstone"
+    wire_types = {"uint8": ("uint8", 1), "uint64": ("uint64", 8), "bytes32": ("uint8", 32)}
     for version, definition in enumerate(versions, 1):
         where = f"{schema} version {version}"
         if definition["schema"] != schema or definition["version"] != version:
@@ -33,14 +34,16 @@ def render(versions):
             if identity in previous and previous[identity] != (name, kind):
                 raise ValueError(f"{where}: field ID {identity} changed meaning or wire type")
             if (name in names or not re.fullmatch(r"[A-Z][a-zA-Z0-9]*", name)
-                    or kind not in ("uint8", "uint64")):
+                    or kind not in wire_types):
                 raise ValueError(f"{where}: invalid field {name} or width {kind}")
             names.add(name)
             fields[identity] = (name, kind)
-            lines.extend([f"namespace {name} {{", f"using Value = {kind};",
+            element, width = wire_types[kind]
+            lines.extend([f"namespace {name} {{", f"using Value = {element};",
                           f"inline constexpr uint32 ID = {identity};",
-                          f"inline constexpr usize OFFSET = {offset};", "}"])
-            offset += {"uint8": 1, "uint64": 8}[kind]
+                          f"inline constexpr usize OFFSET = {offset};",
+                          f"inline constexpr usize WIDTH = {width};", "}"])
+            offset += width
         if not (retired | (previous.keys() - fields.keys())) <= reserved:
             raise ValueError(f"{where}: removed IDs must remain reserved")
         lines.extend([f"inline constexpr usize BYTES = {offset};", "}"])

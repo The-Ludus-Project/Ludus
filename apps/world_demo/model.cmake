@@ -9,7 +9,7 @@ function(ludus_add_world_demo_model)
 
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     set(layout "${source}/checkpoints/layout.py")
-    set(history "${source}/checkpoints/v1.json" "${source}/checkpoints/v2.json")
+    set(history "${source}/checkpoints/v1.json" "${source}/checkpoints/v2.json" "${source}/checkpoints/v3.json")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${layout}" ${history})
     execute_process(COMMAND "${Python3_EXECUTABLE}" "${layout}" "${CMAKE_CURRENT_BINARY_DIR}/checkpoint_layout.h" ${history}
         COMMAND_ERROR_IS_FATAL ANY)
