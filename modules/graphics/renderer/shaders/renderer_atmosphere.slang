@@ -228,8 +228,10 @@ float3 ComposeSkyCloudLayer(in float3 directionWorld, in float3 clearRadiance)
     bool hitsGround = zenithCosine < ComputeHorizonCosine(height);
     float boundary = hitsGround ? GetDistanceToGround(height, zenithCosine) : GetDistanceToTop(height, zenithCosine);
     CloudLayerSegment cloud = IntegrateCloudLayer(atmosphereTransmittance,
+                                                  atmosphereSky,
                                                   UnpackCloudLayer(atmosphereView.CloudLayer),
                                                   directionWorld,
+                                                  upWorld,
                                                   sunWorld,
                                                   atmosphereView.SolarIlluminance.xyz,
                                                   height,

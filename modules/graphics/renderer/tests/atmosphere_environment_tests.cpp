@@ -408,6 +408,8 @@ TEST_CASE("Cloud layer packing validates its fields and places the eye in the la
         CHECK(renderer::internal::TryPackCloudLayer(candidate, camera, output) == false);
         CHECK(output.AxisXWorld == previous.AxisXWorld);
         CHECK(output.Medium == previous.Medium);
+        CHECK(output.Validation == previous.Validation);
+        CHECK(output.IncidentSky == previous.IncidentSky);
     };
     renderer::CloudLayerDescription invalid = atmosphere.Clouds;
     invalid.ThicknessMetres = 0;
@@ -430,6 +432,38 @@ TEST_CASE("Cloud layer packing validates its fields and places the eye in the la
     invalid = atmosphere.Clouds;
     invalid.AxisXWorld = {0, 3, 0};
     reject(invalid);
+
+    invalid = atmosphere.Clouds;
+    invalid.Validation.ViewSteps = renderer::CloudLayerValidation::MAXIMUM_VIEW_STEPS + 1;
+    reject(invalid);
+    invalid = atmosphere.Clouds;
+    invalid.Validation.ConstantSkyRadiance.Y = -1;
+    reject(invalid);
+    invalid = atmosphere.Clouds;
+    invalid.Validation.AtmosphereSkyStrength = 2;
+    reject(invalid);
+    invalid = atmosphere.Clouds;
+    invalid.Validation.ShouldUseSmoothDensity = true;
+    invalid.TestField.IsEnabled = true;
+    reject(invalid);
+
+    camera.CameraPosition.Y = 2;
+    renderer::AtmosphereDescription controlled = atmosphere;
+    controlled.Clouds.Validation =
+    {
+        .ViewSteps = 64,
+        .ShouldUseSmoothDensity = true,
+        .ShouldSkipEmptySpace = true,
+        .ShouldUseSingleScatteringOnly = true,
+        .ConstantSkyRadiance = {0.125F, 0.25F, 0.5F},
+        .AtmosphereSkyStrength = 0.75F,
+    };
+    renderer::internal::CloudLayerUniform validationUniform;
+    REQUIRE(renderer::internal::TryPackCloudLayer(controlled, camera, validationUniform) == true);
+    CHECK(validationUniform.Validation == math::Vector4{64, 1, 1, 1});
+    CHECK(validationUniform.IncidentSky == math::Vector4{0.125F, 0.25F, 0.5F, 0.75F});
+    CHECK(uniform.Validation == math::Vector4{});
+    CHECK(uniform.IncidentSky == math::Vector4{});
 
     // A homogeneous layer packs no test field.
     CHECK(uniform.Phase.Y == 0);

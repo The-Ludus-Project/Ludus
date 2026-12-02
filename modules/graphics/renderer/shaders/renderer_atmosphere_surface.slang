@@ -358,8 +358,10 @@ void IntegrateAtmosphereViewSegment(in float3 positionWorld, out float3 outTrans
         return;
     }
     CloudLayerSegment segment = IntegrateCloudLayer(atmosphereTransmittanceTexture,
+                                                    atmosphereSkyTexture,
                                                     cloud,
                                                     rayWorld,
+                                                    upWorld,
                                                     sunWorld,
                                                     deferredView.AtmosphereIlluminance.rgb,
                                                     deferredView.AtmosphereRadialUpWorld.w,

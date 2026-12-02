@@ -62,14 +62,16 @@ struct GraphGpuFixture final
     StaticArray<ViewDescription, TABLE_COUNT> Cameras{};
     StaticArray<uint8, PIXEL_BYTES> Pixels{};
     /// @param storage Device storage maxima; a suite lowers one to exercise a capacity rejection.
-    explicit GraphGpuFixture(const rhi::StorageLimits& storage = {})
+    explicit GraphGpuFixture(const rhi::StorageLimits& storage = {},
+                             const rhi::WindowInfo& window = { .Width = WIDTH, .Height = HEIGHT },
+                             bool shouldEnableGpuTiming = false)
     {
         rhi::DeviceDescription description;
         description.Required.PortableRaster = true;
         description.Storage = storage;
+        description.EnableGpuTiming = shouldEnableGpuTiming;
         rhi::StartupInfo failure;
-        const rhi::DeviceStatus started =
-            rhi::CreateDevice({}, { .Width = WIDTH, .Height = HEIGHT }, description, Device, Surface, &failure);
+        const rhi::DeviceStatus started = rhi::CreateDevice({}, window, description, Device, Surface, &failure);
         if (started != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)
         {
             SKIP("No GPU adapter on this host");

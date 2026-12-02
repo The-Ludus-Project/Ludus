@@ -125,6 +125,27 @@ struct CloudLayerWeather final
     foundation::float64 DisplacementZMetres = 0;
 };
 
+/// Optional controls for measuring the native raster cloud integral. World extraction uses the defaults.
+struct CloudLayerValidation final
+{
+    /// Highest selectable view-march step count. Zero selects the renderer default.
+    static constexpr foundation::uint32 MAXIMUM_VIEW_STEPS = 128;
+    /// Count of equally spaced view-march steps. Zero selects the renderer default.
+    foundation::uint32 ViewSteps = 0;
+    /// Use a smooth, compact, deterministic 3D extinction profile in normalized layer coordinates.
+    /// Requires a flat layer without a two-region or weather field.
+    bool ShouldUseSmoothDensity = false;
+    /// Skip only parts proved empty by the selected field. Retains the full march for other fields.
+    bool ShouldSkipEmptySpace = false;
+    /// Omit the cloud's higher-order solar term while retaining direct Sun scattering.
+    bool ShouldUseSingleScatteringOnly = false;
+    /// Finite nonnegative incident sky radiance in scene-linear RGB nits, constant over the sphere.
+    foundation::math::Vector3 ConstantSkyRadiance{};
+    /// Finite weight in [0, 1] of the camera's clear-sky table as incident light. Zero disables this term.
+    /// Both incident sky terms use unattenuated radiance at the scattering point.
+    foundation::float32 AtmosphereSkyStrength = 0;
+};
+
 /// @brief One bounded, horizontal slab of homogeneous cloud in the Atmosphere's surface frame.
 ///
 /// The slab lies in the plane tangent to the ground at AtmosphereDescription::SurfaceAnchorWorld (flat, unless Weather
@@ -195,6 +216,9 @@ struct CloudLayerDescription final
     /// Optional weather-driven coverage map. Disabled by default; it cannot be combined with TestField.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     CloudLayerWeather Weather{};
+    /// Optional controls and incident light for validation on the raster path.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    CloudLayerValidation Validation{};
 };
 
 /// Procedural auroral curtains anchored to the Earth atmosphere's surface frame.
