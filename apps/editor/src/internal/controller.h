@@ -43,6 +43,9 @@ struct ToolingPaths
     /// installed beside the editor executable; tests name a player of their own. The default member initializer
     /// keeps the existing three-path initializers complete.
     QString BuiltInPlayerPath{};
+    /// Absolute path of the editor executable whose `--prepare-world` writes the World snapshot Play starts.
+    /// Empty selects this editor; a test that is not itself the editor names the editor it built.
+    QString EditorExecutablePath{};
 };
 
 struct ProjectCreationOptions

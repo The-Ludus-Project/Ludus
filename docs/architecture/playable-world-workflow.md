@@ -472,6 +472,74 @@ batch **Verify Play in the World viewport** check runs it with the other
 out/build/macos-clang-development/apps/editor/ludus_editor_tests '[first-play-fixture]'
 ```
 
+## Measure Play start-up
+
+The hidden macOS editor case `[.play-start-timing]` measures the time from
+**Play** to the first frame the author controls. It goes through the real Play
+path:
+
+- the editor's waits and spawn check
+- the `editor_tool.py` Play job
+- the editor's `--prepare-world`
+- the first-person player
+
+It plays the Starting World several times in one editor session. The first Play
+is **cold** for that session: it opens the World, starts its viewport and starts
+a new player. The later Plays are **warm**. The case leaves the macOS shared
+Metal shader cache and the file cache as they are, so the first Play after a
+build or a restart takes longer than a cold Play in a session.
+
+For each Play it records:
+
+- the time to the controllable frame
+- when each Play notice stage began
+- the longest time the editor's event loop went without running, which the
+  author sees as a frozen editor
+
+Run it on a copy of a project, because it writes the copy's `ludus.start.json`:
+
+```sh
+cd out/build/macos-clang-development
+QT_QPA_PLATFORM=cocoa LUDUS_LUSLC=$PWD/tools/luslc/luslc \
+LUDUS_PLAY_TIMING_PROJECT=/path/to/project-copy \
+LUDUS_PLAY_TIMING_WORLD=assets/sponza.world.json \
+LUDUS_PLAY_TIMING_SPAWN=<First Person Player key> \
+./apps/editor/ludus_editor_tests '[.play-start-timing]'
+```
+
+`LUDUS_PLAY_TIMING_MODE=window` plays in a separate window instead of the
+viewport. `LUDUS_PLAY_TIMING_RUNS` sets the number of Plays (default 3).
+`LUDUS_PLAY_TIMING_OUTPUT` writes the records as JSON.
+
+These measurements come from a macOS Development build on an Apple M5 Mac with
+16 GB of memory and macOS 26.6, on 2 December 2026. The Worlds were the
+first-Play fixture and the Sample project's Sponza with its spawn moved clear of
+the colliders.
+
+| World | Play | Cold Play | Warm Play | Longest editor stall |
+| --- | --- | --- | --- | --- |
+| First-Play fixture | In the viewport | 0.44–0.91 s (6.0 s for the first Play after the build) | 0.31–0.36 s | 134 ms |
+| First-Play fixture | Separate window | 1.17 s | 1.30–1.38 s | — |
+| Sponza | In the viewport | 12.5 s: viewport 1.8 s, snapshot 8.8 s, player and first frame 1.8 s | Not reached | 9.7 s |
+| Sponza | Separate window | 41.2 s | 6.2 s | — |
+
+The fixture's cold and warm Plays differ mainly in the World viewport start and
+the first preparation. Opening the window accounts for most of the separate-window
+time.
+
+Sponza does not start reliably yet. While the editor opens and assembles the
+imported World, its event loop stalls for seconds. In one cold Sponza Play the
+longest stall was 9.7 s. Replies that the Play job and the player wait for on
+that loop then arrive after their 5 s limits:
+
+- the Play job reported that its adapter did not report ready within 5 seconds
+- the hosted-window endpoint did not welcome the player in time
+
+After a separate-window Play, the Sponza viewport also stayed paused once.
+Only one of seven cold Sponza Plays in the viewport reached the game. These
+stalls are tracked as their own work; the table records the runs that reached a
+controllable frame.
+
 ## Delivery and acceptance
 
 | Slice | Independent result and evidence |

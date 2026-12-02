@@ -1543,6 +1543,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/content_browser_tests.cpp
         tests/project_setup_dialog_tests.cpp
         tests/first_play_fixture_tests.cpp
+        tests/play_start_timing_tests.cpp
         tests/play_setup_tests.cpp
         tests/play_spawn_footing_tests.cpp
         tests/browser_folder_tests.cpp
@@ -1831,7 +1832,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             add_dependencies(ludus_editor_tests ludus_first_person_player ludus_first_person_fixture)
             target_compile_definitions(ludus_editor_tests PRIVATE
                 LUDUS_FIRST_PERSON_PLAYER="$<TARGET_FILE:ludus_first_person_player>"
-                LUDUS_FIRST_PERSON_FIXTURE="${player_fixture}")
+                LUDUS_FIRST_PERSON_FIXTURE="${player_fixture}"
+                # The hidden Play start timing case runs the editor's --prepare-world like the Play job; it skips
+                # when the editor is not built.
+                LUDUS_EDITOR_EXECUTABLE="$<TARGET_FILE:ludus_editor>")
         endif()
         if(TARGET ludus_rhi_hosted_producer)
             # A real hosted game: the RHI test producer renders a known colour into its hosted window.
