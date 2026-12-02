@@ -22,6 +22,7 @@ import time
 from editor_tool import OwnedProcess, ProtocolError, _make_context, build_plan
 from ludus_tools.descriptor import parse_descriptor_bytes
 from ludus_tools.errors import ToolingError
+from ludus_tools.project_configuration import launch_arguments
 from play_build import project_identity, source_inputs
 from play_assets import publish_frame_clear
 from play_documents import DocumentError, TuningDocument, decode, read_bounded, read_play_descriptor, digest
@@ -229,6 +230,11 @@ class PlaySupervisor:
                     "--generation", "--authored-document", "--await-load", "--identity"}
         if any(arg.split("=", 1)[0] in reserved for arg in descriptor.run_args):
             raise ProtocolError("Play run arguments override a reserved host control/identity option")
+        try:
+            launch_arguments(project.parent, descriptor.run_args)
+        except ValueError as error:
+            self.result(request, "InvalidProject", str(error))
+            return
         self.epoch = hex_id(message["epoch"])
         if int(self.epoch, 16) == 0:
             raise ProtocolError("project epoch must be nonzero")
@@ -445,14 +451,15 @@ class PlaySupervisor:
         if candidate["kind"] == "start":
             try:
                 self.spawn(candidate)
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 self.leases.pop(candidate["path"].name).close()
                 if self.store_lease is not None:
                     self.store_lease.close()
                     self.store_lease = None
                 self.candidate = None
                 self.state = "Stopped"
-                self.result(candidate["request"], "SpawnFailed", str(exc))
+                status = "InvalidProject" if isinstance(exc, ValueError) else "SpawnFailed"
+                self.result(candidate["request"], status, str(exc))
         else:
             # A debugger may have stopped A while the separate Query ran.
             # Do not leave a reload queued to unload it on a later Continue.
@@ -477,7 +484,7 @@ class PlaySupervisor:
                     str(candidate["path"] / manifest["module_file"]), "--control-fd", str(child.fileno()),
                     "--project-id", manifest["project_id"], "--game-id", manifest["game_id"],
                     "--project-epoch", self.epoch, "--generation", candidate["generation"], "--await-load",
-                    *self.plan.descriptor.run_args]
+                    *launch_arguments(self.project.parent, self.plan.descriptor.run_args)]
             if manifest["authored_file"] is not None:
                 argv.extend(["--authored-document", str(candidate["path"] / manifest["authored_file"])])
             leases = (candidate["lease"].fileno(), self.store_lease.fileno())

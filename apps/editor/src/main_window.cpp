@@ -141,6 +141,12 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
     ApplyWorkspaceStyle(this);
     mProfilingDock->setObjectName(QStringLiteral("profilingDock"));
     BuildUi();
+    connect(Configuration_, &ConfigurationWorkspace::OpenManifestRequested, this, [this](const QString& path) {
+        if (mCodeArea->OpenFile(path, false) == true)
+        {
+            static_cast<void>(mDocuments->OpenDocument(mCodeArea));
+        }
+    });
     setupProfiling();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     setupRayPaths();
@@ -1136,7 +1142,8 @@ void MainWindow::OpenProjectPath(const QString& path)
         return;
     }
     Audio_->StopPreview();
-    if (ConfirmProjectChange(QStringLiteral("opening another project")) == false)
+    if (ConfirmProjectChange(QStringLiteral("opening another project")) == false ||
+        Configuration_->ConfirmProjectSwitch(path) == false)
     {
         return;
     }
@@ -1259,7 +1266,8 @@ void MainWindow::reloadProject(bool hasConfirmedProjectDiscard)
     }
     CommitProjectFields();
     if (Audio_->ConfirmDiscard() == false || Scripts_->ConfirmDiscard() == false || World_->ConfirmDiscard() == false ||
-        Renderer_->ConfirmDiscard() == false || mCodeArea->ConfirmDiscardAll() == false)
+        Renderer_->ConfirmDiscard() == false || mCodeArea->ConfirmDiscardAll() == false ||
+        Configuration_->ConfirmProjectSwitch(Controller_->State().DescriptorPath) == false)
     {
         return;
     }
@@ -1298,6 +1306,10 @@ void MainWindow::OnStateChanged()
     if (RenderedProjectEpoch_ != Controller_->State().ProjectEpoch)
     {
         mDocuments->ClearClosedDocumentHistory();
+#if !defined(Q_OS_WASM)
+        const ToolingPaths& tooling = Controller_->Tooling();
+        Configuration_->SetProject(Controller_->State().DescriptorPath, tooling.PythonPath, tooling.ToolingRoot);
+#endif
     }
     mProfilingPanel->SetProjectRoot(QFileInfo(Controller_->State().DescriptorPath).absolutePath());
     RenderFields();
@@ -1313,7 +1325,7 @@ void MainWindow::OnStateChanged()
         // Capture the project's dock sizes and documents before Welcome replaces them.
         SetProjectWorkspace({}, false);
     }
-    // Project documents need a loaded project; Configuration is an independent offline document.
+    // Configuration also supports offline previews when no project is open.
     for (QWidget* document : mDocuments->GetDocuments())
     {
         mDocuments->SetDocumentAvailable(document,
@@ -2386,7 +2398,7 @@ void MainWindow::OnNewProject()
     if (Controller_->Caps().CanProjectCreate == false || Content_->Importing() ||
         (Audio_->ConfirmDiscard() == false || Scripts_->ConfirmDiscard() == false ||
          World_->ConfirmDiscard() == false || Renderer_->ConfirmDiscard() == false) ||
-        mCodeArea->ConfirmDiscardAll() == false ||
+        mCodeArea->ConfirmDiscardAll() == false || Configuration_->ConfirmProjectSwitch({}) == false ||
         ConfirmProjectChange(QStringLiteral("creating another project")) == false)
     {
         return;
@@ -2413,7 +2425,8 @@ void MainWindow::OnCloseProject()
     if (Controller_->Caps().CanCloseProject == false || Content_->Importing() || AudioLaunchPending_ || AudioClosing_ ||
         (Audio_->ConfirmDiscard() == false || Scripts_->ConfirmDiscard() == false ||
          World_->ConfirmDiscard() == false || Renderer_->ConfirmDiscard() == false) ||
-        mCodeArea->ConfirmDiscardAll() == false || ConfirmProjectChange(QStringLiteral("closing the project")) == false)
+        mCodeArea->ConfirmDiscardAll() == false || Configuration_->ConfirmProjectSwitch({}) == false ||
+        ConfirmProjectChange(QStringLiteral("closing the project")) == false)
     {
         return;
     }

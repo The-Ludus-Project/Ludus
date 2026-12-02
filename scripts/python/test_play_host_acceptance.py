@@ -76,6 +76,36 @@ class Client:
         self.selector.close()
 
 
+def fixture_publisher(project):
+    """Stage symbol-bearing native fixture artifacts using the real module probe."""
+    def verify(staging, module, host, fd):
+        probe = ModuleProbe(staging / host, staging / module, cwd=project, env=dict(os.environ), lease_fd=fd)
+        try:
+            while True:
+                metadata = probe.poll()
+                if metadata is not None:
+                    break
+                time.sleep(0.005)
+        finally:
+            if not probe.cancel():
+                raise RuntimeError("fixture module probe could not be reaped")
+        return {**metadata, "module_build_id":native_identity(staging / module, staging / (module + ".dwarf") if sys.platform == "darwin" else None)["build_id"],
+                "host_build_id":native_identity(staging / host, staging / (host + ".dwarf") if sys.platform == "darwin" else None)["build_id"], "embedded_symbols":sys.platform != "darwin"}
+    symbols = {}
+    def publish_native(**kwargs):
+        if sys.platform == "darwin":
+            for role in ("module", "host"):
+                artifact = kwargs[role + "_artifact"]
+                if artifact not in symbols:
+                    output = project / (artifact.name + ".dwarf")
+                    subprocess.run([str(Path(os.environ["LUDUS_DSYMUTIL"])), "--flat", "--out", str(output), str(artifact)], check=True)
+                    symbols[artifact] = output
+            kwargs["symbol_artifact"] = symbols[kwargs["module_artifact"]]
+            kwargs["host_symbol_artifact"] = symbols[kwargs["host_artifact"]]
+        return publish_generation(validate_payloads=verify, **kwargs)
+    return publish_native
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
@@ -113,34 +143,10 @@ def main():
         sidecar = read_play_descriptor(project)
         inputs = source_inputs(project, project, sidecar, project / "out/build/linux-clang-development")
         generations = project / ".ludus/generations/linux-clang-development"
-        def verify(staging, module, host, fd):
-            probe = ModuleProbe(staging / host, staging / module, cwd=project, env=dict(os.environ), lease_fd=fd)
-            try:
-                while True:
-                    metadata = probe.poll()
-                    if metadata is not None:
-                        break
-                    time.sleep(0.005)
-            finally:
-                assert probe.cancel()
-            return {**metadata, "module_build_id":native_identity(staging / module, staging / (module + ".dwarf") if sys.platform == "darwin" else None)["build_id"],
-                    "host_build_id":native_identity(staging / host, staging / (host + ".dwarf") if sys.platform == "darwin" else None)["build_id"], "embedded_symbols":sys.platform != "darwin"}
-        symbols = {}
-        def publish_native(**kwargs):
-            if sys.platform == "darwin":
-                for role in ("module", "host"):
-                    artifact = kwargs[role + "_artifact"]
-                    if artifact not in symbols:
-                        output = project / (artifact.name + ".dwarf")
-                        subprocess.run([str(Path(os.environ["LUDUS_DSYMUTIL"])), "--flat", "--out", str(output), str(artifact)], check=True)
-                        symbols[artifact] = output
-                kwargs["symbol_artifact"] = symbols[kwargs["module_artifact"]]
-                kwargs["host_symbol_artifact"] = symbols[kwargs["host_artifact"]]
-            return publish_generation(**kwargs)
+        publish_native = fixture_publisher(project)
         published = [publish_native(
             generations_root=generations, module_artifact=module, host_artifact=args.host,
             symbol_artifact=None, declared_source_inputs=inputs, authored_payload=encode_authored(tuning),
-            validate_payloads=verify,
             manifest_fields=dict(project_id=project_identity(descriptor), game_id="0000000000000001",
                                  host_target="host", module_target="game", build_request_revision="acceptance"))
                      for module in (args.a, args.b, args.crash, args.hang)]

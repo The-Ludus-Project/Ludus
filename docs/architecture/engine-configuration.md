@@ -19,23 +19,41 @@ scripting interpreter, general reflection framework, or hot-loop string lookup.
 
 Project build settings answer **how this game builds and launches**. Engine
 configuration answers **which typed runtime settings a supported host uses**.
-The Configuration tab is an offline preview with explicit file loading.
+The Configuration tab shows saved startup layers and your preference draft for
+the next GameHost launch.
 
-### Use the Configuration workspace
+### Configure a project launch
 
-1. Open **Configuration** in the editor.
-2. Inspect shared defaults, types, help, effective values, source and apply policy.
-3. Load a cooked project bundle or preference file explicitly.
-4. Edit a preference or reset it to its inherited value.
-5. Save a sparse preferences file. Only explicit preference overrides are saved.
+1. Open a native GameHost project. In **Project Settings**, choose **Open
+   Configuration**, then **Create Startup Manifest** or **Open Startup Manifest**.
+2. Save the manifest as `config/startup.toml` beside the project descriptor. Use
+   the [named startup selection](#cook-a-named-startup-selection) format and save
+   each TOML file it references. For a short headless test, set `host.headless`
+   to `true` and give `host.max_frames` a finite project value.
+3. Return to **Configuration**. Enter the manifest's **Profile** and any
+   compatible **Device** or **Quality**, then choose **Cook Startup**. Inspect
+   **Requested** and **Source** to see the selected value and its winning layer.
+4. To shorten one test run, select `host.max_frames`, enter the limit, and choose
+   **Apply preference**. Choose **Save Project Preferences** before launching.
+   **Apply preference** updates the preview. **Save Project Preferences** makes
+   that draft available to the next process.
+5. Use **Play** for a project with a GameHost Play descriptor, or **Build and
+   launch** for a GameHost target. The launcher supplies the saved startup and
+   preference paths. Existing Launch values such as `--max-frames` still take
+   precedence, so remove any such override when checking the previewed limit.
+6. Reopen **Configuration**, select the same setting, choose **Reset to
+   inherited value**, and save again. The sparse file drops that key while
+   keeping other overrides. The next launch inherits the value shown in
+   **Source**.
 
-Saving detects changes to a previously loaded preference file. On conflict,
-preserve the draft and reconcile the external edit before retrying. This check is
-best-effort revision detection, not a general interprocess file lock.
+### Preview a standalone file
 
-These edits affect a future launch. They do not mutate a running GameHost. Closing
-a project preserves this independent preview; quitting prompts for its unsaved
-preferences.
+With no managed startup configuration, select the schema in **Configuration**
+and load a cooked Project or Preference file explicitly. The preview shows
+defaults, values, sources and apply policy. **Save sparse preferences…** writes
+only explicit overrides to a file you select. Use its path explicitly when
+starting a standalone GameHost. A standalone preview remains available without
+a project.
 
 ### Cook a small host layer
 
@@ -424,26 +442,46 @@ their higher ranks. `--schema-id` applies to every rank of a manifest, so each
 cooked layer names the selected schema. Pass one of `--startup-config` and `--config`. Keep player
 preferences in the separate `--preferences` file.
 
-The Editor's Configuration tab is a standalone offline workspace. Its schema
-selector chooses the engine schema to preview, GameHost by default. Switching
-asks before discarding unsaved preferences. Loading a file that names another
-catalog schema switches to that schema. A clean preview switches
-automatically. A project bundle asks before discarding unsaved preferences, and
-cancelling keeps the draft and names the file's schema. The workspace loads
-explicit cooked Project/Preference files, displays shared defaults/types/help/
-requested values/source/apply policy, edits preferences, resets to inheritance,
-and saves a sparse layer with `QSaveFile` and no direct-write fallback. Edits do
-not mutate a running host. Save detects external changes to the previously loaded
-preference file; this is best-effort revision detection, not an interprocess lock.
-Closing prompts for unsaved preferences. Opening a game project performs no
-configuration reads, writes, downloads, configure, or build.
+### Project files and publication
 
-The Project settings Arguments field can supply the explicit GameHost flags for
-Play/Run. A future per-project configuration manifest/launcher UI should integrate
-with the project store and share read-only opening checks. A live remote console,
-undo history, watchers, device probing, locks/signatures, profile selection UI,
-replay/network identity export, secret management, and broad subsystem migration
-are separate additions with their own ownership/transport requirements.
+A project opts into native GameHost configuration with `config/startup.toml`
+relative to its descriptor directory. Project settings and the launch working
+directory can point elsewhere. Explicit **Cook Startup** publishes
+`.ludus/startup.config.json`. Its optional `selection` object records the chosen
+names and SHA-256 hashes of the manifest and selected source bytes. GameHost
+consumes the layer data and the Editor uses the shared GameHost startup decoder
+to build its preview. The project launcher checks those hashes before using the
+bundle. Unselected source contents do not affect its freshness.
+
+Opening a project reads these configuration files and reports missing or stale
+inputs in Project Settings and Configuration. Opening performs no cook, save,
+download, configure or build. **Reload Saved Inputs** repeats the read and
+replaces the preference draft after confirmation. **Cook Startup** validates via
+the native tool and atomically replaces the previous bundle, preserving the
+preference draft. Revisit the Configuration tab to recook after changing any
+selected source. A stale or missing selection prevents project launch.
+
+**Save Project Preferences** writes `.ludus/preferences.config.json`. It stores
+only explicit assignments, including an explicit value equal to the inherited
+value. The save takes a short cooperative lock and checks the observed file
+bytes before publishing with atomic replacement. A failed or conflicting save
+preserves both the file and the draft. After a transient error, repair the
+reported destination and retry Save. If the file changed externally, restore the
+previous version or reload the saved values and reapply the intended edits.
+
+Play, Build and launch, and the native command-line project launcher supply the
+selected file paths automatically. The built-in first-person World player has
+its own startup contract. A standalone GameHost can reproduce the project
+startup by passing the same cooked file with `--startup-config` and the saved
+preference file with `--preferences`. Managed projects should remove explicit
+`--config`, `--startup-config` and `--preferences` from project Arguments.
+Running games continue with their startup settings.
+
+The offline schema selector remains available for standalone files, including
+audio preferences and browser previews. Switching schemas asks before discarding
+unsaved preferences. A live remote console, undo history, watchers, device
+probing, signatures, replay/network identity export, secret management and
+broader subsystem migration have separate ownership and transport requirements.
 
 ## Initial architecture completion and improvement sequence
 
@@ -454,8 +492,7 @@ the remaining integration of this architecture before starting the broader
 The queue does not change the contracts above or require a research-led redesign
 before the initial implementation has a validated comparison baseline.
 
-The following gates track the remaining initial integration. They are planned
-work, not claims that these features are implemented or that new checks pass.
+The following gates track initial integration and its required evidence.
 
 | Gate | Remaining implementation | Completion evidence |
 | --- | --- | --- |
@@ -466,8 +503,7 @@ work, not claims that these features are implemented or that new checks pass.
 | C5: validated initial baseline | Validate C1-C4 with the pinned native/web toolchains and installed SDK consumer. Record the initial implementation revision, supported schemas/targets, representative workloads and reproduction commands before research trials begin. | Relevant unit and integration tests, warning-clean builds, ASan/UBSan, format/tidy, browser smoke, SDK consumer and documentation checks pass. Record cold initialization/prepare/commit costs, allocation/storage bounds, apply latency and author-to-launch workflow evidence without inventing performance budgets. |
 
 C1-C3 can proceed while module owners define C4. C5 completes after all preceding
-gates have evidence. C2 selects explicitly named device configurations; automatic
-device probing and a richer profile selection UI retain their separate scope.
+gates have evidence. Named device selections use authored profiles. Automatic device probing has its own scope.
 C4 establishes the first integrated owner (audio mix volumes); renderer adapters,
 broad subsystem migration, remote console transport and the other additions
 listed above remain separate work.

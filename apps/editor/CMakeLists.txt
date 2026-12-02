@@ -973,6 +973,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/render_graph_defaults.h
     src/render_graph_defaults.cpp
     src/configuration_workspace.cpp
+    src/configuration_workspace_project.cpp
+    src/project_configuration.cpp
     src/audio_workspace.cpp
     ${editor_audio_source}
     src/document_commands.cpp
@@ -1066,6 +1068,10 @@ target_link_libraries(ludus_editor_application
         Ludus::ContentIdentity)
 if(NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_application PRIVATE Qt6::Concurrent)
+    target_compile_definitions(ludus_editor_application PRIVATE
+        "LUDUS_CONFIGURATION_VALIDATOR=\"$<TARGET_FILE:ludus_config>\""
+        "LUDUS_CONFIGURATION_VALIDATOR_NAME=\"$<TARGET_FILE_NAME:ludus_config>\"")
+    add_dependencies(ludus_editor_application ludus_config)
 endif()
 if(TARGET Qt6::Positioning AND NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_application PUBLIC Qt6::Positioning)
@@ -1574,6 +1580,16 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_EDITOR_TEST_SPIRV_VALIDATOR=\"${LUDUS_SPIRV_VALIDATOR}\"")
     target_compile_definitions(ludus_editor_tests PRIVATE
         "LUDUS_EDITOR_SDK_MANIFEST=\"${PROJECT_BINARY_DIR}/cmake/LudusSdkManifest.json\"")
+    # TOML authoring is an optional Python 3.11+ native tools workflow.
+    if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND Python3_VERSION VERSION_GREATER_EQUAL "3.11")
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_CONFIGURATION_TEST_HOST=\"$<TARGET_FILE:ludus_game_host_app>\""
+            "LUDUS_CONFIGURATION_TEST_MODULE=\"$<TARGET_FILE:ludus_game_fixture_A>\"")
+        if(APPLE)
+            target_compile_definitions(ludus_editor_tests PRIVATE "LUDUS_CONFIGURATION_TEST_DSYMUTIL=\"${LUDUS_DSYMUTIL}\"")
+        endif()
+        add_dependencies(ludus_editor_tests ludus_game_host_app ludus_game_fixture_A)
+    endif()
     # Substitute SDKs in the render-graph build tests copy the installed shader-helper layout from here.
     set(editor_test_render_graph_helper "${CMAKE_CURRENT_BINARY_DIR}/render-graph-helper/ludus_editor_tests")
     _ludus_stage_render_graph_helpers("${editor_test_render_graph_helper}")

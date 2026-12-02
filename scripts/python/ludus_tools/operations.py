@@ -31,6 +31,7 @@ from .errors import (
     ToolingError,
 )
 from .lockfile import LocalSettings, parse_lock_file, parse_local_settings_file, validate_descriptor_lock_agreement
+from .project_configuration import launch_arguments
 from .resolve import Resolution, assert_stamp_unchanged, needs_reconfigure, resolve_sdk, write_stamp
 from .sdkstore import SdkStore
 
@@ -380,7 +381,11 @@ def op_run(resolved: ResolvedProject) -> int:
         raise ToolingError(GENERATION_FAILED, f"resolved artifact is not executable: {artifact}")
 
     run_cwd = (resolved.paths.project_dir / resolved.descriptor.run_cwd).resolve()
-    argv = [str(artifact), *resolved.descriptor.run_args]
+    try:
+        arguments = launch_arguments(resolved.paths.project_dir, resolved.descriptor.run_args)
+    except ValueError as error:
+        raise ToolingError(INVALID_PROJECT, str(error)) from error
+    argv = [str(artifact), *arguments]
     env = _sdk_env(resolved.resolution)
     return _run(argv, cwd=run_cwd, env=env)
 

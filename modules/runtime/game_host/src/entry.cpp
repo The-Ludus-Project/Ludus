@@ -236,70 +236,43 @@ struct AuthoredBytes final
     {
         return false;
     }
-    constexpr uint64 STARTUP_VERSION = 1;
-    constexpr usize STARTUP_JSON_DEPTH = 6;
-    constexpr usize FIRST_STARTUP_LAYER = static_cast<usize>(foundation_config::Layer::Engine);
-    constexpr usize LAST_STARTUP_LAYER = static_cast<usize>(foundation_config::Layer::Quality);
-    parsing::JsonLimits limits;
-    limits.MaxInputBytes = foundation_config::MAX_BUNDLE_BYTES;
-    limits.MaxDepth = STARTUP_JSON_DEPTH;
-    parsing::JsonDocument document(domain);
-    parsing::ParseError parseError;
-    const parsing::ParseStatus parsed =
-        document.Read({reinterpret_cast<const char*>(bytes.Data), bytes.Size}, parseError, limits);
-    if (parsed != parsing::ParseStatus::Ok)
+    foundation_config::StartupDiagnostic diagnostic;
+    const foundation_config::Status status =
+        foundation_config::LoadStartupJson(inoutSettings,
+                                           {reinterpret_cast<const char*>(bytes.Data), bytes.Size},
+                                           ludus::runtime::configuration::HOST_SCHEMA,
+                                           domain,
+                                           diagnostic);
+    if (status == foundation_config::Status::Ok)
     {
-        LUDUS_LOG_ERROR(kConfigurationLog,
-                        "Cannot parse startup configuration '{}' at byte {}; recook the manifest",
-                        path,
-                        parseError.Offset);
-        return false;
+        return true;
     }
-    const parsing::JsonValue root = document.Root();
-    const parsing::JsonValue layers = root.Get("layers");
-    uint64 version = 0;
-    if (root.Fields({"version", "layers"}) == false || root.Get("version").Integer(version) == false ||
-        version != STARTUP_VERSION || layers.Object() == false)
+    if (diagnostic.HasLayer == true)
     {
-        LUDUS_LOG_ERROR(kConfigurationLog,
-                        "Invalid startup configuration '{}'; recook the manifest with the matching SDK",
-                        path);
-        return false;
+        return CommitConfigurationLayer(inoutSettings, status, path, diagnostic.FailedLayer, diagnostic.Detail);
     }
-
-    usize layerCount = 0;
-    for (usize index = FIRST_STARTUP_LAYER; index <= LAST_STARTUP_LAYER; ++index)
-    {
-        const foundation_config::Layer layer = static_cast<foundation_config::Layer>(index);
-        const parsing::JsonValue value = layers.Get(foundation_config::LayerName(layer));
-        if (value.Valid() == false)
-        {
-            continue;
-        }
-        ++layerCount;
-        foundation_config::Diagnostic diagnostic;
-        const foundation_config::Status status =
-            foundation_config::PrepareJsonLayer(inoutSettings,
-                                                value,
-                                                layer,
-                                                ludus::runtime::configuration::HOST_SCHEMA,
-                                                inoutSettings.Revision(),
-                                                domain,
-                                                diagnostic);
-        if (CommitConfigurationLayer(inoutSettings, status, path, layer, diagnostic) == false)
-        {
-            return false;
-        }
-    }
-    if (layerCount != layers.MemberCount())
+    if (status == foundation_config::Status::InvalidSource)
     {
         LUDUS_LOG_ERROR(
             kConfigurationLog,
             "Unsupported rank in startup configuration '{}'; recook the manifest and supply preferences separately",
             path);
-        return false;
     }
-    return true;
+    else if (diagnostic.Detail.ByteOffset != foundation_config::UNKNOWN_BYTE_OFFSET)
+    {
+        LUDUS_LOG_ERROR(kConfigurationLog,
+                        "Cannot parse startup configuration '{}' at byte {}; recook the manifest",
+                        path,
+                        diagnostic.Detail.ByteOffset);
+    }
+    else
+    {
+        LUDUS_LOG_ERROR(kConfigurationLog,
+                        "Invalid startup configuration '{}' ({}); recook the manifest with the matching SDK",
+                        path,
+                        foundation_config::StatusName(status));
+    }
+    return false;
 }
 
 [[nodiscard]] bool ParseU64(std::string_view text, uint64& out) noexcept

@@ -9,12 +9,14 @@
 
 #include <QAbstractItemView>
 #include <QComboBox>
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLockFile>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSaveFile>
@@ -59,17 +61,6 @@ QString Display(const Value& value)
     }
     return result;
 }
-bool Read(const QString& path, QByteArray& output)
-{
-    QFile file(path);
-    if (QFileInfo(path).isSymLink() || file.open(QIODevice::ReadOnly) == false ||
-        file.size() > static_cast<qint64>(MAX_BUNDLE_BYTES))
-    {
-        return false;
-    }
-    output = file.read(static_cast<qint64>(MAX_BUNDLE_BYTES) + 1);
-    return file.error() == QFileDevice::NoError && output.size() <= static_cast<qsizetype>(MAX_BUNDLE_BYTES);
-}
 // The catalog schema a bundle names, or null when it is malformed or names none.
 const runtime::configuration::SchemaEntry* FindBundleSchemaOrNull(const QByteArray& bytes)
 {
@@ -89,12 +80,15 @@ ConfigurationWorkspace::ConfigurationWorkspace(QWidget* parent) : QWidget(parent
 {
     setObjectName(QStringLiteral("configurationWorkspace"));
     auto* layout = new QVBoxLayout(this);
-    auto* description = new QLabel(
+    mDescriptionOrNull = new QLabel(
         QStringLiteral("Offline configuration preview — edits change saved files, never a running game. Select the "
                        "schema, load a cooked project bundle, edit preferences, then pass the files to the game."),
         this);
-    description->setWordWrap(true);
-    layout->addWidget(description);
+    mDescriptionOrNull->setWordWrap(true);
+    layout->addWidget(mDescriptionOrNull);
+#if !defined(Q_OS_WASM)
+    addProjectControls();
+#endif
     mSchemaSelectorOrNull = new QComboBox(this);
     mSchemaSelectorOrNull->setObjectName(QStringLiteral("configurationSchema"));
     mSchemaSelectorOrNull->setAccessibleName(QStringLiteral("Configuration schema"));
@@ -135,6 +129,7 @@ ConfigurationWorkspace::ConfigurationWorkspace(QWidget* parent) : QWidget(parent
         control->setObjectName(QString::fromLatin1(name));
         layout->addWidget(control);
         connect(control, &QPushButton::clicked, this, action);
+        return control;
     };
     button(QStringLiteral("Apply preference"), "configurationApply", [this]() {
         if (Context_ == nullptr || Table_->currentRow() < 0)
@@ -150,7 +145,7 @@ ConfigurationWorkspace::ConfigurationWorkspace(QWidget* parent) : QWidget(parent
         }
         (void)Edit(Context_->Schema()[static_cast<foundation::usize>(Table_->currentRow())].Name, {}, true);
     });
-    button(QStringLiteral("Load project bundle…"), "configurationLoadProject", [this]() {
+    mLoadProjectOrNull = button(QStringLiteral("Load project bundle…"), "configurationLoadProject", [this]() {
         OpenEditorDocument(this,
                            {
                                .Title = QStringLiteral("Load cooked project configuration"),
@@ -159,7 +154,7 @@ ConfigurationWorkspace::ConfigurationWorkspace(QWidget* parent) : QWidget(parent
                            },
                            [this](const QString& path) { (void)Load(path, Layer::Project); });
     });
-    button(QStringLiteral("Load preferences…"), "configurationLoadPreferences", [this]() {
+    mLoadPreferencesOrNull = button(QStringLiteral("Load preferences…"), "configurationLoadPreferences", [this]() {
         OpenEditorDocument(this,
                            {
                                .Title = QStringLiteral("Load preferences"),
@@ -173,7 +168,7 @@ ConfigurationWorkspace::ConfigurationWorkspace(QWidget* parent) : QWidget(parent
                                }
                            });
     });
-    button(QStringLiteral("Save sparse preferences…"), "configurationSave", [this]() { Save(true); });
+    mSaveOrNull = button(QStringLiteral("Save sparse preferences…"), "configurationSave", [this]() { Save(true); });
     Status_ = new QLabel(this);
     Status_->setObjectName(QStringLiteral("configurationStatus"));
     Status_->setWordWrap(true);
@@ -263,6 +258,11 @@ void ConfigurationWorkspace::Save(bool choosePath)
         (void)DownloadEditorDocument(this, path);
     }
 #else
+    if (mIsProjectConfigured == true)
+    {
+        (void)SavePreferences(mProjectPaths.Preferences());
+        return;
+    }
     const QString path = choosePath == false && PreferencePath_.isEmpty() == false
                              ? PreferencePath_
                              : QFileDialog::getSaveFileName(this,
@@ -277,6 +277,9 @@ void ConfigurationWorkspace::Save(bool choosePath)
 }
 ConfigurationWorkspace::~ConfigurationWorkspace()
 {
+#if !defined(Q_OS_WASM)
+    cancelProjectTool();
+#endif
     delete Context_;
 }
 bool ConfigurationWorkspace::Report(Status status, const Diagnostic& error)
@@ -400,6 +403,7 @@ bool ConfigurationWorkspace::Edit(std::string_view name, const QString& text, bo
         return false;
     }
     Dirty_ = true;
+    Status_->setText(QStringLiteral("Preference draft updated. Save to use these values on the next launch."));
 #if defined(Q_OS_WASM)
     MarkBrowserEdited();
 #endif
@@ -413,13 +417,19 @@ bool ConfigurationWorkspace::Load(const QString& path, Layer layer)
         return Report(Status::InvalidSource);
     }
     QByteArray bytes;
-    if (Read(path, bytes) == false)
+    if (ReadConfigurationBytes(path, bytes) == false)
     {
         return Report(Status::InvalidBundle);
     }
     // A file for another engine schema selects that schema. Loading preferences already replaces the draft
     // (its caller confirmed that); a project bundle asks before discarding unsaved preferences.
     const runtime::configuration::SchemaEntry* namedOrNull = FindBundleSchemaOrNull(bytes);
+#if !defined(Q_OS_WASM)
+    if (mIsProjectConfigured == true && (layer != Layer::Preference || namedOrNull != mSchemaOrNull))
+    {
+        return Report(Status::InvalidSchema);
+    }
+#endif
     const bool isSwitchCancelled = namedOrNull != nullptr && namedOrNull != mSchemaOrNull &&
                                    (layer == Layer::Preference ? resetContext(*namedOrNull) == false
                                                                : SelectSchema(namedOrNull->Identity) == false);
@@ -457,18 +467,40 @@ bool ConfigurationWorkspace::Load(const QString& path, Layer layer)
 }
 bool ConfigurationWorkspace::SavePreferences(const QString& path)
 {
-    if (Context_ == nullptr || QFileInfo(path).isSymLink())
+    const QString absolute = QFileInfo(path).absoluteFilePath();
+    QLockFile lock(absolute + QStringLiteral(".lock"));
+    if (Context_ == nullptr)
     {
         return Report(Status::InvalidState);
     }
-    const auto absolute = QFileInfo(path).absoluteFilePath();
+#if !defined(Q_OS_WASM)
+    if (mIsProjectConfigured == true &&
+        (absolute != mProjectPaths.Preferences() || mProjectPaths.CanUseStateDirectory() == false ||
+         QDir(mProjectPaths.Root).mkpath(QStringLiteral(".ludus")) == false || lock.tryLock() == false))
+    {
+        Status_->setText(QStringLiteral("Cannot save project preferences. Make .ludus writable or finish the other "
+                                        "save, then retry Save. Your draft is still open."));
+        return false;
+    }
+#endif
     if (absolute == PreferencePath_)
     {
+        const QFileInfo entry(path);
+        const bool hasFile = entry.exists() || entry.isSymLink();
         QByteArray current;
-        if (Read(path, current) == false || current != PreferenceStamp_)
+        if ((PreferenceStamp_.isNull() && hasFile == true) ||
+            (PreferenceStamp_.isNull() == false &&
+             (ReadConfigurationBytes(path, current) == false || current != PreferenceStamp_)))
         {
-            return Report(Status::Conflict);
+            Status_->setText(QStringLiteral("Preferences changed on disk. Keep this draft open, restore the "
+                                            "previous file to retry Save, or reload the saved preferences."));
+            return false;
         }
+    }
+    if (QFileInfo(path).isSymLink())
+    {
+        Status_->setText(QStringLiteral("Replace the preferences link with a regular file, then retry Save."));
+        return false;
     }
     uint8 bytes[MAX_BUNDLE_BYTES]{};
     std::span<const uint8> output;
@@ -479,23 +511,48 @@ bool ConfigurationWorkspace::SavePreferences(const QString& path)
     }
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
-    if (file.open(QIODevice::WriteOnly) == false ||
-        file.write(reinterpret_cast<const char*>(output.data()), static_cast<qint64>(output.size())) !=
-            static_cast<qint64>(output.size()) ||
-        file.commit() == false)
+    const bool hasPrepared = file.open(QIODevice::WriteOnly) &&
+                             file.write(reinterpret_cast<const char*>(output.data()),
+                                        static_cast<qint64>(output.size())) == static_cast<qint64>(output.size());
+    bool shouldCommit = hasPrepared;
+#if !defined(Q_OS_WASM)
+    if (hasPrepared == true && mShouldFailPreferenceCommit == true)
     {
-        return Report(Status::InvalidState);
+        mShouldFailPreferenceCommit = false;
+        shouldCommit = false;
+        file.cancelWriting();
+    }
+#endif
+    if (shouldCommit == false || file.commit() == false)
+    {
+        Status_->setText(QStringLiteral("Could not publish preferences to %1. Check that the directory is writable "
+                                        "and has free space, then retry Save. Your draft is still open.")
+                             .arg(absolute));
+        return false;
     }
     PreferencePath_ = absolute;
     PreferenceStamp_ = QByteArray(reinterpret_cast<const char*>(output.data()), static_cast<qsizetype>(output.size()));
     Dirty_ = false;
-    return Report(Status::Ok);
+    Status_->setText(QStringLiteral("Preferences saved to %1. The next launch reads the saved values.").arg(absolute));
+    return true;
 }
+bool ConfigurationWorkspace::ConfirmProjectSwitch(const QString& descriptor)
+{
+#if defined(Q_OS_WASM)
+    (void)descriptor;
+    return true;
+#else
+    const ProjectConfigurationPaths target{descriptor.isEmpty() ? QString() : QFileInfo(descriptor).absolutePath()};
+    return (mIsProjectConfigured == false && target.IsConfigured() == false) || ConfirmDiscard();
+#endif
+}
+
 bool ConfigurationWorkspace::ConfirmDiscard()
 {
     return Dirty_ == false || QMessageBox::question(this,
                                                     QStringLiteral("Unsaved configuration preferences"),
                                                     QStringLiteral("Discard unsaved configuration preferences?"),
-                                                    QMessageBox::Discard | QMessageBox::Cancel) == QMessageBox::Discard;
+                                                    QMessageBox::Discard | QMessageBox::Cancel,
+                                                    QMessageBox::Cancel) == QMessageBox::Discard;
 }
 } // namespace ludus::editor
