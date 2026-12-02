@@ -155,9 +155,10 @@ class _Reader:
         return value
 
 
-def decode_response(data: bytes, locales: list[str], items: list[dict]) -> tuple[dict, dict, list[dict]]:
+def decode_response(data: bytes, locales: list[str], items: list[dict], *,
+                    include_spans: bool = False) -> tuple[dict, dict, list[dict]]:
     reader = _Reader(data, "profile checker response")
-    if reader.word() != RESPONSE_MAGIC or reader.word() != PROTOCOL_VERSION:
+    if reader.word() != RESPONSE_MAGIC or reader.word() != PROTOCOL_VERSION + int(include_spans):
         fail("profile checker response: unsupported magic or protocol version")
     identity = {"protocol": PROTOCOL_VERSION}
     for name in ("icu", "cldr", "unicode"):
@@ -186,6 +187,19 @@ def decode_response(data: bytes, locales: list[str], items: list[dict]) -> tuple
                 result["text"] = text.decode("utf-8", errors="strict")
             except UnicodeError as error:
                 raise CookError("profile checker response: decoded text is not UTF-8") from error
+        if include_spans:
+            count = reader.word()
+            extent = len(item["pattern"].encode("utf-16-le")) // 2
+            if count > extent:
+                fail("profile checker response: invalid span count")
+            spans, previous_end = [], 0
+            for _ in range(count):
+                begin, end, kind = reader.word(), reader.word(), reader.word()
+                if not previous_end <= begin < end <= extent or kind not in (0, 1):
+                    fail("profile checker response: invalid interchange span")
+                spans.append((begin, end, kind))
+                previous_end = end
+            result["spans"] = spans
         results.append(result)
     if reader.cursor != len(data):
         fail("profile checker response: trailing bytes")
@@ -200,14 +214,18 @@ class NativeProfileChecker:
     def __init__(self, executable: Path) -> None:
         self.executable = executable
 
-    def check(self, locales: list[str], items: list[dict]) -> tuple[dict, dict, list[dict]]:
+    def check(self, locales: list[str], items: list[dict], *,
+              include_spans: bool = False) -> tuple[dict, dict, list[dict]]:
         if not self.executable.is_file():
             fail(f"profile checker {self.executable} does not exist; build ludus_localization_profile")
         with tempfile.TemporaryDirectory(prefix="ludus-localization-profile-") as directory:
             root = Path(directory).resolve()
             (root / "request.bin").write_bytes(encode_request(locales, items))
+            command = [str(self.executable.resolve()), str(root), "request.bin", "response.bin"]
+            if include_spans:
+                command.append("--interchange-spans")
             try:
-                completed = subprocess.run([str(self.executable), str(root), "request.bin", "response.bin"],
+                completed = subprocess.run(command,
                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                            timeout=CHECKER_TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired as error:
@@ -215,7 +233,7 @@ class NativeProfileChecker:
             if completed.returncode != 0:
                 output = completed.stdout.decode("utf-8", errors="replace").strip()[-2000:]
                 fail(f"profile checker exited {completed.returncode}: {output}")
-            return decode_response((root / "response.bin").read_bytes(), locales, items)
+            return decode_response((root / "response.bin").read_bytes(), locales, items, include_spans=include_spans)
 
 
 class RecordedProfileChecker:
@@ -670,6 +688,9 @@ def cook_release(manifest_path: Path, checker, *, namespaces: dict[str, str] | N
     for domain in release["domains"]:
         for relative, _ in domain["documents"].values():
             inputs["documents"][relative] = _sha((root / relative).read_bytes())
+    from localization_content import cook_content
+    content, content_inputs = cook_content(release, root)
+    inputs["documents"].update(content_inputs)
     tools = {path.name: _sha(path.read_bytes())
              for path in sorted(Path(__file__).resolve().parent.glob("localization*.py"))}
     source_map_bytes = _json_bytes({"version": 1, "packages": source_map})
@@ -685,7 +706,11 @@ def cook_release(manifest_path: Path, checker, *, namespaces: dict[str, str] | N
         "bindings": [{k: v for k, v in b.items() if k != "data"} for b in bindings],
         "source_map": {"path": "source-map.json", "sha256": _sha(source_map_bytes)},
     }
+    if content:
+        completion["localized_content"] = [{key: value for key, value in entry.items() if key != "data"}
+                                           for entry in content]
     return {"release": release, "packages": packages, "bindings": bindings, "source_map": source_map_bytes,
+            "localized_content": content,
             "completion": _json_bytes(completion), "items": items, "identity": identity, "statuses": statuses,
             "results": results}
 
@@ -694,6 +719,7 @@ def write_release(output: Path, cooked: dict, inputs: list[Path]) -> None:
     """Write every validated output, then the completion manifest last."""
     files = [(output / p["path"], p["data"]) for p in cooked["packages"]]
     files += [(output / b["path"], b["data"]) for b in cooked["bindings"]]
+    files += [(output / entry["path"], entry["data"]) for entry in cooked["localized_content"]]
     files += [(output / "source-map.json", cooked["source_map"]), (output / "release.json", cooked["completion"])]
     resolved = {path.resolve() for path in inputs}
     if any(path.resolve() in resolved for path, _ in files):
@@ -729,7 +755,8 @@ def inspect_release(path: Path) -> dict:
         fail(f"{path}: unsupported release manifest")
     root = path.parent
     report = {"release": str(path), "packages": [], "problems": []}
-    for entry in completion["packages"] + completion["bindings"] + [completion["source_map"]]:
+    for entry in (completion["packages"] + completion["bindings"] + completion.get("localized_content", [])
+                  + [completion["source_map"]]):
         file = root / entry["path"]
         if not file.is_file() or _sha(file.read_bytes()) != entry["sha256"]:
             report["problems"].append(f"{entry['path']}: missing or does not match release.json")

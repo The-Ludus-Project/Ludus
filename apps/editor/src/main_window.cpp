@@ -17,6 +17,9 @@
 #include "internal/editor_files.h"
 #include "internal/editor_icons.h"
 #include "internal/error_list.h"
+#if !defined(__EMSCRIPTEN__)
+#    include "internal/localization_workflow.h"
+#endif
 #include "internal/path_text.h"
 #include "internal/play_progress.h"
 #include "internal/profiling_panel.h"
@@ -852,6 +855,13 @@ void MainWindow::BuildMenus()
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     toolsMenu->addAction(QStringLiteral("Open saved comparison…"), this, [this]() {
         OpenSavedGraphComparison(*this, {});
+    });
+#endif
+#if !defined(__EMSCRIPTEN__)
+    toolsMenu->addAction(QStringLiteral("Localization…"), this, [this]() {
+        OpenLocalizationWorkflow(*this,
+                                 QFileInfo(Controller_->State().DescriptorPath).absolutePath(),
+                                 Controller_->Tooling().PythonPath);
     });
 #endif
     toolsMenu->setObjectName(QStringLiteral("toolsMenu"));

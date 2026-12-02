@@ -452,6 +452,7 @@ if(NOT EMSCRIPTEN)
     add_subdirectory(tools/configuration)
 endif()
 add_subdirectory(modules/content)
+add_subdirectory(modules/localization/content)
 # LUSCN cooked scene format contract shared by SceneCook, the Editor and Resources.
 add_subdirectory(modules/content/scene_format)
 add_subdirectory(modules/content/render_graph_format)

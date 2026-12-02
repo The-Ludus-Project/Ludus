@@ -1184,6 +1184,17 @@ qt_add_resources(ludus_editor_application_resources ludus_project_templates
     PREFIX "/project-templates/minimal" BASE "${session_template_directory}" FILES ${session_template_files})
 
 # Every object library the editor application and its main test executable link.
+if(NOT EMSCRIPTEN)
+    target_sources(ludus_editor_application PRIVATE src/internal/localization_workflow.h src/localization_workflow.cpp)
+    set(editor_localization_scripts "${PROJECT_SOURCE_DIR}/scripts/python")
+    qt_add_resources(ludus_editor_application_resources ludus_localization_workflow
+        PREFIX "/ludus/localization" BASE "${editor_localization_scripts}"
+        FILES "${editor_localization_scripts}/localization.py"
+            "${editor_localization_scripts}/localization_corpus.py"
+            "${editor_localization_scripts}/localization_release.py"
+            "${editor_localization_scripts}/localization_xliff.py")
+endif()
+
 set(editor_application_objects
     ludus_editor_application ludus_editor_render_graph_model ludus_editor_render_graph_canvas
     ludus_editor_render_graph_authoring ludus_editor_presentation ludus_editor_content ludus_editor_content_jobs

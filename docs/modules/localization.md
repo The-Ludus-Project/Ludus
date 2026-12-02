@@ -429,6 +429,113 @@ smaller domain or view set. An upstream allocation refusal returns `OutOfMemory`
 The application's acquisition buffers, layout memory, the fixed budget control
 block, allocator overhead and ICU's private allocations have their own accounting.
 
+## Exchange and review translations
+
+In the native Editor, open **Tools → Localization** and choose the source and
+target JSON catalogs. **Load catalogs** shows authored keys, source context,
+argument declarations and the current target. The target catalog can begin
+with an empty `messages` array. Build the pinned profile checker with
+`LUDUS_BUILD_ICU_PROBE=ON` and select the resulting
+`ludus_localization_profile` executable in the dialog. The tool requires
+Python 3.10 or later.
+
+**Export XLIFF** includes every authored key, including messages used only
+after an interaction. Equal source strings remain separate units. In the
+XLIFF 2.1 file, each unit carries the full source pattern, translator context,
+argument schema, source receipt and target revision receipt. ICU identifies
+the protected syntax and arguments. Edit literal text around the placeables.
+Keep the unit together and retain its notes and original code data. When a
+target language needs a different selector structure, author the initial target
+pattern in Ludus, then export that target structure for translation.
+
+**Preview import** shows the exported source and context next to the current
+source and context, with the returned target available as a reference. **Apply
+as drafts** writes eligible changes together and preserves unchanged approvals
+and conflicting targets. To reuse an earlier target for a changed source,
+edit the target against the current context and choose **Save fresh draft**.
+Use **Mark reviewed** after checking meaning, tone and placeholders, then
+**Approve** to allow the release cooker to use the current revision. A CAT
+tool's approval state cannot grant Ludus approval.
+
+The command-line workflow uses the same operations. Supply the source,
+translation and checker paths as shown below.
+
+```sh
+./scripts/localization xliff-export --source source.json --translation fr.json \
+  --profile-checker /path/to/ludus_localization_profile --exchange fr.xlf
+./scripts/localization xliff-import --source source.json --translation fr.json \
+  --profile-checker /path/to/ludus_localization_profile --exchange fr.xlf
+```
+
+The import command prints the comparison and leaves the catalog untouched.
+Repeat it with `--apply` and the printed `--source-token`,
+`--translation-token`, and `--exchange-token` to save the visible change.
+`review-list` reports current catalog tokens for `review-target`. Use
+`review-target --help` for the draft, review and approval arguments.
+The save rechecks both catalog files and atomically replaces the target.
+If another editor changed either file, load them again and repeat the review.
+
+To reproduce the Translate Toolkit exchange test, install
+`translate-toolkit==3.19.1` in a separate Python environment. Run
+`scripts/python/test_localization_l5.py -v` with that Python and set
+`LUDUS_LOCALIZATION_PROFILE_CHECKER` to the native checker. The test exchanges
+the Japanese empty target, Arabic and Russian selectors, escaped text and
+the two distinct “Open” keys through the toolkit's XLIFF file API.
+
+To exercise the stale-context comparison in the Editor, run the same test
+script with `--author out/localization-review /path/to/ludus_localization_profile`.
+Select its `source.json`, `fr.json` and `station.xlf` in **Tools → Localization**.
+Preview the import and look up `dialogue/north`. The two contexts describe
+different actions at the same named waypoint, and the older French target is
+visible beside the current context.
+
+## Cook localized assets and dialogue
+
+Set `localized_content` in the release manifest to a relative JSON file, for
+example `"localized_content": "station.json"`. The file has `version: 1` and
+`assets` and `dialogue` arrays. Each array can contain up to 256 entries.
+These fields describe an asset.
+
+- `id`, a stable resource ID, and `kind`, one of `audio-source`, `image`,
+  `movie` or `font`.
+- `variants`, each with `locale`, relative `path` and nonzero `revision`.
+- `allow_fallback`, the requested locales allowed to use the release manifest's
+  fallback chain when their own variant is absent.
+
+A dialogue entry declares `id`, a `speaker` ID, the subtitle `domain` and
+`subtitle` key, a `voice` asset ID, and an `alignments` array. The voice
+variants used by dialogue must be complete mono or stereo PCM16 WAV files.
+Bump a recording's
+revision when changing the recording so its alignments can be reviewed again.
+An empty alignment array enables whole-line subtitles. A timed alignment
+declares `voice_locale`, `voice_revision`, `subtitle_locale`,
+`subtitle_source_revision`, `subtitle_revision` and `cues`. Use provider
+locales and the current approved revisions. For source text, use the source
+revision as both subtitle revisions. Each cue has `start_frame` (inclusive),
+`end_frame` (exclusive), and a static approved subtitle `key` in the line's
+domain and subtitle provider locale. Cues must be ordered, nonoverlapping and
+inside the recording. A gap displays the whole line.
+
+`cook-release` writes the resolved index `localized-content.json` and
+deduplicated asset bytes under `localized-assets/`. The completion manifest
+lists every file with its digest. `inspect path/to/release.json` verifies
+these alongside the text catalogs.
+
+In a native or session-filesystem application, link
+`Ludus::LocalizationContent`. Open the asset index with the digest and release
+identity from the verified completion manifest. `ReadAsset` resolves the
+exact resource ID, kind and requested locale and verifies the selected
+payload before returning it. Publish the subtitle catalogs through a
+`LocalizationContext` with the same release identity. At the line boundary,
+pass the whole-line message descriptor and arguments to
+`DialoguePlayback::BeginLine`, along with the separately chosen voice locale.
+Send its pinned WAV to Audio on the control thread and call `GetSubtitle` with
+the current recording frame. The active line retains its speaker, recording
+and subtitle even if a new subtitle locale is published while it plays.
+`EndLine` releases that selection. The next line uses the newly published
+subtitle locale. With voice disabled, the same speaker and complete text are
+available without acquiring the recording.
+
 ## Cooked wire format, v1
 
 All integer fields are unsigned little-endian uint32, decoded with FoundationBase
