@@ -7,6 +7,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -245,6 +246,27 @@ class RayHelperStagingTests(unittest.TestCase):
                     wrapper = 1
                     self.assertLessEqual(len(staged) + wrapper + AUTHORED_RAY_SOURCE_ALLOWANCE,
                                          worker.MAX_SOURCE_FILES, sorted(staged))
+
+
+class MetalRayTableLayoutTests(unittest.TestCase):
+    def test_table_indices_reject_duplicate_and_out_of_range_records(self):
+        tools = ROOT / 'cmake/shaders'
+        layout = ROOT / 'modules/graphics/rhi/shaders/metal_ray_pipeline_layout.h'
+        with patch.object(sys, 'path', [str(tools), *sys.path]):
+            from compile_metal_ray import legalize
+        source = layout.read_text()
+        with tempfile.TemporaryDirectory() as temporary:
+            invalid = Path(temporary) / layout.name
+            for original, replacement, message in (
+                ('MISS_INDEX 2', 'MISS_INDEX 1', 'visible stage records'),
+                ('MISS_INDEX 2', 'MISS_INDEX 3', 'visible stage records'),
+                ('INTERSECTION_INDEX 0', 'INTERSECTION_INDEX 1', 'intersection record at offset zero'),
+            ):
+                with self.subTest(replacement=replacement):
+                    self.assertIn(original, source)
+                    invalid.write_text(source.replace(original, replacement))
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        legalize('', {}, invalid)
 
 
 class RayPipelineTests(unittest.TestCase):
@@ -1000,6 +1022,9 @@ class RayPipelineTests(unittest.TestCase):
 
     def test_shader_local_payload_bounds_reject_resources_and_large_matrices(self):
         ray.validate_payload(b'struct ScenePayload { float3 Radiance; };', 16, build)
+        ray.validate_payload(b'struct ScenePayload { float4 Values[256]; };', ray.MAX_LOCAL_PAYLOAD_BYTES, build)
+        with self.assertRaises(ToolingError):
+            ray.validate_payload(b'struct ScenePayload { float4 Values[257]; };', ray.MAX_LOCAL_PAYLOAD_BYTES, build)
         with self.assertRaises(ToolingError):
             ray.validate_payload(b'struct ScenePayload { float4x3 Transform; };', 48, build)
         with self.assertRaises(ToolingError):
@@ -1069,6 +1094,7 @@ class RayCompilerAcceptance(unittest.TestCase):
             for stage in ('LudusNativeRayGeneration', 'LudusNativeClosestHit', 'LudusNativeMiss'):
                 self.assertIn('[[visible]] void ' + stage, code)
             self.assertIn('intersector.intersect(ray, scene', code)
+            self.assertIn('intersector.accept_any_intersection(isVisibility)', code)
             self.assertIn('intersector.intersect(ray, scene, 255, intersections, excludedTriangles)', code)
             self.assertIn('ray_data uint2& excludedTriangles [[payload]]', code)
             self.assertIn('functions[stage](packet, context)', code)
