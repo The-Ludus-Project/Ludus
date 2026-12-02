@@ -12067,22 +12067,55 @@ the diffracted path from the source through the diffraction point to the receive
 Test that path's visibility yourself when other geometry may block it, and add the
 field only when it is clear.
 
-#### Select RGB or Wave entry points with an option
+#### Toggle RGB and Wave with a Graph setting
 
 Write one shader source whose sampling and visibility code both modes share. Keep
 the carried quantity behind a small set of functions: how a path starts, how an
 authored RGB factor becomes the carried value, how a light connection combines, and
-how the result becomes RGB. Each mode is then an entry function that passes a
-constant mode to the shared code, and an Enum option that targets the stage's
-program selects the entry. The option works for a `RayTracingPipeline`
-ray-generation stage (`shaders.raygen.program` below) and for a `ComputePipeline`
-(`shaders.compute.program`, as the wave-tracing library's `LightTransport` does).
-Declare both programs in the manifest with the same `source` and `stage`, and
-different `id` and `function` values.
+how the result becomes RGB. A Graph setting then chooses the mode, so the graph keeps
+one configuration, one pipeline node and one entry function.
+
+Declare the settings in the package's build manifest (`main.lushader.json`):
+
+```json
+"settings": [
+  {
+    "id": "UTD_LIGHT_TRANSPORT",
+    "label": "Light transport: 0 RGB, 1 Wave",
+    "type": "UInt32",
+    "value": 0,
+    "minimum": 0,
+    "maximum": 1
+  },
+  {
+    "id": "UTD_WAVELENGTH_NANOMETERS",
+    "label": "Wave wavelength (nm)",
+    "type": "Float32",
+    "value": 550,
+    "minimum": 380,
+    "maximum": 780
+  },
+  {
+    "id": "UTD_DESIGN_WAVELENGTH_WORLD",
+    "label": "Optical wavelength of 550 nm light (m)",
+    "type": "Float32",
+    "value": 0.005,
+    "minimum": 0.000001,
+    "maximum": 1
+  }
+]
+```
+
+The build declares each setting as a constant at the top of every program in the
+package, including the ray kernel that runs your ray-generation callback, so the
+shader below reads `UTD_LIGHT_TRANSPORT` directly. The other graphs that share the
+manifest see the same settings; only shaders that read them change.
 
 ```slang
-static const float UTD_DESIGN_WAVELENGTH_WORLD = 0.005;
-static const float UTD_WAVELENGTH_NANOMETERS = 550;
+// UTD_LIGHT_TRANSPORT, UTD_WAVELENGTH_NANOMETERS and UTD_DESIGN_WAVELENGTH_WORLD are
+// Graph settings; the build declares them as constants before this source.
+static const uint UTD_LIGHT_TRANSPORT_RGB = 0;
+static const uint UTD_LIGHT_TRANSPORT_WAVE = 1;
 
 /// What one camera path carries. Both modes trace the same rays; only these values and the
 /// functions below differ.
@@ -12155,64 +12188,40 @@ float3 ShadeUtd(SceneContext scene, RayLaunch launch, inout RayQueryContext quer
     return ResolveUtdCarrier(carrier,
                              unshadowed * CombineUtdConnection(carrier, lightWorld, hit.PositionWorld, isVisible));
 }
-float3 GenerateUtdRgb(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 GenerateUtd(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    return ShadeUtd(scene, launch, queries, false);
-}
-float3 GenerateUtdWave(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
-{
-    return ShadeUtd(scene, launch, queries, true);
+    return ShadeUtd(scene, launch, queries, UTD_LIGHT_TRANSPORT == UTD_LIGHT_TRANSPORT_WAVE);
 }
 ```
 
-Each entry passes a constant, so the compiler removes the other mode's branches. The
-RGB branch above keeps an incoherent diffraction term. It counts the shadow boundary
-twice: the binary visibility drops there, and the edge's power adds a quarter of the
-unshadowed power on both sides. Return `power` without the edge loop for plain
-geometric shadows.
+`UTD_LIGHT_TRANSPORT` is a compile-time constant, so the compiler removes the other
+mode's branches. The RGB branch above keeps an incoherent diffraction term. It counts
+the shadow boundary twice: the binary visibility drops there, and the edge's power
+adds a quarter of the unshadowed power on both sides. Return `power` without the edge
+loop for plain geometric shadows.
 `GetMeshEdgeCount`, `LoadMeshEdge` and `MeshEdge` stand for your graph's own edge
 records. For a directional light, begin with `BeginDistantWaveConnectionField` and
 the light's propagation direction (the negated direction towards the light).
 
-On the ray pipeline node, declare the option and its programs:
+To switch modes, change **Light transport** in **Graph settings** (Properties, or
+right-click the canvas and choose **Edit Graph Settings...**), save, and rebuild, or
+let Live Preview rebuild the saved graph. Settings are
+[compile-time](#use-the-built-in-restir-di-template): each change rebuilds the
+shaders and starts a new runtime generation, so accumulated samples restart.
 
-```json
-{
-  "id": "utd",
-  "kind": "RayTracingPipeline",
-  "shaders": [
-    { "id": "raygen", "stage": "ray_generation", "program": "UtdRaygenRgb" },
-    { "id": "closest_hit", "stage": "closest_hit", "program": "UtdClosestHit" },
-    { "id": "miss", "stage": "miss", "program": "UtdMiss" }
-  ],
-  "options": [
-    {
-      "id": "LightTransport",
-      "label": "Light transport",
-      "type": "Enum",
-      "target": "shaders.raygen.program",
-      "values": ["UtdRaygenRgb", "UtdRaygenWave"],
-      "default": "UtdRaygenRgb"
-    }
-  ]
-}
-```
+Two other ways to select the mode trade the rebuild for a second configuration:
 
-Choose the value for each render mode in one of two ways:
-
-- **Inside one file.** Give each configuration a copy of the node with its own
-  `"overrides": {"LightTransport": "UtdRaygenWave"}`, and map the two configurations
-  with `light_transport` ([Switch between RGB and wave rendering](#switch-between-rgb-and-wave-rendering)).
-- **Through a subgraph.** Forward the option from the library configuration
-  (`"target": "utd.LightTransport"`). In the root graph, give the RGB and Wave
-  configurations a Subgraph node with `"overrides": {"LightTransport": "UtdRaygenRgb"}`
-  and `"overrides": {"LightTransport": "UtdRaygenWave"}`. The
-  [wave-ray-tracing template](#switch-between-rgb-and-wave-rendering) composes its
-  `transport.lurender.json` this way.
-
-Each configuration builds only its selected program, and a package cooks the
-callback sets of all its configurations, so switching the render mode needs no
-rebuild. An override outside the option's values is rejected when the graph is saved.
+- **An option on the program.** Write `GenerateUtdRgb` and `GenerateUtdWave` entry
+  functions, and declare an Enum option that targets the ray-generation program,
+  for example `"target": "shaders.raygen.program"` with values
+  `["UtdRaygenRgb", "UtdRaygenWave"]`. Options are build-time choices of a
+  configuration or a Subgraph use ([Expose finite choices on reusable nodes](#expose-finite-choices-on-reusable-nodes)),
+  so each mode is a configuration with its own `overrides`. They work on
+  `RayTracingPipeline` ray-generation stages and on `ComputePipeline` programs.
+- **The viewport's Render mode menu.** Map those two configurations with
+  `light_transport` ([Switch between RGB and wave rendering](#switch-between-rgb-and-wave-rendering)).
+  The package cooks both, so the menu switches without a rebuild. The
+  wave-ray-tracing template composes its `transport.lurender.json` this way.
 
 #### Resolve the wavelength to RGB
 
@@ -12268,7 +12277,9 @@ Evidence, on an Apple M5 with Metal:
   distance error times `2*pi*r/lambda`. The phase of an absolute field degrades with the
   number of wavelengths; relative fields take theirs from path differences and keep it.
   The `[wave-spectral]` case checks `ScaleWaveWavelengthWorld` against its CPU twin.
-- `test_render_graph_ray.py` checks that an option on a ray-generation program
+- `test_render_graph_ray.py` checks that a Graph setting reaches the ray kernel that
+  runs a ray-generation callback, ahead of the callbacks, and that a new value builds
+  a different kernel. It also checks that an option on a ray-generation program
   selects each configuration's callbacks, and that the package cooks both sets.
 
 ### Declared scalar connection integral
