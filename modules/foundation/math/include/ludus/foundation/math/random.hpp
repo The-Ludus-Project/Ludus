@@ -19,6 +19,7 @@
 // consumed (e.g. a different bound) — ownership of the logical call order is the
 // caller's.
 
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/math/status.hpp>
@@ -127,6 +128,35 @@ private:
     uint64 mState = 0;
     uint64 mIncrement = 0;
 };
+
+/// Version of cumulative integer selection: the first prefix above the ticket. The stream adapter uses v1
+/// rejection-modulo sampling to draw the ticket.
+inline constexpr uint32 INTEGER_WEIGHTED_SELECTION_VERSION = 1;
+
+/// @brief Sum ordered integer weights with checked uint32 arithmetic.
+/// @param weights Borrowed weights, valid for the call. Zero weights are allowed.
+/// @param outTotal Receives the positive total on success. Unchanged on failure.
+/// @return Success, InvalidArgument for an invalid, empty or all-zero view, or OutOfRange for a total above UINT32_MAX.
+[[nodiscard]] MathStatus TryGetWeightTotal(BorrowedView<const uint32> weights, uint32& outTotal) noexcept;
+
+/// @brief Map a ticket in [0,total) to the unique positive-width cumulative interval that contains it.
+/// @param weights Borrowed weights in stable selection order, valid for the call.
+/// @param ticket Zero-based integer ticket, strictly below the checked weight total.
+/// @param outIndex Receives the zero-based index on success. Unchanged on failure.
+/// @return Success, InvalidArgument for an invalid, empty or all-zero view or an invalid ticket, or OutOfRange on
+/// overflow.
+[[nodiscard]] MathStatus
+TrySelectWeightedIndex(BorrowedView<const uint32> weights, uint32 ticket, core::usize& outIndex) noexcept;
+
+/// @brief Admit weights, draw one unbiased ticket with RandomStream::TryNextBounded, then select its index.
+/// @param weights Borrowed weights in stable selection order, valid for the call.
+/// @param inoutStream Caller-owned stream. On success it advances by at least one raw draw, including
+/// for a total of one, plus any rejection retries. On failure it is unchanged.
+/// @param outIndex Receives the selected index on success. Unchanged on failure.
+/// @return Success, InvalidArgument for an invalid, empty or all-zero view, or OutOfRange on overflow.
+/// @note Like TryNextBounded, this operation has no hard worst-case iteration bound.
+[[nodiscard]] MathStatus
+TryNextWeightedIndex(BorrowedView<const uint32> weights, RandomStream& inoutStream, core::usize& outIndex) noexcept;
 
 /// @brief Version of RandomState's fields and their meaning; RandomState::Version and RandomStream::TryRestore
 /// accept only this value. Store it in the owner's replay/content manifest.

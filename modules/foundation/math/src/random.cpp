@@ -6,6 +6,8 @@
 
 #include "internal/random_mix.hpp"
 
+#include <ludus/foundation/base/checked_integer.hpp>
+
 namespace ludus::foundation::math
 {
 uint32 RandomStream::NextUInt32() noexcept
@@ -39,6 +41,81 @@ MathStatus RandomStream::TryNextBounded(uint32 bound, uint32& out) noexcept
             return MathStatus::Success;
         }
     }
+}
+
+namespace
+{
+/// Precondition: the positive total fits uint32 and the ticket is below it.
+usize SelectWeightedIndex(BorrowedView<const uint32> weights, uint32 ticket) noexcept
+{
+    uint32 prefix = 0;
+    for (usize index = 0; index < weights.GetSize(); ++index)
+    {
+        // The admitted total bounds each prefix, and prefix equals the sum of all preceding weights.
+        prefix += weights[index];
+        if (ticket < prefix)
+        {
+            return index;
+        }
+    }
+    LUDUS_UNREACHABLE();
+}
+} // namespace
+
+MathStatus TryGetWeightTotal(BorrowedView<const uint32> weights, uint32& outTotal) noexcept
+{
+    if (weights.IsValid() == false)
+    {
+        return MathStatus::InvalidArgument;
+    }
+    uint32 total = 0;
+    for (const uint32 weight : weights)
+    {
+        if (core::TryAdd(total, weight, total) == false)
+        {
+            return MathStatus::OutOfRange;
+        }
+    }
+    if (total == 0)
+    {
+        return MathStatus::InvalidArgument;
+    }
+    outTotal = total;
+    return MathStatus::Success;
+}
+
+MathStatus TrySelectWeightedIndex(BorrowedView<const uint32> weights, uint32 ticket, usize& outIndex) noexcept
+{
+    uint32 total = 0;
+    const MathStatus status = TryGetWeightTotal(weights, total);
+    if (status != MathStatus::Success)
+    {
+        return status;
+    }
+    if (ticket >= total)
+    {
+        return MathStatus::InvalidArgument;
+    }
+    outIndex = SelectWeightedIndex(weights, ticket);
+    return MathStatus::Success;
+}
+
+MathStatus TryNextWeightedIndex(BorrowedView<const uint32> weights, RandomStream& inoutStream, usize& outIndex) noexcept
+{
+    uint32 total = 0;
+    const MathStatus status = TryGetWeightTotal(weights, total);
+    if (status != MathStatus::Success)
+    {
+        return status;
+    }
+    uint32 ticket = 0;
+    const MathStatus drawn = inoutStream.TryNextBounded(total, ticket);
+    if (drawn != MathStatus::Success)
+    {
+        return drawn;
+    }
+    outIndex = SelectWeightedIndex(weights, ticket);
+    return MathStatus::Success;
 }
 
 MathStatus TryMakeRandomStream(uint64 rootSeed, RandomOwner owner, RandomStream& outStream) noexcept

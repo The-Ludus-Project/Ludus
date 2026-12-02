@@ -105,6 +105,10 @@ struct ScatterVariantRecipe final
     float32 Color[SCATTER_COLOR_CHANNELS] = {};
     /// Durable identity from a version-2 World record; nil for version-1 content.
     foundation::identity::SourceObjectId Object{};
+    /// Relative integer weight at regrow, with omission defaulting to one.
+    uint32 RegrowWeight = 1;
+    /// At least one explicit weight opts a harvestable layer into weighted regrowth.
+    bool HasRegrowWeight = false;
 };
 /// One independently thinned scatter layer (`scatter_layer` component).
 struct ScatterLayerRecipe final
