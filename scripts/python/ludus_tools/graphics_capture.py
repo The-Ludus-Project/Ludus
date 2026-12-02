@@ -32,7 +32,11 @@ MAX_BYTES = 16 * 1024 ** 3
 MAX_PATH_COMPONENTS = 64
 COPY_BYTES = 1024 * 1024
 LAUNCH_TIMEOUT_SECONDS = 600
-NATIVE_FORMATS = {("Metal", "Metal"): ".gputrace", ("Vulkan", "RenderDoc"): ".renderdoc"}
+NATIVE_FORMATS = {
+    ("Metal", "Metal"): ".gputrace",
+    ("Vulkan", "RenderDoc"): ".renderdoc",
+    ("Direct3D12", "RenderDoc"): ".renderdoc",
+}
 FILE_KINDS = {"artifact", "debug", "source", "world", "graph", "resource", "output", "recipe", "diagnostic"}
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 

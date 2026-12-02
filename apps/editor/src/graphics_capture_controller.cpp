@@ -1,6 +1,7 @@
 #include "internal/graphics_capture_controller.h"
 #include "internal/render_preview.h"
 
+#include <ludus/foundation/base/config.h>
 #include <ludus/graphics/rhi/device.h>
 
 #include <QByteArray>
@@ -192,7 +193,7 @@ QString GraphicsCaptureController::DescribeError(rhi::GraphicsCaptureError error
             return QStringLiteral("The device was inside a frame. Capture again.");
         case rhi::GraphicsCaptureError::UnsupportedBackend:
             return QStringLiteral("This backend has no capture adapter in this build. Capture with Xcode on "
-                                  "macOS/Metal or RenderDoc on Linux/Vulkan.");
+                                  "macOS/Metal or RenderDoc on Linux/Vulkan and Windows/D3D12.");
         case rhi::GraphicsCaptureError::ToolUnavailable:
         case rhi::GraphicsCaptureError::RestartRequired:
             if (tool == rhi::GraphicsCaptureTool::Metal)
@@ -289,7 +290,7 @@ QList<GraphicsCaptureTargetOption> GraphicsCaptureController::GetTargets() const
         // own capture request does not cross the hosted-window channel yet.
         hosted.Reason = QStringLiteral("Capturing a game playing in the viewport is not available yet. Stop "
                                        "Play and run the game standalone with capture enabled (Metal: "
-                                       "MTL_CAPTURE_ENABLED=1; Linux: launch it from RenderDoc).");
+                                       "MTL_CAPTURE_ENABLED=1; Linux or Windows: launch it from RenderDoc).");
         targets.append(hosted);
     }
     return targets;
@@ -412,7 +413,11 @@ bool GraphicsCaptureController::tryArm()
         }
         return false;
     }
+#if defined(LUDUS_PLATFORM_WINDOWS)
+    const QByteArray destination = mDirectory.toUtf8();
+#else
     const QByteArray destination = QFile::encodeName(mDirectory);
+#endif
     rhi::GraphicsCaptureRequest request;
     request.Destination = {destination.constData(), static_cast<usize>(destination.size())};
     request.Target = mArmingTarget;

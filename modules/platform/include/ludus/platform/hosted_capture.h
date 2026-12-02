@@ -108,7 +108,7 @@ enum class HostedCaptureTool : foundation::uint8
     None = 0,
     /// Apple's Metal capture manager, writing a `.gputrace` document.
     Metal = 1,
-    /// RenderDoc's in-application API on Linux/Vulkan.
+    /// RenderDoc's in-application API on Linux/Vulkan and Windows/D3D12.
     RenderDoc = 2,
 };
 

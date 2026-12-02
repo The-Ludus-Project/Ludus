@@ -18,11 +18,14 @@ class GraphicsCaptureTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 
-    def producer(self, name, value, *, tool="RenderDoc"):
+    def producer(self, name, value, *, tool="RenderDoc", backend=None):
         root = self.root / name
         root.mkdir()
-        backend, artifact_name, data_name = (("Vulkan", "frame.renderdoc", "frame.rdc") if tool == "RenderDoc"
-                                             else ("Metal", "frame.gputrace", "store0"))
+        default_backend, artifact_name, data_name = (
+            ("Vulkan", "frame.renderdoc", "frame.rdc") if tool == "RenderDoc"
+            else ("Metal", "frame.gputrace", "store0")
+        )
+        backend = backend or default_backend
         artifact = root / artifact_name
         artifact.mkdir()
         (artifact / data_name).write_bytes(b"native texture pixels:" + value)
@@ -63,6 +66,13 @@ class GraphicsCaptureTests(unittest.TestCase):
         (relocated / "evidence/Shader.pdb").unlink()
         with self.assertRaisesRegex(ToolingError, "Missing evidence file Shader.pdb"):
             capture.verify(relocated)
+
+    def test_direct3d12_renderdoc_bundle_can_be_packed_and_verified(self):
+        manifest, receipt = self.producer("windows", b"d3d12", backend="Direct3D12")
+        destination = self.root / "detached"
+        packed = capture.pack(manifest, destination, receipt_path=receipt)
+        self.assertEqual(capture.verify(destination), packed)
+        self.assertTrue((destination / "native/frame.renderdoc/frame.rdc").is_file())
 
     def test_wrong_receipt_and_symlink_do_not_publish(self):
         manifest, receipt = self.producer("first", b"A")

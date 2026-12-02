@@ -11,13 +11,19 @@
 
 namespace ludus::graphics::rhi::backend
 {
+/// The selected native window for this frame, or null for an offscreen target.
+using GetRenderDocWindow = void* (*)() noexcept;
+
 /// Private, owner-thread control of an already attached RenderDoc runtime. Initialize
-/// negotiates only API 1.4.0 (including discard); the API and Vulkan instance must outlive it.
+/// negotiates only API 1.4.0 (including discard); the API and native device or instance must outlive it.
 /// The explicit entry point also lets tests exercise the production adapter without injection.
 class RenderDocCaptureAdapter final : public internal::GraphicsCaptureAdapter
 {
 public:
-    void Initialize(pRENDERDOC_GetAPI getApiOrNull, void* instance) noexcept;
+    void Initialize(pRENDERDOC_GetAPI getApiOrNull,
+                    Backend backend,
+                    void* deviceOrInstance,
+                    GetRenderDocWindow getWindowOrNull = nullptr) noexcept;
     void Release() noexcept;
     [[nodiscard]] GraphicsCaptureTool GetTool() const noexcept override;
     [[nodiscard]] internal::GraphicsCaptureAdapterState QueryState() noexcept override;
@@ -40,6 +46,9 @@ private:
     void discardCapture() noexcept;
     RENDERDOC_API_1_4_0* mApiOrNull = nullptr;
     void* mDeviceOrNull = nullptr;
+    void* mWindowOrNull = nullptr;
+    GetRenderDocWindow mGetWindowOrNull = nullptr;
+    Backend mBackend = Backend::Vulkan;
     const char* mStartDiagnosticOrNull = nullptr;
     GraphicsCaptureIdentity mActive;
     NativePath mBundlePath;
@@ -52,10 +61,12 @@ private:
     bool mHasBundle = false;
 };
 
-/// Detect only an already loaded runtime before Vulkan initialization; never inject or load it.
+/// Look for the already attached runtime before the native API creates a device.
 void InitializeRenderDocRuntime() noexcept;
-/// Register the bound device owner's adapter after Vulkan initialization. instance is a live VkInstance.
-void RegisterRenderDocCaptureAdapter(void* instance) noexcept;
-/// Release after the facade ends the capture session and before destroying the Vulkan instance.
+/// Register the bound owner's live ID3D12Device or VkInstance and its optional frame-window lookup.
+void RegisterRenderDocCaptureAdapter(Backend backend,
+                                     void* deviceOrInstance,
+                                     GetRenderDocWindow getWindowOrNull = nullptr) noexcept;
+/// Release after the facade ends the capture session and before releasing the native device or instance.
 void ReleaseRenderDocCaptureAdapter() noexcept;
 } // namespace ludus::graphics::rhi::backend

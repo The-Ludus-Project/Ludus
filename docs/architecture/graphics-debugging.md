@@ -11,7 +11,8 @@ replay fixture, with opaque and masked Default/ZPrepass pairs verified in a head
 G4's first slice adds editor capture controls for the editor scene viewport and
 records the target in the manifest. Its second slice lets a hosted game capture
 its own frame over the hosted-window channel; the editor's controls for it remain open.
-Implementation availability is distinct from platform/hardware qualification.
+G6 extends the RenderDoc adapter to [Windows/D3D12](#renderdoc-on-windows-and-direct3d-12),
+with Windows replay qualification pending.
 
 Shader and renderer developers should be able to run the selected project in
 Ludus, capture the GPU work responsible for its image, and inspect that capture
@@ -309,8 +310,9 @@ manifest. A cancelled request never gets a manifest. A partial artifact named
 by the adapter's cleanup is reported as preserved.
 
 The adapter interface and its frame hooks are private:
-`src/internal/graphics_capture.h`. Metal registers the G2 adapter and Linux/Vulkan
-registers the G3 RenderDoc adapter. Other backends return UnsupportedBackend. The `[graphics-capture]` cases in `ludus_rhi_lifecycle_tests`
+`src/internal/graphics_capture.h`. Metal registers the G2 adapter. Linux/Vulkan
+and Windows/D3D12 register the shared RenderDoc adapter. Other backends return
+UnsupportedBackend. The `[graphics-capture]` cases in `ludus_rhi_lifecycle_tests`
 cover the lifecycle with a controlled adapter that writes real files. They
 drive the real device frame and session path. Engine revision, world/view,
 renderer profile, shader hashes and validation settings belong to the
@@ -518,7 +520,7 @@ as such. RenderDoc exposes no application API call for its product version; reco
 the capturing/replaying product build separately with acceptance evidence.
 `shaderSource` records SPIR-V availability and limits: authored source/stepping
 needs matching shader debug information. Ray tracing, hosted external memory,
-other Vulkan extensions, Android, Windows and other drivers require their own
+other Vulkan extensions, Android and other drivers require their own
 capture/replay qualification. Runtime attachment alone proves none of these.
 
 The `[renderdoc]` lifecycle cases use the production adapter with a controlled API
@@ -1234,8 +1236,8 @@ with `MTL_CAPTURE_ENABLED=1`, request a capture through the
 generated `.gputrace` in Xcode. In the editor, use **Tools > Capture GPU Frame**
 ([workflow](../development/editor-workspace.md#capture-a-gpu-frame-for-xcode-or-renderdoc));
 Xcode's external executable capture workflow also works.
-RenderDoc is the initial Linux/Vulkan workflow, not the debugger for Ludus's
-native Metal backend. PIX GPU capture requires Windows/D3D12.
+Use RenderDoc for Linux/Vulkan or Windows/D3D12. PIX GPU capture also requires
+Windows/D3D12.
 
 ## Phased implementation and acceptance
 
@@ -1266,7 +1268,7 @@ adapters. It does not wait for G2/G3 or for a full pass-timing implementation.
 | G3 RenderDoc capture | Implemented: Linux/Vulkan launch detection, application API 1.4.0 negotiation, explicit frame capture/discard and verified `.rdc` bundles; headless opaque and masked Default/ZPrepass replay pairs are verified. See [the delivered contract](#delivered-g3-renderdoc-contract-and-replay). Depends on G1. | A real `.rdc` replays in the tested RenderDoc version with named resources/passes, correct offscreen boundaries and explicit feature limits. |
 | G4 Editor and hosted target control | Editor scene viewport controls, target selection with stale-selection refusal and manifest target identity implemented ([delivered slice](#delivered-g4-editor-capture-controls)). The game side of hosted capture is implemented ([hosted capture](editor-gui-systems.md#hosted-capture)). Editor routing to the hosted producer, compositor capture and standalone launch remain. Depends on qualified G2/G3 adapters. | Selected-world viewport and hosted-game captures target the correct process through edits/navigation/resize; failed capture retains the last drawable view. |
 | G5 Shader investigation and automation | Debug/performance shader artifacts, source mapping evidence, CLI/SDK controls and reproducible capture bundles. | Installed-SDK reproduction opens without the developer's original build tree; source-display/stepping claims and overhead have recorded evidence. |
-| G6 Additional platform and vendor adapters | PIX/D3D12, Android, browser tooling, vendor profiling and crash diagnostics. Depends on each platform and feature qualification. | Each adapter has its own tested capability matrix, lifecycle tests, artifact/viewer acceptance and documented limitations. |
+| G6 Additional platform and vendor adapters | [RenderDoc on Windows/D3D12](#renderdoc-on-windows-and-direct3d-12), PIX/D3D12, Android, browser tooling, vendor profiling and crash diagnostics. Depends on each platform and feature qualification. | Each adapter has its own tested capability matrix, lifecycle tests, artifact/viewer acceptance and documented limitations. |
 
 ### G0 and G1 implementation slices
 
@@ -1304,6 +1306,49 @@ installed-SDK acceptance. Record tool/runtime versions, GPU/driver, OS, shader
 profile, capture scope and viewer result in the owning validation record when
 qualification is performed. Mark unavailable hardware/tool checks pending;
 never infer Windows, Android, browser or ray-tracing support from a Mac capture.
+
+### RenderDoc on Windows and Direct3D 12
+
+Launch the rendering executable from RenderDoc. Before D3D12 device creation,
+Ludus looks up the already attached `renderdoc.dll` and negotiates application API
+1.4.0 through the shared adapter. An ordinary launch reports `RestartRequired`
+when asked to capture. The application and SDK need no RenderDoc DLL for normal
+rendering.
+
+The adapter passes the live `ID3D12Device` and the current surface's `HWND` for a
+presented frame. For headless and offscreen work it passes the device and a
+wildcard window. Start, stop and discard use the same target for that frame.
+Capture starts before command recording and stops after submission and any
+present. The manifest identifies the D3D12 scope and DXIL availability. The
+[bundle rules](#delivered-g3-renderdoc-contract-and-replay) also apply on Windows.
+
+To produce a repeatable pair for replay:
+
+1. Build `ludus_rhi_d3d12_tests` using the repository's Windows D3D12 test preset.
+   Put `WinPixEventRuntime.dll` beside the executable so Ludus can emit
+   `Ludus/Frame` and nested pass labels.
+2. Create a fresh output directory and launch the test executable from
+   RenderDoc. Add `LUDUS_RENDERDOC_CAPTURE_DIRECTORY` with the absolute path to
+   that directory in the launch environment. Pass
+   `"D3D12 RenderDoc captures presented and offscreen frames"` as the command
+   line. The same test runs without capture in ordinary Windows CI.
+3. Open each bundle's `.rdc` in the matching RenderDoc viewer. In both captures,
+   inspect `Ludus/Frame`, `RenderDoc/Named pass`, the `RenderDoc/Color` texture
+   clear and the copy between `RenderDoc/Upload` and `RenderDoc/Readback`. Check
+   that the presented capture contains the swap-chain present and that the
+   offscreen capture contains only the submitted offscreen interval. For the
+   offscreen capture, inspect the named render target instead of using any
+   thumbnail derived from the last presented frame.
+
+Windows replay qualification is pending. Record the Windows build, GPU, driver,
+RenderDoc product version and replay results for both captures when it is run.
+D3D12 DXR, shared-resource/hosted replay, multi-device replay and vendor
+extensions also require separate evidence. The Windows build currently provides
+D3D12 under the [Windows graphics decision](windows-direct3d12.md#decision).
+Windows/Vulkan capture requires a Windows Vulkan backend. Linux/Vulkan still
+requires separate replay evidence for ray queries, external memory and
+extensions outside the [G3 evidence](#g3-measured-headless-replay-evidence).
+Track the remaining work in [issue 2192](https://github.com/The-Ludus-Project/Ludus/issues/2192).
 
 ## Later adapters and decision gates
 
