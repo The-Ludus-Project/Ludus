@@ -50,6 +50,16 @@ struct WorldSurfaceBake final
     bool HasCornerCharts = false;
 };
 
+/// Monotonic trace of one scheduled bake. Zero means the stage has not been observed.
+struct WorldBakeTiming final
+{
+    foundation::uint64 WorldRevision = 0;
+    foundation::uint64 QueuedTicks = 0;
+    foundation::uint64 StartedTicks = 0;
+    foundation::uint64 FinishedTicks = 0;
+    foundation::uint64 CancelledTicks = 0;
+};
+
 /// GUI-thread owner shared by the built-in preview and its project graph consumer.
 /// The worker owns immutable extraction inputs. Disk I/O occurs on open and explicit save.
 class WorldSurfaceBakeState final
@@ -63,7 +73,10 @@ public:
     void SetScene(const RenderScene& scene);
     /// Invalidate the previous grid. The next poll resolves a bake for the current scene and grid.
     void SetProbeGrid(const graphics::renderer::GiProbeGrid& grid) noexcept;
-    void Poll(const RenderScene& scene);
+    void Poll(const RenderScene& scene, foundation::uint64 worldRevision = 0);
+    [[nodiscard]] WorldBakeTiming GetActiveTiming() const noexcept;
+    [[nodiscard]] WorldBakeTiming GetFinishedTiming() const noexcept;
+    [[nodiscard]] foundation::uint64 GetCancellationCount() const noexcept;
     [[nodiscard]] bool Save();
     [[nodiscard]] QSharedPointer<const WorldSurfaceBake> GetReady() const;
     [[nodiscard]] QString GetFailure() const;
@@ -91,6 +104,11 @@ private:
         Current,
         Superseded
     };
+    struct WorkerTiming;
+    QSharedPointer<WorkerTiming> mWorkerTiming;
+    WorldBakeTiming mActiveTiming;
+    WorldBakeTiming mFinishedTiming;
+    foundation::uint64 mCancellationCount = 0;
     QFuture<BakeResult> mBakeJob;
     BakeJobState mBakeJobState = BakeJobState::Idle;
 #endif

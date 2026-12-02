@@ -18,7 +18,7 @@ public final class SmokeActivity extends GameActivity {
         stop.setText("Ludus M1 · End session");
         stop.setOnClickListener(view -> finish());
         addContentView(stop, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         Log.i("LudusM1", "event=shell pid=" + Process.myPid() + " ms=" + System.currentTimeMillis());
     }
 }

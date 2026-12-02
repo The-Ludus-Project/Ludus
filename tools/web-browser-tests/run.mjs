@@ -7,11 +7,13 @@
 // GPU only (SwiftShader); physical-GPU and hosted acceptance are separate gates
 // recorded in the handoff.
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {readFile, mkdir, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {resolve, sep} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {PNG} from 'pngjs';
 
@@ -45,6 +47,13 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 let browser;
 const observedPages = [];
+const lifecycleChecker = new URL('../../apps/smoke/tests/check_lifecycle_trace.py', import.meta.url);
+function qualifyShutdown(page, entry) {
+  const {consoleMessages} = observedPages.find(observation => observation.page === page);
+  entry.lifecycleTrace = consoleMessages.map(message => message.text).filter(text => text.includes('SMOKE_LIFECYCLE '));
+  entry.lifecycleResult = execFileSync('python3', [fileURLToPath(lifecycleChecker), '-', '--backend', entry.backend],
+    {input: entry.lifecycleTrace.join('\n'), encoding: 'utf8'}).trim();
+}
 async function until(read, accept, label, ms = 15000) {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
@@ -233,6 +242,7 @@ try {
     // Stop halts frames; controls gating: Stop disabled when stopped.
     await page.locator('#stop').click();
     await until(() => state(page), s => s === 'stopped', 'stop');
+    qualifyShutdown(page, entry);
     assert.equal(await page.locator('#stop').isEnabled(), false, 'Stop active while stopped');
     const stopped = await frames(page);
     await delay(120); assert.equal(await frames(page), stopped, 'Frames advanced while stopped');
@@ -363,6 +373,9 @@ try {
     const m = await marker(page);
     assert(m.count > 100, 'No GLSL ES pixels');
     await writeFile(resolve(output, 'forced-webgl2.png'), await canvasShot(page));
+    await page.locator('#stop').click();
+    await until(() => state(page), s => s === 'stopped', 'WebGL 2 stop');
+    qualifyShutdown(page, entry);
     assert.deepEqual(errors, []);
     await c.close();
   });

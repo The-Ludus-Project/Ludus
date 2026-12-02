@@ -1104,7 +1104,8 @@ ReadMaterial(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
                                              "brdf",
                                              "program",
                                              "hair",
-                                             "scattering_distance"},
+                                             "scattering_distance",
+                                             "eye"},
                                             path,
                                             inoutFailure);
     if (status == SceneSourceStatus::Success)
@@ -1173,6 +1174,14 @@ ReadMaterial(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
                                  "hair requires the hair_card model",
                                  JsonPath(path, "hair"));
     }
+    const bool isEye = model == "eye";
+    const JsonValue eye = value.Get("eye");
+    if (isEye != eye.Valid())
+    {
+        return inoutFailure.Fail(SceneSourceStatus::InvalidValue,
+                                 "use the eye object with the eye model",
+                                 JsonPath(path, "eye"));
+    }
     const bool isSkin = model == SKIN_MODEL;
     if (isSkin == false && value.Get("scattering_distance").Valid() == true)
     {
@@ -1236,15 +1245,16 @@ ReadMaterial(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
         }
         outMaterial.Model = SourceMaterialModel::HairCard;
     }
-    else if (isSkin == true)
+    else if (isSkin == true || isEye == true)
     {
         if (value.Get("metallic").Valid() == true)
         {
             return inoutFailure.Fail(SceneSourceStatus::InvalidValue,
-                                     "skin is a dielectric; remove metallic",
+                                     isEye == true ? "eye is a dielectric; remove metallic"
+                                                   : "skin is a dielectric; remove metallic",
                                      JsonPath(path, "metallic"));
         }
-        outMaterial.Model = SourceMaterialModel::Skin;
+        outMaterial.Model = isEye == true ? SourceMaterialModel::Eye : SourceMaterialModel::Skin;
     }
     else if (isCoatedConductor == true)
     {
@@ -1256,7 +1266,7 @@ ReadMaterial(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
     {
         return inoutFailure.Fail(SceneSourceStatus::InvalidValue,
                                  "must be diffuse, metallic_roughness, mix, project_brdf, program, hair_card, skin, "
-                                 "coated_conductor or medium_interface",
+                                 "eye, coated_conductor or medium_interface",
                                  JsonPath(path, "model"));
     }
     status = ReadVector(value.Get("base_color"),
@@ -1311,6 +1321,44 @@ ReadMaterial(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
                             JsonPath(path, "scattering_distance"),
                             inoutFailure,
                             outMaterial.ScatteringDistance);
+    }
+    if (status == SceneSourceStatus::Success && isEye == true)
+    {
+        const JsonPath eyePath(path, "eye");
+        if (eye.Object() == false || eye.MemberCount() != scene_format::EYE_FIELD_COUNT)
+        {
+            return inoutFailure.Fail(SceneSourceStatus::Malformed,
+                                     "set cornea_index, iris_radius, limbus_radius, iris_depth and wetness",
+                                     eyePath);
+        }
+        for (const scene_format::EyeField& field : scene_format::EYE_FIELDS)
+        {
+            float64 number = 0;
+            status = ReadBoundedNumber(eye.Get(field.Key),
+                                       0,
+                                       static_cast<float64>(scene_format::MAX_CORNEA_INDEX),
+                                       JsonPath(eyePath, field.Key),
+                                       inoutFailure,
+                                       number);
+            if (status != SceneSourceStatus::Success)
+            {
+                return status;
+            }
+            const float32 scalar = static_cast<float32>(number);
+            if (scalar < field.Minimum || scalar > field.Maximum)
+            {
+                return inoutFailure.Fail(SceneSourceStatus::InvalidValue,
+                                         "use the eye control's documented range",
+                                         JsonPath(eyePath, field.Key));
+            }
+            outMaterial.Eye.*field.Member = scalar;
+        }
+        if (scene_format::IsEyeParametersValid(outMaterial.Eye) == false)
+        {
+            return inoutFailure.Fail(SceneSourceStatus::InvalidValue,
+                                     "set limbus_radius at least 0.01 globe radii beyond iris_radius",
+                                     JsonPath(eyePath, "limbus_radius"));
+        }
     }
     const JsonValue emission = value.Get("emission");
     if (status == SceneSourceStatus::Success && emission.Valid() == true)

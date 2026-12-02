@@ -259,6 +259,13 @@ inline const foundation::StaticArray<SkinSurfaceField, SKIN_SURFACE_FIELD_COUNT>
 /// not "0.600000024").
 [[nodiscard]] foundation::float64 GetShortestFloat32Decimal(foundation::float32 value);
 
+/// Read the World eye object, returning a field key and a repair for invalid controls.
+[[nodiscard]] bool ReadWorldEye(const QJsonObject& eye, QString& outField, QString& outError);
+/// Build the World eye object using authoring values from the typed optical record.
+[[nodiscard]] QJsonObject MakeWorldEye(content::scene_format::EyeParameters eye);
+/// Give a single eye field its user-facing label and authoring range.
+[[nodiscard]] QJsonObject MakeEyeNumberProperty(const content::scene_format::EyeField& field);
+
 /// A "skin" slot object. A material that is already skin keeps its scattering distance; any other starts from human
 /// skin's normalized-diffusion distance d, (1.50, 0.94, 0.57) mm. It comes from the measured skin1 coefficients of
 /// Henrik Wann Jensen, Stephen R. Marschner, Marc Levoy and Pat Hanrahan, "A Practical Model for Subsurface Light

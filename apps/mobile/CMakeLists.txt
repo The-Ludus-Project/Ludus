@@ -1,3 +1,5 @@
+add_subdirectory("${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src/mobile" "${CMAKE_CURRENT_BINARY_DIR}/surface_fixture")
+
 add_library(ludus_mobile_session STATIC session.cpp)
 target_link_libraries(ludus_mobile_session PUBLIC Ludus::FoundationTime Ludus::FoundationContainers)
 ludus_apply_project_defaults(ludus_mobile_session)
@@ -5,8 +7,8 @@ option(LUDUS_MOBILE_WITHHOLD_READY "Exercise the M1 control with a visible shell
 if(NOT LUDUS_MOBILE_HOST)
     # A plain exception-free check, not a Catch2 suite: ludus_compile_policy reserves *_tests targets for
     # Catch2 executables, which re-enable exceptions. The CTest name keeps the suite's name.
-    add_executable(ludus_mobile_session_check tests/session_tests.cpp)
-    target_link_libraries(ludus_mobile_session_check PRIVATE ludus_mobile_session)
+    add_executable(ludus_mobile_session_check tests/session_tests.cpp tests/surface_replay.cpp)
+    target_link_libraries(ludus_mobile_session_check PRIVATE ludus_mobile_session ludus_mobile_surface_fixture)
     ludus_apply_project_defaults(ludus_mobile_session_check)
     add_test(NAME ludus_mobile_session_tests COMMAND ludus_mobile_session_check)
     set_tests_properties(ludus_mobile_session_tests PROPERTIES LABELS "unit;mobile")
@@ -61,6 +63,6 @@ elseif(ANDROID)
     set_target_properties(ludus_mobile PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/jniLibs/arm64-v8a")
 endif()
 target_sources(ludus_mobile PRIVATE host_record.cpp)
-target_link_libraries(ludus_mobile PRIVATE ludus_mobile_session)
+target_link_libraries(ludus_mobile PRIVATE ludus_mobile_session ludus_mobile_surface_fixture)
 ludus_apply_project_defaults(ludus_mobile)
 target_compile_definitions(ludus_mobile PRIVATE LUDUS_MOBILE_WITHHOLD_READY=$<BOOL:${LUDUS_MOBILE_WITHHOLD_READY}>)

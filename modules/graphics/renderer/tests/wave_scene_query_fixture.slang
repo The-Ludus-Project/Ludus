@@ -86,7 +86,36 @@ void EvaluateWaveSceneQueryFixture(uint index)
                                                                asfloat(Cases[2].w));
         Results[destination] =
             uint4(asuint(diffracted.Field), diffracted.IsDiffracting == true ? 1u : 0u, uint(WaveQuery::Ready));
-        Results[destination + 1] = uint4(0);
+        // The same connection through the public authoring helpers, from triangle corners.
+        float3 alongWorld =
+            edge.BeginWorld + (edge.EndWorld - edge.BeginWorld) * LUDUS_WAVE_PARITY_UTD_EDGE_OPPOSITE_ALONG;
+        UtdEdge rebuilt;
+        bool isBuilt =
+            TryMakeUtdEdge(edge.BeginWorld,
+                           edge.EndWorld,
+                           alongWorld + edge.FaceDirectionsWorld[0] * LUDUS_WAVE_PARITY_UTD_EDGE_OPPOSITE_OFFSET,
+                           alongWorld + edge.FaceDirectionsWorld[1] * LUDUS_WAVE_PARITY_UTD_EDGE_OPPOSITE_OFFSET,
+                           edge.FaceCount,
+                           rebuilt);
+        bool isVisible = Cases[base + 1].w != 0;
+        WaveConnectionField connection =
+            isPlaneWave == true
+                ? BeginDistantWaveConnectionField(incidence,
+                                                  asfloat(Cases[base + 1]).xyz,
+                                                  asfloat(Cases[2].w),
+                                                  isVisible)
+                : BeginWaveConnectionField(incidence, asfloat(Cases[base + 1]).xyz, asfloat(Cases[2].w), isVisible);
+        if (isBuilt == true)
+            AddUtdEdgeToWaveConnectionField(connection, rebuilt);
+        Results[destination + 1] = isBuilt == true ? uint4(asuint(connection.Field),
+                                                           asuint(GetWaveConnectionPower(connection)),
+                                                           connection.DiffractingEdgeCount)
+                                                   : uint4(0);
+        float2 freeSpace =
+            isPlaneWave == true
+                ? float2(0)
+                : EvaluateWaveFreeSpaceField(incidence, asfloat(Cases[base + 1]).xyz, asfloat(Cases[2].w));
+        Results[destination + 2] = uint4(asuint(freeSpace), 0, 0);
         return;
     }
     if (Cases[0].w == LUDUS_WAVE_PARITY_CHAIN_TAG)

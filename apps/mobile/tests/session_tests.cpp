@@ -1,5 +1,7 @@
 #include "../session.hpp"
 
+#include "surface_replay.hpp"
+
 #include <cstdio>
 #include <string_view>
 
@@ -117,6 +119,11 @@ int main()
     if (CheckLossAndControl() == false)
     {
         std::fputs("Mobile control or event queue failed\n", stderr);
+        return 1;
+    }
+    if (CheckSurfaceReplay() == false || CheckFifoRetirementSupport() == false)
+    {
+        std::fputs("Mobile surface replay or FIFO retirement policy failed\n", stderr);
         return 1;
     }
     return 0;

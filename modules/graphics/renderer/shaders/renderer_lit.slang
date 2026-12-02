@@ -3,6 +3,7 @@
 #include "math.slang"
 #include "raster_bindings.slang"
 #include "renderer_environment_layout.h"
+#include "renderer_eye.slang"
 #include "renderer_shadow_depth.slang"
 #include "shading_normal.slang"
 // Thanks to Google/Filament authors, Physically Based Rendering in Filament,
@@ -41,6 +42,8 @@ struct Parameters
     // Z, W: primary and secondary highlight shifts in radians toward the card normal.
     float4 HairStrand;
     // X, Y: primary and base-colour-tinted secondary highlight weights.
+    // For an eye the mutually exclusive payload uses HairStrand = (-index, iris, limbus, depth)
+    // and HairHighlights.x = wetness.
     float4 HairHighlights;
     // XYZ: a skin material's linear RGB scattering distance in metres. W: its one-based skin profile slot
     // (DEFERRED_MAX_SKIN_PROFILES), or zero for every other material.
@@ -161,8 +164,17 @@ struct Varying
     float ForwardDepthMetres : TEXCOORD12;
 #endif
 #ifdef LUDUS_DEBUG_VIEW
-    // Last member, so ordinary shadow fragments still match the earlier varying locations.
+    // Keep debug data after the ordinary shadow-fragment varying locations.
     float2 DebugDepthRange : TEXCOORD10;
+#endif
+#ifdef LUDUS_AUTHORED_INPUTS
+#    ifdef LUDUS_DEFERRED_MESH_LIGHTS
+    float3 ToCameraMesh : TEXCOORD13;
+#    elif defined(LUDUS_DEBUG_VIEW)
+    float3 ToCameraMesh : TEXCOORD11;
+#    else
+    float3 ToCameraMesh : TEXCOORD10;
+#    endif
 #endif
 };
 
@@ -197,6 +209,14 @@ struct Varying
     output.TangentWorld = float4(tangentWorld, input.TangentMesh.w * (determinant < 0 ? -1 : 1));
     output.ColorVertex = input.ColorVertex;
     output.MaterialUv1 = input.MaterialUv1;
+    // Rows of the world-to-mesh linear transform, ignoring its common positive scale.
+    float3 toCameraWorld =
+        (int(input.EyeWorld.w + .5) & 2) != 0 ? input.EyeWorld.xyz : input.EyeWorld.xyz - output.PositionWorld;
+    float orientation = determinant < 0 ? -1 : 1;
+    output.ToCameraMesh = float3(dot(cross(column1World, column2World), toCameraWorld),
+                                 dot(cross(column2World, column0World), toCameraWorld),
+                                 dot(cross(column0World, column1World), toCameraWorld)) *
+                          orientation;
 #else
     output.NormalWorld = NormalizeOrZero(float3(dot(input.NormalMeshToWorldRow0.xyz, input.NormalMesh),
                                                 dot(input.NormalMeshToWorldRow1.xyz, input.NormalMesh),
@@ -998,6 +1018,28 @@ SurfaceSample SampleMaterial(in Varying input)
                                            positionDerivativeYWorld,
                                            uvDerivativeXMaterial,
                                            uvDerivativeYMaterial);
+    }
+#    endif
+#    ifdef LUDUS_AUTHORED_INPUTS
+    if (material.HairStrand.x <= -1)
+    {
+        RasterEyeProjection eye = ProjectRasterEye(input.TexcoordUv,
+                                                   input.ToCameraMesh,
+                                                   float4(-material.HairStrand.x, material.HairStrand.yzw));
+        float2 irisUv = eye.IrisUv * material.UvTransform.xy + material.UvTransform.zw;
+        float2 scleraUv = eye.ScleraUv * material.UvTransform.xy + material.UvTransform.zw;
+        float3 irisColor = material.Options.y < 0
+                               ? colorTexture.Sample(colorSampler, irisUv).rgb
+                               : colorTexture.SampleLevel(colorSampler, irisUv, material.Options.y).rgb;
+        float3 scleraColor = material.Options.y < 0
+                                 ? colorTexture.Sample(colorSampler, scleraUv).rgb
+                                 : colorTexture.SampleLevel(colorSampler, scleraUv, material.Options.y).rgb;
+        baseColor.rgb = lerp(irisColor, scleraColor, eye.ScleraWeight) * material.Tint.rgb;
+        if (material.Authored.x > .5)
+            baseColor.rgb *= input.ColorVertex.rgb;
+        // Opaque base-colour alpha is an optional clear tear-line mask; the cooker retains it.
+        roughness = ComputeRasterEyeRoughness(roughness, eye.ScleraWeight, material.HairHighlights.x, 1 - baseColor.a);
+        metallic = 0;
     }
 #    endif
     float3 geometricNormalWorld = cross(positionDerivativeXWorld, positionDerivativeYWorld);

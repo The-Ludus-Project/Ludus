@@ -58,6 +58,15 @@ struct ViewportExposure final
     /// Meaningful when Mode is Physical.
     foundation::float32 ExposureValue100 = 0;
 };
+/// Input revision and applied lighting for one built-in viewport image, captured at submission.
+struct WorldLightingFrame final
+{
+    foundation::uint64 WorldRevision = 0;
+    foundation::uint64 CameraRevision = 0;
+    foundation::uint64 SubmittedTicks = 0;
+    QByteArray BakeKey;
+};
+
 // Main-thread renderer/device owner. Never destroys another preview's session.
 // Its frames reach PreviewViewport through the ViewportFrameSource contract.
 class RenderPreview final : public ViewportFrameSource
@@ -75,6 +84,11 @@ public:
     [[nodiscard]] bool SaveSurfaceBake();
     [[nodiscard]] QSharedPointer<const WorldSurfaceBake> GetSurfaceBake() const;
     [[nodiscard]] QString GetSurfaceBakeFailure() const;
+    [[nodiscard]] const WorldSurfaceBakeState& GetSurfaceBakeState() const noexcept;
+    [[nodiscard]] foundation::uint64 GetWorldRevision() const noexcept;
+    [[nodiscard]] foundation::uint64 GetCameraRevision() const noexcept;
+    /// Provenance of the image that the next successful TakeFrame will lease. GUI thread only.
+    [[nodiscard]] WorldLightingFrame GetPendingWorldLightingFrame() const;
     [[nodiscard]] bool Start();
     [[nodiscard]] bool AdmitDevice(const graphics::rhi::NativeDeviceDescription& native);
     /// Start an engine-owned headless device for viewports that cannot share Qt's device.
@@ -457,6 +471,23 @@ public:
         return mDeviceSerial;
     }
     [[nodiscard]] graphics::rhi::RasterStatus PinDevice(graphics::rhi::NativeDeviceLease& outLease) noexcept;
+    /// @brief Record whether a Qt Quick compositor renders on this preview's device.
+    ///
+    /// The shared-device viewport sets it once Qt adopted the device and clears it before Qt's
+    /// scene graph goes away. Only then can the editor compositor be captured (G4).
+    void SetCompositorAttached(bool isAttached) noexcept;
+    /// True while a Qt Quick compositor renders on this preview's device.
+    [[nodiscard]] bool IsCompositorAttached() const noexcept;
+    /// @brief Open one compositor frame for an external-frame capture (rhi::BeginExternalCaptureFrame).
+    ///
+    /// Call from Qt's beforeFrameBegin, on the GUI thread. Does nothing without an owned device
+    /// or an attached compositor; a refused frame is not counted.
+    void BeginCompositorFrame() noexcept;
+    /// @brief Close the compositor frame opened by BeginCompositorFrame(), from Qt's afterFrameEnd.
+    /// @param isSubmitted False when Qt abandoned the frame.
+    void EndCompositorFrame(bool isSubmitted) noexcept;
+    /// Ask the compositor to draw a frame soon, so an armed compositor capture sees one.
+    void RequestCompositorFrame();
     [[nodiscard]] LUDUS_INLINE bool HasPendingFrame() const noexcept override
     {
         return mHasPendingFrame;
@@ -482,6 +513,8 @@ Q_SIGNALS:
     void DeviceRequested();
     /// Emitted before the owned device is destroyed; borrowers must release device resources.
     void DeviceStopping();
+    /// A compositor capture waits for a Qt Quick frame; the shared-device viewport schedules one.
+    void CompositorFrameRequested();
     /// A browser device failed before it reached Ready; the device is stopped, the start stays pending
     /// and no error is shown. The receiver must admit another API or call ReportBrowserUnavailable.
     void BrowserApiFailed(ludus::editor::BrowserViewportApi api, const QString& reason);
@@ -513,6 +546,8 @@ Q_SIGNALS:
     void ShadersRejected(foundation::uint64 revision, const QString& reason);
 
 private:
+    bool mIsCompositorAttached = false;
+    bool mIsCompositorFrameOpen = false;
     [[nodiscard]] PreviewViewOptions makeViewOptions(foundation::uint32 width,
                                                      foundation::uint32 height) const noexcept;
     /// Shared body of DescribeGraphView and DescribeConventionalView; failure preserves outView.
@@ -597,6 +632,11 @@ private:
     graphics::renderer::ViewportFrame mPendingFrame;
     graphics::renderer::ViewportImage mPendingImage;
     graphics::rhi::SubmissionToken mProducer;
+    foundation::uint64 mWorldRevision = 0;
+    foundation::uint64 mCameraRevision = 0;
+    WorldLightingFrame mPreparedWorldLighting;
+    WorldLightingFrame mSubmittedWorldLighting;
+    WorldLightingFrame mPendingWorldLighting;
 #if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
     QByteArray mBrowserPreparedSceneIdentity;
     QByteArray mBrowserSubmittedSceneIdentity;

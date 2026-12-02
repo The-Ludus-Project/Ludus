@@ -517,6 +517,8 @@ QString MaterialModelName(content::scene_format::MaterialModel model)
     {
         case content::scene_format::MaterialModel::HairCard:
             return QStringLiteral("hair_card");
+        case content::scene_format::MaterialModel::Eye:
+            return QStringLiteral("eye");
         case content::scene_format::MaterialModel::Skin:
             return QStringLiteral("skin");
         case content::scene_format::MaterialModel::MetallicRoughness:

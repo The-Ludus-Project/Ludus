@@ -1,0 +1,18 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "linux-clang-development",
+      "displayName": "Eyeball comparison scene data",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/eyeball-comparison"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-clang-development",
+      "configurePreset": "linux-clang-development",
+      "targets": ["eyeball_comparison"]
+    }
+  ]
+}
