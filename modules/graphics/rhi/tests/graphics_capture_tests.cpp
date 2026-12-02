@@ -883,18 +883,19 @@ TEST_CASE("G3 RenderDoc negotiates the discard API and requires launch attachmen
     backend::RenderDocCaptureAdapter adapter;
     CaptureSession session;
     void* dispatch = &session;
-    adapter.Initialize(nullptr, Backend::Vulkan, &dispatch);
+    void* instance = static_cast<void*>(&dispatch);
+    adapter.Initialize(nullptr, Backend::Vulkan, instance);
     internal::SetGraphicsCaptureAdapter(&adapter);
     GraphicsCaptureCapabilities capabilities;
     REQUIRE(GetGraphicsCaptureCapabilities(session.Device, capabilities) == GraphicsCaptureError::None);
     CHECK(capabilities.Tool == GraphicsCaptureTool::RenderDoc);
     CHECK(capabilities.Unavailable == GraphicsCaptureError::RestartRequired);
     gRenderDoc.IsApiSupported = false;
-    adapter.Initialize(GetRenderDocApi, Backend::Vulkan, &dispatch);
+    adapter.Initialize(GetRenderDocApi, Backend::Vulkan, instance);
     CHECK(gRenderDoc.RequestedVersion == eRENDERDOC_API_Version_1_4_0);
     CHECK(adapter.QueryState().IsRestartRequired == true);
     gRenderDoc.IsApiSupported = true;
-    adapter.Initialize(GetRenderDocApi, Backend::Vulkan, &dispatch);
+    adapter.Initialize(GetRenderDocApi, Backend::Vulkan, instance);
     CHECK(adapter.QueryState().IsToolAttached == true);
     gRenderDoc.IsCapturing = true;
     GraphicsCaptureIdentity identity;
@@ -910,7 +911,7 @@ TEST_CASE("G3 RenderDoc verifies this frame and restores the external template",
     backend::RenderDocCaptureAdapter adapter;
     CaptureSession session;
     void* dispatch = &session;
-    adapter.Initialize(GetRenderDocApi, Backend::Vulkan, &dispatch);
+    adapter.Initialize(GetRenderDocApi, Backend::Vulkan, static_cast<void*>(&dispatch));
     internal::SetGraphicsCaptureAdapter(&adapter);
     const GraphicsCaptureIdentity identity = session.Arm();
     session.RenderFrame();
@@ -970,7 +971,7 @@ TEST_CASE("G3 RenderDoc discards skipped frames and captures the next submission
     backend::RenderDocCaptureAdapter adapter;
     CaptureSession session;
     void* dispatch = &session;
-    adapter.Initialize(GetRenderDocApi, Backend::Vulkan, &dispatch);
+    adapter.Initialize(GetRenderDocApi, Backend::Vulkan, static_cast<void*>(&dispatch));
     internal::SetGraphicsCaptureAdapter(&adapter);
     const GraphicsCaptureIdentity identity = session.Arm();
     backend::NextFrame = FrameStatus::Skipped;
@@ -989,7 +990,7 @@ TEST_CASE("G3 RenderDoc never overwrites a bundle and cancels only owned capture
     backend::RenderDocCaptureAdapter adapter;
     CaptureSession session;
     void* dispatch = &session;
-    adapter.Initialize(GetRenderDocApi, Backend::Vulkan, &dispatch);
+    adapter.Initialize(GetRenderDocApi, Backend::Vulkan, static_cast<void*>(&dispatch));
     internal::SetGraphicsCaptureAdapter(&adapter);
     SECTION("existing bundle remains untouched")
     {
@@ -1034,7 +1035,7 @@ TEST_CASE("G3 RenderDoc rejects stale files and abandons a failed native stop", 
     backend::RenderDocCaptureAdapter adapter;
     CaptureSession session;
     void* dispatch = &session;
-    adapter.Initialize(GetRenderDocApi, Backend::Vulkan, &dispatch);
+    adapter.Initialize(GetRenderDocApi, Backend::Vulkan, static_cast<void*>(&dispatch));
     internal::SetGraphicsCaptureAdapter(&adapter);
     SECTION("native start had no matching hooked Vulkan instance")
     {
@@ -1063,6 +1064,6 @@ TEST_CASE("G3 RenderDoc rejects stale files and abandons a failed native stop", 
     }
     CHECK(gRenderDoc.Template == "/external/original");
     CHECK(gRenderDoc.IsCapturing == false);
-    CHECK(gRenderDoc.Discards == (gRenderDoc.CanEnd == false ? 1 : 0));
+    CHECK(gRenderDoc.Discards == (gRenderDoc.CanEnd == false ? 1U : 0U));
 }
 #endif

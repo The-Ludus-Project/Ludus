@@ -127,8 +127,8 @@ TEST_CASE("Direct3D 12 clears and reads back a headless target", "[rhi][windows]
         CHECK(pixels[i + 3] == 255);
     }
     // A wrong-size destination is rejected without reading.
-    uint8 small[BYTES_PER_PIXEL]{};
-    CHECK(rhi::backend::ReadHeadlessPixels(small) == false);
+    StaticArray<uint8, BYTES_PER_PIXEL> undersizedPixels{};
+    CHECK(rhi::backend::ReadHeadlessPixels({undersizedPixels.GetData(), undersizedPixels.GetSize()}) == false);
 }
 
 TEST_CASE("Direct3D 12 resizes the headless target and keeps frames fenced", "[rhi][windows][gpu]")
