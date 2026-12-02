@@ -566,6 +566,16 @@ RasterStatus RayVulkanBuildGeometry(usize slot,
 }
 } // namespace
 RasterStatus
+RayCreateProceduralGeometry(foundation::usize, const RayProceduralGeometryDescription&, RayAllocation&) noexcept
+{
+    return RasterStatus::Unsupported;
+}
+RasterStatus RayCreateMotionGeometry(foundation::usize, const RayMotionGeometryDescription&, RayAllocation&) noexcept
+{
+    return RasterStatus::Unsupported;
+}
+
+RasterStatus
 RayCreateGeometry(usize slot, const RayGeometryDescription& description, RayAllocation& allocation) noexcept
 {
     return RayVulkanBuildGeometry(slot, VK_NULL_HANDLE, description, allocation);

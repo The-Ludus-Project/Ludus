@@ -1,12 +1,15 @@
 #pragma once
 
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/base/types.h>
+
+#include <ludus/foundation/containers/static_array.hpp>
 
 #include <ludus/graphics/rhi/raster.h>
 
 namespace ludus::graphics::rhi
 {
-/// Immutable native triangle BLAS in the shared resource registry. Copies borrow
+/// Immutable native geometry BLAS in the shared resource registry. Copies borrow
 /// identity; scenes and pending builds retain the exact incarnation after Destroy.
 /// R16b refits and compacted copies publish new incarnations instead of mutating one.
 struct RayGeometryHandle final
@@ -48,14 +51,14 @@ struct RayCapabilities final
     bool InlineQueries = false;
     /// Native ray stage/function-table execution. Metal requires hardware traversal and function pointers.
     bool RayPipelines = false;
-    /// Procedural intersections; false for RT0.
+    /// Native procedural AABB builds and mixed compute queries in the Procedural profile.
     bool ProceduralIntersections = false;
     /// R16b native refits of update-enabled geometry and scenes into new incarnations
     /// (UpdateRayGeometry, UpdateRayScene). False for the RT0-only profile.
     bool Updates = false;
     /// R16b compacted copies of compaction-enabled geometry (CompactRayGeometry).
     bool CanCompact = false;
-    /// Motion geometry; false for RT0.
+    /// Native vertex-motion BLAS builds and time-dependent compute queries in the TriangleMotion profile.
     bool Motion = false;
     /// Enabled maximum instances per scene, clamped from StorageLimits::RayInstances
     /// by backend/representation limits. Per-scene byte budgets may reject smaller scenes.
@@ -66,6 +69,10 @@ struct RayCapabilities final
     /// The packed opacity table has an independent 256 MiB representation bound: UV
     /// offsets count float4 words; scalar alpha offsets stay aligned to four values.
     ludus::foundation::usize MaxBufferBytes = 0;
+    /// Maximum AABBs in one procedural BLAS. Zero when the profile is unavailable.
+    ludus::foundation::usize MaxProceduralBounds = 0;
+    /// Maximum equally spaced position keyframes per motion BLAS. Zero when unavailable.
+    ludus::foundation::usize MaxMotionKeyframes = 0;
 };
 /// Borrowed local triangle-list inputs, copied/consumed before creation returns.
 /// Finite positions in meters and optional finite top-left UVs are tightly packed.
@@ -98,6 +105,43 @@ struct RayGeometryDescription final
     /// R16b: build a BLAS that CompactRayGeometry can copy into a smaller incarnation.
     /// Requires RayCapabilities::CanCompact.
     bool ShouldAllowCompaction = false;
+};
+/// One conservative geometry-local bounding box in meters. Each minimum is
+/// strictly below its maximum. Components are finite and within +/-1000000 meters.
+struct RayProceduralBounds final
+{
+    /// Number of coordinates in a geometry-space corner.
+    static constexpr ludus::foundation::usize COORDINATE_COUNT = 3;
+    /// Lower XYZ corner of the complete custom primitive.
+    ludus::foundation::StaticArray<ludus::foundation::float32, COORDINATE_COUNT> MinimumGeometry{};
+    /// Upper XYZ corner of the complete custom primitive.
+    ludus::foundation::StaticArray<ludus::foundation::float32, COORDINATE_COUNT> MaximumGeometry{};
+};
+/// Immutable procedural bounds. The compute shader owns the intersection and any
+/// extra primitive data. The native primitive index addresses this view.
+struct RayProceduralGeometryDescription final
+{
+    /// Nonempty bounds, copied during creation, up to MaxProceduralBounds.
+    ludus::foundation::BorrowedView<const RayProceduralBounds> Bounds{};
+    /// Peak byte limit for native bounds, structure and build scratch. Zero is invalid.
+    ludus::foundation::usize ByteBudget = 0;
+};
+/// An indexed triangle list with fixed topology and equally spaced position keys.
+/// Vertices interpolate linearly per segment on the normalized shutter [0,1].
+/// A triangle with zero area at the query time has no surface to intersect.
+struct RayMotionGeometryDescription final
+{
+    /// Copied key-major packed XYZ scalars in meters, within +/-1000000.
+    /// The extent must be exactly KeyframeCount * VertexCount * 3.
+    ludus::foundation::BorrowedView<const ludus::foundation::float32> KeyframePositions{};
+    /// Copied local indices, all below VertexCount. Positive multiple of three.
+    ludus::foundation::BorrowedView<const ludus::foundation::uint32> Indices{};
+    /// Positive number of vertices in every key.
+    ludus::foundation::usize VertexCount = 0;
+    /// At least two and at most MaxMotionKeyframes.
+    ludus::foundation::usize KeyframeCount = 0;
+    /// Peak byte limit for native inputs, structure and build scratch. Zero is invalid.
+    ludus::foundation::usize ByteBudget = 0;
 };
 /// Copied instance and opacity contract. Reference filtering uses a declared fixed
 /// mip with nearest or bilinear alpha; it never borrows raster derivatives.
@@ -142,6 +186,10 @@ struct RaySceneDescription final
     ludus::foundation::usize ByteBudget = 0;
     /// R16b: build a refittable TLAS for UpdateRayScene. Requires RayCapabilities::Updates.
     bool ShouldAllowUpdate = false;
+    /// Extended profiles require opaque, unpartitioned instances and immutable scenes.
+    /// Procedural can mix boxes and static triangles. TriangleMotion can mix moving
+    /// and static triangles. Both use static instance transforms. Query extended scenes through reflected compute.
+    RaySceneProfile Profile = RaySceneProfile::StaticTriangles;
 };
 /// R16b compaction request: copy a Ready compaction-enabled BLAS into a new incarnation
 /// of its native compacted size.
@@ -234,6 +282,16 @@ struct RayResourceStats final
 /// Asynchronously build a copied immutable BLAS. Ready/Pending publishes ownership;
 /// failure preserves null output. Owner-thread/between-frames only.
 [[nodiscard]] RasterStatus CreateRayGeometry(DeviceHandle, const RayGeometryDescription&, RayGeometryHandle&) noexcept;
+/// Build a procedural BLAS on a device with ProceduralIntersections. Only
+/// Ready/Pending publishes a handle. Owner-thread, between frames.
+[[nodiscard]] RasterStatus CreateProceduralRayGeometry(DeviceHandle device,
+                                                       const RayProceduralGeometryDescription& description,
+                                                       RayGeometryHandle& outGeometry) noexcept;
+/// Build a vertex-motion BLAS on a device with Motion. Rebuild to replace keys.
+/// Only Ready/Pending publishes a handle. Owner-thread, between frames.
+[[nodiscard]] RasterStatus CreateMotionRayGeometry(DeviceHandle device,
+                                                   const RayMotionGeometryDescription& description,
+                                                   RayGeometryHandle& outGeometry) noexcept;
 /// Asynchronously build a TLAS/opacity table. Pending BLAS returns NotReady without
 /// publishing output. Ready/Pending retains every exact input version. Between frames.
 [[nodiscard]] RasterStatus CreateRayScene(DeviceHandle, const RaySceneDescription&, RaySceneHandle&) noexcept;

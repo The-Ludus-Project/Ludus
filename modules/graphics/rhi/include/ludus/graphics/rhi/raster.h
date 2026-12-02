@@ -24,6 +24,16 @@ namespace internal
 /// Private access to portable resource identities; not an application API.
 struct RasterAccess;
 } // namespace internal
+/// Traversal contract shared by a scene and its reflected compute shader binding.
+enum class RaySceneProfile : ludus::foundation::uint8
+{
+    /// RT0 static triangles, including the existing opacity-filtering ABI.
+    StaticTriangles,
+    /// Mixed static opaque triangles and user-intersected procedural bounds.
+    Procedural,
+    /// Native piecewise-linear vertex motion sampled at a shader-supplied time.
+    TriangleMotion,
+};
 /// Immutable TLAS and copied opacity table, including offscreen instances.
 /// Copies borrow identity; query batches and compute binding snapshots retain the
 /// exact TLAS and its BLAS versions until their accepted GPU uses complete.
@@ -468,6 +478,8 @@ struct RasterBinding final
     /// Must be a format whose enabled FormatCapabilities::Uses.Storage is true; the bound
     /// Storage view must have exactly this format. Ignored for every other kind.
     RasterFormat StorageFormat = RasterFormat::Rgba8Unorm;
+    /// Declares the shader's traversal contract for RayScene. Other binding kinds require the default.
+    RaySceneProfile RayProfile = RaySceneProfile::StaticTriangles;
 };
 /// Byte offsets indexed by group-zero binding number, copied into each accepted packet.
 /// Non-dynamic and absent bindings require zero. Values are added to the snapshot

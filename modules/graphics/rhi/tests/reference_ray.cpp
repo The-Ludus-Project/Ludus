@@ -37,6 +37,16 @@ RasterStatus RayCreateProgram(foundation::usize, const ShaderDescription&) noexc
 {
     return reference::IsRayAvailable == true ? RasterStatus::Ready : RasterStatus::Unsupported;
 }
+RasterStatus
+RayCreateProceduralGeometry(foundation::usize, const RayProceduralGeometryDescription&, RayAllocation&) noexcept
+{
+    return RasterStatus::Unsupported;
+}
+RasterStatus RayCreateMotionGeometry(foundation::usize, const RayMotionGeometryDescription&, RayAllocation&) noexcept
+{
+    return RasterStatus::Unsupported;
+}
+
 RasterStatus RayCreateGeometry(foundation::usize, const RayGeometryDescription&, RayAllocation& outAllocation) noexcept
 {
     return reference::IsRayAvailable == true ? StartBuild(outAllocation) : RasterStatus::Unsupported;

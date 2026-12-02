@@ -10,6 +10,16 @@ RasterStatus RayCreateProgram(foundation::usize, const ShaderDescription&) noexc
 {
     return RasterStatus::Unsupported;
 }
+RasterStatus
+RayCreateProceduralGeometry(foundation::usize, const RayProceduralGeometryDescription&, RayAllocation&) noexcept
+{
+    return RasterStatus::Unsupported;
+}
+RasterStatus RayCreateMotionGeometry(foundation::usize, const RayMotionGeometryDescription&, RayAllocation&) noexcept
+{
+    return RasterStatus::Unsupported;
+}
+
 RasterStatus RayCreateGeometry(foundation::usize, const RayGeometryDescription&, RayAllocation&) noexcept
 {
     return RasterStatus::Unsupported;

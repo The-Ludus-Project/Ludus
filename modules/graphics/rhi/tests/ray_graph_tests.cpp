@@ -210,6 +210,39 @@ TEST_CASE("R16a/R17a graph scene imports require the negotiated static-triangle 
     REQUIRE(DiscardOrderedGraph(session.Device, graph) == RasterStatus::Ready);
 }
 
+TEST_CASE("Extended ray geometry and bindings require their own capabilities", "[rhi][ray]")
+{
+    RaySession session;
+    RayCapabilities capabilities;
+    REQUIRE(GetRayCapabilities(session.Device, capabilities) == RasterStatus::Ready);
+    CHECK(capabilities.StaticTriangles == true);
+    CHECK(capabilities.ProceduralIntersections == false);
+    CHECK(capabilities.Motion == false);
+
+    RayGeometryHandle geometry;
+    const RayProceduralBounds bounds[]{{{-1, -1, -1}, {1, 1, 1}}};
+    CHECK(CreateProceduralRayGeometry(session.Device, {bounds, RAY_BYTE_BUDGET}, geometry) ==
+          RasterStatus::Unsupported);
+    CHECK(CreateMotionRayGeometry(session.Device, {}, geometry) == RasterStatus::Unsupported);
+    CHECK(GetStatus(session.Device, geometry) == RasterStatus::InvalidHandle);
+    const RaySceneProfile profiles[]{RaySceneProfile::Procedural, RaySceneProfile::TriangleMotion};
+    for (RaySceneProfile profile : profiles)
+    {
+        RaySceneHandle scene;
+        const RaySceneDescription description{ .ByteBudget = RAY_BYTE_BUDGET, .Profile = profile };
+        CHECK(CreateRayScene(session.Device, description, scene) == RasterStatus::Unsupported);
+        CHECK(GetStatus(session.Device, scene) == RasterStatus::InvalidHandle);
+        const RasterBinding binding
+        {
+            .Kind = RasterBindingKind::RayScene,
+            .Visibility = RasterVisibility::Compute,
+            .RayProfile = profile,
+        };
+        BindingLayoutHandle layout;
+        CHECK(CreateBindingLayout(session.Device, {&binding, 1}, layout) == RasterStatus::Unsupported);
+    }
+}
+
 TEST_CASE("R16a graph scene imports wait for native builds and roll back rejected setup", "[rhi][ray][graph]")
 {
     RaySession session;

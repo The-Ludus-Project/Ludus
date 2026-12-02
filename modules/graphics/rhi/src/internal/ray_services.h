@@ -349,6 +349,113 @@ CreateRayGeometry(DeviceHandle device, const RayGeometryDescription& description
 {
     return BuildRayGeometry(device, description, RAY_NO_SOURCE, output);
 }
+RasterStatus CreateProceduralRayGeometry(DeviceHandle device,
+                                         const RayProceduralGeometryDescription& description,
+                                         RayGeometryHandle& outGeometry) noexcept
+{
+    const RasterStatus admission = Admission(device);
+    if (admission != RasterStatus::Ready)
+    {
+        return admission;
+    }
+    const RayCapabilities limits = backend::RayLimits();
+    if (limits.ProceduralIntersections == false)
+    {
+        return RasterStatus::Unsupported;
+    }
+    const BorrowedView<const RayProceduralBounds> bounds = description.Bounds;
+    if (bounds.IsValid() == false || bounds.IsEmpty() == true || description.ByteBudget == 0)
+    {
+        return RasterStatus::InvalidDescription;
+    }
+    if (bounds.GetSize() > limits.MaxProceduralBounds ||
+        bounds.GetSize() > limits.MaxBufferBytes / sizeof(RayProceduralBounds) ||
+        bounds.GetSize() > description.ByteBudget / sizeof(RayProceduralBounds))
+    {
+        return RasterStatus::CapacityExceeded;
+    }
+    for (const RayProceduralBounds& box : bounds)
+    {
+        for (usize axis = 0; axis < RAY_POSITION_COMPONENT_COUNT; ++axis)
+        {
+            if (RayPosition(box.MinimumGeometry[axis]) == false || RayPosition(box.MaximumGeometry[axis]) == false ||
+                box.MinimumGeometry[axis] >= box.MaximumGeometry[axis])
+            {
+                return RasterStatus::InvalidDescription;
+            }
+        }
+    }
+    return Publish(RasterKind::RayGeometry, outGeometry, [&description](usize slot, Record& inoutRecord) noexcept {
+        if (RayRecord(inoutRecord) == false)
+        {
+            return StorageFailure();
+        }
+        inoutRecord.Ray->Profile = RaySceneProfile::Procedural;
+        return backend::RayCreateProceduralGeometry(slot, description, inoutRecord.Ray->Allocation);
+    });
+}
+RasterStatus CreateMotionRayGeometry(DeviceHandle device,
+                                     const RayMotionGeometryDescription& description,
+                                     RayGeometryHandle& outGeometry) noexcept
+{
+    const RasterStatus admission = Admission(device);
+    if (admission != RasterStatus::Ready)
+    {
+        return admission;
+    }
+    const RayCapabilities limits = backend::RayLimits();
+    if (limits.Motion == false)
+    {
+        return RasterStatus::Unsupported;
+    }
+    const BorrowedView<const float32> positions = description.KeyframePositions;
+    const BorrowedView<const uint32> indices = description.Indices;
+    if (positions.IsValid() == false || indices.IsValid() == false || description.KeyframeCount < 2 ||
+        description.VertexCount == 0 || indices.IsEmpty() == true ||
+        indices.GetSize() % RAY_TRIANGLE_CORNER_COUNT != 0 || description.ByteBudget == 0)
+    {
+        return RasterStatus::InvalidDescription;
+    }
+    if (description.KeyframeCount > limits.MaxMotionKeyframes ||
+        description.VertexCount >
+            limits.MaxBufferBytes / sizeof(float32) / RAY_POSITION_COMPONENT_COUNT / description.KeyframeCount ||
+        indices.GetSize() > limits.MaxBufferBytes / sizeof(uint32))
+    {
+        return RasterStatus::CapacityExceeded;
+    }
+    if (positions.GetSize() != description.KeyframeCount * description.VertexCount * RAY_POSITION_COMPONENT_COUNT)
+    {
+        return RasterStatus::InvalidDescription;
+    }
+    const usize positionBytes = positions.GetSize() * sizeof(float32);
+    if (positionBytes > description.ByteBudget ||
+        indices.GetSize() > (description.ByteBudget - positionBytes) / sizeof(uint32))
+    {
+        return RasterStatus::CapacityExceeded;
+    }
+    for (float32 coordinateGeometry : positions)
+    {
+        if (RayPosition(coordinateGeometry) == false)
+        {
+            return RasterStatus::InvalidDescription;
+        }
+    }
+    for (uint32 index : indices)
+    {
+        if (index >= description.VertexCount)
+        {
+            return RasterStatus::InvalidDescription;
+        }
+    }
+    return Publish(RasterKind::RayGeometry, outGeometry, [&description](usize slot, Record& inoutRecord) noexcept {
+        if (RayRecord(inoutRecord) == false)
+        {
+            return StorageFailure();
+        }
+        inoutRecord.Ray->Profile = RaySceneProfile::TriangleMotion;
+        return backend::RayCreateMotionGeometry(slot, description, inoutRecord.Ray->Allocation);
+    });
+}
 RasterStatus UpdateRayGeometry(DeviceHandle device,
                                RayGeometryHandle source,
                                const RayGeometryDescription& description,
@@ -442,17 +549,19 @@ RasterStatus BuildRayScene(DeviceHandle device,
     {
         return admission;
     }
-    const auto limits = backend::RayLimits();
-    if (limits.StaticTriangles == false)
+    const RayCapabilities limits = backend::RayLimits();
+    if (description.Profile > RaySceneProfile::TriangleMotion)
+    {
+        return RasterStatus::InvalidDescription;
+    }
+    if (IsRaySceneProfileSupported(description.Profile, limits) == false ||
+        (description.ShouldAllowUpdate == true && limits.Updates == false))
     {
         return RasterStatus::Unsupported;
     }
-    if (description.ShouldAllowUpdate == true && limits.Updates == false)
-    {
-        return RasterStatus::Unsupported;
-    }
+    const bool isExtended = description.Profile != RaySceneProfile::StaticTriangles;
     if ((description.Instances == nullptr && description.Count != 0) || description.Count > limits.MaxInstances ||
-        description.ByteBudget == 0)
+        description.ByteBudget == 0 || (isExtended == true && description.ShouldAllowUpdate == true))
     {
         return RasterStatus::InvalidDescription;
     }
@@ -467,19 +576,20 @@ RasterStatus BuildRayScene(DeviceHandle device,
     constexpr usize INSTANCE_OPACITY_SCALARS = 12;
     static_assert(EMPTY_SCENE_OPACITY_SCALARS % RAY_OPACITY_WORD_SCALARS == 0);
     static_assert(INSTANCE_OPACITY_SCALARS % RAY_OPACITY_WORD_SCALARS == 0);
-    if ((description.Count == 0 ? EMPTY_SCENE_OPACITY_SCALARS : description.Count * INSTANCE_OPACITY_SCALARS) >
-        maxScalars)
+    const usize opacityScalars = isExtended == true || description.Count == 0
+                                     ? EMPTY_SCENE_OPACITY_SCALARS
+                                     : description.Count * INSTANCE_OPACITY_SCALARS;
+    if (opacityScalars > maxScalars)
     {
         return RasterStatus::CapacityExceeded;
     }
-    const usize opacityScalars =
-        description.Count == 0 ? EMPTY_SCENE_OPACITY_SCALARS : description.Count * INSTANCE_OPACITY_SCALARS;
     if (instances.TryResize(description.Count) == false || opacity.TryResize(opacityScalars) == false)
     {
         return StorageFailure();
     }
     StorageArray<usize> uvOffsets;
-    if (uvOffsets.TryResize(GetRasterState().Records[static_cast<usize>(RasterKind::RayGeometry)].GetSize()) == false)
+    if (isExtended == false &&
+        uvOffsets.TryResize(GetRasterState().Records[static_cast<usize>(RasterKind::RayGeometry)].GetSize()) == false)
     {
         return StorageFailure();
     }
@@ -494,6 +604,14 @@ RasterStatus BuildRayScene(DeviceHandle device,
         if (geometry->Status != RasterStatus::Ready)
         {
             return geometry->Status == RasterStatus::Pending ? RasterStatus::NotReady : geometry->Status;
+        }
+        const RaySceneProfile geometryProfile = geometry->Ray->Profile;
+        const bool isStaticInExtended = isExtended == true && geometryProfile == RaySceneProfile::StaticTriangles;
+        if ((geometryProfile != description.Profile && isStaticInExtended == false) ||
+            (isExtended == true &&
+             (input.AlphaMasked == true || input.Alpha != nullptr || geometry->Ray->OpaqueTriangleCount != 0)))
+        {
+            return RasterStatus::InvalidDescription;
         }
         if (RayTransform(input.Transform) == false || input.Mask == 0 || input.Mask > MAX_RAY_INSTANCE_MASK ||
             RayUnitInterval(input.Opacity) == false || RayUnitInterval(input.AlphaCutoff) == false)
@@ -516,10 +634,14 @@ RasterStatus BuildRayScene(DeviceHandle device,
         auto& native = instances[i];
         native.Geometry = RasterAccess::Slot(input.Geometry);
         native.Mask = input.Mask;
-        native.IsOpaque = input.AlphaMasked == false;
+        native.IsOpaque = input.AlphaMasked == false && geometryProfile != RaySceneProfile::Procedural;
         for (usize component = 0; component < 12; ++component)
         {
             native.Transform[component] = input.Transform[component];
+        }
+        if (isExtended == true)
+        {
+            continue;
         }
         if (uvOffsets[native.Geometry] == 0)
         {
@@ -598,6 +720,7 @@ RasterStatus BuildRayScene(DeviceHandle device,
                        {
                            return StorageFailure();
                        }
+                       record.Ray->Profile = description.Profile;
                        record.Ray->Count = description.Count;
                        for (usize i = 0; i < description.Count; ++i)
                        {
@@ -692,6 +815,10 @@ RasterStatus SubmitRayQueries(DeviceHandle device,
     if (p == nullptr || s == nullptr)
     {
         return RasterStatus::InvalidHandle;
+    }
+    if (s->Ray->Profile != RaySceneProfile::StaticTriangles)
+    {
+        return RasterStatus::InvalidDescription;
     }
     if (p->Status != RasterStatus::Ready || s->Status != RasterStatus::Ready)
     {

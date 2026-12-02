@@ -15,10 +15,17 @@ namespace
 {
 /// Highest ray query binding index: the acceleration structure at 0, then four buffers.
 constexpr NSUInteger LAST_RAY_QUERY_BINDING_INDEX = 4;
+/// Bounded R16c per-BLAS limits for validation and finite builder work.
+constexpr usize MAX_METAL_PROCEDURAL_BOUNDS = 1U << 20;
+constexpr usize MAX_METAL_MOTION_KEYFRAMES = 3;
+constexpr usize METAL_RAY_VERTEX_COMPONENTS = 3;
+constexpr usize METAL_RAY_VERTEX_BYTES = METAL_RAY_VERTEX_COMPONENTS * sizeof(float32);
 struct RayMetalGeometry final
 {
     id<MTLAccelerationStructure> Structure = nil;
-    id<MTLBuffer> Vertices = nil, Indices = nil, Scratch = nil;
+    id<MTLBuffer> GeometryData = nil;
+    id<MTLBuffer> Indices = nil;
+    id<MTLBuffer> Scratch = nil;
     id<MTLCommandBuffer> Command = nil;
     /// R16b: shared uint64 compacted size written by the build of compaction-enabled geometry.
     id<MTLBuffer> CompactedSizeOrNil = nil;
@@ -115,11 +122,15 @@ RayCapabilities RayLimits() noexcept
         .StaticTriangles = true,
         .InlineQueries = true,
         .RayPipelines = GetMetal().Device.supportsFunctionPointers == true,
+        .ProceduralIntersections = true,
         .Updates = true,
         .CanCompact = true,
+        .Motion = true,
         .MaxInstances = internal::CurrentStorageLimits().RayInstances,
         .MaxRays = 4096,
         .MaxBufferBytes = internal::GetResourceSizeLimit(GetMetal().Device.maxBufferLength),
+        .MaxProceduralBounds = MAX_METAL_PROCEDURAL_BOUNDS,
+        .MaxMotionKeyframes = MAX_METAL_MOTION_KEYFRAMES,
     };
 }
 void BindRayMetalScene(id<MTLComputeCommandEncoder> encoder, const RayMetalSceneBinding& description) noexcept
@@ -222,6 +233,69 @@ RasterStatus RayCreateProgram(usize slot, const ShaderDescription& description) 
 }
 namespace
 {
+/// Keep one Metal submission and retirement path for every BLAS descriptor.
+RasterStatus EncodeRayMetalGeometry(usize slot,
+                                    MTLPrimitiveAccelerationStructureDescriptor* descriptor,
+                                    id<MTLAccelerationStructure> sourceOrNil,
+                                    const MTLAccelerationStructureSizes& sizes,
+                                    RayMetalGeometry& inoutGeometry) noexcept
+{
+    inoutGeometry.Structure = [GetMetal().Device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
+    inoutGeometry.Scratch =
+        [GetMetal().Device newBufferWithLength:GetRayMetalScratchAllocationBytes(sizes.buildScratchBufferSize)
+                                       options:MTLResourceStorageModePrivate];
+    inoutGeometry.Command = [GetMetal().Queue commandBuffer];
+    if (inoutGeometry.Structure == nil || inoutGeometry.Scratch == nil || inoutGeometry.Command == nil)
+    {
+        return RasterStatus::OutOfMemory;
+    }
+    id<MTLAccelerationStructureCommandEncoder> encoder = [inoutGeometry.Command accelerationStructureCommandEncoder];
+    if (encoder == nil)
+    {
+        return RasterStatus::Failed;
+    }
+    if (sourceOrNil == nil)
+    {
+        [encoder buildAccelerationStructure:inoutGeometry.Structure
+                                 descriptor:descriptor
+                              scratchBuffer:inoutGeometry.Scratch
+                        scratchBufferOffset:0];
+    }
+    else
+    {
+        [encoder refitAccelerationStructure:sourceOrNil
+                                 descriptor:descriptor
+                                destination:inoutGeometry.Structure
+                              scratchBuffer:inoutGeometry.Scratch
+                        scratchBufferOffset:0];
+    }
+    if (inoutGeometry.CompactedSizeOrNil != nil)
+    {
+        [encoder writeCompactedAccelerationStructureSize:inoutGeometry.Structure
+                                                toBuffer:inoutGeometry.CompactedSizeOrNil
+                                                  offset:0
+                                            sizeDataType:MTLDataTypeULong];
+    }
+    [encoder endEncoding];
+    GetRayMetal().Geometry[slot] = inoutGeometry;
+    // Retain the build and its inputs before submitting to the queue.
+    [inoutGeometry.Command commit];
+    return RasterStatus::Pending;
+}
+RasterStatus BuildRayMetalExtendedGeometry(usize slot,
+                                           MTLPrimitiveAccelerationStructureDescriptor* descriptor,
+                                           usize inputBytes,
+                                           usize byteBudget,
+                                           RayMetalGeometry& inoutGeometry,
+                                           RayAllocation& outAllocation) noexcept
+{
+    const MTLAccelerationStructureSizes sizes = [GetMetal().Device accelerationStructureSizesWithDescriptor:descriptor];
+    if (RayMetalSizes(sizes, inputBytes, byteBudget, outAllocation) == false)
+    {
+        return RasterStatus::CapacityExceeded;
+    }
+    return EncodeRayMetalGeometry(slot, descriptor, nil, sizes, inoutGeometry);
+}
 /// Build geometry, or refit the Ready source slot when it is not RAY_METAL_NO_SOURCE.
 RasterStatus
 RayMetalBuildGeometry(usize slot, usize source, const RayGeometryDescription& d, RayAllocation& outAllocation) noexcept
@@ -238,18 +312,18 @@ RayMetalBuildGeometry(usize slot, usize source, const RayGeometryDescription& d,
             return RasterStatus::CapacityExceeded;
         }
         RayMetalGeometry geometry;
-        geometry.Vertices = [GetMetal().Device newBufferWithBytes:d.Positions
-                                                           length:vertexBytes
-                                                          options:MTLResourceStorageModeShared];
+        geometry.GeometryData = [GetMetal().Device newBufferWithBytes:d.Positions
+                                                               length:vertexBytes
+                                                              options:MTLResourceStorageModeShared];
         geometry.Indices = [GetMetal().Device newBufferWithBytes:d.Indices
                                                           length:indexBytes
                                                          options:MTLResourceStorageModeShared];
-        if (geometry.Vertices == nil || geometry.Indices == nil)
+        if (geometry.GeometryData == nil || geometry.Indices == nil)
         {
             return RasterStatus::OutOfMemory;
         }
         auto* triangles = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
-        triangles.vertexBuffer = geometry.Vertices;
+        triangles.vertexBuffer = geometry.GeometryData;
         triangles.vertexStride = 3 * sizeof(float32);
         triangles.vertexFormat = MTLAttributeFormatFloat3;
         triangles.indexBuffer = geometry.Indices;
@@ -297,46 +371,7 @@ RayMetalBuildGeometry(usize slot, usize source, const RayGeometryDescription& d,
                 return RasterStatus::OutOfMemory;
             }
         }
-        geometry.Structure = [GetMetal().Device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
-        geometry.Scratch =
-            [GetMetal().Device newBufferWithLength:GetRayMetalScratchAllocationBytes(sizes.buildScratchBufferSize)
-                                           options:MTLResourceStorageModePrivate];
-        geometry.Command = [GetMetal().Queue commandBuffer];
-        if (geometry.Structure == nil || geometry.Scratch == nil || geometry.Command == nil)
-        {
-            return RasterStatus::OutOfMemory;
-        }
-        auto encoder = [geometry.Command accelerationStructureCommandEncoder];
-        if (encoder == nil)
-        {
-            return RasterStatus::Failed;
-        }
-        if (sourceOrNil == nil)
-        {
-            [encoder buildAccelerationStructure:geometry.Structure
-                                     descriptor:descriptor
-                                  scratchBuffer:geometry.Scratch
-                            scratchBufferOffset:0];
-        }
-        else
-        {
-            [encoder refitAccelerationStructure:sourceOrNil
-                                     descriptor:descriptor
-                                    destination:geometry.Structure
-                                  scratchBuffer:geometry.Scratch
-                            scratchBufferOffset:0];
-        }
-        if (geometry.CompactedSizeOrNil != nil)
-        {
-            [encoder writeCompactedAccelerationStructureSize:geometry.Structure
-                                                    toBuffer:geometry.CompactedSizeOrNil
-                                                      offset:0
-                                                sizeDataType:MTLDataTypeULong];
-        }
-        [encoder endEncoding];
-        GetRayMetal().Geometry[slot] = geometry;
-        [geometry.Command commit];
-        return RasterStatus::Pending;
+        return EncodeRayMetalGeometry(slot, descriptor, sourceOrNil, sizes, geometry);
     }
 }
 } // namespace
@@ -344,6 +379,100 @@ RasterStatus
 RayCreateGeometry(usize slot, const RayGeometryDescription& description, RayAllocation& outAllocation) noexcept
 {
     return RayMetalBuildGeometry(slot, RAY_METAL_NO_SOURCE, description, outAllocation);
+}
+RasterStatus RayCreateProceduralGeometry(usize slot,
+                                         const RayProceduralGeometryDescription& description,
+                                         RayAllocation& outAllocation) noexcept
+{
+    if (GetRayMetal().Geometry.EnsureSlots(slot + 1) == false)
+    {
+        return internal::StorageFailure();
+    }
+    @autoreleasepool
+    {
+        // Metal consumes min.xyz/max.xyz as six packed floats in that order.
+        static_assert(sizeof(RayProceduralBounds) == 2 * METAL_RAY_VERTEX_BYTES);
+        const usize boundsBytes = description.Bounds.GetSize() * sizeof(RayProceduralBounds);
+        RayMetalGeometry geometry;
+        geometry.GeometryData = [GetMetal().Device newBufferWithBytes:description.Bounds.GetDataOrNull()
+                                                               length:boundsBytes
+                                                              options:MTLResourceStorageModeShared];
+        if (geometry.GeometryData == nil)
+        {
+            return RasterStatus::OutOfMemory;
+        }
+        MTLAccelerationStructureBoundingBoxGeometryDescriptor* bounds =
+            [MTLAccelerationStructureBoundingBoxGeometryDescriptor descriptor];
+        bounds.boundingBoxBuffer = geometry.GeometryData;
+        bounds.boundingBoxStride = sizeof(RayProceduralBounds);
+        bounds.boundingBoxCount = description.Bounds.GetSize();
+        bounds.opaque = NO;
+        MTLPrimitiveAccelerationStructureDescriptor* descriptor =
+            [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+        descriptor.geometryDescriptors = @[ bounds ];
+        return BuildRayMetalExtendedGeometry(slot,
+                                             descriptor,
+                                             boundsBytes,
+                                             description.ByteBudget,
+                                             geometry,
+                                             outAllocation);
+    }
+}
+RasterStatus RayCreateMotionGeometry(usize slot,
+                                     const RayMotionGeometryDescription& description,
+                                     RayAllocation& outAllocation) noexcept
+{
+    if (GetRayMetal().Geometry.EnsureSlots(slot + 1) == false)
+    {
+        return internal::StorageFailure();
+    }
+    @autoreleasepool
+    {
+        const usize keyBytes = description.VertexCount * METAL_RAY_VERTEX_BYTES;
+        const usize positionBytes = description.KeyframeCount * keyBytes;
+        const usize indexBytes = description.Indices.GetSize() * sizeof(uint32);
+        RayMetalGeometry geometry;
+        geometry.GeometryData = [GetMetal().Device newBufferWithBytes:description.KeyframePositions.GetDataOrNull()
+                                                               length:positionBytes
+                                                              options:MTLResourceStorageModeShared];
+        geometry.Indices = [GetMetal().Device newBufferWithBytes:description.Indices.GetDataOrNull()
+                                                          length:indexBytes
+                                                         options:MTLResourceStorageModeShared];
+        if (geometry.GeometryData == nil || geometry.Indices == nil)
+        {
+            return RasterStatus::OutOfMemory;
+        }
+        NSMutableArray<MTLMotionKeyframeData*>* keyframes =
+            [NSMutableArray arrayWithCapacity:description.KeyframeCount];
+        for (usize key = 0; key < description.KeyframeCount; ++key)
+        {
+            MTLMotionKeyframeData* frame = [MTLMotionKeyframeData data];
+            frame.buffer = geometry.GeometryData;
+            frame.offset = key * keyBytes;
+            [keyframes addObject:frame];
+        }
+        MTLAccelerationStructureMotionTriangleGeometryDescriptor* triangles =
+            [MTLAccelerationStructureMotionTriangleGeometryDescriptor descriptor];
+        triangles.vertexBuffers = keyframes;
+        triangles.vertexFormat = MTLAttributeFormatFloat3;
+        triangles.vertexStride = METAL_RAY_VERTEX_BYTES;
+        triangles.indexBuffer = geometry.Indices;
+        triangles.indexType = MTLIndexTypeUInt32;
+        triangles.triangleCount = description.Indices.GetSize() / METAL_RAY_VERTEX_COMPONENTS;
+        triangles.opaque = YES;
+        MTLPrimitiveAccelerationStructureDescriptor* descriptor =
+            [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+        descriptor.geometryDescriptors = @[ triangles ];
+        descriptor.motionKeyframeCount = description.KeyframeCount;
+        descriptor.motionStartTime = 0;
+        descriptor.motionEndTime = 1;
+        return BuildRayMetalExtendedGeometry(slot,
+                                             descriptor,
+                                             positionBytes + indexBytes,
+                                             description.ByteBudget,
+                                             geometry,
+                                             outAllocation);
+    }
 }
 RasterStatus RayUpdateGeometry(usize slot,
                                usize source,

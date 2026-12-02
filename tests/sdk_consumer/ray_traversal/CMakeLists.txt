@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.29)
+
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    project(LudusRayTraversalConsumer LANGUAGES CXX)
+    find_package(Ludus CONFIG REQUIRED)
+    enable_testing()
+endif()
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/traversal.metal")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/traversal.metal" traversal_source)
+configure_file(traversal_source.h.in traversal_source.h @ONLY)
+add_executable(ludus_ray_traversal_fixture traversal.cpp)
+target_include_directories(ludus_ray_traversal_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(ludus_ray_traversal_fixture PRIVATE
+    Ludus::GraphicsRhi Ludus::FoundationMath Ludus::FoundationLogging Ludus::FoundationTime Ludus::FoundationThreading)
+target_compile_features(ludus_ray_traversal_fixture PRIVATE cxx_std_23)
+set_target_properties(ludus_ray_traversal_fixture PROPERTIES CXX_EXTENSIONS OFF)
+if(COMMAND ludus_apply_project_defaults)
+    ludus_apply_project_defaults(ludus_ray_traversal_fixture)
+endif()
+add_test(NAME ludus_ray_traversal_profiles COMMAND ludus_ray_traversal_fixture)
+set_tests_properties(ludus_ray_traversal_profiles PROPERTIES LABELS "rhi;gpu;ray" TIMEOUT 60)

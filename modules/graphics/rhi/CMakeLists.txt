@@ -509,3 +509,7 @@ foreach(conformance_target IN ITEMS ludus_rhi_render_tests ludus_rhi_d3d12_tests
             SOURCE "${raster_storage_shader}" COMPUTE StorageCompute)
     endif()
 endforeach()
+
+if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
+    add_subdirectory("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/ray_traversal" ray-traversal)
+endif()

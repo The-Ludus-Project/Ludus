@@ -2990,6 +2990,81 @@ Metal ran this evidence on Apple GPU family 9. The Linux CI adapter lacks the ra
 profile, so Vulkan refit and compaction parity stays open until a ray-capable
 Vulkan host runs `ludus_rhi_ray_tests`.
 
+## Procedural bounds and triangle motion (R16c/R17c)
+
+Read `GetRayCapabilities` before creating geometry or a matching compute
+layout. On Metal devices with Apple GPU family 9 or higher, the RHI exposes
+`ProceduralIntersections` and `Motion` as separate capabilities. Vulkan,
+Direct3D 12, WebGPU and WebGL 2 return `Unsupported` when asked for either
+extended geometry, scene or compute binding. A consumer can explicitly select
+its static triangle route on a device that exposes RT0.
+
+- `CreateProceduralRayGeometry` copies finite, strictly ordered geometry-space
+  AABBs. Supply a conservative box for each custom primitive. The shader sees
+  candidates in geometry space and decides whether and where to commit them.
+  Its primitive ID is the box's zero-based index. Keep shape records in a
+  declared storage buffer. A procedural scene can include opaque static
+  triangles alongside boxes.
+- `CreateMotionRayGeometry` copies one index list and two or three packed XYZ
+  position keys at equally spaced times from 0 through 1. Vertices interpolate
+  linearly per segment at the shader-supplied shutter time. The motion compute
+  kernel takes a Metal acceleration structure with the `primitive_motion` tag
+  and uses the time-aware `intersector`. It can trace ordinary static triangles
+  in the same scene. Instance transforms are static.
+- Set `RaySceneDescription::Profile` and use the same `RayProfile` on the
+  compute shader declaration and its `RayScene` layout entry. Native reflection
+  checks the acceleration-structure binding and the buffer interface. The
+  authored profile additionally checks that the shader, layout and bound scene
+  agree. The fixed RT0 batch API and dedicated ray pipeline use the static
+  profile. Extended scenes use an ordered compute pass with
+  `AccelerationStructureRead` and their own ray and result records.
+
+Provide a positive peak byte budget on each build. Use `MaxProceduralBounds`,
+`MaxMotionKeyframes`, and `MaxBufferBytes` for admission. `GetRayAllocation`
+reports the resident input and structure bytes and the required build scratch
+for the returned incarnation. The graph imports only a Ready scene and retains
+it and its BLAS dependencies through submission completion. To change bounds or
+keys, build a new BLAS and scene. Previously accepted snapshots keep their exact
+versions. The extended profiles use opaque, unpartitioned triangles and immutable
+builds.
+
+The [ray traversal fixture](https://github.com/The-Ludus-Project/Ludus/tree/develop/tests/sdk_consumer/ray_traversal)
+runs through the in-tree RHI tests and from a project configured against the
+installed SDK. It packages Metal Shading Language source and checks the
+compiled pipeline's reflection via the ordinary RHI compute path. The
+procedural scene contains two analytic spheres in one bound and a static
+triangle. It compares the closest hit with a double-precision quadratic,
+including a bound-only candidate, near-hit rejection, and offsets of one
+millimeter on either side of tangency. The exactly tangent fixture ray counts
+as a hit. The mixed query splits the original interval just before, at, and
+just after known sphere and triangle hits. The lower interval owns the split
+point. The upper interval starts at the next representable distance. The
+Metal shader tests a one-step wider native interval and checks the original
+bounds before committing candidate triangles. Closest-hit and visibility each
+compare with the unsplit query.
+
+The oriented-bound comparison uses three long, open cylinders in crossed and
+nearly parallel orientations at a 4096-meter offset. The world-AABB and
+instance-transformed bounds use the same intersection kernel and rays.
+The binary64 oracle checks distance, primitive identity and world-space
+normal, including grazing rays and nonuniform scale. The fixture reports
+procedural candidate calls and resident bytes, plus p95 for 20 warm samples
+of graph setup through completed readback and the GPU pass when timestamps
+are available. The normal tolerance is 2e-4 per component.
+
+The motion scene compares distance and barycentrics with independent
+double-precision frozen triangles, including a twisting triangle, a translating
+two-segment triangle, and a static control. It tests the key boundary, scene
+replacement, graph retention and capability rejection. The distance tolerance
+is 0.1 mm and the barycentric tolerance is 1e-5.
+
+The selected fixture uses closed-form intersections. Numerical implicit
+fields, thin-sheet consumers and temporal-split performance trials have
+separate triggers in [issue #1246](https://github.com/The-Ludus-Project/Ludus/issues/1246).
+Metal exposes candidate visits to the procedural kernel and allocation sizes to
+the host. The fixture has no native triangle traversal node-count query.
+
+
 ## Raster world coordinate grid
 
 `ViewDescription::WorldGrid` opts a raster view into an adaptive world grid. Set

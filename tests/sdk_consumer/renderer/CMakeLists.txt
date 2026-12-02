@@ -401,3 +401,7 @@ endif()
 if(NOT EMSCRIPTEN)
     add_subdirectory(../environment environment)
 endif()
+
+if(NOT EMSCRIPTEN)
+    add_subdirectory(../ray_traversal ray-traversal)
+endif()
