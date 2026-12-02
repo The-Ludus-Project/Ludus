@@ -1285,8 +1285,11 @@ example from a terminal:
 MTL_CAPTURE_ENABLED=1 out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor
 ```
 
-On Linux, launch the editor from RenderDoc. Until then the target is listed as
-unavailable and the status says which relaunch it needs.
+For Linux/Vulkan or Windows/D3D12, launch the editor executable from RenderDoc.
+While the tool is unattached, the target says which relaunch it needs. For named
+D3D12 frame and pass markers, place `WinPixEventRuntime.dll` beside the executable.
+See the [Windows capture and replay workflow](../architecture/graphics-debugging.md#renderdoc-on-windows-and-direct3d-12)
+for setup and qualification limits.
 
 The manifest names the target: `targetRole`, `targetName`, `producerIdentity`
 (the process ID), `surfaceGeneration` (the viewport's device session) and the
@@ -1492,12 +1495,14 @@ dirty states remain independent. Audio/configuration document history and live
 tuning history are separate follow-up concerns. In the browser, Save downloads
 an export and retains the existing volatile-workspace durability limits.
 
-The bounded history primitive is independent of Qt. Project descriptor parsing,
-validation and persistence still use the existing Qt adapter; the complete
-[portable document core](../architecture/editor-gui-systems.md) remains pending.
-This slice does not complete S2: typed portable transactions, richer validation
-feedback, broader inspector/IME acceptance and configurable command mappings
-still need implementation and qualification. Regression fixtures cover history
+The Qt-free document core validates version-1 and version-2 Project Settings using
+FoundationParsing. Duplicate JSON fields are rejected at every level. Project Settings
+and World use the same publication check. Under the document's lock, a first save
+requires a missing destination, and a replacement requires the expected disk revision.
+The native adapter owns the file lock and atomic replacement. Project Settings keeps its
+canonical serializer. The browser adapter retains its own export and persistence rules.
+Broader inspector/IME acceptance and configurable command mappings remain open.
+Regression fixtures cover history
 branching, save failures and conflicts, a later edit during Save, text focus,
 pending argument buffers, command scope and cancelled Quit. The Linux and macOS optional
 editor CI run the Qt fixtures offscreen and the sanitizer profile includes the
@@ -3091,7 +3096,8 @@ The cloud layer is a controlled prototype in the default clustered deferred
 raster graph, drawn for perspective cameras inside the atmosphere. Its shadow
 dims the linked Sun's direct light on the ground and moves with the wind. The
 sky's soft light on surfaces and in reflections also comes from the cloud
-where the cloud hides the sky, so an overcast lights the ground a soft grey.
+where the cloud hides the sky, so an overcast lights the ground a soft grey,
+and the haze over distant ground and the horizon dims and greys under it.
 Light
 scattered many times inside the cloud keeps a thick deck grey rather than
 black; it is estimated for an even deck, so the sides of small clouds get the
@@ -4590,6 +4596,13 @@ and saveable; **Resume viewport** retries.
 A project without a custom game plays its saved Starting World from the toolbar
 **Play** action; see [Set up Play for a project](../architecture/playable-world-workflow.md#set-up-play-for-a-project).
 
+When parent changes conflict on imported scene placements, Save World shows each
+affected entity ID and its saved, disk and draft parent. For changes on distinct
+entities the editor checks the proposed parent edges together against the disk
+World using the ordinary World validator. A cycle appears in the dialog. Cancel
+keeps the draft and history. Reload validates the current World before replacing
+the draft, so you can reapply a compatible parent edit and save it explicitly.
+
 **Save World** uses the same cooperative lock, baseline conflict checks, atomic
 replacement and explicit recovery described in [Gameplay world authoring](#gameplay-world-authoring).
 The sample player reads that exact World file. The World viewport renders a
@@ -4903,10 +4916,12 @@ the digest recorded at Open or the last Save, then writes atomically with
 `QSaveFile`. A failed save leaves the dirty draft and undo history available.
 
 When the descriptor changes on disk, Project Settings opens a read-only
-comparison. Each changed field shows the saved baseline, the disk value at the
-time of inspection, and the pending draft. The comparison marks fields that
+comparison. Select a changed field with the arrow keys, then Tab to its
+read-only values. Each value names the field and the revision it came from.
+If the disk changes again, the dialog keeps the selected field and reports that
+the comparison has expired. Cancel and Save again to inspect the new revision. The comparison marks fields that
 changed on both sides and explains when the disk values cannot be read or
-validated. **Cancel** keeps the draft and undo history. **Reload** reads and
+validated. **Cancel (Keep Draft)** keeps the draft and undo history. **Reload from Disk** reads and
 validates the latest disk revision before replacing the draft. If validation
 fails, the editor explains the failure and keeps the draft and undo history.
 Both choices leave the descriptor bytes on disk as they are.

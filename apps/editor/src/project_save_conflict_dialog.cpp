@@ -2,6 +2,7 @@
 
 #include "internal/project_store.h"
 
+#include <QAccessible>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
@@ -10,9 +11,11 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QLabel>
+#include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QStringList>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace ludus::editor
@@ -31,7 +34,7 @@ QString FormatValue(const QJsonValue& value)
     return QString::fromUtf8(array.mid(1, array.size() - 2));
 }
 
-void AppendChangedFields(QStringList& inoutRows,
+void AppendChangedFields(QListWidget& inoutFields,
                          const QString& prefix,
                          const QJsonObject& baseline,
                          const QJsonObject& disk,
@@ -55,7 +58,7 @@ void AppendChangedFields(QStringList& inoutRows,
         const QString field = prefix + key;
         if (savedValue.isObject() == true || diskValue.isObject() == true || draftValue.isObject() == true)
         {
-            AppendChangedFields(inoutRows,
+            AppendChangedFields(inoutFields,
                                 field + QLatin1Char('.'),
                                 savedValue.toObject(),
                                 diskValue.toObject(),
@@ -69,11 +72,18 @@ void AppendChangedFields(QStringList& inoutRows,
         {
             heading += QStringLiteral(" (changed on disk and in draft)");
         }
-        inoutRows.append(QStringLiteral("%1\n  Saved baseline  %2\n  On disk         %3\n  Pending draft   %4")
-                             .arg(heading,
-                                  FormatValue(savedValue),
-                                  isDiskValid == true ? FormatValue(diskValue) : QStringLiteral("(unavailable)"),
-                                  FormatValue(draftValue)));
+        else
+        {
+            heading +=
+                hasDiskChange == true ? QStringLiteral(" (changed on disk)") : QStringLiteral(" (changed in draft)");
+        }
+        QListWidgetItem* item = new QListWidgetItem(heading, &inoutFields);
+        const QString details = QStringLiteral("%1 — Saved baseline  %2\n%1 — On disk  %3\n%1 — Pending draft  %4")
+                                    .arg(field,
+                                         FormatValue(savedValue),
+                                         isDiskValid == true ? FormatValue(diskValue) : QStringLiteral("(unavailable)"),
+                                         FormatValue(draftValue));
+        item->setData(Qt::UserRole, details);
     }
 }
 
@@ -84,6 +94,7 @@ QJsonObject GetDescriptorFields(const ProjectDescriptor& descriptor)
 } // namespace
 
 bool ConfirmProjectConflictReload(QWidget& inoutParent,
+                                  const QString& descriptorPath,
                                   const ProjectDescriptor& baseline,
                                   const LoadOutcome& disk,
                                   const ProjectDescriptor& draft)
@@ -111,32 +122,82 @@ bool ConfirmProjectConflictReload(QWidget& inoutParent,
     summary->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     layout->addWidget(summary);
 
-    QStringList rows;
-    AppendChangedFields(rows,
+    QListWidget* fields = new QListWidget(&dialog);
+    fields->setAccessibleName(QStringLiteral("Changed descriptor fields"));
+    fields->setObjectName(QStringLiteral("projectSaveChangedFields"));
+    AppendChangedFields(*fields,
                         QString(),
                         GetDescriptorFields(baseline),
                         disk.Ok() == true ? GetDescriptorFields(disk.Parse.Descriptor) : QJsonObject(),
                         GetDescriptorFields(draft),
                         disk.Ok());
-    QPlainTextEdit* comparison =
-        new QPlainTextEdit(rows.isEmpty() == true ? QStringLiteral("No descriptor field values changed.")
-                                                  : rows.join(QStringLiteral("\n\n")),
-                           &dialog);
+    layout->addWidget(fields);
+    QPlainTextEdit* comparison = new QPlainTextEdit(&dialog);
     comparison->setObjectName(QStringLiteral("projectSaveConflictFields"));
-    comparison->setAccessibleName(QStringLiteral("Changed descriptor fields"));
+    comparison->setAccessibleName(QStringLiteral("Selected field revision values"));
     comparison->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     comparison->setReadOnly(true);
+    comparison->setTabChangesFocus(true);
     layout->addWidget(comparison);
+    bool isInspectionStale = false;
+    QObject::connect(fields, &QListWidget::currentItemChanged, &dialog, [&](const QListWidgetItem* selectedOrNull) {
+        if (isInspectionStale == false && selectedOrNull != nullptr)
+        {
+            comparison->setPlainText(selectedOrNull->data(Qt::UserRole).toString());
+        }
+    });
+    comparison->setPlainText(QStringLiteral("No descriptor field values changed."));
+    fields->setCurrentRow(0);
+
+    // Check only while this decision is open. A bounded read also sees atomic
+    // replacements on hosts without filesystem notifications.
+    const QString path = descriptorPath;
+    QTimer revisionTimer;
+    const auto checkRevision = [&]() {
+        if (isInspectionStale == true)
+        {
+            return;
+        }
+        const LoadOutcome current = ProjectStore().Load(path);
+        if (current.Digest == disk.Digest && current.Parse.Code == disk.Parse.Code &&
+            current.Parse.Message == disk.Parse.Message)
+        {
+            return;
+        }
+        isInspectionStale = true;
+        revisionTimer.stop();
+        const QString message =
+            QStringLiteral("The descriptor changed again. These comparison values have expired. "
+                           "Cancel and Save again to inspect the new revision, or Reload to validate it now.");
+        comparison->setPlainText(message);
+        summary->setText(message);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        QAccessibleAnnouncementEvent announcement(summary, message);
+        QAccessible::updateAccessibility(&announcement);
+#endif
+    };
+    constexpr int REVISION_CHECK_MILLISECONDS = 1000;
+    QObject::connect(&revisionTimer, &QTimer::timeout, &dialog, checkRevision);
+    revisionTimer.start(REVISION_CHECK_MILLISECONDS);
+    checkRevision();
 
     QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
-    QPushButton* reload = buttons->addButton(QStringLiteral("Reload"), QDialogButtonBox::AcceptRole);
+    QPushButton* reload = buttons->addButton(QStringLiteral("Reload from Disk"), QDialogButtonBox::AcceptRole);
     reload->setObjectName(QStringLiteral("projectSaveConflictReload"));
     QPushButton* cancel = buttons->button(QDialogButtonBox::Cancel);
+    cancel->setText(QStringLiteral("Cancel (Keep Draft)"));
+    layout->addWidget(buttons);
     cancel->setDefault(true);
-    cancel->setFocus();
+    if (fields->count() > 0)
+    {
+        fields->setFocus();
+    }
+    else
+    {
+        cancel->setFocus();
+    }
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    layout->addWidget(buttons);
     return dialog.exec() == QDialog::Accepted;
 }
 } // namespace ludus::editor

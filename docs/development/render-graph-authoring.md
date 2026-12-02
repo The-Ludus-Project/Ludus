@@ -9272,6 +9272,34 @@ message and repair guidance in a scrollable details area. The CLI's text mode
 prints each issue and these details too. For compatibility, top-level `error.code`,
 `message` and `location` still describe the first issue.
 
+#### Locate the authored JSON value
+
+For a wire type mismatch, the message names the producer, the type it supplies,
+the consumer, the type its input accepts and a compatible reconnection. The
+**Sites** menu in the Error List opens either endpoint assignment in Source.
+When the producer type comes from an authored target, interface or pipeline
+port, **Producer declaration** opens the type field, including in an imported
+graph. If two consumers report the same unexpected type, inspect that
+declaration before changing either wire.
+
+Invalid interface port types with the same schema rule and structural field
+in one file share a summary row. Open **Sites** to see each configuration, JSON
+property path and position. The error count includes each failing occurrence.
+Editing one value and validating again refreshes the list. Double-clicking an
+individual wire diagnostic still opens its canvas connector.
+
+In CLI JSON output these destinations appear in each diagnostic's `sites`.
+Each site carries a package-relative `source`, a JSON Pointer `path`, and the
+SHA-256 of the exact UTF-8 input. A known range starts at zero-based
+`byteOffset` and occupies `byteLength` bytes, including the quotes around a
+string. `line` and `column` are one-based and the column counts Unicode scalars.
+An unknown range retains its path and omits the offset and position fields.
+The editor checks the request, document revision and source digest before
+opening a site. After an edit, including whitespace or undo, validate again
+for fresh locations. Source edits enter the usual undo history. Saving a draft
+preserves its text. Validate and Build & Preview both run strict checks before
+accepting a plan or publishing a new runtime package.
+
 Collection stops between dependent phases: invalid source/schema/imports prevent
 wiring analysis; broken wiring prevents execution checks; missing bindings or
 pipeline declaration errors prevent resource lowering. Independent wires across
@@ -10642,6 +10670,11 @@ Both duplications are one undo step that never modifies the original; Undo remov
 the copy, and Save publishes it. Invalid names, a full file, package source
 limits or an unresolved external source conflict preserve the draft and show the
 repair in the status line.
+
+The root graph's RGB and Wave [render modes](#switch-between-rgb-and-wave-rendering)
+follow these edits: deleting a mapped configuration clears them in the same undo
+step, a duplicated configuration is not mapped, and a duplicated graph keeps the
+declaration for its copied configurations.
 
 Left-drag empty canvas space to box-select nodes. Shift-drag adds to the selection;
 Shift-click adds a node and Ctrl-click toggles one. **Select All** and **Escape**
@@ -12022,9 +12055,53 @@ provides both modes for the same camera, lights and materials:
   selected operator adds the fields for the connection before computing its
   power, which scales the authored RGB shading.
 
-To expose the same control in an existing graph, add a `light_transport` object
-to its root `.lurender.json`. Map each mode to a different configuration in the
-same file. The names below are examples.
+RGB and Wave are two modes of one graph, not two renderers. Both configurations
+normally run the same passes and the same geometric ray traversal; they differ
+only in what each ray carries: RGB radiance, or a wavelength and a complex
+amplitude whose fields add before squaring. A common setup calls the same
+Subgraph configuration from both and sets a different value for its transport
+option in each node's `overrides` (see
+[Expose finite choices on reusable nodes](#expose-finite-choices-on-reusable-nodes)).
+
+To add the same control to an existing graph, choose its render modes in the
+Renderer workspace. The graph needs at least two configurations in its root
+graph file. If it has one, use **Configurations > Duplicate Configuration...**
+to copy it, then change the copy's transport option.
+
+- **Canvas:** open one of the root graph's configurations, right-click the canvas
+  background or the configuration in the graph tree, and choose **Configurations
+  > Use as RGB Mode** or **Use as Wave Mode**. If the other mode has no
+  configuration yet, the **Render Modes** dialog opens with your choice made; pick
+  the other configuration there. **Configurations > Render Modes...** chooses both
+  at once, and **Clear Render Modes** removes them.
+- **Properties:** with no node selected, the **Render modes** section offers an
+  **RGB** and a **Wave** choice. The same controls appear in the canvas dialog.
+
+Each change is one undoable edit, and **Save** publishes it. The World viewport's
+**Render mode** menu updates as soon as both modes are set. Choosing **None**
+for either mode clears both, because the declaration needs a pair. Choosing the
+configuration the other mode already uses swaps the two. A half-chosen pair stays
+in the controls, with a hint, until you pick the other configuration. When the
+draft rejects a choice, for example because the configuration was deleted, the
+dialog or Properties section shows the reason and the configurations you can
+choose.
+
+Configuration edits keep the declaration valid:
+
+- **Delete Configuration** on a mapped configuration clears both modes in the
+  same undoable edit, and the status line says so. Undo restores both.
+- **Duplicate Configuration** leaves the modes on the original configurations;
+  the copy is not mapped.
+- **Duplicate Graph** keeps the declaration in the copy, where it names the
+  copied configurations. It takes effect only if that copy becomes a root graph.
+
+Render modes belong to the root graph. The actions are disabled, with the reason
+in their tooltip, while a library graph file is open.
+
+The Editor stores the choice as a `light_transport` object in the root
+`.lurender.json`. Both names are required, must differ and must be configurations
+of the same file; the CLI validator rejects anything else. The names below are
+examples.
 
 ```json
 "light_transport": {
@@ -12033,7 +12110,7 @@ same file. The names below are examples.
 }
 ```
 
-Each configuration supplies its own transport. If you import a Wave Tracing
+Each configuration selects its transport. If you import a Wave Tracing
 subgraph, its **Light transport** option offers `ShadeGeometricRgb` and
 `ShadeSingleWavelengthWave` for those configurations. `ShadeWave` follows
 `WT_SPECTRUM`. The editor prefixes imported program names to fit the destination

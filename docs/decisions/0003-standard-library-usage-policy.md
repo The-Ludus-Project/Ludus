@@ -142,13 +142,16 @@ closed argument set and an implementation-only parser.
   runtime owns the allocation and release in native and WebAssembly builds.
 - `<new>` (`std::nothrow`), `<cstring>` — low-level, exception-free helpers.
 
-The Linux/Vulkan RenderDoc adapter (`graphics_capture_renderdoc.cpp`) has a narrow
-native tooling boundary: `<dlfcn.h>` `dlopen` with `RTLD_NOLOAD`, `dlsym` and
-`dlclose` borrow an already injected runtime; they never inject it. `realpath`
-with caller-owned bounded storage resolves its destination, and `mkdir`/`rmdir`
-exclusively reserve and clean up request-owned capture bundles. RenderDoc writes
-the native `.rdc`; FoundationFilesystem verifies it. No other engine loader or
-filesystem API inherits this permission.
+The private RenderDoc adapter (`graphics_capture_renderdoc.cpp`) has a narrow
+native tooling boundary. On Linux, `dlopen` with `RTLD_NOLOAD`, `dlsym` and
+`dlclose` access the attached runtime. On Windows, `GetModuleHandleW` and
+`GetProcAddress` borrow the attached runtime. Linux uses `realpath` and Windows
+uses `GetFullPathNameW` with bounded caller storage to resolve the destination.
+`mkdir`/`rmdir` on Linux and `CreateDirectoryW`/`RemoveDirectoryW` on Windows
+exclusively reserve and clean up request-owned capture bundles. Windows uses
+`MultiByteToWideChar` and `WideCharToMultiByte` at the UTF-8 RenderDoc and UTF-16
+Win32 boundary. RenderDoc writes the native `.rdc` and FoundationFilesystem
+verifies it. This permission is limited to the private adapter.
 
 ### Ludus-owned runtime facilities
 

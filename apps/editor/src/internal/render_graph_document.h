@@ -10,6 +10,7 @@
 
 #include "internal/code_document.h"
 #include "internal/document_history.h"
+#include "internal/render_graph_light_transport.h"
 #include "internal/render_graph_scene_query_budgets.h"
 #include "internal/render_graph_shader_language.h"
 #include "internal/render_graph_source.h"
@@ -388,6 +389,14 @@ public:
     /// GUI thread only; Save publishes.
     [[nodiscard]] RenderGraphDocumentStatus
     DuplicateGraph(const QString& file, const QString& name, QString& outAsset, QString& outError);
+    /// Map file's World viewport render modes to two of its configurations, or clear the mapping
+    /// when both names are empty, as one undoable draft edit of the `light_transport` field.
+    /// Both names must be set together, differ and name configurations of file; otherwise the
+    /// draft and history are preserved and outError names the repair. An unchanged mapping
+    /// succeeds without history. Only the root graph's mapping drives the World viewport's
+    /// Render mode menu. GUI thread only; Save publishes.
+    [[nodiscard]] RenderGraphDocumentStatus
+    SetLightTransport(const QString& file, const RenderGraphLightTransport& transport, QString& outError);
     /// Copy authored nodes, their internal edges and displayed layout into a bounded payload.
     /// External connections and configuration interfaces are excluded. outPayload survives failure;
     /// outError describes a failure. GUI thread only.

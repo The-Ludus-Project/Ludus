@@ -119,7 +119,7 @@ bool GraphicsCapturePanel::OpenLastCapture()
     }
     else if (QDesktopServices::openUrl(QUrl::fromLocalFile(path)) == false)
     {
-        mOpenStatus = QStringLiteral("No application opens %1. Install Xcode (Metal) or RenderDoc (Vulkan), "
+        mOpenStatus = QStringLiteral("No application opens %1. Install Xcode (Metal) or RenderDoc (Vulkan or D3D12), "
                                      "or open the file from the tool.")
                           .arg(QDir::toNativeSeparators(path));
     }

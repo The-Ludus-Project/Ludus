@@ -1,4 +1,5 @@
 #include "player_cloud_weather.h"
+#include "player_device.h"
 #include "player_renderer.h"
 #include "player_view.h"
 #include <ludus/foundation/filesystem/filesystem.hpp>
@@ -14,6 +15,7 @@
 #include <ludus/gameplay/camera/control.hpp>
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
+#include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/platform/base/window.h>
 
 #include <signal.h>
@@ -276,7 +278,19 @@ bool Play(const PlayableSnapshot& snapshot,
                 auroraTimeSeconds -= math::Floor(auroraTimeSeconds / LOOP_SECONDS) * LOOP_SECONDS;
                 view.Atmosphere.Aurora.TimeSeconds = static_cast<float32>(auroraTimeSeconds);
             }
-            if (inoutRenderer.Update(scene, view) == false)
+            const rhi::RasterStatus updated = inoutRenderer.Update(scene, view);
+            if (updated == rhi::RasterStatus::CapacityExceeded)
+            {
+                constexpr uint64 MEBIBYTE = uint64{1024} * 1024;
+                LUDUS_LOG_ERROR(
+                    LOG_PLAYER,
+                    "The World needs more GPU memory than the player admits ({} MiB of resources, {} MiB of "
+                    "host memory). Use smaller textures or split the World, then prepare it again.",
+                    rr::RASTER_WORLD_RESOURCE_BYTES / MEBIBYTE,
+                    uint64{rr::RASTER_WORLD_HOST_BYTES} / MEBIBYTE);
+                return false;
+            }
+            if (updated != rhi::RasterStatus::Ready)
             {
                 LUDUS_LOG_ERROR(
                     LOG_PLAYER,
@@ -459,8 +473,7 @@ bool Run(std::string_view path, std::string_view entity, bool shouldVerifyFixtur
         }
         rhi::DeviceHandle device;
         rhi::SurfaceHandle surface;
-        rhi::DeviceDescription description;
-        description.Required.PortableRaster = true;
+        const rhi::DeviceDescription description = MakePlayerDeviceDescription();
         bool isSuccessful = false;
         if (rhi::CreateDevice({ .Name = "First Person", .Version = 1 },
                               window->GetNativeWindowInfo(),

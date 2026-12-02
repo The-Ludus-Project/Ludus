@@ -18,8 +18,9 @@ namespace graph = render_graph_packages::player_raster;
 using Status = rhi::RasterStatus;
 namespace
 {
+/// Poll a pending operation until it settles or the preparation timeout passes; returns the last status.
 template <typename Poll>
-bool WaitReady(Status status, const Poll& poll) noexcept
+Status AwaitStatus(Status status, const Poll& poll) noexcept
 {
     constexpr uint64 PREPARE_TIMEOUT = 60 * time::NANOSECONDS_PER_SECOND;
     const uint64 start = time::NowTicks();
@@ -28,7 +29,12 @@ bool WaitReady(Status status, const Poll& poll) noexcept
         threading::YieldThread();
         status = poll();
     }
-    return status == Status::Ready;
+    return status;
+}
+template <typename Poll>
+bool WaitReady(Status status, const Poll& poll) noexcept
+{
+    return AwaitStatus(status, poll) == Status::Ready;
 }
 } // namespace
 bool PlayerRenderer::Open(rhi::DeviceHandle device) noexcept
@@ -118,23 +124,24 @@ bool PlayerRenderer::preparePresentation() noexcept
     return true;
 }
 
-bool PlayerRenderer::Update(const PlayerScene& scene, const rr::ViewDescription& view) noexcept
+Status PlayerRenderer::Update(const PlayerScene& scene, const rr::ViewDescription& view) noexcept
 {
     rr::RenderGraphReport report;
-    if (WaitReady(mGraph.Update(scene.Meshes.AsView(),
-                                scene.Items.AsView(),
-                                {&view, 1},
-                                ++mViewRevision,
-                                rr::RenderGraphCoveragePolicy::RejectIncomplete,
-                                report,
-                                &scene.Inputs,
-                                1),
-                  [&] { return mGraph.Poll(); }) == false)
+    const Status updated = AwaitStatus(mGraph.Update(scene.Meshes.AsView(),
+                                                     scene.Items.AsView(),
+                                                     {&view, 1},
+                                                     ++mViewRevision,
+                                                     rr::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                     report,
+                                                     &scene.Inputs,
+                                                     1),
+                                       [&] { return mGraph.Poll(); });
+    if (updated != Status::Ready)
     {
-        return false;
+        return updated;
     }
     // The graph publishes replacement attachments only with a drawable scene at the new size.
-    return mShouldPreparePresentation == false || preparePresentation() == true;
+    return mShouldPreparePresentation == false || preparePresentation() == true ? Status::Ready : Status::Failed;
 }
 Status PlayerRenderer::Present(rhi::SurfaceHandle surface) noexcept
 {

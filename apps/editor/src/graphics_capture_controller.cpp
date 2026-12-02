@@ -1,6 +1,7 @@
 #include "internal/graphics_capture_controller.h"
 #include "internal/render_preview.h"
 
+#include <ludus/foundation/base/config.h>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/hosted_capture.h>
 
@@ -315,7 +316,7 @@ QString GraphicsCaptureController::DescribeError(rhi::GraphicsCaptureError error
             return QStringLiteral("The device was inside a frame. Capture again.");
         case rhi::GraphicsCaptureError::UnsupportedBackend:
             return QStringLiteral("This backend has no capture adapter in this build. Capture with Xcode on "
-                                  "macOS/Metal or RenderDoc on Linux/Vulkan.");
+                                  "macOS/Metal or RenderDoc on Linux/Vulkan and Windows/D3D12.");
         case rhi::GraphicsCaptureError::ToolUnavailable:
         case rhi::GraphicsCaptureError::RestartRequired:
             if (tool == rhi::GraphicsCaptureTool::Metal)
@@ -430,8 +431,8 @@ GraphicsCaptureTargetOption GraphicsCaptureController::describeHosted() const
         // The editor's capture of the shared image cannot show the game's draws.
         hosted.Capability = QStringLiteral("Game process · no capture support");
         hosted.Reason = QStringLiteral("This game does not answer capture requests. Stop Play and run the game "
-                                       "standalone with capture enabled (Metal: MTL_CAPTURE_ENABLED=1; Linux: "
-                                       "launch it from RenderDoc).");
+                                       "standalone with capture enabled. Set MTL_CAPTURE_ENABLED=1 for Metal or launch "
+                                       "from RenderDoc on Linux or Windows.");
         return hosted;
     }
     const rhi::GraphicsCaptureTool tool = rhi::GetGraphicsCaptureTool(capability.Tool);
@@ -567,7 +568,11 @@ bool GraphicsCaptureController::tryArm()
         }
         return false;
     }
+#if defined(LUDUS_PLATFORM_WINDOWS)
+    const QByteArray destination = mDirectory.toUtf8();
+#else
     const QByteArray destination = QFile::encodeName(mDirectory);
+#endif
     rhi::GraphicsCaptureRequest request;
     request.Destination = {destination.constData(), static_cast<usize>(destination.size())};
     request.Target = mArmingTarget;

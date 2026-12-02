@@ -621,6 +621,10 @@ endif()
 
 add_subdirectory(apps/first_person_player)
 
+if(LUDUS_BUILD_EDITOR OR LUDUS_BUILD_TESTS OR (EMSCRIPTEN AND LUDUS_BUILD_WEB_PROBES))
+    add_subdirectory(apps/editor/document_core)
+endif()
+
 # Editor-OFF builds never discover Qt; browser and native shells share widgets.
 if(LUDUS_BUILD_EDITOR)
     add_subdirectory(apps/editor)

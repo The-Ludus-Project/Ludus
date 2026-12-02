@@ -190,6 +190,8 @@ TEST_CASE("frame capture names its targets and refuses one it cannot capture wit
 {
     QTemporaryDir project;
     RenderPreview preview;
+    // Declared before the controller, whose hosted capture client detaches from it on destruction.
+    ScriptedCaptureTarget game;
     GraphicsCaptureController controller(&preview);
     controller.SetProjectRoot(project.path());
 
@@ -212,7 +214,6 @@ TEST_CASE("frame capture names its targets and refuses one it cannot capture wit
     // A game playing in the viewport is a separate target in its own process, asked what a
     // capture would do. Until it answers, Capture waits; a game without a capture bridge names the
     // standalone fallback, since the editor's capture cannot show its draws.
-    ScriptedCaptureTarget game;
     game.Connect(4242, 1);
     controller.SetHostedTarget(&game, QStringLiteral("World Demo"));
     targets = controller.GetTargets();
@@ -579,9 +580,10 @@ TEST_CASE("a game playing in the viewport captures its own frame over its channe
 {
     QTemporaryDir project;
     RenderPreview preview;
+    // Declared before the controller, whose hosted capture client detaches from it on destruction.
+    ScriptedCaptureTarget game;
     GraphicsCaptureController controller(&preview);
     controller.SetProjectRoot(project.path());
-    ScriptedCaptureTarget game;
     game.Connect(4242, 7);
     controller.SetHostedTarget(&game, {});
     AnswerQuery(game);
@@ -650,9 +652,10 @@ TEST_CASE("a capture pending for a replaced or departed game is never redirected
 {
     QTemporaryDir project;
     RenderPreview preview;
+    // Declared before the controller, whose hosted capture client detaches from it on destruction.
+    ScriptedCaptureTarget game;
     GraphicsCaptureController controller(&preview);
     controller.SetProjectRoot(project.path());
-    ScriptedCaptureTarget game;
     game.Connect(4242, 1);
     controller.SetHostedTarget(&game, QStringLiteral("World Demo"));
     AnswerQuery(game);
@@ -693,13 +696,14 @@ TEST_CASE("a capture pending for a replaced or departed game is never redirected
 TEST_CASE("a game started without Metal capture enables it for the next Play", "[graphics-capture][editor][hosted]")
 {
     RenderPreview preview;
+    // Declared before the controller, whose hosted capture client detaches from it on destruction.
+    ScriptedCaptureTarget game;
     GraphicsCaptureController controller(&preview);
     controller.SetHostedCaptureLayerEnabled(false);
     bool isLayerAnnounced = false;
     QObject::connect(&controller, &GraphicsCaptureController::HostedCaptureLayerChanged, [&](bool isEnabled) {
         isLayerAnnounced = isEnabled;
     });
-    ScriptedCaptureTarget game;
     game.Connect(5151, 3);
     controller.SetHostedTarget(&game, {});
     AnswerQuery(game, platform::HostedCaptureError::RestartRequired);

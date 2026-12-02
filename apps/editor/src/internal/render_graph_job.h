@@ -25,6 +25,7 @@ struct RenderGraphJobRequest final
     foundation::uint64 Request = 0;
     foundation::uint64 ProjectEpoch = 0;
     foundation::uint64 Revision = 0;
+    foundation::uint64 DraftRevision = 0; ///< Text revision visible when the source snapshot was captured.
     QString Action;
     QByteArray InputIdentity;   ///< Semantic identity of the captured source version and configuration.
     bool ShouldPreview = false; ///< Publish only success matching that source version's current identity.
@@ -56,6 +57,8 @@ struct RenderGraphJobResult final
     /// Number of Error List rows. Structured graph batches replace the legacy summary;
     /// shader diagnostics retain their build summary. Success has one informational row, then its warnings.
     [[nodiscard]] foundation::int32 GetDiagnosticCount() const;
+    /// True when any validator row carries revision-bound authored JSON locations.
+    [[nodiscard]] bool HasSourceSites() const;
     /// Copied row record, or empty for an out-of-range row or a success's informational row 0. Never mutates the
     /// result.
     [[nodiscard]] QJsonObject GetDiagnostic(foundation::int32 row) const;

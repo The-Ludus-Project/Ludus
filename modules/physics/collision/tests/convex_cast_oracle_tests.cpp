@@ -4,10 +4,11 @@
 // The answers themselves are compared with a separate first-contact oracle:
 // for a shape translating against a convex triangle, the separation (exact
 // point and segment distances for spheres and capsules, the separating-axis
-// gap for boxes) is a convex function of time, so a ternary search finds its
-// minimum and a bisection finds the first time it reaches zero. Queries whose
-// answer lies within the oracle's resolution of a tangency are skipped.
+// gap for boxes) is a convex function of time, so a golden-section search
+// finds its minimum and bisection finds the first time it reaches zero.
+// Ambiguous queries are skipped by the independent comparison.
 
+#include "../../../../tests/support/convex_cast_boundary_fixture.h"
 #include "test_meshes.h"
 
 #include <ludus/foundation/base/core.h>
@@ -38,8 +39,8 @@ constexpr float32 SOUP_EXTENT_METERS = 8.0f;
 constexpr uint32 KIND_COUNT = 4;
 constexpr uint32 SEARCH_ITERATIONS = 200;
 constexpr float64 GOLDEN_SECTION = 0.6180339887498949;
-/// Oracle separations within this many meters of zero are treated as tangent and skipped.
-constexpr float64 TANGENCY_METERS = 1.0e-6;
+/// Ambiguity band for start and minimum separations, and for travel remaining at first contact.
+constexpr float64 TANGENCY_METERS = boundary::AMBIGUITY_METERS;
 /// Allowed difference between oracle and cast contact distances along the translation, in meters.
 constexpr float64 CONTACT_DISTANCE_TOLERANCE_METERS = 1.0e-6;
 constexpr usize BOX_CORNER_COUNT = 8;
@@ -240,13 +241,35 @@ float64 GetSeparation(const OracleShape& shape, Vector3d centerMesh, const Trian
     return 0.0;
 }
 
-/// Oracle answer for one triangle.
+enum class Ambiguity : uint8
+{
+    None,
+    Start,
+    Closest,
+    Endpoint,
+    Count,
+};
+
+constexpr usize SAMPLE_COUNT = 3;
+constexpr usize BUCKET_COUNT = 5;
+constexpr usize NEAR_NEGATIVE_BUCKET = 1;
+constexpr usize AMBIGUOUS_BUCKET = 2;
+constexpr usize NEAR_POSITIVE_BUCKET = 3;
+constexpr float64 NEAR_BOUNDARY_METERS = 0.01;
+using SeparationSamples = StaticArray<float64, SAMPLE_COUNT>;
+using BucketCounts = StaticArray<uint32, BUCKET_COUNT>;
+using SeparationCounts = StaticArray<BucketCounts, SAMPLE_COUNT>;
+using AmbiguityCounts = StaticArray<uint32, static_cast<usize>(Ambiguity::Count)>;
+
+/// Oracle answer for one triangle, with the signed separations used by the coverage report.
 struct OracleContact final
 {
-    bool IsTangent = false; ///< Too close to a tangency to compare.
+    bool HasSamples = false;
     bool IsOverlapping = false;
     bool HasContact = false;
+    Ambiguity SkipReason = Ambiguity::None;
     float64 Fraction = 1.0;
+    SeparationSamples SeparationMeters{};
 };
 
 /// Radius of a ball about the shape centre that holds the whole shape.
@@ -301,20 +324,12 @@ OracleContact FindFirstContact(const OracleShape& shape, Vector3d translationMes
     {
         return contact;
     }
+    contact.HasSamples = true;
     const auto separationAt = [&](float64 t) {
         return GetSeparation(shape, shape.CenterMesh + translationMesh * t, triangle);
     };
     const float64 start = separationAt(0.0);
-    if (math::Abs(start) <= TANGENCY_METERS)
-    {
-        contact.IsTangent = true;
-        return contact;
-    }
-    if (start < 0.0)
-    {
-        contact.IsOverlapping = true;
-        return contact;
-    }
+    const float64 end = separationAt(1.0);
     // Golden-section search for the minimum of the convex separation over [0, 1].
     float64 low = 0.0;
     float64 high = 1.0;
@@ -331,11 +346,27 @@ OracleContact FindFirstContact(const OracleShape& shape, Vector3d translationMes
             low = left;
         }
     }
-    const float64 minimumTime = 0.5 * (low + high);
-    const float64 minimum = separationAt(minimumTime);
+    float64 minimumTime = 0.5 * (low + high);
+    float64 minimum = separationAt(minimumTime);
+    if (end < minimum)
+    {
+        minimumTime = 1.0;
+        minimum = end;
+    }
+    contact.SeparationMeters = {start, math::Min(minimum, start), end};
+    if (math::Abs(start) <= TANGENCY_METERS)
+    {
+        contact.SkipReason = Ambiguity::Start;
+        return contact;
+    }
+    if (start < 0.0)
+    {
+        contact.IsOverlapping = true;
+        return contact;
+    }
     if (math::Abs(minimum) <= TANGENCY_METERS)
     {
-        contact.IsTangent = true;
+        contact.SkipReason = Ambiguity::Closest;
         return contact;
     }
     if (minimum > 0.0)
@@ -353,7 +384,7 @@ OracleContact FindFirstContact(const OracleShape& shape, Vector3d translationMes
     contact.Fraction = after;
     if ((1.0 - after) * math::Length(translationMesh) <= TANGENCY_METERS)
     {
-        contact.IsTangent = true;
+        contact.SkipReason = Ambiguity::Endpoint;
     }
     return contact;
 }
@@ -383,27 +414,135 @@ StaticArray<Vector3d, 3> GetAxes(math::Quaternion orientation)
             Vector3d{scale * (x * z + w * y), scale * (y * z - w * x), 1.0 - scale * (x * x + y * y)}};
 }
 
-bool AreEqual(const ConvexCastResult& first, const ConvexCastResult& second)
-{
-    return first.HasHit == second.HasHit && first.Fraction == second.Fraction &&
-           first.DistanceMeters == second.DistanceMeters &&
-           first.HasStartedOverlapping == second.HasStartedOverlapping && first.HasNormal == second.HasNormal &&
-           first.NormalMesh == second.NormalMesh && first.HasWitness == second.HasWitness &&
-           first.WitnessPositionMesh == second.WitnessPositionMesh && first.TriangleIndex == second.TriangleIndex;
-}
-
-/// Counts that show a scene exercised every outcome.
+// Thanks to Harrison Goldstein, Jeffrey Tao, Zac Hatfield-Dodds, Benjamin C. Pierce and Andrew Head,
+// "Tyche: Making Sense of Property-Based Testing Effectiveness", UIST 2024, §5.2,
+// https://doi.org/10.1145/3654777.3676407. Report the distribution by shape and sample, including filtered cases.
 struct Coverage final
 {
     uint32 Hits = 0;
     uint32 Misses = 0;
     uint32 Overlaps = 0;
-    uint32 Skipped = 0;
+    uint32 SkippedQueries = 0;
+    uint32 BoundsExcluded = 0;
+    uint32 WitnessChecked = 0;
+    uint32 WitnessUnavailable = 0;
+    uint32 DirectionChecked = 0;
+    uint32 DirectionAmbiguous = 0;
+    AmbiguityCounts SkippedByReason{};
+    SeparationCounts Checked{};
+    SeparationCounts Skipped{};
 };
+
+usize ClassifySeparation(float64 separationMeters)
+{
+    if (separationMeters < -NEAR_BOUNDARY_METERS)
+    {
+        return 0;
+    }
+    if (separationMeters < -TANGENCY_METERS)
+    {
+        return NEAR_NEGATIVE_BUCKET;
+    }
+    if (separationMeters <= TANGENCY_METERS)
+    {
+        return AMBIGUOUS_BUCKET;
+    }
+    if (separationMeters <= NEAR_BOUNDARY_METERS)
+    {
+        return NEAR_POSITIVE_BUCKET;
+    }
+    return BUCKET_COUNT - 1;
+}
+
+Triangle GetTriangle(const MeshData& data, usize triangleIndex)
+{
+    const usize index = triangleIndex * boundary::TRIANGLE_CORNER_COUNT;
+    return {Widen(data.Positions[data.Indices[index]]),
+            Widen(data.Positions[data.Indices[index + 1]]),
+            Widen(data.Positions[data.Indices[index + 2]])};
+}
+
+void AddSamples(const SeparationCounts& samples, SeparationCounts& inoutTotals)
+{
+    for (usize sample = 0; sample < SAMPLE_COUNT; ++sample)
+    {
+        for (usize bucket = 0; bucket < BUCKET_COUNT; ++bucket)
+        {
+            inoutTotals[sample][bucket] += samples[sample][bucket];
+        }
+    }
+}
+
+constexpr StaticArray<const char*, SAMPLE_COUNT> SAMPLE_NAMES{"start", "closest", "end"};
+constexpr StaticArray<const char*, KIND_COUNT> SHAPE_NAMES{"sphere", "capsule", "box", "hull"};
+
+void ReportCoverage(uint32 seed, const char* shape, const Coverage& coverage)
+{
+    SUCCEED("convex oracle seed=" << seed << " shape=" << shape << " hits=" << coverage.Hits
+                                  << " misses=" << coverage.Misses << " overlaps=" << coverage.Overlaps
+                                  << " skipped queries=" << coverage.SkippedQueries
+                                  << " [start=" << coverage.SkippedByReason[static_cast<usize>(Ambiguity::Start)]
+                                  << ", closest=" << coverage.SkippedByReason[static_cast<usize>(Ambiguity::Closest)]
+                                  << ", endpoint=" << coverage.SkippedByReason[static_cast<usize>(Ambiguity::Endpoint)]
+                                  << "] bounds-excluded triangle pairs=" << coverage.BoundsExcluded
+                                  << " witnesses checked=" << coverage.WitnessChecked << " unavailable="
+                                  << coverage.WitnessUnavailable << " directions checked=" << coverage.DirectionChecked
+                                  << " ambiguous=" << coverage.DirectionAmbiguous);
+    for (usize sample = 0; sample < SAMPLE_COUNT; ++sample)
+    {
+        const BucketCounts& checked = coverage.Checked[sample];
+        const BucketCounts& skipped = coverage.Skipped[sample];
+        SUCCEED("convex coverage seed=" << seed << " shape=" << shape << " sample=" << SAMPLE_NAMES[sample]
+                                        << " [deep, near negative, within band, near positive, far]"
+                                        << " checked=[" << checked[0] << ',' << checked[1] << ',' << checked[2] << ','
+                                        << checked[3] << ',' << checked[4] << "] skipped=[" << skipped[0] << ','
+                                        << skipped[1] << ',' << skipped[2] << ',' << skipped[3] << ',' << skipped[4]
+                                        << ']');
+    }
+}
+
+void CheckReportedGeometry(const MeshData& data,
+                           const ConvexCastInput& input,
+                           const ConvexCastResult& result,
+                           Coverage& inoutCoverage)
+{
+    INFO("source triangle " << result.TriangleIndex);
+    REQUIRE(result.TriangleIndex < data.Indices.GetSize() / boundary::TRIANGLE_CORNER_COUNT);
+    const Triangle triangle = GetTriangle(data, result.TriangleIndex);
+    if (result.HasWitness == true)
+    {
+        CHECK(math::IsFinite(result.WitnessPositionMesh) == true);
+        const Vector3d onTriangleMesh = ClosestPointOnTriangle(result.WitnessPositionMesh, triangle);
+        CHECK(math::Length(result.WitnessPositionMesh - onTriangleMesh) <= CONTACT_DISTANCE_TOLERANCE_METERS);
+        ++inoutCoverage.WitnessChecked;
+    }
+    else
+    {
+        ++inoutCoverage.WitnessUnavailable;
+    }
+    REQUIRE(result.HasNormal == true);
+    CHECK(math::IsFinite(result.NormalMesh) == true);
+    CHECK(math::Abs(math::Length(result.NormalMesh) - 1.0) <= CONVEX_CAST_RELATIVE_TOLERANCE);
+    CHECK(math::Dot(result.NormalMesh, input.TranslationMesh) < 0.0);
+    // A sphere's center and the independently projected triangle point give a direction even at an edge.
+    if (input.Shape.Kind == ConvexShapeKind::Sphere)
+    {
+        const Vector3d centerMesh = input.PositionMesh + input.TranslationMesh * result.Fraction;
+        const Vector3d towardSphereMesh = centerMesh - ClosestPointOnTriangle(centerMesh, triangle);
+        if (math::Length(towardSphereMesh) > TANGENCY_METERS)
+        {
+            CHECK(math::Dot(result.NormalMesh, towardSphereMesh) > 0.0);
+            ++inoutCoverage.DirectionChecked;
+            return;
+        }
+    }
+    ++inoutCoverage.DirectionAmbiguous;
+}
 } // namespace
 
 TEST_CASE("Convex casts match the first-contact oracle and the all-triangles traversal", "[collision][convex][oracle]")
 {
+    StaticArray<SeparationCounts, KIND_COUNT> checkedByKind{};
     for (uint32 seed = 1; seed <= SCENE_SEED_COUNT; ++seed)
     {
         const MeshData data = MakeTriangleSoup(
@@ -418,7 +557,7 @@ TEST_CASE("Convex casts match the first-contact oracle and the all-triangles tra
         for (uint32 kindIndex = 0; kindIndex < KIND_COUNT; ++kindIndex)
         {
             const ConvexShapeKind kind = static_cast<ConvexShapeKind>(kindIndex);
-            INFO("seed " << seed << " kind " << kindIndex);
+            INFO("seed " << seed << " shape " << SHAPE_NAMES[kindIndex]);
             Coverage coverage;
             for (uint32 query = 0; query < QUERIES_PER_KIND; ++query)
             {
@@ -469,25 +608,46 @@ TEST_CASE("Convex casts match the first-contact oracle and the all-triangles tra
                 oracle.CenterMesh = input.PositionMesh;
                 oracle.AxesMesh = GetAxes(input.OrientationMesh);
 
+                const Vector3d startMesh = input.PositionMesh;
+                const Vector3d sweepMesh = input.TranslationMesh;
+                const math::Quaternion orientation = input.OrientationMesh;
+                INFO("query " << query << " start (" << startMesh.X << ',' << startMesh.Y << ',' << startMesh.Z
+                              << ") sweep (" << sweepMesh.X << ',' << sweepMesh.Y << ',' << sweepMesh.Z
+                              << ") orientation (" << orientation.X << ',' << orientation.Y << ',' << orientation.Z
+                              << ',' << orientation.W << ") dimensions (" << halfExtents.X << ',' << halfExtents.Y
+                              << ',' << halfExtents.Z << ')');
                 ConvexCastResult hierarchy;
                 ConvexCastResult brute;
                 input.Traversal = QueryTraversal::Hierarchy;
                 REQUIRE(mesh.CastConvexClosest(input, hierarchy) == Status::Success);
                 input.Traversal = QueryTraversal::AllTriangles;
                 REQUIRE(mesh.CastConvexClosest(input, brute) == Status::Success);
-                REQUIRE(AreEqual(hierarchy, brute) == true);
+                REQUIRE(boundary::AreCastResultsEqual(hierarchy, brute) == true);
 
-                bool isTangent = false;
+                SeparationCounts samples{};
+                StaticArray<bool, static_cast<usize>(Ambiguity::Count)> hasSkipReason{};
+                bool shouldSkip = false;
                 bool isOverlapping = false;
                 bool hasContact = false;
                 float64 fraction = 1.0;
-                for (usize index = 0; index + 2 < data.Indices.GetSize(); index += 3)
+                const usize triangleCount = data.Indices.GetSize() / boundary::TRIANGLE_CORNER_COUNT;
+                for (usize index = 0; index < triangleCount; ++index)
                 {
-                    const Triangle triangle{Widen(data.Positions[data.Indices[index]]),
-                                            Widen(data.Positions[data.Indices[index + 1]]),
-                                            Widen(data.Positions[data.Indices[index + 2]])};
-                    const OracleContact contact = FindFirstContact(oracle, input.TranslationMesh, triangle);
-                    isTangent = isTangent == true || contact.IsTangent == true;
+                    const OracleContact contact = FindFirstContact(oracle, sweepMesh, GetTriangle(data, index));
+                    if (contact.HasSamples == false)
+                    {
+                        ++coverage.BoundsExcluded;
+                        continue;
+                    }
+                    for (usize sample = 0; sample < SAMPLE_COUNT; ++sample)
+                    {
+                        ++samples[sample][ClassifySeparation(contact.SeparationMeters[sample])];
+                    }
+                    if (contact.SkipReason != Ambiguity::None)
+                    {
+                        shouldSkip = true;
+                        hasSkipReason[static_cast<usize>(contact.SkipReason)] = true;
+                    }
                     isOverlapping = isOverlapping == true || contact.IsOverlapping == true;
                     if (contact.HasContact == true && contact.Fraction < fraction)
                     {
@@ -495,12 +655,20 @@ TEST_CASE("Convex casts match the first-contact oracle and the all-triangles tra
                         fraction = contact.Fraction;
                     }
                 }
-                if (isTangent == true)
+                if (shouldSkip == true)
                 {
-                    ++coverage.Skipped;
+                    ++coverage.SkippedQueries;
+                    for (usize reason = 1; reason < hasSkipReason.GetSize(); ++reason)
+                    {
+                        if (hasSkipReason[reason] == true)
+                        {
+                            ++coverage.SkippedByReason[reason];
+                        }
+                    }
+                    AddSamples(samples, coverage.Skipped);
                     continue;
                 }
-                INFO("query " << query);
+                AddSamples(samples, coverage.Checked);
                 if (isOverlapping == true)
                 {
                     CHECK(hierarchy.HasStartedOverlapping == true);
@@ -511,10 +679,9 @@ TEST_CASE("Convex casts match the first-contact oracle and the all-triangles tra
                 REQUIRE(hierarchy.HasHit == hasContact);
                 if (hasContact == true)
                 {
-                    const float64 length = math::Length(input.TranslationMesh);
+                    const float64 length = math::Length(sweepMesh);
                     CHECK(math::Abs(hierarchy.Fraction - fraction) * length <= CONTACT_DISTANCE_TOLERANCE_METERS);
-                    CHECK(hierarchy.HasNormal == true);
-                    CHECK(math::Dot(hierarchy.NormalMesh, input.TranslationMesh) < 0.0);
+                    CheckReportedGeometry(data, input, hierarchy, coverage);
                     ++coverage.Hits;
                 }
                 else
@@ -522,12 +689,28 @@ TEST_CASE("Convex casts match the first-contact oracle and the all-triangles tra
                     ++coverage.Misses;
                 }
             }
-            UNSCOPED_INFO("hits " << coverage.Hits << " misses " << coverage.Misses << " overlaps " << coverage.Overlaps
-                                  << " skipped " << coverage.Skipped);
+            ReportCoverage(seed, SHAPE_NAMES[kindIndex], coverage);
             CHECK(coverage.Hits > 0);
             CHECK(coverage.Misses > 0);
             CHECK(coverage.Overlaps > 0);
-            CHECK(coverage.Skipped < QUERIES_PER_KIND / 10);
+            CHECK(coverage.SkippedQueries < QUERIES_PER_KIND / 10);
+            CHECK(coverage.WitnessChecked > 0);
+            if (kind == ConvexShapeKind::Sphere)
+            {
+                CHECK(coverage.DirectionChecked > 0);
+            }
+            AddSamples(coverage.Checked, checkedByKind[kindIndex]);
+        }
+    }
+    for (usize kind = 0; kind < KIND_COUNT; ++kind)
+    {
+        for (usize sample = 0; sample < SAMPLE_COUNT; ++sample)
+        {
+            INFO("fixed seeds 1-" << SCENE_SEED_COUNT << ", " << QUERIES_PER_KIND << " queries per seed, shape "
+                                  << SHAPE_NAMES[kind] << ", " << SAMPLE_NAMES[sample] << ", near window="
+                                  << NEAR_BOUNDARY_METERS << " m, ambiguity band=" << TANGENCY_METERS << " m");
+            const BucketCounts& checked = checkedByKind[kind][sample];
+            CHECK(checked[NEAR_NEGATIVE_BUCKET] + checked[NEAR_POSITIVE_BUCKET] > 0);
         }
     }
 }
@@ -572,7 +755,7 @@ TEST_CASE("Convex casts with point-cloud hulls match the all-triangles traversal
         REQUIRE(terrain.CastConvexClosest(input, hierarchy) == Status::Success);
         input.Traversal = QueryTraversal::AllTriangles;
         REQUIRE(terrain.CastConvexClosest(input, brute) == Status::Success);
-        REQUIRE(AreEqual(hierarchy, brute) == true);
+        REQUIRE(boundary::AreCastResultsEqual(hierarchy, brute) == true);
         hits += hierarchy.HasHit == true ? 1 : 0;
     }
     CHECK(hits > QUERY_COUNT / 4);

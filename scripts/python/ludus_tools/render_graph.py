@@ -22,7 +22,7 @@ import re
 import sys
 
 from .errors import ToolingError
-from .render_graph_diagnostics import DiagnosticBatch, make_error
+from .render_graph_diagnostics import DiagnosticBatch, SourceLocations, make_error
 from . import render_graph_options as options
 from . import render_graph_pipeline as pipeline
 from . import render_graph_buffers as buffers
@@ -122,16 +122,25 @@ def _endpoint(value, where):
     return node, port
 
 
-def _ports(values, where, outputs=False, version=1):
+def _ports(values, where, source, config_index, diagnostics, outputs=False, version=1):
     _list(values, 8, where)
     claimed = set()
-    for port in values:
+    choices = TEXTURES if outputs else TYPES
+    if version == 2:
+        choices = ((*pipeline.RESOURCE_TYPES, 'RenderSize', 'Scene', *scene_bundle.TYPES.values())
+                   if outputs else (*pipeline.INPUT_TYPES, 'RenderSize'))
+    for port_index, port in enumerate(values):
         _keys(port, ("id", "type", "source", "required") if outputs else ("id", "type"), where)
         _identifier(port["id"], where)
         _require(port["id"] not in claimed, "DuplicateIdentity", where, port["id"])
         claimed.add(port["id"])
-        _enum(port["type"], ((*pipeline.RESOURCE_TYPES, 'RenderSize', 'Scene', *scene_bundle.TYPES.values()) if outputs else (*pipeline.INPUT_TYPES, 'RenderSize'))
-              if version == 2 else (TEXTURES if outputs else TYPES), where)
+        if type(port['type']) is not str or port['type'] not in choices:
+            field = 'outputs' if outputs else 'inputs'
+            path = ('configurations', config_index, field, port_index, 'type')
+            diagnostics.add(make_error('Schema', where, f"{field} port '{port['id']}' requires one of {', '.join(choices)}.",
+                                       field=field, port=port['id'], expected=', '.join(choices),
+                                       actual=port['type'] if isinstance(port['type'], str) else type(port['type']).__name__, repair='Choose a supported port type.',
+                                       sites=[(source, path, 'Port type')], group=f'{field}[].type'))
         if outputs:
             _endpoint(port["source"], where)
             _boolean(port["required"], where)
@@ -278,15 +287,16 @@ def _validate_document(value, where):
     _identifier(value["default"], where)
     _list(value["configurations"], MAX_CONFIGURATIONS, where)
     claimed = set()
-    for config in value["configurations"]:
+    diagnostics = DiagnosticBatch()
+    for config_index, config in enumerate(value["configurations"]):
         _keys(config, ("id", "inputs", "outputs", "nodes", "edges"), where, ("layout", "options"))
         _identifier(config["id"], where)
         _require(config["id"] not in claimed, "DuplicateIdentity", where, config["id"])
         claimed.add(config["id"])
         location = where + "#" + config["id"]
         options.validate(config.get("options", []), {}, location, sys.modules[__name__])
-        _ports(config["inputs"], location, version=value["version"])
-        _ports(config["outputs"], location, outputs=True, version=value["version"])
+        _ports(config["inputs"], location, where, config_index, diagnostics, version=value["version"])
+        _ports(config["outputs"], location, where, config_index, diagnostics, outputs=True, version=value["version"])
         _list(config["nodes"], MAX_NODES, location)
         _list(config["edges"], MAX_EDGES, location)
         nodes = set()
@@ -318,6 +328,7 @@ def _validate_document(value, where):
                 placed.add(item["node"])
                 for coordinate in ("x", "y"):
                     _integer(item[coordinate], -layout_policy.MAX_COORDINATE, layout_policy.MAX_COORDINATE, location)
+    diagnostics.raise_if_any()
     _require(value["default"] in claimed, "Configuration", where, "default configuration is missing")
     if "light_transport" in value:
         location = where + ".light_transport"
@@ -384,7 +395,7 @@ def _configuration(asset, identity, where):
     _fail("Configuration", where, f"configuration {identity} is not declared by {asset['id']}")
 
 
-def _bypass_disabled(asset, where):
+def _bypass_disabled(asset, where, edge_origins):
     """Return the execution view of a validated asset without its disabled nodes.
 
     Each consumer of a disabled node's output receives that node's input source, as
@@ -403,12 +414,12 @@ def _bypass_disabled(asset, where):
             continue
         location = where + "#" + config["id"]
         sources = {}
-        for edge in config["edges"]:
+        for index, edge in enumerate(config["edges"]):
             node, port = edge["to"].split(".")
             if node in disabled and port == disabled[node][0]:
-                sources[node] = edge["from"]
+                sources[node] = (edge["from"], index)
 
-        def forward(endpoint, consumer):
+        def forward(endpoint, consumer, origin=None):
             visited = set()
             node, port = endpoint.split(".")
             while node in disabled and port == disabled[node][1]:
@@ -420,13 +431,20 @@ def _bypass_disabled(asset, where):
                          "input is unconnected. Connect its input, enable the node, or disconnect its output.",
                          port=disabled[node][0], direction='input', expected='connected input of a disabled node',
                          actual='unconnected', repair='Connect the input, enable the node, or remove its output wires.')
-                endpoint = sources[node]
+                endpoint, origin = sources[node]
                 node, port = endpoint.split(".")
-            return endpoint
+            return endpoint, origin
 
-        edges = [{"from": forward(edge["from"], edge["to"]), "to": edge["to"]}
-                 for edge in config["edges"] if edge["to"].split(".")[0] not in disabled]
-        outputs = [{**output, "source": forward(output["source"], "output " + output["id"])}
+        origins = []
+        edges = []
+        for index, edge in enumerate(config['edges']):
+            if edge['to'].split('.')[0] in disabled:
+                continue
+            endpoint, origin = forward(edge['from'], edge['to'], index)
+            edges.append({'from': endpoint, 'to': edge['to']})
+            origins.append((origin, index))
+        edge_origins[(where, config['id'])] = origins
+        outputs = [{**output, "source": forward(output["source"], "output " + output["id"])[0]}
                    for output in config["outputs"]]
         configurations.append({**config, "nodes": [node for node in config["nodes"] if node["id"] not in disabled],
                                "edges": edges, "outputs": outputs})
@@ -490,13 +508,24 @@ def _locate_one(error, library, instances=None):
 
 def _locate(error, library, instances=None):
     records = []
+    sources = {}
     for issue in getattr(error, 'issues', [error]):
         _locate_one(issue, library, instances)
         location = {**(issue.location or {}), **getattr(issue, 'target', {})}
         if location:
             issue.location = location
-        records.append({'code': issue.code, 'severity': getattr(issue, 'severity', 'error'), 'message': issue.message,
-                        'location': location, **getattr(issue, 'details', {})})
+        sites = []
+        for label, path, title in getattr(issue, 'sites', ()):
+            if label not in sources:
+                sources[label] = SourceLocations(library.bytes[library.root / label])
+            sites.append(sources[label].site(label, path, title))
+        record = {'code': issue.code, 'severity': getattr(issue, 'severity', 'error'), 'message': issue.message,
+                  'location': location, **getattr(issue, 'details', {})}
+        if sites:
+            record['sites'] = sites
+        if getattr(issue, 'group', None):
+            record['group'] = issue.group
+        records.append(record)
     error.diagnostics = records
     return error
 
@@ -525,6 +554,8 @@ class _Library:
     def __init__(self, root):
         self.root = _resolve(root, str(root))
         self.assets = {}
+        self.authored = {}
+        self.edge_origins = {}
         self.bytes = {}
         self.identities = {}
         self.active = []
@@ -565,12 +596,13 @@ class _Library:
                  f"the imported graph documents total {self.total} bytes, more than one package may "
                  f"({MAX_TOTAL_BYTES}). {GRAPH_SOURCE_REPAIR}")
         # Disabled nodes are validated as authored, then forwarded out of every later stage.
-        asset = _bypass_disabled(_parse(data, where), where)
+        self.bytes[path] = data
+        self.authored[path] = _parse(data, where)
+        asset = _bypass_disabled(self.authored[path], where, self.edge_origins)
         _require(asset["id"] not in self.identities, "DuplicateIdentity", where,
                  f"asset identity {asset['id']} is already owned by another file")
         self.identities[asset["id"]] = path
         self.assets[path] = asset
-        self.bytes[path] = data
         self.active.append(path)
         try:
             for config in asset["configurations"]:
@@ -636,6 +668,44 @@ class _Library:
         return {"texture" if kind == "Export" else "color":
                 node["type"] if kind == "Export" else "ColorTexture"}, {}
 
+    # Thanks to Luo, Weng et al., "RuleScope", TVCG 32(8), Fig. 3 and section V
+    # (https://dwe.ng/pdf/rulescope.pdf). Tie the fixed compatibility rule to its specific inputs.
+    def connection_sites(self, path, configuration, edge_index, producer, actual_type):
+        """Project an execution edge back to its original array position, including bypassed wires."""
+        configs = self.authored[path]['configurations']
+        config_index = next(i for i, item in enumerate(configs) if item['id'] == configuration)
+        config = configs[config_index]
+        prefix = ('configurations', config_index)
+        label = self.label(path)
+        origins = self.edge_origins.get((label, configuration))
+        producer_index, consumer_index = origins[edge_index] if origins is not None else (edge_index, edge_index)
+        sites = [(label, (*prefix, 'edges', producer_index, 'from'), 'Producer assignment'),
+                 (label, (*prefix, 'edges', consumer_index, 'to'), 'Consumer input')]
+        owner, port = producer.split('.')
+        if owner == 'input':
+            declarations = config['inputs']
+            prefix += ('inputs',)
+        else:
+            node_index, node = next((i, item) for i, item in enumerate(config['nodes']) if item['id'] == owner)
+            if node['kind'] == 'Target':
+                sites.append((label, (*prefix, 'nodes', node_index, 'type'), 'Producer declaration'))
+                return sites
+            if node['kind'] == 'Subgraph':
+                child = self.inside(node['asset'], label)
+                configs = self.authored[child]['configurations']
+                index = next(i for i, item in enumerate(configs) if item['id'] == node['configuration'])
+                declarations = configs[index]['outputs']
+                label = self.label(child)
+                prefix = ('configurations', index, 'outputs')
+            else:
+                declarations = node.get('outputs', [])
+                prefix += ('nodes', node_index, 'outputs')
+        for index, declaration in enumerate(declarations):
+            if declaration['id'] == port and declaration['type'] == actual_type:
+                sites.append((label, (*prefix, index, 'type'), 'Producer declaration'))
+                break
+        return sites
+
     def order(self, path, config):
         where = self.label(path) + "#" + config["id"]
         nodes = {n["id"]: n for n in config["nodes"]}
@@ -654,7 +724,7 @@ class _Library:
                      repair='Reconnect from an existing output, or restore the output declaration.')
             return sources[key][port]
 
-        for edge in config["edges"]:
+        for edge_index, edge in enumerate(config["edges"]):
             with diagnostics.capture():
                 kind = source(edge["from"])
                 key, port = _endpoint(edge["to"], where)
@@ -668,11 +738,13 @@ class _Library:
                          port=port, direction='input', expected='one incoming connection', actual='multiple connections',
                          repair='Disconnect all but one incoming wire, or replace its current connection.')
                 expected = ports[key][0][port]
-                _require(kind == expected or (expected == 'Texture' and kind in TEXTURES), "TypeMismatch", target,
-                         f"{edge['from']} ({kind}) cannot connect to {edge['to']} ({expected}). "
-                         f"Connect a {expected} output to this input, or change the input type in Edit Node.",
-                         port=port, direction='input', expected=expected, actual=kind,
-                         repair=f'Connect a {expected} output, or change this input declaration.')
+                if kind != expected and not (expected == 'Texture' and kind in TEXTURES):
+                    accepted = 'ColorTexture or DepthTexture' if expected == 'Texture' else expected
+                    repair = f'Connect a {accepted} output to {edge["to"]}.'
+                    _fail('TypeMismatch', target,
+                          f"{edge['from']} supplies {kind}. {edge['to']} accepts {accepted}. {repair}",
+                          port=port, direction='input', expected=expected, actual=kind, repair=repair,
+                          sites=self.connection_sites(path, config['id'], edge_index, edge['from'], kind))
                 incoming[key][port] = edge["from"]
         for key, node in nodes.items():
             if node['kind'] in pipeline.KINDS:

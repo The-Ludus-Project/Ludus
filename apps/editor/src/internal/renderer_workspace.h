@@ -18,6 +18,7 @@
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_job.h"
 #include "internal/render_graph_library_capture.h"
+#include "internal/render_graph_light_transport.h"
 #include "internal/render_graph_live_build.h"
 #include "internal/render_graph_luminaire_coverage.h"
 #include "internal/render_graph_source.h"
@@ -60,6 +61,7 @@ namespace ludus::editor
 struct WorldSurfaceBake;
 struct ViewportRenderRecovery;
 class ViewportRenderRecoveryNotice;
+class RenderGraphLightTransportEditor;
 class RenderGraphQuickAdd;
 class RenderGraphRecovery;
 struct RenderGraphTemplate;
@@ -191,6 +193,18 @@ public:
     /// Last configurations, referenced configurations and source conflicts preserve the
     /// draft and report the repair in the status line. Save publishes; GUI thread only.
     [[nodiscard]] bool RemoveSelectedConfiguration();
+    /// Map the root graph's World viewport render modes to two of its configurations, or clear
+    /// them when both names are empty. Properties, the canvas Render Modes dialog and the
+    /// configuration menu share this edit (RenderGraphDocument::SetLightTransport). One undo step;
+    /// Save publishes. A rejected request preserves the draft and reports the repair in the
+    /// status line. The World viewport's Render mode menu follows DocumentChanged. GUI thread only.
+    [[nodiscard]] bool SetLightTransport(const RenderGraphLightTransport& transport);
+    /// Assign the selected root-graph configuration to mode, swapping the modes when the other one
+    /// already uses it (AssignRenderGraphLightTransport). When the other mode has no configuration,
+    /// opens the Render Modes dialog with this choice made instead, and returns false. Library
+    /// files, single-configuration graphs and source conflicts are reported in the status line.
+    /// GUI thread only.
+    bool UseSelectedConfigurationAs(RenderGraphLightTransportMode mode);
     /// Copy the selected authored-node group to the system clipboard; writes no project files.
     /// Requires one configuration and no external source conflict. Failure retains clipboard data.
     [[nodiscard]] bool CopySelectedNodes();
@@ -348,6 +362,10 @@ public:
     /// the same configuration, reveal warning/error ports and open shared field controls. Invalid
     /// graph targets preserve selection/view/history and return false. Never changes document undo.
     [[nodiscard]] bool ActivateDiagnostic(foundation::int32 row);
+    /// Open an exact JSON value from the named accepted report. A changed revision or digest
+    /// returns false and preserves the current selection.
+    [[nodiscard]] bool
+    ActivateDiagnosticSite(foundation::uint64 request, foundation::int32 row, foundation::int32 index);
     /// Error List rows for the live analysis of every open package shader (code
     /// editor M4, CE10): each shader Code tab, or the Source pane when this
     /// workspace has no Code area. One row per marker, File is the package file
@@ -646,6 +664,15 @@ private:
     void editGraphSettingsOnCanvas();
     void populateGraphSettings(QFormLayout& outFields, QWidget& inoutParent);
     void setGraphSetting(const QString& identity, const QJsonValue& value, QWidget* editOrigin);
+    /// True when the selected file is the root graph, it has two configurations to map and no
+    /// external source conflict blocks edits. outReason says why not.
+    [[nodiscard]] bool canEditLightTransport(QString& outReason) const;
+    void populateLightTransport(QFormLayout& outFields, QWidget& inoutParent);
+    void addLightTransportActions(QMenu& inoutMenu);
+    void editLightTransportOnCanvas(RenderGraphLightTransportMode mode = RenderGraphLightTransportMode::Rgb,
+                                    const QString& configuration = {});
+    bool setLightTransport(const RenderGraphLightTransport& transport,
+                           RenderGraphLightTransportEditor* editOriginOrNull);
     [[nodiscard]] QWidget* createNodeOptionsEditor(QWidget& inoutParent);
     void editExposedOptionsOnCanvas();
     void editNodeOnCanvas(const QString& diagnosticField = {});
@@ -691,6 +718,7 @@ private:
     /// them; otherwise an unchanged result/project/file keeps the editor's anchored markers.
     void updateSourceDiagnostics(bool isNewResult);
     /// Refresh canvas report availability and currency after edits, saves and configuration changes.
+    [[nodiscard]] bool isCurrentDiagnosticRevision(const RenderGraphJobRequest& request) const;
     void updateCanvasDiagnostics();
     [[nodiscard]] QJsonObject getDiagnosticLocation(foundation::int32 row) const;
     [[nodiscard]] QJsonObject selectedConfiguration() const;
@@ -721,6 +749,7 @@ private:
     bool mIsValidated = false;
     bool mIsRendering = false;
     bool mIsGraphSettingsSectionExpanded = false;
+    bool mIsRenderModesSectionExpanded = true;
     bool mIsChromeVisible = true;
     /// The outline was open when the Source view hid it, and comes back with the next view.
     bool mIsOutlineRestoredAfterSource = false;

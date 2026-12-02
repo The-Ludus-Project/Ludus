@@ -360,15 +360,20 @@ void IntegrateClearAtmosphereViewSegment(in float3 positionWorld,
     float exitDistance =
         hitsGround ? GetDistanceToGround(frame.Height, zenithCosine) : GetDistanceToTop(frame.Height, zenithCosine);
     float distance = min(distanceMetres * ATMOSPHERE_KILOMETRES_PER_METRE, exitDistance);
-    AtmosphereSegment segment = IntegrateAtmosphere(atmosphereTransmittanceTexture,
-                                                    atmosphereMultipleTexture,
-                                                    frame.Height,
-                                                    zenithCosine,
-                                                    solarZenithCosine,
-                                                    scatteringCosine,
-                                                    distance,
-                                                    AERIAL_STEPS,
-                                                    true);
+    // The air in the cloud layer's shade (IntegrateShadedAtmosphere), as in the sky-view table and the sky draw.
+    AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(UnpackCloudLayer(deferredView.AtmosphereCloudLayer),
+                                                             atmosphereTransmittanceTexture,
+                                                             sunWorld);
+    AtmosphereSegment segment = IntegrateShadedAtmosphere(atmosphereTransmittanceTexture,
+                                                          atmosphereMultipleTexture,
+                                                          frame.Height,
+                                                          zenithCosine,
+                                                          solarZenithCosine,
+                                                          scatteringCosine,
+                                                          distance,
+                                                          AERIAL_STEPS,
+                                                          true,
+                                                          shade);
     outTransmittance = segment.Transmittance;
     outInscattered = deferredView.AtmosphereIlluminance.rgb * segment.Radiance;
 }

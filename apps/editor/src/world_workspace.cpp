@@ -1,5 +1,8 @@
 #include "internal/world_workspace.h"
 
+#include "internal/document_save.h"
+#include "internal/world_parent_conflict.h"
+
 #include "design_tokens.h"
 #include "internal/builtin_world.h"
 #include "internal/import_report.h"
@@ -25,6 +28,7 @@
 #include "internal/level_workspace.h"
 #include "internal/material_inspection.h"
 #include "internal/render_panel.h"
+#include "internal/render_preview.h"
 #include "internal/state_view.h"
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_climate.h"
@@ -1646,6 +1650,11 @@ void WorldWorkspace::FocusOpenProblem()
 
 bool WorldWorkspace::Open(const QString& path)
 {
+    return openWorld(path, false);
+}
+
+bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
+{
     if (isSceneWorkerActive() == true)
     {
         return reportOpenFailure(path,
@@ -1764,7 +1773,8 @@ bool WorldWorkspace::Open(const QString& path)
     {
         return reportOpenFailure(path, { .Reason = error });
     }
-    const WorldCloseDecision decision = requestCloseDecision();
+    const WorldCloseDecision decision =
+        hasConfirmedDiscard == true ? WorldCloseDecision::Discard : requestCloseDecision();
     if (decision == WorldCloseDecision::Cancel)
     {
         return false;
@@ -6027,29 +6037,53 @@ bool WorldWorkspace::Save()
     const bool hasLock = lock.tryLock(0);
     const bool hasCurrent = hasLock == true && (Unsaved_ == false || canRetryBrowserSave == true) &&
                             Read(Path_, current, WorldDocument::MAX_BYTES) == true;
-    bool isPendingBrowserCopy = false;
 #if defined(Q_OS_WASM)
-    isPendingBrowserCopy = canRetryBrowserSave == true && hasCurrent == true && current == mUnpublishedBrowserSave;
+    const bool isPendingBrowserCopy =
+        canRetryBrowserSave == true && hasCurrent == true && current == mUnpublishedBrowserSave;
 #endif
-    const bool isExpectedWorld =
-        isPendingBrowserCopy == true ||
-        (Unsaved_ == true ? QFileInfo::exists(Path_) == false : hasCurrent == true && current == Disk_);
-    if (hasLock == false || isExpectedWorld == false)
+    if (hasLock == false)
     {
-        Changed(QStringLiteral(
-            "The world changed on disk or is locked. Your edits remain open; resolve the conflict before saving."));
+        Changed(QStringLiteral("The World is locked. Close the other writer and retry Save."));
         return false;
     }
     const QByteArray bytes = Document_.Encode();
+    const bool hasDestination = QFileInfo::exists(Path_) == true || QFileInfo(Path_).isSymLink() == true;
+    const DestinationState destination =
+        hasCurrent == true ? DestinationState::Readable
+                           : (hasDestination == true ? DestinationState::Unreadable : DestinationState::Missing);
+    const QByteArray* expectedOrNull = Unsaved_ == true ? nullptr : &Disk_;
 #if defined(Q_OS_WASM)
-    // The failed rename already installed these bytes in this tab. Retry its
-    // queued write instead of publishing the same World a second time.
-    const bool isSaved =
-        isPendingBrowserCopy == true && current == bytes ? FlushBrowserFolderWrites(Path_) : Replace(Path_, bytes);
-#else
-    const bool isSaved = Replace(Path_, bytes);
+    if (isPendingBrowserCopy == true)
+    {
+        expectedOrNull = &mUnpublishedBrowserSave;
+    }
 #endif
-    if (isSaved == false)
+    const DocumentSaveStatus status = PublishDocumentSave(expectedOrNull, destination, current, [&]() {
+#if defined(Q_OS_WASM)
+        if (isPendingBrowserCopy == true && current == bytes)
+        {
+            return FlushBrowserFolderWrites(Path_);
+        }
+#endif
+        return Replace(Path_, bytes);
+    });
+    if (status != DocumentSaveStatus::Saved && status != DocumentSaveStatus::WriteFailed)
+    {
+        lock.unlock();
+        if (status == DocumentSaveStatus::Changed)
+        {
+            const QString description = DescribeWorldParentConflict(Document_, current);
+            if (description.isEmpty() == false)
+            {
+                inspectParentConflict(description);
+                return false;
+            }
+        }
+        Changed(QStringLiteral("The World on disk differs from the saved revision or cannot be read. "
+                               "Keep your edits open and inspect the file before retrying Save."));
+        return false;
+    }
+    if (status == DocumentSaveStatus::WriteFailed)
     {
 #if defined(Q_OS_WASM)
         QByteArray session;
@@ -6082,6 +6116,29 @@ bool WorldWorkspace::Save()
     Changed(SceneError_.isEmpty() ? QStringLiteral("World saved.")
                                   : QStringLiteral("World saved. Previous viewport retained: ") + SceneError_);
     return true;
+}
+void WorldWorkspace::inspectParentConflict(const QString& description)
+{
+    const QString path = Path_;
+    const foundation::uint64 generation = DocumentGeneration_;
+    const foundation::uint64 revision = Document_.GetHistory().Revision();
+    QMessageBox inspection(QMessageBox::Warning,
+                           QStringLiteral("World parent changes"),
+                           description,
+                           QMessageBox::Cancel,
+                           this);
+    inspection.setTextFormat(Qt::PlainText);
+    inspection.setInformativeText(
+        QStringLiteral("Cancel keeps your draft and undo history. Reload validates the current "
+                       "World on disk before replacing your draft. Reapply a compatible parent edit after reloading."));
+    QPushButton* reload = inspection.addButton(QStringLiteral("Reload"), QMessageBox::AcceptRole);
+    inspection.setDefaultButton(QMessageBox::Cancel);
+    inspection.exec();
+    if (inspection.clickedButton() == reload && Path_ == path && DocumentGeneration_ == generation &&
+        Document_.GetHistory().Revision() == revision)
+    {
+        static_cast<void>(openWorld(path, true));
+    }
 }
 QByteArray WorldWorkspace::RecoveryHeader() const
 {
@@ -6140,14 +6197,14 @@ bool WorldWorkspace::Recover()
              WorldDocument::MAX_BYTES + MAX_RECOVERY_HEADER_BYTES) == false ||
         envelope.startsWith(header) == false)
     {
-        Changed(
-            QStringLiteral("Recovery is missing or belongs to a different saved world/schema. Nothing was changed."));
+        Changed(QStringLiteral("Recovery is missing or belongs to a different saved World or schema. Reopen the "
+                               "matching saved World and schema, or continue from the current saved revision."));
         return false;
     }
     const auto bytes = envelope.mid(header.size() + 65);
     if (envelope.mid(header.size(), 65) != QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() + '\n')
     {
-        Changed(QStringLiteral("Recovery is damaged. Nothing was changed."));
+        Changed(QStringLiteral("The recovery snapshot is damaged. Restore a backup or continue from the saved World."));
         return false;
     }
     WorldDocument candidate;
@@ -6423,6 +6480,15 @@ bool WorldWorkspace::IsShowingPlayFrames() const noexcept
 bool WorldWorkspace::PreviewRunning() const noexcept
 {
     return Render_->Preview().Running() || Scene_->PreviewRunning();
+}
+bool WorldWorkspace::IsPlayViewportReady() noexcept
+{
+    // The same choice of viewport as beginPlayInViewport.
+    RenderPreview& preview =
+        Document_.Loaded() == true && Document_.HasBuiltInSchema() == true && Render_->isHidden() == true
+            ? Scene_->GetRenderPreview()
+            : Render_->Preview();
+    return preview.Running() == true && preview.HasDevice() == true;
 }
 bool WorldWorkspace::IsPreviewRunningOrStarting() const noexcept
 {
