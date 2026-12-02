@@ -1,0 +1,15 @@
+{
+  "comment": "Frozen fixture of the runnable rigid-body example in docs/wiki/guides/rigid-bodies.md. Change it only with a new version; scripts/python/generate_rigid_example.py regenerates the expected samples from it.",
+  "version": 1,
+  "gravityMetersPerSecondSquared": 9.80665,
+  "ticksPerSecond": 60,
+  "substepCount": 4,
+  "sphereRadiusMeters": 0.25,
+  "spheres": [
+    {"name": "low", "centerHeightMeters": 1.5},
+    {"name": "high", "centerHeightMeters": 2.0}
+  ],
+  "selectedCenterHeightMeters": 1.0,
+  "lastSampleTick": 28,
+  "documentedTicks": [0, 5, 10, 15, 18, 19, 20, 25, 26, 27, 28]
+}
