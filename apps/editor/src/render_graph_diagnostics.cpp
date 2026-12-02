@@ -163,8 +163,9 @@ void RenderGraphDiagnostics::SetResult(const RenderGraphJobResult& result)
 
 void RenderGraphDiagnostics::Refresh(RenderGraphDiagnosticFreshness freshness)
 {
+    const bool hasSameFreshness = mFreshness == freshness;
     mFreshness = freshness;
-    if (mHasTargetSnapshot == true && mTargetRevision == mDocument.GetRevision())
+    if (hasSameFreshness == true && mHasTargetSnapshot == true && mTargetRevision == mDocument.GetRevision())
     {
         refreshControls();
         return;
@@ -175,7 +176,13 @@ void RenderGraphDiagnostics::Refresh(RenderGraphDiagnosticFreshness freshness)
     QHash<QString, QJsonObject> graphs;
     for (const int32 row : mProblemRows)
     {
-        const QJsonObject location = mResult.GetDiagnostic(row).value(QStringLiteral("location")).toObject();
+        const QJsonObject diagnostic = mResult.GetDiagnostic(row);
+        if (diagnostic.contains(QStringLiteral("sites")) == true &&
+            freshness != RenderGraphDiagnosticFreshness::Current)
+        {
+            continue;
+        }
+        const QJsonObject location = diagnostic.value(QStringLiteral("location")).toObject();
         if (ResolveTarget(mDocument, location, graphs).isEmpty() == false)
         {
             mAvailableRows.append(row);

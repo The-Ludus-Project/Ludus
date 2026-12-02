@@ -9,7 +9,7 @@ import unittest
 
 from ludus_tools import cli, render_graph as graph
 from ludus_tools.errors import ToolingError
-from ludus_tools.render_graph_diagnostics import MAX_DIAGNOSTICS
+from ludus_tools.render_graph_diagnostics import MAX_DIAGNOSTICS, SourceLocations
 
 
 class ActionableDiagnosticTests(unittest.TestCase):
@@ -76,6 +76,49 @@ class ActionableDiagnosticTests(unittest.TestCase):
         error = self.fail()
         self.assertEqual(['Default', 'Other'], [issue['location']['configuration'] for issue in error.diagnostics])
         self.assertTrue(all(issue['code'] == 'RenderGraphPort' for issue in error.diagnostics))
+
+    def test_forwarded_wire_uses_the_authored_producer_and_consumer_edges(self):
+        self.config['nodes'].append({'id': 'skip', 'kind': 'ToneMap', 'exposure': 1, 'enabled': False})
+        edge = next(item for item in self.config['edges'] if item['to'] == 'raster.scene')
+        edge['from'] = 'skip.color'
+        self.config['edges'].insert(0, {'from': 'camera.view', 'to': 'skip.color'})
+        issue, = self.fail().diagnostics
+        producer, consumer = issue['sites']
+        self.assertEqual(producer['path'], '/configurations/0/edges/0/from')
+        self.assertEqual(consumer['path'], f"/configurations/0/edges/{self.config['edges'].index(edge)}/to")
+        data = self.path.read_bytes()
+        for site, expected in ((producer, 'camera.view'), (consumer, 'raster.scene')):
+            start = site['byteOffset']
+            self.assertEqual(json.loads(data[start:start + site['byteLength']]), expected)
+
+    def test_schema_occurrences_revalidate_independently_and_keep_legal_alternate(self):
+        def validate():
+            with redirect_stdout(io.StringIO()) as response:
+                self.assertNotEqual(0, cli.main(['--json', 'render-graph', 'validate', str(self.path)]))
+            return json.loads(response.getvalue())['error']['diagnostics']
+
+        for name, kind in [('First', 'Invalid'), ('Second', 'Invalid'), ('Third', 'DepthTexture')]:
+            self.document['configurations'].append({
+                'id': name, 'inputs': [{'id': 'unused', 'type': kind}], 'nodes': [], 'edges': [], 'outputs': []})
+        error = self.fail()
+        self.assertEqual([item['location']['configuration'] for item in error.diagnostics], ['First', 'Second'])
+        self.assertEqual([item['group'] for item in error.diagnostics], ['inputs[].type'] * 2)
+        self.assertEqual(validate(), error.diagnostics)
+        data = self.path.read_bytes()
+        site = error.diagnostics[0]['sites'][0]
+        offset = site['byteOffset']
+        self.path.write_bytes(data[:offset] + b'"ColorTexture"' + data[offset + site['byteLength']:])
+        remaining, = validate()
+        self.assertEqual(remaining['location']['configuration'], 'Second')
+        self.assertEqual(remaining['sites'][0]['path'], '/configurations/2/inputs/0/type')
+        self.assertNotEqual(remaining['sites'][0]['sha256'], site['sha256'])
+        self.assertEqual(json.loads(self.path.read_bytes())['configurations'][-1]['inputs'][0]['type'], 'DepthTexture')
+
+    def test_unavailable_value_keeps_escaped_property_path_without_a_range(self):
+        site = SourceLocations(b'{"a/b": {}}').site('main.lurender.json', ('a/b', '~missing'), 'Port type')
+        self.assertEqual('/a~1b/~0missing', site['path'])
+        self.assertNotIn('byteOffset', site)
+        self.assertNotIn('line', site)
 
     def test_json_cli_exposes_the_same_batch_and_stable_first_error(self):
         self.config['edges'] = []

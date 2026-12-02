@@ -9272,6 +9272,34 @@ message and repair guidance in a scrollable details area. The CLI's text mode
 prints each issue and these details too. For compatibility, top-level `error.code`,
 `message` and `location` still describe the first issue.
 
+#### Locate the authored JSON value
+
+For a wire type mismatch, the message names the producer, the type it supplies,
+the consumer, the type its input accepts and a compatible reconnection. The
+**Sites** menu in the Error List opens either endpoint assignment in Source.
+When the producer type comes from an authored target, interface or pipeline
+port, **Producer declaration** opens the type field, including in an imported
+graph. If two consumers report the same unexpected type, inspect that
+declaration before changing either wire.
+
+Invalid interface port types with the same schema rule and structural field
+in one file share a summary row. Open **Sites** to see each configuration, JSON
+property path and position. The error count includes each failing occurrence.
+Editing one value and validating again refreshes the list. Double-clicking an
+individual wire diagnostic still opens its canvas connector.
+
+In CLI JSON output these destinations appear in each diagnostic's `sites`.
+Each site carries a package-relative `source`, a JSON Pointer `path`, and the
+SHA-256 of the exact UTF-8 input. A known range starts at zero-based
+`byteOffset` and occupies `byteLength` bytes, including the quotes around a
+string. `line` and `column` are one-based and the column counts Unicode scalars.
+An unknown range retains its path and omits the offset and position fields.
+The editor checks the request, document revision and source digest before
+opening a site. After an edit, including whitespace or undo, validate again
+for fresh locations. Source edits enter the usual undo history. Saving a draft
+preserves its text. Validate and Build & Preview both run strict checks before
+accepting a plan or publishing a new runtime package.
+
 Collection stops between dependent phases: invalid source/schema/imports prevent
 wiring analysis; broken wiring prevents execution checks; missing bindings or
 pipeline declaration errors prevent resource lowering. Independent wires across
