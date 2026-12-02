@@ -191,6 +191,8 @@ QList<ErrorListEntry> MakeRenderPreviewErrorEntries(const QString& problem, cons
         .Details = {},
         .Backends = {},
         .Count = 1,
+        .StructuralField = {},
+        .Sites = {},
     }};
 }
 
@@ -213,6 +215,8 @@ QList<ErrorListEntry> MakeRenderPreviewWarningEntries(const QString& warning, co
         .Details = {},
         .Backends = {},
         .Count = 1,
+        .StructuralField = {},
+        .Sites = {},
     }};
 }
 
@@ -249,6 +253,8 @@ QList<ErrorListEntry> MakeRenderGraphErrorEntries(const RenderGraphJobResult& re
             .Details = {},
             .Backends = {},
             .Count = 1,
+            .StructuralField = {},
+            .Sites = {},
         });
     }
     const foundation::int32 diagnosticCount = result.GetDiagnosticCount();
@@ -296,6 +302,8 @@ QList<ErrorListEntry> MakeRenderGraphErrorEntries(const RenderGraphJobResult& re
             .Details = {},
             .Backends = target.isEmpty() == true ? QStringList{} : QStringList{target},
             .Count = 1,
+            .StructuralField = {},
+            .Sites = {},
         };
         const QJsonArray sites = diagnostic.value(QStringLiteral("sites")).toArray();
         if (sites.isEmpty() == false)
@@ -414,6 +422,8 @@ QList<ErrorListEntry> ParseBuildErrorEntries(const QString& output)
             .Details = {},
             .Backends = {},
             .Count = 1,
+            .StructuralField = {},
+            .Sites = {},
         });
     }
     return entries;
