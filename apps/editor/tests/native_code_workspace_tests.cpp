@@ -209,12 +209,12 @@ TEST_CASE("Pinned clangd navigates and qualifies C++ rename against an installed
                         QStringLiteral("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON")}) == 0);
     const auto buildAndRun = [&]() {
         REQUIRE(RunFixture(cmake, {QStringLiteral("--build"), build}) == 0);
-        return RunFixture(QDir(build).filePath(QStringLiteral("binding")
 #if defined(Q_OS_WIN)
-                                                   ".exe"
+        const QString executableName = QStringLiteral("binding.exe");
+#else
+        const QString executableName = QStringLiteral("binding");
 #endif
-                                               ),
-                          {});
+        return RunFixture(QDir(build).filePath(executableName), {});
     };
     REQUIRE(buildAndRun() == 0);
 

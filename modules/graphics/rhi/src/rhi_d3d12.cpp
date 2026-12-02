@@ -3,7 +3,7 @@
 #include "internal/d3d12_diagnostics.h"
 #include "internal/d3d12_raster.h"
 #include "internal/dxil_container.h"
-#include "internal/graphics_capture.h"
+#include "internal/graphics_capture_renderdoc.h"
 #include "internal/hosted_adapter.h"
 #include "internal/hosted_d3d12.h"
 #include "internal/lifecycle.h"
@@ -1284,6 +1284,7 @@ static bool InitializeDevice(const platform::HostedSurfaceChannel* channelOrNull
         return GetDirect3D12().Commands.Get() != nullptr;
     }
     const NativeDeviceDescription* importedOrNull = internal::NativeDeviceRequest();
+    InitializeRenderDocRuntime();
     InitializePixMarkers();
     if (importedOrNull == nullptr)
     {
@@ -1329,6 +1330,12 @@ static bool InitializeDevice(const platform::HostedSurfaceChannel* channelOrNull
 static bool ConnectPrimarySurface(const WindowInfo& window) noexcept;
 static bool InitializeFrameResources() noexcept;
 
+static void* GetRenderDocFrameWindowOrNull() noexcept
+{
+    const Direct3D12Surface& surface = GetActiveSurface();
+    return surface.Target.ShouldPresentToSurface == true ? surface.WindowOrNull : nullptr;
+}
+
 StartupError Start(const ApplicationInfo&, const WindowInfo& window, uint32 token, BackendSelection) noexcept
 {
     if (IsValidWindow(window) == false)
@@ -1350,6 +1357,7 @@ StartupError Start(const ApplicationInfo&, const WindowInfo& window, uint32 toke
     {
         return StartupError::RenderingUnavailable;
     }
+    RegisterRenderDocCaptureAdapter(Backend::Direct3D12, GetDirect3D12().Device.Get(), GetRenderDocFrameWindowOrNull);
     internal::Complete(token,
                        StartupError::None,
                        { .MaxFrameDimension2D = MAX_DIMENSION, .MaxUniformBufferSize = MAX_UNIFORM_BYTES });
@@ -1401,6 +1409,7 @@ void NativeInteropDetachSurface() noexcept
 }
 void Shutdown() noexcept
 {
+    ReleaseRenderDocCaptureAdapter();
     NativeInteropDetachSurface();
     ReleaseDevice();
     GetDirect3D12().Surfaces[0].RenderedFrames = 0;

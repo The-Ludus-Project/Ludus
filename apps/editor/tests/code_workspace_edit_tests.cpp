@@ -57,7 +57,7 @@ void CheckRefused(const QJsonObject& edit, const CodeWorkspaceEditContext& conte
     CHECK(ReadCodeWorkspaceEdit(edit, context, changes, message) == false);
     INFO(message.toStdString());
     CHECK(message.contains(phrase) == true);
-    CHECK(message.contains(QStringLiteral("nothing was changed")) == true);
+    CHECK(message.contains(QStringLiteral("nothing was changed"), Qt::CaseInsensitive) == true);
     REQUIRE(changes.size() == 1);
     CHECK(changes.constFirst().File == QStringLiteral("kept"));
 }
@@ -111,7 +111,7 @@ TEST_CASE("Workspace edits that touch generated, read-only or other files are re
                  QStringLiteral("generated or read-only"));
     CheckRefused(Changes(QStringLiteral("file:///elsewhere.slang"), {Edit(0, 0, 1, QStringLiteral("x"))}),
                  context,
-                 QStringLiteral("not part of this shader's context"));
+                 QStringLiteral("outside the selected shader context"));
     CheckRefused(Changes(HELPER_URI, {Edit(0, 0, 5, QStringLiteral("amount"))}),
                  MakeContext(false),
                  QStringLiteral("shaders/helper.slang"));

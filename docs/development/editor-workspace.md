@@ -1285,8 +1285,11 @@ example from a terminal:
 MTL_CAPTURE_ENABLED=1 out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor
 ```
 
-On Linux, launch the editor from RenderDoc. Until then the target is listed as
-unavailable and the status says which relaunch it needs.
+For Linux/Vulkan or Windows/D3D12, launch the editor executable from RenderDoc.
+While the tool is unattached, the target says which relaunch it needs. For named
+D3D12 frame and pass markers, place `WinPixEventRuntime.dll` beside the executable.
+See the [Windows capture and replay workflow](../architecture/graphics-debugging.md#renderdoc-on-windows-and-direct3d-12)
+for setup and qualification limits.
 
 The manifest names the target: `targetRole`, `targetName`, `producerIdentity`
 (the process ID), `surfaceGeneration` (the viewport's device session) and the
