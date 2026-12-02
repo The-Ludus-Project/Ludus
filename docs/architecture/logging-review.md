@@ -522,6 +522,8 @@ Use per-slot exclusive writer ownership plus publication generation. If readers 
 
 Process-local memory survives only if a core/minidump/external snapshot captures it. A normal heap/static ring does not survive `_Exit`, SIGKILL or power loss by itself. Arrange crash-reporter attachment of the ring and stable dictionary/session metadata. Persistent/shared-memory capture is a later, separately specified facility if termination survivability requires it.
 
+Implemented: `ludus/foundation/logging/breadcrumb_storage.hpp` publishes the ring's reader layout and address for external snapshots, and `LogConfig::BreadcrumbLevel` (default Warning) selects the copied severities. The macOS Editor's crash handler reads the ring from the suspended process and applies its own allowlist ([crash diagnostics manifest](../development/diagnostics.md#crash-diagnostics-manifest)).
+
 Capture raw stack addresses/register context for selected failures through platform-specific diagnostic services; symbolize outside failing threads with matching build artifacts. Native stacks do not reconstruct asynchronous job ancestry, so carry an optional job/correlation ID too. Do not unwind every Error, and do not assume C++23 `std::stacktrace` is a safe no-allocation crash-handler facility merely because it is standardized.
 
 ### 10.2 Failure matrix

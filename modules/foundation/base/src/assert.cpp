@@ -18,6 +18,14 @@ constinit FatalPacket gFatalPacket{};
 
 namespace ludus::foundation::diagnostics
 {
+FatalPacketStorage GetFatalPacketStorage() noexcept
+{
+    return { .Address = &internal::gFatalPacket, .Size = sizeof(internal::gFatalPacket) };
+}
+} // namespace ludus::foundation::diagnostics
+
+namespace ludus::foundation::diagnostics
+{
 namespace
 {
 using internal::TextWriter;
@@ -210,7 +218,7 @@ void BeginFatal(FailureKind kind, const AssertionSite& site) noexcept
     auto& packet = internal::gFatalPacket;
     TextWriter writer(packet.Minimal, sizeof(packet.Minimal));
     SiteText(writer, gEntry, true);
-    packet.MinimalSize = writer.Finish();
+    packet.MinimalSize = static_cast<uint32>(writer.Finish());
     packet.MinimalReady.store(true, std::memory_order_release);
     packet.MinimalDelivery = TryWriteEmergencyBytes(packet.Minimal, packet.MinimalSize);
 }
@@ -275,7 +283,8 @@ void BeginAssert(const AssertionSite& site) noexcept
         Compromised(marker, sizeof(marker) - 1);
     }
     auto& packet = internal::gFatalPacket;
-    packet.CompleteSize = CompleteReport(packet.Complete, sizeof(packet.Complete), message, rendered);
+    packet.CompleteSize =
+        static_cast<uint32>(CompleteReport(packet.Complete, sizeof(packet.Complete), message, rendered));
     packet.CompleteReady.store(true, std::memory_order_release);
     packet.CompleteDelivery = TryWriteEmergencyBytes(packet.Complete, packet.CompleteSize);
     packet.DeliveryReady.store(true, std::memory_order_release);
@@ -347,14 +356,14 @@ static void FinishAssertImpl(const char* message, const DiagnosticText* rendered
     auto& packet = internal::gFatalPacket;
     TextWriter minimal(packet.Minimal, sizeof(packet.Minimal));
     SiteText(minimal, gEntry, true);
-    packet.MinimalSize = minimal.Finish();
+    packet.MinimalSize = static_cast<uint32>(minimal.Finish());
     packet.MinimalDelivery = delivery;
     packet.MinimalReady.store(true, std::memory_order_release);
     for (usize i = 0; i < size && i < sizeof(packet.Complete) - 1; ++i)
     {
         packet.Complete[i] = report[i];
     }
-    packet.CompleteSize = size < sizeof(packet.Complete) - 1 ? size : sizeof(packet.Complete) - 1;
+    packet.CompleteSize = static_cast<uint32>(size < sizeof(packet.Complete) - 1 ? size : sizeof(packet.Complete) - 1);
     packet.Complete[packet.CompleteSize] = '\0';
     packet.CompleteDelivery = delivery;
     packet.CompleteReady.store(true, std::memory_order_release);
