@@ -19,6 +19,7 @@
 #include "internal/ray_backend.h"
 #include "internal/resources.h"
 #include "internal/spatial_upscale_backend.h"
+#include "internal/surface.h"
 
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/containers/array.hpp>

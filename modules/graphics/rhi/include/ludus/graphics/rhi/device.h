@@ -86,7 +86,7 @@ struct SurfaceInfo final
     ludus::foundation::uint32 Width = 0;
     /// Last accepted frame target height in pixels; zero skips acquisition.
     ludus::foundation::uint32 Height = 0;
-    /// Frames this surface acquired and submitted with EndFrame.
+    /// Frames submitted with EndFrame on this surface, including offscreen-only frames.
     ludus::foundation::uint64 SubmittedFrames = 0;
     /// Submitted frames whose GPU work the owner thread has observed complete. Observation
     /// is polled without waiting, so it can lag the GPU.

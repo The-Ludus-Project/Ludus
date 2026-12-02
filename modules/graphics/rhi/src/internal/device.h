@@ -8,6 +8,8 @@ namespace ludus::graphics::rhi::internal
 {
 /// Bind the handle's owner and report its raster device readiness.
 [[nodiscard]] RasterStatus ValidateDeviceReadiness(DeviceHandle device) noexcept;
+/// Validate a graph's surface attachment against the destination selected for execution.
+[[nodiscard]] RasterStatus ValidateSurfacePassTarget(DeviceHandle device, SurfaceHandle surface) noexcept;
 
 // Process identities are never reused, including after failed/lost sessions.
 // Kept separate from callback-attempt tokens so Auto retries keep one owner.
