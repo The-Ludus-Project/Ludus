@@ -710,10 +710,13 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
             "endif()\n")
         # The elliptical cone extrema took 390 s and 459 s, then exceeded 600 s, under ASan on lavapipe (batches
         # 46349958975, 46340216577, 46429621684). Give it the same further cold preparation budget. So do the distant
-        # wave connections, which took 523.6 s and then exceeded 600 s (the #2668 and #2678 sanitizer evidence).
+        # wave connections, which took 523.6 s and then exceeded 600 s (the #2668 and #2678 sanitizer evidence), and
+        # the wave region traversal, whose four scenes took 549.5 s and then exceeded 600 s (the #2678 and #2696
+        # sanitizer evidence).
         foreach(renderer_slow_test
                 "ludus_renderer_reference: Elliptical cone GPU extrema match the independent float64 oracle"
-                "ludus_renderer_reference: Distant wave connections match the CPU oracle on GPU")
+                "ludus_renderer_reference: Distant wave connections match the CPU oracle on GPU"
+                "ludus_renderer_reference: Wave region GPU traversal matches the CPU scene BVH")
             file(APPEND "${renderer_reference_labels_file}"
                 "list(FIND LUDUS_RENDERER_REFERENCE_CASES \"${renderer_slow_test}\" renderer_slow_test_index)\n"
                 "if(NOT renderer_slow_test_index EQUAL -1)\n"
