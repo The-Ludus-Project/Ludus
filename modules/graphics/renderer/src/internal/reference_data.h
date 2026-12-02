@@ -550,8 +550,12 @@ ReferenceRay(math::Vector3 origin, math::Vector3 direction, float32 distance) no
 }
 [[nodiscard]] math::Vector3 ComputeReferencePositionError(const math::Affine3& meshToWorld,
                                                           math::Vector3 positionMesh) noexcept;
+struct ReferenceBuildStop;
 /// Private implementations in reference_scene.cpp; no renderer/resource ownership.
-[[nodiscard]] rhi::RasterStatus BuildReferenceBvh(ReferenceSceneData&) noexcept;
+/// BuildReferenceBvh builds the binned-SAH hierarchy. A requested stopOrNull, read at large nodes, makes it return
+/// InvalidState early with a partial hierarchy to discard.
+[[nodiscard]] rhi::RasterStatus BuildReferenceBvh(ReferenceSceneData&,
+                                                  const ReferenceBuildStop* stopOrNull = nullptr) noexcept;
 /// Integer total that emitter selection weights are quantized against before rounding.
 /// Positive weights keep at least one unit, so every sampleable emitter stays reachable.
 inline constexpr uint32 REFERENCE_EMITTER_WEIGHT_TOTAL = uint32{1} << 24;

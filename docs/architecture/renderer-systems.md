@@ -5562,6 +5562,56 @@ the whole session (issue 2735). Other content replaces the remembered inputs.
 Refusals that depend on what else is alive, such as `RhiResources`,
 `GpuPreview` or an allocation failure, are prepared again when offered.
 
+A large ray scene prepares off the caller's thread. A scene of at least
+`GPU_PREVIEW_WORKER_SCENE_TRIANGLES` (16,384) triangles finishes on the
+renderer's worker lane: the BVH, emitter selection, environment distribution,
+camera, fingerprint and packed words. `BeginGpuPreview` reserves the job at once
+and it stays `Pending` until those stages are done; then the owner thread admits
+it against the GPU, RHI and scratch ceilings and creates its buffers. Nothing it
+prepares is visible to the drawable scene before the candidate is `Ready`.
+
+The copy of the graph's borrowed inputs into the owned scene
+(`FreezeMaterialGraphRayScene`) transforms every triangle, so for a large World
+it takes seconds too. A caller that can keep its inputs alive passes a
+`RenderGraphInputRetention` to `RenderGraph::SetInputRetention` (or
+`RenderGraphActivation::SetInputRetention`). The graph then retains the inputs
+of an Update that hands them to a large scene, the worker makes the copy, and
+the graph releases them on its owner thread as soon as the copy no longer reads
+them. Only the graph's World-feature tables are copied during Update, because
+the next Update replaces them. The editor's World preview retains Qt shared
+copies of its extraction and packed items, so retention copies no scene data.
+Without a retention, the copy runs during Update and is checked against the CPU
+ceiling there.
+
+Smaller scenes, and builds without threads such as the browser editor, run the
+same stages on the caller's thread. A released job cancels a preparation that
+has not started and frees its copy and retained inputs. A started one stops at
+its next checkpoint (large BVH nodes and stage boundaries) and is discarded, so
+a renderer destroyed meanwhile waits for one short stage.
+
+So `RenderGraph::Update` returns `Pending` while such a scene prepares, and
+`Poll` publishes it. An `Update` with the same content, coverage policy, ray
+Atmosphere and extents keeps the preparing scene instead of starting over: the
+editor sends a camera revision for every frame of navigation, and each one
+would otherwise restart seconds of work. `Poll` prepares the newest of those
+cameras once the scene publishes. A refusal found after `Update` returned
+reaches the caller through `Poll`, with `RenderGraphFailureStage::RayScene`.
+The graph remembers it like a refusal `Update` found itself; a refusal that
+depends on what else is alive is remembered for one `Update` only, so the next
+offer reports it without preparing the scene again. A candidate generation with
+no drawing generation then asks for the scene again
+(`RenderGraphCandidateState::NeedsUpdate`) instead of failing, and the editor
+offers the drawing graph its World again; either `Update` reports the refusal
+with its repair message.
+
+The `[scene-preparation]` regressions in `render_graph_ray_tests.cpp` hold the
+worker to observe `Pending` while camera revisions join the preparing scene and
+a retention is held and then released once, and refuse a scene on the worker to
+check that `Update` repeats that refusal.
+The hidden editor case `[.world-open-timing]` reports the longest event-loop
+stall while a World opens
+([Measure a World open](playable-world-workflow.md#measure-a-world-open)).
+
 The `[scene-capacity]` regression in `render_graph_ray_tests.cpp` prepares a
 generated 102,400-triangle scene ([importable as a test scene](scene-source-format.md#engine-test-scenes))
 through the three-pass `ComputeBvh`

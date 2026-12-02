@@ -4759,6 +4759,212 @@ TEST_CASE("A graph refuses a ray scene over its CPU ceiling again without rebuil
     CHECK(getBuilds() == 3);
 }
 
+namespace
+{
+/// Restores the default worker preparation threshold and releases a held worker when a case ends, so a failed
+/// requirement neither leaves later cases preparing on the worker nor leaves a held preparation behind.
+struct ScenePreparationOverride final
+{
+    LUDUS_INLINE ScenePreparationOverride(usize workerTriangles, bool isHeld) noexcept
+    {
+        renderer::internal::RenderGraphRayPass::SetScenePreparationForTesting(workerTriangles, isHeld);
+    }
+    LUDUS_INLINE ~ScenePreparationOverride() noexcept
+    {
+        renderer::internal::RenderGraphRayPass::SetScenePreparationForTesting(0, false);
+    }
+    ScenePreparationOverride(const ScenePreparationOverride&) = delete;
+    ScenePreparationOverride& operator=(const ScenePreparationOverride&) = delete;
+};
+/// Polls a graph whose scene is held on the worker, which must all stay Pending.
+constexpr usize HELD_POLL_COUNT = 16;
+/// Counts a graph's RenderGraphInputRetention calls; the token is the counter itself.
+struct InputRetentionCounter final
+{
+    usize Retained = 0;
+    usize Released = 0;
+};
+void* RetainCountedInputs(void* contextOrNull) noexcept
+{
+    InputRetentionCounter& counter = *static_cast<InputRetentionCounter*>(contextOrNull);
+    ++counter.Retained;
+    return &counter;
+}
+void ReleaseCountedInputs(void* tokenOrNull) noexcept
+{
+    ++static_cast<InputRetentionCounter*>(tokenOrNull)->Released;
+}
+} // namespace
+
+TEST_CASE("Update returns Pending while a large ray scene prepares and keeps it through camera revisions",
+          "[render-graph][gpu][ray][scene-preparation]")
+{
+    // A large World's ray scene and BVH take seconds to build. The renderer builds them on its worker lane, so
+    // Update returns Pending at once instead of stalling the editor's GUI thread, and the camera revisions the
+    // editor sends meanwhile join the preparing scene instead of starting it over.
+    GraphGpuFixture fixture;
+    CornellBox room;
+    core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_VEACH_GUIBAS_MIS_TEMPLATE_DIRECTORY, "rg2_veach_guibas_mis_template.lurgrt"});
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    renderer::RenderGraph graph;
+    rhi::RasterStatus status = graph.Initialize(fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT);
+    uint64 beginning = time::NowTicks();
+    while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < VEACH_GUIBAS_TIMEOUT)
+    {
+        status = graph.Poll();
+    }
+    REQUIRE(status == rhi::RasterStatus::Ready);
+    // Every scene counts as large here, and the worker waits until the case lets it go. The room's inputs outlive
+    // the graph, so the graph may retain them and copy them on the worker too.
+    ScenePreparationOverride preparation(1, true);
+    InputRetentionCounter retention;
+    graph.SetInputRetention(
+    {
+        .ContextOrNull = &retention,
+        .RetainOrNull = &RetainCountedInputs,
+        .ReleaseOrNull = &ReleaseCountedInputs,
+    });
+    renderer::RenderGraphReport report;
+    const auto update = [&](uint64 sceneRevision) {
+        report = {};
+        return graph.Update({room.Meshes.GetData(), room.Meshes.GetSize()},
+                            {room.Items.GetData(), room.Items.GetSize()},
+                            {room.Cameras.GetData(), room.Cameras.GetSize()},
+                            sceneRevision,
+                            renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                            report,
+                            &room.Inputs,
+                            1);
+    };
+    const auto getBuilds = [&graph]() {
+        return renderer::internal::RenderGraphRayPass::GetGraphRaySceneBuildsForTesting(graph);
+    };
+    REQUIRE(update(1) == rhi::RasterStatus::Pending);
+    CHECK(report.IsAccepted == true);
+    CHECK(report.IsReady == false);
+    CHECK(getBuilds() == 1);
+    // The preparing scene holds the inputs; a pass that reuses another's packed scene retains nothing.
+    const usize retained = retention.Retained;
+    CHECK(retained >= 1);
+    CHECK(retention.Released == 0);
+    for (usize poll = 0; poll < HELD_POLL_COUNT; ++poll)
+    {
+        REQUIRE(graph.Poll() == rhi::RasterStatus::Pending);
+    }
+    CHECK(graph.GetDrawableSceneRevision() == 0);
+
+    // Navigation while the scene prepares: the same content joins it.
+    CHECK(update(2) == rhi::RasterStatus::Pending);
+    CHECK(update(3) == rhi::RasterStatus::Pending);
+    CHECK(report.SceneRevision == 3);
+    CHECK(getBuilds() == 1);
+
+    renderer::internal::RenderGraphRayPass::SetScenePreparationForTesting(1, false);
+    beginning = time::NowTicks();
+    status = graph.Poll();
+    while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < VEACH_GUIBAS_TIMEOUT)
+    {
+        threading::SleepFor(COMPLETION_POLL_INTERVAL);
+        status = graph.Poll();
+    }
+    REQUIRE(status == rhi::RasterStatus::Ready);
+    // The scene published, then the newest queued camera was prepared on it.
+    CHECK(graph.GetDrawableSceneRevision() == 3);
+    CHECK(graph.GetReport().IsReady == true);
+    CHECK(getBuilds() == 1);
+    // Each preparation returned the inputs once it no longer read them; camera revisions retained nothing more.
+    CHECK(retention.Retained == retained);
+    CHECK(retention.Released == retained);
+}
+
+TEST_CASE("A ray scene refused while it prepares is refused again by Update without preparing it",
+          "[render-graph][gpu][ray][scene-preparation][capacity]")
+{
+    // The CPU ceiling admits the frozen scene but leaves nothing for its fingerprint and packing, which run on the
+    // worker after Update returned: Poll reports the refusal, and the next Update of the same inputs repeats it.
+    GraphGpuFixture fixture;
+    CornellBox room;
+    core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_VEACH_GUIBAS_MIS_TEMPLATE_DIRECTORY, "rg2_veach_guibas_mis_template.lurgrt"});
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    renderer::RenderGraphReport report;
+    const auto initialize = [&](renderer::RenderGraph& inoutGraph, usize cpuBytes) {
+        renderer::internal::RenderGraphRayPass::SetNextGraphRayCpuBytesForTesting(cpuBytes);
+        rhi::RasterStatus status = inoutGraph.Initialize(fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT);
+        renderer::internal::RenderGraphRayPass::SetNextGraphRayCpuBytesForTesting(0);
+        const uint64 beginning = time::NowTicks();
+        while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < VEACH_GUIBAS_TIMEOUT)
+        {
+            status = inoutGraph.Poll();
+        }
+        REQUIRE(status == rhi::RasterStatus::Ready);
+    };
+    const auto update = [&](renderer::RenderGraph& inoutGraph, uint64 sceneRevision) {
+        report = {};
+        return inoutGraph.Update({room.Meshes.GetData(), room.Meshes.GetSize()},
+                                 {room.Items.GetData(), room.Items.GetSize()},
+                                 {room.Cameras.GetData(), room.Cameras.GetSize()},
+                                 sceneRevision,
+                                 renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                 report,
+                                 &room.Inputs,
+                                 1);
+    };
+    // A ceiling too small for any scene, while large enough to create the ray context. The small room prepares on
+    // this thread here, so the refusal names the stage that refused it: the freeze, which reports the frozen
+    // scene's peak bytes, or a later one, which the frozen scene fit.
+    constexpr usize TINY_RAY_CPU_BYTES = usize{256} * 1024;
+    usize frozenBytes = TINY_RAY_CPU_BYTES;
+    {
+        renderer::RenderGraph measuring;
+        initialize(measuring, TINY_RAY_CPU_BYTES);
+        REQUIRE(update(measuring, 1) == rhi::RasterStatus::CapacityExceeded);
+        const renderer::SceneShaderDiagnostics& diagnostics = report.SceneDiagnostics;
+        INFO("measured budget " << static_cast<uint32>(diagnostics.ExceededBudget) << " required "
+                                << diagnostics.RequiredBytes << " available " << diagnostics.AvailableBytes);
+        if (diagnostics.ExceededBudget == renderer::SceneMemoryBudget::CpuScene)
+        {
+            // The ceiling less what the context already holds was available to the frozen scene.
+            frozenBytes =
+                static_cast<usize>(diagnostics.RequiredBytes + (TINY_RAY_CPU_BYTES - diagnostics.AvailableBytes));
+        }
+    }
+    // The worker waits until Update returned, as a large scene's preparation would.
+    ScenePreparationOverride preparation(1, true);
+    renderer::RenderGraph graph;
+    initialize(graph, frozenBytes);
+    const rhi::RasterStatus updated = update(graph, 1);
+    INFO("ceiling " << frozenBytes << ", budget " << static_cast<uint32>(report.SceneDiagnostics.ExceededBudget)
+                    << " required " << report.SceneDiagnostics.RequiredBytes << " available "
+                    << report.SceneDiagnostics.AvailableBytes);
+    REQUIRE(updated == rhi::RasterStatus::Pending);
+    CHECK(renderer::internal::RenderGraphRayPass::GetGraphRaySceneBuildsForTesting(graph) == 1);
+    renderer::internal::RenderGraphRayPass::SetScenePreparationForTesting(1, false);
+    const uint64 beginning = time::NowTicks();
+    rhi::RasterStatus refused = graph.Poll();
+    while (refused == rhi::RasterStatus::Pending && time::NowTicks() - beginning < VEACH_GUIBAS_TIMEOUT)
+    {
+        threading::SleepFor(COMPLETION_POLL_INTERVAL);
+        refused = graph.Poll();
+    }
+    INFO("refusal " << static_cast<uint32>(refused));
+    REQUIRE((refused == rhi::RasterStatus::CapacityExceeded || refused == rhi::RasterStatus::OutOfMemory) == true);
+    CHECK(graph.GetLastFailureStage() == renderer::RenderGraphFailureStage::RayScene);
+    CHECK(graph.GetReport().IsAccepted == false);
+    CHECK(graph.GetDrawableSceneRevision() == 0);
+
+    // The editor offers the scene again for its camera; Update answers at once from the refusal.
+    CHECK(update(graph, 2) == refused);
+    CHECK(report.SceneRevision == 2);
+    CHECK(graph.GetLastFailureStage() == renderer::RenderGraphFailureStage::RayScene);
+    CHECK(renderer::internal::RenderGraphRayPass::GetGraphRaySceneBuildsForTesting(graph) == 1);
+}
+
 TEST_CASE("The Veach and Guibas MIS output has less error than either sampling strategy alone",
           "[render-graph][gpu][veach-guibas][template][mis]")
 {
