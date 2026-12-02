@@ -1,5 +1,6 @@
-// Allocation injection for every RigidWorld creation path, and proof that body creation, commands, an active tick
-// and state export never allocate. This executable replaces the global allocation functions, which
+// Allocation injection for every RigidWorld creation path and checkpoint reservation, and proof that body
+// creation, commands, an active tick, state export, checkpoint capture and restore, and state hashing never
+// allocate. This executable replaces the global allocation functions, which
 // FoundationMemory's container domain reaches through the aligned nothrow operator new; sanitizer builds use the
 // ordinary suite because sanitizer runtimes replace the same functions.
 
@@ -15,6 +16,7 @@
 #include <ludus/physics/collision/convex_shape.h>
 #include <ludus/physics/collision/geometry_store.h>
 #include <ludus/physics/rigid/body.h>
+#include <ludus/physics/rigid/checkpoint.h>
 #include <ludus/physics/rigid/commands.h>
 #include <ludus/physics/rigid/contacts.h>
 #include <ludus/physics/rigid/continuous.h>
@@ -334,6 +336,133 @@ TEST_CASE("Bodies, commands, active ticks and export allocate nothing", "[rigid]
     CHECK(contactPointTotal > 0);
     CHECK(teleported == Status::Success);
     CHECK(destroyed == Status::Success);
+    CHECK(gCounters.Allocations == 0);
+    CHECK(gCounters.Frees == 0);
+}
+
+TEST_CASE("Checkpoint reservation fails every allocation; capture, restore and hashing allocate nothing",
+          "[rigid][alloc][checkpoint]")
+{
+    collision::GeometryStore store;
+    REQUIRE(store.TryInitialize({ .MaxShapes = CAPACITY }) == collision::Status::Success);
+    collision::ShapeHandle box;
+    collision::ShapeHandle floor;
+    REQUIRE(store.TryAddPrimitive(collision::MakeBoxShape({0.5, 0.5, 0.5}), box) == collision::Status::Success);
+    REQUIRE(store.TryAddPrimitive(collision::MakeBoxShape({20.0, 0.5, 20.0}), floor) == collision::Status::Success);
+    RigidWorld world;
+    REQUIRE(world.TryInitialize(store,
+                                {
+                                    .MaxBodies = CAPACITY,
+                                    .MaxColliders = CAPACITY,
+                                    .MaxPendingCommands = CAPACITY,
+                                    .MaxContactPairs = CAPACITY,
+                                    .MaxContactPoints = CONTACT_POINT_CAPACITY,
+                                    .MaxSolverRows = CONTACT_POINT_CAPACITY * CONTACT_POINT_ROW_COUNT,
+                                    .MaxIslands = CAPACITY,
+                                    .MaxSurfaceMaterials = CAPACITY,
+                                    .MaxMaterialPairOverrides = CAPACITY,
+                                    .MaxContinuousBodies = CAPACITY,
+                                }) == Status::Success);
+
+    RigidWorldCheckpoint checkpoint;
+    int64 failedAllocation = 0;
+    for (;; ++failedAllocation)
+    {
+        gFailAfter = failedAllocation;
+        const Status status = checkpoint.TryReserve(world);
+        gFailAfter = -1;
+        if (status == Status::Success)
+        {
+            break;
+        }
+        REQUIRE(status == Status::AllocationFailure);
+        // An unreserved checkpoint refuses to capture, and a retry starts clean.
+        REQUIRE(checkpoint.TryCapture(world) == Status::InvalidPhase);
+    }
+    // Eleven rigid tables (the three published contact tables among them) and the collision world's four.
+    CHECK(failedAllocation >= 15);
+
+    // A stack on a frictional floor, a bouncing box and a continuous bullet, so capture and restore copy every table.
+    REQUIRE(world.TrySetSurfaceMaterial(1, { .Friction = 0.8, .Restitution = 0.0 }) == Status::Success);
+    REQUIRE(world.TrySetSurfaceMaterial(2, { .Friction = 0.2, .Restitution = 0.9 }) == Status::Success);
+    REQUIRE(world.TrySetMaterialPairOverride(1, 2, { .Friction = 0.5 }) == Status::Success);
+    const BodyColliderDescription floorCollider{ .Shape = floor, .Material = 1 };
+    const BodyColliderDescription grippy{ .Shape = box, .Material = 1 };
+    const BodyColliderDescription bouncy{ .Shape = box, .Material = 2 };
+    BodyHandle ground;
+    REQUIRE(world.TryCreateBody(
+                {
+                    .Motion = MotionType::Static,
+                    .Pose = { .PositionWorld = {0.0, -0.5, 0.0} },
+                    .Colliders = BorrowedView<const BodyColliderDescription>(&floorCollider, 1),
+                },
+                ground) == Status::Success);
+    constexpr uint32 STACK = 3;
+    for (uint32 level = 0; level < STACK; ++level)
+    {
+        BodyHandle body;
+        REQUIRE(world.TryCreateBody(
+                    {
+                        .Pose = { .PositionWorld = {0.0, 0.5 + level, 0.0} },
+                        .Colliders = BorrowedView<const BodyColliderDescription>(&grippy, 1),
+                    },
+                    body) == Status::Success);
+    }
+    BodyHandle ball;
+    REQUIRE(world.TryCreateBody(
+                {
+                    .Pose = { .PositionWorld = {4.0, 2.0, 0.0} },
+                    .LinearVelocityWorld = {1.0, 0.0, 0.0},
+                    .Colliders = BorrowedView<const BodyColliderDescription>(&bouncy, 1),
+                },
+                ball) == Status::Success);
+    BodyHandle bullet;
+    REQUIRE(world.TryCreateBody(
+                {
+                    .Pose = { .PositionWorld = {-4.0, 8.0, 0.0} },
+                    .LinearVelocityWorld = {0.0, -300.0, 0.0},
+                    .Colliders = BorrowedView<const BodyColliderDescription>(&grippy, 1),
+                    .Continuous = ContinuousMode::AgainstStatic,
+                },
+                bullet) == Status::Success);
+    constexpr uint32 WARM_TICKS = 4;
+    for (uint32 tick = 0; tick < WARM_TICKS; ++tick)
+    {
+        REQUIRE(world.Step().Result == Status::Success);
+    }
+    REQUIRE(world.TryEnqueueImpulse(
+    {
+        .Key = { .TargetTick = world.GetNextTick() + 1 },
+        .Body = ball,
+        .LinearImpulseInFrame = {0.0, 2.0, 0.0},
+    }) == Status::Success);
+
+    gCounters = {};
+    isTrackingAllocations = true;
+    const Status captured = checkpoint.TryCapture(world);
+    const uint64 hash = world.ComputeStateHash();
+    bool isEveryStepSuccessful = true;
+    for (uint32 tick = 0; tick < CAPACITY; ++tick)
+    {
+        isEveryStepSuccessful = isEveryStepSuccessful == true && world.Step().Result == Status::Success;
+    }
+    const uint64 advancedHash = world.ComputeStateHash();
+    const Status destroyed = world.TryDestroyBody(ball);
+    const Status restored = checkpoint.TryRestore(world);
+    const uint64 restoredHash = world.ComputeStateHash();
+    const Status recaptured = checkpoint.TryCapture(world);
+    const usize capturedBytes = checkpoint.GetCapturedBytes();
+    isTrackingAllocations = false;
+
+    CHECK(captured == Status::Success);
+    CHECK(isEveryStepSuccessful == true);
+    CHECK(world.GetContinuousDiagnostics().HasSwept == true);
+    CHECK(advancedHash != hash);
+    CHECK(destroyed == Status::Success);
+    CHECK(restored == Status::Success);
+    CHECK(restoredHash == hash);
+    CHECK(recaptured == Status::Success);
+    CHECK(capturedBytes > 0);
     CHECK(gCounters.Allocations == 0);
     CHECK(gCounters.Frees == 0);
 }

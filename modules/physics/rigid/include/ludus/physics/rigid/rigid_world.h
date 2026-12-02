@@ -98,7 +98,8 @@ enum class WorldPhase : uint8
     Commit,        ///< Step is applying the tick's commands.
     Simulate,      ///< Step is integrating substeps.
     Publish,       ///< Step is publishing poses, colliders and command results.
-    Faulted,       ///< A tick failed after advancement began; only diagnostics, reads and destruction remain.
+    Faulted,       ///< A tick failed after advancement began; only diagnostics, reads, destruction and a
+                   ///< RigidWorldCheckpoint restore remain.
 };
 
 /// @brief Why a world entered WorldPhase::Faulted.
@@ -375,6 +376,15 @@ public:
         return mCollision;
     }
 
+    /// @brief Hash of every value a later tick reads, for same-build replay.
+    ///
+    /// Covers the next tick, every live body's slot, generation, motion, center-of-mass state, poses and target
+    /// state, the pending commands, the published contacts with their cached impulses, and the materials. Handles
+    /// enter as slots and generations, never as the process-local owner token, so two worlds built and driven the
+    /// same way hash alike. Equal hashes are evidence of equal state, not proof: compare named fields to locate a
+    /// difference. Permitted in every phase.
+    [[nodiscard]] uint64 ComputeStateHash() const noexcept;
+
     /// Plain-value diagnostics, including the fault reason. Permitted in every phase.
     [[nodiscard]] RigidWorldDiagnostics GetDiagnostics() const noexcept;
 
@@ -630,6 +640,7 @@ private:
     friend class RigidWorldContacts;
     friend class RigidWorldSolver;
     friend class RigidWorldContinuous;
+    friend class RigidWorldCheckpoint;
 
     [[nodiscard]] BodySlot* findLive(BodyHandle body) noexcept;
     [[nodiscard]] const BodySlot* findLive(BodyHandle body) const noexcept;

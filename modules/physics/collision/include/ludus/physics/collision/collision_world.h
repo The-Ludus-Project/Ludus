@@ -610,6 +610,7 @@ private:
     friend class CollisionWorldQueries;
     friend class CollisionWorldContacts;
     friend class ColliderHierarchy;
+    friend class CollisionWorldCheckpoint;
     friend class CollisionDebugExtraction;
 
     [[nodiscard]] Slot* findLive(ColliderHandle collider) noexcept;

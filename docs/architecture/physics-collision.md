@@ -25,6 +25,7 @@ Public headers:
 | `<ludus/physics/collision/geometry_store.h>` | `ShapeHandle`, `ShapeKind` and `GeometryStore` |
 | `<ludus/physics/collision/debug_overlay.h>` | `DebugLine`, `DebugLineBuffer`, `DebugLineStyle` and the debug extraction functions |
 | `<ludus/physics/collision/collision_world.h>` | `ColliderHandle`, poses, participation, filters, world query inputs and results, contact candidate inputs, `CollisionWorld` and `CollisionReadView` |
+| `<ludus/physics/collision/collision_checkpoint.h>` | `CollisionWorldCheckpoint` |
 
 The Doxygen comments beside each declaration are the API contract. This page
 explains the model, its limits and how to use it.
@@ -434,6 +435,20 @@ proves it cannot hold a reported hit:
 `QueryTraversal::AllTriangles` visits every collider slot in order, with no
 hierarchy, bounds test or mesh hierarchy. It is the brute-force oracle for all
 of them.
+
+### Checkpoints
+
+A `CollisionWorldCheckpoint` captures a world's colliders, hierarchy and free
+lists, and restores them exactly into the same world: the same handles, poses,
+filters, hierarchy and free-slot order, so the next collider created receives
+the same handle as it did after the capture. `TryReserve` allocates for the
+world's capacities; capture and restore never allocate. The checkpoint keeps a
+lease on every captured collider's shape and the restored world's leases
+follow its colliders, so a shape that only the replaced colliders held is
+released. Capture and restore refuse with `InvalidPhase` while a read view of
+the world or its store is active, and restoring advances the world's epoch past
+both states. A [rigid world checkpoint](physics-rigid.md#checkpoints-and-replay)
+holds one; a game that owns a collision world directly can use it on its own.
 
 ### Overlap queries
 
