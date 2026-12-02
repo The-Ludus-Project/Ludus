@@ -1,11 +1,14 @@
 #include "internal/render_graph_execution_plan.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_live_build.h"
+#include "internal/render_graph_plan_resource_uses.h"
 #include "render_graph_plan_policy.h"
 
 #include <ludus/foundation/base/core.h>
 
+#include <QAccessible>
 #include <QAction>
+#include <QEvent>
 #include <QHeaderView>
 #include <QJsonDocument>
 #include <QLabel>
@@ -14,6 +17,7 @@
 #include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QTabWidget>
 #include <QToolBar>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -52,12 +56,16 @@ RenderGraphExecutionPlan::RenderGraphExecutionPlan(const RenderGraphDocument& do
     : QObject(&inoutCanvas), mDocument(document), mCanvas(inoutCanvas), mPage(new QWidget(&inoutCanvas)),
       mOperations(new QTreeWidget(mPage)), mRaw(new QPlainTextEdit(mPage)),
       mReveal(new QPushButton(QStringLiteral("Reveal on Canvas"), mPage)),
+      mResourceUses(new RenderGraphPlanResourceUses(*mPage)),
       mToggle(new QAction(QStringLiteral("Execution Plan"), this)), mState(new QLabel(&inoutToolbar)),
       mPageState(new QLabel(mPage))
 {
     mPage->hide();
     mPage->setObjectName(QStringLiteral("renderGraphPlanPage"));
+    mPage->installEventFilter(this);
+    mOperations->installEventFilter(this);
     mOperations->setObjectName(QStringLiteral("renderGraphPlanOperations"));
+    mOperations->setAccessibleName(QStringLiteral("Accepted plan operations in logical order"));
     mOperations->setHeaderLabels({QStringLiteral("Order"),
                                   QStringLiteral("Operation"),
                                   QStringLiteral("Expanded instance / node"),
@@ -75,13 +83,31 @@ RenderGraphExecutionPlan::RenderGraphExecutionPlan(const RenderGraphDocument& do
     mReveal->setObjectName(QStringLiteral("renderGraphRevealPlanOperation"));
     mPageState->setObjectName(QStringLiteral("renderGraphPlanPageState"));
     mPageState->setWordWrap(true);
-    QSplitter* split = new QSplitter(Qt::Vertical, mPage);
+    mPageState->setTextFormat(Qt::PlainText);
+    mPageState->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    QTabWidget* views = new QTabWidget(mPage);
+    views->setObjectName(QStringLiteral("renderGraphPlanViews"));
+    QWidget* operationsPage = new QWidget(views);
+    QSplitter* split = new QSplitter(Qt::Vertical, operationsPage);
     split->addWidget(mOperations);
-    split->addWidget(mRaw);
+    split->addWidget(mResourceUses->GetOperationUses());
+    split->setCollapsible(0, false);
+    split->setCollapsible(1, false);
+    QVBoxLayout* operationsLayout = new QVBoxLayout(operationsPage);
+    operationsLayout->addWidget(split, 1);
+    operationsLayout->addWidget(mReveal);
+    views->addTab(operationsPage, QStringLiteral("Operations"));
+    views->addTab(mResourceUses, QStringLiteral("Resources"));
+    views->addTab(mRaw, QStringLiteral("Raw JSON"));
     QVBoxLayout* layout = new QVBoxLayout(mPage);
     layout->addWidget(mPageState);
-    layout->addWidget(split, 1);
-    layout->addWidget(mReveal);
+    layout->addWidget(views, 1);
+    connect(mResourceUses, &RenderGraphPlanResourceUses::ResourceSelected, this, [this, views]() {
+        views->setCurrentWidget(mResourceUses);
+    });
+    connect(mResourceUses, &RenderGraphPlanResourceUses::RevealRequested, this, [this](int32 order) {
+        static_cast<void>(RevealOperation(order));
+    });
     mToggle->setCheckable(true);
     mToggle->setObjectName(QStringLiteral("renderGraphExecutionPlanOverlay"));
     mToggle->setToolTip(QStringLiteral(
@@ -97,7 +123,7 @@ RenderGraphExecutionPlan::RenderGraphExecutionPlan(const RenderGraphDocument& do
     connect(mOperations, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item, int32) {
         static_cast<void>(RevealOperation(item->data(0, Qt::UserRole).toInt()));
     });
-    connect(mOperations, &QTreeWidget::currentItemChanged, this, [this]() { refreshControls(); });
+    connect(mOperations, &QTreeWidget::currentItemChanged, this, [this]() { refreshSelection(); });
     connect(mReveal, &QPushButton::clicked, this, [this]() {
         const QTreeWidgetItem* itemOrNull = mOperations->currentItem();
         if (itemOrNull != nullptr)
@@ -135,6 +161,10 @@ void RenderGraphExecutionPlan::Reset()
     mRaw->clear();
     mOperations->clear();
     mLatestOutcome.clear();
+    mNavigationFailure.clear();
+    mPlanRevision = 0;
+    mResourceUses->SetPlan({}, {}, false);
+    refreshSelection();
     mHasCachedIdentity = false;
     mFreshness = RenderGraphPlanFreshness::Unavailable;
     refreshControls();
@@ -220,7 +250,17 @@ bool RenderGraphExecutionPlan::readPlan(const QJsonObject& plan)
         Operation operation{identity,
                             identity.left(separator),
                             identity.mid(separator + 1),
-                            record.value(QStringLiteral("kind")).toString()};
+                            record.value(QStringLiteral("kind")).toString(),
+                            record.value(QStringLiteral("source_kind")).toString()};
+        if (operation.AuthoredKind.isEmpty() == true && record.value(QStringLiteral("pipeline")).isObject() == true)
+        {
+            operation.AuthoredKind =
+                record.value(QStringLiteral("pipeline")).toObject().value(QStringLiteral("kind")).toString();
+        }
+        if (operation.AuthoredKind.isEmpty() == true)
+        {
+            operation.AuthoredKind = operation.Kind;
+        }
         const Context context = contexts.value(operation.Prefix);
         if (separator <= 0 || claimed.contains(identity) == true ||
             context.Retained.contains(operation.Node) == false ||
@@ -241,6 +281,7 @@ bool RenderGraphExecutionPlan::readPlan(const QJsonObject& plan)
 
 void RenderGraphExecutionPlan::SetResult(const RenderGraphJobResult& result)
 {
+    mNavigationFailure.clear();
     if (result.IsCancelled == true || result.IsSuccessful == false)
     {
         mLatestOutcome = result.IsCancelled == true ? QStringLiteral(" · latest job cancelled")
@@ -253,7 +294,8 @@ void RenderGraphExecutionPlan::SetResult(const RenderGraphJobResult& result)
                                               ? root.value(QStringLiteral("default")).toString()
                                               : mSelectedRoot;
         QJsonObject plan = result.Payload.value(QStringLiteral("plan")).toObject();
-        if (plan.isEmpty() == true)
+        const bool hasSinglePlan = plan.isEmpty() == false;
+        if (hasSinglePlan == false)
         {
             const QJsonArray plans = result.Payload.value(QStringLiteral("plans")).toArray();
             if (plans.size() <= plan_policy::MAX_CONFIGURATIONS)
@@ -272,6 +314,8 @@ void RenderGraphExecutionPlan::SetResult(const RenderGraphJobResult& result)
         {
             mInputIdentity = result.Request.InputIdentity;
             mSource = result.Request.Source;
+            mPlanRevision = result.Request.Revision;
+            mResourceUses->SetPlan(plan, result.Payload, hasSinglePlan);
             mLatestOutcome.clear();
             mHasCachedIdentity = false;
             mRaw->setPlainText(QString::fromUtf8(QJsonDocument(plan).toJson(QJsonDocument::Indented)));
@@ -288,6 +332,7 @@ void RenderGraphExecutionPlan::SetResult(const RenderGraphJobResult& result)
                                                              context.File + QLatin1Char('#') + context.Configuration});
                 item->setData(0, Qt::UserRole, index + 1);
             }
+            refreshSelection();
         }
         else
         {
@@ -350,6 +395,19 @@ QVector<RenderGraphHistoryLocation> RenderGraphExecutionPlan::getPath(const QStr
     }
     return path;
 }
+QVector<RenderGraphHistoryLocation> RenderGraphExecutionPlan::getOperationPath(const Operation& operation) const
+{
+    const QVector<RenderGraphHistoryLocation> path = getPath(operation.Prefix);
+    if (path.isEmpty() == true)
+    {
+        return {};
+    }
+    const QJsonObject node = FindNode(getRecord({path.last().File, path.last().Configuration, {}}), operation.Node);
+    return node.value(QStringLiteral("kind")).toString() == operation.AuthoredKind
+               ? path
+               : QVector<RenderGraphHistoryLocation>{};
+}
+
 QString RenderGraphExecutionPlan::getCurrentPrefix() const
 {
     const QVector<RenderGraphHistoryLocation> path = mCanvas.GetHistory().GetPath();
@@ -433,24 +491,94 @@ void RenderGraphExecutionPlan::refreshControls()
     mState->setText(describeFreshness());
     mState->setToolTip(text);
     mState->setVisible(IsEnabled());
-    mPageState->setText(
-        text +
-        QStringLiteral(
-            ". Serial contract operations include Export/Present and folded processing; these are not GPU timings."));
-    const QTreeWidgetItem* selectedOrNull = mOperations->currentItem();
+    updatePageState();
+    const QString snapshot = describeSnapshot();
+    mOperations->setAccessibleDescription(snapshot);
+    mAvailableOrders.clear();
     for (int32 index = 0; index < mOperations->topLevelItemCount(); ++index)
     {
         const Operation& operation = mPasses.at(index);
-        const QVector<RenderGraphHistoryLocation> path = getPath(operation.Prefix);
-        const bool isAvailable =
-            path.isEmpty() == false &&
-            FindNode(getRecord({path.last().File, path.last().Configuration, {}}), operation.Node).isEmpty() == false;
-        mOperations->topLevelItem(index)->setDisabled(isAvailable == false);
-        mOperations->topLevelItem(index)->setToolTip(
-            0,
-            isAvailable == true ? text : QStringLiteral("Source node or exact caller binding is unavailable."));
+        const bool isAvailable = getOperationPath(operation).isEmpty() == false;
+        if (isAvailable == true)
+        {
+            mAvailableOrders.insert(index + 1);
+        }
+        const QString description =
+            isAvailable == true ? snapshot : snapshot + QStringLiteral(" Canvas target unavailable.");
+        QTreeWidgetItem* item = mOperations->topLevelItem(index);
+        item->setToolTip(0, description);
+        item->setData(0, Qt::AccessibleDescriptionRole, description);
     }
-    mReveal->setEnabled(selectedOrNull != nullptr && selectedOrNull->isDisabled() == false);
+    mResourceUses->SetNavigation(mAvailableOrders, snapshot);
+    const QTreeWidgetItem* selectedOrNull = mOperations->currentItem();
+    mReveal->setEnabled(selectedOrNull != nullptr &&
+                        mAvailableOrders.contains(selectedOrNull->data(0, Qt::UserRole).toInt()) == true);
+}
+
+void RenderGraphExecutionPlan::refreshSelection()
+{
+    const QTreeWidgetItem* selectedOrNull = mOperations->currentItem();
+    mReveal->setEnabled(selectedOrNull != nullptr &&
+                        mAvailableOrders.contains(selectedOrNull->data(0, Qt::UserRole).toInt()) == true);
+    mResourceUses->SetOperation(selectedOrNull == nullptr ? 0 : selectedOrNull->data(0, Qt::UserRole).toInt());
+}
+
+QString RenderGraphExecutionPlan::describeSnapshot() const
+{
+    const QString freshness = describeFreshness() + mLatestOutcome;
+    if (mRoot.isEmpty() == true)
+    {
+        return freshness + QLatin1Char('.');
+    }
+    return QStringLiteral("%1. Accepted configuration %2 · %3 revision %4.")
+        .arg(freshness,
+             mContexts.value(mRoot).Configuration,
+             mSource == RenderGraphSource::Saved ? QStringLiteral("saved") : QStringLiteral("draft"))
+        .arg(mPlanRevision);
+}
+
+void RenderGraphExecutionPlan::updatePageState()
+{
+    const QString state = describeSnapshot();
+    const QString text = state +
+                         QStringLiteral(" Serial contract operations include Export/Present and folded processing. "
+                                        "Logical order gives no GPU timing or allocation retirement information.") +
+                         mNavigationFailure;
+    if (mPageState->text() == text)
+    {
+        return;
+    }
+    mPageState->setText(text);
+    if (mPage->isVisible() == true)
+    {
+        announceSnapshot();
+    }
+}
+
+void RenderGraphExecutionPlan::announceSnapshot() const
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    QAccessibleAnnouncementEvent announcement(mPageState, describeSnapshot() + mNavigationFailure);
+    QAccessible::updateAccessibility(&announcement);
+#endif
+}
+
+bool RenderGraphExecutionPlan::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == mPage && event->type() == QEvent::Show)
+    {
+        announceSnapshot();
+    }
+    if (watched == mOperations && IsRenderGraphPlanActivationKey(*event) == true)
+    {
+        const QTreeWidgetItem* itemOrNull = mOperations->currentItem();
+        if (itemOrNull != nullptr)
+        {
+            static_cast<void>(RevealOperation(itemOrNull->data(0, Qt::UserRole).toInt()));
+        }
+        return true;
+    }
+    return QObject::eventFilter(watched, event);
 }
 RenderGraphPlanAnnotation RenderGraphExecutionPlan::GetNodeAnnotation(const QString& node) const
 {
@@ -541,13 +669,14 @@ bool RenderGraphExecutionPlan::RevealOperation(int32 order)
         return false;
     }
     const Operation operation = mPasses.at(order - 1);
-    const QVector<RenderGraphHistoryLocation> path = getPath(operation.Prefix);
-    const bool hasRevealed = mCanvas.GetHistory().VisitNodePath(path, operation.Node);
-    if (hasRevealed == false)
-    {
-        mPageState->setText(
-            QStringLiteral("Plan target unavailable: its source node or caller binding changed. Validate again."));
-    }
+    const QVector<RenderGraphHistoryLocation> path = getOperationPath(operation);
+    const bool hasRevealed = path.isEmpty() == false && mCanvas.GetHistory().VisitNodePath(path, operation.Node);
+    mNavigationFailure =
+        hasRevealed == true
+            ? QString()
+            : QStringLiteral(" Plan target unavailable. Its source node or exact caller binding changed. "
+                             "Validate the current graph to update the plan.");
+    updatePageState();
     return hasRevealed;
 }
 } // namespace ludus::editor

@@ -755,6 +755,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_canvas
     src/internal/render_graph_minimap.h src/render_graph_minimap.cpp
     src/internal/render_graph_diagnostics.h src/render_graph_diagnostics.cpp
     src/internal/render_graph_execution_plan.h src/render_graph_execution_plan.cpp
+    src/internal/render_graph_plan_resource_uses.h src/render_graph_plan_resource_uses.cpp
     src/internal/render_graph_layout.h src/render_graph_layout.cpp
     src/internal/render_graph_comments.h src/render_graph_comments.cpp
     src/internal/render_graph_reroutes.h src/render_graph_reroutes.cpp

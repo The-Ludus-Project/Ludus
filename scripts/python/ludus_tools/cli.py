@@ -54,9 +54,28 @@ from .lockfile import parse_local_settings_file
 from .sdkstore import SdkStore
 
 
+def _encode_payload(payload: dict) -> str:
+    return _json.dumps({"schema": 1, **payload}, ensure_ascii=False)
+
+
 def _emit(args, payload: dict) -> None:
     if getattr(args, "json", False):
-        print(_json.dumps({"schema": 1, **payload}, ensure_ascii=False))
+        print(_encode_payload(payload))
+
+
+def _add_editor_resource_uses(payload, plan, render_graph):
+    """The Editor can request an additive report without changing older CLI arguments."""
+    limit = os.environ.get("LUDUS_EDITOR_RENDER_GRAPH_OUTPUT_LIMIT", "")
+    if not limit.isascii() or not limit.isdecimal() or len(limit) > 9:
+        return
+    limit = int(limit)
+    # Include the line ending on Windows. If details do not fit, preserve the
+    # original response and send the omission reason when there is room.
+    candidate = {**payload, "resource_uses": render_graph.describe_resource_uses(plan)}
+    if len(_encode_payload(candidate).encode("utf-8")) + 2 <= limit:
+        payload["resource_uses"] = candidate["resource_uses"]
+    elif len(_encode_payload({**payload, "resource_uses_omitted": True}).encode("utf-8")) + 2 <= limit:
+        payload["resource_uses_omitted"] = True
 
 
 def _store(args) -> SdkStore:
@@ -606,6 +625,8 @@ def cmd_render_graph(args) -> int:
         payload = {"plan": plan}
         if args.json and getattr(args, "resource_uses", False):
             payload["resource_uses"] = render_graph.describe_resource_uses(plan)
+        elif args.json and args.graph_action == "dump":
+            _add_editor_resource_uses(payload, plan, render_graph)
         elif not args.json:
             human = render_graph.dump_plan(plan) if args.graph_action == "dump" else (
                 f"Validated {plan['asset']}#{plan['configuration']}: {len(plan['passes'])} serial operations; "

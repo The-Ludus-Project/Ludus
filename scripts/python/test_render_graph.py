@@ -656,6 +656,26 @@ class RenderGraphTests(unittest.TestCase):
         self.assertEqual(1, result)
         self.assertEqual("RenderGraphConfiguration", json.loads(output.getvalue())["error"]["code"])
 
+    def test_editor_resource_report_fits_the_job_budget_or_preserves_the_base_plan(self):
+        def dump(limit):
+            output = io.StringIO()
+            with patch.dict('os.environ', {'LUDUS_EDITOR_RENDER_GRAPH_OUTPUT_LIMIT': str(limit)}):
+                with redirect_stdout(output):
+                    result = cli.main(["--json", "render-graph", "dump", str(self.path)])
+            self.assertEqual(0, result)
+            return json.loads(output.getvalue()), len(output.getvalue().encode('utf-8'))
+
+        full, encoded_size = dump(2 * 1024 * 1024)
+        self.assertEqual(graph.describe_resource_uses(full['plan']), full['resource_uses'])
+        self.assertEqual(full, dump(encoded_size + 1)[0])
+        smaller, base_size = dump(encoded_size)
+        self.assertEqual(full['plan'], smaller['plan'])
+        self.assertNotIn('resource_uses', smaller)
+        self.assertTrue(smaller['resource_uses_omitted'])
+        no_room, _ = dump(base_size)
+        self.assertEqual({'schema': full['schema'], 'plan': full['plan']}, no_room)
+        self.assertEqual(no_room, dump("")[0])
+
     def test_cli_runs_as_module_without_qt_or_engine(self):
         script = "from ludus_tools import render_graph; import sys; assert not any(n.startswith(('PyQt', 'PySide')) or n == 'engine' for n in sys.modules)"
         subprocess.run([sys.executable, "-c", script], check=True, capture_output=True)
