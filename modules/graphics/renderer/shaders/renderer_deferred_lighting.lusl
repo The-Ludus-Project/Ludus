@@ -378,7 +378,8 @@ DeferredSkyVisibilityOutput DeferredSkyVisibilityMain(in DeferredVarying value)
     SkyVisibility sky =
         EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), normalRoughness.w, input);
     float32x3 irradiance = ComposeVisibleAtmosphereIrradiance(normalWorld, sky.Radiance, sky.Ground);
-    DeferredSkyVisibilityOutput output = {
+    DeferredSkyVisibilityOutput output =
+    {
         .Lighting = float32x4(irradiance / GetSkyVisibilityIrradianceScale(), sky.Specular + SKY_VISIBILITY_COVERED_ALPHA),
     };
     return output;
