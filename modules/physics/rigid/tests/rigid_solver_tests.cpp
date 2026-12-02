@@ -615,6 +615,42 @@ TEST_CASE("Restitution bounces fast impacts and leaves slow ones at rest", "[rig
     }
 }
 
+TEST_CASE("Simultaneous elastic impacts are symmetric and keep their energy", "[rigid][solver][restitution]")
+{
+    // Two balls strike a resting middle one at the same time. A single sequential restitution pass bounces the
+    // first contact against a neighbour that has not yet bounced: the outcome follows creation order and loses
+    // energy. Repeated passes meet both bounce targets together: the outer balls leave at the approach speed and
+    // the middle one stays.
+    const uint32 passes = GENERATE(1U, DEFAULT_RESTITUTION_ITERATION_COUNT);
+    INFO("restitution passes " << passes);
+    constexpr uint32 ELASTIC = 5;
+    constexpr float64 SPEED = 2.0;
+    SolverFixture fixture({ .Solver = { .RestitutionIterationCount = passes } });
+    REQUIRE(fixture.World.TrySetSurfaceMaterial(ELASTIC, { .Friction = 0.0, .Restitution = 1.0 }) == Status::Success);
+    // Gravity pulls all three equally; the impact happens along X.
+    const BodyHandle left = fixture.Create(MotionType::Dynamic, fixture.Sphere, {-1.5, 5.0, 0.0}, {}, ELASTIC);
+    const BodyHandle middle = fixture.Create(MotionType::Dynamic, fixture.Sphere, {0.0, 5.0, 0.0}, {}, ELASTIC);
+    const BodyHandle right = fixture.Create(MotionType::Dynamic, fixture.Sphere, {1.5, 5.0, 0.0}, {}, ELASTIC);
+    REQUIRE(fixture.World.TrySetBodyVelocity(left, {SPEED, 0.0, 0.0}, {}) == Status::Success);
+    REQUIRE(fixture.World.TrySetBodyVelocity(right, {-SPEED, 0.0, 0.0}, {}) == Status::Success);
+    fixture.StepTicks(SECOND_TICKS / 2);
+    const float64 leftSpeed = fixture.GetState(left).LinearVelocityWorld.X;
+    const float64 middleSpeed = fixture.GetState(middle).LinearVelocityWorld.X;
+    const float64 rightSpeed = fixture.GetState(right).LinearVelocityWorld.X;
+    // Momentum is conserved either way.
+    CHECK(math::Abs(leftSpeed + middleSpeed + rightSpeed) < 1.0e-9);
+    if (passes == 1)
+    {
+        CHECK(math::Abs(middleSpeed) > 0.1 * SPEED);
+    }
+    else
+    {
+        CHECK(math::Abs(middleSpeed) < 1.0e-3 * SPEED);
+        CHECK(math::Abs(leftSpeed + SPEED) < 1.0e-3 * SPEED);
+        CHECK(math::Abs(rightSpeed - SPEED) < 1.0e-3 * SPEED);
+    }
+}
+
 TEST_CASE("Surface materials mix by geometric mean and maximum, with pair overrides", "[rigid][solver][material]")
 {
     SolverFixture fixture;

@@ -178,7 +178,7 @@ public:
     /// Residual and saturation fields of the diagnostics, evaluated after the last relaxation pass of the tick.
     [[nodiscard]] static SolverDiagnostics EvaluateResiduals(const RigidWorld& world) noexcept;
 
-    /// Apply restitution once after the substeps.
+    /// Apply restitution after the substeps: up to RestitutionIterationCount passes, until one applies nothing.
     static void ApplyRestitution(RigidWorld& inoutWorld) noexcept;
 
     /// Store accumulated and applied impulses into the scratch contact generation and publish the diagnostics,
@@ -205,8 +205,8 @@ public:
     /// Kernel: solve one manifold's normal rows, then its friction rows.
     static void SolveManifold(RigidWorld& inoutWorld, uint32 manifold, bool shouldUseBias) noexcept;
 
-    /// Kernel: apply one manifold's restitution.
-    static void RestituteManifold(RigidWorld& inoutWorld, uint32 manifold) noexcept;
+    /// Kernel: apply one manifold's restitution. Returns whether it applied any impulse.
+    static bool RestituteManifold(RigidWorld& inoutWorld, uint32 manifold) noexcept;
 
     /// @brief Kernel: evaluate one manifold's rows on the current state without applying anything.
     ///

@@ -45,6 +45,7 @@ int ExerciseInstalledIdentity() noexcept;
 bool ExerciseInstalledFluid() noexcept;
 bool ExerciseInstalledCollision() noexcept;
 bool ExerciseInstalledRigid() noexcept;
+bool ExerciseInstalledRigidQualification() noexcept;
 bool ExerciseInstalledCurves() noexcept;
 bool ExerciseInstalledGeometry() noexcept;
 bool ExerciseInstalledCamera() noexcept;
@@ -318,6 +319,11 @@ int main()
     if (ExerciseInstalledRigid() == false)
     {
         return 110;
+    }
+    // Physics gate P2.5: the analytic rigid-body fixtures print one evidence line each.
+    if (ExerciseInstalledRigidQualification() == false)
+    {
+        return 113;
     }
     if (ExerciseInstalledStrings() == false)
     {

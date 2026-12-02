@@ -53,7 +53,10 @@ inline constexpr uint32 DEFAULT_SOLVER_ITERATION_COUNT = 1;
 /// Default relaxation iterations per substep.
 inline constexpr uint32 DEFAULT_RELAX_ITERATION_COUNT = 1;
 
-/// Most solve or relaxation iterations per substep.
+/// Default restitution passes per tick.
+inline constexpr uint32 DEFAULT_RESTITUTION_ITERATION_COUNT = 8;
+
+/// Most solve, relaxation or restitution iterations.
 inline constexpr uint32 MAX_SOLVER_ITERATION_COUNT = 64;
 
 /// Scalar solver rows of one contact point: its normal row and two friction rows.
@@ -113,6 +116,10 @@ struct ContactSolverSettings final
     float64 RestitutionThresholdMetersPerSecond = DEFAULT_RESTITUTION_THRESHOLD_METERS_PER_SECOND;
     /// Material of every collider whose Material identifier has no entry set by RigidWorld::TrySetSurfaceMaterial.
     SurfaceMaterial DefaultMaterial{};
+    /// Restitution passes per tick, in [1, MAX_SOLVER_ITERATION_COUNT]; passes stop early once one applies nothing.
+    /// Several are needed for simultaneous impacts: a single sequential pass makes their outcome depend on contact
+    /// order and loses energy. Each pass shrinks the remaining error about fourfold in a three-body line.
+    uint32 RestitutionIterationCount = DEFAULT_RESTITUTION_ITERATION_COUNT;
 };
 
 /// @brief Bounded diagnostics of the contact solver's last completed tick.
