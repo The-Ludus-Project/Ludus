@@ -734,6 +734,40 @@ orthogonality and handedness within 2e-6 on the paper's binary32
 counterexamples, both poles and both sides of the sign boundary, and the GPU
 output against the CPU reference.
 
+## Ray-triangle intersection
+
+`ray_triangle.hpp` and the installed `ray_triangle.slang` find where a ray from a
+point meets a triangle, in single precision, with the barycentrics that
+`GetSurfaceHit` takes. Every render-graph scene program receives the shader port
+through the scene interface; the polygonal-light-sampling and
+ris-projected-solid-angle templates map a sampled direction to a point on an
+emissive triangle with it.
+
+```cpp
+#include <ludus/foundation/math/ray_triangle.hpp>
+
+namespace math = ludus::foundation::math;
+float32 distance = 0;
+math::Vector2 barycentric; // weights of position1 (X) and position2 (Y)
+if (math::TryIntersectRayTriangle(origin, direction, position0, position1, position2, distance, barycentric) == true)
+{
+    const math::Vector3 hit = origin + direction * distance;
+}
+```
+
+The ray meets the plane at `t = dot(n, position0 - origin) / dot(n, direction)`
+with `n = cross(position1 - position0, position2 - position0)`, and the hit is
+inside when both barycentrics are nonnegative and sum to at most 1, so points on an
+edge or vertex count. `t` is in units of the direction's length and must be
+positive. A degenerate triangle, a direction parallel to the plane or not finite, a
+plane at or behind the origin, a nonfinite intermediate or a point outside returns
+false with zero outputs. Either winding hits. The shader port performs the same
+operations in the same order and tests finiteness on bits for Metal fast math. The
+random-parity corpus compares it with the CPU function on every GPU backend: the
+hit flag exactly, the distance and barycentrics within `1e-5` relative, because a
+GPU may fuse the products. Its cases stay at least `0.02` from an edge in
+barycentrics, or exactly on one, so rounding cannot move a ray across it.
+
 ## Scalar inference helpers
 
 `TryConvertToFloat32` checks a binary64 input against the finite binary32 range

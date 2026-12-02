@@ -262,38 +262,3 @@ float EvaluateSurrogateTriangleProbability(float emissiveCategoryProbability,
                                      : inclusionBound;
     return emissiveCategoryProbability * resampledProbability;
 }
-
-/// Map a direction from originWorld to the point where it meets the triangle. outBarycentric weights position1World
-/// (x) and position2World (y), as GetSurfaceHit. Returns false, with zero outputs, for a direction parallel to the
-/// plane, a plane behind the origin or a point outside the triangle in FP32: such a sample contributes zero.
-bool TryIntersectTrianglePlane(float3 originWorld,
-                               float3 directionWorld,
-                               float3 position0World,
-                               float3 position1World,
-                               float3 position2World,
-                               out float outDistanceWorld,
-                               out float2 outBarycentric)
-{
-    outDistanceWorld = 0;
-    outBarycentric = float2(0);
-    float3 edge1World = position1World - position0World;
-    float3 edge2World = position2World - position0World;
-    float3 normalWorld = cross(edge1World, edge2World);
-    float normalLengthSquared = dot(normalWorld, normalWorld);
-    float denominator = dot(normalWorld, directionWorld);
-    if ((normalLengthSquared > 0) == false || (denominator > 0 || denominator < 0) == false)
-        return false;
-    float distanceWorld = dot(normalWorld, position0World - originWorld) / denominator;
-    if (IsFiniteBits(distanceWorld) == false || (distanceWorld > 0) == false)
-        return false;
-    float3 offsetWorld = originWorld + directionWorld * distanceWorld - position0World;
-    float2 barycentric =
-        float2(dot(normalWorld, cross(offsetWorld, edge2World)), dot(normalWorld, cross(edge1World, offsetWorld))) /
-        normalLengthSquared;
-    if (IsFiniteBits(barycentric.x) == false || IsFiniteBits(barycentric.y) == false || any(barycentric < 0) == true ||
-        barycentric.x + barycentric.y > 1)
-        return false;
-    outDistanceWorld = distanceWorld;
-    outBarycentric = barycentric;
-    return true;
-}

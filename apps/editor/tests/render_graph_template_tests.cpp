@@ -11,6 +11,7 @@
 #include "internal/render_graph_luminaire_coverage.h"
 #include "internal/render_graph_pipeline_node.h"
 #include "internal/render_graph_quick_add.h"
+#include "internal/render_graph_shader_language.h"
 #include "internal/renderer_workspace.h"
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/reference_capture_window.h"
@@ -1208,8 +1209,31 @@ TEST_CASE("Visibility imports reuse compatible shader records and number around 
     }
     SECTION("incompatible shared payload")
     {
-        REQUIRE(document.SetText(QStringLiteral("visibility_secondary_rays/main_shaders/payload.slang"),
-                                 QByteArray("struct ScenePayload { float3 Changed; };\n")) ==
+        // The imported callbacks use the engine's default payload until the project authors its own.
+        const QString payload =
+            QStringLiteral("main_shaders/authored_payload") + GetShaderIncludeSuffix(RenderGraphShaderLanguage::Slang);
+        QString createError;
+        REQUIRE(document.CreateSharedShaderSource(payload,
+                                                  RenderGraphShaderLanguage::Slang,
+                                                  createError,
+                                                  QByteArray("struct ScenePayload { float3 Changed; };\n")) ==
+                RenderGraphDocumentStatus::Ok);
+        QJsonObject manifest =
+            QJsonDocument::fromJson(document.GetDraft(QStringLiteral("main.lushader.json"))).object();
+        QJsonArray techniques = manifest.value(QStringLiteral("techniques")).toArray();
+        for (qsizetype index = 0; index < techniques.size(); ++index)
+        {
+            QJsonObject technique = techniques.at(index).toObject();
+            if (technique.value(QStringLiteral("id")) == QStringLiteral("RendererTriangles.RayTracing"))
+            {
+                QJsonObject interface = technique.value(QStringLiteral("scene_interface")).toObject();
+                interface.insert(QStringLiteral("payload"), payload);
+                technique.insert(QStringLiteral("scene_interface"), interface);
+                techniques.replace(index, technique);
+            }
+        }
+        manifest.insert(QStringLiteral("techniques"), techniques);
+        REQUIRE(document.SetText(QStringLiteral("main.lushader.json"), EncodeCanonicalJson(manifest)) ==
                 RenderGraphDocumentStatus::Ok);
         // The compute resolve uses the scene interface without reading the authored ray payload.
         RenderGraphTemplateBudgetIncrease budget;

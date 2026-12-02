@@ -29,19 +29,10 @@
 
 static const float SHADE_MAXIMUM_TRACE_DISTANCE_WORLD = 3.402823466e38f;
 
-struct ShadingPoint
-{
-    SurfaceHit Hit;
-    MaterialSample Material;
-    float3 ShadingNormalWorld;
-    float3 ViewDirectionWorld;
-    float3 Throughput; ///< Smooth-glass chain weight from the camera to Hit.
-};
-
 /// A grating surface point with its groove frame and profile.
 struct GratingPoint
 {
-    ShadingPoint Surface;
+    PrimaryShadingPoint Surface;
     GratingFrame Frame;
     GratingProfile Profile;
 };
@@ -55,51 +46,11 @@ struct NaturalDeltaSource
     bool HasSource;
 };
 
-/// Rebuild this pixel's recorded surface. Returns false when the pixel needs no estimate: a primary miss
-/// (outRadiance is the environment) or a failure (queries.HasFailed is set, outRadiance is 0).
-bool TryLoadShadingPoint(SceneContext scene,
-                         RayLaunch launch,
-                         inout RayQueryContext queries,
-                         out ShadingPoint outPoint,
-                         out float3 outRadiance)
-{
-    outPoint = (ShadingPoint)0;
-    outRadiance = float3(0);
-    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, outPoint.Hit);
-    if (recordStatus == SceneQuery::Failure)
-        return false;
-    // The primary pass traced this exact ray: same launch, camera and stored jitter.
-    Ray cameraRay = outPoint.Hit.IncomingRay;
-    if (recordStatus == SceneQuery::Miss)
-    {
-        outRadiance = EvaluateEnvironment(scene, cameraRay.DirectionWorld);
-        return false;
-    }
-    // Smooth glass is followed to the first surface the estimators can shade (FollowSpecularChain, up to
-    // SCENE_SPECULAR_CHAIN_EVENTS surface queries); every pass draws the same chain.
-    SpecularChain chain =
-        FollowSpecularChain(scene, launch, queries, outPoint.Hit, SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST);
-    outRadiance = chain.Radiance;
-    if (chain.IsSurface == false)
-        return false;
-    outPoint.Hit = chain.Hit;
-    outPoint.Throughput = chain.Throughput;
-    outPoint.ViewDirectionWorld = chain.ViewDirectionWorld;
-    outPoint.Material = EvaluateMaterial(scene, outPoint.Hit);
-    float normalLengthSquared = dot(outPoint.Material.ShadingNormalWorld, outPoint.Material.ShadingNormalWorld);
-    if (outPoint.Material.IsValid == false || normalLengthSquared <= 0)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
-        return false;
-    }
-    outPoint.ShadingNormalWorld = outPoint.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
-    outRadiance += outPoint.Throughput * EvaluateEmission(scene, outPoint.Hit, outPoint.ViewDirectionWorld);
-    return true;
-}
-
 /// Classical surfaces: one light sample through the standard BSDF and its shadow ray.
-float3
-SampleClassicalLight(SceneContext scene, RayLaunch launch, ShadingPoint shadingPoint, inout RayQueryContext queries)
+float3 SampleClassicalLight(SceneContext scene,
+                            RayLaunch launch,
+                            PrimaryShadingPoint shadingPoint,
+                            inout RayQueryContext queries)
 {
     SceneLightSample sample = SampleLight(scene,
                                           shadingPoint.Hit,
@@ -436,7 +387,7 @@ EstimateGeometricTraced(SceneContext scene, RayLaunch launch, GratingPoint grati
 }
 
 /// Build the grating at a smooth metal; returns false for every other material, which is shaded classically.
-bool TryMakeGratingPoint(ShadingPoint shadingPoint, out GratingPoint outGrating)
+bool TryMakeGratingPoint(PrimaryShadingPoint shadingPoint, out GratingPoint outGrating)
 {
     outGrating = (GratingPoint)0;
     if (IsGratingMaterial(shadingPoint.Material) == false)
@@ -450,9 +401,15 @@ bool TryMakeGratingPoint(ShadingPoint shadingPoint, out GratingPoint outGrating)
 /// Wave optics: emission plus the grating's diffraction of delta and extended sources, or a classical light sample.
 float3 ShadeWave(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    ShadingPoint shadingPoint;
+    PrimaryShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadShadingPoint(scene, launch, queries, shadingPoint, radiance) == false)
+    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                   scene,
+                                   launch,
+                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   queries,
+                                   shadingPoint,
+                                   radiance) == false)
         return radiance;
     GratingPoint grating;
     if (TryMakeGratingPoint(shadingPoint, grating) == false)
@@ -470,9 +427,15 @@ float3 ShadeWave(SceneContext scene, RayLaunch launch, inout RayQueryContext que
 /// Geometric optics: the same, with the grating's mirror facets instead of its diffraction orders.
 float3 ShadeGeometricOptics(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    ShadingPoint shadingPoint;
+    PrimaryShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadShadingPoint(scene, launch, queries, shadingPoint, radiance) == false)
+    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                   scene,
+                                   launch,
+                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   queries,
+                                   shadingPoint,
+                                   radiance) == false)
         return radiance;
     GratingPoint grating;
     if (TryMakeGratingPoint(shadingPoint, grating) == false)
@@ -489,9 +452,15 @@ float3 ShadeGeometricOptics(SceneContext scene, RayLaunch launch, inout RayQuery
 /// Coherence radius of the selected light's natural source at the surface, per PLT_COHERENCE_DISPLAY_MICROMETERS.
 float3 MeasureCoherence(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    ShadingPoint shadingPoint;
+    PrimaryShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadShadingPoint(scene, launch, queries, shadingPoint, radiance) == false)
+    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                   scene,
+                                   launch,
+                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   queries,
+                                   shadingPoint,
+                                   radiance) == false)
         return float3(0);
     SceneLightSample sample = SampleLight(scene,
                                           shadingPoint.Hit,

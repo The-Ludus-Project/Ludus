@@ -194,13 +194,13 @@ bool TryEvaluateSurrogateProbability(SceneContext scene,
         return float3(0);
     float distanceWorld;
     float2 barycentric;
-    if (TryIntersectTrianglePlane(shadingPoint.Frame.PositionWorld,
-                                  directionWorld,
-                                  target.Triangle.Position0World,
-                                  target.Triangle.Position1World,
-                                  target.Triangle.Position2World,
-                                  distanceWorld,
-                                  barycentric) == false)
+    if (TryIntersectRayTriangle(shadingPoint.Frame.PositionWorld,
+                                directionWorld,
+                                target.Triangle.Position0World,
+                                target.Triangle.Position1World,
+                                target.Triangle.Position2World,
+                                distanceWorld,
+                                barycentric) == false)
         return float3(0);
     SurfaceHit emitterHit = GetSurfaceHit(scene, target.Triangle.TriangleIndex, barycentric);
     if (emitterHit.IsValid == false)

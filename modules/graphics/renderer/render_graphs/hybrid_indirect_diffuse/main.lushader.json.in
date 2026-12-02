@@ -200,7 +200,6 @@
       ],
       "scene_interface": {
         "version": 1,
-        "payload": "main_shaders/payload.slang",
         "surface_queries": 1,
         "visibility_queries": 2,
         "visibility_buffer": true

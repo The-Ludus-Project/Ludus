@@ -23,55 +23,6 @@
 
 static const float SHADE_MAXIMUM_TRACE_DISTANCE_WORLD = 3.402823466e38f;
 
-struct ShadingPoint
-{
-    SurfaceHit Hit;
-    MaterialSample Material;
-    float3 ShadingNormalWorld;
-    float3 ViewDirectionWorld;
-    float3 Throughput; ///< Smooth-glass chain weight from the camera to Hit.
-};
-
-/// Rebuild this pixel's recorded surface. Returns false when the pixel needs no strategy: a primary
-/// miss (outRadiance is the environment) or a failure (queries.HasFailed is set, outRadiance is 0).
-bool TryLoadShadingPoint(SceneContext scene,
-                         RayLaunch launch,
-                         inout RayQueryContext queries,
-                         out ShadingPoint outPoint,
-                         out float3 outRadiance)
-{
-    outPoint = (ShadingPoint)0;
-    outRadiance = float3(0);
-    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, outPoint.Hit);
-    if (recordStatus == SceneQuery::Failure)
-        return false;
-    // The primary pass traced this exact ray: same launch, camera and stored jitter.
-    Ray cameraRay = outPoint.Hit.IncomingRay;
-    if (recordStatus == SceneQuery::Miss)
-    {
-        outRadiance = EvaluateEnvironment(scene, cameraRay.DirectionWorld);
-        return false;
-    }
-    SpecularChain chain =
-        FollowSpecularChain(scene, launch, queries, outPoint.Hit, SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST);
-    outRadiance = chain.Radiance;
-    if (chain.IsSurface == false)
-        return false;
-    outPoint.Hit = chain.Hit;
-    outPoint.Throughput = chain.Throughput;
-    outPoint.ViewDirectionWorld = chain.ViewDirectionWorld;
-    outPoint.Material = EvaluateMaterial(scene, outPoint.Hit);
-    float normalLengthSquared = dot(outPoint.Material.ShadingNormalWorld, outPoint.Material.ShadingNormalWorld);
-    if (outPoint.Material.IsValid == false || normalLengthSquared <= 0)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
-        return false;
-    }
-    outPoint.ShadingNormalWorld = outPoint.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
-    outRadiance += outPoint.Throughput * EvaluateEmission(scene, outPoint.Hit, outPoint.ViewDirectionWorld);
-    return true;
-}
-
 static const LightSelectionPolicy VEACH_LIGHT_SELECTION_POLICY =
     IS_MESH_POWER_SELECTION_ENABLED ? LightSelectionPolicy::MeshPower : LightSelectionPolicy::Uniform;
 
@@ -79,7 +30,7 @@ static const LightSelectionPolicy VEACH_LIGHT_SELECTION_POLICY =
 /// BSDF sampling; otherwise it is the plain light-sampling estimator (weight one).
 float3 SampleLightStrategy(SceneContext scene,
                            RayLaunch launch,
-                           ShadingPoint shadingPoint,
+                           PrimaryShadingPoint shadingPoint,
                            bool isMisWeighted,
                            inout RayQueryContext queries)
 {
@@ -118,7 +69,7 @@ float3 SampleLightStrategy(SceneContext scene,
 /// it is weighted against light sampling; otherwise it is the plain BSDF-sampling estimator.
 float3 SampleBsdfStrategy(SceneContext scene,
                           RayLaunch launch,
-                          ShadingPoint shadingPoint,
+                          PrimaryShadingPoint shadingPoint,
                           bool isMisWeighted,
                           inout RayQueryContext queries)
 {
@@ -167,9 +118,15 @@ float3 SampleBsdfStrategy(SceneContext scene,
 /// Emission plus both strategies, MIS-weighted. Complementary MIS estimates are summed, not averaged.
 float3 ShadeMultipleImportance(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    ShadingPoint shadingPoint;
+    PrimaryShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadShadingPoint(scene, launch, queries, shadingPoint, radiance) == false)
+    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                   scene,
+                                   launch,
+                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   queries,
+                                   shadingPoint,
+                                   radiance) == false)
         return radiance;
     radiance += SampleLightStrategy(scene, launch, shadingPoint, true, queries);
     radiance += SampleBsdfStrategy(scene, launch, shadingPoint, true, queries);
@@ -179,9 +136,15 @@ float3 ShadeMultipleImportance(SceneContext scene, RayLaunch launch, inout RayQu
 /// Emission plus the light strategy alone.
 float3 ShadeLightSampling(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    ShadingPoint shadingPoint;
+    PrimaryShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadShadingPoint(scene, launch, queries, shadingPoint, radiance) == false)
+    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                   scene,
+                                   launch,
+                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   queries,
+                                   shadingPoint,
+                                   radiance) == false)
         return radiance;
     radiance += SampleLightStrategy(scene, launch, shadingPoint, false, queries);
     return ValidateSceneRadiance(radiance, queries);
@@ -190,9 +153,15 @@ float3 ShadeLightSampling(SceneContext scene, RayLaunch launch, inout RayQueryCo
 /// Emission plus the BSDF strategy alone.
 float3 ShadeBsdfSampling(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    ShadingPoint shadingPoint;
+    PrimaryShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadShadingPoint(scene, launch, queries, shadingPoint, radiance) == false)
+    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                   scene,
+                                   launch,
+                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   queries,
+                                   shadingPoint,
+                                   radiance) == false)
         return radiance;
     radiance += SampleBsdfStrategy(scene, launch, shadingPoint, false, queries);
     return ValidateSceneRadiance(radiance, queries);

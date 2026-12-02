@@ -26,70 +26,19 @@
 
 static const float SHADE_MAXIMUM_TRACE_DISTANCE_WORLD = 3.402823466e38f;
 
-struct ShadingPoint
-{
-    SurfaceHit Hit;
-    MaterialSample Material;
-    float3 ShadingNormalWorld;
-    float3 ViewDirectionWorld;
-    float3 Throughput; ///< Smooth-glass chain weight from the camera to Hit.
-};
-
-/// Rebuild this pixel's recorded surface. Returns false when the pixel needs no strategy: a primary
-/// miss (outRadiance is the environment) or a failure (queries.HasFailed is set, outRadiance is 0).
-bool TryLoadShadingPoint(SceneContext scene,
-                         RayLaunch launch,
-                         inout RayQueryContext queries,
-                         out ShadingPoint outPoint,
-                         out float3 outRadiance)
-{
-    outPoint = (ShadingPoint)0;
-    outRadiance = float3(0);
-    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, outPoint.Hit);
-    if (recordStatus == SceneQuery::Failure)
-        return false;
-    // The primary pass traced this exact ray: same launch, camera and stored jitter.
-    Ray cameraRay = outPoint.Hit.IncomingRay;
-    if (recordStatus == SceneQuery::Miss)
-    {
-        outRadiance = EvaluateEnvironment(scene, cameraRay.DirectionWorld);
-        return false;
-    }
-    // Smooth glass is followed to the first surface the estimators can shade (FollowSpecularChain, up to
-    // SCENE_SPECULAR_CHAIN_EVENTS surface queries); every pass draws the same chain.
-    SpecularChain chain =
-        FollowSpecularChain(scene, launch, queries, outPoint.Hit, SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST);
-    outRadiance = chain.Radiance;
-    if (chain.IsSurface == false)
-        return false;
-    outPoint.Hit = chain.Hit;
-    outPoint.Throughput = chain.Throughput;
-    outPoint.ViewDirectionWorld = chain.ViewDirectionWorld;
-    outPoint.Material = EvaluateMaterial(scene, outPoint.Hit);
-    float normalLengthSquared = dot(outPoint.Material.ShadingNormalWorld, outPoint.Material.ShadingNormalWorld);
-    if (outPoint.Material.IsValid == false || normalLengthSquared <= 0)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
-        return false;
-    }
-    outPoint.ShadingNormalWorld = outPoint.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
-    outRadiance += outPoint.Throughput * EvaluateEmission(scene, outPoint.Hit, outPoint.ViewDirectionWorld);
-    return true;
-}
-
 /// Line strategy in direction LineDirection::U or LineDirection::V, weighted against the other line
 /// direction and, with isBsdfWeighted, against BSDF sampling. The other direction's density at a mesh
 /// point costs one line query; for a non-mesh light it equals this strategy's density, because both
 /// directions propose such a light with the same point proposal.
 float3 SampleLineStrategy(SceneContext scene,
                           RayLaunch launch,
-                          ShadingPoint shadingPoint,
+                          PrimaryShadingPoint shadingPoint,
                           LineDirection direction,
                           bool isBsdfWeighted,
                           inout RayQueryContext queries)
 {
     bool isDirectionU = direction == LineDirection::U;
-    LineProposal proposal;
+    EmitterLineProposal proposal;
     if (ProposeLine(scene,
                     launch,
                     shadingPoint.Hit,
@@ -125,8 +74,10 @@ float3 SampleLineStrategy(SceneContext scene,
 
 /// Area point strategy: one light proposal from the line U selection and shape dimensions and its
 /// shadow ray, weighted against BSDF sampling. A delta light keeps weight one.
-float3
-SamplePointStrategy(SceneContext scene, RayLaunch launch, ShadingPoint shadingPoint, inout RayQueryContext queries)
+float3 SamplePointStrategy(SceneContext scene,
+                           RayLaunch launch,
+                           PrimaryShadingPoint shadingPoint,
+                           inout RayQueryContext queries)
 {
     SceneLightSample sample = SampleLight(scene,
                                           shadingPoint.Hit,
@@ -161,7 +112,7 @@ SamplePointStrategy(SceneContext scene, RayLaunch launch, ShadingPoint shadingPo
 /// the area point strategy.
 float3 SampleBsdfStrategy(SceneContext scene,
                           RayLaunch launch,
-                          ShadingPoint shadingPoint,
+                          PrimaryShadingPoint shadingPoint,
                           bool isLineWeighted,
                           inout RayQueryContext queries)
 {
@@ -237,9 +188,15 @@ float3 SampleBsdfStrategy(SceneContext scene,
 /// Emission plus BSDF, line U and line V samples, MIS-weighted. Weighted estimates are summed.
 float3 ShadeMultipleImportance(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    ShadingPoint shadingPoint;
+    PrimaryShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadShadingPoint(scene, launch, queries, shadingPoint, radiance) == false)
+    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                   scene,
+                                   launch,
+                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   queries,
+                                   shadingPoint,
+                                   radiance) == false)
         return radiance;
     radiance +=
         shadingPoint.Throughput * SampleLineStrategy(scene, launch, shadingPoint, LineDirection::U, true, queries);
@@ -252,9 +209,15 @@ float3 ShadeMultipleImportance(SceneContext scene, RayLaunch launch, inout RayQu
 /// Emission plus line U and line V samples, each weighted against the other.
 float3 ShadeLineSampling(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    ShadingPoint shadingPoint;
+    PrimaryShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadShadingPoint(scene, launch, queries, shadingPoint, radiance) == false)
+    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                   scene,
+                                   launch,
+                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   queries,
+                                   shadingPoint,
+                                   radiance) == false)
         return radiance;
     radiance +=
         shadingPoint.Throughput * SampleLineStrategy(scene, launch, shadingPoint, LineDirection::U, false, queries);
@@ -266,9 +229,15 @@ float3 ShadeLineSampling(SceneContext scene, RayLaunch launch, inout RayQueryCon
 /// Emission plus BSDF and area point samples, each weighted against the other.
 float3 ShadePointSampling(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
-    ShadingPoint shadingPoint;
+    PrimaryShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadShadingPoint(scene, launch, queries, shadingPoint, radiance) == false)
+    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                   scene,
+                                   launch,
+                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   queries,
+                                   shadingPoint,
+                                   radiance) == false)
         return radiance;
     radiance += shadingPoint.Throughput * SamplePointStrategy(scene, launch, shadingPoint, queries);
     radiance += shadingPoint.Throughput * SampleBsdfStrategy(scene, launch, shadingPoint, false, queries);
