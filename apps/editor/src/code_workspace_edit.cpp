@@ -115,12 +115,12 @@ bool ReadCodeWorkspaceEdit(const QJsonObject& edit,
                 {
                     outMessage =
                         (context.ResolverOrNull == nullptr
-                             ? QStringLiteral(
-                                   "The server would change %1, which is outside the selected shader context.")
+                             ? QStringLiteral("The server would change %1, which is not part of this shader's "
+                                              "context. Check the selected shader context; nothing was changed.")
                              : QStringLiteral("The server would change %1, which is outside the editable project or "
-                                              "has unsaved edits. Save open project files and try again."))
-                            .arg(name.isEmpty() == true ? uri : name) +
-                        QStringLiteral(" Nothing was changed.");
+                                              "has unsaved edits. Save open project files and try again; nothing "
+                                              "was changed."))
+                            .arg(name.isEmpty() == true ? uri : name);
                     return false;
                 }
                 if (source.IsReadOnly == true || source.File.isEmpty() == true)

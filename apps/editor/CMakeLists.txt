@@ -482,18 +482,6 @@ endforeach()
 configure_file(src/internal/render_graph_plan_policy.h.in
     "${graph_layout_directory}/render_graph_plan_policy.h" @ONLY)
 
-# The installed tooling owns the version-2 native profile vocabulary.
-set(native_profile_policy "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/native.py")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${native_profile_policy}")
-execute_process(COMMAND "${Python3_EXECUTABLE}" -c
-    "import sys; sys.path.insert(0, sys.argv[1]); from ludus_tools.native import PRESET_FLAVOR; print(' '.join(PRESET_FLAVOR))"
-    "${PROJECT_SOURCE_DIR}/scripts/python"
-    RESULT_VARIABLE native_profile_status OUTPUT_VARIABLE native_project_profiles
-    ERROR_VARIABLE native_profile_error OUTPUT_STRIP_TRAILING_WHITESPACE)
-if(NOT native_profile_status EQUAL 0 OR native_project_profiles STREQUAL "")
-    message(FATAL_ERROR "Cannot read native project profiles: ${native_profile_error}")
-endif()
-
 # One atomic publication boundary shared by editor source and graph saves.
 add_library(ludus_editor_file_write STATIC src/editor_file_write.cpp)
 target_include_directories(ludus_editor_file_write PRIVATE src)
@@ -544,14 +532,14 @@ add_library(ludus_editor_core STATIC
 )
 set_target_properties(ludus_editor_core PROPERTIES AUTOMOC ON)
 target_include_directories(ludus_editor_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_compile_definitions(ludus_editor_core PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
-    "LUDUS_EDITOR_NATIVE_PROJECT_PROFILES=\"${native_project_profiles}\"")
+target_compile_definitions(ludus_editor_core PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
 target_link_libraries(ludus_editor_core
     PUBLIC
         Qt6::Core
     PRIVATE
         Ludus::FoundationBase
         Ludus::FoundationLogging
+        ludus_editor_document_core
         Ludus::AudioContent
         ludus_editor_file_write
         ludus_editor_crash_diagnostics
@@ -933,6 +921,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
+    src/world_parent_conflict.cpp
     src/world_document.cpp
     src/world_properties.cpp
     src/world_property_editor.cpp
@@ -1559,6 +1548,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/content_browser_tests.cpp
         tests/project_setup_dialog_tests.cpp
         tests/first_play_fixture_tests.cpp
+        tests/play_start_timing_tests.cpp
         tests/play_setup_tests.cpp
         tests/play_spawn_footing_tests.cpp
         tests/browser_folder_tests.cpp
@@ -1848,7 +1838,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             add_dependencies(ludus_editor_tests ludus_first_person_player ludus_first_person_fixture)
             target_compile_definitions(ludus_editor_tests PRIVATE
                 LUDUS_FIRST_PERSON_PLAYER="$<TARGET_FILE:ludus_first_person_player>"
-                LUDUS_FIRST_PERSON_FIXTURE="${player_fixture}")
+                LUDUS_FIRST_PERSON_FIXTURE="${player_fixture}"
+                # The hidden Play start timing case runs the editor's --prepare-world like the Play job; it skips
+                # when the editor is not built.
+                LUDUS_EDITOR_EXECUTABLE="$<TARGET_FILE:ludus_editor>")
         endif()
         if(TARGET ludus_rhi_hosted_producer)
             # A real hosted game: the RHI test producer renders a known colour into its hosted window.

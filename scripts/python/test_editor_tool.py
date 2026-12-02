@@ -35,6 +35,10 @@ FIXTURE_DIR = engine.repo_root() / "apps" / "editor" / "tests" / "fixtures"
 
 
 class DescriptorFixtureTests(unittest.TestCase):
+    def test_duplicate_field_names_the_key_to_repair(self) -> None:
+        with self.assertRaisesRegex(editor_project.ProjectError, "Duplicate descriptor field 'target'"):
+            editor_project.parse_descriptor_bytes(b'{"target":"demo","target":"preview"}')
+
     def test_shared_fixtures_match_expected_verdicts(self) -> None:
         manifest_path = FIXTURE_DIR / "cases.json"
         self.assertTrue(manifest_path.is_file(), f"missing shared fixture manifest: {manifest_path}")

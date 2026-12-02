@@ -1251,7 +1251,7 @@ bool MainWindow::SaveProjectSettings()
         const foundation::uint64 epoch = state.ProjectEpoch;
         const foundation::uint64 revision = Controller_->ProjectRevision();
         const LoadOutcome disk = Controller_->Store().Load(state.DescriptorPath);
-        if (ConfirmProjectConflictReload(*this, state.Saved, disk, state.Draft) == true &&
+        if (ConfirmProjectConflictReload(*this, state.DescriptorPath, state.Saved, disk, state.Draft) == true &&
             state.ProjectEpoch == epoch && Controller_->ProjectRevision() == revision)
         {
             reloadProject(true);
@@ -2396,10 +2396,12 @@ bool MainWindow::ConfirmProjectChange(const QString& action)
     {
         return true;
     }
-    const auto choice = QMessageBox::question(this,
-                                              QStringLiteral("Unsaved project settings"),
-                                              QStringLiteral("Save project settings before %1?").arg(action),
-                                              QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+    const QMessageBox::StandardButton choice =
+        QMessageBox::question(this,
+                              QStringLiteral("Unsaved project settings"),
+                              QStringLiteral("Save project settings before %1?").arg(action),
+                              QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+                              QMessageBox::Cancel);
     if (choice == QMessageBox::Save)
     {
         return SaveProjectSettings();

@@ -1,0 +1,19 @@
+{"version": 1, "id": "Main", "default": "Default", "configurations": [
+  {"id": "Default", "inputs": [], "outputs": [], "nodes": [
+    {"id": "scene", "kind": "Scene"},
+    {"active": true, "id": "camera", "kind": "Camera", "role": "Offscreen", "target_type": "ColorTexture"},
+    {"extent": [96, 64], "format": "RGBA8Unorm", "id": "color", "imported": false, "initialized": false, "kind": "Target", "presentation": false, "samples": 1, "type": "ColorTexture"},
+    {"extent": [96, 64], "format": "Depth32Float", "id": "depth", "imported": false, "initialized": false, "kind": "Target", "presentation": false, "samples": 1, "type": "DepthTexture"},
+    {"asset": "rasterize.lurender.json", "configuration": "ColorAndDepth", "id": "raster", "kind": "Subgraph"},
+    {"id": "output", "kind": "Export", "type": "ColorTexture"}
+  ], "layout": {"positions": [], "frames": [{"id":"note","title":"光 🌈","notes":"camera.view","colour":"#234abc","x":0,"y":0,"width":180,"height":120}]}, "edges": [{"fr\u006fm": "scene.scene", "to": "raster.scene"}, {"fr\u006fm": "camera.view", "to": "raster.view"}, {"fr\u006fm": "depth.texture", "to": "raster.depth"}, {"fr\u006fm": "color.texture", "to": "raster.color"}, {"fr\u006fm": "color.texture", "to": "camera.target"}, {"fr\u006fm": "raster.color", "to": "output.texture"}]},
+  {"id": "Alternate", "inputs": [], "outputs": [], "nodes": [
+    {"id": "scene", "kind": "Scene"},
+    {"active": true, "id": "camera", "kind": "Camera", "role": "Offscreen", "target_type": "ColorTexture"},
+    {"extent": [96, 64], "format": "RGBA8Unorm", "id": "color", "imported": false, "initialized": false, "kind": "Target", "presentation": false, "samples": 1, "type": "ColorTexture"},
+    {"extent": [96, 64], "format": "Depth32Float", "id": "depth", "imported": false, "initialized": false, "kind": "Target", "presentation": false, "samples": 1, "type": "DepthTexture"},
+    {"asset": "rasterize.lurender.json", "configuration": "ColorAndDepth", "id": "raster", "kind": "Subgraph"},
+    {"id": "output", "kind": "Export", "type": "ColorTexture"},
+    {"id": "otherOutput", "kind": "Export", "type": "ColorTexture"}
+  ], "layout": {"positions": [], "frames": [{"id":"note","title":"光 🌈","notes":"camera.view","colour":"#234abc","x":0,"y":0,"width":180,"height":120}]}, "edges": [{"fr\u006fm": "camera.view", "to": "raster.scene"}, {"fr\u006fm": "camera.view", "to": "raster.view"}, {"fr\u006fm": "depth.texture", "to": "raster.depth"}, {"fr\u006fm": "color.texture", "to": "raster.color"}, {"fr\u006fm": "color.texture", "to": "camera.target"}, {"fr\u006fm": "raster.color", "to": "output.texture"}, {"from":"raster.color", "to":"otherOutput.texture"}]}
+]}

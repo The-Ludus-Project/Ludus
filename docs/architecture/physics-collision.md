@@ -857,6 +857,42 @@ and a bisection find the first contact. Contact distances agree within 1 µm
 (about 4e-8 m observed), and the hierarchy equals the all-triangles traversal
 exactly, also for random point-cloud hulls over terrain.
 
+The fixed seeds report signed separation at the start, closest approach and
+end of the sweep for each shape. Each sampled triangle pair falls into one of
+five buckets, split at ±1 µm (oracle ambiguity) and ±1 cm (near-boundary
+coverage). The report counts pairs from independently compared queries and
+pairs from skipped queries, and counts bounds-excluded pairs without assigning
+them a separation. Skip reasons identify start ambiguity, closest-approach
+ambiguity or first contact within 1 µm of the endpoint. A query can have more
+than one reason across different triangles. Both traversals are compared for
+every query. For unambiguous interior hits, the tests report witness
+availability and check that reported points lie on their source triangles.
+They check that normals are finite and unit length, and use the sphere center
+to determine the expected direction for sphere hits.
+
+The Catch2 compact reporter prints the seed, shape, sample and checked/skipped
+counts when successful assertions are enabled.
+
+```sh
+out/build/linux-clang-development/modules/physics/collision/ludus_physics_collision_tests \
+  "Convex casts match the first-contact oracle and the all-triangles traversal" -r compact -s
+```
+
+Analytic fixtures independently check both traversals against geometry near
+the boundaries. A sphere moving into a two-sided triangle hits at distance
+zero under `Report` when it starts touching or overlapping. The touching
+case has a separating normal and the overlap has neither a normal nor a
+witness. A sphere whose gap first reaches the scaled tolerance at the sweep
+endpoint misses because the interval is half-open. A slightly longer sweep
+hits in the triangle interior, with a witness at the sphere center's
+projection onto the plane and a normal pointing back toward the sphere.
+A 90° rotation and a translation preserve the endpoint pair's results.
+Spherical sections at a triangle edge give independent grazing hits and
+misses inside and outside the oracle ambiguity band. The hull fixture clips
+the sweep against supporting planes of the explicit triangle-minus-hull
+configuration obstacle, yielding a face entry, a single-point graze and a
+hit/miss pair just beyond opposite sides of the band.
+
 `ludus_physics_collision_allocation_tests` replaces the global allocation
 functions to fail each cook allocation in turn, cooking meshes into an empty
 mesh, over a cooked mesh and with skipped triangles, and hulls into an empty
@@ -962,7 +998,10 @@ The installed SDK consumer (`tests/sdk_consumer/collision.cpp`) links
 `Ludus::PhysicsCollision`, cooks a quad and a tetrahedral hull, runs a
 raycast, a box cast and convex casts of a sphere and the hull, and then puts
 the quad in a store and world, and runs a ray, an overlap query and an `All`
-ray through a read view.
+ray through a read view. It also runs the analytic sphere start cases,
+both orientations of the sphere endpoint pair, two sphere grazing cases, and
+the configuration-obstacle hull cases in both traversal modes. It checks the
+sphere witness and normal where applicable.
 
 The same corpus provides the Emscripten evidence, in two ways:
 

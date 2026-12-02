@@ -204,6 +204,9 @@ public:
     /// Whether the World viewport runs, or validates a load that will start it, as a resume after Play does.
     /// StopPreview ends either; pausing for Play uses this to decide whether to resume afterwards.
     [[nodiscard]] bool IsPreviewRunningOrStarting() const noexcept;
+    /// Whether the viewport Play in the viewport would host the game on runs with its GPU device admitted. A
+    /// viewport reports running before its device exists, and Play asks that device to share the game's frames.
+    [[nodiscard]] bool IsPlayViewportReady() noexcept;
     /// Local World, camera, selection and splitter preferences. Hidden chrome records the
     /// normal splitter arrangement that will return when its controls are shown again.
     [[nodiscard]] QJsonObject Session() const;
@@ -312,6 +315,8 @@ private:
         Cancel,
     };
     [[nodiscard]] WorldCloseDecision requestCloseDecision();
+    [[nodiscard]] bool openWorld(const QString& path, bool hasConfirmedDiscard);
+    void inspectParentConflict(const QString& description);
     void removeDiscardedRecovery();
     [[nodiscard]] bool Inside(const QString& path, bool existing) const;
     /// A blocking scene operation runs, or a full assembly waits for a background placement cook;

@@ -533,7 +533,11 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     };
     ToolLaunch launch;
     QString error;
-    launch.EditorExecutable = QCoreApplication::applicationFilePath();
+    launch.EditorExecutable = Controller_->Tooling().EditorExecutablePath;
+    if (launch.EditorExecutable.isEmpty() == true)
+    {
+        launch.EditorExecutable = QCoreApplication::applicationFilePath();
+    }
     launch.BuiltInPlayer = Controller_->Tooling().BuiltInPlayerPath;
     if (launch.BuiltInPlayer.isEmpty() == true)
     {
@@ -580,7 +584,7 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
         }
         checkSpawnThenPlay(mode, launch, generation);
     };
-    if (shouldWaitForViewport == false || mode == PlayMode::SeparateWindow || World_->PreviewRunning() == true)
+    if (shouldWaitForViewport == false || mode == PlayMode::SeparateWindow || World_->IsPlayViewportReady() == true)
     {
         start();
         return;
@@ -596,7 +600,8 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     connect(timer, &QTimer::timeout, this, [this, timer, waited, world, epoch, generation, start, refuse]() mutable {
         const bool isCurrent =
             generation == mPlayWaitGeneration && epoch == Controller_->State().ProjectEpoch && World_->Path() == world;
-        if (isCurrent == true && World_->PreviewRunning() == false &&
+        // Running alone is too early: the game shares frames through the viewport's device, admitted after it runs.
+        if (isCurrent == true && World_->IsPlayViewportReady() == false &&
             waited.elapsed() < PLAY_VIEWPORT_WAIT_MILLISECONDS)
         {
             return;

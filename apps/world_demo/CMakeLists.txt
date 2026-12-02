@@ -143,6 +143,10 @@ if(LUDUS_BUILD_WORLD_DEMO)
     endif()
     ludus_apply_project_defaults(ludus_world_demo)
     if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
+        add_test(NAME ludus_editor_saved_world_launch
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/apps/editor/tests/saved_world_launch.py"
+                "$<TARGET_FILE:ludus_world_demo>" "${CMAKE_COMMAND}")
+        set_tests_properties(ludus_editor_saved_world_launch PROPERTIES LABELS "editor;world-demo" TIMEOUT 180)
         set(packed_world_arguments "$<TARGET_FILE:ludus_world_demo>"
             "${PROJECT_SOURCE_DIR}/scripts/pack" "${CMAKE_CURRENT_SOURCE_DIR}/levels")
         add_test(NAME ludus_world_packed_room

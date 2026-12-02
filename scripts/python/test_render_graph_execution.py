@@ -1,5 +1,8 @@
 """RG2 lowering/admission and dependency regressions; native pixels qualify shaders."""
+from contextlib import redirect_stdout
 import copy
+import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -9,7 +12,7 @@ import unittest
 import test_render_graph_build as fixtures
 
 ROOT = fixtures.ROOT
-from ludus_tools import render_graph as graph
+from ludus_tools import cli, render_graph as graph
 from ludus_tools import render_graph_build as build
 from ludus_tools import render_graph_execution as execution
 from ludus_tools.errors import ToolingError
@@ -53,6 +56,68 @@ class ExecutionTests(unittest.TestCase):
 
     def package(self):
         return build.verify_package(Path(self.run_build()['package']))
+
+    def test_authored_assignment_and_shared_declaration_through_strict_cli_cook(self):
+        fixture = ROOT / 'apps/editor/tests/fixtures/source-provenance.lurender.json'
+        broken = fixture.read_bytes()
+        self.graph.write_bytes(broken)
+        destination = self.root / 'graph.lurgrt'
+        cook = ['build', str(self.manifest), str(self.output), '--helper', str(self.helper), '--compiler',
+                str(self.compiler), '--runtime-package', str(destination), '--configuration', 'Alternate']
+
+        def run(arguments, success):
+            with redirect_stdout(io.StringIO()) as stream:
+                self.assertEqual(cli.main(['--json', 'render-graph', *arguments]) == 0, success)
+            return json.loads(stream.getvalue())
+
+        validate = ['validate', str(self.graph)]
+        issues = run(validate, False)['error']['diagnostics']
+        self.assertEqual(issues, run(cook, False)['error']['diagnostics'])
+        self.assertFalse(destination.exists())
+        self.assertEqual(len(issues), 1)
+        issue, = issues
+        self.assertEqual(('Alternate', 'Scene', 'View'), (issue['location']['configuration'], issue['expected'],
+                                                         issue['actual']))
+        producer, consumer = issue['sites']
+        for site, field, endpoint in ((producer, 'from', 'camera.view'), (consumer, 'to', 'raster.scene')):
+            self.assertEqual('/configurations/1/edges/0/' + field, site['path'])
+            self.assertEqual(hashlib.sha256(broken).hexdigest(), site['sha256'])
+            offset = site['byteOffset']
+            self.assertEqual(json.loads(broken[offset:offset + site['byteLength']]), endpoint)
+            prefix = broken[:offset].decode().splitlines()
+            self.assertEqual((len(prefix), len(prefix[-1]) + 1), (site['line'], site['column']))
+        offset = producer['byteOffset']
+        repaired = broken[:offset] + b'"scene.scene"' + broken[offset + producer['byteLength']:]
+        self.graph.write_bytes(repaired)
+        run(validate, True)
+        run(cook, True)
+        self.assertEqual(self.graph.read_bytes(), repaired)
+        previous = destination.read_bytes()
+
+        # Both configurations consume the same imported output. Repair its declaration once.
+        library = self.graph.with_name('rasterize.lurender.json')
+        original = library.read_bytes()
+        child = json.loads(original)
+        output = next(port for port in child['configurations'][0]['outputs'] if port['id'] == 'color')
+        output['type'] = 'DepthTexture'
+        invalid = json.dumps(child).encode()
+        library.write_bytes(invalid)
+        issues = run(validate, False)['error']['diagnostics']
+        dependent = [item for item in issues if item['location']['source'] == self.graph.name]
+        self.assertEqual(['Default', 'Alternate', 'Alternate'], [item['location']['configuration'] for item in dependent])
+        self.assertEqual(['output', 'otherOutput'], [item['location']['node'] for item in dependent[1:]])
+        for issue in dependent:
+            declaration = issue['sites'][-1]
+            self.assertEqual(declaration['source'], library.name)
+            self.assertEqual(declaration['label'], 'Producer declaration')
+            start = declaration['byteOffset']
+            self.assertEqual(invalid[start:start + declaration['byteLength']], b'"DepthTexture"')
+        self.assertEqual(issues, run(cook, False)['error']['diagnostics'])
+        self.assertEqual(destination.read_bytes(), previous)
+        library.write_bytes(invalid[:start] + b'"ColorTexture"' + invalid[start + declaration['byteLength']:])
+        run(validate, True)
+        run(cook, True)
+        self.assertEqual(self.graph.read_bytes(), repaired)
 
     def test_pass_order_change_reuses_stage_artifacts_and_pipeline_recipes(self):
         # Thanks to Natalya Tatarchuk, “Evolution of Programmable Models for Graphics Engines,”

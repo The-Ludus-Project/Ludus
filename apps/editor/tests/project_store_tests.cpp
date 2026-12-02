@@ -52,6 +52,7 @@ TEST_CASE("Shared fixtures parse with the same verdicts as the Python validator"
         CHECK(v2.Descriptor.Version == 2u);
     }
     CHECK(ParseDescriptor(ReadFixture("invalid_unknown_field.json")).Code == ResultCode::InvalidProject);
+    CHECK(ParseDescriptor(ReadFixture("invalid_duplicate_field.json")).Code == ResultCode::InvalidProject);
     CHECK(ParseDescriptor(ReadFixture("invalid_absolute_source.json")).Code == ResultCode::InvalidProject);
     CHECK(ParseDescriptor(ReadFixture("invalid_bad_target.json")).Code == ResultCode::InvalidProject);
 }
@@ -73,7 +74,7 @@ TEST_CASE("Empty, quoted, Unicode and shell-looking args round-trip", "[editor][
 
 TEST_CASE("Over-limit descriptor and NUL are rejected", "[editor][store]")
 {
-    QByteArray huge(static_cast<int>(limits::MaxFileBytes) + 1, '0');
+    QByteArray huge(static_cast<int>(limits::MAX_FILE_BYTES) + 1, '0');
     CHECK(ParseDescriptor(huge).Code == ResultCode::InvalidProject);
     QByteArray withNul = ReadFixture("valid_ludus.json");
     withNul.append('\0');
@@ -161,4 +162,18 @@ TEST_CASE("External deletion produces Conflict", "[editor][store]")
     ProjectDescriptor changed = SampleDescriptor();
     changed.Name = QStringLiteral("deleted");
     CHECK(store.Save(path, changed, first.Digest).Code == ResultCode::Conflict);
+}
+
+TEST_CASE("Create-only Save preserves a descriptor that appeared before publication", "[editor][store]")
+{
+    QTemporaryDir directory;
+    const QString path = directory.filePath(QStringLiteral("ludus.project.json"));
+    ProjectStore store;
+    const ProjectDescriptor original = SampleDescriptor();
+    REQUIRE(store.Save(path, original, {}).Ok() == true);
+    const QByteArray baseline = store.Load(path).Bytes;
+    ProjectDescriptor changed = original;
+    changed.Name = QStringLiteral("new draft");
+    CHECK(store.Save(path, changed, {}).Code == ResultCode::Conflict);
+    CHECK(store.Load(path).Bytes == baseline);
 }

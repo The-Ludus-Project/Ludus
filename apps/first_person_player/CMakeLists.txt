@@ -30,6 +30,15 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_first_person_view_tests COMMAND ludus_first_person_view_tests)
     set_tests_properties(ludus_first_person_view_tests PROPERTIES LABELS "unit")
 
+    add_executable(ludus_first_person_device_tests tests/player_device_tests.cpp)
+    target_include_directories(ludus_first_person_device_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(ludus_first_person_device_tests
+        PRIVATE "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_first_person_device_tests)
+    ludus_enable_test_exceptions(ludus_first_person_device_tests)
+    add_test(NAME ludus_first_person_device_tests COMMAND ludus_first_person_device_tests)
+    set_tests_properties(ludus_first_person_device_tests PROPERTIES LABELS "unit")
+
     add_executable(ludus_player_cloud_weather_tests tests/player_cloud_weather_tests.cpp)
     target_link_libraries(ludus_player_cloud_weather_tests
         PRIVATE ludus_player_cloud_weather Ludus::ContentWeather Catch2::Catch2WithMain)
