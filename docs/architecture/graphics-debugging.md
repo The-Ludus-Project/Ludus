@@ -8,9 +8,9 @@ Metal capture adapter are implemented, and P2 hosted recording returns a hosted
 game's own pass durations to the editor. G2 is qualified in Xcode on macOS.
 P3 remains planned. G3 adds the Linux/Vulkan RenderDoc adapter and a default-graph
 replay fixture, with opaque and masked Default/ZPrepass pairs verified in a headless build.
-G4's first slice adds editor capture controls for the editor scene viewport and
-records the target in the manifest. Its second slice lets a hosted game capture
-its own frame over the hosted-window channel; the editor's controls for it remain open.
+G4 adds editor capture controls for the editor scene viewport and for a game
+playing in the World viewport, which captures its own frame over the hosted-window
+channel. Compositor capture, standalone launch and the handoff check remain open.
 Implementation availability is distinct from platform/hardware qualification.
 
 Shader and renderer developers should be able to run the selected project in
@@ -1002,12 +1002,16 @@ the bridge. On macOS, `ludus_rhi_hosted_surface_tests` captures the test
 producer through Metal's capture layer and matches the captured Present
 sequence with the frames the consumer received.
 
+The third slice routes the editor's controls to the game. Play gives the game
+the project's capture root, and Metal's capture layer when **Enable GPU capture
+in Play** is on. The Frame capture group lists the game by process and Play
+session from its answer to a Query, and sends Capture and Cancel over the
+channel. A capture pending for a game that quits or is replaced ends with the
+reason and is never redirected. See [Hosted capture](editor-gui-systems.md#hosted-capture)
+and the [user workflow](../development/editor-workspace.md#capture-the-game-playing-in-the-viewport).
+
 Remaining G4 work:
 
-- Route the editor's capture controls to the hosted producer: launch Play with
-  the capture root and the capture layer, query the game's capability, send
-  Capture and Cancel, and show the result. Cover a producer replaced while a
-  request is pending.
 - Capture the editor compositor, which samples the hosted image.
 - Launch the standalone fallback with capture support from the editor.
 - Verify that bundles moved to another directory can be reopened from a handoff
@@ -1264,7 +1268,7 @@ adapters. It does not wait for G2/G3 or for a full pass-timing implementation.
 | G1 Capture contract | Implemented: session/request ownership, bounded state machine, capabilities, destinations and manifest publication, with private adapter hooks; G2/G3 register their native adapters. Depends on G0 identities. | Production-path tests cover admission, skipped frames, deadlines, cancellation, stale replies, shutdown and output preservation. |
 | G2 Metal capture | Implemented: programmatic device `.gputrace`, `MTL_CAPTURE_ENABLED` startup enablement, verified artifact and `shaderSource` manifest field, and the `tests/sdk_consumer/metal_capture` fixture. Qualified in Xcode 27.2 on macOS 26.6 (Apple M5), 2026-11-27. Depends on G1; first local platform adapter. | A real Mac capture opens in Xcode, contains the intended frame and exposes named resources/passes and recorded shader-source capability. |
 | G3 RenderDoc capture | Implemented: Linux/Vulkan launch detection, application API 1.4.0 negotiation, explicit frame capture/discard and verified `.rdc` bundles; headless opaque and masked Default/ZPrepass replay pairs are verified. See [the delivered contract](#delivered-g3-renderdoc-contract-and-replay). Depends on G1. | A real `.rdc` replays in the tested RenderDoc version with named resources/passes, correct offscreen boundaries and explicit feature limits. |
-| G4 Editor and hosted target control | Editor scene viewport controls, target selection with stale-selection refusal and manifest target identity implemented ([delivered slice](#delivered-g4-editor-capture-controls)). The game side of hosted capture is implemented ([hosted capture](editor-gui-systems.md#hosted-capture)). Editor routing to the hosted producer, compositor capture and standalone launch remain. Depends on qualified G2/G3 adapters. | Selected-world viewport and hosted-game captures target the correct process through edits/navigation/resize; failed capture retains the last drawable view. |
+| G4 Editor and hosted target control | Editor scene viewport controls, target selection with stale-selection refusal and manifest target identity implemented ([delivered slice](#delivered-g4-editor-capture-controls)). Hosted-game capture from the editor's controls is implemented ([hosted capture](editor-gui-systems.md#hosted-capture)). Compositor capture and standalone launch remain. Depends on qualified G2/G3 adapters. | Selected-world viewport and hosted-game captures target the correct process through edits/navigation/resize; failed capture retains the last drawable view. |
 | G5 Shader investigation and automation | Debug/performance shader artifacts, source mapping evidence, CLI/SDK controls and reproducible capture bundles. | Installed-SDK reproduction opens without the developer's original build tree; source-display/stepping claims and overhead have recorded evidence. |
 | G6 Additional platform and vendor adapters | PIX/D3D12, Android, browser tooling, vendor profiling and crash diagnostics. Depends on each platform and feature qualification. | Each adapter has its own tested capability matrix, lifecycle tests, artifact/viewer acceptance and documented limitations. |
 

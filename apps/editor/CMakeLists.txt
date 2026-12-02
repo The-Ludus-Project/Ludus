@@ -580,6 +580,7 @@ ludus_apply_project_defaults(ludus_editor_viewport_trace)
 set(editor_profiling_sources
     src/internal/graphics_capture_controller.h src/graphics_capture_controller.cpp
     src/internal/graphics_capture_panel.h src/graphics_capture_panel.cpp
+    src/internal/hosted_capture_client.h src/hosted_capture_client.cpp
     src/internal/hosted_profiling_session.h src/hosted_profiling_session.cpp
     src/internal/profiling_controller.h src/profiling_controller.cpp
     src/internal/profiling_panel.h src/profiling_panel.cpp

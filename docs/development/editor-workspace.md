@@ -1267,7 +1267,8 @@ group in the Profiling window (**Tools > Profiling...**).
 1. Pick the **Capture target**. **Editor scene viewport** captures the editor's
    own viewport device. The **Capability** row shows the backend, the capture
    tool and whether it is ready, before anything is armed. While a game plays in
-   the World viewport, it is listed separately with its process ID.
+   the World viewport, it is listed separately as **Game playing in the
+   viewport**, with its name and process ID (see below).
 2. Select **Capture Frame**. The next frame the viewport draws is captured into
    a new folder under the project's ignored `out/captures/`. The status shows the
    captured frame number and the artifact's path, which you can select and copy.
@@ -1305,12 +1306,40 @@ left one, is named in the status. A failed or cancelled capture keeps the
 viewport's last image and the previous completed capture. Capturing and
 **Record Profiling** exclude one another: each is disabled while the other runs.
 
-Capturing a game that plays in the viewport is not available yet. The editor's
-capture shows only the composited image, not the game's draws. Stop Play and run
-the game standalone with capture enabled instead, for example the
+### Capture the game playing in the viewport
+
+The editor's own capture shows only the composited image, not the game's draws,
+so a game playing in the World viewport captures its own frame when you ask.
+
+1. Turn on **Enable GPU capture in Play** in the **Frame capture** group, then
+   start Play in the viewport. On macOS this starts the game with Metal's capture
+   layer (`MTL_CAPTURE_ENABLED=1`); the editor itself needs no relaunch. The
+   choice is saved in your editor preferences and applies from the next Play.
+2. Select **Game playing in the viewport** as the target. The editor asks the
+   game what a capture would do, and the **Capability** row shows the game's
+   tool and whether it is ready. A game started before the option was on is
+   listed as unavailable; the editor turns the option on for you, and the status
+   asks you to stop and start Play again.
+3. Select **Capture Frame**. The game captures its next frame into a new folder
+   under the project's `out/captures/`. The status shows the game's frame number
+   and the frame number and surface generation the viewport showed it with, so
+   you can tell which image you captured. **Open in Viewer** and **Reveal
+   Capture** work as for the editor viewport. The manifest names the game as
+   `HostedProducer` with its process ID.
+
+The capture belongs to the game it was sent to. If you stop Play, the game
+quits, or Play starts a new game while the capture is pending, the capture ends
+with that reason and the last image stays; nothing is sent to the new game.
+Select the new game, then capture again.
+
+A game that does not answer capture requests, or one on Linux that was not
+launched from RenderDoc, is listed as unavailable with the reason. Stop Play and
+run the game standalone with capture enabled instead, for example the
 [World-demo game](../examples/world-demo.md) with `MTL_CAPTURE_ENABLED=1`. See
+[Hosted capture](../architecture/editor-gui-systems.md#hosted-capture) for the
+contract and
 [Editor, hosted game and SDK workflow](../architecture/graphics-debugging.md#editor-hosted-game-and-sdk-workflow)
-for the contract and what remains.
+for what remains.
 
 ## Closing and shortcuts
 

@@ -8,6 +8,8 @@ namespace ludus::editor
 {
 namespace
 {
+/// Capture sessions this editor process accepted; each game window gets the next one. GUI thread only.
+foundation::uint64 gLastCaptureSession = 0;
 namespace rhi = graphics::rhi;
 namespace rr = graphics::renderer;
 using foundation::float32;
@@ -54,11 +56,13 @@ PlayViewportSource::~PlayViewportSource()
     Stop();
 }
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): width, height and scale, in the order of the window extent.
 bool PlayViewportSource::Start(const QString& parentDirectory,
                                const rhi::NativeDeviceIdentity& device,
                                uint32 width,
                                uint32 height,
                                float32 scale)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     if (mState != PlaySourceState::Stopped)
     {
@@ -109,8 +113,8 @@ void PlayViewportSource::Stop() noexcept
     {
         return;
     }
-    // A recording keeps what the game sent before the channel closes.
-    endRecordingChannel();
+    // A recording or capture keeps what the game sent before the channel closes.
+    endHostedChannels();
     // A viewport ends its reads first; their markers are queued behind Qt's sampling.
     Q_EMIT ResettingFrames();
     for (HeldRead& held : mReads)
@@ -150,15 +154,18 @@ void PlayViewportSource::Pump()
         return;
     }
     deliverRecordingEvents();
+    deliverCaptureReports();
     const platform::HostedConnectionState connection = mEndpoint.GetState();
     if (connection == platform::HostedConnectionState::Disconnected && mState != PlaySourceState::Disconnected)
     {
-        endRecordingChannel();
+        endHostedChannels();
         setState(PlaySourceState::Disconnected);
         return;
     }
     if (connection == platform::HostedConnectionState::Connected && mState == PlaySourceState::Listening)
     {
+        // Every accepted game window is a new capture session, even for a reused process identifier.
+        mCaptureSession = ++gLastCaptureSession;
         setState(PlaySourceState::Connected);
     }
     if (mConsumer.HasFrame() == true && mState != PlaySourceState::Disconnected)
@@ -189,6 +196,60 @@ void PlayViewportSource::endRecordingChannel() noexcept
     {
         sinkOrNull->EndRecordingChannel();
     }
+}
+
+void PlayViewportSource::deliverCaptureReports() noexcept
+{
+    platform::HostedCaptureReport report;
+    while (mCaptureSinkOrNull != nullptr && mEndpoint.TryTakeCaptureReport(report) == true)
+    {
+        mCaptureSinkOrNull->AcceptCaptureReport(report);
+    }
+}
+
+void PlayViewportSource::endCaptureChannel() noexcept
+{
+    deliverCaptureReports();
+    mCaptureSession = 0;
+    HostedCaptureSink* sinkOrNull = mCaptureSinkOrNull;
+    mCaptureSinkOrNull = nullptr;
+    if (sinkOrNull != nullptr)
+    {
+        sinkOrNull->EndCaptureChannel();
+    }
+}
+
+void PlayViewportSource::endHostedChannels() noexcept
+{
+    endRecordingChannel();
+    endCaptureChannel();
+}
+
+bool PlayViewportSource::IsCaptureConnected() const noexcept
+{
+    return IsRecordingConnected();
+}
+
+platform::HostedEndpointStatus
+PlayViewportSource::SendCaptureRequest(const platform::HostedCaptureRequest& request) noexcept
+{
+    return IsCaptureConnected() == true ? mEndpoint.SendCaptureRequest(request)
+                                        : platform::HostedEndpointStatus::NotConnected;
+}
+
+foundation::uint64 PlayViewportSource::GetCaptureProducerIdentity() const noexcept
+{
+    return mEndpoint.GetPeerProcessId();
+}
+
+foundation::uint64 PlayViewportSource::GetCaptureSession() const noexcept
+{
+    return mCaptureSession;
+}
+
+void PlayViewportSource::SetCaptureSink(HostedCaptureSink* sinkOrNull) noexcept
+{
+    mCaptureSinkOrNull = sinkOrNull;
 }
 
 bool PlayViewportSource::IsRecordingConnected() const noexcept
@@ -347,7 +408,7 @@ void PlayViewportSource::setState(PlaySourceState state)
 void PlayViewportSource::makeUnavailable(const QString& reason)
 {
     mUnavailableReason = reason;
-    endRecordingChannel();
+    endHostedChannels();
     setState(PlaySourceState::Unavailable);
 }
 

@@ -5,6 +5,7 @@
 #include <QWidget>
 
 QT_BEGIN_NAMESPACE
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QPushButton;
@@ -39,6 +40,7 @@ private:
     QPushButton* mCancel;
     QPushButton* mReveal;
     QPushButton* mOpen;
+    QCheckBox* mPlayCaptureLayer;
     QList<GraphicsCaptureTargetOption> mTargets;
     QString mOpenStatus;
     bool mIsUserSelection = false;

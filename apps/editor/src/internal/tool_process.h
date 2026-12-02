@@ -135,6 +135,9 @@ struct ToolLaunch
     /// BuildRun and PlayWorld: the game's hosted-window channel address (Play in the editor viewport).
     /// Empty launches the game in its own window. Sent only to the adapter, never logged.
     QString HostedWindowAddress;
+    /// With HostedWindowAddress: start the game with Metal's capture layer, so the editor can
+    /// capture its frames (docs/architecture/editor-gui-systems.md, "Hosted capture").
+    bool ShouldEnableHostedCaptureLayer = false;
     uint64 Job = 0; // 16-hex-encoded on the wire
 };
 

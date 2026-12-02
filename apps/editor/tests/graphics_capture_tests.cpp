@@ -1,6 +1,7 @@
 #include "internal/editor_commands.h"
 #include "internal/graphics_capture_controller.h"
 #include "internal/graphics_capture_panel.h"
+#include "internal/hosted_capture_client.h"
 #include "internal/profiling_panel.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
@@ -10,6 +11,7 @@
 #include <ludus/graphics/rhi/graphics_capture.h>
 
 #include <QAction>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -36,9 +38,150 @@ namespace renderer = ludus::graphics::renderer;
 
 namespace
 {
+namespace platform = ludus::platform;
+
 [[nodiscard]] QStringList ListCaptures(const QString& root)
 {
     return QDir(QDir(root).filePath(QStringLiteral("out/captures"))).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+}
+
+/// A game playing in the viewport, scripted: it records requests and delivers chosen reports.
+class ScriptedCaptureTarget final : public HostedCaptureTarget
+{
+public:
+    /// A game window connects as process `producer` in Play session `session`.
+    // Producer then session, as HostedCaptureTarget reports them.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+    void Connect(uint64 producer, uint64 session)
+    {
+        mProducer = producer;
+        mSession = session;
+        Requests.clear();
+    }
+    /// The game goes away; the sink learns that the channel ended.
+    void End()
+    {
+        mProducer = 0;
+        mSession = 0;
+        HostedCaptureSink* sinkOrNull = mSinkOrNull;
+        mSinkOrNull = nullptr;
+        if (sinkOrNull != nullptr)
+        {
+            sinkOrNull->EndCaptureChannel();
+        }
+    }
+    void Deliver(const platform::HostedCaptureReport& report)
+    {
+        REQUIRE(mSinkOrNull != nullptr);
+        mSinkOrNull->AcceptCaptureReport(report);
+    }
+    [[nodiscard]] bool IsCaptureConnected() const noexcept override
+    {
+        return mProducer != 0;
+    }
+    [[nodiscard]] platform::HostedEndpointStatus
+    SendCaptureRequest(const platform::HostedCaptureRequest& request) noexcept override
+    {
+        if (mProducer == 0)
+        {
+            return platform::HostedEndpointStatus::NotConnected;
+        }
+        Requests.append(request);
+        return platform::HostedEndpointStatus::Ok;
+    }
+    [[nodiscard]] uint64 GetCaptureProducerIdentity() const noexcept override
+    {
+        return mProducer;
+    }
+    [[nodiscard]] uint64 GetCaptureSession() const noexcept override
+    {
+        return mSession;
+    }
+    void SetCaptureSink(HostedCaptureSink* sinkOrNull) noexcept override
+    {
+        mSinkOrNull = sinkOrNull;
+    }
+    /// Requests the game received since it connected.
+    QList<platform::HostedCaptureRequest> Requests;
+
+private:
+    uint64 mProducer = 0;
+    uint64 mSession = 0;
+    HostedCaptureSink* mSinkOrNull = nullptr;
+};
+
+/// The game's answer to `request`, as its capture bridge gives it.
+[[nodiscard]] platform::HostedCaptureReport
+MakeAnswer(const platform::HostedCaptureRequest& request,
+           platform::HostedCaptureState state,
+           platform::HostedCaptureError error = platform::HostedCaptureError::None)
+{
+    platform::HostedCaptureReport report;
+    report.Kind = request.Kind;
+    report.Capture = request.Capture;
+    report.Request = request.Request;
+    report.State = state;
+    report.Error = error;
+    report.Tool = platform::HostedCaptureTool::Metal;
+    if (request.Kind != platform::HostedCaptureRequestKind::Query)
+    {
+        report.RequestedFrame = 8;
+    }
+    const QByteArray name = QByteArrayLiteral("ludus_world_demo");
+    for (qsizetype i = 0; i < name.size(); ++i)
+    {
+        report.ProducerName[static_cast<usize>(i)] = name[i];
+    }
+    return report;
+}
+
+/// Progress of `capture`: its frame 9 was presented as Present 41 of generation 2.
+[[nodiscard]] platform::HostedCaptureReport MakeProgress(uint64 capture, platform::HostedCaptureState state)
+{
+    platform::HostedCaptureReport report;
+    report.Kind = platform::HostedCaptureRequestKind::Capture;
+    report.Capture = capture;
+    report.State = state;
+    report.Tool = platform::HostedCaptureTool::Metal;
+    report.RequestedFrame = 8;
+    if (state != platform::HostedCaptureState::Armed && state != platform::HostedCaptureState::Cancelled)
+    {
+        report.CapturedFrame = 9;
+        report.HostedGeneration = 2;
+        report.HostedSequence = 41;
+    }
+    report.IsManifestPublished = state == platform::HostedCaptureState::Complete;
+    report.IsArtifactPreserved = state == platform::HostedCaptureState::Complete;
+    return report;
+}
+
+/// The request directory a Capture names, under the project's out/captures/.
+[[nodiscard]] QString GetRequestDirectory(const QString& project, const platform::HostedCaptureRequest& request)
+{
+    QString name;
+    for (const uint8 byte : request.Directory)
+    {
+        name += QStringLiteral("%1").arg(byte, 2, 16, QLatin1Char('0'));
+    }
+    return QDir(project).filePath(QStringLiteral("out/captures/") + name);
+}
+
+/// Answer the outstanding Query of a newly connected game.
+void AnswerQuery(ScriptedCaptureTarget& inoutGame,
+                 platform::HostedCaptureError error = platform::HostedCaptureError::None)
+{
+    REQUIRE(inoutGame.Requests.isEmpty() == false);
+    const platform::HostedCaptureRequest query = inoutGame.Requests.last();
+    REQUIRE(query.Kind == platform::HostedCaptureRequestKind::Query);
+    inoutGame.Deliver(MakeAnswer(query, platform::HostedCaptureState::Idle, error));
+}
+
+[[nodiscard]] GraphicsCaptureTargetOption GetHostedTarget(const GraphicsCaptureController& controller)
+{
+    const QList<GraphicsCaptureTargetOption> targets = controller.GetTargets();
+    REQUIRE(targets.size() == 2);
+    REQUIRE(targets[1].Role == rhi::GraphicsCaptureTargetRole::HostedProducer);
+    return targets[1];
 }
 } // namespace
 
@@ -66,25 +209,38 @@ TEST_CASE("frame capture names its targets and refuses one it cannot capture wit
     CHECK(controller.IsBusy() == false);
     CHECK(ListCaptures(project.path()).isEmpty() == true);
 
-    // A game playing in the viewport is a separate target in its own process. The editor's
-    // capture cannot show its draws, so it names the standalone fallback instead.
-    controller.SetHostedProducer(4242, QStringLiteral("World Demo"));
+    // A game playing in the viewport is a separate target in its own process, asked what a
+    // capture would do. Until it answers, Capture waits; a game without a capture bridge names the
+    // standalone fallback, since the editor's capture cannot show its draws.
+    ScriptedCaptureTarget game;
+    game.Connect(4242, 1);
+    controller.SetHostedTarget(&game, QStringLiteral("World Demo"));
     targets = controller.GetTargets();
     REQUIRE(targets.size() == 2);
     CHECK(targets[1].Role == rhi::GraphicsCaptureTargetRole::HostedProducer);
     CHECK(targets[1].ProducerIdentity == 4242);
+    CHECK(targets[1].SurfaceGeneration == 1);
     CHECK(targets[1].Label == QStringLiteral("Game playing in the viewport: World Demo (process 4242)"));
+    CHECK(targets[1].IsAvailable == false);
+    CHECK(targets[1].Reason.contains(QStringLiteral("Waiting for the game")) == true);
+    platform::HostedCaptureReport unattached;
+    unattached.Kind = platform::HostedCaptureRequestKind::Query;
+    unattached.Result = platform::HostedCaptureResult::Unattached;
+    unattached.Request = game.Requests.first().Request;
+    game.Deliver(unattached);
+    targets = controller.GetTargets();
     CHECK(targets[1].IsAvailable == false);
     CHECK(targets[1].Reason.contains(QStringLiteral("standalone")) == true);
     controller.SelectTarget(targets[1]);
     CHECK(controller.Capture() == false);
     CHECK(controller.GetStatus() == targets[1].Reason);
 
-    // A replacement game with the same name is a new target: the old selection never redirects.
-    controller.SetHostedProducer(4343, QStringLiteral("World Demo"));
+    // A replacement game, even with the same name, is a new target: the old selection never redirects.
+    game.Connect(4343, 2);
+    controller.SetHostedTarget(&game, QStringLiteral("World Demo"));
     CHECK(controller.GetSelectionProblem().contains(QStringLiteral("was replaced")) == true);
     CHECK(controller.Capture() == false);
-    controller.SetHostedProducer(0, {});
+    game.End();
     CHECK(controller.GetSelectionProblem().contains(QStringLiteral("no longer running")) == true);
     CHECK(controller.Capture() == false);
     CHECK(ListCaptures(project.path()).isEmpty() == true);
@@ -417,3 +573,148 @@ TEST_CASE("The selected World viewport retains its graph while taking a native c
     rendererWorkspace.SetPreviewSource(nullptr);
 }
 #endif
+
+TEST_CASE("a game playing in the viewport captures its own frame over its channel",
+          "[graphics-capture][editor][hosted]")
+{
+    QTemporaryDir project;
+    RenderPreview preview;
+    GraphicsCaptureController controller(&preview);
+    controller.SetProjectRoot(project.path());
+    ScriptedCaptureTarget game;
+    game.Connect(4242, 7);
+    controller.SetHostedTarget(&game, {});
+    AnswerQuery(game);
+    const GraphicsCaptureTargetOption hosted = GetHostedTarget(controller);
+    CHECK(hosted.IsAvailable == true);
+    // Without a name from the editor, the game's own answer names it.
+    CHECK(hosted.Label == QStringLiteral("Game playing in the viewport: ludus_world_demo (process 4242)"));
+    CHECK(hosted.Capability.contains(QStringLiteral("Metal capture (Xcode)")) == true);
+    CHECK(hosted.Capability.contains(QStringLiteral("ready")) == true);
+
+    // Capture names a fresh directory under the out/captures/ that Play gave the game.
+    controller.SelectTarget(hosted);
+    REQUIRE(controller.Capture() == true);
+    CHECK(controller.GetState() == GraphicsCaptureControlState::Arming);
+    REQUIRE(game.Requests.size() == 2);
+    const platform::HostedCaptureRequest capture = game.Requests.last();
+    CHECK(capture.Kind == platform::HostedCaptureRequestKind::Capture);
+    CHECK(capture.DeadlineMilliseconds == rhi::DEFAULT_GRAPHICS_CAPTURE_DEADLINE_MILLISECONDS);
+    const QString directory = GetRequestDirectory(project.path(), capture);
+    CHECK(QFileInfo(directory).isDir() == true);
+    CHECK(QDir(controller.GetLastDirectory()) == QDir(directory));
+
+    game.Deliver(MakeAnswer(capture, platform::HostedCaptureState::Armed));
+    CHECK(controller.GetState() == GraphicsCaptureControlState::Active);
+    CHECK(controller.GetStatus().contains(QStringLiteral("captures its next frame")) == true);
+    game.Deliver(MakeProgress(capture.Capture, platform::HostedCaptureState::Capturing));
+    CHECK(controller.GetStatus().contains(QStringLiteral("Capturing frame 9")) == true);
+    // The game writes its artifact and manifest, then reports Complete.
+    QFile artifact(QDir(directory).filePath(QStringLiteral("ludus-capture-1-2.gputrace")));
+    REQUIRE(artifact.open(QIODevice::WriteOnly) == true);
+    artifact.close();
+    QFile manifest(QDir(directory).filePath(QStringLiteral("ludus-capture-1-2.manifest.json")));
+    REQUIRE(manifest.open(QIODevice::WriteOnly) == true);
+    manifest.write(R"({"format": "ludus-graphics-capture", "version": 4, "artifact": "ludus-capture-1-2.gputrace"})");
+    manifest.close();
+    game.Deliver(MakeProgress(capture.Capture, platform::HostedCaptureState::Complete));
+    REQUIRE(controller.GetState() == GraphicsCaptureControlState::Complete);
+    const GraphicsCaptureResult& result = controller.GetLastResult();
+    CHECK(QFileInfo(result.Artifact).fileName() == QStringLiteral("ludus-capture-1-2.gputrace"));
+    CHECK(QFileInfo(result.Manifest).fileName() == QStringLiteral("ludus-capture-1-2.manifest.json"));
+    CHECK(result.CapturedFrame == 9);
+    CHECK(result.HostedSequence == 41);
+    CHECK(controller.GetReport().Target.Role == rhi::GraphicsCaptureTargetRole::HostedProducer);
+    CHECK(controller.GetReport().Target.ProducerIdentity == 4242);
+    CHECK(controller.GetStatus().contains(QStringLiteral("frame 41 of surface generation 2")) == true);
+
+    // A second capture is cancelled: the empty directory goes and the first result stays.
+    REQUIRE(controller.Capture() == true);
+    const platform::HostedCaptureRequest second = game.Requests.last();
+    CHECK(second.Capture > capture.Capture);
+    controller.Cancel();
+    REQUIRE(game.Requests.last().Kind == platform::HostedCaptureRequestKind::Cancel);
+    CHECK(game.Requests.last().Capture == second.Capture);
+    game.Deliver(MakeAnswer(second, platform::HostedCaptureState::Armed));
+    game.Deliver(MakeProgress(second.Capture, platform::HostedCaptureState::Cancelled));
+    CHECK(controller.GetState() == GraphicsCaptureControlState::Cancelled);
+    CHECK(QFileInfo::exists(GetRequestDirectory(project.path(), second)) == false);
+    CHECK(controller.GetLastResult().HostedSequence == 41);
+    // A late report of the first capture never touches the current state.
+    game.Deliver(MakeProgress(capture.Capture, platform::HostedCaptureState::Failed));
+    CHECK(controller.GetState() == GraphicsCaptureControlState::Cancelled);
+    CHECK(controller.GetHostedClient().GetLateReports() == 1);
+}
+
+TEST_CASE("a capture pending for a replaced or departed game is never redirected", "[graphics-capture][editor][hosted]")
+{
+    QTemporaryDir project;
+    RenderPreview preview;
+    GraphicsCaptureController controller(&preview);
+    controller.SetProjectRoot(project.path());
+    ScriptedCaptureTarget game;
+    game.Connect(4242, 1);
+    controller.SetHostedTarget(&game, QStringLiteral("World Demo"));
+    AnswerQuery(game);
+    controller.SelectTarget(GetHostedTarget(controller));
+    REQUIRE(controller.Capture() == true);
+    const platform::HostedCaptureRequest pending = game.Requests.last();
+    game.Deliver(MakeAnswer(pending, platform::HostedCaptureState::Armed));
+    REQUIRE(controller.GetState() == GraphicsCaptureControlState::Active);
+
+    // Play restarts the game while the capture waits for a frame.
+    game.Connect(4343, 2);
+    controller.SetHostedTarget(&game, QStringLiteral("World Demo"));
+    CHECK(controller.GetState() == GraphicsCaptureControlState::Failed);
+    CHECK(controller.GetStatus().contains(QStringLiteral("replaced process 4242")) == true);
+    CHECK(controller.GetStatus().contains(QStringLiteral("not redirected")) == true);
+    // The new game was only asked what it can do; the old request directory is gone.
+    REQUIRE(game.Requests.size() == 1);
+    CHECK(game.Requests.first().Kind == platform::HostedCaptureRequestKind::Query);
+    CHECK(QFileInfo::exists(GetRequestDirectory(project.path(), pending)) == false);
+    // The old selection names both identities until the user selects the new game.
+    CHECK(controller.GetSelectionProblem().contains(
+              QStringLiteral("process 4242, generation 1 is now process 4343, generation 2")) == true);
+    CHECK(controller.Capture() == false);
+    CHECK(game.Requests.size() == 1);
+
+    AnswerQuery(game);
+    controller.SelectTarget(GetHostedTarget(controller));
+    REQUIRE(controller.Capture() == true);
+    CHECK(game.Requests.last().Kind == platform::HostedCaptureRequestKind::Capture);
+    // The game quits before it answers.
+    game.End();
+    CHECK(controller.GetState() == GraphicsCaptureControlState::Failed);
+    CHECK(controller.GetStatus().contains(QStringLiteral("stopped before its capture finished")) == true);
+    CHECK(controller.GetTargets().size() == 1);
+    CHECK(ListCaptures(project.path()).isEmpty() == true);
+}
+
+TEST_CASE("a game started without Metal capture enables it for the next Play", "[graphics-capture][editor][hosted]")
+{
+    RenderPreview preview;
+    GraphicsCaptureController controller(&preview);
+    controller.SetHostedCaptureLayerEnabled(false);
+    bool isLayerAnnounced = false;
+    QObject::connect(&controller, &GraphicsCaptureController::HostedCaptureLayerChanged, [&](bool isEnabled) {
+        isLayerAnnounced = isEnabled;
+    });
+    ScriptedCaptureTarget game;
+    game.Connect(5151, 3);
+    controller.SetHostedTarget(&game, {});
+    AnswerQuery(game, platform::HostedCaptureError::RestartRequired);
+    // The repair is safe and loses nothing, so it is applied; the reason names the remaining step.
+    CHECK(GraphicsCaptureController::IsHostedCaptureLayerEnabled() == true);
+    CHECK(isLayerAnnounced == true);
+    const GraphicsCaptureTargetOption hosted = GetHostedTarget(controller);
+    CHECK(hosted.IsAvailable == false);
+    CHECK(hosted.Reason.contains(QStringLiteral("Stop and start Play again")) == true);
+
+    // The Frame capture group's checkbox shows and changes the saved choice.
+    GraphicsCapturePanel panel(&preview);
+    QCheckBox* layer = panel.findChild<QCheckBox*>(QStringLiteral("graphicsCapturePlayLayer"));
+    REQUIRE(layer != nullptr);
+    CHECK(layer->isChecked() == true);
+    layer->setChecked(false);
+    CHECK(GraphicsCaptureController::IsHostedCaptureLayerEnabled() == false);
+}
