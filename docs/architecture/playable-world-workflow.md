@@ -425,6 +425,38 @@ checks initial aim and continued input from straight-up and straight-down spawns
 python3 apps/first_person_player/tests/native_fixture.py /path/to/ludus_first_person_player
 ```
 
+### First-Play fixture World
+
+`tests/fixtures/first_play/first-play.world.json` is a small redistributable
+default World for first Play:
+
+- A floor and two walls with a 2 m opening.
+- A red **Gate** with Static Collider that stands in front of the opening.
+- A **Sun** directional light.
+- Two First Person Players. **Entrance** stands clear. **Doorway** looks like a
+  reasonable choice but starts inside the left wall, so the spawn check offers
+  its repair.
+
+Copy it into a project and open it in World to try Play, the spawn check or a
+recovery walkthrough.
+
+The macOS editor case `[first-play-fixture]` qualifies a World edit with it. It
+prepares the saved World as Play does and runs the player with its fixed
+verification inputs: walk forward, jump, then strafe right. In the first
+revision the walk stops at the gate, and the strafe ends facing a grey wall. The
+case then moves the gate behind the opening with the inspector's Transform
+fields and **Apply**, saves, and plays again. The walk now passes the old place
+and the wall line and stops at the moved gate. The strafe ends facing the gate,
+so the player draws it at its new place. The test log records each revision's
+World SHA-256, where the walk stopped, where the strafe ended and the sampled
+centre pixels. The case is hidden because it needs a desktop session; the macOS
+batch **Verify Play in the World viewport** check runs it with the other
+`[.play-native]` cases:
+
+```sh
+out/build/macos-clang-development/apps/editor/ludus_editor_tests '[first-play-fixture]'
+```
+
 ## Delivery and acceptance
 
 | Slice | Independent result and evidence |

@@ -1525,6 +1525,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/content_import_gate_tests.cpp
         tests/content_browser_tests.cpp
         tests/project_setup_dialog_tests.cpp
+        tests/first_play_fixture_tests.cpp
         tests/play_setup_tests.cpp
         tests/play_spawn_footing_tests.cpp
         tests/browser_folder_tests.cpp
