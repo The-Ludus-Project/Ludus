@@ -812,6 +812,15 @@ independent of rounding, after which this tolerance should tighten.
 | Node 22.16 | `-O2`, `-sASSERTIONS=1`, as in CI | 453,857 B `.wasm`, 84,148 B `.js` | 244 us |
 | Native, macOS arm64 | Debug SDK | | 302 us |
 
+The runnable example of the [usage guide](../wiki/guides/rigid-bodies.md#check-a-prediction-with-the-runnable-example)
+runs in the same consumers. It checks two falling spheres against expected
+samples that `scripts/python/generate_rigid_example.py` computes in closed form
+from the frozen fixture `tests/sdk_consumer/rigid_example.json`, and the
+`ludus_rigid_example_expected_samples` test keeps that table current. Its
+native, Node and Chrome samples are byte-identical. Two controls show what a
+mismatch looks like: a mismatched fixture version, and spheres released one
+tick late.
+
 The sizes cover the rigid corpus, the analytic fixtures and the replay scene
 together. Chrome and Node produce the same state hash. The batch's browser job
 builds the Wasm consumer from the installed web SDK and runs it in Node.

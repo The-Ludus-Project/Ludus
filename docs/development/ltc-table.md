@@ -193,9 +193,9 @@ also need angular comparisons against a higher-order Smith reference, using
 the corrected Fresnel multiplier with `Favg²` in the numerator from the
 [revised appendix](https://blog.selfshadow.com/publications/s2017-shading-course/imageworks/s2017_pbs_imageworks_slides_v2.pdf#page=138).
 A paired CPU/GPU profile needs matched sampling and PDFs for MIS. The
-[raster evaluation](https://github.com/The-Ludus-Project/Ludus/issues/1365)
-also needs separate punctual, polygonal and environment comparisons, since
-each integrates the added lobe under different illumination.
+[raster trial](../architecture/renderer-systems.md#raster-ggx-compensation-trial)
+compares punctual, polygonal and environment lighting separately and records
+where reusing the cosine integral for the added lobe exceeds the error budget.
 
 ## Regenerate the table
 

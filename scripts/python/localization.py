@@ -63,8 +63,12 @@ def _pairs(pairs: list[tuple[str, object]]) -> dict:
 def read_json(path: Path) -> dict:
     with path.open("rb") as stream:
         data = stream.read(MAX_JSON_BYTES + 1)
+    return decode_json(data, str(path))
+
+
+def decode_json(data: bytes, where: str) -> dict:
     if len(data) > MAX_JSON_BYTES:
-        fail(f"{path}: JSON exceeds {MAX_JSON_BYTES} bytes")
+        fail(f"{where}: JSON exceeds {MAX_JSON_BYTES} bytes")
     # Bound nesting BEFORE json.loads, accounting for brackets inside strings.
     depth, quoted, escaped = 0, False, False
     for byte in data:
@@ -80,16 +84,16 @@ def read_json(path: Path) -> dict:
         elif byte in (91, 123):
             depth += 1
             if depth > 32:
-                fail(f"{path}: JSON nesting exceeds 32")
+                fail(f"{where}: JSON nesting exceeds 32")
         elif byte in (93, 125):
             depth -= 1
     try:
         value = json.loads(data.decode("utf-8"), object_pairs_hook=_pairs,
                            parse_constant=lambda value: fail(f"invalid JSON constant: {value}"))
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
-        raise CookError(f"{path}: {error}") from error
+        raise CookError(f"{where}: {error}") from error
     if type(value) is not dict:
-        fail(f"{path}: expected a JSON object")
+        fail(f"{where}: expected a JSON object")
     return value
 
 
@@ -323,7 +327,15 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--namespace")
         else:
             command.add_argument("--locale", required=True)
+    import localization_xliff
+    localization_xliff.add_commands(commands)
     args = parser.parse_args(argv)
+    if args.command in ("xliff-export", "xliff-import", "review-target", "review-list"):
+        try:
+            return localization_xliff.run(args)
+        except (CookError, OSError) as error:
+            print(f"localization: {error}", file=sys.stderr)
+            return 1
     if args.command in ("cook-release", "inspect"):
         # The mf1 release path lives in its own module; it imports this one.
         import localization_release
@@ -364,4 +376,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("localization", sys.modules[__name__])
     raise SystemExit(main())

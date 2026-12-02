@@ -1,4 +1,6 @@
 #include "internal/main_window.h"
+
+#include <ludus/foundation/base/config.h>
 #if defined(LUDUS_EDITOR_CRASH_CAPTURE)
 #    include "internal/crash_reporting.h"
 #endif
@@ -17,6 +19,9 @@
 #include "internal/editor_files.h"
 #include "internal/editor_icons.h"
 #include "internal/error_list.h"
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
+#    include "internal/localization_workflow.h"
+#endif
 #include "internal/path_text.h"
 #include "internal/play_progress.h"
 #include "internal/profiling_panel.h"
@@ -860,6 +865,13 @@ void MainWindow::BuildMenus()
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     toolsMenu->addAction(QStringLiteral("Open saved comparison…"), this, [this]() {
         OpenSavedGraphComparison(*this, {});
+    });
+#endif
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
+    toolsMenu->addAction(QStringLiteral("Localization…"), this, [this]() {
+        OpenLocalizationWorkflow(*this,
+                                 QFileInfo(Controller_->State().DescriptorPath).absolutePath(),
+                                 Controller_->Tooling().PythonPath);
     });
 #endif
     toolsMenu->setObjectName(QStringLiteral("toolsMenu"));

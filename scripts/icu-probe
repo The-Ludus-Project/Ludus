@@ -357,8 +357,10 @@ def main() -> None:
         tests = "^(ludus_icu_probe|ludus_localization_format_probe)$"
         if not args.preset.startswith("web-"):
             # The L1 profile checker is a cooking-host tool; browsers never run it.
-            targets += ["ludus_localization_profile", "ludus_foundation_unicode_tests", "ludus_localization_tests"]
-            tests = ("^(ludus_icu_probe|ludus_localization_profile|ludus_localization_format_probe|"
+            targets += ["ludus_localization_profile", "ludus_foundation_unicode_tests", "ludus_localization_tests",
+                        "ludus_localized_dialogue_tests"]
+            tests = ("^(ludus_icu_probe|ludus_localization_profile|ludus_localization_xliff_and_package|"
+                     "ludus_localized_dialogue_tests|ludus_localization_format_probe|"
                      "ludus_foundation_unicode_tests|ludus_localization_tests)$")
         run([host_tool("cmake"), "--build", "--preset", args.preset, "--target", *targets,
              "-j", str(os.cpu_count() or 2)])

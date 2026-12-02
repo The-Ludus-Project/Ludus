@@ -475,3 +475,115 @@ TEST_CASE("Compensated absorbing metals approach the higher-order Smith albedo p
     WARN("Largest absorbing-metal albedo error: compensated " << largestCompensatedError << ", single "
                                                               << largestSingleError);
 }
+
+TEST_CASE("Position-free Smith depth preintegration preserves escape weights", "[renderer][multiple-scattering]")
+{
+    // Two identical downward rates give the Erlang-2 Laplace transform. A following upward rate of the same
+    // value exercises the equal-rate limit of the divided difference without any numerical perturbation.
+    using ludus::renderer_tests::PositionFreeSmithDepth;
+    constexpr usize DOWNWARD_SEGMENTS = 2;
+    constexpr float64 COLLISION_RATE = 2;
+    constexpr float64 TOLERANCE = 1e-12;
+    PositionFreeSmithDepth<DOWNWARD_SEGMENTS> depth(COLLISION_RATE);
+    CHECK(std::fabs(depth.ComputeEscape(COLLISION_RATE) - 0.5) < TOLERANCE);
+    depth.AdvanceDown(COLLISION_RATE);
+    CHECK(std::fabs(depth.ComputeEscape(COLLISION_RATE) - 0.5 * 0.5) < TOLERANCE);
+    depth.AdvanceUp(COLLISION_RATE);
+    CHECK(std::fabs(depth.ComputeEscape(COLLISION_RATE) - 0.5 * 0.5) < TOLERANCE);
+    CHECK(std::fabs(depth.ComputeEscape(0) - (1 - 0.5 * 0.5)) < TOLERANCE);
+}
+
+TEST_CASE("Cross-check the raster trial target with position-free Smith transport", "[.raster-ggx-trial]")
+{
+    struct Estimate final
+    {
+        float64 Mean;
+        float64 StandardError;
+    };
+    constexpr usize BATCH_COUNT = 8;
+    constexpr uint32 PATHS_PER_BATCH = 8192;
+    constexpr float64 STANDARD_ERROR_MULTIPLIER = 4;
+    constexpr float64 TRUNCATION_TOLERANCE = 0.001;
+    constexpr float64 FURNACE_TOLERANCE = 0.01;
+    constexpr float64 LIGHT_INCIDENCE_DEGREES = -45;
+    const math::Vector3 lightWorld = MakeView(LIGHT_INCIDENCE_DEGREES);
+    for (const float32 roughness : {0.25F, 0.8F, 1.0F})
+    {
+        const float32 alpha = roughness * roughness;
+        const MicrofacetRandomWalk lossless(Widen(alpha), {}, {}, true);
+        const MicrofacetRandomWalk gold(Widen(alpha), Widen(GOLD_ETA), Widen(GOLD_K), false);
+        const rr::ReferenceBsdf target = MakeConductor(alpha, GOLD_ETA, GOLD_K, MULTIPLE);
+        for (const float64 viewDegrees : {0.0, 45.0, 75.0})
+        {
+            const math::Vector3 viewWorld = MakeView(viewDegrees);
+            const MicrofacetRandomWalk::PositionFreeDirections furnaceDirections{ .ViewWorld = Widen(viewWorld) };
+            const MicrofacetRandomWalk::PositionFreeDirections compactLightDirections
+            {
+                .ViewWorld = Widen(viewWorld),
+                .LightWorld = Widen(lightWorld),
+            };
+            StaticArray<float64, BATCH_COUNT> furnaces{};
+            StaticArray<float64, BATCH_COUNT> directionalEnergy{};
+            Double3 directionalRgb{};
+            float64 furnaceTail = 0;
+            float64 directionalTail = 0;
+            for (usize batch = 0; batch < BATCH_COUNT; ++batch)
+            {
+                OracleRandom random(1 + batch);
+                for (uint32 index = 0; index < PATHS_PER_BATCH; ++index)
+                {
+                    const MicrofacetRandomWalk::PositionFreeEstimates furnace =
+                        lossless.EvaluatePositionFree(furnaceDirections, random);
+                    const MicrofacetRandomWalk::PositionFreeEstimates direction =
+                        gold.EvaluatePositionFree(compactLightDirections, random);
+                    furnaces[batch] += furnace.Full.X / PATHS_PER_BATCH;
+                    directionalEnergy[batch] +=
+                        (direction.Full.X + direction.Full.Y + direction.Full.Z) / PATHS_PER_BATCH;
+                    directionalRgb = directionalRgb + direction.Full;
+                    furnaceTail += furnace.Full.X - furnace.Early.X;
+                    directionalTail += direction.Full.X + direction.Full.Y + direction.Full.Z - direction.Early.X -
+                                       direction.Early.Y - direction.Early.Z;
+                }
+            }
+            const auto summarize = [](const StaticArray<float64, BATCH_COUNT>& values) {
+                float64 mean = 0;
+                for (const float64 value : values)
+                {
+                    mean += value / BATCH_COUNT;
+                }
+                float64 squaredDeviations = 0;
+                for (const float64 value : values)
+                {
+                    squaredDeviations += (value - mean) * (value - mean);
+                }
+                return Estimate{mean, std::sqrt(squaredDeviations / (BATCH_COUNT * (BATCH_COUNT - 1)))};
+            };
+            const Estimate furnace = summarize(furnaces);
+            const Estimate direction = summarize(directionalEnergy);
+            rr::ReferenceBsdfEvaluation pairedTarget;
+            REQUIRE(rr::EvaluateReferenceBsdf(target, NORMAL_WORLD, viewWorld, lightWorld, pairedTarget) ==
+                    rhi::RasterStatus::Ready);
+            const float64 targetEnergy =
+                Widen(pairedTarget.Value.X + pairedTarget.Value.Y + pairedTarget.Value.Z) * Widen(lightWorld.Z);
+            const float64 inversePathCount = 1.0 / (BATCH_COUNT * PATHS_PER_BATCH);
+            const Double3 rgb = directionalRgb * inversePathCount;
+            CAPTURE(roughness,
+                    viewDegrees,
+                    furnace.Mean,
+                    furnace.StandardError,
+                    direction.Mean,
+                    direction.StandardError,
+                    targetEnergy);
+            CHECK(std::fabs(furnace.Mean - 1) < FURNACE_TOLERANCE + STANDARD_ERROR_MULTIPLIER * furnace.StandardError);
+            CHECK(furnaceTail * inversePathCount < TRUNCATION_TOLERANCE);
+            CHECK(directionalTail * inversePathCount < TRUNCATION_TOLERANCE);
+            WARN("roughness " << roughness << ", view " << viewDegrees << " deg, furnace " << furnace.Mean << " +/- "
+                              << furnace.StandardError << " SE, position-free direct RGB " << rgb.X << ", " << rgb.Y
+                              << ", " << rgb.Z << " (summed SE " << direction.StandardError << "), paired-profile RGB "
+                              << pairedTarget.Value.X * lightWorld.Z << ", " << pairedTarget.Value.Y * lightWorld.Z
+                              << ", " << pairedTarget.Value.Z * lightWorld.Z << ", relative summed error "
+                              << (targetEnergy - direction.Mean) / direction.Mean << ", furnace/direct tails "
+                              << furnaceTail * inversePathCount << " / " << directionalTail * inversePathCount);
+        }
+    }
+}
