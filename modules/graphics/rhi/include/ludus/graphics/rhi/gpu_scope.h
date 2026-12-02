@@ -50,8 +50,12 @@ enum class GpuPassKind : foundation::uint8
 struct GpuPassTiming final
 {
     /// Copied identity and name of the outermost scope open when the operation was encoded.
-    /// Nested scopes label native captures only, so frame-level breakdowns stay stable.
+    /// Frame-level breakdowns group by it, so they stay stable when a producer nests scopes.
     GpuScopeDescription Scope{};
+    /// Copied identity and name of the innermost scope open when the operation was encoded: equal to Scope unless a
+    /// nested scope was open, such as a renderer sub-pass that one graph pass records. A breakdown that attributes
+    /// the outermost scope's time to its sub-passes reads it; native captures label the same nesting.
+    GpuScopeDescription InnerScope{};
     /// Native operation class.
     GpuPassKind Kind = GpuPassKind::Raster;
     /// Zero-based physical operation within the outermost scope; distinguishes multi-encoder scopes.

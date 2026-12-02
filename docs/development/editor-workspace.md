@@ -3471,7 +3471,11 @@ monospace font:
   pass. The slowest bar is drawn in the warning colour only when that pass takes
   more than half of the passes' time (`ViewportPassBars::IsSlowestWarning`);
   otherwise every bar uses the accent. Any further scopes collapse into one
-  `+N more` row. The same rows appear in the graph viewer's overlay.
+  `+N more` row. The same rows appear in the graph viewer's overlay. A
+  render-graph pass that records renderer sub-passes is listed by sub-pass, so
+  the clustered deferred draw of the default graph shows `Deferred/Material`,
+  `Deferred/SkyVisibility`, `Deferred/Lighting` and `Deferred/Overlays` rather
+  than one `Main/raster/draw` row that hides which of them is slow.
 
 Shader and render messages appear bottom-centre, above the legend, so they never
 cover the statistics. An error message carries a danger-coloured edge on its left.
@@ -3482,8 +3486,9 @@ a profiling recording runs), so the overlay costs nothing when it is hidden: no
 timestamp is written and nothing is polled. Where the backend has no per-pass
 queries (Direct3D 12, WebGPU, WebGL and the browser canvas) the line reads
 `Passes: n/a` while frame GPU time, if the backend provides it, keeps working.
-Passes are summed per scope, so a scope that issues several encoders shows one
-row, and a scope that stops rendering leaves the list after 30 batches.
+Passes are summed per scope (per sub-pass within a graph pass), so a scope that
+issues several encoders shows one row, and a scope that stops rendering leaves the
+list after 30 batches.
 
 CPU and GPU times are the mean over the last 30 accepted samples
 (`VIEWPORT_STATISTICS_AVERAGE_FRAMES`); the full statistics text also carries the

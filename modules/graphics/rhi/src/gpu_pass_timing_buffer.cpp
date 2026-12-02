@@ -73,7 +73,13 @@ foundation::usize GpuPassTimingBuffer::AddPass(GpuPassKind kind) noexcept
         return MAX_GPU_TIMED_PASSES;
     }
     const foundation::usize index = mReport.Count++;
-    mReport.Passes[index] = { .Scope = mScopes[0], .Kind = kind, .ScopePassIndex = mScopePassIndex++ };
+    mReport.Passes[index] =
+    {
+        .Scope = mScopes[0],
+        .InnerScope = mScopes[mDepth - 1],
+        .Kind = kind,
+        .ScopePassIndex = mScopePassIndex++,
+    };
     return index;
 }
 } // namespace ludus::graphics::rhi::internal

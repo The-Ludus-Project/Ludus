@@ -116,6 +116,10 @@ static const LightingLayoutValue SKY_VISIBILITY_DIRECTION_COUNT = 64;
 static const LightingLayoutValue SKY_VISIBILITY_SLOT_TEXELS = 128;
 /// Half width in world metres of the local sky maps. The receiver uses coarse coverage outside this neighbourhood.
 static const LightingLayoutValue SKY_VISIBILITY_LOCAL_RADIUS_METRES = 8;
+/// Pixels along each axis of an Atmosphere-lit view that share one sky visibility evaluation. A separate pass
+/// evaluates the sky directions once for every such block into a reduced-resolution target, and the resolve
+/// interpolates it between samples on the same surface (render-graph-authoring.md, "Sky visibility").
+static const LightingLayoutValue SKY_VISIBILITY_RESOLUTION_DIVISOR = 4;
 /// Sky visibility slots along each side of their reserved atlas square.
 static const LightingLayoutValue SKY_VISIBILITY_SLOTS_PER_SIDE = 8;
 /// Light index a sky visibility region stores in place of a light's: above every admitted light index, so a light's
