@@ -64,8 +64,8 @@ private:
     QString mDefinitionsPath;
     QByteArray mContractHash;
     QByteArray mOutput;
-    foundation::uint64 mGeneration = 0;
 #if !defined(Q_OS_WASM)
+    foundation::uint64 mGeneration = 0;
     enum class Preparation : foundation::uint8
     {
         Idle,
