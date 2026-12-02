@@ -13,16 +13,40 @@ namespace
 {
 using namespace graphics::rhi::mobile;
 
+enum class FixtureFrame
+{
+    None,
+    Clear,
+    Triangle
+};
+
 struct Lease
 {
     uint64 Generation = 0;
     usize Slot = SurfaceRetirement::NO_SLOT;
     unsigned Releases = 0;
+    FixtureFrame LastFrame = FixtureFrame::None;
 };
 
-// Synthetic counterpart of the Galaxy M1 TERM_WINDOW-before-STOP, then
-// INIT_WINDOW-before-focus sequence. M2 physical events must be verified on
-// their own before they can serve as a captured input trace.
+bool PresentFixture(const Session& session,
+                    const SurfaceRetirement& retirement,
+                    Lease& inoutLease,
+                    FixtureFrame frame) noexcept
+{
+    if (session.CanTick() == false || session.GetSnapshot().Generation != inoutLease.Generation ||
+        retirement.GetActive() != inoutLease.Slot)
+    {
+        return false;
+    }
+    inoutLease.LastFrame = frame;
+    return true;
+}
+
+// Galaxy Z Flip5, Android 17, b0ac2d952afa, FIFO after foreground rotation.
+// The trace ends window 1/swapchain 5 in PAUSE, LOST_FOCUS, TERM_WINDOW,
+// gpu-complete, STOP order. START, RESUME, INIT_WINDOW and GAINED_FOCUS
+// lead to clear and triangle on window 2/swapchain 6 in the same host.
+// Move only the old completion past the replacement's first presentations.
 bool RunReplacement(bool shouldDelayCompletion) noexcept
 {
     Session session;
@@ -32,21 +56,23 @@ bool RunReplacement(bool shouldDelayCompletion) noexcept
     previous.Generation = session.AttachSurface();
     previous.Slot = retirement.Attach(previous.Generation);
     session.SetState(State::Active);
-    if (session.CanTick() == false || retirement.GetActive() != previous.Slot)
+    if (PresentFixture(session, retirement, previous, FixtureFrame::Clear) == false ||
+        PresentFixture(session, retirement, previous, FixtureFrame::Triangle) == false)
     {
         std::fputs("first presentation was not drawable\n", stderr);
         return false;
     }
 
-    session.SetState(State::Inactive);
+    session.SetState(State::Inactive); // PAUSE
+    session.SetState(State::Inactive); // LOST_FOCUS
     if (session.RetireSurface(previous.Generation) == false ||
-        retirement.Detach(previous.Generation) != previous.Slot || session.CanTick() == true ||
+        retirement.Detach(previous.Generation) != previous.Slot ||
+        PresentFixture(session, retirement, previous, FixtureFrame::Clear) == true ||
         retirement.GetActive() != SurfaceRetirement::NO_SLOT)
     {
         std::fputs("TERM_WINDOW left the old window drawable\n", stderr);
         return false;
     }
-    session.SetState(State::Background);
 
     const auto completePrevious = [&]() noexcept {
         if (retirement.Complete(previous.Slot, previous.Generation) == false)
@@ -62,13 +88,16 @@ bool RunReplacement(bool shouldDelayCompletion) noexcept
         return false;
     }
 
-    session.SetState(State::Inactive);
+    session.SetState(State::Background); // STOP
+    session.SetState(State::Inactive);   // START
+    session.SetState(State::Inactive);   // RESUME without focus
     Lease replacement;
-    replacement.Generation = session.AttachSurface();
+    replacement.Generation = session.AttachSurface(); // INIT_WINDOW
+    session.SetState(State::Active);                  // GAINED_FOCUS
     replacement.Slot = retirement.Attach(replacement.Generation);
-    session.SetState(State::Active);
-    if (session.CanTick() == false || previous.Generation >= replacement.Generation ||
-        replacement.Slot == SurfaceRetirement::NO_SLOT || retirement.GetActive() != replacement.Slot)
+    if (previous.Generation >= replacement.Generation || replacement.Slot == SurfaceRetirement::NO_SLOT ||
+        PresentFixture(session, retirement, replacement, FixtureFrame::Clear) == false ||
+        PresentFixture(session, retirement, replacement, FixtureFrame::Triangle) == false)
     {
         std::fputs("replacement did not become drawable\n", stderr);
         return false;
@@ -81,7 +110,8 @@ bool RunReplacement(bool shouldDelayCompletion) noexcept
     }
     if (previous.Releases != 1 || retirement.Complete(previous.Slot, previous.Generation) == true ||
         session.RetireSurface(previous.Generation) == true || session.CanTick() == false ||
-        retirement.GetActive() != replacement.Slot)
+        retirement.GetActive() != replacement.Slot || replacement.LastFrame != FixtureFrame::Triangle ||
+        previous.LastFrame != FixtureFrame::Triangle)
     {
         std::fputs("stale completion changed the active window\n", stderr);
         return false;

@@ -380,7 +380,7 @@ The Apple application writes `LudusM2` records to the same bounded diagnostic
 file as the host events. Android writes them to logcat under the `LudusM2` tag.
 Keep both the M1 host and M2 graphics records in event order. The graphics
 records carry the process ID, host instance, source revision, and window and
-swapchain generations. Their four numeric fields have these meanings:
+swapchain generations. The table describes their four numeric fields.
 
 | Event | First | Second | Third | Fourth |
 | --- | --- | --- | --- | --- |
