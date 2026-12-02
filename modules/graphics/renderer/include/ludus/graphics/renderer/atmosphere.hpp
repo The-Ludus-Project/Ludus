@@ -160,7 +160,8 @@ struct CloudLayerValidation final
 /// composes it with the clear sky along each view ray. The layer also attenuates the linked Sun's direct light on
 /// lit surfaces by its transmittance along each receiver's ray toward the Sun (AtmosphereDescription::SunSourceId),
 /// and replaces the sky it hides in the environment that lights surfaces (diffuse sky light and reflections) with its
-/// two-stream base or top radiance, at the layer's mean cover. Other lights are unchanged. See
+/// two-stream base or top radiance, at the layer's mean cover. An enabled weather layer also shades the air's haze in
+/// front of surfaces and in the sky by that mean cover. Other lights are unchanged. See
 /// docs/architecture/world-environment.md for the transport contract and its current limits.
 struct CloudLayerDescription final
 {

@@ -518,6 +518,42 @@ bool TryPackAuroraLayer(const AtmosphereDescription& atmosphere,
     return true;
 }
 
+/// The inputs of the sky-view table's cloud shade (renderer_cloud_layer.slang, PrepareAtmosphereCloudShade): whether
+/// the layer is drawn, its extinction, base and top, then its phase asymmetry, coverage threshold and the Sun's cosine
+/// to the layer's up. Wind displacement does not change the shade, so a moving map keeps its table. Only a weather
+/// layer shades the air; without one the key is zero, so every clear view shares its tables.
+struct SkyCloudShadeKey final
+{
+    math::Vector4 Layer{};
+    math::Vector4 Sun{};
+
+    [[nodiscard]] bool operator==(const SkyCloudShadeKey& other) const noexcept
+    {
+        return Layer == other.Layer && Sun == other.Sun;
+    }
+};
+
+namespace
+{
+SkyCloudShadeKey GetSkyCloudShadeKey(const AtmosphereViewUniform& uniform) noexcept
+{
+    const CloudLayerUniform& cloud = uniform.CloudLayer;
+    if (cloud.AxisXWorld.W <= 0 || cloud.Phase.W <= 0)
+    {
+        return {};
+    }
+    const math::Vector3 upWorld{cloud.UpWorld.X, cloud.UpWorld.Y, cloud.UpWorld.Z};
+    const math::Vector3 sunWorld{uniform.DirectionToSunWorld.X,
+                                 uniform.DirectionToSunWorld.Y,
+                                 uniform.DirectionToSunWorld.Z};
+    return
+    {
+        .Layer = {cloud.AxisXWorld.W, cloud.Medium.Z, cloud.UpWorld.W, cloud.AxisZWorld.W},
+        .Sun = {cloud.Phase.X, cloud.Weather.X, 0, math::Dot(upWorld, sunWorld)},
+    };
+}
+} // namespace
+
 struct AtmosphereSkyTable final
 {
     rhi::TextureHandle Texture{};
@@ -525,6 +561,8 @@ struct AtmosphereSkyTable final
     AtmosphereSkyTable* NextOrNull = nullptr;
     float32 Altitude = 0;
     float32 SolarZenithCosine = 0;
+    /// The cloud layer's shade on the table's air (GetSkyCloudShadeKey): zero without a weather layer.
+    SkyCloudShadeKey CloudShade{};
     usize References = 1;
     bool HasView = false;
     bool HasMultiple = false;
@@ -748,12 +786,13 @@ Status RenderGraphAtmosphereProgram::draw(Stage stage,
 Status RenderGraphAtmosphereProgram::acquireSky(const AtmosphereViewUniform& uniform,
                                                 AtmosphereSkyTable*& outTableOrNull) noexcept
 {
+    const SkyCloudShadeKey cloudShade = GetSkyCloudShadeKey(uniform);
     for (AtmosphereSkyTable* tableOrNull = mSkyTablesOrNull; tableOrNull != nullptr;
          tableOrNull = tableOrNull->NextOrNull)
     {
         if (tableOrNull->Altitude == uniform.RadialUpWorld.W &&
             tableOrNull->SolarZenithCosine == uniform.DirectionToSunWorld.W &&
-            tableOrNull->HasMultiple == (uniform.Lighting.X > 0))
+            tableOrNull->HasMultiple == (uniform.Lighting.X > 0) && tableOrNull->CloudShade == cloudShade)
         {
             ++tableOrNull->References;
             outTableOrNull = tableOrNull;
@@ -776,6 +815,7 @@ Status RenderGraphAtmosphereProgram::acquireSky(const AtmosphereViewUniform& uni
     }
     tableOrNull->Altitude = uniform.RadialUpWorld.W;
     tableOrNull->SolarZenithCosine = uniform.DirectionToSunWorld.W;
+    tableOrNull->CloudShade = cloudShade;
     tableOrNull->HasMultiple = uniform.Lighting.X > 0;
     tableOrNull->NextOrNull = mSkyTablesOrNull;
     mSkyTablesOrNull = tableOrNull;
