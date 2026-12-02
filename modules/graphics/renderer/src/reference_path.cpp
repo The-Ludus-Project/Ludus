@@ -644,7 +644,7 @@ math::Vector3d WidenReferenceVector(math::Vector3 value) noexcept
 // its waist at the receiver. It tends to the plane wave for obstacles near the receiver; the UTD operator takes the
 // plane wave itself. This construction is original (render-graph-authoring.md, "Distant and environment emission").
 // The distant connections that draw a coherence tilt, by their slot in each depth's coherence dimensions.
-enum class ReferenceCoherenceSlot : uint32
+enum class ReferenceCoherenceSlot : uint8
 {
     NextEvent = LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT,
     LightVertex = LUDUS_REFERENCE_COHERENCE_LIGHT_VERTEX_SLOT,

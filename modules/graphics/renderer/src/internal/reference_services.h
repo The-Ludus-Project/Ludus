@@ -404,8 +404,11 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
         d.TargetSamples >= (uint32{1} << 24) || d.MaxDepth == 0 || d.MaxDepth > LUDUS_REFERENCE_MAX_DEPTH ||
         d.RouletteDepth == 0 || d.RouletteDepth > 64 || math::IsFinite(d.SecondaryDistance) == false ||
         d.SecondaryDistance <= 0 || d.SecondaryDistance > 2000000 ||
-        internal::ReferenceColor(d.Environment, 10000) == false || d.TextureMip >= 16 ||
-        math::IsFinite(d.EnvironmentCoherenceWidthMeters) == false || d.EnvironmentCoherenceWidthMeters < 0 ||
+        internal::ReferenceColor(d.Environment, 10000) == false || d.TextureMip >= 16)
+    {
+        return Status::InvalidDescription;
+    }
+    if (math::IsFinite(d.EnvironmentCoherenceWidthMeters) == false || d.EnvironmentCoherenceWidthMeters < 0 ||
         d.EnvironmentCoherenceWidthMeters > MAX_DISTANT_COHERENCE_WIDTH_METERS)
     {
         return Status::InvalidDescription;
