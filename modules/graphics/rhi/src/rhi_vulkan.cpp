@@ -2148,8 +2148,11 @@ FrameStatus End() noexcept
     {
         // Announced with Present once this fence signals (CPU fence).
         GetActiveSurface().HostedProducer.Submit(frame.Fence);
-        internal::RecordHostedSubmission(GetActiveSurface().HostedProducer.GetRing().GetLastSubmittedGeneration(),
-                                         GetActiveSurface().HostedProducer.GetRing().GetLastSubmittedSequence());
+        internal::RecordHostedSubmission(
+        {
+            .Generation = GetActiveSurface().HostedProducer.GetRing().GetLastSubmittedGeneration(),
+            .Sequence = GetActiveSurface().HostedProducer.GetRing().GetLastSubmittedSequence(),
+        });
         GetActiveSurface().HostedFramebuffer = VK_NULL_HANDLE;
         static_cast<void>(GetActiveSurface().HostedProducer.Poll());
         ++GetActiveSurface().PresentedFrames;

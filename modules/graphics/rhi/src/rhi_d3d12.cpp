@@ -1652,8 +1652,11 @@ FrameStatus End() noexcept
     if (GetActiveSurface().Hosted.IsConnected() == true)
     {
         GetActiveSurface().Hosted.Submit(value);
-        internal::RecordHostedSubmission(GetActiveSurface().Hosted.GetRing().GetLastSubmittedGeneration(),
-                                         GetActiveSurface().Hosted.GetRing().GetLastSubmittedSequence());
+        internal::RecordHostedSubmission(
+        {
+            .Generation = GetActiveSurface().Hosted.GetRing().GetLastSubmittedGeneration(),
+            .Sequence = GetActiveSurface().Hosted.GetRing().GetLastSubmittedSequence(),
+        });
         isPresented = GetActiveSurface().Target.ShouldPresentToSurface == true;
     }
     TrackSurfaceFrame(GetActiveSurface(), value);

@@ -679,10 +679,10 @@ void FinishGraphicsCaptureBegin(bool isFrameOpen) noexcept
         ++GetCapture().Record.Report.SkippedFrames;
     }
 }
-void RecordHostedSubmission(uint32 generation, uint64 sequence) noexcept
+void RecordHostedSubmission(const HostedFrameIdentity& frame) noexcept
 {
-    GetCapture().HostedGeneration = generation;
-    GetCapture().HostedSequence = sequence;
+    GetCapture().HostedGeneration = frame.Generation;
+    GetCapture().HostedSequence = frame.Sequence;
 }
 void EndGraphicsCaptureFrame(bool isSubmitted) noexcept
 {

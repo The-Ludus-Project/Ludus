@@ -1019,8 +1019,11 @@ FrameStatus End() noexcept
         {
             // Announced with Present once the command buffer completes (CPU fence).
             surface.Hosted.Submit(GetMetal().Command);
-            internal::RecordHostedSubmission(surface.Hosted.GetRing().GetLastSubmittedGeneration(),
-                                             surface.Hosted.GetRing().GetLastSubmittedSequence());
+            internal::RecordHostedSubmission(
+            {
+                .Generation = surface.Hosted.GetRing().GetLastSubmittedGeneration(),
+                .Sequence = surface.Hosted.GetRing().GetLastSubmittedSequence(),
+            });
             static_cast<void>(surface.Hosted.Poll());
             isPresented = true;
         }

@@ -787,7 +787,7 @@ public:
         mIsCapturerAttached = false;
     }
 
-    std::string_view GetCaptureRoot() const noexcept override
+    [[nodiscard]] std::string_view GetCaptureRoot() const noexcept override
     {
         return mCaptureRoot.GetView();
     }
