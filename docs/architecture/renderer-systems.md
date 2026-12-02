@@ -6280,13 +6280,90 @@ glow red-orange, and the image gains about 4 %. At 64 samples the skin images ar
 dominated by variance: half of the events scatter below the surface, and the
 tangent probes of a nearly flat neighbourhood rarely hit it.
 
-**Backlit-ear decision.** Light does reach a backlit ear through the profile, but
-it arrives on top of a full front reflection: the thin-slab cases transmit
-`1 − CDF(t)/CDF(20d)` of the diffuse (0.94 at 5 mm) and the backlit bust gains
-energy. Thin features therefore need a dedicated transmission model that
-conserves energy, which is follow-up work. The comparator studies of
-[#1373](https://github.com/The-Ludus-Project/Ludus/issues/1373) are separate
-follow-ups.
+#### Plane-parallel slab comparison
+
+A controlled slab test isolates the thickness effect seen in the backlit ear.
+Both slabs use base colour (0.8, 0.6, 0.4), roughness 0.5 and scattering
+distances (40, 20, 10) mm. The 5 mm and 50 mm boxes differ only in thickness.
+The camera views the central face at normal incidence. Each capture uses one
+directional light normal to the faces, with RGB irradiance (3, 3, 3), a
+black environment and a maximum path depth of one. Front lighting measures
+reflection and rear lighting measures transmission at the same camera. Each
+box extends 3 m either side of its centre, beyond the 0.8 m maximum profile
+radius from any camera sample. The black opaque metallic/roughness control isolates the front
+dielectric lobe, which is subtracted from the front-lit result. The
+zero-distance skin control uses the original base colour and returns the
+expected front diffuse. Both controls give exactly zero in the rear-lit view.
+
+The independent comparator uses a laterally infinite homogeneous slab with
+index-matched, non-reflecting interfaces and vacuum outside except for the
+incident beam. Extinction is 200 m⁻¹ in each channel, giving optical depths
+of 1 and 10. Scattering is isotropic, with single-scattering albedos (0.8,
+0.6, 0.4) and absorption coefficients (40, 80, 120) m⁻¹. These are declared
+synthetic coefficients. Ludus authors a surface base colour and diffusion
+distances here, which do not uniquely determine volume coefficients. The
+comparison includes the effect of the chosen optical parameters and boundary
+conditions. The Ludus diffuse retains its normal-incidence dielectric factor
+of 0.96.
+
+The comparator launches 1,048,576 normally incident walks per thickness and
+channel. It samples exponentially distributed free paths, then absorbs or
+scatters at each collision. Each scattering event scores the phase density
+times the uncollided escape probability toward each axial detector. The
+detectors integrate over the laterally uniform slab and report scene-linear
+radiance in the normal direction. Swapping the illuminated face and keeping
+the camera fixed gives the same transmission by slab symmetry. First-scatter
+radiance is checked against the closed forms for reflection and transmission.
+Pure absorption gives zero scattered radiance at both thicknesses. Ballistic
+transmission is a collimated term with irradiance fraction `exp(−τ)`, about
+0.368 and 0.0000454 at these optical depths. The scattered radiance reported
+here excludes that analytic term. The scattering-order formulation and
+random walk follow Pat Hanrahan and Wolfgang Krueger, SIGGRAPH ’93, §§5–6,
+pp. 169–171. [*Reflection from Layered Surfaces due to Subsurface Scattering*](https://www.cs.cornell.edu/courses/cs667/2004sp/readings/hanrahan-krueger.pdf)
+
+On Apple M5 Metal (macOS 26.6), the CPU oracle and GPU-compute captures
+used the same six seeds at 256 samples per pixel over 64×2 orthographic centre
+rays. Each entry is a raw scene-linear radiance mean ± one standard error
+(across seed means for Ludus and individual walks for the comparator).
+The signed model errors Δ are the Ludus means minus the comparator mean.
+
+| Thickness | Lighting and signal | Channel | Plane-parallel | CPU diffusion | GPU diffusion | Δ CPU / Δ GPU |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 5 mm | Front, reflected | R | 0.157392 ± 0.000217 | 0.74179 ± 0.00665 | 0.741777 ± 0.00665 | +0.584399 / +0.584386 |
+| 5 mm | Front, reflected | G | 0.0958913 ± 0.000154 | 0.555167 ± 0.00501 | 0.555147 ± 0.00501 | +0.459275 / +0.459256 |
+| 5 mm | Front, reflected | B | 0.0539235 ± 0.000107 | 0.368634 ± 0.00308 | 0.368608 ± 0.00309 | +0.31471 / +0.314685 |
+| 5 mm | Rear, transmitted | R | 0.141431 ± 0.000204 | 0.693181 ± 0.004 | 0.693181 ± 0.004 | +0.551751 / +0.551751 |
+| 5 mm | Rear, transmitted | G | 0.0848589 ± 0.000141 | 0.491035 ± 0.00331 | 0.491035 ± 0.00331 | +0.406176 / +0.406176 |
+| 5 mm | Rear, transmitted | B | 0.0469029 ± 9.55e-05 | 0.293095 ± 0.00217 | 0.293095 ± 0.00217 | +0.246192 / +0.246192 |
+| 50 mm | Front, reflected | R | 0.243619 ± 0.000261 | 0.74179 ± 0.00665 | 0.741777 ± 0.00665 | +0.498171 / +0.498158 |
+| 50 mm | Front, reflected | G | 0.127485 ± 0.000167 | 0.555167 ± 0.00501 | 0.555147 ± 0.00501 | +0.427682 / +0.427663 |
+| 50 mm | Front, reflected | B | 0.066565 ± 0.000111 | 0.368634 ± 0.00308 | 0.368608 ± 0.00309 | +0.302069 / +0.302043 |
+| 50 mm | Rear, transmitted | R | 0.00175524 ± 2.17e-05 | 0.415244 ± 0.00267 | 0.415244 ± 0.00267 | +0.413489 / +0.413489 |
+| 50 mm | Rear, transmitted | G | 0.000315758 ± 6.19e-06 | 0.190084 ± 0.00127 | 0.190084 ± 0.00127 | +0.189769 / +0.189769 |
+| 50 mm | Rear, transmitted | B | 0.000101954 ± 2.58e-06 | 0.0523708 ± 0.000364 | 0.0523708 ± 0.000364 | +0.0522689 / +0.0522689 |
+
+The CPU and GPU means differ by at most about 2.6e-5 scene-linear radiance units.
+The fixture also checks raw pixel and AOV parity at the tolerances above.
+The comparator reflects more as the slab thickens. Its red transmission
+falls by a factor of 81, versus 1.67 for normalized diffusion.
+The signed errors exceed six combined standard errors in every channel
+and measurement.
+
+Run the fixture with
+`ctest --test-dir <build> -V -R "Reference skin slab reflection and transmission"`.
+Its output includes the means, the two sampling errors and the signed
+model differences.
+
+**Backlit-ear decision.** For the selected slab material, a thin-feature model
+must reduce far-side diffuse transmission as optical thickness grows and
+share its energy budget with front reflection. The current profile keeps the
+full half-space reflection even when it sends substantial diffuse light to
+the opposite face. The 4% backlit bust brightening therefore leaves the ear's
+true transmitted amount unresolved. Use the slab comparison for the controlled
+thickness trend and calibrate the optical coefficients and interfaces before
+using absolute values as skin targets. Validate the hemispherical energy budget
+and recapture the authored ear for the visual decision. That work is tracked in
+[#2552](https://github.com/The-Ludus-Project/Ludus/issues/2552).
 
 ## Implementation phases and acceptance
 
