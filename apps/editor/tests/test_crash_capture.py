@@ -223,6 +223,9 @@ class CrashCaptureTests(unittest.TestCase):
         event, size = unpack(parts[EVENT_PART])
         self.assertEqual(size, len(parts[EVENT_PART]))
         self.assertEqual(event["contexts"]["ludus_assertion"]["kind"], "REQUIRE")
+        # Sentry ignores the `sentry` annotation once this attachment exists; the event must carry its identity.
+        self.assertEqual(event["release"], "ludus-crash-probe@fixture")
+        self.assertEqual(event["tags"]["component"], "editor")
         self.assertEqual(event["tags"]["ludus.assertion"], "available")
         self.assertEqual(event["contexts"]["ludus_diagnostics"]["attempt"], 8)
         crumbs = event["breadcrumbs"]["values"]

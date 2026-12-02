@@ -518,6 +518,7 @@ target_link_libraries(ludus_editor_crash_diagnostics
         Ludus::FoundationStrings
     PRIVATE
         Ludus::FoundationLogging
+        Ludus::FoundationParsingJson
 )
 ludus_apply_project_defaults(ludus_editor_crash_diagnostics)
 
