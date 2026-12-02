@@ -1,0 +1,155 @@
+{
+  "entities": [
+    {
+      "components": {},
+      "id": "ff3ed315-0bae-5c1d-a8d0-aef5ff66c65f",
+      "name": "PBR control",
+      "scene": {
+        "basis": [
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1
+        ],
+        "material": "material/0f8bd8f3-8b07-59d9-b25f-8b46c84c88d4",
+        "mesh": "mesh/8b82328a-8eb9-5b3c-b1dc-f2780850d735",
+        "parent": "",
+        "position": [
+          -0.033,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          40.887814,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "components": {},
+      "id": "a77c08d5-562c-5e21-a363-8c217c0ea7f9",
+      "name": "Eye - index 1.0",
+      "scene": {
+        "basis": [
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1
+        ],
+        "material": "material/0f8bd8f3-8b07-59d9-b25f-8b46c84c88d4",
+        "mesh": "mesh/8b82328a-8eb9-5b3c-b1dc-f2780850d735",
+        "parent": "",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          35.0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "eye": {
+          "cornea_index": 1,
+          "iris_radius": 0.43,
+          "limbus_radius": 0.52,
+          "iris_depth": 0.24,
+          "wetness": 0.65
+        }
+      }
+    },
+    {
+      "components": {},
+      "id": "0d60342e-ac21-5494-8621-d043138b97c7",
+      "name": "Eye - index 1.376",
+      "scene": {
+        "basis": [
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1
+        ],
+        "material": "material/0f8bd8f3-8b07-59d9-b25f-8b46c84c88d4",
+        "mesh": "mesh/8b82328a-8eb9-5b3c-b1dc-f2780850d735",
+        "parent": "",
+        "position": [
+          0.033,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          29.112186,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "eye": {
+          "cornea_index": 1.376,
+          "iris_radius": 0.43,
+          "limbus_radius": 0.52,
+          "iris_depth": 0.24,
+          "wetness": 0.65
+        }
+      }
+    }
+  ],
+  "scene": {
+    "camera": {
+      "eye": [
+        0,
+        0,
+        0.32
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "fov": 0.27
+    },
+    "id": "923f436e-035b-4dc1-88a8-e099797d6298",
+    "imports": [
+      "scene/cbb6d5d5-53a3-4052-9040-95440373c486"
+    ],
+    "name": "Eyeball Comparison",
+    "profile": "resident-reference-v1",
+    "version": 1
+  },
+  "schema": "ludus.world.default.v1",
+  "version": 1
+}

@@ -2,28 +2,37 @@
 // Thanks to Joshua Barczak, "Comments on Future Directions for Compute in Graphics", The Burning Basis Vector
 // (2017), "Visibility Buffers and Shading", https://www.joshbarczak.com/blog/?p=1317, for motivating a matched
 // clustered-forward control before testing an opaque visibility resolve.
+#include "internal/material_inspection.h"
 #include "internal/offscreen_frame_reader.h"
+#include "internal/project_store.h"
 #include "internal/render_graph_defaults.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
 #include "internal/viewport_device_description.h"
+#include "internal/world_workspace.h"
 #include "renderer_composite.h"
 #include "viewport_fixture.h"
 
+#include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/measurement.h>
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTest>
 #include <QThread>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 using namespace ludus::editor;
@@ -147,6 +156,65 @@ MeasureHairOverdraw(const RenderGraphExtraction& extraction, qsizetype hairMater
         {QStringLiteral("samples_per_covered_pixel"), static_cast<float64>(samples) / static_cast<float64>(footprint)}};
 }
 } // namespace
+
+TEST_CASE("The eyeball comparison World loads three matched material variants", "[editor][world][eye]")
+{
+    namespace format = ludus::content::scene_format;
+    const QDir project(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/materials/eyeball-comparison"));
+    ProjectStore projects;
+    REQUIRE(projects.Load(project.filePath(QStringLiteral("ludus.project.json"))).Ok() == true);
+    WorldWorkspace workspace;
+    workspace.SetProject(project.absolutePath(), 1);
+    REQUIRE(workspace.Open(project.filePath(QStringLiteral("authoring/eyeball-comparison.world.json"))) == true);
+    constexpr int32 START_VIEW_TIMEOUT_MILLISECONDS = 20000;
+    QElapsedTimer wait;
+    wait.start();
+    while (workspace.GetRenderPreview().HasStartView() == false && wait.elapsed() < START_VIEW_TIMEOUT_MILLISECONDS)
+    {
+        QTest::qWait(1);
+    }
+    RenderPreview& viewport = workspace.GetRenderPreview();
+    REQUIRE(viewport.GoToStartView() == true);
+    PreviewStartView camera;
+    REQUIRE(viewport.TryDescribeStartView(camera) == true);
+    const RenderScene& scene = viewport.Scene();
+    constexpr qsizetype VARIANT_COUNT = 3;
+    REQUIRE(scene.Objects.size() == VARIANT_COUNT);
+    REQUIRE(scene.Definition != nullptr);
+    CHECK(scene.Definition->Lights.GetSize() == 2);
+    const PreviewObject& control = scene.Objects[0];
+    const PreviewObject& unitIndex = scene.Objects[1];
+    const PreviewObject& defaultIndex = scene.Objects[2];
+    CHECK(control.Transform.Translation.X < unitIndex.Transform.Translation.X);
+    CHECK(unitIndex.Transform.Translation.X < defaultIndex.Transform.Translation.X);
+    const ludus::resources::SceneMaterial* controlMaterialOrNull = GetSceneObjectMaterialOrNull(scene, control.Id);
+    REQUIRE(controlMaterialOrNull != nullptr);
+    REQUIRE(controlMaterialOrNull->Texture != format::NO_TEXTURE);
+    CHECK(controlMaterialOrNull->Scattering.Model == format::MaterialModel::MetallicRoughness);
+    for (const PreviewObject* eye : {&unitIndex, &defaultIndex})
+    {
+        CHECK(eye->Mesh == control.Mesh);
+        const ludus::resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(scene, eye->Id);
+        REQUIRE(materialOrNull != nullptr);
+        CHECK(materialOrNull->Texture == controlMaterialOrNull->Texture);
+        REQUIRE(materialOrNull->Scattering.Model == format::MaterialModel::Eye);
+        format::EyeParameters expected;
+        expected.CorneaIndex = eye == &unitIndex ? 1 : format::DEFAULT_CORNEA_INDEX;
+        CHECK(format::GetEyeParameters(materialOrNull->Scattering) == expected);
+    }
+    constexpr float32 VIEW_ANGLE_DEGREES = 35;
+    const float32 expectedCosine = math::Cos(math::DegreesToRadians(VIEW_ANGLE_DEGREES));
+    const math::Vector3 cameraWorld{static_cast<float32>(camera.EyeWorld.X),
+                                    static_cast<float32>(camera.EyeWorld.Y),
+                                    static_cast<float32>(camera.EyeWorld.Z)};
+    for (const PreviewObject& eye : scene.Objects)
+    {
+        math::Vector3 toCameraWorld;
+        REQUIRE(math::TryNormalize(cameraWorld - eye.Transform.Translation, toCameraWorld) ==
+                math::MathStatus::Success);
+        CHECK(math::Dot(toCameraWorld, eye.Transform.Columns[2]) == Catch::Approx(expectedCosine));
+    }
+}
 
 TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchmark]")
 {

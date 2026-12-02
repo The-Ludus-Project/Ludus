@@ -123,6 +123,28 @@ fixture's MIT `LICENSE.txt` in its input record. The importer regression checks
 the slot names, sizes, projected UVs and the eye map's asymmetric lower-right
 iris fleck. See [Make a slot an eye](../development/editor-workspace.md#make-a-slot-an-eye).
 
+### Eyeball comparison
+
+Open `tests/scenes/materials/eyeball-comparison/ludus.project.json` in the Editor,
+then open `authoring/eyeball-comparison.world.json` in **World → Open World…**.
+The project includes its cooked assets and material assignments. Use the default
+**Raster** graph and choose **View → Go to start view** to restore the
+comparison camera.
+
+The World follows the [ASWF shader-ball approach](https://www.aswf.io/blog/getting-started-with-the-usd-working-group/)
+of testing a material on a controlled shape, with three instances of the same
+24 mm globe under shared lighting. From left to right, the materials are
+metallic/roughness PBR, Eye with cornea index 1.0, and Eye with index 1.376. At
+the 35° starting angle, the first two keep the iris on the authored projection.
+The third shifts it. Orbit to compare the shift at other angles. The two Eye
+variants share the same limbus and wetness settings.
+
+Thanks to Lech Swirski and Neil Dodgson for the iris texture from the MIT-licensed
+model published with their ETRA 2014 paper on rendering synthetic ground truth
+eye images. The comparison uses a cropped and resized version of their light
+iris texture on the Ludus globe. The upstream revision and licence are recorded
+in `art/LICENSE.txt`. [Cambridge eye-rendering project](https://www.cl.cam.ac.uk/research/rainbow/projects/eyerender/)
+
 ### Keeping the files and the GPU fixtures in step
 
 The GPU tests build their geometry in `modules/graphics/renderer/tests`. The
