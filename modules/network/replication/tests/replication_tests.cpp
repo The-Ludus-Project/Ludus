@@ -1,9 +1,12 @@
 #include "internal/replication_wire.hpp"
 #include "internal/session.hpp"
+#include "remote_latency_trace.hpp"
 
 #include <ludus/foundation/containers/span_compatibility.hpp>
+#include <ludus/foundation/hash/hash.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/network/core/link_simulator.h>
+#include <ludus/network/replication/latency.hpp>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -69,6 +72,8 @@ struct SimulatedLinks final
     LinkSimulator& Ingress;
     LinkSimulator& Egress;
 };
+
+using test::SnapshotTrace;
 
 class TraceTransport final : public SessionTransport
 {
@@ -192,6 +197,16 @@ public:
             return TransportResult::Failed;
         }
         outFrame.Lane = view.Header.Lane;
+        if (SnapshotTraceOrNull != nullptr && outFrame.Lane == Channel::Snapshot &&
+            SnapshotTraceOrNull->ArrivalCount < SnapshotTraceOrNull->Arrivals.GetSize())
+        {
+            Update update;
+            if (DecodeUpdate(mRegistry, outFrame.Lane, view.Header.Kind, MakeBorrowedView(view.Payload), update) ==
+                true)
+            {
+                SnapshotTraceOrNull->Arrivals[SnapshotTraceOrNull->ArrivalCount++] = {update.Tick, NowMicroseconds};
+            }
+        }
         return TransportResult::Ok;
     }
 
@@ -206,6 +221,7 @@ public:
         REQUIRE(mLinks.Egress.Send(NowMicroseconds, Held.GetBytes()) == LinkStatus::Ok);
     }
 
+    SnapshotTrace* SnapshotTraceOrNull = nullptr;
     LinkSimulator* SnapshotIngressOrNull = nullptr;
     LinkSimulator* SnapshotEgressOrNull = nullptr;
     uint64 NowMicroseconds = 0;
@@ -258,14 +274,36 @@ void DeliverClient(void* contextOrNull, Channel lane, uint16 kind, BorrowedView<
     connection.Server.ReceiveFeedback(connection.Index, lane, kind, payload);
 }
 
+struct ClientConnection final
+{
+    ReplicationClient& Replica;
+    SnapshotTrace* TraceOrNull = nullptr;
+    uint32 ClockTick = 0;
+};
+
 bool ValidateServer(void* contextOrNull, Channel lane, uint16 kind, BorrowedView<const uint8> payload) noexcept
 {
-    return static_cast<const ReplicationClient*>(contextOrNull)->ValidateUpdate(lane, kind, payload);
+    return static_cast<const ClientConnection*>(contextOrNull)->Replica.ValidateUpdate(lane, kind, payload);
 }
 
 void DeliverServer(void* contextOrNull, Channel lane, uint16 kind, BorrowedView<const uint8> payload) noexcept
 {
-    static_cast<ReplicationClient*>(contextOrNull)->ReceiveUpdate(lane, kind, payload);
+    ClientConnection& connection = *static_cast<ClientConnection*>(contextOrNull);
+    SnapshotTrace* traceOrNull = connection.TraceOrNull;
+    ReplicationSample previous;
+    if (traceOrNull != nullptr)
+    {
+        static_cast<void>(connection.Replica.Read(traceOrNull->Id, previous));
+    }
+    connection.Replica.ReceiveUpdate(lane, kind, payload);
+    if (traceOrNull != nullptr && traceOrNull->ApplicationCount < traceOrNull->Applications.GetSize())
+    {
+        ReplicationSample sample;
+        if (connection.Replica.Read(traceOrNull->Id, sample) == true && sample.Tick > previous.Tick)
+        {
+            traceOrNull->Applications[traceOrNull->ApplicationCount++] = {sample, connection.ClockTick};
+        }
+    }
 }
 
 bool QueueMessage(void* contextOrNull, Channel lane, uint16 kind, BorrowedView<const uint8> payload) noexcept
@@ -291,7 +329,8 @@ struct ClientPeer final
             .ContentFingerprint = 1,
         };
         const uint8 ticket = 1;
-        REQUIRE(Client.StartClient(settings, {}, {&ticket, 1}, {&Replica, nullptr, ValidateServer, DeliverServer}));
+        REQUIRE(
+            Client.StartClient(settings, {}, {&ticket, 1}, {&ClientContext, nullptr, ValidateServer, DeliverServer}));
         REQUIRE(Server.StartServer(settings,
                                    {},
                                    FIRST_EPOCH + index,
@@ -308,6 +347,7 @@ struct ClientPeer final
     {
         Outbound.Current = {};
         Inbound.Current = {};
+        ClientContext.ClockTick = tick;
         Outbound.NowMicroseconds = tick;
         Inbound.NowMicroseconds = tick;
         const Timestamp now{Microseconds(tick).Nanoseconds};
@@ -361,6 +401,7 @@ struct ClientPeer final
     LinkSimulator ToClient;
     LinkSimulator ToServer;
     ReplicationClient Replica;
+    ClientConnection ClientContext{Replica};
     ServerConnection Context;
     TraceTransport Outbound;
     TraceTransport Inbound;
@@ -876,4 +917,164 @@ TEST_CASE("Control byte exhaustion rotates lifecycle work and preserves required
     CHECK(fixture.First.Read(first).State[0] == LAST_TICK);
     CHECK(fixture.First.Read(second).State[0] == LAST_TICK);
     CHECK(fixture.First.Read(third).State[0] == LAST_TICK);
+}
+
+namespace ludus::network::test
+{
+namespace
+{
+uint64 HashTickState(uint32 tick, const ReplicationState& state)
+{
+    constexpr usize HASH_INPUT_BYTES = (1 + MAX_REPLICATION_FIELDS) * sizeof(uint32);
+    StaticArray<uint8, HASH_INPUT_BYTES> bytes{};
+    BitWriter writer{MakeSpan(bytes)};
+    REQUIRE(writer.WriteBits(tick, FULL_WIDTH) == WireStatus::Ok);
+    for (const uint32 field : state)
+    {
+        REQUIRE(writer.WriteBits(field, FULL_WIDTH) == WireStatus::Ok);
+    }
+    return ludus::foundation::TableHash64(MakeSpan(bytes));
+}
+
+} // namespace
+
+RemoteTraces CollectRemoteTraces(const LinkConfig& link)
+{
+    Fixture fixture;
+    LinkSimulator adverse;
+    REQUIRE(adverse.Reset(link) == LinkStatus::Ok);
+    fixture.Second.Outbound.SnapshotEgressOrNull = &adverse;
+    fixture.Second.Inbound.SnapshotIngressOrNull = &adverse;
+
+    const ReplicationId id = fixture.Spawn(OBJECT_TYPE, {ReplicationPolicy::CosmeticAlways}, {}, START_POSITION);
+    RemoteTraces traces{};
+    traces.First.Id = id;
+    traces.Second.Id = id;
+    fixture.First.Inbound.SnapshotTraceOrNull = &traces.First;
+    fixture.Second.Inbound.SnapshotTraceOrNull = &traces.Second;
+    fixture.First.ClientContext.TraceOrNull = &traces.First;
+    fixture.Second.ClientContext.TraceOrNull = &traces.Second;
+
+    // Thanks to Friston, Griffith, Swapp, Lrondi, Jjunju, Ward, Marshall and Steed,
+    // Quality of Service Impact on Edge Physics Simulations for VR (TVCG 27(5),
+    // sections 8–9, https://doi.org/10.1109/TVCG.2021.3067757). Capture application
+    // arrivals and accepted states independently before replaying presentation clocks.
+    StaticArray<uint64, ROUTE_TICKS + 1> authoritativeHashes{};
+    for (uint32 tick = 1; tick <= ROUTE_TICKS; ++tick)
+    {
+        fixture.First.Outbound.shouldHoldSnapshot = tick == LATE_PACKET_SEND_TICK;
+        const uint32 position = static_cast<uint32>(GetRoutePosition(tick));
+        const ReplicationState state = MakeState(position);
+        authoritativeHashes[tick] = HashTickState(tick, state);
+        REQUIRE(fixture.Server.SetObject(id, {}, state));
+        fixture.Step();
+        if (tick == LATE_PACKET_ARRIVAL_TICK)
+        {
+            const ReplicationSample newer = fixture.First.Read(id);
+            fixture.First.DeliverHeldAfterTick();
+            fixture.First.ReplayHeldAtApplicationBoundary();
+            const ReplicationSample after = fixture.First.Read(id);
+            CHECK(after.Tick == newer.Tick);
+            CHECK(after.State == newer.State);
+        }
+    }
+    CHECK(adverse.GetCounters().RejectedFull == 0);
+    traces.DroppedPackets = static_cast<uint32>(adverse.GetCounters().Dropped);
+    CHECK(fixture.First.Read(id).State[0] == GetRoutePosition(ROUTE_TICKS));
+    CHECK(fixture.Second.Read(id).State[0] == GetRoutePosition(ROUTE_TICKS));
+
+    for (const SnapshotTrace* trace : {&traces.First, &traces.Second})
+    {
+        REQUIRE(trace->ArrivalCount < trace->Arrivals.GetSize());
+        REQUIRE(trace->ApplicationCount < trace->Applications.GetSize());
+        uint32 newestArrival = 0;
+        for (usize index = 0; index < trace->ArrivalCount; ++index)
+        {
+            const PacketArrival& arrival = trace->Arrivals[index];
+            CAPTURE(arrival.ServerTick, arrival.ArrivalTick);
+            CHECK(arrival.ArrivalTick >= arrival.ServerTick);
+            if (arrival.ServerTick < newestArrival)
+            {
+                ++traces.StalePackets;
+            }
+            if (arrival.ServerTick > newestArrival)
+            {
+                newestArrival = arrival.ServerTick;
+            }
+        }
+        uint32 lastAccepted = 0;
+        for (usize index = 0; index < trace->ApplicationCount; ++index)
+        {
+            const StateApplication& applied = trace->Applications[index];
+            CAPTURE(applied.Sample.Tick, applied.ApplicationTick);
+            REQUIRE(applied.Sample.Tick > lastAccepted);
+            REQUIRE(applied.Sample.Tick <= ROUTE_TICKS);
+            REQUIRE(HashTickState(applied.Sample.Tick, applied.Sample.State) ==
+                    authoritativeHashes[applied.Sample.Tick]);
+            lastAccepted = applied.Sample.Tick;
+            if (applied.Sample.Tick == applied.Sample.BaselineTick)
+            {
+                continue;
+            }
+            bool hasArrival = false;
+            for (usize arrivalIndex = 0; arrivalIndex < trace->ArrivalCount; ++arrivalIndex)
+            {
+                const PacketArrival& arrival = trace->Arrivals[arrivalIndex];
+                if (arrival.ServerTick == applied.Sample.Tick && arrival.ArrivalTick <= applied.ApplicationTick)
+                {
+                    hasArrival = true;
+                    break;
+                }
+            }
+            CHECK(hasArrival);
+        }
+    }
+    return traces;
+}
+
+} // namespace ludus::network::test
+
+TEST_CASE("Presentation brackets never cross a relevance view or object replacement", "[network][latency]")
+{
+    Fixture fixture;
+    ReplicationHistory history;
+    REQUIRE(fixture.Server.SetPeer(SERVER_PEER, MakeRelevance(ROOM_A)));
+    const ReplicationId original =
+        fixture.Spawn(OBJECT_TYPE, {ReplicationPolicy::CosmeticGroups}, MakeRelevance(ROOM_A), 1);
+    fixture.Step();
+    fixture.Step();
+    const ReplicationSample old = fixture.First.Read(original);
+    REQUIRE(history.Record(old));
+
+    REQUIRE(fixture.Server.SetPeer(SERVER_PEER, MakeRelevance(ROOM_B)));
+    fixture.Step();
+    CHECK_FALSE(fixture.First.Has(original));
+    REQUIRE(fixture.Server.SetPeer(SERVER_PEER, MakeRelevance(ROOM_A)));
+    fixture.Step();
+    REQUIRE(fixture.Server.SetObject(original, MakeRelevance(ROOM_A), MakeState(2)));
+    fixture.Step();
+    const ReplicationSample reentered = fixture.First.Read(original);
+    REQUIRE(reentered.View > old.View);
+    REQUIRE(history.Record(reentered));
+    CHECK_FALSE(history.Record(old));
+    ReplicationPresentation presentation;
+    CHECK(history.ReadPresentation(reentered.Tick - 0.5, presentation) == PresentationStatus::BeforeHistory);
+    CHECK(presentation.Earlier.View == reentered.View);
+    CHECK(presentation.Later.View == reentered.View);
+
+    REQUIRE(fixture.Server.Despawn(original));
+    const ReplicationId replacement =
+        fixture.Spawn(OBJECT_TYPE, {ReplicationPolicy::CosmeticGroups}, MakeRelevance(ROOM_A), 1);
+    fixture.Step();
+    fixture.Step();
+    fixture.Step();
+    const ReplicationSample current = fixture.First.Read(replacement);
+    REQUIRE(history.Record(current));
+    CHECK_FALSE(history.Record(reentered));
+    CHECK(history.ReadPresentation(current.Tick - 0.5, presentation) == PresentationStatus::BeforeHistory);
+    CHECK(presentation.Earlier.Id == replacement);
+    CHECK(presentation.Later.Id == replacement);
+    history.Reset();
+    CHECK(history.ReadPresentation(current.Tick, presentation) == PresentationStatus::Unavailable);
+    CHECK(presentation.Earlier.Id == replacement);
 }

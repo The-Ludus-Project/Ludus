@@ -60,20 +60,20 @@ void ReplicationClient::ReceiveUpdate(Channel lane, uint16 kind, BorrowedView<co
         {
             const uint32 generation = record.Key.Id.Generation;
             if (generation < view.Sample.Id.Generation ||
-                (generation == view.Sample.Id.Generation && record.Key.View < view.View) ||
-                (update.Kind == ReplicationKind::Spawn && record.Key.View <= view.View))
+                (generation == view.Sample.Id.Generation && record.Key.View < view.Sample.View) ||
+                (update.Kind == ReplicationKind::Spawn && record.Key.View <= view.Sample.View))
             {
                 continue;
             }
             view = {};
             view.Sample.Id = record.Key.Id;
             view.Sample.Type = record.Type;
-            view.View = record.Key.View;
+            view.Sample.View = record.Key.View;
             view.isVisible = update.Kind == ReplicationKind::Spawn;
             view.LastRequest = mLastFeedbackTick;
             continue;
         }
-        if (view.isVisible == false || view.View != record.Key.View || view.Sample.Id != record.Key.Id ||
+        if (view.isVisible == false || view.Sample.View != record.Key.View || view.Sample.Id != record.Key.Id ||
             view.Sample.Type != record.Type || update.Tick <= view.Sample.Tick ||
             record.BaselineTick < view.RequiredBaseline)
         {
@@ -126,7 +126,7 @@ ReplicationTraffic ReplicationClient::SendFeedback(uint32 tick, const Replicatio
         {
             if (SendFeedbackMessage(mRegistry,
                                     sender,
-                                    {view.Sample.Id, view.View},
+                                    {view.Sample.Id, view.Sample.View},
                                     view.Sample.BaselineTick,
                                     ReplicationKind::Acknowledge,
                                     traffic) == true)
@@ -148,7 +148,7 @@ ReplicationTraffic ReplicationClient::SendFeedback(uint32 tick, const Replicatio
         {
             if (SendFeedbackMessage(mRegistry,
                                     sender,
-                                    {view.Sample.Id, view.View},
+                                    {view.Sample.Id, view.Sample.View},
                                     view.RequiredBaseline,
                                     ReplicationKind::Request,
                                     traffic) == true)
