@@ -147,6 +147,8 @@ constexpr foundation::float64 FLOOR_SIZE_METRES = 10;
 constexpr foundation::math::Vector3d FIRST_EYE_WORLD{-2, STANDING_EYE_METRES, 0};
 constexpr foundation::math::Vector3d SECOND_EYE_WORLD{2, STANDING_EYE_METRES, 0};
 constexpr foundation::math::Vector3d MOVED_FIRST_EYE_WORLD{0, STANDING_EYE_METRES, -3};
+/// The Aperture Slit stands beside the floor, away from both spawns.
+constexpr foundation::math::Vector3d SLIT_POSITION_WORLD{0, 1, -4};
 /// The exit code the fixture player reports when it fails.
 constexpr int FAILED_PLAYER_EXIT_CODE = 7;
 /// How long a cancelled wait is given to act anyway: three of Play's 100 ms World polls.
@@ -205,6 +207,10 @@ PlayableRoom WritePlayableRoom(const QString& root, const QString& relative)
     PlaceEntity(world, room.FirstSpawn, FIRST_EYE_WORLD, 1);
     REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("First Person Player"), room.SecondSpawn, error) == true);
     PlaceEntity(world, room.SecondSpawn, SECOND_EYE_WORLD, 1);
+    // A component the built-in Raster player leaves out, so Play has something to report.
+    QString slit;
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Aperture Slit"), slit, error) == true);
+    PlaceEntity(world, slit, SLIT_POSITION_WORLD, 1);
     const QString path = QDir(root).filePath(relative);
     REQUIRE(QDir().mkpath(QFileInfo(path).absolutePath()) == true);
     WriteFile(path, world.Encode());
@@ -440,6 +446,135 @@ TEST_CASE("The Play start file rejects what Play cannot start and keeps the prev
         CHECK(error.contains(rejection.Reason) == true);
         CHECK(parsed == sentinel);
     }
+}
+
+TEST_CASE("A Play start that asks for another renderer keeps its World and spawn and offers Use Raster for Play",
+          "[editor][play][play-start]")
+{
+    const QByteArray pathTracer = R"({"version":1,"world":"a.world.json","controller":"firstPerson","spawn":"s",)"
+                                  R"("renderer":"pathTracer"})";
+    const PlayStartSettings sentinel = MakeSettings(QStringLiteral("kept.world.json"), QStringLiteral("kept"));
+    PlayStartSettings parsed = sentinel;
+    QString error;
+    QString requested = QStringLiteral("unchanged");
+    REQUIRE(ParsePlayStartSettings(pathTracer, parsed, error, &requested) == true);
+    CHECK(parsed == MakeSettings(QStringLiteral("a.world.json"), QStringLiteral("s")));
+    CHECK(requested == QStringLiteral("pathTracer"));
+    // A Raster start clears the name; a renderer that is not a usable name is still rejected and changes nothing.
+    QByteArray raster = pathTracer;
+    raster.replace("pathTracer", "raster");
+    REQUIRE(ParsePlayStartSettings(raster, parsed, error, &requested) == true);
+    CHECK(requested.isEmpty() == true);
+    const QByteArray oversized(static_cast<qsizetype>(MAX_PLAY_START_RENDERER_BYTES) + 1, 'r');
+    for (const QByteArray& renderer : {QByteArray("\"\""), QByteArray("3"), QByteArray("\"") + oversized + "\""})
+    {
+        QByteArray bytes = pathTracer;
+        bytes.replace("\"pathTracer\"", renderer);
+        INFO(bytes.left(MAX_SHOWN_BYTES).toStdString());
+        parsed = sentinel;
+        requested = QStringLiteral("unchanged");
+        CHECK(ParsePlayStartSettings(bytes, parsed, error, &requested) == false);
+        CHECK(parsed == sentinel);
+        CHECK(requested == QStringLiteral("unchanged"));
+    }
+
+    // Reading the file reports the requested renderer and keeps the other choices for Set Up Play.
+    QTemporaryDir dir;
+    REQUIRE(dir.isValid() == true);
+    const QStringList keys = WriteWorld(dir.path(), ROOM_WORLD, 2);
+    WriteFile(GetStartPath(dir.path()),
+              EncodePlayStartSettings(MakeSettings(ROOM_WORLD, keys[1]))
+                  .replace(QByteArrayLiteral("\"raster\""), QByteArrayLiteral("\"pathTracer\"")));
+    PlayStartSettings saved;
+    REQUIRE(ReadPlayStartSettings(dir.path(), saved, error, &requested) == PlayStartReadStatus::UnsupportedRenderer);
+    CHECK(saved == MakeSettings(ROOM_WORLD, keys[1]));
+    CHECK(requested == QStringLiteral("pathTracer"));
+    CHECK(error.contains(QStringLiteral("\"pathTracer\"")) == true);
+    CHECK(error.contains(QStringLiteral("Use Raster for Play")) == true);
+
+    PlaySetupDialog dialog(MakeContext(dir.path()), saved, PlaySetupDialog::Purpose::SetUpAndPlay);
+    dialog.RequireRendererRepair(requested, error);
+    QPushButton* useRaster = dialog.findChild<QPushButton*>(QStringLiteral("playSetupUseRaster"));
+    QPushButton* accept = dialog.findChild<QPushButton*>(QStringLiteral("playSetupAccept"));
+    QLabel* renderer = dialog.findChild<QLabel*>(QStringLiteral("playSetupRenderer"));
+    REQUIRE(useRaster != nullptr);
+    REQUIRE(accept != nullptr);
+    REQUIRE(renderer != nullptr);
+    CHECK(dialog.GetSettings().Spawn == keys[1]);
+    CHECK(useRaster->isHidden() == false);
+    CHECK(renderer->text().contains(QStringLiteral("pathTracer")) == true);
+    CHECK(dialog.CanAccept() == false);
+    CHECK(accept->isEnabled() == false);
+    CHECK(dialog.GetProblemText() == error);
+
+    useRaster->click();
+    CHECK(useRaster->isHidden() == true);
+    CHECK(renderer->text() == QStringLiteral("Engine Raster"));
+    CHECK(dialog.CanAccept() == true);
+    CHECK(dialog.GetProblemText().isEmpty() == true);
+    accept->click();
+    CHECK(dialog.GetOutcome() == PlaySetupOutcome::Saved);
+    REQUIRE(ReadPlayStartSettings(dir.path(), saved, error, &requested) == PlayStartReadStatus::Ok);
+    CHECK(saved == MakeSettings(ROOM_WORLD, keys[1]));
+    CHECK(requested.isEmpty() == true);
+}
+
+TEST_CASE("Set Up Play and the Play notice say what Engine Raster leaves out of a World", "[editor][play][play-start]")
+{
+    QTemporaryDir dir;
+    REQUIRE(dir.isValid() == true);
+    const QStringList keys = WriteWorld(dir.path(), ROOM_WORLD, 1);
+    WorldDocument world;
+    QString error;
+    REQUIRE(LoadSavedProjectWorld(dir.path(), ROOM_WORLD, world, error) == true);
+    CHECK(CollectRasterPlayOmissions(world).isEmpty() == true);
+    CHECK(DescribeRasterPlayOmissions(QStringLiteral("room"), {}).isEmpty() == true);
+    PlaySetupDialog plain(MakeContext(dir.path(), ROOM_WORLD), {}, PlaySetupDialog::Purpose::SetUpAndPlay);
+    CHECK(plain.findChild<QLabel*>(QStringLiteral("playSetupRendererNote"))->isHidden() == true);
+
+    // A GI Probe Volume and an Absorbing Medium are outside the player's profile; the World keeps both.
+    const foundation::identity::EntropySource entropy = platform::GetSystemEntropySource();
+    QString volume;
+    QString medium;
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("GI Probe Volume"), volume, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Absorbing Medium"), medium, error) == true);
+    WriteFile(QDir(dir.path()).filePath(ROOM_WORLD), world.Encode());
+    const QList<RasterPlayOmission> omissions = CollectRasterPlayOmissions(world);
+    REQUIRE(omissions.size() == 2);
+    CHECK(omissions[0].Entity == volume);
+    CHECK(omissions[0].ComponentLabel == QStringLiteral("GI Probe Volume"));
+    CHECK(omissions[1].Entity == medium);
+    CHECK(omissions[1].ComponentLabel == QStringLiteral("Absorbing Medium"));
+    const QString note = DescribeRasterPlayOmissions(QStringLiteral("room"), omissions);
+    CHECK(note.startsWith(QStringLiteral("Engine Raster plays room without GI Probe Volume on GI Probe Volume, "
+                                         "Absorbing Medium on Absorbing Medium.")) == true);
+    CHECK(note.contains(QStringLiteral("the World keeps them")) == true);
+    // Past a few names the rest are counted.
+    QList<RasterPlayOmission> many;
+    constexpr int MANY_OMISSIONS = 5;
+    for (int i = 0; i < MANY_OMISSIONS; ++i)
+    {
+        many.append(omissions[0]);
+    }
+    CHECK(DescribeRasterPlayOmissions(QStringLiteral("room"), many).contains(QStringLiteral(" and 2 more.")) == true);
+
+    PlaySetupDialog dialog(MakeContext(dir.path(), ROOM_WORLD), {}, PlaySetupDialog::Purpose::SetUpAndPlay);
+    QLabel* rendererNote = dialog.findChild<QLabel*>(QStringLiteral("playSetupRendererNote"));
+    REQUIRE(rendererNote != nullptr);
+    CHECK(rendererNote->isHidden() == false);
+    CHECK(rendererNote->text() == note);
+    // The note informs; the start can still be saved.
+    CHECK(dialog.GetSettings().Spawn == keys.front());
+    CHECK(dialog.CanAccept() == true);
+
+    PlayProgressNotice notice(nullptr);
+    QLabel* noticeNote = notice.findChild<QLabel*>(QStringLiteral("playProgressNote"));
+    REQUIRE(noticeNote != nullptr);
+    notice.SetNote(note);
+    CHECK(noticeNote->isHidden() == false);
+    CHECK(notice.GetNote() == note);
+    notice.SetNote({});
+    CHECK(noticeNote->isHidden() == true);
 }
 
 TEST_CASE("The Play start file is read and written beside the project file", "[editor][play][play-start]")
@@ -1100,6 +1235,39 @@ TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports
         CHECK(ReadLaunches(tools.path()).size() == 4);
         CHECK(play->isEnabled() == true);
         world->SetPlayMode(PlayMode::SeparateWindow);
+
+        // A Play start that asks for a renderer the player cannot draw opens Set Up Play with its World and spawn
+        // kept and Use Raster for Play beside the Renderer. Choosing it saves Raster and plays; the notice says what
+        // Engine Raster leaves out of the World.
+        WriteFile(GetStartPath(root),
+                  EncodePlayStartSettings(MakeSettings(ROOM_WORLD, room.SecondSpawn))
+                      .replace(QByteArrayLiteral("\"raster\""), QByteArrayLiteral("\"pathTracer\"")));
+        bool isRepairOffered = false;
+        bool isSetupSeen = false;
+        OnNextModal(isSetupSeen, [&isRepairOffered, &room](PlaySetupDialog& inoutDialog) {
+            QPushButton* useRasterOrNull = inoutDialog.findChild<QPushButton*>(QStringLiteral("playSetupUseRaster"));
+            isRepairOffered = useRasterOrNull != nullptr && useRasterOrNull->isVisibleTo(&inoutDialog) == true &&
+                              inoutDialog.CanAccept() == false && inoutDialog.GetSettings().Spawn == room.SecondSpawn;
+            if (useRasterOrNull != nullptr)
+            {
+                useRasterOrNull->click();
+            }
+            inoutDialog.findChild<QPushButton*>(QStringLiteral("playSetupAccept"))->click();
+        });
+        play->trigger();
+        CHECK(isSetupSeen == true);
+        CHECK(isRepairOffered == true);
+        REQUIRE(awaitStage(PlayProgressStage::Controllable, Phase::Running) == true);
+        CHECK(notice->GetNote().contains(QStringLiteral("Aperture on Aperture Slit")) == true);
+        noticeButton->click();
+        REQUIRE(awaitPhase(Phase::Idle) == true);
+        CHECK(notice->GetNote().isEmpty() == true);
+        launches = ReadLaunches(tools.path());
+        REQUIRE(launches.size() == 5);
+        CHECK(launches.back().Spawn == room.SecondSpawn);
+        PlayStartSettings repaired;
+        REQUIRE(ReadPlayStartSettings(root, repaired, error) == PlayStartReadStatus::Ok);
+        CHECK(repaired == MakeSettings(ROOM_WORLD, room.SecondSpawn));
         world->StopPreview();
     }
 
@@ -1128,7 +1296,7 @@ TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports
     REQUIRE(QTest::qWaitFor([&controller] { return controller.State().OperationPhase == Phase::Idle; },
                             SESSION_WAIT_MILLISECONDS) == true);
     const QList<RecordedLaunch> launches = ReadLaunches(tools.path());
-    REQUIRE(launches.size() == 5);
+    REQUIRE(launches.size() == 6);
     CHECK(launches.back().Spawn == room.SecondSpawn);
     CHECK(launches.back().SpawnEyeWorld == SECOND_EYE_WORLD);
     world->StopPreview();

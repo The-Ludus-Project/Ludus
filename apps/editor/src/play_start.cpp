@@ -92,7 +92,10 @@ bool IsValidPlayStartWorld(const QString& world)
     return true;
 }
 
-bool ParsePlayStartSettings(const QByteArray& bytes, PlayStartSettings& outSettings, QString& outError)
+bool ParsePlayStartSettings(const QByteArray& bytes,
+                            PlayStartSettings& outSettings,
+                            QString& outError,
+                            QString* outUnsupportedRendererOrNull)
 {
     if (bytes.size() > MAX_PLAY_START_BYTES)
     {
@@ -149,7 +152,11 @@ bool ParsePlayStartSettings(const QByteArray& bytes, PlayStartSettings& outSetti
         return false;
     }
     const QString renderer = root.value(RENDERER_FIELD).toString();
-    if (renderer != GetPlayRendererName(PlayRenderer::Raster))
+    const bool isRaster = renderer == GetPlayRendererName(PlayRenderer::Raster);
+    const bool isNamedRenderer =
+        renderer.isEmpty() == false &&
+        static_cast<foundation::usize>(renderer.toUtf8().size()) <= MAX_PLAY_START_RENDERER_BYTES;
+    if (isRaster == false && (outUnsupportedRendererOrNull == nullptr || isNamedRenderer == false))
     {
         outError = QStringLiteral("'renderer' must be \"%1\"; the built-in player draws only engine Raster.")
                        .arg(GetPlayRendererName(PlayRenderer::Raster));
@@ -157,6 +164,10 @@ bool ParsePlayStartSettings(const QByteArray& bytes, PlayStartSettings& outSetti
     }
     settings.Renderer = PlayRenderer::Raster;
     outSettings = foundation::Move(settings);
+    if (outUnsupportedRendererOrNull != nullptr)
+    {
+        *outUnsupportedRendererOrNull = isRaster == true ? QString() : renderer;
+    }
     outError.clear();
     return true;
 }
@@ -178,8 +189,15 @@ QByteArray EncodePlayStartSettings(const PlayStartSettings& settings)
     return bytes;
 }
 
-PlayStartReadStatus ReadPlayStartSettings(const QString& root, PlayStartSettings& outSettings, QString& outError)
+PlayStartReadStatus ReadPlayStartSettings(const QString& root,
+                                          PlayStartSettings& outSettings,
+                                          QString& outError,
+                                          QString* outUnsupportedRendererOrNull)
 {
+    if (outUnsupportedRendererOrNull != nullptr)
+    {
+        outUnsupportedRendererOrNull->clear();
+    }
     const QString path = QDir(root).filePath(QString::fromLatin1(PLAY_START_FILE_NAME));
     const QFileInfo info(path);
     if (info.exists() == false && info.isSymLink() == false)
@@ -196,11 +214,24 @@ PlayStartReadStatus ReadPlayStartSettings(const QString& root, PlayStartSettings
     }
     const QByteArray bytes = file.read(MAX_PLAY_START_BYTES + 1);
     QString error;
-    if (ParsePlayStartSettings(bytes, outSettings, error) == false)
+    QString unsupportedRenderer;
+    if (ParsePlayStartSettings(bytes, outSettings, error, &unsupportedRenderer) == false)
     {
         outError = QStringLiteral("%1: %2 Choose Play Settings... in the Play menu to save a new Play start.")
                        .arg(QString::fromLatin1(PLAY_START_FILE_NAME), error);
         return PlayStartReadStatus::Invalid;
+    }
+    if (unsupportedRenderer.isEmpty() == false)
+    {
+        if (outUnsupportedRendererOrNull != nullptr)
+        {
+            *outUnsupportedRendererOrNull = unsupportedRenderer;
+        }
+        outError = QStringLiteral("%1 asks Play to draw with \"%2\", which the built-in first-person player cannot "
+                                  "draw. Use Raster for Play draws the game with Engine Raster and keeps the "
+                                  "project's own render graph unchanged.")
+                       .arg(QString::fromLatin1(PLAY_START_FILE_NAME), unsupportedRenderer);
+        return PlayStartReadStatus::UnsupportedRenderer;
     }
     outError.clear();
     return PlayStartReadStatus::Ok;

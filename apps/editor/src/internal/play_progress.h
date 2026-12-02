@@ -61,6 +61,10 @@ public:
     /// Show stage for the given World and spawn; Hidden hides the notice. The busy indicator shows until
     /// Controllable, and the button reads **Cancel** before it and **Stop** from then on.
     void ShowStage(PlayProgressStage stage, const QString& world, const QString& spawn, bool isInViewport);
+    /// Show note under the stage, such as what Engine Raster leaves out of the World; empty hides it.
+    void SetNote(const QString& note);
+    /// The note shown under the stage; empty when none.
+    [[nodiscard]] QString GetNote() const;
     /// The stage last shown; Hidden while the notice is hidden.
     [[nodiscard]] PlayProgressStage GetStage() const noexcept;
     /// Show the notice again if it has a stage. QMainWindow::restoreState restores toolbar visibility from a
@@ -73,6 +77,7 @@ Q_SIGNALS:
 
 private:
     QLabel* mText;
+    QLabel* mNote;
     QProgressBar* mBusy;
     QPushButton* mStop;
     PlayProgressStage mStage = PlayProgressStage::Hidden;

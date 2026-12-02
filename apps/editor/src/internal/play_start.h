@@ -28,6 +28,8 @@ inline constexpr foundation::int64 MAX_PLAY_START_BYTES = foundation::int64{16} 
 inline constexpr foundation::usize MAX_PLAY_START_WORLD_BYTES = 4096;
 /// Largest spawn entity key, in UTF-8 bytes. World entity keys are UUIDs or short version-1 IDs.
 inline constexpr foundation::usize MAX_PLAY_START_SPAWN_BYTES = 128;
+/// Largest renderer name a Play start file may ask for, in UTF-8 bytes, including one Play cannot draw.
+inline constexpr foundation::usize MAX_PLAY_START_RENDERER_BYTES = 128;
 
 /// How the player moves. The built-in first-person player is the only controller.
 enum class PlayController : foundation::uint8
@@ -65,6 +67,9 @@ enum class PlayStartReadStatus : foundation::uint8
     Ok,
     /// The file exists but is unreadable, too large or invalid; the error names the problem.
     Invalid,
+    /// The file is valid except that it asks for a renderer the built-in player cannot draw. Its World, controller
+    /// and spawn are read, with Raster as the renderer Play can use; the error names the requested renderer.
+    UnsupportedRenderer,
 };
 
 /// The name the file stores for a controller (`firstPerson`).
@@ -77,17 +82,29 @@ enum class PlayStartReadStatus : foundation::uint8
 [[nodiscard]] bool IsValidPlayStartWorld(const QString& world);
 
 /// Parse and validate Play start bytes. Unknown fields, other versions and out-of-range values are rejected.
+/// @param outUnsupportedRendererOrNull When nonnull, a renderer name other than `raster` (a nonempty string of at
+/// most MAX_PLAY_START_RENDERER_BYTES) is accepted: outSettings then uses Raster and this receives the requested
+/// name. It is cleared for a `raster` start and left unchanged on failure. When null, such a renderer is rejected.
 /// @return True with outSettings replaced; false with outSettings unchanged and outError naming the field.
-[[nodiscard]] bool ParsePlayStartSettings(const QByteArray& bytes, PlayStartSettings& outSettings, QString& outError);
+[[nodiscard]] bool ParsePlayStartSettings(const QByteArray& bytes,
+                                          PlayStartSettings& outSettings,
+                                          QString& outError,
+                                          QString* outUnsupportedRendererOrNull = nullptr);
 
 /// Encode settings in the stable field order, as indented UTF-8 JSON with a trailing newline.
 /// @pre The settings are valid (IsValidPlayStartWorld, nonempty bounded spawn).
 [[nodiscard]] QByteArray EncodePlayStartSettings(const PlayStartSettings& settings);
 
 /// Read `ludus.start.json` from the project directory root. Missing leaves outSettings unchanged and
-/// outError empty; Invalid leaves outSettings unchanged and explains how to repair the file.
-[[nodiscard]] PlayStartReadStatus
-ReadPlayStartSettings(const QString& root, PlayStartSettings& outSettings, QString& outError);
+/// outError empty; Invalid leaves outSettings unchanged and explains how to repair the file. UnsupportedRenderer
+/// replaces outSettings with the file's other choices and Raster, and explains that Set Up Play's **Use Raster for
+/// Play** saves them with Raster.
+/// @param outUnsupportedRendererOrNull When nonnull, receives the requested renderer name for UnsupportedRenderer
+/// and is cleared otherwise.
+[[nodiscard]] PlayStartReadStatus ReadPlayStartSettings(const QString& root,
+                                                        PlayStartSettings& outSettings,
+                                                        QString& outError,
+                                                        QString* outUnsupportedRendererOrNull = nullptr);
 
 /// Atomically write `ludus.start.json` in the project directory root. GUI or worker thread; the caller
 /// serializes writes. Failure keeps the previous file and explains the failed operation.
