@@ -11918,10 +11918,18 @@ provides both modes for the same camera, lights and materials:
   selected operator adds the fields for the connection before computing its
   power, which scales the authored RGB shading.
 
+RGB and Wave are two modes of one graph, not two renderers. Both configurations
+normally run the same passes and the same geometric ray traversal; they differ
+only in what each ray carries: RGB radiance, or a wavelength and a complex
+amplitude whose fields add before squaring. A common setup calls the same
+Subgraph configuration from both and sets a different value for its transport
+option in each node's `overrides` (see
+[Expose finite choices on reusable nodes](#expose-finite-choices-on-reusable-nodes)).
+
 To add the same control to an existing graph, choose its render modes in the
 Renderer workspace. The graph needs at least two configurations in its root
-graph file; use **Configurations > Add Configuration...** or **Duplicate
-Configuration...** first if it has one.
+graph file. If it has one, use **Configurations > Duplicate Configuration...**
+to copy it, then change the copy's transport option.
 
 - **Canvas:** open one of the root graph's configurations, right-click the canvas
   background or the configuration in the graph tree, and choose **Configurations
@@ -11965,7 +11973,7 @@ examples.
 }
 ```
 
-Each configuration supplies its own transport. If you import a Wave Tracing
+Each configuration selects its transport. If you import a Wave Tracing
 subgraph, its **Light transport** option offers `ShadeGeometricRgb` and
 `ShadeSingleWavelengthWave` for those configurations. `ShadeWave` follows
 `WT_SPECTRUM`. The editor prefixes imported program names to fit the destination
