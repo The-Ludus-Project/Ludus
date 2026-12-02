@@ -461,6 +461,10 @@ ludus::foundation::usize GetFrameSurface() noexcept
 {
     return GetSession().FrameSurface;
 }
+bool IsSurfaceTargetOffscreen(ludus::foundation::usize slot) noexcept
+{
+    return GetSession().SurfaceFrames[slot].IsTargetOffscreen;
+}
 void ResetSurfaceFrames(ludus::foundation::usize slot) noexcept
 {
     GetSession().SurfaceFrames[slot] = {};

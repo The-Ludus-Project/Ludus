@@ -50,6 +50,8 @@ void LoseSurface(ludus::foundation::usize slot) noexcept;
 [[nodiscard]] FrameStatus BeginSurfaceFrame(ludus::foundation::usize slot) noexcept;
 /// Slot whose frame is open; meaningful only while FrameOpen().
 [[nodiscard]] ludus::foundation::usize GetFrameSurface() noexcept;
+/// Whether the accepted target of this bound owner's surface excludes surface attachments.
+[[nodiscard]] bool IsSurfaceTargetOffscreen(ludus::foundation::usize slot) noexcept;
 /// Clear a slot's frame counters and accepted target when a surface takes the slot.
 void ResetSurfaceFrames(ludus::foundation::usize slot) noexcept;
 /// Frames submitted on a slot since its surface was created.

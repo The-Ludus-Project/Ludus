@@ -65,6 +65,8 @@ constexpr uint32 MAX_PHYSICAL_DEVICES = 32;
 constexpr uint32 MAX_AVAILABLE_INSTANCE_EXTENSIONS = 128;
 /// Queue families one adapter may report; later families are not considered.
 constexpr uint32 MAX_QUEUE_FAMILIES = 32;
+/// Longest wait for a swapchain image to become available: five seconds.
+constexpr uint64 ACQUIRE_TIMEOUT_NANOSECONDS = 5000000000ULL;
 /// Longest wait for a frame or present fence: five seconds.
 constexpr uint64 FENCE_TIMEOUT_NANOSECONDS = 5000000000ULL;
 void RasterVkDependencies(bool surface, VkSubpassDependency (&dependencies)[2]) noexcept;
@@ -1890,17 +1892,13 @@ bool ValidColor(float64 value) noexcept
 } // namespace
 FrameStatus SetTarget(const FrameTarget& target) noexcept
 {
-    if (target.ShouldPresentToSurface == false)
-    {
-        return FrameStatus::Unsupported;
-    }
     if (target.Width > GetVulkan().MaxDimension || target.Height > GetVulkan().MaxDimension ||
         ValidColor(target.Red) == false || ValidColor(target.Green) == false || ValidColor(target.Blue) == false ||
         ValidColor(target.Alpha) == false)
     {
         return FrameStatus::InvalidState;
     }
-    if (target.Width != 0 && target.Height != 0)
+    if (target.ShouldPresentToSurface == true && target.Width != 0 && target.Height != 0)
     {
         // Compare requests, not the clamped acquired extent. A minimized tick
         // or a persistent surface clamp must not recreate targets every frame.
@@ -1936,59 +1934,10 @@ bool PollHostedSurfaces() noexcept
     GetVulkan().ActiveSurface = selected;
     return isPrimaryHealthy;
 }
-FrameStatus Begin() noexcept
+namespace
 {
-    if (PollHostedSurfaces() == false)
-    {
-        GetVulkan().LastResult = VK_ERROR_DEVICE_LOST;
-        return Failure();
-    }
-    if (GetVulkan().ActiveSurface != 0 && GetActiveSurface().IsConnected == false)
-    {
-        // Lost earlier, for example while polling its hosted consumer above.
-        return FrameStatus::Skipped;
-    }
-    if (GetActiveSurface().Target.Width == 0 || GetActiveSurface().Target.Height == 0)
-    {
-        return FrameStatus::Skipped;
-    }
-    if (GetActiveSurface().ShouldResize && CreateTargets() == false)
-    {
-        // A created surface whose swapchain cannot be rebuilt is lost; the device is not.
-        return GetVulkan().ActiveSurface != 0 && GetVulkan().LastResult != VK_ERROR_DEVICE_LOST ? LoseActiveSurface()
-                                                                                                : Failure();
-    }
-    if (GetActiveSurface().Extent.width == 0 || GetActiveSurface().Extent.height == 0)
-    {
-        return FrameStatus::Skipped;
-    }
-    Frame& frame = GetVulkan().Frames[GetVulkan().FrameIndex];
-    if (Check(vkWaitForFences(GetVulkan().Device, 1, &frame.Fence, VK_TRUE, FENCE_TIMEOUT_NANOSECONDS)) == false)
-    {
-        return Failure();
-    }
-    frame.Submitted = false;
-    CountRenderedFrame(frame);
-    // Hosted frames guarded by this fence have completed; it may be reset from now on.
-    for (VulkanSurface& hosted : GetVulkan().Surfaces)
-    {
-        if (hosted.HostedProducer.IsConnected() == true)
-        {
-            hosted.HostedProducer.MarkSignaled(frame.Fence);
-        }
-    }
-    // Harvest the captured query before its frame fence can be reset for later work.
-    (void)TimingPoll();
-    static_cast<void>(PollPassTimings());
-    if (GetVulkan().Device == VK_NULL_HANDLE)
-    {
-        return FrameStatus::Failed;
-    }
-    (void)RasterCompleted();
-    if (GetVulkan().Device == VK_NULL_HANDLE)
-    {
-        return FrameStatus::Failed;
-    }
+FrameStatus AcquireFrameSurface(const Frame& frame) noexcept
+{
     GetActiveSurface().Image = 0;
     if (GetActiveSurface().HostedProducer.IsConnected() == true)
     {
@@ -2012,7 +1961,7 @@ FrameStatus Begin() noexcept
     {
         const VkResult result = vkAcquireNextImageKHR(GetVulkan().Device,
                                                       GetActiveSurface().Swapchain,
-                                                      5000000000ULL,
+                                                      ACQUIRE_TIMEOUT_NANOSECONDS,
                                                       frame.Acquired,
                                                       VK_NULL_HANDLE,
                                                       &GetActiveSurface().Image);
@@ -2043,7 +1992,7 @@ FrameStatus Begin() noexcept
         GetVulkan().ShouldWaitAcquired = true;
         GetVulkan().HasOwnedImage = true;
         GetVulkan().OwnedImageSurface = GetVulkan().ActiveSurface;
-        if (GetActiveSurface().Presented[GetActiveSurface().Image])
+        if (GetActiveSurface().Presented[GetActiveSurface().Image] == true)
         {
             if (Check(vkWaitForFences(GetVulkan().Device,
                                       1,
@@ -2059,23 +2008,12 @@ FrameStatus Begin() noexcept
             GetActiveSurface().Presented[GetActiveSurface().Image] = false;
         }
     }
-    if (Check(vkResetCommandBuffer(frame.Command, 0)) == false)
-    {
-        GetActiveSurface().HostedProducer.Cancel();
-        return Failure();
-    }
-    VkCommandBufferBeginInfo begin{};
-    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (Check(vkBeginCommandBuffer(frame.Command, &begin)) == false)
-    {
-        GetActiveSurface().HostedProducer.Cancel();
-        return Failure();
-    }
-    TimingBegin();
-    BeginPassTimingFrame();
+    return FrameStatus::Ready;
+}
+void BeginSurfaceClear(const Frame& frame) noexcept
+{
     VkClearValue clears[2]{};
-    auto& clear = clears[0];
+    VkClearValue& clear = clears[0];
     clears[1].depthStencil = {1, 0};
     const FrameTarget& target = GetActiveSurface().Target;
     clear.color = VkClearColorValue
@@ -2097,13 +2035,107 @@ FrameStatus Begin() noexcept
     pass.pClearValues = clears;
     vkCmdBeginRenderPass(frame.Command, &pass, VK_SUBPASS_CONTENTS_INLINE);
     GetVulkan().IsEncoding = true;
+}
+} // namespace
+
+FrameStatus Begin() noexcept
+{
+    if (PollHostedSurfaces() == false)
+    {
+        GetVulkan().LastResult = VK_ERROR_DEVICE_LOST;
+        return Failure();
+    }
+    if (GetVulkan().ActiveSurface != 0 && GetActiveSurface().IsConnected == false)
+    {
+        // Lost earlier, for example while polling its hosted consumer above.
+        return FrameStatus::Skipped;
+    }
+    const FrameTarget& target = GetActiveSurface().Target;
+    if (target.Width == 0 || target.Height == 0)
+    {
+        return FrameStatus::Skipped;
+    }
+    const bool shouldPresent = target.ShouldPresentToSurface;
+    if (shouldPresent == true && GetActiveSurface().ShouldResize == true && CreateTargets() == false)
+    {
+        // A created surface whose swapchain cannot be rebuilt is lost; the device is not.
+        return GetVulkan().ActiveSurface != 0 && GetVulkan().LastResult != VK_ERROR_DEVICE_LOST ? LoseActiveSurface()
+                                                                                                : Failure();
+    }
+    if (shouldPresent == true && (GetActiveSurface().Extent.width == 0 || GetActiveSurface().Extent.height == 0))
+    {
+        return FrameStatus::Skipped;
+    }
+    Frame& frame = GetVulkan().Frames[GetVulkan().FrameIndex];
+    if (Check(vkWaitForFences(GetVulkan().Device, 1, &frame.Fence, VK_TRUE, FENCE_TIMEOUT_NANOSECONDS)) == false)
+    {
+        return Failure();
+    }
+    frame.Submitted = false;
+    CountRenderedFrame(frame);
+    // Hosted frames guarded by this fence have completed; it may be reset from now on.
+    for (VulkanSurface& hosted : GetVulkan().Surfaces)
+    {
+        if (hosted.HostedProducer.IsConnected() == true)
+        {
+            hosted.HostedProducer.MarkSignaled(frame.Fence);
+        }
+    }
+    // Harvest the captured query before its frame fence can be reset for later work.
+    (void)TimingPoll();
+    static_cast<void>(PollPassTimings());
+    if (GetVulkan().Device == VK_NULL_HANDLE)
+    {
+        return FrameStatus::Failed;
+    }
+    (void)RasterCompleted();
+    if (GetVulkan().Device == VK_NULL_HANDLE)
+    {
+        return FrameStatus::Failed;
+    }
+    if (shouldPresent == true)
+    {
+        const FrameStatus acquired = AcquireFrameSurface(frame);
+        if (acquired != FrameStatus::Ready)
+        {
+            return acquired;
+        }
+    }
+    if (Check(vkResetCommandBuffer(frame.Command, 0)) == false)
+    {
+        if (shouldPresent == true)
+        {
+            GetActiveSurface().HostedProducer.Cancel();
+        }
+        return Failure();
+    }
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (Check(vkBeginCommandBuffer(frame.Command, &begin)) == false)
+    {
+        if (shouldPresent == true)
+        {
+            GetActiveSurface().HostedProducer.Cancel();
+        }
+        return Failure();
+    }
+    TimingBegin();
+    BeginPassTimingFrame();
+    if (shouldPresent == true)
+    {
+        BeginSurfaceClear(frame);
+    }
     RasterFrameExtent();
     return FrameStatus::Ready;
 }
 FrameStatus End() noexcept
 {
     Frame& frame = GetVulkan().Frames[GetVulkan().FrameIndex];
-    if (GetVulkan().IsEncoding)
+    const bool shouldPresent = GetActiveSurface().Target.ShouldPresentToSurface;
+    const bool hasHostedImage = shouldPresent == true && GetActiveSurface().HostedProducer.IsConnected() == true;
+    const bool hasSwapchainImage = shouldPresent == true && GetVulkan().IsHeadless == false;
+    if (GetVulkan().IsEncoding == true)
     {
         ClosePassLabels();
         vkCmdEndRenderPass(frame.Command);
@@ -2112,7 +2144,7 @@ FrameStatus End() noexcept
     // Scopes never span submission: end every label region an early return left open.
     CloseScopeLabels();
     TimingEnd();
-    if (GetActiveSurface().HostedProducer.IsConnected() == true)
+    if (hasHostedImage == true)
     {
         // Hand the image to the editor: VK_QUEUE_FAMILY_EXTERNAL, SHADER_READ_ONLY_OPTIMAL.
         GetActiveSurface().HostedProducer.RecordRelease(frame.Command);
@@ -2120,7 +2152,10 @@ FrameStatus End() noexcept
     if (Check(vkEndCommandBuffer(frame.Command)) == false ||
         Check(vkResetFences(GetVulkan().Device, 1, &frame.Fence)) == false)
     {
-        GetActiveSurface().HostedProducer.Cancel();
+        if (hasHostedImage == true)
+        {
+            GetActiveSurface().HostedProducer.Cancel();
+        }
         return Failure();
     }
     const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -2128,7 +2163,10 @@ FrameStatus End() noexcept
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &frame.Command;
-    if (GetVulkan().IsHeadless == false)
+    // Thanks to the Khronos Group, Vulkan Specification, vkQueueSubmit:
+    // offscreen command buffers still signal the frame fence, with no WSI semaphore operations.
+    // https://docs.vulkan.org/refpages/latest/refpages/source/vkQueueSubmit.html
+    if (hasSwapchainImage == true)
     {
         submit.waitSemaphoreCount = 1;
         submit.pWaitSemaphores = &frame.Acquired;
@@ -2138,13 +2176,16 @@ FrameStatus End() noexcept
     }
     if (Check(vkQueueSubmit(GetVulkan().Queue, 1, &submit, frame.Fence)) == false)
     {
-        GetActiveSurface().HostedProducer.Cancel();
+        if (hasHostedImage == true)
+        {
+            GetActiveSurface().HostedProducer.Cancel();
+        }
         return Failure();
     }
     frame.Submitted = true;
     frame.Surface = GetVulkan().ActiveSurface;
     frame.IsRenderPending = true;
-    if (GetActiveSurface().HostedProducer.IsConnected() == true)
+    if (hasHostedImage == true)
     {
         // Announced with Present once this fence signals (CPU fence).
         GetActiveSurface().HostedProducer.Submit(frame.Fence);
@@ -2161,7 +2202,7 @@ FrameStatus End() noexcept
     SubmitPassTimings();
     GetVulkan().ShouldWaitAcquired = false;
     GetVulkan().FrameIndex = (GetVulkan().FrameIndex + 1) % FRAMES;
-    if (GetVulkan().IsHeadless == false)
+    if (hasSwapchainImage == true)
     {
         VkSwapchainPresentFenceInfoEXT fence{};
         fence.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_EXT;
@@ -2445,10 +2486,13 @@ void DestroyPipeline(usize slot) noexcept
 }
 FrameInfo GetFrameInfo() noexcept
 {
+    const VulkanSurface& surface = GetActiveSurface();
+    const FrameTarget& target = surface.Target;
+    const bool shouldPresent = target.ShouldPresentToSurface;
     return
     {
-        .Width = GetActiveSurface().Extent.width,
-        .Height = GetActiveSurface().Extent.height,
+        .Width = shouldPresent == true ? surface.Extent.width : target.Width,
+        .Height = shouldPresent == true ? surface.Extent.height : target.Height,
         .Encoding = GetVulkan().Format == VK_FORMAT_B8G8R8A8_SRGB || GetVulkan().Format == VK_FORMAT_R8G8B8A8_SRGB
                         ? SurfaceEncoding::Srgb
                         : SurfaceEncoding::Unorm,
@@ -2456,6 +2500,10 @@ FrameInfo GetFrameInfo() noexcept
 }
 ResourceStatus Draw(usize slot) noexcept
 {
+    if (GetActiveSurface().Target.ShouldPresentToSurface == false)
+    {
+        return ResourceStatus::InvalidState;
+    }
     Pipeline& pipeline = GetVulkan().Pipelines[slot];
     Uniform& uniform = GetVulkan().Uniforms[pipeline.UniformSlot];
     std::memcpy(uniform.Mapped[GetVulkan().FrameIndex], uniform.Bytes, uniform.Size);

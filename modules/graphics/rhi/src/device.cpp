@@ -698,6 +698,19 @@ bool IsSurfaceLost(foundation::usize slot) noexcept
     return slot < MAX_DEVICE_SURFACES && IsLive(GetOwnerRecord().Surfaces[slot]) == true &&
            GetOwnerRecord().Surfaces[slot].IsLost == true;
 }
+RasterStatus ValidateSurfacePassTarget(DeviceHandle device, SurfaceHandle surface) noexcept
+{
+    const foundation::usize slot = FindSurface(device, surface);
+    if (slot == MAX_DEVICE_SURFACES)
+    {
+        return RasterStatus::InvalidHandle;
+    }
+    if (IsSurfaceLost(slot) == true)
+    {
+        return RasterStatus::Failed;
+    }
+    return IsSurfaceTargetOffscreen(slot) == true ? RasterStatus::InvalidState : RasterStatus::Ready;
+}
 } // namespace internal
 DeviceStatus SetFrameTarget(DeviceHandle device, SurfaceHandle surface, const FrameTarget& target) noexcept
 {
