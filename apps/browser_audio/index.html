@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ludus browser audio</title>
+<style>
+  :root { color-scheme: light dark; font: 1rem system-ui, sans-serif; }
+  body { margin: 3rem auto; max-width: 42rem; padding: 0 1.25rem; }
+  fieldset { margin: 1.2rem 0; padding: 0.75rem; }
+  button, select { font: inherit; margin: 0.25rem; }
+  label { display: inline-block; margin: 0.25rem; }
+  output { display: block; min-height: 1.5em; }
+</style>
+<main>
+  <h1>Ludus browser audio</h1>
+  <label>Output rate <select id="rate"><option>48000</option><option>44100</option></select> Hz</label>
+  <button id="start" disabled>Start or resume audio</button>
+  <button id="suspend" disabled>Suspend</button>
+  <button id="close" disabled>Close audio</button>
+  <output id="status" aria-live="polite">Loading audio engine</output>
+  <output id="action" aria-live="polite"></output>
+  <fieldset id="playback" disabled>
+    <legend>Playback</legend>
+    <label>Pan <input id="pan" type="range" min="-1" max="1" value="0" step="0.1"></label>
+    <label>Speed <select id="speed"><option>0.5</option><option selected>1</option><option>2</option></select></label>
+    <label><input id="loop" type="checkbox" checked> Loop</label>
+    <button id="music">Play music</button>
+    <button id="effect">Play effect</button>
+    <button id="stream">Stream music</button>
+    <button id="stop">Stop all</button>
+    <label><input id="mute" type="checkbox"> Mute music</label>
+    <label><input id="duck" type="checkbox"> Duck music −12 dB</label>
+  </fieldset>
+  <fieldset id="gym" disabled>
+    <legend>Voice selection</legend>
+    <label><input id="split" type="checkbox"> Separate pan and attenuation listeners</label>
+    <button id="group">Start competing voices</button>
+    <button id="reentry">Stop priority voice</button>
+    <label>Silence cause <select id="filter"><option value="0">All</option></select></label>
+    <output id="silence"></output>
+  </fieldset>
+</main>
+<script type="module" src="demo.js"></script>
+</html>

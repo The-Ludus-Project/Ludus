@@ -72,6 +72,7 @@ option(LUDUS_BUILD_SCRIPT_INTERACTION "Build the experimental S1 native/Luau hea
 # .kiro/specs/editor-workspace/{requirements,design}.md (E01/E02).
 option(LUDUS_BUILD_EDITOR "Build the optional Qt editor workspace (apps/editor)" OFF)
 option(LUDUS_BUILD_NETWORK_NATIVE_PROBE "Build the private N2 GameNetworkingSockets transport qualification" OFF)
+option(LUDUS_BUILD_WEB_AUDIO "Build the isolated shared-memory browser audio package" OFF)
 option(LUDUS_BUILD_WEB_PROBES "Build browser feasibility probes" ON)
 include(EngineInitOptions)
 include(EngineEditorOptions)
@@ -273,6 +274,22 @@ endif()
 
 include(EngineTestDiagnostics)
 include(EngineTestFiles)
+
+if(LUDUS_BUILD_WEB_AUDIO)
+    if(NOT EMSCRIPTEN)
+        message(FATAL_ERROR "Browser audio requires the web-emscripten-audio-development preset")
+    endif()
+    # Every object in the dedicated package uses the SDK's shared-memory ABI.
+    add_compile_options(-sWASM_WORKERS=1)
+    add_subdirectory(modules/foundation/base)
+    foreach(module IN ITEMS memory containers hash strings math time profiling threading logging)
+        add_subdirectory(modules/foundation/${module})
+    endforeach()
+    add_subdirectory(third_party/miniaudio)
+    add_subdirectory(modules/audio)
+    add_subdirectory(apps/browser_audio)
+    return()
+endif()
 
 add_subdirectory(modules/foundation/base)
 if(LUDUS_LUSLC_ONLY)

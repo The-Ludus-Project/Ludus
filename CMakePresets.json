@@ -131,6 +131,17 @@
       }
     },
     {
+      "name": "web-emscripten-audio-development",
+      "inherits": "web-emscripten-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "LUDUS_BUILD_FLAVOR": "Development",
+        "LUDUS_BUILD_SMOKE_APP": "OFF",
+        "LUDUS_BUILD_WEB_PROBES": "OFF",
+        "LUDUS_BUILD_WEB_AUDIO": "ON"
+      }
+    },
+    {
       "name": "macos-clang-base",
       "hidden": true,
       "generator": "Ninja",
@@ -257,6 +268,10 @@
     {
       "name": "web-emscripten-release",
       "configurePreset": "web-emscripten-release"
+    },
+    {
+      "name": "web-emscripten-audio-development",
+      "configurePreset": "web-emscripten-audio-development"
     },
     {
       "name": "macos-clang-debug",

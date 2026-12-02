@@ -28,7 +28,6 @@ namespace ludus::audio
 namespace
 {
 /// A stream slot whose generation reached this value is retired, so handles never wrap.
-constexpr uint32 LAST_REUSABLE_GENERATION = 0xFFFFFFFEU;
 } // namespace
 using internal::QueuedCommand;
 
@@ -37,7 +36,18 @@ using internal::QueuedCommand;
 // ===========================================================================
 AudioSystem::AudioSystem() noexcept = default;
 
-AudioSystem::~AudioSystem() noexcept = default;
+AudioSystem::~AudioSystem() noexcept
+{
+#if defined(LUDUS_BROWSER_AUDIO)
+    if (mImpl.Get() != nullptr && mImpl->BrowserOrNull != nullptr)
+    {
+        // The owner contract requires completed shutdown before destruction.
+        // On violation, close admission and preserve live callback storage.
+        mImpl->CloseBrowserDevice();
+        (void)mImpl.Release();
+    }
+#endif
+}
 
 Status AudioSystem::Initialize(const SystemConfig& config) noexcept
 {
@@ -138,7 +148,16 @@ Status AudioSystem::Initialize(const SystemConfig& config) noexcept
             impl->State = SystemState::Disabled;
             break;
         case Mode::Device: {
-            const auto status = impl->StartDevice();
+#if defined(LUDUS_BROWSER_AUDIO)
+            const Status status = impl->StartBrowserDevice();
+            if (status == Status::Pending)
+            {
+                mImpl = ludus::foundation::core::UniquePtr<Impl>(impl);
+                return status;
+            }
+#else
+            const Status status = impl->StartDevice();
+#endif
             if (status != Status::Ok)
             {
                 delete impl;
@@ -173,6 +192,79 @@ uint32 AudioSystem::GetSampleRate() const noexcept
     return mImpl ? mImpl->SampleRate : 0;
 }
 
+Status AudioSystem::GetDeviceStatus() const noexcept
+{
+    if (mImpl.Get() == nullptr || mImpl->SystemMode != Mode::Device)
+    {
+        return Status::NotReady;
+    }
+#if defined(LUDUS_BROWSER_AUDIO)
+    return mImpl->BrowserStatus;
+#else
+    return mImpl->State == SystemState::Failed ? Status::DeviceError : Status::Ok;
+#endif
+}
+
+Status AudioSystem::BeginPrepareBrowserClip(foundation::BorrowedView<const uint8> encoded,
+                                            const ClipDescriptor& descriptor) noexcept
+{
+#if defined(LUDUS_BROWSER_AUDIO)
+    if (mImpl.Get() == nullptr || mImpl->BrowserOrNull == nullptr)
+    {
+        return Status::NotReady;
+    }
+    return mImpl->BeginBrowserPreparation(encoded, &descriptor, nullptr);
+#else
+    (void)encoded;
+    (void)descriptor;
+    return Status::Unsupported;
+#endif
+}
+
+Status AudioSystem::PollPreparedBrowserClip(ClipHandle& outClip) noexcept
+{
+    outClip = {};
+#if defined(LUDUS_BROWSER_AUDIO)
+    if (mImpl.Get() == nullptr || mImpl->BrowserOrNull == nullptr)
+    {
+        return Status::NotReady;
+    }
+    return mImpl->PollBrowserClip(*this, outClip);
+#else
+    return Status::Unsupported;
+#endif
+}
+
+Status AudioSystem::BeginPrepareBrowserStream(foundation::BorrowedView<const uint8> encoded,
+                                              const StreamDescriptor& descriptor) noexcept
+{
+#if defined(LUDUS_BROWSER_AUDIO)
+    if (mImpl.Get() == nullptr || mImpl->BrowserOrNull == nullptr)
+    {
+        return Status::NotReady;
+    }
+    return mImpl->BeginBrowserPreparation(encoded, nullptr, &descriptor);
+#else
+    (void)encoded;
+    (void)descriptor;
+    return Status::Unsupported;
+#endif
+}
+
+Status AudioSystem::PollPreparedBrowserStream(StreamHandle& outStream) noexcept
+{
+    outStream = {};
+#if defined(LUDUS_BROWSER_AUDIO)
+    if (mImpl.Get() == nullptr || mImpl->BrowserOrNull == nullptr)
+    {
+        return Status::NotReady;
+    }
+    return mImpl->PollBrowserStream(outStream);
+#else
+    return Status::Unsupported;
+#endif
+}
+
 // ===========================================================================
 // Preparation (cold)
 // ===========================================================================
@@ -184,6 +276,12 @@ AudioSystem::PrepareClip(std::span<const uint8> encoded, const ClipDescriptor& d
     {
         return Status::NotReady;
     }
+#if defined(LUDUS_BROWSER_AUDIO)
+    if (mImpl->BrowserOrNull != nullptr)
+    {
+        return Status::Unsupported;
+    }
+#endif
     PreparedClip prepared;
     const auto status = prepared.Decode(encoded, descriptor, mImpl->SampleRate);
     return status == Status::Ok ? InstallClip(prepared, outClip) : status;
@@ -262,6 +360,12 @@ Status AudioSystem::PrepareStream(std::span<const uint8> encoded,
     {
         return Status::NotReady;
     }
+#if defined(LUDUS_BROWSER_AUDIO)
+    if (mImpl->BrowserOrNull != nullptr)
+    {
+        return Status::Unsupported;
+    }
+#endif
     auto& state = *mImpl;
     uint64 encodedTotal = encoded.size();
     for (const auto& existing : state.Streams)
@@ -275,15 +379,7 @@ Status AudioSystem::PrepareStream(std::span<const uint8> encoded,
     {
         return Status::AssetCapacity;
     }
-    uint32 index = state.StreamInstances;
-    for (uint32 i = 0; i < state.StreamInstances; ++i)
-    {
-        if (state.Streams[i].InUse == false && state.Streams[i].Generation < LAST_REUSABLE_GENERATION)
-        {
-            index = i;
-            break;
-        }
-    }
+    const uint32 index = state.FindAvailableStreamSlot();
     if (index == state.StreamInstances)
     {
         return Status::StreamCapacity;
@@ -305,14 +401,7 @@ Status AudioSystem::PrepareStream(std::span<const uint8> encoded,
         delete data;
         return status;
     }
-    auto& slot = state.Streams[index];
-    ++slot.Generation;
-    slot.InUse = true;
-    slot.Played = false;
-    slot.Retiring = false;
-    slot.Data = data;
-    state.WorkerStreams[index].store(data, std::memory_order_release);
-    outStream = {state.Session, index, slot.Generation};
+    outStream = state.PublishPreparedStream(index, *data);
     return Status::Ok;
 }
 
@@ -325,16 +414,14 @@ Status AudioSystem::PrepareStream(foundation::core::UniquePtr<StreamInput> input
     {
         return Status::NotReady;
     }
-    auto& state = *mImpl;
-    uint32 index = state.StreamInstances;
-    for (uint32 i = 0; i < state.StreamInstances; ++i)
+#if defined(LUDUS_BROWSER_AUDIO)
+    if (mImpl->BrowserOrNull != nullptr)
     {
-        if (state.Streams[i].InUse == false && state.Streams[i].Generation < LAST_REUSABLE_GENERATION)
-        {
-            index = i;
-            break;
-        }
+        return Status::Unsupported;
     }
+#endif
+    auto& state = *mImpl;
+    const uint32 index = state.FindAvailableStreamSlot();
     if (index == state.StreamInstances)
     {
         return Status::StreamCapacity;
@@ -356,14 +443,7 @@ Status AudioSystem::PrepareStream(foundation::core::UniquePtr<StreamInput> input
         delete data;
         return status;
     }
-    auto& slot = state.Streams[index];
-    ++slot.Generation;
-    slot.InUse = true;
-    slot.Played = false;
-    slot.Retiring = false;
-    slot.Data = data;
-    state.WorkerStreams[index].store(data, std::memory_order_release);
-    outStream = {state.Session, index, slot.Generation};
+    outStream = state.PublishPreparedStream(index, *data);
     return Status::Ok;
 }
 
@@ -428,7 +508,7 @@ BatchResult AudioSystem::TrySubmitBatch(std::span<const Command> commands) noexc
     s.LastBatchVoiceCount = 0;
     if (s.State != SystemState::Ready && s.SystemMode != Mode::Disabled)
     {
-        result.Result = Status::NotReady;
+        result.Result = s.State == SystemState::Suspended ? Status::Suspended : Status::NotReady;
         return result;
     }
 
@@ -1218,6 +1298,12 @@ void AudioSystem::Service() noexcept
         return;
     }
     Impl& s = *mImpl;
+#if defined(LUDUS_BROWSER_AUDIO)
+    if (s.BrowserOrNull != nullptr)
+    {
+        s.ServiceBrowserDevice();
+    }
+#endif
     s.CollectRender();
     if (s.State == SystemState::Ready && s.DeviceStopped.load(std::memory_order_acquire))
     {
@@ -1427,7 +1513,12 @@ Status AudioSystem::ResumeFromUserGesture() noexcept
     {
         return Status::NotReady;
     }
-    // No browser adapter in A1; the real gesture resume lands in A6.
+#if defined(LUDUS_BROWSER_AUDIO)
+    if (mImpl->BrowserOrNull != nullptr)
+    {
+        return mImpl->ResumeBrowserDevice();
+    }
+#endif
     return Status::Unsupported;
 }
 
@@ -1441,35 +1532,45 @@ Status AudioSystem::BeginShutdown() noexcept
     {
         return Status::Ok;
     }
+#if defined(LUDUS_BROWSER_AUDIO)
+    if (mImpl->BrowserOrNull != nullptr)
+    {
+        mImpl->CloseBrowserDevice();
+        return mImpl->Shutdown == ShutdownState::Failed ? Status::DeviceError : Status::Pending;
+    }
+#endif
     mImpl->State = SystemState::Stopping;
     mImpl->CloseDevice();
     mImpl->CloseWorker();
+    mImpl->FinishShutdown();
+    return Status::Ok;
+}
+
+void AudioSystem::Impl::FinishShutdown() noexcept
+{
     // Joining both consumers proves queued payloads are no longer borrowed.
-    for (uint32 i = 0; i < mImpl->LogicalCapacity; ++i)
+    for (uint32 i = 0; i < LogicalCapacity; ++i)
     {
-        if (mImpl->Voices[i].InUse)
+        if (Voices[i].InUse)
         {
-            mImpl->TerminateVoice(i, TerminalReason::Stopped, StateCause::StopRequested);
+            TerminateVoice(i, TerminalReason::Stopped, StateCause::StopRequested);
         }
     }
-    mImpl->AcknowledgeTerminals();
-    for (uint32 i = 0; i < mImpl->StreamInstances; ++i)
+    AcknowledgeTerminals();
+    for (uint32 i = 0; i < StreamInstances; ++i)
     {
-        mImpl->WorkerStreams[i].store(nullptr, std::memory_order_relaxed);
-        delete mImpl->Streams[i].Data;
-        mImpl->Streams[i].Data = nullptr;
-        mImpl->Streams[i].InUse = false;
+        WorkerStreams[i].store(nullptr, std::memory_order_relaxed);
+        delete Streams[i].Data;
+        Streams[i].Data = nullptr;
+        Streams[i].InUse = false;
     }
-    mImpl->ReleaseStorage();
-    for (auto& clip : mImpl->Clips)
+    ReleaseStorage();
+    for (internal::ClipSlot& clip : Clips)
     {
         clip.InUse = false;
     }
-    // Close admission after native renderer and worker quiescence.
-    mImpl->State = SystemState::Stopping;
-    mImpl->Shutdown = ShutdownState::Complete;
-    mImpl->State = SystemState::Disabled;
-    return Status::Ok;
+    Shutdown = ShutdownState::Complete;
+    State = SystemState::Disabled;
 }
 
 ShutdownState AudioSystem::GetShutdownState() const noexcept

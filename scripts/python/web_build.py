@@ -16,7 +16,8 @@ import init_progress
 import managed_venv
 from analysis_inventory import inventory, request_codemodel, SOURCE_ROOTS
 
-PRESETS = ("web-emscripten-development", "web-emscripten-release")
+AUDIO_PRESET = "web-emscripten-audio-development"
+PRESETS = ("web-emscripten-development", "web-emscripten-release", AUDIO_PRESET)
 
 
 def analysis_commands(root: Path, entries: list[dict], tidy: str, sysroot: Path,
@@ -82,7 +83,7 @@ def command(args, engine) -> int:
         raise EngineError("Browser SDK installation/profiling is not supported by this stage")
     if args.command == "init" and (args.all_presets or args.validate or args.ci):
         raise EngineError("Use web init --preset-only, then web build/test/check separately")
-    if args.command == "test":
+    if args.command == "test" and args.preset != AUDIO_PRESET:
         from init_options import read_options
         if not read_options(root, args.preset).get("LUDUS_BUILD_WEB_PROBES", True):
             raise EngineError("Browser probes are disabled; opt in with ./init.sh --cli " + args.preset + " --with-web-probes")
@@ -141,7 +142,7 @@ def command(args, engine) -> int:
         cmake = host_bin / "cmake"
         from init_options import read_options
         shader_args = []
-        if read_options(root, args.preset).get("LUDUS_BUILD_SMOKE_APP", True):
+        if args.preset != AUDIO_PRESET and read_options(root, args.preset).get("LUDUS_BUILD_SMOKE_APP", True):
             if args.command in ("init", "bootstrap"):
                 init_progress.begin("shader_tools")
                 run([root / "scripts/shader-probe", "bootstrap"], cwd=root)
@@ -156,12 +157,13 @@ def command(args, engine) -> int:
                 if not path.is_file():
                     raise EngineError("Missing shader tool; run ./init.sh " + args.preset + " --preset-only")
                 shader_args.append("-D" + variable + "=" + str(path))
-        # The browser build has no luslc target; LUSL sources lower with a host build of it. The
-        # renderer library takes its recipes' slot tables from luslc even without shader tools.
-        try:
-            shader_args.append("-DLUDUS_LUSLC=" + str(host_luslc.ensure(root)))
-        except host_luslc.HostLuslcError as error:
-            raise EngineError(str(error)) from error
+        if args.preset != AUDIO_PRESET:
+            # The browser build has no luslc target; LUSL sources lower with a host build of it. The
+            # renderer library takes its recipes' slot tables from luslc even without shader tools.
+            try:
+                shader_args.append("-DLUDUS_LUSLC=" + str(host_luslc.ensure(root)))
+            except host_luslc.HostLuslcError as error:
+                raise EngineError(str(error)) from error
         init_progress.begin("configure")
         request_codemodel(root / "out/build" / args.preset)
         run([emscripten / "emcmake", cmake, "--preset", args.preset, *shader_args], cwd=root, env=env)
@@ -171,8 +173,12 @@ def command(args, engine) -> int:
         build = root / "out/build" / args.preset
         if args.command in ("build", "test"):
             extra = getattr(args, "extra", [])
-            run([cmake, "--build", "--preset", args.preset, *extra], cwd=root, env=env)
+            build_args = [] if args.preset == AUDIO_PRESET and args.command == "test" else extra
+            run([cmake, "--build", "--preset", args.preset, *build_args], cwd=root, env=env)
             if args.command == "test":
+                if args.preset == AUDIO_PRESET:
+                    run([root / "scripts/test-browser-audio", *extra], cwd=root, env=env)
+                    return 0
                 options = ["-L", args.label] if args.label else []
                 run([host_bin / "ctest", "--preset", args.preset, *options], cwd=root, env=env)
             return 0

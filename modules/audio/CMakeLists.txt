@@ -41,6 +41,12 @@ target_sources(
             include/ludus/audio/audio_app_adapter.h
 )
 
+if(LUDUS_BUILD_WEB_AUDIO)
+    target_sources(ludus_audio PRIVATE src/browser/device.cpp)
+    target_compile_definitions(ludus_audio PRIVATE LUDUS_BROWSER_AUDIO)
+    target_compile_options(ludus_audio PRIVATE -fstack-usage)
+endif()
+
 # Private implementation include root (src/internal/*) and the private miniaudio
 # header for the decode/resampler translation units. The miniaudio include dir
 # comes transitively from the Ludus::Miniaudio target (PRIVATE below), but the
