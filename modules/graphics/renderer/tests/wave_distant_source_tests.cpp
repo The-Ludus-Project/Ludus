@@ -587,12 +587,22 @@ constexpr float64 PARTIAL_SLIT_POWER_TOLERANCE = 0.008;
 constexpr usize TILT_INTERVALS = 400;
 constexpr float64 TILT_DEVIATIONS = 6;
 
-/// Plane-wave power behind the slit for a Gaussian Schell-model field of coherence width widthWorld (zero: coherent):
+/// A receiver behind the slit under a Gaussian Schell-model field of coherence width WidthWorld (zero: coherent).
+struct PartiallyCoherentSlit final
+{
+    float64 ReceiverX = 0;
+    float64 WidthWorld = 0;
+    float64 WavelengthWorld = 0;
+};
+/// Plane-wave power behind the slit for `slit`'s Gaussian Schell-model field:
 /// (1 / (lambda d)) times the double integral over the slit of the degree of coherence exp(-(s - t)^2 / (2 l^2)) and
 /// the paraxial Fresnel kernels' product cos(k ((x - s)^2 - (x - t)^2) / (2 d)), by Simpson quadrature. This propagates
 /// the field's mutual intensity directly; it does not decompose it into plane waves as the operators do.
-float64 EvaluateMutualIntensitySlitPower(float64 receiverX, float64 widthWorld, float64 wavelengthWorld)
+float64 EvaluateMutualIntensitySlitPower(const PartiallyCoherentSlit& slit)
 {
+    const float64 receiverX = slit.ReceiverX;
+    const float64 widthWorld = slit.WidthWorld;
+    const float64 wavelengthWorld = slit.WavelengthWorld;
     const float64 halfWidthWorld = static_cast<float64>(SLIT_HALF_WIDTH_WORLD);
     const float64 step = 2 * halfWidthWorld / static_cast<float64>(MUTUAL_INTENSITY_INTERVALS);
     const float64 wavenumber = 2 * math::kPi / wavelengthWorld;
@@ -637,8 +647,10 @@ float64 EvaluatePartiallyCoherentPower(const internal::ReferenceSceneData& scene
             const math::Vector3d towardWorld = internal::SampleDistantCoherenceDirection(
                 TOWARD_LIGHT_WORLD,
                 deviation,
-                (static_cast<float64>(radius) + 0.5) / static_cast<float64>(COHERENCE_RADIUS_STRATA),
-                (static_cast<float64>(angle) + 0.5) / static_cast<float64>(COHERENCE_ANGLE_STRATA));
+                {
+                    .First = (static_cast<float64>(radius) + 0.5) / static_cast<float64>(COHERENCE_RADIUS_STRATA),
+                    .Second = (static_cast<float64>(angle) + 0.5) / static_cast<float64>(COHERENCE_ANGLE_STRATA),
+                });
             internal::WaveConnectionChain chain;
             REQUIRE(internal::TryMakeDistantWaveConnectionChain(scene,
                                                                 MakeReceiver(receiverX),
@@ -662,7 +674,8 @@ TEST_CASE("Distant coherence draws are the declared Gaussian Schell-model spread
     CHECK(internal::ComputeDistantCoherenceDeviation(0, EDGE_WAVELENGTH_WORLD) == 0);
     // A zero deviation returns the direction bit for bit, so lights without a declared width keep today's results.
     const math::Vector3d oblique{0.6, 0, 0.8};
-    const math::Vector3d unchanged = internal::SampleDistantCoherenceDirection(oblique, 0, 0.3, 0.7);
+    const math::Vector3d unchanged =
+        internal::SampleDistantCoherenceDirection(oblique, 0, { .First = 0.3, .Second = 0.7 });
     CHECK(unchanged.X == oblique.X);
     CHECK(unchanged.Y == oblique.Y);
     CHECK(unchanged.Z == oblique.Z);
@@ -678,8 +691,10 @@ TEST_CASE("Distant coherence draws are the declared Gaussian Schell-model spread
             const math::Vector3d tilted = internal::SampleDistantCoherenceDirection(
                 TOWARD_LIGHT_WORLD,
                 deviation,
-                (static_cast<float64>(radius) + 0.5) / static_cast<float64>(COHERENCE_RADIUS_STRATA),
-                (static_cast<float64>(angle) + 0.5) / static_cast<float64>(COHERENCE_ANGLE_STRATA));
+                {
+                    .First = (static_cast<float64>(radius) + 0.5) / static_cast<float64>(COHERENCE_RADIUS_STRATA),
+                    .Second = (static_cast<float64>(angle) + 0.5) / static_cast<float64>(COHERENCE_ANGLE_STRATA),
+                });
             CHECK(math::Abs(math::Dot(tilted, tilted) - 1) < 1e-12);
             // Slopes against the axis: the tangents of the tilt angles.
             sumX += tilted.X / tilted.Z;
@@ -727,8 +742,12 @@ TEST_CASE("A distant source's declared coherence width blurs UTD and Fraunhofer 
             {
                 const float64 receiverX = GetReceiverX(step);
                 const float64 actual = EvaluatePartiallyCoherentPower(scene, receiverX, connection, widthWorld);
-                const float64 expected =
-                    EvaluateMutualIntensitySlitPower(receiverX, widthWorld, GetWavelength(connection));
+                const float64 expected = EvaluateMutualIntensitySlitPower(
+                {
+                    .ReceiverX = receiverX,
+                    .WidthWorld = widthWorld,
+                    .WavelengthWorld = GetWavelength(connection),
+                });
                 CAPTURE(receiverX, actual, expected);
                 CHECK(math::Abs(actual - expected) < PARTIAL_SLIT_POWER_TOLERANCE);
                 worst = math::Max(worst, math::Abs(actual - expected));

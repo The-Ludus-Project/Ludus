@@ -643,53 +643,65 @@ math::Vector3d WidenReferenceVector(math::Vector3 value) noexcept
 // spatially coherent beam per direction: the narrowest Gaussian beam that reaches the receiver from that plane, with
 // its waist at the receiver. It tends to the plane wave for obstacles near the receiver; the UTD operator takes the
 // plane wave itself. This construction is original (render-graph-authoring.md, "Distant and environment emission").
+// The distant connections that draw a coherence tilt, by their slot in each depth's coherence dimensions.
+enum class ReferenceCoherenceSlot : uint32
+{
+    NextEvent = LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT,
+    LightVertex = LUDUS_REFERENCE_COHERENCE_LIGHT_VERTEX_SLOT,
+    Relay = LUDUS_REFERENCE_COHERENCE_RELAY_SLOT,
+};
+// First coherence dimension of `slot` at the vertex of `depth`.
+uint32 GetReferenceCoherenceDimension(uint32 depth, ReferenceCoherenceSlot slot) noexcept
+{
+    return LUDUS_REFERENCE_COHERENCE_FIRST_DIMENSION + LUDUS_REFERENCE_COHERENCE_DIMENSIONS * depth +
+           static_cast<uint32>(slot);
+}
 // A source with a declared coherence width is a Gaussian Schell-model field (SampleDistantCoherenceDirection in
-// wave_connection.cpp): each connection evaluates one plane wave of its ensemble, tilted by the two dimensions of
-// coherence slot `coherenceSlot` at `depth`, so the estimate averages their coherent powers.
+// wave_connection.cpp): each connection evaluates one plane wave of its ensemble, tilted by the two dimensions from
+// `first`, so the estimate averages their coherent powers.
 math::Vector3d SampleReferenceCoherenceDirection(const ReferenceJob& job,
                                                  const ReferencePath& path,
-                                                 math::Vector3d towardLightWorld,
                                                  float32 coherenceWidthWorld,
-                                                 uint32 depth,
-                                                 uint32 coherenceSlot) noexcept
+                                                 math::Vector3d towardLightWorld,
+                                                 uint32 first) noexcept
 {
     if (coherenceWidthWorld <= 0)
     {
         return towardLightWorld;
     }
-    const uint32 first =
-        LUDUS_REFERENCE_COHERENCE_FIRST_DIMENSION + LUDUS_REFERENCE_COHERENCE_DIMENSIONS * depth + coherenceSlot;
     return SampleDistantCoherenceDirection(
         towardLightWorld,
         ComputeDistantCoherenceDeviation(static_cast<float64>(coherenceWidthWorld),
                                          static_cast<float64>(job.Description.OpticalWavelengthWorld)),
-        static_cast<float64>(ReferenceRandom(job, path, static_cast<uint16>(first))),
-        static_cast<float64>(ReferenceRandom(job, path, static_cast<uint16>(first + 1))));
+        {
+            .First = static_cast<float64>(ReferenceRandom(job, path, static_cast<uint16>(first))),
+            .Second = static_cast<float64>(ReferenceRandom(job, path, static_cast<uint16>(first + 1))),
+        });
 }
 // Power of a directional or environment light's optical connection over `segment`, from its virtual source plane to
-// the receiver's offset origin; a declared coherence width tilts the direction by coherence slot `coherenceSlot` of
-// the path's depth. Failure records the cause.
+// the receiver's offset origin; a declared coherence width tilts the direction by `coherenceSlot` at the path's
+// depth. Failure records the cause.
 rhi::RasterStatus EvaluateOpticalDistantConnection(const ReferenceJob& job,
                                                    ReferenceCaptureInfo& inoutInfo,
                                                    const ReferencePath& path,
                                                    const ReferenceLightSegment& segment,
-                                                   uint32 coherenceSlot,
+                                                   ReferenceCoherenceSlot coherenceSlot,
                                                    float32& outTransmission) noexcept
 {
     const math::Vector3d towardWorld = WidenReferenceVector(segment.DirectionWorld);
     const float64 lengthWorld = math::Sqrt(math::Dot(towardWorld, towardWorld));
     WaveConnectionChain chain;
     if (lengthWorld <= 0 || math::IsFinite(lengthWorld) == false ||
-        TryMakeDistantWaveConnectionChain(job.Scene,
-                                          WidenReferenceVector(segment.StartWorld),
-                                          SampleReferenceCoherenceDirection(job,
-                                                                            path,
-                                                                            towardWorld * (1 / lengthWorld),
-                                                                            segment.CoherenceWidthWorld,
-                                                                            path.Depth,
-                                                                            coherenceSlot),
-                                          GetOpticalWavelengthWorld(job, path),
-                                          chain) == false)
+        TryMakeDistantWaveConnectionChain(
+            job.Scene,
+            WidenReferenceVector(segment.StartWorld),
+            SampleReferenceCoherenceDirection(job,
+                                              path,
+                                              segment.CoherenceWidthWorld,
+                                              towardWorld * (1 / lengthWorld),
+                                              GetReferenceCoherenceDimension(path.Depth, coherenceSlot)),
+            GetOpticalWavelengthWorld(job, path),
+            chain) == false)
     {
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidShadowSegment);
     }
@@ -761,7 +773,7 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
                                                    inoutInfo,
                                                    path,
                                                    segment,
-                                                   LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT,
+                                                   ReferenceCoherenceSlot::NextEvent,
                                                    transmission);
         if (status != rhi::RasterStatus::Ready)
         {
@@ -1316,12 +1328,12 @@ rhi::RasterStatus EvaluateDistantOpticalRelay(const ReferenceJob& job,
     if (lengthWorld <= 0 || math::IsFinite(lengthWorld) == false || path.Depth == 0 ||
         TryMakeDistantWaveRelayChain(job.Scene,
                                      relay,
-                                     SampleReferenceCoherenceDirection(job,
-                                                                       path,
-                                                                       towardWorld * (1 / lengthWorld),
-                                                                       job.Description.EnvironmentCoherenceWidthMeters,
-                                                                       path.Depth - 1,
-                                                                       LUDUS_REFERENCE_COHERENCE_RELAY_SLOT),
+                                     SampleReferenceCoherenceDirection(
+                                         job,
+                                         path,
+                                         job.Description.EnvironmentCoherenceWidthMeters,
+                                         towardWorld * (1 / lengthWorld),
+                                         GetReferenceCoherenceDimension(path.Depth - 1, ReferenceCoherenceSlot::Relay)),
                                      GetOpticalWavelengthWorld(job, path),
                                      chain) == false)
     {
@@ -1798,7 +1810,7 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
                                                 inoutInfo,
                                                 path,
                                                 segment,
-                                                LUDUS_REFERENCE_COHERENCE_LIGHT_VERTEX_SLOT,
+                                                ReferenceCoherenceSlot::LightVertex,
                                                 transmission)) != rhi::RasterStatus::Ready)
     {
         return rhi::RasterStatus::Failed;

@@ -269,6 +269,13 @@ enum class WaveSceneLight : uint8
     Point,
     Directional,
 };
+/// A directional light's declared coherence width in metres (zero: none) and the samples per pixel that average its
+/// ensemble.
+struct PartialCoherenceCapture final
+{
+    float32 CoherenceWidthWorld = 0;
+    uint32 Samples = 1;
+};
 void CaptureSceneWavePass(const WaveDevice& device,
                           uint32 screen,
                           const renderer::SceneShaderMaterial* materialOrNull,
@@ -277,8 +284,7 @@ void CaptureSceneWavePass(const WaveDevice& device,
                           uint32 width = EXTENT,
                           uint32 height = EXTENT,
                           WaveSceneLight light = WaveSceneLight::Point,
-                          float32 coherenceWidthWorld = 0,
-                          uint32 samples = 1)
+                          const PartialCoherenceCapture& coherence = {})
 {
     const StaticArray<math::Vector3, QUAD_VERTICES> receiverWorld{{{-1, -1, 1}, {1, -1, 1}, {-1, 1, 1}, {1, 1, 1}}};
     const float32 screenRightWorld = screen == 1 ? 1.0F : 0.0F;
@@ -311,7 +317,7 @@ void CaptureSceneWavePass(const WaveDevice& device,
         source.Kind = renderer::LightKind::Directional;
         source.Direction = {0, 0, -1};
         source.Intensity = 1;
-        source.CoherenceWidthMeters = coherenceWidthWorld;
+        source.CoherenceWidthMeters = coherence.CoherenceWidthWorld;
     }
     renderer::SceneShaderInputs inputs;
     inputs.Lights = {&source, 1};
@@ -328,7 +334,7 @@ void CaptureSceneWavePass(const WaveDevice& device,
                         {cameras.GetData(), CAMERA_COUNT},
                         inputs,
                         pass,
-                        samples,
+                        coherence.Samples,
                         outPixels,
                         width,
                         height);
@@ -872,8 +878,10 @@ TEST_CASE("Scene wave graph blurs a directional light's knife-edge fringes by it
                          EXTENT,
                          EXTENT,
                          WaveSceneLight::Directional,
-                         COHERENCE_WIDTH_WORLD,
-                         SAMPLES);
+                         {
+                             .CoherenceWidthWorld = COHERENCE_WIDTH_WORLD,
+                             .Samples = SAMPLES,
+                         });
     Array<math::Vector3> coherent;
     CaptureSceneWavePass(device, 2, nullptr, TRANSMISSION_PASS, coherent, EXTENT, EXTENT, WaveSceneLight::Directional);
     const float64 deviation =

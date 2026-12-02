@@ -632,8 +632,7 @@ float64 ComputeDistantCoherenceDeviation(float64 coherenceWidthWorld, float64 re
 }
 math::Vector3d SampleDistantCoherenceDirection(math::Vector3d towardLightWorld,
                                                float64 deviationRadians,
-                                               float64 firstSample,
-                                               float64 secondSample) noexcept
+                                               DistantCoherenceDraws draws) noexcept
 {
     if (deviationRadians <= 0)
     {
@@ -644,8 +643,8 @@ math::Vector3d SampleDistantCoherenceDirection(math::Vector3d towardLightWorld,
     const math::Vector3d crossWorld = math::Cross(helperWorld, towardLightWorld);
     const math::Vector3d axisXWorld = crossWorld * (1 / math::Sqrt(math::Dot(crossWorld, crossWorld)));
     const math::Vector3d axisYWorld = math::Cross(towardLightWorld, axisXWorld);
-    const float64 radius = deviationRadians * math::Sqrt(-2 * math::Log(1 - firstSample));
-    const float64 angle = 2 * math::kPi * secondSample;
+    const float64 radius = deviationRadians * math::Sqrt(-2 * math::Log(1 - draws.First));
+    const float64 angle = 2 * math::kPi * draws.Second;
     const math::Vector3d tiltedWorld =
         towardLightWorld + axisXWorld * (radius * math::Cos(angle)) + axisYWorld * (radius * math::Sin(angle));
     return tiltedWorld * (1 / math::Sqrt(math::Dot(tiltedWorld, tiltedWorld)));

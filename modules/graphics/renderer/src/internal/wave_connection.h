@@ -258,13 +258,19 @@ void AppendWaveRelayEvent(ReferenceOpticalRelay& inoutRelay,
 /// partial coherence. Both inputs must be finite and nonnegative; the reference wavelength positive.
 [[nodiscard]] float64 ComputeDistantCoherenceDeviation(float64 coherenceWidthWorld,
                                                        float64 referenceWavelengthWorld) noexcept;
+/// The two unit draws in [0,1) from which SampleDistantCoherenceDirection makes its normal deviates.
+struct DistantCoherenceDraws final
+{
+    /// Draw of the deviates' radius.
+    float64 First = 0;
+    /// Draw of the deviates' angle.
+    float64 Second = 0;
+};
 /// One direction of a distant source's Gaussian Schell-model ensemble: the unit towardLightWorld tilted along its two
 /// transverse axes (MakeWaveConnectionAxis in wave_connection.slang) by deviationRadians times two independent standard
-/// normal deviates, which the Box-Muller transform makes from the unit draws firstSample and secondSample in [0,1).
-/// Returns towardLightWorld unchanged for a zero deviation. See render-graph-authoring.md, "Distant and environment
-/// emission".
+/// normal deviates, which the Box-Muller transform makes from `draws`. Returns towardLightWorld unchanged for a zero
+/// deviation. See render-graph-authoring.md, "Distant and environment emission".
 [[nodiscard]] math::Vector3d SampleDistantCoherenceDirection(math::Vector3d towardLightWorld,
                                                              float64 deviationRadians,
-                                                             float64 firstSample,
-                                                             float64 secondSample) noexcept;
+                                                             DistantCoherenceDraws draws) noexcept;
 } // namespace ludus::graphics::renderer::internal

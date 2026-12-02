@@ -43,18 +43,20 @@ constexpr usize FINGERPRINT_ENVIRONMENT_BYTES = 3 * sizeof(float32);
     }
     return bytes;
 }
-// A distant light with a declared coherence width, and an environment with one, append the width; zero widths hash no
-// extra bytes.
-[[nodiscard]] usize GetDistantCoherenceFingerprintBytes(const DirectLight* lights,
-                                                        usize count,
-                                                        float32 environmentCoherenceWidthMeters) noexcept
+// A distant light with a declared coherence width appends the width; a zero width hashes no extra bytes.
+[[nodiscard]] usize GetLightCoherenceFingerprintBytes(const DirectLight* lights, usize count) noexcept
 {
-    usize bytes = environmentCoherenceWidthMeters != 0 ? sizeof(float32) : 0;
+    usize bytes = 0;
     for (usize i = 0; i < count; ++i)
     {
         bytes += lights[i].CoherenceWidthMeters != 0 ? sizeof(float32) : 0;
     }
     return bytes;
+}
+// An environment with a declared coherence width appends the width; a zero width hashes no extra bytes.
+[[nodiscard]] constexpr usize GetEnvironmentCoherenceFingerprintBytes(float32 coherenceWidthMeters) noexcept
+{
+    return coherenceWidthMeters != 0 ? sizeof(float32) : 0;
 }
 /// Serialized width of one fingerprinted RGB or world-space vector.
 constexpr usize FINGERPRINT_VECTOR_BYTES = 3 * sizeof(float32);
@@ -531,9 +533,8 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         triangleBytes + inoutJob.Scene.InstanceCount * FINGERPRINT_INSTANCE_BYTES +
         inoutJob.Description.LightCount * FINGERPRINT_LIGHT_BYTES +
         GetLightDiskFingerprintBytes(inoutJob.Lights, inoutJob.Description.LightCount) +
-        GetDistantCoherenceFingerprintBytes(inoutJob.Lights,
-                                            inoutJob.Description.LightCount,
-                                            inoutJob.Description.EnvironmentCoherenceWidthMeters) +
+        GetLightCoherenceFingerprintBytes(inoutJob.Lights, inoutJob.Description.LightCount) +
+        GetEnvironmentCoherenceFingerprintBytes(inoutJob.Description.EnvironmentCoherenceWidthMeters) +
         (inoutJob.LuminaireCount != 0 ? sizeof(uint32) + inoutJob.LuminaireCount * FINGERPRINT_LUMINAIRE_BYTES : 0) +
         FINGERPRINT_ENVIRONMENT_BYTES +
         (inoutJob.EnvironmentOrNull != nullptr ? 2 * sizeof(uint64) + 2 * sizeof(uint32) : 0) +
@@ -1353,7 +1354,8 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
         uint64(surfaceMaps) * FINGERPRINT_SURFACE_MAP_BYTES +
         uint64(subsurfaceMaterials) * FINGERPRINT_SUBSURFACE_BYTES + uint64(lights.Count) * FINGERPRINT_LIGHT_BYTES +
         GetLightDiskFingerprintBytes(lights.Lights, lights.Count) +
-        GetDistantCoherenceFingerprintBytes(lights.Lights, lights.Count, description.EnvironmentCoherenceWidthMeters) +
+        GetLightCoherenceFingerprintBytes(lights.Lights, lights.Count) +
+        GetEnvironmentCoherenceFingerprintBytes(description.EnvironmentCoherenceWidthMeters) +
         FINGERPRINT_ENVIRONMENT_BYTES + (environmentOrNull != nullptr ? 2 * sizeof(uint64) + 2 * sizeof(uint32) : 0) +
         GetMediumFingerprintBytes(mediumTriangles * REFERENCE_MEDIUM_TRIANGLE_CORNERS) +
         GetReferenceSkyFingerprintBytes(sky);

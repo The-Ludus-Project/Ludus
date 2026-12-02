@@ -3534,16 +3534,26 @@ TEST_CASE("A directional light's slit fringes match plane-wave Fresnel diffracti
 
 namespace
 {
-/// Plane-wave power behind a slit of half width halfWidthWorld, distanceWorld above the receiver at receiverX, for a
-/// Gaussian Schell-model field of coherence width widthWorld: (1 / (lambda d)) times the double integral over the slit
+/// A receiver at ReceiverX, DistanceWorld behind a slit of half width HalfWidthWorld, under a Gaussian Schell-model
+/// field of coherence width WidthWorld.
+struct GaussianSchellSlit final
+{
+    float64 ReceiverX = 0;
+    float64 HalfWidthWorld = 0;
+    float64 DistanceWorld = 0;
+    float64 WidthWorld = 0;
+    float64 WavelengthWorld = 0;
+};
+/// Plane-wave power behind `slit`: (1 / (lambda d)) times the double integral over the slit
 /// of the degree of coherence exp(-(s - t)^2 / (2 l^2)) and cos(k ((x - s)^2 - (x - t)^2) / (2 d)), by Simpson
 /// quadrature. It propagates the field's mutual intensity directly, not the plane waves that the operators average.
-float64 EvaluateGaussianSchellSlitPower(float64 receiverX,
-                                        float64 halfWidthWorld,
-                                        float64 distanceWorld,
-                                        float64 widthWorld,
-                                        float64 wavelengthWorld)
+float64 EvaluateGaussianSchellSlitPower(const GaussianSchellSlit& slit)
 {
+    const float64 receiverX = slit.ReceiverX;
+    const float64 halfWidthWorld = slit.HalfWidthWorld;
+    const float64 distanceWorld = slit.DistanceWorld;
+    const float64 widthWorld = slit.WidthWorld;
+    const float64 wavelengthWorld = slit.WavelengthWorld;
     constexpr usize INTERVALS = 256;
     const float64 step = 2 * halfWidthWorld / static_cast<float64>(INTERVALS);
     const float64 wavenumber = 2 * math::kPi / wavelengthWorld;
@@ -3738,11 +3748,14 @@ TEST_CASE("Distant lights with a declared coherence width blur slit fringes as t
         {
             const float64 receiverX =
                 (2 * (static_cast<float64>(column) + 0.5) / COLUMNS - 1) * static_cast<float64>(HALF_WIDTH_WORLD);
-            const float64 expected = EvaluateGaussianSchellSlitPower(receiverX,
-                                                                     static_cast<float64>(SLIT_HALF_WIDTH_WORLD),
-                                                                     static_cast<float64>(WALL_DEPTH_WORLD),
-                                                                     static_cast<float64>(COHERENCE_WIDTH_WORLD),
-                                                                     static_cast<float64>(OPTICAL_WAVELENGTH_WORLD));
+            const float64 expected = EvaluateGaussianSchellSlitPower(
+            {
+                .ReceiverX = receiverX,
+                .HalfWidthWorld = static_cast<float64>(SLIT_HALF_WIDTH_WORLD),
+                .DistanceWorld = static_cast<float64>(WALL_DEPTH_WORLD),
+                .WidthWorld = static_cast<float64>(COHERENCE_WIDTH_WORLD),
+                .WavelengthWorld = static_cast<float64>(OPTICAL_WAVELENGTH_WORLD),
+            });
             float64 sum = 0;
             float64 squares = 0;
             for (uint32 row = 0; row < ROWS; ++row)
