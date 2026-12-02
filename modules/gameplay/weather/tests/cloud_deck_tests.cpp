@@ -11,6 +11,7 @@ namespace
 using namespace ludus::gameplay::weather;
 using ludus::foundation::float64;
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): temperature then humidity, as ComputeDewPointCelsius.
 WeatherConditions MakeConditions(float64 temperatureCelsius, float64 relativeHumidity)
 {
     WeatherConditions conditions;

@@ -18,6 +18,7 @@ constexpr float64 MAGNUS_COEFFICIENT = 17.625;
 constexpr float64 MAGNUS_OFFSET_CELSIUS = 243.04;
 } // namespace
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): air temperature then humidity, as in the dew-point formula.
 float64 ComputeDewPointCelsius(float64 temperatureCelsius, float64 relativeHumidity) noexcept
 {
     const float64 humidity = foundation::math::Clamp(relativeHumidity, MINIMUM_CLOUD_RELATIVE_HUMIDITY, 1.0);
@@ -71,6 +72,7 @@ float64 ComputeCloudBaseAboveAnchorMetres(foundation::math::Vector3 anchorWorld,
     return reference + deck.BaseAboveReferenceMetres;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): X then Z is the World axes' order.
 void GetCloudDeckSamplePosition(const Climate& climate, float64& outXWorld, float64& outZWorld) noexcept
 {
     const weather_format::WeatherBoundsWorld& domain = climate.GetHeader().DomainWorld;
