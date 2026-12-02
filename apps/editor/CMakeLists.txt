@@ -1661,6 +1661,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::GraphicsRhi Qt6::Quick)
     endif()
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
+        target_sources(ludus_editor_tests PRIVATE tests/world_lighting_latency_tests.cpp)
         # The preview definitions, compiled shaders, render-graph host fixture (whose package
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.

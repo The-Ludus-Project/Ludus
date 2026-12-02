@@ -58,6 +58,15 @@ struct ViewportExposure final
     /// Meaningful when Mode is Physical.
     foundation::float32 ExposureValue100 = 0;
 };
+/// Input revision and applied lighting for one built-in viewport image, captured at submission.
+struct WorldLightingFrame final
+{
+    foundation::uint64 WorldRevision = 0;
+    foundation::uint64 CameraRevision = 0;
+    foundation::uint64 SubmittedTicks = 0;
+    QByteArray BakeKey;
+};
+
 // Main-thread renderer/device owner. Never destroys another preview's session.
 // Its frames reach PreviewViewport through the ViewportFrameSource contract.
 class RenderPreview final : public ViewportFrameSource
@@ -74,6 +83,11 @@ public:
     [[nodiscard]] bool SaveSurfaceBake();
     [[nodiscard]] QSharedPointer<const WorldSurfaceBake> GetSurfaceBake() const;
     [[nodiscard]] QString GetSurfaceBakeFailure() const;
+    [[nodiscard]] const WorldSurfaceBakeState& GetSurfaceBakeState() const noexcept;
+    [[nodiscard]] foundation::uint64 GetWorldRevision() const noexcept;
+    [[nodiscard]] foundation::uint64 GetCameraRevision() const noexcept;
+    /// Provenance of the image that the next successful TakeFrame will lease. GUI thread only.
+    [[nodiscard]] WorldLightingFrame GetPendingWorldLightingFrame() const;
     [[nodiscard]] bool Start();
     [[nodiscard]] bool AdmitDevice(const graphics::rhi::NativeDeviceDescription& native);
     /// Start an engine-owned headless device for viewports that cannot share Qt's device.
@@ -617,6 +631,11 @@ private:
     graphics::renderer::ViewportFrame mPendingFrame;
     graphics::renderer::ViewportImage mPendingImage;
     graphics::rhi::SubmissionToken mProducer;
+    foundation::uint64 mWorldRevision = 0;
+    foundation::uint64 mCameraRevision = 0;
+    WorldLightingFrame mPreparedWorldLighting;
+    WorldLightingFrame mSubmittedWorldLighting;
+    WorldLightingFrame mPendingWorldLighting;
 #if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
     QByteArray mBrowserPreparedSceneIdentity;
     QByteArray mBrowserSubmittedSceneIdentity;
