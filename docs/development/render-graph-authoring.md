@@ -5175,6 +5175,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | IsDielectricMaterial / IsSpecularMaterial / FollowSpecularChain | Glass tests and the bounded glass camera-path walk to the first shadeable surface |
 | TraceAndStorePrimaryHit / LoadPrimaryHitSurface | Trace and record a jittered camera ray in one pass, and rebuild its surface in a later pass; see [Share primary hit records between passes](#share-primary-hit-records-between-passes) |
 | MakeOrthonormalBasis | FoundationMath's right-handed tangent and bitangent for a unit normal (Duff et al. 2017), exact at both poles; see [Orthonormal basis](../modules/foundation/math.md#orthonormal-basis) |
+| WaveConnectionField / TryMakeUtdEdge / EvaluateUtdEdgeField | Coherent single-wavelength light connections: the direct field plus UTD edge-diffracted fields, squared once; see [Write wave shading in a custom graph](#write-wave-shading-in-a-custom-graph) |
 | ComputeMultipleImportanceWeight / ComputeMultipleImportancePowerWeight | FoundationMath's balance, power, cutoff and maximum MIS heuristics for two or three strategies; see [Multiple importance sampling weights](../modules/foundation/math.md#multiple-importance-sampling-weights) |
 
 #### Name results and kinds with the scene enumerations
@@ -11929,6 +11930,319 @@ subgraph, its **Light transport** option offers `ShadeGeometricRgb` and
 `ShadeSingleWavelengthWave` for those configurations. `ShadeWave` follows
 `WT_SPECTRUM`. The editor prefixes imported program names to fit the destination
 package.
+
+### Write wave shading in a custom graph
+
+Your own compute or ray-tracing graph can render RGB and Wave modes from one graph:
+the same passes, the same ray generation and the same geometric traversal. Rays stay
+rays in both modes, including primary hits, shadow and visibility rays and edge
+sampling. The mode changes only what each path carries and how contributions combine:
+
+- **RGB.** A path carries linear RGB radiance or throughput, and contributions add as
+  powers.
+- **Wave.** A path carries a wavelength, and each light connection carries a complex
+  field whose phase advances with path length (`k = 2*pi/lambda`). Emission and
+  material factors are evaluated at the wavelength. The connection's direct
+  (geometric-optics) field and its edge-diffracted fields add as complex values
+  before squaring, so they interfere and the shadow boundary is counted once. The
+  power is then resolved to RGB.
+
+Scene shaders reach these helpers through `scene_shader.slang`, which generated
+wrappers include. LUSL programs include `scene_shader.luslh`.
+
+| Operation | Meaning |
+| --- | --- |
+| `MultiplyWaveField`, `DivideWaveField`, `MakeWavePhase` | Complex arithmetic on `float2` (real, imaginary) fields. Add and scale fields with `float2` arithmetic, and take a field's power with `dot(field, field)`. `MakeWavePhase(phase)` is `exp(i*phase)` |
+| `ScaleWaveWavelengthWorld(designWavelengthWorld, nanometres)` | Optical wavelength in metres of light of the given vacuum wavelength, when `designWavelengthWorld` belongs to 550 nm light |
+| `TryMakeUtdEdge(begin, end, firstOpposite, secondOpposite, faceCount, out edge)` | A `UtdEdge` from a mesh edge and the third corner of each triangle that has it: one face for a boundary edge (a half-plane), two for a shared edge (a wedge). Returns false for a zero-length edge, a degenerate triangle or another face count |
+| `EvaluateUtdEdgeField(edge, source, receiver, wavelengthWorld)` | One edge's diffracted field for a point source, relative to the unobstructed field, and its diffraction point |
+| `BeginWaveConnectionField(source, receiver, wavelengthWorld, isVisible)` / `BeginDistantWaveConnectionField(propagation, receiver, wavelengthWorld, isVisible)` | A connection holding its direct field: `(1, 0)` when the straight connection is visible, otherwise zero. The distant form takes a directional light's unit propagation direction |
+| `AddUtdEdgeToWaveConnectionField(inout connection, edge)` | Add one edge's diffracted field. Returns whether the edge diffracts this connection |
+| `GetWaveConnectionPower(connection)` | The squared magnitude of the field: the factor that multiplies the connection's unshadowed contribution |
+| `EvaluateWaveFreeSpaceField(source, receiver, wavelengthWorld)` | `exp(-i*k*r)/r`, the unobstructed field of a unit point source: the reference that every relative field above is divided by |
+| `SampleWavelengthNanometers`, `EvaluateUpliftedSpectrum`, `ConvertSpectralRadiance`, `EvaluateSensorSensitivity` | The [spectral camera](#spectral-optical-connections): a uniform wavelength draw, the spectral value of an authored RGB colour and the RGB estimate of a spectral radiance |
+
+#### Fields, phases and wavelengths
+
+Every field is relative to the unobstructed free-space field of the connection's
+source at the receiver: `exp(-i*k*r)/r` for a point source at distance `r`, or the
+plane wave's value for a distant source. In that normalization the direct field is
+one or zero, and `EvaluateUtdEdgeField` returns the diffracted field `u_e(R)` of
+[UTD edge diffraction](#utd-edge-diffraction-connections). Its phase is the delay of
+the longer path `s' + s - r` through the diffraction point, with the `exp(-i*k*r)`
+convention: a path `d` metres longer carries `MakeWavePhase(-2*pi*d/lambda)` relative
+to the direct path. The connection's power relative to the unshadowed light is
+therefore
+
+```text
+P = |V + sum over edges e of u_e(R)|^2
+```
+
+where `V` is the binary visibility of the straight connection. Multiply the
+connection's ordinary unshadowed contribution by `P`: for example, the light sample's
+incident coefficient times the BSDF and the receiver cosine, divided by the sample's
+probabilities.
+
+Written out for a point source `y`, a diffraction point `Q` and a receiver `x`, with
+`s' = |Q - y|`, `s = |x - Q|` and `r = |x - y|`, the relative edge field is
+
+```text
+u_e(x) = E_d(x) / E_free(x),    E_free(x) = exp(-i*k*r) / r
+       = (r / s') * D * A(s', s) * exp(-i*k*(s' + s - r))
+A(s', s) = sqrt(s' / (s * (s' + s)))
+```
+
+`D` is the wedge coefficient (its incident terms) with distance parameter
+`L = s*s'*sin^2(beta0)/(s + s')`. The coefficient's `1/sin(beta0)` cancels against
+`sqrt(L)`, so the product reduces to `r/(s' + s)` times the coefficient's bracket:
+the spreading factor of the formula in [UTD edge diffraction](#utd-edge-diffraction-connections). A light-tracing
+(splat) estimator can store this relative value directly. It samples `Q` and a
+diffracted direction on Keller's cone, traces to a landing point `x`, and adds
+`EvaluateUtdEdgeField(edge, y, x, lambda).Field`, divided by its sampling densities,
+to the texel of `x`. The landing point satisfies Keller's law for `Q` by
+construction, so the helper's diffraction point equals the sampled one. A shade pass
+then multiplies the unshadowed contribution by `|V + T|^2`, where `T` is the texel's
+sum.
+
+Relative fields from different source points have different references, so how they
+combine is the caller's choice of source coherence:
+
+- **Incoherent source.** Fields add only within one source point. Different source
+  points, such as an area light's samples, add powers. The wave-tracing template and
+  its CPU oracle assume this: they square each light sample's connection before
+  adding.
+- **Coherent source.** Fields add across source points. Convert each relative field
+  to an absolute one with `MultiplyWaveField(relative, EvaluateWaveFreeSpaceField(y, x,
+  lambda))`, multiply by the source's amplitude and phase at `y`, `exp(i*Phi0(y))`,
+  and add. The power of the absolute sum is then an irradiance, not a factor on the
+  unshadowed light. The wave-tracing template renders no coherent extended sources.
+
+Wavelengths are lengths in the scene's world units (metres). The phases are exact
+in binary32 only while the wavelength is a reasonable fraction of the geometry: a
+physical 550 nm wavelength across a metre-scale scene loses the phase. Choose a
+design wavelength in world units, as `WT_WAVELENGTH_NANOMETERS` does (5 mm in the
+UTD checks below). The scalar wave equation is unchanged when every length and the
+wavelength scale together, so a 5 mm design wavelength renders the diffraction of
+the scene shrunk by `550 nm / 5 mm`.
+
+#### Build edges from your mesh data
+
+`UtdEdge` stores the edge segment and, for each face, the unit direction that lies
+in the face and points away from the edge. Pass `TryMakeUtdEdge` the edge's two
+corners and the third corner of each triangle that has the edge. The faces need no
+winding or outward normal: the operator treats the angular sector between them that
+holds the source as the exterior. Two coplanar faces form a flat edge, which never
+diffracts. The engine's own connection operators treat triangles as sharing an edge
+when their corner positions are bit-for-bit equal.
+
+`AddUtdEdgeToWaveConnectionField` evaluates an unoccluded edge. It does not trace
+the diffracted path from the source through the diffraction point to the receiver.
+Test that path's visibility yourself when other geometry may block it, and add the
+field only when it is clear.
+
+#### Select RGB or Wave entry points with an option
+
+Write one shader source whose sampling and visibility code both modes share. Keep
+the carried quantity behind a small set of functions: how a path starts, how an
+authored RGB factor becomes the carried value, how a light connection combines, and
+how the result becomes RGB. Each mode is then an entry function that passes a
+constant mode to the shared code, and an Enum option that targets the stage's
+program selects the entry. The option works for a `RayTracingPipeline`
+ray-generation stage (`shaders.raygen.program` below) and for a `ComputePipeline`
+(`shaders.compute.program`, as the wave-tracing library's `LightTransport` does).
+Declare both programs in the manifest with the same `source` and `stage`, and
+different `id` and `function` values.
+
+```slang
+static const float UTD_DESIGN_WAVELENGTH_WORLD = 0.005;
+static const float UTD_WAVELENGTH_NANOMETERS = 550;
+
+/// What one camera path carries. Both modes trace the same rays; only these values and the
+/// functions below differ.
+struct UtdCarrier
+{
+    bool IsWave;
+    float WavelengthNanometers;
+    float WavelengthWorld;
+};
+UtdCarrier BeginUtdCarrier(bool isWave)
+{
+    UtdCarrier carrier = (UtdCarrier)0;
+    carrier.IsWave = isWave;
+    // A fixed wavelength; or draw one per path with SampleWavelengthNanometers.
+    carrier.WavelengthNanometers = UTD_WAVELENGTH_NANOMETERS;
+    carrier.WavelengthWorld = ScaleWaveWavelengthWorld(UTD_DESIGN_WAVELENGTH_WORLD, carrier.WavelengthNanometers);
+    return carrier;
+}
+/// An authored RGB factor (emission, albedo, BSDF value) as the carried quantity: RGB as is,
+/// or its spectral value at the path's wavelength in every channel.
+float3 CarryUtdFactor(UtdCarrier carrier, float3 linearRgb)
+{
+    return carrier.IsWave == true ? float3(EvaluateUpliftedSpectrum(linearRgb, carrier.WavelengthNanometers))
+                                  : linearRgb;
+}
+/// One light connection's power relative to its unshadowed power. RGB adds the direct
+/// visibility and each edge's diffracted power; Wave adds the direct field and each edge's
+/// field, then squares once.
+float CombineUtdConnection(UtdCarrier carrier, float3 lightWorld, float3 receiverWorld, bool isVisible)
+{
+    WaveConnectionField connection =
+        BeginWaveConnectionField(lightWorld, receiverWorld, carrier.WavelengthWorld, isVisible);
+    float power = isVisible == true ? 1 : 0;
+    for (uint index = 0; index < GetMeshEdgeCount(); ++index)
+    {
+        MeshEdge mesh = LoadMeshEdge(index); // Your graph's edge buffer.
+        UtdEdge edge;
+        if (TryMakeUtdEdge(mesh.BeginWorld,
+                           mesh.EndWorld,
+                           mesh.FirstOppositeWorld,
+                           mesh.SecondOppositeWorld,
+                           mesh.FaceCount,
+                           edge) == false)
+            continue;
+        if (carrier.IsWave == true)
+        {
+            AddUtdEdgeToWaveConnectionField(connection, edge);
+        }
+        else
+        {
+            UtdEdgeField diffracted = EvaluateUtdEdgeField(edge, lightWorld, receiverWorld, carrier.WavelengthWorld);
+            power += dot(diffracted.Field, diffracted.Field);
+        }
+    }
+    return carrier.IsWave == true ? GetWaveConnectionPower(connection) : power;
+}
+/// The carried value as linear RGB.
+float3 ResolveUtdCarrier(UtdCarrier carrier, float3 value)
+{
+    return carrier.IsWave == true ? ConvertSpectralRadiance(value.x, carrier.WavelengthNanometers) : value;
+}
+float3 ShadeUtd(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, bool isWave)
+{
+    UtdCarrier carrier = BeginUtdCarrier(isWave);
+    // Shared by both modes: trace the camera ray, sample a light and test the straight
+    // connection. lightWorld is Incident.PositionWorld of the light sample.
+    ...
+    float3 unshadowed =
+        CarryUtdFactor(carrier, lightRgb) * CarryUtdFactor(carrier, bsdfRgb) * cosine / probability;
+    return ResolveUtdCarrier(carrier,
+                             unshadowed * CombineUtdConnection(carrier, lightWorld, hit.PositionWorld, isVisible));
+}
+float3 GenerateUtdRgb(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+{
+    return ShadeUtd(scene, launch, queries, false);
+}
+float3 GenerateUtdWave(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+{
+    return ShadeUtd(scene, launch, queries, true);
+}
+```
+
+Each entry passes a constant, so the compiler removes the other mode's branches. The
+RGB branch above keeps an incoherent diffraction term. It counts the shadow boundary
+twice: the binary visibility drops there, and the edge's power adds a quarter of the
+unshadowed power on both sides. Return `power` without the edge loop for plain
+geometric shadows.
+`GetMeshEdgeCount`, `LoadMeshEdge` and `MeshEdge` stand for your graph's own edge
+records. For a directional light, begin with `BeginDistantWaveConnectionField` and
+the light's propagation direction (the negated direction towards the light).
+
+On the ray pipeline node, declare the option and its programs:
+
+```json
+{
+  "id": "utd",
+  "kind": "RayTracingPipeline",
+  "shaders": [
+    { "id": "raygen", "stage": "ray_generation", "program": "UtdRaygenRgb" },
+    { "id": "closest_hit", "stage": "closest_hit", "program": "UtdClosestHit" },
+    { "id": "miss", "stage": "miss", "program": "UtdMiss" }
+  ],
+  "options": [
+    {
+      "id": "LightTransport",
+      "label": "Light transport",
+      "type": "Enum",
+      "target": "shaders.raygen.program",
+      "values": ["UtdRaygenRgb", "UtdRaygenWave"],
+      "default": "UtdRaygenRgb"
+    }
+  ]
+}
+```
+
+Choose the value for each render mode in one of two ways:
+
+- **Inside one file.** Give each configuration a copy of the node with its own
+  `"overrides": {"LightTransport": "UtdRaygenWave"}`, and map the two configurations
+  with `light_transport` ([Switch between RGB and wave rendering](#switch-between-rgb-and-wave-rendering)).
+- **Through a subgraph.** Forward the option from the library configuration
+  (`"target": "utd.LightTransport"`). In the root graph, give the RGB and Wave
+  configurations a Subgraph node with `"overrides": {"LightTransport": "UtdRaygenRgb"}`
+  and `"overrides": {"LightTransport": "UtdRaygenWave"}`. The
+  [wave-ray-tracing template](#switch-between-rgb-and-wave-rendering) composes its
+  `transport.lurender.json` this way.
+
+Each configuration builds only its selected program, and a package cooks the
+callback sets of all its configurations, so switching the render mode needs no
+rebuild. An override outside the option's values is rejected when the graph is saved.
+
+#### Resolve the wavelength to RGB
+
+In Wave mode the path carries a spectral value at its wavelength.
+`ConvertSpectralRadiance(value, lambda)` returns the camera sensor's linear RGB
+response to it, scaled by the 400 nm range:
+
+- **A sampled wavelength.** Draw `lambda = SampleWavelengthNanometers(u, 0)` from one
+  of your random dimensions, and use
+  `ScaleWaveWavelengthWorld(UTD_DESIGN_WAVELENGTH_WORLD, lambda)` as the connection's
+  wavelength. The conversion is then an unbiased one-sample estimate. Its average over
+  samples is the [spectral integral](#spectral-optical-connections), so white light
+  separates into coloured fringes.
+- **One fixed wavelength**, for example from a graph option. The image shows that
+  spectral line in its own hue: one term of the spectral integral, not an estimate of
+  the full-colour image. A white surface under white light renders in the line's
+  colour.
+
+The wave-ray-tracing template's `ShadeSingleWavelengthWave` (`WT_SPECTRUM` `0`) takes
+a third choice: it keeps the authored RGB factors and multiplies the RGB
+contribution by the connection power at one wavelength. Diffraction then does not
+separate colours.
+
+The UTD field keeps the incident shadow-boundary terms of Kouyoumjian and Pathak's
+wedge coefficient. Each edge acts as an absorbing (Kirchhoff) edge, and corner
+diffraction at edge endpoints is omitted. `AddUtdEdgeToWaveConnectionField` adds
+single diffraction by each edge. Diffraction by several edges in a row needs the
+engine's [multiple edge diffraction](#multiple-edge-diffraction) operator.
+Thank you to Robert G. Kouyoumjian and Prabhakar H. Pathak,
+[A Uniform Geometrical Theory of Diffraction for an Edge in a Perfectly Conducting Surface](https://doi.org/10.1109/PROC.1974.9651),
+Proceedings of the IEEE 62(11), 1448–1461 (1974), for the coefficient; to Joseph B.
+Keller, [Geometrical Theory of Diffraction](https://doi.org/10.1364/JOSA.52.000116),
+Journal of the Optical Society of America 52(2), 116–130 (1962), for the diffraction
+point; and to Shlomi Steinberg and Matt Pharr,
+[Wave Tracing: Generalizing The Path Integral To Wave Optics](https://doi.org/10.1111/cgf.70322),
+Computer Graphics Forum 45(2), e70322 (2026), Section 5.2.2, for summing the
+free-space and edge fields coherently. The spectral camera's sources are cited under
+[spectral optical connections](#spectral-optical-connections).
+
+Evidence, on an Apple M5 with Metal:
+
+- `wave_edge_diffraction_tests.cpp` (`[wave-utd]`) checks the CPU twins:
+  a knife-edge mesh triangle's connection power matches Fresnel–Kirchhoff diffraction,
+  with one quarter of the power at the shadow boundary; a wedge gives the same field
+  for either face order; flat, zero-length and degenerate edges are rejected or never
+  diffract; the distant form equals the plane-wave field plus the direct term; and
+  the free-space field has zero phase at whole wavelengths and inverse-square power.
+- `wave_tracing_parity_tests.cpp` (`[wave-utd][wave-analytic]`) builds the edge on the
+  GPU with `TryMakeUtdEdge` and sums the connection with `WaveConnectionField`. It
+  matches Sommerfeld's half-plane and the conducting right-angle wedge within the
+  `5e-4` GPU bound of the [analytic validation](#analytic-validation-of-the-utd-operator).
+  The GPU's `EvaluateWaveFreeSpaceField` matches its CPU twin to within the binary32
+  distance error times `2*pi*r/lambda`. The phase of an absolute field degrades with the
+  number of wavelengths; relative fields take theirs from path differences and keep it.
+  The `[wave-spectral]` case checks `ScaleWaveWavelengthWorld` against its CPU twin.
+- `test_render_graph_ray.py` checks that an option on a ray-generation program
+  selects each configuration's callbacks, and that the package cooks both sets.
 
 ### Declared scalar connection integral
 

@@ -1034,6 +1034,55 @@ class RayPipelineTests(unittest.TestCase):
         keys = {program['key'] for program in descriptor['programs']}
         self.assertTrue(all(recipe['compute'] in keys for recipe in recipes))
 
+    def test_ray_generation_program_option_selects_each_render_modes_callbacks(self):
+        # An RGB/Wave graph: an Enum option on the ray-generation program, as the wave-tracing library's LightTransport
+        # targets its compute program, set per configuration and mapped to the World viewport's render modes.
+        # Scene callbacks, as a custom UTD graph's: several callback sets in one package need the scene interface.
+        root = Path(self.temporary.name)
+        source = root / 'source'
+        shutil.copytree(ROOT / 'tests/sdk_consumer/rg2/scene_ray', source)
+        manifest = source / 'main.lushader.json'
+        programs = json.loads((source / 'main.lushader.json.in').read_text().replace('@RG2_TEST_PROFILES@', '["metal"]'))
+        generate = next(program for program in programs['programs'] if program['id'] == 'Generate')
+        programs['programs'].append({**generate, 'id': 'GenerateWave'})
+        manifest.write_text(json.dumps(programs, indent=2) + '\n')
+        path = source / 'main.lurender.json'
+        document = json.loads(path.read_text())
+        rgb = document['configurations'][0]
+        trace = next(node for node in rgb['nodes'] if node['kind'] == 'RayTracingPipeline')
+        trace['options'] = [{'id': 'LightTransport', 'label': 'Light transport', 'type': 'Enum',
+                             'target': 'shaders.ray_generation.program', 'values': ['Generate', 'GenerateWave'],
+                             'default': 'Generate'}]
+        wave = deepcopy(rgb)
+        wave['id'] = 'Wave'
+        next(node for node in wave['nodes'] if node['kind'] == 'RayTracingPipeline')['overrides'] = {
+            'LightTransport': 'GenerateWave'}
+        document['configurations'].append(wave)
+        document['light_transport'] = {'rgb': rgb['id'], 'wave': 'Wave'}
+        path.write_bytes(graph.canonical_asset(document))
+        selected = {}
+        for configuration in (rgb['id'], 'Wave'):
+            plan = graph.compile_graph(path, configuration=configuration)
+            operation = next(item for item in plan['passes'] if item['kind'] == 'RayTracing')
+            self.assertNotIn('options', operation['pipeline'])
+            selected[configuration] = ray.callback_programs(ray.program_tuple(operation['pipeline']))
+        self.assertEqual({rgb['id']: ('Generate', 'Miss', 'Closest'), 'Wave': ('GenerateWave', 'Miss', 'Closest')},
+                         selected)
+        # The package cooks both callback sets, so either render mode runs without a rebuild.
+        environment = stand_in_luslc(root)
+        if environment is None:
+            self.skipTest('set LUDUS_LUSLC to lower the LUSL ray image recipe')
+        with patch.dict(os.environ, environment):
+            *_, ray_profiles = build.prepare_sources(manifest, stage_helper(root / 'sdk'))
+        cooked = {ray.callback_programs(variant) for profile in ray_profiles for variant in profile['variants']}
+        self.assertEqual({('Generate', 'Miss', 'Closest'), ('GenerateWave', 'Miss', 'Closest')}, cooked)
+        # A value outside the option's programs is rejected when the graph is saved.
+        wave['nodes'] = [{**node, 'overrides': {'LightTransport': 'GenerateGhost'}}
+                         if node['kind'] == 'RayTracingPipeline' else node for node in wave['nodes']]
+        document['configurations'][1] = wave
+        with self.assertRaises(ToolingError):
+            graph.canonical_asset(document)
+
 
 @unittest.skipUnless(os.environ.get('LUDUS_RG1_SLANG') and os.environ.get('LUDUS_RG1_HELPER') and os.environ.get('LUDUS_RG1_CROSS'),
                      'set LUDUS_RG1_SLANG, LUDUS_RG1_HELPER and LUDUS_RG1_CROSS for native ray compiler acceptance')

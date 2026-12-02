@@ -809,6 +809,107 @@ UtdEdgeField EvaluateUtdPlaneWaveEdgeField(const UtdEdge& edge,
     return ComposeUtdEdgeField(edge, frame, incidence, wavelengthWorld);
 }
 
+bool TryMakeUtdEdge(math::Vector3d beginWorld,
+                    math::Vector3d endWorld,
+                    math::Vector3d firstOppositeWorld,
+                    math::Vector3d secondOppositeWorld,
+                    uint32 faceCount,
+                    UtdEdge& outEdge) noexcept
+{
+    outEdge = {};
+    if (faceCount == 0 || faceCount > UTD_MAX_EDGE_FACES)
+    {
+        return false;
+    }
+    const math::Vector3d edgeWorld = endWorld - beginWorld;
+    const float64 lengthWorld = math::Sqrt(math::Dot(edgeWorld, edgeWorld));
+    if (lengthWorld <= 0 || math::IsFinite(lengthWorld) == false)
+    {
+        return false;
+    }
+    const math::Vector3d tangent = edgeWorld * (1 / lengthWorld);
+    UtdEdge edge;
+    edge.BeginWorld = beginWorld;
+    edge.EndWorld = endWorld;
+    edge.FaceCount = faceCount;
+    for (uint32 face = 0; face < faceCount; ++face)
+    {
+        const math::Vector3d offsetWorld = (face == 0 ? firstOppositeWorld : secondOppositeWorld) - beginWorld;
+        const math::Vector3d inFaceWorld = offsetWorld - tangent * math::Dot(offsetWorld, tangent);
+        const float64 inFaceLength = math::Sqrt(math::Dot(inFaceWorld, inFaceWorld));
+        if (inFaceLength <= 0 || math::IsFinite(inFaceLength) == false)
+        {
+            return false;
+        }
+        edge.FaceDirectionsWorld[face] = inFaceWorld * (1 / inFaceLength);
+    }
+    outEdge = edge;
+    return true;
+}
+
+WaveConnectionField BeginWaveConnectionField(math::Vector3d sourceWorld,
+                                             math::Vector3d receiverWorld,
+                                             float64 wavelengthWorld,
+                                             bool isVisible) noexcept
+{
+    WaveConnectionField connection;
+    connection.Field = {isVisible == true ? 1.0 : 0.0, 0};
+    connection.SourceWorld = sourceWorld;
+    connection.ReceiverWorld = receiverWorld;
+    connection.WavelengthWorld = wavelengthWorld;
+    return connection;
+}
+
+WaveConnectionField BeginDistantWaveConnectionField(math::Vector3d propagationWorld,
+                                                    math::Vector3d receiverWorld,
+                                                    float64 wavelengthWorld,
+                                                    bool isVisible) noexcept
+{
+    WaveConnectionField connection = BeginWaveConnectionField({}, receiverWorld, wavelengthWorld, isVisible);
+    connection.PropagationWorld = propagationWorld;
+    connection.IsPlaneWave = true;
+    return connection;
+}
+
+bool AddUtdEdgeToWaveConnectionField(WaveConnectionField& inoutConnection, const UtdEdge& edge) noexcept
+{
+    const UtdEdgeField diffracted =
+        inoutConnection.IsPlaneWave == true
+            ? EvaluateUtdPlaneWaveEdgeField(edge,
+                                            { .PropagationWorld = inoutConnection.PropagationWorld },
+                                            inoutConnection.ReceiverWorld,
+                                            inoutConnection.WavelengthWorld)
+            : EvaluateUtdEdgeField(edge,
+                                   inoutConnection.SourceWorld,
+                                   inoutConnection.ReceiverWorld,
+                                   inoutConnection.WavelengthWorld);
+    if (diffracted.IsDiffracting == false)
+    {
+        return false;
+    }
+    inoutConnection.Field = AddFields(inoutConnection.Field, diffracted.Field);
+    ++inoutConnection.DiffractingEdgeCount;
+    return true;
+}
+
+float64 GetWaveConnectionPower(const WaveConnectionField& connection) noexcept
+{
+    return connection.Field.Real * connection.Field.Real + connection.Field.Imaginary * connection.Field.Imaginary;
+}
+
+WaveField
+EvaluateWaveFreeSpaceField(math::Vector3d sourceWorld, math::Vector3d receiverWorld, float64 wavelengthWorld) noexcept
+{
+    const math::Vector3d offsetWorld = receiverWorld - sourceWorld;
+    const float64 distanceWorld = math::Sqrt(math::Dot(offsetWorld, offsetWorld));
+    if (distanceWorld <= 0 || wavelengthWorld <= 0 || math::IsFinite(distanceWorld) == false)
+    {
+        return {};
+    }
+    const float64 cycles = distanceWorld / wavelengthWorld;
+    return ScaleField(MakePhase(-2 * math::kPi * (cycles - math::Floor(cycles))), 1 / distanceWorld);
+}
+
 // Multiple diffraction: chains of edges that diffract in a row. Thanks to Shlomi Steinberg and Matt Pharr, "Wave
 // Tracing: Generalizing The Path Integral To Wave Optics", CGF 45(2), e70322 (2026), https://doi.org/10.1111/cgf.70322
 // : Section 4.2 (Eq. 9) chains the operators of successive interaction regions, Section 5.2.2 joins the regions before
