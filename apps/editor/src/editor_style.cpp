@@ -555,6 +555,12 @@ void EditorStyle::polish(QWidget* widget)
     {
         scroll->setFocusPolicy(Qt::NoFocus);
     }
+    // Item views ring their own frame and current row, so macOS must not add its native focus halo around the whole
+    // view as a third marker, in its own colour and corner radius.
+    if (qobject_cast<QAbstractItemView*>(widget) != nullptr)
+    {
+        widget->setAttribute(Qt::WA_MacShowFocusRect, false);
+    }
     // Hover repaints for the controls drawn here that the platform style does not already track.
     if (qobject_cast<QTabBar*>(widget) != nullptr || qobject_cast<QToolButton*>(widget) != nullptr)
     {

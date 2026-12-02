@@ -191,13 +191,15 @@ The driver also checks the following comparisons against their scheduled work:
   tick replay hash against equivalent controls. Separate interventions remove
   the extra queries and the coincident distractor. Only removing the extra
   queries should clear the hitch.
-- An isolated spike and a three-frame cluster use the same 95 complete
-  intervals. For this paced comparison the budget is 20 ms, the target
-  intervals are 5 and 30 ms, and the median, p95 and maximum are compared
-  at the lower edge of fixed 25 ms buckets. The report keeps the raw distribution and the
-  chronological list crossing 20 ms. A host
-  scheduling interruption can change the raw distribution or invalidate the
-  scheduled comparison. Retain the raw evidence in that case.
+- The isolated and clustered trials replay the same World ticks and queries,
+  then export a controlled frame-marker timeline through the ordinary recorder.
+  Each complete capture has 95 intervals. The raw median and p95 are exactly
+  5 ms and the raw maximum is exactly 30 ms in both captures. The shared
+  budget is 20 ms. The isolated case crosses it on frame 48 and the cluster
+  crosses it on frames 48, 49, and 50. The partial capture begins at boundary
+  49 and counts only the observable crossing on frame 50. These are scripted
+  frame timestamps. The measured observer-effect runs continue to use
+  the monotonic CPU clock.
 - Worker captures start from frame 48, inspect its main-thread `JobSystem::Wait`
   and follow the existing `JobDispatch` flow into `HitchRequiredJob` and from it
   into `HitchPublishForFrame`. The drill-down exposes dispatch-to-start,
@@ -213,6 +215,44 @@ The driver also checks the following comparisons against their scheduled work:
   the delay at the turn and during the preceding idle stretch. The authored
   first-person route and presentation measurements are tracked in
   [#1838](https://github.com/The-Ludus-Project/Ludus/issues/1838).
+
+### Recheck the exact frame and worker schedules
+
+Use the same executable to record just these cases.
+
+```bash
+python3 scripts/python/hitch_profile.py run-scheduled \
+  out/build/macos-clang-profile/apps/world_demo/ludus_world_hitch_replay \
+  out/hitch-scheduled --build-id "$(git rev-parse HEAD) macos-clang-profile"
+```
+
+Recheck either the focused output or the full replay output offline.
+
+```bash
+python3 scripts/python/hitch_profile.py check-scheduled out/hitch-scheduled
+```
+
+The query reads the original Perfetto events. For the frame comparison, it
+checks each complete interval against the injected schedule and recomputes
+median, nearest-rank p95, maximum, and the chronological list above budget
+without quantizing timestamps.
+
+For the short-worker comparison, start at frame 48 in
+`worker-short-before.json` and `worker-short-after.json`. Both worker graphs
+publish their completion in that frame. The fixture orders the independent
+completion before the measured `JobSystem::Wait` in the first run and opens its
+worker gate after Wait begins in the second. Both variants keep the required
+graph and its completion flow. A fixed frame pacing deadline gives the two
+graphs the same capture window. The frame's measured Wait joins the required
+graph. The independent graph is joined during teardown.
+
+The frame bucket lists both tasks as candidates. The exact query uses the
+`HitchWaitForFrame` scope and each `JobDispatch` flow ID to recover dispatch,
+execution, and completion rows. The report records wait and completion times
+relative to frame start, the false candidates in the frame bucket, and query
+time. In `worker-short-missing.json`, the fixture suppresses only the start
+event for the required completion flow. Both job scopes remain visible and
+the conclusion is unresolved.
 
 The optional live analysis trial passes a bounded stream of per-frame query
 counts to a fixture-owned consumer. It compares its peak and coverage to the

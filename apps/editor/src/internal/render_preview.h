@@ -29,7 +29,7 @@
 #include "internal/viewport_statistics.h"
 #include "internal/world_surface_bake.h"
 
-#include <walking_controller.h>
+#include <ludus/gameplay/traversal/walking_controller.h>
 
 #include <QByteArray>
 #include <QElapsedTimer>
@@ -219,6 +219,21 @@ public:
     void BeginGpuCapture() noexcept;
     void EndGpuCapture() noexcept;
     [[nodiscard]] bool HasActiveGpuCapture() const noexcept;
+    /// @brief Mark that a game plays in this preview's viewport, from Play's start until it ends.
+    ///
+    /// No frame of the edit view is seen meanwhile, so the project graph that draws it prepares no new scene (see
+    /// IsPausedForPlay). Work already submitted still completes.
+    void SetHostingPlay(bool isHosting) noexcept;
+    /// @brief Mark that the author's game plays in its own window, from its launch until it exits.
+    ///
+    /// The viewport shows the World as edited meanwhile, but prepares no new graph scene for it (see IsPausedForPlay).
+    void SetPlayingElsewhere(bool isPlayingElsewhere) noexcept;
+    /// @brief Whether a game plays in this viewport or in its own window.
+    ///
+    /// The project graph that draws this view then prepares no new scene: a large World's ray scene takes seconds of
+    /// GUI-thread time, which would stall the Play the author waits for and the replies the game waits for. The view
+    /// prepares its current inputs once the game ends.
+    [[nodiscard]] bool IsPausedForPlay() const noexcept;
     [[nodiscard]] bool HasOpenViewportSubmission() const noexcept;
     /// Lowest admitted mouse rotation multiplier, relative to the default angular speed.
     static constexpr foundation::float32 MINIMUM_LOOK_SENSITIVITY = 0.1F;
@@ -510,7 +525,7 @@ private:
     void invalidateView();
     EditorCameraController mCameraController;
     EditorCameraController mFirstPersonCamera;
-    first_person::WalkingController mFirstPersonCollision;
+    gameplay::traversal::WalkingController mFirstPersonCollision;
     bool mIsExploringFirstPerson = false;
     foundation::float32 mLookSensitivity = 1;
     foundation::float32 mFlySpeed = 1;
@@ -592,6 +607,8 @@ private:
     bool mIsValidationFrameNeeded = false;
     bool mIsRasterSubmissionOpen = false;
     foundation::usize mActiveGpuCaptures = 0;
+    bool mIsHostingPlay = false;
+    bool mIsPlayingElsewhere = false;
     bool mHasViewport = false;
     bool mHasPreparedView = false;
     bool mIsAwaitingProducer = false;

@@ -17,8 +17,10 @@
 
 namespace ludus::platform::hosted
 {
-/// Time CreateWindow() waits for the endpoint's Welcome or refusal.
-inline constexpr uint32 WELCOME_TIMEOUT_MILLISECONDS = 5000;
+/// Time CreateWindow() waits for the endpoint's Welcome or refusal. The editor admits the window on its GUI thread,
+/// which can stall for seconds while it opens a large World, so this is generous: an endpoint that stops or exits
+/// closes the connection, which ends the wait at once.
+inline constexpr uint32 WELCOME_TIMEOUT_MILLISECONDS = 60'000;
 /// Bytes buffered from the channel between HandleEvent() calls.
 inline constexpr usize RECEIVE_BUFFER_BYTES = 4096;
 static_assert(RECEIVE_BUFFER_BYTES >= MAX_FRAME_BYTES);

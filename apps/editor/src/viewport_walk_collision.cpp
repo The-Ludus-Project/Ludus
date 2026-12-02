@@ -3,6 +3,7 @@
 #include "internal/render_scene.h"
 
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/gameplay/traversal/walking_controller.h>
 
 namespace ludus::editor
 {
@@ -10,11 +11,11 @@ using namespace foundation;
 
 namespace
 {
-using StartStatus = first_person::WalkingController::StartStatus;
+using StartStatus = gameplay::traversal::WalkingController::StartStatus;
 
 /// Borrow the scene's Static Collider meshes; the scene keeps their storage alive.
 StartStatus CollectStaticColliders(const RenderScene& scene,
-                                   Array<first_person::StaticColliderInstance>& outInstances) noexcept
+                                   Array<gameplay::traversal::StaticColliderInstance>& outInstances) noexcept
 {
     if (scene.Definition != nullptr && scene.Definition->Meshes.GetSize() != static_cast<usize>(scene.Meshes.size()))
     {
@@ -30,7 +31,7 @@ StartStatus CollectStaticColliders(const RenderScene& scene,
         {
             return StartStatus::GeometryUnavailable;
         }
-        const first_person::StaticColliderInstance instance
+        const gameplay::traversal::StaticColliderInstance instance
         {
             .PositionsMesh = GetRenderSceneMeshPositions(scene, object.Mesh),
             .TriangleIndices = GetRenderSceneMeshIndices(scene, object.Mesh),
@@ -45,10 +46,11 @@ StartStatus CollectStaticColliders(const RenderScene& scene,
 }
 } // namespace
 
-StartStatus
-StartWorldWalk(const RenderScene& scene, math::Vector3d eyeWorld, first_person::WalkingController& inoutWalk) noexcept
+StartStatus StartWorldWalk(const RenderScene& scene,
+                           math::Vector3d eyeWorld,
+                           gameplay::traversal::WalkingController& inoutWalk) noexcept
 {
-    Array<first_person::StaticColliderInstance> instances;
+    Array<gameplay::traversal::StaticColliderInstance> instances;
     const StartStatus collected = CollectStaticColliders(scene, instances);
     if (collected != StartStatus::Ready)
     {
@@ -57,9 +59,9 @@ StartWorldWalk(const RenderScene& scene, math::Vector3d eyeWorld, first_person::
     return inoutWalk.Start({instances.GetData(), instances.GetSize()}, eyeWorld);
 }
 
-StartStatus CookWorldWalk(const RenderScene& scene, first_person::WalkingController& inoutWalk) noexcept
+StartStatus CookWorldWalk(const RenderScene& scene, gameplay::traversal::WalkingController& inoutWalk) noexcept
 {
-    Array<first_person::StaticColliderInstance> instances;
+    Array<gameplay::traversal::StaticColliderInstance> instances;
     const StartStatus collected = CollectStaticColliders(scene, instances);
     if (collected != StartStatus::Ready)
     {

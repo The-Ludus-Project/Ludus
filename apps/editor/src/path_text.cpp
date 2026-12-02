@@ -1,5 +1,7 @@
 #include "internal/path_text.h"
 
+#include "design_tokens.h"
+
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QFontMetrics>
@@ -10,6 +12,9 @@
 #include <QStyleOptionFocusRect>
 #include <QStyleOptionViewItem>
 #include <QToolTip>
+#include <QTreeView>
+
+#include <algorithm>
 
 namespace ludus::editor
 {
@@ -24,10 +29,28 @@ constexpr int MINIMUM_STEM_ELLIPSIS_WIDTHS = 3;
 constexpr int MINIMUM_LABEL_CHARACTERS = 8;
 /// A qualifier is kept beside a whole name only when it can show this many ellipsis widths of text.
 constexpr int MINIMUM_QUALIFIER_ELLIPSIS_WIDTHS = 3;
+/// The row ring keeps this far from the sides of its tree, so it never touches the tree's own focus frame.
+constexpr int ROW_RING_SIDE_INSET = design::SPACING_EXTRA_SMALL / 2;
 
 [[nodiscard]] bool IsSeparator(QChar character)
 {
     return character == QLatin1Char('/') || character == QLatin1Char('\\');
+}
+
+/// The rectangle the focus ring wraps. A tree with one column highlights its rows from edge to edge, branch
+/// indent included, but hands the delegate only the part after the indent, so the ring takes the highlight's
+/// width: the indent, the icon and the text all sit inside it. Any other view rings its cell.
+[[nodiscard]] QRect GetFocusRingRect(const QStyleOptionViewItem& item, const QModelIndex& index)
+{
+    const QTreeView* treeOrNull = qobject_cast<const QTreeView*>(item.widget);
+    if (treeOrNull == nullptr || index.model() == nullptr || index.model()->columnCount(index.parent()) != 1)
+    {
+        return item.rect;
+    }
+    QRect row = item.rect;
+    row.setLeft(treeOrNull->viewport()->rect().left() + ROW_RING_SIDE_INSET);
+    row.setRight(std::max(item.rect.right(), treeOrNull->viewport()->rect().right() - ROW_RING_SIDE_INSET));
+    return row;
 }
 } // namespace
 
@@ -199,7 +222,7 @@ void PathItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     const QStyle* style = widget != nullptr ? widget->style() : QApplication::style();
     // The style outlines a focused row around its text, from the first letter, so the ring sits on the label and
     // clips it. This delegate draws its text itself, so it takes the ring over and wraps the whole row with it: the
-    // icon and the text sit inside, each with the row's own padding.
+    // indent, the icon and the text sit inside, each with the row's own padding.
     const bool hasFocusRing =
         item.state.testFlag(QStyle::State_HasFocus) == true && item.state.testFlag(QStyle::State_Enabled) == true;
     const auto drawFocusRing = [&]() {
@@ -207,7 +230,7 @@ void PathItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         {
             QStyleOptionFocusRect ring;
             ring.QStyleOption::operator=(item);
-            ring.rect = item.rect;
+            ring.rect = GetFocusRingRect(item, index);
             style->drawPrimitive(QStyle::PE_FrameFocusRect, &ring, painter, widget);
         }
     };

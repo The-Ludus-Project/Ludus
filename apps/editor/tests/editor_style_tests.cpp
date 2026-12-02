@@ -43,6 +43,7 @@
 #include <QTest>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -704,4 +705,22 @@ TEST_CASE("Tabs and their pane read as one surface: one edge, the open tab merge
         CHECK(image.pixelColor(closedX, ACCENT_RULE_ROW) != accent);
         QApplication::setPalette(original);
     }
+}
+
+TEST_CASE("Item views leave the macOS focus halo off, since the editor rings their frame and current row",
+          "[editor][style]")
+{
+    // QTreeView asks the platform for its own halo around the whole view; the editor's ring would be a second
+    // marker in another colour and corner radius.
+    QWidget root;
+    ApplyWorkspaceStyle(&root);
+    QVBoxLayout* layout = new QVBoxLayout(&root);
+    QTreeWidget* tree = new QTreeWidget(&root);
+    QListWidget* list = new QListWidget(&root);
+    layout->addWidget(tree);
+    layout->addWidget(list);
+    root.show();
+    QApplication::processEvents();
+    CHECK(tree->testAttribute(Qt::WA_MacShowFocusRect) == false);
+    CHECK(list->testAttribute(Qt::WA_MacShowFocusRect) == false);
 }
