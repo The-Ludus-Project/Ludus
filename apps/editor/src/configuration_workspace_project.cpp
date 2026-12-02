@@ -50,11 +50,6 @@ public:
     QByteArray Diagnostic;
 };
 
-std::string_view ViewConfigurationBytes(const QByteArray& bytes)
-{
-    return {bytes.constData(), static_cast<foundation::usize>(bytes.size())};
-}
-
 QString FindConfigurationValidator()
 {
     const QString installedPath =
@@ -396,8 +391,11 @@ void ConfigurationWorkspace::loadCookedStartup()
         return;
     }
     StartupDiagnostic startupDiagnostic;
-    Status status =
-        LoadStartupJson(*candidateOrNull, ViewConfigurationBytes(startup), HOST_SCHEMA, domain, startupDiagnostic);
+    Status status = LoadStartupJson(*candidateOrNull,
+                                    {startup.constData(), static_cast<foundation::usize>(startup.size())},
+                                    HOST_SCHEMA,
+                                    domain,
+                                    startupDiagnostic);
     foundation::uint8 sparse[MAX_BUNDLE_BYTES]{};
     std::span<const foundation::uint8> preferences;
     if (status == Status::Ok)

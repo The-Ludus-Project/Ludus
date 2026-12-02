@@ -2,6 +2,8 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <ludus/foundation/base/borrowed_view.hpp>
+
 #include <ludus/foundation/config/config.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 
@@ -55,9 +57,10 @@ struct StartupDiagnostic final
 /// Ranks are applied in Engine-to-Quality order, regardless of JSON member order.
 /// Optional cook selection metadata is for authoring tools and does not contribute settings.
 /// On failure the caller must discard the candidate context, which may contain earlier ranks.
+/// @p input borrows UTF-8 JSON bytes that must remain valid until the call returns.
 /// @p domain supplies temporary parser storage. @p outDiagnostic describes the failed input.
 [[nodiscard]] Status LoadStartupJson(Context& inoutContext,
-                                     std::string_view input,
+                                     BorrowedView<const char> input,
                                      std::string_view schemaIdentity,
                                      const AllocationDomain& domain,
                                      StartupDiagnostic& outDiagnostic) noexcept;

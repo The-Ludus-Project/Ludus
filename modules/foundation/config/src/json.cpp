@@ -362,7 +362,7 @@ Status PrepareJsonLayer(Context& inoutContext,
     return inoutContext.Prepare(expectedLayer, {assignmentsOrNull, count}, true, expectedRevision, outDiagnostic);
 }
 Status LoadStartupJson(Context& inoutContext,
-                       std::string_view input,
+                       BorrowedView<const char> input,
                        std::string_view schemaIdentity,
                        const AllocationDomain& domain,
                        StartupDiagnostic& outDiagnostic) noexcept
@@ -373,12 +373,18 @@ Status LoadStartupJson(Context& inoutContext,
     constexpr usize LAST_STARTUP_LAYER = static_cast<usize>(Layer::Quality);
 
     outDiagnostic = {};
+    if (input.IsValid() == false)
+    {
+        return Fail(outDiagnostic.Detail, Status::InvalidBundle);
+    }
+    const std::string_view json =
+        input.IsEmpty() == true ? std::string_view{} : std::string_view{input.GetDataOrNull(), input.GetSize()};
     parsing::JsonLimits limits;
     limits.MaxInputBytes = MAX_BUNDLE_BYTES;
     limits.MaxDepth = STARTUP_JSON_DEPTH;
     parsing::JsonDocument document(domain);
     parsing::ParseError parseError;
-    if (document.Read(input, parseError, limits) != parsing::ParseStatus::Ok)
+    if (document.Read(json, parseError, limits) != parsing::ParseStatus::Ok)
     {
         outDiagnostic.Detail.ByteOffset = parseError.Offset;
         return Status::InvalidBundle;
