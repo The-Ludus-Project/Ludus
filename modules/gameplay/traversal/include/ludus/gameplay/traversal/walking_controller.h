@@ -1,0 +1,252 @@
+#pragma once
+
+#include <ludus/foundation/base/types.h>
+
+#include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/math/geometry.hpp>
+#include <ludus/foundation/math/transform.hpp>
+#include <ludus/foundation/math/vector.hpp>
+#include <ludus/physics/collision/triangle_mesh.h>
+
+namespace ludus::gameplay::traversal
+{
+/// Indexed static triangles for one collision instance, borrowed during Start or Cook.
+struct StaticColliderInstance final
+{
+    /// Vertex positions in mesh-local metres.
+    foundation::BorrowedView<const foundation::math::Vector3> PositionsMesh;
+    /// Consecutive index triples into PositionsMesh.
+    foundation::BorrowedView<const foundation::uint32> TriangleIndices;
+    /// Transform applied to positions during cooking.
+    foundation::math::Affine3 MeshToWorld{};
+};
+
+/// Upright square-footprint collision box and camera offset, in metres.
+struct WalkingBodyDimensions final
+{
+    /// Default standing box height in metres.
+    static constexpr foundation::float64 DEFAULT_HEIGHT_METRES = 1.75;
+    /// Default standing eye height in metres.
+    static constexpr foundation::float64 DEFAULT_EYE_HEIGHT_METRES = 1.6;
+    /// Default box half-width in either stance, in metres.
+    static constexpr foundation::float64 DEFAULT_HALF_WIDTH_METRES = 0.24;
+
+    /// Full height measured from the feet.
+    foundation::float64 HeightMetres = DEFAULT_HEIGHT_METRES;
+    /// Distance from the feet to the eye. Must be in (0, HeightMetres].
+    foundation::float64 EyeHeightMetres = DEFAULT_EYE_HEIGHT_METRES;
+    /// Half the width and depth. Must be positive.
+    foundation::float64 HalfWidthMetres = DEFAULT_HALF_WIDTH_METRES;
+};
+
+/// Stance dimensions. Crouched dimensions cannot exceed the corresponding standing dimensions.
+struct WalkingDimensions final
+{
+    /// Default crouched box height in metres.
+    static constexpr foundation::float64 DEFAULT_CROUCHED_HEIGHT_METRES = 1.1;
+    /// Default crouched eye height in metres.
+    static constexpr foundation::float64 DEFAULT_CROUCHED_EYE_HEIGHT_METRES = 0.95;
+
+    /// Dimensions used by Start, Place, and automatic fall recovery.
+    WalkingBodyDimensions Standing{};
+    /// Dimensions used after a successful crouch request.
+    WalkingBodyDimensions Crouched
+    {
+        .HeightMetres = DEFAULT_CROUCHED_HEIGHT_METRES,
+        .EyeHeightMetres = DEFAULT_CROUCHED_EYE_HEIGHT_METRES,
+    };
+};
+
+/// The accepted body shape.
+enum class WalkingStance : foundation::uint8
+{
+    Standing, ///< The full-height shape.
+    Crouched, ///< The reduced shape.
+};
+
+/// A stance change selected by the caller.
+enum class StanceRequest : foundation::uint8
+{
+    None,   ///< No stance change requested.
+    Stand,  ///< Expand to standing if the space is clear.
+    Crouch, ///< Shrink to the crouched dimensions.
+};
+
+/// Outcome of consuming a stance request at a tick boundary.
+enum class StanceResult : foundation::uint8
+{
+    None,                  ///< No request resolved in this call.
+    Applied,               ///< The requested stance is active, including a request for the current stance.
+    InsufficientClearance, ///< The standing box would overlap collision geometry. The pose is preserved.
+};
+
+/// The game's current authored step target and eligibility decision.
+struct AssistedStepContext final
+{
+    /// Authored point on the intended walkable landing surface, in world metres.
+    foundation::math::Vector3d LandingFeetWorld{};
+    /// Whether the game currently offers this authored target.
+    bool HasTarget = false;
+    /// Whether the character is currently eligible for this target under the game's rules.
+    bool IsEligible = false;
+};
+
+/// Outcome of resolving or previewing an assisted step.
+enum class AssistedStepResult : foundation::uint8
+{
+    None,              ///< No request resolved in this call.
+    Ready,             ///< A read-only preview found a clear path and landing.
+    Completed,         ///< The request committed a grounded pose at the landing.
+    Unavailable,       ///< The target is absent, changed, out of reach, or the player is airborne.
+    Ineligible,        ///< The game denied its current target.
+    PathObstructed,    ///< The body cannot rise or traverse to the authored landing.
+    LandingObstructed, ///< The landing box is blocked or lacks walkable support at the authored height.
+};
+
+/// Sampled movement and action input for the next fixed tick.
+struct WalkingInput final
+{
+    /// Finite velocity in world metres per second. The Y component does not affect motion.
+    foundation::math::Vector3d VelocityWorld{};
+    /// Current authored target and eligibility, including on the sample that resolves a queued press.
+    AssistedStepContext AssistedStep{};
+    /// A change to a non-None value queues a stance request.
+    StanceRequest Stance = StanceRequest::None;
+    /// Whether a jump was pressed since the previous sample.
+    bool ShouldJump = false;
+    /// Whether assisted step is held. A rising edge queues the current target.
+    bool IsAssistedStepHeld = false;
+};
+
+/// The accepted pose and one-shot results produced by an Advance call.
+struct WalkingUpdate final
+{
+    /// The accepted eye position in world metres after all elapsed ticks.
+    foundation::math::Vector3d EyeWorld{};
+    /// The accepted base centre of the collision box in world metres.
+    foundation::math::Vector3d FeetWorld{};
+    /// The accepted stance after all elapsed ticks.
+    WalkingStance Stance = WalkingStance::Standing;
+    /// Outcome of the stance request, if one was resolved.
+    StanceResult StanceChange = StanceResult::None;
+    /// Outcome of the assisted step request, if one was resolved.
+    AssistedStepResult AssistedStep = AssistedStepResult::None;
+};
+
+/// Collision and fixed-step locomotion for one first-person player. Owns cooked static meshes.
+/// Call from one simulation thread. The caller owns look orientation, input capture and game consequences.
+class WalkingController final
+{
+public:
+    /// Result of cooking geometry or placing a spawn.
+    enum class StartStatus : foundation::uint8
+    {
+        Ready,               ///< Cooking or placement succeeded.
+        NoGeometry,          ///< No usable collider triangles are available.
+        GeometryUnavailable, ///< Invalid geometry or insufficient storage.
+        /// The Static Collider surfaces hold more than physics::collision::MAX_TRIANGLE_MESH_TRIANGLES triangles.
+        GeometryTooLarge,
+        /// A Static Collider triangle lies beyond physics::collision::MAX_COORDINATE_METERS from the World origin.
+        GeometryOutOfRange,
+        SpawnObstructed, ///< The eye is nonfinite or the standing box overlaps geometry.
+        /// The spawn's collision box centre lies beyond physics::collision::MAX_COORDINATE_METERS.
+        SpawnOutOfRange,
+        InvalidDimensions, ///< Dimensions are nonfinite, outside the collision limits, or violate stance constraints.
+    };
+
+    /// Compute the upright collision box in world metres for an eye position and valid dimensions.
+    [[nodiscard]] static foundation::math::Aabb3
+    ComputeBodyBounds(foundation::math::Vector3d eyeWorld, const WalkingBodyDimensions& dimensions = {}) noexcept;
+
+    /// Cook the instances and start standing at the eye position in world metres. Failure preserves the current walk.
+    /// The caller keeps instance views and their referenced storage alive for this call.
+    [[nodiscard]] StartStatus Start(foundation::BorrowedView<const StaticColliderInstance> instances,
+                                    foundation::math::Vector3d eyeWorld,
+                                    const WalkingDimensions& dimensions = {}) noexcept;
+    /// Cook the instances and validate the dimensions. On Ready, call Place to activate the new walk.
+    /// Failure preserves the current walk. The caller keeps borrowed storage alive for this call.
+    [[nodiscard]] StartStatus Cook(foundation::BorrowedView<const StaticColliderInstance> instances,
+                                   const WalkingDimensions& dimensions = {}) noexcept;
+    /// Restart at a standing eye position in world metres and clear pending input. Requires a successful cook.
+    /// Failure preserves the accepted pose, dimensions and input.
+    [[nodiscard]] StartStatus Place(foundation::math::Vector3d eyeWorld) noexcept;
+    /// Find the walkable floor the active player lands on when falling straight down from its current position.
+    /// @param outDropMetres Receives the fall height in metres, stopping clear of the floor. Unchanged on false.
+    /// @return False if the player is unplaced, nothing is below, or the first surface is too steep to stand on.
+    [[nodiscard]] bool FindFloorBelow(foundation::float64& outDropMetres) const noexcept;
+    /// Discard cooked collision, pose and pending input. Start again or Cook and Place to resume.
+    void Reset() noexcept;
+    /// Preview the assisted step from the accepted pose with the supplied current game eligibility.
+    /// Ready means the current shape fits. Leaves pose and input intact and publishes no command or result event.
+    [[nodiscard]] AssistedStepResult PreviewAssistedStep(const AssistedStepContext& context) const noexcept;
+    /// Advance by a bounded interval in seconds using the default walking controls.
+    /// Horizontal velocity is in metres per second. Returns the accepted eye position in world metres.
+    [[nodiscard]] foundation::math::Vector3d
+    Advance(foundation::math::Vector3d velocityWorld, foundation::float64 deltaSeconds, bool shouldJump) noexcept;
+    /// Advance by up to 0.1 seconds at 120 Hz. Positive, finite samples buffer actions through partial ticks.
+    /// One assisted press is buffered. Releasing rearms it, and repeating a held press never reapplies it.
+    /// At the action tick the game must still offer the same landing point. Current eligibility and collision are
+    /// checked. A stance request resolves before an assisted step on the same tick. Action ticks leave ordinary walking
+    /// and jumps to later ticks. A rejected action preserves the pose at the point of the check. Results are returned
+    /// once, in the call that consumes each request. Invalid samples leave state intact.
+    [[nodiscard]] WalkingUpdate Advance(const WalkingInput& input, foundation::float64 deltaSeconds) noexcept;
+
+private:
+    /// @cond INTERNAL
+    struct Hit final
+    {
+        foundation::math::Vector3d NormalWorld;
+        foundation::float64 Fraction = 1;
+        bool HasContact = false;
+        bool IsPenetrating = false;
+        bool IsWalkable = false;
+    };
+
+    /// @endcond
+
+    [[nodiscard]] StartStatus build(foundation::BorrowedView<const StaticColliderInstance> instances) noexcept;
+    [[nodiscard]] bool hasGeometry() const noexcept;
+    [[nodiscard]] static Hit castMesh(const physics::collision::TriangleMesh& mesh,
+                                      foundation::math::Vector3d centerWorld,
+                                      foundation::math::Vector3d movementWorld,
+                                      foundation::math::Vector3d halfExtentMetres,
+                                      bool isSupportMesh) noexcept;
+    [[nodiscard]] Hit cast(foundation::math::Vector3d centerWorld,
+                           foundation::math::Vector3d movementWorld) const noexcept;
+    [[nodiscard]] Hit castBody(foundation::math::Vector3d centerWorld,
+                               foundation::math::Vector3d movementWorld,
+                               foundation::math::Vector3d halfExtentMetres) const noexcept;
+    [[nodiscard]] const WalkingBodyDimensions& getBodyDimensions() const noexcept;
+    [[nodiscard]] StanceResult applyStance(StanceRequest request) noexcept;
+    [[nodiscard]] AssistedStepResult applyAssistedStep(const AssistedStepContext& context) noexcept;
+    [[nodiscard]] AssistedStepResult findAssistedLanding(const AssistedStepContext& context,
+                                                         foundation::math::Vector3d& outCenterWorld) const noexcept;
+    [[nodiscard]] bool tryStep(foundation::math::Vector3d movementWorld,
+                               foundation::math::Vector3d& outCenterWorld) const noexcept;
+    void walk(foundation::math::Vector3d movementWorld) noexcept;
+    void tick(foundation::math::Vector3d velocityWorld, bool shouldJump) noexcept;
+
+    /// Static Collider triangles, in world space, whose face can support the player (floors, treads, slopes up
+    /// to 45 degrees). Uncooked when the World has none.
+    physics::collision::TriangleMesh mSupportMesh;
+    /// Every other admitted Static Collider triangle (walls, risers, steep slopes). Uncooked when the World has none.
+    physics::collision::TriangleMesh mObstacleMesh;
+    foundation::math::Vector3d mSpawnCenterWorld{};
+    foundation::math::Vector3d mCenterWorld{};
+    /// Lowest collider point; falling this far below it returns the player to the spawn.
+    foundation::float64 mLowestWorldY = 0;
+    foundation::float64 mVerticalSpeed = 0;
+    foundation::float64 mPendingTicks = 0;
+    WalkingDimensions mDimensions{};
+    WalkingStance mStance = WalkingStance::Standing;
+    StanceRequest mLastStanceRequest = StanceRequest::None;
+    StanceRequest mPendingStanceRequest = StanceRequest::None;
+    foundation::math::Vector3d mPendingLandingFeetWorld{};
+    bool mHasPendingLanding = false;
+    bool mHasPendingAssistedStep = false;
+    bool mWasAssistedStepHeld = false;
+    bool mIsPlaced = false;
+    bool mIsGrounded = false;
+    bool mShouldJump = false;
+};
+} // namespace ludus::gameplay::traversal

@@ -381,6 +381,15 @@ public:
     /// step; failure preserves the draft and history. GUI thread only; Save publishes.
     [[nodiscard]] RenderGraphDocumentStatus
     DuplicateConfiguration(const QString& file, const QString& configuration, const QString& name, QString& outError);
+    /// Rename a configuration of file to name as one undoable draft edit. The same edit updates
+    /// file's `default` and `light_transport` names and every Subgraph node in the package whose
+    /// asset is file and whose configuration is the old name, so callers and the World viewport's
+    /// render modes keep resolving. Unique ASCII identifiers apply as for DuplicateConfiguration.
+    /// An unchanged name succeeds without history. Failure preserves the draft and history, and
+    /// outError names the repair. Undo/Redo reselect the configuration under its old/new name.
+    /// GUI thread only; Save publishes.
+    [[nodiscard]] RenderGraphDocumentStatus
+    RenameConfiguration(const QString& file, const QString& configuration, const QString& name, QString& outError);
     /// Copy a whole graph file, with every configuration, as a new package-root `<name>.lurender.json`
     /// whose graph id is name. Subgraph references to the copied file itself are retargeted to the
     /// copy; references to other files are kept. Existing files are never replaced, and the copy

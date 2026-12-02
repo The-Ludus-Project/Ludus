@@ -29,7 +29,7 @@
 #include "internal/viewport_statistics.h"
 #include "internal/world_surface_bake.h"
 
-#include <walking_controller.h>
+#include <ludus/gameplay/traversal/walking_controller.h>
 
 #include <QByteArray>
 #include <QElapsedTimer>
@@ -525,7 +525,7 @@ private:
     void invalidateView();
     EditorCameraController mCameraController;
     EditorCameraController mFirstPersonCamera;
-    first_person::WalkingController mFirstPersonCollision;
+    gameplay::traversal::WalkingController mFirstPersonCollision;
     bool mIsExploringFirstPerson = false;
     foundation::float32 mLookSensitivity = 1;
     foundation::float32 mFlySpeed = 1;
