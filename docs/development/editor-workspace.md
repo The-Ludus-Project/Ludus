@@ -3017,8 +3017,10 @@ Distant clouds take on the same haze as distant ground. Look up from below
 the base or toward the slab from outside its footprint.
 
 The cloud layer is a controlled prototype in the default clustered deferred
-raster graph, drawn for perspective cameras inside the atmosphere. It casts no
-shadow on the ground and does not change the sky's light on surfaces. Light
+raster graph, drawn for perspective cameras inside the atmosphere. Its shadow
+dims the linked Sun's direct light on the ground and moves with the wind, but
+it does not change the sky's light on surfaces, so ground under an overcast
+keeps the clear sky's soft light. Light
 scattered many times inside the cloud keeps a thick deck grey rather than
 black; it is estimated for an even deck, so the sides of small clouds get the
 same light as a wide deck of their density. Orthographic
