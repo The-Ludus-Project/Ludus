@@ -154,10 +154,12 @@ void ComputeQueryStatistics(uint lane)
     if (IsValidQuery == 0)
     {
         if (lane == 0)
-            Results[queryIndex] = float4(asfloat(0x7fc00000),
+            // IEEE quiet NaN signals an invalid neighborhood. WGSL constant expressions cannot hold NaN and Dawn
+            // rejects such a module, so the exact bits depend on a runtime word whose contribution is masked away.
+            Results[queryIndex] = float4(asfloat(0x7fc00000 | (queryIndex & 0)), // ludus-style: magic-number quiet NaN
                                          0,
                                          0,
-                                         0); // ludus-style: magic-number IEEE quiet NaN signals invalid neighborhood
+                                         0);
         return;
     }
     uint offset = 0;

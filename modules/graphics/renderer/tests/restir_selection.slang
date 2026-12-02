@@ -50,7 +50,8 @@ float ComputeSceneEmitterWeight(SceneContext scene, uint emitter, SurfaceHit rec
     }
     if (scenario == 3)
     {
-        return asfloat(0x7fc00000u);
+        // WGSL constant expressions cannot hold NaN and Dawn rejects such a module; mask a runtime word into the bits.
+        return asfloat(0x7fc00000u | (scene.Invocation & 0u));
     }
     return emitter == 1 ? 1 : emitter == 2 ? 3 : emitter == 4 ? 7 : 0;
 }

@@ -837,7 +837,8 @@ class WgslFiniteConstantTests(unittest.TestCase):
         from compile_shader import verify_wgsl_finite_constants
         for code in ('let x = bitcast<f32>((u32(254)));', 'let x = bitcast<f32>(0x7f7fffffu);',
                      'return (bitcast<f32>((((bitcast<u32>((value_1))) | (u32(2143289344))))));',
-                     'let x = bitcast<f32>(bits_0);'):
+                     'let x = bitcast<f32>(bits_0);',
+                     'Results_0[i_0] = vec4<f32>((bitcast<f32>(((u32(2143289344) | (((i_0 & (u32(0))))))))), 0.0f);'):
             self.assertEqual(verify_wgsl_finite_constants(code), code)
 
     def test_pinned_slang_emits_foundation_srgb_decode_for_webgpu(self):
