@@ -38,9 +38,10 @@ than opening a guide.
   Escape. Live Edit Game and Scripted Game support Pause/Resume and Restart;
   Scripted Game opens its encounter after two Space presses on the focused canvas.
 - Use **Save and Download Project Folder** or **Download Project Folder** to
-  export a `.tar` archive. Both save open project-document drafts before
-  exporting. Extract the archive into a folder on your computer, then reopen
-  that folder to continue. Save configuration preferences separately using their
+  export a `.tar` archive. When handing off a World with imported assets,
+  [save it separately before downloading](#import-a-static-gltf-scene-and-hand-it-off).
+  Extract the archive into a folder on your computer, then reopen that folder
+  to continue. Save configuration preferences separately using their
   download action. Build outputs and `.ludus` machine settings are excluded.
 - Open the **Configuration** tab, load a cooked project bundle or preference
   document, inspect inherited values, edit/reset preferences, and download sparse
@@ -55,11 +56,11 @@ than opening a guide.
   Browser audio playback remains unavailable; **Play draft** is disabled with an
   explanation. Download and open the project on desktop to audition it.
 
-Project downloads save open Audio, World, Scripts and Renderer drafts first.
-An invalid draft, pending import or failed save stops the download; fix that
-document and retry. Content imports yield before beginning bounded validation,
-then run on the browser's single filesystem owner. Input pauses during decoding;
-cancellation can revoke a request before this work begins.
+Project downloads attempt to save open Audio, World, Scripts and Renderer
+drafts. Fix any refused save before downloading. Content imports yield before
+beginning bounded validation, then run on the browser's single filesystem owner.
+Input pauses during decoding. Cancellation can revoke a request before this
+work begins.
 
 Opened project folders may hold at most 4096 files, each of at most 512 MiB
 (a quarter of the editor's memory); their total size is not limited. Individual
@@ -70,6 +71,29 @@ Symbolic links and paths exceeding ustar limits cannot be exported. A refused
 folder or file is reported with its size or count and what to do next, and
 preserves the current document. Document formats and validation are the same as
 in the desktop application.
+
+## Import a static glTF scene and hand it off
+
+1. Open or create a World and choose **Import scene…**. For a GLB, use
+   **Scene files or .zip…** and select the single file. For a separate glTF,
+   choose **Scene folder…** or make a standard ZIP and select it with
+   **Scene files or .zip…**. Include one `.gltf` entry, its `.bin`, and the
+   textures at the relative paths recorded in the entry. For example, keep
+   `scene.gltf`, `scene.bin`, and `textures/enamel.png` together in the archive.
+2. Read the preview for the source placement count and planned cooked counts.
+   Choose **Import previewed scene** and wait for publication. Open **Import
+   report** to check for texture fallbacks, then navigate the viewport to check
+   the placement and appearance. See the
+   [static Blender export guide](../../development/best-effort-scene-import.md#export-static-3d-art-for-ludus).
+3. Choose **File → Save World**. Wait for **World saved** in the status bar
+   and for the unsaved dot on the World tab to clear. If you start the download
+   while World save validation is pending, the `.tar` can contain the cooked
+   assets without the updated World file.
+4. Choose **File → Download Project Folder…** and extract the downloaded `.tar`
+   into its own folder. Check that it contains the `.world.json` file and
+   `assets/`. In desktop Ludus Editor, open the extracted `ludus.project.json`,
+   then open the saved World from **Worlds** in Project Explorer. Keep `assets/`
+   with the World and project descriptor when handing it off.
 
 ## Session storage
 
