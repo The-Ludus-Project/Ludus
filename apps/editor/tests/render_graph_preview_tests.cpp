@@ -5906,11 +5906,8 @@ TEST_CASE("Saved World selects the dedicated Metal ray graph and its authored ra
     REQUIRE((status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Unsupported));
     const bool hasDedicatedPipeline = status == rhi::RasterStatus::Ready && capabilities.RayPipelines == true;
     const QString hardware = QStringLiteral(LUDUS_DEDICATED_RAY_HARDWARE);
-    const QString raster = GetDefaultRenderGraphRuntime();
-    RenderGraphPreview preview(
-        {default_graph::INTERFACE_IDENTITY.GetData(), default_graph::INTERFACE_IDENTITY.GetSize()},
-        shaders::renderer_composite::Vertex(),
-        shaders::renderer_composite::Fragment());
+    const QString raster = QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE);
+    RenderGraphPreview preview = MakePreview();
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
     preview.SetReferenceSize(QSize(EXTENT, EXTENT));
     preview.SetExtraction(extraction);
@@ -5919,9 +5916,12 @@ TEST_CASE("Saved World selects the dedicated Metal ray graph and its authored ra
         REQUIRE(preview.Load(hardware) == RenderGraphPreviewLoad::Unsupported);
         CHECK(preview.GetStatus().contains(QStringLiteral("hardware RT pipeline is unavailable")) == true);
     }
-    REQUIRE(preview.Load(hardware, raster) == RenderGraphPreviewLoad::Staged);
-    REQUIRE(TickUntil(preview, [&] { return preview.GetPresentedGeneration() == 1; }) == true);
+    const RenderGraphPreviewLoad loaded = preview.Load(hardware, raster);
     INFO(preview.GetStatus().toStdString());
+    REQUIRE(loaded == RenderGraphPreviewLoad::Staged);
+    const bool hasPresentedWorld = TickUntil(preview, [&] { return preview.GetPresentedGeneration() == 1; });
+    INFO(preview.GetStatus().toStdString());
+    REQUIRE(hasPresentedWorld == true);
     CHECK(preview.GetActivePackagePath() == (hasDedicatedPipeline == true ? hardware : raster));
     CHECK(preview.GetPresentedRevision() == 1);
     const auto hasRedWorldPixels = [](const QImage& image) {
@@ -5948,7 +5948,12 @@ TEST_CASE("Saved World selects the dedicated Metal ray graph and its authored ra
         const QImage previous = preview.GetImage();
         preview.SetForceRaster(true);
         CHECK(preview.GetImage().cacheKey() == previous.cacheKey());
-        REQUIRE(TickUntil(preview, [&] { return preview.GetPresentedGeneration() == 2; }) == true);
+        const bool hasPresentedRaster = TickUntil(preview, [&] {
+            return preview.GetPresentedGeneration() > 1 && preview.GetActivePackagePath() == raster;
+        });
+        INFO(preview.GetStatus().toStdString());
+        CAPTURE(static_cast<uint32>(preview.GetReport().CandidateFailureStage));
+        REQUIRE(hasPresentedRaster == true);
     }
     CHECK(preview.GetActivePackagePath() == raster);
     CHECK(preview.GetReport().ActiveRenderer == renderer::RenderGraphRenderer::Raster);

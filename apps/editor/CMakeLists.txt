@@ -1684,7 +1684,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "LUDUS_EDITOR_RAY_GRAPH_FIXTURE=\"${editor_renderer_ray_RUNTIME_PACKAGE}\"")
         if(APPLE)
             include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/dedicated_ray/graph.cmake")
-            ludus_compile_dedicated_ray_graph(ludus_editor_tests)
+            ludus_compile_dedicated_ray_graph(ludus_editor_tests "${RG2_TEST_PROFILES}")
             target_compile_definitions(ludus_editor_tests PRIVATE
                 LUDUS_DEDICATED_RAY_WORLD="${PROJECT_SOURCE_DIR}/tests/sdk_consumer/raster_baseline/cube.world.json"
                 LUDUS_DEDICATED_RAY_WORLD_ROOT="${PROJECT_SOURCE_DIR}/examples/live-edit-game")
