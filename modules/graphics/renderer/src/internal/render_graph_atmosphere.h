@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
@@ -60,6 +61,12 @@ struct AtmosphereLightingResources final
     rhi::BindingLayoutHandle Layout{};
     rhi::RasterPipelineHandle Pipeline{};
     std::span<const rhi::RasterBinding> Bindings;
+    /// The reduced-resolution sky lighting pass the resolve reads at LUDUS_ATMOSPHERE_DEFERRED_SKY_VISIBILITY_SLOT
+    /// (renderer_atmosphere_sky_visibility): its layout, its RGBA16F pipeline without depth, and its bindings, which
+    /// are the resolve's slots without that one.
+    rhi::BindingLayoutHandle SkyVisibilityLayout{};
+    rhi::RasterPipelineHandle SkyVisibilityPipeline{};
+    foundation::BorrowedView<const rhi::RasterBinding> SkyVisibilityBindings;
     rhi::TextureViewHandle Transmittance{};
     rhi::TextureViewHandle Multiple{};
     rhi::TextureViewHandle Sky{};
@@ -71,7 +78,8 @@ class RenderGraphAtmosphereView;
 
 /// Atmosphere table and display programs a test draws in place of the built-in renderer_atmosphere_transmittance,
 /// renderer_atmosphere_multiple, renderer_atmosphere_sky and renderer_atmosphere_display recipes, such as their
-/// retained Slang original (LUSL L5d wave 2).
+/// retained Slang original (LUSL L5d wave 2). The reduced-resolution sky lighting pass has no Slang original and always
+/// draws the built-in renderer_atmosphere_sky_visibility recipe.
 struct AtmosphereTableShaders final
 {
     rhi::RasterShaderDescription Vertex{};        ///< Fullscreen vertex stage shared by every table and the display.
@@ -107,6 +115,7 @@ private:
         Sky,
         Display,
         Surface,
+        SkyVisibility,
         Count,
     };
     enum class Phase : foundation::uint8

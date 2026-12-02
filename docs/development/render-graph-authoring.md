@@ -7486,6 +7486,27 @@ horizon one at a time as normals varied, which drew stepped bands on vaults and 
 horizontal line across walls near eye height; the fixed directions' weights vary
 continuously with the normal.
 
+With an Atmosphere, the view evaluates the directions at reduced resolution. A
+separate pass, `Deferred/SkyVisibility`, runs between the G-buffer and the resolve
+into a target `SKY_VISIBILITY_RESOLUTION_DIVISOR` (4) times smaller along each axis.
+Each texel evaluates the first pixel of its 4 × 4 block exactly as that pixel's
+resolve would, and stores the visible sky irradiance and the reflection lobe's
+visibility. The resolve interpolates the four nearest texels with bilinear weights
+times a joint bilateral term, after Kopf, Cohen, Lischinski and Uyttendaele,
+[*Joint Bilateral Upsampling*](https://doi.org/10.1145/1276377.1276497), SIGGRAPH
+2007. A texel counts only while its pixel lies within 30 degrees of the
+receiver's tangent plane and the two normals agree. A pixel with no such texel, at a
+silhouette or on geometry thinner than a block, evaluates the directions itself. So
+does a pixel whose texels disagree by more than 10% in irradiance or 0.1 in lobe
+visibility: the floor at a roof's edge is one continuous surface in the G-buffer,
+but its sky visibility steps there, and interpolating across the step lit the
+covered side. The
+**Sky visibility** lighting view also evaluates every pixel, because the target keeps
+the irradiance rather than the visibility. The target is RGBA16F with private depth,
+12 bytes per texel, reported by
+`RenderGraphAllocationReport::DeferredSkyVisibilityAttachmentBytes`. The cooked
+resolve of a World without an Atmosphere still evaluates every pixel.
+
 In Worlds wider than 32 m on any axis, one additional 1024 × 1024 square can
 refine the same 64 directions. Each local map covers 16 m across its projection
 (0.127 m per interior texel). The centre snaps to an 8 m world grid. Room-scale
@@ -7515,7 +7536,11 @@ visibility. Until the maps are drawn after publication, the atlas reads as open
 sky. In the measured Sponza view at 1200 × 900 on an Apple M5 under a heavily loaded
 machine, the lighting resolve took about 14 to 16 ms with sky visibility and 7 to
 10 ms without; per-pass GPU time in the viewport's statistics overlay shows the cost
-on a given machine.
+on a given machine. Evaluating every pixel cost the most in large Atmosphere-lit
+Worlds: in a terrain World at 1892 × 1532 on the same GPU, the frame's median fell
+from 43 to 57 ms to about 25 ms when the evaluation moved to the 4 × 4 blocks above,
+against about 18 to 23 ms with no sky visibility maps; the sky visibility pass itself
+took about 2 ms.
 
 #### Large-World qualification
 

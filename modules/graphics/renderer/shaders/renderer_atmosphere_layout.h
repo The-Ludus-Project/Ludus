@@ -55,3 +55,6 @@
 #define LUDUS_ATMOSPHERE_DEFERRED_MULTIPLE_SLOT 7
 #define LUDUS_ATMOSPHERE_DEFERRED_SKY_SLOT 8
 #define LUDUS_ATMOSPHERE_DEFERRED_TRANSMITTANCE_SLOT 10
+// Atmosphere-lit resolves read their sky lighting from the reduced-resolution sky visibility target here: the slot
+// the non-atmosphere resolve gives its environment sampler, which the atmosphere configuration leaves unused.
+#define LUDUS_ATMOSPHERE_DEFERRED_SKY_VISIBILITY_SLOT 9

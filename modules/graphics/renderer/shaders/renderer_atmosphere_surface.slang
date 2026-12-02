@@ -120,6 +120,12 @@ void EvaluateAtmosphereEnvironment(in float3 normalWorld,
 // and lines on curved and normal-mapped surfaces. Below the horizon the sky table's ground half is integrated as one
 // radiance over the projected solid angle, scaled by how open the receiver is. visibleRadiance and ground come from
 // the sky visibility pass (renderer_lit.slang, EvaluateSkyVisibility).
+float3 ComposeVisibleAtmosphereIrradiance(in float3 normalWorld, in float3 visibleRadiance, float ground)
+{
+    float3 upWorld = deferredView.AtmosphereRadialUpWorld.xyz;
+    return visibleRadiance +
+           SampleAtmosphereEnvironment(-upWorld) * (ground * PI * saturate(0.5 - 0.5 * dot(normalWorld, upWorld)));
+}
 void EvaluateVisibleAtmosphereEnvironment(in float3 normalWorld,
                                           in float3 viewDirectionWorld,
                                           float roughness,
@@ -131,12 +137,128 @@ void EvaluateVisibleAtmosphereEnvironment(in float3 normalWorld,
                                           out float3 outIrradiance,
                                           out float3 outSpecular)
 {
-    float3 upWorld = deferredView.AtmosphereRadialUpWorld.xyz;
-    outIrradiance = visibleRadiance + SampleAtmosphereEnvironment(-upWorld) *
-                                          (ground * PI * saturate(0.5 - 0.5 * dot(normalWorld, upWorld)));
+    outIrradiance = ComposeVisibleAtmosphereIrradiance(normalWorld, visibleRadiance, ground);
     outSpecular =
         EvaluateAtmosphereSpecular(normalWorld, viewDirectionWorld, roughness, f0, cosineView) * specularVisibility;
 }
+
+// Reduced-resolution sky lighting (render-graph-authoring.md, "Sky visibility"). An Atmosphere-lit view evaluates its
+// sky visibility once per SKY_VISIBILITY_RESOLUTION_DIVISOR x SKY_VISIBILITY_RESOLUTION_DIVISOR block of pixels, at
+// the block's first pixel (renderer_deferred_lighting.lusl, DeferredSkyVisibilityMain), and stores the visible sky
+// irradiance in RGB and the reflection lobe's visibility in alpha. The irradiance is proportional to the illuminance
+// at the top of the atmosphere, which can exceed the half-float range, so the target holds it divided by this scale.
+// Alpha holds the lobe visibility plus SKY_VISIBILITY_COVERED_ALPHA: the pass clears the target to zero, so a texel
+// below half of it marks a pixel the G-buffer does not cover.
+static const float SKY_VISIBILITY_COVERED_ALPHA = 1;
+static const float SKY_VISIBILITY_MINIMUM_IRRADIANCE_SCALE = 1e-6;
+float GetSkyVisibilityIrradianceScale()
+{
+    float3 illuminance = deferredView.AtmosphereIlluminance.rgb;
+    return max(max(illuminance.r, illuminance.g), max(illuminance.b, SKY_VISIBILITY_MINIMUM_IRRADIANCE_SCALE));
+}
+
+#if defined(LUDUS_DEFERRED_SKY_VISIBILITY_INPUT) && LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
+// The four target texels around a pixel are weighted bilinearly, but never below this share, so a pixel whose nearest
+// texels lie on another surface can still use a farther one on its own.
+static const float SKY_VISIBILITY_MINIMUM_BILINEAR_WEIGHT = 1.0 / 64;
+// A texel counts as the same surface while its pixel's position stays this close to the pixel's tangent plane, as a
+// fraction of the distance between the two positions (the sine of the angle the offset makes with the plane, here 30
+// degrees). Interpolated shading normals tilt away from a coarse mesh's facets, so a tighter bound rejected the
+// neighbours of most terrain pixels; across a silhouette the offset runs nearly along the view ray and still fails.
+static const float SKY_VISIBILITY_PLANE_SINE_TOLERANCE = 0.5;
+// Cosine-power exponent of the normal similarity: about a 30 degree difference halves a texel's weight.
+static const float SKY_VISIBILITY_NORMAL_EXPONENT = 8;
+// Positions this close together, in metres, are the same point; a pixel always lies on its own surface.
+static const float SKY_VISIBILITY_SAME_POSITION_METRES = 1e-6;
+// Largest disagreement between the texels a pixel interpolates: the spread of their irradiance luminance relative to
+// the brightest, or of their lobe visibility. Beyond it the texels straddle an edge in the sky visibility itself, such
+// as the floor at a roof's edge, which the G-buffer guide cannot see, so the pixel evaluates its own.
+static const float SKY_VISIBILITY_MAXIMUM_CONTRAST = 0.1;
+// Rec. 709 luminance of linear RGB, which compares the texels' irradiance.
+// Largest finite value of the target's half-float channels, above every texel it stores.
+static const float SKY_VISIBILITY_HALF_FLOAT_MAXIMUM = 65504;
+static const float3 SKY_VISIBILITY_LUMINANCE_WEIGHTS = float3(0.2126, 0.7152, 0.0722);
+static const int SKY_VISIBILITY_UPSAMPLE_TAP_COUNT = 4;
+
+// Joint bilateral upsampling of the reduced-resolution sky lighting, after Johannes Kopf, Michael F. Cohen, Dani
+// Lischinski and Matt Uyttendaele, "Joint Bilateral Upsampling", ACM Transactions on Graphics 26(3), SIGGRAPH 2007,
+// https://doi.org/10.1145/1276377.1276497: the low-resolution solution is interpolated with bilinear weights times a
+// range term from the full-resolution guide, here the G-buffer's position and normal. Thanks to the authors. Returns
+// the weighted irradiance (RGB, scaled back to scene-linear units) and lobe visibility (A) of the full-resolution
+// pixel at positionPixel, and the total weight in outWeight: zero when no texel lies on the pixel's surface or the
+// texels straddle an edge in the sky visibility (SKY_VISIBILITY_MAXIMUM_CONTRAST), and the caller then evaluates the
+// pixel's sky visibility itself.
+float4 UpsampleSkyVisibility(int2 positionPixel, in float3 positionWorld, in float3 normalWorld, out float outWeight)
+{
+    int divisor = int(SKY_VISIBILITY_RESOLUTION_DIVISOR);
+    int2 targetPixels = int2(deferredView.TargetSizePixel.xy);
+    int2 sampleTexels = (targetPixels + divisor - 1) / divisor;
+    // Texel t holds pixel t * divisor, so the pixel lies at positionPixel / divisor in texel units.
+    float2 texelPosition = float2(positionPixel) / float(divisor);
+    int2 lowerTexel = int2(floor(texelPosition));
+    float2 fraction = texelPosition - float2(lowerTexel);
+    float4 sum = 0;
+    float2 lowest = float2(SKY_VISIBILITY_HALF_FLOAT_MAXIMUM, SKY_VISIBILITY_HALF_FLOAT_MAXIMUM);
+    float2 highest = float2(0, 0);
+    outWeight = 0;
+    for (int tap = 0; tap < SKY_VISIBILITY_UPSAMPLE_TAP_COUNT; ++tap)
+    {
+        int2 corner = int2(tap & 1, (tap >> 1) & 1);
+        int2 texel = lowerTexel + corner;
+        if (any(texel >= sampleTexels))
+        {
+            continue;
+        }
+        float4 encoded = skyVisibilityTexture.Load(int3(texel, 0));
+        if (encoded.a < 0.5 * SKY_VISIBILITY_COVERED_ALPHA)
+        {
+            continue;
+        }
+        encoded.a -= SKY_VISIBILITY_COVERED_ALPHA;
+        int2 representativePixel = min(texel * divisor, targetPixels - 1);
+        float depth = geometryDepthTexture.Load(int3(representativePixel, 0));
+        float2 positionClip =
+            (float2(representativePixel) + 0.5) / deferredView.TargetSizePixel.xy * float2(2, -2) + float2(-1, 1);
+        float4 positionHomogeneousClip = float4(positionClip, depth, 1);
+        float4 positionHomogeneousWorld = float4(dot(deferredView.ClipToWorldRows[0], positionHomogeneousClip),
+                                                 dot(deferredView.ClipToWorldRows[1], positionHomogeneousClip),
+                                                 dot(deferredView.ClipToWorldRows[2], positionHomogeneousClip),
+                                                 dot(deferredView.ClipToWorldRows[3], positionHomogeneousClip));
+        float3 offsetWorld = positionHomogeneousWorld.xyz / positionHomogeneousWorld.w - positionWorld;
+        float offsetMetres = length(offsetWorld);
+        float plane = offsetMetres > SKY_VISIBILITY_SAME_POSITION_METRES
+                          ? saturate(1 - abs(dot(normalWorld, offsetWorld)) /
+                                             (offsetMetres * SKY_VISIBILITY_PLANE_SINE_TOLERANCE))
+                          : 1;
+        float3 representativeNormal = normalRoughnessTexture.Load(int3(representativePixel, 0)).xyz;
+        float normalLengthSquared = dot(representativeNormal, representativeNormal);
+        float facing =
+            normalLengthSquared > 0 ? dot(normalWorld, representativeNormal) * rsqrt(normalLengthSquared) : 0;
+        // Metal compiles render stages with fast math, where pow(0, y) may read log2(0); never take it.
+        float similarity = facing > 0 ? plane * pow(facing, SKY_VISIBILITY_NORMAL_EXPONENT) : 0;
+        float2 axisWeight = lerp(1 - fraction, fraction, float2(corner));
+        float weight = max(axisWeight.x * axisWeight.y, SKY_VISIBILITY_MINIMUM_BILINEAR_WEIGHT) * similarity;
+        sum += weight * encoded;
+        if (weight > 0)
+        {
+            float2 measure = float2(dot(encoded.rgb, SKY_VISIBILITY_LUMINANCE_WEIGHTS), encoded.a);
+            lowest = min(lowest, measure);
+            highest = max(highest, measure);
+        }
+        outWeight += weight;
+    }
+    bool isEdge = highest.x - lowest.x > SKY_VISIBILITY_MAXIMUM_CONTRAST * highest.x ||
+                  highest.y - lowest.y > SKY_VISIBILITY_MAXIMUM_CONTRAST;
+    if (outWeight <= 0 || isEdge == true)
+    {
+        outWeight = 0;
+        return 0;
+    }
+    float4 lighting = sum / outWeight;
+    lighting.rgb *= GetSkyVisibilityIrradianceScale();
+    return lighting;
+}
+#endif
 
 // The clear-air view segment from the camera to positionWorld: its transmittance and the radiance it scatters toward
 // the camera. Outside the shell the segment is empty (transmittance one, nothing scattered).

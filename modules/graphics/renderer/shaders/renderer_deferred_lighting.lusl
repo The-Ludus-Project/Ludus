@@ -3,6 +3,8 @@
 // lights and the work light, and present the selected lighting view. Port of renderer_deferred_lighting.slang and its
 // variant files (LUSL L5d wave 2). Besides the lit configuration, every recipe sets LUDUS_DEFERRED_SKIN, whose
 // DeferredSkinLightingMain separates the skin diffuse for the diffusion passes, to 0 or 1 (recipes.json "defines").
+// The Atmosphere recipes also set LUDUS_DEFERRED_SKY_VISIBILITY_INPUT: their resolves read the reduced-resolution sky
+// lighting that renderer_atmosphere_sky_visibility's DeferredSkyVisibilityMain writes.
 #include "deferred_layout.luslh"
 #include "renderer_atmosphere_layout.luslh"
 #include "renderer_deferred_fullscreen.luslh"
@@ -334,4 +336,52 @@ DeferredSkinLightingOutput DeferredSkinLightingMain(in DeferredVarying value)
     output.Diffuse = float32x4(radiance.Diffuse, 1);
     return output;
 }
+#endif
+#if LUDUS_ATMOSPHERE_SURFACE != 0
+#    if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT == 0
+// The reduced-resolution sky lighting pass of an Atmosphere-lit view (renderer_atmosphere_sky_visibility,
+// render-graph-authoring.md, "Sky visibility"). Each target texel evaluates the sky visibility of the first pixel of
+// its SKY_VISIBILITY_RESOLUTION_DIVISOR-square block, as that pixel's resolve would, and stores the visible sky
+// irradiance divided by GetSkyVisibilityIrradianceScale (RGB) and the reflection lobe's visibility plus
+// SKY_VISIBILITY_COVERED_ALPHA (A). The resolves interpolate it (renderer_atmosphere_surface.slang,
+// UpsampleSkyVisibility). A texel whose pixel the G-buffer does not cover keeps the pass's zero clear.
+struct DeferredSkyVisibilityOutput
+{
+    float32x4 Lighting;
+};
+[stage(fragment)]
+DeferredSkyVisibilityOutput DeferredSkyVisibilityMain(in DeferredVarying value)
+{
+    int32x2 targetPixels = int32x2(deferredView.TargetSizePixel.xy);
+    int32x2 positionPixel =
+        min(int32x2(value.PositionClip.xy) * int32(SKY_VISIBILITY_RESOLUTION_DIVISOR), targetPixels - int32x2(1));
+    if (emissionCoverageTexture.Load(int32x3(positionPixel, 0)).w == 0)
+    {
+        discard;
+    }
+    float32 depth = geometryDepthTexture.Load(int32x3(positionPixel, 0));
+    // The block's first pixel, at its centre, reconstructed as its resolve does.
+    float32x2 positionPixelCentre = float32x2(positionPixel) + 0.5;
+    float32x2 positionClip = positionPixelCentre / deferredView.TargetSizePixel.xy * float32x2(2, -2) + float32x2(-1, 1);
+    float32x4 positionHomogeneousWorld = TransformClipToWorld(float32x4(positionClip, depth, 1));
+    Varying input = 0;
+    input.PositionClip = float32x4(positionPixelCentre, value.PositionClip.zw);
+    input.ForwardDepthMetres = 1 / positionHomogeneousWorld.w;
+    input.PositionWorld = positionHomogeneousWorld.xyz / positionHomogeneousWorld.w;
+    input.EyeWorld = deferredView.EyeWorld;
+    float32x4 normalRoughness = normalRoughnessTexture.Load(int32x3(positionPixel, 0));
+    float32x3 normalWorld = NormalizeOrZero(normalRoughness.xyz);
+    input.NormalWorld = normalWorld;
+    bool isOrthographic = (GetEyeFlags(input) & 2) != 0;
+    float32x3 viewDirectionWorld = isOrthographic == true ? NormalizeOrZero(input.EyeWorld.xyz)
+        : NormalizeOrZero(input.EyeWorld.xyz - input.PositionWorld);
+    SkyVisibility sky =
+        EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), normalRoughness.w, input);
+    float32x3 irradiance = ComposeVisibleAtmosphereIrradiance(normalWorld, sky.Radiance, sky.Ground);
+    DeferredSkyVisibilityOutput output = {
+        .Lighting = float32x4(irradiance / GetSkyVisibilityIrradianceScale(), sky.Specular + SKY_VISIBILITY_COVERED_ALPHA),
+    };
+    return output;
+}
+#    endif
 #endif

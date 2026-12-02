@@ -418,6 +418,14 @@ void DrawSunsetReflectionScenes(const PackageLocation& location, Array<uint64>& 
     // horizon kept a quarter (65 to 16).
     constexpr float32 BLOCKED_FRACTION_LIMIT = .15F;
     CHECK(blocked < open * BLOCKED_FRACTION_LIMIT);
+    // The Atmosphere-lit resolve reads its sky lighting from one reduced-resolution RGBA16F target with private
+    // float32 depth, rounded up along each axis.
+    constexpr uint64 SKY_VISIBILITY_TEXEL_BYTES = 4 * sizeof(uint16) + sizeof(float32);
+    constexpr uint64 DIVISOR = renderer::SKY_VISIBILITY_RESOLUTION_DIVISOR;
+    const renderer::RenderGraphAllocationReport allocation = fixture.Graph.GetAllocationReport();
+    CHECK(allocation.DeferredSkyVisibilityAllocations == 1);
+    CHECK(allocation.DeferredSkyVisibilityAttachmentBytes ==
+          (WIDTH + DIVISOR - 1) / DIVISOR * ((HEIGHT + DIVISOR - 1) / DIVISOR) * SKY_VISIBILITY_TEXEL_BYTES);
 }
 } // namespace
 

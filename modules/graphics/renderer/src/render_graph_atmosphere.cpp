@@ -14,6 +14,7 @@
 #    include "renderer_atmosphere_display.h"
 #    include "renderer_atmosphere_multiple.h"
 #    include "renderer_atmosphere_sky.h"
+#    include "renderer_atmosphere_sky_visibility.h"
 #    include "renderer_atmosphere_transmittance.h"
 #endif
 #include "renderer_atmosphere_display_slots.h"
@@ -478,7 +479,8 @@ Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
              shaders::renderer_atmosphere_multiple::Fragment(),
              shaders::renderer_atmosphere_sky::Fragment(),
              shaders::renderer_atmosphere_display::Fragment(),
-             shaders::renderer_atmosphere_deferred::Fragment()}};
+             shaders::renderer_atmosphere_deferred::Fragment(),
+             shaders::renderer_atmosphere_sky_visibility::Fragment()}};
         rhi::RasterShaderDescription vertex = shaders::renderer_atmosphere_transmittance::Vertex();
 #    if defined(LUDUS_RENDERER_TEST_READBACK)
         if (hasAtmosphereShadersForTesting == true)
@@ -605,6 +607,7 @@ Status RenderGraphAtmosphereProgram::pollDependencies() noexcept
                                                        {streams.GetData(), streams.GetSize()},
                                                        {attributes.GetData(), attributes.GetSize()}};
             const Stage stage = static_cast<Stage>(index);
+            // The sky lighting pass draws RGBA16F, like the tables.
             description.Target = stage == Stage::Display || stage == Stage::Surface ? rhi::RasterTarget::Rgba8Unorm
                                                                                     : rhi::RasterTarget::Rgba16Float;
             // The surface resolve copies covered G-buffer depth into the graph output, as the ordinary resolve does.
@@ -917,12 +920,20 @@ bool RenderGraphAtmosphereView::TryGetLightingResources(AtmosphereLightingResour
     }
     const RenderGraphAtmosphereProgram& program = *mProgramOrNull;
     const RenderGraphAtmosphereProgram::PassResources& pass = program.mPasses[static_cast<usize>(Stage::Surface)];
-    outResources = {pass.Layout,
-                    pass.Pipeline,
-                    pass.Bindings,
-                    program.mTransmittanceView,
-                    program.mMultipleView,
-                    mSkyOrNull->View};
+    const RenderGraphAtmosphereProgram::PassResources& skyVisibility =
+        program.mPasses[static_cast<usize>(Stage::SkyVisibility)];
+    outResources =
+    {
+        .Layout = pass.Layout,
+        .Pipeline = pass.Pipeline,
+        .Bindings = pass.Bindings,
+        .SkyVisibilityLayout = skyVisibility.Layout,
+        .SkyVisibilityPipeline = skyVisibility.Pipeline,
+        .SkyVisibilityBindings = {skyVisibility.Bindings.data(), skyVisibility.Bindings.size()},
+        .Transmittance = program.mTransmittanceView,
+        .Multiple = program.mMultipleView,
+        .Sky = mSkyOrNull->View,
+    };
     return true;
 }
 

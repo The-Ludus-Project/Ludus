@@ -1090,8 +1090,12 @@ void RenderPreview::recordPassStatistics(const rhi::GpuPassTimings& batch)
         {
             continue;
         }
+        // A graph pass that records renderer sub-passes, such as the deferred G-buffer, sky visibility, lighting
+        // and overlays of a raster draw, is listed by sub-pass, so one slow sub-pass is not hidden in its total.
+        // Rows stay keyed by the graph pass's identity, so equal sub-pass names of two graph passes stay apart.
+        const rhi::GpuScopeDescription& label = pass.InnerScope.Identity != 0 ? pass.InnerScope : pass.Scope;
         mStatistics.Passes.AddSample(pass.Scope.Identity,
-                                     QString::fromUtf8(pass.Scope.Name.GetData()),
+                                     QString::fromUtf8(label.Name.GetData()),
                                      duration / NANOSECONDS_PER_MILLISECOND);
         hasSample = true;
     }

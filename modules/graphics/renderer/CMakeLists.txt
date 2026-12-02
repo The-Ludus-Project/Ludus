@@ -63,7 +63,7 @@ if(LUDUS_SLANG_COMPILER)
     # The compiled LUSL skin diffusion and atmosphere recipes bring their slot tables.
     ludus_compile_renderer_shaders(TARGET ludus_graphics_renderer SHADERS
         renderer_atmosphere_transmittance renderer_atmosphere_multiple renderer_atmosphere_sky
-        renderer_atmosphere_display renderer_atmosphere_deferred
+        renderer_atmosphere_display renderer_atmosphere_deferred renderer_atmosphere_sky_visibility
         renderer_skin_deferred renderer_atmosphere_skin_deferred renderer_skin_blur renderer_skin_composite)
     target_compile_definitions(ludus_graphics_renderer PRIVATE LUDUS_RENDERER_ATMOSPHERE_SHADERS=1
         LUDUS_RENDERER_SKIN_SHADERS=1)

@@ -100,6 +100,7 @@ private:
     rhi::GpuScopeDescription mOverlayScope{};
     rhi::GpuScopeDescription mSkinBlurScope{};
     rhi::GpuScopeDescription mSkinCompositeScope{};
+    rhi::GpuScopeDescription mSkyVisibilityScope{};
     foundation::StaticArray<SkinStageResources, static_cast<foundation::usize>(SkinStage::Count)> mSkinStages{};
     rhi::RasterShaderHandle mSkinVertex{};
     /// Uniform SkinDiffusionKernel words, shared by every view.
@@ -128,6 +129,12 @@ public:
     [[nodiscard]] rhi::RasterStatus PrepareSkin() noexcept;
     /// Logical color plus private depth bytes of the skin targets; zero until PrepareSkin allocates them.
     [[nodiscard]] foundation::uint64 GetSkinAttachmentBytes() const noexcept;
+    /// Allocate the reduced-resolution sky lighting target on first use, then poll it: one RGBA16F attachment with
+    /// private depth, SKY_VISIBILITY_RESOLUTION_DIVISOR times smaller than the G-buffer along each axis (rounded up),
+    /// which an Atmosphere-lit view's sky visibility pass writes and its resolve samples.
+    [[nodiscard]] rhi::RasterStatus PrepareSkyVisibility() noexcept;
+    /// Logical color plus private depth bytes of the sky lighting target; zero until PrepareSkyVisibility allocates it.
+    [[nodiscard]] foundation::uint64 GetSkyVisibilityAttachmentBytes() const noexcept;
 
 private:
     friend class RenderGraphDeferredPass;
@@ -152,14 +159,19 @@ private:
     foundation::StaticArray<rhi::TextureHandle, SKIN_TARGET_COUNT> mSkinTextures{};
     foundation::StaticArray<rhi::TextureViewHandle, SKIN_TARGET_COUNT> mSkinSampled{};
     foundation::StaticArray<rhi::TextureViewHandle, SKIN_TARGET_COUNT> mSkinAttachments{};
+    rhi::TextureHandle mSkyVisibility{};
+    rhi::TextureViewHandle mSkyVisibilitySampled{};
     foundation::uint32 mWidth = 0;
     foundation::uint32 mHeight = 0;
     bool mHasViews = false;
     bool mHasBindings = false;
     bool mHasSkinTextures = false;
     bool mHasSkinViews = false;
+    bool mHasSkyVisibilityTexture = false;
+    bool mHasSkyVisibilityView = false;
     rhi::RasterStatus mStatus = rhi::RasterStatus::NotReady;
     rhi::RasterStatus mSkinStatus = rhi::RasterStatus::NotReady;
+    rhi::RasterStatus mSkyVisibilityStatus = rhi::RasterStatus::NotReady;
 };
 /// One-based indices into the resolve's packed light array, zero for none.
 struct DeferredResolveLights final
@@ -173,7 +185,8 @@ struct DeferredResolveLights final
 /// Per-view camera uniform and common light bindings; owns no mutable scene data. The operation's
 /// ToneMap exposure and curve, when nonzero, are applied by the lighting resolve before RGBA8 output. A view with skin
 /// resolves into the targets' skin targets, spreads the skin diffuse horizontally, then vertically while compositing
-/// and tone mapping into the output (renderer_skin_diffusion.luslh).
+/// and tone mapping into the output (renderer_skin_diffusion.luslh). An Atmosphere-lit view first evaluates its sky
+/// visibility into the targets' reduced-resolution sky lighting target, which its resolve interpolates.
 class RenderGraphDeferredPass final
 {
 public:
@@ -199,6 +212,7 @@ public:
 private:
     [[nodiscard]] rhi::RasterStatus pollSkin() noexcept;
     [[nodiscard]] rhi::RasterStatus drawSkin(const rhi::RasterPassDescription& lighting) noexcept;
+    [[nodiscard]] rhi::RasterStatus drawSkyVisibility() noexcept;
     RenderGraphDeferredTargets* mTargetsOrNull = nullptr;
     rhi::BufferHandle mParameters{};
     rhi::BindingSetHandle mBindings{};
@@ -215,6 +229,11 @@ private:
     bool mHasShadowAtlas = false;
 
     bool mHasBindings = false;
+    /// The selected resolve reads the reduced-resolution sky lighting target (LUDUS_DEFERRED_SKY_VISIBILITY_INPUT), so
+    /// the view draws the sky visibility pass before it.
+    bool mHasSkyVisibility = false;
+    rhi::BindingSetHandle mSkyVisibilityBindings{};
+    rhi::RasterPipelineHandle mSkyVisibilityPipeline{};
     /// Bindings of the skin resolve variant, blur and composite, and the selected resolve variant.
     rhi::BindingSetHandle mSkinLightingBindings{};
     rhi::BindingSetHandle mSkinBlurBindings{};

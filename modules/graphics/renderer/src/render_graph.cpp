@@ -4522,6 +4522,12 @@ RenderGraphAllocationReport RenderGraph::GetAllocationReport() const noexcept
                 report.DeferredSkinAllocations += internal::DEFERRED_SKIN_TARGET_COUNT;
                 report.DeferredSkinAttachmentBytes += skinBytes;
             }
+            const uint64 skyBytes = targets.Get() != nullptr ? targets->GetSkyVisibilityAttachmentBytes() : 0;
+            if (skyBytes != 0)
+            {
+                ++report.DeferredSkyVisibilityAllocations;
+                report.DeferredSkyVisibilityAttachmentBytes += skyBytes;
+            }
         }
     }
     return report;
