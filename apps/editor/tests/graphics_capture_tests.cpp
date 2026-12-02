@@ -722,3 +722,71 @@ TEST_CASE("a game started without Metal capture enables it for the next Play", "
     layer->setChecked(false);
     CHECK(GraphicsCaptureController::IsHostedCaptureLayerEnabled() == false);
 }
+
+TEST_CASE("editor compositor capture covers one Qt frame on the viewport's device", "[.graphics-capture]")
+{
+    QTemporaryDir project;
+    RenderPreview preview;
+    REQUIRE(StartPreview(preview) == true);
+    GraphicsCaptureController controller(&preview);
+    controller.SetProjectRoot(project.path());
+    QList<GraphicsCaptureTargetOption> targets = controller.GetTargets();
+    REQUIRE(targets.size() == 2);
+    // Without a Qt compositor on the device (readback presentation), it cannot be captured.
+    CHECK(targets[1].Role == rhi::GraphicsCaptureTargetRole::EditorCompositor);
+    CHECK(targets[1].IsAvailable == false);
+    CHECK(targets[1].Reason.contains(QStringLiteral("does not composite")) == true);
+    preview.SetCompositorAttached(true);
+    const GraphicsCaptureTargetOption compositor = controller.GetTargets()[1];
+    INFO(compositor.Capability.toStdString() + " / " + compositor.Reason.toStdString());
+    CHECK(compositor.Capability.startsWith(QStringLiteral("Qt Quick on ")) == true);
+    CHECK(compositor.ProducerIdentity == static_cast<uint64>(QCoreApplication::applicationPid()));
+    CHECK(compositor.SurfaceGeneration == preview.GetDeviceSerial());
+    if (compositor.IsAvailable == false)
+    {
+        SKIP("The capture tool is not attached to this process.");
+    }
+    uint32 frameRequests = 0;
+    QObject::connect(&preview, &RenderPreview::CompositorFrameRequested, [&frameRequests]() { ++frameRequests; });
+    controller.SelectTarget(compositor);
+    REQUIRE(controller.Capture() == true);
+    // Device frames alone never complete a compositor capture.
+    for (int i = 0; i < 3; ++i)
+    {
+        preview.Tick();
+        controller.Poll();
+    }
+    REQUIRE(controller.GetState() == GraphicsCaptureControlState::Active);
+    CHECK(frameRequests > 0);
+    // Qt's beforeFrameBegin and afterFrameEnd bracket one compositor frame; the viewport frame
+    // it samples is drawn inside it.
+    QElapsedTimer timer;
+    timer.start();
+    while (controller.IsBusy() == true && timer.elapsed() < 60000)
+    {
+        controller.Poll();
+        preview.BeginCompositorFrame();
+        preview.Tick();
+        ludus::graphics::renderer::ViewportFrame frame;
+        ludus::graphics::renderer::ViewportImage image;
+        if (preview.TakeFrame(frame, image) == true)
+        {
+            preview.ReleaseFrame(frame);
+        }
+        preview.EndCompositorFrame(true);
+        controller.Poll();
+        QTest::qWait(1);
+    }
+    INFO(controller.GetStatus().toStdString());
+    REQUIRE(controller.GetState() == GraphicsCaptureControlState::Complete);
+    const GraphicsCaptureResult result = controller.GetLastResult();
+    CHECK(QFileInfo::exists(result.Artifact) == true);
+    const QJsonObject manifest = ReadManifest(result.Manifest);
+    CHECK(manifest.value(QStringLiteral("targetRole")).toString() == QStringLiteral("EditorCompositor"));
+    CHECK(manifest.value(QStringLiteral("targetName")).toString() == QStringLiteral("Editor compositor"));
+    CHECK(manifest.value(QStringLiteral("captureScope")).toString() == QStringLiteral("external frame on the device"));
+    CHECK(preview.FrameAvailable() == true);
+    // Detaching the compositor makes it unavailable again.
+    preview.SetCompositorAttached(false);
+    CHECK(controller.GetTargets()[1].IsAvailable == false);
+}

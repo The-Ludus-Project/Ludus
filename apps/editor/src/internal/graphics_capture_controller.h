@@ -170,6 +170,8 @@ Q_SIGNALS:
 
 private:
     [[nodiscard]] GraphicsCaptureTargetOption describeViewport() const;
+    /// The editor viewport or compositor: both render on the viewport's device.
+    [[nodiscard]] GraphicsCaptureTargetOption describeDeviceTarget(graphics::rhi::GraphicsCaptureTargetRole role) const;
     [[nodiscard]] GraphicsCaptureTargetOption describeHosted() const;
     [[nodiscard]] bool captureHosted();
     void updateHosted();
