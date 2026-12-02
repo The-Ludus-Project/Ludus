@@ -337,12 +337,14 @@ void DrawText(NSString* text, CGFloat y)
 {
     [[NSColor colorWithWhite:BACKGROUND_BRIGHTNESS alpha:1] setFill];
     NSRectFill(dirty);
-    const Vector3d forwardWorld = Widen(_trial.GetForwardWorld());
-    Vector3d rightWorld = math::Cross(forwardWorld, {0, 1, 0});
-    if (math::TryNormalize(rightWorld, rightWorld) != math::MathStatus::Success)
+    const Vector3 forwardDirectionWorld = _trial.GetForwardWorld();
+    Vector3 rightDirectionWorld = math::Cross(forwardDirectionWorld, {0, 1, 0});
+    if (math::TryNormalize(rightDirectionWorld, rightDirectionWorld) != math::MathStatus::Success)
     {
         return;
     }
+    const Vector3d forwardWorld = Widen(forwardDirectionWorld);
+    const Vector3d rightWorld = Widen(rightDirectionWorld);
     const NSRect bounds = self.bounds;
     const ViewProjection projection{_trial.GetUpdate().EyeWorld,
                                     forwardWorld,
