@@ -7,6 +7,7 @@
 #include "internal/play_setup_dialog.h"
 #include "internal/play_start.h"
 #include "internal/playable_world.h"
+#include "internal/preview_viewport.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
@@ -800,11 +801,11 @@ TEST_CASE("Play without a custom game sets up the saved start, and Play opens it
     });
     play->trigger();
     CHECK(isSaveOffered == true);
-    PlayProgressNotice* notice = window.findChild<PlayProgressNotice*>();
-    REQUIRE(notice != nullptr);
-    REQUIRE(
-        QTest::qWaitFor([&] { return world->Dirty() == false && notice->GetStage() != PlayProgressStage::SavingWorld; },
-                        PROJECT_WAIT_MILLISECONDS) == true);
+    PlayProgressNotice* progress = window.findChild<PlayProgressNotice*>();
+    REQUIRE(progress != nullptr);
+    REQUIRE(QTest::qWaitFor(
+                [&] { return world->Dirty() == false && progress->GetStage() != PlayProgressStage::SavingWorld; },
+                PROJECT_WAIT_MILLISECONDS) == true);
     WorldDocument savedWorld;
     REQUIRE(LoadSavedProjectWorld(dir.path(), ROOM_WORLD, savedWorld, error) == true);
     const QJsonObject transform = savedWorld.Entity(keys.front())
@@ -938,21 +939,29 @@ TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports
             CHECK(file.readAll() == savedBytes);
         };
 
-        // Cancel while Play checks the spawn: the check's later result starts nothing.
-        REQUIRE(QTest::qWaitFor(
-                    [world, &room] {
-                        RenderScene scene;
-                        foundation::math::Vector3d eyeWorld;
-                        return world->GetPlaySpawnCheck(room.FirstSpawn, scene, eyeWorld);
-                    },
-                    SESSION_WAIT_MILLISECONDS) == true);
-        play->trigger();
-        // The check runs on a worker thread; its result cannot arrive before trigger returns.
-        checkStage(PlayProgressStage::CheckingSpawn, false);
-        noticeButton->click();
-        CHECK(controller.State().OperationPhase == Phase::Idle);
-        CHECK(status->text().startsWith(QStringLiteral("Play cancelled")) == true);
-        checkCancelled("after Cancel during the spawn check");
+        // Cancel while Play checks the spawn: the check's later result starts nothing. The check reads the colliders
+        // the on-screen viewport shows, so an offscreen run skips straight to preparation and covers only the text.
+        if (PreviewViewport::CanPresent() == true)
+        {
+            REQUIRE(QTest::qWaitFor(
+                        [world, &room] {
+                            RenderScene scene;
+                            foundation::math::Vector3d eyeWorld;
+                            return world->GetPlaySpawnCheck(room.FirstSpawn, scene, eyeWorld);
+                        },
+                        SESSION_WAIT_MILLISECONDS) == true);
+            play->trigger();
+            // The check runs on a worker thread; its result cannot arrive before trigger returns.
+            checkStage(PlayProgressStage::CheckingSpawn, false);
+            noticeButton->click();
+            CHECK(controller.State().OperationPhase == Phase::Idle);
+            CHECK(status->text().startsWith(QStringLiteral("Play cancelled")) == true);
+            checkCancelled("after Cancel during the spawn check");
+        }
+        else
+        {
+            WARN("The spawn-check stage needs an on-screen World viewport; its Cancel is not exercised offscreen.");
+        }
 
         // Cancel at each stage of the Play job: preparing the World, starting the player, its first frame.
         struct HeldStage
