@@ -983,6 +983,65 @@ TEST_CASE("Relayed wave connections match the CPU oracle on GPU",
         // Each leg holds one edge, so the multiple-edge operator relays the single-edge field.
         CheckChainParity(scene, sweep, ChainOperator::UtdMultipleEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
     }
+    // Astigmatic relays (wave_astigmatism_tests.cpp): a plate of index 1.5 tilted by one radian in the x-z plane, 0.4 m
+    // from the light and 1 m thick along its normal, with the receiver 0.8 m behind it. Oblique refraction magnifies
+    // the beam in the plane of incidence, so these chains take the astigmatic mode.
+    constexpr float64 TILT_RADIANS = 1.0;
+    constexpr float64 PLATE_INDEX = 1.5;
+    constexpr float64 PLATE_THICKNESS_WORLD = 1;
+    const float64 refractedSine = math::Sin(TILT_RADIANS) / PLATE_INDEX;
+    const float64 refractedCosine = math::Sqrt(1 - refractedSine * refractedSine);
+    const float64 turn = TILT_RADIANS - math::Atan2(refractedSine, refractedCosine);
+    const math::Vector3d glassWorld{math::Sin(turn), 0, math::Cos(turn)};
+    const math::Vector3d entryWorld{0, 0, 0.4};
+    const math::Vector3d exitWorld = entryWorld + glassWorld * (PLATE_THICKNESS_WORLD / refractedCosine);
+    const auto addRectangle = [&](math::Vector3d nearWorld, math::Vector3d normalWorld, math::Vector3d tangentWorld) {
+        const math::Vector3d farWorld = nearWorld + normalWorld * FAR_WORLD;
+        AddParityTriangle(scene,
+                          nearWorld - tangentWorld * FAR_WORLD,
+                          farWorld - tangentWorld * FAR_WORLD,
+                          farWorld + tangentWorld * FAR_WORLD);
+        AddParityTriangle(scene,
+                          nearWorld - tangentWorld * FAR_WORLD,
+                          farWorld + tangentWorld * FAR_WORLD,
+                          nearWorld + tangentWorld * FAR_WORLD);
+    };
+    SECTION("An oblique knife edge behind a tilted glass plate")
+    {
+        // The edge's normal lies 30 degrees from the plane of incidence, so the sheared distance parameter and the
+        // shifted stationary point both apply.
+        const math::Vector3d normalWorld{math::Cos(math::kPi / 6), math::Sin(math::kPi / 6), 0};
+        const math::Vector3d tangentWorld{-normalWorld.Y, normalWorld.X, 0};
+        addRectangle(exitWorld + math::Vector3d{0, 0, 0.2}, normalWorld, tangentWorld);
+        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+        sweep.VerticesWorld = {{{0, 0, 0}, entryWorld, exitWorld, exitWorld + math::Vector3d{0, 0, 0.8}}};
+        sweep.RefractiveIndices = {{1, PLATE_INDEX, 1}};
+        sweep.LegCount = 3;
+        sweep.FirstShiftWorld = normalWorld * -0.04;
+        sweep.StepWorld = normalWorld * 0.006;
+        CheckChainParity(scene, sweep, ChainOperator::UtdEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
+        CheckChainParity(scene, sweep, ChainOperator::FraunhoferEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
+        CheckChainParity(scene, sweep, ChainOperator::AngularSpectrum, LATTICE_WAVELENGTH_WORLD);
+        CheckChainParity(scene, sweep, ChainOperator::UtdMultipleEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
+    }
+    SECTION("A knife edge inside a tilted glass plate")
+    {
+        // Halfway through the glass, across the plane of incidence: the leg's frame is magnified by m there.
+        const math::Vector3d normalWorld{glassWorld.Z, 0, -glassWorld.X};
+        addRectangle(entryWorld + glassWorld * (0.5 * PLATE_THICKNESS_WORLD / refractedCosine),
+                     normalWorld,
+                     math::Vector3d{0, 1, 0});
+        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+        sweep.VerticesWorld = {{{0, 0, 0}, entryWorld, exitWorld, exitWorld + math::Vector3d{0, 0, 0.8}}};
+        sweep.RefractiveIndices = {{1, PLATE_INDEX, 1}};
+        sweep.LegCount = 3;
+        sweep.FirstShiftWorld = normalWorld * -0.04;
+        sweep.StepWorld = normalWorld * 0.006;
+        CheckChainParity(scene, sweep, ChainOperator::UtdEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
+        CheckChainParity(scene, sweep, ChainOperator::FraunhoferEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
+        CheckChainParity(scene, sweep, ChainOperator::AngularSpectrum, LATTICE_WAVELENGTH_WORLD);
+        CheckChainParity(scene, sweep, ChainOperator::UtdMultipleEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
+    }
 }
 
 TEST_CASE("Multiple-edge UTD connections match the CPU oracle on GPU",

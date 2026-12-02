@@ -155,6 +155,97 @@ UtdEdgeField EvaluateConnectionEdgeField(const UtdEdge& edge, const WaveEdgeConn
     }
     return EvaluateUtdEdgeField(edge, connection.SourceWorld, connection.ReceiverWorld, connection.WavelengthWorld);
 }
+/// radialWorld in the envelope's whitened coordinates, where its cross-section is a circle of its major radius: the
+/// vector itself for a circular envelope.
+math::Vector3d WhitenEnvelopeRadial(const WaveEdgeConnection& connection, math::Vector3d radialWorld) noexcept
+{
+    if (connection.EnvelopeMinorToMajor == 1)
+    {
+        return radialWorld;
+    }
+    const math::Vector3d minorWorld = math::Cross(connection.DirectionWorld, connection.EnvelopeAxisXWorld);
+    return {math::Dot(radialWorld, connection.EnvelopeAxisXWorld),
+            math::Dot(radialWorld, minorWorld) / connection.EnvelopeMinorToMajor,
+            0};
+}
+/// An edge's paraxial geometry against a connection's axis, in the frame basis (AxisXWorld, Cross(DirectionWorld,
+/// AxisXWorld)): the edge line's transverse direction e, its normal nu = (-e.y, e.x), the signed offset c along nu of
+/// its closest approach to the axis in projection, and that point's depth.
+struct AstigmaticEdgeFoot final
+{
+    float64 DepthWorld = 0;
+    float64 OffsetWorld = 0;
+    float64 TangentX = 0;
+    float64 TangentY = 0;
+    math::Vector3d TangentWorld{};
+};
+bool TryMeasureAstigmaticEdgeFoot(const WaveEdgeConnection& connection,
+                                  const UtdEdge& edge,
+                                  AstigmaticEdgeFoot& outFoot) noexcept
+{
+    const math::Vector3d axisYWorld = math::Cross(connection.DirectionWorld, connection.AxisXWorld);
+    const math::Vector3d edgeWorld = edge.EndWorld - edge.BeginWorld;
+    const float64 edgeDepthWorld = math::Dot(edgeWorld, connection.DirectionWorld);
+    const math::Vector3d transverseWorld = edgeWorld - connection.DirectionWorld * edgeDepthWorld;
+    const float64 transverseLength = math::Sqrt(math::Dot(transverseWorld, transverseWorld));
+    if (transverseLength <= 0 || math::IsFinite(transverseLength) == false)
+    {
+        return false;
+    }
+    const float64 tangentX = math::Dot(transverseWorld, connection.AxisXWorld) / transverseLength;
+    const float64 tangentY = math::Dot(transverseWorld, axisYWorld) / transverseLength;
+    const math::Vector3d offsetWorld = edge.BeginWorld - connection.SourceWorld;
+    const float64 beginX = math::Dot(offsetWorld, connection.AxisXWorld);
+    const float64 beginY = math::Dot(offsetWorld, axisYWorld);
+    const float64 alongWorld = -(beginX * tangentX + beginY * tangentY);
+    outFoot =
+    {
+        .DepthWorld =
+            math::Dot(offsetWorld, connection.DirectionWorld) + edgeDepthWorld * alongWorld / transverseLength,
+        .OffsetWorld = beginY * tangentX - beginX * tangentY,
+        .TangentX = tangentX,
+        .TangentY = tangentY,
+        .TangentWorld = transverseWorld * (1 / transverseLength),
+    };
+    return true;
+}
+/// u^T matrix v.
+float64 EvaluateBilinear(const WaveTransverseSymmetric& matrix,
+                         float64 firstX,
+                         float64 firstY,
+                         float64 secondX,
+                         float64 secondY) noexcept
+{
+    return firstX * (matrix.XX * secondX + matrix.XY * secondY) + firstY * (matrix.XY * secondX + matrix.YY * secondY);
+}
+bool IsPositiveDefinite(const WaveTransverseSymmetric& matrix) noexcept
+{
+    return matrix.XX > 0 && matrix.XX * matrix.YY - matrix.XY * matrix.XY > 0;
+}
+WaveTransverseSymmetric InvertSymmetric(const WaveTransverseSymmetric& matrix) noexcept
+{
+    const float64 scale = 1 / (matrix.XX * matrix.YY - matrix.XY * matrix.XY);
+    return { .XX = matrix.YY * scale, .XY = -matrix.XY * scale, .YY = matrix.XX * scale };
+}
+/// A one-sided fit: the apparent distance nu^T B nu across the edge and the shift -c (e^T B^-1 nu) / (e^T B^-1 e) of
+/// the stationary point along it, for one end's apparent-depth matrix B alone.
+struct AstigmaticSide final
+{
+    float64 DistanceWorld = 0;
+    float64 ShiftWorld = 0;
+};
+AstigmaticSide FitAstigmaticSide(const WaveTransverseSymmetric& depth, const AstigmaticEdgeFoot& foot) noexcept
+{
+    const float64 normalX = -foot.TangentY;
+    const float64 normalY = foot.TangentX;
+    const WaveTransverseSymmetric inverse = InvertSymmetric(depth);
+    return
+    {
+        .DistanceWorld = EvaluateBilinear(depth, normalX, normalY, normalX, normalY),
+        .ShiftWorld = -foot.OffsetWorld * EvaluateBilinear(inverse, foot.TangentX, foot.TangentY, normalX, normalY) /
+                      EvaluateBilinear(inverse, foot.TangentX, foot.TangentY, foot.TangentX, foot.TangentY),
+    };
+}
 /// A face of an edge found in a region: the triangle, and its corners at the edge's begin and end.
 struct RegionEdgeFace final
 {
@@ -232,9 +323,11 @@ rhi::RasterStatus AddChainCandidate(const WaveEdgeConnection& connection,
             return rhi::RasterStatus::Ready;
         }
     }
-    const math::Vector3d beginRadialWorld = beginOffsetWorld - connection.DirectionWorld * beginDepthWorld;
+    // In the envelope's whitened coordinates its cross-section is a circle; the map is linear along the edge.
+    const math::Vector3d beginRadialWorld =
+        WhitenEnvelopeRadial(connection, beginOffsetWorld - connection.DirectionWorld * beginDepthWorld);
     const math::Vector3d radialChangeWorld =
-        endOffsetWorld - connection.DirectionWorld * endDepthWorld - beginRadialWorld;
+        WhitenEnvelopeRadial(connection, endOffsetWorld - connection.DirectionWorld * endDepthWorld) - beginRadialWorld;
     const float64 radialChangeSquared = math::Dot(radialChangeWorld, radialChangeWorld);
     const float64 closestParameter =
         radialChangeSquared > 0
@@ -369,7 +462,10 @@ rhi::RasterStatus AddRegionEdgeFieldsAndCandidates(const ReferenceSceneData& sce
                     return status;
                 }
             }
-            UtdEdgeField diffracted = EvaluateConnectionEdgeField(edge, connection);
+            // An astigmatic leg diffracts as its paraxially equivalent stigmatic connection for this edge; its
+            // rays, not the region's frame, decide the field and the clearance of the incident and diffracted rays.
+            const WaveEdgeConnection rays = MakeAstigmaticWaveEdgeConnection(connection, edge, edge, true);
+            UtdEdgeField diffracted = EvaluateConnectionEdgeField(edge, rays);
             if (diffracted.IsDiffracting == false)
             {
                 continue;
@@ -379,7 +475,7 @@ rhi::RasterStatus AddRegionEdgeFieldsAndCandidates(const ReferenceSceneData& sce
             const math::Vector3d radialWorld = pointOffsetWorld - connection.DirectionWorld * axialWorld;
             const float64 envelopeRadiusWorld = connection.EnvelopeRadiusWorld + connection.EnvelopeSlope * axialWorld;
             if (axialWorld < region.Frustum.NearWorld || axialWorld > region.Frustum.FarWorld ||
-                math::Dot(radialWorld, radialWorld) > envelopeRadiusWorld * envelopeRadiusWorld)
+                IsInsideWaveEdgeEnvelope(connection, radialWorld, envelopeRadiusWorld) == false)
             {
                 continue;
             }
@@ -405,7 +501,7 @@ rhi::RasterStatus AddRegionEdgeFieldsAndCandidates(const ReferenceSceneData& sce
             }
             if (covered.FaceCount != edge.FaceCount)
             {
-                diffracted = EvaluateConnectionEdgeField(covered, connection);
+                diffracted = EvaluateConnectionEdgeField(covered, rays);
                 if (diffracted.IsDiffracting == false)
                 {
                     continue;
@@ -413,28 +509,27 @@ rhi::RasterStatus AddRegionEdgeFieldsAndCandidates(const ReferenceSceneData& sce
             }
             // Past an interface event the source is virtual: test the incident and diffracted rays within the leg. A
             // distant source's incident ray runs parallel to the axis from its source plane.
-            const math::Vector3d incidentOriginWorld = GetWaveIncidentOriginWorld(connection, diffracted.PointWorld);
+            const math::Vector3d incidentOriginWorld = GetWaveIncidentOriginWorld(rays, diffracted.PointWorld);
             const math::Vector3d incidentWorld = diffracted.PointWorld - incidentOriginWorld;
-            const math::Vector3d diffractedWorld = connection.ReceiverWorld - diffracted.PointWorld;
-            const float64 incidentAxialWorld = math::Dot(incidentWorld, connection.DirectionWorld);
-            const float64 diffractedAxialWorld = math::Dot(diffractedWorld, connection.DirectionWorld);
-            const float64 beyondLegWorld = connection.DistanceWorld - connection.LegEndWorld;
-            if ((connection.LegBeginWorld > 0 && incidentAxialWorld <= 0) ||
+            const math::Vector3d diffractedWorld = rays.ReceiverWorld - diffracted.PointWorld;
+            const float64 incidentAxialWorld = math::Dot(incidentWorld, rays.DirectionWorld);
+            const float64 diffractedAxialWorld = math::Dot(diffractedWorld, rays.DirectionWorld);
+            const float64 beyondLegWorld = rays.DistanceWorld - rays.LegEndWorld;
+            if ((rays.LegBeginWorld > 0 && incidentAxialWorld <= 0) ||
                 (beyondLegWorld > 0 && diffractedAxialWorld <= 0))
             {
                 continue;
             }
             const float64 incidentNearWorld =
-                connection.LegBeginWorld > 0
-                    ? connection.EndpointEscapeWorld + connection.LegBeginWorld *
-                                                           math::Sqrt(math::Dot(incidentWorld, incidentWorld)) /
-                                                           incidentAxialWorld
-                    : connection.EndpointEscapeWorld;
+                rays.LegBeginWorld > 0
+                    ? rays.EndpointEscapeWorld +
+                          rays.LegBeginWorld * math::Sqrt(math::Dot(incidentWorld, incidentWorld)) / incidentAxialWorld
+                    : rays.EndpointEscapeWorld;
             const float64 diffractedMarginWorld =
-                beyondLegWorld > 0 ? connection.EndpointEscapeWorld +
+                beyondLegWorld > 0 ? rays.EndpointEscapeWorld +
                                          beyondLegWorld * math::Sqrt(math::Dot(diffractedWorld, diffractedWorld)) /
                                              diffractedAxialWorld
-                                   : connection.EndpointEscapeWorld;
+                                   : rays.EndpointEscapeWorld;
             bool isIncidentClear = false;
             rhi::RasterStatus status = IsWaveSegmentClear(scene,
                                                           incidentOriginWorld,
@@ -454,7 +549,7 @@ rhi::RasterStatus AddRegionEdgeFieldsAndCandidates(const ReferenceSceneData& sce
             bool isDiffractedClear = false;
             status = IsWaveSegmentClear(scene,
                                         diffracted.PointWorld,
-                                        connection.ReceiverWorld,
+                                        rays.ReceiverWorld,
                                         0,
                                         diffractedMarginWorld,
                                         excluded,
@@ -479,6 +574,118 @@ rhi::RasterStatus AddRegionEdgeFields(const ReferenceSceneData& scene,
     return AddRegionEdgeFieldsAndCandidates(scene, connection, region, nullptr, inoutField);
 }
 } // namespace
+
+bool IsInsideWaveEdgeEnvelope(const WaveEdgeConnection& connection,
+                              math::Vector3d radialWorld,
+                              float64 radiusWorld) noexcept
+{
+    const math::Vector3d whitenedWorld = WhitenEnvelopeRadial(connection, radialWorld);
+    return (math::Dot(whitenedWorld, whitenedWorld) > radiusWorld * radiusWorld) == false;
+}
+WaveEdgeConnection MakeAstigmaticWaveEdgeConnection(const WaveEdgeConnection& connection,
+                                                    const UtdEdge& firstEdge,
+                                                    const UtdEdge& lastEdge,
+                                                    bool isSingleEdge) noexcept
+{
+    if (connection.Astigmatism.IsAstigmatic == false)
+    {
+        return connection;
+    }
+    AstigmaticEdgeFoot first;
+    AstigmaticEdgeFoot last;
+    if (TryMeasureAstigmaticEdgeFoot(connection, firstEdge, first) == false ||
+        TryMeasureAstigmaticEdgeFoot(connection, lastEdge, last) == false)
+    {
+        // An edge along the axis has no transverse normal; its distance parameter vanishes with sin(beta0) anyway.
+        return connection;
+    }
+    const WaveTransverseSymmetric& source = connection.Astigmatism.SourceWorld;
+    const WaveTransverseSymmetric& receiver = connection.Astigmatism.ReceiverWorld;
+    const auto makeSourceDepth = [&](float64 depthWorld) noexcept {
+        return WaveTransverseSymmetric
+        {
+            .XX = source.XX + depthWorld,
+            .XY = source.XY,
+            .YY = source.YY + depthWorld,
+        };
+    };
+    const auto makeReceiverDepth = [&](float64 depthWorld) noexcept {
+        return WaveTransverseSymmetric
+        {
+            .XX = receiver.XX + connection.DistanceWorld - depthWorld,
+            .XY = receiver.XY,
+            .YY = receiver.YY + connection.DistanceWorld - depthWorld,
+        };
+    };
+    const WaveTransverseSymmetric firstSource = makeSourceDepth(first.DepthWorld);
+    const WaveTransverseSymmetric lastReceiver = makeReceiverDepth(last.DepthWorld);
+    if ((connection.IsDistantSource == false && IsPositiveDefinite(firstSource) == false) ||
+        IsPositiveDefinite(lastReceiver) == false)
+    {
+        return connection;
+    }
+    AstigmaticSide sourceSide = FitAstigmaticSide(firstSource, first);
+    AstigmaticSide receiverSide = FitAstigmaticSide(lastReceiver, last);
+    if (isSingleEdge == true)
+    {
+        // The combined form P = Bs^-1 + Br^-1 (Br^-1 alone for a plane wave): its distance parameter across the edge
+        // and its stationary point, shared by both ends.
+        WaveTransverseSymmetric combined = InvertSymmetric(lastReceiver);
+        if (connection.IsDistantSource == false)
+        {
+            const WaveTransverseSymmetric sourceInverse = InvertSymmetric(firstSource);
+            combined =
+            {
+                .XX = combined.XX + sourceInverse.XX,
+                .XY = combined.XY + sourceInverse.XY,
+                .YY = combined.YY + sourceInverse.YY,
+            };
+        }
+        const float64 normalX = -first.TangentY;
+        const float64 normalY = first.TangentX;
+        const float64 parameterWorld = EvaluateBilinear(InvertSymmetric(combined), normalX, normalY, normalX, normalY);
+        const float64 shiftWorld =
+            -first.OffsetWorld * EvaluateBilinear(combined, first.TangentX, first.TangentY, normalX, normalY) /
+            EvaluateBilinear(combined, first.TangentX, first.TangentY, first.TangentX, first.TangentY);
+        sourceSide.ShiftWorld = shiftWorld;
+        receiverSide.ShiftWorld = shiftWorld;
+        if (connection.IsDistantSource == true)
+        {
+            receiverSide.DistanceWorld = parameterWorld;
+        }
+        else
+        {
+            const float64 inverseReceiver = 1 / parameterWorld - 1 / sourceSide.DistanceWorld;
+            if (inverseReceiver <= 0 || math::IsFinite(inverseReceiver) == false)
+            {
+                return connection;
+            }
+            receiverSide.DistanceWorld = 1 / inverseReceiver;
+        }
+    }
+    if (math::IsFinite(sourceSide.DistanceWorld) == false || math::IsFinite(sourceSide.ShiftWorld) == false ||
+        math::IsFinite(receiverSide.DistanceWorld) == false || math::IsFinite(receiverSide.ShiftWorld) == false ||
+        receiverSide.DistanceWorld <= 0)
+    {
+        return connection;
+    }
+    WaveEdgeConnection result = connection;
+    // A distant source keeps its plane wave from the source plane at depth zero.
+    const float64 sourceDepthWorld =
+        connection.IsDistantSource == true ? 0.0 : first.DepthWorld - sourceSide.DistanceWorld;
+    if (connection.IsDistantSource == false)
+    {
+        result.SourceWorld = connection.SourceWorld + connection.DirectionWorld * sourceDepthWorld +
+                             first.TangentWorld * sourceSide.ShiftWorld;
+    }
+    const float64 receiverDepthWorld = last.DepthWorld + receiverSide.DistanceWorld;
+    result.ReceiverWorld = connection.SourceWorld + connection.DirectionWorld * receiverDepthWorld +
+                           last.TangentWorld * receiverSide.ShiftWorld;
+    result.DistanceWorld = receiverDepthWorld - sourceDepthWorld;
+    result.LegBeginWorld = connection.LegBeginWorld - sourceDepthWorld;
+    result.LegEndWorld = connection.LegEndWorld - sourceDepthWorld;
+    return result;
+}
 
 bool IsWaveTriangleCovered(const ReferenceSceneData& scene,
                            const ReferenceTriangle& triangle,
@@ -1268,17 +1475,20 @@ rhi::RasterStatus AddUtdChainSequenceField(const ReferenceSceneData& scene,
     {
         sequence.Edges[index] = candidates.Entries[chosen[index]].Edge;
     }
+    // An astigmatic leg's chain takes its source side from the first edge and its receiver side from the last.
+    const WaveEdgeConnection rays =
+        MakeAstigmaticWaveEdgeConnection(connection, sequence.Edges[0], sequence.Edges[count - 1], false);
     const UtdChainSource source
     {
-        .PositionWorld = connection.SourceWorld,
-        .PropagationWorld = connection.DirectionWorld,
-        .IsPlaneWave = connection.IsDistantSource,
+        .PositionWorld = rays.SourceWorld,
+        .PropagationWorld = rays.DirectionWorld,
+        .IsPlaneWave = rays.IsDistantSource,
     };
     StaticArray<float64, UTD_MAX_CHAIN_EDGES> along{};
     if (SolveUtdChainPoints(
             sequence,
             source,
-            connection.ReceiverWorld,
+            rays.ReceiverWorld,
             math::Max(LUDUS_WAVE_UTD_CHAIN_STEP_WAVELENGTHS * connection.WavelengthWorld, connection.RoundoffWorld),
             along) == false)
     {
@@ -1301,7 +1511,7 @@ rhi::RasterStatus AddUtdChainSequenceField(const ReferenceSceneData& scene,
         const math::Vector3d radialWorld = pointOffsetWorld - connection.DirectionWorld * depthWorld;
         const float64 envelopeRadiusWorld = connection.EnvelopeRadiusWorld + connection.EnvelopeSlope * depthWorld;
         if (depthWorld <= previousDepthWorld || depthWorld >= connection.DistanceWorld ||
-            math::Dot(radialWorld, radialWorld) > envelopeRadiusWorld * envelopeRadiusWorld)
+            IsInsideWaveEdgeEnvelope(connection, radialWorld, envelopeRadiusWorld) == false)
         {
             return rhi::RasterStatus::Ready;
         }
@@ -1326,7 +1536,7 @@ rhi::RasterStatus AddUtdChainSequenceField(const ReferenceSceneData& scene,
         sequence.Edges[index] = covered;
     }
     const UtdEdgeChainField chainField =
-        ComposeUtdChainField(sequence, along, source, connection.ReceiverWorld, connection.WavelengthWorld);
+        ComposeUtdChainField(sequence, along, source, rays.ReceiverWorld, connection.WavelengthWorld);
     if (chainField.IsDiffracting == false)
     {
         return rhi::RasterStatus::Ready;
@@ -1337,26 +1547,26 @@ rhi::RasterStatus AddUtdChainSequenceField(const ReferenceSceneData& scene,
     // outer rays are tested within the leg.
     const math::Vector3d firstWorld = chainField.PointsWorld[0];
     const math::Vector3d lastWorld = chainField.PointsWorld[count - 1];
-    const math::Vector3d incidentOriginWorld = GetWaveIncidentOriginWorld(connection, firstWorld);
+    const math::Vector3d incidentOriginWorld = GetWaveIncidentOriginWorld(rays, firstWorld);
     const math::Vector3d incidentWorld = firstWorld - incidentOriginWorld;
-    const math::Vector3d diffractedWorld = connection.ReceiverWorld - lastWorld;
-    const float64 incidentAxialWorld = math::Dot(incidentWorld, connection.DirectionWorld);
-    const float64 diffractedAxialWorld = math::Dot(diffractedWorld, connection.DirectionWorld);
-    const float64 beyondLegWorld = connection.DistanceWorld - connection.LegEndWorld;
-    if ((connection.LegBeginWorld > 0 && incidentAxialWorld <= 0) || (beyondLegWorld > 0 && diffractedAxialWorld <= 0))
+    const math::Vector3d diffractedWorld = rays.ReceiverWorld - lastWorld;
+    const float64 incidentAxialWorld = math::Dot(incidentWorld, rays.DirectionWorld);
+    const float64 diffractedAxialWorld = math::Dot(diffractedWorld, rays.DirectionWorld);
+    const float64 beyondLegWorld = rays.DistanceWorld - rays.LegEndWorld;
+    if ((rays.LegBeginWorld > 0 && incidentAxialWorld <= 0) || (beyondLegWorld > 0 && diffractedAxialWorld <= 0))
     {
         return rhi::RasterStatus::Ready;
     }
     const float64 incidentNearWorld =
-        connection.LegBeginWorld > 0
-            ? connection.EndpointEscapeWorld +
-                  connection.LegBeginWorld * math::Sqrt(math::Dot(incidentWorld, incidentWorld)) / incidentAxialWorld
-            : connection.EndpointEscapeWorld;
+        rays.LegBeginWorld > 0
+            ? rays.EndpointEscapeWorld +
+                  rays.LegBeginWorld * math::Sqrt(math::Dot(incidentWorld, incidentWorld)) / incidentAxialWorld
+            : rays.EndpointEscapeWorld;
     const float64 diffractedMarginWorld =
         beyondLegWorld > 0
-            ? connection.EndpointEscapeWorld +
+            ? rays.EndpointEscapeWorld +
                   beyondLegWorld * math::Sqrt(math::Dot(diffractedWorld, diffractedWorld)) / diffractedAxialWorld
-            : connection.EndpointEscapeWorld;
+            : rays.EndpointEscapeWorld;
     for (uint32 segment = 0; segment <= 2 * count - 1; ++segment)
     {
         // Even segments end at point segment / 2 (from the incident origin or the previous midpoint); odd segments
@@ -1370,7 +1580,7 @@ rhi::RasterStatus AddUtdChainSequenceField(const ReferenceSceneData& scene,
         }
         const math::Vector3d pointWorld = chainField.PointsWorld[pointIndex];
         math::Vector3d beginWorld = pointWorld;
-        math::Vector3d endWorld = connection.ReceiverWorld;
+        math::Vector3d endWorld = rays.ReceiverWorld;
         float64 nearWorld = 0;
         float64 marginWorld = 0;
         if (segment % 2 == 0)
@@ -1565,6 +1775,9 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
     {
         return rhi::RasterStatus::InvalidDescription;
     }
+    // An astigmatic chain gives each leg its astigmatism and elliptical envelope (MakeWaveLegAstigmatism).
+    const WaveAstigmatism total = MeasureWaveAstigmatism(chain, frames);
+    WaveAstigmatism walker;
     // Single diffraction along the chain: the ballistic field of every leg, plus one leg's diffracted field with the
     // other legs ballistic. Products of the legs' ballistic terms accumulate as the legs are visited.
     float64 ballisticProduct = 1;
@@ -1577,12 +1790,29 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
         const float64 refractiveIndex = leg.RefractiveIndex;
         const float64 legStartWorld = legStartReducedWorld;
         legStartReducedWorld += leg.LengthWorld / refractiveIndex;
+        if (index > 0)
+        {
+            EnterWaveAstigmaticLeg(chain, frames, index, walker);
+        }
+        const WaveAstigmatism legStart = walker;
+        AdvanceWaveAstigmatism(leg.LengthWorld / refractiveIndex, walker);
         if (2 * endpointEscapeWorld >= leg.LengthWorld)
         {
             // Inside both endpoint escapes: the caller's own path traced this leg clear, and nothing diffracts.
             continue;
         }
-        math::EllipticalCone cone = MakeWaveLegEnvelopeCone(envelope, leg, frames.AxisXWorld[index], legStartWorld);
+        const WaveLegDepths depths{ .StartReducedWorld = legStartWorld, .DistanceReducedWorld = distanceWorld };
+        const WaveLegAstigmatism astigmatism =
+            MakeWaveLegAstigmatism(legStart, total, leg, frames.Handedness[index], depths);
+        math::EllipticalCone cone =
+            total.IsAstigmatic == true
+                ? MakeWaveAstigmaticLegEnvelopeCone(leg,
+                                                    frames.AxisXWorld[index],
+                                                    astigmatism,
+                                                    depths,
+                                                    wavenumber,
+                                                    chain.IsDistantSource)
+                : MakeWaveLegEnvelopeCone(envelope, leg, frames.AxisXWorld[index], legStartWorld);
         cone.NearWorld = endpointEscapeWorld;
         cone.FarWorld = leg.LengthWorld - endpointEscapeWorld;
         // Ballistic term: the straight leg between its offset endpoints.
@@ -1601,6 +1831,8 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
         const float64 legOffsetWorld = refractiveIndex * legStartWorld;
         const float64 remainingWorld = refractiveIndex * math::Max(0.0, distanceWorld - legStartReducedWorld);
         const math::Vector3d sourceWorld = leg.BeginWorld - leg.DirectionWorld * legOffsetWorld;
+        // The envelope's major radius at virtual depth z: the leg's cone, extended to the virtual source.
+        const bool isAstigmatic = total.IsAstigmatic;
         const WaveEdgeConnection connection
         {
             .SourceWorld = sourceWorld,
@@ -1610,9 +1842,10 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
             .DistanceWorld = refractiveIndex * distanceWorld,
             .WavelengthWorld = wavelengthWorld / refractiveIndex,
             .SigmaWorldSquared = sigmaWorldSquared,
-            .EnvelopeRadiusWorld = envelope.SourceRadiusWorld,
+            .EnvelopeRadiusWorld =
+                isAstigmatic == true ? cone.RadiusWorld - cone.Slope * legOffsetWorld : envelope.SourceRadiusWorld,
             // Virtual depth is the index times reduced depth, so the cone grows by Slope / n per virtual metre.
-            .EnvelopeSlope = envelope.Slope / refractiveIndex,
+            .EnvelopeSlope = isAstigmatic == true ? cone.Slope : envelope.Slope / refractiveIndex,
             .EndpointEscapeWorld = endpointEscapeWorld,
             .RoundoffWorld = LUDUS_WAVE_CONNECTION_ENDPOINT_ROUNDOFF_SCALE * coordinateScaleWorld,
             .IsBallisticBlocked = isBlocked,
@@ -1621,6 +1854,9 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
             // Virtual depths are the index times reduced depths, as for the source and receiver.
             .WaistDepthWorld = refractiveIndex * GetWaveWaistDepth(mode),
             .IsDistantSource = chain.IsDistantSource,
+            .Astigmatism = astigmatism,
+            .EnvelopeMinorToMajor = cone.MinorToMajor,
+            .EnvelopeAxisXWorld = cone.AxisXWorld,
         };
         // Edges at the endpoints' own surfaces lie inside their escapes and are not diffracted.
         WaveOriginEscape escape;
@@ -1674,6 +1910,8 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
                 // Operators measure depths from the virtual source on the same axis.
                 WaveInteractionRegion virtualRegion = region;
                 virtualRegion.Frustum.OriginWorld = sourceWorld;
+                // Projections use the leg's frame; an elliptical cone's major axis need not be its first axis.
+                virtualRegion.Frustum.AxisXWorld = frames.AxisXWorld[index];
                 virtualRegion.Frustum.NearWorld = region.Frustum.NearWorld + legOffsetWorld;
                 virtualRegion.Frustum.FarWorld = region.Frustum.FarWorld + legOffsetWorld;
                 status = isMultipleEdge == true

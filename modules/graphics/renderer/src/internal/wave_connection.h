@@ -198,12 +198,119 @@ struct WaveConnectionFrames final
 /// The envelope cone of one leg, from leg.BeginWorld along its direction, with zero near and far clips for the caller
 /// to set. The leg starts at reduced depth legStartReducedWorld; its geometric depth advances the reduced depth by
 /// 1 / RefractiveIndex per metre, so the cone's slope is the envelope's divided by the index. The major axis is the
-/// leg's carried frame axis, and the cone stays circular: the scalar mode is circular in every leg, and Section 5.2
-/// keeps a beam's eccentricity across interactions.
+/// leg's carried frame axis, and the cone is circular: a stigmatic chain's mode is circular in every leg. An astigmatic
+/// chain uses MakeWaveAstigmaticLegEnvelopeCone instead.
 [[nodiscard]] math::EllipticalCone MakeWaveLegEnvelopeCone(const WaveEnvelope& envelope,
                                                            const WaveConnectionLeg& leg,
                                                            math::Vector3d axisXWorld,
                                                            float64 legStartReducedWorld) noexcept;
+
+/// A real 2x2 matrix on the transverse coordinates (X, Y) of a connection frame, by rows.
+struct WaveTransverseMap final
+{
+    float64 XX = 1;
+    float64 XY = 0;
+    float64 YX = 0;
+    float64 YY = 1;
+};
+/// A symmetric real 2x2 matrix on transverse coordinates.
+struct WaveTransverseSymmetric final
+{
+    float64 XX = 0;
+    float64 XY = 0;
+    float64 YY = 0;
+};
+/// A complex symmetric 2x2 matrix on transverse coordinates, such as a Gaussian beam's matrix.
+struct WaveComplexSymmetric final
+{
+    WaveField XX{};
+    WaveField XY{};
+    WaveField YY{};
+};
+/// numerator / denominator.
+[[nodiscard]] WaveField DivideWaveFields(WaveField numerator, WaveField denominator) noexcept;
+/// The principal square root, with a nonnegative real part.
+[[nodiscard]] WaveField ComputeWaveFieldSquareRoot(WaveField value) noexcept;
+[[nodiscard]] WaveField ComputeWaveComplexDeterminant(const WaveComplexSymmetric& value) noexcept;
+[[nodiscard]] WaveComplexSymmetric InvertWaveComplexSymmetric(const WaveComplexSymmetric& value) noexcept;
+/// (x, y) value (x, y)^T.
+[[nodiscard]] WaveField EvaluateWaveComplexQuadratic(const WaveComplexSymmetric& value, float64 x, float64 y) noexcept;
+/// M S M^T.
+[[nodiscard]] WaveTransverseSymmetric TransformWaveSymmetric(const WaveTransverseMap& map,
+                                                             const WaveTransverseSymmetric& value) noexcept;
+/// Eigen-decomposition of a symmetric 2x2 matrix: Larger >= Smaller, and the unit eigenvector (Cosine, Sine) of Larger.
+struct WaveSymmetricAxes final
+{
+    float64 Larger = 0;
+    float64 Smaller = 0;
+    float64 Cosine = 1;
+    float64 Sine = 0;
+};
+[[nodiscard]] WaveSymmetricAxes DecomposeWaveSymmetric(const WaveTransverseSymmetric& value) noexcept;
+/// Paraxial astigmatism of a chain's Gaussian mode, carried leg by leg (render-graph-authoring.md, "Astigmatic
+/// relays"). Oblique refraction between different indices magnifies the beam in the plane of incidence by
+/// cos(theta_t) / cos(theta_i); reflections and normal incidence do not. In the first leg's transverse coordinates the
+/// chain is then free propagation over the matrix reduced distance D(s), which grows by (l / n) M^-1 M^-T over a leg
+/// of geometric length l and index n, with M the product of the interface magnifications so far.
+struct WaveAstigmatism final
+{
+    /// M: the first leg's transverse coordinates to the current leg's carried coordinates (WaveConnectionFrames).
+    WaveTransverseMap SourceToLeg{};
+    /// D at the start of the current leg (or, after the last leg, at the receiver), in the first leg's coordinates.
+    WaveTransverseSymmetric DistanceWorld{};
+    /// Some interface so far magnified anamorphically. While false, M is the identity and D is exactly the scalar
+    /// reduced distance times the identity.
+    bool IsAstigmatic = false;
+};
+/// Apply the interface event that begins leg `leg` (at least 1), measured in the previous leg's carried frame.
+void EnterWaveAstigmaticLeg(const WaveConnectionChain& chain,
+                            const WaveConnectionFrames& frames,
+                            uint32 leg,
+                            WaveAstigmatism& inoutAstigmatism) noexcept;
+/// Advance over a leg of reduced length reducedLengthWorld: D += reducedLengthWorld M^-1 M^-T.
+void AdvanceWaveAstigmatism(float64 reducedLengthWorld, WaveAstigmatism& inoutAstigmatism) noexcept;
+/// D(s) at reduced depth reducedDepthWorld inside the current leg, which starts at legStartReducedWorld.
+[[nodiscard]] WaveTransverseSymmetric ComputeWaveAstigmaticDistance(const WaveAstigmatism& legStart,
+                                                                    float64 legStartReducedWorld,
+                                                                    float64 reducedDepthWorld) noexcept;
+/// The astigmatism of a whole chain: M of its last leg, D at its receiver and whether any interface is anamorphic.
+[[nodiscard]] WaveAstigmatism MeasureWaveAstigmatism(const WaveConnectionChain& chain,
+                                                     const WaveConnectionFrames& frames) noexcept;
+/// One leg's astigmatism, as deviations from the stigmatic mode in the leg's frame basis (AxisXWorld,
+/// Cross(DirectionWorld, AxisXWorld)) at virtual (apparent) depth z from the leg's virtual source: the source's
+/// apparent-depth matrix is z I + Source and the receiver's (V - z) I + Receiver, with V the virtual distance n L.
+/// Both are zero for a stigmatic chain. Units are metres of virtual depth.
+struct WaveLegAstigmatism final
+{
+    WaveTransverseSymmetric SourceWorld{};
+    WaveTransverseSymmetric ReceiverWorld{};
+    /// The chain is astigmatic; otherwise both deviations are zero and the stigmatic operators apply unchanged.
+    bool IsAstigmatic = false;
+};
+/// Scalar positions of a leg along its chain, in reduced metres.
+struct WaveLegDepths final
+{
+    /// Reduced depth of the leg's start.
+    float64 StartReducedWorld = 0;
+    /// The chain's reduced length L.
+    float64 DistanceReducedWorld = 0;
+};
+/// The leg astigmatism of the leg that `legStart` begins, given the chain's total astigmatism `total`.
+[[nodiscard]] WaveLegAstigmatism MakeWaveLegAstigmatism(const WaveAstigmatism& legStart,
+                                                        const WaveAstigmatism& total,
+                                                        const WaveConnectionLeg& leg,
+                                                        float64 handedness,
+                                                        const WaveLegDepths& depths) noexcept;
+/// The envelope cone of an astigmatic leg, from leg.BeginWorld along its direction, with zero near and far clips: an
+/// elliptical cone that encloses LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS times the bound w0 + (divergence * depth) of
+/// MakeWaveEnvelope generalized to the astigmatic mode at both ends of the leg, and so over the whole leg. It equals
+/// MakeWaveLegEnvelopeCone for zero deviations, up to rounding. wavenumberWorld is the vacuum wavenumber.
+[[nodiscard]] math::EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(const WaveConnectionLeg& leg,
+                                                                     math::Vector3d axisXWorld,
+                                                                     const WaveLegAstigmatism& astigmatism,
+                                                                     const WaveLegDepths& depths,
+                                                                     float64 wavenumberWorld,
+                                                                     bool isDistantSource) noexcept;
 /// Coherent angular-spectrum connection relayed through the chain's interface events. The paraxial Gaussian mode of
 /// the reduced length (the sum of each leg's LengthWorld / RefractiveIndex) propagates along the legs in its carried
 /// transverse frame, through the interaction regions of every leg, and is observed on the axis at the receiver.

@@ -20,6 +20,19 @@ struct FraunhoferBeam final
     float64 WaistDepthWorld = 0;
     /// The beam belongs to a distant source, whose envelope is a cylinder (MakeWaveEnvelope).
     bool IsDistantSource = false;
+    /// An astigmatic leg's beam (WaveLegAstigmatism in the frame of the projected edges, virtual metres): its kernel
+    /// becomes the matrix beta(z) = k (W + i (Bs(z) - Wd))^-1 - i k Br(z)^-1, with the waist matrix
+    /// W = DistanceWorld I + Source + Receiver, the source's and receiver's apparent-depth matrices
+    /// Bs(z) = z I + Source and Br(z) = (DistanceWorld - z) I + Receiver, and Wd zero or W for a distant source.
+    /// Zero deviations keep the scalar beam above.
+    WaveLegAstigmatism Astigmatism{};
+    /// The envelope of an astigmatic beam, used in place of MakeWaveEnvelope's circle: an ellipse of major radius
+    /// EnvelopeRadiusWorld + EnvelopeSlope z along the unit frame direction EnvelopeAxisFrustum, with
+    /// EnvelopeMinorToMajor.
+    float64 EnvelopeRadiusWorld = 0;
+    float64 EnvelopeSlope = 0;
+    float64 EnvelopeMinorToMajor = 1;
+    ProjectedPointFrustum EnvelopeAxisFrustum{ .X = 1, .Y = 0 };
 };
 /// One straight boundary edge of an obstacle projected along the connection axis, in the connection frame.
 struct FraunhoferEdge final

@@ -44,6 +44,40 @@ float2 EvaluateFraunhoferKernel(WaveEdgeConnection connection, float depthWorld)
     return float2(connection.SigmaWorldSquared / denominator,
                   correlationWorldSquared / denominator + wavenumber / (connection.DistanceWorld - depthWorld));
 }
+/// A complex symmetric 2x2 matrix on the frame's transverse coordinates.
+struct WaveComplexSymmetric
+{
+    float2 XX;
+    float2 XY;
+    float2 YY;
+};
+/// (x, y) value (x, y)^T.
+float2 EvaluateWaveComplexQuadratic(WaveComplexSymmetric value, float2 position)
+{
+    return value.XX * (position.x * position.x) + value.XY * (2 * position.x * position.y) +
+           value.YY * (position.y * position.y);
+}
+/// An astigmatic leg's kernel matrix beta at `depthWorld` (EvaluateAstigmaticKernel in the CPU oracle).
+WaveComplexSymmetric EvaluateAstigmaticFraunhoferKernel(WaveEdgeConnection connection, float depthWorld)
+{
+    float3 source = connection.Astigmatism.SourceWorld;
+    float3 receiver = connection.Astigmatism.ReceiverWorld;
+    float distanceWorld = connection.DistanceWorld;
+    float3 waist = source + receiver + float3(distanceWorld, 0, distanceWorld);
+    float3 depth =
+        source + float3(depthWorld, 0, depthWorld) - (connection.IsDistantSource == true ? waist : float3(0));
+    float2 determinant = MultiplyWaveField(float2(waist.x, depth.x), float2(waist.z, depth.z)) -
+                         MultiplyWaveField(float2(waist.y, depth.y), float2(waist.y, depth.y));
+    float wavenumber = 2 * PI / connection.WavelengthWorld;
+    float2 scale = DivideWaveField(float2(wavenumber, 0), determinant);
+    float3 remaining = receiver + float3(distanceWorld - depthWorld, 0, distanceWorld - depthWorld);
+    float3 receiverInverse = InvertWaveSymmetric(remaining) * wavenumber;
+    WaveComplexSymmetric kernel;
+    kernel.XX = MultiplyWaveField(float2(waist.z, depth.z), scale) - float2(0, receiverInverse.x);
+    kernel.XY = -MultiplyWaveField(float2(waist.y, depth.y), scale) - float2(0, receiverInverse.y);
+    kernel.YY = MultiplyWaveField(float2(waist.x, depth.x), scale) - float2(0, receiverInverse.z);
+    return kernel;
+}
 /// An edge's projected line in the connection frame; mirrors EdgeLine in the CPU oracle.
 struct FraunhoferLine
 {
@@ -59,9 +93,30 @@ float2 SampleFraunhoferKernel(WaveEdgeConnection connection, FraunhoferLine line
 {
     float fraction = (alongWorld - line.BeginAlongWorld) / (line.EndAlongWorld - line.BeginAlongWorld);
     float depthWorld = line.BeginDepthWorld + (line.EndDepthWorld - line.BeginDepthWorld) * fraction;
+    if (connection.Astigmatism.IsAstigmatic == true)
+    {
+        float2 normal = float2(-line.TangentFrustum.y, line.TangentFrustum.x);
+        float2 exponent = EvaluateWaveComplexQuadratic(EvaluateAstigmaticFraunhoferKernel(connection, depthWorld),
+                                                       normal * line.OffsetWorld + line.TangentFrustum * alongWorld);
+        return float2(exp(-exponent.x * 0.5), -exponent.y * 0.5);
+    }
     float2 kernel = EvaluateFraunhoferKernel(connection, depthWorld);
     float radiusSquaredWorld = line.OffsetWorld * line.OffsetWorld + alongWorld * alongWorld;
     return float2(exp(-kernel.x * radiusSquaredWorld * 0.5), kernel.y * radiusSquaredWorld * 0.5);
+}
+/// t^T value nu, with nu = (-t.y, t.x) the line's left normal.
+float2 EvaluateWaveComplexCross(WaveComplexSymmetric value, float2 tangent)
+{
+    return (value.YY - value.XX) * (tangent.x * tangent.y) + value.XY * (tangent.x * tangent.x - tangent.y * tangent.y);
+}
+/// (log forward ratio - log backward ratio) of 1 +- i w between w = first and w = last: twice i times
+/// atan(last) - atan(first) while the segment turns by less than a half turn.
+float2 MeasureFraunhoferArc(float2 first, float2 last)
+{
+    float2 forward = DivideWaveField(float2(1 - last.y, last.x), float2(1 - first.y, first.x));
+    float2 backward = DivideWaveField(float2(1 + last.y, -last.x), float2(1 + first.y, -first.x));
+    return float2(log(length(forward)) - log(length(backward)),
+                  atan2(forward.y, forward.x) - atan2(backward.y, backward.x));
 }
 /// (1/2pi) times the boundary integral over [beginWorld, endWorld]; mirrors EvaluateSegment in the CPU oracle.
 float2 EvaluateFraunhoferSegment(WaveEdgeConnection connection,
@@ -89,6 +144,29 @@ float2 EvaluateFraunhoferSegment(WaveEdgeConnection connection,
     float mean = (first.x + last.x) * 0.5;
     float change = last.x - first.x;
     float2 wave = float2(mean * EvaluateWaveSinc(halfPhase), -change * EvaluateFraunhoferLinearWeight(halfPhase));
+    if (connection.Astigmatism.IsAstigmatic == true)
+    {
+        // The astigmatic angle weight (EvaluateSegment in the CPU oracle): sgn(h) (atan(w(end)) - atan(w(begin))),
+        // w(u) = (a u + b) / (|h| sqrt(det beta)), from the continuous logarithms of 1 +- i w along the segment.
+        float fraction =
+            ((beginWorld + endWorld) * 0.5 - line.BeginAlongWorld) / (line.EndAlongWorld - line.BeginAlongWorld);
+        WaveComplexSymmetric kernel = EvaluateAstigmaticFraunhoferKernel(
+            connection,
+            line.BeginDepthWorld + (line.EndDepthWorld - line.BeginDepthWorld) * fraction);
+        float2 along = EvaluateWaveComplexQuadratic(kernel, line.TangentFrustum);
+        float2 crossTerm = EvaluateWaveComplexCross(kernel, line.TangentFrustum);
+        float2 determinant = MultiplyWaveField(kernel.XX, kernel.YY) - MultiplyWaveField(kernel.XY, kernel.XY);
+        float2 scale = DivideWaveField(float2(1, 0), ComputeWaveFieldSquareRoot(determinant) * distanceWorld);
+        // Split where w passes closest to zero, so that each part turns by under three quarters (EvaluateSegment).
+        float splitWorld =
+            min(endWorld, max(beginWorld, -DivideWaveField(crossTerm * line.OffsetWorld, along).x));
+        float2 arc = MeasureFraunhoferArc(MultiplyWaveField(along * beginWorld + crossTerm * line.OffsetWorld, scale),
+                                          MultiplyWaveField(along * splitWorld + crossTerm * line.OffsetWorld, scale)) +
+                     MeasureFraunhoferArc(MultiplyWaveField(along * splitWorld + crossTerm * line.OffsetWorld, scale),
+                                          MultiplyWaveField(along * endWorld + crossTerm * line.OffsetWorld, scale));
+        float2 weight = float2(arc.y, -arc.x) * (0.5 * heightSign / (2 * PI));
+        return MultiplyWaveField(weight, MultiplyWaveField(wave, MakeWavePhase(middle.y)));
+    }
     return MultiplyWaveField(wave, MakeWavePhase(middle.y)) * (angle / (2 * PI));
 }
 /// Classify one segment from its own faces' coverage and the open side's projected coverage; mirrors the CPU
@@ -213,19 +291,66 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
             // Clip to the envelope cone's radius at the edge's deeper end, its largest over the edge.
             float envelopeRadiusWorld = connection.EnvelopeRadiusWorld +
                                         connection.EnvelopeSlope * max(line.BeginDepthWorld, line.EndDepthWorld);
-            float chordSquaredWorld = envelopeRadiusWorld * envelopeRadiusWorld - line.OffsetWorld * line.OffsetWorld;
-            if (chordSquaredWorld <= 0)
-                continue;
-            float chordWorld = sqrt(chordSquaredWorld);
-            float lowWorld = max(line.BeginAlongWorld, -chordWorld);
-            float highWorld = min(line.EndAlongWorld, chordWorld);
+            bool isAstigmatic = connection.Astigmatism.IsAstigmatic;
+            float lowWorld = line.BeginAlongWorld;
+            float highWorld = line.EndAlongWorld;
+            if (isAstigmatic == true)
+            {
+                // The line in the envelope ellipse's whitened coordinates, where it is the unit circle.
+                float2 major = float2(dot(connection.EnvelopeAxisXWorld, connection.AxisXWorld),
+                                      dot(connection.EnvelopeAxisXWorld, axisYWorld));
+                float2 whiten = float2(1, 1 / connection.EnvelopeMinorToMajor) / envelopeRadiusWorld;
+                float2 origin =
+                    float2(dot(normal, major), normal.y * major.x - normal.x * major.y) * (whiten * line.OffsetWorld);
+                float2 change = float2(dot(line.TangentFrustum, major),
+                                       line.TangentFrustum.y * major.x - line.TangentFrustum.x * major.y) *
+                                whiten;
+                float quadratic = dot(change, change);
+                float linear = dot(origin, change);
+                float discriminant = linear * linear - quadratic * (dot(origin, origin) - 1);
+                if (discriminant <= 0 || quadratic <= 0)
+                    continue;
+                float root = sqrt(discriminant);
+                lowWorld = max(lowWorld, (-linear - root) / quadratic);
+                highWorld = min(highWorld, (-linear + root) / quadratic);
+            }
+            else
+            {
+                float chordSquaredWorld =
+                    envelopeRadiusWorld * envelopeRadiusWorld - line.OffsetWorld * line.OffsetWorld;
+                if (chordSquaredWorld <= 0)
+                    continue;
+                float chordWorld = sqrt(chordSquaredWorld);
+                lowWorld = max(line.BeginAlongWorld, -chordWorld);
+                highWorld = min(line.EndAlongWorld, chordWorld);
+            }
             if (lowWorld >= highWorld)
                 continue;
-            float2 firstKernel = EvaluateFraunhoferKernel(connection, line.BeginDepthWorld);
-            float2 lastKernel = EvaluateFraunhoferKernel(connection, line.EndDepthWorld);
-            float shortestWorld =
-                LUDUS_WAVE_FRAUNHOFER_SEGMENT_SCALE / sqrt(max(length(firstKernel), length(lastKernel)));
-            float startWorld = min(max(0.0, lowWorld), highWorld);
+            float magnitude = 0;
+            // Segments are shortest at the stationary point of the kernel's phase along the line (AccumulateEdge).
+            float stationaryWorld = 0;
+            if (isAstigmatic == true)
+            {
+                WaveComplexSymmetric firstKernel = EvaluateAstigmaticFraunhoferKernel(connection, line.BeginDepthWorld);
+                WaveComplexSymmetric lastKernel = EvaluateAstigmaticFraunhoferKernel(connection, line.EndDepthWorld);
+                // The largest absolute row sum bounds the spectral radius.
+                magnitude = max(max(length(firstKernel.XX), length(firstKernel.YY)) + length(firstKernel.XY),
+                                max(length(lastKernel.XX), length(lastKernel.YY)) + length(lastKernel.XY));
+                WaveComplexSymmetric middleKernel =
+                    EvaluateAstigmaticFraunhoferKernel(connection, (line.BeginDepthWorld + line.EndDepthWorld) * 0.5);
+                float alongCurvature = EvaluateWaveComplexQuadratic(middleKernel, line.TangentFrustum).y;
+                if (alongCurvature != 0)
+                    stationaryWorld = -line.OffsetWorld *
+                                      EvaluateWaveComplexCross(middleKernel, line.TangentFrustum).y / alongCurvature;
+            }
+            else
+            {
+                float2 firstKernel = EvaluateFraunhoferKernel(connection, line.BeginDepthWorld);
+                float2 lastKernel = EvaluateFraunhoferKernel(connection, line.EndDepthWorld);
+                magnitude = max(length(firstKernel), length(lastKernel));
+            }
+            float shortestWorld = LUDUS_WAVE_FRAUNHOFER_SEGMENT_SCALE / sqrt(magnitude);
+            float startWorld = min(max(stationaryWorld, lowWorld), highWorld);
             float2 edgeField = float2(0);
             bool hasBoundary = false;
             for (uint direction = 0; direction < WAVE_FRAUNHOFER_WALK_DIRECTIONS; ++direction)
@@ -238,7 +363,8 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                     if (segment == LUDUS_WAVE_FRAUNHOFER_SIDE_SEGMENTS)
                         return WaveQuery::PropagationCapacity;
                     ++segment;
-                    float stepWorld = max(shortestWorld, LUDUS_WAVE_FRAUNHOFER_SEGMENT_GROWTH * abs(alongWorld));
+                    float stepWorld =
+                        max(shortestWorld, LUDUS_WAVE_FRAUNHOFER_SEGMENT_GROWTH * abs(alongWorld - stationaryWorld));
                     float nextWorld =
                         walkSign > 0 ? min(highWorld, alongWorld + stepWorld) : max(lowWorld, alongWorld - stepWorld);
                     float spanBeginWorld = min(alongWorld, nextWorld);

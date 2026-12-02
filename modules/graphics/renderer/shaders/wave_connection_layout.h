@@ -9,6 +9,9 @@
 #define LUDUS_WAVE_CONNECTION_ESCAPE_ATTEMPTS 16
 #define LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS 3
 #define LUDUS_WAVE_CONNECTION_BALLISTIC_WAVELENGTHS 2
+// Astigmatic relays: the flattest envelope cross-section, as a minor/major radius ratio. A flatter beam's cone is
+// widened to it, which keeps the cone/triangle test well conditioned and still encloses the beam.
+#define LUDUS_WAVE_CONNECTION_MIN_MINOR_TO_MAJOR 0.001
 
 #define LUDUS_WAVE_CONNECTION_MASK_AXIS 2
 #define LUDUS_WAVE_CONNECTION_MASK_SAMPLES (LUDUS_WAVE_CONNECTION_MASK_AXIS * LUDUS_WAVE_CONNECTION_MASK_AXIS)

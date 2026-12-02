@@ -12100,10 +12100,11 @@ at every depth, where the mode's amplitude is at most `exp(-4.5)` (about 1.1%) o
 its axis value. The footprint grows from `3*w0` at the light to `6*w0` at the
 receiver, so it scales with `sqrt(lambda*L)` and its slope with
 `sqrt(lambda/L)`; each path's wavelength sets both
-([spectral connections](#spectral-optical-connections)). The cone stays circular,
-because the scalar mode is circular, and its major axis is the connection's
-transverse frame. A [relay](#relayed-connections-through-glass) continues the cone
-across each glass event. The profile previously used a cylinder of radius
+([spectral connections](#spectral-optical-connections)). The cone is circular for
+a straight connection, because the scalar mode is circular, and its major axis is the
+connection's transverse frame. A [relay](#relayed-connections-through-glass) continues the cone
+across each glass event; oblique refraction makes it an elliptical cone whose
+axes turn from leg to leg ([astigmatic relays](#astigmatic-relays)). The profile previously used a cylinder of radius
 `3*sqrt(2)*w0`: it was wider than the cone over the first 41% of the connection
 and narrower beyond. The staircase2 and glass-sphere CPU/GPU differences quoted
 in the evidence below were measured with that cylinder. Their tests pass with the
@@ -12655,10 +12656,9 @@ emitter, through the glass events in reverse, to the receiver:
   So does its envelope cone, as a function of reduced depth. On a leg of index `n`
   the cone's radius grows by `tan(alpha)/n` per metre of geometric length, and the
   edge operators' virtual connection sees the same cone at apparent depth.
-  Transverse coordinates are unchanged at an interface, following Section 5.2's rule
-  that an interaction keeps the beam's solid angle and eccentricity. The anamorphic
-  beam compression of oblique refraction (`cos(theta_t)/cos(theta_i)` in the plane
-  of incidence) is not modelled.
+  Reflections and normal incidence keep transverse coordinates. Oblique refraction
+  magnifies them anamorphically, which makes the mode astigmatic: see
+  [astigmatic relays](#astigmatic-relays).
 - The lattice carries its field across the legs. Its transverse frame is mirrored by
   each reflection, a Householder transform about the difference of the two
   directions that reverses the handedness, and rotated by each transmission. Each
@@ -12740,6 +12740,133 @@ Evidence for relayed connections, on an Apple M5 with Metal:
   shadow boundary, at 0.33–0.46 (lattice), 0.38–0.66 (UTD) and 0.32–0.45 (Fraunhofer)
   of the Geometric output. The test admits 0.25 to 0.75. Classical scattering at the
   pane would give one.
+
+### Astigmatic relays
+
+Refraction at an oblique planar interface compresses or stretches a beam in its plane
+of incidence. Paraxial matrix optics gives the magnification
+
+```text
+m = cos(theta_t) / cos(theta_i)
+```
+
+of transverse coordinates in that plane, and `1/m` of reduced angles. The
+perpendicular (sagittal) plane is unchanged. Reflections and normal incidence have
+`m = 1`. Successive planes of incidence can turn, so the beam becomes a general
+astigmatic Gaussian beam: its footprint is an ellipse that grows, turns and shears.
+The relay declares that mode for every operator, on the CPU oracle and the GPU,
+including the template.
+
+**The astigmatic mode.** Let `M` be the product of the interface magnifications
+before a leg, mapping the first leg's transverse coordinates to the leg's carried
+frame. In the first leg's coordinates the chain is free propagation over a matrix
+reduced distance `D(s)`, which grows by `(l/n) * M^-1 * M^-T` over a leg of
+geometric length `l` and index `n`. The mode is the Gaussian beam with the complex
+symmetric 2x2 beam matrix
+
+```text
+Q(s)   = Sigma0 + i*(D(s) - W)/k
+psi(x) = sqrt(det(Sigma0)/det(Q(s))) * exp(-x^T * Q(s)^-1 * x / 2)
+Sigma0 = D(L)/k
+```
+
+with `W = 0` for a finite source and `W = D(L)` for a
+[distant source](#distant-and-environment-emission), whose waist lies at the
+receiver. In a leg's own coordinates the beam matrix is `M * Q(s) * M^T`.
+
+- **Parameters.** `Sigma0` generalizes the matched waist `Sigma = L/k`: along each
+  principal axis of `D(L)` the beam widens by `sqrt(2)` from the waist to the
+  receiver, as the stigmatic mode does. Without an anamorphic interface, `D(s)` is
+  the scalar reduced depth times the identity and the mode is the stigmatic one;
+  such chains run the stigmatic operators unchanged.
+- **Wavelength dependence.** `M` and `D(s)` are geometric: they depend only on the
+  directions and indices of the legs. `Sigma0`, the envelope and every operator scale
+  with `1/k`, as the stigmatic mode does, so each path's sampled wavelength sets them
+  ([spectral connections](#spectral-optical-connections)). The glass index is
+  constant across wavelengths here, as it is for the stigmatic mode.
+- **Interaction dependence.** Only transmissions between different indices at
+  oblique incidence change `M`. Mirror and glass reflections keep it, but mirror the
+  carried frame. Rough vertices end coherence; the next connection starts a new
+  mode.
+- **Unobstructed field.** At the receiver `sqrt(det(Sigma0)/det(Q(L)))` equals the
+  stigmatic value, `1/(1 + i)` or `1`, so an unobstructed chain still has field
+  ratio one.
+
+The derivation adapts the complex beam parameter of Herwig Kogelnik and Tingye Li,
+[Laser Beams and Resonators](https://doi.org/10.1364/AO.5.001550), Applied Optics
+5(10), 1550–1567 (1966), and its generalization to a 2x2 complex matrix by Jacques
+A. Arnaud and Herwig Kogelnik,
+[Gaussian Light Beams with General Astigmatism](https://doi.org/10.1364/AO.8.001687),
+Applied Optics 8(8), 1687–1693 (1969). With flat interfaces the transverse ray
+matrix from the first leg to any leg is `[[M, M*D], [0, M^-T]]`, which gives the
+form above. That reduction is original.
+
+**Envelope.** The stigmatic envelope bounds three amplitude radii by
+`3*(w0 + z*w0/L)`. The astigmatic envelope bounds them by the same sum, taken along
+every transverse direction `v`:
+
+```text
+3*(sqrt(v^T*Sigma*v) + |Sigma^(-1/2) * (B(z) - W) * v|/(n*k))
+```
+
+Here `Sigma` is the leg's waist matrix and `B(z)` the source's apparent-depth matrix
+at virtual depth `z`. At each end of a leg the sum of the two ellipses is enclosed by
+`(1 + c)*A + (1 + 1/c)*G`, where `c` is the ratio of their root-mean-square radii.
+This is exact when both are circles. The bound is convex in depth, so an elliptical
+cone of fixed shape that encloses both ends encloses the leg. The cone takes the
+shape of the leg's far end and is a cylinder where the near end is wider. A distant
+source's cone is the cylinder of `sqrt(2)` times its waist ellipse. The cone/triangle
+and cone/box tests of Emre, Kanak and Steinberg trace it unchanged. Its flattest
+admitted cross-section has a minor/major ratio of `0.001`
+(`LUDUS_WAVE_CONNECTION_MIN_MINOR_TO_MAJOR`); a flatter cone is widened to it.
+
+**Operators.**
+
+- **Lattice.** The lattice keeps the first leg's coordinates. Its half width per
+  axis is three amplitude radii of the bounding box of `sqrt(2)` times the waist
+  ellipse; the beam stays inside it at every depth. It maps each coverage sample into
+  the leg's frame by `M`. The transfer function becomes
+  `exp(-i*pi*lambda * f^T*D*f)` for each step's matrix reduced distance.
+- **Fraunhofer.** The kernel becomes the matrix
+  `beta(z) = k*(Q(z)^-1 - i*Br(z)^-1)`, where `Br` is the receiver's apparent-depth
+  matrix, in the leg's frame. The boundary-diffraction wave weighs each segment's
+  subtended angle by `sqrt(det(beta)) * rho^2 / (rho^T*beta*rho)`. That weight is the
+  flux of `rho * exp(-rho^T*beta*rho/2) / (rho^T*beta*rho)`, whose divergence is the
+  kernel. It integrates in closed form over a segment, as a complex arctangent
+  continued along it. Segments are walked from the stationary point of the kernel's
+  phase, and edges are clipped to the envelope's ellipse.
+- **UTD.** UTD traces rays, so each edge is diffracted by an equivalent stigmatic
+  connection. For an edge with transverse direction `e`, normal `nu` and offset `c`
+  from the axis, the paraxial Fresnel–Kirchhoff integral over its half plane reduces
+  to one dimension across the edge. Its distance parameter is
+  `nu^T * (Bs^-1 + Br^-1)^-1 * nu`, from the source's and receiver's apparent-depth
+  matrices, and its stationary point moves by `-c*(e^T*P*nu)/(e^T*P*e)` along the
+  edge, with `P = Bs^-1 + Br^-1`. The equivalent connection keeps the source at
+  `nu^T*Bs*nu` before the edge and sets the receiver's distance to reproduce the
+  parameter. Both are shifted along the edge to that stationary point. A distant
+  source keeps its plane wave. A chain of edges (`WT_OPTICAL_CONNECTION` `3`) fits its
+  source side to its first edge and its receiver side to its last edge, each from its
+  own matrix; this is exact for edges across one principal axis.
+
+**Limits.** The mode is paraxial and interfaces are planar, as for the stigmatic
+relay; curved glass still neither focuses nor adds astigmatism of its own. UTD's
+equivalent connection matches the astigmatic field to paraxial order near each
+edge's shadow boundary.
+
+**Evidence.** On an Apple M5 with Metal:
+
+- `wave_astigmatism_tests.cpp` (`[wave-astigmatic]`, CPU) checks a plate of index 1.5
+  tilted by one radian. Its reduced-distance matrix matches the textbook
+  tangential and sagittal plate distances to `1e-9`, and a normal-incidence slab
+  stays stigmatic exactly. The envelope holds three amplitude radii of the exact beam
+  at every depth and direction, and equals `6*w0` per principal axis at the receiver.
+  Knife edges behind and inside the plate, and behind two plates whose planes of
+  incidence differ by 45 degrees, are compared with each operator's reference: the
+  matrix Gaussian-beam integral for Fraunhofer (within `0.003`) and the lattice
+  (within `0.03`), and the point source's Fresnel knife edge at the astigmatic
+  distance parameter for UTD (within 1.5% of the power). In each sweep the stigmatic
+  mode's references differ by more than `0.02` of the power.
+- See the PR for GPU parity and kernel sizes.
 
 ### Distant and environment emission
 

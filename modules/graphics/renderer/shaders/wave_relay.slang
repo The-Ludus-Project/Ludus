@@ -34,6 +34,9 @@ enum WaveConnectionOperator : uint
     float sigmaWorldSquared = distanceWorld / wavenumber;
     // The same envelope cone as the angular-spectrum operator bounds which edges this connection sees.
     WaveEnvelope envelope = MakeWaveEnvelope(sigmaWorldSquared, distanceWorld, chain.IsDistantSource);
+    // An astigmatic chain gives each leg its astigmatism and elliptical envelope (MakeWaveLegAstigmatism).
+    WaveAstigmatism total = MeasureWaveAstigmatism(chain);
+    WaveAstigmatism walker = MakeStigmaticWaveAstigmatism();
     float3 axisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
     float handedness = 1;
     // Single diffraction along the chain: every leg's ballistic field, plus one leg's diffracted field with the other
@@ -44,6 +47,8 @@ enum WaveConnectionOperator : uint
     uint interaction = 0;
     for (uint leg = 0; leg < chain.LegCount; ++leg)
     {
+        if (leg > 0)
+            EnterWaveAstigmaticLeg(chain, leg, axisXWorld, handedness, walker);
         if (leg > 0 && TryCarryWaveConnectionFrame(chain.DirectionWorld[leg - 1],
                                                    chain.DirectionWorld[leg],
                                                    (chain.ReflectedEntryMask & (1u << leg)) != 0,
@@ -56,10 +61,19 @@ enum WaveConnectionOperator : uint
         float3 directionWorld = chain.DirectionWorld[leg];
         float legStartReducedWorld = legStartWorld;
         legStartWorld += legLengthWorld / refractiveIndex;
+        WaveAstigmatism legStart = walker;
+        AdvanceWaveAstigmatism(legLengthWorld / refractiveIndex, walker);
         // Inside both endpoint escapes: the caller's own path traced this leg clear, and nothing diffracts.
         if (2 * endpointEscapeWorld >= legLengthWorld)
             continue;
-        EllipticalCone cone = MakeWaveLegEnvelopeCone(envelope, chain, leg, axisXWorld, legStartReducedWorld);
+        bool isAstigmatic = total.IsAstigmatic;
+        float2 depthsReducedWorld = float2(legStartReducedWorld, distanceWorld);
+        WaveLegAstigmatism astigmatism =
+            MakeWaveLegAstigmatism(legStart, total, refractiveIndex, handedness, depthsReducedWorld);
+        EllipticalCone cone =
+            isAstigmatic == true
+                ? MakeWaveAstigmaticLegEnvelopeCone(chain, leg, axisXWorld, astigmatism, depthsReducedWorld, wavenumber)
+                : MakeWaveLegEnvelopeCone(envelope, chain, leg, axisXWorld, legStartReducedWorld);
         cone.NearWorld = endpointEscapeWorld;
         cone.FarWorld = legLengthWorld - endpointEscapeWorld;
         bool isBlocked;
@@ -80,9 +94,14 @@ enum WaveConnectionOperator : uint
         connection.DistanceWorld = refractiveIndex * distanceWorld;
         connection.WavelengthWorld = wavelengthWorld / refractiveIndex;
         connection.SigmaWorldSquared = sigmaWorldSquared;
-        connection.EnvelopeRadiusWorld = envelope.SourceRadiusWorld;
+        // The envelope's major radius at virtual depth z: an astigmatic leg's cone, extended to the virtual source.
+        connection.EnvelopeRadiusWorld =
+            isAstigmatic == true ? cone.RadiusWorld - cone.Slope * legOffsetWorld : envelope.SourceRadiusWorld;
         // Virtual depth is the index times reduced depth, so the cone grows by Slope / n per virtual metre.
-        connection.EnvelopeSlope = envelope.Slope / refractiveIndex;
+        connection.EnvelopeSlope = isAstigmatic == true ? cone.Slope : envelope.Slope / refractiveIndex;
+        connection.Astigmatism = astigmatism;
+        connection.EnvelopeMinorToMajor = cone.MinorToMajor;
+        connection.EnvelopeAxisXWorld = cone.AxisXWorld;
         connection.EndpointEscapeWorld = endpointEscapeWorld;
         connection.RoundoffWorld = roundoffWorld;
         connection.IsBallisticBlocked = isBlocked;
@@ -156,6 +175,8 @@ enum WaveConnectionOperator : uint
                 // Operators measure depths from the virtual source on the same axis.
                 WaveInteractionRegion virtualRegion = region;
                 virtualRegion.Frustum.OriginWorld = connection.SourceWorld;
+                // Projections use the leg's frame; an elliptical cone's major axis need not be its first axis.
+                virtualRegion.Frustum.AxisXWorld = axisXWorld;
                 virtualRegion.Frustum.NearWorld = region.Frustum.NearWorld + legOffsetWorld;
                 virtualRegion.Frustum.FarWorld = region.Frustum.FarWorld + legOffsetWorld;
                 if (connectionOperator == WaveConnectionOperator::FraunhoferEdgeDiffraction)
