@@ -1606,6 +1606,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         endif()
         add_dependencies(ludus_editor_tests ludus_game_host_app ludus_game_fixture_A)
     endif()
+    # The document core's tests carry the editor label, and CI lanes that build only ludus_editor_tests select editor
+    # tests by label, so building the editor tests also builds the document core's test executables.
+    foreach(document_core_test_target IN ITEMS ludus_editor_document_core_tests ludus_editor_document_fixture)
+        if(TARGET ${document_core_test_target})
+            add_dependencies(ludus_editor_tests ${document_core_test_target})
+        endif()
+    endforeach()
     # Substitute SDKs in the render-graph build tests copy the installed shader-helper layout from here.
     set(editor_test_render_graph_helper "${CMAKE_CURRENT_BINARY_DIR}/render-graph-helper/ludus_editor_tests")
     _ludus_stage_render_graph_helpers("${editor_test_render_graph_helper}")
