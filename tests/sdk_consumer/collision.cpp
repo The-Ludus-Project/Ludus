@@ -1,3 +1,7 @@
+#include "../support/convex_cast_boundary_fixture.h"
+
+#include <ludus/foundation/base/core.h>
+
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -5,7 +9,97 @@
 #include <ludus/physics/collision/convex_shape.h>
 #include <ludus/physics/collision/debug_overlay.h>
 #include <ludus/physics/collision/geometry_store.h>
+#include <ludus/physics/collision/queries.h>
+#include <ludus/physics/collision/status.h>
 #include <ludus/physics/collision/triangle_mesh.h>
+
+namespace
+{
+using namespace ludus::physics::collision;
+using namespace ludus::physics::collision::test::boundary;
+
+bool HasExpectedContact(const ConvexCastResult& result, const ExpectedContact& expected, float64 travelMeters) noexcept
+{
+    return result.HasHit == expected.HasHit && result.HasStartedOverlapping == expected.HasStartedOverlapping &&
+           result.DistanceMeters >= expected.EarliestDistanceMeters &&
+           result.DistanceMeters <= expected.LatestDistanceMeters &&
+           result.Fraction >= expected.EarliestDistanceMeters / travelMeters &&
+           result.Fraction <= expected.LatestDistanceMeters / travelMeters && result.Fraction < 1.0 &&
+           ((expected.HasHit == true && expected.HasStartedOverlapping == false) ||
+            (result.HasNormal == false && result.HasWitness == false));
+}
+
+bool CheckSphereBoundaries(const TriangleMesh& mesh, bool shouldTransform) noexcept
+{
+    for (const SphereCase& fixture : MakeSphereCases())
+    {
+        if (fixture.ShouldRunInSdk == false || (shouldTransform == true && fixture.ShouldTransform == false))
+        {
+            continue;
+        }
+        ConvexCastInput input = MakeSphereInput(fixture, shouldTransform);
+        for (const QueryTraversal traversal : TRAVERSALS)
+        {
+            input.Traversal = traversal;
+            ConvexCastResult result;
+            if (mesh.CastConvexClosest(input, result) != Status::Success ||
+                HasExpectedContact(result, fixture.Expected, fixture.TravelMeters) == false)
+            {
+                return false;
+            }
+            if (fixture.ShouldCheckFaceGeometry == true)
+            {
+                const float64 tolerance = GetSphereContactTolerance(fixture.StartMesh, fixture.TravelMeters);
+                if (IsExpectedFaceNormal(result, shouldTransform) == false ||
+                    IsExpectedWitness(result, shouldTransform, tolerance) == false)
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool CheckHullBoundaries(const TriangleMesh& mesh) noexcept
+{
+    ConvexHull hull;
+    if (ConvexHull::TryCook({ .PointsShape = HULL_SHAPE }, hull).Result != Status::Success)
+    {
+        return false;
+    }
+    for (const HullCase& fixture : HULL_CASES)
+    {
+        ConvexCastInput input = MakeHullInput(fixture, hull);
+        const ContactInterval interval = ClipHullSweep(input);
+        if (interval != fixture.ExpectedInterval)
+        {
+            return false;
+        }
+        const ExpectedContact expected = MakeHullExpectation(interval);
+        for (const QueryTraversal traversal : TRAVERSALS)
+        {
+            input.Traversal = traversal;
+            ConvexCastResult result;
+            if (mesh.CastConvexClosest(input, result) != Status::Success ||
+                HasExpectedContact(result, expected, HULL_TRAVEL_METERS) == false)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool CheckConvexCastBoundaries() noexcept
+{
+    TriangleMesh mesh;
+    TriangleMesh transformed;
+    return TryCookTriangle(false, mesh) == true && TryCookTriangle(true, transformed) == true &&
+           CheckSphereBoundaries(mesh, false) == true && CheckSphereBoundaries(transformed, true) == true &&
+           CheckHullBoundaries(mesh) == true;
+}
+} // namespace
 
 bool ExerciseInstalledCollision() noexcept
 {
@@ -147,5 +241,6 @@ bool ExerciseInstalledCollision() noexcept
                          debugLines.IsComplete() == true && debugLines.GetWrittenCount() == BOX_LINE_COUNT &&
                          debugStorage[0].Collider == collider;
     view.Release();
-    return isDrawn == true && world.TryDestroyCollider(collider) == Status::Success;
+    return isDrawn == true && world.TryDestroyCollider(collider) == Status::Success &&
+           CheckConvexCastBoundaries() == true;
 }
