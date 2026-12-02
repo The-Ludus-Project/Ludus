@@ -91,6 +91,7 @@ function(ludus_add_world_hitch_replay)
     endif()
     add_executable(ludus_world_hitch_replay
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tests/hitch_replay.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tests/hitch_short_worker.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tests/hitch_summary.cpp")
     target_link_libraries(ludus_world_hitch_replay PRIVATE ludus_world_demo_model
         Ludus::FoundationProfiling Ludus::FoundationThreadingProfiling)

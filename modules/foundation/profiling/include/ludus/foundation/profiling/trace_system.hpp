@@ -81,9 +81,10 @@ enum class HitchFrameResult : uint8
 [[nodiscard]] bool BeginHitchCapture(const HitchCaptureOptions& options) noexcept;
 
 /// Supply a frame boundary and record a numbered FrameMark on the calling thread.
-/// Call from the same controller thread with positive consecutive IDs and nondecreasing timestamps sampled immediately
-/// before the call with NowTicks(). The first boundary seeds the comparison. Later IDs identify the interval ending at
-/// that boundary. Complete seals the trace. Call ExportPerfettoTrace after recording, from outside the frame loop.
+/// Call from the same controller thread with positive consecutive IDs and nondecreasing timestamps. Use NowTicks()
+/// for live capture. A frame-marker-only replay may supply a scripted monotonic timeline, which must use the same
+/// clock domain as every event in that capture. The first boundary seeds the comparison. Later IDs identify the
+/// interval ending at that boundary. Complete seals the trace. Export after leaving the frame loop.
 /// EndCapture can stop an unfinished window early. Export reports the available interval and trigger status.
 [[nodiscard]] HitchFrameResult RecordHitchFrame(uint64 frameId, uint64 boundaryNanoseconds) noexcept;
 
