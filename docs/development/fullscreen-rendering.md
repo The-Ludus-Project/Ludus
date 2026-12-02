@@ -1702,6 +1702,80 @@ R7's measurement API and qualification workflow are implemented. Physical Vulkan
 Wayland and deployed physical-browser qualification remain explicit acceptance
 work; the initial Metal and software-browser results do not close those gates.
 
+### Resource slot lookup during Editor scene replacement
+
+This profile measures the portable RHI registry's search for the first reusable
+slot after the removal of a redundant retirement collection. The baseline is
+`c6c69b18b`. Its slot lookup, retirement collector and Metal resource creation
+code match `develop` at `9b3fefea6`. A free-slot queue would need to preserve
+completion-gated reuse and stale-handle rejection.
+[Issue #1361](https://github.com/The-Ludus-Project/Ludus/issues/1361) ·
+[PR #1348](https://github.com/The-Ludus-Project/Ludus/pull/1348) ·
+[Registry lifetime rules](../architecture/rhi-gdi.md#identity-and-physical-lifetime)
+
+The Editor's `RenderGraphPreview` rendered the cooked World through the
+prebuilt default raster graph at 640 × 480 on a headless Metal device. Each
+replacement changed a mesh item's transform and advanced the content revision.
+The previous revision remained drawable until the new one presented. The timing
+window began after scene decoding and World extraction and ended on the new
+drawable frame.
+It summed monotonic elapsed time spent inside the owner-thread preview ticks,
+excluding the waits between ticks and including work the thread did in its
+calls to Metal. These are CPU-side durations. Per-kind occupancy counts owned
+records, including records retained after their public handles were released.
+
+The probe timed the free-slot scan up to the first reusable record or the end
+of allocated storage. Host page growth and backend table growth were outside
+this interval. Retirement covers RHI collection, including completion polling
+and native destruction. The Metal creation interval excludes texture data
+copies and mutable uploads, which were timed separately. Metal
+`newBufferWithBytes` allocates and copies in one call, so its cost has a combined
+row. The renderer's scene-build interval and the total preview tick interval
+contain their child measurements.
+
+Measured on an Apple M5 with an 8-core Apple GPU and 16 GiB of unified memory,
+macOS 26.6 (25G72), and a Clang 23.1.3 Development / RelWithDebInfo build.
+Each run measured 12 replacements after two warmups. Other local work was
+active, so wall-time tails include host scheduling delays. The empty timer
+pair averaged 24.4 ns for Sponza and 34.2 ns for Bistro over 4,096 iterations.
+The table reports raw timings. The nearest-rank p95 is the largest of the 12
+observations.
+
+- Intel Sponza with curtains had 32 meshes, 32 render items and 5,744,384 triangles.
+- PBRT Bistro had 136 meshes, 136 render items and 2,838,960 triangles.
+
+| Total CPU-side time per replacement in ms (minimum / p50 / p95) | Intel Sponza with curtains | PBRT Bistro |
+| --- | --- | --- |
+| Slot lookup | 0.118 / 0.315 / 1.807 | 10.222 / 33.205 / 62.068 |
+| Retirement collection | 94.580 / 174.589 / 353.077 | 2,250.517 / 3,114.323 / 4,247.529 |
+| Native resource creation | 3.512 / 23.512 / 55.504 | 75.339 / 151.643 / 297.892 |
+| Metal buffer creation and initial copy | 2.012 / 8.516 / 19.438 | 13.013 / 36.139 / 76.408 |
+| Inline texture uploads | 0.256 / 0.355 / 3.299 | 1.892 / 7.315 / 28.926 |
+| Mutable uploads | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 |
+| Renderer scene build | 3,325.731 / 5,327.890 / 8,839.485 | 5,385.586 / 6,724.366 / 9,361.849 |
+| Owner-thread preview ticks | 3,564.153 / 5,806.538 / 9,586.340 | 5,789.767 / 7,423.427 / 10,143.509 |
+
+Occupied slots before replacement and at the peak of each measured replacement.
+The configured raster limit was 4,096 slots per kind.
+
+| Pool | Intel Sponza with curtains | PBRT Bistro |
+| --- | --- | --- |
+| Buffers | 108 → 147 | 420 → 563 |
+| Textures | 98 → 134 | 326 → 466 |
+| Texture views | 233 → 466 | 961 → 1,922 |
+| Samplers | 66 → 130 | 274 → 546 |
+| Shader modules | 30 → 30 | 30 → 30 |
+| Binding layouts | 10 → 10 | 10 → 10 |
+| Binding sets | 36 → 70 | 140 → 278 |
+| Raster pipelines | 65 → 65 | 65 → 65 |
+
+Sponza made 406 lookups per replacement. They accounted for a median of 0.006%
+of scene-build time and a maximum of 0.037%. Bistro made 1,654 lookups per
+replacement, with a median share of 0.517% and a maximum of 0.725%. These
+measurements support keeping the existing scan at the observed occupancies on
+the Metal Editor raster path. The raw samples and temporary probe are in the
+task worktree under `out/slot-profile/`.
+
 
 ## Mutable transfers and mip initialization (R8)
 
