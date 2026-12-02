@@ -3818,11 +3818,13 @@ void RendererWorkspace::renderInspector()
             mFields->addRow(hint);
         }
         populateGraphSettings(*mFields, *mInspector);
+        populateLightTransport(*mFields, *mInspector);
         FitPropertiesToWidth(*mInspector);
         return;
     }
     populateNodeFields(*mFields, *mInspector);
     populateGraphSettings(*mFields, *mInspector);
+    populateLightTransport(*mFields, *mInspector);
     FitPropertiesToWidth(*mInspector);
     int32 x = 0;
     int32 y = 0;
@@ -5346,6 +5348,7 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         connect(removeConfiguration, &QAction::triggered, this, [this]() {
             static_cast<void>(RemoveSelectedConfiguration());
         });
+        addLightTransportActions(*configurations);
         if (isConfigurationContext == true)
         {
             // A configuration row in the graph tree duplicates that configuration; the file row keeps the

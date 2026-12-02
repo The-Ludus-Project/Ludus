@@ -3,6 +3,7 @@
 #include "internal/overlay_widgets.h"
 #include "internal/viewport_object_interaction.h"
 
+#include "internal/render_graph_light_transport.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
@@ -234,15 +235,14 @@ WorldGraphControls WorldGraphView::TakeControls(QWidget* parent, RenderPreview& 
         const QStringList identities = mWorkspace.GetConfigurations();
         RenderGraphDocument& document = mWorkspace.GetDocument();
         QJsonObject graph;
-        QJsonObject transport;
+        RenderGraphLightTransport transport;
         if (identities.size() > 1 && document.GetGraph(document.GetRootGraph(), graph) == true)
         {
-            transport = graph.value(QStringLiteral("light_transport")).toObject();
+            transport = ReadRenderGraphLightTransport(graph);
         }
-        const QString rgb = transport.value(QStringLiteral("rgb")).toString();
-        const QString wave = transport.value(QStringLiteral("wave")).toString();
-        const bool hasTransportModes =
-            rgb != wave && identities.contains(rgb) == true && identities.contains(wave) == true;
+        const QString& rgb = transport.Rgb;
+        const QString& wave = transport.Wave;
+        const bool hasTransportModes = IsRenderGraphLightTransportUsable(transport, identities);
         configurations->setAccessibleName(hasTransportModes == true ? QStringLiteral("Render mode")
                                                                     : QStringLiteral("Render graph configuration"));
         configurations->setToolTip(

@@ -10534,6 +10534,11 @@ the copy, and Save publishes it. Invalid names, a full file, package source
 limits or an unresolved external source conflict preserve the draft and show the
 repair in the status line.
 
+The root graph's RGB and Wave [render modes](#switch-between-rgb-and-wave-rendering)
+follow these edits: deleting a mapped configuration clears them in the same undo
+step, a duplicated configuration is not mapped, and a duplicated graph keeps the
+declaration for its copied configurations.
+
 Left-drag empty canvas space to box-select nodes. Shift-drag adds to the selection;
 Shift-click adds a node and Ctrl-click toggles one. **Select All** and **Escape**
 select or clear the group. Pan with middle-drag, hold Space while left-dragging,
@@ -11913,9 +11918,45 @@ provides both modes for the same camera, lights and materials:
   selected operator adds the fields for the connection before computing its
   power, which scales the authored RGB shading.
 
-To expose the same control in an existing graph, add a `light_transport` object
-to its root `.lurender.json`. Map each mode to a different configuration in the
-same file. The names below are examples.
+To add the same control to an existing graph, choose its render modes in the
+Renderer workspace. The graph needs at least two configurations in its root
+graph file; use **Configurations > Add Configuration...** or **Duplicate
+Configuration...** first if it has one.
+
+- **Canvas:** open one of the root graph's configurations, right-click the canvas
+  background or the configuration in the graph tree, and choose **Configurations
+  > Use as RGB Mode** or **Use as Wave Mode**. If the other mode has no
+  configuration yet, the **Render Modes** dialog opens with your choice made; pick
+  the other configuration there. **Configurations > Render Modes...** chooses both
+  at once, and **Clear Render Modes** removes them.
+- **Properties:** with no node selected, the **Render modes** section offers an
+  **RGB** and a **Wave** choice. The same controls appear in the canvas dialog.
+
+Each change is one undoable edit, and **Save** publishes it. The World viewport's
+**Render mode** menu updates as soon as both modes are set. Choosing **None**
+for either mode clears both, because the declaration needs a pair. Choosing the
+configuration the other mode already uses swaps the two. A half-chosen pair stays
+in the controls, with a hint, until you pick the other configuration. When the
+draft rejects a choice, for example because the configuration was deleted, the
+dialog or Properties section shows the reason and the configurations you can
+choose.
+
+Configuration edits keep the declaration valid:
+
+- **Delete Configuration** on a mapped configuration clears both modes in the
+  same undoable edit, and the status line says so. Undo restores both.
+- **Duplicate Configuration** leaves the modes on the original configurations;
+  the copy is not mapped.
+- **Duplicate Graph** keeps the declaration in the copy, where it names the
+  copied configurations. It takes effect only if that copy becomes a root graph.
+
+Render modes belong to the root graph. The actions are disabled, with the reason
+in their tooltip, while a library graph file is open.
+
+The Editor stores the choice as a `light_transport` object in the root
+`.lurender.json`. Both names are required, must differ and must be configurations
+of the same file; the CLI validator rejects anything else. The names below are
+examples.
 
 ```json
 "light_transport": {
