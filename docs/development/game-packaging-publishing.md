@@ -205,7 +205,10 @@ before downloading or creating directories.
 
 Both archive and executable SHA-256 values are pinned in the shared installer.
 Downloads and extracted executable bytes are bounded to 128 MiB; redirects must
-remain HTTPS. Only `butler` is installed, with owner-only executable permissions.
+remain HTTPS. A transient download failure (a connection error or timeout, a
+truncated body, or HTTP 408, 429, 500, 502, 503 or 504) is repeated twice, after
+2 s and 5 s, before the command reports `MissingTools`. Other HTTP errors and
+digest mismatches fail at once. Only `butler` is installed, with owner-only executable permissions.
 Optional 7-zip libraries are excluded, following the
 [upstream installation manual](https://itch.io/docs/butler/installing.html).
 
