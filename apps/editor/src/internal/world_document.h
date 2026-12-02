@@ -102,6 +102,11 @@ public:
     {
         return Draft_;
     }
+    /// Last accepted saved snapshot, retained independently of the current history cursor.
+    [[nodiscard]] LUDUS_INLINE const QJsonObject& GetSaved() const noexcept
+    {
+        return Saved_;
+    }
     [[nodiscard]] const QJsonObject& Schema() const noexcept
     {
         return Schema_;

@@ -161,6 +161,15 @@ def _bounded_string_list(
     return out
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict:
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise _err(INVALID_PROJECT, f"duplicate descriptor field {key!r}; keep a single value")
+        fields[key] = value
+    return fields
+
+
 def _decode(data: bytes) -> dict:
     if len(data) > MAX_FILE_BYTES:
         raise _err(INVALID_PROJECT, "descriptor exceeds the 64 KiB size limit")
@@ -175,7 +184,7 @@ def _decode(data: bytes) -> dict:
     if "\x00" in text:
         raise _err(INVALID_PROJECT, "descriptor contains a NUL byte")
     try:
-        root = json.loads(text)
+        root = json.loads(text, object_pairs_hook=_unique_fields)
     except ValueError as exc:
         raise _err(INVALID_PROJECT, f"malformed JSON: {exc}") from exc
     if not isinstance(root, dict):

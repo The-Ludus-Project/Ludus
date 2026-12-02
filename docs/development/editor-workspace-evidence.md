@@ -6,6 +6,46 @@ build environment** and therefore remain incomplete. Per `tasks.md`, no
 completion box is checked without attached evidence, and offscreen/unit success
 never substitutes for interactive Wayland or installed-SDK acceptance.
 
+## Project Settings external-save walkthrough
+
+On 2026-12-01 one author used the existing native macOS editor with a disposable
+project. The author first saved a rename, then changed the name again and edited
+the executable target. An external writer changed the target and one launch
+argument. In the conflict dialog the author read the saved target `demo`, disk
+target `demo_release`, and draft target `demo_preview` and identified the overlap.
+The author asked which recovery button would keep the draft. After guidance to
+choose Cancel, they confirmed the name `Studio session` and target
+`demo_preview` stayed visible. A byte comparison confirmed the descriptor still
+matched the external revision.
+
+This was a visual reading. Screen-reader identification and the timed exploratory
+project-switch session remain open. The revised actions are
+**Cancel (Keep Draft)** and **Reload from Disk**.
+
+### Conflict dialog replay
+
+| Action | Visible state | Draft and disk |
+| --- | --- | --- |
+| Save with an external change | The read-only dialog opens with the changed-field list focused. Each value includes its field and revision. | The saved baseline, dirty draft and latest disk revision remain distinct. |
+| Press the document Save shortcut with the comparison focused | The conflict dialog stays open with Cancel and Reload available. | The editor makes no write attempt. |
+| Cancel or press Escape | Project Settings resumes. An ordinary Save can reopen the comparison. | The draft stays dirty with Undo and Redo available. The external descriptor remains on disk. |
+| Reload after the disk changes again | The comparison expires without moving the selection. Reload validates the latest bytes. | Invalid bytes produce a repair message and preserve the draft and history. Valid bytes become the new baseline and draft, with a clean history. Neither path writes the descriptor. |
+
+The Qt-free fixture passed all 18 shared version-1 and version-2 descriptors
+on native macOS and under Node with Emscripten 4.0.23. Each accepted descriptor
+also exercised a stale save and a successful save. Two native headless tests
+passed 16 assertions across descriptor publication, an unreadable, changed,
+missing or newly occupied destination, and a failed write.
+
+The World model fixture passed 32 assertions for two opposing parent changes,
+a disjoint rename, Undo and Redo, and reloading the external hierarchy before
+reapplying a compatible rename. Five saved launch cases ran the native World
+Demo executable in headless mode. A working-directory edit and a level-argument
+edit each launched a valid World alone. Combining them selected a missing file. Saving the compatible pair
+reproduced the expected 12-tick replay hash. A focused Qt Editor run passed 42 cases
+and 975 assertions, including switching and closing, scoped Save and Undo, and
+a fresh reload after cancelling the first conflict inspection.
+
 ## Starting revision
 
 - Branch: `main`, baseline commit `3ac97af` ("docs(editor): specify first

@@ -10,7 +10,8 @@ records the proposal before reading and the resulting refinements. The
 [October 4 review](editor-design-review.md) remains historical evidence.
 The [initial S2 slice](../development/editor-workspace.md#initial-s2-document-interactions)
 adds bounded project history, scoped Save/Undo and focused-field preservation.
-S2's portable validation/save core and broader acceptance remain pending.
+A Qt-free reader validates Project Settings, and Project Settings and World share the
+saved-revision check for atomic publication. Broader native and browser acceptance remains pending.
 The [S3 content browser](../development/editor-workspace.md#s3-content-browser)
 adds a model-backed catalog view and staged native audio import/reimport with
 cancelled/stale-result handling. Its scale fixture measures a synthetic view;

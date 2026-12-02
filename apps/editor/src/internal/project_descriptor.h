@@ -9,7 +9,7 @@
 // All error handling is explicit (status enums / returned structs); this header
 // introduces no exception-dependent path (AGENTS.md "no C++ exceptions").
 
-#include <ludus/foundation/base/types.h>
+#include "internal/project_descriptor_limits.h"
 
 #include <QByteArray>
 #include <QString>
@@ -124,25 +124,5 @@ struct ParseOutcome
         return Code == ResultCode::Ok;
     }
 };
-
-// Documented size limits (design section 4). Centralized so C++ and Python
-// validation cannot drift (both consume the shared fixtures).
-namespace limits
-{
-inline constexpr usize MaxFileBytes = usize{64} * 1024u;
-inline constexpr usize MaxNameBytes = 128u;
-inline constexpr usize MaxPathBytes = 4096u;
-inline constexpr usize MaxTargetBytes = 256u;
-inline constexpr usize MaxArgCount = 64u;
-inline constexpr usize MaxArgBytes = 4096u;
-inline constexpr usize MaxArgsTotalBytes = usize{32} * 1024u;
-// Version-2 additions (kept equal to ludus_tools.descriptor).
-inline constexpr usize MaxVersionBytes = 128u;
-inline constexpr usize MaxComponentCount = 64u;
-inline constexpr usize MaxComponentBytes = 128u;
-inline constexpr usize MaxFeatureCount = 64u;
-inline constexpr usize MaxFeatureBytes = 128u;
-inline constexpr usize MaxTemplateIdBytes = 128u;
-} // namespace limits
 
 } // namespace ludus::editor

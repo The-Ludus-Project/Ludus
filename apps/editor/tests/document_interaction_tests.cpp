@@ -138,6 +138,7 @@ TEST_CASE("Project Settings inspects external saves before choosing recovery", "
     inspectedBytes.replace("\"old\"", "\"new argument\"");
     bool hasValidInspection = true;
     bool shouldCancel = false;
+    bool shouldEscape = false;
     bool shouldReloadInvalid = false;
     QByteArray latestBytes = inspectedBytes;
     latestBytes.replace("\"external one\"", "\"external two\"");
@@ -145,6 +146,12 @@ TEST_CASE("Project Settings inspects external saves before choosing recovery", "
     SECTION("Cancel keeps a draft and its undo history")
     {
         shouldCancel = true;
+        latestBytes = inspectedBytes;
+    }
+    SECTION("Escape dismisses the inspection without changing either revision")
+    {
+        shouldCancel = true;
+        shouldEscape = true;
         latestBytes = inspectedBytes;
     }
     SECTION("Reload reads a newer revision than the inspected one") {}
@@ -192,21 +199,29 @@ TEST_CASE("Project Settings inspects external saves before choosing recovery", "
             dialogOrNull->findChild<QPlainTextEdit*>(QStringLiteral("projectSaveConflictFields"));
         REQUIRE(fieldsOrNull != nullptr);
         CHECK(fieldsOrNull->isReadOnly() == true);
-        const QString fields = fieldsOrNull->toPlainText();
-        CHECK(fields.contains(QStringLiteral("Saved baseline  \"demo\"")) == true);
-        CHECK(fields.contains(QStringLiteral("Pending draft   \"my draft\"")) == true);
+        QListWidget* choicesOrNull = dialogOrNull->findChild<QListWidget*>(QStringLiteral("projectSaveChangedFields"));
+        REQUIRE(choicesOrNull != nullptr);
+        REQUIRE(choicesOrNull->currentItem() != nullptr);
+        CHECK(fieldsOrNull->toPlainText().contains(QStringLiteral("name — Saved baseline  \"demo\"")) == true);
+        CHECK(fieldsOrNull->toPlainText().contains(QStringLiteral("name — Pending draft  \"my draft\"")) == true);
+        REQUIRE(QTest::qWaitFor([choicesOrNull]() { return choicesOrNull->hasFocus(); }));
         if (hasValidInspection == true)
         {
-            CHECK(fields.contains(QStringLiteral("name (changed on disk and in draft)")) == true);
-            CHECK(fields.contains(QStringLiteral("On disk         \"external one\"")) == true);
-            CHECK(fields.contains(QStringLiteral("run.args")) == true);
-            CHECK(fields.contains(QStringLiteral("On disk         [\"new argument\"]")) == true);
-            CHECK(fields.contains(QStringLiteral("source_dir")) == false);
+            CHECK(choicesOrNull->currentItem()->text() == QStringLiteral("name (changed on disk and in draft)"));
+            CHECK(fieldsOrNull->toPlainText().contains(QStringLiteral("name — On disk  \"external one\"")) == true);
+            QTest::keyClick(choicesOrNull, Qt::Key_Down);
+            REQUIRE(choicesOrNull->currentItem()->text() == QStringLiteral("run.args (changed on disk)"));
+            CHECK(fieldsOrNull->toPlainText().contains(QStringLiteral("run.args — On disk  [\"new argument\"]")) ==
+                  true);
         }
         else
         {
-            CHECK(fields.contains(QStringLiteral("On disk         (unavailable)")) == true);
+            CHECK(fieldsOrNull->toPlainText().contains(QStringLiteral("name — On disk  (unavailable)")) == true);
         }
+        const int selected = choicesOrNull->currentRow();
+        QTest::keySequence(choicesOrNull, QKeySequence(QKeySequence::Save));
+        CHECK(QApplication::activeModalWidget() == dialogOrNull);
+        CHECK(choicesOrNull->currentRow() == selected);
         CHECK(controller.Store().Load(path).Bytes == inspectedBytes);
         QDialogButtonBox* buttonsOrNull = dialogOrNull->findChild<QDialogButtonBox*>();
         REQUIRE(buttonsOrNull != nullptr);
@@ -215,11 +230,23 @@ TEST_CASE("Project Settings inspects external saves before choosing recovery", "
         CHECK(cancelOrNull->isDefault() == true);
         if (shouldCancel == true)
         {
-            cancelOrNull->click();
+            if (shouldEscape == true)
+            {
+                QTest::keyClick(choicesOrNull, Qt::Key_Escape);
+            }
+            else
+            {
+                cancelOrNull->click();
+            }
             return;
         }
 
         writeBytes(latestBytes);
+        REQUIRE(QTest::qWaitFor([fieldsOrNull]() {
+            return fieldsOrNull->toPlainText().contains(QStringLiteral("comparison values have expired"));
+        }));
+        CHECK(choicesOrNull->currentRow() == selected);
+        CHECK(choicesOrNull->hasFocus() == true);
         if (shouldReloadInvalid == true)
         {
             QTimer::singleShot(0, &window, [&hasShownReloadError]() {
@@ -254,6 +281,23 @@ TEST_CASE("Project Settings inspects external saves before choosing recovery", "
         CHECK(controller.State().Draft.Name == QStringLiteral("demo"));
         controller.RedoProjectEdit();
         CHECK(controller.State().Draft.Name == QStringLiteral("my draft"));
+        if (shouldReloadInvalid == true)
+        {
+            // Re-enter through the ordinary Save action after dismissing the reload failure.
+            writeBytes(inspectedBytes);
+            bool hasRetried = false;
+            QTimer::singleShot(0, &window, [&hasRetried]() {
+                QDialog* retryOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                REQUIRE(retryOrNull != nullptr);
+                CHECK(retryOrNull->objectName() == QStringLiteral("projectSaveConflict"));
+                hasRetried = true;
+                QTest::keyClick(retryOrNull, Qt::Key_Escape);
+            });
+            save->trigger();
+            CHECK(hasRetried == true);
+            CHECK(controller.Store().Load(path).Bytes == inspectedBytes);
+            CHECK(hasAttemptedCommit == false);
+        }
     }
     else
     {
@@ -298,6 +342,42 @@ TEST_CASE("Project Settings Undo restores an unsaved value after exploring an al
     CHECK(controller.State().Draft.Name == QStringLiteral("first draft"));
     CHECK(controller.State().Dirty() == true);
     CHECK(controller.Store().Load(path).Bytes == savedBytes);
+}
+
+TEST_CASE("Document Undo crosses the saved Project Settings edit group without writing", "[editor][document][widget]")
+{
+    QTemporaryDir directory;
+    EditorController controller(MissingTools());
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.ini")));
+    const QString path = Project(directory);
+    controller.OpenProject(path);
+    ShowReady(window, controller);
+    QLineEdit* nameOrNull = window.findChild<QLineEdit*>(QStringLiteral("projectName"));
+    REQUIRE(nameOrNull != nullptr);
+    nameOrNull->setFocus();
+    nameOrNull->selectAll();
+    QTest::keyClicks(nameOrNull, QStringLiteral("saved group"));
+    Action(window, "document.save")->trigger();
+    REQUIRE(controller.State().Dirty() == false);
+    const QByteArray saved = controller.Store().Load(path).Bytes;
+    QTest::keyClicks(nameOrNull, QStringLiteral(" plus edit"));
+    QTest::keyClick(nameOrNull, Qt::Key_Tab);
+    REQUIRE(nameOrNull->hasFocus() == false);
+    QAction* undo = Action(window, "document.undo");
+    QAction* redo = Action(window, "document.redo");
+    undo->trigger();
+    CHECK(controller.State().Draft.Name == QStringLiteral("saved group"));
+    CHECK(controller.State().Dirty() == false);
+    undo->trigger();
+    CHECK(controller.State().Draft.Name == QStringLiteral("demo"));
+    CHECK(controller.State().Dirty() == true);
+    CHECK(controller.Store().Load(path).Bytes == saved);
+    redo->trigger();
+    CHECK(controller.State().Dirty() == false);
+    redo->trigger();
+    CHECK(controller.State().Draft.Name == QStringLiteral("saved group plus edit"));
+    CHECK(controller.State().Dirty() == true);
+    CHECK(controller.Store().Load(path).Bytes == saved);
 }
 
 TEST_CASE("Save acknowledges the captured project snapshot when another edit arrives", "[editor][document]")
@@ -557,4 +637,83 @@ TEST_CASE("Shader text undo reaches the package through shell keyboard and conte
     QApplication::sendEvent(editorOrNull->viewport(), &context);
     CHECK(hasInvokedContextUndo == true);
     CHECK(workspaceOrNull->IsDirty() == false);
+}
+
+TEST_CASE("Project Settings compares dependent working directory and level argument edits",
+          "[editor][document][widget]")
+{
+    QTemporaryDir directory;
+    EditorController controller(MissingTools());
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.ini")));
+    const QString path = Project(directory);
+    ProjectDescriptor baseline = controller.Store().Load(path).Parse.Descriptor;
+    baseline.Target = QStringLiteral("ludus_world_demo");
+    baseline.RunCwd = QStringLiteral("A");
+    baseline.RunArgs = {QStringLiteral("--level"), QStringLiteral("first.world.json")};
+    REQUIRE(controller.Store().Save(path, baseline, controller.Store().Load(path).Digest).Ok() == true);
+    controller.OpenProject(path);
+    ShowReady(window, controller);
+    QWidget* settingsOrNull = window.findChild<QWidget*>(QStringLiteral("projectSettingsScroll"));
+    REQUIRE(settingsOrNull != nullptr);
+    REQUIRE(window.GetDocumentWell().OpenDocument(settingsOrNull) == true);
+    ProjectDescriptor draft = baseline;
+    draft.RunCwd = QStringLiteral("B");
+    controller.EditDraft(draft);
+    ProjectDescriptor disk = baseline;
+    disk.RunArgs.last() = QStringLiteral("second.world.json");
+    REQUIRE(controller.Store().Save(path, disk, controller.State().SavedDigest).Ok() == true);
+    const QByteArray external = controller.Store().Load(path).Bytes;
+    QAction* save = Action(window, "document.save");
+    for (const bool shouldReload : {false, true})
+    {
+        REQUIRE(window.GetDocumentWell().GetActiveDocumentOrNull() == settingsOrNull);
+        REQUIRE(save->isEnabled() == true);
+        bool hasOpenedInspection = false;
+        QObject inspectionTimerContext;
+        QTimer::singleShot(0, &inspectionTimerContext, [shouldReload, &hasOpenedInspection]() {
+            hasOpenedInspection = true;
+            QDialog* inspection = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            REQUIRE(inspection != nullptr);
+            QListWidget* fields = inspection->findChild<QListWidget*>(QStringLiteral("projectSaveChangedFields"));
+            QPlainTextEdit* values =
+                inspection->findChild<QPlainTextEdit*>(QStringLiteral("projectSaveConflictFields"));
+            REQUIRE(fields != nullptr);
+            REQUIRE(values != nullptr);
+            REQUIRE(fields->count() == 2);
+            CHECK(fields->currentItem()->text() == QStringLiteral("run.args (changed on disk)"));
+            CHECK(values->toPlainText().contains(
+                      QStringLiteral("run.args — On disk  [\"--level\",\"second.world.json\"]")) == true);
+            fields->setCurrentRow(1);
+            CHECK(fields->currentItem()->text() == QStringLiteral("run.cwd (changed in draft)"));
+            CHECK(values->toPlainText().contains(QStringLiteral("run.cwd — Pending draft  \"B\"")) == true);
+            if (shouldReload == true)
+            {
+                QPushButton* reload = inspection->findChild<QPushButton*>(QStringLiteral("projectSaveConflictReload"));
+                REQUIRE(reload != nullptr);
+                reload->click();
+            }
+            else
+            {
+                QTest::keyClick(inspection, Qt::Key_Escape);
+            }
+        });
+        save->trigger();
+        REQUIRE(hasOpenedInspection == true);
+        CHECK(controller.Store().Load(path).Bytes == external);
+        if (shouldReload == false)
+        {
+            CHECK(controller.State().Draft == draft);
+            REQUIRE(controller.CanUndoProject() == true);
+            controller.UndoProjectEdit();
+            CHECK(controller.State().Draft == baseline);
+            controller.RedoProjectEdit();
+        }
+    }
+    CHECK(controller.State().Draft == disk);
+    CHECK(controller.CanUndoProject() == false);
+    // Explicitly reapply a compatible directory and level, then exercise normal Save.
+    controller.EditDraft(draft);
+    save->trigger();
+    CHECK(controller.Store().Load(path).Parse.Descriptor == draft);
+    CHECK(controller.State().Dirty() == false);
 }
