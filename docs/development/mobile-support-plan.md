@@ -366,7 +366,9 @@ triangle. Use a separate configure directory with
 also build the healthy fixture with `-DLUDUS_MOBILE_FIFO_TWO_IMAGES=ON` for the
 requested two-image control. The surface's reported limits can force either
 request to a different count. Keep each resulting app or APK identified by its
-configuration and source revision.
+configuration and source revision. Pass
+`-PsmokeApplicationId=org.ludus.mobile.smoke.m2` to Gradle to install alongside
+an earlier smoke APK signed with a different key.
 
 On each physical target, observe the visible fixture on cold launch, rotate or
 resize it while foregrounded, press Home and resume, and repeat after lock and

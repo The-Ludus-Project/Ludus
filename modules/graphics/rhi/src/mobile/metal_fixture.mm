@@ -139,7 +139,8 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
         {
             return;
         }
-        const CGSize extent = CGSizeMake(drawable.texture.width, drawable.texture.height);
+        const CGSize extent =
+            CGSizeMake(static_cast<CGFloat>(drawable.texture.width), static_cast<CGFloat>(drawable.texture.height));
         if (CGSizeEqualToSize(_extent, extent) == false)
         {
             if (_drawableGeneration != 0)

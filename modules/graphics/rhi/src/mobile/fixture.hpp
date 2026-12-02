@@ -48,9 +48,15 @@ SelectRetirementSupport(bool hasInstanceExtensions, bool hasDeviceExtension, boo
 inline constexpr uint32 FIFO_BASELINE_IMAGES = 3;
 inline constexpr uint32 FIFO_CONTROL_IMAGES = 2;
 
-constexpr uint32 SelectFifoImageCount(uint32 desired, uint32 minimum, uint32 maximum) noexcept
+struct FifoImageLimits
 {
-    const uint32 requested = desired < minimum ? minimum : desired;
-    return maximum != 0 && requested > maximum ? maximum : requested;
+    uint32 Minimum;
+    uint32 Maximum;
+};
+
+constexpr uint32 SelectFifoImageCount(uint32 desired, FifoImageLimits limits) noexcept
+{
+    const uint32 requested = desired < limits.Minimum ? limits.Minimum : desired;
+    return limits.Maximum != 0 && requested > limits.Maximum ? limits.Maximum : requested;
 }
 } // namespace ludus::graphics::rhi::mobile

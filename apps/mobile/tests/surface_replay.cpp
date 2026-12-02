@@ -111,8 +111,8 @@ bool CheckFifoRetirementSupport() noexcept
            SelectRetirementSupport(true, true, false) == RetirementSupport::MissingFeature &&
            SelectRetirementSupport(true, false, false) == RetirementSupport::MissingDeviceExtension &&
            SelectRetirementSupport(false, true, true) == RetirementSupport::MissingInstanceExtensions &&
-           SelectFifoImageCount(FIFO_BASELINE_IMAGES, 2, 0) == FIFO_BASELINE_IMAGES &&
-           SelectFifoImageCount(FIFO_BASELINE_IMAGES, 2, 2) == FIFO_CONTROL_IMAGES &&
-           SelectFifoImageCount(FIFO_CONTROL_IMAGES, FIFO_BASELINE_IMAGES, 0) == FIFO_BASELINE_IMAGES;
+           SelectFifoImageCount(FIFO_BASELINE_IMAGES, {2, 0}) == FIFO_BASELINE_IMAGES &&
+           SelectFifoImageCount(FIFO_BASELINE_IMAGES, {2, 2}) == FIFO_CONTROL_IMAGES &&
+           SelectFifoImageCount(FIFO_CONTROL_IMAGES, {FIFO_BASELINE_IMAGES, 0}) == FIFO_BASELINE_IMAGES;
 }
 } // namespace ludus::mobile

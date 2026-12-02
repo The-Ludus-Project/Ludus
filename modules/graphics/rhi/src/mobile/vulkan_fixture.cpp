@@ -254,7 +254,7 @@ bool VulkanFixture::createSwapchain(Surface& inoutSurface) noexcept
         return false;
     }
     const uint32 requested =
-        SelectFifoImageCount(DESIRED_IMAGES, capabilities.minImageCount, capabilities.maxImageCount);
+        SelectFifoImageCount(DESIRED_IMAGES, {capabilities.minImageCount, capabilities.maxImageCount});
     const VkSurfaceFormatKHR format = GetColorFormat(mContext.Physical, inoutSurface.Native);
     const VkCompositeAlphaFlagBitsKHR alpha = SelectAlpha(capabilities.supportedCompositeAlpha);
     if (requested > IMAGE_CAPACITY || format.format == VK_FORMAT_UNDEFINED ||
