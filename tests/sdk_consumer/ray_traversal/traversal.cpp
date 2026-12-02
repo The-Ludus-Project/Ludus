@@ -26,6 +26,8 @@ namespace rhi = ludus::graphics::rhi;
 namespace
 {
 constexpr logging::LogCategory LOG_TRAVERSAL{"R16c/R17c"};
+/// CTest's SKIP_RETURN_CODE for a host without a GPU instance or adapter.
+constexpr int SKIPPED = 77;
 constexpr usize BYTE_BUDGET = usize{16} * 1024 * 1024;
 constexpr usize TRIANGLE_VERTEX_COUNT = 3;
 constexpr usize COORDINATE_COUNT = 3;
@@ -997,13 +999,16 @@ int main()
     rhi::DeviceDescription deviceDescription;
     deviceDescription.Preferred.RayQueries = true;
     deviceDescription.EnableGpuTiming = true;
+    rhi::StartupInfo failure;
     const rhi::DeviceStatus started =
-        rhi::CreateDevice({}, { .Width = 1, .Height = 1 }, deviceDescription, device, surface);
-    if (started != rhi::DeviceStatus::Ready && rhi::GetStartup().Error == rhi::StartupError::AdapterUnavailable)
+        rhi::CreateDevice({}, { .Width = 1, .Height = 1 }, deviceDescription, device, surface, &failure);
+    // A Linux runner without a Vulkan driver fails at instance creation, before adapter selection.
+    if (started != rhi::DeviceStatus::Ready && (failure.Error == rhi::StartupError::InstanceUnavailable ||
+                                                failure.Error == rhi::StartupError::AdapterUnavailable))
     {
-        LUDUS_LOG_INFO(LOG_TRAVERSAL, "No GPU adapter available for traversal qualification");
+        LUDUS_LOG_INFO(LOG_TRAVERSAL, "No GPU instance or adapter available for traversal qualification");
         logging::LogSystem::Shutdown();
-        return 0;
+        return SKIPPED;
     }
     LUDUS_REQUIRE(started == rhi::DeviceStatus::Ready);
     rhi::RayCapabilities limits;
