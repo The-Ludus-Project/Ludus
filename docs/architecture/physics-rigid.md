@@ -415,6 +415,7 @@ against a static or kinematic body; `SolverDiagnostics` reports both.
 | `AllowedPenetrationMeters` | 0 m | Depth held rigidly without push-out |
 | `RestitutionThresholdMetersPerSecond` | 1 m/s | Slower approaches never bounce |
 | `IterationCount`, `RelaxIterationCount` | 1, 1 | Passes per substep |
+| `RestitutionIterationCount` | 8 | Restitution passes per tick, stopping early once one applies nothing |
 
 A soft contact under steady load rests slightly inside: about `L g / omega^2`
 deep, where `L` is the load relative to the row's effective mass. A cube on a
@@ -459,6 +460,15 @@ preparation exceeded `RestitutionThresholdMetersPerSecond` and it pushed during
 the tick. The target separating speed is `e` times the approach speed.
 Restitution only pushes: a point already separating faster keeps its velocity.
 Resting contacts never bounce on their own corrections.
+
+Restitution runs up to `RestitutionIterationCount` passes (8 by default) and
+stops once a pass applies nothing, so a single impact costs one pass. One
+sequential pass is not enough for simultaneous impacts: the first contact
+bounces against a neighbour that has not bounced yet. Two balls striking a
+resting middle ball at once then left as (-1.05, -0.47, +1.53) m/s with 46% of
+their energy, mirrored by creation order. Repeated passes meet every target
+together. Each shrinks the remaining error about fourfold in that three-ball
+line, and eight leave (-2.0, 0.00003, +2.0) m/s with 99.996% of the energy.
 
 ### Islands, rows and capacity
 
@@ -785,6 +795,31 @@ The continuous suite, `rigid_continuous_tests.cpp`, checks:
   short of contact, with the body really there.
 - **Capability matrix and settings:** every unsupported mode, the capacity and
   its release, a kinematic wall skipped and counted, and settings validation.
+
+### Analytic qualification fixtures
+
+`tests/sdk_consumer/rigid_qualification.cpp` runs the P2.5 fixtures
+headlessly through the installed SDK. Each one prints one evidence line,
+`rigid-qualification <fixture> <settings> <measurements> result=pass`, and a
+failed check names its declared tolerance. A check that a tracked defect still
+fails prints `KNOWN:<check>:#<issue>` without failing the consumer, and
+`NOW-PASSES` once the defect is fixed. Measured on macOS arm64:
+
+| Fixture | Independent answer | Declared tolerance | Result |
+| --- | --- | --- | --- |
+| Support load of a resting stack (Baraff 1989) | Each interface of a frictionless 4000/2000/1000 kg stack carries the weight above it; lifting the top box clears its interface | 0.5% | Loads within 6e-10 at 4 and 8 substeps; after the lift, 1e-8 and exactly zero above; 0.6 mm penetration |
+| Cached curved contact (Baraff 1990) | A frictionless ball sliding at 2 m/s keeps its weight, speed and one persisting contact; teleported clear, it falls freely and returns without a cache | 0.5% load, 1e-9 m/s speed, exact free fall | Load 4e-16, speed and free fall exact, contact persisted 89 ticks, cache retired and not warm-started on return |
+| Friction threshold (Baraff 1991) | `mu = sqrt(0.4 x 0.9) = 0.6`: sticks 4 degrees below `atan(mu)`, slides at `g (sin - mu cos)` 6 degrees above, `g sin` without friction | 2 mm drift, 2% sliding, 1% frictionless | Drift 12 um at most; sliding 1.195434 against 1.195431 m/s^2; frictionless exact; the same with the incline turned 37 degrees about gravity |
+| Redundant supports (Baraff 1994) | A slab on four frictionless points: total force and moment balance, centered and off-center loads | 0.5% | Force 1e-10, moment 6e-6, every impulse compressive, in both creation orders and at 1 and 4 iterations |
+| Bounce sequence (Mirtich and Canny 1995) | Free flight and rebound at `e = 0.5` | Rebound within `g T` of `e` times impact; no apex gain | Rebounds exactly `e` times the sampled impact; apexes 0.45 and 0.09-0.10 m against 0.5 and 0.125, because discrete collision lets the ball sink up to 8.5 cm on impact; a 0.6 m/s landing never bounces |
+| Asymmetric spin | Torque-free invariants of a box spun about its intermediate axis | 1e-9 energy and \|L\|, 5% direction of L | 1.2e-12, 5.8e-13, 2.0%; the spin flips |
+| Presentation replay | Interpolated reads at 144 and 30 Hz between ticks | Identical hashes | Identical over 120 ticks |
+| Complementarity oracle (Enzenhoefer et al. 2019) | Dense statics of a slab on two frictionless line supports; a third, nearly dependent support | 1% per support; 0.5% totals | Supports within 0.3%; with the redundant support, totals 4e-10, moment 1e-5, complementary, residual 2e-7 N s |
+| Stick-slip under changing load (Larionov et al. 2024) | Piecewise Coulomb: stick, slide when the load drops, slow to rest when it returns | 1 mm stick, 2% slide and stop, two ticks | 1.346686 against 1.346675 and -1.153368 against -1.153325 m/s^2; stops at tick 190 against 190.06; no onset delay |
+| Simultaneous impacts (Zhou et al. 2025) | Momentum, symmetry and energy of two balls striking a resting one at once | Momentum 1e-9, no energy gain, 1% symmetry | Elastic: symmetric to 3e-5 m/s at every setting and order. Inelastic at one iteration: 0.105 m/s asymmetric, tracked as #2670; 0.0016 at four iterations |
+| Oblique frictional impact (Bender et al. 2012) | Kinetic energy computed from the mass frame and exported state | No gain beyond 1e-3 | Energy falls 91%, 91% and 78% in the centered, oblique and spinning cases; the centered frictionless rebound is exactly `e v`; an overlapping start gains 0.085 J from push-out |
+| Yaw torque on two pads (Ding and Schroeder 2020) | Static yaw limit `mu W r` from the pad geometry | 1e-4 rad held, 1% moment, 1e-3 W net force | Held to 1e-5 rad at 80% of the limit with friction's moment exact; turns at 130%; the same yawed 23 degrees |
+| Normal and friction coupling (Kaufman et al. 2008) | Two-pad statics of an off-center push, with friction's depth in the lever | 1% per pad; 1 mm hold | Loads within 0.002%, the friction force equals and opposes the push, the same yawed 23 degrees; frictionless and centered controls agree |
 
 The command and world suites cover every applicable failure row, and
 `ludus_physics_rigid_allocation_tests` covers allocation injection and the

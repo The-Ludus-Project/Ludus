@@ -85,7 +85,7 @@ Status ValidateSolverSettings(const RigidWorldSettings& settings) noexcept
     // Rows and islands are reserved exactly when contacts are solved.
     const bool isSolving = settings.MaxContactPairs > 0 && solver.Response == ContactResponse::Solve;
     if (isSolving != (settings.MaxSolverRows > 0) || isSolving != (settings.MaxIslands > 0) ||
-        solver.IterationCount == 0 || solver.RelaxIterationCount == 0)
+        solver.IterationCount == 0 || solver.RelaxIterationCount == 0 || solver.RestitutionIterationCount == 0)
     {
         return Status::InvalidArgument;
     }
@@ -95,7 +95,8 @@ Status ValidateSolverSettings(const RigidWorldSettings& settings) noexcept
     {
         return Status::CapacityExceeded;
     }
-    if (solver.IterationCount > MAX_SOLVER_ITERATION_COUNT || solver.RelaxIterationCount > MAX_SOLVER_ITERATION_COUNT)
+    if (solver.IterationCount > MAX_SOLVER_ITERATION_COUNT || solver.RelaxIterationCount > MAX_SOLVER_ITERATION_COUNT ||
+        solver.RestitutionIterationCount > MAX_SOLVER_ITERATION_COUNT)
     {
         return Status::OutOfRange;
     }

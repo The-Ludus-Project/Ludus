@@ -601,14 +601,15 @@ void RigidWorldSolver::SolveManifold(RigidWorld& inoutWorld, uint32 manifoldInde
     }
 }
 
-void RigidWorldSolver::RestituteManifold(RigidWorld& inoutWorld, uint32 manifoldIndex) noexcept
+bool RigidWorldSolver::RestituteManifold(RigidWorld& inoutWorld, uint32 manifoldIndex) noexcept
 {
     const SolverManifold& manifold = inoutWorld.mSolverManifolds[manifoldIndex];
     const float64 restitution = manifold.Mixed.Restitution;
     if (restitution == 0.0)
     {
-        return;
+        return false;
     }
+    bool hasApplied = false;
     const float64 threshold = inoutWorld.mSettings.Solver.RestitutionThresholdMetersPerSecond;
     const Endpoints endpoints = getEndpoints(inoutWorld, manifold);
     for (uint32 index = 0; index < manifold.PointCount; ++index)
@@ -632,7 +633,9 @@ void RigidWorldSolver::RestituteManifold(RigidWorld& inoutWorld, uint32 manifold
         ApplyPairImpulse(endpoints, point, manifold.NormalWorld * correction);
         point.AppliedNormalImpulse += correction;
         point.HasRestitution = true;
+        hasApplied = true;
     }
+    return hasApplied;
 }
 
 uint32 RigidWorldSolver::EvaluateManifold(const RigidWorld& world,
@@ -705,9 +708,21 @@ void RigidWorldSolver::SolvePass(RigidWorld& inoutWorld, bool shouldUseBias) noe
 
 void RigidWorldSolver::ApplyRestitution(RigidWorld& inoutWorld) noexcept
 {
-    for (uint32 manifold = 0; manifold < inoutWorld.mSolverManifoldCount; ++manifold)
+    // One sequential pass makes simultaneous impacts depend on the order the manifolds are visited, and loses
+    // energy: the first contact bounces against a neighbour that has not yet bounced. Repeated passes converge to
+    // the impulses that meet every point's bounce target together; stop once a pass applies nothing.
+    const uint32 passCount = inoutWorld.mSettings.Solver.RestitutionIterationCount;
+    for (uint32 pass = 0; pass < passCount; ++pass)
     {
-        RestituteManifold(inoutWorld, manifold);
+        bool hasApplied = false;
+        for (uint32 manifold = 0; manifold < inoutWorld.mSolverManifoldCount; ++manifold)
+        {
+            hasApplied = RestituteManifold(inoutWorld, manifold) == true || hasApplied == true;
+        }
+        if (hasApplied == false)
+        {
+            break;
+        }
     }
 }
 
