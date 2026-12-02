@@ -423,6 +423,15 @@ void MainWindow::BuildMenus()
     SaveAction_ = fileMenu->addAction(QStringLiteral("&Save Project Settings"));
     SaveAction_->setObjectName(QStringLiteral("document.save"));
     SaveAction_->setShortcut(QKeySequence::Save);
+#if !defined(Q_OS_WASM)
+    QAction* saveCode = fileMenu->addAction(QStringLiteral("Save All Code Files"));
+    saveCode->setObjectName(QStringLiteral("document.saveAllCode"));
+    saveCode->setEnabled(false);
+    connect(saveCode, &QAction::triggered, this, [this]() { mCodeArea->SaveAllCodeBuffers(); });
+    connect(mCodeArea, &CodeEditorArea::TabsChanged, saveCode, [this, saveCode]() {
+        saveCode->setEnabled(mCodeArea->HasDirtyBuffers());
+    });
+#endif
     ReloadAction_ = fileMenu->addAction(QStringLiteral("&Reload"));
     auto* editMenu = menuBar()->addMenu(QStringLiteral("&Edit"));
     UndoAction_ = editMenu->addAction(QStringLiteral("&Undo"));
@@ -1344,6 +1353,7 @@ void MainWindow::OnStateChanged()
         // them fresh, so no view keeps editing a stale document identity. Binding
         // recovery here reads the project's crash journal before tabs restore.
         mCodeArea->SetProject(root, state.ProjectEpoch);
+        mCodeArea->SetNativeProject(root, state.DescriptorPath, state.Saved.Preset);
         if (mSearchScopeOrNull != nullptr)
         {
             mSearchScopeOrNull->SetProjectRoot(root);
@@ -1377,6 +1387,7 @@ void MainWindow::OnStateChanged()
         // its code hosts and tabs and unbinds the journal (empty project root).
         mCodeArea->FlushRecovery();
         mCodeArea->SetProject({}, state.ProjectEpoch);
+        mCodeArea->SetNativeProject({}, {}, {});
         if (mSearchScopeOrNull != nullptr)
         {
             mSearchScopeOrNull->SetProjectRoot({});

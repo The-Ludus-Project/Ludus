@@ -49,6 +49,8 @@ struct LanguageServerProfile final
     LanguageServerConfigurationResponder ConfigurationResponder = nullptr;
     /// The initialize and per-request deadline, in milliseconds.
     foundation::int32 RequestTimeoutMilliseconds = LANGUAGE_SERVER_REQUEST_TIMEOUT_MILLISECONDS;
+    /// Work-done token whose completion makes cross-file rename safe to request.
+    QString WorkspaceIndexProgressToken{};
 };
 
 /// The `slangd` profile from the selected Slang SDK.
@@ -58,4 +60,6 @@ struct LanguageServerProfile final
 [[nodiscard]] const LanguageServerProfile& GetLuslServerProfile();
 /// Luau analysis using the active behavior contract.
 [[nodiscard]] const LanguageServerProfile& GetLuauServerProfile();
+/// clangd's distinct C and C++ document identifiers.
+[[nodiscard]] const LanguageServerProfile& GetClangdServerProfile(bool isC);
 } // namespace ludus::editor

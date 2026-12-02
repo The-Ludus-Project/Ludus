@@ -105,6 +105,8 @@ Q_SIGNALS:
     /// A new process is starting, including after an automatic restart.
     void Starting();
     void Ready();
+    /// Begin or end of the configured server profile's workspace index work.
+    void WorkspaceIndexProgress(bool isComplete);
     void Replied(foundation::int32 request, LanguageRequestKind kind, const QJsonValue& result);
     /// The connection stopped; editing is unaffected. The message names the fix.
     void Failed(const QString& message);

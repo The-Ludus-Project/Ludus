@@ -20,6 +20,7 @@ QT_END_NAMESPACE
 namespace ludus::editor
 {
 class CodeDocumentTab;
+class NativeCodeWorkspace;
 
 /// The central code-tab area: one tab per open file view, arranged in up to two
 /// editor groups, over a shared CodeDocumentRegistry (CE01, CE02). It owns the
@@ -65,6 +66,15 @@ public:
     /// journal is rewritten off the UI thread right after, never cleared first,
     /// so a second crash still recovers the restored drafts.
     void RestoreRecoveredBuffers();
+
+    /// Select the saved native project preset before code tabs are opened or restored.
+    void SetNativeProject(const QString& root, const QString& descriptor, const QString& preset);
+    /// Apply a validated native workspace edit to the draft buffers and reveal edited tabs.
+    [[nodiscard]] CodeEditStatus ApplyNativeWorkspaceEdit(CodeDocumentTab& inoutOrigin,
+                                                          const QList<CodeWorkspaceFileEdit>& edits,
+                                                          const CodeWorkspaceDraftOrigin& origin);
+    /// Save the current dirty Code workspace buffers, reporting any failed saves on their tabs.
+    void SaveAllCodeBuffers();
 
     /// Flush a final recovery checkpoint synchronously, for project close and app
     /// quit, so the latest unsaved drafts are journaled before teardown.
@@ -155,6 +165,7 @@ Q_SIGNALS:
     /// The set of open tabs or their dirty state changed, for Save All and title.
     void TabsChanged();
     void SessionActionRequested();
+    void ConfigureNativeCodeRequested();
     /// The active code view changed, so the owner can refresh the status bar.
     void ActiveTabChanged(CodeDocumentTab* tabOrNull);
     /// The user asked to close a dirty tab; the owner runs the Save/Don't Save
@@ -174,6 +185,7 @@ private:
     void addTabToGroup(foundation::int32 group, CodeDocumentTab* tab, bool isPreview);
     void removeTab(CodeDocumentTab* tab);
     void mirrorEdit(CodeDocumentTab* source);
+    void moveWorkspaceHistory(CodeDocumentTab& inoutTab, bool shouldRedo);
     void updateTabDecoration(CodeDocumentTab* tab);
     void onCurrentChanged();
     [[nodiscard]] CodeDocumentTab*
@@ -189,6 +201,7 @@ private:
     void showComparison(CodeDocumentTab* tab);
 
     CodeDocumentRegistry mRegistry;
+    NativeCodeWorkspace* mNativeCode;
     QSplitter* mSplitter;
     QPushButton* mSessionAction;
     QList<Group> mGroups;

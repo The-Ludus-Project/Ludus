@@ -366,7 +366,10 @@ nothing is written until Save All. Undo in any one of those files offers
 - *Native*: the `compile_commands.json` of the project's active preset build
   directory. When it is missing or stale, a banner offers Configure; the editor
   never configures silently. Never pass `--query-driver` or any other setting
-  that makes clangd run a compiler named by the project.
+  that makes clangd run a compiler named by the project. The native provider
+  validates returned paths against the canonical project and selected installed
+  SDK roots. See [C and C++ in Code](../development/code-editor.md#c-and-c-in-code)
+  for setup and rename qualification.
 
 **Tool pinning.** `slangd` comes from the selected Slang SDK, as today. clangd,
 clang-format and `lldb-dap` come from the pinned LLVM 23. `luau-lsp` and StyLua

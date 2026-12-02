@@ -27,7 +27,8 @@ public:
     CodeWorkspaceEditPreview(const QString& summary,
                              const QString& sourceName,
                              const QList<CodeWorkspaceFileChange>& changes,
-                             QWidget* parentOrNull = nullptr);
+                             QWidget* parentOrNull = nullptr,
+                             const QString& warning = {});
     /// The number of edits listed across files.
     [[nodiscard]] LUDUS_INLINE foundation::int32 GetEditCount() const noexcept
     {

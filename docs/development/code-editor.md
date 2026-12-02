@@ -3,9 +3,8 @@
 The editor opens every project text file as a **code tab** with a shared text
 surface, atomic save, external-change handling, crash recovery and a code status
 bar. Syntax highlighting and navigation are available from the same text
-surface in Code tabs and the Scripts work area. Shader sources also get
-[language services](#language-services) from a language server: hover,
-diagnostics while you type, completion, rename and code actions.
+surface in Code tabs and the Scripts work area. Package shaders, Luau, and
+project C and C++ files also have [language services](#language-services).
 
 This page is a user guide for the code editor inside the native
 [editor workspace](editor-workspace.md). The authoritative contract is the
@@ -75,10 +74,9 @@ breadcrumbs become actionable when results for that revision are ready.
 Slang and LUSL sources in a render-graph package use a language server: the
 pinned `slangd` for Slang and `luslc lsp` for LUSL. This covers package shaders
 opened in **Code** and in the graph's Source pane. Ludus never runs a server
-named by project settings. The Scripts work area also supports Luau. C/C++
-language services arrive in a later milestone.
-The browser editor has no language server and reports these commands as
-unavailable.
+named by project settings. The Scripts work area supports Luau, and the Code
+workspace supports C and C++ through clangd. Language servers require the
+native editor.
 
 ### Shader context
 
@@ -139,6 +137,38 @@ as one edit. Save, then choose **Cook scripts** to run the SDK's paired analyzer
 and compiler. Mapped cook errors appear in the Error List and as build markers in Scripts. Live
 `luau-lsp` analysis is a separate layer. A successful cook is ready for
 **Build / Reload** to activate during Play.
+
+### C and C++ in Code
+
+Select the native preset in **Project Settings**. The editor uses that preset's
+`out/build/<preset>/compile_commands.json`. When the database is missing or
+the build setup is stale, choose **Configure** in the code tab. A Ninja preset
+with `CMAKE_EXPORT_COMPILE_COMMANDS=ON` generates the database. The editor
+checks setup when the build files change or when you return to it.
+
+The first completion or semantic navigation request starts the pinned LLVM
+`clangd`. Use **Choose clangd…** in the source context menu to select a local
+copy of that version. **Go to Definition** opens project sources in Code tabs
+and opens headers from the selected Ludus SDK read-only. Save other affected
+project buffers before asking clangd for cross-file locations or edits. The
+open file's analysis includes its draft, and other files are read from disk.
+
+**Format Document** uses the pinned `clang-format` and the nearest
+`.clang-format` file. It updates the draft in one undo step. **Choose
+Formatter…** selects a local copy of the LLVM formatter.
+
+Review the proposed changes before applying a multi-file **Rename Symbol**.
+An edit opens the affected files as dirty buffers. Use **File → Save All Code
+Files** to write them. Undo and Redo move the edit together while each file
+still has the matching history step.
+
+LLVM 23.1.3 returned a cross-file rename that redirected a project function
+call to a local callable with the proposed name. The preview warns when the
+new name already appears in an affected file. Choose **Cancel** and try a
+fresh name if you find a collision. To qualify your installed SDK and clangd,
+run the native `ludus_code_editor_tests '[clangd]'` with
+`LUDUS_CLANGD_TEST_SDK` set to the SDK install prefix. The fixture follows the
+renamed call in the editor and evaluates the rebuilt program independently.
 
 ### Commands
 
