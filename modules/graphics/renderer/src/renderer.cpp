@@ -33,6 +33,7 @@
 #include "internal/reference_data.h"
 #include "internal/render_graph_deferred.h"
 #include "internal/render_graph_ray.h"
+#include "internal/sdr_compositor.h"
 #include "internal/uniform_set_table.h"
 #include "internal/visibility_buffer.h"
 
@@ -674,6 +675,8 @@ struct Renderer::State final
         uint32 Phase = 0;
         Status Setup = Status::Pending;
         bool Lighting = false, Encode = false;
+        bool IsSdr = false;
+        rhi::RasterTarget SdrTarget = rhi::RasterTarget::Surface;
         rhi::BufferHandle OutputParameters[2]{};
         rhi::BindingSetHandle OutputBindings[2]{};
     };
@@ -779,6 +782,7 @@ struct Renderer::State final
     };
     StaticArray<SkinProfileRecord, DEFERRED_MAX_SKIN_PROFILES> SkinProfiles{};
     Array<PresentationRecord> Presentations;
+    internal::SdrCompositor SdrPresentation;
     rhi::RasterShaderHandle CompositeVertex{}, CompositeFragment{};
     rhi::BindingLayoutHandle CompositeLayout{};
     rhi::SamplerHandle CompositeSampler{};
@@ -923,6 +927,7 @@ struct Renderer::State final
                 DropPresentation(presentation);
             }
         }
+        SdrPresentation.Reset(Device);
         const rhi::RasterPipelineHandle extra[]{SurfaceReverse, TargetOpaque, TargetReverse, TargetOverlay, Composite};
         for (auto pipeline : extra)
         {
@@ -2273,36 +2278,52 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
 Status
 Renderer::PreparePresentation(rhi::TextureHandle source, const ViewMapping& mapping, Presentation& output) noexcept
 {
-    return PreparePresentationData(source, mapping, nullptr, output);
+    return preparePresentationData(source, mapping, nullptr, output);
 }
 Status Renderer::PrepareLightingPresentation(rhi::TextureHandle source,
                                              const ViewMapping& mapping,
                                              const LightingOutput& lighting,
                                              Presentation& output) noexcept
 {
-    return PreparePresentationData(source, mapping, &lighting, output);
+    return preparePresentationData(source, mapping, &lighting, output);
 }
-Status Renderer::PreparePresentationData(rhi::TextureHandle source,
+Status Renderer::PrepareSdrPresentation(rhi::TextureHandle source,
+                                        const ViewMapping& mapping,
+                                        PresentationTransfer transfer,
+                                        rhi::RasterTarget target,
+                                        Presentation& outPresentation) noexcept
+{
+    if ((transfer != PresentationTransfer::Linear && transfer != PresentationTransfer::Srgb) ||
+        (target != rhi::RasterTarget::Surface && target != rhi::RasterTarget::Rgba8Unorm &&
+         target != rhi::RasterTarget::Rgba8Srgb))
+    {
+        return Status::InvalidDescription;
+    }
+    return preparePresentationData(source, mapping, nullptr, outPresentation, &transfer, target);
+}
+Status Renderer::preparePresentationData(rhi::TextureHandle source,
                                          const ViewMapping& mapping,
-                                         const LightingOutput* lighting,
-                                         Presentation& output) noexcept
+                                         const LightingOutput* lightingOrNull,
+                                         Presentation& outPresentation,
+                                         const PresentationTransfer* transferOrNull,
+                                         rhi::RasterTarget target) noexcept
 {
     if (mState.Get() == nullptr || mState->ViewsSetup != Status::Ready)
     {
         return Status::NotReady;
     }
-    if (Access::Owner(output) != 0)
+    if (Access::Owner(outPresentation) != 0)
     {
         return Status::InvalidState;
     }
-    auto& s = *mState;
-    if (lighting != nullptr && s.LightingSetup != Status::Ready)
+    State& s = *mState;
+    if (lightingOrNull != nullptr && s.LightingSetup != Status::Ready)
     {
         return Status::NotReady;
     }
-    if (lighting != nullptr &&
-        (math::IsFinite(lighting->Exposure) == false || lighting->Exposure < MIN_EXPOSURE ||
-         lighting->Exposure > MAX_EXPOSURE || lighting->Antialiasing > SpatialAntialiasing::Balanced))
+    if (lightingOrNull != nullptr &&
+        (math::IsFinite(lightingOrNull->Exposure) == false || lightingOrNull->Exposure < MIN_EXPOSURE ||
+         lightingOrNull->Exposure > MAX_EXPOSURE || lightingOrNull->Antialiasing > SpatialAntialiasing::Balanced))
     {
         return Status::InvalidDescription;
     }
@@ -2319,9 +2340,12 @@ Status Renderer::PreparePresentationData(rhi::TextureHandle source,
     {
         return status;
     }
+    const bool isSdr = transferOrNull != nullptr;
+    const bool canSampleFloat =
+        lightingOrNull != nullptr || (isSdr == true && *transferOrNull == PresentationTransfer::Linear);
     if (description.Attachment == false ||
         (description.Format != rhi::RasterFormat::Rgba8Unorm &&
-         (lighting == nullptr || description.Format != rhi::RasterFormat::Rgba16Float)))
+         (canSampleFloat == false || description.Format != rhi::RasterFormat::Rgba16Float)))
     {
         return Status::Unsupported;
     }
@@ -2337,10 +2361,20 @@ Status Renderer::PreparePresentationData(rhi::TextureHandle source,
     {
         return status;
     }
+    if (isSdr == true)
+    {
+        const Status pipeline = s.SdrPresentation.Prepare(s.Device, target);
+        if (Accepted(pipeline) == false)
+        {
+            return pipeline;
+        }
+    }
     auto& p = s.Presentations[index];
     p.Mapping = resolved;
-    p.Lighting = lighting != nullptr;
-    p.Encode = lighting != nullptr && lighting->Encode;
+    p.Lighting = lightingOrNull != nullptr;
+    p.Encode = lightingOrNull != nullptr && lightingOrNull->Encode;
+    p.IsSdr = isSdr;
+    p.SdrTarget = target;
     p.Phase = 0;
     p.Setup = Status::Pending;
     const auto sx = resolved.ClipTransform.At(0, 0), sy = resolved.ClipTransform.At(1, 1);
@@ -2353,14 +2387,26 @@ Status Renderer::PreparePresentationData(rhi::TextureHandle source,
     {
         status = rhi::CreateTextureView(s.Device, source, p.Texture);
     }
-    if (Accepted(status) && lighting != nullptr)
+    if (Accepted(status) == true && (lightingOrNull != nullptr || isSdr == true))
     {
-        for (usize mode = 0; mode < 2 && Accepted(status); ++mode)
+        for (usize mode = 0; mode < 2 && Accepted(status) == true; ++mode)
         {
-            const math::Vector4 parameters{lighting->Exposure,
-                                           lighting->ToneMap == true ? static_cast<float32>(lighting->Curve) : 0.0F,
-                                           mode != 0 && lighting->Encode ? 1.0F : 0.0F,
-                                           GetOutputFlags(*lighting)};
+            math::Vector4 parameters;
+            if (isSdr == true)
+            {
+                // The two snapshots match UNORM and sRGB writes, respectively.
+                parameters = {mode == 0 && *transferOrNull == PresentationTransfer::Linear ? 1.0F : 0.0F,
+                              mode != 0 && *transferOrNull == PresentationTransfer::Srgb ? 1.0F : 0.0F,
+                              0,
+                              0};
+            }
+            else
+            {
+                parameters = {lightingOrNull->Exposure,
+                              lightingOrNull->ToneMap == true ? static_cast<float32>(lightingOrNull->Curve) : 0.0F,
+                              mode != 0 && lightingOrNull->Encode == true ? 1.0F : 0.0F,
+                              GetOutputFlags(*lightingOrNull)};
+            }
             status = rhi::CreateBuffer(s.Device,
                                        {rhi::BufferRole::Uniform, sizeof(parameters)},
                                        {reinterpret_cast<const uint8*>(&parameters), sizeof(parameters)},
@@ -2369,7 +2415,7 @@ Status Renderer::PreparePresentationData(rhi::TextureHandle source,
     }
     if (Accepted(status) == false)
     {
-        for (auto& buffer : p.OutputParameters)
+        for (rhi::BufferHandle& buffer : p.OutputParameters)
         {
             static_cast<void>(rhi::Destroy(s.Device, buffer));
         }
@@ -2380,11 +2426,11 @@ Status Renderer::PreparePresentationData(rhi::TextureHandle source,
         return status;
     }
     p.Used = p.Owned = true;
-    output = Access::Make<Presentation>({s.Owner, p.Generation, index});
-    status = GetStatus(output);
+    outPresentation = Access::Make<Presentation>({s.Owner, p.Generation, index});
+    status = GetStatus(outPresentation);
     if (Accepted(status) == false)
     {
-        static_cast<void>(Release(output));
+        static_cast<void>(Release(outPresentation));
     }
     return status;
 }
@@ -2417,7 +2463,19 @@ Status Renderer::GetStatus(Presentation handle) noexcept
         }
         return status;
     }
-    if (p->Lighting)
+    if (p->IsSdr == true)
+    {
+        status = s.SdrPresentation.Prepare(s.Device, p->SdrTarget);
+        if (status != Status::Ready)
+        {
+            if (status != Status::Pending)
+            {
+                p->Setup = status;
+            }
+            return status;
+        }
+    }
+    if (p->Lighting == true || p->IsSdr == true)
     {
         for (usize mode = 0; mode < 2; ++mode)
         {
@@ -2434,10 +2492,22 @@ Status Renderer::GetStatus(Presentation handle) noexcept
         while (p->Phase < 2)
         {
             const usize mode = p->Phase;
-            const rhi::RasterBindingResource resources[]{{0, p->OutputParameters[mode], 0, 16, {}, {}},
-                                                         {1, {}, 0, 0, p->Texture, {}},
-                                                         {2, {}, 0, 0, {}, s.CompositeSampler}};
-            status = rhi::CreateBindingSet(s.Device, s.OutputLayout, resources, p->OutputBindings[mode]);
+            if (p->IsSdr == true)
+            {
+                status = s.SdrPresentation.Bind(s.Device,
+                                                p->Texture,
+                                                s.CompositeSampler,
+                                                p->OutputParameters[mode],
+                                                p->OutputBindings[mode]);
+            }
+            else
+            {
+                const rhi::RasterBindingResource resources[]{
+                    {0, p->OutputParameters[mode], 0, sizeof(math::Vector4), {}, {}},
+                    {1, {}, 0, 0, p->Texture, {}},
+                    {2, {}, 0, 0, {}, s.CompositeSampler}};
+                status = rhi::CreateBindingSet(s.Device, s.OutputLayout, resources, p->OutputBindings[mode]);
+            }
             if (Accepted(status) == false)
             {
                 return p->Setup = status;
@@ -2486,45 +2556,83 @@ Status Renderer::GetStatus(Presentation handle) noexcept
 }
 Status Renderer::DrawPresentation(Presentation handle) noexcept
 {
+    return DrawPresentation(handle, { .ColorLoad = rhi::RasterLoad::Load });
+}
+
+Status Renderer::DrawPresentation(Presentation handle, const rhi::RasterPassDescription& description) noexcept
+{
     if (mState.Get() == nullptr)
     {
         return Status::InvalidHandle;
     }
-    auto& s = *mState;
-    const auto* p = Resolve(s.Presentations, s.Owner, handle);
-    if (p == nullptr)
+    State& state = *mState;
+    const State::PresentationRecord* presentationOrNull = Resolve(state.Presentations, state.Owner, handle);
+    if (presentationOrNull == nullptr)
     {
         return Status::InvalidHandle;
     }
-    if (p->Lighting)
+    const State::PresentationRecord& presentation = *presentationOrNull;
+    const bool isSurface = rhi::IsNull(description.Color);
+    if (presentation.Lighting == true || description.ColorCount != 0 ||
+        isSurface != (presentation.SdrTarget == rhi::RasterTarget::Surface))
     {
         return Status::InvalidDescription;
     }
-    if (p->Setup != Status::Ready)
+    if (presentation.Setup != Status::Ready)
     {
-        return p->Setup == Status::Pending ? Status::NotReady : p->Setup;
+        return presentation.Setup == Status::Pending ? Status::NotReady : presentation.Setup;
     }
-    const auto extent = rhi::GetFrameInfo();
-    if (extent.Width == 0 || extent.Height == 0)
+    const rhi::FrameInfo frame = rhi::GetFrameInfo();
+    if (frame.Width == 0 || frame.Height == 0)
     {
         return Status::InvalidState;
     }
-    if (extent.Width != p->Mapping.DrawableWidth || extent.Height != p->Mapping.DrawableHeight)
+
+    uint32 width = frame.Width;
+    uint32 height = frame.Height;
+    bool hasSrgbAttachment = frame.Encoding == rhi::SurfaceEncoding::Srgb;
+    if (isSurface == false)
+    {
+        rhi::TextureDescription destination;
+        const Status status = rhi::GetTextureDescription(state.Device, description.Color, destination);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        hasSrgbAttachment = presentation.SdrTarget == rhi::RasterTarget::Rgba8Srgb;
+        const rhi::RasterFormat expectedFormat =
+            hasSrgbAttachment == true ? rhi::RasterFormat::Rgba8Srgb : rhi::RasterFormat::Rgba8Unorm;
+        if (destination.Attachment == false || destination.Format != expectedFormat || destination.SampleCount != 1)
+        {
+            return Status::InvalidDescription;
+        }
+        width = destination.Width;
+        height = destination.Height;
+    }
+    if (width != presentation.Mapping.DrawableWidth || height != presentation.Mapping.DrawableHeight)
     {
         return Status::NotReady;
     }
-    rhi::RasterPassDescription pass;
-    pass.ColorLoad = rhi::RasterLoad::Load;
-    pass.Viewport = p->Mapping.Viewport;
-    pass.Scissor = p->Mapping.Region;
+
+    rhi::RasterPassDescription pass = description;
+    pass.Viewport = presentation.Mapping.Viewport;
+    pass.Scissor = presentation.Mapping.Region;
     pass.UseViewport = pass.UseScissor = true;
-    auto status = rhi::BeginRasterPass(s.Device, pass);
+    const Status status = rhi::BeginRasterPass(state.Device, pass);
     if (status != Status::Ready)
     {
         return status;
     }
-    const rhi::RasterVertexSlice vertices[]{{p->Vertices, 0, 4 * sizeof(math::Vector4)}};
-    return rhi::DrawIndexed(s.Device, {s.Composite, p->Bindings, vertices, s.CompositeIndices, 0, 6, 4});
+    constexpr usize VERTEX_COUNT = 4;
+    constexpr usize INDEX_COUNT = 6;
+    const rhi::RasterVertexSlice vertices[]{{presentation.Vertices, 0, VERTEX_COUNT * sizeof(math::Vector4)}};
+    const rhi::RasterPipelineHandle pipeline =
+        presentation.IsSdr == true ? state.SdrPresentation.GetPipeline(presentation.SdrTarget) : state.Composite;
+    const rhi::BindingSetHandle bindings = presentation.IsSdr == true
+                                               ? presentation.OutputBindings[hasSrgbAttachment == true ? 1 : 0]
+                                               : presentation.Bindings;
+    return rhi::DrawIndexed(state.Device,
+                            {pipeline, bindings, vertices, state.CompositeIndices, 0, INDEX_COUNT, VERTEX_COUNT});
 }
 Status Renderer::DrawLightingPresentation(Presentation handle, const rhi::RasterPassDescription& description) noexcept
 {

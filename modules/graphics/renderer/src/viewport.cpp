@@ -221,9 +221,11 @@ Status RasterViewport::Poll() noexcept
             // Preparation is outside frames; each presentation retains its display texture.
             if (state.HasSurfaceDisplay[index] == false)
             {
-                const Status created = state.SceneRenderer->PreparePresentation(state.Images[index],
-                                                                                state.Mapping,
-                                                                                state.SurfaceDisplays[index]);
+                const Status created = state.SceneRenderer->PrepareSdrPresentation(state.Images[index],
+                                                                                   state.Mapping,
+                                                                                   PresentationTransfer::Srgb,
+                                                                                   rhi::RasterTarget::Surface,
+                                                                                   state.SurfaceDisplays[index]);
                 if (Accepted(created) == false)
                 {
                     return created;

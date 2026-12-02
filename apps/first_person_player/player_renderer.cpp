@@ -97,13 +97,18 @@ bool PlayerRenderer::preparePresentation() noexcept
     rr::ViewMapping mapping;
     rhi::TextureHandle output;
     rhi::TextureAspect aspect;
+    // The default graph exports sRGB codes from its enabled PBR Neutral ToneMap node.
     if (rr::ResolveViewMapping({static_cast<float32>(mWidth), static_cast<float32>(mHeight), rr::ScreenFit::Stretch},
                                {0, 0, mWidth, mHeight},
                                mWidth,
                                mHeight,
                                mapping) != Status::Ready ||
         mGraph.GetExportAllocation(mColorResource, output, aspect) != Status::Ready ||
-        WaitReady(mCompositor.PreparePresentation(output, mapping, mPresentation),
+        WaitReady(mCompositor.PrepareSdrPresentation(output,
+                                                     mapping,
+                                                     rr::PresentationTransfer::Srgb,
+                                                     rhi::RasterTarget::Surface,
+                                                     mPresentation),
                   [&] { return mCompositor.GetStatus(mPresentation); }) == false)
     {
         return false;

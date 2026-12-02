@@ -138,6 +138,8 @@ struct TextureResidency final
                                               const TextureRegion& destinationRegion,
                                               TransferTicket&) noexcept;
 /// Schedule RGBA8Unorm texel readback into owned staging; source mip must be initialized.
+/// Vulkan and Metal also admit single-sample 2D RGBA8Srgb color attachments. Readback copies
+/// their stored sRGB RGB codes and linear alpha directly, without sampling or conversion.
 /// Caller row pitch is four-byte aligned and at least Width*4; both caller and 256-byte staging
 /// rows must fit TransferBytes. CopyReadback returns RowPitch*Height top-oriented bytes with zero padding.
 /// Call on the ready device's owner thread between frames, with a null output ticket.

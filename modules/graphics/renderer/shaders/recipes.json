@@ -29,6 +29,11 @@
     "vertex": "VertexMain",
     "fragment": "FragmentMain"
   },
+  "renderer_sdr_composite": {
+    "source": "renderer_sdr_composite.lusl",
+    "vertex": "VertexMain",
+    "fragment": "FragmentMain"
+  },
   "renderer_overlay": {
     "source": "renderer_overlay.lusl",
     "vertex": "VertexMain",
