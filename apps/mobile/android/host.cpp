@@ -2,6 +2,8 @@
 
 #include "../host_record.hpp"
 
+#include "vulkan_fixture.hpp"
+
 #include <android/log.h>
 #include <android/native_window.h>
 #include <game-activity/native_app_glue/android_native_app_glue.h>
@@ -20,6 +22,14 @@ constexpr int WAIT_FOR_COMMAND = -1;
 // Only GameActivity's native thread owns the session. A replacement Activity
 // reattaches after its predecessor's destroy handshake has completed.
 mobile::Session gSession;
+uint64 gHostIdentity = 0;
+
+void ReportGraphics(const graphics::rhi::mobile::GraphicsEvent& event) noexcept
+{
+    mobile::WriteGraphicsRecord(event, event.Host == 0 ? gHostIdentity : event.Host);
+}
+
+graphics::rhi::mobile::VulkanFixture gGraphics{ReportGraphics};
 
 using ludus::mobile::ReportEvent;
 
@@ -27,6 +37,7 @@ struct Attachment
 {
     ANativeWindow* WindowOrNull = nullptr;
     uint64 Generation = 0;
+    bool HasGraphics = false;
     bool IsFocused = false;
     bool IsResumed = false;
     bool IsStarted = false;
@@ -36,15 +47,61 @@ void RetireWindow(Attachment& inoutAttachment) noexcept
 {
     if (inoutAttachment.WindowOrNull != nullptr)
     {
+        gGraphics.Detach(inoutAttachment.Generation);
         (void)gSession.RetireSurface(inoutAttachment.Generation);
         ANativeWindow_release(inoutAttachment.WindowOrNull);
         inoutAttachment.WindowOrNull = nullptr;
+        inoutAttachment.Generation = 0;
+        inoutAttachment.HasGraphics = false;
     }
 }
 
 void HandleCommand(android_app* application, int32 command) noexcept
 {
     Attachment& attachment = *static_cast<Attachment*>(application->userData);
+    const char* nameOrNull = nullptr;
+    switch (command)
+    {
+        case APP_CMD_START:
+            nameOrNull = "START";
+            break;
+        case APP_CMD_RESUME:
+            nameOrNull = "RESUME";
+            break;
+        case APP_CMD_GAINED_FOCUS:
+            nameOrNull = "GAINED_FOCUS";
+            break;
+        case APP_CMD_LOST_FOCUS:
+            nameOrNull = "LOST_FOCUS";
+            break;
+        case APP_CMD_PAUSE:
+            nameOrNull = "PAUSE";
+            break;
+        case APP_CMD_STOP:
+            nameOrNull = "STOP";
+            break;
+        case APP_CMD_INIT_WINDOW:
+            nameOrNull = "INIT_WINDOW";
+            break;
+        case APP_CMD_TERM_WINDOW:
+            nameOrNull = "TERM_WINDOW";
+            break;
+        case APP_CMD_WINDOW_RESIZED:
+            nameOrNull = "WINDOW_RESIZED";
+            break;
+        case APP_CMD_CONFIG_CHANGED:
+            nameOrNull = "CONFIG_CHANGED";
+            break;
+        case APP_CMD_DESTROY:
+            nameOrNull = "DESTROY";
+            break;
+        default:
+            break;
+    }
+    if (nameOrNull != nullptr)
+    {
+        ReportGraphics({"command", attachment.Generation, 0, nameOrNull});
+    }
     switch (command)
     {
         case APP_CMD_START:
@@ -76,6 +133,10 @@ void HandleCommand(android_app* application, int32 command) noexcept
                 attachment.Generation = gSession.AttachSurface();
             }
             return;
+        case APP_CMD_WINDOW_RESIZED:
+        case APP_CMD_CONFIG_CHANGED:
+            gGraphics.Resize(attachment.Generation);
+            return;
         case APP_CMD_TERM_WINDOW:
             RetireWindow(attachment);
             return;
@@ -88,6 +149,10 @@ void HandleCommand(android_app* application, int32 command) noexcept
     }
     else if (attachment.IsResumed == true && attachment.IsFocused == true)
     {
+        if (gSession.GetSnapshot().Application != State::Active)
+        {
+            gGraphics.Resume();
+        }
         gSession.SetState(State::Active);
     }
     else
@@ -134,19 +199,21 @@ extern "C" void android_main(android_app* application)
     Attachment attachment;
     application->userData = &attachment;
     application->onAppCmd = HandleCommand;
-    if (gSession.GetSnapshot().Application == State::Terminating)
+    if (gHostIdentity == 0 || gSession.GetSnapshot().Application == State::Terminating)
     {
-        gSession = mobile::Session{};
+        ++gHostIdentity;
     }
+    bool shouldPollRetired = gGraphics.CollectRetired();
     gSession.Start(ludus::mobile::MOBILE_BOOT_MODE);
     gSession.Drain(ReportEvent);
     while (application->destroyRequested == 0)
     {
         void* sourceOrNull = nullptr;
-        const int result = ALooper_pollOnce(gSession.CanTick() == true ? ACTIVE_WAIT_MILLISECONDS : WAIT_FOR_COMMAND,
-                                            nullptr,
-                                            nullptr,
-                                            &sourceOrNull);
+        const int result = ALooper_pollOnce(
+            (gSession.CanTick() == true || shouldPollRetired == true) ? ACTIVE_WAIT_MILLISECONDS : WAIT_FOR_COMMAND,
+            nullptr,
+            nullptr,
+            &sourceOrNull);
         if (result == ALOOPER_POLL_ERROR)
         {
             __android_log_write(ANDROID_LOG_ERROR, "LudusM1", "Looper failed. Close and reopen the app.");
@@ -164,14 +231,27 @@ extern "C" void android_main(android_app* application)
             android_app_clear_motion_events(inputOrNull);
             android_app_clear_key_events(inputOrNull);
         }
+        gSession.Drain(ReportEvent);
+        shouldPollRetired = gGraphics.CollectRetired();
         if (application->destroyRequested == 0 && gSession.CanTick() == true)
         {
             gSession.Advance(foundation::time::Now());
+            if (attachment.HasGraphics == false && attachment.WindowOrNull != nullptr)
+            {
+                attachment.HasGraphics =
+                    gGraphics.Attach(attachment.WindowOrNull, attachment.Generation, gHostIdentity);
+            }
+            gGraphics.Draw();
         }
         gSession.Drain(ReportEvent);
     }
     RetireWindow(attachment);
-    gSession.SetState(IsFinishing(application->activity) == true ? State::Terminating : State::Background);
+    const bool isFinishing = IsFinishing(application->activity);
+    if (isFinishing == true)
+    {
+        gGraphics.Finish();
+    }
+    gSession.SetState(isFinishing == true ? State::Terminating : State::Background);
     gSession.Drain(ReportEvent);
     application->userData = nullptr;
 }

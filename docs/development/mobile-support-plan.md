@@ -288,7 +288,8 @@ The control takes the normal launcher and lifecycle path and withholds
 Foundation readiness. It never starts simulation. The healthy host records
 the build revision and target, a zero-elapsed baseline and the first advancing
 fixed tick after each activation or surface replacement. The private M1
-surface tracks the OS window lifetime. Rendering begins in M2.
+surface tracks the OS window lifetime. The healthy build also runs the M2
+graphics fixture.
 
 **iPhone and iPad.** For each build, sign a copy of
 `apps/mobile/ludus_mobile.app` from the build directory and install it with
@@ -355,6 +356,54 @@ Thanks to Ke Mao, Mark Harman and Yue Jia for their independent physical-device
 observations in [Robotic Testing of Mobile Apps for Truly Black-Box Automation](https://www.infoq.com/articles/mobile-robotic-testing-automation/)
 and to Tsung-Hsiang Chang, Tom Yeh and Robert C. Miller for their use of
 observable GUI evidence in [Sikuli](https://dspace.mit.edu/entities/publication/604a3f79-451d-4186-a94e-d12690ffe40a).
+
+### Run the M2 presentation fixture
+
+Build and package the healthy mobile host as above. The first submitted image
+of each drawable generation clears to blue. Subsequent frames draw a gold
+triangle. Use a separate configure directory with
+`-DLUDUS_MOBILE_CLEAR_ONLY=ON` to observe clear frames independently. On Android,
+also build the healthy fixture with `-DLUDUS_MOBILE_FIFO_TWO_IMAGES=ON` for the
+requested two-image control. The surface's reported limits can force either
+request to a different count. Keep each resulting app or APK identified by its
+configuration and source revision.
+
+On each physical target, observe the visible fixture on cold launch, rotate or
+resize it while foregrounded, press Home and resume, and repeat after lock and
+unlock. On the Galaxy, capture a Home/resume or fold/unfold journey that actually
+replaces the native window in the same process. Record retained-window resumes
+as controls. End the session and check the retirement of every detached lease.
+
+The Apple application writes `LudusM2` records to the same bounded diagnostic
+file as the host events. Android writes them to logcat under the `LudusM2` tag.
+Keep both the M1 host and M2 graphics records in event order. The graphics
+records carry the process ID, host instance, source revision, and window and
+swapchain generations. Their four numeric fields have these meanings:
+
+| Event | First | Second | Third | Fourth |
+| --- | --- | --- | --- | --- |
+| Android `driver` | Driver version | Vulkan API version | Vendor ID | Device ID |
+| Android `retirement-capability` | Extension advertised | Feature bit | — | — |
+| Android `swapchain` | Minimum images | Maximum images, zero for unbounded | Requested images | Returned images |
+| `geometry` | Width in pixels | Height in pixels | Android pre-transform | Android desired image count |
+
+Check `retirement-enabled` for the enabled Android path, `command` for
+GameActivity delivery, `retire-begin` for the old generation and pending work,
+and `lease-released` for completion-gated destruction. `first-present` identifies
+the first clear and triangle for each generation or activation. On Android it
+records successful Vulkan submission to the presentation engine. On Apple it
+records Metal command-buffer completion. Use a screenshot or device observation
+to confirm visible output. Record the model, OS/build and app/APK identity with
+the trace.
+
+The native host test exercises early and late retirement with synthetic
+window identities and checks the advertised-extension, false-feature control.
+For physical replay, transcribe the captured GameActivity command and completion
+order into the host test, then move the previous generation’s completion past
+the first presentation of the new generation. In both runs the new generation
+must stay active and the old lease must be released exactly once. Retain the
+physical trace with the qualification evidence in
+[#1231](https://github.com/The-Ludus-Project/Ludus/issues/1231).
 
 ## M3: make the same game playable
 

@@ -14,6 +14,12 @@ constexpr uint64 MAXIMUM_COUNTER = ~uint64{0};
 
 void Session::Start(BootMode mode) noexcept
 {
+    if (mSnapshot.Application == State::Terminating)
+    {
+        const uint64 lastGeneration = mLastGeneration;
+        *this = Session{};
+        mLastGeneration = lastGeneration;
+    }
     if (mHasStarted == true)
     {
         return;
