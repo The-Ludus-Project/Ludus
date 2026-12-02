@@ -135,7 +135,7 @@ TEST_CASE("Convex hull casts match an explicit configuration obstacle",
     for (const HullCase& fixture : HULL_CASES)
     {
         ConvexCastInput input = MakeHullInput(fixture, hull);
-        const ContactInterval interval = ClipHullSweep(input.PositionMesh, input.TranslationMesh);
+        const ContactInterval interval = ClipHullSweep(input);
         INFO(fixture.Name << " hull origin=(0," << HULL_START_METERS << ',' << fixture.PositionZMesh << ") sweep=(0,-"
                           << HULL_TRAVEL_METERS << ",0) closed interval=[" << interval.Entry << ',' << interval.Exit
                           << ']');

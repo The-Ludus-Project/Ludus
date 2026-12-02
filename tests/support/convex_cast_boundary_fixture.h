@@ -247,7 +247,7 @@ inline constexpr StaticArray<HullCase, HULL_CASE_COUNT> HULL_CASES{
     HullCase{"outside edge beyond the ambiguity band", HULL_GRAZE_Z_METERS - OUTSIDE_BAND_METERS, {}},
 };
 
-inline ContactInterval ClipHullSweep(Vector3d startMesh, Vector3d translationMesh) noexcept
+inline ContactInterval ClipHullSweep(const ConvexCastInput& input) noexcept
 {
     // Thanks to Wesley Cox, Lyndon While and Mark Reynolds, "A Review of Methods to Compute Minkowski
     // Operations for Geometric Overlap Detection", IEEE TVCG 27(8), pp. 3377–3396, doi:10.1109/TVCG.2020.2976922.
@@ -288,8 +288,8 @@ inline ContactInterval ClipHullSweep(Vector3d startMesh, Vector3d translationMes
                 {
                     normalMesh = -normalMesh;
                 }
-                const float64 offset = math::Dot(normalMesh, startMesh - pointMesh);
-                const float64 rate = math::Dot(normalMesh, translationMesh);
+                const float64 offset = math::Dot(normalMesh, input.PositionMesh - pointMesh);
+                const float64 rate = math::Dot(normalMesh, input.TranslationMesh);
                 if (rate < 0.0)
                 {
                     interval.Entry = math::Max(interval.Entry, -offset / rate);

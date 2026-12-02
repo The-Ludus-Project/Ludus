@@ -71,7 +71,7 @@ bool CheckHullBoundaries(const TriangleMesh& mesh) noexcept
     for (const HullCase& fixture : HULL_CASES)
     {
         ConvexCastInput input = MakeHullInput(fixture, hull);
-        const ContactInterval interval = ClipHullSweep(input.PositionMesh, input.TranslationMesh);
+        const ContactInterval interval = ClipHullSweep(input);
         if (interval != fixture.ExpectedInterval)
         {
             return false;
