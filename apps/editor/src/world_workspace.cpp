@@ -1206,6 +1206,11 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     connect(Scene_, &LevelWorkspace::AssetsVerified, this, &WorldWorkspace::SceneVerified);
     connect(Scene_, &LevelWorkspace::PlacementValidationFinished, this, &WorldWorkspace::placementValidationFinished);
     connect(Scene_, &LevelWorkspace::ImportPreviewFinished, this, &WorldWorkspace::ShowImportPreview);
+    // After each handler above: a resume that waited for the busy scene runs once the scene is idle.
+    connect(Scene_, &LevelWorkspace::OperationFinished, this, &WorldWorkspace::resumePendingPreview);
+    connect(Scene_, &LevelWorkspace::AssetsVerified, this, &WorldWorkspace::resumePendingPreview);
+    connect(Scene_, &LevelWorkspace::PlacementValidationFinished, this, &WorldWorkspace::resumePendingPreview);
+    connect(Scene_, &LevelWorkspace::ImportPreviewFinished, this, &WorldWorkspace::resumePendingPreview);
     connect(Scene_, &LevelWorkspace::DocumentChanged, this, [this]() { Changed(); });
     connect(Scene_, &LevelWorkspace::PreviewStarting, this, [this]() {
         Render_->Stop();
@@ -6284,12 +6289,19 @@ bool WorldWorkspace::IsPlayViewportReady() noexcept
 }
 bool WorldWorkspace::IsPreviewRunningOrStarting() const noexcept
 {
-    return PreviewRunning() == true || Render_->IsStarting() == true;
+    return PreviewRunning() == true || Render_->IsStarting() == true || mIsPreviewResumePending == true;
 }
 void WorldWorkspace::ResumePreview()
 {
-    if (Document_.Loaded() == false || SceneBusy())
+    mIsPreviewResumePending = false;
+    if (Document_.Loaded() == false)
     {
+        return;
+    }
+    if (SceneBusy() == true)
+    {
+        // A game in its own window can end while the imported scene assembles or cooks; resume once it finishes.
+        mIsPreviewResumePending = true;
         return;
     }
     if (Document_.SceneLevel().isEmpty())
@@ -6301,8 +6313,16 @@ void WorldWorkspace::ResumePreview()
         Scene_->ResumePreview();
     }
 }
+void WorldWorkspace::resumePendingPreview()
+{
+    if (mIsPreviewResumePending == true && SceneBusy() == false)
+    {
+        ResumePreview();
+    }
+}
 void WorldWorkspace::StopPreview() noexcept
 {
+    mIsPreviewResumePending = false;
     closeTerrainAuthoring(false);
     Render_->GetViewport().EndFirstPerson();
     Scene_->GetViewport().EndFirstPerson();

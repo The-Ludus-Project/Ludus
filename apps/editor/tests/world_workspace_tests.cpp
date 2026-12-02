@@ -1397,6 +1397,63 @@ TEST_CASE("Renderer preview follows the viewport the World shows", "[editor][wor
     world->StopPreview();
 }
 
+TEST_CASE("A viewport resume asked while the imported scene is busy runs once the scene is idle",
+          "[editor][world][play]")
+{
+    // A game in its own window pauses the World viewport, and its end resumes it. When the imported scene was busy
+    // at that moment (here, verifying its assets for a save), the resume used to be dropped and the viewport stayed
+    // paused (issue 2735).
+    QTemporaryDir directory;
+    static_cast<void>(Fixture(directory));
+    ToolingPaths tools;
+    tools.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    QString prepareError;
+    const QString external = QDir(directory.path()).filePath(QStringLiteral("external"));
+    REQUIRE(ludus::editor::tests::CreateFixtureSource(external));
+    REQUIRE(ludus::editor::tests::PrepareImportedLevel(directory.path(),
+                                                       QStringLiteral("scenes/room.lulevel"),
+                                                       external,
+                                                       prepareError));
+    INFO(prepareError.toStdString());
+    const QString levelPath =
+        QDir(QFileInfo(directory.path()).canonicalFilePath()).filePath(QStringLiteral("scenes/room.lulevel"));
+    WorldWorkspace workspace(tools, nullptr);
+    workspace.SetProject(directory.path(), 1);
+    REQUIRE(workspace.Open(levelPath));
+    LevelWorkspace* sceneOrNull = workspace.findChild<LevelWorkspace*>();
+    REQUIRE(sceneOrNull != nullptr);
+    constexpr ludus::foundation::int32 OPERATION_TIMEOUT_MILLISECONDS = 15000;
+    REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.CanSave(); }, OPERATION_TIMEOUT_MILLISECONDS));
+    REQUIRE(workspace.Document().SceneLevel().isEmpty() == false);
+
+    // The game starts in its own window: the viewport pauses.
+    workspace.StopPreview();
+    CHECK(workspace.IsPreviewRunningOrStarting() == false);
+    // While it plays, the author saves: the scene verifies its assets.
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(sceneOrNull->Busy() == true);
+    QSignalSpy starting(&workspace, &WorldWorkspace::PreviewStarting);
+    // The game ends during the verification. The resume waits, and a Play started now would resume it afterwards.
+    workspace.ResumePreview();
+    CHECK(starting.isEmpty() == true);
+    CHECK(workspace.IsPreviewRunningOrStarting() == true);
+    REQUIRE(QTest::qWaitFor([&starting]() { return starting.isEmpty() == false; }, OPERATION_TIMEOUT_MILLISECONDS));
+    CHECK(sceneOrNull->Busy() == false);
+
+    // Stopping withdraws a waiting resume.
+    REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.CanSave(); }, OPERATION_TIMEOUT_MILLISECONDS));
+    workspace.StopPreview();
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(sceneOrNull->Busy() == true);
+    workspace.ResumePreview();
+    workspace.StopPreview();
+    CHECK(workspace.IsPreviewRunningOrStarting() == false);
+    const qsizetype resumes = starting.size();
+    REQUIRE(QTest::qWaitFor([sceneOrNull]() { return sceneOrNull->Busy() == false; }, OPERATION_TIMEOUT_MILLISECONDS));
+    QCoreApplication::processEvents();
+    CHECK(starting.size() == resumes);
+    workspace.StopPreview();
+}
 TEST_CASE("World Apply clicked while the draft preview assembles applies after that preview",
           "[editor][world][unified]")
 {

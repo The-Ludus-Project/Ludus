@@ -219,6 +219,13 @@ public:
     void BeginGpuCapture() noexcept;
     void EndGpuCapture() noexcept;
     [[nodiscard]] bool HasActiveGpuCapture() const noexcept;
+    /// @brief Mark that a game plays in this preview's viewport, from Play's start until it ends.
+    ///
+    /// No frame of the edit view is seen meanwhile, so the project graph that draws it prepares no new scene: a large
+    /// World's ray scene takes seconds of GUI-thread time, which would stall the Play the author is waiting for. Work
+    /// already submitted still completes, and the view prepares its current inputs once the game ends.
+    void SetHostingPlay(bool isHosting) noexcept;
+    [[nodiscard]] bool IsHostingPlay() const noexcept;
     [[nodiscard]] bool HasOpenViewportSubmission() const noexcept;
     /// Lowest admitted mouse rotation multiplier, relative to the default angular speed.
     static constexpr foundation::float32 MINIMUM_LOOK_SENSITIVITY = 0.1F;
@@ -592,6 +599,7 @@ private:
     bool mIsValidationFrameNeeded = false;
     bool mIsRasterSubmissionOpen = false;
     foundation::usize mActiveGpuCaptures = 0;
+    bool mIsHostingPlay = false;
     bool mHasViewport = false;
     bool mHasPreparedView = false;
     bool mIsAwaitingProducer = false;

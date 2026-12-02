@@ -40,6 +40,9 @@ crash_diagnostics::OperationPhase GetResultPhase(ResultCode code) noexcept
                                          : crash_diagnostics::OperationPhase::Failed;
 }
 
+// How much of an adapter's pre-request failure reason the editor reports (editor_tool.py bounds it to 256).
+constexpr qsizetype MAX_ADAPTER_REASON_CHARACTERS = 256;
+
 // Combined UTF-8 text of one engine_pin report (editor_tool.ENGINE_PIN_MAX_BYTES).
 constexpr usize MAX_ENGINE_PIN_TEXT_BYTES = usize{8} * 1024u;
 
@@ -74,6 +77,9 @@ std::optional<uint64> DecodeHex16(const QString& text)
 ToolProcess::ToolProcess(QObject* parent) : QObject(parent)
 {
     Process_.setProcessChannelMode(QProcess::SeparateChannels);
+    // Parented and named so a test can deliver the timeout while the ready line waits unread in the pipe.
+    ReadyTimer_.setParent(this);
+    ReadyTimer_.setObjectName(QStringLiteral("toolProcessReadyTimer"));
     ReadyTimer_.setSingleShot(true);
     ReadyTimer_.setInterval(ReadyTimeoutMs);
 
@@ -196,6 +202,9 @@ void ToolProcess::SendRequest()
     }
     const QByteArray line = QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n';
     Process_.write(line);
+    // QProcess writes from the event loop; hand the request to the pipe now, so an editor that stalls next does not
+    // also delay the request the adapter waits for. A full pipe leaves the rest to the event loop.
+    static_cast<void>(Process_.waitForBytesWritten(0));
 }
 
 void ToolProcess::SendControl(const QByteArray& jsonLine)
@@ -335,6 +344,14 @@ bool ToolProcess::DispatchFrame(const QByteArray& line)
         event.Job = Job_;
         Q_EMIT Event(event);
         return true;
+    }
+
+    // An adapter that fails before it reads the request cannot echo a job: report its reason, not a mismatch.
+    if (type == QStringLiteral("result") && object.contains(QStringLiteral("job")) == false)
+    {
+        FailProtocol(QStringLiteral("adapter ended before it read the request: %1")
+                         .arg(object.value(QStringLiteral("message")).toString().left(MAX_ADAPTER_REASON_CHARACTERS)));
+        return false;
     }
 
     // Every other event echoes the job; a mismatch is a protocol error.
@@ -571,7 +588,14 @@ void ToolProcess::FailProtocol(const QString& message)
 
 void ToolProcess::OnReadyTimeout()
 {
-    if (ReadyReceived_)
+    if (ReadyReceived_ == true)
+    {
+        return;
+    }
+    // A stalled editor event loop can run this timer before the stdout notification of a ready line that arrived in
+    // time. Read what the adapter already wrote before deciding it is late.
+    static_cast<void>(Process_.waitForReadyRead(0));
+    if (ReadyReceived_ == true || Active_ == false)
     {
         return;
     }

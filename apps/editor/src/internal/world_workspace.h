@@ -199,10 +199,15 @@ public:
     [[nodiscard]] PlayViewportSource* GetPlaySourceOrNull() const noexcept;
     /// Whether the World viewport shows the playing game's first frame and later ones, so the game takes input.
     [[nodiscard]] bool IsShowingPlayFrames() const noexcept;
+    /// @brief Show the editor view in the World viewport again, as after a game played elsewhere.
+    ///
+    /// While the imported scene is busy (an assembly, a verification or a placement cook), the resume waits and runs
+    /// once the scene finishes; StopPreview(), opening another World or closing this one withdraws it.
     void ResumePreview();
     [[nodiscard]] bool PreviewRunning() const noexcept;
-    /// Whether the World viewport runs, or validates a load that will start it, as a resume after Play does.
-    /// StopPreview ends either; pausing for Play uses this to decide whether to resume afterwards.
+    /// Whether the World viewport runs, validates a load that will start it, or waits to resume for a busy scene, as
+    /// a resume after Play does. StopPreview ends each; pausing for Play uses this to decide whether to resume
+    /// afterwards.
     [[nodiscard]] bool IsPreviewRunningOrStarting() const noexcept;
     /// Whether the viewport Play in the viewport would host the game on runs with its GPU device admitted. A
     /// viewport reports running before its device exists, and Play asks that device to share the game's frames.
@@ -323,6 +328,8 @@ private:
     /// SceneBusy(), or a background placement cook occupies the scene operation thread: operations
     /// that start a scene operation themselves (open, import, draft preview, recovery) wait.
     [[nodiscard]] bool isSceneWorkerActive() const noexcept;
+    /// Run a ResumePreview that waited for the busy scene, once the scene is idle.
+    void resumePendingPreview();
     void RefreshScene();
     /// Adopt or report a background placement cook; run a full assembly it deferred.
     void placementValidationFinished(PlacementValidationResult result);
@@ -589,6 +596,8 @@ private:
     QByteArray ValidatedWorld_;
     /// RefreshScene needs a full assembly that waits for the background placement cook to drain.
     bool mIsSceneRefreshDeferred = false;
+    /// ResumePreview was asked while the scene was busy; the scene's next finished operation resumes the viewport.
+    bool mIsPreviewResumePending = false;
     /// Encoded World and document generation of the latest placement LevelWorkspace published.
     QByteArray mPlacementWorld;
     foundation::uint64 mPlacementDocumentGeneration = 0;

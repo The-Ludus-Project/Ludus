@@ -872,9 +872,11 @@ endpoint reports Unavailable.
 - **Game side.** When the variable is present, `WindowManager::Initialize` only
   validates the address. It does not start AppKit, so no Dock icon or menu
   appears. `CreateWindow` connects, checks that the endpoint has the same
-  effective uid or Windows user SID, sends Hello and waits up to 5 seconds for Welcome. An invalid
-  address, a refusal or a timeout fails creation; it never falls back to a native
-  window. `CreateInfo` dimensions are ignored, because the host decides the
+  effective uid or Windows user SID, sends Hello and waits up to 60 seconds for
+  Welcome. The editor admits windows on its GUI thread, which can stall while it
+  opens a large World; an endpoint that stops or exits closes the connection,
+  which ends the wait at once. An invalid address, a refusal or a timeout fails
+  creation; it never falls back to a native window. `CreateInfo` dimensions are ignored, because the host decides the
   extent. `NativeWindowInfo` reports `WindowSystem::Hosted` with backing-pixel
   `Width`/`Height` and `Scale`. RHI renders into the window's
   [hosted surface](#hosted-surface-channel), reached through

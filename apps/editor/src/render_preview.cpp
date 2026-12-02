@@ -1383,6 +1383,19 @@ bool RenderPreview::HasActiveGpuCapture() const noexcept
 {
     return mActiveGpuCaptures != 0;
 }
+void RenderPreview::SetHostingPlay(bool isHosting) noexcept
+{
+    if (mIsHostingPlay != isHosting)
+    {
+        mIsHostingPlay = isHosting;
+        mFramePump.Wake();
+        Q_EMIT RenderAdmissionChanged();
+    }
+}
+bool RenderPreview::IsHostingPlay() const noexcept
+{
+    return mIsHostingPlay;
+}
 bool RenderPreview::HasOpenViewportSubmission() const noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
