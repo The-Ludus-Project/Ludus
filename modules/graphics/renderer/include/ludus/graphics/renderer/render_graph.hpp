@@ -43,6 +43,15 @@ inline constexpr foundation::usize RENDER_GRAPH_RAY_CPU_BYTES =
 /// resources, including raster geometry, textures and graph targets sharing the device.
 inline constexpr foundation::usize RENDER_GRAPH_RAY_GPU_BYTES =
     foundation::usize{2} * 1024 * 1024 * 1024 * (sizeof(foundation::usize) > sizeof(foundation::uint32) ? 3 : 1);
+/// RHI StorageLimits::ResourceBytes a device needs to draw a World with the engine Raster graph: the scene's meshes
+/// and material textures, shadow atlases and graph targets. Sized so the imported Sponza reference World fits; its
+/// upload exceeds the RHI default of 512 MiB. A device that also runs graph ray scenes adds RENDER_GRAPH_RAY_GPU_BYTES.
+/// It is an admission ceiling, allocated on demand; native device limits still apply.
+inline constexpr foundation::uint64 RASTER_WORLD_RESOURCE_BYTES = foundation::uint64{1} * 1024 * 1024 * 1024;
+/// RHI StorageLimits::HostBytes a device needs to draw a World with the engine Raster graph: registry and backend
+/// metadata, plans and the copies a scene upload keeps while it prepares. Sized so the imported Sponza reference
+/// World fits; it exceeds the RHI default of 64 MiB. An admission ceiling, allocated on demand.
+inline constexpr foundation::usize RASTER_WORLD_HOST_BYTES = foundation::usize{512} * 1024 * 1024;
 
 /// Numeric offline plan; all records are copied at initialization. Borrowed views
 /// must be valid for the call only. This is not a runtime graph/source parser.
