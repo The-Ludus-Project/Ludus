@@ -1,7 +1,7 @@
 #pragma once
 
 #include "playable_snapshot.h"
-#include "walking_controller.h"
+#include <ludus/gameplay/traversal/walking_controller.h>
 #include <ludus/graphics/renderer/render_graph.hpp>
 
 namespace ludus::first_person
@@ -18,6 +18,8 @@ struct PlayerScene final
     [[nodiscard]] bool Build(const PlayableSnapshot& snapshot) noexcept;
 };
 
-[[nodiscard]] WalkingController::StartStatus
-StartWalking(const PlayableSnapshot& snapshot, const PlayerSpawn& spawn, WalkingController& outController) noexcept;
+[[nodiscard]] gameplay::traversal::WalkingController::StartStatus
+StartWalking(const PlayableSnapshot& snapshot,
+             const PlayerSpawn& spawn,
+             gameplay::traversal::WalkingController& outController) noexcept;
 } // namespace ludus::first_person

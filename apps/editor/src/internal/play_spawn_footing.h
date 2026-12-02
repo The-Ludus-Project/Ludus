@@ -4,7 +4,7 @@
 
 #include <ludus/foundation/math/vector.hpp>
 
-#include <walking_controller.h>
+#include <ludus/gameplay/traversal/walking_controller.h>
 
 #include <QString>
 
@@ -36,7 +36,8 @@ struct SpawnFooting final
 {
     SpawnFootingProblem Problem = SpawnFootingProblem::None;
     /// The walking controller's status for the spawn; Ready when Problem is None or NoFloor.
-    first_person::WalkingController::StartStatus Collision = first_person::WalkingController::StartStatus::Ready;
+    gameplay::traversal::WalkingController::StartStatus Collision =
+        gameplay::traversal::WalkingController::StartStatus::Ready;
     /// Whether ClearEyeWorld holds a nearby eye position at which the player stands on a floor.
     bool HasClearEye = false;
     /// The eye position in world metres of the nearest clear standing place found; valid when HasClearEye is true.

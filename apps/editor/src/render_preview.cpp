@@ -20,6 +20,7 @@
 
 #include <ludus/content/scene_format/luscn.h>
 
+#include <ludus/gameplay/traversal/walking_controller.h>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/overlays.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
@@ -1613,7 +1614,7 @@ bool RenderPreview::BeginFirstPerson(const gameplay::camera::CameraSample& spawn
         outError = QStringLiteral("Set a valid Transform on the First Person Player and try again.");
         return false;
     }
-    using StartStatus = first_person::WalkingController::StartStatus;
+    using StartStatus = gameplay::traversal::WalkingController::StartStatus;
     switch (StartWorldWalk(Scene_, spawn.Pose.Position, mFirstPersonCollision))
     {
         case StartStatus::NoGeometry:
@@ -1641,6 +1642,9 @@ bool RenderPreview::BeginFirstPerson(const gameplay::camera::CameraSample& spawn
         case StartStatus::SpawnObstructed:
             outError = QStringLiteral("Move the First Person Player's eye above the floor and clear of walls "
                                       "before exploring.");
+            return false;
+        case StartStatus::InvalidDimensions:
+            outError = QStringLiteral("Set valid standing and crouched player dimensions before exploring.");
             return false;
         case StartStatus::Ready:
             break;

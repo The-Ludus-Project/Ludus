@@ -8,7 +8,7 @@
 #include "internal/world_document.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_terrain.h"
-#include <walking_controller.h>
+#include <ludus/gameplay/traversal/walking_controller.h>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -739,7 +739,7 @@ void ViewportObjectInteraction::appendPlayerOutline(ViewportObjectOverlay& inout
             eyeWorld = {position[0].toDouble(), position[1].toDouble(), position[2].toDouble()};
         }
     }
-    appendBoxOutline(first_person::WalkingController::ComputeBodyBounds(eyeWorld), mWorldToClip, inoutOverlay);
+    appendBoxOutline(gameplay::traversal::WalkingController::ComputeBodyBounds(eyeWorld), mWorldToClip, inoutOverlay);
 }
 
 bool ViewportObjectInteraction::refreshMeshBounds()
