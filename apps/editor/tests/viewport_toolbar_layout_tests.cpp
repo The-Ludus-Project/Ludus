@@ -280,6 +280,16 @@ TEST_CASE("The World viewport switches between geometric RGB and single-waveleng
     REQUIRE(document.GetGraph(root, updated) == true);
     CHECK(updated.value(QStringLiteral("light_transport")).toObject().value(QStringLiteral("wave")) ==
           QStringLiteral("DiffractedLighting"));
+    CHECK(choices.accessibleName() == QStringLiteral("Render mode"));
+    // Authoring the modes in the Renderer workspace updates the menu live.
+    REQUIRE(workspace.SelectNode(root, QStringLiteral("StudioLighting"), {}) == true);
+    REQUIRE(workspace.SetLightTransport({}) == true);
+    CHECK(choices.accessibleName() == QStringLiteral("Render graph configuration"));
+    CHECK(choices.findText(QStringLiteral("Wave")) < 0);
+    REQUIRE(workspace.SetLightTransport(
+                { .Rgb = QStringLiteral("DiffractedLighting"), .Wave = QStringLiteral("StudioLighting") }) == true);
+    CHECK(choices.accessibleName() == QStringLiteral("Render mode"));
+    CHECK(choices.itemData(choices.findText(QStringLiteral("Wave"))).toString() == QStringLiteral("StudioLighting"));
 }
 
 TEST_CASE("A fitted combo box grows and shrinks with its current choice", "[editor][viewport][toolbar][layout]")

@@ -1,6 +1,7 @@
 #include "internal/renderer_workspace.h"
 
 #include "internal/render_graph_configuration_template.h"
+#include "internal/render_graph_light_transport.h"
 #include "internal/render_graph_template_registry.h"
 
 #include <ludus/foundation/base/core.h>
@@ -591,6 +592,11 @@ bool RendererWorkspace::RemoveSelectedConfiguration()
     }
     const QString file = mSelectedFile;
     const QString configuration = mSelectedConfiguration;
+    QJsonObject graph;
+    static_cast<void>(mDocument.GetGraph(file, graph));
+    const RenderGraphLightTransport transport = ReadRenderGraphLightTransport(graph);
+    // Deleting a mapped configuration clears the render modes in the same edit (RemoveConfiguration).
+    const bool isRenderMode = transport.Rgb == configuration || transport.Wave == configuration;
     QString error;
     const RenderGraphDocumentStatus status = mDocument.RemoveConfiguration(file, configuration, error);
     if (status != RenderGraphDocumentStatus::Ok)
@@ -602,7 +608,11 @@ bool RendererWorkspace::RemoveSelectedConfiguration()
     mSelectedNodes.clear();
     documentEdited(status);
     mStatus->setText(
-        QStringLiteral("Deleted %1#%2. Undo restores it; Save publishes the deletion.").arg(file, configuration));
+        isRenderMode == true
+            ? QStringLiteral("Deleted %1#%2 and cleared the render modes that used it. Undo restores "
+                             "both; Save publishes the deletion.")
+                  .arg(file, configuration)
+            : QStringLiteral("Deleted %1#%2. Undo restores it; Save publishes the deletion.").arg(file, configuration));
     return true;
 }
 
