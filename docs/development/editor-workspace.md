@@ -4530,6 +4530,14 @@ For this adapter's **Play saved World**, configure Project settings to build
 directory, or absolute). Save Project settings. The action saves the World, then
 uses the existing supervised Build/Run workflow.
 
+A built-in-schema World can also use a configured game target on macOS. Set
+**Run Arguments** to `--level` followed by the saved World path, and choose
+**Separate window** if the game does its own offscreen rendering or presentation.
+**Play saved World** saves the World and launches that target when the path
+matches the open document. The game owns the adapter that consumes the saved data.
+The [cooked glTF qualification](game-packaging-publishing.md#qualify-delivery-of-an-imported-gltf-scene)
+exercises this path with a game that renders through Metal.
+
 **Play in the viewport (macOS, Linux and Windows).** The game opens in the World viewport, which
 becomes its window; the World stays as edited until the game's first frame
 arrives. Click the viewport to give the game the keyboard. Keys go to the game by

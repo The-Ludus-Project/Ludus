@@ -130,6 +130,7 @@ out/host-tools/bin/clang-tidy -p out/build/macos-clang-debug --warnings-as-error
     # Installed-SDK checks need only this install, so a failing helper check does not skip them.
     Check('sdk-install', 'Install the macOS development SDK', needs=('build',),
           run=r"""out/host-tools/venv/bin/cmake --install out/build/macos-clang-development
+out/host-tools/venv/bin/python scripts/python/engine.py bundle-sdk-dependencies macos-clang-development --prefix "$PWD/out/install/macos-clang-development"
 """),
     Check('memory-capture-sdk', 'Validate installed memory captures and checkpoint reports', needs=('sdk-install',),
           run=r"""out/host-tools/venv/bin/cmake -S tests/sdk_consumer/memory_activity -B out/sdk-memory-capture -G Ninja \
@@ -235,6 +236,8 @@ out/host-tools/venv/bin/cmake --preset macos-clang-release -DLUDUS_SLANG_COMPILE
 PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH" PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_macos_release test_ludus_release test_ludus_itch_release -v
 out/host-tools/venv/bin/python tests/sdk_consumer/verify_macos_release.py --sdk "$PWD/out/install/macos-clang-release" --tools "$PWD" --cli "$PWD/out/project-tooling-venv/bin/ludus"
 LUDUS_SETUP_TEST_SDK="$PWD/out/install/macos-clang-development" LUDUS_RELEASE_TEST_SDK="$PWD/out/install/macos-clang-release" out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.macos-release-journey]'
+out/host-tools/venv/bin/python -O tests/sdk_consumer/cooked_gltf/verify.py standalone --sdk "$PWD/out/install/macos-clang-release" --tools "$PWD"
+LUDUS_SETUP_TEST_SDK="$PWD/out/install/macos-clang-development" LUDUS_RELEASE_TEST_SDK="$PWD/out/install/macos-clang-release" out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.macos-gltf-delivery]'
 """),
     Check('lighting-room', 'Qualify Lighting Room in hosted Play and relocated Release', needs=('sdk-install',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=10,
           run=r"""export PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH"

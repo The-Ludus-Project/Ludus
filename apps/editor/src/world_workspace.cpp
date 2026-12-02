@@ -713,8 +713,9 @@ void ShowCompactNumber(QLineEdit& inoutField, const QJsonValue& value, const QSt
 /// Whether field still shows value as the inspector put it there, so Apply keeps the stored number exactly.
 bool IsShownUnchanged(const QLineEdit& field, const QJsonValue& value)
 {
-    return field.text() == Display(value) ||
-           (IsCompactNumberField(field) == true && field.text() == DisplayCompact(value));
+    // A user can deliberately type the rounded display text as a new exact value.
+    return field.text() == Display(value) || (IsCompactNumberField(field) == true && field.isModified() == false &&
+                                              field.text() == DisplayCompact(value));
 }
 /// Editor preference holding the Play mode; project data never records it.
 [[nodiscard]] LUDUS_INLINE QString GetPlayModeKey()
@@ -888,14 +889,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     PlayButton_ = compact(new QPushButton(QStringLiteral("Play saved World"), this));
     PlayButton_->setObjectName(QStringLiteral("worldPlay"));
     files->addWidget(PlayButton_);
-    connect(PlayButton_, &QPushButton::clicked, this, [this]() {
-        // The launcher decides whether the viewport stays alive as the game's window.
-        if (Save() && Dirty() == false && SceneBusy() == false)
-        {
-            hidePlayUnavailable();
-            Q_EMIT PlayRequested(GetPlayMode());
-        }
-    });
+    connect(PlayButton_, &QPushButton::clicked, this, [this]() { requestPlayAfterSave(GetPlayMode()); });
     mPlayModeBox = new QComboBox(this);
     mPlayModeBox->setObjectName(QStringLiteral("worldPlayMode"));
     mPlayModeBox->setAccessibleName(QStringLiteral("Play mode"));
@@ -925,11 +919,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mPlayElsewhereButton->hide();
     playNotice->addWidget(mPlayElsewhereButton);
     connect(mPlayElsewhereButton, &QPushButton::clicked, this, [this]() {
-        if (Save() && Dirty() == false && SceneBusy() == false)
-        {
-            hidePlayUnavailable();
-            Q_EMIT PlayRequested(PlayMode::SeparateWindow);
-        }
+        requestPlayAfterSave(PlayMode::SeparateWindow);
     });
     mImportReportToggleOrNull = new QToolButton(this);
     mImportReportToggleOrNull->setObjectName(QStringLiteral("worldImportReportToggle"));
@@ -1535,6 +1525,7 @@ void WorldWorkspace::SetProject(const QString& root, foundation::uint64 epoch)
     Importing_ = false;
     SavePending_ = false;
     SaveValidated_ = false;
+    mPlaySaveGeneration = 0;
     mConversionSource.clear();
     mShouldDiscardOnConversion = false;
     clearOpenFailure();
@@ -2158,7 +2149,7 @@ void WorldWorkspace::placementValidationFinished(PlacementValidationResult resul
         Scene_->GetPlacementValidation() == PlacementValidation::Ready)
     {
         SavePending_ = false;
-        (void)Save();
+        completePlayAfterSave(Save());
     }
 }
 void WorldWorkspace::SceneCompleted(bool accepted)
@@ -2217,7 +2208,7 @@ void WorldWorkspace::SceneCompleted(bool accepted)
         if (SavePending_)
         {
             SavePending_ = false;
-            (void)Save();
+            completePlayAfterSave(Save());
         }
         return;
     }
@@ -2288,7 +2279,7 @@ void WorldWorkspace::SceneCompleted(bool accepted)
     if (SavePending_)
     {
         SavePending_ = false;
-        (void)Save();
+        completePlayAfterSave(Save());
     }
 }
 void WorldWorkspace::SceneVerified(bool accepted)
@@ -2301,13 +2292,34 @@ void WorldWorkspace::SceneVerified(bool accepted)
     SavePending_ = false;
     if (accepted == false)
     {
+        completePlayAfterSave(false);
         Changed(Scene_->StatusText());
         return;
     }
-    if (saving)
+    if (saving == true)
     {
         SaveValidated_ = true;
-        (void)Save();
+        completePlayAfterSave(Save());
+    }
+}
+void WorldWorkspace::requestPlayAfterSave(PlayMode mode)
+{
+    mPlaySaveGeneration = DocumentGeneration_;
+    mPlaySaveMode = mode;
+    completePlayAfterSave(Save());
+}
+void WorldWorkspace::completePlayAfterSave(bool isSaved)
+{
+    if (mPlaySaveGeneration == 0 || (isSaved == true && SavePending_ == true))
+    {
+        return;
+    }
+    const bool shouldLaunch = mPlaySaveGeneration == DocumentGeneration_ && isSaved == true && Dirty() == false;
+    mPlaySaveGeneration = 0;
+    if (shouldLaunch == true)
+    {
+        hidePlayUnavailable();
+        Q_EMIT PlayRequested(mPlaySaveMode);
     }
 }
 void WorldWorkspace::Render()
