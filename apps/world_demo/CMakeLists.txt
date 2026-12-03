@@ -136,7 +136,7 @@ if(LUDUS_BUILD_WORLD_DEMO)
         set_tests_properties(ludus_world_frame_renderer_pixels PROPERTIES LABELS "world-demo;renderer;gpu" TIMEOUT 60)
     endif()
     add_executable(ludus_world_demo application.cpp main.cpp)
-    target_link_libraries(ludus_world_demo PRIVATE ludus_world_demo_model ludus_world_demo_pacing ludus_world_frame_renderer Ludus::FoundationFilesystem Ludus::Input Ludus::Platform Ludus::GraphicsRhi Ludus::FoundationLogging Ludus::FoundationProfiling)
+    target_link_libraries(ludus_world_demo PRIVATE ludus_world_demo_model ludus_world_demo_pacing ludus_world_frame_renderer Ludus::FoundationFilesystem Ludus::FoundationMemory Ludus::Input Ludus::Platform Ludus::GraphicsRhi Ludus::FoundationLogging Ludus::FoundationProfiling)
     if(WIN32)
         ludus_attach_d3d12_agility(ludus_world_demo "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
             "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
@@ -162,6 +162,9 @@ if(LUDUS_BUILD_WORLD_DEMO)
         endif()
     endif()
     if(EMSCRIPTEN)
+        # main's frame stays live beneath Application::Start, whose call chain uses most of the 256 KiB stack.
+        # A headless Session on that frame overflowed it; catch large locals during compilation.
+        set_source_files_properties(main.cpp PROPERTIES COMPILE_OPTIONS -Wframe-larger-than=16384)
         target_link_options(ludus_world_demo PRIVATE -fno-exceptions -g0 -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=33554432 -sMAXIMUM_MEMORY=268435456 -sSTACK_SIZE=262144 -sASSERTIONS=1
             # Report an overflow at the offending call instead of a later allocator abort.
             -sSTACK_OVERFLOW_CHECK=2)

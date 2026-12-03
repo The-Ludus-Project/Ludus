@@ -774,6 +774,10 @@ linked WebGL program independently reject incompatible used resources/inputs.
 Browser generation verifies emitted WGSL and GLSL ES uniform member offsets and
 sizes, rather than accepting equal total sizes alone. The first browser parser
 accepts flat float/vector uniform members and rejects unsupported shapes.
+Generation also rejects a constant bitcast to a NaN or infinite `f32`: WGSL
+constant expressions hold only finite values, so Dawn refuses the module when
+the browser creates it while desktop targets accept the same source. Derive such
+bits from a runtime value, as FoundationMath's `DecodeSrgb` does.
 It compiles WGSL stages separately because pinned Slang 2026.1.2's combined
 reflection omits per-stage resource-usage flags. The tool matches emitted named
 float inputs to stage reflection and explicitly normalizes their locations;

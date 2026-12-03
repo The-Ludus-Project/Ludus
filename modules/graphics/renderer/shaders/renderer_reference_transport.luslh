@@ -177,9 +177,11 @@ float32 GetVertexAlpha(uint32 triangle, float32 u, float32 v)
 {
     return InterpolateTriangleColor(triangle, u, v).w;
 }
-float32 QuietNan()
+// Setting every exponent bit and the quiet bit makes a NaN from any value. WGSL constant expressions
+// cannot hold NaN and Dawn rejects such a module, so callers pass a runtime value to derive the bits from.
+float32 MakeQuietNan(float32 source)
 {
-    return asfloat(QUIET_NAN_BITS);
+    return asfloat(asuint(source) | QUIET_NAN_BITS);
 }
 bool IsValidContribution(float32x3 value)
 {
@@ -275,7 +277,7 @@ float32x4 SampleImage(uint32 instance, uint32 image, float32x2 uv)
     float32x4 uvTransform = SurfaceValue(instance, 3);
     uv = float32x2(uv.x * uvTransform.x + uvTransform.z, uv.y * uvTransform.y + uvTransform.w);
     if (IsFiniteVector(uv) == false)
-        return float32x4(QuietNan());
+        return float32x4(MakeQuietNan(uv.x));
     uv.x = (layout.Flags & REPEAT_U_FLAG) != 0 ? uv.x - floor(uv.x) : clamp(uv.x, 0, 1);
     uv.y = (layout.Flags & REPEAT_V_FLAG) != 0 ? uv.y - floor(uv.y) : clamp(uv.y, 0, 1);
     float32 x = uv.x * float32(layout.Width);
@@ -646,7 +648,7 @@ float32x3 OffsetOrigin(float32x3 positionWorld, uint32 triangle, float32x3 direc
                         GetGeometricNormalWorld(triangle),
                         directionWorld,
                         out resultWorld) == false)
-        return float32x3(QuietNan(), 0, 0);
+        return float32x3(MakeQuietNan(positionWorld.x), 0, 0);
     return resultWorld;
 }
 

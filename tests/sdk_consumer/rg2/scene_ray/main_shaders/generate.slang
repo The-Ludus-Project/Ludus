@@ -113,11 +113,14 @@ bool ValidateSceneWeightedSampling(RayLaunch launch, RayQueryContext queries)
         return false;
 
     const uint INVALID_COUNT = 4;
+    // WGSL constant expressions cannot hold infinity or NaN and Dawn rejects such a module; mask a runtime word into
+    // the bits so they stay exact without being constant.
+    const uint runtimeZero = queries.SurfaceQueries & 0u;
     const float3 invalidWeights[INVALID_COUNT] = {
         float3(0),
         float3(1, -1, 0),
-        float3(1, asfloat(0x7f800000u), 0),
-        float3(1, asfloat(0x7fc00000u), 0),
+        float3(1, asfloat(0x7f800000u | runtimeZero), 0),
+        float3(1, asfloat(0x7fc00000u | runtimeZero), 0),
     };
     for (uint index = 0; index < INVALID_COUNT; ++index)
     {

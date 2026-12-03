@@ -381,8 +381,11 @@ float DecodeNormalizedSrgb(float value)
 float DecodeSrgb(float value)
 {
     static const uint INVALID_COLOR_BITS = 0x7fc00000;
+    // Setting every exponent bit and the quiet bit makes a NaN from any input. WGSL constant expressions
+    // cannot hold NaN, so Dawn rejects a constant bitcast to NaN when it creates the shader module; derive
+    // the bits from the runtime value. Its sign and other payload bits do not affect the not-finite contract.
     if (isfinite(value) == false || value < 0 || value > 1)
-        return asfloat(INVALID_COLOR_BITS);
+        return asfloat(asuint(value) | INVALID_COLOR_BITS);
     return DecodeNormalizedSrgb(value);
 }
 // Exact 32x32->64-bit product from 16-bit limbs, because WGSL has no 64-bit

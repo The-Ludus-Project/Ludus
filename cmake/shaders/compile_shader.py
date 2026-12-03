@@ -209,6 +209,60 @@ def relative_line_directives(code, roots):
     return code
 
 
+# WGSL constant expressions hold only finite values, so Dawn rejects a constant bitcast to NaN or
+# infinity when it creates the shader module ("value nan cannot be represented as 'f32'"). Desktop
+# targets accept the same source, so check the emitted text before a browser first loads it.
+WGSL_FLOAT_BITCAST = 'bitcast<f32>('
+WGSL_INTEGER_LITERAL = re.compile(r'-?(?:0[xX][0-9a-fA-F]+|\d+)[ui]?')
+WGSL_INTEGER_CONVERSION = re.compile(r'[ui]32\((.*)\)')
+FLOAT32_EXPONENT_BITS = 0x7f800000
+FLOAT32_BITS_MASK = 0xffffffff
+
+
+def is_wrapped(text):
+    """Whether one pair of parentheses encloses all of text."""
+    if text.startswith('(') is False or text.endswith(')') is False:
+        return False
+    depth = 0
+    for index, character in enumerate(text):
+        depth += 1 if character == '(' else -1 if character == ')' else 0
+        if depth == 0 and index != len(text) - 1:
+            return False
+    return depth == 0
+
+
+def wgsl_literal_bits(argument):
+    """Return the bits of a bitcast argument that is one integer literal, else None."""
+    text = re.sub(r'\s+', '', argument)
+    while True:
+        conversion = WGSL_INTEGER_CONVERSION.fullmatch(text)
+        if is_wrapped(text) is True:
+            text = text[1:-1]
+        elif conversion is not None and is_wrapped(text[len('u32'):]) is True:
+            text = conversion[1]
+        else:
+            break
+    if WGSL_INTEGER_LITERAL.fullmatch(text) is None:
+        return None
+    return int(text.rstrip('ui'), 0) & FLOAT32_BITS_MASK
+
+
+def verify_wgsl_finite_constants(code):
+    """Reject a scalar bitcast of one integer literal whose bits are a non-finite binary32 value."""
+    start = code.find(WGSL_FLOAT_BITCAST)
+    while start != -1:
+        depth, end = 1, start + len(WGSL_FLOAT_BITCAST)
+        while end < len(code) and depth != 0:
+            depth += 1 if code[end] == '(' else -1 if code[end] == ')' else 0
+            end += 1
+        bits = wgsl_literal_bits(code[start + len(WGSL_FLOAT_BITCAST):end - 1])
+        if bits is not None and bits & FLOAT32_EXPONENT_BITS == FLOAT32_EXPONENT_BITS:
+            raise RuntimeError(f'WGSL emitted a constant non-finite float bitcast ({code[start:end]}), which '
+                               'WebGPU rejects at shader creation. Derive NaN or infinity bits from a runtime value.')
+        start = code.find(WGSL_FLOAT_BITCAST, end)
+    return code
+
+
 METAL_NOINLINE = '__attribute__((noinline)) '
 METAL_LINE_DIRECTIVE = re.compile(r'^[ \t]*#line\s+(\d+)(?:\s+"([^"]+)")?\s*$')
 METAL_FUNCTION_DEFINITION = re.compile(r'^(?!struct\b|return\b|typedef\b|\[\[)[A-Za-z_][\w:<>, ]*?[\s*&]([A-Za-z_]\w*)\s*\(')
@@ -582,7 +636,7 @@ def main():
                '-entry', args.fragment, '-o', str(wgsl), '-reflection-json', str(output / 'wgsl.reflection.json'), '-depfile', str(depfile), *extra]
     commands.append(command); run(command); dependencies.append(depfile.read_text().split(':', 1)[1].strip())
     sizes = {stage: uniform_size(output / f'{stage}.reflection.json') for stage in ('vertex', 'fragment', 'wgsl')}
-    code = wgsl.read_text()
+    code = verify_wgsl_finite_constants(wgsl.read_text())
     bindings = re.findall(r'@binding\((\d+)\)\s+@group\((\d+)\)\s+var<(\w+)>', code)
     if any(binding != ('0', '0', 'uniform') for binding in bindings) or len(bindings) > 1:
         raise RuntimeError('Emitted WGSL resources do not fit the fullscreen binding contract')

@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import struct
 
-from compile_shader import relative_line_directives, restore_metal_noinline
+from compile_shader import relative_line_directives, restore_metal_noinline, verify_wgsl_finite_constants
 
 # Thanks to the Slang team, "Using the Reflection API", User Guide,
 # https://docs.shader-slang.org/en/latest/external/slang/docs/user-guide/09-reflection.html
@@ -654,8 +654,10 @@ def wgsl_contract(code, reflected, stage):
     Slang 2026.1.2 emits WGSL input locations differently from its JSON for some
     semantic combinations. Match every named float input in the selected entry's
     flat input struct, then use that target's reflected locations explicitly.
-    Inter-stage outputs and builtins are never rewritten.
+    Inter-stage outputs and builtins are never rewritten. Constant non-finite
+    float bitcasts, which WebGPU rejects at shader creation, fail the build.
     """
+    verify_wgsl_finite_constants(code)
     if stage == 'vertex' and reflected['inputs']:
         match = re.search(r'@vertex\s+fn\s+\w+\s*\(\s*\w+\s*:\s*(\w+)\s*\)', code)
         if match is None:

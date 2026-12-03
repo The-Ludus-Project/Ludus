@@ -29,6 +29,12 @@ static const uint32 ABSENT_NODE = LUDUS_ABSENT_POINT_NODE;
 static const float32 LOWEST_FINITE = -3.402823466e38;
 // The IEEE quiet NaN whose X component marks a query without a valid neighbourhood.
 static const uint32 QUIET_NAN_BITS = 0x7fc00000;
+// The failure marker with exactly QUIET_NAN_BITS. WGSL constant expressions cannot hold NaN and Dawn rejects such a
+// module, so the bits depend on a runtime word whose contribution is masked away.
+float32 MakeFailureMarker(in uint32 runtimeWord)
+{
+    return asfloat(QUIET_NAN_BITS | (runtimeWord & 0));
+}
 
 // {query count, anchor count, point-tree root, X groups}, read at constant addresses so it stays uniform.
 uint32x4 ReadParameters();
@@ -123,7 +129,7 @@ void ComputeMain(in uint32x3 groupId : GroupId, in uint32 lane : GroupIndex)
     {
         if (lane == 0)
         {
-            WriteResult(queryIndex, float32x4(asfloat(QUIET_NAN_BITS), 0, 0, 0));
+            WriteResult(queryIndex, float32x4(MakeFailureMarker(queryIndex), 0, 0, 0));
         }
         return;
     }
@@ -322,7 +328,7 @@ void ComputeMain(in uint32x3 groupId : GroupId, in uint32 lane : GroupIndex)
     {
         if (isValidQuery == 0)
         {
-            WriteResult(queryIndex, float32x4(asfloat(QUIET_NAN_BITS), 0, 0, 0));
+            WriteResult(queryIndex, float32x4(MakeFailureMarker(queryIndex), 0, 0, 0));
             return;
         }
         float32x3 prediction = 0;

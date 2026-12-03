@@ -817,3 +817,48 @@ class RasterStorageProfileTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+class WgslFiniteConstantTests(unittest.TestCase):
+    """Dawn rejects a constant bitcast to a non-finite f32; the build rejects it before a browser does."""
+
+    # The FoundationMath DecodeSrgb line that made the browser editor's SDR composite fail.
+    CONSTANT_NAN = '        return (bitcast<f32>((u32(2143289344))));\n'
+
+    def test_constant_non_finite_bitcasts_are_rejected(self):
+        from compile_shader import verify_wgsl_finite_constants
+        for code in (self.CONSTANT_NAN, 'let x = bitcast<f32>(0x7f800000u);', 'let x = bitcast<f32>(4286578688u);',
+                     'let x = bitcast<f32>(i32(-4194304));'):
+            with self.assertRaisesRegex(RuntimeError, 'constant non-finite float bitcast'):
+                verify_wgsl_finite_constants(code)
+        with self.assertRaisesRegex(RuntimeError, 'constant non-finite float bitcast'):
+            wgsl_contract(self.CONSTANT_NAN, {'inputs': [], 'entries': []}, 'fragment')
+
+    def test_finite_and_runtime_bitcasts_are_kept(self):
+        from compile_shader import verify_wgsl_finite_constants
+        for code in ('let x = bitcast<f32>((u32(254)));', 'let x = bitcast<f32>(0x7f7fffffu);',
+                     'return (bitcast<f32>((((bitcast<u32>((value_1))) | (u32(2143289344))))));',
+                     'let x = bitcast<f32>(bits_0);',
+                     'Results_0[i_0] = vec4<f32>((bitcast<f32>(((u32(2143289344) | (((i_0 & (u32(0))))))))), 0.0f);'):
+            self.assertEqual(verify_wgsl_finite_constants(code), code)
+
+    def test_pinned_slang_emits_foundation_srgb_decode_for_webgpu(self):
+        compiler = ROOT / 'out/shader-tools/slang/bin/slangc'
+        if compiler.is_file() is False:
+            self.skipTest('the pinned slangc is not installed in this checkout')
+        from compile_shader import run, verify_wgsl_finite_constants
+        import tempfile
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            source = root / 'decode.slang'
+            source.write_text('#include "math.slang"\ncbuffer Parameters { float4 encoded; };\n'
+                              '[shader("fragment")]\nfloat4 Main() : SV_Target\n'
+                              '{\n    return float4(DecodeSrgb(encoded.x), 0, 0, 1);\n}\n')
+            artifact = root / 'decode.wgsl'
+            run([str(compiler), str(source), '-I', str(ROOT / 'modules/foundation/math/shaders'), '-target', 'wgsl',
+                 '-profile', 'sm_6_0', '-entry', 'Main', '-stage', 'fragment', '-o', str(artifact)])
+            code = artifact.read_text()
+        self.assertIn('bitcast<f32>', code)
+        verify_wgsl_finite_constants(code)
+
+
+if __name__=='__main__':unittest.main()

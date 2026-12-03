@@ -7,6 +7,7 @@
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
+#include <ludus/foundation/memory/owned_object.hpp>
 #include <ludus/foundation/profiling/memory_gauges.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
 #include <ludus/foundation/profiling/trace_system.hpp>
@@ -94,6 +95,13 @@ bool ReadLevelSource(const LevelSourcePaths& paths,
     }
     outSize = byteCount;
     return true;
+}
+
+// Validates in its own frame: the decoded Level must not stay on main's stack under Application::Start.
+LUDUS_NOINLINE bool IsLevelValid(std::string_view text) noexcept
+{
+    ludus::world_demo::Level checked;
+    return ludus::world_demo::ReadLevel(text, checked).Error == ludus::world_demo::LevelError::None;
 }
 
 #if LUDUS_TARGET_OS != LUDUS_OS_WEB
@@ -385,8 +393,7 @@ int main(int argc, char** argv)
                                 path);
                 return 1;
             }
-            Level checked;
-            if (ReadLevel({levelBytes.GetData(), levelSize}, checked).Error != LevelError::None)
+            if (IsLevelValid({levelBytes.GetData(), levelSize}) == false)
             {
                 LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
                                 "Invalid level data in '{}'. Validate the authored World and rebuild its pack.",
@@ -438,7 +445,16 @@ int main(int argc, char** argv)
     }
     if (headless)
     {
-        Session session;
+        // Heap storage: the session holds whole worlds and its tombstone store. On main's frame it left the
+        // browser build's 256 KiB stack too little for Application::Start, which never uses this session.
+        ludus::foundation::UniquePtr<Session, ludus::foundation::DomainDeleter<Session>> sessionOwner;
+        if (ludus::foundation::TryCreateOwned(ludus::foundation::GetSystemAllocationDomain(), sessionOwner) !=
+            ludus::foundation::OwnershipStatus::Ok)
+        {
+            LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE, "Cannot allocate the headless World session.");
+            return 1;
+        }
+        Session& session = *sessionOwner;
         if (session.RequestLoad(source).Error != LevelError::None)
         {
             return 1;
