@@ -2,7 +2,9 @@
 #include "internal/play_viewport_source.h"
 #include "internal/preview_lighting.h"
 #include "internal/preview_viewport.h"
+#include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
+#include "internal/renderer_workspace.h"
 #include "internal/static_lighting_job.h"
 #include "internal/world_document.h"
 #include "internal/world_probe_volume.h"
@@ -16,10 +18,15 @@
 #include <ludus/graphics/rhi/native_interop.h>
 #include <ludus/platform/hosted_window.h>
 
+#include <QCheckBox>
+#include <QComboBox>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLabel>
 #include <QLineEdit>
 #include <QProcess>
 #include <QPushButton>
@@ -598,7 +605,7 @@ struct AuthoredGrid final
     float64 SpacingMetres;
 };
 
-QString WriteProbeAuthoringWorld(const Fixture& fixture, bool hasDivider)
+QString WriteProbeAuthoringWorld(const Fixture& fixture, bool hasDivider, bool hasReceiver = true)
 {
     QJsonObject world = fixture.Original;
     QJsonArray entities = world.value(QStringLiteral("entities")).toArray();
@@ -618,6 +625,10 @@ QString WriteProbeAuthoringWorld(const Fixture& fixture, bool hasDivider)
             volume.insert(GetGiProbeLayoutKey(), GetGiProbeLayoutWord(GiProbeLayout::Volume));
             volume.insert(QStringLiteral("enabled"), false);
             components.insert(GetGiProbeVolumeComponentId(), volume);
+        }
+        else if (id == QStringLiteral("moving-receiver") && hasReceiver == false)
+        {
+            components.remove(GetGiProbeReceiverComponentId());
         }
         else if (id == QStringLiteral("switchable"))
         {
@@ -721,6 +732,140 @@ GridQuality MeasureGridQuality(const RenderScene& scene, const WorldProbeAtlas& 
     return quality;
 }
 
+TEST_CASE("World probe inspector follows the current bake in Default Final output", "[editor][probe-gi][native]")
+{
+    if (PreviewViewport::GetPresentation() != ViewportPresentation::SharedDevice)
+    {
+        SKIP("The World viewport test requires native shared-device presentation.");
+    }
+    const bool hasReceiver = GENERATE(false, true);
+    rhi::Shutdown();
+    constexpr int32 WORKSPACE_WIDTH = 1000;
+    constexpr int32 WORKSPACE_HEIGHT = 700;
+    CAPTURE(hasReceiver);
+    Fixture fixture;
+    const QString root = QFileInfo(fixture.Directory.path()).canonicalFilePath();
+    const QString path = WriteProbeAuthoringWorld(fixture, true, hasReceiver);
+    const ToolingPaths tooling{QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)};
+    RendererWorkspace renderer(tooling);
+    WorldWorkspace world(tooling, nullptr);
+    world.UseProjectGraph(renderer);
+    QObject::connect(&world, &WorldWorkspace::RenderPreviewChanged, &renderer, [&]() {
+        renderer.SetPreviewSource(&world.GetRenderPreview());
+    });
+    renderer.SetPreviewSource(&world.GetRenderPreview());
+    renderer.SetProject(root, 1);
+    renderer.EnableWorldRendering();
+    world.SetProject(root, 1);
+    world.resize(WORKSPACE_WIDTH, WORKSPACE_HEIGHT);
+    world.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&world) == true);
+    REQUIRE(world.Open(path) == true);
+    world.ResumePreview();
+    REQUIRE(world.SelectEntity(QStringLiteral("probe-volume")) == true);
+    const auto readLabel = [&world](const QString& name) {
+        const QLabel* labelOrNull = world.findChild<QLabel*>(name);
+        REQUIRE(labelOrNull != nullptr);
+        return labelOrNull->text();
+    };
+    const auto readBakeStatus = [&readLabel]() { return readLabel(QStringLiteral("worldProbeBakeStatus")); };
+    const auto readUsage = [&readLabel]() { return readLabel(QStringLiteral("worldProbeViewportUsage")); };
+    const PreviewViewport* viewportOrNull = world.findChild<PreviewViewport*>(QStringLiteral("worldViewport"));
+    REQUIRE(viewportOrNull != nullptr);
+    world.GetRenderPreview().SetStatisticsVisible(false);
+    QQuickWindow* windowOrNull = nullptr;
+    const auto waitFor = [&renderer, &windowOrNull](const auto& isReady) {
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < PREPARATION_MS)
+        {
+            QTest::qWait(1);
+            renderer.ServicePreview();
+            if (windowOrNull != nullptr)
+            {
+                static_cast<void>(windowOrNull->grabWindow());
+            }
+        }
+        return isReady();
+    };
+    const bool hasViewportWindow = waitFor([&windowOrNull]() {
+        for (QWindow* window : QGuiApplication::allWindows())
+        {
+            if (window->objectName() == QStringLiteral("LudusGpuViewport") && window->isExposed() == true)
+            {
+                windowOrNull = static_cast<QQuickWindow*>(window);
+                return true;
+            }
+        }
+        return false;
+    });
+    INFO(world.GetRenderPreview().Status().toStdString());
+    INFO(viewportOrNull->isVisible());
+    REQUIRE(hasViewportWindow == true);
+    const bool hasInitialFrame =
+        waitFor([viewportOrNull]() { return viewportOrNull->GetPresentedGraphFrameSerial() != 0; });
+    INFO(world.GetRenderPreview().Status().toStdString());
+    INFO(renderer.GetStatusText().toStdString());
+    INFO(renderer.GetRenderProblem().toStdString());
+    REQUIRE(hasInitialFrame == true);
+    REQUIRE(renderer.IsUsingDefaultRenderer() == true);
+    const QComboBox* outputOrNull = viewportOrNull->findChild<QComboBox*>(QStringLiteral("worldGraphTargets"));
+    REQUIRE(outputOrNull != nullptr);
+    CHECK(outputOrNull->currentText() == QStringLiteral("Final output"));
+    CHECK(viewportOrNull->GetStatisticsText().isEmpty() == true);
+    CHECK(readBakeStatus() == QStringLiteral("Disabled."));
+
+    QCheckBox* enabledOrNull = world.findChild<QCheckBox*>(QStringLiteral("worldField:giProbeVolume/enabled"));
+    REQUIRE(enabledOrNull != nullptr);
+    enabledOrNull->setChecked(true);
+    REQUIRE(world.Apply() == true);
+    CHECK(readBakeStatus().startsWith(QStringLiteral("Queued")) == true);
+    const QString expectedUsage = hasReceiver == true ? QStringLiteral("Probe GI in use on 1 receiver draw.")
+                                                      : QStringLiteral("0 receiver draws. Add GI Probe Receiver");
+    const auto hasCurrentBake = [&]() {
+        const WorldLightingFrame shown = viewportOrNull->GetPresentedWorldLightingFrame();
+        const QSharedPointer<const WorldSurfaceBake> bake = world.GetRenderPreview().GetSurfaceBake();
+        return readBakeStatus() == QStringLiteral("Ready for the current World.") &&
+               readUsage().startsWith(expectedUsage) == true && bake.isNull() == false &&
+               shown.BakeKey == bake->LightingKey;
+    };
+    REQUIRE(waitFor(hasCurrentBake) == true);
+    const WorldLightingFrame original = viewportOrNull->GetPresentedWorldLightingFrame();
+    CHECK(original.ProbeReceiverDraws == (hasReceiver == true ? 1 : 0));
+    const WorldBakeTiming timing = world.GetRenderPreview().GetSurfaceBakeState().GetFinishedTiming();
+    CHECK(timing.StartedTicks != 0);
+    CHECK(timing.FinishedTicks >= timing.StartedTicks);
+    REQUIRE(world.Save() == true);
+    QFile saved(path);
+    REQUIRE(saved.open(QIODevice::ReadOnly) == true);
+    WorldDocument persisted;
+    REQUIRE(persisted.LoadSchema(fixture.Schema, fixture.Error) == true);
+    REQUIRE(persisted.Load(saved.readAll(), fixture.Error) == true);
+    const QJsonObject volume =
+        persisted.Entity(QStringLiteral("probe-volume")).value(QStringLiteral("components")).toObject();
+    WorldGiProbeVolume persistedVolume;
+    REQUIRE(ReadWorldGiProbeVolume(volume, persistedVolume, fixture.Error) == true);
+    CHECK(persistedVolume.IsEnabled == true);
+    const uint64 shownSerial = viewportOrNull->GetPresentedGraphFrameSerial();
+
+    const AuthoredGrid resized{{-1, .5, -.5}, {2, 1, 1}, 1};
+    EnterGrid(world, resized);
+    CHECK(readBakeStatus().startsWith(QStringLiteral("Queued")) == true);
+    CHECK(readUsage().isEmpty() == true);
+    CHECK(viewportOrNull->GetPresentedGraphFrameSerial() == shownSerial);
+    CHECK(viewportOrNull->GetPresentedWorldLightingFrame().BakeKey == original.BakeKey);
+    REQUIRE(waitFor(hasCurrentBake) == true);
+    CHECK(viewportOrNull->GetPresentedWorldLightingFrame().BakeKey != original.BakeKey);
+
+    world.Undo();
+    REQUIRE(waitFor(hasCurrentBake) == true);
+    CHECK(viewportOrNull->GetPresentedWorldLightingFrame().BakeKey == original.BakeKey);
+    world.Undo();
+    CHECK(readBakeStatus() == QStringLiteral("Disabled."));
+    CHECK(readUsage().isEmpty() == true);
+    world.StopPreview();
+}
+
 TEST_CASE("World probe authoring baseline covers an open bay and a narrow doorway", "[.probe-authoring]")
 {
     const bool hasDivider = GENERATE(false, true);
@@ -737,10 +882,11 @@ TEST_CASE("World probe authoring baseline covers an open bay and a narrow doorwa
     timer.start();
     EnterGrid(workspace, authored);
     REQUIRE(workspace.Document().GetHistory().GetCursor() == initialCursor + 1);
-    QPushButton* bakeOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldBakeGi"));
-    REQUIRE(bakeOrNull != nullptr);
-    REQUIRE(bakeOrNull->isEnabled() == true);
-    bakeOrNull->click();
+    QCheckBox* enableOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldField:giProbeVolume/enabled"));
+    REQUIRE(enableOrNull != nullptr);
+    REQUIRE(enableOrNull->isEnabled() == true);
+    enableOrNull->setChecked(true);
+    REQUIRE(workspace.Apply() == true);
     const usize edits = workspace.Document().GetHistory().GetCursor() - initialCursor;
     REQUIRE(edits == 2);
     const float64 setupMilliseconds = static_cast<float64>(timer.nsecsElapsed()) / NANOSECONDS_PER_MILLISECOND;

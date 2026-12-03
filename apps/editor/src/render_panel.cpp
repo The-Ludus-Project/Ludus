@@ -464,6 +464,7 @@ void RenderPanel::SetWorld(const QString& root, const WorldDocument* world)
         Cameras_->addItem(QStringLiteral("Editor camera (does not edit the world)"), QString());
     }
     Root_ = root;
+    mPresentedWorldDraft = {};
     mIsTerrainDraft = false;
     mHasPendingTerrainLoad = false;
     World_ = world;
@@ -535,10 +536,16 @@ bool RenderPanel::Refresh(bool launch)
         bool isAccepted = finished->Success();
         if (isCurrent == true && isAccepted == true)
         {
+            const QJsonObject publishedDraft = PreviewWorld_.Draft();
             isAccepted = publish(finished->Scene(), finished->Launch());
-            if (isAccepted == true && finished->Generation() == Generation_)
+            if (isAccepted == true)
             {
-                mPublishedWorldGeneration = Generation_;
+                // Device startup can stop the viewport after the CPU extraction was accepted.
+                mPresentedWorldDraft = publishedDraft;
+                if (finished->Generation() == Generation_)
+                {
+                    mPublishedWorldGeneration = Generation_;
+                }
             }
         }
         else if (isCurrent == true)
@@ -639,6 +646,11 @@ bool RenderPanel::publish(const RenderScene& scene, bool shouldLaunch)
     }
     return true;
 }
+bool RenderPanel::IsPresentingWorld() const
+{
+    return World_ != nullptr && Job_ == nullptr && Stale_.isEmpty() == true && mPresentedWorldDraft == World_->Draft();
+}
+
 QString RenderPanel::GetLoadError() const
 {
     return Stale_;
@@ -680,6 +692,7 @@ void RenderPanel::PreviewDraft(const WorldDocument& draft, bool shouldStart)
     {
         PreviewWorld_ = draft;
         Preview_.SetProbeGrid(grid);
+        mPresentedWorldDraft = draft.Draft();
         return;
     }
     mIsTerrainDraft = false;

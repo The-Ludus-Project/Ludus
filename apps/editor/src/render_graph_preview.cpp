@@ -933,37 +933,55 @@ struct RenderGraphPreview::State final
     /// Camera the submitted frame was prepared with; HasRenderedView is false when its revision was not retained.
     renderer::ViewDescription RenderedView{};
     bool HasRenderedView = false;
-    /// Views of accepted Update revisions, oldest first. A revision becomes drawable only after its
-    /// Update, so a submission finds the camera of the scene it draws among these.
+    WorldLightingFrame RenderedLighting;
+    WorldLightingFrame PublishedLighting;
+    [[nodiscard]] WorldLightingFrame DescribeOutputLighting() const
+    {
+        WorldLightingFrame lighting = RenderedLighting;
+        lighting.HasProbeLightingOutput = OutputName.isEmpty() == true && HasRenderedView == true &&
+                                          RenderedView.LightingView == renderer::DeferredLightingView::Final;
+        return lighting;
+    }
+    /// Camera and bake inputs of accepted Update revisions, oldest first. A submission looks up the
+    /// drawable revision, which may trail the latest Update.
     struct SubmittedView final
     {
         uint64 Revision = 0;
         renderer::ViewDescription View{};
+        QByteArray BakeKey{};
+        WorldSurfaceBakeMode BakeMode{};
     };
     /// Covers the camera revisions a pending preparation can trail during navigation.
     static constexpr usize MAX_SUBMITTED_VIEWS = 16;
     FixedArray<SubmittedView, MAX_SUBMITTED_VIEWS> SubmittedViews;
-    void RecordSubmittedView(uint64 revision, const renderer::ViewDescription& view) noexcept
+    void RecordSubmittedView(const RenderGraphExtraction& extraction)
     {
+        const uint64 revision = extraction.Revision;
+        SubmittedView submitted{ .Revision = revision, .View = extraction.View };
+        if (extraction.SurfaceBake.isNull() == false && extraction.SurfaceBake->ProbeAtlas.Pixels.isEmpty() == false)
+        {
+            submitted.BakeKey = extraction.SurfaceBake->LightingKey;
+            submitted.BakeMode = extraction.SurfaceBake->Mode;
+        }
         if (SubmittedViews.IsEmpty() == false && SubmittedViews.GetLast().Revision == revision)
         {
-            SubmittedViews.GetLast().View = view;
+            SubmittedViews.GetLast() = Move(submitted);
             return;
         }
         if (SubmittedViews.IsFull() == true)
         {
             SubmittedViews.RemoveAt(0);
         }
-        static_cast<void>(SubmittedViews.TryAdd({revision, view}));
+        static_cast<void>(SubmittedViews.TryAdd(Move(submitted)));
     }
     /// Find the view of a drawable revision; older revisions can no longer become drawable and are dropped.
-    [[nodiscard]] bool FindSubmittedView(uint64 revision, renderer::ViewDescription& outView) noexcept
+    [[nodiscard]] bool FindSubmittedView(uint64 revision, SubmittedView& outView) noexcept
     {
         for (usize index = 0; index < SubmittedViews.GetSize(); ++index)
         {
             if (SubmittedViews[index].Revision == revision)
             {
-                outView = SubmittedViews[index].View;
+                outView = SubmittedViews[index];
                 for (usize dropped = 0; dropped < index; ++dropped)
                 {
                     SubmittedViews.RemoveAt(0);
@@ -1783,6 +1801,11 @@ GraphDisplayFrames& RenderGraphPreview::GetDisplayFrames() noexcept
 {
     return mState->Display;
 }
+const WorldLightingFrame& RenderGraphPreview::GetPublishedLighting() const noexcept
+{
+    return mState->PublishedLighting;
+}
+
 void RenderGraphPreview::Tick(float64 preparationMilliseconds, RenderGraphPreviewWork work)
 {
     State& state = *mState;
@@ -1948,7 +1971,6 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
             state.ReadingOutputRevision = state.OutputRevision;
             if (copied == rhi::RasterStatus::Ready)
             {
-                state.Display.PublishCopy();
                 publishFrame(true);
             }
             else if (copied == rhi::RasterStatus::Pending)
@@ -2050,6 +2072,11 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
 {
     State& state = *mState;
     state.HasGpuFrame = isGpuFrame;
+    state.PublishedLighting = state.DescribeOutputLighting();
+    if (isGpuFrame == true)
+    {
+        state.Display.PublishCopy(state.PublishedLighting);
+    }
     state.Trace.Publish();
     mPresentedGeneration = state.RenderedGeneration;
     mPresentedRevision = state.RenderedRevision;
@@ -2082,7 +2109,6 @@ void RenderGraphPreview::finishDisplayCopy()
     state.IsCopyingDisplay = false;
     if (status == rhi::RasterStatus::Ready && state.ReadingOutputRevision == state.OutputRevision)
     {
-        state.Display.PublishCopy();
         publishFrame(true);
     }
     else
@@ -2234,7 +2260,7 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         state.HasPendingPreparation = state.HasPendingPreparation == true || updated == rhi::RasterStatus::Pending;
         if (IsAccepted(updated) == true)
         {
-            state.RecordSubmittedView(state.Extraction.Revision, state.Extraction.View);
+            state.RecordSubmittedView(state.Extraction);
             state.MaterialStatusRevision = state.Extraction.Revision;
             state.MaterialStatus =
                 graphReport.SceneDiagnostics.ErrorBindings == 0
@@ -2417,8 +2443,14 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
     // Progressive samples of one drawable scene keep its view even after newer revisions evict it.
     if (state.HasRenderedView == false || state.RenderedRevision != drawableRevision)
     {
-        state.HasRenderedView = state.FindSubmittedView(drawableRevision, state.RenderedView);
+        State::SubmittedView submitted;
+        state.HasRenderedView = state.FindSubmittedView(drawableRevision, submitted);
+        state.RenderedView = submitted.View;
+        state.RenderedLighting.BakeKey = Move(submitted.BakeKey);
+        state.RenderedLighting.BakeMode = submitted.BakeMode;
     }
+    state.RenderedLighting.ProbeReceiverDraws =
+        state.RenderedLighting.BakeKey.isEmpty() == false ? inoutGraph.GetReport().Resources.ProbeReceiverDraws : 0;
     state.RenderedRevision = drawableRevision;
     state.Trace.SetStage("Await producer completion (observed)");
     state.IsAwaitingProducer = true;

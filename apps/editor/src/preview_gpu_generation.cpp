@@ -810,9 +810,14 @@ bool PreviewGpuGeneration::shouldBakeLighting() const noexcept
 #endif
 }
 
-QByteArray PreviewGpuGeneration::GetPublishedBakeKey() const
+const WorldSurfaceBake* PreviewGpuGeneration::GetPublishedBakeOrNull() const noexcept
 {
-    return mPublishedBake.Source.isNull() == false ? mPublishedBake.Source->LightingKey : QByteArray{};
+    return mPublishedBake.Source.data();
+}
+
+usize PreviewGpuGeneration::GetPublishedProbeReceiverDraws() const noexcept
+{
+    return mPublishedBake.ProbeReceiverDraws;
 }
 
 QString PreviewGpuGeneration::DescribeBake() const
@@ -940,6 +945,10 @@ rhi::RasterStatus PreviewGpuGeneration::prepareBake() noexcept
         {
             if (Lighting.Surfaces[i].ShouldExcludeFromBake == true)
             {
+                if (rhi::IsNull(mBakeCandidate.ProbeVolume.Texture) == false)
+                {
+                    ++mBakeCandidate.ProbeReceiverDraws;
+                }
                 continue;
             }
             const WorldSurfaceChart& chart = mSurfaceBake->Charts.at(static_cast<qsizetype>(i));

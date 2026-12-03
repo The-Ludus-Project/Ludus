@@ -5030,7 +5030,11 @@ TEST_CASE("The World inspector offers an explicit always-on bake for a static li
     RenderScene probes = baked;
     probes.ProbeGrid.Counts = {2, 2, 2};
     reader.SetScene(probes);
+    CHECK(reader.GetProbeStatus(probes) == WorldProbeBakeStatus::Queued);
     reader.Poll(probes);
+    REQUIRE(QTest::qWaitFor([&reader, &probes]() {
+                return reader.GetProbeStatus(probes) == WorldProbeBakeStatus::Baking;
+            }) == true);
     probes.ProbeGrid.OriginWorld.X = 1;
     reader.SetProbeGrid(probes.ProbeGrid);
     reader.Poll(probes);
@@ -5080,6 +5084,27 @@ TEST_CASE("The World inspector offers an explicit always-on bake for a static li
     REQUIRE(truncated.GetReady().isNull() == false);
     CHECK(truncated.GetReady()->ProbeAtlas.Pixels == restored->ProbeAtlas.Pixels);
 
+    // An invalid extraction cannot be authored through Properties. Exercise worker failure and retry at its boundary.
+    RenderScene invalidGrid = probes;
+    invalidGrid.ProbeGrid.Spacing = 0;
+    reopened.SetScene(invalidGrid);
+    CHECK(reopened.GetProbeStatus(invalidGrid) == WorldProbeBakeStatus::Queued);
+    const auto waitForFailure = [&reopened, &invalidGrid]() {
+        return QTest::qWaitFor([&reopened, &invalidGrid]() {
+            reopened.Poll(invalidGrid);
+            return reopened.GetProbeStatus(invalidGrid) == WorldProbeBakeStatus::Failed;
+        });
+    };
+    REQUIRE(waitForFailure() == true);
+    CHECK(reopened.GetFailure().contains(QStringLiteral("static lighting solver")) == true);
+    REQUIRE(reopened.RetryProbeBake(invalidGrid) == true);
+    CHECK(reopened.GetFailure().isEmpty() == true);
+    CHECK(reopened.GetProbeStatus(invalidGrid) == WorldProbeBakeStatus::Queued);
+    CHECK(reopened.RetryProbeBake(invalidGrid) == false);
+    REQUIRE(waitForFailure() == true);
+    reopened.SetScene(probes);
+    CHECK(reopened.GetProbeStatus(probes) == WorldProbeBakeStatus::Ready);
+
     REQUIRE(findStatic() != nullptr);
     findStatic()->setChecked(false);
     REQUIRE(workspace.Apply() == true);
@@ -5119,14 +5144,28 @@ TEST_CASE("The World inspector bakes one authored GI volume for marked receivers
     workspace.SetProject(root, 1);
     REQUIRE(workspace.Open(path) == true);
     REQUIRE(workspace.SelectEntity(volume) == true);
+    const auto getBakeStatus = [&workspace]() {
+        const QLabel* statusOrNull = workspace.findChild<QLabel*>(QStringLiteral("worldProbeBakeStatus"));
+        REQUIRE(statusOrNull != nullptr);
+        return statusOrNull->text();
+    };
+    CHECK(getBakeStatus() == QStringLiteral("Disabled."));
     RenderScene before;
     REQUIRE(RenderScene::Load(root, workspace.Document(), before, error) == true);
     CHECK(before.ProbeGrid.Counts[0] == 0);
     CHECK(before.GiProbeReceiverIds == QVector<ludus::foundation::uint64>{ComputeEntitySourceId(receiver)});
-    QPushButton* bakeOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldBakeGi"));
-    REQUIRE(bakeOrNull != nullptr);
-    REQUIRE(bakeOrNull->isEnabled() == true);
-    bakeOrNull->click();
+    QCheckBox* enableOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldField:giProbeVolume/enabled"));
+    REQUIRE(enableOrNull != nullptr);
+    REQUIRE(enableOrNull->isEnabled() == true);
+    enableOrNull->setChecked(true);
+    CHECK(getBakeStatus().contains(QStringLiteral("Apply Changes to enable")) == true);
+    REQUIRE(workspace.Apply() == true);
+    const bool isWaitingForLight = QTest::qWaitFor(
+        [&getBakeStatus]() { return getBakeStatus().contains(QStringLiteral("Waiting for an always-on light.")); });
+    INFO(getBakeStatus().toStdString());
+    INFO(workspace.GetRenderPreview().Status().toStdString());
+    REQUIRE(isWaitingForLight == true);
+    CHECK(getBakeStatus().contains(QStringLiteral("Bake always-on lighting")) == true);
 
     RenderScene after;
     REQUIRE(RenderScene::Load(root, workspace.Document(), after, error) == true);
@@ -5135,6 +5174,7 @@ TEST_CASE("The World inspector bakes one authored GI volume for marked receivers
     CHECK(after.GiProbeReceiverIds == before.GiProbeReceiverIds);
     CHECK(preview_lighting::MakeKey(after) != preview_lighting::MakeKey(before));
     workspace.Undo();
+    CHECK(getBakeStatus() == QStringLiteral("Disabled."));
     RenderScene undone;
     REQUIRE(RenderScene::Load(root, workspace.Document(), undone, error) == true);
     CHECK(undone.ProbeGrid.Counts[0] == 0);
@@ -8542,9 +8582,11 @@ TEST_CASE("An imported World publishes probe moves without assembling its scene"
     CHECK(ReadWorldGiProbeOrigin(workspace.Document().Entity(volume).value(QStringLiteral("components")).toObject())[0]
               .toDouble() == 1);
 
-    QPushButton* bakeOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldBakeGi"));
-    REQUIRE(bakeOrNull != nullptr);
-    bakeOrNull->click();
+    QCheckBox* enableOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldField:giProbeVolume/enabled"));
+    REQUIRE(enableOrNull != nullptr);
+    REQUIRE(enableOrNull->isEnabled() == true);
+    enableOrNull->setChecked(true);
+    REQUIRE(workspace.Apply() == true);
     REQUIRE(scene.CanStartOperation() == true);
     REQUIRE(scene.PreviewScene().ProbeGrid.Counts[0] != 0);
     CHECK(scene.PreviewScene().ProbeGrid.OriginWorld.X == 1);

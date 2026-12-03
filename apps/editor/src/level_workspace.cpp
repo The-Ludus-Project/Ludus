@@ -1339,6 +1339,12 @@ bool LevelWorkspace::PublishProbeVolume(const QJsonObject& level, const WorldDoc
     Preview_.SetProbeGrid(grid);
     return true;
 }
+bool LevelWorkspace::IsPresentingWorld(const WorldDocument& world) const
+{
+    return mPresentedScene.Definition != nullptr && mPresentedLevel == world.SceneLevel() &&
+           mPresentedWorld == world.MakeDraftWithoutScenePlacements();
+}
+
 void LevelWorkspace::CancelPlacementValidation() noexcept
 {
     if (mIsValidationRunning == true)

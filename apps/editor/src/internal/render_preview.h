@@ -58,15 +58,6 @@ struct ViewportExposure final
     /// Meaningful when Mode is Physical.
     foundation::float32 ExposureValue100 = 0;
 };
-/// Input revision and applied lighting for one built-in viewport image, captured at submission.
-struct WorldLightingFrame final
-{
-    foundation::uint64 WorldRevision = 0;
-    foundation::uint64 CameraRevision = 0;
-    foundation::uint64 SubmittedTicks = 0;
-    QByteArray BakeKey;
-};
-
 // Main-thread renderer/device owner. Never destroys another preview's session.
 // Its frames reach PreviewViewport through the ViewportFrameSource contract.
 class RenderPreview final : public ViewportFrameSource
@@ -84,6 +75,8 @@ public:
     [[nodiscard]] bool SaveSurfaceBake();
     [[nodiscard]] QSharedPointer<const WorldSurfaceBake> GetSurfaceBake() const;
     [[nodiscard]] QString GetSurfaceBakeFailure() const;
+    [[nodiscard]] WorldProbeBakeStatus GetProbeBakeStatus() const;
+    void RetryProbeBake();
     [[nodiscard]] const WorldSurfaceBakeState& GetSurfaceBakeState() const noexcept;
     [[nodiscard]] foundation::uint64 GetWorldRevision() const noexcept;
     [[nodiscard]] foundation::uint64 GetCameraRevision() const noexcept;
@@ -504,6 +497,8 @@ Q_SIGNALS:
     /// Emitted on the GUI thread even when no device or rendered frame is ready.
     void DrawableSizeChanged(const QSize& size);
     void Changed();
+    /// The bake state for the current extraction changed, even when a project graph draws the image.
+    void ProbeBakeChanged();
     void NavigationChanged();
     void RasterExposureChanged();
     /// SetLightingView changed the lighting view or its light.
@@ -634,6 +629,8 @@ private:
     graphics::rhi::SubmissionToken mProducer;
     foundation::uint64 mWorldRevision = 0;
     foundation::uint64 mCameraRevision = 0;
+    void notifyProbeBakeChanged();
+    WorldProbeBakeStatus mReportedProbeBakeStatus = WorldProbeBakeStatus::Disabled;
     WorldLightingFrame mPreparedWorldLighting;
     WorldLightingFrame mSubmittedWorldLighting;
     WorldLightingFrame mPendingWorldLighting;
