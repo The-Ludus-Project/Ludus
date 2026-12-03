@@ -2234,7 +2234,10 @@ TEST_CASE("Cloud layer shadows the linked Sun by the transmittance of independen
                                                          &inputs,
                                                          contentRevision)) == rhi::RasterStatus::Ready);
         ReadAtmosphereFrame(fixture);
-        return fixture.Pixels;
+        // Each section retains several readbacks. Own their bytes outside its stack frame.
+        Array<uint8> pixels;
+        REQUIRE(pixels.TryAddRange({fixture.Pixels.GetData(), fixture.Pixels.GetSize()}) == true);
+        return pixels;
     };
     constexpr float32 RECEIVER_HEIGHT_METRES = 2;
     constexpr float32 VIEW_DISTANCE_METRES = 20;
@@ -2245,8 +2248,8 @@ TEST_CASE("Cloud layer shadows the linked Sun by the transmittance of independen
     // the clear Sun, and the receiver's world point.
     struct ShadowSetup final
     {
-        StaticArray<uint8, PIXEL_BYTES> Ambient{};
-        StaticArray<uint8, PIXEL_BYTES> Clear{};
+        Array<uint8> Ambient;
+        Array<uint8> Clear;
         math::Vector3d ReceiverWorld{};
         math::Vector3d SunWorld{};
     };
@@ -2281,7 +2284,7 @@ TEST_CASE("Cloud layer shadows the linked Sun by the transmittance of independen
     // The receiver's red radiance is ambient + direct * T: compare with the reference transmittance. The readbacks
     // round by half a code each; a weather layer adds the shader's midpoint mean along the light ray.
     const auto checkShadow = [&](const ShadowSetup& setup,
-                                 const StaticArray<uint8, PIXEL_BYTES>& shadowed,
+                                 const Array<uint8>& shadowed,
                                  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the value, then its tolerance.
                                  float64 expectedTransmittance,
                                  float64 relativeTolerance) {
@@ -2317,14 +2320,14 @@ TEST_CASE("Cloud layer shadows the linked Sun by the transmittance of independen
         // Thick cloud: a 1 km light path at 2 / km leaves e^-2 of the Sun.
         clouds.Density = 1;
         camera.Atmosphere.Clouds = clouds;
-        const StaticArray<uint8, PIXEL_BYTES> thick = draw();
+        const Array<uint8> thick = draw();
         const float64 thickTransmittance = ComputeCloudShadowReference(clouds, day.ReceiverWorld, day.SunWorld);
         REQUIRE(thickTransmittance < 0.2);
         checkShadow(day, thick, thickTransmittance, EXACT_TOLERANCE);
         // Moving the camera along its view re-anchors the layer frame but keeps the receiver and its shadow.
         camera.CameraPosition.Z -= VIEW_DISTANCE_METRES / 2;
         SetCloudCamera(camera, {0, 0, -1}, {0, 1, 0});
-        const StaticArray<uint8, PIXEL_BYTES> closer = draw();
+        const Array<uint8> closer = draw();
         const int32 moved = static_cast<int32>(closer[pixel + RED]) - static_cast<int32>(thick[pixel + RED]);
         CHECK(moved <= 1);
         CHECK(-moved <= 1);
