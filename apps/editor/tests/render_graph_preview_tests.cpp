@@ -56,6 +56,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/identity/uuid.hpp>
+#include <ludus/foundation/math/projection.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -125,6 +126,7 @@
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QStandardPaths>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -3456,6 +3458,128 @@ TEST_CASE("The World viewport draws the character bust through light edits, orbi
     world.StopPreview();
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();
+}
+
+TEST_CASE("The Infinite head triangle exports survive a World save and reopen", "[.volume-uv-world]")
+{
+    const QDir fixture(qEnvironmentVariable("LUDUS_VOLUME_UV_HEAD_DIRECTORY"));
+    REQUIRE(fixture.exists(QStringLiteral("infinite-head-retessellated.gltf")) == true);
+    constexpr int32 CAPTURE_EXTENT = 768;
+    constexpr int32 TIMEOUT_MILLISECONDS = 120'000;
+    constexpr float32 HALF_VIEW_WIDTH_METRES = 0.10f;
+    constexpr float32 HEAD_TRANSLATION_METRES = 0.07945f;
+    constexpr float32 CAMERA_DISTANCE_METRES = 0.30f;
+    constexpr float32 NEAR_METRES = 0.02f;
+    constexpr float32 FAR_METRES = 1;
+    const QSize requestedExtent(CAPTURE_EXTENT, CAPTURE_EXTENT);
+    const math::Vector3 eyeWorld{0, HEAD_TRANSLATION_METRES, CAMERA_DISTANCE_METRES};
+    const math::Vector3 targetWorld{0, HEAD_TRANSLATION_METRES, 0};
+    math::Matrix4 worldToView;
+    math::Matrix4 viewToClip;
+    REQUIRE(math::TryLookAt(eyeWorld, targetWorld, {0, 1, 0}, worldToView) == math::MathStatus::Success);
+    REQUIRE(math::TryOrthographicReverseZ(-HALF_VIEW_WIDTH_METRES,
+                                          HALF_VIEW_WIDTH_METRES,
+                                          -HALF_VIEW_WIDTH_METRES,
+                                          HALF_VIEW_WIDTH_METRES,
+                                          NEAR_METRES,
+                                          FAR_METRES,
+                                          viewToClip) == math::MathStatus::Success);
+    renderer::ViewDescription view;
+    view.WorldToClip = viewToClip * worldToView;
+    view.Depth = renderer::DepthConvention::ReverseZ;
+    view.CameraPosition = eyeWorld;
+    view.CameraForward = {0, 0, -1};
+
+    rhi::Shutdown();
+    QTemporaryDir project(fixture.filePath(QStringLiteral("world-project-XXXXXX")));
+    REQUIRE(project.isValid() == true);
+    const QDir root(QFileInfo(project.path()).canonicalFilePath());
+    const QStringList inputs{
+        QStringLiteral("infinite-head-lit.gltf"),
+        QStringLiteral("infinite-head-retessellated.gltf"),
+        QStringLiteral("infinite-head.bin"),
+        QStringLiteral("infinite-head-retessellated.bin"),
+        QStringLiteral("Map-COL.jpg"),
+        QStringLiteral("Infinite-Level_02_Tangent_SmoothUV.jpg"),
+        QStringLiteral("LICENSE.txt"),
+    };
+    for (const QString& input : inputs)
+    {
+        REQUIRE(QFile::copy(fixture.filePath(input), root.filePath(input)) == true);
+    }
+    DeviceFixture device(MakeViewportDeviceDescription().Storage);
+    REQUIRE(device.IsAvailable == true);
+    WorldWorkspace world;
+    world.SetProject(root.path(), 1);
+
+    const auto waitFor = [](const auto& isReady) {
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            QTest::qWait(1);
+        }
+        return isReady();
+    };
+    const auto capture = [&](const QString& label, QByteArray& outSceneBytes) {
+        const QString scenePath = root.filePath(label + QStringLiteral(".luscn"));
+        const QString manifestPath = root.filePath(label + QStringLiteral(".manifest.json"));
+        RenderScene scene;
+        QString error;
+        const bool isExported =
+            ExportCookedWorldScene(root.path(), world.Document(), scenePath, manifestPath, error, &scene);
+        INFO(error.toStdString());
+        REQUIRE(isExported == true);
+        REQUIRE(scene.Objects.isEmpty() == false);
+        QFile file(scenePath);
+        REQUIRE(file.open(QIODevice::ReadOnly) == true);
+        outSceneBytes = file.readAll();
+        REQUIRE(outSceneBytes.isEmpty() == false);
+
+        ViewportRasterSource source;
+        source.PackagePath = GetDefaultRenderGraphRuntime();
+        ViewportRasterCapture raster;
+        QSize extent;
+        REQUIRE(raster.Load(device.Device, device.Surface, source, requestedExtent, extent, error) == true);
+        REQUIRE(extent == requestedExtent);
+        REQUIRE(raster.Begin(scene, view, error) == true);
+        REQUIRE(waitFor([&]() { return raster.Service() != ViewportRasterPhase::Rendering; }) == true);
+        INFO(raster.GetError().toStdString());
+        REQUIRE(raster.GetPhase() == ViewportRasterPhase::Complete);
+        const QImage image = raster.GetImage();
+        REQUIRE(image.size() == extent);
+        REQUIRE(image.pixelColor(extent.width() / 2, extent.height() / 2) != image.pixelColor(0, 0));
+        REQUIRE(image.save(fixture.filePath(label + QStringLiteral(".png"))) == true);
+        return image;
+    };
+
+    QImage sourceImage;
+    for (const QString& name : {QStringLiteral("infinite-head-lit"), QStringLiteral("infinite-head-retessellated")})
+    {
+        INFO(name.toStdString());
+        const QString path = root.filePath(name + QStringLiteral(".world.json"));
+        REQUIRE(world.Create(path) == true);
+        REQUIRE(world.ImportScene(root.filePath(name + QStringLiteral(".gltf"))) == true);
+        REQUIRE(waitFor([&]() { return world.CanSave() == true; }) == true);
+        REQUIRE(world.Save() == true);
+        REQUIRE(waitFor([&]() { return world.Dirty() == false; }) == true);
+        QByteArray before;
+        const QImage beforeImage = capture(name + QStringLiteral("-world"), before);
+        REQUIRE(world.Open(path) == true);
+        QByteArray reopened;
+        const QImage reopenedImage = capture(name + QStringLiteral("-world-reopened"), reopened);
+        CHECK(reopened == before);
+        CHECK(reopenedImage == beforeImage);
+        if (sourceImage.isNull() == true)
+        {
+            sourceImage = beforeImage;
+        }
+        else
+        {
+            CHECK(sourceImage != beforeImage);
+        }
+    }
+    project.setAutoRemove(false);
 }
 
 // Same-World source of truth for the standalone hair/skin SDK qualification (#1400). Unlike the
