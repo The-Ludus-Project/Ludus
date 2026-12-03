@@ -311,6 +311,23 @@ out/hair-skin-analysis/bin/python tests/sdk_consumer/hair_skin_bust/verify.py \
   --editor out/build/macos-clang-development/apps/editor/ludus_editor_tests \
   --evidence out/hair-skin-bust
 """),
+    Check('depth-separation-sdk', 'Measure float32 depth separation and replay the saved World on Metal',
+          needs=('sdk-install',), env={'QT_QPA_PLATFORM': 'offscreen'}, timeout_minutes=15,
+          run=r"""out/host-tools/venv/bin/ctest --preset macos-clang-development --no-tests=error -V -R '^ludus_renderer_depth_separation: '
+out/host-tools/venv/bin/cmake -S tests/sdk_consumer/depth_separation -B out/depth-separation-sdk -G Ninja \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" -DCMAKE_MAKE_PROGRAM="$PWD/out/host-tools/venv/bin/ninja" \
+  -DCMAKE_PREFIX_PATH="$PWD/out/install/macos-clang-development;$PWD/out/conan/macos-clang-development" \
+  -DCMAKE_OSX_SYSROOT="$PWD/out/host-tools/macos-sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+  -DCMAKE_CXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem $PWD/out/host-tools/libcxx-include" \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+  -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"
+out/host-tools/venv/bin/cmake --build out/depth-separation-sdk
+out/host-tools/venv/bin/python tests/sdk_consumer/depth_separation/verify.py \
+  --editor-tests out/build/macos-clang-development/apps/editor/ludus_editor_tests \
+  --consumer out/depth-separation-sdk/ludus_sdk_depth_separation --output out/depth-separation-evidence
+cat out/depth-separation-evidence/report.json
+"""),
     Check('world-renderer', 'Verify native World renderer and camera authoring', needs=('build',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=15,
           run=r"""out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.render-native],[.level-native]'
 out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.authored-pooling-viewport]'
