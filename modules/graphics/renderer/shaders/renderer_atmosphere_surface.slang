@@ -21,8 +21,9 @@ AtmosphereLocalFrame GetAtmosphereLocalFrame(in float3 positionWorld)
     return frame;
 }
 
-// The cloud layer's transmittance from positionWorld toward the Sun (ComputeCloudLayerSunTransmittance), evaluated
-// per receiver with the same density rule as the drawn layer. The layer frame is anchored at the view's camera.
+// The cloud layer's transmittance from positionWorld toward the Sun, read from the view's cloud shadow map
+// (SampleCloudShadowMap) in the transmittance table's texture, which the atmosphere's table passes draw from the same
+// layer before this resolve. The layer frame is anchored at the view's camera.
 float EvaluateAtmosphereSunCloudTransmittance(in float3 positionWorld)
 {
     CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
@@ -32,9 +33,14 @@ float EvaluateAtmosphereSunCloudTransmittance(in float3 positionWorld)
     }
     float3 positionLocal =
         cloud.CameraLocal.xyz + ToCloudLayerLocal(cloud, positionWorld - deferredView.AtmosphereCameraWorld.xyz);
-    return ComputeCloudLayerSunTransmittance(cloud,
-                                             positionLocal,
-                                             ToCloudLayerLocal(cloud, deferredView.AtmosphereSunWorld.xyz));
+    float3 sunLocal = ToCloudLayerLocal(cloud, deferredView.AtmosphereSunWorld.xyz);
+#if defined(LUDUS_DEFERRED_SKIN) && LUDUS_DEFERRED_SKIN != 0
+    // The skin resolve keeps the exact per-pixel light ray. Apple's GPU compiler service fails (its connection is
+    // interrupted on every retry) building this largest resolve with the map lookup, though it builds the exact march.
+    return ComputeCloudLayerSunTransmittance(cloud, positionLocal, sunLocal);
+#else
+    return SampleCloudShadowMap(atmosphereTransmittanceTexture, cloud, positionLocal, sunLocal);
+#endif
 }
 
 // The matched direct Sun's illuminance at positionWorld: the Atmosphere's solar illuminance through the air

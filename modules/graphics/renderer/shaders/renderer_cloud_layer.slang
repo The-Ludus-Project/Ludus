@@ -39,6 +39,11 @@ static const float CLOUD_LAYER_SUPPORT_ROUNDING_MARGIN = 0.000002;
 static const uint CLOUD_LAYER_UNIFORM_ROWS = LUDUS_CLOUD_LAYER_UNIFORM_ROWS;
 static const uint CLOUD_LAYER_SUN_STEPS = LUDUS_CLOUD_LAYER_SUN_STEPS;
 static const uint CLOUD_LAYER_SHADOW_STEPS = LUDUS_CLOUD_LAYER_SHADOW_STEPS;
+static const uint CLOUD_SHADOW_MAP_SIZE = LUDUS_CLOUD_SHADOW_MAP_SIZE;
+static const int CLOUD_SHADOW_MAP_ROW = LUDUS_CLOUD_SHADOW_MAP_ROW;
+static const float CLOUD_SHADOW_MAP_TEXEL_METRES = LUDUS_CLOUD_SHADOW_MAP_TEXEL_METRES;
+static const float CLOUD_SHADOW_MAP_BASE_TOLERANCE_METRES = LUDUS_CLOUD_SHADOW_MAP_BASE_TOLERANCE_METRES;
+static const float CLOUD_SHADOW_MAP_BELOW_BASE_METRES = LUDUS_CLOUD_SHADOW_MAP_BELOW_BASE_METRES;
 
 static const uint CLOUD_WEATHER_NOISE_PERIOD = LUDUS_CLOUD_WEATHER_NOISE_PERIOD;
 static const uint CLOUD_WEATHER_OCTAVES = LUDUS_CLOUD_WEATHER_OCTAVES;
@@ -778,6 +783,69 @@ PrepareAtmosphereCloudShade(in CloudLayerParameters cloud, Texture2D<float4> tra
             SampleTransmittance(transmittanceTable, middleHeight, sunCosine) * environment.BaseRadiance;
     }
     return shade;
+}
+
+// Layer-frame X and Z of the cloud shadow map's first texel corner. The map is centred on the view's camera, snapped
+// to whole texels, so its texels stay put under a moving camera and the map pass and the resolve agree on them.
+float2 GetCloudShadowMapCorner(in CloudLayerParameters cloud)
+{
+    const float HALF = 0.5;
+    return (floor(cloud.CameraLocal.xz / CLOUD_SHADOW_MAP_TEXEL_METRES) - HALF * float(CLOUD_SHADOW_MAP_SIZE)) *
+           CLOUD_SHADOW_MAP_TEXEL_METRES;
+}
+
+// One texel of the cloud shadow map: the layer's transmittance toward the Sun (unit sunLocal) from just below the
+// base, flat or curved, under the texel's centre (ComputeCloudLayerSunTransmittance). A receiver below the base whose
+// light ray enters through the base sees the same transmittance as that base point.
+float ComputeCloudShadowMapTexel(in CloudLayerParameters cloud, in float3 sunLocal, in uint2 texel)
+{
+    const float HALF = 0.5;
+    float2 positionXz = GetCloudShadowMapCorner(cloud) + (float2(texel) + HALF) * CLOUD_SHADOW_MAP_TEXEL_METRES;
+    float positionY = cloud.UpWorld.w - GetCloudLayerCurvature(cloud) * dot(positionXz, positionXz) -
+                      CLOUD_SHADOW_MAP_BELOW_BASE_METRES;
+    return ComputeCloudLayerSunTransmittance(cloud, float3(positionXz.x, positionY, positionXz.y), sunLocal);
+}
+
+// The cloud layer's transmittance from a receiver at positionLocal toward the Sun (unit sunLocal), read from the cloud
+// shadow map (ComputeCloudShadowMapTexel) in the rows of tableTexture from CLOUD_SHADOW_MAP_ROW. A light ray that
+// misses the layer transmits everything. A receiver below the base whose ray enters through the base inside the map
+// takes the map bilinearly at the entry point. Any other receiver (inside or beside the layer, or entering beyond the
+// map) uses the layer at its mean cover over the span above it, the environment's low-frequency estimate.
+float SampleCloudShadowMap(Texture2D<float4> tableTexture,
+                           in CloudLayerParameters cloud,
+                           in float3 positionLocal,
+                           in float3 sunLocal)
+{
+    float near;
+    float far;
+    if (cloud.AxisXWorld.w <= 0 ||
+        IntersectCloudLayer(cloud, positionLocal, sunLocal, CLOUD_LAYER_MAXIMUM_PATH_METRES, near, far) == false)
+    {
+        return 1;
+    }
+    const float HALF = 0.5;
+    float base = cloud.UpWorld.w;
+    float3 entryLocal = positionLocal + near * sunLocal;
+    if (near > 0 && GetCloudLayerAltitude(cloud, entryLocal) <= base + CLOUD_SHADOW_MAP_BASE_TOLERANCE_METRES)
+    {
+        float2 texel = (entryLocal.xz - GetCloudShadowMapCorner(cloud)) / CLOUD_SHADOW_MAP_TEXEL_METRES - HALF;
+        float last = float(CLOUD_SHADOW_MAP_SIZE - 1);
+        if (all(texel >= 0) && all(texel <= last))
+        {
+            // The table's own bilinear region read (SampleAtmosphereRegion), at the map's rows.
+            return SampleAtmosphereRegion(tableTexture,
+                                          texel / last,
+                                          int2(CLOUD_SHADOW_MAP_SIZE, CLOUD_SHADOW_MAP_SIZE),
+                                          CLOUD_SHADOW_MAP_ROW)
+                .r;
+        }
+    }
+    const float SMALLEST_COSINE = 0.0001;
+    float cover =
+        HasCloudLayerWeather(cloud) == true ? saturate((1 - cloud.Weather.x) / (1 + CLOUD_WEATHER_COVERAGE_EDGE)) : 1;
+    float thickness = cloud.AxisZWorld.w - base;
+    float span = clamp(cloud.AxisZWorld.w - max(GetCloudLayerAltitude(cloud, positionLocal), base), 0, thickness);
+    return 1 - cover * (1 - exp(-cloud.Medium.z * span / max(sunLocal.y, SMALLEST_COSINE)));
 }
 
 // The per-ray inputs of IntegrateCloudLayer shared by every part of its march.
