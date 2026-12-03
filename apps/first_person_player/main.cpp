@@ -21,7 +21,10 @@
 #include <ludus/input/keyboard.h>
 #include <ludus/platform/base/window.h>
 
+#include <mach-o/dyld.h>
 #include <signal.h>
+
+#include <ludus/foundation/strings/static_string.hpp>
 
 namespace
 {
@@ -389,7 +392,7 @@ bool Play(const PlayableSnapshot& snapshot,
             }
             // The Editor's Play job reads "World ready." on stdout as the first controllable frame
             // (BUILTIN_PLAYER_READY_MARKER in scripts/python/editor_tool.py); keep the words and the Info level.
-            LUDUS_LOG_INFO(LOG_PLAYER, "World ready. WASD moves and Space jumps.");
+            LUDUS_LOG_TEXT(LOG_PLAYER, Info, "World ready. WASD moves and Space jumps.");
             if (native.System == platform::WindowSystem::Cocoa)
             {
                 LUDUS_LOG_INFO(LOG_PLAYER, "Press Enter for mouse look and Escape to release the pointer.");
@@ -485,7 +488,7 @@ bool MountWeather(const PlayableSnapshot& snapshot,
                         spawn.Entity);
         return false;
     }
-    const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
+    [[maybe_unused]] const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
     LUDUS_LOG_INFO(LOG_PLAYER,
                    "Weather at spawn: {} C, {} mm/h precipitation, {} cloud coverage.",
                    conditions.TemperatureCelsius,
@@ -587,6 +590,47 @@ bool Run(std::string_view path,
                     entity);
     return false;
 }
+
+bool RunPackagedWorld(bool shouldVerifyFixture) noexcept
+{
+    // Finder launches the executable without arguments. Resolve the sealed resources
+    // from the executable location so the app can start from any working directory.
+    constexpr usize MAX_BUNDLE_PATH_BYTES = 4096;
+    char executablePath[MAX_BUNDLE_PATH_BYTES]{};
+    uint32 executableCapacity = MAX_BUNDLE_PATH_BYTES;
+    if (_NSGetExecutablePath(executablePath, &executableCapacity) != 0)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER, "Move the extracted app to a shorter path and open it again.");
+        return false;
+    }
+    constexpr std::string_view EXECUTABLE_SUFFIX = ".app/Contents/MacOS/ludus_first_person_player";
+    const std::string_view executable(executablePath);
+    StaticString<MAX_BUNDLE_PATH_BYTES> resources;
+    filesystem::Directory directory;
+    filesystem::File spawn;
+    if (executable.ends_with(EXECUTABLE_SUFFIX) == false ||
+        resources.TryAssign(executable.substr(0, executable.size() - EXECUTABLE_SUFFIX.size())) != StringStatus::Ok ||
+        resources.TryAppend(".app/Contents/Resources") != StringStatus::Ok ||
+        directory.Open(resources.GetView()).Succeeded() == false ||
+        directory.OpenRead("spawn.txt", spawn).Succeeded() == false || spawn.Size() == 0 ||
+        spawn.Size() > content::scene_format::MAX_PLAYABLE_SPAWN_KEY_BYTES ||
+        resources.TryAppend("/world.luplay") != StringStatus::Ok)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER,
+                        "Cannot find the packaged World and spawn. Extract the full Release archive again.");
+        return false;
+    }
+    uint8 spawnBytes[content::scene_format::MAX_PLAYABLE_SPAWN_KEY_BYTES]{};
+    const usize spawnSize = static_cast<usize>(spawn.Size());
+    const filesystem::ReadResult read = spawn.ReadAt(0, {spawnBytes, spawnSize});
+    if (read.Outcome.Succeeded() == false || read.BytesRead != spawnSize)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER, "Cannot read the packaged spawn. Extract the full Release archive again.");
+        return false;
+    }
+    const std::string_view spawnKey(reinterpret_cast<const char*>(spawnBytes), spawnSize);
+    return Run(resources.GetView(), spawnKey, shouldVerifyFixture, true);
+}
 } // namespace
 int main(int argc, char** argv)
 {
@@ -605,7 +649,11 @@ int main(int argc, char** argv)
     const bool shouldVerifyFixture = option == "--verify-fixture";
     const bool shouldRunProjectBehavior = option == "--project-behavior" || shouldVerifyFixture == true;
     bool isSuccessful = false;
-    if (argc == REQUIRED_ARGUMENTS || shouldRunProjectBehavior == true)
+    if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--verify-fixture"))
+    {
+        isSuccessful = RunPackagedWorld(argc == 2);
+    }
+    else if (argc == REQUIRED_ARGUMENTS || shouldRunProjectBehavior == true)
     {
         isSuccessful = Run(argv[1], argv[2], shouldVerifyFixture, shouldRunProjectBehavior);
     }

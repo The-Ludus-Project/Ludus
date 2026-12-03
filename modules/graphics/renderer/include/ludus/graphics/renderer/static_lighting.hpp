@@ -65,14 +65,19 @@ struct StaticLightingBakeDescription final
     foundation::usize CpuByteBudget =
         foundation::usize{256} * 1024 * 1024; ///< Upper bound on owned job arrays, including BVH scratch.
     /// Optional nonzero IDs of enabled analytic lights in the scene. A nonempty view bakes only those
-    /// sources, including direct and bounced diffuse, with zero environment and emissive radiance.
-    /// Initialize and Submit copy the selection before returning. The chart augments live environment lighting.
+    /// sources, with zero environment and emissive radiance. By default it includes direct and bounced
+    /// diffuse. Initialize and Submit copy the selection before returning. The chart augments live
+    /// environment lighting.
     foundation::BorrowedView<const foundation::uint64> AnalyticLightIds;
     /// Optional world-space volume sampled from the same immutable scene. Requires a nonempty analytic selection.
     GiProbeGrid ProbeGrid{};
     /// Opt in to experimental level-zero reconstruction with three one-sided corner probes per triangle.
     /// Each corner takes SamplesPerTriangle paths. The chart uses signed RGBA16Float and the same UVs.
     bool ShouldSampleChartCorners = false;
+    /// For a selected-light bake, store only bounced irradiance in surface charts. Leave
+    /// BakedDirectLightIds empty so raster evaluates direct diffuse and visibility at each receiver.
+    /// The legacy area/environment profile and the volume probe atlas are unaffected.
+    bool ShouldKeepAnalyticDirectLive = false;
 };
 /// Byte width of one tightly packed irradiance texel. Returns zero for unsupported chart formats.
 [[nodiscard]] LUDUS_INLINE constexpr foundation::usize
@@ -182,7 +187,8 @@ struct StaticLightingBakeProgress final
 /// CPU-only incremental static diffuse bake. With no analytic selection, charts include static
 /// area/environment direct diffuse and later indirect transport. Use AreTriangleChartsEnabled
 /// and HasStaticAreaDirect for that profile. An analytic selection produces additive charts for
-/// the selected lights only. Use ShouldAddToEnvironment and BakedDirectLightIds for those charts.
+/// the selected lights only. Use ShouldAddToEnvironment and pass BakedDirectLightIds
+/// only when ShouldKeepAnalyticDirectLive is false.
 /// Area specular is outside this profile. The default sample site is the triangle centroid.
 /// The experimental corner mode interpolates signed level-zero texels. Sample count controls transport variance.
 /// No Renderer, GPU, Qt or native ray-query state is touched. Zero-area triangles
@@ -227,8 +233,8 @@ public:
     /// Invalid contributions permanently fail this candidate; never publish it.
     [[nodiscard]] rhi::RasterStatus Step(foundation::uint32 maxPathSamples) noexcept;
     /// Borrow one placed object's completed linear chart; no allocation or GPU call.
-    /// NotReady or an invalid index preserves outChart. For an analytic selection, pass the same IDs
-    /// as BakedDirectLightIds when creating the material.
+    /// NotReady or an invalid index preserves outChart. When the chart includes selected analytic
+    /// direct irradiance, pass the same IDs as BakedDirectLightIds when creating the material.
     [[nodiscard]] rhi::RasterStatus GetChart(foundation::usize objectIndex,
                                              StaticLightingChart& outChart) const noexcept;
 

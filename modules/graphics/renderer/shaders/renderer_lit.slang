@@ -1324,7 +1324,17 @@ float4 ShadeMaterialTerms(in SurfaceSample surface,
         sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
     }
 #    else
-    SkyVisibility sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
+    // Without environment lighting, only the visibility diagnostic needs the sky maps.
+    SkyVisibility sky = (SkyVisibility)0;
+    sky.Irradiance = 1;
+    sky.Specular = 1;
+    sky.Ground = 1;
+    if (any(material.EnvironmentIrradiance.rgb > 0) == true || any(material.EnvironmentRadiance.rgb > 0) == true ||
+        material.Authored.z > 0.5 ||
+        int(deferredView.LightingView.x + 0.5) == int(DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY))
+    {
+        sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
+    }
 #    endif
 #endif
 #ifdef LUDUS_ATMOSPHERE_SURFACE

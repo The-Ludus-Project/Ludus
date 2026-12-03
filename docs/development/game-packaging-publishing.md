@@ -46,6 +46,25 @@ action; see the [setup guide](editor-game-releases.md). The release workflow sha
 its toolchain steps, tools pin and SDK variables with the
 [build and test workflow](project-sdk-workflow.md#continuous-integration-github-actions).
 
+## Package a built-in Raster World on macOS
+
+With a saved version-2 project and a first-person Raster start, choose
+**Release → Package Release** and select `macos-world-release`. This profile
+uses the saved Starting World and the SDK's built-in player. A project CMake
+target or `ludus.release.json` is unnecessary for this profile. Select a Release
+SDK with `PlayableWorldRaster` and include `Behavior` if the World binds Luau.
+To use the same operation from the command line, supply the absolute path to
+the macOS Editor executable that prepares the World.
+
+```sh
+ludus project package . --profile macos-world-release --version 0.1.0 \
+  --editor /absolute/path/to/ludus_editor --sdk /absolute/path/to/release-sdk
+```
+
+Extract `game.zip` and open `Ludus World.app` in Finder. See the
+[Playable World workflow](../architecture/playable-world-workflow.md#hand-the-app-to-someone)
+for the saved-state and package identity checks.
+
 ## Build and inspect the package
 
 Required host tools are Python 3.10+, the project's pinned CMake/Ninja/compiler

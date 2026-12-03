@@ -2412,6 +2412,8 @@ void RasterFrameExtent() noexcept
     GetRasterVulkan().Extent = {};
     GetRasterVulkan().Region = {};
     GetRasterVulkan().ActiveTexture = internal::RASTER_INVALID;
+    // Clear the previous native pass's attachment metadata before ending the implicit surface clear.
+    GetRasterVulkan().NativePass = {};
 }
 void RasterEndPass() noexcept
 {

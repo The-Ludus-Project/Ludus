@@ -18,6 +18,8 @@ inline constexpr foundation::int32 MAX_WORLD_ENTITIES =
 inline constexpr foundation::uint32 PLAYABLE_WORLD_VERSION = 2;
 /// Adds the optional compiled interaction behavior package and checked entity bindings.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_BEHAVIOR_VERSION = 3;
+/// Largest saved Play or Release spawn key, in UTF-8 bytes.
+inline constexpr foundation::usize MAX_PLAYABLE_SPAWN_KEY_BYTES = 128;
 /// Built-in schema component for a project behavior dispatched by a reachable Interact press.
 inline constexpr std::string_view PLAYABLE_INTERACT_BEHAVIOR = "interactBehavior";
 /// Smallest accepted distance in metres from the player eye to an interaction origin.

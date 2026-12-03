@@ -125,6 +125,12 @@ private Q_SLOTS:
     void OnPackageRelease();
 
 private:
+    void packageWorldRelease(const QString& version, const QString& sdk);
+    void finishWorldReleaseSave(const QString& version,
+                                const QString& sdk,
+                                const QString& expectedWorld,
+                                foundation::uint64 projectEpoch);
+
     enum class LaunchAction : foundation::uint8
     {
         Run,

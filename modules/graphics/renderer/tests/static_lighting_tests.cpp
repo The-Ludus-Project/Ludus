@@ -255,6 +255,8 @@ TEST_CASE("Static GI probes capture colored bounce and the wall between two room
 
     threading::JobSystem jobs;
     REQUIRE(jobs.Initialize({ .WorkerCount = 2 }) == threading::JobStatus::Ok);
+    // Changing surface ownership leaves the volume's bounced-light payload identical.
+    description.ShouldKeepAnalyticDirectLive = true;
     rr::StaticLightingBake scheduled;
     REQUIRE(scheduled.Submit(jobs, scene, description) == rhi::RasterStatus::Pending);
     REQUIRE(scheduled.Finish() == rhi::RasterStatus::Ready);
@@ -298,6 +300,53 @@ TEST_CASE("Always-on bake isolates selected analytic light and respects occlusio
     REQUIRE(scheduled.Submit(jobs, scene, description) == rhi::RasterStatus::Pending);
     REQUIRE(scheduled.Finish() == rhi::RasterStatus::Ready);
     RequireIdenticalCharts(clear, scheduled, scene.Objects.GetSize());
+}
+
+TEST_CASE("Bounce-only charts remove the receiver direct connection and retain selected-light bounce",
+          "[renderer][static-lighting]")
+{
+    constexpr uint32 SAMPLES = 512;
+    constexpr uint32 STEP = 64;
+    resources::SceneDefinition scene = MakeBakeScene(false, false, true);
+    const uint64 selected = scene.Lights[0].SourceId;
+    rr::StaticLightingBakeDescription description = MakeBakeDescription(SAMPLES);
+    description.AnalyticLightIds = {&selected, 1};
+    description.ShouldKeepAnalyticDirectLive = true;
+
+    rr::StaticLightingBake noBounce;
+    REQUIRE(noBounce.Initialize(scene, description) == rhi::RasterStatus::Pending);
+    CHECK(ReadChart(CompleteBake(noBounce, STEP)) == math::Vector3{});
+
+    // A white reflector behind the point light contributes bounce without
+    // occluding the first connection from the receiver to the light.
+    scene = MakeBakeScene(false, true, true);
+    scene.Objects[1].Transform.Columns[0].X = 4;
+    scene.Objects[1].Transform.Columns[1].Y = 4;
+    rr::StaticLightingBake bounce;
+    REQUIRE(bounce.Initialize(scene, description) == rhi::RasterStatus::Pending);
+    const math::Vector3 indirect = ReadChart(CompleteBake(bounce, STEP));
+    CHECK(indirect.X > 0);
+    CHECK(indirect.Y == 0);
+    CHECK(indirect.Z == 0);
+
+    threading::JobSystem jobs;
+    REQUIRE(jobs.Initialize({ .WorkerCount = 2 }) == threading::JobStatus::Ok);
+    rr::StaticLightingBake scheduled;
+    REQUIRE(scheduled.Submit(jobs, scene, description) == rhi::RasterStatus::Pending);
+    REQUIRE(scheduled.Finish() == rhi::RasterStatus::Ready);
+    RequireIdenticalCharts(bounce, scheduled, scene.Objects.GetSize());
+
+    description.ShouldKeepAnalyticDirectLive = false;
+    rr::StaticLightingBake combined;
+    REQUIRE(combined.Initialize(scene, description) == rhi::RasterStatus::Pending);
+    const math::Vector3 total = ReadChart(CompleteBake(combined, STEP));
+    const resources::SceneLight& light = scene.Lights[0];
+    const float32 distance = light.PositionWorld.Z;
+    const float32 ratioSquared = distance * distance / (light.Range * light.Range);
+    const float32 window = 1 - ratioSquared * ratioSquared;
+    const float32 direct = light.IntensityRgb.X / (distance * distance) * window * window;
+    constexpr float32 IRRADIANCE_TOLERANCE = .001F;
+    CHECK(math::Abs(total.X - indirect.X - direct) < IRRADIANCE_TOLERANCE);
 }
 
 TEST_CASE("Static area bake lights all thirteen emitters, respects blockers and preserves pending charts",

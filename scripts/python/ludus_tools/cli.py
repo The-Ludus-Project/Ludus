@@ -358,7 +358,7 @@ def cmd_project_migrate(args) -> int:
 
 def cmd_package_dispatch(args) -> int:
     if args.project == "verify":
-        if not args.package or args.profile or args.version or args.sdk:
+        if not args.package or args.profile or args.version or args.sdk or args.editor:
             raise ToolingError("InvalidRelease", "use project package verify <package-directory>")
         return cmd_package_verify(args)
     if args.package or not args.profile or not args.version:
@@ -370,7 +370,8 @@ def cmd_project_package(args) -> int:
     from .release import package_project
 
     package = package_project(Path(args.project), profile=args.profile, version=args.version,
-                              store=_store(args), sdk=Path(args.sdk) if args.sdk else None)
+                              store=_store(args), sdk=Path(args.sdk) if args.sdk else None,
+                              editor=Path(args.editor) if args.editor else None)
     _emit(args, {"package": str(package), "archiveSha256": package.name})
     if not getattr(args, "json", False):
         print(f"Package: {package}\nSHA256: {package.name}")
@@ -1007,6 +1008,7 @@ def build_parser() -> argparse.ArgumentParser:
     pkg.add_argument("--profile")
     pkg.add_argument("--version")
     pkg.add_argument("--sdk", help="explicit Release SDK override")
+    pkg.add_argument("--editor", help="absolute Editor executable for macos-world-release")
     pkg.set_defaults(func=cmd_package_dispatch)
 
     setup = proj.add_parser("release", help="set up release files for an existing project").add_subparsers(dest="release_action", required=True)

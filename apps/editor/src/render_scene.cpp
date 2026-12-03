@@ -201,6 +201,17 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.AlwaysOnLightIds = authored.AlwaysOnLightIds;
     inoutScene.ProbeGrid = authored.ProbeGrid;
     inoutScene.GiProbeReceiverIds = authored.GiProbeReceiverIds;
+    if (authored.ImportedGiProbeReceiverKeys.isEmpty() == false && inoutScene.Definition != nullptr)
+    {
+        for (usize index = 0; index < inoutScene.Definition->Objects.GetSize(); ++index)
+        {
+            const PreviewObject& object = inoutScene.Objects[static_cast<qsizetype>(index)];
+            if (authored.ImportedGiProbeReceiverKeys.contains(object.Id) == true)
+            {
+                inoutScene.GiProbeReceiverIds.append(inoutScene.Definition->Objects[index].SourceId);
+            }
+        }
+    }
     inoutScene.LuminaireBinding = authored.LuminaireBinding;
     inoutScene.Luminaires = authored.Luminaires;
     inoutScene.Medium = authored.Medium;
@@ -1302,11 +1313,17 @@ bool RenderScene::Load(const QString& root,
     for (const auto value : world.Draft().value(QStringLiteral("entities")).toArray())
     {
         const auto entity = value.toObject();
-        if (entity.contains(QStringLiteral("scene")))
+        const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+        const bool isProbeReceiver =
+            IsBuiltInWorld(world) == true && components.contains(GetGiProbeReceiverComponentId()) == true;
+        if (entity.contains(QStringLiteral("scene")) == true)
         {
+            if (isProbeReceiver == true)
+            {
+                candidate.ImportedGiProbeReceiverKeys.insert(world.GetEntityKey(entity));
+            }
             continue;
         }
-        const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
         if (IsBuiltInWorld(world) == true && components.contains(GetGiProbeVolumeComponentId()) == true &&
             ReadWorldGiProbeGrid(components, candidate.ProbeGrid, outError) == false)
         {
@@ -1650,7 +1667,7 @@ bool RenderScene::Load(const QString& root,
                             { .Texture = object.Texture, .Tint = object.Tint, .FlatTint = object.Tint });
                     }
                 }
-                if (IsBuiltInWorld(world) == true && components.contains(GetGiProbeReceiverComponentId()) == true)
+                if (isProbeReceiver == true)
                 {
                     candidate.GiProbeReceiverIds.append(ComputeSourceId(id));
                 }

@@ -5525,6 +5525,9 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
     constexpr float32 MAXIMUM_X_METERS = 0.9F;
     constexpr float32 HALF_HEIGHT_METERS = 0.2F;
     constexpr usize QUADRATURE_SIDE = 96;
+    constexpr uint32 CAPTURE_EXTENT = 16;
+    constexpr uint32 SAMPLES_PER_PIXEL = 32;
+    constexpr float32 CAPTURE_HALF_EXTENT_METERS = 0.0001F;
     constexpr usize QUAD_COUNT = 2;
     StaticArray<QuadItem, QUAD_COUNT> quads;
     QuadItem& plane = quads[0];
@@ -5585,10 +5588,13 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
                                 CELL_AREA_METERS_SQUARED;
                 }
             }
-            rr::ReferenceCaptureDescription capture = MakeTiltedCapture(view, 0.01F, 1);
+            // A tiny window keeps the rays near the quadrature point and lets the GPU trace 8192 paths
+            // across pixels instead of waiting for 8192 sequential sample submissions.
+            rr::ReferenceCaptureDescription capture =
+                MakeTiltedCapture(view, CAPTURE_HALF_EXTENT_METERS, CAPTURE_EXTENT);
             capture.MaxDepth = 2;
             capture.RouletteDepth = 2;
-            capture.TargetSamples = 8192;
+            capture.TargetSamples = SAMPLES_PER_PIXEL;
             capture.Seed = 1397;
             for (Session* session : {&sessions.Cpu, &sessions.Gpu})
             {
@@ -5596,8 +5602,13 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
                 rr::ReferenceCaptureInfo info;
                 Capture(*session, capture, sessions.Surface, pixels, info);
                 CHECK(info.InvalidContributions == 0);
-                REQUIRE(pixels.GetSize() == 1);
-                const float64 radiance = float64(pixels[0].Radiance.X);
+                REQUIRE(pixels.GetSize() == CAPTURE_EXTENT * CAPTURE_EXTENT);
+                float64 sum = 0;
+                for (const rr::ReferencePixel& pixel : pixels)
+                {
+                    sum += float64(pixel.Radiance.X);
+                }
+                const float64 radiance = sum / float64(pixels.GetSize());
                 CAPTURE(isTurned, angle, expected, radiance, info.Traversal);
                 CHECK(math::Abs(radiance - expected) <= 0.035 * expected);
             }

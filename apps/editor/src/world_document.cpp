@@ -1406,10 +1406,10 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
             }
         }
         if (HasBuiltInSchema() == true && components.contains(GetGiProbeReceiverComponentId()) == true &&
-            components.contains(QStringLiteral("renderable")) == false)
+            components.contains(QStringLiteral("renderable")) == false && e.contains(QStringLiteral("scene")) == false)
         {
             return Fail(error,
-                        QStringLiteral("GI Probe Receiver needs a Renderable component. Attach it to geometry."));
+                        QStringLiteral("Attach GI Probe Receiver to an imported mesh or an entity with Renderable."));
         }
     }
     if (outInvalidEntityOrNull != nullptr)

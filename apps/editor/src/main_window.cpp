@@ -24,6 +24,7 @@
 #endif
 #include "internal/path_text.h"
 #include "internal/play_progress.h"
+#include "internal/play_start.h"
 #include "internal/profiling_panel.h"
 #include "internal/project_creation_dialog.h"
 #include "internal/project_explorer.h"
@@ -103,6 +104,8 @@ constexpr foundation::int32 BUILD_ERRORS_DELAY_MILLISECONDS = 250;
 constexpr foundation::int32 PLAY_CLOSE_GRACE_MILLISECONDS = 3000;
 /// How long the status bar confirms a Tab Moves Focus change.
 constexpr foundation::int32 TAB_FOCUS_MESSAGE_MILLISECONDS = 4000;
+constexpr foundation::int32 RELEASE_SAVE_POLL_MILLISECONDS = 100;
+constexpr QLatin1StringView WORLD_RELEASE_PROFILE{"macos-world-release"};
 } // namespace
 
 MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QString& workspaceSettingsFile)
@@ -2268,6 +2271,14 @@ void MainWindow::RenderStatus()
     // The line is a glance, not a log: the state, then at most a short result and a short setup state, each a
     // phrase. Each problem is said once: the banner and Error List carry the full text, and the tooltip keeps
     // every detail this line leaves out (the result's message and the whole setup status).
+    // While the built-in player runs, the line says what is playing. The last result and the saved setup state say
+    // nothing about the game, so they wait until it ends; the notice above the toolbar says how to control it.
+    const bool isPlaying =
+        mPlayProgressOrNull->GetStage() == PlayProgressStage::Controllable && state.OperationPhase == Phase::Running;
+    if (isPlaying == true)
+    {
+        phase = QStringLiteral("Playing %1").arg(mPlayWorldName);
+    }
     QStringList parts{state.OperationPhase == Phase::Idle ? QStringLiteral("Ready") : phase};
     // A failed setup check is described by the setup problem below, in its own words; a generic code
     // description beside it would say something different about the same event.
@@ -2277,11 +2288,11 @@ void MainWindow::RenderStatus()
     // Only a message's headline, the part before any colon: "Setup checked: presets, SDKs, tools…" reads
     // "Setup checked". The tooltip keeps the rest.
     const auto headline = [](const QString& text) { return text.section(QStringLiteral(": "), 0, 0).trimmed(); };
-    if (state.Result.Kind == Outcome::Success && resultSummary.isEmpty() == false)
+    if (isPlaying == false && state.Result.Kind == Outcome::Success && resultSummary.isEmpty() == false)
     {
         parts.append(headline(resultSummary));
     }
-    else if (state.Result.Kind != Outcome::None && isResultExplainedBySetup == false)
+    else if (isPlaying == false && state.Result.Kind != Outcome::None && isResultExplainedBySetup == false)
     {
         parts.append(QStringLiteral("Last result: %1").arg(DescribeResultCode(state.Result.Code)));
     }
@@ -2299,7 +2310,7 @@ void MainWindow::RenderStatus()
                                                                            : setupGuidance.StatusPhrase)
                          : setupGuidance.Headline);
     }
-    else if (setupSummary.isEmpty() == false &&
+    else if (isPlaying == false && setupSummary.isEmpty() == false &&
              (resultSummary.isEmpty() == true || setupSummary.contains(resultSummary) == false))
     {
         parts.append(headline(setupSummary));
@@ -2555,7 +2566,14 @@ void MainWindow::OnPackageRelease()
     auto* profile = new QComboBox(dialog);
     profile->setEditable(true);
 #if defined(Q_OS_MACOS)
+    profile->addItem(QString(WORLD_RELEASE_PROFILE));
     profile->addItem(QStringLiteral("macos-release"));
+    const QDir project(QFileInfo(Controller_->State().DescriptorPath).absolutePath());
+    if (project.exists(QString::fromLatin1(PLAY_START_FILE_NAME)) == false ||
+        project.exists(QStringLiteral("ludus.release.json")) == true)
+    {
+        profile->setCurrentIndex(1);
+    }
 #else
     profile->addItem(QStringLiteral("linux-release"));
 #endif
@@ -2563,23 +2581,136 @@ void MainWindow::OnPackageRelease()
     auto* version = new QLineEdit(QStringLiteral("0.1.0"), dialog);
     auto* sdk = new QLineEdit(dialog);
     sdk->setPlaceholderText(QStringLiteral("Optional Release SDK prefix"));
-    auto* note = new QLabel(
-        QStringLiteral("Build and validate a player package. The package directory appears in Output. "
-                       "Browser projects need a configured web-emscripten-release preset. Packaging never uploads."),
-        dialog);
+    auto* note = new QLabel(dialog);
     note->setWordWrap(true);
+    const auto updateNote = [this, profile, note]() {
+        if (profile->currentText() != WORLD_RELEASE_PROFILE)
+        {
+            note->setText(
+                QStringLiteral("Build and validate the configured game package. The package directory appears "
+                               "in Output. Browser projects use the web-emscripten-release preset."));
+            return;
+        }
+        const QString root = QFileInfo(Controller_->State().DescriptorPath).absolutePath();
+        PlayStartSettings start;
+        QString error;
+        if (ReadPlayStartSettings(root, start, error) != PlayStartReadStatus::Ok)
+        {
+            note->setText(QStringLiteral("Save a first-person Raster Starting World in Play Settings. %1").arg(error));
+            return;
+        }
+        note->setText(QStringLiteral("Package the saved Raster World %1 at spawn %2, including its cooked content. "
+                                     "The verified package directory appears in Output.")
+                          .arg(start.World, start.Spawn));
+    };
+    connect(profile, &QComboBox::currentTextChanged, dialog, updateNote);
+    updateNote();
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
     layout->addRow(QStringLiteral("Package profile"), profile);
     layout->addRow(QStringLiteral("Version"), version);
     layout->addRow(QStringLiteral("SDK"), sdk);
     layout->addRow(note);
     layout->addRow(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-    connect(dialog, &QDialog::accepted, this, [this, profile, version, sdk]() {
-        Controller_->PackageRelease(profile->currentText(), version->text().trimmed(), sdk->text().trimmed());
+    connect(buttons, &QDialogButtonBox::accepted, dialog, [this, dialog, profile, version, sdk]() {
+        const QString selectedProfile = profile->currentText();
+        const QString releaseVersion = version->text().trimmed();
+        const QString releaseSdk = sdk->text().trimmed();
+        dialog->accept();
+        if (selectedProfile == WORLD_RELEASE_PROFILE)
+        {
+            packageWorldRelease(releaseVersion, releaseSdk);
+        }
+        else
+        {
+            Controller_->PackageRelease(selectedProfile, releaseVersion, releaseSdk);
+        }
     });
     dialog->open();
+}
+
+void MainWindow::packageWorldRelease(const QString& version, const QString& sdk)
+{
+    const QString root = QFileInfo(Controller_->State().DescriptorPath).absolutePath();
+    PlayStartSettings start;
+    QString error;
+    if (ReadPlayStartSettings(root, start, error) != PlayStartReadStatus::Ok)
+    {
+        QMessageBox::warning(
+            this,
+            QStringLiteral("Set the Starting World"),
+            QStringLiteral("Save a first-person Raster Starting World in Play Settings. %1").arg(error));
+        return;
+    }
+    const QFileInfo savedWorld(QDir(root).filePath(start.World));
+    const QString expectedWorld = savedWorld.canonicalFilePath();
+    const bool hasWorldEdits = World_->Dirty() == true && expectedWorld.isEmpty() == false &&
+                               QFileInfo(World_->Path()).canonicalFilePath() == expectedWorld;
+    const bool hasScriptEdits = Scripts_->Dirty();
+    if (hasWorldEdits == false && hasScriptEdits == false)
+    {
+        finishWorldReleaseSave(version, sdk, {}, Controller_->State().ProjectEpoch);
+        return;
+    }
+    QMessageBox notice(QMessageBox::Question,
+                       QStringLiteral("Save Before Packaging"),
+                       QStringLiteral("Release uses the saved Starting World and scripts. Save the pending edits "
+                                      "and continue packaging?"),
+                       QMessageBox::Cancel,
+                       this);
+    notice.setObjectName(QStringLiteral("worldReleaseSaveConfirm"));
+    QPushButton* save = notice.addButton(QStringLiteral("Save and Continue"), QMessageBox::AcceptRole);
+    notice.setDefaultButton(QMessageBox::Cancel);
+    static_cast<void>(notice.exec());
+    if (notice.clickedButton() != save)
+    {
+        return;
+    }
+    if ((hasScriptEdits == true && Scripts_->Save() == false) || (hasWorldEdits == true && World_->Save() == false))
+    {
+        QMessageBox::warning(
+            this,
+            QStringLiteral("Release Was Not Started"),
+            QStringLiteral("Resolve the save error in the World or Scripts workspace and package again."));
+        return;
+    }
+    finishWorldReleaseSave(version,
+                           sdk,
+                           hasWorldEdits == true ? expectedWorld : QString(),
+                           Controller_->State().ProjectEpoch);
+}
+
+void MainWindow::finishWorldReleaseSave(const QString& version,
+                                        const QString& sdk,
+                                        const QString& expectedWorld,
+                                        foundation::uint64 projectEpoch)
+{
+    if (Controller_->State().ProjectEpoch != projectEpoch ||
+        (expectedWorld.isEmpty() == false && QFileInfo(World_->Path()).canonicalFilePath() != expectedWorld))
+    {
+        return;
+    }
+    if (expectedWorld.isEmpty() == false && World_->IsSavePending() == true)
+    {
+        QTimer::singleShot(RELEASE_SAVE_POLL_MILLISECONDS, this, [this, version, sdk, expectedWorld, projectEpoch]() {
+            finishWorldReleaseSave(version, sdk, expectedWorld, projectEpoch);
+        });
+        return;
+    }
+    if ((expectedWorld.isEmpty() == false && World_->Dirty() == true) || Scripts_->Dirty() == true)
+    {
+        QMessageBox::warning(this,
+                             QStringLiteral("Release Was Not Started"),
+                             QStringLiteral("Save the remaining World or Scripts edits, then package again."));
+        return;
+    }
+    if (Controller_->Caps().CanPackage == false)
+    {
+        StatusLabel_->setText(QStringLiteral("Finish the current task and save Project Settings, then package again."));
+        return;
+    }
+    showToolWindow(OutputDock_);
+    Controller_->PackageRelease(QString(WORLD_RELEASE_PROFILE), version, sdk);
 }
 
 bool MainWindow::ShouldRestart() const noexcept
