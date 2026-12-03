@@ -1,0 +1,209 @@
+# Single-interface RT1 and grazing shared-edge controls, in world metres.
+# Camera looks along +Z. The four glass targets are centred at y=5,2,-1,-4.
+# Red and green emitters occupy narrow windows along the analytic reflected
+# and transmitted rays. Their index-matched material passes rays straight on
+# without direct-light sampling at the marker. Exit and TIR faces point away
+# from the eye so RT1 treats the incident ray as inside glass.
+LookAt 0 0 -80  0 0 0  0 1 0
+Camera "perspective" "float fov" [12]
+Film "rgb" "integer xresolution" [96] "integer yresolution" [96]
+WorldBegin
+# A flat normal map retains the emitter's authored material in the PBRT cook.
+MakeNamedMaterial "marker" "string type" ["dielectric"] "float eta" [1]
+  "string normalmap" ["adjoint-marker-normal.tga"]
+
+# Air to glass
+
+AttributeBegin
+
+Material "dielectric" "float eta" [1.5]
+
+Shape "trianglemesh"
+  "point3 P" [0.61796565 4.2808971 0.50932251 -0.6611353 4.2808971 -0.45187506 -0.61796565 5.7191029 -0.50932251 0.6611353 5.7191029 0.45187506]
+  "integer indices" [0 1 2 0 2 3]
+  "normal N" [0.6 -0.049902629 -0.79844206 0.6 -0.049902629 -0.79844206 0.6 -0.049902629 -0.79844206 0.6 -0.049902629 -0.79844206]
+
+AttributeEnd
+
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [1 0 0] "bool twosided" [true]
+NamedMaterial "marker"
+Shape "trianglemesh"
+  "point3 P" [2.2141343 4.2064496 -1.2902664 2.560711 4.2064496 -0.09968474 2.5858657 5.7062208 -0.10700726 2.239289 5.7062208 -1.2975889]
+  "integer indices" [0 1 2 0 2 3]
+  "normal N" [-0.96 0.01746592 0.27945472 -0.96 0.01746592 0.27945472 -0.96 0.01746592 0.27945472 -0.96 0.01746592 0.27945472]
+AttributeEnd
+
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [0 1 0] "bool twosided" [true]
+NamedMaterial "marker"
+Shape "trianglemesh"
+  "point3 P" [-0.16682191 4.4031516 2.571642 -1.0036979 4.4031516 2.3735548 -0.98272351 5.900385 2.2849423 -0.14584748 5.900385 2.4830295]
+  "integer indices" [0 1 2 0 2 3]
+  "normal N" [0.22990908 -0.060707304 -0.97131686 0.22990908 -0.060707304 -0.97131686 0.22990908 -0.060707304 -0.97131686 0.22990908 -0.060707304 -0.97131686]
+AttributeEnd
+
+# Glass to air
+
+AttributeBegin
+
+Material "dielectric" "float eta" [1.5]
+
+Shape "trianglemesh"
+  "point3 P" [-0.73977403 1.2801889 -0.30496946 0.72657687 1.2801889 0.3351985 0.73977403 2.7198111 0.30496946 -0.72657687 2.7198111 -0.3351985]
+  "integer indices" [0 1 2 0 2 3]
+  "normal N" [-0.4 0.022905722 0.91622886 -0.4 0.022905722 0.91622886 -0.4 0.022905722 0.91622886 -0.4 0.022905722 0.91622886]
+
+AttributeEnd
+
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [1 0 0] "bool twosided" [true]
+NamedMaterial "marker"
+Shape "trianglemesh"
+  "point3 P" [1.4021542 1.2076216 -2.1454603 2.2452126 1.2076216 -1.236146 2.2639064 2.707405 -1.2534777 1.420848 2.707405 -2.162792]
+  "integer indices" [0 1 2 0 2 3]
+  "normal N" [-0.73321211 0.01699469 0.6797876 -0.73321211 0.01699469 0.6797876 -0.73321211 0.01699469 0.6797876 -0.73321211 0.01699469 0.6797876]
+AttributeEnd
+
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [0 1 0] "bool twosided" [true]
+NamedMaterial "marker"
+Shape "trianglemesh"
+  "point3 P" [0.99744225 1.3110286 2.3511332 0.16049366 1.3110286 2.5489135 0.15210316 2.8105849 2.5134074 0.98905176 2.8105849 2.3156271]
+  "integer indices" [0 1 2 0 2 3]
+  "normal N" [-0.22990908 -0.024322703 -0.97290812 -0.22990908 -0.024322703 -0.97290812 -0.22990908 -0.024322703 -0.97290812 -0.22990908 -0.024322703 -0.97290812]
+AttributeEnd
+
+# Equal indices
+
+AttributeBegin
+
+Material "dielectric" "float eta" [1]
+
+Shape "trianglemesh"
+  "point3 P" [0.64430188 -1.719964 0.47426461 -0.63566212 -1.719964 -0.48578339 -0.64430188 -0.280036 -0.47426461 0.63566212 -0.280036 0.48578339]
+  "integer indices" [0 1 2 0 2 3]
+  "normal N" [0.6 0.0099992188 -0.79993751 0.6 0.0099992188 -0.79993751 0.6 0.0099992188 -0.79993751 0.6 0.0099992188 -0.79993751]
+
+AttributeEnd
+
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [1 0 0] "bool twosided" [true]
+NamedMaterial "marker"
+Shape "trianglemesh"
+  "point3 P" [2.2289323 -1.7412461 -1.2958839 2.5761073 -1.7412461 -0.10547656 2.5710677 -0.24125528 -0.10400678 2.2238927 -0.24125528 -1.2944141]
+  "integer indices" [0 1 2 0 2 3]
+  "normal N" [-0.96 -0.0034997266 0.27997813 -0.96 -0.0034997266 0.27997813 -0.96 -0.0034997266 0.27997813 -0.96 -0.0034997266 0.27997813]
+AttributeEnd
+
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [0 1 0] "bool twosided" [true]
+NamedMaterial "marker"
+Shape "trianglemesh"
+  "point3 P" [0.43 -1.781189 2.4904304 -0.43 -1.781189 2.4904304 -0.43 -0.28130615 2.509179 0.43 -0.28130615 2.509179]
+  "integer indices" [0 1 2 0 2 3]
+  "normal N" [-0 0.012499024 -0.99992188 -0 0.012499024 -0.99992188 -0 0.012499024 -0.99992188 -0 0.012499024 -0.99992188]
+AttributeEnd
+
+# Total internal reflection
+
+AttributeBegin
+
+Material "dielectric" "float eta" [1.5]
+
+Shape "trianglemesh"
+  "point3 P" [-0.46235027 -4.7196767 -0.65322096 0.49688265 -4.7196767 0.62735399 0.46235027 -3.2803233 0.65322096 -0.49688265 -3.2803233 -0.62735399]
+  "integer indices" [0 1 2 0 2 3]
+  "normal N" [-0.8 -0.02996257 0.5992514 -0.8 -0.02996257 0.5992514 -0.8 -0.02996257 0.5992514 -0.8 -0.02996257 0.5992514]
+
+AttributeEnd
+
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [1 0 0] "bool twosided" [true]
+NamedMaterial "marker"
+Shape "trianglemesh"
+  "point3 P" [2.5633319 -4.784883 0.10093549 2.2165312 -4.784883 1.2914519 2.2366681 -3.2850297 1.2973178 2.5834688 -3.2850297 0.1068014]
+  "integer indices" [0 1 2 0 2 3]
+  "normal N" [-0.96 0.013982533 -0.27965065 -0.96 0.013982533 -0.27965065 -0.96 0.013982533 -0.27965065 -0.96 0.013982533 -0.27965065]
+AttributeEnd
+
+# Shared interpolated normals: the edge normals are 83 degrees from +Z.
+
+AttributeBegin
+
+Material "dielectric" "float eta" [1.5]
+
+Shape "trianglemesh"
+  "point3 P" [3 0 4 4 -1.65 0 4 1.65 0 5 0 -2]
+  "integer indices" [0 1 2 3 2 1]
+  "normal N" [0.9701425 0 0.24253563 0.99254615 0 0.12186934 0.99254615 0 0.12186934 0.89442719 0 0.4472136]
+
+AttributeEnd
+
+# Face-normal control
+
+AttributeBegin
+
+Material "dielectric" "float eta" [1.5]
+
+Shape "trianglemesh"
+  "point3 P" [3 -6.5 4 4 -8.15 0 4 -4.85 0]
+  "integer indices" [0 1 2]
+  "normal N" [0.9701425 0 0.24253563 0.9701425 0 0.24253563 0.9701425 0 0.24253563]
+
+Shape "trianglemesh"
+  "point3 P" [5 -6.5 -2 4 -4.85 0 4 -8.15 0]
+  "integer indices" [0 1 2]
+  "normal N" [0.89442719 0 0.4472136 0.89442719 0 0.4472136 0.89442719 0 0.4472136]
+
+AttributeEnd
+
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [1 0 0] "bool twosided" [true]
+NamedMaterial "marker"
+Shape "trianglemesh"
+  "point3 P" [-6 -0.65 6 -6 0.65 6 0 0.65 6 0 -0.65 6]
+  "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [0 1 0] "bool twosided" [true]
+NamedMaterial "marker"
+Shape "trianglemesh"
+  "point3 P" [0 -0.65 6 0 0.65 6 1.55 0.65 6 1.55 -0.65 6]
+  "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [0 0 1] "bool twosided" [true]
+NamedMaterial "marker"
+Shape "trianglemesh"
+  "point3 P" [1.55 -0.65 6 1.55 0.65 6 6 0.65 6 6 -0.65 6]
+  "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [1 0 0] "bool twosided" [true]
+NamedMaterial "marker"
+Shape "trianglemesh"
+  "point3 P" [-6 -7.15 6 -6 -5.85 6 0 -5.85 6 0 -7.15 6]
+  "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [0 1 0] "bool twosided" [true]
+NamedMaterial "marker"
+Shape "trianglemesh"
+  "point3 P" [0 -7.15 6 0 -5.85 6 1.55 -5.85 6 1.55 -7.15 6]
+  "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [0 0 1] "bool twosided" [true]
+NamedMaterial "marker"
+Shape "trianglemesh"
+  "point3 P" [1.55 -7.15 6 1.55 -5.85 6 6 -5.85 6 6 -7.15 6]
+  "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+
+WorldEnd

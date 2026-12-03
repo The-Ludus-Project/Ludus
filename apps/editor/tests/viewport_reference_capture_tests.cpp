@@ -19,6 +19,7 @@
 #include "internal/world_workspace.h"
 
 #include "entropy_fixture.h"
+#include "internal/playable_world.h"
 #include "internal/preview_lighting.h"
 #include "internal/render_graph_defaults.h"
 #include "internal/render_graph_preview.h"
@@ -64,6 +65,7 @@
 #include <QLineEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalSpy>
@@ -1084,10 +1086,10 @@ constexpr float32 BUST_VERTICAL_FOV_RADIANS = 0.7F;
 constexpr float32 BUST_NEAR_WORLD = 0.01F;
 constexpr float32 BUST_FAR_WORLD = 10;
 
-/// Longest wait for the bust's import, Make Skin and placement cook on a loaded machine.
-constexpr int64 BUST_SCENE_WAIT_MILLISECONDS = 120000;
+/// Longest wait for an authored fixture's import and placement cook on a loaded machine.
+constexpr int64 AUTHORED_SCENE_WAIT_MILLISECONDS = 120000;
 /// Wait until no scene operation or placement cook runs and the World's presented scene is validated.
-LevelWorkspace& WaitForBustScene(const WorldWorkspace& workspace)
+LevelWorkspace& WaitForValidatedScene(const WorldWorkspace& workspace)
 {
     LevelWorkspace* levelOrNull = workspace.findChild<LevelWorkspace*>();
     REQUIRE(levelOrNull != nullptr);
@@ -1097,7 +1099,7 @@ LevelWorkspace& WaitForBustScene(const WorldWorkspace& workspace)
         return workspace.CanSave() == true && levelOrNull->CanStartOperation() == true &&
                levelOrNull->GetPlacementValidation() == PlacementValidation::Ready;
     };
-    while (isSettled() == false && timer.elapsed() < BUST_SCENE_WAIT_MILLISECONDS)
+    while (isSettled() == false && timer.elapsed() < AUTHORED_SCENE_WAIT_MILLISECONDS)
     {
         QTest::qWait(10);
     }
@@ -1142,9 +1144,9 @@ RenderScene LoadBustScene(const QString& temporaryRoot, bool isSkin)
     WorldWorkspace workspace;
     workspace.SetProject(root, 1);
     REQUIRE(workspace.Open(path) == true);
-    static_cast<void>(WaitForBustScene(workspace));
+    static_cast<void>(WaitForValidatedScene(workspace));
     REQUIRE(workspace.ImportScene(copy.filePath(QStringLiteral("infinite-head-lit.gltf"))) == true);
-    LevelWorkspace& level = WaitForBustScene(workspace);
+    LevelWorkspace& level = WaitForValidatedScene(workspace);
     QString head;
     for (const PreviewObject& object : level.PreviewScene().Objects)
     {
@@ -1162,9 +1164,9 @@ RenderScene LoadBustScene(const QString& temporaryRoot, bool isSkin)
         QPushButton* assignOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldAssignSkin"));
         REQUIRE(assignOrNull != nullptr);
         assignOrNull->click();
-        static_cast<void>(WaitForBustScene(workspace));
+        static_cast<void>(WaitForValidatedScene(workspace));
     }
-    RenderScene scene = WaitForBustScene(workspace).PreviewScene();
+    RenderScene scene = WaitForValidatedScene(workspace).PreviewScene();
     workspace.StopPreview();
     REQUIRE(scene.Lit == true);
     return scene;
@@ -1310,6 +1312,137 @@ BustParity MeasureBustParity(const Array<renderer::ReferencePixel>& cpu, const A
     return parity;
 }
 } // namespace
+
+TEST_CASE("RT1 captures the saved adjoint-scattering World on CPU and Metal",
+          "[editor][reference-capture][gpu][reference-compute][adjoint-world]")
+{
+#if defined(__APPLE__)
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("No Metal adapter on this host");
+    }
+    rhi::DeviceInfo deviceInfo;
+    REQUIRE(rhi::GetDeviceInfo(device.Device, deviceInfo) == rhi::DeviceStatus::Ready);
+    REQUIRE(deviceInfo.Startup.SelectedBackend == rhi::Backend::Metal);
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QDir root(QFileInfo(project.path()).canonicalFilePath());
+    constexpr int32 EXTENT = 96;
+    constexpr uint32 SAMPLES = 256;
+    constexpr uint32 DEPTH = 4;
+    constexpr uint64 SEED = 871;
+    const QString worldPath = root.filePath(QStringLiteral("adjoint-scattering.world.json"));
+    const QString sourceName = QStringLiteral("adjoint-scattering.pbrt");
+    const QDir sources(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/materials"));
+    const QString importedPath = root.filePath(sourceName);
+    const QString normalName = QStringLiteral("adjoint-marker-normal.tga");
+    REQUIRE(QFile::copy(sources.filePath(sourceName), importedPath) == true);
+    REQUIRE(QFile::copy(sources.filePath(normalName), root.filePath(normalName)) == true);
+
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument empty;
+    REQUIRE(empty.LoadSchema(schema, error) == true);
+    REQUIRE(empty.New(error) == true);
+    QSaveFile worldFile(worldPath);
+    REQUIRE(worldFile.open(QIODevice::WriteOnly) == true);
+    const QByteArray worldBytes = empty.Encode();
+    REQUIRE(worldFile.write(worldBytes) == worldBytes.size());
+    REQUIRE(worldFile.commit() == true);
+    {
+        WorldWorkspace workspace;
+        workspace.SetProject(root.path(), 1);
+        REQUIRE(workspace.Open(worldPath) == true);
+        REQUIRE(workspace.ImportScene(importedPath) == true);
+        static_cast<void>(WaitForValidatedScene(workspace));
+        REQUIRE(workspace.Save() == true);
+        static_cast<void>(WaitForValidatedScene(workspace));
+        REQUIRE(workspace.Dirty() == false);
+        workspace.StopPreview();
+    }
+    WorldWorkspace reopened;
+    reopened.SetProject(root.path(), 2);
+    REQUIRE(reopened.Open(worldPath) == true);
+    const RenderScene scene = WaitForValidatedScene(reopened).PreviewScene();
+    REQUIRE(scene.Lit == true);
+    REQUIRE(scene.Definition.Get() != nullptr);
+    const ludus::resources::SceneDefinition& definition = *scene.Definition;
+    constexpr math::Vector3 AUTHORED_EYE_WORLD{0, 0, -80};
+    CHECK(definition.Eye == AUTHORED_EYE_WORLD);
+    const QString output = qEnvironmentVariable("LUDUS_ADJOINT_CAPTURE_OUTPUT");
+    if (output.isEmpty() == false)
+    {
+        REQUIRE(QDir().mkpath(output) == true);
+        const QDir evidence(output);
+        const bool hasExport = ExportCookedWorldScene(root.path(),
+                                                      reopened.Document(),
+                                                      evidence.filePath(QStringLiteral("scene.luscn")),
+                                                      evidence.filePath(QStringLiteral("scene.manifest.json")),
+                                                      error);
+        INFO(error.toStdString());
+        REQUIRE(hasExport == true);
+    }
+    reopened.StopPreview();
+
+    // Match the installed reference_scene perspective and jitter, so both consumers
+    // see the same saved camera and the same pixel footprints.
+    constexpr float32 NEAR_WORLD = 0.05F;
+    constexpr float32 FAR_WORLD = 100;
+    math::Matrix4 worldToView;
+    math::Matrix4 viewToClip;
+    REQUIRE(math::TryLookAt(definition.Eye, definition.Target, definition.Up, worldToView) ==
+            math::MathStatus::Success);
+    REQUIRE(math::TryPerspectiveReverseZ(definition.VerticalFov, 1, NEAR_WORLD, FAR_WORLD, viewToClip) ==
+            math::MathStatus::Success);
+    renderer::ViewDescription view;
+    view.WorldToClip = viewToClip * worldToView;
+    view.CameraPosition = definition.Eye;
+    view.Depth = renderer::DepthConvention::ReverseZ;
+    const QSize extent(EXTENT, EXTENT);
+    ViewportReferenceSettings settings;
+    settings.LongSide = EXTENT;
+    settings.Samples = SAMPLES;
+    settings.MaxDepth = DEPTH;
+    settings.Seed = SEED;
+    settings.ShouldCenterRays = false;
+    for (const renderer::ReferenceTraversal traversal :
+         {renderer::ReferenceTraversal::CpuOracle, renderer::ReferenceTraversal::GpuCompute})
+    {
+        CAPTURE(static_cast<uint32>(traversal));
+        settings.Traversal = traversal;
+        ViewportReferenceCapture capture;
+        const bool isStarted = capture.Start(device.Device, device.Surface, scene, view, extent, settings, error);
+        INFO(error.toStdString());
+        REQUIRE(isStarted == true);
+        const ViewportReferencePhase phase = RunToEnd(capture, GetCaptureTimeoutMilliseconds(traversal));
+        INFO(capture.GetError().toStdString());
+        REQUIRE(phase == ViewportReferencePhase::Complete);
+        renderer::ReferenceCaptureInfo info;
+        REQUIRE(capture.GetInfo(info) == true);
+        CHECK(info.Traversal == traversal);
+        CHECK(info.InvalidContributions == 0);
+        CHECK(info.MinimumSamples == SAMPLES);
+        CHECK(info.MaximumSamples == SAMPLES);
+        CHECK(info.NullBsdfSamples > 0);
+        if (output.isEmpty() == false)
+        {
+            const QString name = traversal == renderer::ReferenceTraversal::CpuOracle
+                                     ? QStringLiteral("editor-cpu.luhdr")
+                                     : QStringLiteral("editor-gpu.luhdr");
+            QByteArray bytes;
+            REQUIRE(capture.EncodeHdr(bytes, error) == true);
+            QSaveFile file(QDir(output).filePath(name));
+            REQUIRE(file.open(QIODevice::WriteOnly) == true);
+            REQUIRE(file.write(bytes) == bytes.size());
+            REQUIRE(file.commit() == true);
+        }
+    }
+#else
+    SKIP("This saved World fixture qualifies native Metal Editor and SDK captures");
+#endif
+}
 
 TEST_CASE("RT1 skin scatters light under the character bust's surface on CPU and GPU",
           "[editor][reference-capture][gpu][reference-compute][skin-bust]")
