@@ -1,16 +1,31 @@
 // Test-only copies exercise failure boundaries without changing the live invocation.
 bool ValidateSceneRandomLimits(SceneContext scene, RayLaunch launch, RayQueryContext queries)
 {
+    const uint DRAW_COUNT = 8;
     RayQueryContext uniformQueries = queries;
+    for (uint dimension = 0; dimension < DRAW_COUNT; ++dimension)
+    {
+        const float addressed = SampleUniformFloat01(launch, dimension);
+        if (uniformQueries.NextRandomDimension != dimension)
+            return false;
+        const float streamed = SampleUniformFloat01(uniformQueries);
+        if (asuint(streamed) != asuint(addressed) || streamed < 0 || streamed >= 1 ||
+            uniformQueries.HasFailed == true || uniformQueries.NextRandomDimension != dimension + 1)
+            return false;
+    }
+
     uniformQueries.NextRandomDimension = RANDOM_MAX_DIMENSION;
-    float last = SampleSceneRandom(uniformQueries);
+    float last = SampleUniformFloat01(uniformQueries);
     if (last != SampleUniformFloat01(launch, RANDOM_MAX_DIMENSION) || uniformQueries.HasFailed == true)
         return false;
-    float exhausted = SampleSceneRandom(uniformQueries);
+    float exhausted = SampleUniformFloat01(uniformQueries);
     if (exhausted != 0 || uniformQueries.HasFailed == false ||
+        uniformQueries.FailureReason != LUDUS_SCENE_FAILURE_RANDOM_EXHAUSTED ||
         uniformQueries.NextRandomDimension != RANDOM_MAX_DIMENSION + 1)
         return false;
-    if (SampleSceneRandom(uniformQueries) != 0 || SelectLight(scene, uniformQueries).HasSample == true ||
+    if (SampleUniformUInt(uniformQueries, 1, 1) != 0 || SampleUniformFloat01(uniformQueries) != 0 ||
+        SelectLight(scene, uniformQueries).HasSample == true ||
+        uniformQueries.FailureReason != LUDUS_SCENE_FAILURE_RANDOM_EXHAUSTED ||
         uniformQueries.NextRandomDimension != RANDOM_MAX_DIMENSION + 1)
         return false;
     if (GetLightCount(scene) > 0)
@@ -57,7 +72,7 @@ bool ValidateSceneIntegerSampling(RayLaunch launch, RayQueryContext queries)
                                        maximumExclusive - minimumInclusive,
                                        expectedOffset) == false)
                 return false;
-            uint value = SampleSceneRandom(rangeQueries, minimumInclusive, maximumExclusive);
+            uint value = SampleUniformUInt(rangeQueries, minimumInclusive, maximumExclusive);
             if (value != minimumInclusive + expectedOffset || value < minimumInclusive || value >= maximumExclusive ||
                 rangeQueries.HasFailed == true || rangeQueries.NextRandomDimension != dimension + 1)
                 return false;
@@ -68,18 +83,22 @@ bool ValidateSceneIntegerSampling(RayLaunch launch, RayQueryContext queries)
     for (uint rangeIndex = 0; rangeIndex < INVALID_RANGE_COUNT; ++rangeIndex)
     {
         RayQueryContext invalidQueries = queries;
-        if (SampleSceneRandom(invalidQueries, invalidRanges[rangeIndex].x, invalidRanges[rangeIndex].y) != 0 ||
-            invalidQueries.HasFailed == false || invalidQueries.NextRandomDimension != 0)
+        if (SampleUniformUInt(invalidQueries, invalidRanges[rangeIndex].x, invalidRanges[rangeIndex].y) != 0 ||
+            invalidQueries.HasFailed == false || invalidQueries.FailureReason != LUDUS_SCENE_FAILURE_INVALID_ARGUMENT ||
+            invalidQueries.NextRandomDimension != 0)
             return false;
-        if (SampleSceneRandom(invalidQueries, 0, 1) != 0 || invalidQueries.NextRandomDimension != 0)
+        if (SampleUniformUInt(invalidQueries, 1, 2) != 0 || SampleUniformFloat01(invalidQueries) != 0 ||
+            invalidQueries.FailureReason != LUDUS_SCENE_FAILURE_INVALID_ARGUMENT ||
+            invalidQueries.NextRandomDimension != 0)
             return false;
     }
     RayQueryContext lastQueries = queries;
     lastQueries.NextRandomDimension = RANDOM_MAX_DIMENSION;
-    if (SampleSceneRandom(lastQueries, 5, 6) != 5 || lastQueries.HasFailed == true ||
+    if (SampleUniformUInt(lastQueries, 5, 6) != 5 || lastQueries.HasFailed == true ||
         lastQueries.NextRandomDimension != RANDOM_MAX_DIMENSION + 1)
         return false;
-    if (SampleSceneRandom(lastQueries, 5, 6) != 0 || lastQueries.HasFailed == false ||
+    if (SampleUniformUInt(lastQueries, 5, 6) != 0 || lastQueries.HasFailed == false ||
+        lastQueries.FailureReason != LUDUS_SCENE_FAILURE_RANDOM_EXHAUSTED ||
         lastQueries.NextRandomDimension != RANDOM_MAX_DIMENSION + 1)
         return false;
     return true;
@@ -334,7 +353,7 @@ float3 GenerateRay(SceneContext scene, RayLaunch launch, inout RayQueryContext q
             FailSceneQuery(queries, LUDUS_SCENE_FAILURE_AUTHORED_FIRST);
     }
     // Check automatic initialization against the independently addressed public API.
-    float first = SampleSceneRandom(queries);
+    float first = SampleUniformFloat01(queries);
     if (first != SampleUniformFloat01(launch, 0))
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_AUTHORED_FIRST);
     payload.ExpectedMissRandom = SampleUniformFloat01(launch, 1);

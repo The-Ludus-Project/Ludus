@@ -44,7 +44,7 @@ bool TrySampleEmitterTriangle(SceneContext scene,
     {
         return false;
     }
-    const float targetAreaWorld = SampleSceneRandom(queries) * emitter.z;
+    const float targetAreaWorld = SampleUniformFloat01(queries) * emitter.z;
     float cumulativeAreaWorld = 0.0f;
     [loop] for (uint i = 0; i < triangleCount; ++i)
     {
@@ -86,8 +86,8 @@ float3 SampleLightDirectLighting(SceneContext scene,
     }
     // Area-proportional triangle choice and a uniform point give density 1 / emitter area.
     const float lightPdfArea = selection.SelectionPmf / GetEmitter(scene, selection.EmitterIndex).z;
-    const float u = SampleSceneRandom(queries);
-    const float v = SampleSceneRandom(queries);
+    const float u = SampleUniformFloat01(queries);
+    const float v = SampleUniformFloat01(queries);
     if (queries.HasFailed == true || isfinite(lightPdfArea) == false || lightPdfArea <= 0.0f)
     {
         return float3(0);
@@ -155,9 +155,9 @@ float3 SampleBsdfDirectLighting(SceneContext scene,
                                 uint tileIndex,
                                 inout RayQueryContext queries)
 {
-    const float sampleLobe = SampleSceneRandom(queries);
-    const float sampleRadius = SampleSceneRandom(queries);
-    const float sampleAngle = SampleSceneRandom(queries);
+    const float sampleLobe = SampleUniformFloat01(queries);
+    const float sampleRadius = SampleUniformFloat01(queries);
+    const float sampleAngle = SampleUniformFloat01(queries);
     if (queries.HasFailed == true)
     {
         return float3(0);

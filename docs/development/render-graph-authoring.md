@@ -1758,7 +1758,7 @@ unchanged. The readable plan summary names the source with a
 
 **Random streams in multi-pass sequences.** Every pass of a sequence is seeded
 identically, and each pass's automatic stream starts at dimension zero. Two passes
-that both draw automatic samples (`SampleSceneRandom(queries)`, `SelectLight(scene,
+that both draw automatic samples (`SampleUniformFloat01(queries)`, `SelectLight(scene,
 queries)`) therefore see the same values at each pixel. Decorrelate them with one
 of two patterns:
 
@@ -5440,7 +5440,9 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | TraceClosest / TestVisibility | Closest or occlusion query with explicit miss/surface/failure status. `TestVisibility` accepts a `SurfaceHit` or a world-space ray origin. |
 | FindVisibleLineIntervals / ClearLineVisibility | Visible parts of a world-space segment from a receiver, as sorted parameter intervals; see [Find the visible parts of a segment](#find-the-visible-parts-of-a-segment) |
 | SpawnSurfaceRay | Error-bound origin offset for a unit world direction and explicit maximum distance |
-| SampleUniformFloat01 / SampleSceneRandom | Uniform draw at an explicit pixel sample dimension / next draw from the invocation stream |
+| SampleUniformFloat01 | Uniform float in `[0, 1)` at an explicit pixel sample dimension or from the invocation stream |
+| SampleUniformUInt | Uniform unsigned integer in a half-open range from the invocation stream |
+| SampleSceneWeightedIndex | Categorical index from caller-provided weights using the invocation stream |
 | MakeCameraRay | Camera ray through a chosen subpixel position |
 | RequireSceneBsdf | Check the assigned scene materials against a pass’s transport or fixed-dimension reflection requirements and report a repairable failure. The renderer decides from each material's declared capabilities, not its model name |
 | EvaluateStandardBsdf / SampleStandardBsdf | Optional existing scattering-model primitives; no integrator or MIS |
@@ -6025,8 +6027,8 @@ The renderer initializes a deterministic stream from the seed, pixel and
 progressive sample index before invoking raygen. Each call advances the stream:
 
 ```slang
-const float u = SampleSceneRandom(queries);
-const float v = SampleSceneRandom(queries);
+const float u = SampleUniformFloat01(queries);
+const float v = SampleUniformFloat01(queries);
 const float root = sqrt(u);
 const float2 barycentric = float2(root * (1 - v), root * v);
 ```
@@ -6043,7 +6045,7 @@ For a uniform unsigned integer, pass an inclusive lower bound and an exclusive
 upper bound:
 
 ```slang
-const uint index = SampleSceneRandom(queries, 0, count);
+const uint index = SampleUniformUInt(queries, 0, count);
 ```
 
 For positive `count`, this returns an index in `[0, count)`. Any `uint` bounds
@@ -6067,11 +6069,13 @@ Each index has probability proportional to its weight, so the example selects
 index 0 one quarter of the time and index 2 three quarters of the time. Weights
 may be normalized or unnormalized. Float precision limits how small a weight
 can be relative to the total and still occupy an interval. The helper uses a
-linear scan and spends one dimension from the same invocation stream. Negative
-or nonfinite weights and a zero total latch an invalid-argument failure. On
-failure the helper returns `SCENE_INVALID_INDEX`. LUSL provides the vector
-overloads through `scene_shader.luslh` using `float32x2`, `float32x3`, and
-`float32x4`.
+linear scan and draws one dimension from the invocation stream before validating
+the weights. Negative or nonfinite weights and a zero total latch
+`LUDUS_SCENE_FAILURE_INVALID_ARGUMENT`. An exhausted stream latches
+`LUDUS_SCENE_FAILURE_RANDOM_EXHAUSTED`. A prior failure preserves its first
+reason and leaves the stream in place. Each failure returns
+`SCENE_INVALID_INDEX`. LUSL exposes fixed-size float arrays and
+`float32x2`, `float32x3`, and `float32x4` through `scene_shader.luslh`.
 
 The stream admits dimensions zero through FoundationMath's
 `RANDOM_MAX_DIMENSION`, inclusive. Exhaustion latches `HasFailed` and returns
@@ -6084,6 +6088,42 @@ the automatic stream at its current dimension. For image launches, explicit and
 automatic draws can use the same addresses, so reserve disjoint dimensions when
 combining them.
 
+#### Migrate existing shader draws
+
+Update copied project shaders before rebuilding them against the new SDK.
+Replace each call by its argument list.
+
+| Previous call | Current call |
+| --- | --- |
+| `SampleSceneRandom(launch, dimension)` | `SampleUniformFloat01(launch, dimension)` |
+| `SampleSceneRandom(queries)` | `SampleUniformFloat01(queries)` |
+| `SampleSceneRandom(queries, minimumInclusive, maximumExclusive)` | `SampleUniformUInt(queries, minimumInclusive, maximumExclusive)` |
+
+Keep the arguments and their evaluation order. In LUSL, keep the explicit
+`inout` on the stream argument. The replacements preserve the draws, dimension
+consumption, and failure behavior. The SDK exports the current names, so the
+source rename is required when recompiling older graph projects. Existing built
+packages need no format migration.
+
+#### Name sampling APIs and proposal hooks
+
+Name new draws `Sample<Distribution><Domain>`, as in `SampleUniformFloat01`.
+Express the sampling source in the parameters. Use `SelectLight`-style names
+for choices from scene data and keep their matching PMF functions.
+The existing `SampleSceneWeightedIndex` spelling identifies the categorical
+draw from caller-provided weights.
+
+Name sample patterns for how they arrange unit coordinates, such as stratified
+pixel or scrambled Sobol, and declare their dimension groups and sample count
+constraints. For a typed proposal hook, name its role in the graph, such as
+`ContinuationProposal`. Name its methods for the outcome and probability
+measure, such as `TrySampleDirection` and `EvaluatePdfSolidAngle`. Use the same
+bound proposal type for the draw and its probability evaluation. See the
+[renderer sampling architecture](../architecture/renderer-sampling.md#project-authored-proposals)
+for the typed hook contract.
+
+#### Sample scene lights from the invocation stream
+
 The default distribution is uniform over analytic sources, emitting instance/slot
 groups and the optional environment. Mesh triangles are selected by world area,
 then sampled uniformly on the triangle. Splitting a triangle does not multiply
@@ -6092,7 +6132,7 @@ black texels and back-side one-sided samples remain zero-contribution events.
 The initial environment proposal is uniform sphere, including HDR maps.
 
 `SampleLight(scene, pointWorld, policy, queries)` draws from the same invocation
-stream as `SampleSceneRandom`. Pass a position in world metres, such as a point
+stream as the uniform and weighted draws. Pass a position in world metres, such as a point
 on a diffraction edge, or pass a `SurfaceHit`. With eligible lights, the call
 reserves one slot for choosing the light and three for its incident sample.
 Empty eligible light sets leave the stream in place. If the remaining stream

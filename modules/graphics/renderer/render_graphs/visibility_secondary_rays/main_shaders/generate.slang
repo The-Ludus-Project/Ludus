@@ -17,8 +17,9 @@ float3 GenerateRay(SceneContext scene, RayLaunch launch, inout RayQueryContext i
     if (IsDielectricMaterial(material) == true)
     {
         // Glass reflects or refracts by its Fresnel probability; the weight carries 1/eta^2 across refraction.
-        float3 samples =
-            float3(SampleSceneRandom(inoutQueries), SampleSceneRandom(inoutQueries), SampleSceneRandom(inoutQueries));
+        float3 samples = float3(SampleUniformFloat01(inoutQueries),
+                                SampleUniformFloat01(inoutQueries),
+                                SampleUniformFloat01(inoutQueries));
         StandardBsdfTransportSample sampled =
             SampleDielectricTransport(material, -launch.CameraRay.DirectionWorld, samples);
         if (sampled.HasSample == false)

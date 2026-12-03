@@ -132,8 +132,8 @@ float3 ShadeReflections(SceneContext scene, RayLaunch launch, inout RayQueryCont
 
     // Both draws are taken for every surface, so a pixel's stream addresses do not depend on its material.
     // Separate statements fix the order of the two draws.
-    const float radiusSample = SampleSceneRandom(inoutQueries);
-    const float angleSample = SampleSceneRandom(inoutQueries);
+    const float radiusSample = SampleUniformFloat01(inoutQueries);
+    const float angleSample = SampleUniformFloat01(inoutQueries);
     const float3 directionWorld =
         SampleStandardSpecularLobe(material, viewDirectionWorld, float2(radiusSample, angleSample));
     // A zero direction is the ordinary rejection: no specular lobe, or a reflection below the surface.
