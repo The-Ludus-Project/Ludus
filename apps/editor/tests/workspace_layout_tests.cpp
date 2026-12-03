@@ -1002,7 +1002,7 @@ TEST_CASE("Crowded document tabs shorten their titles with an ellipsis and keep 
     QList<QWidget*> documents;
     for (const QString& title : titles)
     {
-        auto* document = new QWidget;
+        QWidget* document = new QWidget;
         document->setObjectName(QStringLiteral("document:") + title);
         well.AddDocument(document, title, DocumentCloseMode::OwnerCloses);
         documents.append(document);
@@ -1063,7 +1063,7 @@ TEST_CASE("A document tab's tool tip opens below the strip and covers no tab", "
     QList<QWidget*> documents;
     for (const QString& title : titles)
     {
-        auto* document = new QWidget;
+        QWidget* document = new QWidget;
         document->setObjectName(QStringLiteral("document:") + title);
         well.AddDocument(document, title, DocumentCloseMode::OwnerCloses);
         documents.append(document);
