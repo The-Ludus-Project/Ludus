@@ -473,7 +473,7 @@ bool DecodeStatic(Bytes pattern, const icu::Locale& locale, Array<char>& outText
 
 // ICU positions are UTF-16 code-unit offsets. Keep each argument movable, but
 // keep branch delimiters, plural replacement and apostrophe syntax in order.
-enum class InterchangeCode : uint32
+enum class InterchangeCode : uint8
 {
     Argument,
     Syntax,

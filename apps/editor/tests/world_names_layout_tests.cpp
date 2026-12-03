@@ -24,6 +24,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+
 namespace
 {
 using namespace ludus::editor;
@@ -36,7 +38,6 @@ constexpr int32 USUAL_SIDEBAR_WIDTH = 300;
 constexpr int32 WIDE_SIDEBAR_WIDTH = 460;
 constexpr int32 SIDEBAR_HEIGHT = 520;
 /// World widths for the header row: narrow enough that the breadcrumb must give way, a middling one, and a roomy one.
-constexpr int32 NARROW_HEADER_WIDTH = 470;
 constexpr int32 MEDIUM_HEADER_WIDTH = 520;
 constexpr int32 WIDE_HEADER_WIDTH = 900;
 constexpr int32 HEADER_HOST_HEIGHT = 640;
@@ -334,12 +335,17 @@ TEST_CASE("The World breadcrumb keeps its name and a readable minimum when the h
     const QString whole = labelOrNull->text();
     CHECK(whole.endsWith(QStringLiteral("authoring › opening")) == true);
     const QString full = QStringLiteral("authoring/opening.world.json");
-    for (const int32 width : {NARROW_HEADER_WIDTH, MEDIUM_HEADER_WIDTH, WIDE_HEADER_WIDTH})
+    host.setFixedSize(WIDE_HEADER_WIDTH, HEADER_HOST_HEIGHT);
+    host.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&host) == true);
+    // The layout's minimum depends on the platform font and style, including the widths of the adjacent commands.
+    const int32 narrowHeaderWidth = host.minimumSizeHint().width();
+    REQUIRE(narrowHeaderWidth > 0);
+    REQUIRE(narrowHeaderWidth < WIDE_HEADER_WIDTH);
+    for (const int32 width : {narrowHeaderWidth, std::max(narrowHeaderWidth, MEDIUM_HEADER_WIDTH), WIDE_HEADER_WIDTH})
     {
         INFO("Header width " << width);
         host.setFixedSize(width, HEADER_HOST_HEIGHT);
-        host.show();
-        REQUIRE(QTest::qWaitForWindowExposed(&host) == true);
         QApplication::processEvents();
         // The label keeps its readable minimum however narrow the row gets; the commands beside it keep theirs while
         // the row is wide enough for all of them.
@@ -370,7 +376,7 @@ TEST_CASE("The World breadcrumb keeps its name and a readable minimum when the h
     host.setFixedSize(WIDE_HEADER_WIDTH, HEADER_HOST_HEIGHT);
     QApplication::processEvents();
     CHECK(labelOrNull->IsElided() == false);
-    host.setFixedSize(NARROW_HEADER_WIDTH, HEADER_HOST_HEIGHT);
+    host.setFixedSize(narrowHeaderWidth, HEADER_HOST_HEIGHT);
     QApplication::processEvents();
     CHECK(labelOrNull->IsElided() == true);
     workspaceOrNull->StopPreview();
