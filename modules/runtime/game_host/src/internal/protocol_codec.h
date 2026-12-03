@@ -39,6 +39,8 @@ public:
     void SetHexId(std::string_view key, uint64 value);
 
     [[nodiscard]] bool GetString(std::string_view key, std::string& out) const;
+    // The view borrows the field until this message is modified or destroyed.
+    [[nodiscard]] bool GetStringView(std::string_view key, std::string_view& outValue) const noexcept;
     [[nodiscard]] bool GetUint(std::string_view key, uint64& out) const;
     [[nodiscard]] bool GetInt(std::string_view key, int64& out) const;
     [[nodiscard]] bool GetBool(std::string_view key, bool& out) const;
@@ -81,6 +83,41 @@ private:
     [[nodiscard]] const Field* Find(std::string_view key) const;
     ludus::foundation::Array<Field> Fields_;
 };
+
+enum class CommandAdmission : ludus::foundation::uint8
+{
+    Unconditional,
+    GenerationQuery,
+    RetainedMutation
+};
+
+struct DecodedCommand
+{
+    CommandKind Kind = CommandKind::Status;
+    CommandAdmission Admission = CommandAdmission::Unconditional;
+    uint64 RequestId = 0;
+    CommandStatus Status = CommandStatus::Ok;
+    std::string_view Error;
+};
+
+[[nodiscard]] bool TryDecodeCommandKind(std::string_view name, CommandKind& outKind) noexcept;
+
+// Command names are exact, case-sensitive literals. Require a string command first,
+// then check protocol, request, session and epoch in that order (ProtocolError).
+// A valid envelope with an unknown name or surplus fields gets InvalidRequest.
+// Kind-specific mandatory fields and payload checks follow admission on the host thread.
+//
+// Ack releases a result, Stop latches shutdown, Hello enables Load, Load starts
+// the selected generation, and Status reports state. These bypass the retained-mutation gate.
+// ReadProperties is read-only and requires the current generation. Pause, Resume,
+// Step, Reload, ApplyEdits, ReloadAsset, ScriptDebug and SetFastForward can change
+// live state. The host checks terminal state, replay, request order and capacity
+// before checking their expected generation. A partial script tick gates
+// generation-scoped commands except ScriptDebug, after the generation check.
+// Thanks to George Fairbanks, "Build Stable Triangles", IEEE Software 42(6),
+// pp. 112–115, Fig. 1, for pairing this contract with the native session cases.
+// https://www.georgefairbanks.com/ieee-software-v42-n6-nov-dec-2025-build-stable-triangles
+[[nodiscard]] DecodedCommand DecodeCommand(const Message& message, uint64 sessionId, uint64 projectEpoch) noexcept;
 
 // Reject malformed/overlong UTF-8 and surrogate code points. Property strings
 // reject NUL; the JSON codec permits an escaped NUL in an ordinary string.

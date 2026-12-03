@@ -11,6 +11,7 @@
 #include <ludus/runtime/game_host/protocol.h>
 
 #include <string>
+#include <string_view>
 
 namespace ludus::runtime::game_host::control_channel
 {
@@ -200,8 +201,8 @@ void ControlReplies::WriteReconciliation(uint64 requestId, Message& inoutReply) 
     {
         if (retained.RequestId == requestId)
         {
-            std::string status;
-            (void)retained.Reply.GetString("status", status);
+            std::string_view status;
+            (void)retained.Reply.GetStringView("status", status);
             inoutReply.SetString("reconciled_status", status);
             return;
         }
@@ -214,8 +215,8 @@ void ControlReplies::WriteLastResult(Message& inoutReply) const noexcept
     {
         const RetainedResult& last = mResults.GetLast();
         inoutReply.SetHexId("last_request", last.RequestId);
-        std::string status;
-        (void)last.Reply.GetString("status", status);
+        std::string_view status;
+        (void)last.Reply.GetStringView("status", status);
         inoutReply.SetString("last_status", status);
     }
 }

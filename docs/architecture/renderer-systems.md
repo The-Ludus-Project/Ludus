@@ -1394,6 +1394,36 @@ load/store operations and the declared uses remain part of the
   existing single-sample portable raster contract. Sharing for compute and ray
   pipelines requires their own RHI qualification.
 
+The #1313 request-order qualification passed on 2026-12-03 with a physical Intel
+UHD 620 (PCI `8086:3ea0`), Ubuntu 26.04.1, Mesa 26.0.8 and Clang/LLD 23.1.4.
+The Development source build used warnings as errors. The reference-backend
+compatibility matrix now checks both request orders for attachment count,
+ordered formats, sample count, alpha-to-coverage and enabled stencil state,
+including both faces' operations, masks and reference. Together with the
+equivalent-request lifetime control, it passed 677 assertions in two cases.
+
+The native
+[`[pipeline-request]` case](../../modules/graphics/rhi/tests/raster_pipeline_request_tests.cpp)
+uses the same shaders and layout with reversed RGBA8 Unorm/sRGB attachment
+sequences. In each request order it creates exactly two native pipelines and
+shares an identical third request. It releases the first request after graph
+draw acceptance, verifies the other request remains usable, and releases each
+last request before submitting its retained graph. All four draws complete;
+their complete 8 × 8 Unorm readbacks match independently specified yellow/cyan
+outputs. Both output locations are checked as the Unorm attachment moves between
+them. Native residency returns to zero after completion. This case passed 178
+assertions with no skips; the existing physical MRT/stencil image control also
+passed.
+
+An isolated fault build omitted only the ordered-format comparison. Both native
+request orders failed the creation-count assertion (`1` instead of `2`); the
+reference matrix rejected the omission for attachment order and format in both
+orders. The production implementation was unchanged, and both clean binaries
+passed again after the control. This qualifies the Vulkan request-order and
+retained-draw path. Other compatibility fields have reference-matrix evidence;
+this record does not claim a physical per-field matrix, other native backends,
+or combined batch/promotion qualification.
+
 #### Acquisition, activation and release
 
 1. During graph preparation, resolve the required recipes for the selected
@@ -6386,6 +6416,82 @@ cooker admits scalar `eta` and smooth roughness, and rejects rough dielectrics. 
 best-effort importer stores the typed model and imports a rough dielectric as a
 smooth one with `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
 separates these captures from the opaque approximation.
+
+#### Adjoint scattering conventions
+
+Write both directions pointing **away** from the surface. The direction toward
+the previous camera vertex is $v$, and the next ray points along $l$. Ordinary
+radiance uses solid angle, with geometric projected solid angle
+$d\mu(w) = |n_g \cdot w|\,d\omega(w)$ as the surface scattering measure. $n_g$ is the
+oriented geometric normal and $n_s$ the shading normal. The camera evaluates
+radiance flowing from $l$ to $v$. The adjoint for a light subpath transposes the
+radiance kernel in $\mu$. [Veach, Chapter 5 §§5.2–5.3](https://graphics.stanford.edu/papers/veach_thesis/)
+
+For one lossless smooth dielectric interface with matching normals, let
+$\eta_v$ and $\eta_l$ be the indices on the two ray sides. Snell's law conserves
+$\eta\sin\theta$. Its differential form preserves $\eta^2\,dμ$ across the
+interface. The delta selector has discrete masses $R$ and $1-R$, where $R$ is
+unpolarized Fresnel power reflectance. Reflection stays on the same geometric
+side and carries conditional weight one in either mode. Transmission crosses the
+surface and carries $(\eta_v/\eta_l)^2$ on a camera path and one on a light path,
+after division by the branch probability. Total internal reflection has mass
+one for reflection. Equal indices give straight-through transmission with mass
+and weight one. The camera coefficient for an air-side ray entering index 1.5
+glass is $4/9$ and the reverse coefficient is $9/4$. Using those coefficients
+for light transport would respectively lose 55.56% and add 125% of the
+transmitted power. Their product is one, so a parallel slab can hide the error.
+[Veach, Chapter 5 §5.2](https://graphics.stanford.edu/papers/veach_thesis/)
+
+For opaque diffuse reflection, write $g(w)=n_g\cdot w$ and $s(w)=n_s\cdot w$
+on the positive hemispheres. Require $g(v),g(l),s(v),s(l)>0$. For diffuse
+albedo $\rho$, the camera evaluates $(\rho/\pi)s(l)$ per solid angle, so its
+radiance kernel in $\mu$ is $f_R(l \to v)=(\rho/\pi)s(l)/g(l)$.
+The importance kernel is $f_I(l \to v)=(\rho/\pi)s(v)/g(v)$, and
+$f_I(v \to l)=f_R(l \to v)$. When multiplying the shading-cosine camera
+coefficient by an importance correction, the ratio in this notation is
+$s(v)g(l)/(g(v)s(l))$. Matching normals reduce it to one. The projected
+camera product cancels $g(l)$ before division. A future importance sampler
+must reject zero/negative cosines before division and handle the interior
+grazing limit explicitly. The standalone ratio can diverge even when the
+cosine-weighted product has a finite limit where factors cancel. Clamping
+the ratio would alter the estimator. Geometric tangency has zero admitted mass. The tilted
+diffuse control has $n_g=v=(0,0,1)$ and $n_s=l=(0.6,0,0.8)$, so using the
+untransposed kernel overweights that light-side direction pair by $25/16$.
+[Veach, Chapter 5 §5.3](https://graphics.stanford.edu/papers/veach_thesis/)
+
+RT1 uses the radiance sampler in `reference_dielectric.cpp` and
+`dielectric.slang` from the CPU and GPU camera continuation. Both use the
+shading frame for the Snell/diffuse directions and the geometric normal for
+side admission and ray offsets. For diffuse direct lighting and continuation,
+the camera uses the shading cosine after geometric admission. The standalone
+BSDF evaluation takes the shading frame, so the path owns geometric admission.
+The [bidirectional optical connection](../development/render-graph-authoring.md#bidirectional-optical-connections)
+uses a source ray to the first rough surface, then evaluates the same camera
+scattering integral there. If glass is the first hit, the light-vertex strategy
+has no contribution. Camera paths and optical relays handle those glass events.
+General importance-mode scattering for tilted normals and transmissive light
+subpaths remains outside these profiles.
+
+At grazing angles, a reflected direction about an interpolated normal can
+fall below its own geometric face. RT1 drops that continuation, which can
+produce a sharp linear throughput transition as the eye crosses the
+admission boundary. The authored ridge in `adjoint-scattering.pbrt` sweeps a
+view across two faces with a shared 83° vertex normal. Three emissive bands
+encode intervals of the escaped ray direction. The verifier independently
+intersects the triangles, interpolates their normals and predicts both the
+side test and the band. The Editor CPU, Editor Metal and installed Metal
+captures check stable pixel footprints from the same saved World in raw linear
+radiance. It also measures both single-interface weights,
+Fresnel branch frequencies, straight-through transmission and total internal
+reflection in that World. The Metal fixture produced full marker radiance on
+admitted probes and zero on 14 stable probes on the rejected face. Both faces
+kept full marker radiance in the face-normal control.
+
+This isolated drop is enough to motivate the scoped comparison in
+[#1928](https://github.com/The-Ludus-Project/Ludus/issues/1928). A material
+profile change would need its own comparison on an authored normal-mapped
+World, with reciprocity, raw linear energy and cost evidence.
+[Reshetov, Soupikov and Mark, *Consistent Normal Interpolation*](https://doi.org/10.1145/1882261.1866168)
 
 #### Clear-glass raster trial
 

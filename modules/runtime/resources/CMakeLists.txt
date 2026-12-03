@@ -35,7 +35,7 @@ if(LUDUS_BUILD_TESTS AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$" AND NOT EM
         "${PROJECT_SOURCE_DIR}/modules/audio/content/src"
         "${PROJECT_SOURCE_DIR}/modules/audio/tests")
     target_link_libraries(ludus_resources_audio_tests PRIVATE Ludus::Resources
-        ludus_audio_content_worker_test_backend Catch2::Catch2WithMain)
+        ludus_audio_content_worker_test_backend ludus_test_files Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_resources_audio_tests)
     ludus_enable_test_exceptions(ludus_resources_audio_tests)
     add_test(NAME ludus_resources_audio_tests COMMAND ludus_resources_audio_tests)

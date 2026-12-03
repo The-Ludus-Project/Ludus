@@ -45,16 +45,7 @@ struct TransferDevice final
     void SetOffscreenTarget()
     {
         const rhi::FrameTarget target{ .Width = WIDTH, .Height = HEIGHT, .ShouldPresentToSurface = false };
-        const rhi::DeviceStatus status = rhi::SetFrameTarget(Device, Surface, target);
-#if defined(LUDUS_TEST_METAL)
-        if (status == rhi::DeviceStatus::Unsupported)
-        {
-            REQUIRE(rhi::SetFrameTarget(Device, Surface, { .Width = WIDTH, .Height = HEIGHT }) ==
-                    rhi::DeviceStatus::Ready);
-            return;
-        }
-#endif
-        REQUIRE(status == rhi::DeviceStatus::Ready);
+        REQUIRE(rhi::SetFrameTarget(Device, Surface, target) == rhi::DeviceStatus::Ready);
     }
     ~TransferDevice()
     {

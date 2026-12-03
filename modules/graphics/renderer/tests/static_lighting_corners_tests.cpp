@@ -802,15 +802,17 @@ TEST_CASE("Chart-aware mip trial isolates packed 4x4 tiles but does not improve 
     constexpr uint32 BRIGHT_CONTROL = 3;
     EncodeMipFixtureTile(layout,
                          FIRST_TRIANGLE,
-                         hasDiscontinuity == true
-                             ? math::Vector3{DARK_STEP, DARK_STEP, DARK_STEP}
-                             : math::Vector3{EvaluateRamp(0, 0), EvaluateRamp(1, 0), EvaluateRamp(0, 1)},
+                         hasDiscontinuity == true ? math::Vector3{DARK_STEP, DARK_STEP, DARK_STEP}
+                                                  : math::Vector3{static_cast<float32>(EvaluateRamp(0, 0)),
+                                                                  static_cast<float32>(EvaluateRamp(1, 0)),
+                                                                  static_cast<float32>(EvaluateRamp(0, 1))},
                          pixels);
     EncodeMipFixtureTile(layout,
                          SECOND_TRIANGLE,
-                         hasDiscontinuity == true
-                             ? math::Vector3{BRIGHT_STEP, BRIGHT_STEP, BRIGHT_STEP}
-                             : math::Vector3{EvaluateRamp(1, 0), EvaluateRamp(1, 1), EvaluateRamp(0, 1)},
+                         hasDiscontinuity == true ? math::Vector3{BRIGHT_STEP, BRIGHT_STEP, BRIGHT_STEP}
+                                                  : math::Vector3{static_cast<float32>(EvaluateRamp(1, 0)),
+                                                                  static_cast<float32>(EvaluateRamp(1, 1)),
+                                                                  static_cast<float32>(EvaluateRamp(0, 1))},
                          pixels);
     EncodeMipFixtureTile(layout, DARK_CONTROL, {0, 0, 0}, pixels);
     EncodeMipFixtureTile(layout, BRIGHT_CONTROL, {1, 1, 1}, pixels);

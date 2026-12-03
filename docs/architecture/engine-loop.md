@@ -4,6 +4,8 @@ Status: Overview and architecture assessment of the implemented runtime loops,
 read from `develop` at `46f03beb7` on 2026-11-18. The ordering and timing
 contracts stay with their owners; this page maps how executables compose them
 and records where the implementation has drifted from those contracts.
+The [subsystem inventory](#what-drives-each-subsystem) was refreshed for
+[#1786](https://github.com/The-Ludus-Project/Ludus/issues/1786).
 
 Read this page to answer three questions: which loop runs a given executable,
 what happens in one iteration and in which order, and which engine module owns
@@ -192,17 +194,17 @@ called, if at all, by an application loop:
 | Input | `InputSystem::ConsumeStep` | Game host presenter, World reference, input demo: once per presented frame |
 | Gameplay world storage | None (`EntityRegistry`, `ComponentPool` are storage) | World reference `GameWorld::RunTick`, app code |
 | Camera | `TryEvaluateCamera` (stateless) | World reference extraction, cornell-box, editor |
-| Camera rigs and director | `TryAdvanceCameraRig`, `CameraDirector::TryUpdate`, `TryAdvanceControlView` | Nothing outside module tests |
+| [Camera rigs and director](camera-systems.md) | `TryAdvanceCameraRig`, `CameraDirector::TryUpdate`, `TryAdvanceControlView` | The first-person player advances the control view before motion. Stateful rig and director calls are exercised in module tests. |
 | Collision queries | `CollisionWorld` raycasts and casts | Editor walk preview through `first_person_player`'s `WalkingController::Advance` |
-| Fluid field | `Field::TryAdvance` | Nothing outside the SDK consumer test and web probe |
-| Animation | `TryEvaluateComponentPose` | Nothing outside the SDK consumer test |
-| Sequencer | `TryEvaluateSequenceObject`, `TryEvaluateSequenceCamera` | Nothing outside the SDK consumer test |
-| Network | `LinkSimulator::Send`, `Receive` | Nothing outside the SDK consumer test |
-| Audio | `AudioSystem::Service`, `AudioAppAdapter::Update`, content `Loader::Service` | `audio-content` example; editor audio preview and startup sound threads |
-| Resources | `resources::Manager::Service` | `audio-content` example; editor render preview at start and teardown only |
+| [Fluid field](fluid-field.md) | `Field::TryAdvance` | Module and SDK tests, Wasm probe |
+| [Animation](skeletal-animation.md) | `TryEvaluateComponentPose` | Module and SDK tests |
+| [Sequencer](sequencer-cinematics.md) | `TryEvaluateSequenceObject`, `TryEvaluateSequenceCamera` | Offline sequence capture samples cameras before rendering each output frame. Object sampling is exercised in tests. |
+| [Network link simulator](networking.md) | `LinkSimulator::Send`, `Receive` | Core, session, replication and SDK tests |
+| [Audio](audio-authoring.md) | `AudioSystem::Service`, `AudioAppAdapter::Update`, content `Loader::Service` | `audio-content` example; editor audio preview and startup sound service loops |
+| [Resources](resource-management.md) | `resources::Manager::Service` | `audio-content` example; editor render preview during scene residency setup and teardown |
 | Behavior and Luau | `LuauProvider::Invoke`, `BeginDebug` (per event) | `scripted-game` module on a key press; `tools/script-session` |
 | Live properties | `property_binding` codecs | `live-edit-game` callbacks, dispatched by `HostSession::PumpControl` |
-| Shader development | `ShaderReload::Service` | Nothing outside renderer tests; the editor's preview reload mirrors its vocabulary separately |
+| [Shader development](render-graph-authoring.md#persistent-native-compilation-boundary) | `ReloadSession::Service` | Renderer reload tests; Editor Live Preview has its own reload path |
 
 ## Startup and shutdown around the loop
 
@@ -314,28 +316,17 @@ that can draw a prepared World through the supervised host.
 
 #### 4. Subsystems are built ahead of any loop
 
-This is the clearest sign of bloat. Several modules implement per-tick
-behaviour, with tests and SDK consumer coverage, but no loop calls them (see
-[what drives each subsystem](#what-drives-each-subsystem)):
+The [consumer inventory](#what-drives-each-subsystem) distinguishes game loops,
+offline tools, examples, editor services and tests. Those consumers exercise
+different timing contracts. For example, offline capture samples the
+sequencer at an output time, while interactive playback must share a time
+with camera and draw extraction.
 
-- **No caller at all:** camera rigs and the camera director, animation pose
-  evaluation, the sequencer, the fluid field, the network link simulator and
-  `ShaderReload::Service`.
-- **Callers outside the game path only:** audio and resource servicing run in
-  one example and in editor worker threads.
-
-None of these is reachable from the game host or from a game module's
-`Update`. Their timing contracts (who calls them, at which phase, with which
-delta) are therefore untested against a real frame. When the first game
-integrates them, it may find that the API shape is wrong.
-
-**Recommendation.** Before more feature work on these modules, connect each to
-one loop through its frame-update phase: for example camera rigs in
-presentation, animation evaluation after Motion, and audio delivery from the
-presentation outbox. Do this in the shared driver from finding 1, or in the
-World reference until that driver exists. Record in each module's status line
-which loop drives it. Treat "has a consumer loop" as an acceptance condition for
-new per-tick subsystem work, alongside tests.
+The [contributor guide](../../AGENTS.md#build-and-test-conventions) requires a
+consumer loop alongside subsystem tests for new per-tick features. The
+[integration follow-ups](https://github.com/The-Ludus-Project/Ludus/issues/1786)
+name the World reference or a shared-driver application consumer and define
+what each must verify.
 
 #### 5. Three game-API frame loops
 
@@ -437,8 +428,6 @@ status translation, and adopt it in each entry point one at a time. Plan the
 renderer's split by responsibility (reference tracer, GPU preview, raster views)
 into real translation units with narrow state, following the existing
 [renderer decomposition priority](editor-gui-systems.md#implementation-boundaries-and-refactoring).
-Consider an offscreen-only frame on Vulkan and Metal before adding more
-standalone submissions.
 
 **Progress (2026-11-19, [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789)).**
 [frame_producer.h](../../modules/graphics/rhi/include/ludus/graphics/rhi/frame_producer.h)
@@ -473,11 +462,12 @@ example's 8×8 target. Those targets kept image work small. A window's drawable
 can become unavailable or have a zero extent when minimized, so using its
 presenting target cannot guarantee progress for standalone work.
 
-Vulkan now accepts offscreen-only targets alongside Direct3D 12, WebGPU and
-WebGL 2. Vulkan skips swapchain or hosted image acquisition, the surface clear
-and presentation for the offscreen frame. The logical frame extent still must
-be nonzero. Metal still returns `Unsupported`. The Editor's browser-only shadow
-path remains until Metal implements the contract and its evidence is recorded.
+Vulkan, Metal, Direct3D 12, WebGPU and WebGL 2 all accept offscreen-only
+targets. These frames skip surface image acquisition, clearing and presentation.
+They use a nonzero logical extent and can record explicit texture passes,
+compute and transfers. A later presented frame resumes drawable acquisition on
+the same device. Switching the Editor's standalone producers to the shared path
+is tracked in [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789).
 [FrameTarget contract](../../modules/graphics/rhi/include/ludus/graphics/rhi/rhi.h)
 
 The Vulkan Wayland fixture uses a host-signaled Vulkan timeline semaphore to hold two offscreen
@@ -488,10 +478,22 @@ acquiring a real swapchain image. Separate counters verify three completed
 submissions and one accepted presentation. The unavailable drawable is simulated
 at the Vulkan acquisition boundary, so the fixture does not depend on a particular
 compositor's minimize behavior. The gate requires Vulkan 1.2 timeline semaphore
-support. Portable transfer conformance also requires an
-offscreen target on Vulkan. The controlled Metal handoff remains to be verified.
+support.
 [Vulkan fixture](../../modules/graphics/rhi/tests/rhi_tests.cpp) ·
 [Direct3D 12 transfer reference](../../modules/graphics/rhi/tests/d3d12_transfer_tests.cpp)
+
+The Metal Cocoa fixture hides a real window and gates two owned-texture passes
+with a CPU-signaled `MTLSharedEvent`. It checks that both submissions stay
+pending with zero drawable acquisition attempts and zero presentations. After
+restoring the window, the fixture releases the first command buffer at the slot
+wait and verifies that it completes before drawable acquisition while the second
+submission and its texture retirement remain pending. It then checks three
+completed submissions and one native present request for the acquired drawable.
+The local run verified the request and its completed command buffer. A separate
+on-screen check reported a zero Metal display timestamp after restoration, so
+physical display remains unverified. Portable transfer conformance requires
+offscreen targets on both Vulkan and Metal.
+[Metal fixture](../../modules/graphics/rhi/tests/metal_tests.mm)
 
 Thanks to Uwe Zdun and coauthors for recording design context, alternatives and
 consequences together, and to Anton Jansen and Jan Bosch for treating explicit
@@ -578,8 +580,8 @@ lines.
    extraction serves one loop or several.
 2. Finding 1 as a structural move, then finding 5 (one game-API loop), which
    removes most of finding 12. Fix finding 11's comment at the same time.
-3. Finding 4's integration rule before the next per-tick subsystem feature;
-   connect existing modules through the shared driver.
+3. Connect the remaining subsystems in the World reference or an application
+   using the shared driver, following [finding 4](#4-subsystems-are-built-ahead-of-any-loop).
 4. Finding 6's three extractions and finding 7's frame producer helper, one
    boundary per change.
 5. Finding 3 as an ADR, followed by findings 9 and 10, which depend on it.

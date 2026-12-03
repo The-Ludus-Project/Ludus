@@ -23,6 +23,7 @@ function(_ludus_render_graph_helper_files out)
         renderer_deferred_fullscreen.slang renderer_mesh_lights.slang renderer_shadow_depth.slang
         display_tone_mapping.slang math.slang raster_bindings.slang metal_ray_pipeline_layout.h
         projected_solid_angle.slang linearly_transformed_cosine.slang weighted_reservoir.slang stochastic_pairwise_mis.slang multiple_importance.slang orthonormal_basis.slang ray_triangle.slang metropolis.slang gaussian.slang shading_normal.slang ltc_table.slang
+        prepared_categorical.slang prepared_categorical_layout.h
         ltc_table_layout.h metropolis_layout.h geometry_sampling_layout.h photon_layout.h
         renderer_light_transformer_query.slang light_transformer_layout.h light_transformer_encoder_layout.h
         point_search.slang point_search_layout.h

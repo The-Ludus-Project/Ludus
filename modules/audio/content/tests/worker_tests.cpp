@@ -2,10 +2,11 @@
 #include <ludus/foundation/threading/thread.hpp>
 
 #include "internal/worker_test_hooks.hpp"
+#include "test_files.hpp"
 #include "wav_fixture.h"
 
 #include <atomic>
-#include <filesystem>
+#include <cstdlib>
 #include <time.h>
 #include <unistd.h>
 
@@ -113,13 +114,9 @@ struct Fixture final
         const auto wav = audio::test::MakeSineWav(48000, 1, 4800);
         REQUIRE(content::SaveFile(Root, "hit.wav", wav, nullptr) == content::Status::Ok);
     }
-    // Best-effort temporary-directory cleanup: only std::filesystem::path allocation
-    // can throw, and bad_alloc terminating the test process is acceptable here.
-    // NOLINTNEXTLINE(bugprone-exception-escape)
     ~Fixture()
     {
-        std::error_code error;
-        std::filesystem::remove_all(Root, error);
+        (void)ludus::test_support::RemoveTree(Root);
     }
 };
 constexpr std::string_view BUSES[] = {"master"};

@@ -8,13 +8,65 @@
 #include "internal/protocol_codec.h"
 
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <string_view>
 
 using namespace ludus::runtime::game_host::protocol;
 using ludus::foundation::Array;
+
+TEST_CASE("command names decode to their protocol v1 kinds", "[protocol]")
+{
+    struct ExpectedCommand
+    {
+        std::string_view Name;
+        CommandKind Kind;
+    };
+    const ludus::foundation::StaticArray expectedCommands{
+        ExpectedCommand{"Hello", CommandKind::Hello},
+        ExpectedCommand{"Status", CommandKind::Status},
+        ExpectedCommand{"Load", CommandKind::Load},
+        ExpectedCommand{"Pause", CommandKind::Pause},
+        ExpectedCommand{"Resume", CommandKind::Resume},
+        ExpectedCommand{"Step", CommandKind::Step},
+        ExpectedCommand{"Reload", CommandKind::Reload},
+        ExpectedCommand{"ReadProperties", CommandKind::ReadProperties},
+        ExpectedCommand{"ApplyEdits", CommandKind::ApplyEdits},
+        ExpectedCommand{"ReloadAsset", CommandKind::ReloadAsset},
+        ExpectedCommand{"Stop", CommandKind::Stop},
+        ExpectedCommand{"ScriptDebug", CommandKind::ScriptDebug},
+        ExpectedCommand{"SetFastForward", CommandKind::SetFastForward},
+        ExpectedCommand{"Ack", CommandKind::Ack},
+    };
+
+    Message message;
+    message.SetUint("protocol", 1);
+    message.SetHexId("request", 1);
+    message.SetHexId("session", 2);
+    message.SetHexId("epoch", 1);
+    for (const ExpectedCommand& expected : expectedCommands)
+    {
+        message.SetString("command", expected.Name);
+        const DecodedCommand decoded = DecodeCommand(message, 2, 1);
+        INFO(expected.Name);
+        CHECK(decoded.Status == CommandStatus::Ok);
+        CHECK(decoded.Kind == expected.Kind);
+        CHECK(CommandKindName(expected.Kind) == expected.Name);
+    }
+
+    message.SetString("command", "Unknown");
+    CHECK(DecodeCommand(message, 2, 1).Status == CommandStatus::InvalidRequest);
+    const DecodedCommand wrongSession = DecodeCommand(message, 1, 1);
+    CHECK(wrongSession.Status == CommandStatus::ProtocolError);
+    CHECK(wrongSession.RequestId == 1);
+    message.SetUint("protocol", 2);
+    const DecodedCommand wrongProtocol = DecodeCommand(message, 2, 1);
+    CHECK(wrongProtocol.Status == CommandStatus::ProtocolError);
+    CHECK(wrongProtocol.RequestId == 0);
+}
 
 TEST_CASE("message round-trips typed fields", "[protocol]")
 {

@@ -24,11 +24,10 @@
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
-#include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/strings/string.hpp>
 #include <ludus/foundation/time/timers.hpp>
 #include <ludus/platform/frame_pacing.h>
 
-#include <string>
 #include <string_view>
 
 namespace ludus::runtime::game_host
@@ -85,7 +84,7 @@ public:
 
     [[nodiscard]] PlayState State() const noexcept
     {
-        return State_;
+        return mState;
     }
 
     [[nodiscard]] RunResult InitialFailure() const noexcept
@@ -95,17 +94,17 @@ public:
 
     [[nodiscard]] uint64 ActiveGeneration() const noexcept
     {
-        return ActiveGeneration_;
+        return mActiveGeneration;
     }
 
     [[nodiscard]] uint64 OutstandingHostAllocations() const noexcept
     {
-        return Services_.OutstandingAllocations();
+        return mServices.OutstandingAllocations();
     }
 
     [[nodiscard]] uint64 OutstandingWorkLeases() const noexcept
     {
-        return Services_.OutstandingWork();
+        return mServices.OutstandingWork();
     }
 
     // Advance the active instance one frame (deterministic test driver). No I/O.
@@ -126,7 +125,7 @@ public:
     // Simulation ticks advanced so far (advances only when not paused).
     [[nodiscard]] uint64 SimTicks() const noexcept
     {
-        return SimTicks_;
+        return mSimTicks;
     }
 
     // Reload the active module to a new generation at a frame boundary. Keeps A
@@ -145,7 +144,22 @@ private:
 
     // Poll + dispatch any pending control commands. Returns false to stop.
     [[nodiscard]] bool PumpControl() noexcept;
-    void Dispatch(const protocol::Message& command) noexcept;
+    void dispatch(const protocol::Message& message) noexcept;
+    [[nodiscard]] bool admitRetainedMutation(const protocol::Message& command, uint64 requestId) noexcept;
+    void acknowledgeResult(const protocol::Message& command, uint64 requestId) noexcept;
+    void handleStop(uint64 requestId) noexcept;
+    void handleLoad(const protocol::Message& command, uint64 requestId) noexcept;
+    void handleHello(const protocol::Message& command, uint64 requestId) noexcept;
+    void handleStatus(const protocol::Message& command, uint64 requestId) noexcept;
+    void handleScriptDebug(const protocol::Message& command, uint64 requestId) noexcept;
+    void handleReloadAsset(const protocol::Message& command, uint64 requestId) noexcept;
+    void handleSetFastForward(const protocol::Message& command, uint64 requestId) noexcept;
+    void handlePause(uint64 requestId) noexcept;
+    void handleResume(uint64 requestId) noexcept;
+    void handleStep(uint64 requestId) noexcept;
+    void handleReload(const protocol::Message& command, uint64 requestId) noexcept;
+    void handleReadProperties(uint64 requestId) noexcept;
+    void handleApplyEdits(const protocol::Message& command, uint64 requestId) noexcept;
     [[nodiscard]] protocol::CommandStatus PublishProperties(uint64 requestId) noexcept;
     [[nodiscard]] protocol::CommandStatus ApplyPropertyEdits(const protocol::Message& command) noexcept;
 
@@ -160,28 +174,28 @@ private:
     // Drop the frame-clock baseline and pacing schedule after session replacement.
     void resetFrameTiming() noexcept;
 
-    FramePresenter* Presenter_ = nullptr;
+    FramePresenter* mPresenterOrNull = nullptr;
     uint64 ProjectId_ = 0;
     uint64 GameId_ = 0;
-    uint64 ProjectEpoch_ = 1;
+    uint64 mProjectEpoch = 1;
 
-    PlayState State_ = PlayState::Stopped;
+    PlayState mState = PlayState::Stopped;
     RunResult InitialFailure_ = RunResult::IncompatibleModule;
     bool mIsStopLatched = false;
     bool ActiveRetired_ = false;
     bool InstanceReady_ = false;
-    bool Quiesced_ = false;
-    bool StepRequested_ = false;
-    bool ScriptPaused_ = false;
+    bool mIsQuiesced = false;
+    bool mIsStepRequested = false;
+    bool mIsScriptPaused = false;
     bool mIsFastForwarding = false;
     bool ReadyEmitted_ = false;
-    bool HelloReceived_ = false;
-    bool AwaitingLoad_ = false;
-    std::string InitialPath_;
-    uint64 InitialGeneration_ = 0;
-    game_api::ByteView InitialAuthored_;
-    uint64 FrameIndex_ = 0;
-    uint64 SimTicks_ = 0;                    // Simulation ticks; advance only when not paused (no catch-up).
+    bool mHasReceivedHello = false;
+    bool mIsAwaitingLoad = false;
+    ludus::foundation::String mInitialPath;
+    uint64 mInitialGeneration = 0;
+    game_api::ByteView mInitialAuthored;
+    uint64 mFrameIndex = 0;
+    uint64 mSimTicks = 0;                    // Simulation ticks; advance only when not paused (no catch-up).
     game_api::RenderParams LastRender_ = {}; // Last render params from Update (asset/visible-change checks).
     // Frame timing (docs/architecture/high-resolution-time.md, "Runtime timing
     // telemetry"): RunLoop paces each frame start, at the hidden rate while the
@@ -192,16 +206,16 @@ private:
     platform::PacingClock PacingClock_ = platform::GetSystemPacingClock();
     ludus::foundation::time::FrameClock FrameClock_{
         ludus::foundation::time::Duration{HOST_MAXIMUM_FRAME_DELTA_NANOSECONDS}};
-    TimingTelemetry Timing_;
-    uint64 SessionId_ = 1;
-    uint64 ActiveGeneration_ = 0;
-    uint64 SchemaEpoch_ = 0;
+    TimingTelemetry mTiming;
+    uint64 mSessionId = 1;
+    uint64 mActiveGeneration = 0;
+    uint64 mSchemaEpoch = 0;
 
-    LoadedModule Active_;
-    HostServiceProvider Services_;
+    LoadedModule mActive;
+    HostServiceProvider mServices;
     LoadedModule Retired_;
     HostServiceProvider RetiredServices_;
-    game_api::GameInstance* Instance_ = nullptr;
+    game_api::GameInstance* mInstanceOrNull = nullptr;
 
     protocol::FrameReader Reader_;
     control_channel::ControlReplies mReplies;

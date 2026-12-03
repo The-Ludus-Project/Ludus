@@ -380,6 +380,53 @@ struct StateTransition final
     return barrier;
 }
 
+/// Thanks to the Microsoft DirectX team, "Direct3D WARP" NuGet package README, "Redistributing WARP with an
+/// application" (https://aka.ms/direct3dwarp): a packaged d3d10warp.dll lives in a subdirectory of the application
+/// and is loaded by full path before Direct3D creates a device, so the WARP adapter uses it instead of the system
+/// copy. Test executables stage the pinned package there (ludus_attach_d3d12_warp); without it, WARP stays the
+/// system DLL. The module stays loaded for the process, because every later WARP device uses it.
+void LoadPackagedWarp() noexcept
+{
+    static bool hasTried = false;
+    if (hasTried == true)
+    {
+        return;
+    }
+    hasTried = true;
+    constexpr usize MAX_PATH_UNITS = 1024;
+    constexpr wchar_t WARP_RELATIVE_PATH[] = L"WARP\\d3d10warp.dll";
+    constexpr usize WARP_RELATIVE_UNITS = sizeof(WARP_RELATIVE_PATH) / sizeof(wchar_t);
+    StaticArray<wchar_t, MAX_PATH_UNITS> path{};
+    const DWORD length = GetModuleFileNameW(nullptr, path.GetData(), static_cast<DWORD>(path.GetSize()));
+    if (length == 0 || length >= path.GetSize())
+    {
+        return;
+    }
+    usize directoryUnits = length;
+    while (directoryUnits > 0 && path[directoryUnits - 1] != L'\\')
+    {
+        --directoryUnits;
+    }
+    if (directoryUnits == 0 || directoryUnits + WARP_RELATIVE_UNITS > path.GetSize())
+    {
+        return;
+    }
+    std::memcpy(path.GetData() + directoryUnits, WARP_RELATIVE_PATH, sizeof(WARP_RELATIVE_PATH));
+    if (GetFileAttributesW(path.GetData()) == INVALID_FILE_ATTRIBUTES)
+    {
+        return;
+    }
+    if (LoadLibraryExW(path.GetData(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH) == nullptr)
+    {
+        LUDUS_LOG_WARN(LOG_RHI,
+                       "Direct3D 12: the packaged WARP beside the executable did not load (error {}); WARP uses the "
+                       "system DLL. Restore WARP/d3d10warp.dll from the same build",
+                       static_cast<uint32>(GetLastError()));
+        return;
+    }
+    LUDUS_LOG_INFO(LOG_RHI, "Direct3D 12: WARP uses the packaged d3d10warp.dll beside the executable");
+}
+
 void EnableDebugLayer() noexcept
 {
 #if defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT)
@@ -1289,6 +1336,7 @@ static bool InitializeDevice(const platform::HostedSurfaceChannel* channelOrNull
     if (importedOrNull == nullptr)
     {
         ConfigureDred();
+        LoadPackagedWarp();
         if (HasOtherOwnerDevice() == false)
         {
             EnableDebugLayer();

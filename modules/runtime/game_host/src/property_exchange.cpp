@@ -266,14 +266,14 @@ void EncodeValue(Message& record, const PropertyValue& value)
 
 protocol::CommandStatus HostSession::PublishProperties(uint64 requestId) noexcept
 {
-    if (Instance_ == nullptr ||
-        game_api::HasCapability(Active_.Metadata().Capabilities, Capability::Properties) == false ||
-        (State_ != PlayState::Running && State_ != PlayState::Paused))
+    if (mInstanceOrNull == nullptr ||
+        game_api::HasCapability(mActive.Metadata().Capabilities, Capability::Properties) == false ||
+        (mState != PlayState::Running && mState != PlayState::Paused))
     {
         return CommandStatus::InvalidRequest;
     }
     Snapshot snapshot;
-    if (ReadSnapshot(Active_.Table(), Instance_, snapshot) == false)
+    if (ReadSnapshot(mActive.Table(), mInstanceOrNull, snapshot) == false)
     {
         return CommandStatus::HostFailed;
     }
@@ -308,12 +308,12 @@ protocol::CommandStatus HostSession::PublishProperties(uint64 requestId) noexcep
         Message frame;
         frame.SetString("event", protocol::EventKindName(protocol::EventKind::PropertiesChanged));
         frame.SetUint("protocol", protocol::kProtocolVersion);
-        frame.SetHexId("session", SessionId_);
-        frame.SetHexId("epoch", ProjectEpoch_);
+        frame.SetHexId("session", mSessionId);
+        frame.SetHexId("epoch", mProjectEpoch);
         frame.SetHexId("request", requestId);
-        frame.SetHexId("generation", ActiveGeneration_);
-        frame.SetUint("schema_epoch", SchemaEpoch_);
-        frame.SetUint("schema_version", Active_.Metadata().PropertySchemaVersion);
+        frame.SetHexId("generation", mActiveGeneration);
+        frame.SetUint("schema_epoch", mSchemaEpoch);
+        frame.SetUint("schema_version", mActive.Metadata().PropertySchemaVersion);
         frame.SetUint("offset", begin);
         frame.SetUint("count", snapshot.Values.GetSize());
         frame.SetRecords("properties", records);
@@ -343,19 +343,19 @@ protocol::CommandStatus HostSession::ApplyPropertyEdits(const Message& command) 
 {
     uint64 epoch = 0;
     uint64 schema = 0;
-    if (command.GetUint("schema_epoch", epoch) == false || epoch != SchemaEpoch_ ||
-        command.GetUint("schema_version", schema) == false || schema != Active_.Metadata().PropertySchemaVersion)
+    if (command.GetUint("schema_epoch", epoch) == false || epoch != mSchemaEpoch ||
+        command.GetUint("schema_version", schema) == false || schema != mActive.Metadata().PropertySchemaVersion)
     {
         return CommandStatus::SchemaChanged;
     }
-    if (Instance_ == nullptr ||
-        game_api::HasCapability(Active_.Metadata().Capabilities, Capability::Properties) == false ||
-        (State_ != PlayState::Running && State_ != PlayState::Paused))
+    if (mInstanceOrNull == nullptr ||
+        game_api::HasCapability(mActive.Metadata().Capabilities, Capability::Properties) == false ||
+        (mState != PlayState::Running && mState != PlayState::Paused))
     {
         return CommandStatus::InvalidRequest;
     }
     Snapshot snapshot;
-    if (ReadSnapshot(Active_.Table(), Instance_, snapshot) == false)
+    if (ReadSnapshot(mActive.Table(), mInstanceOrNull, snapshot) == false)
     {
         return CommandStatus::HostFailed;
     }
@@ -421,25 +421,25 @@ protocol::CommandStatus HostSession::ApplyPropertyEdits(const Message& command) 
         }
     }
     GameEditPlan* plan = nullptr;
-    const auto& table = Active_.Table();
+    const GameApiTable& table = mActive.Table();
     const Status prepared = table.PrepareEdits(
-        Instance_,
+        mInstanceOrNull,
         {reinterpret_cast<const uint8*>(&batch), sizeof(EditBatchHeader) + records.GetSize() * sizeof(PropertyEdit)},
         &plan);
     if (prepared != Status::Ok || plan == nullptr)
     {
         if (plan != nullptr)
         {
-            table.DiscardEdits(Instance_, plan);
+            table.DiscardEdits(mInstanceOrNull, plan);
         }
         return prepared == Status::StaleRevision   ? CommandStatus::StaleRevision
                : prepared == Status::SchemaChanged ? CommandStatus::SchemaChanged
                                                    : CommandStatus::InvalidRequest;
     }
-    if (table.CommitEdits(Instance_, plan) != Status::Ok)
+    if (table.CommitEdits(mInstanceOrNull, plan) != Status::Ok)
     {
-        table.DiscardEdits(Instance_, plan);
-        State_ = PlayState::CleanupUnknown; // A non-failing commit contract was violated.
+        table.DiscardEdits(mInstanceOrNull, plan);
+        mState = PlayState::CleanupUnknown; // A non-failing commit contract was violated.
         return CommandStatus::RestartRequired;
     }
     // Copy post-commit revisions before another simulation tick. Undo must

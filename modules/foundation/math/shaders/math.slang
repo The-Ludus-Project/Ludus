@@ -552,6 +552,21 @@ bool TrySampleRandomBounded(uint2 key, RandomAddress address, uint bound, out ui
 }
 
 static const uint FLOAT_MINIMUM_NORMAL_BITS = 0x00800000u;
+// Shift binary32 exponents before summing, including when the largest weight is subnormal.
+static int ComputeWeightExponentOffset(uint largestWeightBits)
+{
+    const uint unitExponent = asuint(1.0f);
+    const uint largestExponent = largestWeightBits & FLOAT_EXPONENT_BITS;
+    const uint scaleExponent = max(unitExponent + unitExponent - largestExponent, FLOAT_MINIMUM_NORMAL_BITS);
+    return int(scaleExponent) - int(unitExponent);
+}
+
+static float ComputeSubnormalWeightScale(int exponentOffset)
+{
+    // Decode subnormal inputs without subnormal arithmetic.
+    return exponentOffset >= 0 ? asfloat(uint(exponentOffset) + FLOAT_MINIMUM_NORMAL_BITS) : 0;
+}
+
 static float ScaleNonnegativeWeight(float weight, int exponentOffset, float subnormalScale)
 {
     const uint magnitudeBits = asuint(weight) & FLOAT_MAGNITUDE_BITS;
@@ -581,13 +596,8 @@ bool TrySampleWeightedIndex<let WeightCount : int>(in float weights[WeightCount]
     if (largestWeightBits == 0)
         return false;
 
-    // Shift the binary32 exponents before adding the weights so fast math cannot sum the unscaled values.
-    const uint unitExponent = asuint(1.0f);
-    const uint largestExponent = largestWeightBits & FLOAT_EXPONENT_BITS;
-    const uint scaleExponent = max(unitExponent + unitExponent - largestExponent, FLOAT_MINIMUM_NORMAL_BITS);
-    const int exponentOffset = int(scaleExponent) - int(unitExponent);
-    // Shift the smallest normal's exponent to decode subnormal inputs without subnormal arithmetic.
-    const float subnormalScale = exponentOffset >= 0 ? asfloat(uint(exponentOffset) + FLOAT_MINIMUM_NORMAL_BITS) : 0;
+    const int exponentOffset = ComputeWeightExponentOffset(largestWeightBits);
+    const float subnormalScale = ComputeSubnormalWeightScale(exponentOffset);
     float totalWeight = 0;
     for (int index = 0; index < WeightCount; ++index)
         totalWeight += ScaleNonnegativeWeight(weights[index], exponentOffset, subnormalScale);
