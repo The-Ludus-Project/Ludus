@@ -29,6 +29,7 @@
 #include <ludus/graphics/rhi/device.h>
 
 #include <cstdio>
+#include <new>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -150,7 +151,10 @@ TEST_CASE("RG2 cooked graph renders extracted geometry and follows camera/instan
 }
 TEST_CASE("RG2 exported offscreen color matches the same direct raster graph", "[render-graph][gpu]")
 {
-    GraphGpuFixture fixture;
+    GraphGpuFixture* allocationOrNull = new (std::nothrow) GraphGpuFixture;
+    const core::UniquePtr<GraphGpuFixture> fixtureStorage(allocationOrNull);
+    REQUIRE(fixtureStorage.Get() != nullptr);
+    GraphGpuFixture& fixture = *fixtureStorage;
     fixture.Items[0].Material.Color = {.25F, .5F, .75F, 1};
     REQUIRE(fixture.Graph.Initialize(fixture.Device,
                                      packages::rg2_surface::MakePlan(),
@@ -159,7 +163,8 @@ TEST_CASE("RG2 exported offscreen color matches the same direct raster graph", "
             rhi::RasterStatus::Ready);
     fixture.Update(1);
     fixture.Render();
-    const StaticArray<uint8, PIXEL_BYTES> direct = fixture.Pixels;
+    Array<uint8> direct;
+    REQUIRE(direct.TryAddRange({fixture.Pixels.GetData(), fixture.Pixels.GetSize()}) == true);
     fixture.Graph.Reset();
     REQUIRE(fixture.Graph.Initialize(fixture.Device,
                                      packages::rg2_offscreen::MakePlan(),
