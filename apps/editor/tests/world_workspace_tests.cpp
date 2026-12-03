@@ -6049,13 +6049,21 @@ TEST_CASE("A built-in World uses one Renderable inspector and draw per placed me
     CHECK(GetPresentedX(workspace, prop) == 2);
 
     const QJsonObject propBefore = workspace.Document().Entity(prop);
+    const QJsonArray originalImports = level.value(QStringLiteral("imports")).toArray();
+    REQUIRE(originalImports.size() == 1);
     REQUIRE(workspace.ImportScene(QDir(source).filePath(QStringLiteral("scene.gltf"))) == true);
     WaitForValidatedScene(workspace);
-    checkDraws();
+    // Importing a source again adds a new placement and retains the existing entity's edits.
+    constexpr qsizetype REIMPORTED_ENTITY_COUNT = 3;
+    CHECK(scene.PreviewScene().Objects.size() == REIMPORTED_ENTITY_COUNT);
+    CHECK(workspace.Document().Draft().value(QStringLiteral("entities")).toArray().size() == REIMPORTED_ENTITY_COUNT);
+    CHECK(getDrawId(prop) == propDraw);
+    CHECK(getDrawId(cube) == cubeDraw);
+    CHECK(scene.PreviewScene().GiProbeReceiverIds == QVector<uint64>{propDraw, cubeDraw});
     CHECK(workspace.Document().Entity(prop) == propBefore);
-    CHECK(workspace.Document().Draft().value(QStringLiteral("entities")).toArray().size() == 2);
     CHECK(workspace.Document().GetMaterialResourceId(workspace.Document().ScenePlacement(propBefore)) == material);
-    CHECK(workspace.Document().SceneLevel().value(QStringLiteral("imports")) == level.value(QStringLiteral("imports")));
+    CHECK(workspace.Document().SceneLevel().value(QStringLiteral("imports")).toArray().contains(originalImports[0]) ==
+          true);
 }
 
 TEST_CASE("Undo republishes the saved Light Court Sun after its live inspector preview", "[editor][world][light-court]")
