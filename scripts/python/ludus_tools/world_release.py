@@ -1,0 +1,180 @@
+"""Prepare the saved built-in Raster start for native Release packaging."""
+from __future__ import annotations
+
+import os
+import plistlib
+import shutil
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import behavior_cook
+from .behavior_workspace import MAX_WORLD_PROBE_BYTES, arguments, cooked_package, has_world_bindings, load
+from .package_verify import file_digest
+from .release_model import DIGEST, ReleaseProfile, canonical, fail, fields, json_bytes, sha256
+
+PROFILE = "macos-world-release"
+SDK_FEATURE = "PlayableWorldRaster"
+APP = "Ludus World.app"
+EXECUTABLE = "ludus_first_person_player"
+ENTRY_POINT = f"{APP}/Contents/MacOS/{EXECUTABLE}"
+SNAPSHOT = f"{APP}/Contents/Resources/world.luplay"
+SPAWN = f"{APP}/Contents/Resources/spawn.txt"
+START_FILE = "ludus.start.json"
+MAX_PLAY_START_BYTES = 16 * 1024
+MAX_WORLD_PATH_BYTES = 4096
+MAX_SPAWN_BYTES = 128
+MAX_SNAPSHOT_HEADER_BYTES = 8 * 1024 * 1024
+
+
+def profile_for_host() -> tuple[ReleaseProfile, str]:
+    from .native import target_for_profile
+
+    if sys.platform != "darwin":
+        fail("Package the built-in Raster World on a macOS host.", "UnsupportedReleaseTarget")
+    preset = "macos-clang-release"
+    platform = "macos-arm64" if target_for_profile(preset) == "arm64-apple-darwin" else "macos-x64"
+    profile = ReleaseProfile(platform, "release", EXECUTABLE, "", ENTRY_POINT, preset)
+    return profile, sha256(canonical({"profile": PROFILE, "targetPlatform": platform, "schemaVersion": 1}))
+
+
+def _require_regular(root: Path, relative: str, recovery: str) -> Path:
+    path = root / relative
+    if not path.is_file() or path.resolve() != path:
+        fail(f"Cannot read {relative}. {recovery}", "InvalidRelease")
+    return path
+
+
+def _world_path(world: str) -> str:
+    if (not isinstance(world, str) or len(world.encode("utf-8")) > MAX_WORLD_PATH_BYTES
+            or not world.endswith(".world.json") or world == ".world.json" or "\\" in world or ":" in world
+            or any(part in ("", ".", "..") for part in world.split("/"))
+            or any(not character.isprintable() for character in world)):
+        fail("Choose a project-relative .world.json file in Play Settings.")
+    return world
+
+
+@dataclass(frozen=True)
+class SavedStart:
+    relative_world: str
+    spawn: str
+    settings_digest: str
+    world_digest: str
+
+
+def read_start(root: Path) -> SavedStart:
+    path = _require_regular(root, START_FILE, "Save a Starting World and spawn in Play Settings.")
+    with path.open("rb") as handle:
+        raw = handle.read(MAX_PLAY_START_BYTES + 1)
+    settings = json_bytes(raw, START_FILE, maximum=MAX_PLAY_START_BYTES)
+    fields(settings, {"version", "world", "controller", "spawn", "renderer"}, set(), START_FILE)
+    if (type(settings["version"]) is not int or settings["version"] != 1
+            or settings["controller"] != "firstPerson" or settings["renderer"] != "raster"):
+        fail("Choose a first-person Raster World in Play Settings before packaging.")
+    world = _world_path(settings["world"])
+    spawn = settings["spawn"]
+    if (not isinstance(spawn, str) or not spawn
+            or len(spawn.encode("utf-8")) > MAX_SPAWN_BYTES
+            or any(character.isspace() or not character.isprintable() for character in spawn)):
+        fail("Choose a saved Starting World and First Person Player spawn in Play Settings.")
+    world_path = _require_regular(root, world, "Restore the World file or select another Starting World in Play Settings.")
+    if world_path.stat().st_size > MAX_WORLD_PROBE_BYTES:
+        fail(f"{world} is too large to prepare. Save a World within the Editor's document limits.")
+    return SavedStart(world, spawn, sha256(raw), file_digest(world_path))
+
+
+def _prepared_header(snapshot: Path, *, world: str, spawn: str) -> dict:
+    with snapshot.open("rb") as handle:
+        line = handle.readline(MAX_SNAPSHOT_HEADER_BYTES + 2)
+    if not line.endswith(b"\n"):
+        fail("The prepared World does not have a bounded manifest.", "InvalidPackage")
+    header = json_bytes(line[:-1], "prepared World manifest", maximum=MAX_SNAPSHOT_HEADER_BYTES)
+    if header.get("source") != world or header.get("renderer") != "raster":
+        fail("The prepared World does not match the saved Raster start.", "InvalidPackage")
+    entities = header.get("entities")
+    if not isinstance(entities, list) or not any(
+            isinstance(entity, dict) and entity.get("id") == spawn and isinstance(entity.get("spawn"), dict)
+            for entity in entities):
+        fail(f"Spawn {spawn!r} is missing from {world}. Choose a First Person Player in Play Settings.")
+    return header
+
+
+def verify_start_record(root: Path, record: dict, inventory: list[dict]) -> None:
+    fields(record, {"source", "spawn", "startSha256", "worldSha256", "snapshotSha256", "behavior"}, set(),
+           "World package metadata")
+    world = _world_path(record["source"])
+    spawn = record["spawn"]
+    if (not isinstance(spawn, str) or not spawn
+            or len(spawn.encode("utf-8")) > MAX_SPAWN_BYTES or type(record["behavior"]) is not bool
+            or any(not isinstance(record[key], str) or not DIGEST.fullmatch(record[key])
+                   for key in ("startSha256", "worldSha256", "snapshotSha256"))):
+        fail("invalid saved World package identity", "InvalidPackage")
+    digests = {entry["path"]: entry["sha256"] for entry in inventory}
+    spawn_digest = sha256(spawn.encode("utf-8"))
+    if digests.get(SNAPSHOT) != record["snapshotSha256"] or digests.get(SPAWN) != spawn_digest:
+        fail("packaged World or spawn differs from the recorded start", "InvalidPackage")
+    header = _prepared_header(root / SNAPSHOT, world=world, spawn=spawn)
+    if (header.get("behaviorPackage") is not None) != record["behavior"]:
+        fail("packaged Behavior data differs from the recorded World", "InvalidPackage")
+
+
+def prepare_payload(*, editor: Path | None, root: Path, resolution,
+                    start: SavedStart, payload: Path, scratch: Path, name: str, runner, env) -> tuple[Path, dict]:
+    if editor is None or not editor.is_absolute() or not editor.is_file() or not os.access(editor, os.X_OK):
+        fail("Open Release in an installed Ludus Editor, or pass its absolute executable path with --editor.", "MissingTools")
+    if SDK_FEATURE not in resolution.identity.features:
+        fail("Select a macOS Release SDK that includes the built-in Raster World player.", "SdkIncompatible")
+    share = resolution.prefix / "share/Ludus"
+    player = share / "players" / EXECUTABLE
+    if not player.is_file() or not os.access(player, os.X_OK):
+        fail("The selected SDK is missing the Raster player. Reinstall the matching macOS Release SDK.", "MissingTools")
+    resources = (payload / SNAPSHOT).parent
+    resources.mkdir(parents=True)
+    snapshot = payload / SNAPSHOT
+    prepare = [str(editor), "--prepare-world", str(root), start.relative_world, "raster", str(snapshot)]
+    needs_behavior = has_world_bindings(root, start.relative_world)
+    if needs_behavior:
+        if "Behavior" not in resolution.identity.features:
+            fail("Select a macOS Release SDK with the optional Behavior provider to package this World.", "SdkIncompatible")
+        try:
+            metadata = load(root)
+            schema = behavior_cook.contract(metadata["contract"])
+            programs = behavior_cook.package(metadata["package"])
+            cook_args = arguments(root, scratch, resolution.prefix)
+            action = [sys.executable, str(share / "behavior/behavior_cook.py"), *cook_args]
+            if runner(action, cwd=root, env=env) != 0:
+                fail("The project's Luau scripts did not cook. Fix the Scripts diagnostics and retry.", "BuildFailed")
+            package = cooked_package(scratch / metadata["name"])
+            if (load(root) != metadata or behavior_cook.contract(metadata["contract"]) != schema
+                    or behavior_cook.package(metadata["package"]) != programs):
+                fail("The Behavior inputs changed during cooking. Save and package again.", "Conflict")
+            prepare.append(str(package))
+        except (OSError, ValueError) as exc:
+            fail(str(exc))
+    if runner(prepare, cwd=root, env=env) != 0:
+        fail("The saved World could not be prepared. Check the World preparation diagnostic and retry.", "BuildFailed")
+    header = _prepared_header(snapshot, world=start.relative_world, spawn=start.spawn)
+    if (header.get("behaviorPackage") is not None) != needs_behavior:
+        fail("The prepared World does not match the saved project's Behavior inputs.", "InvalidPackage")
+    entry = payload / ENTRY_POINT
+    entry.parent.mkdir(parents=True)
+    shutil.copy2(player, entry)
+    (payload / SPAWN).write_bytes(start.spawn.encode("utf-8"))
+    (payload / APP / "Contents/Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleName": name,
+        "CFBundleDisplayName": name,
+        "CFBundleExecutable": EXECUTABLE,
+        "CFBundleIdentifier": "org.ludus.playable-world",
+        "CFBundlePackageType": "APPL",
+        "LSMinimumSystemVersion": "14.0",
+    }))
+    shutil.copytree(share / "licenses", payload / "licenses/Ludus")
+    notice = root / "NOTICE.txt"
+    if notice.is_file() and notice.resolve() == notice and notice.stat().st_size != 0:
+        shutil.copyfile(notice, payload / "NOTICE.txt")
+    else:
+        (payload / "NOTICE.txt").write_text("Built with Ludus. See licenses/Ludus for engine and third-party notices.\n",
+                                             encoding="utf-8")
+    return player, {"source": start.relative_world, "spawn": start.spawn, "startSha256": start.settings_digest,
+                    "worldSha256": start.world_digest, "snapshotSha256": file_digest(snapshot),
+                    "behavior": needs_behavior}

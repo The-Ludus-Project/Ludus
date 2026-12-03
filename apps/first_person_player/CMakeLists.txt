@@ -55,6 +55,11 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)
+    if(LUDUS_BUILD_FLAVOR STREQUAL "Release")
+        ludus_sdk_register_feature(PlayableWorldRaster)
+        install(TARGETS ludus_first_person_player
+            RUNTIME DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/players")
+    endif()
     if(LUDUS_BUILD_BEHAVIOR)
         ludus_require_python("World Behavior cooking")
         set(world_behavior_directory "${CMAKE_CURRENT_BINARY_DIR}/world_behavior")

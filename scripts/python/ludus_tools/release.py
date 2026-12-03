@@ -13,7 +13,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import __version__, descriptor, operations
+from . import __version__, descriptor, operations, world_release
 from .buildlock import BuildTreeLock
 from .package_native import POLICY, executable_identity, validate_native
 from .package_verify import MAX_MANIFEST, file_digest, inventory, verify_package
@@ -96,16 +96,50 @@ def _archive(payload: Path, archive: Path, records: list[dict], manifest: dict) 
                         dst.write(block)
 
 
-def package_project(project: Path, *, profile: str, version: str,
-                    store: SdkStore, sdk: Path | None = None, run_command=None, cancel_check=None) -> Path:
-    """Build, install, validate and atomically publish an exact Release package."""
+def _install_cmake_project(resolved, selected, payload: Path, runner, env) -> Path:
+    from cmake_targets import query_codemodel, target_executable, verify_identity
+
+    cmake = operations._cmake_executable()
+    shim = SimpleNamespace(EngineError=ValueError)
+    query_codemodel(resolved.paths.build_dir, "ludus-cli")
+    # Configure explicitly each time: CMake/source/preset edits also matter.
+    for argv in (
+        [*operations.configure_argv(cmake, selected.configure_preset, resolved.paths.source_dir, resolved.paths.build_dir),
+         "--fresh", "-DLudus_DIR=" + str(resolved.resolution.prefix / "lib/cmake/Ludus")],
+        operations.build_argv(cmake, resolved.paths.build_dir, selected.target),
+    ):
+        if runner(argv, cwd=resolved.paths.source_dir, env=env) != 0:
+            fail("release build failed; refusing to package a stale executable", "BuildFailed")
+        assert_stamp_unchanged(resolved.paths.build_dir, resolved.resolution)
+    write_stamp(resolved.paths.build_dir, resolved.resolution)
+    try:
+        verify_identity(resolved.paths.build_dir, resolved.paths.source_dir, shim, client="ludus-cli")
+        artifact = target_executable(resolved.paths.build_dir, selected.target, shim, client="ludus-cli")
+    except ValueError as exc:
+        fail(str(exc), "BuildFailed")
+    if not artifact.is_file() or not os.access(artifact, os.X_OK):
+        fail("post-build artifact is missing or not executable", "BuildFailed")
+    install = [cmake, "--install", str(resolved.paths.build_dir), "--config", "Release",
+               "--component", selected.install_component, "--prefix", str(payload)]
+    if runner(install, cwd=resolved.paths.source_dir, env=env) != 0:
+        fail("release installation failed", "BuildFailed")
+    return artifact
+
+
+def package_project(project: Path, *, profile: str, version: str, store: SdkStore, sdk: Path | None = None,
+                    editor: Path | None = None, run_command=None, cancel_check=None) -> Path:
+    """Prepare, validate and atomically publish an exact Release package."""
     version = _version(version)
     paths = operations.locate_project(project)
     root = paths.project_dir.resolve()
-    config = load_release(root)
-    if profile not in config.profiles:
-        fail(f"unknown release profile {profile!r}")
-    selected = config.profiles[profile]
+    is_world = profile == world_release.PROFILE
+    if is_world:
+        selected, config_digest = world_release.profile_for_host()
+    else:
+        config = load_release(root)
+        if profile not in config.profiles:
+            fail(f"unknown release profile {profile!r}")
+        selected, config_digest = config.profiles[profile], config.digest
     if selected.target_platform == "web":
         from .package_web import package_web
         return package_web(project, profile=profile, version=version, sdk=sdk, run_command=run_command, cancel_check=cancel_check)
@@ -117,7 +151,8 @@ def package_project(project: Path, *, profile: str, version: str,
         validator = lambda root, entry: validate_macos(root, entry, selected.target_platform, runner=runner, env=env, cancel_check=cancel_check)
     else:
         policy, identity, validator = POLICY, executable_identity, validate_native
-    resolved = operations.resolve_project(project, store=store, cli_sdk_prefix=sdk, profile=selected.configure_preset)
+    resolved = operations.resolve_project(project, store=store, cli_sdk_prefix=sdk,
+                                          profile=selected.configure_preset, enforce_host_toolchain=not is_world)
     triples = {"linux-x64": "x86_64-linux-gnu", "macos-arm64": "arm64-apple-darwin", "macos-x64": "x86_64-apple-darwin"}
     if resolved.resolution.identity.target_triple != triples[selected.target_platform]:
         fail("SDK target does not match release profile", "SdkIncompatible")
@@ -128,45 +163,30 @@ def package_project(project: Path, *, profile: str, version: str,
     descriptor_digest = file_digest(paths.descriptor_path)
     source = _source_state(root)
     runner = run_command or operations._run
-    cmake = operations._cmake_executable()
     env = operations._sdk_env(resolved.resolution)
     package_parent = root / "out" / "packages" / profile
     package_parent.mkdir(parents=True, exist_ok=True)
-    with BuildTreeLock(resolved.paths.build_dir), tempfile.TemporaryDirectory(prefix=".ludus-release-", dir=package_parent) as temp:
-        from cmake_targets import query_codemodel, target_executable, verify_identity
-
-        shim = SimpleNamespace(EngineError=ValueError)
-        query_codemodel(resolved.paths.build_dir, "ludus-cli")
-        # Configure explicitly each time: CMake/source/preset edits also matter.
-        for argv in (
-            [*operations.configure_argv(cmake, selected.configure_preset, resolved.paths.source_dir, resolved.paths.build_dir),
-             "--fresh", "-DLudus_DIR=" + str(resolved.resolution.prefix / "lib/cmake/Ludus")],
-            operations.build_argv(cmake, resolved.paths.build_dir, selected.target),
-        ):
-            if runner(argv, cwd=resolved.paths.source_dir, env=env) != 0:
-                fail("release build failed; refusing to package a stale executable", "BuildFailed")
-            assert_stamp_unchanged(resolved.paths.build_dir, resolved.resolution)
-        write_stamp(resolved.paths.build_dir, resolved.resolution)
-        try:
-            verify_identity(resolved.paths.build_dir, resolved.paths.source_dir, shim, client="ludus-cli")
-            artifact = target_executable(resolved.paths.build_dir, selected.target, shim, client="ludus-cli")
-        except ValueError as exc:
-            fail(str(exc), "BuildFailed")
-        if not artifact.is_file() or not os.access(artifact, os.X_OK):
-            fail("post-build artifact is missing or not executable", "BuildFailed")
+    build_dir = resolved.paths.build_dir
+    # World preparation never configures the project's game target and can use a clean temporary staging directory.
+    operation_lock = package_parent / ".prepare" if is_world else build_dir
+    with BuildTreeLock(operation_lock), tempfile.TemporaryDirectory(prefix=".ludus-release-", dir=package_parent) as temp:
         payload = Path(temp) / "payload"
         payload.mkdir()
-        install = [cmake, "--install", str(resolved.paths.build_dir), "--config", "Release",
-                   "--component", selected.install_component, "--prefix", str(payload)]
-        if runner(install, cwd=resolved.paths.source_dir, env=env) != 0:
-            fail("release installation failed", "BuildFailed")
+        start = world_release.read_start(root) if is_world else None
+        world_record = None
+        if start is not None:
+            artifact, world_record = world_release.prepare_payload(
+                editor=editor, root=root, resolution=resolved.resolution, start=start,
+                payload=payload, scratch=Path(temp), name=resolved.descriptor.name, runner=runner, env=env)
+        else:
+            artifact = _install_cmake_project(resolved, selected, payload, runner, env)
         records = inventory(payload)
         if macos:
             sign_payload(payload, selected.entry_point, runner, env, cancel_check)
             records = inventory(payload)  # signing adds the sealed-resource manifest
         external = validator(payload, selected.entry_point)
         if identity(payload / selected.entry_point) != identity(artifact):
-            fail("installed program sections differ from the selected CMake artifact", "InvalidPackage")
+            fail("installed program sections differ from the selected release executable", "InvalidPackage")
         # Policy prohibits source/build/SDK machine paths in the actual payload.
         needles = [str(p.resolve()).encode("utf-8") for p in (root, resolved.paths.source_dir,
                     resolved.paths.build_dir, resolved.resolution.prefix)]
@@ -178,15 +198,19 @@ def package_project(project: Path, *, profile: str, version: str,
                     if any(needle in data for needle in needles):
                         fail(f"producer path in payload {record['path']!r}", "InvalidPackage")
                     tail = data[-max(map(len, needles)):]
-        if (load_release(root).digest != config.digest or file_digest(paths.lock_path) != lock_digest
-                or file_digest(paths.descriptor_path) != descriptor_digest or _source_state(root) != source):
+        same_release = (world_release.read_start(root) == start if is_world
+                        else load_release(root).digest == config_digest)
+        if (not same_release or file_digest(paths.lock_path) != lock_digest or
+                file_digest(paths.descriptor_path) != descriptor_digest or _source_state(root) != source):
             fail("project inputs changed during packaging", "Conflict")
-        assert_stamp_unchanged(resolved.paths.build_dir, resolved.resolution)
+        assert_stamp_unchanged(build_dir, resolved.resolution)
         manifest = {"schemaVersion": 1, "profile": profile, "targetPlatform": selected.target_platform,
                     "entryPoint": selected.entry_point, "version": version, "source": source,
-                    "engineLockSha256": lock_digest, "releaseConfigSha256": config.digest,
+                    "engineLockSha256": lock_digest, "releaseConfigSha256": config_digest,
                     "sdk": asdict(resolved.resolution.identity), "localInputs": source["dirty"] or resolved.resolution.is_override,
                     "policy": policy, "systemLibraries": external, "files": records}
+        if world_record is not None:
+            manifest["world"] = world_record
         completed = Path(temp) / "package"
         completed.mkdir()
         archive = completed / "game.zip"
@@ -194,7 +218,7 @@ def package_project(project: Path, *, profile: str, version: str,
         archive_digest = file_digest(archive)
         sidecar = {"schemaVersion": 1, "archiveSha256": archive_digest,
                    "manifestSha256": sha256(canonical(manifest)), "profile": profile, "version": version,
-                   "releaseConfigSha256": config.digest, "toolVersion": __version__}
+                   "releaseConfigSha256": config_digest, "toolVersion": __version__}
         (completed / "package.json").write_bytes(canonical(sidecar))
         (completed / "validation.json").write_bytes(canonical({
             "schemaVersion": 1, "archiveSha256": archive_digest, "policy": policy,

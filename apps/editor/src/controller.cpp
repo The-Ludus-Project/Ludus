@@ -1,5 +1,7 @@
 #include "internal/controller.h"
+
 #include "internal/editor_files.h"
+#include <QCoreApplication>
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/logging/category.hpp>
@@ -663,6 +665,8 @@ void EditorController::PackageRelease(const QString& profile, const QString& ver
     options.ReleaseProfile = profile;
     options.ReleaseVersion = version;
     options.ReleaseSdk = sdk;
+    options.EditorExecutable = Tooling_.EditorExecutablePath.isEmpty() == true ? QCoreApplication::applicationFilePath()
+                                                                               : Tooling_.EditorExecutablePath;
     StartJob(ActionKind::Package, ToolOperation::Package, options);
 }
 
