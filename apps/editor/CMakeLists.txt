@@ -1959,10 +1959,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
                 ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
         endforeach()
     endfunction()
-    set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]~[property-transactions]~[wave-fft-capture]")
+    set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]~[property-transactions]~[shared-renderable]~[wave-fft-capture]")
     add_test(NAME ludus_editor_world_property_transactions COMMAND ludus_editor_tests "[property-transactions]")
     # The quick PR suite runs these widget fixtures without shared resources.
     set_tests_properties(ludus_editor_world_property_transactions PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
+    set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     if(WIN32)
         # This journey runs in ludus_editor_hosted_play with a native viewport.
