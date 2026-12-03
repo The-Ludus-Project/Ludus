@@ -18,7 +18,7 @@
 // Thanks to Eric Heitz, "Sampling the GGX Distribution of Visible Normals",
 // JCGT 7(4), 2018, sections 3-4 and Appendix B,
 // https://jcgt.org/published/0007/04/01/paper.pdf: use the projected-hemisphere
-// construction and its matching reflection density, specialized to isotropic alpha.
+// construction and matching reflection density with separate tangent-frame widths.
 // The diffuse/specular mixture and explicit null-event contract are Ludus choices.
 // Thanks to Pharr, Jakob and Humphreys, Physically Based Rendering, 4th ed., section 2.2.3,
 // https://pbr-book.org/4ed/Monte_Carlo_Integration/Improving_Efficiency: evaluate the weighted
@@ -79,15 +79,14 @@ bool Valid(const ReferenceBsdf& b) noexcept
     return format::IsMaterialScatteringValid(b.Scattering) == true &&
            internal::IsReferenceCoatingSupported(b.Scattering) == true &&
            internal::IsReferenceDielectricSupported(b.Scattering) == true &&
-           (b.Scattering.Model != format::MaterialModel::Conductor || b.Scattering.AlphaU == b.Scattering.AlphaV) &&
            (b.Scattering.Model != format::MaterialModel::Program ||
             (b.ProgramOrNull != nullptr && format::IsMaterialProgramValid(*b.ProgramOrNull) == true)) &&
            (b.Profile == ReferenceMaterialProfile::SingleScattering ||
             b.Profile == ReferenceMaterialProfile::MultipleScatteringGgx) &&
-           math::IsFinite(b.BaseColor) && b.BaseColor.X >= 0 && b.BaseColor.X <= 1 && b.BaseColor.Y >= 0 &&
-           b.BaseColor.Y <= 1 && b.BaseColor.Z >= 0 && b.BaseColor.Z <= 1 && math::IsFinite(b.Metallic) &&
-           b.Metallic >= 0 && b.Metallic <= 1 && math::IsFinite(b.Roughness) && b.Roughness >= 0.045F &&
-           b.Roughness <= 1;
+           math::IsFinite(b.TangentWorld) && math::IsFinite(b.BaseColor) && b.BaseColor.X >= 0 && b.BaseColor.X <= 1 &&
+           b.BaseColor.Y >= 0 && b.BaseColor.Y <= 1 && b.BaseColor.Z >= 0 && b.BaseColor.Z <= 1 &&
+           math::IsFinite(b.Metallic) && b.Metallic >= 0 && b.Metallic <= 1 && math::IsFinite(b.Roughness) &&
+           b.Roughness >= format::MIN_ROUGHNESS && b.Roughness <= 1;
 }
 math::Vector3 Normalized(math::Vector3 v) noexcept
 {
@@ -103,6 +102,12 @@ struct Basis final
               math::Cross(math::Abs(normal.Z) < 0.999F ? math::Vector3{0, 0, 1} : math::Vector3{0, 1, 0}, normal))),
           Y(math::Cross(normal, X)), Z(normal)
     {
+    }
+    Basis(math::Vector3 normalWorld, math::Vector4 authoredWorld) noexcept : Basis(normalWorld)
+    {
+        const math::Vector3 tangentWorld{authoredWorld.X, authoredWorld.Y, authoredWorld.Z};
+        static_cast<void>(math::TryNormalize(tangentWorld - normalWorld * math::Dot(normalWorld, tangentWorld), X));
+        Y = math::Cross(normalWorld, X) * (authoredWorld.W < 0 ? -1.0F : 1.0F);
     }
     [[nodiscard]] math::Vector3 Local(math::Vector3 v) const noexcept
     {
@@ -123,12 +128,31 @@ float32 SpecularProbability(const ReferenceBsdf& b) noexcept
     {
         return b.Metallic;
     }
-    return b.Scattering.Model == format::MaterialModel::Conductor || b.Metallic == 1 ? 1.0F : 0.5F;
+    return b.Scattering.Model == format::MaterialModel::Conductor ||
+                   b.Scattering.Model == format::MaterialModel::AnisotropicMetal || b.Metallic == 1
+               ? 1.0F
+               : 0.5F;
 }
 float32 GetMicrofacetAlpha(const ReferenceBsdf& bsdf) noexcept
 {
-    return format::HasRoughConductorLobe(bsdf.Scattering.Model) == true ? bsdf.Scattering.AlphaU
-                                                                        : bsdf.Roughness * bsdf.Roughness;
+    return (format::HasRoughConductorLobe(bsdf.Scattering.Model) == true ||
+            bsdf.Scattering.Model == format::MaterialModel::AnisotropicMetal)
+               ? bsdf.Scattering.AlphaU
+               : bsdf.Roughness * bsdf.Roughness;
+}
+[[nodiscard]] Basis MakeDirectionalGgxBasis(const ReferenceBsdf& bsdf, math::Vector3 normalWorld) noexcept
+{
+    Basis basis(normalWorld, bsdf.TangentWorld);
+    if (bsdf.Scattering.Model == format::MaterialModel::AnisotropicMetal)
+    {
+        const float32 rotationRadians = bsdf.Scattering.CoatingThickness * math::kTauF;
+        const float32 cosine = math::Cos(rotationRadians);
+        const float32 sine = math::Sin(rotationRadians);
+        const math::Vector3 tangentWorld = basis.X * cosine + basis.Y * sine;
+        basis.Y = basis.Y * cosine - basis.X * sine;
+        basis.X = tangentWorld;
+    }
+    return basis;
 }
 /// Divisor of Schlick's cosine-weighted average reflectance: 2 * integral of mu (1 - mu)^5 dmu over [0, 1] = 1 / 21.
 constexpr float32 SCHLICK_AVERAGE_DIVISOR = 21;
@@ -183,7 +207,8 @@ EvaluateGgxCompensation(float32 alpha, float32 viewCosine, float32 lightCosine, 
 [[nodiscard]] float32 GetVisibleNormalProbability(const ReferenceBsdf& b, float32 viewCosine) noexcept
 {
     const float32 specular = SpecularProbability(b);
-    if (b.Profile != ReferenceMaterialProfile::MultipleScatteringGgx)
+    if (b.Profile != ReferenceMaterialProfile::MultipleScatteringGgx ||
+        format::UsesDirectionalGgx(b.Scattering) == true)
     {
         return specular;
     }
@@ -224,13 +249,35 @@ struct GgxReflection final
         .Pdf = distribution / (2 * (viewCosine + lambdaView)),
     };
 }
+// Thanks to Eric Heitz, "Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs",
+// JCGT 3(2), 2014, sections 3.4 and 5.4, https://jcgt.org/published/0003/02/03/paper.pdf:
+// stretch Smith's GGX masking in the tangent frame. The reflection Jacobian cancels the view-half cosine
+// in the visible-normal PDF as in the isotropic path. This density retains its lower-hemisphere mass.
+[[nodiscard]] GgxReflection EvaluateDirectionalGgx(math::Vector2 widths,
+                                                   math::Vector3 viewTangent,
+                                                   math::Vector3 lightTangent,
+                                                   math::Vector3 halfTangent) noexcept
+{
+    const math::Vector3 scaledHalf{halfTangent.X / widths.X, halfTangent.Y / widths.Y, halfTangent.Z};
+    const float32 denominator = math::Dot(scaledHalf, scaledHalf);
+    const float32 distribution = 1 / (math::kPiF * widths.X * widths.Y * denominator * denominator);
+    const math::Vector3 stretch{widths.X, widths.Y, 1};
+    const float32 projectedView = math::Length(math::Hadamard(stretch, viewTangent));
+    const float32 projectedLight = math::Length(math::Hadamard(stretch, lightTangent));
+    return
+    {
+        .Distribution = distribution,
+        .Visibility = 0.5F / (lightTangent.Z * projectedView + viewTangent.Z * projectedLight),
+        .Pdf = distribution / (2 * (viewTangent.Z + projectedView)),
+    };
+}
 /// Reflect the view about a visible GGX normal sampled from a unit-disk point; unnormalized.
 [[nodiscard]] math::Vector3
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): GGX alpha, then the unit-disk point's two coordinates.
-SampleGgxReflection(const Basis& frame, math::Vector3 view, float32 alpha, float32 diskX, float32 diskY) noexcept
+SampleGgxReflection(const Basis& frame, math::Vector3 view, math::Vector2 widths, float32 diskX, float32 diskY) noexcept
 {
     const math::Vector3 localView = frame.Local(view);
-    const math::Vector3 stretched = Normalized({alpha * localView.X, alpha * localView.Y, localView.Z});
+    const math::Vector3 stretched = Normalized({widths.X * localView.X, widths.Y * localView.Y, localView.Z});
     const float32 tangentLength = stretched.X * stretched.X + stretched.Y * stretched.Y;
     const math::Vector3 tangent = tangentLength > 0
                                       ? math::Vector3{-stretched.Y, stretched.X, 0} / math::Sqrt(tangentLength)
@@ -241,7 +288,7 @@ SampleGgxReflection(const Basis& frame, math::Vector3 view, float32 alpha, float
     const math::Vector3 hemisphere = tangent * diskX + bitangent * warpedY +
                                      stretched * math::Sqrt(math::Max(0.0F, 1 - diskX * diskX - warpedY * warpedY));
     const math::Vector3 half =
-        frame.World(Normalized({alpha * hemisphere.X, alpha * hemisphere.Y, math::Max(0.0F, hemisphere.Z)}));
+        frame.World(Normalized({widths.X * hemisphere.X, widths.Y * hemisphere.Y, math::Max(0.0F, hemisphere.Z)}));
     return half * (2 * math::Dot(view, half)) - view;
 }
 // Thanks to Pharr, Jakob and Humphreys, Physically Based Rendering, 4th ed., sections 2.2.3 and A.5.2,
@@ -513,7 +560,8 @@ struct ProgramMixture final
     }
     if (lobe.Operation == format::MaterialLobeOperation::Conductor)
     {
-        return SampleGgxReflection(frame, view, roughness * roughness, diskX, diskY);
+        const float32 alpha = roughness * roughness;
+        return SampleGgxReflection(frame, view, {alpha, alpha}, diskX, diskY);
     }
     const float32 exponent = (1 - roughness) * lobe.Power;
     const float32 cosine =
@@ -547,10 +595,26 @@ ReferenceBsdfEvaluation Evaluate(const ReferenceBsdf& b, math::Vector3 n, math::
     const math::Vector3 halfWorld = Normalized(v + l);
     const float32 vh = math::Clamp(math::Dot(v, halfWorld), 0.0F, 1.0F);
     const float32 alpha = GetMicrofacetAlpha(b);
-    const GgxReflection ggx = EvaluateGgxReflection(alpha, nv, nl, n, halfWorld);
+    const bool hasDirectionalGgx = format::UsesDirectionalGgx(b.Scattering);
+    GgxReflection ggx;
+    if (hasDirectionalGgx == true)
+    {
+        const Basis frame = MakeDirectionalGgxBasis(b, n);
+        ggx = EvaluateDirectionalGgx({alpha, b.Scattering.AlphaV},
+                                     frame.Local(v),
+                                     frame.Local(l),
+                                     frame.Local(halfWorld));
+    }
+    else
+    {
+        ggx = EvaluateGgxReflection(alpha, nv, nl, n, halfWorld);
+    }
     const float32 distribution = ggx.Distribution;
     const float32 visibility = ggx.Visibility;
-    const math::Vector3 f0 = math::Vector3{0.04F, 0.04F, 0.04F} * (1 - b.Metallic) + b.BaseColor * b.Metallic;
+    const bool isAnisotropicMetal = b.Scattering.Model == format::MaterialModel::AnisotropicMetal;
+    const math::Vector3 f0 = isAnisotropicMetal == true
+                                 ? b.BaseColor
+                                 : math::Vector3{0.04F, 0.04F, 0.04F} * (1 - b.Metallic) + b.BaseColor * b.Metallic;
     const float32 oneMinus = 1 - vh;
     const float32 square = oneMinus * oneMinus;
     math::Vector3 fresnel = f0 + (math::Vector3{1, 1, 1} - f0) * (square * square * oneMinus);
@@ -566,7 +630,7 @@ ReferenceBsdfEvaluation Evaluate(const ReferenceBsdf& b, math::Vector3 n, math::
     const float32 pdf = visibleNormalProbability * specularPdf + (1 - visibleNormalProbability) * nl / math::kPiF;
     // Adding the zero compensation of SingleScattering keeps that profile's values bit-identical.
     math::Vector3 compensation{};
-    if (b.Profile == ReferenceMaterialProfile::MultipleScatteringGgx)
+    if (b.Profile == ReferenceMaterialProfile::MultipleScatteringGgx && hasDirectionalGgx == false)
     {
         compensation = EvaluateGgxCompensation(alpha, nv, nl, ComputeFresnelAverage(b, f0));
     }
@@ -576,7 +640,8 @@ ReferenceBsdfEvaluation Evaluate(const ReferenceBsdf& b, math::Vector3 n, math::
                     b.BaseColor * ((1 - probability) / math::kPiF),
                 pdf};
     }
-    const float32 diffuseFraction = b.Scattering.Model == format::MaterialModel::Conductor ? 0 : 1 - b.Metallic;
+    const float32 diffuseFraction =
+        b.Scattering.Model == format::MaterialModel::Conductor || isAnisotropicMetal == true ? 0 : 1 - b.Metallic;
     const math::Vector3 value =
         fresnel * (distribution * visibility) + compensation +
         math::Hadamard(b.BaseColor, math::Vector3{1, 1, 1} - fresnel) * (diffuseFraction / math::kPiF);
@@ -645,7 +710,8 @@ rhi::RasterStatus SampleReferenceBsdf(const ReferenceBsdf& b,
         outSample = result;
         return rhi::RasterStatus::Ready;
     }
-    const Basis frame(normal);
+    const bool hasDirectionalGgx = format::UsesDirectionalGgx(b.Scattering);
+    const Basis frame = hasDirectionalGgx == true ? MakeDirectionalGgxBasis(b, normal) : Basis(normal);
     math::Vector3 direction;
     const float32 radius = math::Sqrt(sample.Y);
     const float32 angle = math::kTauF * sample.Z;
@@ -665,7 +731,9 @@ rhi::RasterStatus SampleReferenceBsdf(const ReferenceBsdf& b,
     }
     else
     {
-        direction = SampleGgxReflection(frame, view, GetMicrofacetAlpha(b), diskX, diskY);
+        const float32 alpha = GetMicrofacetAlpha(b);
+        const float32 alphaV = hasDirectionalGgx == true ? b.Scattering.AlphaV : alpha;
+        direction = SampleGgxReflection(frame, view, {alpha, alphaV}, diskX, diskY);
     }
     direction = Normalized(direction);
     if (math::Dot(normal, direction) > 0)

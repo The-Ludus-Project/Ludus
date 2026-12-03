@@ -81,6 +81,43 @@ Full-scene PBRT fidelity and the existing dense native-query parity gap remain
 unqualified. Synthetic tests cover preserved source parameters and moved-project
 reopen, independent complex Fresnel evaluation and matched CPU/GPU raw radiance.
 
+## Try clear glass in the World viewport and SDK
+
+Import Modern Hall into a new World from `scene-v4.pbrt` so the balustrade
+retains its typed dielectric. The PBRT source also binds an absorbing green
+medium to the glass. The best-effort import reports that medium as omitted.
+Use the engine Default graph and **Final** output.
+Turn on **Clear Glass Trial** in the viewport display controls to try a
+one-centimetre thickness. This trial setting is local to the viewport session.
+If the view reports a profile mismatch, turn the trial off to restore the graph's
+opaque material behavior. See the [trial's pass and resource contract](../architecture/renderer-systems.md#clear-glass-raster-trial).
+
+The optional native Editor acceptance case imports, saves and renders one World
+at a fixed 720p extent, then exports its cooked scene and a manifest with both
+file digests. Run it with a native Development Editor test build and a local
+copy of the source assets:
+
+```bash
+LUDUS_STAIRCASE2_SOURCE="$PWD/references/resources/scenes/staircase2/scene-v4.pbrt" \
+LUDUS_STAIRCASE2_CLEAR_GLASS_EXPORT="$PWD/out/staircase2-clear-glass" \
+  out/build/linux-clang-development/apps/editor/ludus_editor_tests '[.staircase2-clear-glass]'
+```
+
+Configure this example against an installed SDK with
+`-DLUDUS_SCENE_CLEAR_GLASS_TRIAL=ON`, using the same preset and shader inputs as
+the reference capture below. Build target `clear_glass_scene` and install that
+build into a clean package destination. Copy the Editor-exported `scene.luscn`
+beside the executable and packaged `default.lurgrt`, then launch
+`./clear_glass_scene` from that directory on Metal or Vulkan. The app renders the
+saved World camera twice at 640 × 360, saves `baseline.rgba` and `glass.rgba`
+(RGBA8 bytes after the authored graph's tone mapping) and logs median GPU frame
+time when timestamps are available plus the pre-glass attachment bytes. The
+paired pane test `[clear-glass]` disables tone mapping and compares the linear
+pixels separately from those display captures. To measure the same overlapping panes
+from the packaged executable, run `./clear_glass_scene --overlap-pane` in a
+separate copy of the package. This uses the pane test's oblique view and needs
+only the packaged graph.
+
 ## Prepare the SDK and tools
 
 Use the [supported native toolchain and SDK workflow](../development/building.md)

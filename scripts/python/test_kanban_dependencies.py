@@ -112,11 +112,14 @@ class DerivationTest(unittest.TestCase):
             issue(11, priority="P2", blocked_by=[(10, True)]),
             issue(12, priority="P2", blocked_by=[(10, True)]),
             issue(20, priority="P1"),
+            issue(23, priority="P3"),
+            issue(22, priority="P4"),
+            issue(21, priority="P5"),
             issue(30, priority=None, blocking=[(11, True)]),
             issue(40, status="In Progress", priority="P0"),
         ]
         ranked = kanban.rank_next(issues, kanban.derive(issues))
-        self.assertEqual([entry.number for entry in ranked], [20, 10, 30])
+        self.assertEqual([entry.number for entry in ranked], [20, 10, 23, 22, 21, 30])
 
 
 class ProjectReadTest(unittest.TestCase):

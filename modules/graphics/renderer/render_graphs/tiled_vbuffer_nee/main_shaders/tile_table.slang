@@ -236,12 +236,12 @@ TileEmitterSelection SelectTileEmitter(SceneContext scene, uint tileIndex, inout
     float totalWeight;
     if (TryLoadTileTable(scene, tileIndex, binCount, totalWeight) == false)
     {
-        result.EmitterIndex = SampleSceneRandom(queries, 0u, emitterCount);
+        result.EmitterIndex = SampleUniformUInt(queries, 0u, emitterCount);
         result.SelectionPmf = 1.0f / float(emitterCount);
         result.HasSample = queries.HasFailed == false;
         return result;
     }
-    const float target = SampleSceneRandom(queries) * totalWeight;
+    const float target = SampleUniformFloat01(queries) * totalWeight;
     // Thanks to Pharr, Jakob and Humphreys, PBRT 4e, section 2.3, sampling a discrete CDF:
     // https://pbr-book.org/4ed/Monte_Carlo_Integration/Sampling_Using_the_Inversion_Method
     // The first bin whose inclusive prefix exceeds the target owns it.
@@ -267,7 +267,7 @@ TileEmitterSelection SelectTileEmitter(SceneContext scene, uint tileIndex, inout
         binPmf = GetTileBinPmf(tileIndex, first, totalWeight);
     }
     const uint sharedCount = GetTileBinEmitterCount(first, binCount, emitterCount);
-    result.EmitterIndex = sharedCount > 1 ? first + SampleSceneRandom(queries, 0u, sharedCount) : first;
+    result.EmitterIndex = sharedCount > 1 ? first + SampleUniformUInt(queries, 0u, sharedCount) : first;
     result.SelectionPmf = binPmf / float(sharedCount);
     result.HasSample = queries.HasFailed == false && result.SelectionPmf > 0;
     return result;

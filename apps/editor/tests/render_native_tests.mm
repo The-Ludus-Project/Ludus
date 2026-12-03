@@ -1797,11 +1797,12 @@ QImage ReadProbeFrame(RenderPreview& inoutPreview, rr::ViewDescription& outView)
 
 namespace ludus::editor::testing
 {
-foundation::float32 ReadPositiveZProbeIrradiance(const WorldProbeAtlas& atlas,
-                                                 const graphics::renderer::GiProbeGrid& grid,
-                                                 foundation::math::Vector3 positionWorld)
+PositiveZProbeSample EvaluatePositiveZProbeSample(const WorldProbeAtlas& atlas,
+                                                  const graphics::renderer::GiProbeGrid& grid,
+                                                  foundation::math::Vector3 positionWorld)
 {
-    return EvaluateProbeLookup(atlas, grid, positionWorld, ProbeVisibility::DepthMap, {}).Irradiance;
+    const ProbeLookup sample = EvaluateProbeLookup(atlas, grid, positionWorld, ProbeVisibility::DepthMap, {});
+    return {sample.Irradiance, sample.AdmittedProbes != 0};
 }
 } // namespace ludus::editor::testing
 

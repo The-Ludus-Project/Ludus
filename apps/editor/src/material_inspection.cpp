@@ -133,6 +133,8 @@ QString DescribeMaterialModel(format::MaterialModel model)
             return QStringLiteral("Absorbing medium boundary");
         case format::MaterialModel::HairCard:
             return QStringLiteral("Hair card");
+        case format::MaterialModel::AnisotropicMetal:
+            return QStringLiteral("Anisotropic metal");
         case format::MaterialModel::Eye:
             return QStringLiteral("Eye");
         case format::MaterialModel::Skin:

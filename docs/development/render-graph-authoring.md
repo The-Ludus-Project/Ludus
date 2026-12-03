@@ -1758,7 +1758,7 @@ unchanged. The readable plan summary names the source with a
 
 **Random streams in multi-pass sequences.** Every pass of a sequence is seeded
 identically, and each pass's automatic stream starts at dimension zero. Two passes
-that both draw automatic samples (`SampleSceneRandom(queries)`, `SelectLight(scene,
+that both draw automatic samples (`SampleUniformFloat01(queries)`, `SelectLight(scene,
 queries)`) therefore see the same values at each pixel. Decorrelate them with one
 of two patterns:
 
@@ -2736,7 +2736,10 @@ Graph Settings, available in Properties and the canvas menu, expose photon count
 and depth, glossy camera-prefix depth, gather radius in World units, glossy
 roughness threshold, guiding EMA, confidence limit, and independent guiding,
 temporal and spatial switches. Direct light uses NEE plus a BSDF sample with
-power MIS, rather than embedding a second copy of the ReSTIR DI graph.
+power MIS. **Radiance output** selects combined (0), emission and direct (1),
+final gather (2), or directly visible caustics (3). Selection happens in the
+production Shade callback after transport. Read its linear accumulation for
+numerical comparison. The normal color export applies ToneMap.
 
 The photon pool is 64 MiB. Three path buffers use 192 bytes per render pixel each;
 the double-buffered caustic history uses 256 bytes, for 832 bytes per pixel in
@@ -2796,10 +2799,68 @@ checks. Graph execution tests compare raw linear emission with CPU intersection,
 exercise all ten callbacks and scene-history reset, and compare guided/reused image
 means with independent sampling. A 64-frame test splits one point source into 64
 coincident, equal-total-intensity sources and checks raw linear image means within
-15%, exercising per-light quota normalization. End-to-end CPU/GPU image parity
-for indirect and caustic transport remains a coverage gap: the CPU photon oracle
-and numerical shader checks do not replace that evidence. These checks do not
-establish parity for the unsupported paths listed above.
+15%, exercising per-light quota normalization.
+
+The `[guided-fg][template]` image case reads
+`tests/scenes/reflective_caustics/reflective-caustics.luscene.json`. Import this
+source into a World to use its authored camera, finite one-sided emitter,
+diffuse panel, finite glossy reflector, isolated receiver strip and shielded
+receiver. The image comparison uses 24×16 pixels, a 0.25 m disk, two photon
+events, zero glossy camera-prefix events and 32 complete samples per seed
+(1, 17 and 43). Each frame launches 384 uniform photon paths. Guiding and both
+forms of reuse are off. The CPU traces triangles independently and sums the
+disk estimate and the visible-caustic splats separately. The GPU reads the
+production Shade accumulation. The receiver crop uses columns [6, 17) and
+rows [4, 12), and the blocked control uses column 20 and rows [7, 9), in
+top-left pixel coordinates. Directly visible caustics use a perspective pixel
+splat. The gather radius controls the final gather and caustics behind a
+glossy camera prefix.
+
+The frozen guide math test uses 53 paths in each schedule. The skewed histogram
+allocates 50 guided paths and leaves three uniform paths. It checks the assigned
+cell and flux of every path, probes the leftover weight in every cell, and
+integrates the combined proposal's power in each cell. A zero-score cell still
+has support. The analytic edge test uses uniform unit incident flux on a
+half-plane. It checks the disk's expected edge response and exposes leakage
+to a disconnected parallel probe inside the plane tolerance. The no-reuse
+image fixture uses the same scene source as the Editor capture below.
+
+A Metal run on Apple M5 completed all 32 samples per pixel for each component.
+These are linear red-channel crop means. The paired standard error is computed
+from the three GPU-minus-CPU differences.
+
+| Component | CPU mean | Metal mean | Paired standard error |
+| --- | ---: | ---: | ---: |
+| Final gather | 0.00046985 | 0.00049891 | 0.00003733 |
+| Directly visible caustics, uniform | 0.00388400 | 0.00380145 | 0.00014964 |
+| Directly visible caustics, frozen guide | 0.00497193 | 0.00476042 | 0.00074978 |
+
+The CPU retained 4,479, 4,476 and 4,424 diffuse photon records out of 12,288
+launched paths per seed. It projected 198, 180 and 184 visible-caustic records,
+respectively. Under the frozen histogram each frame assigns 376 paths to
+cells and leaves eight uniform paths. Cell 14 has zero input weight. Across
+the three seeds that cell emitted 43, 53 and 56 paths and contributed 4, 6 and
+8 visible caustic samples in the CPU record. The standalone installed SDK
+read the cooked World and returned a seed-1 visible-caustic crop mean of
+0.00386326, with all 384 pixels completed and zero failures. The blocked
+crop returned zero in both hosts. For seed 1, graph setup took 7.20 s for final gather and 8.07 s for visible caustics. The first
+32-frame captures took 1.45 s and 1.41 s, respectively. The five photon and
+reservoir buffers for this extent occupy 64 MiB plus 312 KiB of logical storage
+per live graph. This figure excludes scene, film, and backend allocations.
+
+To capture the saved World, run the Editor's hidden `[.guided-fg-world]` case
+with `LUDUS_FG_WORLD_PACKAGE` set to the native no-reuse visible-caustic
+`.lurgrt`, `LUDUS_FG_WORLD_PATH` set to the saved World, and
+`LUDUS_FG_WORLD_OUTPUT` set to a fresh directory. The test opens the saved
+World and exports its resident scene, then records the graph capture and a pair
+of 4,096-sample RT1 captures at four scattering events.
+The paired CPU and Metal RT1 captures returned a red-channel indirect crop
+mean of 0.00531172 with 4,096 completed samples per pixel. The RT1 indirect
+channel combines later-surface paths. Treat the comparison with the photon
+channels as a transport comparison. The independent CPU photon estimates
+check the actual disk and splat estimators. The Editor and installed-SDK
+graph captures used identical cooked scene bytes. Their raw caustic outputs
+differed by at most 2.10 × 10⁻⁹ in any channel.
 
 ### Use the built-in ReSTIR GI template
 
@@ -5339,7 +5400,7 @@ and the [source-preserving importer](../examples/reference-scene.md#material-pre
 | Steinberg physical optics | Glass keeps its IOR over a black base; its reflection is rendered, its transmission is not |
 | Guided ReSTIR FG+, one-more-vertex NEE, Rao-Blackwellized MH | Shade glass through its legacy opaque fields; these estimators have no transmission |
 | Light Transformer | Glass fails the pixel with the material-profile reason, as any non-diffuse surface does |
-| Raster, forward lit, visibility buffer, simple triangle loop | Draw glass with its record's legacy opaque approximation |
+| Raster, forward lit, visibility buffer, simple triangle loop | Draw glass with its record's legacy opaque approximation by default. The clustered deferred profile also offers the [opt-in clear-glass trial](../architecture/renderer-systems.md#clear-glass-raster-trial). |
 
 Each chain event costs one surface query, so these templates declare
 `SCENE_SPECULAR_CHAIN_EVENTS` more `surface_queries` than before.
@@ -5379,7 +5440,9 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | TraceClosest / TestVisibility | Closest or occlusion query with explicit miss/surface/failure status. `TestVisibility` accepts a `SurfaceHit` or a world-space ray origin. |
 | FindVisibleLineIntervals / ClearLineVisibility | Visible parts of a world-space segment from a receiver, as sorted parameter intervals; see [Find the visible parts of a segment](#find-the-visible-parts-of-a-segment) |
 | SpawnSurfaceRay | Error-bound origin offset for a unit world direction and explicit maximum distance |
-| SampleUniformFloat01 / SampleSceneRandom | Uniform draw at an explicit pixel sample dimension / next draw from the invocation stream |
+| SampleUniformFloat01 | Uniform float in `[0, 1)` at an explicit pixel sample dimension or from the invocation stream |
+| SampleUniformUInt | Uniform unsigned integer in a half-open range from the invocation stream |
+| SampleSceneWeightedIndex | Categorical index from caller-provided weights using the invocation stream |
 | MakeCameraRay | Camera ray through a chosen subpixel position |
 | RequireSceneBsdf | Check the assigned scene materials against a pass’s transport or fixed-dimension reflection requirements and report a repairable failure. The renderer decides from each material's declared capabilities, not its model name |
 | EvaluateStandardBsdf / SampleStandardBsdf | Optional existing scattering-model primitives; no integrator or MIS |
@@ -5964,8 +6027,8 @@ The renderer initializes a deterministic stream from the seed, pixel and
 progressive sample index before invoking raygen. Each call advances the stream:
 
 ```slang
-const float u = SampleSceneRandom(queries);
-const float v = SampleSceneRandom(queries);
+const float u = SampleUniformFloat01(queries);
+const float v = SampleUniformFloat01(queries);
 const float root = sqrt(u);
 const float2 barycentric = float2(root * (1 - v), root * v);
 ```
@@ -5982,7 +6045,7 @@ For a uniform unsigned integer, pass an inclusive lower bound and an exclusive
 upper bound:
 
 ```slang
-const uint index = SampleSceneRandom(queries, 0, count);
+const uint index = SampleUniformUInt(queries, 0, count);
 ```
 
 For positive `count`, this returns an index in `[0, count)`. Any `uint` bounds
@@ -6006,11 +6069,13 @@ Each index has probability proportional to its weight, so the example selects
 index 0 one quarter of the time and index 2 three quarters of the time. Weights
 may be normalized or unnormalized. Float precision limits how small a weight
 can be relative to the total and still occupy an interval. The helper uses a
-linear scan and spends one dimension from the same invocation stream. Negative
-or nonfinite weights and a zero total latch an invalid-argument failure. On
-failure the helper returns `SCENE_INVALID_INDEX`. LUSL provides the vector
-overloads through `scene_shader.luslh` using `float32x2`, `float32x3`, and
-`float32x4`.
+linear scan and draws one dimension from the invocation stream before validating
+the weights. Negative or nonfinite weights and a zero total latch
+`LUDUS_SCENE_FAILURE_INVALID_ARGUMENT`. An exhausted stream latches
+`LUDUS_SCENE_FAILURE_RANDOM_EXHAUSTED`. A prior failure preserves its first
+reason and leaves the stream in place. Each failure returns
+`SCENE_INVALID_INDEX`. LUSL exposes fixed-size float arrays and
+`float32x2`, `float32x3`, and `float32x4` through `scene_shader.luslh`.
 
 The stream admits dimensions zero through FoundationMath's
 `RANDOM_MAX_DIMENSION`, inclusive. Exhaustion latches `HasFailed` and returns
@@ -6023,6 +6088,42 @@ the automatic stream at its current dimension. For image launches, explicit and
 automatic draws can use the same addresses, so reserve disjoint dimensions when
 combining them.
 
+#### Migrate existing shader draws
+
+Update copied project shaders before rebuilding them against the new SDK.
+Replace each call by its argument list.
+
+| Previous call | Current call |
+| --- | --- |
+| `SampleSceneRandom(launch, dimension)` | `SampleUniformFloat01(launch, dimension)` |
+| `SampleSceneRandom(queries)` | `SampleUniformFloat01(queries)` |
+| `SampleSceneRandom(queries, minimumInclusive, maximumExclusive)` | `SampleUniformUInt(queries, minimumInclusive, maximumExclusive)` |
+
+Keep the arguments and their evaluation order. In LUSL, keep the explicit
+`inout` on the stream argument. The replacements preserve the draws, dimension
+consumption, and failure behavior. The SDK exports the current names, so the
+source rename is required when recompiling older graph projects. Existing built
+packages need no format migration.
+
+#### Name sampling APIs and proposal hooks
+
+Name new draws `Sample<Distribution><Domain>`, as in `SampleUniformFloat01`.
+Express the sampling source in the parameters. Use `SelectLight`-style names
+for choices from scene data and keep their matching PMF functions.
+The existing `SampleSceneWeightedIndex` spelling identifies the categorical
+draw from caller-provided weights.
+
+Name sample patterns for how they arrange unit coordinates, such as stratified
+pixel or scrambled Sobol, and declare their dimension groups and sample count
+constraints. For a typed proposal hook, name its role in the graph, such as
+`ContinuationProposal`. Name its methods for the outcome and probability
+measure, such as `TrySampleDirection` and `EvaluatePdfSolidAngle`. Use the same
+bound proposal type for the draw and its probability evaluation. See the
+[renderer sampling architecture](../architecture/renderer-sampling.md#project-authored-proposals)
+for the typed hook contract.
+
+#### Sample scene lights from the invocation stream
+
 The default distribution is uniform over analytic sources, emitting instance/slot
 groups and the optional environment. Mesh triangles are selected by world area,
 then sampled uniformly on the triangle. Splitting a triangle does not multiply
@@ -6031,7 +6132,7 @@ black texels and back-side one-sided samples remain zero-contribution events.
 The initial environment proposal is uniform sphere, including HDR maps.
 
 `SampleLight(scene, pointWorld, policy, queries)` draws from the same invocation
-stream as `SampleSceneRandom`. Pass a position in world metres, such as a point
+stream as the uniform and weighted draws. Pass a position in world metres, such as a point
 on a diffraction edge, or pass a `SurfaceHit`. With eligible lights, the call
 reserves one slot for choosing the light and three for its incident sample.
 Empty eligible light sets leave the stream in place. If the remaining stream

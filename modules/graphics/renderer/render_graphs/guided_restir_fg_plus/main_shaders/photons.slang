@@ -120,18 +120,15 @@ float3 TracePhotons(SceneContext scene, RayLaunch launch, inout RayQueryContext 
     uint counts[FG_DIRECTION_CELLS];
     for (uint cell = 0; cell < FG_DIRECTION_CELLS; ++cell)
     {
-        counts[cell] = IS_FG_GUIDING_ENABLED == true
-                           ? ComputeFgDirectionCount(asfloat(GraphBuffer0[address + 1 + cell].x), lightPaths)
-                           : 0;
-        counts[cell] = min(counts[cell], lightPaths - assigned);
-        if (chosenCell == FG_INVALID && localPath < assigned + counts[cell])
-            chosenCell = cell;
-        assigned += counts[cell];
+        counts[cell] = 0;
+        if (IS_FG_GUIDING_ENABLED == true)
+        {
+            float probability = asfloat(GraphBuffer0[address + 1 + cell].x);
+            counts[cell] = AssignFgDirectionQuota(probability, lightPaths, localPath, cell, assigned, chosenCell);
+        }
     }
     uint residual = lightPaths - assigned;
-    if (chosenCell != FG_INVALID)
-        directionUv = (float2(chosenCell % FG_DIRECTION_SIDE, chosenCell / FG_DIRECTION_SIDE) + directionUv) /
-                      float(FG_DIRECTION_SIDE);
+    directionUv = SampleFgDirectionUv(chosenCell, directionUv);
     uint cell = GetFgDirectionCell(directionUv);
     float fluxScale = ComputeFgFluxScale(counts[cell], residual);
     Ray ray;

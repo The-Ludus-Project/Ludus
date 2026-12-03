@@ -195,15 +195,31 @@ configuration. Texture/model/audio/shader importers are unsupported until their
 public resource APIs exist. The ABI's reserved Uniform channels currently do not
 render a shader effect.
 
-## Recover and debug
+## Hosted Update timing
 
-Pause/Step/Resume operate on the host's simulation clock, with no catch-up after
-a pause. The Live Play Session toolbar's **Fast-forward (4×)** batches four fixed
-updates per presentation iteration. Each update still receives the regular
-fixed `DeltaSeconds` and the host increments `ElapsedSeconds` by the same
-amount between advancing updates. The host presents the last update's render
-result once. Paused sessions still step one tick at a time, and the speed
-selection lasts for the current Play session, including code reload.
+At ordinary speed, native hosted Play calls `Update` once per loop iteration.
+It passes `DeltaSeconds = 1/60` on advancing and paused render callbacks.
+`ElapsedSeconds` is the simulation time at the start of the callback. It advances
+by that fixed delta after each successful update with `Paused == 0`.
+`FrameIndex` starts at zero and counts completed updates, including paused
+render callbacks. A slow frame still advances one tick. A minimized or
+occluded game window keeps ticking at the host's 10 Hz target. The host
+resets pacing when visibility changes and runs no catch-up ticks on restore.
+
+Editor Pause invokes render updates with `Paused == 1`. Step issues one
+advancing update with `Paused == 0`, then the regular paused render update
+can follow in the same iteration. The session stays paused. Step reads the
+held snapshot already sampled for that iteration. A reset requested while
+processing control commands takes effect at the next input sample. The Live
+Play Session toolbar's **Fast-forward (4×)** batches up to four fixed updates per
+running iteration and presents the last update's render result once. The
+speed selection lasts for the Play session, including code reload.
+
+`FrameInput` carries the current held action mask. The Platform input reset
+suppresses keys held through a focus reset until they are released. See the
+[hosted timing decision and trace](../architecture/frame-update.md#hosted-gamehost-time-model).
+
+## Recover and debug
 
 Stop cancels build/query work and supervises owned descendants. A native crash
 or hang affects the game process while documents remain in the editor. A hang

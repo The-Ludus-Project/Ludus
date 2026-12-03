@@ -522,6 +522,67 @@ dynamic direct specular remains. Indirect-only charts preserve all direct lighti
 A moved object or mismatched revision uses environment diffuse and all dynamic direct
 terms, counted by `ViewReport::BakeFallbacks`. No stale chart is silently applied.
 
+#### Minification of the World triangle charts
+
+The World worker packs each triangle into a four-by-four tile with a two-by-two
+interior and a replicated one-texel border. The minification trial holds the
+bake, UVs, and chart placement fixed and downsamples each tile independently.
+At mip one the two-by-two reduction blocks each contain four identical texels.
+The level reproduces all four interior samples exactly. The same UVs access
+only tap indices zero and one in each tile dimension. At mip two the tile
+shrinks to one texel and the old UVs need a tap in an adjoining tile. The
+admitted LOD range for unchanged UVs is therefore [0, 1], including fractional
+blending. This bound is specific to the worker layout.
+
+The comparison uses raw linear red irradiance, with green and blue set to zero.
+The metric is root mean square error against the exact integral over square
+pixel footprints. An uncut affine ramp supplies the continuous control, two
+constant triangles supply a true lighting step, and adjacent zero and one tiles
+check isolation. The offline test forces integer and quarter-step LODs to
+inspect each admitted footprint. Its manufactured receiver views use square
+footprints of 1/8 and 1/2 of the receiver width. The adoption budget is at least
+20% lower error, zero chart bleed, no seam regression beyond one encoding unit,
+at most 25% additional texture payload including gutters, and at most 5% more
+median native viewport GPU time. The renderer tests tagged
+`[lightmap-minification]` also cook a real centroid bake with a visibility
+boundary and compare it with the legacy level-zero path.
+
+| Offline control | Level-zero RMSE | Mip-one RMSE | Largest seam at mip one |
+| --- | ---: | ---: | ---: |
+| Continuous affine ramp | 0 | 0.05138 | 0.0625 |
+| Deliberate 0.25-to-0.75 step | 0.10964 | 0.10964 | 0.5 |
+| Unrelated zero and one charts | 0 | 0 | Separate surfaces |
+
+The ramp's seam was 0.03125 at LOD 0.5. The signed four-tile payload grew
+from 512 to 640 bytes and the two-tile centroid payload grew from 128 to
+160 bytes. A local Apple silicon run measured about 0.0002 ms of incremental
+cook time for the signed fixture and 0.0005 ms for the centroid fixture.
+These measurements cover CPU preparation of the added texel payload.
+
+The replicated mip cannot change the value in a constant centroid chart.
+Correctly integrating a pixel that spans those triangles requires weighting
+their coverage. The signed corner bake already reconstructs an affine signal
+inside each chart. Bilinear sampling of the reduced tile contracts that signal
+towards the tile centre. Two distinct chart mappings can therefore acquire a new
+jump across an otherwise continuous edge. Chart isolation alone does not
+qualify this mip for either of the tested representations. See the
+[native replay](../development/editor-workspace.md#replay-fixed-mip-lightmap-minification)
+for the World and camera setup.
+
+A separate aligned control uses two rectangular charts on an uncut affine
+field. The right chart rotates 90 degrees, with both texel grids sharing the
+same phase at every admitted level. Replicating across each chart's edge left
+a 0.125 irradiance jump and a maximum 0.0625 error at that seam. Filling both
+charts' seam filter support from the common field reduced both to zero for
+LODs zero through one, including the three fractional samples. Both variants
+used the same 640-byte packed payload. Local cook times were about 0.0025 ms
+for edge replication and 0.0013 ms for the shared-support control.
+The test assumes known shared sample locations. The current packed layout
+still fails the filter-footprint check at level two. Nicolas Ray, Vincent
+Nivoliers, Sylvain Lefebvre and Bruno Lévy describe the underlying
+grid-alignment and shared-support conditions in
+[*Invisible Seams*, EGSR 2010](https://doi.org/10.1111/j.1467-8659.2010.01746.x).
+
 ### Immutable shadow atlases
 
 `PrepareShadowAtlas(snapshot, description, atlas)` retains the exact opaque/masked
@@ -849,6 +910,11 @@ diameter. Near-plane intersections remain conservatively large. Feed
 `SelectedLods` back by `SourceIds` when authoring the next snapshot, not by array
 position. Shadow and reference views use full geometry. Automatic simplification,
 streaming, spatial indexing and occlusion are outside this implementation.
+
+Use conventional per-vertex UVs for these authored alternatives. The Infinite
+head retessellation trial found that the tested shared volume mappings missed
+either the projected texture-error budget or the per-vertex storage budget.
+[Volume-encoded UV trial](../development/benchmark-scenes.md#compare-volume-encoded-uvs-after-retessellation)
 
 ### Correctness and measurement
 
@@ -5829,8 +5895,12 @@ samples the cosine hemisphere. `Conductor` uses retained RGB complex-IOR Fresnel
 GGX with directly supplied alpha, correlated Smith masking and visible-normal
 sampling with its matching PDF. Below-surface proposals remain null events;
 there is no retry, energy clamp or hidden change to conductor alpha. Storage
-preserves `AlphaU` and `AlphaV`; reference admission currently requires them to
-match, and requires positive alpha rather than implementing delta transport.
+preserves `AlphaU` and `AlphaV` as positive widths in the tangent and bitangent
+directions. The two directions lie in the final shading plane. The renderer
+projects the interpolated mesh tangent into that plane, normalizes it and
+constructs the bitangent from the signed cross product. Degenerate tangents
+use the normal-derived basis. Equal widths use the existing isotropic conductor
+evaluation and sampling.
 
 The conductor PDF is per unit solid angle about the reflected direction. For a
 fixed unit view direction `v` and a valid unit light direction `l`, the half
@@ -5843,6 +5913,44 @@ and `lambdaView = sqrt(viewCosine² * (1 - alpha²) + alpha²)`. The factor
 `dot(v, h)` cancels against the same factor in the visible-normal density.
 Use the returned directional PDF directly for MIS with another solid-angle
 proposal.
+
+For unequal widths, evaluate `D(h) = 1 / (pi alphaU alphaV q²)` where
+`q = (h.x / alphaU)² + (h.y / alphaV)² + h.z²` in the tangent frame. The
+projected Smith length of any direction `w` is
+`length(alphaU * w.x, alphaV * w.y, w.z)`. Use this length in the
+height-correlated visibility denominator and in place of `lambdaView` in
+the reflected-direction density above. Stretch and unstretch each axis
+separately in the visible-normal disk sampler. Proposals outside the surface
+hemisphere contribute zero and retain their probability. The isotropic
+multiple-scattering compensation table applies only to equal-width GGX.
+Unequal-width materials use single scattering in either reference profile.
+
+The imported `AnisotropicMetal` model keeps the base-color Schlick Fresnel
+of a pure metallic-roughness material. LUSCN v17 stores the resolved GGX
+widths and signed rotation in the existing typed material record. The angle
+in turns rotates from the tangent toward the signed bitangent, so mirrored
+tangents reverse the rotation in world space. See the
+[glTF profile](../development/best-effort-scene-import.md#gltf-anisotropy)
+for admission and fallback behavior.
+
+The directional regression uses widths 0.25 and 0.7 and an equal-width
+control. It checks brush rotation, mirrored tangents, and invariance when
+swapping the widths and turning the tangent frame by 90°. For the PDF probes,
+binary64 central differences with a step of `1e-5` radians recover the
+solid-angle Jacobian along two orthogonal tangents to the light direction.
+CPU and GPU PDF values must agree with the Jacobian-converted visible-normal
+density within a relative tolerance of `2e-5`.
+
+The weak white furnace integrates both hemispheres on a 384 × 512
+cosine-azimuth midpoint grid, with a total-mass tolerance of 0.002. It compares
+the upper-hemisphere mass with accepted proposals from the CPU sampler and
+from paired RT1 captures. The paired environment captures use 16 × 16 pixels,
+64 samples per pixel, two seeds, and a tolerance of 0.018 for acceptance rate
+and 0.001 for raw pixel radiance.
+
+Thanks to Eric Heitz, [*Understanding the Masking-Shadowing Function in
+Microfacet-Based BRDFs*, §§3.4 and 5.4](https://jcgt.org/published/0003/02/03/paper.pdf),
+for tangent-frame Smith masking and the weak white furnace.
 See [Mehdi NS, *Introduction to the Jacobian and its use in graphics*, example 2](https://web.archive.org/web/20170911052112/https://mehdins.wordpress.com/2017/09/04/introduction-to-the-jacobian-and-its-use-in-graphics/)
 and [Walter et al., *Microfacet Models for Refraction through Rough Surfaces*, Eq. 14](https://www.graphics.cornell.edu/~bjw/microfacetbsdf.pdf).
 
@@ -5983,7 +6091,8 @@ Continuation still samples the dielectric interface. A transmission proposal
 terminates with zero weight before the internal walk. This preserves the
 probability of absorption. The shortcut adapts the black-albedo specialization in
 Michał Drobot's [*Practical Multilayered Materials in Call of Duty: Infinite Warfare*](https://research.activision.com/publications/archives/practical-multilayered-materials-in-call-of-dutyinfinite-warfare),
-SIGGRAPH 2017 Physically Based Shading course, slide 51.
+SIGGRAPH 2017 Physically Based Shading course, slide 51. See the [Metal dispatch benchmark](../development/benchmark-scenes.md#measure-the-black-coating-shortcut-on-metal)
+for timings at matched black-hit coverage and the raw radiance comparison.
 
 The sampler returns a complete continuation `Weight` and a separate directional
 `MisPdf`. A layered sample's proportional `Evaluation` retains a valid `f*cos/pdf`
@@ -6271,12 +6380,88 @@ Scene assets need no format extension: LUSCN v7 already stores the model tag,
 `Eta`, `K` and alpha, and readers accept tags 4 and 5. The record's legacy base
 colour, metallic and roughness keep the previous opaque approximation, a smooth
 dark reflector with base colour `DIELECTRIC_FALLBACK_REFLECTANCE` (0.04). Raster
-shading and render-graph shaders without transmission still shade these legacy
-fields. They do not render glass as transparent. The typed `pbrt-reference-materials-v2`
+shading defaults to these legacy fields. The [clear-glass raster trial](#clear-glass-raster-trial)
+is an opt-in exception for clustered deferred views. The typed `pbrt-reference-materials-v2`
 cooker admits scalar `eta` and smooth roughness, and rejects rough dielectrics. The
 best-effort importer stores the typed model and imports a rough dielectric as a
 smooth one with `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
 separates these captures from the opaque approximation.
+
+#### Clear-glass raster trial
+
+The single-pass clustered deferred configuration can draw opaque-coverage
+typed `Dielectric` and `ThinDielectric` in an experimental screen-space pass.
+Set `ViewDescription::RasterClearGlassThicknessMetres` to a positive thickness
+up to one metre. Zero uses the opaque raster profile. Every solid dielectric
+in the view shares this thickness approximation, in world metres. Thin
+dielectrics use the same Fresnel model and transmit without displacement. The
+reference material and cooked scene format carry their existing contracts.
+
+1. Draw opaque and masked geometry into the G-buffer, omitting the selected
+   glass packets. Resolve lighting into one `RGBA16Float` pre-glass scene-color
+   attachment in scene-linear space. Keep the G-buffer's opaque depth available
+   as a separate read dependency.
+2. Begin the output pass with distinct color and depth attachments. A fullscreen
+   draw copies opaque color and depth and applies the graph's tone curve if
+   enabled. Glass triangles then test against and write the output depth.
+   Each covered pixel overwrites color using its own Fresnel-weighted sum,
+   with blending disabled. This leaves the nearest pane visible regardless of
+   draw order and preserves foreground occlusion. Overlays run afterward.
+3. Glass samples the same immutable pre-glass color and opaque depth for every
+   draw. Fresnel reflection uses the World's constant RGB environment value.
+   Dielectric IOR is the RGB reference's index at the d line. For a solid pane,
+   trace the entry direction through a parallel slab by Snell's law. The exit
+   direction is the incident direction. Intersect it with a plane through the
+   unrefracted opaque depth sample and parallel to the glass. Project that hit
+   and fetch the nearest pre-glass texel. On missing depth, an invalid projection,
+   or a candidate with foreground depth, use the undistorted texel.
+
+The Fresnel weights sum a lossless slab's internal reflections and assign all
+transmitted orders to the first exit's location. This approximates higher-order
+images as well as curved glass, a camera inside a volume, nonparallel surfaces,
+and discontinuous background depth. A second pane is absent from the shared
+background, even when two panes overlap in the view. Raster glass still casts
+its opaque shadow. Reflection omits spatial/directional HDR detail and local
+reflection. Colored medium attenuation, rough transmission and per-pane blend
+passes are outside this trial.
+
+The trial requires Metal or Vulkan, a single clear-and-store clustered deferred
+color/depth pass, and a Final view with Atmosphere and skin diffusion disabled.
+A rejected view keeps its last drawable generation. An opted-in view with no
+visible typed glass skips the pass. The scratch allocation is retained for reuse
+at the same extent, with logical cost 12 bytes per pixel (`RGBA16Float` and its
+RHI-owned `Depth32Float`), including the private depth even though it has no
+consumer. The allocation report counts these bytes, and the GPU scope
+`Deferred/ClearGlass` covers the background copy and glass geometry.
+
+The 96 × 64 qualification fixture compares the centre scanline of a closed
+0.20 m and 0.45 m slab at index 1.5, at incidence angles of 0°, 60° and 75.5°.
+GPU compute runs the existing reference kernel through Vulkan on Mesa llvmpipe
+and the CPU oracle traces the same centred rays. With tone mapping disabled,
+the transmitted feature stayed within 0.96 pixels of the independent entry
+and exit Snell construction in all three paths. Across the bright plateau
+samples, maximum raster errors against either reference were 0.0131 for red
+reflection and 0.0049 for green transmission on the unit linear scale. At the
+60° overlap, the reference moved the feature farther than at the single pane.
+The trial kept the single-pane location. Removing the backplate left the
+trial's clear background plus reflection, and an offscreen lookup kept the
+undistorted source.
+
+The World viewport rendered the imported Staircase2 balustrade at 1280 × 720
+through Vulkan on Mesa llvmpipe. Switching the trial off restored the baseline
+pixels. The installed-SDK app rendered the same saved World's cooked scene,
+verified against the editor export manifest's SHA-256.
+
+The packaged 640 × 360 Vulkan runs used three warm frames and the median of
+eleven completed timed frames. The overlapping panes on Intel UHD Graphics 620
+took 27.47 ms with opaque glass and 30.47 ms with the trial. The saved Staircase2
+World on the llvmpipe software adapter took 1.81 s and 1.33 s in one run. Each
+trial added 2,764,800 logical attachment bytes. These timings describe the named
+views and adapters.
+
+Retain the prototype as opt-in. Promotion depends on the packaged Metal
+measurement and an authored-shot tolerance for overlap and screen-edge fallback.
+See [the Staircase2 qualification workflow](../examples/reference-scene.md#try-clear-glass-in-the-world-viewport-and-sdk).
 
 #### Dispersive dielectrics
 

@@ -1381,10 +1381,13 @@ wrapper includes `scene_shader.slang` before any callback:
 - the public operations, from `TraceClosest`, `TestVisibility`,
   `MakeCameraRay` and `SpawnSurfaceRay` to `EvaluateMaterial`, `SelectLight`,
   `SampleIncidentLight`, both `SampleLight` overloads,
-  `SampleUniformFloat01` for explicit dimensions,
-  `SampleSceneRandom` for automatic draws and the vector overloads of
+  `SampleUniformFloat01` for addressed or stream draws, `SampleUniformUInt` for
+  bounded stream draws, and the array and vector overloads of
   `SampleSceneWeightedIndex`;
 - the failure reasons as LUSL constants (`SCENE_FAILURE_AUTHORED_FIRST`, ...).
+
+See [Migrate existing shader draws](../../development/render-graph-authoring.md#migrate-existing-shader-draws)
+for the call replacements in existing Slang and LUSL projects.
 
 It includes `math.luslh`. A scene-interface program includes
 `scene_payload.luslh`, which adds the default `ScenePayload` and

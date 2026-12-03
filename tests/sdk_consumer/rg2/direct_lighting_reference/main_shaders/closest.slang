@@ -11,9 +11,9 @@ void ShadeDirectLighting(SceneContext scene, SurfaceHit hit, inout RayQueryConte
     }
     SelectedLight selected = SelectLight(scene, queries);
     float3 shapeSample;
-    shapeSample.x = SampleSceneRandom(queries);
-    shapeSample.y = SampleSceneRandom(queries);
-    shapeSample.z = SampleSceneRandom(queries);
+    shapeSample.x = SampleUniformFloat01(queries);
+    shapeSample.y = SampleUniformFloat01(queries);
+    shapeSample.z = SampleUniformFloat01(queries);
     LightSample light = SampleIncidentLight(scene, selected, hit, shapeSample);
     float density = light.SelectionPmf * light.ConditionalPdf;
     if (light.HasSample == false || density <= 0)

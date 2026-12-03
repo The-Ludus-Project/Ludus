@@ -3228,6 +3228,40 @@ when available, checks save and reopen, and exercises a rejected replacement.
 Set `LUDUS_CORNER_BAKE_CAPTURE_DIR` to retain the two presented images from
 the test. See the [renderer measurements and limitations](../architecture/renderer-systems.md#mesh-color-textures-for-static-irradiance).
 
+#### Replay fixed-mip lightmap minification
+
+The native Lit replay uses the same authored Surface Chart Room for both the
+centroid and signed corner bakes. It aims at the floor diagonal and samples
+24 positions along the same near-to-far camera ray, starting five metres from
+the target and increasing the distance by a factor of 1.25 per position. Each
+run waits for the selected bake, saves its sidecar, and reads the saved lighting
+key and texels back before moving the camera.
+
+On macOS run the test with the native Cocoa shared-device viewport. The test saves
+the World JSON and presented
+PNGs, and reports the raw floor seam, atlas bytes, bake time, and median
+scene GPU timestamp where supported.
+
+```sh
+cmake --build --preset macos-clang-development --target ludus_editor_tests ludus_renderer_tests
+QT_QPA_PLATFORM=cocoa LUDUS_LIGHTMAP_MIP_CAPTURE_DIR="$PWD/out/lightmap-minification" \
+  out/build/macos-clang-development/apps/editor/ludus_editor_tests '[lightmap-minification]'
+out/build/macos-clang-development/modules/graphics/renderer/ludus_renderer_tests '[lightmap-minification]'
+```
+
+In the Apple M5 Metal centroid comparison, the first frames show a staircase
+along the lit floor diagonal. As the room recedes, individual pixels on the
+diagonal and silhouette change coverage. An isolated Editor trial uploaded
+both levels and used a linear mip sampler on the same chart UVs. All 24 paired
+PNGs were byte-identical. The chart payload grew from 256 to 320 bytes,
+including the level-zero gutters. Median viewport GPU timestamps at the
+fixed start view were 2.26 ms for mip zero and 2.09 ms for the two-level trial
+in one pair of runs. The timing is a measurement for that replay.
+
+The [offline comparison](../architecture/renderer-systems.md#minification-of-the-world-triangle-charts)
+also measures the new seam that the extra level introduces in a continuous
+signed corner chart. The engine keeps mip zero for both tested chart types.
+
 #### Measure edit-to-bake latency
 
 Build the native editor tests with renderer preview enabled and run only the
@@ -3612,6 +3646,68 @@ spacing, let it rebake, and repeat the same movement. Use the result that
 preserves bounce through the opening while keeping the closed wall dark where
 the neighbouring room is the only source of bounced light.
 [Probe visibility limits and measurements](../architecture/renderer-systems.md#native-lit-probe-visibility-qualification)
+
+#### Measuring probe placement and spacing
+
+Use the Lighting Room World to compare an open interior bay with the same bay
+divided by the 20 cm opening.
+In the open control, move both divider planes from X = 0.5 m to X = 2 m. Turn
+off the switchable blue light, keep the baked directional light, and keep the
+existing **GI Probe Receiver** assignment. Start with a disabled default
+volume. Time placement and **Bake GI**, then record each subsequent applied
+change and wait for its bake. Record time spent choosing and entering values
+separately from bake wait. Use a fresh World copy for each trial to avoid
+reusing a saved atlas.
+[Lighting Room fixture](#qualifying-baked-lighting-in-lighting-room)
+
+Use the same five receiver positions in both variants. At Z = 0 m, sample
+X = 0.25, 0.45, 0.55 and 0.75 m at Y = 1 m, and sample (X, Y) = (0.55, 0.75)
+behind the closed portion of the original divider. The (1.25, 1) point is
+the outside-volume control. Count a receiver as uncovered when its lookup
+has zero admitted probe weight. Check coverage independently of irradiance
+so an in-bounds dark receiver can still be covered. Compare each red
+irradiance sample with the independent panel integration used by Lighting
+Room. For the doorway, require at least half of the reference bounce at
+(0.55, 1) and at most 0.01 excess irradiance behind the closed divider. Log
+atlas bytes and derived counts for each accepted edit.
+
+The macOS Editor test replays the existing Properties fields, **Apply
+Changes** and **Bake GI** and reads the matching World bake. Run it from a
+native build with the following filter.
+
+```sh
+QT_QPA_PLATFORM=offscreen out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.probe-authoring]'
+```
+
+The replay starts at the 3 m default and enters a minimum corner of
+(−1, 0.5, −0.5) m and a size of (2, 1, 1) m at the default 1 m spacing.
+**Apply Changes** records placement as one history entry. **Bake GI** records
+a second. Three replays per variant on an Apple M5 with the macOS Clang
+Development build gave the following results. Times are medians with ranges
+in milliseconds. The machine was also running builds. Edit time covers
+entering and committing the known values. Bake wait starts from the extracted
+World and ends when the matching atlas is ready.
+
+| Fixture | Edits | Edit time, ms | Bake wait, ms | Uncovered | Probes | Atlas bytes | Peak absolute irradiance error |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Open bay | 2 | 100 (11–560) | 26 (24–100) | 0 of 5 | 12 | 77,824 | 0.0731 |
+| Narrow doorway | 2 | 60 (18–146) | 20 (7–25) | 0 of 5 | 12 | 77,824 | 0.0726 |
+
+The doorway retains 82% of the one-bounce reference at its first receiver
+beyond the opening, with zero excess at the sampled closed-divider centre.
+The native Lighting Room check recovered 76% through the opening and zero at
+the closed-divider pixel. The separate visibility qualification still shows
+excess bounce along the edge of the opening, so check that edge when authoring
+other grids.
+[Native Lit probe visibility qualification](../architecture/renderer-systems.md#native-lit-probe-visibility-qualification)
+
+The first placement met the receiver checks in both fixtures, so this replay
+did not establish a need for a suggestion. Unaided author trials would measure
+the time to choose a grid and the frequency of corrections across unfamiliar
+Worlds. A coarse pilot can miss
+the narrow lighting change across the doorway. Any future spacing trial
+should verify the opening and closed divider at receiver locations outside
+the pilot samples.
 
 ### Switching lights
 

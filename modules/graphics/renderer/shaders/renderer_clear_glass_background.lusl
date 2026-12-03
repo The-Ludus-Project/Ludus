@@ -1,0 +1,22 @@
+// Copy the immutable pre-glass colour and opaque depth to the output before drawing any pane.
+#include "renderer_deferred_fullscreen.luslh"
+#include "renderer_clear_glass_view.luslh"
+
+struct ClearGlassBackgroundOutput
+{
+    float32x4 Color;
+    float32 Depth : Depth;
+};
+
+[stage(fragment)]
+ClearGlassBackgroundOutput DrawClearGlassBackground(in DeferredVarying input)
+{
+    int32x3 addressPixel = int32x3(int32x2(input.PositionClip.xy), 0);
+    float32x4 color = sceneColor.Load(addressPixel);
+    ClearGlassBackgroundOutput output =
+    {
+        .Color = float32x4(MapClearGlassOutput(color.rgb), color.a),
+        .Depth = sceneDepth.Load(addressPixel),
+    };
+    return output;
+}

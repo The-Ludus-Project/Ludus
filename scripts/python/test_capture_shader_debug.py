@@ -13,6 +13,24 @@ SPEC.loader.exec_module(qualify)
 
 
 class ShaderDebugEvidenceTests(unittest.TestCase):
+    def test_launcher_success_requires_the_actual_producer_readback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            receipt = root / 'execution.u32le'
+            with self.assertRaisesRegex(RuntimeError, 'launcher success does not prove child success'):
+                qualify.read_execution(root)
+            receipt.write_bytes(struct.pack('<2I', 3, 5))
+            with self.assertRaisesRegex(RuntimeError, 'differs from the known outputs'):
+                qualify.read_execution(root)
+            receipt.write_bytes(struct.pack('<I', 5))
+            with self.assertRaisesRegex(RuntimeError, 'exactly two'):
+                qualify.read_execution(root)
+            receipt.write_bytes(struct.pack('<2I', 5, 13) + b'\0')
+            with self.assertRaisesRegex(RuntimeError, 'exactly two'):
+                qualify.read_execution(root)
+            receipt.write_bytes(struct.pack('<2I', 5, 13))
+            self.assertEqual(qualify.read_execution(root), [5, 13])
+
     def test_trace_manifest_requires_exactly_one_completed_capture(self):
         with tempfile.TemporaryDirectory() as directory:
             trace = Path(directory)
