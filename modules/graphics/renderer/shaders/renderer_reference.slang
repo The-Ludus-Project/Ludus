@@ -1563,15 +1563,15 @@ float3 SampleReferenceCoherenceDirection(uint pixel,
 // Trace one shadow segment for an accepted proposal; false reports an invalid ray. A distant proposal's declared
 // coherence width tilts its optical connection by the two dimensions from coherenceDimension (GetCoherenceDimension
 // of the proposal's vertex: TracePath traces the shadow segment after its depth advanced).
-bool TraceProposal(inout PathSample inoutPath,
-                   LightProposal proposal,
-                   uint triangle,
-                   float3 positionWorld,
-                   uint pixel,
-                   uint sample,
-                   uint depth,
-                   uint coherenceDimension,
-                   out float3 outTransmission)
+[noinline] bool TraceProposal(inout PathSample inoutPath,
+                              LightProposal proposal,
+                              uint triangle,
+                              float3 positionWorld,
+                              uint pixel,
+                              uint sample,
+                              uint depth,
+                              uint coherenceDimension,
+                              out float3 outTransmission)
 {
     outTransmission = 0;
     Ray shadow;
@@ -2546,17 +2546,17 @@ bool ComputeNextEventWeight(inout PathSample inoutPath,
 // drawn from the light vertex dimensions of `depth`, connects its rough vertex y1 to the camera vertex by a binary
 // visibility segment; the light segment keeps next-event estimation's optical connection at y1. False marks the path
 // invalid.
-bool ConnectLightVertex(inout PathSample inoutPath,
-                        uint pixel,
-                        uint sample,
-                        uint depth,
-                        uint triangle,
-                        float3 positionWorld,
-                        float3 scatteringNormalWorld,
-                        float3 normalWorld,
-                        float3 viewWorld,
-                        Bsdf bsdf,
-                        float3 throughput)
+[noinline] bool ConnectLightVertex(inout PathSample inoutPath,
+                                   uint pixel,
+                                   uint sample,
+                                   uint depth,
+                                   uint triangle,
+                                   float3 positionWorld,
+                                   float3 scatteringNormalWorld,
+                                   float3 normalWorld,
+                                   float3 viewWorld,
+                                   Bsdf bsdf,
+                                   float3 throughput)
 {
     uint lightCount = GetLightCount();
     ReferenceLightChoice choice =
@@ -2780,7 +2780,9 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     return true;
 }
 #endif
-PathSample TracePath(uint pixel, uint sample)
+// Keep optical transport, its light-vertex connection and its shadow proposal out of line. Combining their
+// control flow in Metal pipeline optimization puts the optical kernel near the compiler service memory limit.
+[noinline] PathSample TracePath(uint pixel, uint sample)
 {
     PathSample path;
     path.Emission = 0;
