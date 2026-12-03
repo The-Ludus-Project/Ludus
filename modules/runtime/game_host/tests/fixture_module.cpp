@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <string_view>
 
 #include <ludus/foundation/base/config.h>
 
@@ -59,6 +60,12 @@ constexpr const char* kVariantName = LUDUS_FIXTURE_STRINGIFY(LUDUS_FIXTURE_VARIA
 constexpr const char* kIdentity = LUDUS_FIXTURE_IDENTITY;
 
 constexpr bool kIsVariantB = (kVariantName[0] == 'B');
+constexpr std::string_view VARIANT_NAME = kVariantName;
+constexpr bool IS_LEGACY_ABI = VARIANT_NAME == "BLegacy";
+constexpr bool IS_LATE_REJECTION = VARIANT_NAME == "BRejected";
+constexpr bool HAS_WORKER_GATE = VARIANT_NAME == "W";
+constexpr bool HAS_ENERGY_PROPERTY = IS_LEGACY_ABI || VARIANT_NAME == "BNext";
+constexpr usize PROPERTY_COUNT = HAS_ENERGY_PROPERTY == true ? 4 : 3;
 
 // Failure injection for pre-commit reload stages (tasks.md L3). A test sets
 // LUDUS_FIXTURE_FAIL to a stage name; the matching callback returns an error so
@@ -67,6 +74,11 @@ constexpr bool kIsVariantB = (kVariantName[0] == 'B');
 {
     const char* want = std::getenv("LUDUS_FIXTURE_FAIL");
     return want != nullptr && std::strcmp(want, stage) == 0;
+}
+
+[[nodiscard]] bool UsesLegacyAbi() noexcept
+{
+    return IS_LEGACY_ABI == true || ShouldFail("script-debug-legacy") == true;
 }
 
 // Checkpoint/property schema versions. Variant B bumps the checkpoint schema to
@@ -84,6 +96,7 @@ constexpr uint64 kObjectId = 0x1001;
 constexpr uint64 kPropSpeed = 0x2001;   // float32, persistable
 constexpr uint64 kPropBounces = 0x2002; // int32, read-only simulation output
 constexpr uint64 kPropLabel = 0x2003;   // string, session-only
+constexpr uint64 ENERGY_PROPERTY = 0x2004;
 
 // Logical asset ID for the supported asset-reload fixture.
 constexpr uint64 kAssetTint = 0x3001;
@@ -117,6 +130,17 @@ struct SimState
     std::atomic<bool> WorkerExit{false};
     bool WorkerLive = false;
 };
+
+[[nodiscard]] bool ShouldHoldWorker(const SimState& state) noexcept
+{
+    if constexpr (HAS_WORKER_GATE == true)
+    {
+        // Use the existing Label edit as the test gate so the host thread owns
+        // the release decision and no test mutates the process environment while it runs.
+        return std::strcmp(state.Label, "release-worker") != 0;
+    }
+    return ShouldFail("work_pending");
+}
 
 void SleepOneMillisecond() noexcept
 {
@@ -237,7 +261,7 @@ Status FixtureQuery(GameMetadata* out) noexcept
     {
         out->Capabilities |= static_cast<uint32>(Capability::ScriptDebug);
     }
-    if (ShouldFail("script-debug-minor") || ShouldFail("script-debug-legacy"))
+    if (ShouldFail("script-debug-minor") == true || UsesLegacyAbi() == true)
     {
         out->AbiMinor = 0;
     }
@@ -385,7 +409,7 @@ Status FixtureUpdate(GameInstance* instance, const FrameInput* input, RenderPara
     {
         return Status::InvalidArgument;
     }
-    if (ShouldFail("work_pending") && state->WorkerLive == false)
+    if (ShouldHoldWorker(*state) == true && state->WorkerLive == false)
     {
         const HostServices* services = state->Services;
         if (services == nullptr || services->StructSize < sizeof(HostServices) ||
@@ -401,6 +425,13 @@ Status FixtureUpdate(GameInstance* instance, const FrameInput* input, RenderPara
             return Status::Internal;
         }
         state->WorkerLive = true;
+    }
+    if constexpr (HAS_WORKER_GATE == true)
+    {
+        if (ShouldHoldWorker(*state) == false && JoinWork(state) == false)
+        {
+            return Status::Internal;
+        }
     }
     // Advance iff the host says this frame is not paused. Pause/Step is driven
     // by input.Paused alone so a single Step advances exactly one tick (design 8).
@@ -467,7 +498,7 @@ Status FixtureQuiesce(GameInstance* instance) noexcept
     {
         return Status::Internal; // must leave A resumable (not mutated here)
     }
-    if (ShouldFail("work_pending") == false && JoinWork(state) == false)
+    if (ShouldHoldWorker(*state) == false && JoinWork(state) == false)
     {
         return Status::Internal;
     }
@@ -701,7 +732,7 @@ Status FixtureValidateCandidate(GameCandidate* candidate) noexcept
     {
         return Status::InvalidArgument;
     }
-    if (ShouldFail("validate"))
+    if (IS_LATE_REJECTION == true || ShouldFail("validate") == true)
     {
         return Status::OutOfRange;
     }
@@ -736,7 +767,7 @@ void FixtureDiscardCandidate(GameCandidate* candidate) noexcept
 
 usize PropertyDescribeBytes() noexcept
 {
-    return sizeof(PropertyDescriptor) * 3;
+    return sizeof(PropertyDescriptor) * PROPERTY_COUNT;
 }
 
 Status FixtureDescribePropertiesSize(GameInstance* instance, usize* outByteSize) noexcept
@@ -779,12 +810,13 @@ Status FixtureDescribeProperties(GameInstance* instance, ByteSpan out, usize* ou
     {
         return Status::BufferTooSmall;
     }
-    PropertyDescriptor descs[3] = {
+    PropertyDescriptor descriptors[] = {
         MakeDescriptor(kPropSpeed, PropertyKind::Float32, PropertyScope::Persistable, true, "Speed"),
         MakeDescriptor(kPropBounces, PropertyKind::Int32, PropertyScope::ReadOnly, false, "Bounces"),
         MakeDescriptor(kPropLabel, PropertyKind::String, PropertyScope::SessionOnly, true, "Label"),
+        MakeDescriptor(ENERGY_PROPERTY, PropertyKind::Float32, PropertyScope::ReadOnly, false, "Energy"),
     };
-    std::memcpy(out.Data, descs, needed);
+    std::memcpy(out.Data, descriptors, needed);
     *outBytesWritten = needed;
     return Status::Ok;
 }
@@ -796,12 +828,12 @@ Status FixtureReadProperties(GameInstance* instance, ByteSpan out, usize* outByt
     {
         return Status::InvalidArgument;
     }
-    const usize needed = sizeof(PropertyValue) * 3;
+    const usize needed = sizeof(PropertyValue) * PROPERTY_COUNT;
     if (out.Data == nullptr || out.Capacity < needed)
     {
         return Status::BufferTooSmall;
     }
-    PropertyValue values[3] = {};
+    PropertyValue values[PROPERTY_COUNT] = {};
     values[0].ObjectId = kObjectId;
     values[0].PropertyId = kPropSpeed;
     values[0].ObjectRevision = state->Revision;
@@ -821,6 +853,16 @@ Status FixtureReadProperties(GameInstance* instance, ByteSpan out, usize* outByt
     const usize labelLen = std::strlen(state->Label);
     values[2].StringLength = static_cast<uint32>(labelLen);
     std::memcpy(values[2].String, state->Label, labelLen);
+
+    if constexpr (HAS_ENERGY_PROPERTY == true)
+    {
+        PropertyValue& energy = values[PROPERTY_COUNT - 1];
+        energy.ObjectId = kObjectId;
+        energy.PropertyId = ENERGY_PROPERTY;
+        energy.ObjectRevision = state->Revision;
+        energy.Kind = static_cast<uint32>(PropertyKind::Float32);
+        energy.Float = state->Energy;
+    }
 
     std::memcpy(out.Data, values, needed);
     *outBytesWritten = needed;
@@ -1025,7 +1067,7 @@ LudusGetGameApi(ludus::foundation::uint32 hostAbiMajor,
     {
         full.StructSize = offsetof(GameApiTable, ProcessScriptDebug);
     }
-    if (ShouldFail("script-debug-minor") || ShouldFail("script-debug-legacy"))
+    if (ShouldFail("script-debug-minor") == true || UsesLegacyAbi() == true)
     {
         full.AbiMinor = 0;
     }
@@ -1035,7 +1077,7 @@ LudusGetGameApi(ludus::foundation::uint32 hostAbiMajor,
             return Status::Unsupported;
         };
     }
-    if (ShouldFail("script-debug-legacy"))
+    if (UsesLegacyAbi() == true)
     {
         full.StructSize = offsetof(GameApiTable, ProcessScriptDebug);
     }
