@@ -162,6 +162,32 @@ TEST_CASE("Playable World freezes an applied glTF placement and admits only a co
     CHECK(ReadBytes(QDir(root).filePath("assets/catalog.json"_L1)) == catalog);
     CHECK(accepted.Manifest.Root().Get("climate").Null() == true);
     CHECK(accepted.Climate.IsEmpty() == true);
+    SECTION("a mixed World prepares one stable Play draw and collider per mesh")
+    {
+        QString cube;
+        REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Cube"), cube, error) == true);
+        REQUIRE(world.Attach(cube, error, GetStaticColliderComponentId()) == true);
+        const QString savedWorld = QDir(root).filePath(relative);
+        {
+            QFile file(savedWorld);
+            REQUIRE(file.open(QIODevice::WriteOnly) == true);
+            const QByteArray bytes = world.Encode();
+            REQUIRE(file.write(bytes) == bytes.size());
+        }
+        REQUIRE(PrepareSavedPlayableWorld(root, relative, QStringLiteral("raster"), output, error) == true);
+        first_person::PlayableSnapshot mixed;
+        REQUIRE(Decode(ReadBytes(output), mixed) == true);
+        REQUIRE(mixed.Scene.Objects.GetSize() == 2);
+        REQUIRE(mixed.ColliderObjects.GetSize() == 2);
+        const resources::SceneObject& imported = mixed.Scene.Objects[mixed.ColliderObjects[0]];
+        const resources::SceneObject& authored = mixed.Scene.Objects[mixed.ColliderObjects[1]];
+        CHECK(imported.SourceId == object.SourceId);
+        CHECK(imported.Transform.Translation == object.Transform.Translation);
+        CHECK(imported.Material == object.Material);
+        CHECK(authored.SourceId == ComputeRenderSceneSourceId(cube));
+        CHECK(authored.Transform.Translation == foundation::math::Vector3{});
+        CHECK(ReadBytes(savedWorld) == world.Encode());
+    }
     SECTION("the World climate reaches Play as its cooked bytes")
     {
         REQUIRE(world.SetClimate(MakeGoldenWorldClimate(), error) == true);

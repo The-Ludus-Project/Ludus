@@ -931,6 +931,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_play_behavior.cpp
     src/world_parent_conflict.cpp
     src/world_document.cpp
+    src/internal/world_renderable.h src/world_renderable.cpp
     src/world_properties.cpp
     src/world_property_editor.cpp
     src/internal/world_coverage.h

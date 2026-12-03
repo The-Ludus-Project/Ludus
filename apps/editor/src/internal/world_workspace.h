@@ -56,6 +56,7 @@ struct RenderScene;
 class LevelWorkspace;
 class InspectorLabelColumn;
 class InspectorSection;
+struct WorldRenderable;
 class WorldLightsPanel;
 class WorldMaterialDocument;
 class WorldMaterialsPanel;
@@ -404,6 +405,8 @@ private:
     /// Append the read-only Material group of the selected scene instance, read from the
     /// presented viewport scene; a placeholder until that scene has loaded.
     void addMaterialGroup();
+    void
+    addImportedRenderableRows(InspectorSection& inoutSection, QFormLayout& inoutRows, const WorldRenderable& meshSlot);
     void addMaterialRepair(QFormLayout& inoutRows);
     /// Explain a slot whose material the World created from an unsupported import, and offer to edit it.
     void addCreatedMaterial(QFormLayout& inoutRows);

@@ -5,6 +5,7 @@
 #include "internal/world_aperture.h"
 #include "internal/world_document.h"
 #include "internal/world_probe_volume.h"
+#include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
 
 #include "internal/world_celestial_light.h"
@@ -112,10 +113,9 @@ bool CanAttachWorldStaticCollider(const QJsonObject& entity)
 {
     const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
     return components.contains(GetStaticColliderComponentId()) == false &&
-           (components.contains(QStringLiteral("renderable")) == true ||
+           (ReadWorldRenderable(entity).Source != WorldRenderableSource::None ||
             components.contains(GetTerrainComponentId()) == true ||
-            components.contains(GetApertureComponentId()) == true ||
-            entity.value(QStringLiteral("scene")).isObject() == true);
+            components.contains(GetApertureComponentId()) == true);
 }
 QSet<QString> GetWorldStaticColliderEntityIds(const WorldDocument& world)
 {
@@ -376,7 +376,7 @@ bool CreateWorldObject(WorldDocument& inoutWorld,
         outError = QStringLiteral("Unknown World object preset.");
         return false;
     }
-    const QString component = isGeometry == true ? QStringLiteral("renderable") : QStringLiteral("light");
+    const QString component = isGeometry == true ? GetWorldRenderableComponentId() : QStringLiteral("light");
     QJsonObject values = MakeDefaultValues(inoutWorld, component);
     if (isGeometry == true)
     {

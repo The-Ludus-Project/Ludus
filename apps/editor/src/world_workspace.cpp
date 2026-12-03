@@ -19,6 +19,7 @@
 #include "internal/world_entity_search.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_property_editor.h"
+#include "internal/world_renderable.h"
 
 #include "internal/controller.h"
 #include "internal/edit_history.h"
@@ -211,8 +212,7 @@ QString FieldKey(const QString& component, const QString& property)
 {
     return component + QLatin1Char('/') + property;
 }
-/// The built-in schema's renderable component, whose optional coverage the inspector edits.
-const QString RENDERABLE_COMPONENT = QStringLiteral("renderable");
+const QString RENDERABLE_COMPONENT = GetWorldRenderableComponentId();
 /// Inspector field key of one component of a per-draw coverage value.
 /// @param coverage FieldKey of the coverage's component and property.
 QString GetCoverageValueFieldKey(const QString& coverage, const QString& name, qsizetype component)
@@ -4124,6 +4124,90 @@ void WorldWorkspace::addPropertyEditor()
     });
 }
 
+void WorldWorkspace::addImportedRenderableRows(InspectorSection& inoutSection,
+                                               QFormLayout& inoutRows,
+                                               const WorldRenderable& meshSlot)
+{
+    QWidget* group = &inoutSection.GetFields();
+    const QJsonObject& scene = meshSlot.Properties;
+    inoutSection.SetHelp(QStringLiteral("Position is local to the parent. Rotation (X, Y, Z) and scale adjust the "
+                                        "imported basis; zero rotation and unit scale preserve the source geometry."));
+    if (Document_.Schema().contains(QStringLiteral("scene_transform")) == false)
+    {
+        struct SceneVector final
+        {
+            QString Key;
+            QString Title;
+            QString Unit;
+            QString StepUnit;
+            foundation::float64 Minimum;
+            foundation::float64 Maximum;
+        };
+        const QVector<SceneVector> vectors{{QStringLiteral("position"),
+                                            QStringLiteral("Position"),
+                                            QStringLiteral("m"),
+                                            QStringLiteral("m"),
+                                            -SCENE_POSITION_LIMIT,
+                                            SCENE_POSITION_LIMIT},
+                                           {QStringLiteral("rotation"),
+                                            QStringLiteral("Rotation"),
+                                            QStringLiteral("°"),
+                                            QStringLiteral("°"),
+                                            -SCENE_ROTATION_LIMIT,
+                                            SCENE_ROTATION_LIMIT},
+                                           {QStringLiteral("scale"),
+                                            QStringLiteral("Scale"),
+                                            QString(),
+                                            QStringLiteral("×"),
+                                            SCENE_SCALE_MINIMUM,
+                                            SCENE_POSITION_LIMIT}};
+        for (const SceneVector& vector : vectors)
+        {
+            const QJsonArray values = scene.value(vector.Key).toArray();
+            QVector<VectorComponent> components;
+            for (foundation::int32 axis = 0; axis < VECTOR_COMPONENT_COUNT; ++axis)
+            {
+                const QString fieldKey = QStringLiteral("scene/") + vector.Key + QString::number(axis);
+                QLineEdit* field = new QLineEdit(group);
+                // Every Transform shows its axes the same way: short numbers on one line, stored digits in the
+                // tooltip.
+                ShowCompactNumber(*field, values[axis], QString());
+                field->setObjectName(QStringLiteral("worldField:") + fieldKey);
+                field->setAccessibleName(vector.Title + QStringLiteral(" ") + QString(QChar('X' + axis)));
+                Fields_.insert(fieldKey, field);
+                connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(); });
+                components.append(
+                {
+                    .Name = QString(QChar('X' + axis)),
+                    .FieldOrNull = field,
+                    .Settings =
+                    {
+                        .Minimum = vector.Minimum,
+                        .Maximum = vector.Maximum,
+                        .Step = GetScrubStep(vector.StepUnit, vector.Minimum, vector.Maximum),
+                    },
+                });
+            }
+            QWidget* vectorRow = MakeVectorRow(components, QString(), group, [this]() { markInspectorPending(); });
+            inoutRows.addRow(MakeVectorBlock(vector.Title, vector.Unit, *vectorRow));
+        }
+    }
+    AddInspectorRow(inoutRows, QStringLiteral("Mesh"), *new IdentifierRow(meshSlot.GetMesh(), group));
+    const QString material = Document_.GetMaterialResourceId(scene);
+    AddInspectorRow(inoutRows, QStringLiteral("Material resource"), *new IdentifierRow(material, group));
+    const QString sourceMaterial = scene.value(QStringLiteral("material")).toString();
+    if (material != sourceMaterial)
+    {
+        AddInspectorRow(inoutRows, QStringLiteral("Source material"), *new IdentifierRow(sourceMaterial, group));
+    }
+    QPushButton* showMaterial = new QPushButton(QStringLiteral("Show in Materials"), group);
+    showMaterial->setObjectName(QStringLiteral("worldRevealMaterial"));
+    connect(showMaterial, &QPushButton::clicked, this, [this, material]() {
+        mWorldLists->setCurrentWidget(mMaterialsPanel);
+        mMaterialsPanel->RevealResource(material);
+    });
+    inoutRows.addRow(showMaterial);
+}
 void WorldWorkspace::RenderInspector()
 {
     Scene_->SetSelection(Selected_);
@@ -4233,95 +4317,18 @@ void WorldWorkspace::RenderInspector()
     Inspector_->addWidget(identifierBlock);
     Inspector_->addWidget(mAttachRow);
     mAttachRow->show();
-    if (entity.value(QStringLiteral("scene")).isObject())
+    const WorldRenderable meshSlot = ReadWorldRenderable(entity);
+    const bool hasImportedMesh = meshSlot.Source == WorldRenderableSource::ImportedMesh;
+    const bool hasBuiltInRenderable = hasImportedMesh == true && Document_.HasBuiltInSchema() == true;
+    if (hasImportedMesh == true && hasBuiltInRenderable == false)
     {
         InspectorSection* section =
             new InspectorSection(QStringLiteral("Scene instance"), QStringLiteral("scene"), nullptr);
         section->setObjectName(QStringLiteral("worldSceneInstance"));
         section->SetIcon(EditorIcon::Scene);
-        QWidget* group = &section->GetFields();
-        auto* rows = new QFormLayout(group);
+        QFormLayout* rows = new QFormLayout(&section->GetFields());
         ConfigureInspectorForm(*rows);
-        const auto scene = entity.value(QStringLiteral("scene")).toObject();
-        section->SetHelp(QStringLiteral("Position is local to the parent. Rotation (X, Y, Z) and scale adjust the "
-                                        "imported basis; zero rotation and unit scale preserve the source geometry."));
-        if (Document_.Schema().contains(QStringLiteral("scene_transform")) == false)
-        {
-            struct SceneVector final
-            {
-                QString Key;
-                QString Title;
-                QString Unit;
-                QString StepUnit;
-                foundation::float64 Minimum;
-                foundation::float64 Maximum;
-            };
-            const QVector<SceneVector> vectors{{QStringLiteral("position"),
-                                                QStringLiteral("Position"),
-                                                QStringLiteral("m"),
-                                                QStringLiteral("m"),
-                                                -SCENE_POSITION_LIMIT,
-                                                SCENE_POSITION_LIMIT},
-                                               {QStringLiteral("rotation"),
-                                                QStringLiteral("Rotation"),
-                                                QStringLiteral("°"),
-                                                QStringLiteral("°"),
-                                                -SCENE_ROTATION_LIMIT,
-                                                SCENE_ROTATION_LIMIT},
-                                               {QStringLiteral("scale"),
-                                                QStringLiteral("Scale"),
-                                                QString(),
-                                                QStringLiteral("×"),
-                                                SCENE_SCALE_MINIMUM,
-                                                SCENE_POSITION_LIMIT}};
-            for (const SceneVector& vector : vectors)
-            {
-                const QJsonArray values = scene.value(vector.Key).toArray();
-                QVector<VectorComponent> components;
-                for (foundation::int32 axis = 0; axis < 3; ++axis)
-                {
-                    const QString fieldKey = QStringLiteral("scene/") + vector.Key + QString::number(axis);
-                    QLineEdit* field = new QLineEdit(group);
-                    // Every Transform shows its axes the same way: short numbers on one line, stored digits in the
-                    // tooltip.
-                    ShowCompactNumber(*field, values[axis], QString());
-                    field->setObjectName(QStringLiteral("worldField:") + fieldKey);
-                    field->setAccessibleName(vector.Title + QStringLiteral(" ") + QString(QChar('X' + axis)));
-                    Fields_.insert(fieldKey, field);
-                    connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(); });
-                    components.append(
-                    {
-                        .Name = QString(QChar('X' + axis)),
-                        .FieldOrNull = field,
-                        .Settings =
-                        {
-                            .Minimum = vector.Minimum,
-                            .Maximum = vector.Maximum,
-                            .Step = GetScrubStep(vector.StepUnit, vector.Minimum, vector.Maximum),
-                        },
-                    });
-                }
-                QWidget* vectorRow = MakeVectorRow(components, QString(), group, [this]() { markInspectorPending(); });
-                rows->addRow(MakeVectorBlock(vector.Title, vector.Unit, *vectorRow));
-            }
-        }
-        AddInspectorRow(*rows,
-                        QStringLiteral("Mesh"),
-                        *new IdentifierRow(scene.value(QStringLiteral("mesh")).toString(), group));
-        const QString material = Document_.GetMaterialResourceId(scene);
-        AddInspectorRow(*rows, QStringLiteral("Material resource"), *new IdentifierRow(material, group));
-        const QString sourceMaterial = scene.value(QStringLiteral("material")).toString();
-        if (material != sourceMaterial)
-        {
-            AddInspectorRow(*rows, QStringLiteral("Source material"), *new IdentifierRow(sourceMaterial, group));
-        }
-        QPushButton* showMaterial = new QPushButton(QStringLiteral("Show in Materials"), group);
-        showMaterial->setObjectName(QStringLiteral("worldRevealMaterial"));
-        connect(showMaterial, &QPushButton::clicked, this, [this, material]() {
-            mWorldLists->setCurrentWidget(mMaterialsPanel);
-            mMaterialsPanel->RevealResource(material);
-        });
-        rows->addRow(showMaterial);
+        addImportedRenderableRows(*section, *rows, meshSlot);
         Inspector_->addWidget(section);
         addMaterialGroup();
     }
@@ -4351,7 +4358,8 @@ void WorldWorkspace::RenderInspector()
             }
             continue;
         }
-        if (attached.contains(cid) == false)
+        const bool isImportedRenderable = hasBuiltInRenderable == true && cid == RENDERABLE_COMPONENT;
+        if (attached.contains(cid) == false && isImportedRenderable == false)
         {
             if (Document_.HasBuiltInSchema() == false || cid != GetStaticColliderComponentId() ||
                 CanAttachWorldStaticCollider(entity) == true)
@@ -4367,6 +4375,13 @@ void WorldWorkspace::RenderInspector()
         QWidget* group = &section->GetFields();
         auto* rows = new QFormLayout(group);
         ConfigureInspectorForm(*rows);
+        if (isImportedRenderable == true)
+        {
+            addImportedRenderableRows(*section, *rows, meshSlot);
+            Inspector_->addWidget(section);
+            addMaterialGroup();
+            continue;
+        }
         QJsonObject values = attached.value(cid).toObject();
         if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light"))
         {
@@ -5573,10 +5588,18 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
                                bool shouldReadMaterial,
                                bool* outHasInheritedEarthObserverOrNull)
 {
-    auto components = Document_.Entity(Selected_).value(QStringLiteral("components")).toObject();
-    for (auto c = components.begin(); c != components.end(); ++c)
+    const QJsonObject entity = Document_.Entity(Selected_);
+    const WorldRenderable meshSlot = ReadWorldRenderable(entity);
+    const bool hasImportedMesh = meshSlot.Source == WorldRenderableSource::ImportedMesh;
+    QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    for (QJsonObject::iterator c = components.begin(); c != components.end(); ++c)
     {
-        auto values = c.value().toObject();
+        if (hasImportedMesh == true && Document_.HasBuiltInSchema() == true && c.key() == RENDERABLE_COMPONENT)
+        {
+            // A redundant legacy component did not contribute a draw. Keep its saved values.
+            continue;
+        }
+        QJsonObject values = c.value().toObject();
         // A light's fields show the World's shared Earth observer; compare against those values.
         const QJsonObject shownValues = Document_.HasBuiltInSchema() == true && c.key() == QStringLiteral("light")
                                             ? MakeWorldLightValues(values, Document_.Draft())
@@ -5686,7 +5709,7 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
         SynchronizeWorldGiProbeLayout(Document_.Entity(Selected_).value(QStringLiteral("components")).toObject(),
                                       components);
     }
-    auto scene = Document_.Entity(Selected_).value(QStringLiteral("scene")).toObject();
+    QJsonObject scene = hasImportedMesh == true ? meshSlot.Properties : QJsonObject{};
     if (scene.isEmpty() == false && Document_.Schema().contains(QStringLiteral("scene_transform")) == false)
     {
         for (const auto& key : {QStringLiteral("position"), QStringLiteral("rotation"), QStringLiteral("scale")})
