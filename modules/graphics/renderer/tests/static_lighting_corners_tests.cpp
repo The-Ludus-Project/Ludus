@@ -946,3 +946,104 @@ TEST_CASE("A chart mip keeps the cooked centroid visibility step identical to th
     WARN("centroid atlas bytes=" << source.Pixels.GetSize() << '/' << source.Pixels.GetSize() + mip.Pixels.GetSize()
                                  << " bake ms=" << bakeMilliseconds << " extra mip cook ms=" << cookMilliseconds);
 }
+
+namespace
+{
+// Thanks to Ray, Nivoliers, Lefebvre and Lévy, "Invisible Seams", EGSR 2010,
+// sections 3 and 4 (doi:10.1111/j.1467-8659.2010.01746.x), for matching
+// filter support across aligned chart grids. This control has known affine
+// irradiance, so the shared values come directly from the uncut field.
+constexpr float64 ALIGNED_RAMP_OFFSET = .25;
+constexpr float64 ALIGNED_RAMP_X_SLOPE = .25;
+constexpr float64 ALIGNED_RAMP_Y_SLOPE = .125;
+constexpr uint32 LEFT_CHART = 0;
+constexpr uint32 RIGHT_CHART = 1;
+
+constexpr float64 EvaluateAlignedRamp(float64 x, float64 y)
+{
+    return ALIGNED_RAMP_OFFSET + ALIGNED_RAMP_X_SLOPE * x + ALIGNED_RAMP_Y_SLOPE * y;
+}
+
+enum class SeamFilterSupport : uint8
+{
+    Replicated,
+    Shared
+};
+
+void EncodeAlignedRampSupport(const format::BakeChartLayout& layout,
+                              float64 firstCenter,
+                              float64 lastCenter,
+                              SeamFilterSupport support,
+                              BorrowedView<uint8> outPixels)
+{
+    for (const uint32 triangle : {LEFT_CHART, RIGHT_CHART})
+    {
+        const bool isLeft = triangle == LEFT_CHART;
+        const auto sample = [&](float64 u, float64 v) -> float32 {
+            // A 90-degree rotation maps the right chart's u to +y and v
+            // to -x around (0.5, 0.5). Both support grids have the same phase.
+            const float64 x = isLeft == true ? u : 1 - v;
+            const float64 y = isLeft == true ? v : u;
+            const float64 xSupport = support == SeamFilterSupport::Shared
+                                         ? x
+                                         : std::clamp(x, isLeft == true ? 0. : .5, isLeft == true ? .5 : 1.);
+            return static_cast<float32>(EvaluateAlignedRamp(xSupport, y));
+        };
+        EncodeMipFixtureTile(
+            layout,
+            triangle,
+            {sample(firstCenter, firstCenter), sample(lastCenter, firstCenter), sample(firstCenter, lastCenter)},
+            outPixels);
+    }
+}
+} // namespace
+
+TEST_CASE("Shared filter support stitches a grid-aligned rotated seam at both admitted mips",
+          "[static-lighting][lightmap-minification]")
+{
+    const SeamFilterSupport support = GENERATE(SeamFilterSupport::Replicated, SeamFilterSupport::Shared);
+    const format::BakeChartLayout layout{CHART_MIP_FIXTURE_SIDE, CHART_MIP_FIXTURE_SIDE, CHART_MIP_FIXTURE_TRIANGLES};
+    StaticArray<uint8, CHART_MIP_FIXTURE_BYTES> pixels{};
+    StaticArray<uint8, CHART_MIP_FIXTURE_BYTES> coarseSupport{};
+    constexpr usize MIP_TEXEL_AREA_RATIO = CHART_MIP_DOWNSAMPLE * CHART_MIP_DOWNSAMPLE;
+    StaticArray<uint8, CHART_MIP_FIXTURE_BYTES / MIP_TEXEL_AREA_RATIO> mipPixels{};
+    const rr::StaticLightingChart source
+    {
+        .Width = layout.Width,
+        .Height = layout.Height,
+        .Pixels = pixels,
+        .Format = rhi::RasterFormat::Rgba16Float,
+    };
+    const uint64 started = time::NowTicks();
+    EncodeAlignedRampSupport(layout, 0, 1, support, pixels);
+    // At LOD one, the first/last tap centres lie half a level-zero
+    // grid spacing beyond the ordinary endpoints. Evaluate the matching
+    // supports directly at those centres before packing the reduced tile.
+    EncodeAlignedRampSupport(layout, -.5, 1.5, support, coarseSupport);
+    rr::StaticLightingChart coarseSource = source;
+    coarseSource.Pixels = coarseSupport;
+    rr::StaticLightingChart mip;
+    CookReplicatedChartMip(coarseSource, mipPixels, mip);
+    const float64 cookMilliseconds = float64(time::NowTicks() - started) / NANOSECONDS_PER_MILLISECOND;
+
+    constexpr uint32 POSITIONS = 16;
+    constexpr float64 EXPECTED_REPLICATION_ERROR = ALIGNED_RAMP_X_SLOPE / 4;
+    const float64 expectedError = support == SeamFilterSupport::Shared ? 0 : EXPECTED_REPLICATION_ERROR;
+    for (const float64 lod : {0., .25, .5, .75, 1.})
+    {
+        for (uint32 index = 0; index <= POSITIONS; ++index)
+        {
+            const float64 y = float64(index) / POSITIONS;
+            const float64 expected = EvaluateAlignedRamp(.5, y);
+            const AtlasPosition leftUv = GetAtlasUv(layout, LEFT_CHART, {.5, y});
+            const AtlasPosition rightUv = GetAtlasUv(layout, RIGHT_CHART, {y, .5});
+            const float64 left = SampleChartLod(source, mip, leftUv, lod);
+            const float64 right = SampleChartLod(source, mip, rightUv, lod);
+            CHECK(expected - left == expectedError);
+            CHECK(right - expected == expectedError);
+        }
+    }
+    WARN("shared support=" << (support == SeamFilterSupport::Shared) << " max error=" << expectedError
+                           << " max seam=" << 2 * expectedError << " total atlas bytes="
+                           << source.Pixels.GetSize() + mip.Pixels.GetSize() << " cook ms=" << cookMilliseconds);
+}

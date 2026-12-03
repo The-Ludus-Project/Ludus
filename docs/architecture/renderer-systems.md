@@ -569,6 +569,20 @@ qualify this mip for either of the tested representations. See the
 [native replay](../development/editor-workspace.md#replay-fixed-mip-lightmap-minification)
 for the World and camera setup.
 
+A separate aligned control uses two rectangular charts on an uncut affine
+field. The right chart rotates 90 degrees, with both texel grids sharing the
+same phase at every admitted level. Replicating across each chart's edge left
+a 0.125 irradiance jump and a maximum 0.0625 error at that seam. Filling both
+charts' seam filter support from the common field reduced both to zero for
+LODs zero through one, including the three fractional samples. Both variants
+used the same 640-byte packed payload. Local cook times were about 0.0025 ms
+for edge replication and 0.0013 ms for the shared-support control.
+The test assumes known shared sample locations. The current packed layout
+still fails the filter-footprint check at level two. Nicolas Ray, Vincent
+Nivoliers, Sylvain Lefebvre and Bruno Lévy describe the underlying
+grid-alignment and shared-support conditions in
+[*Invisible Seams*, EGSR 2010](https://doi.org/10.1111/j.1467-8659.2010.01746.x).
+
 ### Immutable shadow atlases
 
 `PrepareShadowAtlas(snapshot, description, atlas)` retains the exact opaque/masked
