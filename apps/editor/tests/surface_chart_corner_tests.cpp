@@ -12,10 +12,12 @@
 #include <ludus/runtime/resources/scene.h>
 
 #include <QDir>
+#include <QFile>
 #include <QFloat16>
 #include <QGuiApplication>
 #include <QImage>
 #include <QQuickWindow>
+#include <QSaveFile>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -35,7 +37,7 @@ constexpr float64 NANOSECONDS_PER_MILLISECOND = 1e6;
 
 // Reproduce the two-plane room from the original #1692 capture through the
 // actual World authoring loader, with untessellated built-in planes.
-RenderScene LoadChartRoom(const QString& root, bool hasNearLight)
+RenderScene LoadChartRoom(const QString& root, bool hasNearLight, const QString& worldPath = {})
 {
     constexpr const char* ROOM = R"({
         "version": 1, "schema": "ludus.world.default.v1",
@@ -63,6 +65,16 @@ RenderScene LoadChartRoom(const QString& root, bool hasNearLight)
     WorldDocument world;
     REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
     REQUIRE(world.LoadSchema(schema, error) == true);
+    if (worldPath.isEmpty() == false)
+    {
+        QSaveFile file(worldPath);
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        REQUIRE(file.write(worldSource) == worldSource.size());
+        REQUIRE(file.commit() == true);
+        QFile saved(worldPath);
+        REQUIRE(saved.open(QIODevice::ReadOnly) == true);
+        worldSource = saved.readAll();
+    }
     REQUIRE(world.Load(worldSource, error) == true);
     RenderScene scene;
     REQUIRE(RenderScene::Load(root, world, scene, error) == true);
@@ -348,5 +360,113 @@ TEST_CASE("Native World Lit presents signed charts and preserves its last bake w
     CHECK(preview.GetSurfaceBake() == last);
     WaitForFrames(preview, viewport);
     CHECK(ReadPresentedFrame() == beforeFailure);
+    preview.Stop();
+}
+
+TEST_CASE("Native World Lit replays the fixed-mip surface chart minification baseline",
+          "[.render-native][lightmap-minification]")
+{
+    REQUIRE(PreviewViewport::GetPresentation() == ViewportPresentation::SharedDevice);
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString worldPath = project.filePath(QStringLiteral("surface-chart-room.world.json"));
+    RenderScene scene = LoadChartRoom(project.path(), false, worldPath);
+    scene.StartView.TargetWorld = {0, .25, 0};
+
+    RenderPreview preview;
+    PreviewViewport viewport(&preview);
+    viewport.resize(WIDTH, HEIGHT);
+    viewport.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&viewport) == true);
+    preview.SetShading(PreviewShading::Lit);
+    preview.SetSurfaceBakeWorldPath(worldPath);
+    REQUIRE(preview.SetScene(scene) == true);
+    REQUIRE(preview.Start() == true);
+
+    // Keep the eye on the same ray while the floor diagonal recedes through
+    // the pixel grid. Keep the early frames for comparison with the subpixel
+    // motion at the far end of the replay.
+    constexpr usize POSE_COUNT = 24;
+    constexpr float32 NEAR_DISTANCE_METRES = 5;
+    constexpr float32 DISTANCE_RATIO = 1.25F;
+    const QString directory = qEnvironmentVariable("LUDUS_LIGHTMAP_MIP_CAPTURE_DIR");
+    if (directory.isEmpty() == false)
+    {
+        REQUIRE(QDir().mkpath(directory) == true);
+        QFile authoredWorld(worldPath);
+        REQUIRE(authoredWorld.open(QIODevice::ReadOnly) == true);
+        const QByteArray contents = authoredWorld.readAll();
+        QSaveFile captureWorld(QDir(directory).filePath(QStringLiteral("surface-chart-room.world.json")));
+        REQUIRE(captureWorld.open(QIODevice::WriteOnly) == true);
+        REQUIRE(captureWorld.write(contents) == contents.size());
+        REQUIRE(captureWorld.commit() == true);
+    }
+
+    for (const bool hasCorners : {false, true})
+    {
+        preview.SetSurfaceChartCornersEnabled(hasCorners);
+        const QSharedPointer<const WorldSurfaceBake> bake = WaitForBake(preview, hasCorners);
+        WaitForPublishedMode(preview, hasCorners);
+        CHECK(bake->LightingKey == preview_lighting::MakeKey(scene));
+        REQUIRE(preview.SaveSurfaceBake() == true);
+        WorldSurfaceBakeState reopened;
+        reopened.SetChartCornersEnabled(hasCorners);
+        reopened.SetWorldPath(worldPath);
+        reopened.SetScene(scene);
+        const QSharedPointer<const WorldSurfaceBake> saved = reopened.GetReady();
+        REQUIRE(saved.isNull() == false);
+        CHECK(saved->LightingKey == bake->LightingKey);
+        REQUIRE(saved->Charts.size() == bake->Charts.size());
+        for (qsizetype chartIndex = 0; chartIndex < bake->Charts.size(); ++chartIndex)
+        {
+            CHECK(saved->Charts[chartIndex].Pixels == bake->Charts[chartIndex].Pixels);
+        }
+
+        float32 distance = NEAR_DISTANCE_METRES;
+        QImage previous;
+        for (usize pose = 0; pose < POSE_COUNT; ++pose)
+        {
+            const uint64 frame = viewport.PresentedFrames();
+            REQUIRE(preview.GoToStartView() == true);
+            preview.SetFocusDistance(distance);
+            const uint64 cameraRevision = preview.GetCameraRevision();
+            CAPTURE(pose, distance);
+            const bool hasPresented = QTest::qWaitFor(
+                [&]() {
+                    const WorldLightingFrame lighting = viewport.GetPresentedWorldLightingFrame();
+                    return viewport.PresentedFrames() > frame && lighting.CameraRevision == cameraRevision &&
+                           lighting.BakeKey == bake->LightingKey;
+                },
+                FRAME_DEADLINE_MS);
+            INFO(preview.Status().toStdString());
+            REQUIRE(hasPresented == true);
+            CHECK(preview.GetFocusDistance() == distance);
+            CHECK(preview.GetSurfaceBake() == bake);
+            const QImage image = ReadPresentedFrame();
+            REQUIRE(image.isNull() == false);
+            if (pose == 1)
+            {
+                CHECK(image != previous);
+            }
+            if (pose == 0)
+            {
+                previous = image;
+            }
+            if (directory.isEmpty() == false)
+            {
+                const QString fileName =
+                    QStringLiteral("%1-%2.png")
+                        .arg(hasCorners == true ? QStringLiteral("corners") : QStringLiteral("centroid"))
+                        .arg(pose);
+                REQUIRE(image.save(QDir(directory).filePath(fileName)) == true);
+            }
+            distance *= DISTANCE_RATIO;
+        }
+        const float32 rawSeam = ReportRawFloorSeam(*bake, scene);
+        WARN("fixed mip corner charts=" << hasCorners << " raw floor seam=" << rawSeam
+                                        << " atlas bytes=" << CountChartBytes(*bake)
+                                        << " median GPU ms=" << MeasureGpuFrameMilliseconds(preview) << " bake wall ms="
+                                        << float64(bake->BuildNanoseconds) / NANOSECONDS_PER_MILLISECOND);
+    }
     preview.Stop();
 }

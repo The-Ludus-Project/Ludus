@@ -522,6 +522,53 @@ dynamic direct specular remains. Indirect-only charts preserve all direct lighti
 A moved object or mismatched revision uses environment diffuse and all dynamic direct
 terms, counted by `ViewReport::BakeFallbacks`. No stale chart is silently applied.
 
+#### Minification of the World triangle charts
+
+The World worker packs each triangle into a four-by-four tile with a two-by-two
+interior and a replicated one-texel border. The minification trial holds the
+bake, UVs, and chart placement fixed and downsamples each tile independently.
+At mip one the two-by-two reduction blocks each contain four identical texels.
+The level reproduces all four interior samples exactly. The same UVs access
+only tap indices zero and one in each tile dimension. At mip two the tile
+shrinks to one texel and the old UVs need a tap in an adjoining tile. The
+admitted LOD range for unchanged UVs is therefore [0, 1], including fractional
+blending. This bound is specific to the worker layout.
+
+The comparison uses raw linear red irradiance, with green and blue set to zero.
+The metric is root mean square error against the exact integral over square
+pixel footprints. An uncut affine ramp supplies the continuous control, two
+constant triangles supply a true lighting step, and adjacent zero and one tiles
+check isolation. The offline test forces integer and quarter-step LODs to
+inspect each admitted footprint. Its manufactured receiver views use square
+footprints of 1/8 and 1/2 of the receiver width. The adoption budget is at least
+20% lower error, zero chart bleed, no seam regression beyond one encoding unit,
+at most 25% additional texture payload including gutters, and at most 5% more
+median native viewport GPU time. The renderer tests tagged
+`[lightmap-minification]` also cook a real centroid bake with a visibility
+boundary and compare it with the legacy level-zero path.
+
+| Offline control | Level-zero RMSE | Mip-one RMSE | Largest seam at mip one |
+| --- | ---: | ---: | ---: |
+| Continuous affine ramp | 0 | 0.05138 | 0.0625 |
+| Deliberate 0.25-to-0.75 step | 0.10964 | 0.10964 | 0.5 |
+| Unrelated zero and one charts | 0 | 0 | Separate surfaces |
+
+The ramp's seam was 0.03125 at LOD 0.5. The signed four-tile payload grew
+from 512 to 640 bytes and the two-tile centroid payload grew from 128 to
+160 bytes. A local Apple silicon run measured about 0.0002 ms of incremental
+cook time for the signed fixture and 0.0005 ms for the centroid fixture.
+These measurements cover CPU preparation of the added texel payload.
+
+The replicated mip cannot change the value in a constant centroid chart.
+Correctly integrating a pixel that spans those triangles requires weighting
+their coverage. The signed corner bake already reconstructs an affine signal
+inside each chart. Bilinear sampling of the reduced tile contracts that signal
+towards the tile centre. Two distinct chart mappings can therefore acquire a new
+jump across an otherwise continuous edge. Chart isolation alone does not
+qualify this mip for either of the tested representations. See the
+[native replay](../development/editor-workspace.md#replay-fixed-mip-lightmap-minification)
+for the World and camera setup.
+
 ### Immutable shadow atlases
 
 `PrepareShadowAtlas(snapshot, description, atlas)` retains the exact opaque/masked

@@ -3218,6 +3218,31 @@ when available, checks save and reopen, and exercises a rejected replacement.
 Set `LUDUS_CORNER_BAKE_CAPTURE_DIR` to retain the two presented images from
 the test. See the [renderer measurements and limitations](../architecture/renderer-systems.md#mesh-color-textures-for-static-irradiance).
 
+#### Replay fixed-mip lightmap minification
+
+The native Lit replay uses the same authored Surface Chart Room for both the
+centroid and signed corner bakes. It aims at the floor diagonal and samples
+24 positions along the same near-to-far camera ray, starting five metres from
+the target and increasing the distance by a factor of 1.25 per position. Each
+run waits for the selected bake, saves its sidecar, and reads the saved lighting
+key and texels back before moving the camera.
+
+On macOS run the test with the native Cocoa shared-device viewport. The test saves
+the World JSON and presented
+PNGs, and reports the raw floor seam, atlas bytes, bake time, and median
+scene GPU timestamp where supported.
+
+```sh
+cmake --build --preset macos-clang-development --target ludus_editor_tests ludus_renderer_tests
+QT_QPA_PLATFORM=cocoa LUDUS_LIGHTMAP_MIP_CAPTURE_DIR="$PWD/out/lightmap-minification" \
+  out/build/macos-clang-development/apps/editor/ludus_editor_tests '[lightmap-minification]'
+out/build/macos-clang-development/modules/graphics/renderer/ludus_renderer_tests '[lightmap-minification]'
+```
+
+The [offline comparison](../architecture/renderer-systems.md#minification-of-the-world-triangle-charts)
+reports the effect of the added mip independently of display and raster
+coverage.
+
 #### Measure edit-to-bake latency
 
 Build the native editor tests with renderer preview enabled and run only the
