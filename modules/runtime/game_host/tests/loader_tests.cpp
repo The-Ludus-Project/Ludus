@@ -20,10 +20,11 @@
 
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
-#include <string>
 
 #if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
+#    include <filesystem>
+#    include <string>
+
 #    include <windows.h>
 #else
 #    include <dlfcn.h>

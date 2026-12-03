@@ -2120,6 +2120,8 @@ struct QuadItem final
     const ludus::content::scene_format::MaterialProgram* ProgramOrNull = nullptr;
     /// Skin model only: the RGB scattering distance in world metres.
     math::Vector3 ScatteringDistanceWorld{};
+    /// A test may supply one shading normal for all corners. Zero uses the geometric face normal.
+    math::Vector3 ShadingNormalWorld{};
 };
 /// Create the lit material of `quad` and wait until it is ready.
 void CreateQuadMaterial(rr::Renderer& inoutRenderer,
@@ -2198,7 +2200,9 @@ S BuildQuadSnapshot(rr::Renderer& inoutRenderer,
         const math::Vector3 normal =
             math::Cross(quad.CornersWorld[1] - quad.CornersWorld[0], quad.CornersWorld[3] - quad.CornersWorld[0]);
         const math::Vector3 unitNormal = normal * (1 / math::Length(normal));
-        const math::Vector3 normals[]{unitNormal, unitNormal, unitNormal, unitNormal};
+        const math::Vector3 shadingNormalWorld =
+            quad.ShadingNormalWorld == math::Vector3{} ? unitNormal : quad.ShadingNormalWorld;
+        const math::Vector3 normals[]{shadingNormalWorld, shadingNormalWorld, shadingNormalWorld, shadingNormalWorld};
         // Counterclockwise about the normal: (0, 1, 2) and (0, 2, 3).
         const uint32 indices[]{0, 1, 2, 0, 2, 3};
         rr::MeshDescription mesh{quad.CornersWorld.GetData(), 4, indices, 6};
@@ -2686,6 +2690,86 @@ TEST_CASE("GPU-compute reference matches the CPU oracle where shading normals st
         // A rare near-edge hit or a near-tangent orientation can send one path elsewhere; the image stays matched.
         CHECK(math::Sqrt(comparison.SquaredRadiance) <= 1e-3F);
         CHECK(radianceMean <= 1e-4F);
+    }
+}
+
+TEST_CASE("RT1 diffuse uses the shading cosine inside the geometric hemisphere",
+          "[renderer][gpu][reference-compute][adjoint-scattering]")
+{
+    // Thanks to Eric Veach, Robust Monte Carlo Methods for Light Transport Simulation (1997),
+    // §5.3, https://graphics.stanford.edu/papers/veach_thesis/. A delta directional source
+    // makes the projected camera coefficient deterministic.
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No offscreen compute adapter");
+    }
+    constexpr math::Vector3 GEOMETRIC_WORLD{0, 0, -1};
+    constexpr math::Vector3 TILTED_WORLD{0.6F, 0, -0.8F};
+    constexpr math::Vector3 OUTSIDE_WORLD{0.8F, 0, 0.6F};
+    constexpr float32 GRAZING_COSINE = 1e-4F;
+    constexpr float32 KNOWN_ALBEDO = 0.5F;
+    constexpr float32 CAPTURE_TOLERANCE = 2e-6F;
+    const math::Vector3 nearHorizonWorld{math::Sqrt(1 - GRAZING_COSINE * GRAZING_COSINE), 0, -GRAZING_COSINE};
+    rr::ReferenceCaptureDescription capture;
+    capture.Width = 1;
+    capture.Height = 1;
+    capture.TargetSamples = 1;
+    capture.MaxDepth = 1;
+    capture.RouletteDepth = 1;
+    capture.CenterRays = true;
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[3].Z = 0.5F;
+    rr::DirectLight light;
+    light.SourceId = 1;
+    light.Kind = rr::LightKind::Directional;
+    light.Intensity = 1;
+    light.Color = {1, 1, 1};
+    capture.Lights = &light;
+    capture.LightCount = 1;
+    QuadItem patch;
+    patch.CornersWorld = {{{-1, -1, 0}, {-1, 1, 0}, {1, 1, 0}, {1, -1, 0}}};
+    patch.BaseColor = {KNOWN_ALBEDO, KNOWN_ALBEDO, KNOWN_ALBEDO};
+    patch.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+    for (const rr::ReferenceTraversal traversal :
+         {rr::ReferenceTraversal::CpuOracle, rr::ReferenceTraversal::GpuCompute})
+    {
+        CAPTURE(static_cast<uint32>(traversal));
+        Session session;
+        const S status = Prepare(device, traversal, session);
+        if (status == S::Unsupported && traversal == rr::ReferenceTraversal::GpuCompute)
+        {
+            SKIP("Compute storage is unavailable on this device");
+        }
+        REQUIRE(status == S::Ready);
+        for (const math::Vector3 normalWorld : {GEOMETRIC_WORLD, TILTED_WORLD})
+        {
+            REQUIRE(session.Renderer.Release(session.Snapshot) == S::Ready);
+            patch.ShadingNormalWorld = normalWorld;
+            REQUIRE(BuildQuadSnapshot(session.Renderer, session.Program, &patch, 1, session.Snapshot) == S::Ready);
+            for (const math::Vector3 incidentWorld : {TILTED_WORLD, OUTSIDE_WORLD, nearHorizonWorld})
+            {
+                CAPTURE(normalWorld.X, incidentWorld.X, incidentWorld.Z);
+                light.Direction = -incidentWorld;
+                Array<rr::ReferencePixel> pixels;
+                rr::ReferenceCaptureInfo info;
+                Capture(session, capture, surface, pixels, info);
+                REQUIRE(pixels.GetSize() == 1);
+                CHECK(info.InvalidContributions == 0);
+                const float32 expected =
+                    incidentWorld.Z < 0 ? KNOWN_ALBEDO * math::Dot(normalWorld, incidentWorld) / math::kPiF : 0;
+                CHECK(math::Abs(pixels[0].Radiance.X - expected) <= CAPTURE_TOLERANCE);
+            }
+        }
     }
 }
 

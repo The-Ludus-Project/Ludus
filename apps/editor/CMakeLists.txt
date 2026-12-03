@@ -394,6 +394,7 @@ function(ludus_editor_add_shader_api target)
         PREFIX "/shader-api" BASE "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
         FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang"
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/prepared_categorical.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
 endfunction()
@@ -1980,6 +1981,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_patch_seam_capture PROPERTIES LABELS "editor;geometry;gpu"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         if(APPLE)
+            add_test(NAME ludus_editor_reference_adjoint_world COMMAND ludus_editor_tests
+                "[reference-compute][adjoint-world]" --durations yes)
+            set_tests_properties(ludus_editor_reference_adjoint_world PROPERTIES LABELS "unit;editor;macos;gpu"
+                ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_reference_case_timeout}"
+                SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
             # G4: Apple inserts its capture layer only when MTL_CAPTURE_ENABLED is set at launch, and
             # the first trace of a process takes seconds to write.
             add_test(NAME ludus_editor_graphics_capture COMMAND ludus_editor_tests "[.graphics-capture]")

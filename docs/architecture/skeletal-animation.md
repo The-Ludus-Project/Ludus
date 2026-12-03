@@ -11,6 +11,10 @@ implemented in `modules/animation`; see
 is still no blend, mesh renderer, or editor. The
 [Gems review](skeletal-animation-gems-review.md) records the initial design,
 consulted chapters, and revisions incorporated here.
+Component pose evaluation runs in module and SDK tests. The planned World Demo
+integration evaluates gameplay poses on the fixed tick after Motion and before
+Gameplay consequences consume joints or sockets. Cosmetic sampling belongs in
+[presentation](frame-update.md#presentation-and-rendering).
 
 ## Recommendation
 

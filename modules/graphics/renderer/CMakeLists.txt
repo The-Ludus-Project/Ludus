@@ -406,6 +406,10 @@ if(LUDUS_BUILD_TESTS)
     target_compile_options(ludus_renderer_tests PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
     ludus_apply_project_defaults(ludus_renderer_tests)
     ludus_enable_test_exceptions(ludus_renderer_tests)
+    # This case matches the reference backend's reported API to the SDR composite's native artifact.
+    if(LUDUS_SLANG_COMPILER AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+        target_compile_definitions(ludus_renderer_tests PRIVATE LUDUS_RENDERER_TEST_SDR_COMPOSITE_NATIVE=1)
+    endif()
     add_executable(ludus_reference_material_tests tests/reference_material_tests.cpp
         tests/reference_multiple_scattering_tests.cpp tests/raster_ggx_trial_tests.cpp
         tests/hair_card_tests.cpp tests/skin_diffusion_tests.cpp)
@@ -502,6 +506,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     endif()
     set_source_files_properties(tests/reference_compute_tests.cpp tests/render_graph_clear_glass_tests.cpp
         tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp tests/anisotropic_ggx_gpu_tests.cpp
+        tests/restir_selection_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp
         PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
@@ -654,10 +659,11 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                 "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/guided_restir_fg_plus/main_shaders/projection.slang")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME restir_selection
         SOURCE "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/tests/restir_selection.slang" COMPUTE ComputeMain
-        INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
-                 "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/restir_di/main_shaders"
-                 "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/graphics/renderer"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/restir_di/main_shaders/initial_emitter_sampling.slang"
+        INCLUDES ${renderer_shader_includes}
+                 "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/restir_di/main_shaders"
+        DEPENDS "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/prepared_categorical.slang"
+                "${PROJECT_SOURCE_DIR}/modules/foundation/math/include/ludus/foundation/math/detail/prepared_categorical_layout.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/restir_di/main_shaders/initial_emitter_sampling.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/graphics/renderer/scene_shader_layout.h")
     target_sources(ludus_renderer_render_tests PRIVATE tests/anisotropic_ggx_gpu_tests.cpp)
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME anisotropic_ggx_probe
@@ -1043,6 +1049,8 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     ludus_apply_project_defaults(ludus_render_graph_dxil_tests)
     ludus_enable_test_exceptions(ludus_render_graph_dxil_tests)
     ludus_configure_win32_target(ludus_render_graph_dxil_tests)
+    # WARP 1.0.23 draws the Atmosphere resolve that the hosted runners' system WARP hangs on (issue 2674).
+    ludus_attach_d3d12_warp(ludus_render_graph_dxil_tests)
     ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_composite)
     ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_skin_blur renderer_skin_composite)
     ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_atmosphere_display)

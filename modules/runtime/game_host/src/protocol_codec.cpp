@@ -543,6 +543,17 @@ bool Message::GetString(std::string_view key, std::string& out) const
     return true;
 }
 
+bool Message::GetStringView(std::string_view key, std::string_view& outValue) const noexcept
+{
+    const Field* fieldOrNull = Find(key);
+    if (fieldOrNull == nullptr || fieldOrNull->Type != ValueType::String)
+    {
+        return false;
+    }
+    outValue = fieldOrNull->Value;
+    return true;
+}
+
 bool Message::GetUint(std::string_view key, uint64& out) const
 {
     const Field* f = Find(key);
@@ -782,6 +793,122 @@ bool Message::Parse(std::string_view json, Message& out)
 // Integration", Game Engine Gems, section 1.13 "Platform Portability", p. 12:
 // the stream endian audit informs this explicit, unchanged little-endian format.
 // Original implementation; review: docs/architecture/primitive-types.md.
+namespace
+{
+// Thanks to Diomidis Spinellis, "Designing a Programmable Stream Editor", IEEE
+// Software 42(6), pp. 23–27, "Script Compilation", https://doi.org/10.1109/MS.2025.3597697.
+// Adopt typed dispatch after parsing and command-specific field admission.
+[[nodiscard]] bool HasAdmittedFields(CommandKind kind, const Message& message) noexcept
+{
+    switch (kind)
+    {
+        case CommandKind::Ack:
+            return message.HasOnly({"command", "protocol", "request", "session", "epoch", "acknowledge"});
+        case CommandKind::Status:
+            return message.HasOnly({"command", "protocol", "request", "session", "epoch", "reconcile"});
+        case CommandKind::Stop:
+        case CommandKind::Hello:
+            return message.HasOnly({"command", "protocol", "request", "session", "epoch"});
+        case CommandKind::Load:
+            return message.HasOnly({"command", "protocol", "request", "session", "epoch", "generation"});
+        case CommandKind::Reload:
+            return message.HasOnly({"command",
+                                    "protocol",
+                                    "request",
+                                    "session",
+                                    "epoch",
+                                    "expected_generation",
+                                    "module_path",
+                                    "generation"});
+        case CommandKind::ReloadAsset:
+            return message.HasOnly({"command",
+                                    "protocol",
+                                    "request",
+                                    "session",
+                                    "epoch",
+                                    "expected_generation",
+                                    "asset_id",
+                                    "artifact",
+                                    "digest"});
+        case CommandKind::ScriptDebug:
+            return message.HasOnly(
+                {"command", "protocol", "request", "session", "epoch", "expected_generation", "extension", "payload"});
+        case CommandKind::SetFastForward:
+            return message.HasOnly(
+                {"command", "protocol", "request", "session", "epoch", "expected_generation", "fast_forward"});
+        case CommandKind::ApplyEdits:
+            return message.HasOnly({"command",
+                                    "protocol",
+                                    "request",
+                                    "session",
+                                    "epoch",
+                                    "expected_generation",
+                                    "schema_epoch",
+                                    "schema_version",
+                                    "edits"});
+        case CommandKind::Pause:
+        case CommandKind::Resume:
+        case CommandKind::Step:
+        case CommandKind::ReadProperties:
+            return message.HasOnly({"command", "protocol", "request", "session", "epoch", "expected_generation"});
+    }
+    return false;
+}
+} // namespace
+
+DecodedCommand DecodeCommand(const Message& message, uint64 sessionId, uint64 projectEpoch) noexcept
+{
+    DecodedCommand command;
+    std::string_view name;
+    if (message.GetStringView("command", name) == false)
+    {
+        command.Status = CommandStatus::ProtocolError;
+        command.Error = "missing command";
+        return command;
+    }
+    uint64 version = 0;
+    uint64 session = 0;
+    uint64 epoch = 0;
+    if (message.GetUint("protocol", version) == false || version != kProtocolVersion ||
+        message.GetHexId("request", command.RequestId) == false || command.RequestId == 0 ||
+        message.GetHexId("session", session) == false || session != sessionId ||
+        message.GetHexId("epoch", epoch) == false || epoch != projectEpoch)
+    {
+        command.Status = CommandStatus::ProtocolError;
+        command.Error = "protocol/request/session/epoch mismatch";
+        return command;
+    }
+    if (TryDecodeCommandKind(name, command.Kind) == false || HasAdmittedFields(command.Kind, message) == false)
+    {
+        command.Status = CommandStatus::InvalidRequest;
+        command.Error = "unknown command or fields";
+        return command;
+    }
+    switch (command.Kind)
+    {
+        case CommandKind::Ack:
+        case CommandKind::Stop:
+        case CommandKind::Load:
+        case CommandKind::Hello:
+        case CommandKind::Status:
+            break;
+        case CommandKind::ReadProperties:
+            command.Admission = CommandAdmission::GenerationQuery;
+            break;
+        case CommandKind::Pause:
+        case CommandKind::Resume:
+        case CommandKind::Step:
+        case CommandKind::Reload:
+        case CommandKind::ApplyEdits:
+        case CommandKind::ReloadAsset:
+        case CommandKind::ScriptDebug:
+        case CommandKind::SetFastForward:
+            command.Admission = CommandAdmission::RetainedMutation;
+            break;
+    }
+    return command;
+}
+
 bool EncodeFrame(std::string_view payload, ludus::foundation::Array<uint8>& outFrame)
 {
     if (payload.size() > kMaxControlFrameBytes)

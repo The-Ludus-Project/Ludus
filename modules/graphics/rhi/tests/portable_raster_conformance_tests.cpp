@@ -679,7 +679,6 @@ TEST_CASE("Portable surface graph preparation precedes frame acquisition", "[rhi
     REQUIRE(rhi::CompileOrderedGraph(owner.Device, graph, report) == rhi::RasterStatus::Ready);
     CHECK(report.LivePasses == 1);
     rhi::SubmissionToken completion;
-#if !defined(LUDUS_TEST_METAL)
     REQUIRE(rhi::SetFrameTarget(owner.Device,
                                 owner.Surface,
                                 { .Width = WIDTH, .Height = HEIGHT, .ShouldPresentToSurface = false }) ==
@@ -691,7 +690,6 @@ TEST_CASE("Portable surface graph preparation precedes frame acquisition", "[rhi
     REQUIRE(rhi::EndFrame(owner.Device) == rhi::DeviceStatus::Ready);
     REQUIRE(rhi::SetFrameTarget(owner.Device, owner.Surface, { .Width = WIDTH, .Height = HEIGHT }) ==
             rhi::DeviceStatus::Ready);
-#endif
     REQUIRE(rhi::ExecuteOrderedGraph(owner.Device, owner.Surface, graph, completion) == rhi::RasterStatus::Ready);
     StaticArray<uint8, PIXEL_BYTES> pixels{};
     REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(pixels)) == true);
@@ -713,12 +711,10 @@ TEST_CASE("Portable ordered compute dispatches feed indirect raster and transfer
 {
     DeviceOwner owner(true);
     const rhi::DeviceHandle device = owner.Device;
-#if !defined(LUDUS_TEST_METAL)
     REQUIRE(rhi::SetFrameTarget(device,
                                 owner.Surface,
                                 { .Width = WIDTH, .Height = HEIGHT, .ShouldPresentToSurface = false }) ==
             rhi::DeviceStatus::Ready);
-#endif
 
     rhi::ComputeCapabilities capabilities;
     REQUIRE(rhi::GetComputeCapabilities(device, capabilities) == rhi::RasterStatus::Ready);

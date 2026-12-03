@@ -70,7 +70,6 @@ TEST_CASE("Explicit device path preserves facade fullscreen pixels and dependenc
                 rhi::ResourceStatus::Ready);
         if (explicitOwner)
         {
-#if !defined(LUDUS_TEST_METAL)
             REQUIRE(rhi::SetFrameTarget(device,
                                         surface,
                                         {
@@ -85,15 +84,6 @@ TEST_CASE("Explicit device path preserves facade fullscreen pixels and dependenc
             CHECK(frame.Height == 2);
             CHECK(rhi::DrawFullscreen(device, pipeline) == rhi::ResourceStatus::InvalidState);
             REQUIRE(rhi::EndFrame(device) == rhi::DeviceStatus::Ready);
-#else
-            REQUIRE(rhi::SetFrameTarget(device,
-                                        surface,
-                                        {
-                                            .Width = 1,
-                                            .Height = 2,
-                                            .ShouldPresentToSurface = false,
-                                        }) == rhi::DeviceStatus::Unsupported);
-#endif
             REQUIRE(rhi::SetFrameTarget(device, surface, { .Width = 96, .Height = 64 }) == rhi::DeviceStatus::Ready);
             REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);
             REQUIRE(rhi::DrawFullscreen(device, pipeline) == rhi::ResourceStatus::Ready);
@@ -102,7 +92,6 @@ TEST_CASE("Explicit device path preserves facade fullscreen pixels and dependenc
         }
         else
         {
-#if !defined(LUDUS_TEST_METAL)
             REQUIRE(rhi::SetFrameTarget({ .Width = 1, .Height = 2, .ShouldPresentToSurface = false }) ==
                     rhi::FrameStatus::Ready);
             REQUIRE(rhi::BeginFrameStatus() == rhi::FrameStatus::Ready);
@@ -111,10 +100,6 @@ TEST_CASE("Explicit device path preserves facade fullscreen pixels and dependenc
             CHECK(frame.Height == 2);
             CHECK(rhi::DrawFullscreen(pipeline) == rhi::ResourceStatus::InvalidState);
             REQUIRE(rhi::EndFrameStatus() == rhi::FrameStatus::Ready);
-#else
-            REQUIRE(rhi::SetFrameTarget({ .Width = 1, .Height = 2, .ShouldPresentToSurface = false }) ==
-                    rhi::FrameStatus::Unsupported);
-#endif
             REQUIRE(rhi::SetFrameTarget({ .Width = 96, .Height = 64 }) == rhi::FrameStatus::Ready);
             REQUIRE(rhi::BeginFrameStatus() == rhi::FrameStatus::Ready);
             REQUIRE(rhi::DrawFullscreen(pipeline) == rhi::ResourceStatus::Ready);

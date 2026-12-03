@@ -344,18 +344,20 @@ TEST_CASE("property batches are conditional, atomic and replayable across reload
         return message;
     };
     auto expectStatus = [](const Array<Message>& events, uint64 request, std::string_view expected) {
-        bool found = false;
-        for (const auto& event : events)
+        Message resultMessage;
+        for (const Message& event : events)
         {
             uint64 id = 0;
             std::string status;
-            if (event.GetHexId("request", id) && id == request && event.GetString("status", status))
+            if (event.GetHexId("request", id) == true && id == request && event.GetString("status", status) == true)
             {
+                REQUIRE(resultMessage.FieldCount() == 0);
                 CHECK(status == expected);
-                found = true;
+                resultMessage = event;
             }
         }
-        REQUIRE(found);
+        REQUIRE(resultMessage.FieldCount() != 0);
+        return resultMessage;
     };
     SendCommand(sv[0], command("Pause", 1));
     expectStatus(AwaitStatus(sv[0], reader, 1), 1, "Ok");
@@ -409,7 +411,7 @@ TEST_CASE("property batches are conditional, atomic and replayable across reload
     }
     auto edit = batch(5, {speed, label});
     SendCommand(sv[0], edit);
-    expectStatus(AwaitStatus(sv[0], reader, 5), 5, "Ok");
+    const Message acceptedEdit = expectStatus(AwaitStatus(sv[0], reader, 5), 5, "Ok");
     const auto after = read(6);
     uint64 bits = 0;
     uint64 editedRevision = 0;
@@ -418,7 +420,7 @@ TEST_CASE("property batches are conditional, atomic and replayable across reload
     REQUIRE(after[0].GetHexId("revision", editedRevision));
     CHECK(editedRevision == revision + 1);
     SendCommand(sv[0], edit); // Lost reply retry must not advance revision twice.
-    expectStatus(AwaitStatus(sv[0], reader, 5), 5, "Ok");
+    CHECK(expectStatus(AwaitStatus(sv[0], reader, 5), 5, "Ok").Serialize() == acceptedEdit.Serialize());
     const auto retry = read(7);
     REQUIRE(retry[0].GetHexId("revision", editedRevision));
     CHECK(editedRevision == revision + 1);
@@ -441,21 +443,33 @@ TEST_CASE("property batches are conditional, atomic and replayable across reload
     reload.SetHexId("generation", 2);
     SendCommand(sv[0], reload);
     expectStatus(AwaitStatus(sv[0], reader, 11), 11, "Ok");
-    Message staleSchema = batch(12, {speed});
+    const Array<Message> acceptedProperties = read(12);
+    Message staleSchema = batch(13, {speed});
     SendCommand(sv[0], staleSchema);
-    expectStatus(AwaitStatus(sv[0], reader, 12), 12, "SchemaChanged");
-    Message oldGeneration = command("Pause", 13);
+    expectStatus(AwaitStatus(sv[0], reader, 13), 13, "SchemaChanged");
+    Message oldGeneration = command("Pause", 14);
     oldGeneration.SetHexId("expected_generation", 1);
     SendCommand(sv[0], oldGeneration);
-    expectStatus(AwaitStatus(sv[0], reader, 13), 13, "SchemaChanged");
-    Message unknownField = command("Resume", 14);
+    expectStatus(AwaitStatus(sv[0], reader, 14), 14, "SchemaChanged");
+    Message unknownField = command("Resume", 15);
+    unknownField.SetHexId("expected_generation", 1); // Field admission precedes the generation check.
     unknownField.SetUint("surprise", 1);
     SendCommand(sv[0], unknownField);
-    expectStatus(AwaitStatus(sv[0], reader, 14), 14, "InvalidRequest");
-    Message status = command("Status", 15);
+    expectStatus(AwaitStatus(sv[0], reader, 15), 15, "InvalidRequest");
+    SendCommand(sv[0], command("resume", 16)); // Wire names are case-sensitive.
+    const Message rejection = expectStatus(AwaitStatus(sv[0], reader, 16), 16, "InvalidRequest");
+    uint64 acceptedGeneration = 0;
+    REQUIRE(rejection.GetHexId("generation", acceptedGeneration));
+    CHECK(acceptedGeneration == 2);
+    const Array<Message> propertiesAfterRejection = read(17);
+    for (usize i = 0; i < acceptedProperties.GetSize(); ++i)
+    {
+        CHECK(propertiesAfterRejection[i].Serialize() == acceptedProperties[i].Serialize());
+    }
+    Message status = command("Status", 18);
     status.SetHexId("reconcile", 5);
     SendCommand(sv[0], status);
-    Array<Message> events = AwaitStatus(sv[0], reader, 15);
+    Array<Message> events = AwaitStatus(sv[0], reader, 18);
     bool reconciled = false;
     for (const auto& event : events)
     {
@@ -467,7 +481,7 @@ TEST_CASE("property batches are conditional, atomic and replayable across reload
         }
     }
     CHECK(reconciled);
-    SendCommand(sv[0], command("Stop", 16));
+    SendCommand(sv[0], command("Stop", 19));
     (void)AwaitEvent(sv[0], reader, "SessionEnded");
     worker.join();
     CHECK(result == RunResult::Ok);

@@ -60,6 +60,8 @@ enum class CommandKind : uint32
     /// Set the hosted session's debug speed using the boolean fast_forward field and expected_generation.
     /// SessionReady advertises fast_forward_multiplier. Status and command results report fast_forward.
     SetFastForward = 12,
+    /// Release the retained result identified by the acknowledge field. Acknowledging an absent result succeeds.
+    Ack = 13,
 };
 
 /// @brief Host -> editor/supervisor events (design 10).
