@@ -13,10 +13,10 @@ inline constexpr usize GRID_AXIS = LUDUS_WAVE_CONNECTION_AXIS;
 inline constexpr usize GRID_CELLS = LUDUS_WAVE_CONNECTION_CELLS;
 using ComplexGrid = StaticArray<ComplexField, GRID_CELLS>;
 
-inline constexpr float32 HALF_WIDTH_WORLD = 0.5F;
-inline constexpr float32 WAVELENGTH_WORLD = static_cast<float32>(LUDUS_FFT_CAPTURE_WAVELENGTH_WORLD);
-inline constexpr float32 FIRST_DISTANCE_WORLD = 0.375F;
-inline constexpr float32 SECOND_DISTANCE_WORLD = 0.625F;
+inline constexpr float64 HALF_WIDTH_WORLD = 0.5;
+inline constexpr float64 WAVELENGTH_WORLD = LUDUS_FFT_CAPTURE_WAVELENGTH_WORLD;
+inline constexpr float64 FIRST_DISTANCE_WORLD = 0.375;
+inline constexpr float64 SECOND_DISTANCE_WORLD = 0.625;
 inline constexpr usize RECEIVER_CELL = (GRID_AXIS / 2) * GRID_AXIS + GRID_AXIS / 2;
 
 enum class WaveFftFixture : uint32
@@ -75,7 +75,7 @@ void WriteFftReplayGrid(const char* backend,
                         const ComplexGrid& actual,
                         float64 phaseFloor);
 
-inline constexpr float32 APERTURE_DISTANCE_WORLD = static_cast<float32>(LUDUS_FFT_CAPTURE_DISTANCE_WORLD);
+inline constexpr float64 APERTURE_DISTANCE_WORLD = LUDUS_FFT_CAPTURE_DISTANCE_WORLD;
 inline constexpr float32 APERTURE_DEPTH_WORLD = static_cast<float32>(LUDUS_FFT_CAPTURE_DEPTH_WORLD);
 inline constexpr float32 APERTURE_LEFT_WORLD = static_cast<float32>(LUDUS_FFT_CAPTURE_LEFT_WORLD);
 inline constexpr float32 APERTURE_BOTTOM_WORLD = static_cast<float32>(LUDUS_FFT_CAPTURE_BOTTOM_WORLD);

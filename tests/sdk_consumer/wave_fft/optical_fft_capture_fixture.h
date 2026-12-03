@@ -14,12 +14,12 @@ namespace renderer = graphics::renderer;
 
 inline constexpr uint32 EXTENT = LUDUS_FFT_CAPTURE_EXTENT;
 inline constexpr float32 SCREEN_SHIFT_WORLD = LUDUS_FFT_CAPTURE_SHIFT_WORLD;
-inline constexpr float32 FIELD_ENCODING_SCALE = LUDUS_FFT_CAPTURE_COMPONENT_SCALE;
+inline constexpr float64 FIELD_ENCODING_SCALE = LUDUS_FFT_CAPTURE_COMPONENT_SCALE;
 inline constexpr usize VERTEX_COUNT = 4;
 inline constexpr usize INDEX_COUNT = 6;
 inline constexpr uint32 UPPER_RIGHT_INDEX = VERTEX_COUNT - 1;
-inline constexpr float32 LEFT_WORLD = LUDUS_FFT_CAPTURE_LEFT_WORLD;
-inline constexpr float32 BOTTOM_WORLD = LUDUS_FFT_CAPTURE_BOTTOM_WORLD;
+inline constexpr float32 LEFT_WORLD = static_cast<float32>(LUDUS_FFT_CAPTURE_LEFT_WORLD);
+inline constexpr float32 BOTTOM_WORLD = static_cast<float32>(LUDUS_FFT_CAPTURE_BOTTOM_WORLD);
 inline constexpr float32 DEPTH_WORLD = LUDUS_FFT_CAPTURE_DEPTH_WORLD;
 inline constexpr float32 OUTER_EDGE_WORLD = LUDUS_FFT_CAPTURE_OUTER_EDGE_WORLD;
 inline constexpr StaticArray<math::Vector3, VERTEX_COUNT> POSITIONS_WORLD{{
@@ -47,7 +47,7 @@ LUDUS_INLINE math::Vector3d DecodeFieldPower(const renderer::RenderGraphCaptureP
 {
     return {static_cast<float64>(pixel.Mean.X) / FIELD_ENCODING_SCALE - 1,
             static_cast<float64>(pixel.Mean.Y) / FIELD_ENCODING_SCALE - 1,
-            pixel.Mean.Z};
+            static_cast<float64>(pixel.Mean.Z)};
 }
 
 inline bool IsCaptureMatched(BorrowedView<const renderer::RenderGraphCapturePixel> pixels, math::Vector3d expected)

@@ -36,7 +36,8 @@ constexpr usize SECOND_IMPULSE_CELL = 6 * GRID_AXIS + 9;
 
 [[nodiscard]] ComplexField NarrowComponents(ComplexField value)
 {
-    return {static_cast<float32>(value.real()), static_cast<float32>(value.imag())};
+    return {static_cast<float64>(static_cast<float32>(value.real())),
+            static_cast<float64>(static_cast<float32>(value.imag()))};
 }
 
 [[nodiscard]] ComplexField MakeMode(usize x, usize y, float64 frequencyX, float64 frequencyY)
@@ -411,8 +412,9 @@ ComplexField ComputeDirectApertureField()
     const float64 spacingWorld = 2 * halfWidthWorld / static_cast<float64>(GRID_AXIS);
     // For this isolated planar screen the first hit is at its depth. The production region spans two cone
     // radii from there. Its midplane is untruncated and parallel to the authored rectangle.
+    const float64 apertureDepthWorld = static_cast<float64>(APERTURE_DEPTH_WORLD);
     const float64 screenWorld =
-        APERTURE_DEPTH_WORLD + sourceRadiusWorld * (1 + APERTURE_DEPTH_WORLD / APERTURE_DISTANCE_WORLD);
+        apertureDepthWorld + sourceRadiusWorld * (1 + apertureDepthWorld / APERTURE_DISTANCE_WORLD);
     const ComplexField beamShape{1, screenWorld / APERTURE_DISTANCE_WORLD};
     ComplexGrid masked{};
     for (usize y = 0; y < GRID_AXIS; ++y)
@@ -428,8 +430,10 @@ ComplexField ComputeDirectApertureField()
                 {
                     const float64 xWorld = centreXWorld + ((sampleX + 0.5) / MASK_AXIS - 0.5) * spacingWorld;
                     const float64 yWorld = centreYWorld + ((sampleY + 0.5) / MASK_AXIS - 0.5) * spacingWorld;
-                    if (xWorld < APERTURE_LEFT_WORLD || yWorld < APERTURE_BOTTOM_WORLD ||
-                        xWorld > APERTURE_OUTER_EDGE_WORLD || yWorld > APERTURE_OUTER_EDGE_WORLD)
+                    if (xWorld < static_cast<float64>(APERTURE_LEFT_WORLD) ||
+                        yWorld < static_cast<float64>(APERTURE_BOTTOM_WORLD) ||
+                        xWorld > static_cast<float64>(APERTURE_OUTER_EDGE_WORLD) ||
+                        yWorld > static_cast<float64>(APERTURE_OUTER_EDGE_WORLD))
                     {
                         openSamples += 1;
                     }
