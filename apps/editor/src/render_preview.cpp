@@ -2301,7 +2301,7 @@ void RenderPreview::Tick()
         return;
     }
 #    if !defined(LUDUS_EDITOR_BROWSER_PREVIEW)
-    if (mShading == PreviewShading::Lit || mIsProjectGraphEnabled == true)
+    if (IsPreviewRasterComparison(mShading) == true || mIsProjectGraphEnabled == true)
     {
         mSurfaceBake.Poll(Scene_, mWorldRevision);
     }
@@ -2584,7 +2584,8 @@ void RenderPreview::Tick()
                 .arg(Height_)
                 .arg(Report_.Visible)
                 .arg(Report_.Draws)
-                .arg(IsPreviewDebugShading(mShading) == true ? GetPreviewShadingStatus(mShading)
+                .arg((IsPreviewDebugShading(mShading) == true || mShading == PreviewShading::ClearCoatTrial)
+                         ? GetPreviewShadingStatus(mShading)
                      : Scene_.Lit == true
                          ? (mShading == PreviewShading::Lit
                                 ? QStringLiteral(" · Lit: %1 lights / %2 planar area proxies / %3 shadow faces · %4")

@@ -2468,11 +2468,21 @@ for the same source material share one cooked record, including values that
 match the imported defaults. The built-in viewport reuses draw materials for
 matching nonemissive surfaces with the same tint.
 
-The raster view approximates changes in coat roughness. A compatible reference
-capture uses the authored alpha, IOR and optical thickness together. The coat
-runs an internal walk, so a fixed-dimension reference profile cannot capture it:
-the document names that limit and asks the author to choose a compatible
-reference profile or keep the raster approximation.
+In the World viewport's output selector, choose **Raster: Clear coat
+(experimental)** to see the authored alpha, IOR and optical thickness on opaque
+coated-diffuse slots. **Raster: Lit** uses the same built-in camera, lights and
+environment with the roughness-only approximation. **Final output** returns to
+the project's selected render graph. Give the World an authored light or an
+environment and frame the coated surface before comparing. After **Apply to
+Slot**, wait for the viewport to publish the edit. The previous drawable frame
+stays visible while it prepares.
+
+The experiment runs in the built-in forward raster viewport. It uses GGX
+reflection on the coat and attenuates the diffuse substrate for both trips
+through the absorbing medium. The existing reference profile evaluates the
+internal walk. Use a capture profile that supports coated diffuse to compare
+against it.
+[Raster clear-coat experiment](../architecture/renderer-systems.md#opaque-clear-coat-raster-trial)
 [Coated-diffuse reference profile](../architecture/renderer-systems.md#non-scattering-coated-diffuse-reference)
 
 ### Make metallic paint from World

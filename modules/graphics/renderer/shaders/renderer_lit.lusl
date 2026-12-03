@@ -1,4 +1,5 @@
 // The lit material recipes (renderer_lit, renderer_clustered, renderer_surface, renderer_authored and their
 // clustered, debug, shadow and depth variants): the forward entry points of the lit body, in the configuration
 // recipes.json names. Port of renderer_lit.slang and its variant files (LUSL L5d wave 2).
+#define LUDUS_RASTER_CLEAR_COAT_TRIAL 0
 #include "renderer_lit.luslh"

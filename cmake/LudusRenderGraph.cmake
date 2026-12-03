@@ -9,7 +9,7 @@ function(_ludus_render_graph_helper_files out)
     file(READ "${renderer_directory}/recipes.json" renderer_recipes)
     set(helper_files compile_shader.py compile_raster.py compile_graph_stage.py compile_metal_ray.py native_worker.py
         recipes.json renderer_environment_layout.h probe_volume_layout.h renderer_gpu_preview_layout.h native_metal_ray.slang
-        renderer_lit.luslh renderer_lit_bindings.slang renderer_deferred_lighting_bindings.slang lighting_layout.luslh
+        renderer_clear_coat_trial.lusl renderer_lit.luslh renderer_lit_bindings.slang renderer_deferred_lighting_bindings.slang lighting_layout.luslh
         renderer_environment_layout.luslh probe_volume_layout.luslh deferred_layout.luslh deferred_binding_slots.luslh
         renderer_atmosphere_layout.luslh
         renderer_surface_functions.slang renderer_eye.slang material_scattering.slang material_program.slang material_program.h coated_diffuse.slang dielectric.slang coated_diffuse_layout.h material.h scene_shader.slang stochastic_reuse.slang primary_hit_record.slang emitter_chord.slang scene_payload.slang visibility_buffer.slang ray_shader.slang

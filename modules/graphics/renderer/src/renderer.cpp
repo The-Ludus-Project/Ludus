@@ -5459,6 +5459,16 @@ Status Renderer::createLitMaterial(MaterialProgram program,
         parameters.HairStrand = {-eye.CorneaIndex, eye.IrisRadius, eye.LimbusRadius, eye.IrisDepth};
         parameters.HairHighlights.X = eye.Wetness;
     }
+    if (description.Scattering.Model == content::scene_format::MaterialModel::CoatedDiffuse &&
+        description.Surface.Alpha == MaterialAlpha::Opaque)
+    {
+        // Keep SkinScattering.w at zero. The coat trial reads the three words that only a skin
+        // material would otherwise use. Existing lit recipes still see an ordinary non-skin surface.
+        parameters.SkinScattering = {description.Scattering.AlphaU,
+                                     description.Scattering.CoatingEta,
+                                     description.Scattering.CoatingThickness,
+                                     0};
+    }
     if (description.Scattering.Model == content::scene_format::MaterialModel::Skin)
     {
         // The G-buffer stores the profile slot (DEFERRED_MAX_SKIN_PROFILES); CreateMaterialData takes its reference.
