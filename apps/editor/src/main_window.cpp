@@ -105,7 +105,7 @@ constexpr foundation::int32 PLAY_CLOSE_GRACE_MILLISECONDS = 3000;
 /// How long the status bar confirms a Tab Moves Focus change.
 constexpr foundation::int32 TAB_FOCUS_MESSAGE_MILLISECONDS = 4000;
 constexpr foundation::int32 RELEASE_SAVE_POLL_MILLISECONDS = 100;
-const QString WORLD_RELEASE_PROFILE = QStringLiteral("macos-world-release");
+constexpr QLatin1StringView WORLD_RELEASE_PROFILE{"macos-world-release"};
 } // namespace
 
 MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QString& workspaceSettingsFile)
@@ -2558,7 +2558,7 @@ void MainWindow::OnPackageRelease()
     auto* profile = new QComboBox(dialog);
     profile->setEditable(true);
 #if defined(Q_OS_MACOS)
-    profile->addItem(WORLD_RELEASE_PROFILE);
+    profile->addItem(QString(WORLD_RELEASE_PROFILE));
     profile->addItem(QStringLiteral("macos-release"));
     const QDir project(QFileInfo(Controller_->State().DescriptorPath).absolutePath());
     if (project.exists(QString::fromLatin1(PLAY_START_FILE_NAME)) == false ||
@@ -2702,7 +2702,7 @@ void MainWindow::finishWorldReleaseSave(const QString& version,
         return;
     }
     showToolWindow(OutputDock_);
-    Controller_->PackageRelease(WORLD_RELEASE_PROFILE, version, sdk);
+    Controller_->PackageRelease(QString(WORLD_RELEASE_PROFILE), version, sdk);
 }
 
 bool MainWindow::ShouldRestart() const noexcept
