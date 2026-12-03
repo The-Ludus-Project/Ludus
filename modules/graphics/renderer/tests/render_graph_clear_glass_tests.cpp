@@ -432,12 +432,15 @@ TEST_CASE("clear glass raster moves a backplate feature through a closed pane",
 
     const uint32 singleFeature =
         FindFeatureColumn([&](uint32 column) { return GetRasterChannel(fixture, column, GREEN); });
+    constexpr uint32 SINGLE_PANE_COLUMN = WIDTH / 8;
+    const float32 singleRegionTransmission = GetRasterChannel(fixture, SINGLE_PANE_COLUMN, GREEN);
     ++revision;
     REQUIRE(UpdatePane(fixture, timingScene, oblique, OBJECT_COUNT, revision, revision) == Status::Ready);
     ReadAtmosphereFrame(fixture);
     const uint32 overlapFeature =
         FindFeatureColumn([&](uint32 column) { return GetRasterChannel(fixture, column, GREEN); });
     CHECK(overlapFeature == singleFeature);
+    CHECK(GetRasterChannel(fixture, SINGLE_PANE_COLUMN, GREEN) == singleRegionTransmission);
     for (usize index = 0; index < REFERENCE_COUNT; ++index)
     {
         ReferenceScanline reference{};
@@ -450,6 +453,7 @@ TEST_CASE("clear glass raster moves a backplate feature through a closed pane",
                              reference);
         const uint32 referenceFeature = FindFeatureColumn([&](uint32 column) { return reference[column].Radiance.Y; });
         CHECK(referenceFeature < overlapFeature);
+        CHECK(math::Abs(reference[SINGLE_PANE_COLUMN].Radiance.Y - singleRegionTransmission) < RADIANCE_TOLERANCE);
     }
 
     // Move the bright half of the backplate in front of the glass to check opaque depth on both conventions.
