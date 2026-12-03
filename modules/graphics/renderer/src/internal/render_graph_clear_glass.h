@@ -50,8 +50,9 @@ private:
     rhi::TextureHandle mColor{};
     rhi::TextureViewHandle mSampledColor{};
     foundation::uint64 mAttachmentBytes = 0;
-    rhi::RasterStatus mStatus = rhi::RasterStatus::NotReady;
-    bool mHasViewAndPipelines = false;
+    // Only shader-enabled preparation uses these fields. Keep the layout shared with renderer tests.
+    [[maybe_unused]] rhi::RasterStatus mStatus = rhi::RasterStatus::NotReady;
+    [[maybe_unused]] bool mHasViewAndPipelines = false;
 };
 
 [[nodiscard]] bool CanRenderClearGlass(rhi::DeviceHandle device) noexcept;

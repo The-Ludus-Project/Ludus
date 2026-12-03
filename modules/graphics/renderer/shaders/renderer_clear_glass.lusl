@@ -55,9 +55,9 @@ float32x3 ReconstructClearGlassPositionWorld(in float32x2 positionPixel, float32
     float32x4 positionHomogeneousClip = float32x4(positionClip, depth, 1);
     float32x4 positionHomogeneousWorld =
         float32x4(dot(glassView.ClipToWorldRows[0], positionHomogeneousClip),
-                   dot(glassView.ClipToWorldRows[1], positionHomogeneousClip),
-                   dot(glassView.ClipToWorldRows[2], positionHomogeneousClip),
-                   dot(glassView.ClipToWorldRows[3], positionHomogeneousClip));
+                  dot(glassView.ClipToWorldRows[1], positionHomogeneousClip),
+                  dot(glassView.ClipToWorldRows[2], positionHomogeneousClip),
+                  dot(glassView.ClipToWorldRows[3], positionHomogeneousClip));
     return positionHomogeneousWorld.xyz / positionHomogeneousWorld.w;
 }
 
@@ -67,7 +67,7 @@ bool IsClearGlassBackgroundBehind(float32 sampleDepth, float32 paneDepth)
 }
 
 float32x3 SampleClearGlassTransmission(in ClearGlassVarying input, in float32x3 positionWorld,
-                                        in float32x3 normalWorld, in float32x3 incidentWorld, float32 cosine)
+                                       in float32x3 normalWorld, in float32x3 incidentWorld, float32 cosine)
 {
     int32x3 originalPixel = int32x3(int32x2(input.PositionClip.xy), 0);
     float32x3 undistorted = sceneColor.Load(originalPixel).rgb;
@@ -91,8 +91,8 @@ float32x3 SampleClearGlassTransmission(in ClearGlassVarying input, in float32x3 
 
     float32x4 targetWorld = float32x4(exitWorld + incidentWorld * exitDistanceWorld, 1);
     float32x3 targetClip = float32x3(dot(glassView.WorldToClipRows[0], targetWorld),
-                                    dot(glassView.WorldToClipRows[1], targetWorld),
-                                    dot(glassView.WorldToClipRows[3], targetWorld));
+                                     dot(glassView.WorldToClipRows[1], targetWorld),
+                                     dot(glassView.WorldToClipRows[3], targetWorld));
     if (targetClip.z <= 0)
         return undistorted;
 
@@ -113,7 +113,7 @@ float32x4 DrawClearGlass(in ClearGlassVarying input)
 {
     float32x3 positionWorld = ReconstructClearGlassPositionWorld(input.PositionClip.xy, input.PositionClip.z);
     float32x3 viewWorld = NormalizeOrZero(glassView.EyeWorld.w == 0 ? glassView.EyeWorld.xyz - positionWorld
-                                                                    : glassView.EyeWorld.xyz);
+                                          : glassView.EyeWorld.xyz);
     float32x3 normalWorld = NormalizeOrZero(input.NormalWorld);
     normalWorld = dot(normalWorld, viewWorld) < 0 ? -normalWorld : normalWorld;
     float32 cosine = saturate(dot(viewWorld, normalWorld));
