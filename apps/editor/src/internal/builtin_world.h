@@ -27,6 +27,22 @@ inline constexpr QLatin1StringView WORLD_LIGHT_FIXTURE_MESH{"fixtureMesh"};
                                               bool isSpot,
                                               QString& outId,
                                               QString& outError);
+/// Whether this entity is an editable analytic World light that can be linked to a fixture.
+[[nodiscard]] bool CanLinkWorldSubstituteLight(const QJsonObject& entity);
+/// Attach an existing World light and set the imported slot to Display-only in one undoable edit.
+/// Preserve the light's world position and optical axis. Failure preserves the World.
+[[nodiscard]] bool LinkWorldSubstituteLight(WorldDocument& inoutWorld,
+                                            const RenderScene& presented,
+                                            const QString& meshId,
+                                            const QString& lightId,
+                                            QString& outError);
+/// Re-express a light pose when its fixture changes. Empty fixture keys mean world space.
+[[nodiscard]] bool RebaseWorldLightTransform(const RenderScene& presented,
+                                             const QString& oldFixture,
+                                             const QString& newFixture,
+                                             bool isSpot,
+                                             QJsonObject& inoutTransform,
+                                             QString& outError);
 /// True only for the editor-owned default schema; project schemas keep their own contracts.
 [[nodiscard]] bool IsBuiltInWorld(const WorldDocument& world);
 /// Read a bundled default-World asset. Failure preserves outBytes.

@@ -2708,6 +2708,79 @@ void WorldWorkspace::addSubstituteLight(bool isSpot)
         "Substitute light added and the fixture mesh set to Display-only. Tune the light in Properties."));
 }
 
+void WorldWorkspace::linkSubstituteLight(const QString& meshId, const QString& lightId)
+{
+    if (Pending_ == true || SceneBusy() == true || Selected_ != meshId)
+    {
+        Changed(QStringLiteral("Select the fixture mesh and apply pending edits before linking the light."));
+        return;
+    }
+    QString error;
+    if (LinkWorldSubstituteLight(Document_, Scene_->PreviewScene(), meshId, lightId, error) == false)
+    {
+        Changed(error);
+        return;
+    }
+    Selected_ = lightId;
+    mSelectedEntities = {lightId};
+    Render();
+    Snapshot();
+    Changed(QStringLiteral("Light linked and the mesh set to Display-only. Edit its fixture-local position and aim in "
+                           "Properties."));
+}
+
+void WorldWorkspace::addSubstituteLightActions(QFormLayout& inoutRows)
+{
+    QPushButton* addLight = new QPushButton(QStringLiteral("Add Substitute Light"), inoutRows.parentWidget());
+    addLight->setObjectName(QStringLiteral("worldAddSubstituteLight"));
+    addLight->setToolTip(QStringLiteral("Add an editable fixture light and set this mesh to Display-only."));
+    QMenu* choices = new QMenu(addLight);
+    choices->addAction(QStringLiteral("Point Light"), this, [this]() { addSubstituteLight(false); });
+    choices->addAction(QStringLiteral("Spotlight"), this, [this]() { addSubstituteLight(true); });
+    addLight->setMenu(choices);
+    inoutRows.addRow(addLight);
+
+    QPushButton* linkLight = new QPushButton(QStringLiteral("Link Existing Light"), inoutRows.parentWidget());
+    linkLight->setObjectName(QStringLiteral("worldLinkSubstituteLight"));
+    linkLight->setToolTip(QStringLiteral("Keep an existing light’s world position and aim, then edit its pose relative "
+                                         "to this mesh."));
+    QMenu* existing = new QMenu(linkLight);
+    linkLight->setMenu(existing);
+    inoutRows.addRow(linkLight);
+    const QString meshId = Selected_;
+    for (const QJsonValue entry : Document_.Draft().value(QStringLiteral("entities")).toArray())
+    {
+        const QJsonObject entity = entry.toObject();
+        const QJsonObject light =
+            entity.value(QStringLiteral("components")).toObject().value(QStringLiteral("light")).toObject();
+        const QString fixtureId = light.value(WORLD_LIGHT_FIXTURE_MESH).toString();
+        const QString id = Document_.GetEntityKey(entity);
+        const QString name = entity.value(QStringLiteral("name")).toString();
+        if (fixtureId == meshId)
+        {
+            QPushButton* openLight = new QPushButton(name, inoutRows.parentWidget());
+            openLight->setToolTip(QStringLiteral("Select the light attached to this fixture."));
+            connect(openLight, &QPushButton::clicked, this, [this, id]() { static_cast<void>(SelectEntity(id)); });
+            AddInspectorRow(inoutRows, QStringLiteral("Substitute light"), *openLight);
+        }
+        else if (CanLinkWorldSubstituteLight(entity) == true)
+        {
+            const QString label =
+                fixtureId.isEmpty() == true
+                    ? name
+                    : QStringLiteral("%1 (move from %2)")
+                          .arg(name, Document_.Entity(fixtureId).value(QStringLiteral("name")).toString());
+            QAction* action =
+                existing->addAction(label, this, [this, meshId, id]() { linkSubstituteLight(meshId, id); });
+            action->setData(id);
+        }
+    }
+    if (existing->isEmpty() == true)
+    {
+        existing->addAction(QStringLiteral("No other editable Point Lights or Spotlights"))->setEnabled(false);
+    }
+}
+
 void WorldWorkspace::addMaterialGroup()
 {
     InspectorSection* section = new InspectorSection(QStringLiteral("Material"), QStringLiteral("material"), nullptr);
@@ -2819,30 +2892,7 @@ void WorldWorkspace::addMaterialGroup()
         AddInspectorRow(*rows, QStringLiteral("Emission mode"), *mode);
         if (Document_.HasBuiltInSchema() == true && materialOrNull->Emission != foundation::math::Vector3{})
         {
-            QPushButton* addLight = new QPushButton(QStringLiteral("Add Substitute Light"), group);
-            addLight->setObjectName(QStringLiteral("worldAddSubstituteLight"));
-            addLight->setToolTip(QStringLiteral("Add an editable fixture light and set this mesh to Display-only."));
-            QMenu* choices = new QMenu(addLight);
-            choices->addAction(QStringLiteral("Point Light"), this, [this]() { addSubstituteLight(false); });
-            choices->addAction(QStringLiteral("Spotlight"), this, [this]() { addSubstituteLight(true); });
-            addLight->setMenu(choices);
-            rows->addRow(addLight);
-            for (const QJsonValue entry : Document_.Draft().value(QStringLiteral("entities")).toArray())
-            {
-                const QJsonObject entity = entry.toObject();
-                const QJsonObject light =
-                    entity.value(QStringLiteral("components")).toObject().value(QStringLiteral("light")).toObject();
-                if (light.value(WORLD_LIGHT_FIXTURE_MESH).toString() == Selected_)
-                {
-                    const QString id = Document_.GetEntityKey(entity);
-                    QPushButton* openLight = new QPushButton(entity.value(QStringLiteral("name")).toString(), group);
-                    openLight->setToolTip(QStringLiteral("Select the light attached to this fixture."));
-                    connect(openLight, &QPushButton::clicked, this, [this, id]() {
-                        static_cast<void>(SelectEntity(id));
-                    });
-                    AddInspectorRow(*rows, QStringLiteral("Substitute light"), *openLight);
-                }
-            }
+            addSubstituteLightActions(*rows);
         }
     }
     if (materialOrNull != nullptr &&
@@ -4427,10 +4477,17 @@ void WorldWorkspace::RenderInspector()
             }
             continue;
         }
-        InspectorSection* section = new InspectorSection(label, cid, nullptr);
+        const QJsonObject light = attached.value(QStringLiteral("light")).toObject();
+        const bool isFixtureLocal = Document_.HasBuiltInSchema() == true && cid == QStringLiteral("transform") &&
+                                    light.value(WORLD_LIGHT_FIXTURE_MESH).toString().isEmpty() == false;
+        const QString sectionTitle = isFixtureLocal == true ? QStringLiteral("Fixture-local Transform") : label;
+        InspectorSection* section = new InspectorSection(sectionTitle, cid, nullptr);
         section->setObjectName(QStringLiteral("worldComponent:") + cid);
         section->SetIcon(GetComponentIcon(cid));
-        section->SetHelp(component.value(QStringLiteral("help")).toString());
+        section->SetHelp(isFixtureLocal == true
+                             ? QStringLiteral("Position and rotation are relative to the fixture mesh. Move the mesh "
+                                              "to move this light with it.")
+                             : component.value(QStringLiteral("help")).toString());
         QWidget* group = &section->GetFields();
         auto* rows = new QFormLayout(group);
         ConfigureInspectorForm(*rows);
@@ -5825,6 +5882,32 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
     {
         return false;
     }
+    if (Document_.HasBuiltInSchema() == true && components.contains(QStringLiteral("light")) == true)
+    {
+        const QJsonObject previousLight = Document_.Entity(Selected_)
+                                              .value(QStringLiteral("components"))
+                                              .toObject()
+                                              .value(QStringLiteral("light"))
+                                              .toObject();
+        const QJsonObject light = components.value(QStringLiteral("light")).toObject();
+        const QString oldFixture = previousLight.value(WORLD_LIGHT_FIXTURE_MESH).toString();
+        const QString newFixture = light.value(WORLD_LIGHT_FIXTURE_MESH).toString();
+        if (oldFixture != newFixture)
+        {
+            QJsonObject transform = components.value(QStringLiteral("transform")).toObject();
+            if (RebaseWorldLightTransform(Scene_->PreviewScene(),
+                                          oldFixture,
+                                          newFixture,
+                                          light.value(QStringLiteral("kind")) == QJsonValue(QStringLiteral("spot")),
+                                          transform,
+                                          outError) == false)
+            {
+                outInvalidOrNull = Fields_.value(FieldKey(QStringLiteral("light"), QString(WORLD_LIGHT_FIXTURE_MESH)));
+                return false;
+            }
+            components.insert(QStringLiteral("transform"), transform);
+        }
+    }
     if (inoutDocument
             .Edit(Selected_, components, Name_->text(), outError, scene.isEmpty() == true ? nullptr : &scene) == false)
     {
@@ -6078,9 +6161,13 @@ bool WorldWorkspace::Apply()
 #if defined(Q_OS_WASM)
     TraceAcceptedWorldEdit();
 #endif
-    if (isProbeLayoutChanged == true || hasInheritedEarthObserver == true)
+    const bool hasFixtureChanged =
+        Document_.HasBuiltInSchema() == true &&
+        previousComponents.value(QStringLiteral("light")).toObject().value(WORLD_LIGHT_FIXTURE_MESH) !=
+            appliedComponents.value(QStringLiteral("light")).toObject().value(WORLD_LIGHT_FIXTURE_MESH);
+    if (isProbeLayoutChanged == true || hasInheritedEarthObserver == true || hasFixtureChanged == true)
     {
-        // Layout changes and newly linked Earth lights can derive inspector values during the edit.
+        // These edits derive new values that the inspector needs to show.
         RenderInspector();
     }
     // Update labels in place so Save preserves the focused field's text buffer.

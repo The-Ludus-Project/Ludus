@@ -12,11 +12,13 @@
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/platform/entropy.h>
 #include <ludus/runtime/resources/scene.h>
 
 #include <QAction>
 #include <QApplication>
 #include <QByteArray>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -410,6 +412,128 @@ TEST_CASE("World creates a substitute light and keeps its pose attached to the e
               .toObject()
               .contains(QStringLiteral("emission_mode")) == false);
     CHECK(FindRow(*lightsOrNull, WorldLightOrigin::ImportedEmitter, 1) >= 0);
+}
+
+TEST_CASE("World links an existing spotlight without moving it and edits its fixture-local offset",
+          "[editor][world][lighting][substitute-light]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString project = directory.filePath(QStringLiteral("project"));
+    REQUIRE(QDir().mkpath(project) == true);
+    const QString source = directory.filePath(QStringLiteral("source/scene.pbrt"));
+    WriteSwitchSource(source);
+    const QString file = QStringLiteral("fixture.world.json");
+    const QString path = QDir(project).filePath(file);
+    CreateImportedWorld(project, path, source);
+
+    WorldDocument seed;
+    QString error;
+    REQUIRE(LoadSavedProjectWorld(project, file, seed, error) == true);
+    QString lightId;
+    const QString lightName = QStringLiteral("Existing Spotlight");
+    REQUIRE(seed.CreateEntity(ludus::platform::GetSystemEntropySource(), error, lightName, lightId) == true);
+    REQUIRE(seed.Attach(lightId, error, QStringLiteral("light")) == true);
+    REQUIRE(seed.Attach(lightId, error, QStringLiteral("transform")) == true);
+    QJsonObject components = seed.Entity(lightId).value(QStringLiteral("components")).toObject();
+    QJsonObject light = components.value(QStringLiteral("light")).toObject();
+    light.insert(QStringLiteral("kind"), QStringLiteral("spot"));
+    components.insert(QStringLiteral("light"), light);
+    QJsonObject transform = components.value(QStringLiteral("transform")).toObject();
+    transform.insert(QStringLiteral("x"), 3);
+    transform.insert(QStringLiteral("rx"), 25);
+    transform.insert(QStringLiteral("ry"), -40);
+    transform.insert(QStringLiteral("rz"), 8);
+    components.insert(QStringLiteral("transform"), transform);
+    REQUIRE(seed.Edit(lightId, components, lightName, error) == true);
+    WriteFixtureFile(path, seed.Encode());
+
+    WorldWorkspace workspace(MakeSceneTools(), nullptr);
+    workspace.SetProject(project, 1);
+    REQUIRE(workspace.Open(path) == true);
+    WaitForWorld(workspace);
+    LevelWorkspace* levelOrNull = workspace.findChild<LevelWorkspace*>();
+    const WorldLightsPanel* lightsOrNull = workspace.findChild<WorldLightsPanel*>();
+    REQUIRE(levelOrNull != nullptr);
+    REQUIRE(lightsOrNull != nullptr);
+    const qsizetype emitterIndex = FindRow(*lightsOrNull, WorldLightOrigin::ImportedEmitter);
+    REQUIRE(emitterIndex >= 0);
+    const QString fixtureId = lightsOrNull->GetRows()[emitterIndex].EntityKeys.value(0);
+    REQUIRE(fixtureId.isEmpty() == false);
+    const auto findLight = [levelOrNull, &lightId]() -> ludus::resources::SceneLight {
+        const RenderScene& scene = levelOrNull->PreviewScene();
+        REQUIRE(scene.Definition != nullptr);
+        for (const ludus::resources::SceneLight& sceneLight : scene.Definition->Lights)
+        {
+            if (sceneLight.SourceId == ComputeEntitySourceId(lightId))
+            {
+                return sceneLight;
+            }
+        }
+        FAIL("The existing light’s source identity changed.");
+        return {};
+    };
+    const ludus::resources::SceneLight original = findLight();
+    REQUIRE(workspace.SelectEntity(fixtureId) == true);
+    QLineEdit* fixtureRotationOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldField:scene/rotation2"));
+    REQUIRE(fixtureRotationOrNull != nullptr);
+    fixtureRotationOrNull->selectAll();
+    QTest::keyClicks(fixtureRotationOrNull, QStringLiteral("90"));
+    REQUIRE(workspace.Apply() == true);
+    WaitForWorld(workspace);
+
+    QPushButton* linkOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldLinkSubstituteLight"));
+    REQUIRE(linkOrNull != nullptr);
+    REQUIRE(linkOrNull->menu() != nullptr);
+    REQUIRE(linkOrNull->menu()->actions().size() == 1);
+    QAction* link = linkOrNull->menu()->actions().first();
+    REQUIRE(link->data().toString() == lightId);
+    link->trigger();
+    WaitForWorld(workspace);
+    CHECK(FindRow(*lightsOrNull, WorldLightOrigin::WorldLight, 1) < 0);
+    CHECK(FindRow(*lightsOrNull, WorldLightOrigin::ImportedEmitter, 1) < 0);
+    const ludus::resources::SceneLight linked = findLight();
+    constexpr float32 POSE_TOLERANCE = .001F;
+    CHECK(math::Length(linked.PositionWorld - original.PositionWorld) < POSE_TOLERANCE);
+    CHECK(math::Length(linked.DirectionWorld - original.DirectionWorld) < POSE_TOLERANCE);
+
+    const QJsonObject linkedTransform = workspace.Document()
+                                            .Entity(lightId)
+                                            .value(QStringLiteral("components"))
+                                            .toObject()
+                                            .value(QStringLiteral("transform"))
+                                            .toObject();
+    QLineEdit* offsetOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldField:transform/x"));
+    REQUIRE(offsetOrNull != nullptr);
+    const float32 offset = 2;
+    offsetOrNull->selectAll();
+    QTest::keyClicks(
+        offsetOrNull,
+        QString::number(linkedTransform.value(QStringLiteral("x")).toDouble() + static_cast<float64>(offset)));
+    REQUIRE(workspace.Apply() == true);
+    WaitForWorld(workspace);
+    const ludus::resources::SceneLight adjusted = findLight();
+    const math::Vector3 expectedPositionWorld = linked.PositionWorld + math::Vector3{0, offset, 0};
+    CHECK(math::Length(adjusted.PositionWorld - expectedPositionWorld) < POSE_TOLERANCE);
+
+    QComboBox* fixtureOrNull = workspace.findChild<QComboBox*>(QStringLiteral("worldField:light/fixtureMesh"));
+    REQUIRE(fixtureOrNull != nullptr);
+    CHECK(fixtureOrNull->currentData().toString() == fixtureId);
+    fixtureOrNull->setCurrentIndex(0);
+    REQUIRE(workspace.Apply() == true);
+    WaitForWorld(workspace);
+    const ludus::resources::SceneLight detached = findLight();
+    CHECK(math::Length(detached.PositionWorld - adjusted.PositionWorld) < POSE_TOLERANCE);
+    CHECK(math::Length(detached.DirectionWorld - adjusted.DirectionWorld) < POSE_TOLERANCE);
+
+    workspace.Undo();
+    WaitForWorld(workspace);
+    workspace.Undo();
+    WaitForWorld(workspace);
+    workspace.Undo();
+    WaitForWorld(workspace);
+    CHECK(FindRow(*lightsOrNull, WorldLightOrigin::ImportedEmitter, 1) >= 0);
+    CHECK(math::Length(findLight().PositionWorld - original.PositionWorld) < POSE_TOLERANCE);
 }
 
 TEST_CASE("World light switches turn imported emitters and lights off without a re-cook",

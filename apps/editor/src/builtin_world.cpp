@@ -248,6 +248,165 @@ bool CreateWorldSun(WorldDocument& inoutWorld,
         QJsonObject{{QStringLiteral("transform"), transform}, {QStringLiteral("light"), light}},
         "Add Sun");
 }
+namespace
+{
+const PreviewObject* FindFixtureObjectOrNull(const RenderScene& presented, const QString& meshId)
+{
+    for (const PreviewObject& object : presented.Objects)
+    {
+        if (object.Id == meshId)
+        {
+            return &object;
+        }
+    }
+    return nullptr;
+}
+
+void WriteLightAim(math::Vector3 directionParent, QJsonObject& inoutTransform)
+{
+    using namespace foundation;
+    const float32 rollDegrees = static_cast<float32>(inoutTransform.value(QStringLiteral("rz")).toDouble());
+    math::Quaternion undoRoll;
+    static_cast<void>(math::TryFromAxisAngle({0, 0, 1}, -math::DegreesToRadians(rollDegrees), undoRoll));
+    directionParent = math::Rotate(undoRoll, directionParent);
+    const float32 horizontal = math::Length(math::Vector2{directionParent.X, directionParent.Z});
+    inoutTransform.insert(QStringLiteral("rx"),
+                          static_cast<float64>(math::RadiansToDegrees(math::Atan2(directionParent.Y, horizontal))));
+    inoutTransform.insert(QStringLiteral("ry"),
+                          horizontal > 0 ? static_cast<float64>(math::RadiansToDegrees(
+                                               math::Atan2(-directionParent.X, -directionParent.Z)))
+                                         : 0);
+}
+} // namespace
+
+bool CanLinkWorldSubstituteLight(const QJsonObject& entity)
+{
+    const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    const QString kind = components.value(QStringLiteral("light")).toObject().value(QStringLiteral("kind")).toString();
+    return entity.contains(QStringLiteral("scene")) == false &&
+           components.value(QStringLiteral("transform")).isObject() == true &&
+           (kind == QStringLiteral("point") || kind == QStringLiteral("spot"));
+}
+
+bool RebaseWorldLightTransform(const RenderScene& presented,
+                               const QString& oldFixture,
+                               const QString& newFixture,
+                               bool isSpot,
+                               QJsonObject& inoutTransform,
+                               QString& outError)
+{
+    using namespace foundation;
+    if (oldFixture == newFixture)
+    {
+        return true;
+    }
+    math::Affine3 oldParentToWorld;
+    if (oldFixture.isEmpty() == false)
+    {
+        const PreviewObject* oldParentOrNull = FindFixtureObjectOrNull(presented, oldFixture);
+        if (oldParentOrNull == nullptr)
+        {
+            outError = QStringLiteral("Load the current fixture mesh before changing the light’s attachment.");
+            return false;
+        }
+        oldParentToWorld = oldParentOrNull->Transform;
+    }
+    math::Affine3 worldToNewParent;
+    if (newFixture.isEmpty() == false)
+    {
+        const PreviewObject* newParentOrNull = FindFixtureObjectOrNull(presented, newFixture);
+        if (newParentOrNull == nullptr ||
+            math::TryInverse(newParentOrNull->Transform, worldToNewParent) != math::MathStatus::Success)
+        {
+            outError = QStringLiteral("Load the new fixture mesh and give it a nonsingular transform, then retry.");
+            return false;
+        }
+    }
+    const math::Affine3 oldParentToNewParent = math::Compose(worldToNewParent, oldParentToWorld);
+    using namespace Qt::StringLiterals;
+    const auto readNumber = [&inoutTransform](QLatin1StringView key) {
+        return static_cast<float32>(inoutTransform.value(key).toDouble());
+    };
+    const math::Vector3 positionNewParent =
+        math::TransformPoint(oldParentToNewParent, {readNumber("x"_L1), readNumber("y"_L1), readNumber("z"_L1)});
+    if (isSpot == true)
+    {
+        math::Quaternion rotationX;
+        math::Quaternion rotationY;
+        math::Quaternion rotationZ;
+        static_cast<void>(math::TryFromAxisAngle({1, 0, 0}, math::DegreesToRadians(readNumber("rx"_L1)), rotationX));
+        static_cast<void>(math::TryFromAxisAngle({0, 1, 0}, math::DegreesToRadians(readNumber("ry"_L1)), rotationY));
+        static_cast<void>(math::TryFromAxisAngle({0, 0, 1}, math::DegreesToRadians(readNumber("rz"_L1)), rotationZ));
+        const math::Vector3 directionOldParent = math::Rotate(rotationZ * rotationY * rotationX, {0, 0, -1});
+        math::Vector3 directionNewParent;
+        if (math::TryNormalize(math::TransformVector(oldParentToNewParent, directionOldParent), directionNewParent) !=
+            math::MathStatus::Success)
+        {
+            outError = QStringLiteral("Use a nonsingular fixture transform before attaching the spotlight.");
+            return false;
+        }
+        WriteLightAim(directionNewParent, inoutTransform);
+    }
+    inoutTransform.insert(QStringLiteral("x"), static_cast<float64>(positionNewParent.X));
+    inoutTransform.insert(QStringLiteral("y"), static_cast<float64>(positionNewParent.Y));
+    inoutTransform.insert(QStringLiteral("z"), static_cast<float64>(positionNewParent.Z));
+    return true;
+}
+
+bool LinkWorldSubstituteLight(WorldDocument& inoutWorld,
+                              const RenderScene& presented,
+                              const QString& meshId,
+                              const QString& lightId,
+                              QString& outError)
+{
+    const QJsonObject mesh = inoutWorld.Entity(meshId);
+    QJsonObject placement = mesh.value(QStringLiteral("scene")).toObject();
+    const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(presented, meshId);
+    if (inoutWorld.HasBuiltInSchema() == false || placement.isEmpty() == true || materialOrNull == nullptr ||
+        materialOrNull->Emission == math::Vector3{} ||
+        materialOrNull->Scattering.Model == content::scene_format::MaterialModel::Unresolved)
+    {
+        outError = QStringLiteral("Select a loaded mesh with a resolved emissive material in a default World.");
+        return false;
+    }
+    const QJsonObject entity = inoutWorld.Entity(lightId);
+    if (CanLinkWorldSubstituteLight(entity) == false)
+    {
+        outError = QStringLiteral("Choose an existing Point Light or Spotlight in the World.");
+        return false;
+    }
+    QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    QJsonObject light = components.value(QStringLiteral("light")).toObject();
+    const QString oldFixture = light.value(WORLD_LIGHT_FIXTURE_MESH).toString();
+    if (oldFixture == meshId)
+    {
+        return true;
+    }
+    QJsonObject transform = components.value(QStringLiteral("transform")).toObject();
+    if (RebaseWorldLightTransform(presented,
+                                  oldFixture,
+                                  meshId,
+                                  light.value(QStringLiteral("kind")) == QJsonValue(QStringLiteral("spot")),
+                                  transform,
+                                  outError) == false)
+    {
+        return false;
+    }
+    light.insert(WORLD_LIGHT_FIXTURE_MESH, meshId);
+    components.insert(QStringLiteral("light"), light);
+    components.insert(QStringLiteral("transform"), transform);
+
+    WorldDocument staged = inoutWorld;
+    placement.insert(QStringLiteral("emission_mode"), QStringLiteral("display_only"));
+    return staged.Edit(meshId,
+                       mesh.value(QStringLiteral("components")).toObject(),
+                       mesh.value(QStringLiteral("name")).toString(),
+                       outError,
+                       &placement) == true &&
+           staged.Edit(lightId, components, entity.value(QStringLiteral("name")).toString(), outError) == true &&
+           inoutWorld.Restore(staged.Draft(), outError, "Link Existing Light") == true;
+}
+
 bool CreateWorldSubstituteLight(WorldDocument& inoutWorld,
                                 const foundation::identity::EntropySource& entropy,
                                 const RenderScene& presented,
@@ -259,15 +418,7 @@ bool CreateWorldSubstituteLight(WorldDocument& inoutWorld,
     using namespace foundation;
     const QJsonObject entity = inoutWorld.Entity(meshId);
     QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
-    const PreviewObject* objectOrNull = nullptr;
-    for (const PreviewObject& object : presented.Objects)
-    {
-        if (object.Id == meshId)
-        {
-            objectOrNull = &object;
-            break;
-        }
-    }
+    const PreviewObject* objectOrNull = FindFixtureObjectOrNull(presented, meshId);
     if (inoutWorld.HasBuiltInSchema() == false || placement.isEmpty() == true || objectOrNull == nullptr ||
         objectOrNull->Surface < 0 || objectOrNull->Surface >= presented.Surfaces.size())
     {
@@ -362,13 +513,7 @@ bool CreateWorldSubstituteLight(WorldDocument& inoutWorld,
     transform.insert(QStringLiteral("z"), static_cast<float64>(positionMesh.Z));
     if (isSpot == true)
     {
-        const float32 horizontal = math::Length(math::Vector2{directionMesh.X, directionMesh.Z});
-        transform.insert(QStringLiteral("rx"),
-                         static_cast<float64>(math::RadiansToDegrees(math::Atan2(directionMesh.Y, horizontal))));
-        transform.insert(QStringLiteral("ry"),
-                         horizontal > 0 ? static_cast<float64>(
-                                              math::RadiansToDegrees(math::Atan2(-directionMesh.X, -directionMesh.Z)))
-                                        : 0);
+        WriteLightAim(directionMesh, transform);
     }
 
     const QString name = entity.value(QStringLiteral("name")).toString();
