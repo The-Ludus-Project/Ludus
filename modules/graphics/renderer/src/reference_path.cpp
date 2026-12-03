@@ -2267,10 +2267,15 @@ rhi::RasterStatus EvaluateReferenceDiffuseProbe(const ReferenceJob& job,
     path.Sample = address.SampleIndex;
     // At a virtual white diffuse receiver, cosine sampling turns the irradiance
     // integral into PI times incoming radiance. Reuse the reference MIS/BSDF
-    // transport after this first event. A selected-light bake includes analytic direct here.
+    // transport after this first event. A bounce-only bake skips the analytic
+    // light connection at the receiver. Analytic sources remain in later events.
     const usize lights = GetReferenceLightCount(job);
     const ReferenceLightChoice lightChoice = SelectReferenceLight(job, path, lights);
-    const ReferenceIncidentLight proposal = SampleReferenceIncidentLight(job, path, lightChoice, pointWorld);
+    const bool shouldSampleDirect =
+        lightChoice.Kind != ReferenceLightChoiceKind::Analytic || address.ShouldIncludeAnalyticDirect == true;
+    const ReferenceIncidentLight proposal = shouldSampleDirect == true
+                                                ? SampleReferenceIncidentLight(job, path, lightChoice, pointWorld)
+                                                : ReferenceIncidentLight{};
     if (address.ShouldIncludeAnalyticDirect == true && proposal.HasFailed == true)
     {
         return rhi::RasterStatus::Failed;
@@ -2278,8 +2283,7 @@ rhi::RasterStatus EvaluateReferenceDiffuseProbe(const ReferenceJob& job,
     const float32 lightProbability = EvaluateSampledLightProbability(job, lightChoice, proposal, pointWorld, lights);
     math::Vector3 directIrradiance;
     const float32 cosine = math::Max(math::Dot(normalWorld, proposal.DirectionWorld), 0.F);
-    if ((proposal.IsDelta == false || address.ShouldIncludeAnalyticDirect == true) && lightProbability > 0 &&
-        cosine > 0)
+    if (shouldSampleDirect == true && lightProbability > 0 && cosine > 0)
     {
         math::Vector3 originWorld = Offset(pointWorld, triangle, proposal.DirectionWorld);
         math::Vector3 directionWorld = proposal.DirectionWorld;

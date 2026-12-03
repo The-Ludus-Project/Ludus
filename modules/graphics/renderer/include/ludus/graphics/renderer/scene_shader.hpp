@@ -105,7 +105,8 @@ struct SceneShaderInputs final
     /// Optional charts parallel to RenderGraphItem order. Submit only data verified against the current geometry,
     /// materials and lights. Forward passes with a connected Baked Lighting input copy accepted charts on update.
     foundation::BorrowedView<const SceneSurfaceChart> SurfaceCharts;
-    /// Analytic light identities whose diffuse contributions the supplied charts replace. Copied on update.
+    /// Analytic light identities whose diffuse contributions the supplied charts replace. Leave empty for
+    /// additive bounce-only charts that keep direct lighting live. Copied on update.
     foundation::BorrowedView<const foundation::uint64> BakedLightIds;
     /// Optional probe volume for ProbeReceiverIds. Clustered deferred passes with a connected Baked Lighting input
     /// add its diffuse bounce to those draws; other passes and draws keep realtime lighting. Copied on update.

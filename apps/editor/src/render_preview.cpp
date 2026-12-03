@@ -435,9 +435,9 @@ void RenderPreview::SetSurfaceBakeWorldPath(const QString& path)
     mSurfaceBake.SetWorldPath(path);
 }
 
-void RenderPreview::SetSurfaceChartCornersEnabled(bool areEnabled)
+void RenderPreview::SetSurfaceBakeMode(WorldSurfaceBakeMode mode)
 {
-    mSurfaceBake.SetChartCornersEnabled(areEnabled);
+    mSurfaceBake.SetMode(mode);
     mFramePump.Wake();
 }
 
