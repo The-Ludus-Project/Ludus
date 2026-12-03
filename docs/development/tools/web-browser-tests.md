@@ -155,3 +155,119 @@ Qt 6.10's private suspend/resume control. If its
 has stopped, rather than the renderer. The run fails on any page error, including the Qt
 `TypeError` that once stopped that loop (see
 [Ludus changes to Qt](../browser-editor.md#ludus-changes-to-qt)).
+
+## WebGL 2 draw-state measurement
+
+Run the opt-in measurement on a packaged editor payload that includes the
+Cornell Box player. The regular viewport qualification remains available
+without the measurement flag.
+
+```sh
+cd tools/web-browser-tests
+npm ci
+npx playwright install chromium
+node editor_viewport.mjs ../../out/editor-pages ../../out/webgl-state-qa --webgl-state
+```
+
+Set `LUDUS_QA_GPU=hardware`, `LUDUS_QA_HEADED=1` and
+`LUDUS_QA_BROWSER=/path/to/chrome` to use an installed browser with an
+accelerated desktop context. The report records the browser, launch mode,
+WebGL renderer and vendor, drawable dimensions, and the verified Wasm hashes.
+Check the reported adapter when using a different browser or host.
+
+The fixture uses SceneCook to import two opaque Albedo meshes into one saved
+World. It places 24 triangles and 24 two-triangle squares in disjoint cells,
+then reopens that World through the editor. Its fixed camera and raster
+**Reference** setting preserve explicit draw order and disable instancing and
+culling for this experiment. Both orders issue 48 single-instance geometry
+draws. The browser probe checks the actual index-count order and whole-frame
+draw stream. Resize changes the drawable pixels while preserving the draw
+stream for each order. Both meshes must be visible, and grouped and alternating
+screenshots must have identical decoded RGBA at each size.
+
+The warm run samples CPU timing, state calls and GPU timing in separate windows.
+
+- **CPU encode and presentation.** Measure from the first WebGL framebuffer
+  bind through the RHI submission flush on the World viewport, or through the
+  final WebGL error check in the packaged fullscreen player. Presented-frame
+  intervals use the application's DOM frame markers. They measure publication
+  cadence, with compositor pixels checked separately.
+- **State calls.** Count attempted calls and calls that leave the last known
+  WebGL state unchanged. Compare vertex attributes per VAO, indexed bindings
+  per slot, textures per unit and sampler uniforms per program. The count
+  includes pass and fullscreen transitions in the measured context. The
+  first inspected frame establishes state for subsequent frames.
+- **GPU execution.** Sample independently via
+  `EXT_disjoint_timer_query_webgl2` when the browser supplies a timer.
+  Disjoint, unavailable and unfinished samples are reported separately from
+  valid elapsed times.
+
+The report contains raw CPU samples and nearest-rank p50/p95 in milliseconds,
+per-category state counts, the complete draw stream, and screenshot hashes.
+The saved World and screenshots are written beside the report. The packaged
+Cornell Box run exercises the fullscreen WebGL 2 consumer after the matrix.
+The test uses the WebGL fallback by removing WebGPU availability in that page,
+and checks a lit image after warm-up.
+
+Rama C. Hoetzlein's [*Graphics Performance in Rich Internet Applications*,
+“Implementation” and “Testing and Results”](https://ramakarl.com/pdfs/2012_Hoetzlein_Graphics_in_RIA.pdf)
+motivates isolating workload variables and reporting separate timing
+boundaries. Andre Weissflog's [*A Tour of sokol_gfx.h*, “Pipeline Creation
+Parameters”](https://floooh.github.io/2017/07/29/sokol-gfx-tour.html#pipeline-creation-parameters)
+motivates the context-local state cache in the [RHI design](../../architecture/rhi-gdi.md#bindings-shaders-and-pipelines).
+
+### Baseline result for issue 1393
+
+The released browser payload at
+`dd6f825d6eb17b6123a0f62e9cae542384070b11` ran on December 2, 2026 with
+Chrome 158.0.8127.88, ANGLE OpenGL ES 3.2, Mesa Intel UHD Graphics 620
+(hardware), and an Intel Core i5-8265U on Ubuntu 26.04.1. Window device pixel ratio
+was 1. Each CPU distribution uses 80 warm frames. The World issued 52 draw
+calls per frame, including the 48 explicit scene draws and four auxiliary
+draws. Each GPU distribution uses 24 valid samples with zero observed
+disjoints. Three World queries were still pending at the end of their windows.
+
+| WebGL 2 workload | Drawable pixels | CPU encode p50 / p95 (ms) | Frame interval p50 / p95 (ms) | GPU p50 / p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| World, grouped | 328,185 (585×561) | 33.7 / 64.1 | 48.8 / 80.2 | 4.36 / 8.20 |
+| World, alternating | 328,185 (585×561) | 23.8 / 55.1 | 35.2 / 70.6 | 4.22 / 5.19 |
+| World, grouped | 168,462 (441×382) | 18.6 / 45.1 | 27.8 / 55.4 | 2.33 / 5.66 |
+| World, alternating | 168,462 (441×382) | 20.5 / 87.9 | 27.8 / 116.2 | 2.49 / 6.83 |
+| Packaged Cornell Box | 115,500 (385×300) | 0.6 / 2.1 | 16.6 / 19.1 | 2.33 / 3.07 |
+
+Both World sizes produced the following per-frame state counts.
+
+| State category | Grouped redundant / total | Alternating redundant / total |
+| --- | ---: | ---: |
+| Vertex inputs (buffers, attributes and divisors) | 1,125 / 1,476 | 941 / 1,476 |
+| Fixed function (depth, color mask and blend) | 260 / 268 | 260 / 268 |
+| Capabilities (enable and disable) | 212 / 222 | 212 / 222 |
+| Viewport and scissor | 108 / 108 | 108 / 108 |
+| Texture units and bindings | 94 / 100 | 48 / 100 |
+| Indexed uniform buffer bindings | 46 / 49 | 0 / 49 |
+| Sampler object bindings | 47 / 50 | 1 / 50 |
+| Sampler uniforms | 50 / 50 | 50 / 50 |
+| Programs | 47 / 52 | 47 / 52 |
+| Framebuffers | 3 / 10 | 3 / 10 |
+| VAO bindings | 0 / 104 | 0 / 104 |
+
+Pixels matched byte for byte between both orders at each size. The World
+performed zero buffer or texture uploads during each observed warm batch.
+Cornell Box issued one visible draw, one uniform upload before it, and 12
+redundant calls across 14 tracked state calls per frame.
+
+A separate run with headless Chromium 140.0.7339.186 and SwiftShader also
+matched both image pairs and completed the packaged fullscreen workload.
+World CPU encode p50 was 20.7 ms grouped and 46.7 ms alternating at
+326,430 drawable pixels, and 27.9 ms grouped and 34.0 ms alternating at
+167,139 pixels. The packaged sample's CPU encode was 0.8 / 8.1 ms p50 / p95.
+Its GPU timer stayed pending through the sampling window, leaving the
+GPU duration unavailable for that sample.
+
+Vertex input accounted for the most redundant calls. Grouping increased the
+redundant vertex-input calls by 184 per frame while the total attempted calls
+stayed constant. CPU encode medians moved in opposite directions across the
+two drawable sizes. An earlier hardware pass also put grouped CPU p50 higher
+at the large size (21.7 vs 18.3 ms) and lower at the small size (16.6 vs 18.6 ms).
+The mixed timing results support deferring the cache prototype until a
+workload isolates a repeatable CPU encode cost from the redundant calls.
