@@ -1,14 +1,15 @@
 #pragma once
 
-// Backend-independent keyboard reducer and simulation-step owner (K02, K03,
+// Backend-independent keyboard reducer and input-step owner (K02, K03,
 // K05-K09, K11, K12).
 //
 // InputSystem is a plain instance with explicit, caller-owned lifetime: no
 // singleton, no worker thread, no mutex, no atomic queue, no observer list. All
 // mutation and all queries happen on the main thread. Native callbacks (or
 // headless fixtures / replay) call Ingest(); exactly one owner calls
-// ConsumeStep() once per executed simulation step and then reads the published
-// snapshot and actions.
+// ConsumeStep() once per presentation frame and then reads the published
+// snapshot and actions. The gameplay InputBridge retains edges across frames
+// with zero ticks and delivers them to the first tick that runs.
 //
 // Hot methods are noexcept and allocate no heap memory: all storage is fixed and
 // embedded. Fallible configuration (ReplaceBindings) reports failure explicitly
@@ -143,10 +144,13 @@ public:
     [[nodiscard]] bool GetLiveDown(Key key) const noexcept;
 
     // --- Step ownership (K03) -------------------------------------------
-    /// @brief stepId must be strictly increasing.
+    /// @brief Publish the input step for the current presentation frame.
     ///
     /// Clears previous step edges, applies a pending reset (if any) then all queued transitions in order,
     /// evaluates actions, and publishes the snapshot and step-event view.
+    /// For gameplay edge delivery through InputBridge, see "Input across frames and ticks" in
+    /// docs/architecture/frame-update.md.
+    /// @param stepId Input-step identifier. Must be strictly greater than the last consumed identifier.
     StepStatus ConsumeStep(uint64 stepId) noexcept;
 
     [[nodiscard]] const KeyboardSnapshot& GetKeyboardSnapshot() const noexcept;
