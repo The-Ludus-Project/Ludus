@@ -3166,9 +3166,8 @@ placed geometry, including their bounced light. Each triangle receives one
 irradiance value, evaluated at its centre, so a large surface made of few
 triangles shows flat facets instead of a smooth falloff. For example, a
 two-triangle floor quad bakes as two flat halves split along its diagonal.
-Subdivide large static surfaces near baked lights for a smoother result.
-Environment lighting, other
-lights, and specular highlights stay live. Edits that change bake inputs
+Clear the bake option for a light if the coarse charts visibly change its falloff or shadows.
+Environment lighting, other lights, and specular highlights stay live. Edits that change bake inputs
 prepare a fresh result. The viewport keeps the last presented view until the
 current World can render in realtime, then swaps in the baked lighting when it
 is ready. If chart preparation fails, realtime lighting stays active and the
@@ -3225,6 +3224,15 @@ open the same World. The corner bake follows the same workflow and **Save
 World** writes a separate `.ludus-lighting-corners` sidecar. Reopening in the
 same mode can reuse that bake when the lighting inputs match. The standard
 centroid bake uses `.ludus-lighting`.
+
+To compare live direct lighting with baked bounce, launch the native Editor
+with `LUDUS_EXPERIMENTAL_BOUNCE_ONLY_BAKE=1`. This mode uses signed corner
+charts for bounced irradiance and keeps direct diffuse, direct specular and
+raster shadows live for the selected lights. **Save World** writes
+`.ludus-lighting-bounce`. The bounce estimate still has only three sample
+sites per triangle, so compare any interior variation against a reference
+before using the result. This setting takes precedence when both experimental
+variables are set. Restart without it to return to the previous chart mode.
 
 The native regression named `Native World Lit presents signed charts` runs
 the comparison in one World session with a fixed camera. It measures the two

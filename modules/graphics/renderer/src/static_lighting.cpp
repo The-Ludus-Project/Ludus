@@ -655,15 +655,17 @@ Status StaticLightingBake::Step(uint32 maxPathSamples) noexcept
 }
 Status StaticLightingBake::State::SampleChartSite(uint32 site, uint32 sample, ReferenceCaptureInfo& inoutInfo) noexcept
 {
-    const internal::ReferenceProbeAddress address = Description.ShouldSampleChartCorners == true
-                                                        ? Corners.GetAddress(site, sample, ShouldBakeSelectedLights)
-                                                        : internal::ReferenceProbeAddress
-                                                        {
-                                                            .TriangleIndex = site,
-                                                            .SampleIndex = sample,
-                                                            .ShouldIncludeAnalyticDirect = ShouldBakeSelectedLights,
-                                                            .Stream = site,
-                                                        };
+    const bool shouldIncludeAnalyticDirect =
+        ShouldBakeSelectedLights == true && Description.ShouldKeepAnalyticDirectLive == false;
+    const internal::ReferenceProbeAddress address =
+        Description.ShouldSampleChartCorners == true ? Corners.GetAddress(site, sample, shouldIncludeAnalyticDirect)
+                                                     : internal::ReferenceProbeAddress
+                                                     {
+                                                         .TriangleIndex = site,
+                                                         .SampleIndex = sample,
+                                                         .ShouldIncludeAnalyticDirect = shouldIncludeAnalyticDirect,
+                                                         .Stream = site,
+                                                     };
     if (IsCollapsed(Job.Scene.Triangles[address.TriangleIndex]) == true)
     {
         return Status::Ready;

@@ -191,24 +191,27 @@ float64 MeasureGpuFrameMilliseconds(RenderPreview& inoutPreview)
     return static_cast<float64>(samples[samples.size() / 2]) / NANOSECONDS_PER_MILLISECOND;
 }
 
-QSharedPointer<const WorldSurfaceBake> WaitForBake(RenderPreview& inoutPreview, bool hasCorners)
+QSharedPointer<const WorldSurfaceBake> WaitForBake(RenderPreview& inoutPreview, WorldSurfaceBakeMode mode)
 {
     REQUIRE(QTest::qWaitFor(
                 [&]() {
                     const QSharedPointer<const WorldSurfaceBake> bake = inoutPreview.GetSurfaceBake();
-                    return bake.isNull() == false && bake->HasCornerCharts == hasCorners;
+                    return bake.isNull() == false && bake->Mode == mode;
                 },
                 FRAME_DEADLINE_MS) == true);
     return inoutPreview.GetSurfaceBake();
 }
 
-void WaitForPublishedMode(const RenderPreview& preview, bool hasCorners)
+void WaitForPublishedMode(const RenderPreview& preview, WorldSurfaceBakeMode mode)
 {
     REQUIRE(QTest::qWaitFor(
                 [&]() {
                     const QString status = preview.Status();
                     return status.contains(QStringLiteral("always-on lighting baked")) == true &&
-                           status.contains(QStringLiteral("(corner charts)")) == hasCorners;
+                           status.contains(QStringLiteral("(corner charts)")) ==
+                               (mode == WorldSurfaceBakeMode::Corners) &&
+                           status.contains(QStringLiteral("(bounce only, direct lighting live)")) ==
+                               (mode == WorldSurfaceBakeMode::BounceOnlyCorners);
                 },
                 FRAME_DEADLINE_MS) == true);
 }
@@ -280,14 +283,14 @@ TEST_CASE("Native World Lit presents signed charts and preserves its last bake w
     viewport.show();
     REQUIRE(QTest::qWaitForWindowExposed(&viewport) == true);
     preview.SetShading(PreviewShading::Lit);
-    preview.SetSurfaceChartCornersEnabled(false);
+    preview.SetSurfaceBakeMode(WorldSurfaceBakeMode::Centroid);
     const QString worldPath = project.filePath(QStringLiteral("room.world.json"));
     preview.SetSurfaceBakeWorldPath(worldPath);
     const RenderScene scene = LoadChartRoom(project.path(), false);
     REQUIRE(preview.SetScene(scene) == true);
     REQUIRE(preview.Start() == true);
-    const QSharedPointer<const WorldSurfaceBake> centroid = WaitForBake(preview, false);
-    WaitForPublishedMode(preview, false);
+    const QSharedPointer<const WorldSurfaceBake> centroid = WaitForBake(preview, WorldSurfaceBakeMode::Centroid);
+    WaitForPublishedMode(preview, WorldSurfaceBakeMode::Centroid);
     WaitForFrames(preview, viewport);
     const QImage centroidFrame = ReadPresentedFrame();
     SaveCapture(centroidFrame, QStringLiteral("centroid.png"));
@@ -295,12 +298,12 @@ TEST_CASE("Native World Lit presents signed charts and preserves its last bake w
     const float64 centroidGpuMs = MeasureGpuFrameMilliseconds(preview);
     REQUIRE(preview.SaveSurfaceBake() == true);
 
-    preview.SetSurfaceChartCornersEnabled(true);
+    preview.SetSurfaceBakeMode(WorldSurfaceBakeMode::Corners);
     preview.Tick();
     CHECK(preview.GetSurfaceBake() == centroid);
     CHECK(ReadPresentedFrame() == centroidFrame);
-    const QSharedPointer<const WorldSurfaceBake> corner = WaitForBake(preview, true);
-    WaitForPublishedMode(preview, true);
+    const QSharedPointer<const WorldSurfaceBake> corner = WaitForBake(preview, WorldSurfaceBakeMode::Corners);
+    WaitForPublishedMode(preview, WorldSurfaceBakeMode::Corners);
     WaitForFrames(preview, viewport);
     const QImage cornerFrame = ReadPresentedFrame();
     SaveCapture(cornerFrame, QStringLiteral("corners.png"));
@@ -322,7 +325,7 @@ TEST_CASE("Native World Lit presents signed charts and preserves its last bake w
 
     REQUIRE(preview.SaveSurfaceBake() == true);
     WorldSurfaceBakeState reopened;
-    reopened.SetChartCornersEnabled(true);
+    reopened.SetMode(WorldSurfaceBakeMode::Corners);
     reopened.SetWorldPath(worldPath);
     reopened.SetScene(scene);
     const QSharedPointer<const WorldSurfaceBake> saved = reopened.GetReady();
@@ -334,26 +337,60 @@ TEST_CASE("Native World Lit presents signed charts and preserves its last bake w
         CHECK(saved->Charts[i].Format == corner->Charts[i].Format);
     }
 
-    preview.SetSurfaceChartCornersEnabled(false);
-    static_cast<void>(WaitForBake(preview, false));
-    WaitForPublishedMode(preview, false);
+    preview.SetSurfaceBakeMode(WorldSurfaceBakeMode::Centroid);
+    static_cast<void>(WaitForBake(preview, WorldSurfaceBakeMode::Centroid));
+    WaitForPublishedMode(preview, WorldSurfaceBakeMode::Centroid);
     WaitForFrames(preview, viewport);
     CHECK(MeasureSeam(preview, ReadPresentedFrame()) == centroidSeam);
-    preview.SetSurfaceChartCornersEnabled(true);
-    static_cast<void>(WaitForBake(preview, true));
-    WaitForPublishedMode(preview, true);
+    preview.SetSurfaceBakeMode(WorldSurfaceBakeMode::Corners);
+    static_cast<void>(WaitForBake(preview, WorldSurfaceBakeMode::Corners));
+    WaitForPublishedMode(preview, WorldSurfaceBakeMode::Corners);
     WaitForFrames(preview, viewport);
     CHECK(MeasureSeam(preview, ReadPresentedFrame()) == cornerSeam);
 
-    preview.SetSurfaceChartCornersEnabled(false);
+    const QImage beforeBounce = ReadPresentedFrame();
+    preview.SetSurfaceBakeMode(WorldSurfaceBakeMode::BounceOnlyCorners);
+    preview.Tick();
+    const QSharedPointer<const WorldSurfaceBake> retained = preview.GetSurfaceBake();
+    REQUIRE(retained.isNull() == false);
+    CHECK(retained->Mode == WorldSurfaceBakeMode::Corners);
+    CHECK(ReadPresentedFrame() == beforeBounce);
+    const QSharedPointer<const WorldSurfaceBake> bounce = WaitForBake(preview, WorldSurfaceBakeMode::BounceOnlyCorners);
+    WaitForPublishedMode(preview, WorldSurfaceBakeMode::BounceOnlyCorners);
+    WaitForFrames(preview, viewport);
+    const QImage bounceFrame = ReadPresentedFrame();
+    REQUIRE(bounceFrame.isNull() == false);
+    rr::ViewDescription view;
+    QString error;
+    REQUIRE(preview.DescribeView(static_cast<uint32>(bounceFrame.width()),
+                                 static_cast<uint32>(bounceFrame.height()),
+                                 view,
+                                 error) == true);
+    // The light falls well inside the floor footprint. Its live term restores
+    // the hotspot that interpolation from the distant corners misses.
+    constexpr math::Vector3 HOTSPOT_WORLD{.4F, .25F, -.6F};
+    CHECK(SampleRed(bounceFrame, view, HOTSPOT_WORLD) > SampleRed(cornerFrame, view, HOTSPOT_WORLD));
+    CHECK(CountChartBytes(*bounce) == CountChartBytes(*corner));
+    REQUIRE(preview.SaveSurfaceBake() == true);
+    reopened.SetMode(WorldSurfaceBakeMode::BounceOnlyCorners);
+    const QSharedPointer<const WorldSurfaceBake> savedBounce = reopened.GetReady();
+    REQUIRE(savedBounce.isNull() == false);
+    CHECK(savedBounce->Mode == WorldSurfaceBakeMode::BounceOnlyCorners);
+    REQUIRE(savedBounce->Charts.size() == bounce->Charts.size());
+    for (qsizetype i = 0; i < savedBounce->Charts.size(); ++i)
+    {
+        CHECK(savedBounce->Charts[i].Pixels == bounce->Charts[i].Pixels);
+    }
+
+    preview.SetSurfaceBakeMode(WorldSurfaceBakeMode::Centroid);
     const RenderScene nearLight = LoadChartRoom(project.path(), true);
     REQUIRE(preview.SetScene(nearLight) == true);
-    const QSharedPointer<const WorldSurfaceBake> last = WaitForBake(preview, false);
+    const QSharedPointer<const WorldSurfaceBake> last = WaitForBake(preview, WorldSurfaceBakeMode::Centroid);
     REQUIRE(last->LightingKey == preview_lighting::MakeKey(nearLight));
     WaitForFrames(preview, viewport);
     const QImage beforeFailure = ReadPresentedFrame();
     REQUIRE(beforeFailure.isNull() == false);
-    preview.SetSurfaceChartCornersEnabled(true);
+    preview.SetSurfaceBakeMode(WorldSurfaceBakeMode::Corners);
     REQUIRE(QTest::qWaitFor(
                 [&]() { return preview.GetSurfaceBakeFailure().contains(QStringLiteral("Keeping the previous bake")); },
                 FRAME_DEADLINE_MS) == true);
@@ -402,15 +439,16 @@ TEST_CASE("Native World Lit replays the fixed-mip surface chart minification bas
         REQUIRE(captureWorld.commit() == true);
     }
 
-    for (const bool hasCorners : {false, true})
+    for (const WorldSurfaceBakeMode mode : {WorldSurfaceBakeMode::Centroid, WorldSurfaceBakeMode::Corners})
     {
-        preview.SetSurfaceChartCornersEnabled(hasCorners);
-        const QSharedPointer<const WorldSurfaceBake> bake = WaitForBake(preview, hasCorners);
-        WaitForPublishedMode(preview, hasCorners);
+        const bool hasCorners = mode == WorldSurfaceBakeMode::Corners;
+        preview.SetSurfaceBakeMode(mode);
+        const QSharedPointer<const WorldSurfaceBake> bake = WaitForBake(preview, mode);
+        WaitForPublishedMode(preview, mode);
         CHECK(bake->LightingKey == preview_lighting::MakeKey(scene));
         REQUIRE(preview.SaveSurfaceBake() == true);
         WorldSurfaceBakeState reopened;
-        reopened.SetChartCornersEnabled(hasCorners);
+        reopened.SetMode(mode);
         reopened.SetWorldPath(worldPath);
         reopened.SetScene(scene);
         const QSharedPointer<const WorldSurfaceBake> saved = reopened.GetReady();
