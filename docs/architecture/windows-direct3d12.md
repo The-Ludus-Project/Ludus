@@ -492,6 +492,26 @@ distributing the application, keep `D3D12/D3D12Core.dll` and
 `d3d12SDKLayers.dll` is for development builds. If a deployment reports an
 invalid Direct3D redistributable, restore the `D3D12` folder from the same build.
 
+### Packaged WARP for tests
+
+Windows test builds also download Microsoft's pinned Direct3D WARP package
+(`Microsoft.Direct3D.WARP` 1.0.23) and stage `d3d10warp.dll` in a `WARP/`
+subdirectory beside each test executable that calls
+`ludus_attach_d3d12_warp`. Before it creates a device, the Direct3D 12 backend
+loads `WARP\d3d10warp.dll` by full path when that file exists, so WARP devices
+use the packaged build instead of the copy that ships with Windows. Executables
+without the directory, including every shipped application, keep the system
+WARP.
+
+The render-graph DXIL suite (`ludus_render_graph_dxil_tests`) needs it. The
+WARP in the hosted Windows Server 2022 image hung or drew Atmosphere-lit opaque
+pixels black once the Atmosphere resolve shader grew to about 140 KB of DXIL,
+while 1.0.23 draws them. With `LUDUS_TEST_REQUIRE_WARP` set, that suite checks
+that the process loaded the staged DLL. If it reports the system copy, rebuild
+the test target to restore its `WARP` folder. See
+[Microsoft's WARP package notes](https://aka.ms/direct3dwarp) for the loading
+rules.
+
 ## Build and test
 
 ### MSVC source presets
