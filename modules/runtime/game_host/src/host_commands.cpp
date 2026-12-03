@@ -1,5 +1,6 @@
 #include "internal/host_session.h"
 
+#include "internal/control_replies.h"
 #include "internal/frame_presenter.h"
 #include "internal/identity.h"
 #include "internal/protocol_codec.h"
@@ -12,13 +13,13 @@
 #include <ludus/runtime/game_api/frame_clear.h>
 #include <ludus/runtime/game_host/protocol.h>
 
-#include <string>
 #include <string_view>
 
 namespace ludus::runtime::game_host
 {
 namespace
 {
+using control_channel::MutationAdmission;
 using game_api::Status;
 using ludus::foundation::StaticArray;
 using ludus::foundation::uint8;
@@ -42,7 +43,7 @@ void HostSession::dispatch(const Message& message) noexcept
     const uint64 requestId = command.RequestId;
     if (command.Status != CommandStatus::ProtocolError)
     {
-        mShouldRetainPending = false;
+        mReplies.ResetPendingResult();
     }
     if (command.Status != CommandStatus::Ok)
     {
@@ -122,40 +123,26 @@ bool HostSession::admitRetainedMutation(const Message& command, uint64 requestId
         EmitCommandResult(requestId, CommandStatus::RestartRequired, "retirement is uncertain; restart the host");
         return false;
     }
-    const std::string payload = command.Serialize();
-    for (const RetainedResult& retained : mResults)
+    switch (mReplies.AdmitMutation(command, requestId))
     {
-        if (retained.Request == requestId)
-        {
-            if (retained.Payload == payload)
-            {
-                Emit(retained.Result);
-            }
-            else
-            {
-                EmitCommandResult(requestId, CommandStatus::InvalidRequest, "request id payload mismatch");
-            }
+        case MutationAdmission::Accepted:
+            return true;
+        case MutationAdmission::Replayed:
+        case MutationAdmission::ChannelFailed:
             return false;
-        }
+        case MutationAdmission::PayloadMismatch:
+            EmitCommandResult(requestId, CommandStatus::InvalidRequest, "request id payload mismatch");
+            return false;
+        case MutationAdmission::OutcomeExpired:
+            EmitCommandResult(requestId,
+                              CommandStatus::InvalidRequest,
+                              "outcome no longer retained; reconcile with Status");
+            return false;
+        case MutationAdmission::Busy:
+            EmitCommandResult(requestId, CommandStatus::Busy, "acknowledge results or drain output before mutation");
+            return false;
     }
-    if (requestId <= mHighestMutationRequest)
-    {
-        EmitCommandResult(requestId,
-                          CommandStatus::InvalidRequest,
-                          "outcome no longer retained; reconcile with Status");
-        return false;
-    }
-    if (mResults.GetSize() >= protocol::kMaxRetainedResults || mOutputBytes > protocol::kMaxCommandQueueBytes / 2 ||
-        mOutput.GetSize() >= protocol::kMaxPendingCommands / 2)
-    {
-        EmitCommandResult(requestId, CommandStatus::Busy, "acknowledge results or drain output before mutation");
-        return false;
-    }
-    mPendingRequest = requestId;
-    mHighestMutationRequest = requestId;
-    mPendingPayload = payload;
-    mShouldRetainPending = true;
-    return true;
+    return false;
 }
 
 void HostSession::acknowledgeResult(const Message& command, uint64 requestId) noexcept
@@ -166,14 +153,7 @@ void HostSession::acknowledgeResult(const Message& command, uint64 requestId) no
         EmitCommandResult(requestId, CommandStatus::InvalidRequest, "missing acknowledge id");
         return;
     }
-    for (usize i = 0; i < mResults.GetSize(); ++i)
-    {
-        if (mResults[i].Request == acknowledged)
-        {
-            mResults.RemoveAt(i);
-            break;
-        }
-    }
+    mReplies.Acknowledge(acknowledged);
     EmitCommandResult(requestId, CommandStatus::Ok, "acknowledged");
 }
 
@@ -237,7 +217,7 @@ void HostSession::handleStatus(const Message& command, uint64 requestId) noexcep
                     mPresenterOrNull == nullptr ? 0 : mPresenterOrNull->ClearConfigurationGeneration());
     result.SetUint("work_leases", mServices.OutstandingWork());
     result.SetUint("host_allocations", mServices.OutstandingAllocations());
-    result.SetUint("retained_results", mResults.GetSize());
+    result.SetUint("retained_results", mReplies.GetRetainedCount());
     result.SetString("identity", CurrentHostIdentity());
     result.SetUint("capabilities", mActive.Metadata().Capabilities);
     result.SetUint("schema_version", mActive.Metadata().PropertySchemaVersion);
@@ -253,27 +233,10 @@ void HostSession::handleStatus(const Message& command, uint64 requestId) noexcep
             EmitCommandResult(requestId, CommandStatus::InvalidRequest, "invalid reconciliation id");
             return;
         }
-        result.SetHexId("reconciled_request", reconcile);
-        result.SetString("reconciled_status", "NotRetained");
-        for (const RetainedResult& retained : mResults)
-        {
-            if (retained.Request == reconcile)
-            {
-                std::string_view status;
-                (void)retained.Result.GetStringView("status", status);
-                result.SetString("reconciled_status", status);
-                break;
-            }
-        }
+        mReplies.WriteReconciliation(reconcile, result);
     }
-    if (mResults.IsEmpty() == false)
-    {
-        result.SetHexId("last_request", mResults.GetLast().Request);
-        std::string_view status;
-        (void)mResults.GetLast().Result.GetStringView("status", status);
-        result.SetString("last_status", status);
-    }
-    Emit(result);
+    mReplies.WriteLastResult(result);
+    mReplies.Emit(result);
 }
 
 void HostSession::handleScriptDebug(const Message& command, uint64 requestId) noexcept

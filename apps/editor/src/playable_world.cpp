@@ -6,6 +6,7 @@
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
 #include "internal/world_document.h"
+#include "internal/world_play_behavior.h"
 #include "internal/world_terrain.h"
 
 #include <ludus/foundation/base/core.h>
@@ -216,6 +217,7 @@ QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
                                   "light"_L1,
                                   "renderable"_L1,
                                   "firstPersonPlayer"_L1,
+                                  QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_BEHAVIOR.data()),
                                   GetStaticColliderComponentId(),
                                   GetWorldAtmosphereComponentId()};
     QHash<QString, QString> labels;
@@ -281,7 +283,8 @@ bool PreparePlayableWorld(const QString& root,
                           const QString& destination,
                           const cook::Cancellation* cancelOrNull,
                           QString& outError,
-                          QStringList* warningsOrNull)
+                          QStringList* warningsOrNull,
+                          const QByteArray& cookedBehaviorPackage)
 // NOLINTEND(bugprone-easily-swappable-parameters)
 {
     if (relativeWorld.isEmpty() == true || QDir::isAbsolutePath(relativeWorld) == true ||
@@ -300,10 +303,12 @@ bool PreparePlayableWorld(const QString& root,
     QJsonArray entities;
     QJsonArray warnings;
     QJsonValue climate;
+    QJsonObject behaviorPackage;
     RenderScene authored;
     if (CheckCancellation(cancelOrNull, outError) == false ||
         EncodeClimate(world, relativeWorld, climate, outError) == false ||
         ExtractEntities(world, entities, warnings, outError) == false ||
+        EncodeWorldPlayBehaviors(world, cookedBehaviorPackage, entities, behaviorPackage, outError) == false ||
         RenderScene::Load(root, world, authored, outError, false) == false)
     {
         return false;
@@ -393,7 +398,7 @@ bool PreparePlayableWorld(const QString& root,
     {
         dependencies.append(QJsonObject{{"id"_L1, entry.key()}, {"key"_L1, entry.value()}});
     }
-    const QJsonObject manifest{
+    QJsonObject manifest{
         {"version"_L1, static_cast<int32>(content::scene_format::PLAYABLE_WORLD_VERSION)},
         {"world"_L1, id},
         {"source"_L1, relativeWorld},
@@ -408,6 +413,11 @@ bool PreparePlayableWorld(const QString& root,
         {"climate"_L1, climate},
         {"artifacts"_L1, dependencies},
         {"warnings"_L1, warnings}};
+    if (behaviorPackage.isEmpty() == false)
+    {
+        manifest.insert("version"_L1, static_cast<int32>(content::scene_format::PLAYABLE_WORLD_BEHAVIOR_VERSION));
+        manifest.insert("behaviorPackage"_L1, behaviorPackage);
+    }
     const QByteArray header = QJsonDocument(manifest).toJson(QJsonDocument::Compact) + '\n';
     if (header.size() - 1 > static_cast<qsizetype>(content::scene_format::MAX_PLAYABLE_MANIFEST_BYTES))
     {
@@ -498,14 +508,23 @@ bool PrepareSavedPlayableWorld(const QString& root,
                                const QString& renderer,
                                const QString& destination,
                                QString& outError,
-                               QStringList* warningsOrNull)
+                               QStringList* warningsOrNull,
+                               const QByteArray& cookedBehaviorPackage)
 {
     WorldDocument world;
     if (LoadSavedProjectWorld(root, relativeWorld, world, outError) == false)
     {
         return false;
     }
-    return PreparePlayableWorld(root, relativeWorld, world, renderer, destination, nullptr, outError, warningsOrNull);
+    return PreparePlayableWorld(root,
+                                relativeWorld,
+                                world,
+                                renderer,
+                                destination,
+                                nullptr,
+                                outError,
+                                warningsOrNull,
+                                cookedBehaviorPackage);
 }
 
 namespace

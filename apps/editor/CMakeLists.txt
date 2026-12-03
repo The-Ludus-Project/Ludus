@@ -928,6 +928,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
+    src/world_play_behavior.cpp
     src/world_parent_conflict.cpp
     src/world_document.cpp
     src/world_properties.cpp

@@ -346,6 +346,20 @@ void ScriptWorkspace::SetProject(const QString& root, const QString& source, con
     Rendering_ = false;
     OpenSelected();
 }
+bool ScriptWorkspace::OpenAsset(const QString& asset)
+{
+    for (foundation::int32 index = 0; index < Assets_->count(); ++index)
+    {
+        const QJsonObject program = Assets_->itemData(index).toJsonObject();
+        if (program.value(QStringLiteral("asset")).toString() == asset)
+        {
+            Assets_->setCurrentIndex(index);
+            return Selected_ == index;
+        }
+    }
+    return false;
+}
+
 void ScriptWorkspace::OpenSelected()
 {
     if (Dirty_ && ConfirmDiscard() == false)

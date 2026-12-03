@@ -1984,6 +1984,10 @@ private:
         if (mMenuOrNull != chevronOrNull->menu())
         {
             mMenuOrNull = chevronOrNull->menu();
+            // Every switch shows whether it is on, labels line up whether or not an item has an icon, and a
+            // hovered item says what it does: the toolbar's buttons give the same text as a tooltip.
+            mMenuOrNull->setProperty(MENU_STATE_COLUMN_PROPERTY, true);
+            mMenuOrNull->setToolTipsVisible(true);
             mMenuOrNull->installEventFilter(this);
             QObject::connect(mMenuOrNull, &QMenu::aboutToShow, this, [this]() {
                 QTimer::singleShot(0, this, [this]() { place(); });
@@ -2715,7 +2719,7 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
                                                   *graphControls.ClearGlassOrNull,
                                                   QStringLiteral("viewportClearGlass"));
     clearGlassButton.setProperty("visualRole", QStringLiteral("toggle"));
-    clearGlassButton.setAccessibleName(QStringLiteral("Clear Glass Trial"));
+    clearGlassButton.setAccessibleName(QStringLiteral("Glass refraction trial"));
     // Tab follows the toolbar left to right: the graph controls take their places in it, though they
     // are created after the rest.
     QWidget* previousInTabOrder = this;

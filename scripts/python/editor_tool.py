@@ -1381,6 +1381,29 @@ class Operation:
             self._stage = "configuring"
             self._writer.phase(self._stage)
             prepare = [str(editor), "--prepare-world", str(root), world, "raster", snapshot]
+            player_arguments = [snapshot, spawn]
+            from ludus_tools.behavior_workspace import arguments, cooked_package, has_world_bindings, load
+            if (self._project_path.parent / "ludus.scripts.json").is_file() and has_world_bindings(root, world):
+                project = self._project_path.parent
+                try:
+                    if descriptor.version == 2 and descriptor.provider == "cmake":
+                        from ludus_tools.operations import resolve_project
+                        from ludus_tools.sdkstore import SdkStore, default_store_root
+
+                        resolved = resolve_project(self._project_path, store=SdkStore(default_store_root()),
+                                                   enforce_host_toolchain=False)
+                        sdk = resolved.resolution.prefix
+                    else:
+                        sdk = self._context.tooling_root / "out" / "install" / descriptor.preset
+                    cook_root = Path(directory)
+                    cook_name = load(project)["name"]
+                    argv = arguments(project, cook_root, sdk)
+                    self._run_stage("configuring", [sys.executable, str(sdk / "share/Ludus/behavior/behavior_cook.py"), *argv],
+                                    root, env, "BuildFailed", timeout=60)
+                    prepare.append(str(cooked_package(cook_root / cook_name)))
+                    player_arguments.append("--project-behavior")
+                except (ValueError, OSError) as error:
+                    raise _StageFailed("configuring", "InvalidProject", None, str(error)) from error
             self._writer.command(self._stage, prepare, str(root))
             self._check_cancel()
             report = self._supervisor.run_command(self._stage, OwnedProcess(prepare, str(root), env))
@@ -1389,7 +1412,7 @@ class Operation:
             if report.exit_code != 0 or report.signal is not None:
                 raise _StageFailed(self._stage, "RuntimeFailed", report, message=(
                     f"Could not prepare {world}. See the preparation error in Output, repair the World and try Play again."))
-            return self._run_runtime(player, Path(directory), [snapshot, spawn], env, is_builtin=True)
+            return self._run_runtime(player, Path(directory), player_arguments, env, is_builtin=True)
 
     def _launch_runtime(self, plan: Plan, artifact: Path) -> OperationResult:
         try:

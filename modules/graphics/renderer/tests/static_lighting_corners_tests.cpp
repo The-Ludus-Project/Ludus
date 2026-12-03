@@ -66,7 +66,7 @@ struct AtlasPosition final
     float64 Y;
 };
 
-AtlasPosition GetAtlasUv(const format::BakeChartLayout& layout, uint32 triangle, Barycentric sample)
+AtlasPosition GetAtlasUv(const format::BakeChartLayout& layout, uint32 triangle, const Barycentric& sample)
 {
     float32 firstU = 0;
     float32 firstV = 0;
@@ -84,17 +84,24 @@ AtlasPosition GetAtlasUv(const format::BakeChartLayout& layout, uint32 triangle,
     };
 }
 
-AtlasPosition GetBilinearCoordinate(const rr::StaticLightingChart& chart, AtlasPosition atlasUv)
+AtlasPosition GetBilinearCoordinate(const rr::StaticLightingChart& chart, const AtlasPosition& atlasUv)
 {
     return {atlasUv.X * chart.Width - .5, atlasUv.Y * chart.Height - .5};
 }
 
 // Independently emulate bilinear hardware sampling at any stored level.
-float64 SampleLevelIrradiance(const rr::StaticLightingChart& chart, AtlasPosition atlasUv)
+// AtlasPosition and Barycentric are passed by reference: MSVC 14.44 /O2 gave
+// SampleChartLod a stale by-value AtlasPosition in the chart mip trial.
+float64 SampleLevelIrradiance(const rr::StaticLightingChart& chart, const AtlasPosition& atlasUv)
 {
     const AtlasPosition coordinate = GetBilinearCoordinate(chart, atlasUv);
     const float64 x = coordinate.X;
     const float64 y = coordinate.Y;
+    // Check both taps on each axis before converting the coordinates to array indices.
+    REQUIRE(x >= 0);
+    REQUIRE(y >= 0);
+    REQUIRE(x < float64(chart.Width) - 1);
+    REQUIRE(y < float64(chart.Height) - 1);
     const usize left = static_cast<usize>(std::floor(x));
     const usize lower = static_cast<usize>(std::floor(y));
     const float64 horizontal = x - static_cast<float64>(left);
@@ -106,7 +113,7 @@ float64 SampleLevelIrradiance(const rr::StaticLightingChart& chart, AtlasPositio
     return std::lerp(bottom, top, vertical);
 }
 
-float64 SampleIrradiance(const rr::StaticLightingChart& chart, uint32 triangle, Barycentric sample)
+float64 SampleIrradiance(const rr::StaticLightingChart& chart, uint32 triangle, const Barycentric& sample)
 {
     const uint32 columns = chart.Width / format::BAKE_CHART_TILE_PIXELS;
     const uint32 rows = chart.Height / format::BAKE_CHART_TILE_PIXELS;
@@ -746,7 +753,7 @@ void CheckMipSourceReplication(const rr::StaticLightingChart& chart)
 
 float64 SampleChartLod(const rr::StaticLightingChart& source,
                        const rr::StaticLightingChart& mip,
-                       AtlasPosition atlasUv,
+                       const AtlasPosition& atlasUv,
                        float64 lod)
 {
     return std::lerp(SampleLevelIrradiance(source, atlasUv), SampleLevelIrradiance(mip, atlasUv), lod);
@@ -885,8 +892,11 @@ TEST_CASE("Chart-aware mip trial isolates packed 4x4 tiles but does not improve 
                                                  : GetAtlasUv(layout, SECOND_TRIANGLE, {x + y - 1, 1 - x});
                     const float64 reference =
                         hasDiscontinuity == true ? IntegrateStep(x, y, width) : EvaluateRamp(x, y);
-                    const float64 baselineError = SampleLevelIrradiance(source, uv) - reference;
-                    const float64 candidateError = SampleChartLod(source, mip, uv, lod) - reference;
+                    // Compare both filters using the same base-level sample at this position.
+                    const float64 baseIrradiance = SampleLevelIrradiance(source, uv);
+                    const float64 mipIrradiance = SampleLevelIrradiance(mip, uv);
+                    const float64 baselineError = baseIrradiance - reference;
+                    const float64 candidateError = std::lerp(baseIrradiance, mipIrradiance, lod) - reference;
                     baselineSquaredError += baselineError * baselineError;
                     candidateSquaredError += candidateError * candidateError;
                     ++sampleCount;

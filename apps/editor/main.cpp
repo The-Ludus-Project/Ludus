@@ -13,6 +13,7 @@
 #include "internal/playable_world.h"
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QFileInfo>
 #include <QTextStream>
 #if defined(LUDUS_EDITOR_CRASH_CAPTURE)
@@ -23,6 +24,7 @@
 #include "internal/theme_fonts.h"
 #include "internal/window_size.h"
 
+#include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/logging/category.hpp>
@@ -87,11 +89,27 @@ int main(int argc, char** argv)
         constexpr qsizetype WORLD_ARGUMENT = 3;
         constexpr qsizetype RENDERER_ARGUMENT = 4;
         constexpr qsizetype DESTINATION_ARGUMENT = 5;
-        if (arguments.size() != COMMAND_ARGUMENTS)
+        if (arguments.size() != COMMAND_ARGUMENTS && arguments.size() != COMMAND_ARGUMENTS + 1)
         {
             QTextStream(stderr) << QStringLiteral(
-                "Usage: --prepare-world PROJECT_ROOT RELATIVE_WORLD raster OUTPUT.luplay\n");
+                "Usage: --prepare-world PROJECT_ROOT RELATIVE_WORLD raster OUTPUT.luplay [COOKED_BEHAVIOR.lupack]\n");
             return 2;
+        }
+        QByteArray behaviorPackage;
+        if (arguments.size() == COMMAND_ARGUMENTS + 1)
+        {
+            QFile file(arguments[COMMAND_ARGUMENTS]);
+            constexpr qint64 MAX_PACKAGE_BYTES =
+                static_cast<qint64>(ludus::content::scene_format::MAX_PLAYABLE_MANIFEST_BYTES / 2);
+            if (file.open(QIODevice::ReadOnly) == false ||
+                (behaviorPackage = file.read(MAX_PACKAGE_BYTES + 1)).isEmpty() == true ||
+                behaviorPackage.size() > MAX_PACKAGE_BYTES || file.error() != QFileDevice::NoError ||
+                file.atEnd() == false)
+            {
+                QTextStream(stderr) << QStringLiteral(
+                    "Cook the project scripts again and pass the resulting Behavior package.\n");
+                return 1;
+            }
         }
         QString error;
         QStringList warnings;
@@ -100,7 +118,8 @@ int main(int argc, char** argv)
                                                      arguments[RENDERER_ARGUMENT],
                                                      arguments[DESTINATION_ARGUMENT],
                                                      error,
-                                                     &warnings) == false)
+                                                     &warnings,
+                                                     behaviorPackage) == false)
         {
             QTextStream(stderr) << arguments[WORLD_ARGUMENT] << QStringLiteral(": ") << error << Qt::endl;
             return 1;

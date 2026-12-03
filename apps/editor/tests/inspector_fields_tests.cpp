@@ -168,6 +168,50 @@ TEST_CASE("An identifier row holds the whole identifier and elides its middle on
     CHECK(row.GetIdentifier() == LONG_IDENTIFIER);
 }
 
+TEST_CASE("A breadcrumb label gives up its folders first and keeps the name and the unsaved mark",
+          "[editor][inspector][breadcrumb]")
+{
+    const QString separator = QStringLiteral(" › ");
+    const QString mark = QStringLiteral("● ");
+    const QString name = QStringLiteral("level-02");
+    ElidedLabel label(mark + QStringLiteral("authoring") + separator + QStringLiteral("campaign") + separator + name,
+                      nullptr);
+    label.SetBreadcrumb(separator, mark);
+    label.SetIsFlexibleWidth(true);
+    label.show();
+    const auto widthOf = [&label](const QString& text) { return label.fontMetrics().horizontalAdvance(text); };
+    const int32 wholeWidth = widthOf(label.text());
+    // Wide enough: the whole breadcrumb shows and is not elided.
+    label.resize(wholeWidth + WIDE_ROW_MARGIN, label.sizeHint().height());
+    QApplication::processEvents();
+    CHECK(label.IsElided() == false);
+    CHECK(label.GetShownText() == label.text());
+    // A little short: the outermost folder goes, not letters from the name.
+    label.resize(wholeWidth - widthOf(QStringLiteral("authoring")) / 2, label.sizeHint().height());
+    QApplication::processEvents();
+    CHECK(label.IsElided() == true);
+    CHECK(label.GetShownText() ==
+          mark + QStringLiteral("…") + separator + QStringLiteral("campaign") + separator + name);
+    // Shorter again: only the name stays, after the folders' marker.
+    label.resize(widthOf(mark + QStringLiteral("…") + separator + name) + 1, label.sizeHint().height());
+    QApplication::processEvents();
+    CHECK(label.GetShownText() == mark + QStringLiteral("…") + separator + name);
+    // At its minimum the name still reads whole beside the mark and the folders' marker, and a layout cannot
+    // squeeze the label below that.
+    CHECK(label.minimumSizeHint().width() >= widthOf(mark + QStringLiteral("…") + separator + name));
+    CHECK(label.sizeHint().width() == label.minimumSizeHint().width());
+    // Narrower than any layout allows: the folders' marker goes, then the name's middle gives way; its end and the
+    // unsaved mark stay.
+    label.resize(widthOf(mark + QStringLiteral("lev…02")), label.sizeHint().height());
+    QApplication::processEvents();
+    CHECK(label.GetShownText().startsWith(mark) == true);
+    CHECK(label.GetShownText().endsWith(QStringLiteral("02")) == true);
+    CHECK(label.GetShownText().contains(QStringLiteral("…")) == true);
+    // The text itself is never changed, so a tooltip and accessible name read the whole path.
+    CHECK(label.text() ==
+          mark + QStringLiteral("authoring") + separator + QStringLiteral("campaign") + separator + name);
+}
+
 TEST_CASE("Dragging an axis letter scrubs its field and reports the edit", "[editor][inspector]")
 {
     QWidget host;

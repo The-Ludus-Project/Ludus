@@ -214,6 +214,11 @@ public:
     /// Whether the label asks for only its minimum width, so a long text takes whatever width the layout has left
     /// instead of widening its row. Off by default: a label then asks for its whole text.
     void SetIsFlexibleWidth(bool isFlexible);
+    /// Reads the text as a breadcrumb of segments joined by separator, such as "authoring › opening". When it is too
+    /// narrow the leading segments give way first ("… › opening"), then the middle of the last one ("ope…ing"), so
+    /// the name at the end stays visible. A pinnedPrefix the text starts with (an unsaved-changes mark) is never
+    /// shortened. An empty separator returns to shortening the middle of the whole text.
+    void SetBreadcrumb(const QString& separator, const QString& pinnedPrefix);
     [[nodiscard]] QSize sizeHint() const override;
     [[nodiscard]] QSize minimumSizeHint() const override;
 
@@ -222,6 +227,8 @@ protected:
 
 private:
     bool mIsFlexibleWidth = false;
+    QString mBreadcrumbSeparator;
+    QString mPinnedPrefix;
 };
 
 /// A field's axis or channel letter that changes the number in its field by dragging horizontally, as in the

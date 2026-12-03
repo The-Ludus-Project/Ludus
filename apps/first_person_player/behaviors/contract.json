@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "namespace": "ludus::first_person::interact_behavior",
+  "config": [],
+  "state": [
+    {"id": 1, "name": "HasInteracted", "type": "bool", "default": false}
+  ],
+  "event": [
+    {"id": 1, "name": "Light", "type": "EntityRef"}
+  ],
+  "operations": [
+    {
+      "id": 1,
+      "name": "ToggleLight",
+      "phase": 1,
+      "capability": 1,
+      "arguments": [
+        {"id": 1, "name": "Light", "type": "EntityRef"}
+      ]
+    }
+  ]
+}

@@ -163,6 +163,10 @@ constexpr foundation::int32 ENTITY_SECTION_PADDING = design::SPACING_EXTRA_SMALL
 /// The extension every World file carries; the breadcrumb leaves it out.
 constexpr QLatin1StringView WORLD_FILE_SUFFIX(".world.json");
 constexpr QLatin1StringView LEVEL_FILE_SUFFIX(".lulevel");
+/// Between the folders and the name in the breadcrumb.
+constexpr QStringView WORLD_BREADCRUMB_SEPARATOR = u" › ";
+/// Starts the breadcrumb while the World has unsaved changes; it stays visible however narrow the row is.
+constexpr QStringView WORLD_UNSAVED_MARK = u"● ";
 /// A project-relative World path as a breadcrumb: "authoring/starter.world.json" reads "authoring › starter".
 QString MakeWorldBreadcrumb(const QString& relativePath)
 {
@@ -171,7 +175,7 @@ QString MakeWorldBreadcrumb(const QString& relativePath)
     {
         crumb.chop(WORLD_FILE_SUFFIX.size());
     }
-    return crumb.replace(QLatin1Char('/'), QStringLiteral(" › "));
+    return crumb.replace(QLatin1Char('/'), WORLD_BREADCRUMB_SEPARATOR.toString());
 }
 bool Read(const QString& path, QByteArray& output, foundation::int64 limit)
 {
@@ -828,10 +832,14 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     // One row: the open document's path, then its commands. Rarely available commands
     // (Restore Recovery, Cancel scene operation, Play) appear only while they apply.
     QHBoxLayout* files = new QHBoxLayout;
-    PathLabel_ = new QLabel(this);
+    // A narrow row shortens the breadcrumb's folders first and keeps the name at its end, and the label keeps a
+    // readable minimum before the commands beside it shrink.
+    ElidedLabel* breadcrumb = new ElidedLabel(QString(), this);
+    breadcrumb->SetIsFlexibleWidth(true);
+    breadcrumb->SetBreadcrumb(WORLD_BREADCRUMB_SEPARATOR.toString(), WORLD_UNSAVED_MARK.toString());
+    PathLabel_ = breadcrumb;
     PathLabel_->setObjectName(QStringLiteral("worldPath"));
     PathLabel_->setTextFormat(Qt::PlainText);
-    PathLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     PathLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     files->addWidget(PathLabel_, 1);
     const auto compact = [](QPushButton* button) {
@@ -4805,6 +4813,31 @@ void WorldWorkspace::RenderInspector()
         {
             group->setMinimumHeight(rows->totalHeightForWidth(WORLD_PROPERTY_LAYOUT_WIDTH));
         }
+        if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("interactBehavior"))
+        {
+            QPushButton* openScript = new QPushButton(QStringLiteral("Open Behavior Script"), group);
+            openScript->setObjectName(QStringLiteral("worldOpenBehaviorScript"));
+            rows->addRow(openScript);
+            connect(openScript, &QPushButton::clicked, this, [this, componentId = cid, entityId = Selected_]() {
+                if (Apply() == true)
+                {
+                    const QJsonObject selectedEntity = Document_.Entity(entityId);
+                    const QString asset = selectedEntity.value(QStringLiteral("components"))
+                                              .toObject()
+                                              .value(componentId)
+                                              .toObject()
+                                              .value(QStringLiteral("asset"))
+                                              .toString();
+                    Q_EMIT BehaviorScriptRequested(asset);
+                }
+            });
+            QPushButton* showResult = new QPushButton(QStringLiteral("Show Last Play Result"), group);
+            showResult->setObjectName(QStringLiteral("worldShowBehaviorResult"));
+            rows->addRow(showResult);
+            connect(showResult, &QPushButton::clicked, this, [this, entityId = Selected_]() {
+                Q_EMIT BehaviorResultRequested(entityId);
+            });
+        }
         ConfigureConditionalFields(*rows, component, Fields_, [group, rows]() {
             group->setMinimumHeight(rows->totalHeightForWidth(WORLD_PROPERTY_LAYOUT_WIDTH));
         });
@@ -5149,7 +5182,7 @@ void WorldWorkspace::Changed(const QString& message)
     Recovery_->setEnabled(hasRecovery == true && isWorkerActive == false);
     // A breadcrumb of the World's folders and name; the file path and extension stay in the tooltip.
     PathLabel_->setText(Path_.isEmpty() ? QStringLiteral("No world open")
-                                        : (Dirty() ? QStringLiteral("● ") : QString()) +
+                                        : (Dirty() ? WORLD_UNSAVED_MARK.toString() : QString()) +
                                               MakeWorldBreadcrumb(QDir(Root_).relativeFilePath(Path_)));
     PathLabel_->setAccessibleName(
         Path_.isEmpty()

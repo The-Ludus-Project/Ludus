@@ -81,6 +81,8 @@
 #include <QStandardItemModel>
 #include <QStatusBar>
 #include <QTableWidget>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -284,6 +286,31 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
             return;
         }
         launchAfterPreview(LaunchAction::Run, {}, false, address);
+    });
+    connect(World_, &WorldWorkspace::BehaviorScriptRequested, this, [this](const QString& asset) {
+        if (Scripts_->OpenAsset(asset) == true)
+        {
+            static_cast<void>(mDocuments->OpenDocument(Scripts_));
+        }
+        else
+        {
+            StatusLabel_->setText(QStringLiteral("Choose an entrypoint asset ID from the project Scripts package."));
+        }
+    });
+    connect(World_, &WorldWorkspace::BehaviorResultRequested, this, [this](const QString& entity) {
+        QTextDocument* document = Output_->document();
+        const QString marker = entity + QStringLiteral(" / Interact Behavior asset ");
+        QTextCursor result = document->find(marker, document->characterCount() - 1, QTextDocument::FindBackward);
+        if (result.isNull() == true)
+        {
+            StatusLabel_->setText(
+                QStringLiteral("Start Play and press E within reach of this entity to see its result."));
+            return;
+        }
+        showToolWindow(OutputDock_);
+        result.select(QTextCursor::LineUnderCursor);
+        Output_->setTextCursor(result);
+        Output_->centerCursor();
     });
     connect(Scripts_, &ScriptWorkspace::DocumentChanged, this, &MainWindow::RenderDocumentActions);
     connect(Scripts_, &ScriptWorkspace::CookDiagnosticsChanged, this, [this]() {

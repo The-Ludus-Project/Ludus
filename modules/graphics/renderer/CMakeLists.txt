@@ -1053,24 +1053,21 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_render_graph_dxil_tests tests/render_graph_dxil_tests.cpp tests/render_graph_render_tests.cpp
         tests/render_graph_pool_render_tests.cpp tests/directional_near_render_tests.cpp tests/render_graph_default_render_tests.cpp
-        tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp
-        tests/render_graph_hair_card_render_tests.cpp tests/render_graph_skin_render_tests.cpp
-        "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>")
+        tests/render_graph_hair_card_render_tests.cpp tests/render_graph_skin_render_tests.cpp)
+    # The D3D12 backend finds WARP relative to the executable. Keep the system suites out of both the packaged
+    # suite's directory and the default directory, where an incremental build may still have a staged WARP.
+    set_target_properties(ludus_render_graph_dxil_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dxil/system-warp")
     target_link_libraries(ludus_render_graph_dxil_tests PRIVATE Ludus::FoundationThreading Ludus::FoundationTime Ludus::GraphicsRenderer Ludus::FoundationContainers
         Ludus::FoundationMath Catch2::Catch2WithMain)
     target_compile_definitions(ludus_render_graph_dxil_tests PRIVATE LUDUS_TEST_DXIL=1)
     ludus_apply_project_defaults(ludus_render_graph_dxil_tests)
     ludus_enable_test_exceptions(ludus_render_graph_dxil_tests)
     ludus_configure_win32_target(ludus_render_graph_dxil_tests)
-    # WARP 1.0.23 draws the Atmosphere resolve that the hosted runners' system WARP hangs on (issue 2674).
-    ludus_attach_d3d12_warp(ludus_render_graph_dxil_tests)
     ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_composite)
     ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_skin_blur renderer_skin_composite)
-    ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_atmosphere_display)
     ludus_compile_renderer_slang_baselines(ludus_render_graph_dxil_tests renderer_skin_blur renderer_skin_composite
-        renderer_atmosphere_transmittance renderer_atmosphere_multiple renderer_atmosphere_sky
-        renderer_atmosphere_display renderer_atmosphere_cloud_shadow renderer_atmosphere_deferred renderer_skin_deferred
-        renderer_atmosphere_skin_deferred)
+        renderer_skin_deferred renderer_atmosphere_skin_deferred)
     set(RG2_TEST_PROFILES "[\"dxil\"]")
     ludus_add_render_graph_pixel_fixtures(ludus_render_graph_dxil_tests)
     ludus_add_default_render_graph_fixtures(ludus_render_graph_dxil_tests)
@@ -1121,6 +1118,41 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
         "[deferred-shadow-parity]" --durations yes)
     set_tests_properties(ludus_render_graph_dxil_deferred_shadow_parity PROPERTIES
         LABELS "unit;render-graph;dxil;gpu" TIMEOUT ${render_graph_dxil_deferred_shadow_timeout_seconds})
+    # The Atmosphere and cloud suites run in their own executable on the packaged WARP 1.0.23 (EngineD3D12Agility.cmake).
+    # The hosted runners' system WARP hung or drew Atmosphere-lit opaque pixels black once the Atmosphere resolve
+    # shader grew past about 134 KB of DXIL (issue 2674); WARP 1.0.23 removed the older WARP's control flow nesting
+    # limit of 64. The other DXIL suites stay on the system WARP: on 1.0.23, the near directional doorway and the
+    # reverse-Z far-receiver cases land outside their depth tolerances.
+    add_executable(ludus_render_graph_dxil_atmosphere_tests tests/render_graph_atmosphere_render_tests.cpp
+        tests/render_graph_cloud_validation_tests.cpp tests/render_graph_dxil_warp_tests.cpp
+        "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>")
+    set_target_properties(ludus_render_graph_dxil_atmosphere_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dxil/packaged-warp")
+    target_link_libraries(ludus_render_graph_dxil_atmosphere_tests PRIVATE Ludus::FoundationThreading Ludus::FoundationTime
+        Ludus::GraphicsRenderer Ludus::FoundationContainers Ludus::FoundationMath Catch2::Catch2WithMain)
+    target_compile_definitions(ludus_render_graph_dxil_atmosphere_tests PRIVATE LUDUS_TEST_DXIL=1)
+    ludus_apply_project_defaults(ludus_render_graph_dxil_atmosphere_tests)
+    ludus_enable_test_exceptions(ludus_render_graph_dxil_atmosphere_tests)
+    ludus_configure_win32_target(ludus_render_graph_dxil_atmosphere_tests)
+    ludus_attach_d3d12_warp(ludus_render_graph_dxil_atmosphere_tests)
+    ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_atmosphere_tests SHADERS renderer_composite
+        renderer_atmosphere_display)
+    ludus_compile_renderer_slang_baselines(ludus_render_graph_dxil_atmosphere_tests renderer_atmosphere_transmittance
+        renderer_atmosphere_multiple renderer_atmosphere_sky renderer_atmosphere_display renderer_atmosphere_cloud_shadow
+        renderer_atmosphere_deferred)
+    ludus_add_render_graph_pixel_fixtures(ludus_render_graph_dxil_atmosphere_tests)
+    ludus_add_default_render_graph_fixtures(ludus_render_graph_dxil_atmosphere_tests)
+    # On WARP 1.0.23 the Atmosphere shards of the combined suite took 43 to 64 s each unsanitized, and up to about
+    # 190 s under MSVC ASan. windows_qualification.py discovers the shards as it does the suite's above.
+    set(render_graph_dxil_atmosphere_shard_count 2)
+    math(EXPR render_graph_dxil_atmosphere_last_shard "${render_graph_dxil_atmosphere_shard_count} - 1")
+    foreach(shard_index RANGE 0 ${render_graph_dxil_atmosphere_last_shard})
+        add_test(NAME ludus_render_graph_dxil_atmosphere_tests_${shard_index}
+            COMMAND ludus_render_graph_dxil_atmosphere_tests --shard-count ${render_graph_dxil_atmosphere_shard_count}
+            --shard-index ${shard_index} --durations yes)
+        set_tests_properties(ludus_render_graph_dxil_atmosphere_tests_${shard_index} PROPERTIES
+            LABELS "unit;render-graph;dxil;gpu" TIMEOUT ${render_graph_dxil_timeout_seconds})
+    endforeach()
     if(TARGET ludus-shader-worker)
         add_test(NAME ludus_shader_reload_gpu COMMAND "${Python3_EXECUTABLE}"
             "${PROJECT_SOURCE_DIR}/tools/shader-worker/test_worker.py"
