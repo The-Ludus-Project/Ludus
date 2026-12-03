@@ -106,6 +106,7 @@ namespace internal
 class RenderGraphDeferredPass;
 class ForwardSceneGeneration;
 struct DeferredMaterialBindings;
+struct ClearGlassExtent;
 class ClearGlassTarget;
 struct DeferredShadowAtlas;
 struct MeshLightShadowCaster;
@@ -1000,8 +1001,7 @@ private:
     [[nodiscard]] rhi::RasterStatus
     drawView(PreparedView handle, const rhi::RasterPassDescription& description, DrawMode mode) noexcept;
     [[nodiscard]] rhi::RasterStatus prepareClearGlass(internal::ClearGlassTarget& inoutTarget,
-                                                      foundation::uint32 width,
-                                                      foundation::uint32 height,
+                                                      internal::ClearGlassExtent extent,
                                                       const rhi::RasterPipelineDescription& lighting) noexcept;
     [[nodiscard]] rhi::RasterStatus
     drawClearGlass(PreparedView handle, rhi::RasterPipelineHandle pipeline, rhi::BindingSetHandle bindings) noexcept;

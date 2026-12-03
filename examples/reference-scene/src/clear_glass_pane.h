@@ -146,9 +146,15 @@ struct PaneScene final
     }
 };
 
-[[nodiscard]] inline bool
-MakePaneCamera(float32 cosine, float32 thicknessMetres, renderer::ViewDescription& outCamera) noexcept
+struct PaneView final
 {
+    float32 IncidentCosine = 1;
+    float32 ThicknessMetres = 0;
+};
+
+[[nodiscard]] inline bool MakePaneCamera(PaneView view, renderer::ViewDescription& outCamera) noexcept
+{
+    const float32 cosine = view.IncidentCosine;
     const float32 sine = math::Sqrt(1 - cosine * cosine);
     // Keep every near-plane ray in air even at grazing incidence. A nearer ortho plane would
     // start some rays inside a slab and make the paired comparison a different transport case.
@@ -160,7 +166,7 @@ MakePaneCamera(float32 cosine, float32 thicknessMetres, renderer::ViewDescriptio
     camera.CameraForward = {-sine, 0, -cosine};
     camera.OrthographicCamera = true;
     camera.Depth = renderer::DepthConvention::ReverseZ;
-    camera.RasterClearGlassThicknessMetres = thicknessMetres;
+    camera.RasterClearGlassThicknessMetres = view.ThicknessMetres;
     math::Matrix4 worldToView;
     math::Matrix4 viewToClip;
     if (math::TryLookAt(camera.CameraPosition, backplateOriginWorld, {0, 1, 0}, worldToView) !=

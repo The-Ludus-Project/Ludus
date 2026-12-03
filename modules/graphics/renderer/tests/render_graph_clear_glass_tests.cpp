@@ -30,6 +30,7 @@ using ludus::examples::clear_glass::MATERIAL_COUNT;
 using ludus::examples::clear_glass::OBJECT_COUNT;
 using ludus::examples::clear_glass::OBLIQUE_COSINE;
 using ludus::examples::clear_glass::PaneScene;
+using ludus::examples::clear_glass::PaneView;
 using ludus::examples::clear_glass::THICK_SLAB_METRES;
 using ludus::examples::clear_glass::THIN_SLAB_METRES;
 using ludus::examples::clear_glass::VIEW_HALF_WIDTH_WORLD;
@@ -45,10 +46,10 @@ constexpr float32 BYTE_MAXIMUM = 255;
 constexpr usize WARM_FRAMES = 3;
 constexpr usize TIMED_FRAMES = 7;
 
-renderer::ViewDescription MakePaneCamera(float32 cosine, float32 thicknessMetres)
+renderer::ViewDescription MakePaneCamera(PaneView view)
 {
     renderer::ViewDescription camera;
-    REQUIRE(ludus::examples::clear_glass::MakePaneCamera(cosine, thicknessMetres, camera) == true);
+    REQUIRE(ludus::examples::clear_glass::MakePaneCamera(view, camera) == true);
     return camera;
 }
 
@@ -99,7 +100,7 @@ void PreparePaneReference(rhi::DeviceHandle device,
     REQUIRE(inoutReference.InitializeLighting(shaders::renderer_output::Vertex(),
                                               shaders::renderer_output::Fragment(),
                                               shaders::renderer_shadow::Fragment()) == Status::Ready);
-    constexpr usize REFERENCE_BYTES = 16 * 1024 * 1024;
+    constexpr usize REFERENCE_BYTES = usize{16} * 1024 * 1024;
     constexpr uint32 TILE_PIXELS = 256;
     renderer::ReferenceRenderingOptions options
     {
@@ -213,14 +214,15 @@ uint32 FindFeatureColumn(const ReadGreen& readGreen)
 // Independent scalar Snell construction at the two interfaces, in the pane's xz plane. The direct
 // ray first crosses the exit face, then intersects the parallel backplate. Return the camera-plane
 // shift of its feature in pixels, not the ray's world-space shift on the backplate.
-float32 ComputeExpectedFeaturePixel(float32 incidentCosine, float32 thicknessMetres)
+float32 ComputeExpectedFeaturePixel(PaneView view)
 {
+    const float32 incidentCosine = view.IncidentCosine;
     const float32 incidentSine = math::Sqrt(1 - incidentCosine * incidentCosine);
     const float32 insideSine = incidentSine / GLASS_INDEX;
     const float32 insideCosine = math::Sqrt(1 - insideSine * insideSine);
     const float32 exitSine = insideSine * GLASS_INDEX;
     const float32 exitCosine = math::Sqrt(1 - exitSine * exitSine);
-    const float32 shiftWorld = thicknessMetres * (exitSine / exitCosine - insideSine / insideCosine);
+    const float32 shiftWorld = view.ThicknessMetres * (exitSine / exitCosine - insideSine / insideCosine);
     return static_cast<float32>(MID_COLUMN) -
            shiftWorld * incidentCosine * static_cast<float32>(WIDTH) / (2 * VIEW_HALF_WIDTH_WORLD);
 }
@@ -301,7 +303,7 @@ TEST_CASE("clear glass raster moves a backplate feature through a closed pane",
     uint64 revision = 0;
 
     const PaneScene timingScene(THICK_SLAB_METRES);
-    renderer::ViewDescription timingCamera = MakePaneCamera(OBLIQUE_COSINE, 0);
+    renderer::ViewDescription timingCamera = MakePaneCamera({ .IncidentCosine = OBLIQUE_COSINE });
     ++revision;
     REQUIRE(UpdatePane(fixture, timingScene, timingCamera, OBJECT_COUNT, revision, 1) == Status::Ready);
     ReadAtmosphereFrame(fixture);
@@ -340,14 +342,15 @@ TEST_CASE("clear glass raster moves a backplate feature through a closed pane",
         const uint64 contentRevision = revision + 1;
         for (float32 cosine : {1.0F, OBLIQUE_COSINE, GRAZING_COSINE})
         {
-            const renderer::ViewDescription camera = MakePaneCamera(cosine, thickness);
+            const PaneView view{ .IncidentCosine = cosine, .ThicknessMetres = thickness };
+            const renderer::ViewDescription camera = MakePaneCamera(view);
             INFO("Thickness metres " << thickness << ", incidence cosine " << cosine);
             ++revision;
             REQUIRE(UpdatePane(fixture, scene, camera, MATERIAL_COUNT, revision, contentRevision) == Status::Ready);
             ReadAtmosphereFrame(fixture);
             const uint32 rasterFeature =
                 FindFeatureColumn([&](uint32 column) { return GetRasterChannel(fixture, column, GREEN); });
-            const float32 expectedPixel = ComputeExpectedFeaturePixel(cosine, thickness);
+            const float32 expectedPixel = ComputeExpectedFeaturePixel(view);
             const float32 rasterFeatureErrorPixels =
                 math::Abs(static_cast<float32>(rasterFeature) + 0.5F - expectedPixel);
             maxRasterFeatureErrorPixels = math::Max(maxRasterFeatureErrorPixels, rasterFeatureErrorPixels);
@@ -393,7 +396,7 @@ TEST_CASE("clear glass raster moves a backplate feature through a closed pane",
          << maxTransmissionError);
 
     // The shared input is immutable: another pane behind the first cannot add a second displacement or Fresnel split.
-    const renderer::ViewDescription normal = MakePaneCamera(1, THICK_SLAB_METRES);
+    const renderer::ViewDescription normal = MakePaneCamera({ .ThicknessMetres = THICK_SLAB_METRES });
     ++revision;
     REQUIRE(UpdatePane(fixture, timingScene, normal, MATERIAL_COUNT, revision, revision) == Status::Ready);
     ReadAtmosphereFrame(fixture);
@@ -424,7 +427,8 @@ TEST_CASE("clear glass raster moves a backplate feature through a closed pane",
 
     // The analytic offset at this angle moves the final column beyond the viewport. The unshifted
     // bright plateau remains visible rather than wrapping to the dark part of the backplate.
-    const renderer::ViewDescription oblique = MakePaneCamera(OBLIQUE_COSINE, THICK_SLAB_METRES);
+    const renderer::ViewDescription oblique =
+        MakePaneCamera({ .IncidentCosine = OBLIQUE_COSINE, .ThicknessMetres = THICK_SLAB_METRES });
     ++revision;
     REQUIRE(UpdatePane(fixture, timingScene, oblique, MATERIAL_COUNT, revision, revision) == Status::Ready);
     ReadAtmosphereFrame(fixture);

@@ -890,8 +890,7 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
         status = CreateClearGlassParameters(inoutTargets.mProgramOrNull->mDevice,
                                             camera,
                                             clipToWorld,
-                                            inoutTargets.mWidth,
-                                            inoutTargets.mHeight,
+                                            { .Width = inoutTargets.mWidth, .Height = inoutTargets.mHeight },
                                             mExposure,
                                             mToneCurve,
                                             mMaterial.GlassReflectionRadiance,
@@ -946,8 +945,10 @@ Status RenderGraphDeferredPass::Poll() noexcept
         lighting.Depth = true;
         lighting.DepthCompare = rhi::RasterDepthCompare::Always;
         const Status prepared = mRendererOrNull->prepareClearGlass(mTargetsOrNull->mClearGlass,
-                                                                   mTargetsOrNull->mWidth,
-                                                                   mTargetsOrNull->mHeight,
+                                                                   {
+                                                                       .Width = mTargetsOrNull->mWidth,
+                                                                       .Height = mTargetsOrNull->mHeight,
+                                                                   },
                                                                    lighting);
         if (prepared != Status::Ready)
         {

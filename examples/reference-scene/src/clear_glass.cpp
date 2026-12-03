@@ -36,9 +36,9 @@ LUDUS_DEFINE_LOG_CATEGORY(LOG_CLEAR_GLASS, "clear-glass-scene");
 
 constexpr uint32 WIDTH = 640;
 constexpr uint32 HEIGHT = 360;
-constexpr usize ROW_BYTES = WIDTH * format::TEXEL_BYTES;
+constexpr usize ROW_BYTES = usize{WIDTH} * format::TEXEL_BYTES;
 constexpr usize IMAGE_BYTES = ROW_BYTES * HEIGHT;
-constexpr usize MAXIMUM_PACKAGE_BYTES = 64 * 1024 * 1024;
+constexpr usize MAXIMUM_PACKAGE_BYTES = usize{64} * 1024 * 1024;
 constexpr int64 WAIT_SECONDS = 60;
 constexpr usize WARM_FRAMES = 3;
 constexpr usize MEASURED_FRAMES = 11;
@@ -402,7 +402,8 @@ bool CaptureOverlappingPanes(rhi::DeviceHandle device,
 {
     const pane::PaneScene scene(pane::THICK_SLAB_METRES);
     renderer::ViewDescription camera;
-    if (pane::MakePaneCamera(pane::OBLIQUE_COSINE, pane::THICK_SLAB_METRES, camera) == false)
+    if (pane::MakePaneCamera({ .IncidentCosine = pane::OBLIQUE_COSINE, .ThicknessMetres = pane::THICK_SLAB_METRES },
+                             camera) == false)
     {
         return false;
     }

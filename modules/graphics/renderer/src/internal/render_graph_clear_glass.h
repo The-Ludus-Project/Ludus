@@ -10,6 +10,12 @@ struct ViewDescription;
 
 namespace internal
 {
+struct ClearGlassExtent final
+{
+    foundation::uint32 Width = 0;
+    foundation::uint32 Height = 0;
+};
+
 /// Immutable screen-colour target and pipelines shared by the deferred views of one extent.
 class ClearGlassTarget final
 {
@@ -21,8 +27,7 @@ public:
 
     [[nodiscard]] rhi::RasterStatus
     Prepare(rhi::DeviceHandle device,
-            foundation::uint32 width,
-            foundation::uint32 height,
+            ClearGlassExtent extent,
             rhi::RasterPipelineDescription lighting,
             foundation::BorrowedView<const rhi::RasterVertexStream> geometryStreams,
             foundation::BorrowedView<const rhi::RasterVertexAttribute> geometryAttributes) noexcept;
@@ -61,8 +66,7 @@ private:
 [[nodiscard]] rhi::RasterStatus CreateClearGlassParameters(rhi::DeviceHandle device,
                                                            const ViewDescription& camera,
                                                            const foundation::math::Matrix4& clipToWorld,
-                                                           foundation::uint32 width,
-                                                           foundation::uint32 height,
+                                                           ClearGlassExtent extent,
                                                            foundation::float32 exposure,
                                                            foundation::uint32 curve,
                                                            foundation::math::Vector3 reflectionRadiance,

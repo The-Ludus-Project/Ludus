@@ -68,8 +68,7 @@ ClearGlassTarget::~ClearGlassTarget() noexcept
 
 Status
 ClearGlassTarget::Prepare([[maybe_unused]] rhi::DeviceHandle device,
-                          [[maybe_unused]] uint32 width,
-                          [[maybe_unused]] uint32 height,
+                          [[maybe_unused]] ClearGlassExtent extent,
                           [[maybe_unused]] rhi::RasterPipelineDescription lighting,
                           [[maybe_unused]] BorrowedView<const rhi::RasterVertexStream> geometryStreams,
                           [[maybe_unused]] BorrowedView<const rhi::RasterVertexAttribute> geometryAttributes) noexcept
@@ -96,12 +95,17 @@ ClearGlassTarget::Prepare([[maybe_unused]] rhi::DeviceHandle device,
             status = rhi::CreateBindingLayout(device, glass::Fragment().Bindings, mLayout);
         }
         if (IsAccepted(status) == true)
-            status = rhi::CreateTexture(device, {width, height, rhi::RasterFormat::Rgba16Float, true}, {}, mColor);
+        {
+            status = rhi::CreateTexture(device,
+                                        {extent.Width, extent.Height, rhi::RasterFormat::Rgba16Float, true},
+                                        {},
+                                        mColor);
+        }
         if (IsAccepted(status) == true)
         {
             constexpr usize COLOR_CHANNEL_COUNT = 4;
             constexpr usize ATTACHMENT_BYTES_PER_PIXEL = COLOR_CHANNEL_COUNT * sizeof(uint16) + sizeof(float32);
-            mAttachmentBytes = uint64{width} * height * ATTACHMENT_BYTES_PER_PIXEL;
+            mAttachmentBytes = uint64{extent.Width} * extent.Height * ATTACHMENT_BYTES_PER_PIXEL;
         }
         mStatus = status;
     }
@@ -216,8 +220,7 @@ Status ClearGlassTarget::Bind([[maybe_unused]] rhi::BufferHandle parameters,
 Status CreateClearGlassParameters(rhi::DeviceHandle device,
                                   const ViewDescription& camera,
                                   const math::Matrix4& clipToWorld,
-                                  uint32 width,
-                                  uint32 height,
+                                  ClearGlassExtent extent,
                                   float32 exposure,
                                   uint32 curve,
                                   math::Vector3 reflectionRadiance,
@@ -234,8 +237,8 @@ Status CreateClearGlassParameters(rhi::DeviceHandle device,
         .ClipToWorldRows = math::Transpose(clipToWorld),
         .WorldToClipRows = math::Transpose(camera.WorldToClip),
         .EyeWorld = {eyeWorld.X, eyeWorld.Y, eyeWorld.Z, camera.OrthographicCamera == true ? 1.0F : 0.0F},
-        .TargetSizePixel = {static_cast<float32>(width),
-                            static_cast<float32>(height),
+        .TargetSizePixel = {static_cast<float32>(extent.Width),
+                            static_cast<float32>(extent.Height),
                             camera.Depth == DepthConvention::ReverseZ ? 0.0F : 1.0F,
                             0},
         .Output = {exposure, static_cast<float32>(curve), 0, 0},

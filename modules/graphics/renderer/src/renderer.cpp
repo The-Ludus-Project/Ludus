@@ -2074,8 +2074,7 @@ Status Renderer::getDeferredMaterial(PreparedView handle, internal::DeferredMate
     return Status::Ready;
 }
 Status Renderer::prepareClearGlass([[maybe_unused]] internal::ClearGlassTarget& inoutTarget,
-                                   [[maybe_unused]] uint32 width,
-                                   [[maybe_unused]] uint32 height,
+                                   [[maybe_unused]] internal::ClearGlassExtent extent,
                                    [[maybe_unused]] const rhi::RasterPipelineDescription& lighting) noexcept
 {
 #if defined(LUDUS_RENDERER_CLEAR_GLASS_SHADERS)
@@ -2107,8 +2106,11 @@ Status Renderer::prepareClearGlass([[maybe_unused]] internal::ClearGlassTarget& 
          offsetof(Instance, NormalRows) + 2 * WORD_BYTES,
          rhi::RasterVertexFormat::Float4},
     };
-    return inoutTarget
-        .Prepare(mState->Device, width, height, lighting, {FLAT_STREAMS.GetData(), FLAT_STREAMS.GetSize()}, attributes);
+    return inoutTarget.Prepare(mState->Device,
+                               extent,
+                               lighting,
+                               {FLAT_STREAMS.GetData(), FLAT_STREAMS.GetSize()},
+                               attributes);
 #else
     return Status::Unsupported;
 #endif
