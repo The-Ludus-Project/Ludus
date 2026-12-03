@@ -106,6 +106,8 @@ namespace internal
 class RenderGraphDeferredPass;
 class ForwardSceneGeneration;
 struct DeferredMaterialBindings;
+struct ClearGlassExtent;
+class ClearGlassTarget;
 struct DeferredShadowAtlas;
 struct MeshLightShadowCaster;
 /// Private access to renderer logical identities.
@@ -388,6 +390,11 @@ struct ViewDescription final
     /// orthographic views. Off by default. Reference views, lighting diagnostics and other entry points
     /// ignore this display aid. It does not change scene lights or baked data.
     bool ShouldShowWorkLight = false;
+    /// Trial thickness for a solid smooth dielectric, in world metres. Zero selects the ordinary raster profile.
+    /// A finite positive value up to one metre enables clear glass for opaque-coverage typed dielectrics in a
+    /// single clear-and-store clustered deferred pass on Metal or Vulkan. Thin dielectrics use zero displacement.
+    /// The graph rejects unsupported requests before replacing the displayed view. Standalone DrawView ignores it.
+    ludus::foundation::float32 RasterClearGlassThicknessMetres = 0;
 };
 /// Packet counts and a diagnostic prefix, copied to caller storage; IDs follow draw/instance order.
 struct ViewReport final
@@ -992,10 +999,16 @@ private:
         Color,
         Depth,
         GBuffer,
+        GBufferWithoutGlass,
         Overlays
     };
     [[nodiscard]] rhi::RasterStatus
     drawView(PreparedView handle, const rhi::RasterPassDescription& description, DrawMode mode) noexcept;
+    [[nodiscard]] rhi::RasterStatus prepareClearGlass(internal::ClearGlassTarget& inoutTarget,
+                                                      internal::ClearGlassExtent extent,
+                                                      const rhi::RasterPipelineDescription& lighting) noexcept;
+    [[nodiscard]] rhi::RasterStatus
+    drawClearGlass(PreparedView handle, rhi::RasterPipelineHandle pipeline, rhi::BindingSetHandle bindings) noexcept;
     /// What appendOpaqueView adds to an ordered graph for one view.
     struct OpaqueViewCost final
     {

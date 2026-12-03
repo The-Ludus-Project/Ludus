@@ -64,12 +64,14 @@ struct GraphGpuFixture final
     /// @param storage Device storage maxima; a suite lowers one to exercise a capacity rejection.
     explicit GraphGpuFixture(const rhi::StorageLimits& storage = {},
                              const rhi::WindowInfo& window = { .Width = WIDTH, .Height = HEIGHT },
-                             bool shouldEnableGpuTiming = false)
+                             bool shouldEnableGpuTiming = false,
+                             bool shouldRequireCompute = false)
     {
         rhi::DeviceDescription description;
         description.Required.PortableRaster = true;
         description.Storage = storage;
         description.EnableGpuTiming = shouldEnableGpuTiming;
+        description.Required.Compute = shouldRequireCompute;
         rhi::StartupInfo failure;
         const rhi::DeviceStatus started = rhi::CreateDevice({}, window, description, Device, Surface, &failure);
         if (started != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)

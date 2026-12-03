@@ -434,7 +434,22 @@ WorldGraphControls WorldGraphView::TakeControls(QWidget* parent, RenderPreview& 
     mSourceOrNull = &inoutSource;
     connect(&inoutSource, &RenderPreview::Changed, this, [this]() { refreshLightingTargets(); });
     refreshTargets();
-    return { .OutputOrNull = controls, .ExposureOrNull = exposureAction, .WorkLightOrNull = workLightAction };
+    QAction* clearGlassAction = new QAction(QStringLiteral("Clear Glass Trial"), parent);
+    clearGlassAction->setObjectName(QStringLiteral("viewportClearGlassAction"));
+    clearGlassAction->setCheckable(true);
+    clearGlassAction->setChecked(mPreview.IsClearGlassEnabled());
+    clearGlassAction->setToolTip(QStringLiteral("Try screen-space refraction for smooth dielectrics in Final output."));
+    connect(clearGlassAction, &QAction::triggered, &mPreview, &RenderGraphPreview::SetClearGlassEnabled);
+    connect(&mPreview, &RenderGraphPreview::Changed, clearGlassAction, [this, clearGlassAction]() {
+        clearGlassAction->setChecked(mPreview.IsClearGlassEnabled());
+    });
+    return
+    {
+        .OutputOrNull = controls,
+        .ExposureOrNull = exposureAction,
+        .WorkLightOrNull = workLightAction,
+        .ClearGlassOrNull = clearGlassAction,
+    };
 }
 void WorldGraphView::SetCanPresent(bool canPresent)
 {

@@ -558,6 +558,7 @@ enum class RenderGraphSceneRejection : foundation::uint8
     CameraDepth,        ///< A camera has an infinite far plane or an unknown depth convention.
     Coverage,           ///< Conflicting coverage, or incomplete coverage under RejectIncomplete.
     MaskedDepthPrepass, ///< Legacy rejection value; current clustered depth prepasses support masked coverage.
+    ClearGlassProfile,  ///< The requested clear-glass trial cannot run with the graph, view or device profile.
 };
 /// Step at which a graph operation last failed, so a host can say where a generation was rejected and what to repair.
 /// RenderGraph records the steps of Poll and Update (GetLastFailureStage); RenderGraphActivation adds Setup and Resize
@@ -864,6 +865,10 @@ struct RenderGraphAllocationReport final
     foundation::uint32 DeferredSkyVisibilityAllocations = 0;
     /// Logical color plus private depth bytes of the sky lighting allocations, 12 per texel.
     foundation::uint64 DeferredSkyVisibilityAttachmentBytes = 0;
+    /// RGBA16F pre-glass color allocations, shared across camera updates of the same extent.
+    foundation::uint32 ClearGlassAllocations = 0;
+    /// Logical bytes of the retained pre-glass color and its RHI-private Depth32Float per extent.
+    foundation::uint64 ClearGlassAttachmentBytes = 0;
 };
 /// How Render and Encode record the raster passes of the drawable scene.
 /// See "Logical resource uses and submitted work" in docs/architecture/render-graph-authoring.md.

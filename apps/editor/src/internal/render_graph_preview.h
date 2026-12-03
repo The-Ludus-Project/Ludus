@@ -208,6 +208,9 @@ public:
     [[nodiscard]] bool CanShowLightingViews() const noexcept;
     /// Set the World viewport's session-local camera spotlight preference, initially off.
     void SetWorkLightEnabled(bool isEnabled);
+    /// Set the World viewport's session-local opt-in to the clear-glass raster trial.
+    void SetClearGlassEnabled(bool isEnabled);
+    [[nodiscard]] bool IsClearGlassEnabled() const noexcept;
     [[nodiscard]] bool IsWorkLightEnabled() const noexcept;
     /// Whether the built-in raster graph is drawing its final output and can accept camera updates.
     [[nodiscard]] bool CanShowWorkLight() const noexcept;

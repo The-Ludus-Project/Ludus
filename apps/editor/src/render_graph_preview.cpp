@@ -174,6 +174,10 @@ QString DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection re
                                             : QStringLiteral("The graph configuration does not cover this World: %1.")
                                                   .arg(causes.join(QStringLiteral("; ")));
         }
+        case renderer::RenderGraphSceneRejection::ClearGlassProfile:
+            return QStringLiteral("Clear glass needs the Default clustered deferred view on Metal or Vulkan, "
+                                  "with Atmosphere and skin diffusion disabled. Turn off Clear Glass Trial to "
+                                  "use the current graph with opaque glass.");
         case renderer::RenderGraphSceneRejection::MaskedDepthPrepass:
             return QStringLiteral("This World has alpha-masked materials, and the graph's opaque depth-only prepass "
                                   "would seal their cut-out holes. Remove the depth-only prepass from the graph "
@@ -825,6 +829,7 @@ struct RenderGraphPreview::State final
     GraphDisplayFrames Display;
     bool ShouldPresentDirectly = false;
     bool IsWorkLightEnabled = false;
+    bool IsClearGlassEnabled = false;
     bool IsCopyingDisplay = false;
     bool HasGpuFrame = false;
     bool HasPendingPreparation = false;
@@ -1602,6 +1607,18 @@ void RenderGraphPreview::SetWorkLightEnabled(bool isEnabled)
         mState->IsWorkLightEnabled = isEnabled;
         Q_EMIT Changed();
     }
+}
+void RenderGraphPreview::SetClearGlassEnabled(bool isEnabled)
+{
+    if (mState->IsClearGlassEnabled != isEnabled)
+    {
+        mState->IsClearGlassEnabled = isEnabled;
+        Q_EMIT Changed();
+    }
+}
+bool RenderGraphPreview::IsClearGlassEnabled() const noexcept
+{
+    return mState->IsClearGlassEnabled;
 }
 bool RenderGraphPreview::IsWorkLightEnabled() const noexcept
 {
