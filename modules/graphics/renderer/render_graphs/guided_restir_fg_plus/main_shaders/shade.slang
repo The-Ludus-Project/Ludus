@@ -6,6 +6,7 @@ enum FgRadianceComponent : uint
     Direct = 1,
     FinalGather = 2,
     VisibleCaustics = 3,
+    GlossyCameraCaustics = 4,
 };
 
 // Raw linear radiance: current emission/direct lighting, the resampled final gather
@@ -47,6 +48,8 @@ float3 ShadeGuidedFg(SceneContext scene, RayLaunch launch, inout RayQueryContext
             return indirect;
         case FgRadianceComponent::VisibleCaustics:
             return causticRadiance;
+        case FgRadianceComponent::GlossyCameraCaustics:
+            return (reservoir.Flags & FG_RADIANCE_FLAG) != 0 ? indirect : float3(0);
         default:
             return radiance;
     }

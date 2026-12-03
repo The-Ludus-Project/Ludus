@@ -2737,7 +2737,9 @@ and depth, glossy camera-prefix depth, gather radius in World units, glossy
 roughness threshold, guiding EMA, confidence limit, and independent guiding,
 temporal and spatial switches. Direct light uses NEE plus a BSDF sample with
 power MIS. **Radiance output** selects combined (0), emission and direct (1),
-final gather (2), or directly visible caustics (3). Selection happens in the
+final gather (2), directly visible caustics (3), or caustics after a glossy
+camera bounce (4). The fourth diagnostic component exports the part of final
+gather selected from caustic-density candidates. Selection happens in the
 production Shade callback after transport. Read its linear accumulation for
 numerical comparison. The normal color export applies ToneMap.
 
@@ -2861,6 +2863,79 @@ channels as a transport comparison. The independent CPU photon estimates
 check the actual disk and splat estimators. The Editor and installed-SDK
 graph captures used identical cooked scene bytes. Their raw caustic outputs
 differed by at most 2.10 × 10⁻⁹ in any channel.
+
+#### Glossy camera parity and physical receiver edge
+
+The glossy-camera regression uses the same reflective-caustics World. Its
+24×16 perspective view looks from `(-3, 1.1, 1.9)` toward `(0.92, -0.25, 0.53)`
+with a 0.17 rad vertical field of view. The camera samples one finite glossy
+event and the photons trace two events. Each frame launches 384 photon paths.
+The 0.25 m gather disk uses uniform emission with guiding and both forms of
+reuse off. The CPU traces the glossy bounce independently and evaluates the
+fixed-radius caustic density through its sampled BSDF throughput. Metal runs all
+ten production graph passes and reads component 4 from the raw accumulation.
+
+The installed SDK on Apple M5 captured the same cooked World bytes at three
+budgets for seeds 1, 17 and 43. Every pixel completed and all pass failure
+counters were zero. All three RGB channels met the paired tolerance at each
+budget. The tolerance is five paired standard errors plus 3% of the CPU mean
+for projections and gather-boundary differences. The table shows the red
+channel and the paired standard error across seeds.
+
+| Samples per pixel | Launched paths per seed | CPU image mean | Metal image mean | Paired standard error |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 12,288 | 0.00113276 | 0.00116721 | 0.00004916 |
+| 128 | 49,152 | 0.00114900 | 0.00111945 | 0.00006107 |
+| 512 | 196,608 | 0.00113887 | 0.00112590 | 0.00002776 |
+
+At 128 samples the regression also compares red means in pixels where the
+CPU path landed on the disconnected strip in at least one eighth of samples
+and at least half of reflected receiver hits. The region contains 6–7 pixels
+per seed and its red means are 0.00091173 on CPU and 0.00073361 on Metal, with a
+paired standard error of 0.00018846. At 512 samples the CPU retained 2,989,
+2,931 and 2,934 caustic records and counted 2,161, 2,199 and 2,096 camera samples
+reaching the strip through the reflector. In the repeated SDK capture, setup
+took 7.40 s and seed 1 took 23.85 s across the three capture intervals through
+512 samples, including readbacks. The five photon and reservoir buffers used
+64 MiB plus 312 KiB of logical storage. Peak reported logical graph storage was
+72,143,260 bytes across resources.
+
+The native Metal Editor also captured component 4 using a copy of the saved
+World with the glossy camera pose. The installed SDK used the Editor's cooked
+scene export. Both completed 32 samples per pixel with zero failures.
+Their raw captures differed by at most 2.43 × 10⁻⁸ in any pixel channel.
+The Editor's separate depth-four RT1 indirect crop was 0.02059681 on both CPU
+and Metal at 4,096 completed samples per pixel. That crop includes other
+indirect paths alongside the glossy caustics.
+
+The world-space sweep evaluates the same CPU disk at eight column centers across
+the strip's X span and at 40 main-receiver and eight disconnected-strip row
+centers. It measures the photon kernel before the glossy camera lobe. Distances
+are relative to the main receiver's physical edge. The disconnected strip is
+0.02 m beyond that edge and 0.015 m off its plane. Cross-surface excess is the
+strip mean contributed by photons recorded on another receiver, measured from
+the same photon draws. The independent radius-free reference bins emitted
+caustic flux on its hit surfaces over 9,437,184 paths from seeds 701, 1701 and
+2701. Patch width is the distance between the 10% and 90% quantiles of main
+receiver area-integrated red radiance in the sampled band.
+
+| Samples per pixel | Main area-integrated red | Patch width (m) | Strip mean red | Strip cross-surface excess |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 0.00137163 | 0.67575 | 0.00165761 | 0.00100747 |
+| 128 | 0.00128614 | 0.71312 | 0.00198567 | 0.00105340 |
+| 512 | 0.00133412 | 0.71377 | 0.00190655 | 0.00098551 |
+| Radius-free reference | 0.00130441 | 0.67583 | 0.00321163 | 0 |
+
+At 512 samples, the three-seed standard errors for patch width and strip excess
+were 0.01155 m and 0.00006251. The disk broadened the measured patch by about
+0.038 m relative to the radius-free profile. It also admitted foreign photons
+on the strip while smoothing the strip's own caustic. The strip's net red mean
+was 0.00131 below the radius-free result even with the foreign contribution.
+
+Run the renderer test named
+`Guided FG matches the CPU disk estimate for caustics seen through a glossy reflector`
+for the 128-sample regression. Run `ludus_render_graph_ray_tests '[.guided-fg-edge-profile]' -s`
+to print the physical rows for the three budgets and the radius-free reference.
 
 ### Use the built-in ReSTIR GI template
 

@@ -44,7 +44,7 @@ class GuidedFgTemplateTests(unittest.TestCase):
         manifest = json.loads(root.with_name('main.lushader.json').read_text())
         build.validate_manifest(manifest)
         component = next(value for value in manifest['settings'] if value['id'] == 'FG_RADIANCE_COMPONENT')
-        self.assertEqual((component['value'], component['minimum'], component['maximum']), (0, 0, 3))
+        self.assertEqual((component['value'], component['minimum'], component['maximum']), (0, 0, 4))
 
     def test_relocated_sdk_has_the_complete_include_closure(self):
         installed = self.directory / 'sdk/lib/cmake/Ludus/render_graph'

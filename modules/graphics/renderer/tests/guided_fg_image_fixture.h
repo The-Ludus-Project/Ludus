@@ -4,6 +4,7 @@
 
 #include <ludus/content/scene_source/scene_source.h>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/math/matrix.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 
 namespace ludus::graphics::renderer::testing
@@ -27,6 +28,8 @@ struct FgImageFixture final
     foundation::StaticArray<ViewDescription, 1> Cameras;
     SceneShaderInputs Inputs;
     foundation::usize FirstEmitterTriangle = 0;
+    foundation::usize FirstMainReceiverTriangle = 0;
+    foundation::usize FirstDetachedReceiverTriangle = 0;
     foundation::math::Vector3d Emission;
     foundation::float64 FocalY = 0;
 
@@ -51,4 +54,43 @@ void ComputeFgImageOracle(const FgImageFixture& fixture,
                           foundation::uint32 sampleCount,
                           FgImageOracleResult& outResult,
                           bool shouldUseFrozenGuide = false);
+/// Inspect the saved World's receiver edge through its finite glossy panel.
+[[nodiscard]] ViewDescription MakeFgGlossyEdgeView();
+
+struct FgGlossyCausticsResult final
+{
+    FgImage Image{};
+    foundation::StaticArray<foundation::uint32, FG_IMAGE_PHOTON_PATHS> ReflectedHitsPerPixel{};
+    foundation::StaticArray<foundation::uint32, FG_IMAGE_PHOTON_PATHS> DetachedHitsPerPixel{};
+    foundation::uint64 ReflectedReceiverSamples = 0;
+    foundation::uint64 DetachedReceiverSamples = 0;
+    foundation::uint64 RetainedCaustics = 0;
+};
+
+inline constexpr foundation::usize FG_MAIN_EDGE_ROWS = 40;
+inline constexpr foundation::usize FG_DETACHED_EDGE_ROWS = 8;
+inline constexpr foundation::usize FG_EDGE_ROWS = FG_MAIN_EDGE_ROWS + FG_DETACHED_EDGE_ROWS;
+
+struct FgEdgeRow final
+{
+    foundation::float64 DistanceFromEdgeWorld = 0;
+    foundation::float64 AreaWorld = 0;
+    foundation::float64 Radiance = 0;
+    foundation::float64 CrossSurfaceRadiance = 0;
+};
+using FgEdgeProfile = foundation::StaticArray<FgEdgeRow, FG_EDGE_ROWS>;
+
+/// One glossy camera event and two photon events. The optional world-space profile
+/// shares the emitted maps, and reports red-channel means at physical receiver probes.
+void ComputeFgGlossyCaustics(const FgImageFixture& fixture,
+                             const ViewDescription& view,
+                             foundation::uint64 seed,
+                             foundation::uint32 sampleCount,
+                             FgGlossyCausticsResult& outResult,
+                             FgEdgeProfile* outProfileOrNull = nullptr);
+/// Independent receiver-cell averages with no gather radius or cross-surface photons.
+void ComputeFgUnfilteredEdge(const FgImageFixture& fixture,
+                             foundation::uint64 seed,
+                             foundation::uint32 sampleCount,
+                             FgEdgeProfile& outProfile);
 } // namespace ludus::graphics::renderer::testing
