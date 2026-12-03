@@ -649,11 +649,14 @@ public:
 
     [[nodiscard]] Message ReadProperty(uint64 property)
     {
+        const uint64 request = mNextRequest;
         const Array<Message> events = Exchange("ReadProperties");
         for (const Message& event : events)
         {
+            uint64 eventRequest = 0;
             Array<Message> rows;
-            if (event.GetRecords("properties", rows) == false)
+            if (event.GetHexId("request", eventRequest) == false || eventRequest != request ||
+                event.GetRecords("properties", rows) == false)
             {
                 continue;
             }
@@ -747,10 +750,22 @@ constexpr uint64 ENERGY_PROPERTY = 0x2004;
     return value;
 }
 
+void EditFixtureSpeed(ReloadWireSession& inoutSession, uint64 speedBits)
+{
+    const Message currentSpeed = inoutSession.ReadProperty(SPEED_PROPERTY);
+    Message edit;
+    edit.SetHexId("object", FIXTURE_OBJECT);
+    edit.SetHexId("property", SPEED_PROPERTY);
+    edit.SetHexId("revision", ReadHexId(currentSpeed, "revision"));
+    edit.SetUint("kind", static_cast<uint64>(ludus::runtime::game_api::PropertyKind::Float32));
+    edit.SetUint("bits", speedBits);
+    inoutSession.ApplyEdit(edit, 0);
+}
+
 void CheckReloadPhases(const Array<Message>& events, std::initializer_list<std::string_view> phases)
 {
-    auto nextPhase =
-        phases.begin(); // ludus-style: inferred-type: iterator preserves the initializer-list iterator type
+    REQUIRE(phases.size() != 0);
+    const std::string_view* nextPhase = phases.begin();
     for (const Message& event : events)
     {
         std::string phase;
@@ -797,15 +812,8 @@ TEST_CASE("paused reload recovers, accepts ABI 1.0, and preserves migrated state
     (void)session.Exchange("Step");
     CheckPausedGeneration(session.GetStatus(), 1, 1);
 
-    const Message initialSpeed = session.ReadProperty(SPEED_PROPERTY);
     constexpr uint64 SPEED_TEN_BITS = 0x41200000;
-    Message speedEdit;
-    speedEdit.SetHexId("object", FIXTURE_OBJECT);
-    speedEdit.SetHexId("property", SPEED_PROPERTY);
-    speedEdit.SetHexId("revision", ReadHexId(initialSpeed, "revision"));
-    speedEdit.SetUint("kind", static_cast<uint64>(ludus::runtime::game_api::PropertyKind::Float32));
-    speedEdit.SetUint("bits", SPEED_TEN_BITS);
-    session.ApplyEdit(speedEdit, 0);
+    EditFixtureSpeed(session, SPEED_TEN_BITS);
     const Message editedSpeed = session.ReadProperty(SPEED_PROPERTY);
     CHECK(ReadUint(editedSpeed, "bits") == SPEED_TEN_BITS);
 
@@ -874,28 +882,47 @@ TEST_CASE("held worker lease rejects reload before checkpoint and allows a fresh
 
 TEST_CASE("a late candidate rejection preserves the next paused tick and observable values", "[session][reload]")
 {
+    constexpr uint64 TICKS_BEFORE_BOUNCE = 12;
+    const auto prepareNextBounce = [](ReloadWireSession& inoutSession) {
+        // At speed eight, each of the first twelve ticks moves 0.08. The next tick must bounce.
+        constexpr uint64 SPEED_EIGHT_BITS = 0x41000000;
+        EditFixtureSpeed(inoutSession, SPEED_EIGHT_BITS);
+        for (uint64 tick = 0; tick < TICKS_BEFORE_BOUNCE; ++tick)
+        {
+            (void)inoutSession.Exchange("Step");
+        }
+        const Message before = inoutSession.ReadProperty(BOUNCES_PROPERTY);
+        ludus::foundation::int64 bounces = 0;
+        REQUIRE(before.GetInt("value", bounces));
+        CHECK(bounces == 0);
+    };
     Message expectedBounces;
     Message expectedSpeed;
     {
         ReloadWireSession control(LUDUS_FIXTURE_A_PATH);
+        prepareNextBounce(control);
         (void)control.Exchange("Step");
-        CheckPausedGeneration(control.GetStatus(), 1, 1);
+        CheckPausedGeneration(control.GetStatus(), 1, TICKS_BEFORE_BOUNCE + 1);
         expectedBounces = control.ReadProperty(BOUNCES_PROPERTY);
+        ludus::foundation::int64 bounces = 0;
+        REQUIRE(expectedBounces.GetInt("value", bounces));
+        CHECK(bounces == 1);
         expectedSpeed = control.ReadProperty(SPEED_PROPERTY);
         control.Stop();
     }
 
     ReloadWireSession session(LUDUS_FIXTURE_A_PATH);
+    prepareNextBounce(session);
     const Message before = session.GetStatus();
     const Message initialSpeed = session.ReadProperty(SPEED_PROPERTY);
     const Array<Message> rejected = session.Reload(LUDUS_FIXTURE_REJECTED_PATH, 2, "ReloadRejected");
     CheckReloadPhases(rejected, {"Validate", "Quiesce", "Snapshot", "Stage", "Rejected"});
     const Message afterRejection = session.GetStatus();
-    CheckPausedGeneration(afterRejection, 1, 0);
+    CheckPausedGeneration(afterRejection, 1, TICKS_BEFORE_BOUNCE);
     CHECK(ReadUint(afterRejection, "host_allocations") == ReadUint(before, "host_allocations"));
     CHECK(session.ReadProperty(SPEED_PROPERTY).Serialize() == initialSpeed.Serialize());
     (void)session.Exchange("Step");
-    CheckPausedGeneration(session.GetStatus(), 1, 1);
+    CheckPausedGeneration(session.GetStatus(), 1, TICKS_BEFORE_BOUNCE + 1);
     CHECK(session.ReadProperty(BOUNCES_PROPERTY).Serialize() == expectedBounces.Serialize());
     CHECK(session.ReadProperty(SPEED_PROPERTY).Serialize() == expectedSpeed.Serialize());
     session.Stop();

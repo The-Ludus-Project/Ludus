@@ -1081,8 +1081,8 @@ LudusGetGameApi(ludus::foundation::uint32 hostAbiMajor,
     {
         full.StructSize = offsetof(GameApiTable, ProcessScriptDebug);
     }
-    const uint32 common =
-        hostSize < static_cast<uint32>(sizeof(GameApiTable)) ? hostSize : static_cast<uint32>(sizeof(GameApiTable));
+    const uint32 offeredSize = UsesLegacyAbi() == true ? full.StructSize : static_cast<uint32>(sizeof(GameApiTable));
+    const uint32 common = hostSize < offeredSize ? hostSize : offeredSize;
     std::memcpy(outTable, &full, common);
     outTable->StructSize = full.StructSize < common ? full.StructSize : common;
     return Status::Ok;
