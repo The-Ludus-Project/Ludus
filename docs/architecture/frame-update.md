@@ -11,10 +11,12 @@ defined visibility of effects.
 
 ## Time and frame ownership
 
-The initial game policy is 60 simulation ticks per second, a maximum accepted
+The world reference policy is 60 simulation ticks per second, a maximum accepted
 frame delta of 250 ms, and at most four catch-up ticks per presentation callback.
 These are configurable application policies and must be recorded with replay
-metadata. They are not engine performance guarantees.
+metadata. They are not engine performance guarantees. See the
+[hosted GameHost exception](#hosted-gamehost-time-model) for modules using the
+game API.
 
 Read the FoundationTime monotonic clock once per presentation callback and
 sample one [FrameClock](high-resolution-time.md#elapsed-time-state-and-failure-behavior)
@@ -84,6 +86,156 @@ Loading is an independent transition state and may progress in any mode.
 
 Publishing a level selects its documented entry mode and resets input/time.
 Changing mode never executes arbitrary entity callbacks or resumes a worker wait.
+
+## Hosted GameHost time model
+
+Native GameHost at ordinary speed advances one 1/60-second tick per running
+loop iteration. Keep that frame-coupled behavior as the hosted ABI 1 exception
+because existing modules use each advancing `Update` for simulation and produce
+one render result from the same callback. A slow frame advances one tick with no
+catch-up. A minimized or occluded window keeps advancing at the host's 10 Hz
+target. The running iterations that observe hide and restore also tick.
+Visibility resets pacing for the next iteration, with no catch-up. Editor Pause
+freezes simulation. A successful Step advances one tick and leaves the session
+paused. Existing admitted modules continue to use the same ABI. A module can
+derive a press from the held mask on an advancing update. A Platform focus
+reset suppresses a key held through the reset until release.
+The [callback contract](../development/project-live-reload.md#hosted-update-timing)
+and [comparison below](#hosted-timing-trace) give the observable behavior.
+
+### Hosted timing trace
+
+Run `python3 scripts/python/hosted_time_model_trace.py` from the repository root.
+The model uses the [host loop and callback](../../modules/runtime/game_host/src/host_session.cpp)
+and the [reference driver's phase and lifecycle rules](high-resolution-time.md#frame-and-simulation-integration)
+at source revision `a6f5a593c`. It feeds both policies identical integer nanosecond
+timestamps. The existing GameHost startup and Pause/Step session cases also
+passed (45 assertions). This is a deterministic callback model and direct
+fixture callback replay. The timestamps are scripted inputs to the model.
+
+The GameHost lane counts `Update` calls, including the initial update and paused
+render updates. The bounded lane counts simulation callbacks and has a separate
+display pass for each outer sample. Fast-forward is outside the trace. Tick
+numbers below are one-based and simulation time is cumulative after each phase.
+The fixture model moves one unit each tick at 60 units per second and records
+one discrete event on the Space press. The GameHost API supplies a held mask, so
+that lane derives the press from its sampled transition. The bounded lane
+retains a sampled edge until its first advancing tick. The binary compatibility
+probe below uses the SDK fixture's own motion and ignores the held mask.
+
+| Phase and timestamps (ms) | GameHost callbacks / advancing ticks / total simulation ms | Bounded callbacks / advancing ticks / total simulation ms | Discard and input |
+| --- | --- | --- | --- |
+| Visible start and cadence at 0, 16.666667, 33.333334, 50 | 4 / 4 / 66.667 | 3 / 3 / 50 | The bounded lane establishes a baseline at 0. No edge. |
+| Delayed frame at 350, Space newly held after a press at 100 | 1 / 1 / 83.333 | 4 / 4 / 116.667 | GameHost consumes the derived press on tick 5. The bounded lane consumes it on tick 4, clamps 50 ms and discards 11 whole ticks (183.333 ms). |
+| Hide at 375, then sample at 475 and 575 | 3 / 3 / 133.333 | 0 / 0 / 116.667 | The bounded lane excludes 225 ms. Space stays physically held through the focus reset and neither lane sees another press. |
+| Restore at 675, then sample at 675.000001 and 691.666668 | 3 / 3 / 183.333 | 1 / 1 / 133.333 | The bounded lane excludes the last 100 ms of hidden time and uses 675 as its new baseline. Space remains suppressed. |
+| Pause at 700 | 1 / 0 / 183.333 | 0 / 0 / 133.333 | The bounded lane excludes 8.333332 ms and clears 80 phase units (about 1.333 ns) of carried debt. No edge. |
+| Paused Step at 716.666667 | 2 / 1 / 200 | 1 / 1 / 150 | One successful advancing callback. GameHost also runs the regular paused render callback in the same iteration. The bounded lane excludes 16.666667 ms of wall time. No edge. |
+| Still paused at 733.333334 | 1 / 0 / 200 | 0 / 0 / 150 | The bounded lane excludes 16.666667 ms. No edge. |
+
+GameHost has no simulation debt to discard. Its telemetry clamps 50 ms on the
+delayed row, independently of simulation. A visibility change by itself resets
+the pacer. The trace also supplies a Platform focus reset on hide and restore
+with Space held, so the input snapshot suppresses Space until release. The
+single press stays consumed across those resets. A visibility change alone
+does not synthesize a fresh press.
+
+An independent reader of the summary predicted one advancing update and a
+possible derived press on the delayed sample, and continuing hidden ticks with
+no fresh press while Space remained suppressed. Both predictions matched the
+trace. The reader flagged when the hide/restore iteration advances and which
+input snapshot Step sees. The summary and callback contract now specify both.
+
+#### Display cadence comparison
+
+Both visible schedules span the inclusive interval from 0 to 100 ms. The 60 Hz
+schedule uses the even-numbered rows below. The faster schedule is a
+counterfactual input to the frame-coupled policy, whose native pacer normally
+targets 60 Hz. The press occurs at 25 ms and Space stays held. The discrete
+event is presented once at the sample that consumes the press. Position is
+continuous, so the bounded display interpolates previous-to-current position.
+The pair stays the same when a display sample runs zero ticks. Alpha values
+are rounded here, since the model rounds sampled timestamps upward to whole
+nanoseconds. The GameHost display takes the completed state directly and has
+no interpolation fraction.
+
+| Sample at 120 Hz | Time (ms) | GameHost tick at 60 Hz | GameHost tick at 120 Hz | Bounded display pair and alpha at either cadence where sampled |
+| --- | --- | --- | --- | --- |
+| 0 | 0 | 1 | 1 | (0, 0) at 0 |
+| 1 | 8.333334 | — | 2 | (0, 0) at 0.5 |
+| 2 | 16.666667 | 2 | 3 | (0, 1) at 0 |
+| 3 | 25 | — | 4, press | (0, 1) at 0.5 |
+| 4 | 33.333334 | 3, press | 5 | (1, 2) at 0, press on tick 2 |
+| 5 | 41.666667 | — | 6 | (1, 2) at 0.5 |
+| 6 | 50 | 4 | 7 | (2, 3) at 0 |
+| 7 | 58.333334 | — | 8 | (2, 3) at 0.5 |
+| 8 | 66.666667 | 5 | 9 | (3, 4) at 0 |
+| 9 | 75 | — | 10 | (3, 4) at 0.5 |
+| 10 | 83.333334 | 6 | 11 | (4, 5) at 0 |
+| 11 | 91.666667 | — | 12 | (4, 5) at 0.5 |
+| 12 | 100 | 7 | 13 | (5, 6) at 0 |
+
+GameHost completes seven ticks at 60 Hz and thirteen at 120 Hz, ending at
+positions 7 and 13. Both runs deliver one event. The bounded lane completes six
+ticks at either cadence, ends at simulation position 6 and displays position 5
+at 100 ms with one event delivered. At 120 Hz it has seven samples without a
+tick, including the baseline. The first extra sample repeats position 0.
+Later extra samples interpolate between the same completed tick pairs.
+This applies Shaw, Liang, Green and Sun's distinction between simulation and
+display rates to the trace.
+[*The Decoupled Simulation Model for Virtual Reality Systems*](https://www.sfu.ca/~shaw/papers/chi92-MRToolkit-Shaw.pdf)
+
+### Existing SDK module and follow-up
+
+The binary probe used the already-built macOS arm64 Development
+`game_fixture_A.so` from SDK revision
+`01f5ecf23676b8f202a258af7fcc5459e49b34ab`, built with Clang 18.1.8 and libc++,
+ABI 1.1. SHA-256 was
+`afc0ad282a53749ae6c8d2708ab82d2093a559954cabba06a731e706b60fdbfc`.
+The probe queried its exported table, created a fresh instance for each lane
+and replayed the model's `--callbacks` output through `Update`. All callbacks
+returned `Ok`. It read position from `RenderParams::Uniform0` and the module's
+recorded time from checkpoint field 6. The module adds
+`velocity * speed * DeltaSeconds` on each advancing update, copies
+`ElapsedSeconds` as that tick's starting time and ignores `FrameIndex`. The
+host's callback ordinal still changes for any module that reads it.
+
+| Stress phase end | GameHost position / last recorded tick start (ms) | Bounded position / last recorded tick start (ms) |
+| --- | --- | --- |
+| Delayed frame | 0.05 / 66.667 | 0.07 / 100 |
+| Hidden | 0.08 / 116.667 | 0.07 / 100 |
+| Restored | 0.11 / 166.667 | 0.08 / 116.667 |
+| Paused after Step | 0.12 / 183.333 | 0.09 / 133.333 |
+
+**Timing compatibility.** The fixture advances whenever `Paused` is zero.
+Changing when it receives those callbacks changes its position and recorded
+time even when each callback retains the same delta. The experiment's 60 Hz
+and 120 Hz runs end at 0.07 and 0.13 for the frame-coupled lane, and at 0.06 for
+both bounded runs. The bounded replay measures the consequence of changing
+callback scheduling. The standalone probe calls the table directly. It does
+not exercise window events or the ordinary loader and presenter for this trace.
+
+**ABI compatibility.** `GameApiTable::StructSize` negotiates the function table.
+The 40-byte ABI 1 `FrameInput` has no size field and that negotiation cannot
+authorize an appended payload. Under this decision, an admitted older module
+and a newly built ABI 1 module use the same callback, layout and timing.
+Existing [loader version and SDK identity checks](../../modules/runtime/game_host/src/module_loader.cpp)
+still apply before `Create` or `Update`. A future incompatible timing or
+payload contract needs its own explicitly versioned callback and payload or a
+new ABI major with explicit rejection before Update.
+
+[#1787](https://github.com/The-Ludus-Project/Ludus/issues/1787) owns the shared
+player implementation. Its native hosted regression should replay the delayed
+frame, hidden/restore and paused Step rows through the ordinary player with
+an unchanged archived ABI 1 module and a newly built control. Compare the
+independently expected callback ordinals, timestep, starting simulation time,
+position and one derived press across the focus reset. Use a compatible SDK
+identity for both admitted fixtures and verify that a mismatched ABI or SDK
+identity rejects before the first Update. A different count, start time or
+position for the admitted older module would invalidate the preservation claim.
+If the product requires simulation to track wall time at both display cadences,
+the cadence trace invalidates frame coupling for that requirement and should
+drive a new versioned contract.
 
 ## Input across frames and ticks
 

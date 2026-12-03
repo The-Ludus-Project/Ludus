@@ -125,7 +125,7 @@ of OS sleep, define whether a suspended game catches up. On Linux,
 other clocks may include it. Do not promise uniform suspend behavior from the
 measurement API.
 
-The frame integration keeps the [fixed-tick driver](frame-update.md) policy:
+The world reference uses the [fixed-tick driver](frame-update.md) policy:
 60 Hz by default, 250 ms clamp, four catch-up ticks and explicit discarded time.
 The world reference application reads `time::Now()` once per callback and passes
 that timestamp to its `TickDriver`, which owns the FrameClock. Every existing
@@ -303,11 +303,10 @@ spin, and a dropped schedule on every visibility change, so the first frame afte
 the window is shown starts at once. The frame that pumps the window events
 applies the visibility it observed, so the rate changes from the next frame on.
 The loop still pumps the control channel at 10 Hz, so a `Stop`, `Pause` or reload
-is dispatched within 100 ms. Unlike the world reference, the host does not pause
-the simulation while hidden: the editor's `Pause` command owns the play state,
-and a second, implicit pause would make `Status` report `Running` while
-`sim_ticks` stood still. The host continues advancing a fixed batch of ticks
-at the hidden frame rate, with no catch-up when shown.
+can be dispatched at the next hidden frame. The
+[hosted time model](frame-update.md#hosted-gamehost-time-model) advances a fixed
+tick per running iteration, even while hidden. A slow frame advances one tick
+at ordinary speed. Restoring the window changes pacing with no catch-up.
 `pacing_interval_ns` reports the active interval, so the editor's Timing panel
 shows 100 ms while the game window is hidden, and the 120-frame window then
 spans twelve seconds.
