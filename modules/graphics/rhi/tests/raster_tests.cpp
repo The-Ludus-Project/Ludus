@@ -1052,6 +1052,8 @@ TEST_CASE("Color-write policy distinguishes pipeline requests", "[rhi][raster][c
 }
 TEST_CASE("Pipeline requests distinguish explicit attachment and stencil state", "[rhi][lifetime]")
 {
+    const bool isReversed = GENERATE(false, true);
+    CAPTURE(isReversed);
     Session session;
     Scene scene(session.Device);
     const RasterVertexStream stream{12, false};
@@ -1135,17 +1137,19 @@ TEST_CASE("Pipeline requests distinguish explicit attachment and stencil state",
         shouldShare = true;
     }
     constexpr usize PIPELINE_KIND = static_cast<usize>(internal::RasterKind::Pipeline);
+    const RasterPipelineDescription& firstDescription = isReversed == true ? changed : original;
+    const RasterPipelineDescription& secondDescription = isReversed == true ? original : changed;
     PipelineRequest first;
-    REQUIRE(RequestPipeline(session.Device, original, first) == RasterStatus::Pending);
+    REQUIRE(RequestPipeline(session.Device, firstDescription, first) == RasterStatus::Pending);
     REQUIRE(GetStatus(session.Device, first) == RasterStatus::Ready);
     const usize created = reference::Creates[PIPELINE_KIND];
     PipelineRequest second;
-    REQUIRE(RequestPipeline(session.Device, changed, second) ==
+    REQUIRE(RequestPipeline(session.Device, secondDescription, second) ==
             (shouldShare == true ? RasterStatus::Ready : RasterStatus::Pending));
     REQUIRE(GetStatus(session.Device, second) == RasterStatus::Ready);
     CHECK(reference::Creates[PIPELINE_KIND] == created + (shouldShare == true ? 0 : 1));
     PipelineRequest duplicate;
-    REQUIRE(RequestPipeline(session.Device, changed, duplicate) == RasterStatus::Ready);
+    REQUIRE(RequestPipeline(session.Device, secondDescription, duplicate) == RasterStatus::Ready);
     REQUIRE(Release(session.Device, duplicate) == RasterStatus::Ready);
     REQUIRE(Release(session.Device, second) == RasterStatus::Ready);
     REQUIRE(Release(session.Device, first) == RasterStatus::Ready);
