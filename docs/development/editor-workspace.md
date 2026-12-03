@@ -3589,6 +3589,47 @@ SDK, loader and build hints. The hosted test connects the game to the editor's
 Play viewport and checks that the editor takes a GPU frame. Both the normal
 game controls and qualification mode update and present the same graph.
 
+
+### Benchmarking screen-space diffuse in Lighting Room
+
+Run the native editor test suite from the engine checkout with the
+`[.screen-space-gi]` filter to load the checked-in Lighting Room World through
+the editor's graph extraction and draw it headlessly with the engine's default
+clustered deferred package. The benchmark supplies the live authored lights
+and omits the baked payload. It compares the off, full-resolution, and filtered
+half-resolution paths from the same cameras, including a blocker edit and a close
+view with the reflector outside the image.
+
+The overview timing uses six warm-up frames and 60 whole-frame GPU samples per
+mode and extent. The timing includes the extra HDR resolve, trace and composite.
+The test reports median and p95, the additional logical attachment bytes, and
+whole-image RGB RMS after reversing the display transform on the 8-bit color
+output. That image comparison includes display quantization. The separate
+`[screen-space-gi]` reconstruction test checks the exact scanline controls at a
+depth edge, an in-plane light edge, and even- and odd-aligned one-pixel strips.
+
+Four Apple M5 Metal sweeps recorded these ranges. Timings are whole-frame
+GPU milliseconds. Attachment sizes are the additional logical memory for
+a newly prepared mode at that extent.
+
+| Extent | Mode | Median range (ms) | p95 range (ms) | GI attachments (MiB) |
+| --- | --- | ---: | ---: | ---: |
+| 640 × 480 | Off | 0.47–0.77 | 1.37–5.92 | 0 |
+| 640 × 480 | Full | 2.01–4.10 | 3.18–11.02 | 10.55 |
+| 640 × 480 | Half | 1.01–2.40 | 1.87–5.54 | 7.91 |
+| 1280 × 960 | Off | 1.69–3.14 | 2.44–6.28 | 0 |
+| 1280 × 960 | Full | 3.16–6.86 | 4.52–12.73 | 42.19 |
+| 1280 × 960 | Half | 2.51–4.97 | 3.42–10.27 | 31.64 |
+
+Half resolution reduced median time in each paired comparison and p95 in seven
+of eight. At 640 × 480 in the fourth sweep, p95 was 5.54 ms at half resolution
+and 5.07 ms at full resolution. Overview RMS between the two variants was 0.00137 at 640 × 480
+and 0.00135 at 1280 × 960. Both returned zero extra red radiance at the
+receiver's centre in the offscreen pose, where the panel quadrature predicts
+0.09052 for the matte bounce. The paired RT1 comparison, raw hit and edge
+measurements, and packaged replay remain open in [issue #2295](https://github.com/The-Ludus-Project/Ludus/issues/2295).
+
+
 ### Baking probe GI for moving objects
 
 Create a **GI Probe Volume** from **Add World Preset** in a default World.

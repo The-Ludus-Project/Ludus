@@ -2720,6 +2720,12 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
                                                   QStringLiteral("viewportClearGlass"));
     clearGlassButton.setProperty("visualRole", QStringLiteral("toggle"));
     clearGlassButton.setAccessibleName(QStringLiteral("Glass refraction trial"));
+    QToolButton& screenSpaceGiButton = InsertCommand(*mState->ControlsOrNull,
+                                                     mState->DisplayGroupActionOrNull,
+                                                     *graphControls.ScreenSpaceGiOrNull,
+                                                     QStringLiteral("viewportScreenSpaceGi"));
+    screenSpaceGiButton.setProperty("visualRole", QStringLiteral("toggle"));
+    screenSpaceGiButton.setAccessibleName(QStringLiteral("Screen-space GI trial"));
     // Tab follows the toolbar left to right: the graph controls take their places in it, though they
     // are created after the rest.
     QWidget* previousInTabOrder = this;

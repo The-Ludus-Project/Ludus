@@ -1731,6 +1731,19 @@ TEST_CASE("The editor's prebuilt engine default previews with no project files",
     REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == revision + 2; }) == true);
     CHECK(preview.GetImage() == image);
 
+    // The mode changes as a camera update and keeps the previous drawable until the new view is published.
+    view.DiffuseBounce = renderer::ScreenSpaceDiffuse::Half;
+    preview.SetCamera(view, revision + 3);
+    CHECK(preview.GetImage() == image);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == revision + 3; }) == true);
+    CheckColor(preview.GetImage().pixelColor(extent.width() / 2, extent.height() / 2),
+               MapDefaultGraphColor({.25F, .5F, .75F}));
+    view.DiffuseBounce = renderer::ScreenSpaceDiffuse::Off;
+    preview.SetCamera(view, revision + 4);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == revision + 4; }) == true);
+    CHECK(preview.GetPresentedGeneration() == 1);
+    CHECK(preview.GetImage() == image);
+
     // The fixture shares the host interface and has no ToneMap on its final output.
     REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
     REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedGeneration() > 1; }) == true);

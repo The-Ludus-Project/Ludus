@@ -480,7 +480,8 @@
       "LUDUS_DEFERRED_MESH_LIGHTS": 1,
       "LUDUS_ATMOSPHERE_SURFACE": 1,
       "LUDUS_DEFERRED_SKIN": 0,
-      "LUDUS_DEFERRED_SKY_VISIBILITY_INPUT": 1
+      "LUDUS_DEFERRED_SKY_VISIBILITY_INPUT": 1,
+      "LUDUS_DEFERRED_SCREEN_SPACE_GI": 0
     }
   },
   "renderer_atmosphere_sky_visibility": {
@@ -499,7 +500,8 @@
       "LUDUS_DEFERRED_MESH_LIGHTS": 1,
       "LUDUS_ATMOSPHERE_SURFACE": 1,
       "LUDUS_DEFERRED_SKIN": 0,
-      "LUDUS_DEFERRED_SKY_VISIBILITY_INPUT": 0
+      "LUDUS_DEFERRED_SKY_VISIBILITY_INPUT": 0,
+      "LUDUS_DEFERRED_SCREEN_SPACE_GI": 0
     }
   },
   "renderer_atmosphere_sky": {
@@ -532,7 +534,8 @@
       "LUDUS_OPAQUE_COVERAGE": 0,
       "LUDUS_DEFERRED_MESH_LIGHTS": 1,
       "LUDUS_ATMOSPHERE_SURFACE": 0,
-      "LUDUS_DEFERRED_SKIN": 1
+      "LUDUS_DEFERRED_SKIN": 1,
+      "LUDUS_DEFERRED_SCREEN_SPACE_GI": 0
     }
   },
   "renderer_atmosphere_skin_deferred": {
@@ -551,7 +554,8 @@
       "LUDUS_DEFERRED_MESH_LIGHTS": 1,
       "LUDUS_ATMOSPHERE_SURFACE": 1,
       "LUDUS_DEFERRED_SKIN": 1,
-      "LUDUS_DEFERRED_SKY_VISIBILITY_INPUT": 1
+      "LUDUS_DEFERRED_SKY_VISIBILITY_INPUT": 1,
+      "LUDUS_DEFERRED_SCREEN_SPACE_GI": 0
     }
   },
   "renderer_skin_blur": {
@@ -578,12 +582,42 @@
       "LUDUS_OPAQUE_COVERAGE": 0,
       "LUDUS_DEFERRED_MESH_LIGHTS": 1,
       "LUDUS_ATMOSPHERE_SURFACE": 0,
-      "LUDUS_DEFERRED_SKIN": 0
+      "LUDUS_DEFERRED_SKIN": 0,
+      "LUDUS_DEFERRED_SCREEN_SPACE_GI": 0
     }
   },
   "renderer_deferred_depth": {
     "source": "renderer_deferred_depth.lusl",
     "vertex": "DeferredVertexMain",
     "fragment": "DeferredDepthMain"
+  },
+  "renderer_screen_space_gi_resolve": {
+    "source": "renderer_deferred_lighting.lusl",
+    "vertex": "DeferredVertexMain",
+    "fragment": "DeferredGiResolveMain",
+    "fragment_storage": true,
+    "defines": {
+      "LUDUS_CLUSTERED": 1,
+      "LUDUS_SURFACE_FIDELITY": 1,
+      "LUDUS_AUTHORED_INPUTS": 1,
+      "LUDUS_DEBUG_VIEW": 0,
+      "LUDUS_GRAPH_REALTIME": 0,
+      "LUDUS_GRAPH_SURFACE_CHART": 0,
+      "LUDUS_OPAQUE_COVERAGE": 0,
+      "LUDUS_DEFERRED_MESH_LIGHTS": 1,
+      "LUDUS_ATMOSPHERE_SURFACE": 0,
+      "LUDUS_DEFERRED_SKIN": 0,
+      "LUDUS_DEFERRED_SCREEN_SPACE_GI": 1
+    }
+  },
+  "renderer_screen_space_gi_trace": {
+    "source": "renderer_screen_space_gi.lusl",
+    "vertex": "DeferredVertexMain",
+    "fragment": "TraceScreenSpaceDiffuseMain"
+  },
+  "renderer_screen_space_gi_composite": {
+    "source": "renderer_screen_space_gi.lusl",
+    "vertex": "DeferredVertexMain",
+    "fragment": "CompositeScreenSpaceDiffuseMain"
   }
 }

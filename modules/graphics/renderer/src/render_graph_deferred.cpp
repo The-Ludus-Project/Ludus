@@ -748,6 +748,11 @@ uint64 RenderGraphDeferredTargets::GetClearGlassAttachmentBytes() const noexcept
     return mClearGlass.GetAttachmentBytes();
 }
 
+uint64 RenderGraphDeferredTargets::GetScreenSpaceGiAttachmentBytes() const noexcept
+{
+    return mScreenSpaceGi.GetAttachmentBytes();
+}
+
 RenderGraphDeferredPass::~RenderGraphDeferredPass() noexcept
 {
     if (mTargetsOrNull != nullptr)
@@ -825,6 +830,12 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
                                   static_cast<float32>(meshLightCount),
                                   static_cast<float32>(meshLightGridWord)};
     mCamera = camera;
+    mShouldDrawScreenSpaceGi =
+        (camera.DiffuseBounce == ScreenSpaceDiffuse::Half || camera.DiffuseBounce == ScreenSpaceDiffuse::Full) &&
+        camera.Reference == false && camera.LightingView == DeferredLightingView::Final &&
+        mMaterial.HasMaterial == true && mMaterial.HasBakedIrradiance == false && mMaterial.HasSkin == false &&
+        mHasClearGlass == false && atmosphere.IsEnabled == false &&
+        operation.ColorLoad == content::render_graph_format::Load::Clear;
     // A zero multiplier marks a disabled ToneMap, whose raw linear output physical exposure must not change.
     const float32 baseExposure = camera.Exposure == ExposureMode::Physical && operation.ToneMappingExposure > 0
                                      ? ComputeExposureMultiplier(camera.ExposureValue100)
@@ -1096,11 +1107,52 @@ Status RenderGraphDeferredPass::Poll() noexcept
     {
         bindings = rhi::GetStatus(program.mDevice, mSkyVisibilityBindings);
     }
-    if (bindings != Status::Ready || mShouldSpreadSkin == false)
+    if (bindings != Status::Ready)
     {
         return mStatus = bindings;
     }
-    return mStatus = pollSkin();
+    if (mShouldDrawScreenSpaceGi == true)
+    {
+        return mStatus = pollScreenSpaceGi();
+    }
+    return mStatus = mShouldSpreadSkin == true ? pollSkin() : Status::Ready;
+}
+Status RenderGraphDeferredPass::pollScreenSpaceGi() noexcept
+{
+    RenderGraphDeferredTargets& targets = *mTargetsOrNull;
+    RenderGraphDeferredProgram& program = *targets.mProgramOrNull;
+    const Status ready = targets.mScreenSpaceGi.Prepare(program.mDevice,
+                                                        program.mVertex,
+                                                        targets.mWidth,
+                                                        targets.mHeight,
+                                                        mCamera.DiffuseBounce);
+    if (ready == Status::Unsupported)
+    {
+        mShouldDrawScreenSpaceGi = false;
+        return Status::Ready;
+    }
+    if (ready != Status::Ready)
+    {
+        return ready;
+    }
+    math::Matrix4 clipToWorld;
+    if (TryMakeCameraClipToWorld(mCamera, clipToWorld) == false)
+    {
+        return Status::InvalidDescription;
+    }
+    constexpr usize NORMAL_TARGET = 0;
+    constexpr usize BASE_TARGET = 1;
+    return mScreenSpaceGi.Prepare(targets.mScreenSpaceGi,
+                                  mCamera,
+                                  clipToWorld,
+                                  targets.mWidth,
+                                  targets.mHeight,
+                                  mExposure,
+                                  mToneCurve,
+                                  {mResolveResources.GetData(), mResolveResources.GetSize()},
+                                  targets.mSampled[NORMAL_TARGET],
+                                  targets.mSampled[BASE_TARGET],
+                                  targets.mDepth);
 }
 Status RenderGraphDeferredPass::pollSkin() noexcept
 {
@@ -1378,7 +1430,11 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
         lighting.ColorStore = rhi::RasterStore::Store;
         lighting.DepthStore = rhi::RasterStore::Discard;
     }
-    if (status == Status::Ready && mHasSkin == true)
+    if (status == Status::Ready && mShouldDrawScreenSpaceGi == true)
+    {
+        status = mScreenSpaceGi.Draw(fullscreenVertices, program.mIndices, lighting);
+    }
+    else if (status == Status::Ready && mHasSkin == true)
     {
         status = drawSkin(lighting);
     }

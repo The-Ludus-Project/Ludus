@@ -830,6 +830,7 @@ struct RenderGraphPreview::State final
     bool ShouldPresentDirectly = false;
     bool IsWorkLightEnabled = false;
     bool IsClearGlassEnabled = false;
+    bool IsScreenSpaceGiEnabled = false;
     bool IsCopyingDisplay = false;
     bool HasGpuFrame = false;
     bool HasPendingPreparation = false;
@@ -1615,6 +1616,18 @@ void RenderGraphPreview::SetClearGlassEnabled(bool isEnabled)
         mState->IsClearGlassEnabled = isEnabled;
         Q_EMIT Changed();
     }
+}
+void RenderGraphPreview::SetScreenSpaceGiEnabled(bool isEnabled)
+{
+    if (mState->IsScreenSpaceGiEnabled != isEnabled)
+    {
+        mState->IsScreenSpaceGiEnabled = isEnabled;
+        Q_EMIT Changed();
+    }
+}
+bool RenderGraphPreview::IsScreenSpaceGiEnabled() const noexcept
+{
+    return mState->IsScreenSpaceGiEnabled;
 }
 bool RenderGraphPreview::IsClearGlassEnabled() const noexcept
 {

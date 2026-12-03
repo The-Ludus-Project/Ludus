@@ -1,0 +1,208 @@
+// Thanks to Morgan McGuire and Michael Mara, "Efficient GPU Screen-Space Ray Tracing", JCGT 3(4), 2014, §§1–3,
+// https://jcgt.org/published/0003/04/04/. This baseline uses bounded linear world steps from §1.1 and one visible
+// depth layer. It classifies exhausted traces separately and leaves offscreen rays unresolved.
+#include "deferred_layout.luslh"
+#include "math.luslh"
+#include "renderer_deferred_fullscreen.luslh"
+
+extern slang "display_tone_mapping.slang"
+{
+    float32x3 MapSceneToDisplay(in float32x3 sceneColor, in float32 exposure, in uint32 curve);
+};
+
+static const uint32 GI_RAY_COUNT = 4;
+static const uint32 GI_STEP_COUNT = 10;
+static const float32 GI_RAY_LENGTH_METRES = 1.5;
+static const float32 GI_ORIGIN_BIAS_METRES = 0.015;
+static const float32 GI_HIT_THICKNESS_METRES = GI_RAY_LENGTH_METRES / float32(GI_STEP_COUNT);
+static const float32 GI_GUIDE_PLANE_DISTANCE_METRES = 0.025;
+static const float32 GI_GUIDE_NORMAL_COSINE = 0.9;
+static const float32 GI_BASIS_AXIS_COSINE = 0.9;
+static const float32 GI_DIELECTRIC_DIFFUSE_WEIGHT = 0.96;
+
+struct ScreenSpaceGiView
+{
+    float32x4 ClipToWorldRows[DEFERRED_VIEW_ROWS];
+    float32x4 WorldToClipRows[DEFERRED_VIEW_ROWS];
+    // XY: full-size pixels. Z: half/full divisor. W: clear depth.
+    float32x4 ExtentPixel;
+    // X: linear exposure (zero disables mapping). Y: curve.
+    float32x4 Display;
+};
+
+Texture2D<float32x4> giSenderTexture;
+Texture2D<float32x4> giNormalTexture;
+Texture2D<float32> giDepthTexture;
+Texture2D<float32x4> giRadianceTexture;
+Texture2D<float32x4> giBaseTexture;
+Texture2D<float32x4> giTraceTexture;
+ConstantBuffer<ScreenSpaceGiView> giView;
+
+enum class ScreenTraceResult : uint32
+{
+    Miss,
+    Hit,
+    Exhausted,
+};
+
+float32x3 ReconstructPositionWorld(int32x2 positionPixel, float32 depth)
+{
+    float32x2 positionClip = (float32x2(positionPixel) + 0.5) / giView.ExtentPixel.xy *
+        float32x2(2, -2) + float32x2(-1, 1);
+    float32x4 homogeneousClip = float32x4(positionClip, depth, 1);
+    float32x4 homogeneousWorld = float32x4(dot(giView.ClipToWorldRows[0], homogeneousClip),
+                                           dot(giView.ClipToWorldRows[1], homogeneousClip),
+                                           dot(giView.ClipToWorldRows[2], homogeneousClip),
+                                           dot(giView.ClipToWorldRows[3], homogeneousClip));
+    return homogeneousWorld.xyz / homogeneousWorld.w;
+}
+
+float32x4 ProjectPositionClip(float32x3 positionWorld)
+{
+    float32x4 homogeneousWorld = float32x4(positionWorld, 1);
+    return float32x4(dot(giView.WorldToClipRows[0], homogeneousWorld),
+                     dot(giView.WorldToClipRows[1], homogeneousWorld),
+                     dot(giView.WorldToClipRows[2], homogeneousWorld),
+                     dot(giView.WorldToClipRows[3], homogeneousWorld));
+}
+
+ScreenTraceResult TraceDiffuseRay(int32x2 originPixel, float32x3 originWorld, float32x3 directionWorld,
+                                  out float32x3 outRadiance)
+{
+    outRadiance = float32x3(0);
+    bool isReverseDepth = giView.ExtentPixel.w == 0;
+    for (uint32 step = 1; step <= GI_STEP_COUNT; ++step)
+    {
+        float32 distanceMetres = float32(step) * GI_HIT_THICKNESS_METRES;
+        float32x3 positionWorld = originWorld + directionWorld * distanceMetres;
+        float32x4 homogeneousClip = ProjectPositionClip(positionWorld);
+        if (homogeneousClip.w <= 0)
+            return ScreenTraceResult::Miss;
+        float32x3 positionClip = homogeneousClip.xyz / homogeneousClip.w;
+        float32x2 uv = positionClip.xy * float32x2(0.5, -0.5) + 0.5;
+        if (any(uv < float32x2(0)) == true || any(uv >= float32x2(1)) == true || positionClip.z < 0 || positionClip.z > 1)
+            return ScreenTraceResult::Miss;
+        int32x2 positionPixel = int32x2(uv * giView.ExtentPixel.xy);
+        if (all(positionPixel == originPixel) == true)
+            continue;
+        int32x3 addressPixel = int32x3(positionPixel, 0);
+        float32 depth = giDepthTexture.Load(addressPixel);
+        bool isInFront = isReverseDepth == true ? positionClip.z > depth : positionClip.z < depth;
+        if (depth == giView.ExtentPixel.w || isInFront == true)
+            continue;
+        float32x3 surfaceWorld = ReconstructPositionWorld(positionPixel, depth);
+        float32x3 separationWorld = positionWorld - surfaceWorld;
+        if (dot(separationWorld, separationWorld) > GI_HIT_THICKNESS_METRES * GI_HIT_THICKNESS_METRES)
+            return ScreenTraceResult::Miss;
+        float32x3 normalWorld = giNormalTexture.Load(addressPixel).xyz;
+        if (dot(normalWorld, directionWorld) >= 0)
+            return ScreenTraceResult::Miss;
+        outRadiance = giSenderTexture.Load(addressPixel).rgb;
+        return ScreenTraceResult::Hit;
+    }
+    return ScreenTraceResult::Exhausted;
+}
+
+[stage(fragment)]
+float32x4 TraceScreenSpaceDiffuseMain(in DeferredVarying value)
+{
+    int32x2 positionPixel = int32x2(value.PositionClip.xy) * int32(giView.ExtentPixel.z);
+    int32x3 addressPixel = int32x3(positionPixel, 0);
+    float32 depth = giDepthTexture.Load(addressPixel);
+    if (depth == giView.ExtentPixel.w)
+        return float32x4(0);
+    float32x3 normalWorld = normalize(giNormalTexture.Load(addressPixel).xyz);
+    float32x3 originWorld = ReconstructPositionWorld(positionPixel, depth) + normalWorld * GI_ORIGIN_BIAS_METRES;
+    float32x3 axisWorld = abs(normalWorld.y) < GI_BASIS_AXIS_COSINE ? float32x3(0, 1, 0) : float32x3(1, 0, 0);
+    float32x3 tangentWorld = normalize(cross(axisWorld, normalWorld));
+    float32x3 bitangentWorld = cross(normalWorld, tangentWorld);
+    // Equal-area radial strata and a fixed pixel rotation. Full and half mode share rays at even coordinates.
+    static const float32 GI_RADIAL_ROTATION = 0.6180339887;
+    static const float32 GI_PIXEL_ROTATION_Y = 0.3819660113;
+    float32 rotation = frac(dot(float32x2(positionPixel), float32x2(GI_RADIAL_ROTATION, GI_PIXEL_ROTATION_Y)));
+    float32x3 sum = float32x3(0);
+    uint32 hits = 0;
+    uint32 exhausted = 0;
+    for (uint32 ray = 0; ray < GI_RAY_COUNT; ++ray)
+    {
+        float32 radialSquared = (float32(ray) + 0.5) / float32(GI_RAY_COUNT);
+        float32 angle = TAU * frac(float32(ray) * GI_RADIAL_ROTATION + rotation);
+        float32 radius = sqrt(radialSquared);
+        float32x3 directionWorld = radius * (cos(angle) * tangentWorld + sin(angle) * bitangentWorld) +
+            sqrt(1 - radialSquared) * normalWorld;
+        float32x3 radiance;
+        ScreenTraceResult result = TraceDiffuseRay(positionPixel, originWorld, directionWorld, out radiance);
+        hits += result == ScreenTraceResult::Hit ? 1 : 0;
+        exhausted += result == ScreenTraceResult::Exhausted ? 1 : 0;
+        sum += radiance;
+    }
+    // Zero means uncovered. Hits and exhausted rays have separate digits; remaining rays are geometric misses.
+    float32 sampleCounts = float32(1 + hits + (GI_RAY_COUNT + 1) * exhausted);
+    return float32x4(sum / float32(GI_RAY_COUNT), sampleCounts);
+}
+
+float32x3 ReconstructDiffuseBounce(int32x2 positionPixel, float32 depth)
+{
+    int32 divisor = int32(giView.ExtentPixel.z);
+    if (divisor == 1)
+        return giTraceTexture.Load(int32x3(positionPixel, 0)).rgb;
+    int32x2 extentPixel = int32x2(giView.ExtentPixel.xy);
+    int32x2 maximumTapPixel = (extentPixel - 1) / divisor;
+    float32x2 positionTracePixel = float32x2(positionPixel) / float32(divisor);
+    int32x2 firstTapPixel = int32x2(floor(positionTracePixel));
+    float32x2 fraction = frac(positionTracePixel);
+    float32x3 centerWorld = ReconstructPositionWorld(positionPixel, depth);
+    float32x3 centerNormalWorld = normalize(giNormalTexture.Load(int32x3(positionPixel, 0)).xyz);
+    float32x3 sum = float32x3(0);
+    float32 totalWeight = 0;
+    for (int32 y = 0; y <= 1; ++y)
+    {
+        for (int32 x = 0; x <= 1; ++x)
+        {
+            float32 weight = (x == 0 ? 1 - fraction.x : fraction.x) * (y == 0 ? 1 - fraction.y : fraction.y);
+            if (weight == 0)
+                continue;
+            int32x2 tapPixel = min(firstTapPixel + int32x2(x, y), maximumTapPixel);
+            float32x4 tap = giTraceTexture.Load(int32x3(tapPixel, 0));
+            if (tap.w == 0)
+                continue;
+            int32x2 guidePixel = tapPixel * divisor;
+            int32x3 guideAddressPixel = int32x3(guidePixel, 0);
+            float32 guideDepth = giDepthTexture.Load(guideAddressPixel);
+            float32x3 guideWorld = ReconstructPositionWorld(guidePixel, guideDepth);
+            float32x3 guideNormalWorld = normalize(giNormalTexture.Load(guideAddressPixel).xyz);
+            if (dot(centerNormalWorld, guideNormalWorld) < GI_GUIDE_NORMAL_COSINE ||
+                abs(dot(centerNormalWorld, guideWorld - centerWorld)) > GI_GUIDE_PLANE_DISTANCE_METRES)
+                continue;
+            sum += weight * tap.rgb;
+            totalWeight += weight;
+        }
+    }
+    return totalWeight > 0 ? sum / totalWeight : float32x3(0);
+}
+
+struct ScreenSpaceGiOutput
+{
+    float32x4 Color;
+    float32 Depth : Depth;
+};
+
+[stage(fragment)]
+ScreenSpaceGiOutput CompositeScreenSpaceDiffuseMain(in DeferredVarying value)
+{
+    int32x2 positionPixel = int32x2(value.PositionClip.xy);
+    int32x3 addressPixel = int32x3(positionPixel, 0);
+    float32x4 resolved = giRadianceTexture.Load(addressPixel);
+    if (resolved.w == 0)
+        discard;
+    float32 depth = giDepthTexture.Load(addressPixel);
+    float32x4 baseMetallic = giBaseTexture.Load(addressPixel);
+    // The cosine-weighted estimator already cancels the Lambert cosine and reciprocal pi.
+    float32x3 diffuse = ReconstructDiffuseBounce(positionPixel, depth) * baseMetallic.rgb *
+        (1 - saturate(baseMetallic.w)) * GI_DIELECTRIC_DIFFUSE_WEIGHT;
+    float32x3 radiance = resolved.rgb + diffuse;
+    if (giView.Display.x > 0)
+        radiance = MapSceneToDisplay(radiance, giView.Display.x, uint32(giView.Display.y));
+    ScreenSpaceGiOutput output = { .Color = float32x4(radiance, 1), .Depth = depth };
+    return output;
+}
