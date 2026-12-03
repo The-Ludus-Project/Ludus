@@ -6,8 +6,12 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/threading/thread.hpp>
+#include <ludus/foundation/threading/worker_queue.hpp>
+#include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 
+#include <atomic>
 #include <cstring>
 
 #include "gpu_preview_data.h"
@@ -755,8 +759,19 @@ Status PollGraphShaderTextureView(rhi::DeviceHandle device, internal::GpuPreview
     return status == Status::Ready ? rhi::GetStatus(device, inoutTexture.View) : status;
 }
 
+/// Finish a reserved job's creation once its ray scene is ready (defined after PollGpuJob).
+Status
+AdvanceGpuPreviewCreation(rhi::DeviceHandle device, GpuPreviewState& inoutState, GpuPreviewRecord& inoutJob) noexcept;
 Status PollGpuJob(rhi::DeviceHandle device, GpuPreviewState& inoutState, GpuPreviewRecord& inoutJob) noexcept
 {
+    if (inoutJob.CreationOrNull.Get() != nullptr)
+    {
+        const Status created = AdvanceGpuPreviewCreation(device, inoutState, inoutJob);
+        if (created != Status::Ready)
+        {
+            return created;
+        }
+    }
     if (inoutJob.Setup == Status::Pending)
     {
         const bool hasImage = inoutJob.WorkItemCount == 0 && rhi::IsNull(inoutJob.StorageTexture) == true &&
@@ -1064,6 +1079,168 @@ Status PrepareVisibilityInput(rhi::DeviceHandle device,
     }
     return PollGpuJob(device, inoutState, inoutJob);
 }
+/// Test override of GPU_PREVIEW_WORKER_SCENE_TRIANGLES (RenderGraphRayPass::SetGraphRayScenePreparationForTesting).
+std::atomic<usize> gWorkerSceneTriangles{internal::GPU_PREVIEW_WORKER_SCENE_TRIANGLES};
+/// While set, worker preparations wait before their stages, so a test observes Pending deterministically.
+std::atomic<bool> gIsWorkerPreparationHeld{false};
+/// Interval at which a held worker preparation looks again; tests only.
+constexpr time::Duration HELD_PREPARATION_POLL_INTERVAL = time::Milliseconds(1);
+/// Run a preparation's CPU stages on the calling thread; see internal::GpuPreviewScenePreparation.
+void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPreparation) noexcept
+{
+    LUDUS_PROFILE_SCOPE(GpuPreviewScenePreparation);
+    if (inoutPreparation.IsSourcePending == true)
+    {
+        // The caller's retained inputs; diagnostics and World-feature tables already point at owned copies.
+        inoutPreparation.IsSourcePending = false;
+        const Status frozen = internal::FreezeMaterialGraphRayScene(inoutPreparation.Source,
+                                                                    inoutPreparation.Capture,
+                                                                    inoutPreparation.CpuRemaining,
+                                                                    inoutPreparation.Scene);
+        if (frozen != Status::Ready)
+        {
+            inoutPreparation.Result = frozen;
+            return;
+        }
+    }
+    ReferenceJob& scene = *inoutPreparation.Scene;
+    SceneShaderDiagnostics& diagnostics = inoutPreparation.Diagnostics;
+    const usize cpuRemaining = inoutPreparation.CpuRemaining;
+    Status status = Status::Ready;
+    if (scene.Info.CpuBytes > cpuRemaining)
+    {
+        status =
+            internal::RejectSceneMemory(&diagnostics, SceneMemoryBudget::CpuScene, scene.Info.CpuBytes, cpuRemaining);
+    }
+    const internal::ReferenceBuildStop& stop = inoutPreparation.Stop;
+    if (status == Status::Ready && inoutPreparation.IsGraphScene == true)
+    {
+        status = internal::FinishMaterialGraphRayScene(scene, &stop);
+        if (status == Status::Ready && stop.IsRequested.load(std::memory_order_relaxed) == true)
+        {
+            status = Status::InvalidState;
+        }
+        if (status == Status::Ready &&
+            ReferenceFingerprint(scene, cpuRemaining - scene.Info.CpuBytes, &diagnostics) == false)
+        {
+            status =
+                diagnostics.ExceededBudget != SceneMemoryBudget::None ? Status::CapacityExceeded : Status::OutOfMemory;
+        }
+    }
+    if (status == Status::Ready && stop.IsRequested.load(std::memory_order_relaxed) == true)
+    {
+        status = Status::InvalidState;
+    }
+    if (status == Status::Ready)
+    {
+        status = PackGpuScene(scene,
+                              inoutPreparation.ShouldPackVisibility,
+                              inoutPreparation.ShouldPartitionNativeOpacity,
+                              cpuRemaining - scene.Info.CpuBytes,
+                              inoutPreparation.Data,
+                              inoutPreparation.Texels,
+                              inoutPreparation.Uniform,
+                              &diagnostics);
+    }
+    // World-feature tables follow the scene words at an aligned offset, so each binds as its own range.
+    struct WorldTableRange final
+    {
+        const Array<math::Vector4>* Table;
+        usize* OutOffset;
+        usize* OutBytes;
+    };
+    internal::GpuPreviewWorldTables& worldTables = inoutPreparation.WorldTables;
+    const StaticArray<WorldTableRange, 2> ranges{{
+        {&scene.AerialPerspectiveTable, &worldTables.AerialPerspectiveOffset, &worldTables.AerialPerspectiveBytes},
+        {&scene.AtmosphereSkyTable, &worldTables.AtmosphereSkyOffset, &worldTables.AtmosphereSkyBytes},
+    }};
+    Array<math::Vector4>& data = inoutPreparation.Data;
+    for (const WorldTableRange& range : ranges)
+    {
+        const Array<math::Vector4>& table = *range.Table;
+        if (status != Status::Ready || table.IsEmpty() == true)
+        {
+            continue;
+        }
+        constexpr usize ALIGNMENT_WORDS = LUDUS_GRAPH_WORLD_TABLE_ALIGNMENT_BYTES / sizeof(math::Vector4);
+        const usize offsetWords = (data.GetSize() + ALIGNMENT_WORDS - 1) / ALIGNMENT_WORDS * ALIGNMENT_WORDS;
+        if (data.TryResize(offsetWords + table.GetSize()) == false)
+        {
+            status = Status::OutOfMemory;
+            continue;
+        }
+        for (usize i = 0; i < table.GetSize(); ++i)
+        {
+            data[offsetWords + i] = table[i];
+        }
+        *range.OutOffset = offsetWords * sizeof(math::Vector4);
+        *range.OutBytes = table.GetSize() * sizeof(math::Vector4);
+    }
+    inoutPreparation.Result = status;
+}
+/// Worker lane entry: skip a preparation no job wants any longer, else run its stages.
+void ExecuteGpuPreviewScenePreparation(void* contextOrNull) noexcept
+{
+    internal::GpuPreviewScenePreparation& preparation =
+        *static_cast<internal::GpuPreviewScenePreparation*>(contextOrNull);
+    while (gIsWorkerPreparationHeld.load(std::memory_order_acquire) == true &&
+           preparation.Stage.load(std::memory_order_acquire) == internal::GpuPreviewPreparationStage::Queued)
+    {
+        threading::SleepFor(HELD_PREPARATION_POLL_INTERVAL);
+    }
+    internal::GpuPreviewPreparationStage expected = internal::GpuPreviewPreparationStage::Queued;
+    if (preparation.Stage.compare_exchange_strong(expected,
+                                                  internal::GpuPreviewPreparationStage::Running,
+                                                  std::memory_order_acq_rel) == false)
+    {
+        // Cancelled by the owner thread, which released the scene.
+        preparation.Result = Status::InvalidState;
+        return;
+    }
+    RunGpuPreviewScenePreparation(preparation);
+}
+/// Owner-thread completion: publish the result to the waiting job, or destroy an abandoned preparation.
+void CompleteGpuPreviewScenePreparation(void* contextOrNull) noexcept
+{
+    internal::GpuPreviewScenePreparation* preparation =
+        static_cast<internal::GpuPreviewScenePreparation*>(contextOrNull);
+    preparation->ReleaseInputs();
+    preparation->IsComplete = true;
+    if (preparation->IsAbandoned == true)
+    {
+        // Ownership came back from ReleaseGpuPreviewScenePreparation.
+        const core::UniquePtr<internal::GpuPreviewScenePreparation> owner{preparation};
+    }
+}
+/// Deliver every finished worker preparation on the owner thread.
+void DeliverGpuPreviewScenePreparations(GpuPreviewState& inoutState) noexcept
+{
+    while (inoutState.IsWorkerStarted == true && inoutState.Worker.Poll() == true)
+    {
+    }
+}
+/// Hand a preparation to the worker lane, starting it on first use. False leaves it with the caller, who runs it.
+bool SubmitGpuPreviewScenePreparation(GpuPreviewState& inoutState,
+                                      internal::GpuPreviewScenePreparation& inoutPreparation) noexcept
+{
+    if (inoutState.IsWorkerUnavailable == true)
+    {
+        return false;
+    }
+    if (inoutState.IsWorkerStarted == false)
+    {
+        if (inoutState.Worker.Initialize() != threading::WorkerQueueStatus::Ready)
+        {
+            inoutState.IsWorkerUnavailable = true;
+            return false;
+        }
+        inoutState.IsWorkerStarted = true;
+    }
+    inoutPreparation.IsSubmitted = inoutState.Worker.Submit(&ExecuteGpuPreviewScenePreparation,
+                                                            &CompleteGpuPreviewScenePreparation,
+                                                            &inoutPreparation) == threading::WorkerQueueStatus::Ready;
+    return inoutPreparation.IsSubmitted;
+}
 } // namespace
 } // namespace ludus::graphics::renderer
 
@@ -1091,6 +1268,18 @@ namespace ludus::graphics::renderer
 void Renderer::State::DropGpuPreview(usize slot) noexcept
 {
     GpuPreviewRecord& job = GpuPreview->Jobs[slot];
+    if (job.CreationOrNull.Get() != nullptr)
+    {
+        // A job dropped while its scene prepares: jobs sharing its record fail instead of waiting for it, and an
+        // unfinished worker preparation is cancelled and destroyed by its completion.
+        internal::GpuPreviewSceneRecord& record = GpuPreview->Scenes[job.Scene];
+        if (job.CreationOrNull->SharedScene == internal::NO_GPU_PREVIEW_SCENE && record.IsPreparing == true)
+        {
+            record.IsPreparing = false;
+            record.PreparationFailure = Status::InvalidState;
+        }
+        job.CreationOrNull.Reset();
+    }
     job.CameraUpdate.Reset();
     internal::ReleaseGpuPreviewTiles(Device, *GpuPreview, job);
     job.Denoiser.Reset();
@@ -1684,6 +1873,7 @@ Status Renderer::PollGpuPreview() noexcept
         return status;
     }
     internal::GpuPreviewState& state = *mState->GpuPreview;
+    DeliverGpuPreviewScenePreparations(state);
     if (state.Setup != Status::Pending)
     {
         if (state.Setup == Status::Ready)
@@ -2226,35 +2416,107 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     const bool shouldReusePackedScene = isSceneShared == true &&
                                         state.Scenes[sharedScene].SceneData == graphSceneOrNull->SceneData &&
                                         AreCapturesEqual(state.Scenes[sharedScene].Capture, description) == true;
-    core::UniquePtr<ReferenceJob> scene;
-    SceneShaderDiagnostics localDiagnostics;
-    SceneShaderDiagnostics* diagnosticsOrNull =
-        graphSceneOrNull != nullptr && graphSceneOrNull->DiagnosticsOrNull != nullptr
-            ? graphSceneOrNull->DiagnosticsOrNull
-            : &localDiagnostics;
-    usize sceneCpuBytes = 0;
-    if (shouldReusePackedScene == true)
+    internal::GpuPreviewCreation* creationAllocationOrNull = new (std::nothrow) internal::GpuPreviewCreation;
+    core::UniquePtr<internal::GpuPreviewCreation> creation{creationAllocationOrNull};
+    if (creation.Get() == nullptr)
     {
-        sceneCpuBytes = state.Scenes[sharedScene].SceneCpuBytes;
+        return Status::OutOfMemory;
     }
-    else
+    creation->Description = description;
+    creation->SharedScene = sharedScene;
+    creation->ShouldReusePackedScene = shouldReusePackedScene;
+    creation->CpuRemaining = mState->Reference->Options.CpuByteBudget - mState->Reference->CpuBytes;
+    creation->DiagnosticsOrNull = graphSceneOrNull != nullptr ? graphSceneOrNull->DiagnosticsOrNull : nullptr;
+    if (invocationOrNull != nullptr)
     {
-        if (graphSceneOrNull != nullptr)
+        creation->HasInvocation = true;
+        creation->Invocation = *invocationOrNull;
+        creation->Invocation.SceneSourceOrNull = nullptr;
+        for (usize bufferIndex = 0; bufferIndex < invocationOrNull->Buffers.GetSize(); ++bufferIndex)
         {
-            status = internal::BuildMaterialGraphRayScene(*graphSceneOrNull,
-                                                          description,
-                                                          mState->Reference->Options.CpuByteBudget -
-                                                              mState->Reference->CpuBytes,
-                                                          scene);
-            if (status == Status::Ready && ReferenceFingerprint(*scene,
-                                                                mState->Reference->Options.CpuByteBudget -
-                                                                    mState->Reference->CpuBytes - scene->Info.CpuBytes,
-                                                                diagnosticsOrNull) == false)
+            creation->Buffers[bufferIndex] = invocationOrNull->Buffers[bufferIndex];
+        }
+        creation->Invocation.Buffers =
+            invocationOrNull->Buffers.IsEmpty() == true
+                ? BorrowedView<const GpuPreviewGraphBuffer>{}
+                : BorrowedView<const GpuPreviewGraphBuffer>{creation->Buffers.GetData(),
+                                                            invocationOrNull->Buffers.GetSize()};
+    }
+    SceneShaderDiagnostics* diagnosticsOrNull =
+        creation->DiagnosticsOrNull != nullptr ? creation->DiagnosticsOrNull : &creation->LocalDiagnostics;
+    const usize cpuRemaining = creation->CpuRemaining;
+    bool shouldPrepareOnWorker = false;
+    if (shouldReusePackedScene == false)
+    {
+        internal::GpuPreviewScenePreparation* preparationAllocationOrNull =
+            new (std::nothrow) internal::GpuPreviewScenePreparation;
+        core::UniquePtr<internal::GpuPreviewScenePreparation> preparation{preparationAllocationOrNull};
+        if (preparation.Get() == nullptr)
+        {
+            return Status::OutOfMemory;
+        }
+        preparation->CpuRemaining = cpuRemaining;
+        preparation->ShouldPackVisibility = state.HasVisibilityBuffer;
+        preparation->ShouldPartitionNativeOpacity = state.HasNativeRayQueries;
+        const RenderGraphInputRetention* retentionOrNull =
+            graphSceneOrNull != nullptr ? graphSceneOrNull->InputRetentionOrNull : nullptr;
+        const usize workerTriangles = gWorkerSceneTriangles.load(std::memory_order_relaxed);
+        void* inputsTokenOrNull = nullptr;
+        if (retentionOrNull != nullptr && retentionOrNull->RetainOrNull != nullptr &&
+            retentionOrNull->ReleaseOrNull != nullptr &&
+            internal::CountMaterialGraphRayTriangles(*graphSceneOrNull) >= workerTriangles)
+        {
+            inputsTokenOrNull = retentionOrNull->RetainOrNull(retentionOrNull->ContextOrNull);
+        }
+        if (inputsTokenOrNull != nullptr)
+        {
+            // The caller keeps its inputs until the token is released, so even the copy of them runs on the
+            // worker. Only the graph's World-feature tables, which the next Update replaces, are copied here.
+            preparation->InputsTokenOrNull = inputsTokenOrNull;
+            preparation->ReleaseInputsOrNull = retentionOrNull->ReleaseOrNull;
+            const BorrowedView<const math::Vector4> skyTable = graphSceneOrNull->AtmosphereSkyTable;
+            const BorrowedView<const math::Vector4> aerialTable = graphSceneOrNull->AerialPerspectiveTable;
+            if (skyTable.IsValid() == false || aerialTable.IsValid() == false)
             {
-                return diagnosticsOrNull != nullptr && diagnosticsOrNull->ExceededBudget != SceneMemoryBudget::None
-                           ? Status::CapacityExceeded
-                           : Status::OutOfMemory;
+                return Status::InvalidDescription;
             }
+            if (preparation->AtmosphereSkyTable.TryResize(skyTable.GetSize()) == false ||
+                preparation->AerialPerspectiveTable.TryResize(aerialTable.GetSize()) == false)
+            {
+                return Status::OutOfMemory;
+            }
+            for (usize i = 0; i < skyTable.GetSize(); ++i)
+            {
+                preparation->AtmosphereSkyTable[i] = skyTable[i];
+            }
+            for (usize i = 0; i < aerialTable.GetSize(); ++i)
+            {
+                preparation->AerialPerspectiveTable[i] = aerialTable[i];
+            }
+            preparation->Source = *graphSceneOrNull;
+            preparation->Source.DiagnosticsOrNull = &preparation->Diagnostics;
+            preparation->Source.InputRetentionOrNull = nullptr;
+            preparation->Source.AtmosphereSkyTable = {preparation->AtmosphereSkyTable.GetData(),
+                                                      preparation->AtmosphereSkyTable.GetSize()};
+            preparation->Source.AerialPerspectiveTable = {preparation->AerialPerspectiveTable.GetData(),
+                                                          preparation->AerialPerspectiveTable.GetSize()};
+            preparation->Capture = description;
+            preparation->IsSourcePending = true;
+            preparation->IsGraphScene = true;
+            shouldPrepareOnWorker = true;
+        }
+        else if (graphSceneOrNull != nullptr)
+        {
+            // Only the copy of the caller's inputs happens here; the BVH and everything after it read owned data.
+            status =
+                internal::FreezeMaterialGraphRayScene(*graphSceneOrNull, description, cpuRemaining, preparation->Scene);
+            if (status != Status::Ready)
+            {
+                return status;
+            }
+            preparation->IsGraphScene = true;
+            preparation->Diagnostics = *diagnosticsOrNull;
+            shouldPrepareOnWorker = preparation->Scene->Scene.Triangles.GetSize() >= workerTriangles;
         }
         else if (state.IsGraphRayScene == true)
         {
@@ -2280,53 +2542,136 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
                     return Status::OutOfMemory;
                 }
             }
-            const usize remaining = mState->Reference->Options.CpuByteBudget - mState->Reference->CpuBytes;
             const usize inputBytes = inputs.GetCapacity() * sizeof(internal::GraphRaySceneInput);
-            if (inputBytes > remaining)
+            if (inputBytes > cpuRemaining)
             {
                 return Status::CapacityExceeded;
             }
             status = internal::BuildGraphRayScene({inputs.GetData(), inputs.GetSize()},
                                                   description,
-                                                  remaining - inputBytes,
-                                                  scene);
+                                                  cpuRemaining - inputBytes,
+                                                  preparation->Scene);
             if (status == Status::Ready &&
-                ReferenceFingerprint(*scene, remaining - inputBytes - scene->Info.CpuBytes) == false)
+                ReferenceFingerprint(*preparation->Scene,
+                                     cpuRemaining - inputBytes - preparation->Scene->Info.CpuBytes) == false)
             {
                 return Status::OutOfMemory;
             }
         }
         else
         {
-            status = mState->BuildReferenceJob(Access::Slot(snapshot), description, scene, true);
+            status = mState->BuildReferenceJob(Access::Slot(snapshot), description, preparation->Scene, true);
         }
         if (status != Status::Ready)
         {
             return status;
         }
-        sceneCpuBytes = scene->Info.CpuBytes;
+        creation->Preparation.Swap(preparation);
     }
-    // Frozen geometry/BVH and input texels are CPU setup data; no host path state exists.
-    const foundation::usize cpuRemaining = mState->Reference->Options.CpuByteBudget - mState->Reference->CpuBytes;
-    if (sceneCpuBytes > cpuRemaining)
+    // Reserve the job, and the record of a scene it does not share, as the caller's Pending candidate. A sharing
+    // job of this update can join the record before its scene exists, because its scene data and capture are known.
+    GpuPreviewRecord& job = state.Jobs[slot];
+    job.Used = job.Owned = true;
+    job.Setup = Status::Pending;
+    job.Info = {};
+    job.HasImage = false;
+    if (isSceneShared == true)
     {
-        return internal::RejectSceneMemory(diagnosticsOrNull, SceneMemoryBudget::CpuScene, sceneCpuBytes, cpuRemaining);
+        state.Scenes[sharedScene].References += 1;
+        job.Scene = sharedScene;
     }
-    const usize scratch = cpuRemaining - sceneCpuBytes;
-    Array<math::Vector4> data;
-    Array<math::Vector4> texels;
+    else
+    {
+        // Each job holds at most one record, so a free record exists for this free job slot.
+        usize sceneSlot = 0;
+        while (sceneSlot < state.Scenes.GetSize() && state.Scenes[sceneSlot].References != 0)
+        {
+            ++sceneSlot;
+        }
+        LUDUS_ASSERT(sceneSlot < state.Scenes.GetSize());
+        internal::GpuPreviewSceneRecord& record = state.Scenes[sceneSlot];
+        record.References = 1;
+        record.IsPreparing = true;
+        record.PreparationFailure = Status::Ready;
+        record.SceneData =
+            graphSceneOrNull != nullptr ? graphSceneOrNull->SceneData : creation->Preparation->Scene->SceneData;
+        record.Capture = description;
+        job.Scene = sceneSlot;
+    }
+    job.CreationOrNull.Swap(creation);
+    internal::GpuPreviewScenePreparation* preparationOrNull = job.CreationOrNull->Preparation.Get();
+    if (shouldPrepareOnWorker == false || SubmitGpuPreviewScenePreparation(state, *preparationOrNull) == false)
+    {
+        if (preparationOrNull != nullptr)
+        {
+            RunGpuPreviewScenePreparation(*preparationOrNull);
+            preparationOrNull->ReleaseInputs();
+            preparationOrNull->IsComplete = true;
+        }
+    }
+    status = PollGpuJob(mState->Device, state, job);
+    if (Accepted(status) == false)
+    {
+        mState->DropGpuPreview(slot);
+        return status;
+    }
+    outOutput = Access::Make<renderer::GpuPreview>({mState->Owner, job.Generation, slot});
+    return status;
+}
+namespace
+{
+/// Create the GPU resources of a reserved job whose ray scene is ready: its own finished preparation, or the packed
+/// scene of the record it shares. Admission against the preview, RHI and device budgets happens here, against what
+/// lives now. Failure leaves partial resources for DropGpuPreview and writes budget findings to the diagnostics.
+Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
+                                    GpuPreviewState& inoutState,
+                                    GpuPreviewRecord& inoutJob,
+                                    const internal::GpuPreviewCreation& creation,
+                                    SceneShaderDiagnostics* diagnosticsOrNull) noexcept
+{
+    GpuPreviewState& state = inoutState;
+    GpuPreviewRecord& job = inoutJob;
+    namespace format = content::render_graph_format;
+    const ReferenceCaptureDescription& description = creation.Description;
+    const GpuPreviewGraphInvocation* invocationOrNull = creation.HasInvocation == true ? &creation.Invocation : nullptr;
+    const internal::GpuPreviewScenePreparation* preparationOrNull = creation.Preparation.Get();
+    const bool isSceneShared = creation.SharedScene != internal::NO_GPU_PREVIEW_SCENE;
+    const uint32 workItemCount = invocationOrNull != nullptr ? invocationOrNull->WorkItemCount : 0;
+    const bool isBufferDispatch = workItemCount != 0;
+    StaticArray<rhi::TextureHandle, format::MAX_SAMPLED_TEXTURES> sampledTextures{};
+    if (invocationOrNull != nullptr)
+    {
+        sampledTextures[0] = invocationOrNull->ColorInput;
+        for (uint32 slot = 1; slot < format::MAX_SAMPLED_TEXTURES; ++slot)
+        {
+            sampledTextures[slot] = invocationOrNull->AdditionalSampledTextures[slot - 1];
+        }
+    }
+    const rhi::TextureHandle storageTexture =
+        invocationOrNull != nullptr ? invocationOrNull->StorageTexture : rhi::TextureHandle{};
+    const bool isStorageDispatch = rhi::IsNull(storageTexture) == false;
+    const bool hasShaderOutputsOnly = invocationOrNull != nullptr && invocationOrNull->HasShaderOutputsOnly == true;
+    const bool hasImage = isBufferDispatch == false && isStorageDispatch == false && hasShaderOutputsOnly == false;
+    const bool hasExplicitImageLaunch = invocationOrNull != nullptr && invocationOrNull->HasExplicitImageLaunch == true;
+    const bool hasRayPathCapture = invocationOrNull != nullptr && invocationOrNull->RayPathCapture.Size != 0 &&
+                                   invocationOrNull->RayPathCapture.Buffer != rhi::BufferHandle{};
+    const usize cpuRemaining = creation.CpuRemaining;
     internal::GpuPreviewUniform uniform;
+    internal::GpuPreviewWorldTables worldTables;
+    usize sceneCpuBytes = 0;
     usize dataBytes = 0;
     usize texelBytes = 0;
     uint32 sceneData = 0;
     uint64 fingerprintLow = 0;
     uint64 fingerprintHigh = 0;
-    internal::GpuPreviewWorldTables worldTables;
-    if (shouldReusePackedScene == true)
+    const Array<math::Vector4>* dataOrNull = nullptr;
+    const Array<math::Vector4>* texelsOrNull = nullptr;
+    if (creation.ShouldReusePackedScene == true)
     {
-        const internal::GpuPreviewSceneRecord& record = state.Scenes[sharedScene];
+        const internal::GpuPreviewSceneRecord& record = state.Scenes[job.Scene];
         uniform = record.PackedUniform;
         worldTables = record.WorldTables;
+        sceneCpuBytes = record.SceneCpuBytes;
         dataBytes = record.DataBytes;
         texelBytes = record.TexelBytes;
         sceneData = record.SceneData;
@@ -2335,62 +2680,32 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     }
     else
     {
-        status = PackGpuScene(*scene,
-                              mState->GpuPreview->HasVisibilityBuffer,
-                              mState->GpuPreview->HasNativeRayQueries,
-                              scratch,
-                              data,
-                              texels,
-                              uniform,
-                              diagnosticsOrNull);
-        if (status != Status::Ready)
-        {
-            return status;
-        }
-        // World-feature tables follow the scene words at an aligned offset, so each binds as its own range.
-        struct WorldTableRange final
-        {
-            const Array<math::Vector4>* Table;
-            usize* OutOffset;
-            usize* OutBytes;
-        };
-        const StaticArray<WorldTableRange, 2> ranges{{
-            {&scene->AerialPerspectiveTable, &worldTables.AerialPerspectiveOffset, &worldTables.AerialPerspectiveBytes},
-            {&scene->AtmosphereSkyTable, &worldTables.AtmosphereSkyOffset, &worldTables.AtmosphereSkyBytes},
-        }};
-        for (const WorldTableRange& range : ranges)
-        {
-            const Array<math::Vector4>& table = *range.Table;
-            if (table.IsEmpty() == true)
-            {
-                continue;
-            }
-            constexpr usize ALIGNMENT_WORDS = LUDUS_GRAPH_WORLD_TABLE_ALIGNMENT_BYTES / sizeof(math::Vector4);
-            const usize offsetWords = (data.GetSize() + ALIGNMENT_WORDS - 1) / ALIGNMENT_WORDS * ALIGNMENT_WORDS;
-            if (data.TryResize(offsetWords + table.GetSize()) == false)
-            {
-                return Status::OutOfMemory;
-            }
-            for (usize i = 0; i < table.GetSize(); ++i)
-            {
-                data[offsetWords + i] = table[i];
-            }
-            *range.OutOffset = offsetWords * sizeof(math::Vector4);
-            *range.OutBytes = table.GetSize() * sizeof(math::Vector4);
-        }
-        dataBytes = data.GetSize() * sizeof(math::Vector4);
-        texelBytes = texels.GetSize() * sizeof(math::Vector4);
-        sceneData = scene->SceneData;
-        fingerprintLow = scene->Scene.FingerprintLow;
-        fingerprintHigh = scene->Scene.FingerprintHigh;
+        const ReferenceJob& scene = *preparationOrNull->Scene;
+        uniform = preparationOrNull->Uniform;
+        worldTables = preparationOrNull->WorldTables;
+        sceneCpuBytes = scene.Info.CpuBytes;
+        dataOrNull = &preparationOrNull->Data;
+        texelsOrNull = &preparationOrNull->Texels;
+        dataBytes = dataOrNull->GetSize() * sizeof(math::Vector4);
+        texelBytes = texelsOrNull->GetSize() * sizeof(math::Vector4);
+        sceneData = scene.SceneData;
+        fingerprintLow = scene.Scene.FingerprintLow;
+        fingerprintHigh = scene.Scene.FingerprintHigh;
     }
+    // Frozen geometry/BVH and input texels are CPU setup data; no host path state exists.
+    if (sceneCpuBytes > cpuRemaining)
+    {
+        return internal::RejectSceneMemory(diagnosticsOrNull, SceneMemoryBudget::CpuScene, sceneCpuBytes, cpuRemaining);
+    }
+    const usize scratch = cpuRemaining - sceneCpuBytes;
+    Status status = Status::Ready;
     const usize pixels = usize(description.Width) * description.Height;
     const usize uploadBytes = dataBytes + texelBytes;
     if (isSceneShared == true)
     {
         // The caller vouches that both jobs packed the same scene description; a different
         // packed layout means it did not, so reject rather than bind mismatched offsets.
-        const internal::GpuPreviewSceneRecord& record = state.Scenes[sharedScene];
+        const internal::GpuPreviewSceneRecord& record = state.Scenes[job.Scene];
         if (record.SceneData != sceneData || record.DataBytes != dataBytes || record.TexelBytes != texelBytes ||
             record.FingerprintLow != fingerprintLow || record.FingerprintHigh != fingerprintHigh)
         {
@@ -2441,13 +2756,13 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     }
     rhi::ComputeCapabilities computeCaps;
     rhi::StorageUsage usage;
-    status = rhi::GetStorageUsage(mState->Device, usage);
+    status = rhi::GetStorageUsage(device, usage);
     if (status != Status::Ready)
     {
         return status;
     }
     rhi::DeviceInfo deviceInformation;
-    if (rhi::GetDeviceInfo(mState->Device, deviceInformation) != rhi::DeviceStatus::Ready)
+    if (rhi::GetDeviceInfo(device, deviceInformation) != rhi::DeviceStatus::Ready)
     {
         return Status::NotReady;
     }
@@ -2461,10 +2776,10 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
                                            resourceRemaining);
     }
     rhi::FormatCapabilities formatCaps;
-    status = rhi::GetComputeCapabilities(mState->Device, computeCaps);
+    status = rhi::GetComputeCapabilities(device, computeCaps);
     if (status == Status::Ready)
     {
-        status = rhi::GetFormatCapabilities(mState->Device, rhi::RasterFormat::Rgba8Unorm, formatCaps);
+        status = rhi::GetFormatCapabilities(device, rhi::RasterFormat::Rgba8Unorm, formatCaps);
     }
     if (status != Status::Ready)
     {
@@ -2504,9 +2819,6 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     {
         return Status::OutOfMemory;
     }
-    GpuPreviewRecord& job = state.Jobs[slot];
-    job.Used = job.Owned = true;
-    job.Setup = Status::Pending;
     job.Info = {};
     job.HasImage = false;
     job.GpuBytes = gpuBytes - sceneUploadBytes;
@@ -2515,9 +2827,7 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     job.TexelBytes = texelBytes;
     if (isSceneShared == true)
     {
-        internal::GpuPreviewSceneRecord& record = state.Scenes[sharedScene];
-        record.References += 1;
-        job.Scene = sharedScene;
+        const internal::GpuPreviewSceneRecord& record = state.Scenes[job.Scene];
         job.Data = record.Data;
         job.Texels = record.Texels;
         job.NativeGeometry = record.NativeGeometry;
@@ -2525,15 +2835,8 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     }
     else
     {
-        // Each job holds at most one record, so a free record exists for this free job slot.
-        usize sceneSlot = 0;
-        while (sceneSlot < state.Scenes.GetSize() && state.Scenes[sceneSlot].References != 0)
-        {
-            ++sceneSlot;
-        }
-        LUDUS_ASSERT(sceneSlot < state.Scenes.GetSize());
-        internal::GpuPreviewSceneRecord& record = state.Scenes[sceneSlot];
-        record.References = 1;
+        // The record was reserved with the job, which holds its only reference so far.
+        internal::GpuPreviewSceneRecord& record = state.Scenes[job.Scene];
         record.DataBytes = dataBytes;
         record.TexelBytes = texelBytes;
         record.GpuBytes = sceneUploadBytes;
@@ -2544,7 +2847,6 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
         record.PackedUniform = uniform;
         record.SceneCpuBytes = sceneCpuBytes;
         record.WorldTables = worldTables;
-        job.Scene = sceneSlot;
     }
     job.WorldTables = worldTables;
     job.Width = description.Width;
@@ -2597,15 +2899,15 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     if (isSceneShared == false)
     {
         internal::GpuPreviewSceneRecord& record = state.Scenes[job.Scene];
-        status = rhi::CreateBuffer(mState->Device,
+        status = rhi::CreateBuffer(device,
                                    {rhi::BufferRole::Storage, dataBytes},
-                                   {reinterpret_cast<const uint8*>(data.GetData()), dataBytes},
+                                   {reinterpret_cast<const uint8*>(dataOrNull->GetData()), dataBytes},
                                    record.Data);
         if (Accepted(status))
         {
-            status = rhi::CreateBuffer(mState->Device,
+            status = rhi::CreateBuffer(device,
                                        {rhi::BufferRole::Storage, texelBytes},
-                                       {reinterpret_cast<const uint8*>(texels.GetData()), texelBytes},
+                                       {reinterpret_cast<const uint8*>(texelsOrNull->GetData()), texelBytes},
                                        record.Texels);
         }
         job.Data = record.Data;
@@ -2613,32 +2915,32 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     }
     if (Accepted(status))
     {
-        status = rhi::CreateBuffer(mState->Device,
+        status = rhi::CreateBuffer(device,
                                    {rhi::BufferRole::Uniform, sizeof(uniform)},
                                    {reinterpret_cast<const uint8*>(&uniform), sizeof(uniform)},
                                    job.Parameters);
     }
     if (Accepted(status))
     {
-        status = rhi::CreateBuffer(mState->Device,
+        status = rhi::CreateBuffer(device,
                                    {rhi::BufferRole::Storage, pixels * LUDUS_GPU_PREVIEW_ACCUMULATION_BYTES},
                                    {zeros.GetData(), pixels * LUDUS_GPU_PREVIEW_ACCUMULATION_BYTES},
                                    job.Accumulation);
     }
     if (Accepted(status) && state.HasFailureSummary == true)
     {
-        status = internal::CreateGpuFailureSummary(mState->Device, job.Failures);
+        status = internal::CreateGpuFailureSummary(device, job.Failures);
     }
     if (Accepted(status))
     {
-        status = rhi::CreateBuffer(mState->Device,
+        status = rhi::CreateBuffer(device,
                                    {rhi::BufferRole::Storage, pixels * LUDUS_GPU_PREVIEW_VECTOR_BYTES},
                                    {zeros.GetData(), pixels * LUDUS_GPU_PREVIEW_VECTOR_BYTES},
                                    job.Colors);
     }
     if (Accepted(status) == true && hasImage == true)
     {
-        status = rhi::CreateBuffer(mState->Device,
+        status = rhi::CreateBuffer(device,
                                    {rhi::BufferRole::Uniform, sizeof(dimensions)},
                                    {reinterpret_cast<const uint8*>(&dimensions), sizeof(dimensions)},
                                    job.ImageParameters);
@@ -2647,7 +2949,7 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     {
         if (Accepted(status) == true && hasImage == true)
         {
-            status = rhi::CreateTexture(mState->Device,
+            status = rhi::CreateTexture(device,
                                         {job.Width, job.Height, rhi::RasterFormat::Rgba8Unorm, true},
                                         {},
                                         frame.Texture);
@@ -2655,7 +2957,7 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     }
     if (Accepted(status) == true)
     {
-        status = job.Storage.Initialize(mState->Device,
+        status = job.Storage.Initialize(device,
                                         state.Options.StorageBuffers,
                                         job.Width,
                                         job.Height,
@@ -2669,13 +2971,13 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
         internal::GpuPreviewSceneRecord& record = state.Scenes[job.Scene];
         rhi::RayAllocation allocation;
         status =
-            internal::CreateGpuPreviewRayGeometry(mState->Device,
-                                                  scene->Scene,
+            internal::CreateGpuPreviewRayGeometry(device,
+                                                  preparationOrNull->Scene->Scene,
                                                   scratch - uploadBytes - pixels * LUDUS_GPU_PREVIEW_ACCUMULATION_BYTES,
                                                   state.Options.GpuByteBudget - state.GpuBytes,
                                                   record.NativeGeometry,
                                                   allocation);
-        record.HasNativeGeometry = scene->Scene.Order.GetSize() != 0;
+        record.HasNativeGeometry = preparationOrNull->Scene->Scene.Order.GetSize() != 0;
         job.NativeGeometry = record.NativeGeometry;
         job.HasNativeGeometry = record.HasNativeGeometry;
         if (Accepted(status) == true)
@@ -2695,7 +2997,7 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
         if (buffer.Buffer == rhi::BufferHandle{} && buffer.Size == 0)
         {
             static constexpr StaticArray<uint8, LUDUS_GPU_PREVIEW_VECTOR_BYTES> ZERO_WORD{};
-            status = rhi::CreateBuffer(mState->Device,
+            status = rhi::CreateBuffer(device,
                                        {rhi::BufferRole::Storage, ZERO_WORD.GetSize()},
                                        {ZERO_WORD.GetData(), ZERO_WORD.GetSize()},
                                        buffer.Buffer);
@@ -2709,18 +3011,71 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
         }
         job.GraphBuffers[bufferIndex] = buffer;
     }
-    if (Accepted(status))
-    {
-        status = PollGpuJob(mState->Device, state, job);
-    }
-    if (Accepted(status) == false)
-    {
-        mState->DropGpuPreview(slot);
-        return status;
-    }
-    outOutput = Access::Make<renderer::GpuPreview>({mState->Owner, job.Generation, slot});
     return status;
 }
+/// Finish a reserved job's creation once its ray scene is ready. Pending while its own preparation runs on the
+/// worker or the record it shares is still being prepared by another job. A job its owner released is not
+/// created. Failure records the job's setup status and fails jobs that share its record.
+Status
+AdvanceGpuPreviewCreation(rhi::DeviceHandle device, GpuPreviewState& inoutState, GpuPreviewRecord& inoutJob) noexcept
+{
+    DeliverGpuPreviewScenePreparations(inoutState);
+    internal::GpuPreviewCreation& creation = *inoutJob.CreationOrNull;
+    const bool isRecordOwner = creation.SharedScene == internal::NO_GPU_PREVIEW_SCENE;
+    internal::GpuPreviewSceneRecord& record = inoutState.Scenes[inoutJob.Scene];
+    const auto fail = [&](Status status) noexcept {
+        if (isRecordOwner == true && record.IsPreparing == true)
+        {
+            record.IsPreparing = false;
+            record.PreparationFailure = status;
+        }
+        inoutJob.CreationOrNull.Reset();
+        return inoutJob.Setup = status;
+    };
+    if (inoutJob.Owned == false)
+    {
+        // Nothing reads a released job; its creation would only spend budget. Retirement drops it.
+        return fail(Status::InvalidState);
+    }
+    internal::GpuPreviewScenePreparation* preparationOrNull = creation.Preparation.Get();
+    if (preparationOrNull != nullptr && preparationOrNull->IsComplete == false)
+    {
+        return Status::Pending;
+    }
+    if (isRecordOwner == false)
+    {
+        if (record.IsPreparing == true)
+        {
+            return Status::Pending;
+        }
+        if (record.PreparationFailure != Status::Ready)
+        {
+            return fail(record.PreparationFailure);
+        }
+    }
+    SceneShaderDiagnostics* diagnosticsOrNull =
+        creation.DiagnosticsOrNull != nullptr ? creation.DiagnosticsOrNull : &creation.LocalDiagnostics;
+    if (preparationOrNull != nullptr)
+    {
+        *diagnosticsOrNull = preparationOrNull->Diagnostics;
+        if (preparationOrNull->Result != Status::Ready)
+        {
+            return fail(preparationOrNull->Result);
+        }
+    }
+    const Status status = CreateGpuPreviewJobResources(device, inoutState, inoutJob, creation, diagnosticsOrNull);
+    if (Accepted(status) == false)
+    {
+        return fail(status);
+    }
+    if (isRecordOwner == true)
+    {
+        record.IsPreparing = false;
+    }
+    inoutJob.CreationOrNull.Reset();
+    return Status::Ready;
+}
+} // namespace
 Status Renderer::PrepareGpuPreviewGraph(renderer::GpuPreview job,
                                         rhi::TextureHandle target,
                                         rhi::OrderedGraph& outGraph,
@@ -3078,3 +3433,13 @@ Status Renderer::Release(GpuPreviewFrame& handle) noexcept
     return Status::Ready;
 }
 } // namespace ludus::graphics::renderer
+
+namespace ludus::graphics::renderer::internal
+{
+void RenderGraphRayPass::SetScenePreparationForTesting(usize workerTriangles, bool isHeld) noexcept
+{
+    gWorkerSceneTriangles.store(workerTriangles != 0 ? workerTriangles : internal::GPU_PREVIEW_WORKER_SCENE_TRIANGLES,
+                                std::memory_order_relaxed);
+    gIsWorkerPreparationHeld.store(isHeld, std::memory_order_release);
+}
+} // namespace ludus::graphics::renderer::internal

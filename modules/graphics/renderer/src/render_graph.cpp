@@ -1333,6 +1333,18 @@ struct RenderGraph::State final
         /// Atmosphere of the ray camera the World-feature tables were resolved from (internal::AreRayAtmospheresEqual).
         AtmosphereDescription RayAtmosphere{};
         RenderGraphCoveragePolicy CoveragePolicy = RenderGraphCoveragePolicy::RejectIncomplete;
+        /// Ray launch extents of the resources the scene was prepared for.
+        StaticArray<RayLaunchSize, format::MAX_PASSES> LaunchSizes{};
+        /// @brief Cameras of the newest Update that offered this Pending scene's content again while it prepared.
+        ///
+        /// A large World's ray scene prepares for seconds on the renderer's worker, while the editor sends a camera
+        /// revision every frame of navigation. Starting the scene over for each would never finish it, so the scene
+        /// keeps preparing and Poll prepares these cameras once it publishes. Discarded with the scene.
+        bool HasQueuedCameras = false;
+        StaticArray<ViewDescription, format::MAX_CAMERAS> QueuedCameras{};
+        usize QueuedCameraCount = 0;
+        uint64 QueuedRevision = 0;
+        internal::DirectionalNearFootprint QueuedFootprint{};
         /// Samples whose every band was submitted; one per frame when untiled.
         uint32 SubmittedRaySamples = 0;
         /// Band the next ray frame dispatches; zero at a sample boundary.
@@ -1618,6 +1630,9 @@ struct RenderGraph::State final
     struct RefusedScene final
     {
         bool IsSet = false;
+        /// A refusal that depends on what else lives (device resources, allocation) and arrived through Poll: the
+        /// next Update of the same inputs reports it once instead of preparing the scene again, then forgets it.
+        bool IsOnce = false;
         uint64 ContentRevision = 0;
         RenderGraphSceneRevisions Revisions{};
         AtmosphereDescription RayAtmosphere{};
@@ -1629,6 +1644,42 @@ struct RenderGraph::State final
     StaticArray<RefusedScene, REFUSED_SCENE_CAPACITY> RefusedScenes{};
     /// Entry the next refusal overwrites once every entry is in use.
     usize NextRefusedScene = 0;
+    /// Caller retention offered to large ray scenes (SetInputRetention); empty callbacks offer none.
+    RenderGraphInputRetention InputRetention{};
+    /// Remember that scene's ray scene was refused with result and the current Report. Only a fixed ceiling makes
+    /// the refusal certain to repeat; any other refusal is remembered once when isOnce is set, else not at all.
+    void RememberRefusedScene(const Scene& scene, Status result, bool isOnce) noexcept
+    {
+        // Device-wide resources and allocation failures depend on what else lives at the time, so those inputs are
+        // built again when offered.
+        const SceneMemoryBudget budget = Report.SceneDiagnostics.ExceededBudget;
+        const bool isFixedCeiling =
+            result == Status::CapacityExceeded &&
+            (budget == SceneMemoryBudget::None || budget == SceneMemoryBudget::CpuScene ||
+             budget == SceneMemoryBudget::CpuScratch || budget == SceneMemoryBudget::DeviceStorageRange);
+        if (isFixedCeiling == false && isOnce == false)
+        {
+            return;
+        }
+        usize entry = NextRefusedScene;
+        for (usize i = 0; i < RefusedScenes.GetSize(); ++i)
+        {
+            entry = RefusedScenes[i].IsSet == false ? i : entry;
+        }
+        NextRefusedScene = (entry + 1) % RefusedScenes.GetSize();
+        RefusedScenes[entry] =
+        {
+            .IsSet = true,
+            .IsOnce = isFixedCeiling == false,
+            .ContentRevision = scene.ContentRevision,
+            .Revisions = scene.Revisions,
+            .RayAtmosphere = scene.RayAtmosphere,
+            .CoveragePolicy = scene.CoveragePolicy,
+            .LaunchSizes = scene.LaunchSizes,
+            .Result = result,
+            .Report = Report,
+        };
+    }
     /// Step the running Poll or Update has reached; Poll and Update record it when they fail.
     RenderGraphFailureStage Step = RenderGraphFailureStage::None;
     /// Step at which the latest Poll or Update failed (GetLastFailureStage).
@@ -1864,6 +1915,8 @@ struct RenderGraph::State final
                 const Status ready = inoutScene.RayPasses[i].Poll();
                 if (ready != Status::Ready)
                 {
+                    // A large ray scene finishes its CPU preparation and admission after Update returned.
+                    Step = IsAccepted(ready) == true ? Step : RenderGraphFailureStage::RayScene;
                     return ready;
                 }
                 continue;
@@ -3813,12 +3866,31 @@ Status RenderGraph::pollPreparation() noexcept
             {
                 state.Report.IsReady = true;
             }
+            State::Scene& current = *state.Current;
+            if (current.HasQueuedCameras == true)
+            {
+                current.HasQueuedCameras = false;
+                return state.PrepareCameras({current.QueuedCameras.GetData(), current.QueuedCameraCount},
+                                            current.QueuedRevision,
+                                            current.QueuedFootprint);
+            }
         }
         else if (ready != Status::Pending)
         {
-            if (state.Report.IsAccepted == true && state.Report.SceneRevision == state.Pending->Revision)
+            const State::Scene& pending = *state.Pending;
+            const bool isReported =
+                state.Report.IsAccepted == true &&
+                (state.Report.SceneRevision == pending.Revision ||
+                 (pending.HasQueuedCameras == true && state.Report.SceneRevision == pending.QueuedRevision));
+            if (isReported == true)
             {
                 state.Report.IsReady = false;
+            }
+            if (isReported == true && state.Step == RenderGraphFailureStage::RayScene)
+            {
+                // The ray scene was refused after Update accepted it: Update reports the refusal for these inputs.
+                state.Report.IsAccepted = false;
+                state.RememberRefusedScene(pending, ready, true);
             }
             state.Pending.Reset();
             state.Resizing.Reset();
@@ -3826,6 +3898,13 @@ Status RenderGraph::pollPreparation() noexcept
         return ready;
     }
     return Status::Ready;
+}
+void RenderGraph::SetInputRetention(const RenderGraphInputRetention& retention) noexcept
+{
+    if (mState.Get() != nullptr)
+    {
+        mState->InputRetention = retention;
+    }
 }
 Status RenderGraph::Update(BorrowedView<const RenderGraphMesh> meshes,
                            BorrowedView<const RenderGraphItem> items,
@@ -4025,6 +4104,39 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
                                  state.Resizing.Get() != nullptr ? state.Resizing->Resources : state.Resources);
         }
     }
+    // A Pending scene of the same content and extents is still preparing; keep it rather than start over.
+    if (state.Pending.Get() != nullptr && state.IsUsed[static_cast<usize>(format::Technique::RayTracing)] == true &&
+        state.Pending->CoveragePolicy == policy &&
+        (hasRevisions == true ? state.Pending->Revisions == revisions
+                              : contentRevision != 0 && state.Pending->ContentRevision == contentRevision) &&
+        (hasWorldTables == false || internal::AreRayAtmospheresEqual(state.Pending->RayAtmosphere, rayAtmosphere)))
+    {
+        bool isSameExtent = true;
+        for (usize pass = 0; pass < state.Header.PassCount; ++pass)
+        {
+            isSameExtent = isSameExtent == true && state.Pending->LaunchSizes[pass].Width == launchSizes[pass].Width &&
+                           state.Pending->LaunchSizes[pass].Height == launchSizes[pass].Height;
+        }
+        if (isSameExtent == true)
+        {
+            State::Scene& pending = *state.Pending;
+            pending.HasQueuedCameras = true;
+            for (usize cameraIndex = 0; cameraIndex < cameras.GetSize(); ++cameraIndex)
+            {
+                pending.QueuedCameras[cameraIndex] = cameras[cameraIndex];
+            }
+            pending.QueuedCameraCount = cameras.GetSize();
+            pending.QueuedRevision = sceneRevision;
+            pending.QueuedFootprint = footprint;
+            state.Step = RenderGraphFailureStage::ScenePreparation;
+            state.Report.SceneRevision = sceneRevision;
+            state.Report.IsAccepted = true;
+            state.Report.IsReady = false;
+            state.Report.UnrenderedWorldFeatures = unrenderedWorldFeatures;
+            outReport = state.Report;
+            return Status::Pending;
+        }
+    }
     for (State::RefusedScene& refused : state.RefusedScenes)
     {
         const bool isSameScene =
@@ -4049,7 +4161,12 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             state.Report = refused.Report;
             state.Report.SceneRevision = sceneRevision;
             outReport = state.Report;
-            return refused.Result;
+            const Status result = refused.Result;
+            if (refused.IsOnce == true)
+            {
+                refused = {};
+            }
+            return result;
         }
     }
     LUDUS_PROFILE_SCOPE(RenderGraphBuildScene);
@@ -4180,6 +4297,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     candidate->Revisions = revisions;
     candidate->RayAtmosphere = rayAtmosphere;
     candidate->CoveragePolicy = policy;
+    candidate->LaunchSizes = launchSizes;
     for (usize camera = 0; camera < cameras.GetSize(); ++camera)
     {
         candidate->Cameras[camera] = cameras[camera];
@@ -4423,6 +4541,10 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
                                          policy == RenderGraphCoveragePolicy::DiagnosticColor,
                                          &state.Report.SceneDiagnostics,
                                          sceneRevision};
+    rayScene.InputRetentionOrNull =
+        state.InputRetention.RetainOrNull != nullptr && state.InputRetention.ReleaseOrNull != nullptr
+            ? &state.InputRetention
+            : nullptr;
     state.Step = RenderGraphFailureStage::WorldTables;
     if (hasWorldTables == true)
     {
@@ -4546,31 +4668,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             &invocation);
         if (IsAccepted(created) == false)
         {
-            // Only a fixed ceiling makes the refusal certain to repeat: device-wide resources and allocation
-            // failures depend on what else lives at the time, so those inputs are built again when offered.
-            const SceneMemoryBudget budget = state.Report.SceneDiagnostics.ExceededBudget;
-            if (created == Status::CapacityExceeded &&
-                (budget == SceneMemoryBudget::None || budget == SceneMemoryBudget::CpuScene ||
-                 budget == SceneMemoryBudget::CpuScratch || budget == SceneMemoryBudget::DeviceStorageRange))
-            {
-                usize entry = state.NextRefusedScene;
-                for (usize i = 0; i < state.RefusedScenes.GetSize(); ++i)
-                {
-                    entry = state.RefusedScenes[i].IsSet == false ? i : entry;
-                }
-                state.NextRefusedScene = (entry + 1) % state.RefusedScenes.GetSize();
-                state.RefusedScenes[entry] =
-                {
-                    .IsSet = true,
-                    .ContentRevision = contentRevision,
-                    .Revisions = revisions,
-                    .RayAtmosphere = rayAtmosphere,
-                    .CoveragePolicy = policy,
-                    .LaunchSizes = launchSizes,
-                    .Result = created,
-                    .Report = state.Report,
-                };
-            }
+            state.RememberRefusedScene(*candidate, created, false);
             outReport = state.Report;
             return created;
         }
@@ -4580,6 +4678,12 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     const Status prepared = state.PollScene(*candidate);
     if (IsAccepted(prepared) == false)
     {
+        if (state.Step == RenderGraphFailureStage::RayScene)
+        {
+            // A ray scene the worker already refused: report it like a refusal found while starting the passes.
+            state.RememberRefusedScene(*candidate, prepared, false);
+            outReport = state.Report;
+        }
         return prepared;
     }
     state.PendingCamera.Reset();

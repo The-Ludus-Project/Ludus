@@ -2123,6 +2123,8 @@ struct RenderGraphActivation::State final
     uint32 ReferenceWidth = 0;
     uint32 ReferenceHeight = 0;
     RenderGraphActivationReport Report{};
+    /// Retention every generation's graph offers its large ray scenes (SetInputRetention).
+    RenderGraphInputRetention InputRetention{};
     void FailCandidate(Status status, RenderGraphFailureStage stage) noexcept
     {
         Candidate.Reset();
@@ -2276,6 +2278,7 @@ Status RenderGraphActivation::Stage(core::UniquePtr<RenderGraphPackage> package,
         state.FailCandidate(status, RenderGraphFailureStage::Setup);
         return status;
     }
+    generation->Graph.SetInputRetention(state.InputRetention);
     state.Candidate.Swap(generation);
     state.Report.Candidate = RenderGraphCandidateState::Preparing;
     return status;
@@ -2359,6 +2362,22 @@ Status RenderGraphActivation::Resize(uint32 referenceWidth, uint32 referenceHeig
     }
     return activeStatus;
 }
+void RenderGraphActivation::SetInputRetention(const RenderGraphInputRetention& retention) noexcept
+{
+    if (mState.Get() == nullptr)
+    {
+        return;
+    }
+    State& state = *mState;
+    state.InputRetention = retention;
+    for (Generation* generationOrNull : {state.Active.Get(), state.Candidate.Get()})
+    {
+        if (generationOrNull != nullptr)
+        {
+            generationOrNull->Graph.SetInputRetention(retention);
+        }
+    }
+}
 Status RenderGraphActivation::Poll() noexcept
 {
     if (mState.Get() == nullptr)
@@ -2381,6 +2400,19 @@ Status RenderGraphActivation::Poll() noexcept
     }
     Generation& candidate = *state.Candidate;
     const Status candidateStatus = candidate.Graph.Poll();
+    if (IsAccepted(candidateStatus) == false && state.Active.Get() == nullptr &&
+        candidate.Graph.GetLastFailureStage() == RenderGraphFailureStage::RayScene)
+    {
+        // A large ray scene is refused after Update accepted it, while it prepares off the caller's thread. With
+        // nothing drawing, that is the refusal Update reports for a scene prepared on the caller's thread: the
+        // generation stays and asks for the scene again, and its Update then reports the refusal without
+        // preparing it again.
+        candidate.SceneRevision = 0;
+        state.Report.Candidate = RenderGraphCandidateState::NeedsUpdate;
+        state.Report.CandidateReport = candidate.Graph.GetReport();
+        state.Report.CandidateRejection = candidate.Graph.GetLastRejection();
+        return candidateStatus;
+    }
     if (IsAccepted(candidateStatus) == false)
     {
         state.FailCandidate(candidateStatus, candidate.Graph.GetLastFailureStage());

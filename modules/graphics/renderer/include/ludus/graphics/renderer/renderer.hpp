@@ -635,7 +635,11 @@ public:
     /// Ready/Pending publish ownership into a null output; rejection preserves it. All caller
     /// owners may detach after success. Changing camera/content/exposure creates a
     /// new job and restarts accumulation. Setup can allocate/upload; never shades.
-    /// @param graphSceneOrNull Optional graph scene, consumed synchronously instead of Snapshot.
+    /// @param graphSceneOrNull Optional graph scene instead of Snapshot. Its borrowed inputs are copied before return,
+    /// unless its InputRetentionOrNull retains them for a scene of many triangles; then the copy runs on the
+    /// renderer's worker lane. A scene of many triangles builds its BVH and packed words there too, and the job stays
+    /// Pending until GetGpuPreviewInfo or PollGpuPreview finds them done. Its DiagnosticsOrNull, if any, must stay
+    /// valid until the job leaves Pending or is released; findings of the worker's stages are written there.
     /// Requires EnableTriangleRayPipeline. Material defaults/errors follow its declared policy.
     /// @param invocationOrNull Optional graph-only sample limit, callback and borrowed buffers.
     /// Requires EnableTriangleRayPipeline; null retains the capture description's sample limit.
