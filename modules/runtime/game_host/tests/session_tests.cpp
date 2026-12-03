@@ -629,7 +629,7 @@ public:
         }
     }
 
-    [[nodiscard]] Array<Message> Exchange(const char* name, const char* expectedStatus = "Ok", Message command = {})
+    [[nodiscard]] Array<Message> Exchange(const char* name, Message command = {}, const char* expectedStatus = "Ok")
     {
         const uint64 request = mNextRequest++;
         command.SetString("command", name);
@@ -679,7 +679,7 @@ public:
         command.SetUint("schema_epoch", schemaEpoch);
         command.SetUint("schema_version", 1);
         command.SetRecords("edits", {&edit, 1});
-        (void)Exchange("ApplyEdits", "Ok", command);
+        (void)Exchange("ApplyEdits", command);
     }
 
     [[nodiscard]] Array<Message> Reload(std::string_view module, uint64 generation, const char* status = "Ok")
@@ -687,7 +687,7 @@ public:
         Message command;
         command.SetString("module_path", module);
         command.SetHexId("generation", generation);
-        return Exchange("Reload", status, command);
+        return Exchange("Reload", command, status);
     }
 
     void Stop()
