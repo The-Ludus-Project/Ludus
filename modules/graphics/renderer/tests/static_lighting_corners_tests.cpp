@@ -664,12 +664,13 @@ namespace
 // footprint and surface continuity. Thanks to the authors. This trial keeps
 // the engine's existing UVs and replicates edges independently.
 constexpr uint32 CHART_MIP_DOWNSAMPLE = 2;
+constexpr uint32 CHART_MIP_TEXEL_AREA_RATIO = CHART_MIP_DOWNSAMPLE * CHART_MIP_DOWNSAMPLE;
 constexpr uint32 CHART_MIP_COUNT = 2;
 constexpr uint32 CHART_MIP_FIXTURE_TILES_PER_ROW = 2;
 constexpr uint32 CHART_MIP_FIXTURE_TRIANGLES = CHART_MIP_FIXTURE_TILES_PER_ROW * CHART_MIP_FIXTURE_TILES_PER_ROW;
 constexpr uint32 CHART_MIP_FIXTURE_SIDE = CHART_MIP_FIXTURE_TILES_PER_ROW * format::BAKE_CHART_TILE_PIXELS;
 constexpr usize CHART_MIP_FIXTURE_BYTES =
-    CHART_MIP_FIXTURE_SIDE * CHART_MIP_FIXTURE_SIDE * rr::internal::CORNER_CHART_TEXEL_BYTES;
+    usize{CHART_MIP_FIXTURE_SIDE} * CHART_MIP_FIXTURE_SIDE * rr::internal::CORNER_CHART_TEXEL_BYTES;
 
 bool IsChartFootprintIsolated(const format::BakeChartLayout& layout,
                               uint32 triangle,
@@ -678,8 +679,8 @@ bool IsChartFootprintIsolated(const format::BakeChartLayout& layout,
 {
     const uint32 columns = layout.Width / format::BAKE_CHART_TILE_PIXELS;
     const uint32 tileSide = format::BAKE_CHART_TILE_PIXELS / divisor;
-    const float64 tileX = float64(triangle % columns * tileSide);
-    const float64 tileY = float64(triangle / columns * tileSide);
+    const uint32 tileX = (triangle % columns) * tileSide;
+    const uint32 tileY = (triangle / columns) * tileSide;
     // UV is affine over each triangle, so its extrema at the three corners
     // bound every possible four-tap bilinear footprint inside that triangle.
     for (const Barycentric corner : {Barycentric{0, 0}, Barycentric{1, 0}, Barycentric{0, 1}})
@@ -821,8 +822,7 @@ TEST_CASE("Chart-aware mip trial isolates packed 4x4 tiles but does not improve 
         .Format = rhi::RasterFormat::Rgba16Float,
     };
     CheckMipSourceReplication(source);
-    constexpr usize MIP_TEXEL_AREA_RATIO = CHART_MIP_DOWNSAMPLE * CHART_MIP_DOWNSAMPLE;
-    StaticArray<uint8, CHART_MIP_FIXTURE_BYTES / MIP_TEXEL_AREA_RATIO> mipPixels{};
+    StaticArray<uint8, CHART_MIP_FIXTURE_BYTES / CHART_MIP_TEXEL_AREA_RATIO> mipPixels{};
     rr::StaticLightingChart mip;
     constexpr uint32 TIMED_COOKS = 1000;
     const uint64 start = time::NowTicks();
@@ -838,7 +838,7 @@ TEST_CASE("Chart-aware mip trial isolates packed 4x4 tiles but does not improve 
     {
         REQUIRE(IsChartFootprintIsolated(layout, triangle, source, 1));
         REQUIRE(IsChartFootprintIsolated(layout, triangle, mip, CHART_MIP_DOWNSAMPLE));
-        CHECK(IsChartFootprintIsolated(layout, triangle, nextMip, MIP_TEXEL_AREA_RATIO) == false);
+        CHECK(IsChartFootprintIsolated(layout, triangle, nextMip, CHART_MIP_TEXEL_AREA_RATIO) == false);
     }
 
     constexpr uint32 LOD_INTERVALS = 4;
@@ -916,7 +916,7 @@ TEST_CASE("A chart mip keeps the cooked centroid visibility step identical to th
 {
     constexpr uint32 TRIANGLE_COUNT = 2;
     constexpr uint32 TILE_SIDE_MIP = format::BAKE_CHART_TILE_PIXELS / CHART_MIP_DOWNSAMPLE;
-    constexpr usize MIP_BYTES = TRIANGLE_COUNT * TILE_SIDE_MIP * TILE_SIDE_MIP * format::TEXEL_BYTES;
+    constexpr usize MIP_BYTES = usize{TRIANGLE_COUNT} * TILE_SIDE_MIP * TILE_SIDE_MIP * format::TEXEL_BYTES;
     const resources::SceneDefinition scene = MakeReceiver(ReceiverCase::Visibility);
     rr::StaticLightingBake bake;
     float64 bakeMilliseconds = 0;
@@ -1005,8 +1005,7 @@ TEST_CASE("Shared filter support stitches a grid-aligned rotated seam at both ad
     const format::BakeChartLayout layout{CHART_MIP_FIXTURE_SIDE, CHART_MIP_FIXTURE_SIDE, CHART_MIP_FIXTURE_TRIANGLES};
     StaticArray<uint8, CHART_MIP_FIXTURE_BYTES> pixels{};
     StaticArray<uint8, CHART_MIP_FIXTURE_BYTES> coarseSupport{};
-    constexpr usize MIP_TEXEL_AREA_RATIO = CHART_MIP_DOWNSAMPLE * CHART_MIP_DOWNSAMPLE;
-    StaticArray<uint8, CHART_MIP_FIXTURE_BYTES / MIP_TEXEL_AREA_RATIO> mipPixels{};
+    StaticArray<uint8, CHART_MIP_FIXTURE_BYTES / CHART_MIP_TEXEL_AREA_RATIO> mipPixels{};
     const rr::StaticLightingChart source
     {
         .Width = layout.Width,
