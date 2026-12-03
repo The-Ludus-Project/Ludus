@@ -6,6 +6,7 @@
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/logging/log_format.hpp>
+#include <ludus/foundation/strings/status.hpp>
 
 #include <array>
 #include <chrono>
@@ -311,7 +312,10 @@ bool HostSession::PrepareInitialLoad(std::string_view path, uint64 generation, g
     {
         return false;
     }
-    mInitialPath = path;
+    if (mInitialPath.TryAssign(path) != ludus::foundation::StringStatus::Ok)
+    {
+        return false;
+    }
     mInitialGeneration = generation;
     mInitialAuthored = authored; // Borrowed from RunMain for the entire Run call.
     mIsAwaitingLoad = true;

@@ -23,6 +23,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/strings/string.hpp>
 #include <ludus/foundation/time/timers.hpp>
 #include <ludus/platform/frame_pacing.h>
 
@@ -192,7 +193,7 @@ private:
     bool ReadyEmitted_ = false;
     bool mHasReceivedHello = false;
     bool mIsAwaitingLoad = false;
-    std::string mInitialPath;
+    ludus::foundation::String mInitialPath;
     uint64 mInitialGeneration = 0;
     game_api::ByteView mInitialAuthored;
     uint64 mFrameIndex = 0;

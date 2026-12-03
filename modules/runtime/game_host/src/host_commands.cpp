@@ -199,7 +199,7 @@ void HostSession::handleLoad(const Message& command, uint64 requestId) noexcept
         return;
     }
     mIsAwaitingLoad = false; // No retry may create a second instance.
-    if (LoadInitial(mInitialPath, mInitialGeneration, mInitialAuthored) == false)
+    if (LoadInitial(mInitialPath.GetView(), mInitialGeneration, mInitialAuthored) == false)
     {
         mIsStopLatched = true;
         EmitCommandResult(requestId, CommandStatus::IncompatibleModule, "initial load failed");

@@ -90,6 +90,7 @@ target_link_libraries(ludus_runtime_game_host
         Ludus::FoundationConfigJson
         Ludus::RuntimeConfiguration
         Ludus::FoundationContainers
+        Ludus::FoundationStrings
         Ludus::FoundationTime
         Ludus::Input
         Ludus::Platform
@@ -216,7 +217,8 @@ if(LUDUS_BUILD_TESTS)
     add_executable(ludus_game_host_session_tests tests/session_tests.cpp)
     target_include_directories(ludus_game_host_session_tests PRIVATE src "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
     target_link_libraries(ludus_game_host_session_tests PRIVATE Ludus::FoundationThreading
-        Ludus::GameHost Ludus::GameApi Ludus::FoundationContainers Ludus::FoundationLogging Ludus::FoundationTime
+        Ludus::GameHost Ludus::GameApi Ludus::FoundationContainers Ludus::FoundationLogging Ludus::FoundationStrings
+        Ludus::FoundationTime
         Ludus::PlatformPacing Catch2::Catch2WithMain Threads::Threads ${CMAKE_DL_LIBS})
     ludus_apply_project_defaults(ludus_game_host_session_tests)
     ludus_enable_test_exceptions(ludus_game_host_session_tests)
@@ -236,7 +238,8 @@ if(LUDUS_BUILD_TESTS)
     add_executable(ludus_game_host_reload_tests tests/reload_tests.cpp)
     target_include_directories(ludus_game_host_reload_tests PRIVATE src "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
     target_link_libraries(ludus_game_host_reload_tests PRIVATE
-        Ludus::GameHost Ludus::GameApi Ludus::FoundationContainers Ludus::FoundationLogging Ludus::FoundationTime
+        Ludus::GameHost Ludus::GameApi Ludus::FoundationContainers Ludus::FoundationLogging Ludus::FoundationStrings
+        Ludus::FoundationTime
         Ludus::PlatformPacing Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
     ludus_apply_project_defaults(ludus_game_host_reload_tests)
     ludus_enable_test_exceptions(ludus_game_host_reload_tests)
@@ -316,7 +319,8 @@ if(LUDUS_BUILD_TESTS)
         add_executable(ludus_game_host_debugger_journey tests/debugger_journey.cpp)
         target_include_directories(ludus_game_host_debugger_journey PRIVATE src "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
         target_link_libraries(ludus_game_host_debugger_journey PRIVATE
-            Ludus::GameHost Ludus::GameApi Ludus::FoundationLogging Ludus::FoundationContainers Ludus::FoundationTime
+            Ludus::GameHost Ludus::GameApi Ludus::FoundationLogging Ludus::FoundationContainers Ludus::FoundationStrings
+            Ludus::FoundationTime
             Ludus::PlatformPacing ${CMAKE_DL_LIBS})
         ludus_apply_project_defaults(ludus_game_host_debugger_journey)
         add_dependencies(ludus_game_host_debugger_journey ludus_game_fixture_A ludus_game_fixture_B)
