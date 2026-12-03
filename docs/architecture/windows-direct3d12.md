@@ -503,7 +503,7 @@ use the packaged build instead of the copy that ships with Windows. Executables
 without the directory, including every shipped application, keep the system
 WARP.
 
-Only the Atmosphere and cloud DXIL suites use it. They run in their own
+The Atmosphere and cloud DXIL suites use the packaged DLL in their own
 executable, `ludus_render_graph_dxil_atmosphere_tests`, as CTest shards
 `ludus_render_graph_dxil_atmosphere_tests_0` and `_1`. The WARP in the hosted
 Windows Server 2022 image hung or drew Atmosphere-lit opaque pixels black once
@@ -513,12 +513,13 @@ WARP's control flow nesting limit of 64 and draws them. With
 staged DLL. If it reports the system copy, rebuild the test target to restore
 its `WARP` folder.
 
-The other render-graph DXIL suites (`ludus_render_graph_dxil_tests`) use the
-system WARP. CMake places the two executables in separate output directories
-so only the Atmosphere executable can find the staged DLL beside it, including
-when an incremental build retains the DLL from an earlier build. On 1.0.23,
-the near directional doorway and the reverse-Z
-far-receiver cases land outside their depth tolerances. See
+The ordinary render-graph DXIL shards use the system WARP. CMake gives their
+executable its own output directory, which also isolates it from a DLL retained
+in the default directory by an earlier build. On 1.0.23, the near directional
+doorway and reverse-Z far-receiver cases land outside their depth tolerances.
+The skin and deferred-shadow parity tests run a copy of the DXIL executable
+beside the packaged DLL. They pass on both WARP versions and finish sooner on
+the packaged build. See
 [Microsoft's WARP package notes](https://aka.ms/direct3dwarp) for the loading
 rules.
 

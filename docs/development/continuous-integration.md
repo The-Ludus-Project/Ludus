@@ -946,8 +946,8 @@ a 90-minute limit instead of 60. CTest runs `ludus_render_graph_dxil_tests` as
 eight Catch2 shards, `ludus_render_graph_dxil_tests_0` to `_7`, and the
 Atmosphere and cloud suites' `ludus_render_graph_dxil_atmosphere_tests` as two,
 each with a 600-second deadline, or 1200 seconds under ASan/UBSan. The
-Atmosphere executable draws on the
-[packaged WARP](../architecture/windows-direct3d12.md#packaged-warp-for-tests). A failing shard prints
+Atmosphere executable and the separate skin and deferred-shadow parity tests
+draw on the [packaged WARP](../architecture/windows-direct3d12.md#packaged-warp-for-tests). A failing shard prints
 the duration of each of its cases. The qualification inventory requires every
 shard index named by `--shard-count`. On a typical runner the job takes about
 41 minutes and the whole suite about 510 seconds; a slow runner needs about

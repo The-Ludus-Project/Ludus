@@ -1051,6 +1051,9 @@ endif()
 # portable RG2/RG3, RG4 pool and default-graph pixel suites run here on WARP in CI.
 if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND LUDUS_SLANG_COMPILER)
     find_package(Catch2 3 REQUIRED CONFIG)
+    set(render_graph_dxil_packaged_directory "${CMAKE_CURRENT_BINARY_DIR}/dxil/packaged-warp/$<CONFIG>")
+    set(render_graph_dxil_packaged_parity
+        "${render_graph_dxil_packaged_directory}/ludus_render_graph_dxil_packaged_parity${CMAKE_EXECUTABLE_SUFFIX}")
     add_executable(ludus_render_graph_dxil_tests tests/render_graph_dxil_tests.cpp tests/render_graph_render_tests.cpp
         tests/render_graph_pool_render_tests.cpp tests/directional_near_render_tests.cpp tests/render_graph_default_render_tests.cpp
         tests/render_graph_hair_card_render_tests.cpp tests/render_graph_skin_render_tests.cpp)
@@ -1102,7 +1105,7 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     # The LUSL skin parity case draws 13 skin scenes, each on its own device. Beside the four other
     # skin cases in the same contiguous shard it exceeded 600 s on a slow WARP runner (batch
     # 45870747083: those four took 307 s before it started), so it runs with its own deadline.
-    add_test(NAME ludus_render_graph_dxil_skin_parity COMMAND ludus_render_graph_dxil_tests "[skin-parity]"
+    add_test(NAME ludus_render_graph_dxil_skin_parity COMMAND "${render_graph_dxil_packaged_parity}" "[skin-parity]"
         --durations yes)
     set_tests_properties(ludus_render_graph_dxil_skin_parity PROPERTIES
         LABELS "unit;render-graph;dxil;gpu" TIMEOUT ${render_graph_dxil_timeout_seconds})
@@ -1114,20 +1117,20 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
         set(render_graph_dxil_deferred_shadow_timeout_seconds 1200)
     endif()
-    add_test(NAME ludus_render_graph_dxil_deferred_shadow_parity COMMAND ludus_render_graph_dxil_tests
+    add_test(NAME ludus_render_graph_dxil_deferred_shadow_parity COMMAND "${render_graph_dxil_packaged_parity}"
         "[deferred-shadow-parity]" --durations yes)
     set_tests_properties(ludus_render_graph_dxil_deferred_shadow_parity PROPERTIES
         LABELS "unit;render-graph;dxil;gpu" TIMEOUT ${render_graph_dxil_deferred_shadow_timeout_seconds})
     # The Atmosphere and cloud suites run in their own executable on the packaged WARP 1.0.23 (EngineD3D12Agility.cmake).
     # The hosted runners' system WARP hung or drew Atmosphere-lit opaque pixels black once the Atmosphere resolve
     # shader grew past about 134 KB of DXIL (issue 2674); WARP 1.0.23 removed the older WARP's control flow nesting
-    # limit of 64. The other DXIL suites stay on the system WARP: on 1.0.23, the near directional doorway and the
-    # reverse-Z far-receiver cases land outside their depth tolerances.
+    # limit of 64. The ordinary DXIL shards use the system WARP because the near directional doorway and reverse-Z
+    # far-receiver cases land outside their depth tolerances on 1.0.23.
     add_executable(ludus_render_graph_dxil_atmosphere_tests tests/render_graph_atmosphere_render_tests.cpp
         tests/render_graph_cloud_validation_tests.cpp tests/render_graph_dxil_warp_tests.cpp
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>")
     set_target_properties(ludus_render_graph_dxil_atmosphere_tests PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dxil/packaged-warp")
+        RUNTIME_OUTPUT_DIRECTORY "${render_graph_dxil_packaged_directory}")
     target_link_libraries(ludus_render_graph_dxil_atmosphere_tests PRIVATE Ludus::FoundationThreading Ludus::FoundationTime
         Ludus::GraphicsRenderer Ludus::FoundationContainers Ludus::FoundationMath Catch2::Catch2WithMain)
     target_compile_definitions(ludus_render_graph_dxil_atmosphere_tests PRIVATE LUDUS_TEST_DXIL=1)
@@ -1135,6 +1138,14 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     ludus_enable_test_exceptions(ludus_render_graph_dxil_atmosphere_tests)
     ludus_configure_win32_target(ludus_render_graph_dxil_atmosphere_tests)
     ludus_attach_d3d12_warp(ludus_render_graph_dxil_atmosphere_tests)
+    # The skin and deferred-shadow parity tests passed with either WARP version. Run them beside the packaged DLL
+    # to keep the qualification within its job limit. The original executable still runs the system-WARP shards.
+    add_dependencies(ludus_render_graph_dxil_tests ludus_render_graph_dxil_atmosphere_tests_d3d12_warp)
+    add_custom_command(TARGET ludus_render_graph_dxil_tests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:ludus_render_graph_dxil_tests>" "${render_graph_dxil_packaged_parity}"
+        BYPRODUCTS "${render_graph_dxil_packaged_parity}"
+        VERBATIM)
     ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_atmosphere_tests SHADERS renderer_composite
         renderer_atmosphere_display)
     ludus_compile_renderer_slang_baselines(ludus_render_graph_dxil_atmosphere_tests renderer_atmosphere_transmittance
