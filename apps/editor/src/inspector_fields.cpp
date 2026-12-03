@@ -12,6 +12,7 @@
 #include <QColorDialog>
 #include <QEvent>
 #include <QFontDatabase>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLineEdit>
@@ -19,6 +20,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSignalBlocker>
+#include <QStringList>
 #include <QStyle>
 #include <QStyleOptionFrame>
 #include <QTimer>
@@ -55,6 +57,9 @@ constexpr QStringView NUMBER_FIELD_SAMPLE = u"-0.000";
 constexpr int32 LINE_EDIT_TEXT_MARGIN = 2;
 /// Characters an elided label keeps at each end at its narrowest, so a shortened reference still reads.
 constexpr int32 ELIDED_KEPT_CHARACTERS = 3;
+/// Characters a breadcrumb keeps at each end of its last segment at its narrowest; a name no longer than twice this
+/// plus one is never shortened there, so a World's name stays whole beside "… ›".
+constexpr int32 BREADCRUMB_KEPT_CHARACTERS = 4;
 constexpr int32 AXIS_WIDTH = design::SPACING_MEDIUM;
 /// Significant digits a compact vector row shows from one up, and decimals it shows below one.
 constexpr int32 COMPACT_SIGNIFICANT_DIGITS = 4;
@@ -762,9 +767,61 @@ bool ElidedLabel::IsElided() const
     return GetShownText() != text();
 }
 
+namespace
+{
+/// The breadcrumb text shortened to width pixels: whole leading segments give way to "…" first, then the middle of the
+/// last segment. pinnedPrefix, when the text starts with it, is always kept.
+[[nodiscard]] QString ElideBreadcrumb(const QFontMetrics& metrics,
+                                      const QString& text,
+                                      const QString& separator,
+                                      const QString& pinnedPrefix,
+                                      int32 width)
+{
+    if (metrics.horizontalAdvance(text) <= width)
+    {
+        return text;
+    }
+    const QString prefix = text.startsWith(pinnedPrefix) == true ? pinnedPrefix : QString();
+    const QStringList segments = text.mid(prefix.size()).split(separator);
+    const QString ellipsis = QStringLiteral("…");
+    for (qsizetype dropped = 1; dropped < segments.size(); ++dropped)
+    {
+        const QString candidate = prefix + ellipsis + separator + segments.mid(dropped).join(separator);
+        if (metrics.horizontalAdvance(candidate) <= width)
+        {
+            return candidate;
+        }
+    }
+    // Only the last segment is left: it keeps the "… ›" marker while it still shows enough of itself to read.
+    const QString marker = segments.size() > 1 ? prefix + ellipsis + separator : prefix;
+    const int32 markerWidth = metrics.horizontalAdvance(marker);
+    const QString name = segments.last();
+    const QString shortest = name.left(BREADCRUMB_KEPT_CHARACTERS) + ellipsis + name.right(BREADCRUMB_KEPT_CHARACTERS);
+    if (metrics.horizontalAdvance(shortest) <= width - markerWidth)
+    {
+        return marker + metrics.elidedText(name, Qt::ElideMiddle, width - markerWidth);
+    }
+    const int32 prefixWidth = metrics.horizontalAdvance(prefix);
+    return prefix + metrics.elidedText(name, Qt::ElideMiddle, width - prefixWidth);
+}
+} // namespace
+
 QString ElidedLabel::GetShownText() const
 {
-    return fontMetrics().elidedText(text(), Qt::ElideMiddle, contentsRect().width() - 2 * margin() - indent());
+    const int32 width = contentsRect().width() - 2 * margin() - indent();
+    if (mBreadcrumbSeparator.isEmpty() == false)
+    {
+        return ElideBreadcrumb(fontMetrics(), text(), mBreadcrumbSeparator, mPinnedPrefix, width);
+    }
+    return fontMetrics().elidedText(text(), Qt::ElideMiddle, width);
+}
+
+void ElidedLabel::SetBreadcrumb(const QString& separator, const QString& pinnedPrefix)
+{
+    mBreadcrumbSeparator = separator;
+    mPinnedPrefix = pinnedPrefix;
+    updateGeometry();
+    update();
 }
 
 void ElidedLabel::SetIsFlexibleWidth(bool isFlexible)
@@ -784,20 +841,40 @@ QSize ElidedLabel::sizeHint() const
 QSize ElidedLabel::minimumSizeHint() const
 {
     const QString whole = text();
+    const QMargins margins = contentsMargins();
+    if (mBreadcrumbSeparator.isEmpty() == false)
+    {
+        // The narrowest breadcrumb: the unsaved mark, "… ›" for the folders, and the name with its ends kept.
+        const QString prefix = whole.startsWith(mPinnedPrefix) == true ? mPinnedPrefix : QString();
+        const QStringList segments = whole.mid(prefix.size()).split(mBreadcrumbSeparator);
+        const QString name = segments.last();
+        const QString shortName =
+            name.size() <= 2 * BREADCRUMB_KEPT_CHARACTERS + 1
+                ? name
+                : name.left(BREADCRUMB_KEPT_CHARACTERS) + QStringLiteral("…") + name.right(BREADCRUMB_KEPT_CHARACTERS);
+        const QString narrowest =
+            prefix + (segments.size() > 1 ? QStringLiteral("…") + mBreadcrumbSeparator : QString()) + shortName;
+        return QSize(fontMetrics().horizontalAdvance(narrowest) + 2 * margin() + margins.left() + margins.right(),
+                     QLabel::minimumSizeHint().height());
+    }
     if (whole.size() <= 2 * ELIDED_KEPT_CHARACTERS)
     {
         return QLabel::minimumSizeHint();
     }
     const QString shortest =
         whole.left(ELIDED_KEPT_CHARACTERS) + QStringLiteral("…") + whole.right(ELIDED_KEPT_CHARACTERS);
-    const QMargins margins = contentsMargins();
     return QSize(fontMetrics().horizontalAdvance(shortest) + 2 * margin() + margins.left() + margins.right(),
                  QLabel::minimumSizeHint().height());
 }
 
 void ElidedLabel::paintEvent(QPaintEvent* event)
 {
-    Q_UNUSED(event);
+    if (mBreadcrumbSeparator.isEmpty() == false && IsElided() == false)
+    {
+        // Whole text: the label's own painting, which keeps the text selectable.
+        QLabel::paintEvent(event);
+        return;
+    }
     QPainter painter(this);
     const QRect area = contentsRect().adjusted(margin(), margin(), -margin(), -margin());
     style()->drawItemText(&painter, area, alignment(), palette(), isEnabled(), GetShownText(), foregroundRole());
