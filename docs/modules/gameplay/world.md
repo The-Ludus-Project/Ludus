@@ -1,9 +1,9 @@
 # Gameplay world storage
 
 `Ludus::GameplayWorld` supplies entity identity, typed sparse pools and native
-action primitives for a game-owned world. The installed SDK exports the target
-with its foundation dependencies. The game owns the fixed-tick phase boundary,
-input, serialization and presentation.
+action primitives and a fixed-tick driver for a game-owned world. The installed
+SDK exports the target with its foundation dependencies. The game owns
+simulation phases, input mapping, serialization and presentation.
 
 Initialize an `EntityRegistry` with a fixed entity capacity, then initialize each
 `ComponentPool<T>` against it during construction. Both operations return explicit
@@ -31,6 +31,30 @@ world replacement. Always check `IsActive` before updating an entity. Pending
 entities deliberately retain their values until commit. Persist handles across
 phases and asynchronous work. Dense order changes after swap removal; use creation
 sequence or authored identity when gameplay priority depends on order.
+
+## Fixed-tick driving
+
+Link against `Ludus::GameplayWorld` and include
+`<ludus/gameplay/world/tick_driver.h>`. Create one `TickDriver` per simulation
+and pass `Advance` the presentation timestamp, latest gameplay input and a
+`TickCallback` containing a `noexcept` function plus optional borrowed state.
+The callback runs one fixed tick and returns `Status::Success` after commit.
+It owns the completed tick index and returns an explicit failure before
+publishing an incomplete tick. The driver returns that exact status, enters
+`TickMode::Faulted` and clears its phase. Earlier commits stay visible.
+
+`TickPolicy` defaults to 60 Hz, a 250 ms accepted frame interval and at most
+four catch-up ticks per call. Configure the rate to match the callback's
+fixed step. Use `Interrupt` when input or timing is interrupted, `Step` for
+a single neutral-input tick while paused, and `Reset` when the application has
+restored or replaced the simulation. The [frame contract](../../architecture/frame-update.md)
+covers input coalescing, interpolation and diagnostics.
+
+The headless SDK fixture in `tests/sdk_consumer/fixed_tick` links only
+`Ludus::GameplayWorld` and uses its own simulation state. Configure a copy of
+that directory with `-DCMAKE_PREFIX_PATH=<installed-sdk>`, build it, then run
+`ctest --test-dir <build-dir> -R ludus_sdk_fixed_tick --no-tests=error`.
+The fixture checks the [frame trace and partial-failure contract](../../architecture/frame-update.md#required-verification).
 
 ## Durable binding table
 

@@ -245,7 +245,7 @@ in any refactoring:
 
 | # | Finding | Severity | Size | Issue |
 | --- | --- | --- | --- | --- |
-| 1 | [The fixed-tick contract has no engine implementation](#1-the-fixed-tick-contract-has-no-engine-implementation) | High | M | [#1783](https://github.com/The-Ludus-Project/Ludus/issues/1783) |
+| 1 | [The fixed-tick driver lived in the sample](#1-the-fixed-tick-contract-has-no-engine-implementation) | Resolved | M | [#1783](https://github.com/The-Ludus-Project/Ludus/issues/1783) |
 | 2 | [Game host ticks are coupled to frames](#2-game-host-ticks-are-coupled-to-frames) | High (decision) | M | [#1784](https://github.com/The-Ludus-Project/Ludus/issues/1784) |
 | 3 | [The engine game path cannot draw a World](#3-the-engine-game-path-cannot-draw-a-world) | High (direction) | L | [#1785](https://github.com/The-Ludus-Project/Ludus/issues/1785) |
 | 4 | [Subsystems are built ahead of any loop](#4-subsystems-are-built-ahead-of-any-loop) | High | Policy | [#1786](https://github.com/The-Ludus-Project/Ludus/issues/1786) |
@@ -258,14 +258,11 @@ in any refactoring:
 | 11 | [The input step contract names the wrong unit](#11-the-input-step-contract-names-the-wrong-unit) | Low | S | [#1793](https://github.com/The-Ludus-Project/Ludus/issues/1793) |
 | 12 | [Repeated helpers and constants in the loop path](#12-repeated-helpers-and-constants-in-the-loop-path) | Low | S | [#1794](https://github.com/The-Ludus-Project/Ludus/issues/1794) |
 
-#### 1. The fixed-tick contract has no engine implementation
+#### 1. The fixed-tick driver lived in the sample {#1-the-fixed-tick-contract-has-no-engine-implementation}
 
-[frame-update.md](frame-update.md) is written as an engine contract, but its
-only implementation, `TickDriver`, `TickPolicy`, `InputBridge`, `Mode` and the
-level `Session`, is in [apps/world_demo/world.cpp](../../apps/world_demo/world.cpp)
-(1,827 lines). The same file holds the sample's game rules: scatter, harvest
-and regrow, combat and replay hashing. As a result, every other loop derives
-its own time model:
+The baseline implementation put the driver beside the World Demo's gameplay
+rules. GameplayWorld now exports the driver, and the World Demo supplies a
+callback for its game rules. [Fixed-tick API](../modules/gameplay/world.md#fixed-tick-driving)
 
 | Loop | Time model |
 | --- | --- |
@@ -275,19 +272,9 @@ its own time model:
 | Browser game player | Variable step, 0.1 s clamp |
 | Editor walk preview (`WalkingController`) | Fixed 120 Hz `float64` accumulator, 0.1 s clamp, no interpolation or discard accounting |
 
-A user's game cannot reuse the reviewed driver without copying sample code.
-The second accumulator in
-[walking_controller.cpp](../../modules/gameplay/traversal/src/walking_controller.cpp)
-already differs in representation, rate, clamp and catch-up policy.
-
-**Recommendation.** Move the game-independent pieces, `TickPolicy`,
-`TickDriver`, `InputBridge` and the tick-mode state, into an engine module
-under `modules/gameplay/` (or FoundationTime if it stays world-agnostic). Make
-the driver call a non-template tick callback with a returned status instead of
-`GameWorld::RunTick`. Keep the World reference's rules in the app. Make it a
-structural move first, with the existing
-[simulation tests](../../apps/world_demo/tests/simulation_tests.cpp) moving
-alongside it, then adopt the driver in a separate change.
+Hosted games and the editor walk preview have their own integration work.
+The preview accumulator differs in representation, rate, clamp and
+catch-up policy. [Walking controller](../../modules/gameplay/traversal/src/walking_controller.cpp)
 
 #### 2. Game host ticks are coupled to frames
 

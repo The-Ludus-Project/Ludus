@@ -106,12 +106,24 @@ clip, the sibling over A, and the sibling below the panel.
 | Backend | Environment | Cases | Result |
 | --- | --- | --- | --- |
 | Metal (`Backend::Metal`) | Apple silicon Mac, installed Debug SDK, offscreen RGBA8 target | 1, 2, 3 | Every case: 4 quads in 3 runs, 0 colour, 0 hit and 0 probe mismatches (2026-11-19) |
-| Vulkan | Linux SDK job in batch CI | 1, 2, 3 | Pending: runs in the Linux renderer SDK step |
+| Vulkan (`Backend::Vulkan`) | Physical Intel UHD 620, Ubuntu 26.04.1, installed Development SDK, Mesa 26.0.8 and 26.2.4, offscreen RGBA8 | 1, 2, 3 | Every case: 4 quads in 3 runs, 0 colour, 0 hit and 0 probe mismatches (2026-12-03 UTC); promotion remains pending |
 | WebGPU, WebGL 2 | Pinned Chromium SwiftShader, renderer-baseline browser suite | 1, 2, 3 | Pending: runs in batch CI; also requires byte-identical readbacks across both |
 
 The Metal readback hashes (FNV-1a 64) were 15348001186566893997,
 2367401795274365253 and 11905181414727121221 for cases 1-3. The browser suite
 compares WebGPU and WebGL 2 with each other, not with these native values.
+
+The physical Vulkan run reproduced all three recorded Metal hashes. It used
+Clang/LLD 23.1.4 and a process-selected Intel ICD; the system driver was unchanged.
+Both the installed Mesa 26.0.8 driver and the staged Mesa 26.2.4 driver passed the
+same eight UI/text GPU cases, with byte-identical raw readbacks between profiles.
+The three opaque UI frames also matched a separate logical-rectangle oracle byte
+for byte. Matching Metal hashes alone do not establish byte identity with Metal.
+The complete installed SDK was built from `40ca2b52eda1079a96084bc134375f604eb1063f`
+and verified after relocation. The fixture sources were
+`97fd0399ddbac3b21862b459466d09e4f93a8882`; the UI, UI-render, UI-text, GraphicsText
+and CPU Text modules and both fixtures are unchanged between those revisions.
+This run does not qualify later renderer ray-scene changes or the combined batch.
 
 Mutation checks show the gates can fail. Treating a pixel-centre tie as
 outside the left edge fails four CPU test cases. Removing the downward
@@ -119,8 +131,13 @@ correction of the float64 estimate fails only the exhaustive 1260-combination
 property test. Shrinking every scissor by one pixel makes the Metal fixture
 report 16 colour mismatches and a failed half-open edge probe in case 1.
 
-Limits: the browser runs use a software GPU, and this record has no physical
-GPU, mobile or frame-time evidence. Solid fills are opaque, so the parity
+A separate Vulkan fault variant shifted only the GPU append mapping by one
+physical pixel in X, keeping the paint/hit oracles unchanged. Case 1 rejected it
+with 88 colour mismatches and one failed probe. The unmodified fixtures passed
+again after the fault controls; the production implementation was not changed.
+
+Limits: the browser runs use a software GPU; physical GPU evidence is limited to
+the Intel Vulkan row above, with no mobile or frame-time qualification. Solid fills are opaque, so the parity
 comparison does not cover translucent blending; the
 [overlay reuse fixture](../../tests/sdk_consumer/overlay_reuse.cpp) owns that.
 
@@ -174,7 +191,7 @@ explicit destruction; it does not inject a driver loss.
 | Backend | Environment | Cases | Result |
 | --- | --- | --- | --- |
 | Metal (`Backend::Metal`) | Apple silicon Mac, installed Debug SDK, offscreen RGBA8 target | 1-5 | Every case: 3 fills in 3 runs (1 with text), 0 pixel mismatches and 0 probe failures; cases 4 and 5 byte-identical to case 3 (2026-11-21) |
-| Vulkan | Linux SDK job in batch CI | 1-5 | Pending: runs in the Linux renderer SDK step |
+| Vulkan (`Backend::Vulkan`) | Physical Intel UHD 620, Ubuntu 26.04.1, installed Development SDK, Mesa 26.0.8 and 26.2.4, offscreen RGBA8 | 1-5 | Every case: 3 fills in 3 runs (1 with text), 0 pixel mismatches and 0 probe failures; cases 4 and 5 byte-identical to case 3 (2026-12-03 UTC); promotion remains pending |
 | WebGPU, WebGL 2 | Pinned Chromium SwiftShader, renderer-baseline browser suite | 1-3 | Pending: runs in batch CI with copied glyph fixtures; also requires byte-identical readbacks and equal counters across both |
 
 Native batching and overdraw counters on Metal (glyph quads exclude whitespace;
@@ -187,6 +204,23 @@ shaded pixels count each quad's pixel centres inside its scissor):
 | 3 | 12 | 7 | 5229 | 32 / 2644 | 6768249892437983138 |
 | 4 | 12 | 7 | 5229 | 33 / 37240 | 6768249892437983138 |
 | 5 | 12 | 7 | 5229 | 33 / 37240 | 6768249892437983138 |
+
+The physical Vulkan run used the same SDK/fixture revisions recorded in
+[U1 render adapter](#u1-render-adapter). Its fill, glyph, culling, run, shaded-pixel
+and atlas counters matched the Metal table above. Its readback hashes were:
+
+| Case | Vulkan FNV-1a 64 |
+| --- | --- |
+| 1 | 324718641730861979 |
+| 2 | 5219864597363545790 |
+| 3, 4, 5 | 3169152124386467254 |
+
+These text hashes differ from the recorded Metal values. Each Vulkan frame
+passed the declared two-byte comparison with its CPU coverage/compositing oracle;
+that does not establish byte-identical Metal/Vulkan output. Matching raw Metal
+frames were not available for attributing the hash difference. Atlas exhaustion
+and explicit device recreation preserved the checked Vulkan frame byte for byte,
+without reshaping or rerasterizing during the device rebuild.
 
 In case 4 `SetLabel` returned `CapacityExceeded` with `ReduceGlyphs`; the
 compaction attempt had placed six cells (the button's five and "M") when "W" ran
@@ -201,9 +235,19 @@ pixel mismatches and a failed clip-edge probe in case 1. With this change the
 UiRender fixture still reproduces its recorded Metal hashes, and the overlay
 reuse fixture passes.
 
+The Vulkan one-pixel GPU-mapping fault variant failed case 1 with 345 pixel
+mismatches and one failed probe. All seven unmodified test targets then passed:
+the two native fixtures (eight GPU cases) plus 71 canonical UI, adapter, atlas
+and font unit cases containing 2,435 assertions. Those unit cases include Latin,
+Hangul and Arabic shaping and warm atlas reuse. They do not replace the issue's
+fractional-origin and baseline-phase outline comparisons, the 1x/1.5x/2x/1x GPU
+scale sweep, or its translucent hard-mask equivalence control; those remain
+unqualified, together with the pending browser rows.
+
 Limits: device loss is emulated by destroying the device, not injected by a
 driver; the browser cases use copied glyph fixtures, not shaped text; browser
-runs use a software GPU; no physical GPU, mobile or frame-time evidence. Labels
+runs use a software GPU; the Intel Vulkan evidence does not qualify other
+physical adapters, mobile or frame-time behavior. Labels
 are opaque-colored but their coverage edges are translucent, so the comparison
 covers coverage blending over the fills and the clear target.
 
