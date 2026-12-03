@@ -5983,7 +5983,8 @@ Continuation still samples the dielectric interface. A transmission proposal
 terminates with zero weight before the internal walk. This preserves the
 probability of absorption. The shortcut adapts the black-albedo specialization in
 Michał Drobot's [*Practical Multilayered Materials in Call of Duty: Infinite Warfare*](https://research.activision.com/publications/archives/practical-multilayered-materials-in-call-of-dutyinfinite-warfare),
-SIGGRAPH 2017 Physically Based Shading course, slide 51.
+SIGGRAPH 2017 Physically Based Shading course, slide 51. See the [Metal dispatch benchmark](../development/benchmark-scenes.md#measure-the-black-coating-shortcut-on-metal)
+for timings at matched black-hit coverage and the raw radiance comparison.
 
 The sampler returns a complete continuation `Weight` and a separate directional
 `MisPdf`. A layered sample's proportional `Evaluation` retains a valid `f*cos/pdf`
