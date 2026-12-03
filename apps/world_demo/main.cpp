@@ -232,16 +232,16 @@ ludus::world_demo::Application gApplication;
 // The browser status element receives the placement digest as two 32-bit halves.
 constexpr ludus::foundation::uint32 DIGEST_HIGH_SHIFT = 32;
 // The status mode follows the game flow: a held world that is loading its replacement is not paused for the player.
-ludus::world_demo::Mode GetPresentedMode(const ludus::world_demo::Session& session) noexcept
+ludus::world_demo::TickMode GetPresentedMode(const ludus::world_demo::Session& session) noexcept
 {
     using ludus::world_demo::FlowState;
-    using ludus::world_demo::Mode;
+    using ludus::world_demo::TickMode;
     const FlowState state = session.GetFlowState();
-    if (state == FlowState::Faulted || session.Driver.GetMode() == Mode::Faulted)
+    if (state == FlowState::Faulted || session.Driver.GetMode() == TickMode::Faulted)
     {
-        return Mode::Faulted;
+        return TickMode::Faulted;
     }
-    return state == FlowState::Paused ? Mode::Paused : Mode::Playing;
+    return state == FlowState::Paused ? TickMode::Paused : TickMode::Playing;
 }
 // clang-format off
 EM_JS(bool, FollowCameraRequested, (), {
