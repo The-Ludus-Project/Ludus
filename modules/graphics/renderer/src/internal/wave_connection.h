@@ -227,6 +227,26 @@ struct WaveTransverseSymmetric final
     float64 XY = 0;
     float64 YY = 0;
 };
+
+inline constexpr usize WAVE_GRID_CELLS = static_cast<usize>(LUDUS_WAVE_CONNECTION_CELLS);
+using WaveGrid = StaticArray<WaveField, WAVE_GRID_CELLS>;
+
+struct WavePropagation final
+{
+    float64 DistanceWorld;
+    float64 WavelengthWorld;
+    float64 HalfWidthWorld;
+    /// Astigmatic propagation uses this reduced-distance matrix and a separate half width for its second axis.
+    bool IsAstigmatic = false;
+    WaveTransverseSymmetric DistanceMatrixWorld{};
+    float64 HalfWidthYWorld = 0;
+};
+
+/// Transform rows then columns, in place. The inverse divides by the cell count.
+void TransformWaveGrid(WaveGrid& inoutGrid, bool isInverse) noexcept;
+/// Apply the unit-modulus paraxial transfer to a periodic lattice, in place.
+void PropagateGrid(WaveGrid& inoutGrid, const WavePropagation& propagation) noexcept;
+
 /// A complex symmetric 2x2 matrix on transverse coordinates, such as a Gaussian beam's matrix.
 struct WaveComplexSymmetric final
 {

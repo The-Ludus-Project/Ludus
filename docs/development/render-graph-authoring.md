@@ -12978,6 +12978,105 @@ absorbing glass are not implemented here. The [UTD](#utd-edge-diffraction-connec
 [Fraunhofer](#fraunhofer-edge-diffraction-connections) connections cover single
 edge diffraction.
 
+### Qualify the angular-spectrum FFT
+
+The renderer's `[wave-fft]` fixtures use a binary64 direct DFT on the admitted
+16 by 16 periodic lattice. The array is row-major, with x changing within each
+row and y between rows. The axis spacing is `2*halfWidth/16`, and the period
+is `2*halfWidth`. For an aperture the spatial origin is at sample `(8,8)`.
+Unshifted frequency bins on each axis are `0…8, -7…-1`, in units of one over
+the period. The forward exponent is `-2*pi*i*(kx*x+ky*y)/16`. The inverse
+reverses the sign and divides by 256. The test sums those definitions and uses
+the same unit-modulus paraxial transfer function as the production propagator.
+
+The tests compare the actual CPU and device-computed forward spectra and
+propagated fields for an off-centre impulse, a constant, modes on both axes
+(including bin 7), an asymmetric field and coherent superpositions. A
+forward-spectrum check exposes sign and indexing errors even when the
+propagation operator is invariant under simultaneous reversal of the forward
+and inverse signs. The fixtures also check zero distance, distances 0.375 m
+then 0.625 m against 1 m, and power conservation. Each backend receives the
+same representable binary32 inputs.
+
+For each component, the propagated-field error budget is `A*S + R*abs(ref)`,
+where `S` is the peak input amplitude. `(A,R)` is `(2e-13,2e-13)` for binary64
+CPU FFT and `(4e-6,8e-6)` for binary32 GPU FFT. Forward spectra scale the
+absolute budget and phase floor by 256 for the unnormalized transform. Below
+`0.001*S` the fixtures use the absolute term and mark phase unresolved.
+Above that floor they also check wrapped phase. One coherent input pair nearly
+cancels at `(8,8)`, and a comparable pair adds constructively. A fixture-only
+real residual of `5e-5*S` must exceed the near-null budget. The replay records
+real, imaginary and power errors independently for each backend.
+
+The asymmetric screen covers `x >= 0.047 m, y >= -0.071 m` within its
+finite rectangular bounds at `z=2 m`. The straight connection travels 4 m at
+wavelength 1/64 m. The independent control evaluates the Gaussian at the
+declared interaction midpoint, classifies the four subcell samples against
+the rectangle and propagates the masked grid by direct DFT. At the receiver the
+normalized field is approximately `0.78368455 - 0.10882391i`, with power
+`0.62600412`. CPU and GPU scene-query tests compare their raw complex result
+and power with this control. Their agreement qualifies the numerical transform
+for this discrete mask and periodic model. Window truncation, cell coverage,
+spatial aliasing and the paraxial approximation require their own
+convergence and physical-model studies. The existing Gaussian and diffraction
+tests cover independent physical controls.
+
+On macOS, the **Metal Editor reference capture resolves the optical FFT aperture
+and its replacement** test runs the same authored test graph as the detached
+`tests/sdk_consumer/wave_fft` CMake project. The SDK project builds and loads its
+own cooked graph through `find_package(Ludus)`. One sample stores the encoded
+real and imaginary components and unencoded power in the linear Accumulate
+buffer. Both captures compare against the direct DFT and repeat with the screen
+translated away from the connection, where field and power are exactly one.
+An out-of-profile wavelength exercises the capture failure; the SDK checks the
+latched optical connection reason. The device executes the scene queries,
+propagation and accumulation. Reading the buffer back occurs during validation
+and is outside the runtime propagation cost.
+
+Set `LUDUS_WAVE_FFT_EDITOR_EVIDENCE` to an existing directory to save the named
+Editor captures. Run the **GPU optical FFT matches the independent binary64
+DFT** case with `LUDUS_WAVE_FFT_REPLAY` set to a fresh CSV path, then generate
+the offline diagnostic image and numeric report.
+
+```bash
+python3 tests/sdk_consumer/wave_fft/replay.py fields.csv phase.svg errors.json
+```
+
+The diagnostic uses cyclic hue for phase and a common amplitude scale across
+panels. Unresolved cells are gray. The script checks the wrapped differences
+at sample `(1,0)` after deliberate phase-sign reversal and transposition of
+the single mode. Both edits retain the power while changing the phase. The
+numeric checks determine acceptance.
+
+![Native Metal and CPU FFT phase replay with direct DFT and injected faults](images/optical-fft-phase-replay.svg)
+
+On Apple M5 Metal (macOS 26.6, Clang 23.1.3), the direct near-null amplitude was about
+`1.13e-9`, below the `1.12e-3` phase floor. The signed component and power
+errors below use the direct DFT as the reference.
+
+| Receiver control | Backend | Real error | Imaginary error | Power error |
+| --- | --- | ---: | ---: | ---: |
+| Near null | CPU | -2.28e-17 | -9.45e-17 | +1.53e-25 |
+| Near null | Metal | +6.56e-9 | -2.22e-9 | +3.78e-17 |
+| Constructive | CPU | -2.08e-17 | -9.37e-17 | +3.31e-19 |
+| Constructive | Metal | +2.51e-9 | -1.45e-9 | -6.30e-12 |
+
+The phase faults measured `-0.6872234 rad` for sign reversal and
+`-2.7488936 rad` for the axis swap at `(1,0)`. The Metal aperture result
+differed from the direct DFT by `(-1.77e-7, +2.18e-7)` in the complex field
+and `-3.14e-7` in power. The detached Metal capture reproduced that field
+to the capture's tolerance using installed SDK revision `38be182fb`.
+The displaced screen gave `(1,0)` and power
+`1`. The qualification dispatch readbacks took about 11 ms for the grid suite
+and 18 ms for the aperture on this run, including host polling and copy.
+
+The Fourier transform and transfer pipeline follow the terminology of
+[Moreland and Angel, *The FFT on a GPU*, §§2–4](https://www.kennethmoreland.com/fftgpu/fftgpu.pdf).
+The near-null checks draw on
+[Darulova and Kuncak, *Trustworthy Numerical Computation in Scala*, §§1–2](https://lara.epfl.ch/~kuncak/papers/DarulovaKuncak11TrustworthyNumericalComputationinScala.pdf).
+The diagnostic uses phase coloring from
+[Poelke and Polthier, *Domain Coloring of Complex Functions*, §3](https://www.mi.fu-berlin.de/en/math/groups/ag-geom/publications/db/ieee_article_old_low_v3_1.pdf).
+
 ### UTD edge diffraction connections
 
 Set `WT_OPTICAL_CONNECTION` to `1` to replace the angular-spectrum lattice with the paper's

@@ -63,6 +63,13 @@ void TransformWaveLine(inout WaveConnectionGrid inoutGrid, uint offset, uint str
             inoutGrid.Values[offset + index * stride] /= float(LUDUS_WAVE_CONNECTION_AXIS);
     }
 }
+void TransformWaveGrid(inout WaveConnectionGrid inoutGrid, bool isInverse)
+{
+    for (uint row = 0; row < LUDUS_WAVE_CONNECTION_AXIS; ++row)
+        TransformWaveLine(inoutGrid, row * LUDUS_WAVE_CONNECTION_AXIS, 1, isInverse);
+    for (uint column = 0; column < LUDUS_WAVE_CONNECTION_AXIS; ++column)
+        TransformWaveLine(inoutGrid, column, LUDUS_WAVE_CONNECTION_AXIS, isInverse);
+}
 /// Propagate the lattice over a reduced distance. An astigmatic chain (isAstigmatic) gives the step's reduced-distance
 /// matrix distanceMatrixWorld (xx, xy, yy) in place of distanceWorld, and its lattice a half width per axis.
 [noinline] void PropagateWaveGrid(inout WaveConnectionGrid inoutGrid,
@@ -72,10 +79,7 @@ void TransformWaveLine(inout WaveConnectionGrid inoutGrid, uint offset, uint str
                                   float3 distanceMatrixWorld,
                                   bool isAstigmatic)
 {
-    for (uint index = 0; index < LUDUS_WAVE_CONNECTION_AXIS; ++index)
-        TransformWaveLine(inoutGrid, index * LUDUS_WAVE_CONNECTION_AXIS, 1, false);
-    for (uint index = 0; index < LUDUS_WAVE_CONNECTION_AXIS; ++index)
-        TransformWaveLine(inoutGrid, index, LUDUS_WAVE_CONNECTION_AXIS, false);
+    TransformWaveGrid(inoutGrid, false);
     for (uint y = 0; y < LUDUS_WAVE_CONNECTION_AXIS; ++y)
     {
         float frequencyY = float(y <= LUDUS_WAVE_CONNECTION_AXIS / 2 ? int(y) : int(y) - LUDUS_WAVE_CONNECTION_AXIS) /
@@ -96,10 +100,7 @@ void TransformWaveLine(inout WaveConnectionGrid inoutGrid, uint offset, uint str
             inoutGrid.Values[cell] = MultiplyWaveField(inoutGrid.Values[cell], MakeWavePhase(phase));
         }
     }
-    for (uint index = 0; index < LUDUS_WAVE_CONNECTION_AXIS; ++index)
-        TransformWaveLine(inoutGrid, index * LUDUS_WAVE_CONNECTION_AXIS, 1, true);
-    for (uint index = 0; index < LUDUS_WAVE_CONNECTION_AXIS; ++index)
-        TransformWaveLine(inoutGrid, index, LUDUS_WAVE_CONNECTION_AXIS, true);
+    TransformWaveGrid(inoutGrid, true);
 }
 float2 EvaluateWaveGaussian(float radiusSquaredWorld, float distanceWorld, float sigmaWorldSquared, float wavenumber)
 {

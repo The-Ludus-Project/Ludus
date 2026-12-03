@@ -6,14 +6,14 @@
 // callbacks run on the host thread; the control fd is polled non-blocking each
 // frame and validated commands are dispatched at the frame boundary.
 //
-// The reload transaction (Quiesce/Snapshot/Stage/Commit/Retire) and the live
-// property/asset commands are implemented here so one owner serializes reload
-// against property/pause/step commands and Stop supersedes queued work.
+// This owner serializes reload against live property/asset edits, pause and step.
+// Stop supersedes queued work.
 
 #include "internal/host_pacing.h"
 #include "internal/host_services.h"
 #include "internal/module_loader.h"
 #include "internal/protocol_codec.h"
+#include "internal/reload_transaction.h"
 #include "internal/timing_telemetry.h"
 
 #include <ludus/runtime/game_api/api.h>
@@ -215,8 +215,7 @@ private:
 
     LoadedModule mActive;
     HostServiceProvider mServices;
-    LoadedModule Retired_;
-    HostServiceProvider RetiredServices_;
+    ReloadTransaction mReloadTransaction;
     game_api::GameInstance* mInstanceOrNull = nullptr;
 
     protocol::FrameReader Reader_;
