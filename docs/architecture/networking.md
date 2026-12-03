@@ -1,9 +1,13 @@
 # Networking architecture
 
-N0 and N1 provide the portable protocol core. N2 adds a build-tree session
+Status: N0 and N1 provide the portable protocol core. N2 adds a build-tree session
 and an opt-in native transport qualification. N3 adds portable replication and
 headless multi-client qualification. N4 adds bounded latency compensation to the
 installed replication target. Browser transport interop has a separate acceptance gate.
+The link simulator runs in core, session, replication and installed SDK tests.
+The planned headless consumer of the shared GameplayWorld driver drains due
+messages at BeginTick and queues outbound messages after EndTick using time
+derived from the fixed tick. See the [simulation phases](frame-update.md#simulation-phase-contract).
 
 ## Goals and initial design
 
