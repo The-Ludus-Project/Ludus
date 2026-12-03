@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "id": "ForwardColor",
+  "default": "Default",
+  "configurations": [
+    {
+      "id": "Default",
+      "inputs": [{ "id": "color", "type": "ColorTexture" }],
+      "outputs": [{ "id": "color", "type": "ColorTexture", "source": "input.color", "required": true }],
+      "nodes": [],
+      "edges": []
+    }
+  ]
+}
