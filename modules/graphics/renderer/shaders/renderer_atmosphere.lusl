@@ -245,7 +245,7 @@ float32x4 AtmosphereCloudShadowMain(in DeferredVarying input)
     float32 transmittance = ComputeCloudShadowMapTexel(cloud,
                                                        ToCloudLayerLocal(cloud, atmosphereView.DirectionToSunWorld.xyz),
                                                        uint32x2(input.PositionClip.xy) -
-                                                           uint32x2(0, LUDUS_CLOUD_SHADOW_MAP_ROW));
+                                                       uint32x2(0, LUDUS_CLOUD_SHADOW_MAP_ROW));
     return float32x4(transmittance, transmittance, transmittance, 1.0);
 }
 
