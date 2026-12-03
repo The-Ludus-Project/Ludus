@@ -275,9 +275,13 @@ public:
     /// Returns the active graph's Poll status, or the candidate's while no generation is active.
     /// Export consumers of the active generation must have completed before a Poll that may activate.
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
+    /// Apply RenderGraph::SetInputRetention to the drawing and candidate graphs and every later generation.
+    /// Requires Initialize; a retention without both callbacks removes it. Owner thread only.
+    void SetInputRetention(const RenderGraphInputRetention& retention) noexcept;
     /// Forward one extraction to the active graph and to a candidate whose pipelines are Ready.
     /// outReport describes the active graph (or the candidate when none is active). A candidate that
-    /// rejects an extraction the active generation accepts becomes Failed. Inputs need only survive the call.
+    /// rejects an extraction the active generation accepts becomes Failed. Inputs need only survive the call
+    /// unless SetInputRetention retains them.
     /// @param meshes Borrowed static geometry table, copied during a full extraction.
     /// @param items Borrowed instances, transforms, material bindings and per-draw values.
     /// @param cameras Complete generation-local camera table; consumed before return.

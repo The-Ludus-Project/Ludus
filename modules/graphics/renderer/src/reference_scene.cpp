@@ -1,4 +1,5 @@
 #include "internal/camera_inverse.h"
+#include "internal/reference_build_stop.h"
 #include "internal/reference_data.h"
 #include "internal/reference_subsurface.h"
 #include <ludus/graphics/renderer/renderer.hpp>
@@ -185,7 +186,15 @@ FindSahSplit(const ReferenceSceneData& scene, const ReferenceBvhNode& node, cons
     }
     return best;
 }
-uint32 BuildNode(ReferenceSceneData& inoutScene, uint32 first, uint32 count, uint32 depth, uint32* scratch) noexcept
+/// Nodes of at least this many triangles read a build's stop request: often enough that a large World's build stops
+/// within milliseconds, rarely enough that the read costs nothing measurable.
+constexpr uint32 BVH_STOP_CHECK_TRIANGLES = uint32{1} << 12;
+uint32 BuildNode(ReferenceSceneData& inoutScene,
+                 uint32 first,
+                 uint32 count,
+                 uint32 depth,
+                 uint32* scratch,
+                 const ReferenceBuildStop* stopOrNull) noexcept
 {
     const uint32 node = static_cast<uint32>(inoutScene.Nodes.GetSize());
     ReferenceBvhNode value;
@@ -202,7 +211,8 @@ uint32 BuildNode(ReferenceSceneData& inoutScene, uint32 first, uint32 count, uin
     }
     // Exact capacity was reserved before recursion; these additions cannot allocate.
     static_cast<void>(inoutScene.Nodes.TryAdd(value));
-    if (count <= 1)
+    if (count <= 1 || (stopOrNull != nullptr && count >= BVH_STOP_CHECK_TRIANGLES &&
+                       stopOrNull->IsRequested.load(std::memory_order_relaxed) == true))
     {
         return node;
     }
@@ -250,8 +260,8 @@ uint32 BuildNode(ReferenceSceneData& inoutScene, uint32 first, uint32 count, uin
             StableSort(inoutScene.Order.GetData() + first, scratch, count, TriangleLess{inoutScene, axis}));
         leftCount = count / 2;
     }
-    const uint32 left = BuildNode(inoutScene, first, leftCount, depth + 1, scratch);
-    const uint32 right = BuildNode(inoutScene, first + leftCount, count - leftCount, depth + 1, scratch);
+    const uint32 left = BuildNode(inoutScene, first, leftCount, depth + 1, scratch, stopOrNull);
+    const uint32 right = BuildNode(inoutScene, first + leftCount, count - leftCount, depth + 1, scratch, stopOrNull);
     inoutScene.Nodes[node].Left = left;
     inoutScene.Nodes[node].Right = right;
     inoutScene.Nodes[node].Count = 0;
@@ -427,8 +437,9 @@ math::Vector3 ComputeReferencePositionError(const math::Affine3& meshToWorld, ma
             AFFINE_FP32_ERROR_ALLOWANCE,
     };
 }
-rhi::RasterStatus BuildReferenceBvh(ReferenceSceneData& scene) noexcept
+rhi::RasterStatus BuildReferenceBvh(ReferenceSceneData& inoutScene, const ReferenceBuildStop* stopOrNull) noexcept
 {
+    ReferenceSceneData& scene = inoutScene;
     const auto count = scene.Triangles.GetSize();
     scene.Bounds = math::EmptyAabb3();
     if (count == 0)
@@ -465,7 +476,11 @@ rhi::RasterStatus BuildReferenceBvh(ReferenceSceneData& scene) noexcept
     {
         return rhi::RasterStatus::Ready;
     }
-    static_cast<void>(BuildNode(scene, 0, static_cast<uint32>(surfaceCount), 0, scratch.GetData()));
+    static_cast<void>(BuildNode(scene, 0, static_cast<uint32>(surfaceCount), 0, scratch.GetData(), stopOrNull));
+    if (stopOrNull != nullptr && stopOrNull->IsRequested.load(std::memory_order_relaxed) == true)
+    {
+        return rhi::RasterStatus::InvalidState;
+    }
     scene.Bounds = scene.Nodes[0].Bounds;
     return rhi::RasterStatus::Ready;
 }

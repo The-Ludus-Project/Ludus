@@ -4,6 +4,7 @@
 #include "../src/internal/reference_data.h"
 #include "../src/internal/render_graph_ray.h"
 #include "../src/internal/render_graph_ray_scene.h"
+#include "guided_fg_image_fixture.h"
 #include "hair_card_coverage_fixture.h"
 
 #include "ltc_lookup_cases.h"
@@ -5051,6 +5052,212 @@ TEST_CASE("A graph refuses a ray scene over its CPU ceiling again without rebuil
     // Changed content is built again.
     CHECK(update(6, 2) == rhi::RasterStatus::CapacityExceeded);
     CHECK(getBuilds() == 3);
+}
+
+namespace
+{
+/// Restores the default worker preparation threshold and releases a held worker when a case ends, so a failed
+/// requirement neither leaves later cases preparing on the worker nor leaves a held preparation behind.
+struct ScenePreparationOverride final
+{
+    LUDUS_INLINE ScenePreparationOverride(usize workerTriangles, bool isHeld) noexcept
+    {
+        renderer::internal::RenderGraphRayPass::SetScenePreparationForTesting(workerTriangles, isHeld);
+    }
+    LUDUS_INLINE ~ScenePreparationOverride() noexcept
+    {
+        renderer::internal::RenderGraphRayPass::SetScenePreparationForTesting(0, false);
+    }
+    ScenePreparationOverride(const ScenePreparationOverride&) = delete;
+    ScenePreparationOverride& operator=(const ScenePreparationOverride&) = delete;
+};
+/// Polls a graph whose scene is held on the worker, which must all stay Pending.
+constexpr usize HELD_POLL_COUNT = 16;
+/// Counts a graph's RenderGraphInputRetention calls; the token is the counter itself.
+struct InputRetentionCounter final
+{
+    usize Retained = 0;
+    usize Released = 0;
+};
+void* RetainCountedInputs(void* contextOrNull) noexcept
+{
+    InputRetentionCounter& counter = *static_cast<InputRetentionCounter*>(contextOrNull);
+    ++counter.Retained;
+    return &counter;
+}
+void ReleaseCountedInputs(void* tokenOrNull) noexcept
+{
+    ++static_cast<InputRetentionCounter*>(tokenOrNull)->Released;
+}
+} // namespace
+
+TEST_CASE("Update returns Pending while a large ray scene prepares and keeps it through camera revisions",
+          "[render-graph][gpu][ray][scene-preparation]")
+{
+    // A large World's ray scene and BVH take seconds to build. The renderer builds them on its worker lane, so
+    // Update returns Pending at once instead of stalling the editor's GUI thread, and the camera revisions the
+    // editor sends meanwhile join the preparing scene instead of starting it over.
+    GraphGpuFixture fixture;
+    CornellBox room;
+    core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_VEACH_GUIBAS_MIS_TEMPLATE_DIRECTORY, "rg2_veach_guibas_mis_template.lurgrt"});
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    renderer::RenderGraph graph;
+    rhi::RasterStatus status = graph.Initialize(fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT);
+    uint64 beginning = time::NowTicks();
+    while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < VEACH_GUIBAS_TIMEOUT)
+    {
+        status = graph.Poll();
+    }
+    REQUIRE(status == rhi::RasterStatus::Ready);
+    // Every scene counts as large here, and the worker waits until the case lets it go. The room's inputs outlive
+    // the graph, so the graph may retain them and copy them on the worker too.
+    ScenePreparationOverride preparation(1, true);
+    InputRetentionCounter retention;
+    graph.SetInputRetention(
+    {
+        .ContextOrNull = &retention,
+        .RetainOrNull = &RetainCountedInputs,
+        .ReleaseOrNull = &ReleaseCountedInputs,
+    });
+    renderer::RenderGraphReport report;
+    const auto update = [&](uint64 sceneRevision) {
+        report = {};
+        return graph.Update({room.Meshes.GetData(), room.Meshes.GetSize()},
+                            {room.Items.GetData(), room.Items.GetSize()},
+                            {room.Cameras.GetData(), room.Cameras.GetSize()},
+                            sceneRevision,
+                            renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                            report,
+                            &room.Inputs,
+                            1);
+    };
+    const auto getBuilds = [&graph]() {
+        return renderer::internal::RenderGraphRayPass::GetGraphRaySceneBuildsForTesting(graph);
+    };
+    REQUIRE(update(1) == rhi::RasterStatus::Pending);
+    CHECK(report.IsAccepted == true);
+    CHECK(report.IsReady == false);
+    CHECK(getBuilds() == 1);
+    // The preparing scene holds the inputs; a pass that reuses another's packed scene retains nothing.
+    const usize retained = retention.Retained;
+    CHECK(retained >= 1);
+    CHECK(retention.Released == 0);
+    for (usize poll = 0; poll < HELD_POLL_COUNT; ++poll)
+    {
+        REQUIRE(graph.Poll() == rhi::RasterStatus::Pending);
+    }
+    CHECK(graph.GetDrawableSceneRevision() == 0);
+
+    // Navigation while the scene prepares: the same content joins it.
+    CHECK(update(2) == rhi::RasterStatus::Pending);
+    CHECK(update(3) == rhi::RasterStatus::Pending);
+    CHECK(report.SceneRevision == 3);
+    CHECK(getBuilds() == 1);
+
+    renderer::internal::RenderGraphRayPass::SetScenePreparationForTesting(1, false);
+    beginning = time::NowTicks();
+    status = graph.Poll();
+    while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < VEACH_GUIBAS_TIMEOUT)
+    {
+        threading::SleepFor(COMPLETION_POLL_INTERVAL);
+        status = graph.Poll();
+    }
+    REQUIRE(status == rhi::RasterStatus::Ready);
+    // The scene published, then the newest queued camera was prepared on it.
+    CHECK(graph.GetDrawableSceneRevision() == 3);
+    CHECK(graph.GetReport().IsReady == true);
+    CHECK(getBuilds() == 1);
+    // Each preparation returned the inputs once it no longer read them; camera revisions retained nothing more.
+    CHECK(retention.Retained == retained);
+    CHECK(retention.Released == retained);
+}
+
+TEST_CASE("A ray scene refused while it prepares is refused again by Update without preparing it",
+          "[render-graph][gpu][ray][scene-preparation][capacity]")
+{
+    // The CPU ceiling admits the frozen scene but leaves nothing for its fingerprint and packing, which run on the
+    // worker after Update returned: Poll reports the refusal, and the next Update of the same inputs repeats it.
+    GraphGpuFixture fixture;
+    CornellBox room;
+    core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_VEACH_GUIBAS_MIS_TEMPLATE_DIRECTORY, "rg2_veach_guibas_mis_template.lurgrt"});
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    renderer::RenderGraphReport report;
+    const auto initialize = [&](renderer::RenderGraph& inoutGraph, usize cpuBytes) {
+        renderer::internal::RenderGraphRayPass::SetNextGraphRayCpuBytesForTesting(cpuBytes);
+        rhi::RasterStatus status = inoutGraph.Initialize(fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT);
+        renderer::internal::RenderGraphRayPass::SetNextGraphRayCpuBytesForTesting(0);
+        const uint64 beginning = time::NowTicks();
+        while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < VEACH_GUIBAS_TIMEOUT)
+        {
+            status = inoutGraph.Poll();
+        }
+        REQUIRE(status == rhi::RasterStatus::Ready);
+    };
+    const auto update = [&](renderer::RenderGraph& inoutGraph, uint64 sceneRevision) {
+        report = {};
+        return inoutGraph.Update({room.Meshes.GetData(), room.Meshes.GetSize()},
+                                 {room.Items.GetData(), room.Items.GetSize()},
+                                 {room.Cameras.GetData(), room.Cameras.GetSize()},
+                                 sceneRevision,
+                                 renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                 report,
+                                 &room.Inputs,
+                                 1);
+    };
+    // A ceiling too small for any scene, while large enough to create the ray context. The small room prepares on
+    // this thread here, so the refusal names the stage that refused it: the freeze, which reports the frozen
+    // scene's peak bytes, or a later one, which the frozen scene fit.
+    constexpr usize TINY_RAY_CPU_BYTES = usize{256} * 1024;
+    usize frozenBytes = TINY_RAY_CPU_BYTES;
+    {
+        renderer::RenderGraph measuring;
+        initialize(measuring, TINY_RAY_CPU_BYTES);
+        REQUIRE(update(measuring, 1) == rhi::RasterStatus::CapacityExceeded);
+        const renderer::SceneShaderDiagnostics& diagnostics = report.SceneDiagnostics;
+        INFO("measured budget " << static_cast<uint32>(diagnostics.ExceededBudget) << " required "
+                                << diagnostics.RequiredBytes << " available " << diagnostics.AvailableBytes);
+        if (diagnostics.ExceededBudget == renderer::SceneMemoryBudget::CpuScene)
+        {
+            // The ceiling less what the context already holds was available to the frozen scene.
+            frozenBytes =
+                static_cast<usize>(diagnostics.RequiredBytes + (TINY_RAY_CPU_BYTES - diagnostics.AvailableBytes));
+        }
+    }
+    // The worker waits until Update returned, as a large scene's preparation would.
+    ScenePreparationOverride preparation(1, true);
+    renderer::RenderGraph graph;
+    initialize(graph, frozenBytes);
+    const rhi::RasterStatus updated = update(graph, 1);
+    INFO("ceiling " << frozenBytes << ", budget " << static_cast<uint32>(report.SceneDiagnostics.ExceededBudget)
+                    << " required " << report.SceneDiagnostics.RequiredBytes << " available "
+                    << report.SceneDiagnostics.AvailableBytes);
+    REQUIRE(updated == rhi::RasterStatus::Pending);
+    CHECK(renderer::internal::RenderGraphRayPass::GetGraphRaySceneBuildsForTesting(graph) == 1);
+    renderer::internal::RenderGraphRayPass::SetScenePreparationForTesting(1, false);
+    const uint64 beginning = time::NowTicks();
+    rhi::RasterStatus refused = graph.Poll();
+    while (refused == rhi::RasterStatus::Pending && time::NowTicks() - beginning < VEACH_GUIBAS_TIMEOUT)
+    {
+        threading::SleepFor(COMPLETION_POLL_INTERVAL);
+        refused = graph.Poll();
+    }
+    INFO("refusal " << static_cast<uint32>(refused));
+    REQUIRE((refused == rhi::RasterStatus::CapacityExceeded || refused == rhi::RasterStatus::OutOfMemory) == true);
+    CHECK(graph.GetLastFailureStage() == renderer::RenderGraphFailureStage::RayScene);
+    CHECK(graph.GetReport().IsAccepted == false);
+    CHECK(graph.GetDrawableSceneRevision() == 0);
+
+    // The editor offers the scene again for its camera; Update answers at once from the refusal.
+    CHECK(update(graph, 2) == refused);
+    CHECK(report.SceneRevision == 2);
+    CHECK(graph.GetLastFailureStage() == renderer::RenderGraphFailureStage::RayScene);
+    CHECK(renderer::internal::RenderGraphRayPass::GetGraphRaySceneBuildsForTesting(graph) == 1);
 }
 
 TEST_CASE("The Veach and Guibas MIS output has less error than either sampling strategy alone",
@@ -12202,6 +12409,185 @@ TEST_CASE("Guided FG transports reflected photons and agrees with independent sa
     REQUIRE(expected.Y > MINIMUM_RADIANCE);
     constexpr float32 RELATIVE_TOLERANCE = 0.15F;
     CheckMeansAgree(measured, expected, RELATIVE_TOLERANCE);
+}
+
+namespace
+{
+constexpr ExportExtent FG_IMAGE_EXTENT{testing::FG_IMAGE_WIDTH, testing::FG_IMAGE_HEIGHT};
+constexpr ExportExtent FG_VIEW_EXTENT{FG_IMAGE_EXTENT.Width * 2, FG_IMAGE_EXTENT.Height * 2};
+constexpr uint32 FG_IMAGE_FRAMES = 32;
+constexpr usize FG_IMAGE_SEED_COUNT = 3;
+constexpr StaticArray<uint64, FG_IMAGE_SEED_COUNT> FG_IMAGE_SEEDS{{1, 17, 43}};
+constexpr PackageLocation FG_DIRECT_PACKAGE{LUDUS_RG3_GUIDED_FG_COMPONENT_1_DIRECTORY,
+                                            "rg2_guided_fg_component_1.lurgrt"};
+constexpr PackageLocation FG_GATHER_PACKAGE{LUDUS_RG3_GUIDED_FG_COMPONENT_2_DIRECTORY,
+                                            "rg2_guided_fg_component_2.lurgrt"};
+constexpr PackageLocation FG_CAUSTIC_PACKAGE{LUDUS_RG3_GUIDED_FG_COMPONENT_3_DIRECTORY,
+                                             "rg2_guided_fg_component_3.lurgrt"};
+
+constexpr PackageLocation FG_FROZEN_PACKAGE{LUDUS_RG3_GUIDED_FG_COMPONENT_FROZEN_DIRECTORY,
+                                            "rg2_guided_fg_component_frozen.lurgrt"};
+
+struct FgImageRegion final
+{
+    uint32 Left;
+    uint32 Top;
+    uint32 Right;
+    uint32 Bottom;
+};
+
+constexpr FgImageRegion FG_RECEIVER_REGION{6, 4, 17, 12};
+constexpr FgImageRegion FG_BLOCKED_REGION{20, 7, 21, 9};
+
+template <typename Image>
+float64 ComputeFgRegionRed(const Image& image, FgImageRegion region)
+{
+    float64 sum = 0;
+    for (uint32 y = region.Top; y < region.Bottom; ++y)
+        for (uint32 x = region.Left; x < region.Right; ++x)
+            sum += static_cast<float64>(image[usize{y} * FG_IMAGE_EXTENT.Width + x].X);
+    return sum / ((region.Right - region.Left) * (region.Bottom - region.Top));
+}
+
+struct FgImagePairs final
+{
+    StaticArray<float64, FG_IMAGE_SEED_COUNT> Cpu{};
+    StaticArray<float64, FG_IMAGE_SEED_COUNT> Gpu{};
+};
+
+void CheckFgImageAgreement(const FgImagePairs& values)
+{
+    float64 cpu = 0;
+    float64 gpu = 0;
+    for (usize seed = 0; seed < FG_IMAGE_SEED_COUNT; ++seed)
+    {
+        cpu += values.Cpu[seed] / FG_IMAGE_SEED_COUNT;
+        gpu += values.Gpu[seed] / FG_IMAGE_SEED_COUNT;
+    }
+    float64 differenceVariance = 0;
+    for (usize seed = 0; seed < FG_IMAGE_SEED_COUNT; ++seed)
+    {
+        const float64 centered = values.Gpu[seed] - values.Cpu[seed] - (gpu - cpu);
+        differenceVariance += centered * centered / (FG_IMAGE_SEED_COUNT - 1);
+    }
+    const float64 standardError = math::Sqrt(differenceVariance / FG_IMAGE_SEED_COUNT);
+    CAPTURE(cpu, gpu, standardError);
+    REQUIRE(cpu > 0);
+    REQUIRE(gpu > 0);
+    // Three paired replicates estimate variation from RGB reservoir selection and edge decisions.
+    // Five standard errors are approximately the 95% two-sided t bound at two degrees of freedom.
+    // The relative floor covers projections or the gather disk touching a triangle/pixel edge.
+    constexpr float64 ERROR_MULTIPLIER = 5;
+    constexpr float64 RELATIVE_FLOOR = 0.03;
+    CHECK(math::Abs(gpu - cpu) <= ERROR_MULTIPLIER * standardError + RELATIVE_FLOOR * cpu);
+}
+} // namespace
+
+TEST_CASE("Guided FG raw gather and visible caustic channels agree with independent photon transport",
+          "[render-graph][gpu][guided-fg][template]")
+{
+    scene_source::SceneSource scene;
+    ReadTestScene("reflective_caustics/reflective-caustics.luscene.json", scene);
+    testing::FgImageFixture room;
+    room.Build(scene);
+    GraphGpuFixture fixture(false, false);
+    FgImagePairs indirect;
+    FgImagePairs caustic;
+    for (usize repeat = 0; repeat < FG_IMAGE_SEED_COUNT; ++repeat)
+    {
+        const uint64 seed = FG_IMAGE_SEEDS[repeat];
+        testing::FgImageOracleResult expected;
+        const uint64 cpuStart = time::NowTicks();
+        testing::ComputeFgImageOracle(room, seed, FG_IMAGE_FRAMES, expected);
+        const uint64 cpuTicks = time::NowTicks() - cpuStart;
+        CAPTURE(seed, FG_IMAGE_FRAMES, cpuTicks, expected.StoredPhotons, expected.VisibleCausticPhotons);
+        REQUIRE(expected.VisibleCausticPhotons > 0);
+        indirect.Cpu[repeat] = ComputeFgRegionRed(expected.Indirect, FG_RECEIVER_REGION);
+        caustic.Cpu[repeat] = ComputeFgRegionRed(expected.VisibleCaustics, FG_RECEIVER_REGION);
+        constexpr float64 DARK_TOLERANCE = 1e-6;
+        CHECK(ComputeFgRegionRed(expected.Indirect, FG_BLOCKED_REGION) <= DARK_TOLERANCE);
+        CHECK(ComputeFgRegionRed(expected.VisibleCaustics, FG_BLOCKED_REGION) <= DARK_TOLERANCE);
+        const auto capture = [&](PackageLocation location, uint32 frameCount, Array<math::Vector3>& outImage) {
+            const uint64 setupStart = time::NowTicks();
+            PreparedGraph graph(fixture, location, room, seed, FG_VIEW_EXTENT);
+            const uint64 setupTicks = time::NowTicks() - setupStart;
+            const uint64 captureStart = time::NowTicks();
+            RenderGuidedFgMean(graph, fixture, frameCount, outImage, FG_IMAGE_EXTENT);
+            const uint64 captureTicks = time::NowTicks() - captureStart;
+            CAPTURE(setupTicks, captureTicks);
+            CHECK(ComputeFgRegionRed(outImage, FG_BLOCKED_REGION) <= DARK_TOLERANCE);
+        };
+        Array<math::Vector3> measured;
+        capture(FG_GATHER_PACKAGE, FG_IMAGE_FRAMES, measured);
+        indirect.Gpu[repeat] = ComputeFgRegionRed(measured, FG_RECEIVER_REGION);
+        capture(FG_CAUSTIC_PACKAGE, FG_IMAGE_FRAMES, measured);
+        caustic.Gpu[repeat] = ComputeFgRegionRed(measured, FG_RECEIVER_REGION);
+        CAPTURE(indirect.Cpu[repeat], indirect.Gpu[repeat], caustic.Cpu[repeat], caustic.Gpu[repeat]);
+        if (repeat == 0)
+        {
+            capture(FG_DIRECT_PACKAGE, FG_IMAGE_FRAMES, measured);
+            CHECK(ComputeFgRegionRed(measured, FG_RECEIVER_REGION) > 0);
+        }
+    }
+    CheckFgImageAgreement(indirect);
+    CheckFgImageAgreement(caustic);
+
+    PreparedGraph replacement(fixture, FG_CAUSTIC_PACKAGE, room, FG_IMAGE_SEEDS[0], FG_VIEW_EXTENT);
+    Array<math::Vector3> pixels;
+    RenderGuidedFgMean(replacement, fixture, FG_IMAGE_FRAMES, pixels, FG_IMAGE_EXTENT);
+    REQUIRE(ComputeFgRegionRed(pixels, FG_RECEIVER_REGION) > 0);
+    room.Materials[room.MaterialSlots[room.FirstEmitterTriangle]].Emission = {};
+    replacement.Update(room, FG_IMAGE_SEEDS[0] + 1);
+    RenderGuidedFgMean(replacement, fixture, 1, pixels, FG_IMAGE_EXTENT);
+    CHECK(ComputeFgRegionRed(pixels, {0, 0, FG_IMAGE_EXTENT.Width, FG_IMAGE_EXTENT.Height}) == 0);
+}
+
+TEST_CASE("Guided FG retains the low-score caustic under a frozen direction schedule",
+          "[render-graph][gpu][guided-fg][template]")
+{
+    scene_source::SceneSource scene;
+    ReadTestScene("reflective_caustics/reflective-caustics.luscene.json", scene);
+    testing::FgImageFixture room;
+    room.Build(scene);
+    GraphGpuFixture fixture(false, false);
+    PreparedGraph graph(fixture, FG_FROZEN_PACKAGE, room, FG_IMAGE_SEEDS[0], FG_VIEW_EXTENT);
+    FgImagePairs guided;
+    FgImagePairs uniformVersusGuided;
+    uint64 lowScoreVisible = 0;
+    for (usize repeat = 0; repeat < FG_IMAGE_SEED_COUNT; ++repeat)
+    {
+        const uint64 seed = FG_IMAGE_SEEDS[repeat];
+        if (repeat > 0)
+        {
+            graph.Update(room, seed);
+        }
+        testing::FgImageOracleResult frozen;
+        testing::ComputeFgImageOracle(room, seed, FG_IMAGE_FRAMES, frozen, true);
+        testing::FgImageOracleResult uniform;
+        testing::ComputeFgImageOracle(room, seed, FG_IMAGE_FRAMES, uniform);
+        CAPTURE(seed,
+                frozen.StoredPhotons,
+                frozen.VisibleCausticPhotons,
+                frozen.LowScoreEmitted,
+                frozen.LowScoreVisible,
+                uniform.StoredPhotons,
+                uniform.VisibleCausticPhotons,
+                uniform.LowScoreEmitted,
+                uniform.LowScoreVisible);
+        REQUIRE(frozen.LowScoreEmitted > 0);
+        lowScoreVisible += frozen.LowScoreVisible;
+        Array<math::Vector3> measured;
+        RenderGuidedFgMean(graph, fixture, FG_IMAGE_FRAMES, measured, FG_IMAGE_EXTENT);
+        guided.Cpu[repeat] = ComputeFgRegionRed(frozen.VisibleCaustics, FG_RECEIVER_REGION);
+        guided.Gpu[repeat] = ComputeFgRegionRed(measured, FG_RECEIVER_REGION);
+        uniformVersusGuided.Cpu[repeat] = ComputeFgRegionRed(uniform.VisibleCaustics, FG_RECEIVER_REGION);
+        uniformVersusGuided.Gpu[repeat] = guided.Cpu[repeat];
+        constexpr float64 DARK_TOLERANCE = 1e-6;
+        CHECK(ComputeFgRegionRed(measured, FG_BLOCKED_REGION) <= DARK_TOLERANCE);
+    }
+    CHECK(lowScoreVisible > 0);
+    CheckFgImageAgreement(guided);
+    CheckFgImageAgreement(uniformVersusGuided);
 }
 
 TEST_CASE("Guided FG preserves radiance when one point source is split into many lights",

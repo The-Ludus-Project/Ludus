@@ -5612,6 +5612,56 @@ the whole session (issue 2735). Other content replaces the remembered inputs.
 Refusals that depend on what else is alive, such as `RhiResources`,
 `GpuPreview` or an allocation failure, are prepared again when offered.
 
+A large ray scene prepares off the caller's thread. A scene of at least
+`GPU_PREVIEW_WORKER_SCENE_TRIANGLES` (16,384) triangles finishes on the
+renderer's worker lane: the BVH, emitter selection, environment distribution,
+camera, fingerprint and packed words. `BeginGpuPreview` reserves the job at once
+and it stays `Pending` until those stages are done; then the owner thread admits
+it against the GPU, RHI and scratch ceilings and creates its buffers. Nothing it
+prepares is visible to the drawable scene before the candidate is `Ready`.
+
+The copy of the graph's borrowed inputs into the owned scene
+(`FreezeMaterialGraphRayScene`) transforms every triangle, so for a large World
+it takes seconds too. A caller that can keep its inputs alive passes a
+`RenderGraphInputRetention` to `RenderGraph::SetInputRetention` (or
+`RenderGraphActivation::SetInputRetention`). The graph then retains the inputs
+of an Update that hands them to a large scene, the worker makes the copy, and
+the graph releases them on its owner thread as soon as the copy no longer reads
+them. Only the graph's World-feature tables are copied during Update, because
+the next Update replaces them. The editor's World preview retains Qt shared
+copies of its extraction and packed items, so retention copies no scene data.
+Without a retention, the copy runs during Update and is checked against the CPU
+ceiling there.
+
+Smaller scenes, and builds without threads such as the browser editor, run the
+same stages on the caller's thread. A released job cancels a preparation that
+has not started and frees its copy and retained inputs. A started one stops at
+its next checkpoint (large BVH nodes and stage boundaries) and is discarded, so
+a renderer destroyed meanwhile waits for one short stage.
+
+So `RenderGraph::Update` returns `Pending` while such a scene prepares, and
+`Poll` publishes it. An `Update` with the same content, coverage policy, ray
+Atmosphere and extents keeps the preparing scene instead of starting over: the
+editor sends a camera revision for every frame of navigation, and each one
+would otherwise restart seconds of work. `Poll` prepares the newest of those
+cameras once the scene publishes. A refusal found after `Update` returned
+reaches the caller through `Poll`, with `RenderGraphFailureStage::RayScene`.
+The graph remembers it like a refusal `Update` found itself; a refusal that
+depends on what else is alive is remembered for one `Update` only, so the next
+offer reports it without preparing the scene again. A candidate generation with
+no drawing generation then asks for the scene again
+(`RenderGraphCandidateState::NeedsUpdate`) instead of failing, and the editor
+offers the drawing graph its World again; either `Update` reports the refusal
+with its repair message.
+
+The `[scene-preparation]` regressions in `render_graph_ray_tests.cpp` hold the
+worker to observe `Pending` while camera revisions join the preparing scene and
+a retention is held and then released once, and refuse a scene on the worker to
+check that `Update` repeats that refusal.
+The hidden editor case `[.world-open-timing]` reports the longest event-loop
+stall while a World opens
+([Measure a World open](playable-world-workflow.md#measure-a-world-open)).
+
 The `[scene-capacity]` regression in `render_graph_ray_tests.cpp` prepares a
 generated 102,400-triangle scene ([importable as a test scene](scene-source-format.md#engine-test-scenes))
 through the three-pass `ComputeBvh`
@@ -5863,6 +5913,94 @@ round trips and a mixed diffuse/conductor scene comparing raw CPU/GPU reference
 AOVs. Full staircase2 source-PBRT fidelity and the previously recorded dense
 native-query qualification gap remain separate acceptance items.
 
+### Opaque clear-coat raster trial
+
+The experimental World output and the installed shader recipe
+`renderer_clustered_clear_coat_trial` use the clustered forward lighting
+interface. They read the isotropic GGX alpha, relative IOR and optical thickness
+of opaque coated-diffuse slots from the same cooked material as the reference.
+The color pass uses the existing shadow recipe and texture, normal-map, light
+and environment inputs. Graph **Final output** continues to use the selected
+graph's shader recipes.
+
+The direct term adds an exact dielectric Fresnel and correlated Smith GGX
+reflection to a Lambertian substrate. For each of the incident and outgoing
+directions, the substrate term uses macroscopic Snell refraction, Fresnel
+transmission and Beer attenuation. The exit carries the radiance factor
+`1 / eta²`. At matched IOR, the coat reflection vanishes and the two absorption
+distances reduce to the reciprocal of the incident and outgoing cosines.
+The approximation omits rough transmission and internal returns. For
+environment specular it reuses the split-sum GGX filter with the coat alpha and
+normal-incidence Fresnel. It approximates the incidence cosine of environment
+and baked irradiance as 2/3. These approximations can affect near-grazing
+bright substrates and narrow environment highlights.
+[Drobot and Micciulla, SIGGRAPH 2017, slides 38 and 45–54](https://www.activision.com/cdn/research/s2017_pbs_multilayered_slides_final.pdf#page=38)
+
+The lacquered-wood fixture compares identical black, wood and bare wood patches
+in scene-linear output. Black isolates the direct interface. Wood minus black
+isolates the substrate, and the bare wood patch tracks the uncoated baseline.
+The predeclared budgets are 15% substrate error with a 0.015 scene-linear
+scattering floor, highlight full width at half maximum within 10% or one
+degree, and added GPU frame time within both 0.25 ms and 10% at 1080p.
+
+On Apple M5 Metal, readback before tone mapping measured the red channel in a
+linear RGBA8 attachment. The direct reference was the converged layered CPU
+evaluator. The named typed-material test independently checked the paired GPU
+transport. For the highlight scan, the unit-direction sweep crossed the mirror
+axis perpendicular to the view-normal plane.
+
+| Measurement | Roughness-only raster | Clear-coat trial | Layered reference |
+| --- | ---: | ---: | ---: |
+| Worst direct substrate error across six probes | 875% | 46.9% | Baseline for error |
+| Black highlight width, normal view | 38.00° | 38.00° | 38.25° |
+| Black highlight width, grazing view (cosine 0.28) | 10.55° | 10.91° | 10.76° |
+| Unit environment, normal view, black patch | 0.0392 | 0.0314 | 0.0355 |
+| Unit environment, normal view, wood minus black | 0.4627 | 0.1490 | 0.1609 |
+| Unit environment, grazing view, black patch | 0.2275 | 0.1137 | 0.1138 |
+| Unit environment, grazing view, wood minus black | 0.3686 | 0.1137 | 0.1255 |
+
+The GPU timing used 12 alternating blocks of 20 measured frames at 1920×1080 per
+variant, with three warm-up frames per block. Two runs produced median paired
+differences of −0.789 ms and +0.095 ms. A same-shader control measured +0.009 ms.
+The spread limits the performance conclusion to this fixture and device. The
+prototype stays opt-in because the direct substrate error exceeds the 15% budget.
+
+A separate experiment fitted one reciprocal power lobe to the substrate while
+holding coat reflection fixed. Its two coefficients take eight bytes and need
+no table. With alpha 0.6, IOR 1.5 and optical thickness 0.125, worst held-out
+substrate error increased from 21.4% to 28.5%. The fit fell back to the attenuation
+model below cosine 0.2, and matched IOR reduced to the same absorption model.
+Held-out directions stayed within the fitted domain. About 29% of threads used
+the fallback in a 2,073,600-thread Metal compute microbenchmark covering cosines
+from 0.05 to 1. The median paired GPU dispatch difference was −0.031 ms, within
+the +0.033 ms same-kernel control. The quality result excludes the fitted lobe
+from the raster recipe.
+[de Dinechin and Belcour, I3D 2022](https://arxiv.org/abs/2203.11835)
+
+Reciprocity probes swap two distinct directions and remove the lighting cosine.
+The raster residuals were 0.00187 sr⁻¹ for the coat and 0.00467 sr⁻¹ for the
+substrate. The layered substrate residual was at most 0.000086 sr⁻¹ in the
+fitted-lobe trial (tolerance 0.025 sr⁻¹). The independent cosine-weighted white-furnace
+integrals stayed below one for normal and grazing incidence in the trial and
+reference (energy tolerance 0.02). At matched IOR, the integrated substrate
+reflectance was 0.7040 and 0.5105 for the trial, and 0.7044 and 0.5108 for the
+reference. The coat reflection was zero in both cases.
+[Weidlich and Wilkie, Eurographics 2011](https://doi.org/10.2312/EG2011/tutorials/t5)
+
+Run `ludus_renderer_render_tests "[raster-clear-coat]"` on a supported native
+raster device. Set `LUDUS_CLEAR_COAT_ANGULAR_SWEEP=1` for the width measurements
+or `LUDUS_RENDERER_BENCHMARK=1` for the 1080p timestamp comparison. The timing
+helper's first variant is `renderer_clustered_authored`; its second is the trial.
+The fit and reflectance integrals run with `ludus_renderer_render_tests "[.clear-coat-fit]"`.
+
+The native Editor test **Material document edits a coated-diffuse slot with
+World history and preview** verifies the published World revision. Set
+`LUDUS_CLEAR_COAT_REPLAY_DIRECTORY` to export its cooked before-and-after
+snapshots with scene and World digests. In that directory, run
+`ludus_sdk_renderer_authored_consumer before.luscn after.luscn` built against the
+installed SDK. The replay renders the selected slot with its saved camera and
+lighting and checks the scene-linear output changes after the edit.
+
 ### Non-scattering coated-diffuse reference
 
 Reference profile 6 evaluates staircase2's `Wood` and `FloorTiles` as an isotropic
@@ -5887,7 +6025,8 @@ Continuation still samples the dielectric interface. A transmission proposal
 terminates with zero weight before the internal walk. This preserves the
 probability of absorption. The shortcut adapts the black-albedo specialization in
 Michał Drobot's [*Practical Multilayered Materials in Call of Duty: Infinite Warfare*](https://research.activision.com/publications/archives/practical-multilayered-materials-in-call-of-dutyinfinite-warfare),
-SIGGRAPH 2017 Physically Based Shading course, slide 51.
+SIGGRAPH 2017 Physically Based Shading course, slide 51. See the [Metal dispatch benchmark](../development/benchmark-scenes.md#measure-the-black-coating-shortcut-on-metal)
+for timings at matched black-hit coverage and the raw radiance comparison.
 
 The sampler returns a complete continuation `Weight` and a separate directional
 `MisPdf`. A layered sample's proportional `Evaluation` retains a valid `f*cos/pdf`
@@ -6175,12 +6314,88 @@ Scene assets need no format extension: LUSCN v7 already stores the model tag,
 `Eta`, `K` and alpha, and readers accept tags 4 and 5. The record's legacy base
 colour, metallic and roughness keep the previous opaque approximation, a smooth
 dark reflector with base colour `DIELECTRIC_FALLBACK_REFLECTANCE` (0.04). Raster
-shading and render-graph shaders without transmission still shade these legacy
-fields. They do not render glass as transparent. The typed `pbrt-reference-materials-v2`
+shading defaults to these legacy fields. The [clear-glass raster trial](#clear-glass-raster-trial)
+is an opt-in exception for clustered deferred views. The typed `pbrt-reference-materials-v2`
 cooker admits scalar `eta` and smooth roughness, and rejects rough dielectrics. The
 best-effort importer stores the typed model and imports a rough dielectric as a
 smooth one with `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
 separates these captures from the opaque approximation.
+
+#### Clear-glass raster trial
+
+The single-pass clustered deferred configuration can draw opaque-coverage
+typed `Dielectric` and `ThinDielectric` in an experimental screen-space pass.
+Set `ViewDescription::RasterClearGlassThicknessMetres` to a positive thickness
+up to one metre. Zero uses the opaque raster profile. Every solid dielectric
+in the view shares this thickness approximation, in world metres. Thin
+dielectrics use the same Fresnel model and transmit without displacement. The
+reference material and cooked scene format carry their existing contracts.
+
+1. Draw opaque and masked geometry into the G-buffer, omitting the selected
+   glass packets. Resolve lighting into one `RGBA16Float` pre-glass scene-color
+   attachment in scene-linear space. Keep the G-buffer's opaque depth available
+   as a separate read dependency.
+2. Begin the output pass with distinct color and depth attachments. A fullscreen
+   draw copies opaque color and depth and applies the graph's tone curve if
+   enabled. Glass triangles then test against and write the output depth.
+   Each covered pixel overwrites color using its own Fresnel-weighted sum,
+   with blending disabled. This leaves the nearest pane visible regardless of
+   draw order and preserves foreground occlusion. Overlays run afterward.
+3. Glass samples the same immutable pre-glass color and opaque depth for every
+   draw. Fresnel reflection uses the World's constant RGB environment value.
+   Dielectric IOR is the RGB reference's index at the d line. For a solid pane,
+   trace the entry direction through a parallel slab by Snell's law. The exit
+   direction is the incident direction. Intersect it with a plane through the
+   unrefracted opaque depth sample and parallel to the glass. Project that hit
+   and fetch the nearest pre-glass texel. On missing depth, an invalid projection,
+   or a candidate with foreground depth, use the undistorted texel.
+
+The Fresnel weights sum a lossless slab's internal reflections and assign all
+transmitted orders to the first exit's location. This approximates higher-order
+images as well as curved glass, a camera inside a volume, nonparallel surfaces,
+and discontinuous background depth. A second pane is absent from the shared
+background, even when two panes overlap in the view. Raster glass still casts
+its opaque shadow. Reflection omits spatial/directional HDR detail and local
+reflection. Colored medium attenuation, rough transmission and per-pane blend
+passes are outside this trial.
+
+The trial requires Metal or Vulkan, a single clear-and-store clustered deferred
+color/depth pass, and a Final view with Atmosphere and skin diffusion disabled.
+A rejected view keeps its last drawable generation. An opted-in view with no
+visible typed glass skips the pass. The scratch allocation is retained for reuse
+at the same extent, with logical cost 12 bytes per pixel (`RGBA16Float` and its
+RHI-owned `Depth32Float`), including the private depth even though it has no
+consumer. The allocation report counts these bytes, and the GPU scope
+`Deferred/ClearGlass` covers the background copy and glass geometry.
+
+The 96 × 64 qualification fixture compares the centre scanline of a closed
+0.20 m and 0.45 m slab at index 1.5, at incidence angles of 0°, 60° and 75.5°.
+GPU compute runs the existing reference kernel through Vulkan on Mesa llvmpipe
+and the CPU oracle traces the same centred rays. With tone mapping disabled,
+the transmitted feature stayed within 0.96 pixels of the independent entry
+and exit Snell construction in all three paths. Across the bright plateau
+samples, maximum raster errors against either reference were 0.0131 for red
+reflection and 0.0049 for green transmission on the unit linear scale. At the
+60° overlap, the reference moved the feature farther than at the single pane.
+The trial kept the single-pane location. Removing the backplate left the
+trial's clear background plus reflection, and an offscreen lookup kept the
+undistorted source.
+
+The World viewport rendered the imported Staircase2 balustrade at 1280 × 720
+through Vulkan on Mesa llvmpipe. Switching the trial off restored the baseline
+pixels. The installed-SDK app rendered the same saved World's cooked scene,
+verified against the editor export manifest's SHA-256.
+
+The packaged 640 × 360 Vulkan runs used three warm frames and the median of
+eleven completed timed frames. The overlapping panes on Intel UHD Graphics 620
+took 27.47 ms with opaque glass and 30.47 ms with the trial. The saved Staircase2
+World on the llvmpipe software adapter took 1.81 s and 1.33 s in one run. Each
+trial added 2,764,800 logical attachment bytes. These timings describe the named
+views and adapters.
+
+Retain the prototype as opt-in. Promotion depends on the packaged Metal
+measurement and an authored-shot tolerance for overlap and screen-edge fallback.
+See [the Staircase2 qualification workflow](../examples/reference-scene.md#try-clear-glass-in-the-world-viewport-and-sdk).
 
 #### Dispersive dielectrics
 

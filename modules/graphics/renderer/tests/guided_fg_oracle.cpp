@@ -57,54 +57,82 @@ bool IntersectTriangle(math::Vector3d originWorld,
 }
 } // namespace
 
+// The two vectors are the ordered ray origin and direction.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+bool TraceFgOracleClosest(BorrowedView<const FgOracleTriangle> triangles,
+                          math::Vector3d originWorld,
+                          math::Vector3d directionWorld,
+                          FgOracleHit& outHit) noexcept
+{
+    usize closest = triangles.GetSize();
+    float64 closestDistanceWorld = 0;
+    for (usize triangleIndex = 0; triangleIndex < triangles.GetSize(); ++triangleIndex)
+    {
+        float64 distanceWorld = 0;
+        if (IntersectTriangle(originWorld, directionWorld, triangles[triangleIndex], distanceWorld) == true &&
+            (closest == triangles.GetSize() || distanceWorld < closestDistanceWorld))
+        {
+            closest = triangleIndex;
+            closestDistanceWorld = distanceWorld;
+        }
+    }
+    if (closest == triangles.GetSize())
+    {
+        return false;
+    }
+    const FgOracleTriangle& triangle = triangles[closest];
+    const math::Vector3d normalWorld =
+        math::Cross(triangle.BWorld - triangle.AWorld, triangle.CWorld - triangle.AWorld);
+    outHit = {closest,
+              closestDistanceWorld,
+              originWorld + directionWorld * closestDistanceWorld,
+              normalWorld * (1 / math::Length(normalWorld))};
+    return true;
+}
+
 bool TraceFgOraclePhotons(BorrowedView<const FgOracleTriangle> triangles,
                           math::Vector3d originWorld,
                           math::Vector3d directionWorld,
                           math::Vector3d flux,
                           const FgOracleSamples& samples,
-                          FgOraclePhotons& outPhotons) noexcept
+                          FgOraclePhotons& outPhotons,
+                          usize eventCount) noexcept
 {
+    if (eventCount == 0 || eventCount > FG_ORACLE_DEPTH)
+    {
+        return false;
+    }
     FgOraclePhotons photons{};
     bool isCaustic = false;
-    for (usize depth = 0; depth < FG_ORACLE_DEPTH; ++depth)
+    for (usize depth = 0; depth < eventCount; ++depth)
     {
-        const FgOracleTriangle* closestOrNull = nullptr;
-        float64 closestDistanceWorld = 0;
-        for (usize triangleIndex = 0; triangleIndex < triangles.GetSize(); ++triangleIndex)
-        {
-            const FgOracleTriangle& triangle = triangles[triangleIndex];
-            float64 distanceWorld = 0;
-            if (IntersectTriangle(originWorld, directionWorld, triangle, distanceWorld) == true &&
-                (closestOrNull == nullptr || distanceWorld < closestDistanceWorld))
-            {
-                closestOrNull = &triangle;
-                closestDistanceWorld = distanceWorld;
-            }
-        }
-        if (closestOrNull == nullptr)
+        FgOracleHit hit;
+        if (TraceFgOracleClosest(triangles, originWorld, directionWorld, hit) == false)
         {
             break;
         }
-        const FgOracleTriangle& triangle = *closestOrNull;
+        const FgOracleTriangle& triangle = triangles[hit.TriangleIndex];
         if (triangle.Material.Scattering.Model == content::scene_format::MaterialModel::CoatedDiffuse ||
             triangle.Material.Scattering.Model == content::scene_format::MaterialModel::Dielectric ||
             triangle.Material.Scattering.Model == content::scene_format::MaterialModel::ThinDielectric)
         {
             return false;
         }
-        math::Vector3d normalWorld = math::Cross(triangle.BWorld - triangle.AWorld, triangle.CWorld - triangle.AWorld);
-        normalWorld = normalWorld * (1 / math::Length(normalWorld));
-        const math::Vector3d positionWorld = originWorld + directionWorld * closestDistanceWorld;
         const bool isDiffuse = IsDiffuse(triangle.Material);
         if (isDiffuse == true)
         {
-            photons[depth] = {positionWorld, normalWorld, directionWorld * -1, flux, true, isCaustic};
+            photons[depth] =
+                {hit.PositionWorld, hit.NormalWorld, -directionWorld, flux, true, isCaustic, hit.TriangleIndex};
+        }
+        if (depth + 1 == eventCount)
+        {
+            break;
         }
         isCaustic = isDiffuse == false;
         ReferenceBsdfSample sampled;
         if (SampleReferenceBsdf(triangle.Material,
-                                ConvertToFloat(normalWorld),
-                                ConvertToFloat(directionWorld * -1),
+                                ConvertToFloat(hit.NormalWorld),
+                                ConvertToFloat(-directionWorld),
                                 samples[depth],
                                 sampled) != rhi::RasterStatus::Ready)
         {
@@ -116,7 +144,7 @@ bool TraceFgOraclePhotons(BorrowedView<const FgOracleTriangle> triangles,
         }
         directionWorld = ConvertToDouble(sampled.Direction);
         flux = math::Hadamard(flux, ConvertToDouble(sampled.Weight));
-        originWorld = positionWorld + normalWorld * RAY_OFFSET_WORLD;
+        originWorld = hit.PositionWorld + hit.NormalWorld * RAY_OFFSET_WORLD;
     }
     outPhotons = photons;
     return true;

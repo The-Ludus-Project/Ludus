@@ -294,44 +294,36 @@ alongside it, then adopt the driver in a separate change.
 `HostSession::updateGame` ([host_session.cpp](../../modules/runtime/game_host/src/host_session.cpp))
 passes a constant `1/60 s` delta for each `Update`, and `RunLoop` calls it once
 per paced frame. Its `FrameClock` feeds telemetry only. The code says this is
-intended ("Ticks still follow frames"), but it departs from
-[frame-update.md](frame-update.md#time-and-frame-ownership) in three ways:
+intended ("Ticks still follow frames"), and it differs from the
+[world reference policy](frame-update.md#time-and-frame-ownership) in three ways:
 
 - Simulation speed follows the frame rate: a 30 fps stretch runs the game at
   half speed, with no catch-up.
 - A minimized or occluded window keeps ticking at the 10 Hz hidden rate. The
-  contract says hidden frames drop time.
+  world reference drops hidden time.
 - `FrameInput` carries no interpolation alpha or accepted elapsed time, so a
   module cannot decouple presentation from ticks itself.
 
-**Recommendation.** Decide which contract governs hosted games. Either adopt
-the shared driver from finding 1 in `HostSession` and append the alpha and tick
-count to `FrameInput` through the ABI's negotiated `StructSize` tail, or record
-the frame-coupled model as an explicit exception in frame-update.md and the
-[game API](../../modules/runtime/game_api/include/ludus/runtime/game_api/services.h)
-documentation. As it stands, the code and the design disagree without saying so.
+**Decision.** The [hosted time model and trace](frame-update.md#hosted-gamehost-time-model)
+record frame coupling as the ABI 1 exception. The shared player implementation
+is tracked in [#1787](https://github.com/The-Ludus-Project/Ludus/issues/1787).
 
 #### 3. The engine game path cannot draw a World
 
 The hosted ABI's `RenderParams` is a clear colour plus four reserved scalars
 that are validated but never rendered
 ([services.h](../../modules/runtime/game_api/include/ludus/runtime/game_api/services.h)).
-`FramePresenter::Present` clears and presents the window, and that is all a
-GameHost game can show. World rendering, extraction and the engine `Renderer`
-run only in the World reference. The editor launches that reference as the
-`ludus_world_demo` executable target in a hosted window
-([main_window.cpp](../../apps/editor/src/main_window.cpp)), and the editor links
-the sample's level codec through
+`FramePresenter::Present` clears and presents a window. World Demo runs its own
+World extraction and Renderer, and the Editor links the sample's codec and
+draw conversion through
 [world_demo_adapter.h](../../apps/editor/src/internal/world_demo_adapter.h).
-So there are two game runtimes. The supervised, reloadable one cannot draw, and
-the one that draws is a sample the editor depends on.
+Built-in Starting World Play also has a dedicated first-person player that
+consumes prepared World content. The reloadable GameHost path still lacks
+a World draw contract.
 
-**Recommendation.** Make the next hosted presentation contract a bounded
-snapshot that the host hands to the engine `Renderer`, the `RenderFrame` that
-frame-update.md already defines, rather than growing `RenderParams` scalars.
-Do not add more reserved fields speculatively. Then decide whether the World
-reference becomes a GameHost module, which would remove the editor's dependency
-on sample internals. This is a design decision for an ADR, not a refactor.
+[ADR 0028](../decisions/0028-hosted-world-presentation.md) proposes a bounded
+`RenderFrame` handoff to the engine Renderer and a built-in GameApi provider
+that can draw a prepared World through the supervised host.
 
 #### 4. Subsystems are built ahead of any loop
 

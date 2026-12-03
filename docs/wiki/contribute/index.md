@@ -40,7 +40,9 @@ them. Apply the same rule to new issues and reused cards.
 | P0 | A verified failure blocks integration, promotion, or a committed release. Link the failing gate or regression. |
 | P1 | Work is on the next milestone's critical path, unblocks multiple active workstreams, or closes a high-impact correctness or qualification gap. Name the affected milestone, consumers, or check. |
 | P2 | A scoped roadmap deliverable has acceptance criteria and can wait for its milestone or prerequisites. |
-| P3 | Work is conditional on a measured benefit, named consumer, or platform capability. Record the condition for reconsideration. |
+| P3 | A bounded follow-up has a named Ludus consumer, representative fixture, or documented problem that can drive its next evaluation. |
+| P4 | A conditional improvement to a Ludus capability or workflow has a specific problem to verify. Record the symptom, budget, or platform evidence that would justify the work. |
+| P5 | Exploratory research or an optional capability still needs a concrete Ludus use case. Record what would justify evaluating it. |
 
 Keep P1 for the current focus, at most a few milestones at once. When most
 of the backlog shares one priority, Priority no longer distinguishes work.

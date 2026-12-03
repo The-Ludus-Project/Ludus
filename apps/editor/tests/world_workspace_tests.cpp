@@ -11,6 +11,7 @@
 #include "internal/level_workspace.h"
 #include "internal/main_window.h"
 #include "internal/material_inspection.h"
+#include "internal/playable_world.h"
 #include "internal/preview_lighting.h"
 #include "internal/preview_viewport.h"
 #include "internal/project_explorer.h"
@@ -7593,11 +7594,19 @@ TEST_CASE("Material document edits a coated-diffuse slot with World history and 
     namespace format = ludus::content::scene_format;
     QTemporaryDir directory;
     const QString path = Fixture(directory);
+    for (const QString& file :
+         {QStringLiteral("render.preview.json"), QStringLiteral("cube.mesh.json"), QStringLiteral("ludus.png")})
+    {
+        const QString relative = QStringLiteral("authoring/") + file;
+        Write(directory.filePath(relative), Read(QStringLiteral(":/samples/live-edit-game/") + relative));
+    }
     const QString external = directory.filePath(QStringLiteral("external"));
     REQUIRE(QDir().mkpath(external) == true);
     Write(QDir(external).filePath(QStringLiteral("varnish.pbrt")), QByteArrayLiteral(R"(LookAt 0 0 3 0 0 0 0 1 0
 Camera "perspective" "float fov" 45
 WorldBegin
+LightSource "distant" "point3 from" [0 0 1] "point3 to" [0 0 0] "float illuminance" 2
+LightSource "infinite" "rgb L" [0.2 0.2 0.2]
 MakeNamedMaterial "Varnish" "string type" "coateddiffuse" "rgb reflectance" [0.5 0.3 0.1]
     "float roughness" 0.1 "bool remaproughness" false
 NamedMaterial "Varnish"
@@ -7631,6 +7640,40 @@ Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
     REQUIRE(workspace.Open(path) == true);
     WaitForValidatedScene(workspace);
     REQUIRE(workspace.SelectEntity(selected) == true);
+    const QString replayRoot = qEnvironmentVariable("LUDUS_CLEAR_COAT_REPLAY_DIRECTORY");
+    const auto exportReplay = [&](const QString& name) {
+        if (replayRoot.isEmpty() == true)
+        {
+            return;
+        }
+        REQUIRE(QDir().mkpath(replayRoot) == true);
+        const QDir destination(replayRoot);
+        QString exportError;
+        const bool isExported = ExportCookedWorldScene(directory.path(),
+                                                       workspace.Document(),
+                                                       destination.filePath(name + QStringLiteral(".luscn")),
+                                                       destination.filePath(name + QStringLiteral(".json")),
+                                                       exportError);
+        INFO(exportError.toStdString());
+        REQUIRE(isExported == true);
+    };
+    exportReplay(QStringLiteral("before"));
+    RenderPreview& rasterPreview = GetLevel(workspace).GetRenderPreview();
+    const PreviewViewport* rasterViewportOrNull = workspace.findChild<PreviewViewport*>();
+    const bool canVerifyRaster =
+        PreviewViewport::CanPresent() == true && QApplication::platformName() == QStringLiteral("cocoa");
+    if (canVerifyRaster == true)
+    {
+        REQUIRE(rasterViewportOrNull != nullptr);
+        rasterPreview.SetShading(PreviewShading::ClearCoatTrial);
+        REQUIRE(QTest::qWaitFor(
+                    [&rasterPreview, rasterViewportOrNull]() {
+                        return rasterViewportOrNull->GetPresentedWorldLightingFrame().WorldRevision ==
+                                   rasterPreview.GetWorldRevision() &&
+                               rasterPreview.Status().contains(GetPreviewShadingStatus(PreviewShading::ClearCoatTrial));
+                    },
+                    MAX_SCENE_WAIT_MILLISECONDS) == true);
+    }
     const auto getMaterial = [](const WorldWorkspace& source, const QString& id) {
         const ludus::resources::SceneMaterial* materialOrNull =
             GetSceneObjectMaterialOrNull(GetLevel(source).PreviewScene(), id);
@@ -7699,6 +7742,7 @@ Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
     Type(getInput(*view, eta), QStringLiteral("1.75"));
     Type(getInput(*view, thickness), QStringLiteral("0.125"));
     CHECK(getMaterial(workspace, selected).Scattering.AlphaU == original.AlphaU);
+    const ludus::foundation::uint64 originalRasterRevision = rasterPreview.GetWorldRevision();
     click(*view, apply);
     INFO(qPrintable(getLabel(*view, QStringLiteral("materialStatus"))));
     REQUIRE(workspace.Document()
@@ -7721,6 +7765,16 @@ Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
               originalBinding);
     };
     checkEdited(workspace);
+    if (canVerifyRaster == true)
+    {
+        REQUIRE(QTest::qWaitFor(
+                    [&rasterPreview, rasterViewportOrNull, originalRasterRevision]() {
+                        return rasterPreview.GetWorldRevision() > originalRasterRevision &&
+                               rasterViewportOrNull->GetPresentedWorldLightingFrame().WorldRevision ==
+                                   rasterPreview.GetWorldRevision();
+                    },
+                    MAX_SCENE_WAIT_MILLISECONDS) == true);
+    }
 
     click(*view, undo);
     WaitForValidatedScene(workspace);
@@ -7734,6 +7788,7 @@ Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
     click(*view, QStringLiteral("materialSave"));
     WaitForValidatedScene(workspace);
     REQUIRE(workspace.Dirty() == false);
+    exportReplay(QStringLiteral("after"));
     CHECK(Read(directory.filePath(relativeLevel)) == importedLevel);
     CHECK(Read(catalog) == originalCatalog);
     REQUIRE(view->close() == true);

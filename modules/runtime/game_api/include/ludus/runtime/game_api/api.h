@@ -118,7 +118,9 @@ struct GameApiTable final
     Status (*Create)(const CreateInfo* info, GameInstance** outInstance) noexcept = nullptr;
     /// Destroy the instance and release all module-owned resources for it.
     void (*Destroy)(GameInstance* instance) noexcept = nullptr;
-    /// Advance one host frame. Reads input, writes render params. No exceptions.
+    /// Read the current input and write render parameters. In native hosted Play, advance simulation once
+    /// when input->Paused is zero. A paused Step advances once and can be followed by a paused render call
+    /// in the same host iteration. Debug fast-forward can issue several advancing calls per presented image.
     Status (*Update)(GameInstance* instance, const FrameInput* input, RenderParams* outRender) noexcept = nullptr;
 
     // --- Reload (Capability::Reload) ---

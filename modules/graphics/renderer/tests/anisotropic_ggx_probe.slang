@@ -6,8 +6,7 @@ static const uint LIGHT_WORD = 1;
 static const uint WIDTHS_AND_RESULT_WORD = 2;
 LUDUS_SHADER_BINDING(0) RWStructuredBuffer<float4> Probes;
 
-[shader("compute")][numthreads(1, 1, 1)] void
-ComputeMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
+[shader("compute")][numthreads(1, 1, 1)] void ComputeMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     uint baseWord = dispatchThreadId.x * WORDS_PER_PROBE;
     float3 viewTangent = Probes[baseWord].xyz;
     float3 lightTangent = Probes[baseWord + LIGHT_WORD].xyz;

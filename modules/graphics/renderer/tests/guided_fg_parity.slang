@@ -16,8 +16,50 @@ static const float FG_GATHER_RADIUS_WORLD = 0.25;
 #include "projection.slang"
 LUDUS_SHADER_BINDING(0) RWStructuredBuffer<uint4> Results;
 static const uint CASE_COUNT = 512;
-static const uint CASE_WORDS = 3;
+static const uint CASE_WORDS = 4;
 static const uint GROUP_WIDTH = 64;
+// Each invocation in a schedule is one path. Additional invocations probe the
+// leftover branch in every cell, including a cell with zero histogram mass.
+static const uint GUIDE_PATH_COUNT = 53;
+static const uint GUIDE_FIRST_CELL_WEIGHT = 25;
+static const uint GUIDE_SECOND_CELL_WEIGHT = 13;
+static const uint GUIDE_WEIGHT_SUM = 64;
+static const uint GUIDE_SCHEDULE_CASES = GUIDE_PATH_COUNT + FG_DIRECTION_CELLS;
+uint4 EvaluateFgGuideCase(uint index)
+{
+    if (index >= 2 * GUIDE_SCHEDULE_CASES)
+        return uint4(0);
+    bool isGuided = index >= GUIDE_SCHEDULE_CASES;
+    uint guideCase = index % GUIDE_SCHEDULE_CASES;
+    uint localPath = min(guideCase, GUIDE_PATH_COUNT - 1);
+    uint inputCell = guideCase < GUIDE_PATH_COUNT ? guideCase % FG_DIRECTION_CELLS : guideCase - GUIDE_PATH_COUNT;
+    float2 inputUv =
+        (float2(inputCell % FG_DIRECTION_SIDE, inputCell / FG_DIRECTION_SIDE) + 0.5) / float(FG_DIRECTION_SIDE);
+    uint assigned = 0;
+    uint chosenCell = FG_INVALID;
+    uint counts[FG_DIRECTION_CELLS];
+    for (uint cell = 0; cell < FG_DIRECTION_CELLS; ++cell)
+    {
+        uint weight = 2;
+        if (cell == 0)
+            weight = GUIDE_FIRST_CELL_WEIGHT;
+        if (cell == 1)
+            weight = GUIDE_SECOND_CELL_WEIGHT;
+        if (cell == 2)
+            weight = 0;
+        counts[cell] = 0;
+        if (isGuided == true)
+            counts[cell] = AssignFgDirectionQuota(float(weight) / float(GUIDE_WEIGHT_SUM),
+                                                  GUIDE_PATH_COUNT,
+                                                  localPath,
+                                                  cell,
+                                                  assigned,
+                                                  chosenCell);
+    }
+    uint actualCell = GetFgDirectionCell(SampleFgDirectionUv(chosenCell, inputUv));
+    uint residual = GUIDE_PATH_COUNT - assigned;
+    return uint4(chosenCell, actualCell, residual, asuint(ComputeFgFluxScale(counts[actualCell], residual)));
+}
 [numthreads(GROUP_WIDTH, 1, 1)] void ComputeMain(uint3 dispatch : SV_DispatchThreadID) {
     uint index = dispatch.x;
     if (index >= CASE_COUNT)
@@ -41,4 +83,6 @@ static const uint GROUP_WIDTH = 64;
               hasProjection == true ? 1 : 0,
               ComputeFgDirectionCount(1 / float(FG_DIRECTION_CELLS), index % 2 == 0 ? 256 : 16));
     Results[index * CASE_WORDS + 2] = uint4(asuint(EvaluateFgPhotonDensity(float3(1 / PI), float3(2, 3, 4))), 0);
+    static const uint GUIDE_RECORD = 3;
+    Results[index * CASE_WORDS + GUIDE_RECORD] = EvaluateFgGuideCase(index);
 }

@@ -1,0 +1,29 @@
+#pragma once
+
+extern slang "display_tone_mapping.slang"
+{
+    float32x3 MapSceneToDisplay(in float32x3 sceneColor, in float32 exposure, in uint32 curve);
+};
+
+static const uint32 TRANSFORM_ROW_COUNT = 4;
+
+struct ClearGlassView
+{
+    float32x4 ClipToWorldRows[TRANSFORM_ROW_COUNT];
+    float32x4 WorldToClipRows[TRANSFORM_ROW_COUNT];
+    float32x4 EyeWorld; // xyz: position for perspective or direction to eye for orthographic, w: orthographic flag
+    float32x4 TargetSizePixel; // xy: extent, z: clear depth
+    float32x4 Output; // x: exposure, y: curve
+    float32x4 ReflectionRadiance;
+};
+
+ConstantBuffer<ClearGlassView> glassView;
+Texture2D<float32x4> sceneColor;
+Texture2D<float32> sceneDepth;
+
+float32x3 MapClearGlassOutput(in float32x3 radiance)
+{
+    return glassView.Output.x > 0
+        ? MapSceneToDisplay(radiance, glassView.Output.x, uint32(glassView.Output.y))
+        : radiance;
+}

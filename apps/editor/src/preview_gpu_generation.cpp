@@ -409,13 +409,15 @@ bool PreviewGpuGeneration::prepareMaterials() noexcept
         }
         if (shouldUseAuthoredLighting() == true)
         {
-            return acceptStage(
-                Renderer.PrewarmLitProgram(
-                    Shaders.Get(PreviewShaderProgram::ClusteredAuthored, PreviewShaderStage::Vertex),
-                    Shaders.Get(PreviewShaderProgram::ClusteredAuthored, PreviewShaderStage::Fragment),
-                    Shaders.Get(PreviewShaderProgram::ClusteredAuthoredShadow, PreviewShaderStage::Fragment),
-                    mProgram),
-                PreparationStage::Assets);
+            const PreviewShaderProgram program = Shading == PreviewShading::ClearCoatTrial
+                                                     ? PreviewShaderProgram::ClusteredClearCoatTrial
+                                                     : PreviewShaderProgram::ClusteredAuthored;
+            return acceptStage(Renderer.PrewarmLitProgram(Shaders.Get(program, PreviewShaderStage::Vertex),
+                                                          Shaders.Get(program, PreviewShaderStage::Fragment),
+                                                          Shaders.Get(PreviewShaderProgram::ClusteredAuthoredShadow,
+                                                                      PreviewShaderStage::Fragment),
+                                                          mProgram),
+                               PreparationStage::Assets);
         }
         if (shouldUseUnlitDebugView() == true)
         {
@@ -800,7 +802,7 @@ bool PreviewGpuGeneration::prepareSnapshot(rhi::SurfaceHandle surface, QString& 
 bool PreviewGpuGeneration::shouldBakeLighting() const noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW) && !defined(LUDUS_EDITOR_BROWSER_PREVIEW)
-    return IsReference == false && Shading == PreviewShading::Lit && Source.Lit == true &&
+    return IsReference == false && IsPreviewRasterComparison(Shading) == true && Source.Lit == true &&
            Source.Definition != nullptr && Source.Definition->Objects.IsEmpty() == false &&
            Source.AlwaysOnLightIds.isEmpty() == false && mBakeFailure.isEmpty() == true;
 #else

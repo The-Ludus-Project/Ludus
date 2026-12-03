@@ -648,7 +648,7 @@ private:
     [[nodiscard]] Status getImage(usize index, IrTexture& inoutTexture, bool& outIsUsable) noexcept;
     [[nodiscard]] Status getMaterial(JsonValue materialIndex, uint32& outMaterial) noexcept;
     [[nodiscard]] Status loadMaterial(usize index, uint32& outMaterial) noexcept;
-    void applyAnisotropy(JsonValue extensions, usize index, float64 metallic, IrMaterial& inoutMaterial) noexcept;
+    void applyAnisotropy(usize index, JsonValue extensions, float64 metallic, IrMaterial& inoutMaterial) noexcept;
     [[nodiscard]] Status loadMesh(usize index) noexcept;
     [[nodiscard]] Status loadPrimitive(JsonValue primitive) noexcept;
     [[nodiscard]] Status traverseScene() noexcept;
@@ -1497,7 +1497,7 @@ Status GltfReader::loadMaterial(usize index, uint32& outMaterial) noexcept
     bool isDoubleSided = false;
     (void)GetBoolean(object, "doubleSided", isDoubleSided);
     material.IsDoubleSided = isDoubleSided;
-    applyAnisotropy(extensions, index, metallic, material);
+    applyAnisotropy(index, extensions, metallic, material);
     if (material.AlphaMode == IrAlphaMode::Blend)
     {
         warn(codes::ALPHA_APPROXIMATED, "glTF alphaMode BLEND cooked as opaque");
@@ -1518,8 +1518,8 @@ Status GltfReader::loadMaterial(usize index, uint32& outMaterial) noexcept
     return mScene.Materials.TryAdd(static_cast<IrMaterial&&>(material)) == true ? Status::Ok : Status::OutOfMemory;
 }
 
-void GltfReader::applyAnisotropy(JsonValue extensions,
-                                 usize index,
+void GltfReader::applyAnisotropy(usize index,
+                                 JsonValue extensions,
                                  float64 metallic,
                                  IrMaterial& inoutMaterial) noexcept
 {

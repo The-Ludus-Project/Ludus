@@ -23,6 +23,7 @@
 #include <ludus/graphics/rhi/raster.h>
 
 #include <atomic>
+#include <cstddef>
 #include <new>
 
 #include "internal/environment_data.h"
@@ -41,6 +42,9 @@
 // (ludus_generate_renderer_shader_slots; docs/architecture/shading-language.md#resources-and-bindings).
 #include "renderer_composite_slots.h"
 #include "renderer_grid_slots.h"
+#if defined(LUDUS_RENDERER_CLEAR_GLASS_SHADERS)
+#    include "renderer_clear_glass_slots.h"
+#endif
 
 namespace ludus::graphics::renderer
 {
@@ -739,6 +743,9 @@ struct Renderer::State final
         /// One-based skin profile slot of a Skin material with a nonzero scattering distance, which the clustered
         /// deferred profile spreads; zero for every other material.
         uint32 SkinProfile = 0;
+        float32 ClearGlassIndex = 0;
+        bool IsThinGlass = false;
+        math::Vector3 GlassReflectionRadiance{};
         bool ClusterViewCreated = false;
         rhi::TextureHandle ClusterTexture{};
         rhi::TextureViewHandle ClusterView{};
@@ -2048,14 +2055,91 @@ Status Renderer::getDeferredMaterial(PreparedView handle, internal::DeferredMate
     for (usize index = 0; index < view.DrawCount && outBindings.HasMaterial == true; ++index)
     {
         const State::Packet& packet = view.Packets[index];
-        outBindings.HasSkin =
-            outBindings.HasSkin == true || (packet.Pass == Layer::Opaque && packet.MaterialSlot != NO_MATERIAL &&
-                                            state.Materials[packet.MaterialSlot].SkinProfile != 0);
+        if (packet.Pass == Layer::Opaque && packet.MaterialSlot != NO_MATERIAL)
+        {
+            const State::MaterialRecord& material = state.Materials[packet.MaterialSlot];
+            outBindings.HasSkin = outBindings.HasSkin == true || material.SkinProfile != 0;
+            if (material.ClearGlassIndex > 0)
+            {
+                outBindings.HasClearGlass = true;
+                outBindings.GlassReflectionRadiance = material.GlassReflectionRadiance;
+            }
+        }
     }
     for (usize slot = 0; slot < state.SkinProfiles.GetSize(); ++slot)
     {
         const math::Vector3 distance = state.SkinProfiles[slot].Distance;
         outBindings.SkinProfiles[slot] = {distance.X, distance.Y, distance.Z, 0};
+    }
+    return Status::Ready;
+}
+Status Renderer::prepareClearGlass([[maybe_unused]] internal::ClearGlassTarget& inoutTarget,
+                                   [[maybe_unused]] internal::ClearGlassExtent extent,
+                                   [[maybe_unused]] const rhi::RasterPipelineDescription& lighting) noexcept
+{
+#if defined(LUDUS_RENDERER_CLEAR_GLASS_SHADERS)
+    namespace locations = ludus::shaders::renderer_clear_glass::locations;
+    constexpr usize WORD_BYTES = sizeof(math::Vector4);
+    const rhi::RasterVertexAttribute attributes[]{
+        {locations::INPUT_POSITION_MESH, 0, offsetof(Vertex, Position), rhi::RasterVertexFormat::Float3},
+        {locations::INPUT_MESH_TO_CLIP_ROW0, 1, offsetof(Instance, Rows), rhi::RasterVertexFormat::Float4},
+        {locations::INPUT_MESH_TO_CLIP_ROW1, 1, offsetof(Instance, Rows) + WORD_BYTES, rhi::RasterVertexFormat::Float4},
+        {locations::INPUT_MESH_TO_CLIP_ROW2,
+         1,
+         offsetof(Instance, Rows) + 2 * WORD_BYTES,
+         rhi::RasterVertexFormat::Float4},
+        {locations::INPUT_MESH_TO_CLIP_ROW3,
+         1,
+         offsetof(Instance, Rows) + (CLIP_ROW_COUNT - 1) * WORD_BYTES,
+         rhi::RasterVertexFormat::Float4},
+        {locations::INPUT_NORMAL_MESH, 0, offsetof(Vertex, Normal), rhi::RasterVertexFormat::Float3},
+        {locations::INPUT_NORMAL_MESH_TO_WORLD_ROW0,
+         1,
+         offsetof(Instance, NormalRows),
+         rhi::RasterVertexFormat::Float4},
+        {locations::INPUT_NORMAL_MESH_TO_WORLD_ROW1,
+         1,
+         offsetof(Instance, NormalRows) + WORD_BYTES,
+         rhi::RasterVertexFormat::Float4},
+        {locations::INPUT_NORMAL_MESH_TO_WORLD_ROW2,
+         1,
+         offsetof(Instance, NormalRows) + 2 * WORD_BYTES,
+         rhi::RasterVertexFormat::Float4},
+    };
+    return inoutTarget.Prepare(mState->Device,
+                               extent,
+                               lighting,
+                               {FLAT_STREAMS.GetData(), FLAT_STREAMS.GetSize()},
+                               attributes);
+#else
+    return Status::Unsupported;
+#endif
+}
+Status Renderer::drawClearGlass(PreparedView handle,
+                                rhi::RasterPipelineHandle pipeline,
+                                rhi::BindingSetHandle bindings) noexcept
+{
+    const State& state = *mState;
+    const State::ViewRecord& view = state.ViewRecords[Access::Slot(handle)];
+    for (usize index = 0; index < view.DrawCount; ++index)
+    {
+        const State::Packet& packet = view.Packets[index];
+        if (packet.Pass == Layer::Opaque && packet.MaterialSlot != NO_MATERIAL &&
+            state.Materials[packet.MaterialSlot].ClearGlassIndex > 0)
+        {
+            const State::MeshRecord& mesh = state.MeshRecords[packet.MeshSlot];
+            const rhi::RasterVertexSlice slices[]{
+                {mesh.Vertices, 0, mesh.VertexCount * sizeof(Vertex)},
+                {view.Instances, packet.First * sizeof(Instance), packet.Count * sizeof(Instance)},
+            };
+            const Status status = rhi::DrawIndexed(
+                state.Device,
+                {pipeline, bindings, slices, mesh.Indices, 0, mesh.IndexCount, mesh.VertexCount, packet.Count});
+            if (status != Status::Ready)
+            {
+                return status;
+            }
+        }
     }
     return Status::Ready;
 }
@@ -2070,7 +2154,8 @@ Status Renderer::DrawDepthView(PreparedView handle, const rhi::RasterPassDescrip
 Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription& description, DrawMode mode) noexcept
 {
     const bool isDepthOnly = mode == DrawMode::Depth;
-    const bool isGBuffer = mode == DrawMode::GBuffer;
+    const bool shouldOmitGlass = mode == DrawMode::GBufferWithoutGlass;
+    const bool isGBuffer = mode == DrawMode::GBuffer || shouldOmitGlass == true;
     const bool areOverlaysOnly = mode == DrawMode::Overlays;
     auto status = GetStatus(handle);
     if (status != Status::Ready)
@@ -2207,6 +2292,11 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
             const State::Packet& packet = view.Packets[i];
             if (((isDepthOnly == true || isGBuffer == true) && packet.Pass != Layer::Opaque) ||
                 (areOverlaysOnly == true && packet.Pass == Layer::Opaque))
+            {
+                continue;
+            }
+            if (shouldOmitGlass == true && packet.MaterialSlot != NO_MATERIAL &&
+                s.Materials[packet.MaterialSlot].ClearGlassIndex > 0)
             {
                 continue;
             }
@@ -3461,6 +3551,16 @@ Status Renderer::CreateMaterialData(MaterialProgram program,
     m.Clustered = clusters != nullptr;
     // createLitMaterial found the same slot for the parameters; nothing between changed the profiles.
     m.SkinProfile = lighting != nullptr ? s.FindSkinProfile(lighting->Scattering) : 0;
+    m.ClearGlassIndex = 0;
+    m.IsThinGlass = false;
+    m.GlassReflectionRadiance = {};
+    if (lighting != nullptr && m.Alpha == MaterialAlpha::Opaque &&
+        content::scene_format::IsDielectricModel(lighting->Scattering.Model) == true)
+    {
+        m.ClearGlassIndex = lighting->Scattering.Eta[0];
+        m.IsThinGlass = lighting->Scattering.Model == content::scene_format::MaterialModel::ThinDielectric;
+        m.GlassReflectionRadiance = lighting->EnvironmentRadiance;
+    }
     if (m.SkinProfile != 0)
     {
         State::SkinProfileRecord& profile = s.SkinProfiles[m.SkinProfile - 1];
@@ -4514,6 +4614,13 @@ Status Renderer::PrepareView(Snapshot handle,
                 {
                     candidate.Data.NormalRows[row] = {normal.At(row, 0), normal.At(row, 1), normal.At(row, 2), 0};
                 }
+                if (description.RasterClearGlassThicknessMetres > 0 && material.ClearGlassIndex > 0)
+                {
+                    // The glass vertex layout reads the unused homogeneous components of these normal rows.
+                    candidate.Data.NormalRows[0].W = material.ClearGlassIndex;
+                    candidate.Data.NormalRows[1].W =
+                        material.IsThinGlass == true ? 0 : description.RasterClearGlassThicknessMetres;
+                }
                 // Lit programs never read Color.ZW; debug-view programs map camera distance with it.
                 candidate.Data.Color.Z = description.DebugDepthRange.X + debugDepthOffset;
                 candidate.Data.Color.W = description.DebugDepthRange.Y + debugDepthOffset;
@@ -5456,6 +5563,16 @@ Status Renderer::createLitMaterial(MaterialProgram program,
         // changing the authored parameter ABI of existing packages (positive X selects a hair card).
         parameters.HairStrand = {-eye.CorneaIndex, eye.IrisRadius, eye.LimbusRadius, eye.IrisDepth};
         parameters.HairHighlights.X = eye.Wetness;
+    }
+    if (description.Scattering.Model == content::scene_format::MaterialModel::CoatedDiffuse &&
+        description.Surface.Alpha == MaterialAlpha::Opaque)
+    {
+        // Keep SkinScattering.w at zero. The coat trial reads the three words that only a skin
+        // material would otherwise use. Existing lit recipes still see an ordinary non-skin surface.
+        parameters.SkinScattering = {description.Scattering.AlphaU,
+                                     description.Scattering.CoatingEta,
+                                     description.Scattering.CoatingThickness,
+                                     0};
     }
     if (description.Scattering.Model == content::scene_format::MaterialModel::Skin)
     {

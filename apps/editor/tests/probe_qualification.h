@@ -4,8 +4,14 @@
 
 namespace ludus::editor::testing
 {
-// CPU evaluation of the native atlas' red irradiance for a receiver facing +Z.
-[[nodiscard]] foundation::float32 ReadPositiveZProbeIrradiance(const WorldProbeAtlas& atlas,
-                                                               const graphics::renderer::GiProbeGrid& grid,
-                                                               foundation::math::Vector3 positionWorld);
+struct PositiveZProbeSample final
+{
+    foundation::float32 Irradiance = 0;
+    bool HasCoverage = false;
+};
+
+// CPU evaluation of red irradiance and visibility for a receiver facing +Z.
+[[nodiscard]] PositiveZProbeSample EvaluatePositiveZProbeSample(const WorldProbeAtlas& atlas,
+                                                                const graphics::renderer::GiProbeGrid& grid,
+                                                                foundation::math::Vector3 positionWorld);
 } // namespace ludus::editor::testing

@@ -197,6 +197,9 @@ See [GUI systems](editor-gui-systems.md#play-in-the-editor-viewport),
 [gameplay tick ownership](gameplay-foundations.md#simulation-and-publication),
 [celestial sampling](game-world.md#earth-celestial-transforms), and
 [package verification](game-packaging-publishing.md#package-identity-and-verification).
+The proposed [hosted World presentation decision](../decisions/0028-hosted-world-presentation.md)
+defines how a built-in GameApi provider can draw a prepared World through
+supervised Play.
 
 ## Capture the mouse on macOS
 
@@ -555,8 +558,40 @@ then expired. Now:
   the viewport resumes when the game ends, also when the scene was busy then.
 
 The Main graph still refuses Sponza, so the Sponza World viewport shows no
-graph frame. The first refusal at each viewport size still takes several
-seconds of GUI-thread time, now outside Play.
+graph frame. Its ray scene now prepares on the renderer's worker
+([Render-graph ray scene capacity](renderer-systems.md#render-graph-ray-scene-capacity)),
+so the first refusal at each viewport size no longer stalls the editor.
+
+## Measure a World open
+
+The hidden macOS editor case `[.world-open-timing]` opens a World as the
+Project Explorer does and watches the editor for a minute while the World's
+viewport prepares. It reports when `Open` returned, when the viewport had no
+pending work, the longest time the event loop went without running, and the
+graph's status, such as a refusal:
+
+```sh
+cd out/build/macos-clang-development
+QT_QPA_PLATFORM=cocoa LUDUS_LUSLC=$PWD/tools/luslc/luslc \
+LUDUS_WORLD_OPEN_TIMING_PROJECT=/path/to/project-copy \
+LUDUS_WORLD_OPEN_TIMING_WORLD=assets/sponza.world.json \
+./apps/editor/ludus_editor_tests '[.world-open-timing]'
+```
+
+`LUDUS_WORLD_OPEN_TIMING_SECONDS` sets how long it watches (default 60).
+
+On 2 December 2026, a macOS Development build on the same Mac opened the
+Sample project's Sponza (`assets/sponza.world.json`) cold in the viewport, with
+other work keeping load averages between 5 and 60. Its ray scene prepared on
+the renderer's worker from 8.6 s to 24.5 s after the open: about 4 s to copy
+the inputs, 9.5 s for the BVH and 1.4 s for the fingerprint. The event loop had
+no gap over 250 ms in that time, and none of that work ran on the GUI thread.
+The Main graph then reported its refusal. With only the BVH and packing on the
+worker, copying the inputs had still stalled the editor for 5 to 8 s; before
+either change, the whole preparation took 6 to 12 s of GUI time. The longest
+remaining gap, 6 s right after the open, is the Renderer workspace reading
+render-graph packages (`RendererWorkspace::refreshWatchedSources`), not the ray
+scene.
 
 ## Crouch and assisted step-up in a game
 

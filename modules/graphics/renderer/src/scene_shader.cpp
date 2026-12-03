@@ -129,10 +129,10 @@ bool IsSceneRadianceValid(math::Vector3 radiance) noexcept
 {
     return ReferenceColor(radiance, MAX_EMISSION);
 }
-Status BuildMaterialGraphRayScene(const RenderGraphSceneDescription& source,
-                                  const ReferenceCaptureDescription& description,
-                                  usize byteBudget,
-                                  core::UniquePtr<ReferenceJob>& outJob) noexcept
+Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
+                                   const ReferenceCaptureDescription& description,
+                                   usize byteBudget,
+                                   core::UniquePtr<ReferenceJob>& outJob) noexcept
 {
     if ((source.SceneData & ~::ludus::content::render_graph_format::SCENE_DATA_ALL) != 0 ||
         (source.SceneData & ::ludus::content::render_graph_format::SCENE_DATA_GEOMETRY) == 0)
@@ -339,11 +339,6 @@ Status BuildMaterialGraphRayScene(const RenderGraphSceneDescription& source,
                 return Status::InvalidDescription;
             }
             environment.Pixels[pixel] = {value.X, value.Y, value.Z, 0};
-        }
-        status = BuildEnvironmentDistribution(environment);
-        if (status != Status::Ready)
-        {
-            return status;
         }
     }
     if (candidate->FlatSurfaces.TryResize(surfaceCapacity) == false ||
@@ -643,21 +638,6 @@ Status BuildMaterialGraphRayScene(const RenderGraphSceneDescription& source,
         }
     }
     candidate->Scene.InstanceCount = surfaceIndex;
-    status = BuildReferenceBvh(candidate->Scene);
-    if (status != Status::Ready)
-    {
-        return status;
-    }
-    status = BuildReferenceEmitterSelection(candidate->Scene);
-    if (status != Status::Ready)
-    {
-        return status;
-    }
-    status = PrepareReferenceCamera(*candidate);
-    if (status != Status::Ready)
-    {
-        return status;
-    }
     // World-feature tables are uploaded beside the scene words for the kernels that read them.
     if (input.AtmosphereSkyTable.IsValid() == false || input.AerialPerspectiveTable.IsValid() == false ||
         candidate->AtmosphereSkyTable.TryResize(input.AtmosphereSkyTable.GetSize()) == false ||
@@ -678,5 +658,62 @@ Status BuildMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     candidate->Info.CpuBytes = static_cast<usize>(peak);
     outJob.Swap(candidate);
     return Status::Ready;
+}
+Status FinishMaterialGraphRayScene(ReferenceJob& inoutJob, const ReferenceBuildStop* stopOrNull) noexcept
+{
+    if (inoutJob.EnvironmentOrNull != nullptr)
+    {
+        const Status status = BuildEnvironmentDistribution(*inoutJob.EnvironmentOrNull);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+    }
+    Status status = BuildReferenceBvh(inoutJob.Scene, stopOrNull);
+    if (status != Status::Ready)
+    {
+        return status;
+    }
+    status = BuildReferenceEmitterSelection(inoutJob.Scene);
+    if (status != Status::Ready)
+    {
+        return status;
+    }
+    return PrepareReferenceCamera(inoutJob);
+}
+usize CountMaterialGraphRayTriangles(const RenderGraphSceneDescription& source) noexcept
+{
+    usize triangles = 0;
+    for (usize i = 0; source.Items.IsValid() == true && source.Meshes.IsValid() == true && i < source.Items.GetSize();
+         ++i)
+    {
+        const RenderGraphItem& item = source.Items[i];
+        if (item.IsIntentionallyExcluded == false && item.MeshIndex < source.Meshes.GetSize())
+        {
+            triangles += source.Meshes[item.MeshIndex].Geometry.IndexCount / CORNERS;
+        }
+    }
+    return triangles;
+}
+Status BuildMaterialGraphRayScene(const RenderGraphSceneDescription& source,
+                                  const ReferenceCaptureDescription& description,
+                                  usize byteBudget,
+                                  core::UniquePtr<ReferenceJob>& outJob) noexcept
+{
+    if (outJob.Get() != nullptr)
+    {
+        return Status::InvalidDescription;
+    }
+    core::UniquePtr<ReferenceJob> candidate;
+    Status status = FreezeMaterialGraphRayScene(source, description, byteBudget, candidate);
+    if (status == Status::Ready)
+    {
+        status = FinishMaterialGraphRayScene(*candidate);
+    }
+    if (status == Status::Ready)
+    {
+        outJob.Swap(candidate);
+    }
+    return status;
 }
 } // namespace ludus::graphics::renderer::internal
