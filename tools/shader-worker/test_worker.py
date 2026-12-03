@@ -512,6 +512,7 @@ ludus_compile_renderer_shaders(TARGET recipe SHADERS renderer_flat renderer_comp
                 bound_options['validator'] = args.validator
             # Mirror the installed helper bundle with its renderer/math/RHI-owned sources.
             for relative in ('modules/graphics/renderer/shaders', 'modules/foundation/math/shaders',
+                             'modules/foundation/math/include/ludus/foundation/math/detail',
                              'modules/graphics/rhi/shaders',
                              'modules/content/render_graph_format/include/ludus/content/render_graph_format',
                              'modules/content/scene_format/include/ludus/content/scene_format',

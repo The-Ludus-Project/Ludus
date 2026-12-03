@@ -368,8 +368,10 @@ void CheckDebugViews(const RenderScene& scene, const QString& captureSuffix)
             CHECK(preview.Status().contains(GetPreviewShadingStatus(shading)) == true);
         }
         // An unlit World has no lights: Lit falls back to Albedo, and Light count is honestly black
-        // and may match Metallic 0, so only the remaining views must be unique there.
-        if (scene.Lit == true || (shading != PreviewShading::LightCount && shading != PreviewShading::Lit))
+        // and may match Metallic 0, so only the remaining views must be unique there. Neither scene authors a
+        // clear coat, so the clear-coat trial shades exactly like Lit and is left out as well.
+        if (shading != PreviewShading::ClearCoatTrial &&
+            (scene.Lit == true || (shading != PreviewShading::LightCount && shading != PreviewShading::Lit)))
         {
             const QByteArray bytes(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes());
             CHECK(images.contains(bytes) == false);
