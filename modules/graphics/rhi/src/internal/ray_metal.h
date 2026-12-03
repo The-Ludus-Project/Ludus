@@ -30,7 +30,7 @@ struct RayMetalGeometry final
     /// R16b: shared uint64 compacted size written by the build of compaction-enabled geometry.
     id<MTLBuffer> CompactedSizeOrNil = nil;
 };
-/// R16b: geometry or scene slot of a build that has no refit source.
+/// R16b: scene slot of a build that has no refit source.
 constexpr usize RAY_METAL_NO_SOURCE = ~usize{0};
 /// R16b: native usage of a build, refittable when the description allows updates.
 MTLAccelerationStructureUsage GetRayMetalUsage(bool shouldAllowUpdate) noexcept
@@ -296,9 +296,11 @@ RasterStatus BuildRayMetalExtendedGeometry(usize slot,
     }
     return EncodeRayMetalGeometry(slot, descriptor, nil, sizes, inoutGeometry);
 }
-/// Build geometry, or refit the Ready source slot when it is not RAY_METAL_NO_SOURCE.
-RasterStatus
-RayMetalBuildGeometry(usize slot, usize source, const RayGeometryDescription& d, RayAllocation& outAllocation) noexcept
+/// Build fresh geometry or refit the supplied Ready acceleration structure into the destination slot.
+RasterStatus BuildRayMetalGeometry(usize slot,
+                                   id<MTLAccelerationStructure> sourceOrNull,
+                                   const RayGeometryDescription& description,
+                                   RayAllocation& outAllocation) noexcept
 {
     if (GetRayMetal().Geometry.EnsureSlots(slot + 1) == false)
     {
@@ -306,16 +308,17 @@ RayMetalBuildGeometry(usize slot, usize source, const RayGeometryDescription& d,
     }
     @autoreleasepool
     {
-        const usize vertexBytes = d.VertexCount * 3 * sizeof(float32), indexBytes = d.IndexCount * sizeof(uint32);
-        if (vertexBytes > d.ByteBudget || indexBytes > d.ByteBudget - vertexBytes)
+        const usize vertexBytes = description.VertexCount * METAL_RAY_VERTEX_BYTES;
+        const usize indexBytes = description.IndexCount * sizeof(uint32);
+        if (vertexBytes > description.ByteBudget || indexBytes > description.ByteBudget - vertexBytes)
         {
             return RasterStatus::CapacityExceeded;
         }
         RayMetalGeometry geometry;
-        geometry.GeometryData = [GetMetal().Device newBufferWithBytes:d.Positions
+        geometry.GeometryData = [GetMetal().Device newBufferWithBytes:description.Positions
                                                                length:vertexBytes
                                                               options:MTLResourceStorageModeShared];
-        geometry.Indices = [GetMetal().Device newBufferWithBytes:d.Indices
+        geometry.Indices = [GetMetal().Device newBufferWithBytes:description.Indices
                                                           length:indexBytes
                                                          options:MTLResourceStorageModeShared];
         if (geometry.GeometryData == nil || geometry.Indices == nil)
@@ -324,24 +327,26 @@ RayMetalBuildGeometry(usize slot, usize source, const RayGeometryDescription& d,
         }
         auto* triangles = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
         triangles.vertexBuffer = geometry.GeometryData;
-        triangles.vertexStride = 3 * sizeof(float32);
+        triangles.vertexStride = METAL_RAY_VERTEX_BYTES;
         triangles.vertexFormat = MTLAttributeFormatFloat3;
         triangles.indexBuffer = geometry.Indices;
         triangles.indexType = MTLIndexTypeUInt32;
         constexpr usize TRIANGLE_CORNER_COUNT = 3;
-        const usize triangleCount = d.IndexCount / TRIANGLE_CORNER_COUNT;
-        triangles.triangleCount = d.OpaqueTriangleCount != 0 ? d.OpaqueTriangleCount : triangleCount;
-        triangles.opaque = d.OpaqueTriangleCount != 0;
+        const usize triangleCount = description.IndexCount / TRIANGLE_CORNER_COUNT;
+        triangles.triangleCount =
+            description.OpaqueTriangleCount != 0 ? description.OpaqueTriangleCount : triangleCount;
+        triangles.opaque = description.OpaqueTriangleCount != 0;
         auto* descriptor = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
-        if (d.OpaqueTriangleCount != 0 && d.OpaqueTriangleCount < triangleCount)
+        if (description.OpaqueTriangleCount != 0 && description.OpaqueTriangleCount < triangleCount)
         {
             MTLAccelerationStructureTriangleGeometryDescriptor* maskedOrNull = [triangles copy];
             if (maskedOrNull == nil)
             {
                 return RasterStatus::OutOfMemory;
             }
-            maskedOrNull.indexBufferOffset = usize(d.OpaqueTriangleCount) * TRIANGLE_CORNER_COUNT * sizeof(uint32);
-            maskedOrNull.triangleCount = triangleCount - d.OpaqueTriangleCount;
+            maskedOrNull.indexBufferOffset =
+                static_cast<usize>(description.OpaqueTriangleCount) * TRIANGLE_CORNER_COUNT * sizeof(uint32);
+            maskedOrNull.triangleCount = triangleCount - description.OpaqueTriangleCount;
             maskedOrNull.opaque = NO;
             descriptor.geometryDescriptors = @[ triangles, maskedOrNull ];
         }
@@ -349,20 +354,18 @@ RayMetalBuildGeometry(usize slot, usize source, const RayGeometryDescription& d,
         {
             descriptor.geometryDescriptors = @[ triangles ];
         }
-        descriptor.usage = GetRayMetalUsage(d.ShouldAllowUpdate);
-        const id<MTLAccelerationStructure> sourceOrNil =
-            source == RAY_METAL_NO_SOURCE ? nil : GetRayMetal().Geometry[source].Structure;
+        descriptor.usage = GetRayMetalUsage(description.ShouldAllowUpdate);
         MTLAccelerationStructureSizes sizes = [GetMetal().Device accelerationStructureSizesWithDescriptor:descriptor];
-        sizes.accelerationStructureSize = GetRayMetalStructureBytes(sourceOrNil, sizes.accelerationStructureSize);
-        if (sourceOrNil != nil)
+        sizes.accelerationStructureSize = GetRayMetalStructureBytes(sourceOrNull, sizes.accelerationStructureSize);
+        if (sourceOrNull != nil)
         {
             sizes.buildScratchBufferSize = sizes.refitScratchBufferSize;
         }
-        if (RayMetalSizes(sizes, vertexBytes + indexBytes, d.ByteBudget, outAllocation) == false)
+        if (RayMetalSizes(sizes, vertexBytes + indexBytes, description.ByteBudget, outAllocation) == false)
         {
             return RasterStatus::CapacityExceeded;
         }
-        if (d.ShouldAllowCompaction == true)
+        if (description.ShouldAllowCompaction == true)
         {
             geometry.CompactedSizeOrNil = [GetMetal().Device newBufferWithLength:sizeof(uint64)
                                                                          options:MTLResourceStorageModeShared];
@@ -371,14 +374,14 @@ RayMetalBuildGeometry(usize slot, usize source, const RayGeometryDescription& d,
                 return RasterStatus::OutOfMemory;
             }
         }
-        return EncodeRayMetalGeometry(slot, descriptor, sourceOrNil, sizes, geometry);
+        return EncodeRayMetalGeometry(slot, descriptor, sourceOrNull, sizes, geometry);
     }
 }
 } // namespace
 RasterStatus
 RayCreateGeometry(usize slot, const RayGeometryDescription& description, RayAllocation& outAllocation) noexcept
 {
-    return RayMetalBuildGeometry(slot, RAY_METAL_NO_SOURCE, description, outAllocation);
+    return BuildRayMetalGeometry(slot, nil, description, outAllocation);
 }
 RasterStatus RayCreateProceduralGeometry(usize slot,
                                          const RayProceduralGeometryDescription& description,
@@ -479,7 +482,7 @@ RasterStatus RayUpdateGeometry(usize slot,
                                const RayGeometryDescription& description,
                                RayAllocation& outAllocation) noexcept
 {
-    return RayMetalBuildGeometry(slot, source, description, outAllocation);
+    return BuildRayMetalGeometry(slot, GetRayMetal().Geometry[source].Structure, description, outAllocation);
 }
 RasterStatus
 RayCompactGeometry(usize slot, const internal::NativeRayCompaction& compaction, RayAllocation& outAllocation) noexcept
