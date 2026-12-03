@@ -2,13 +2,14 @@
 #include <ludus/foundation/base/config.h>
 
 #include "internal/save_test_hooks.hpp"
+#include "test_files.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <cerrno>
 #include <cstdlib>
-#include <filesystem>
-#include <fstream>
 #include <span>
+#include <string>
+#include <string_view>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -59,22 +60,25 @@ struct Fixture final
         gTemporaryCloses = 0;
         gRoot = Root;
     }
-    // Best-effort temporary-directory cleanup: only std::filesystem::path allocation
-    // can throw, and bad_alloc terminating the test process is acceptable here.
-    // NOLINTNEXTLINE(bugprone-exception-escape)
     ~Fixture()
     {
         gFault = Fault::None;
         gRoot = nullptr;
-        std::error_code ignored;
-        std::filesystem::remove_all(Root, ignored);
+        (void)ludus::test_support::RemoveTree(Root);
+    }
+    [[nodiscard]] bool HasPath(std::string_view name) const
+    {
+        std::string path(Root);
+        path += '/';
+        path += name;
+        return ludus::test_support::IsExistingPath(path);
     }
     void Check(std::string_view expected) const
     {
         Bytes output;
         REQUIRE(ReadFile(Root, "data", 8, output) == Status::Ok);
         REQUIRE(output.String() == expected);
-        REQUIRE_FALSE(std::filesystem::exists(std::filesystem::path(Root) / "data.ludus-save"));
+        REQUIRE_FALSE(HasPath("data.ludus-save"));
     }
 };
 } // namespace
@@ -225,7 +229,7 @@ TEST_CASE("Native create rechecks absence and preserves a file created while sta
     Bytes output;
     REQUIRE(ReadFile(fixture.Root, "new", 8, output) == Status::Ok);
     REQUIRE(output.String() == "edit");
-    REQUIRE_FALSE(std::filesystem::exists(std::filesystem::path(fixture.Root) / "new.ludus-save"));
+    REQUIRE_FALSE(fixture.HasPath("new.ludus-save"));
 }
 
 TEST_CASE("Failed native creates leave no destination or owned temporary", "[content][save][fault]")
@@ -235,8 +239,8 @@ TEST_CASE("Failed native creates leave no destination or owned temporary", "[con
         Fixture fixture;
         gFault = fault;
         REQUIRE(SaveFile(fixture.Root, "new", REPLACEMENT, nullptr) == Status::IoError);
-        REQUIRE_FALSE(std::filesystem::exists(std::filesystem::path(fixture.Root) / "new"));
-        REQUIRE_FALSE(std::filesystem::exists(std::filesystem::path(fixture.Root) / "new.ludus-save"));
+        REQUIRE_FALSE(fixture.HasPath("new"));
+        REQUIRE_FALSE(fixture.HasPath("new.ludus-save"));
         gFault = Fault::None;
         REQUIRE(SaveFile(fixture.Root, "new", REPLACEMENT, nullptr) == Status::Ok);
     }

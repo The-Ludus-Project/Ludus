@@ -1,7 +1,8 @@
 #include "presentation.h"
+#include "test_files.hpp"
 #include "wav_fixture.h"
 #include <catch2/catch_test_macros.hpp>
-#include <filesystem>
+#include <cstdlib>
 #include <ludus/audio/content/loader.h>
 #include <time.h>
 #include <unistd.h>
@@ -18,13 +19,9 @@ struct Directory final
     {
         REQUIRE(mkdtemp(Path) != nullptr);
     }
-    // Best-effort temporary-directory cleanup: only std::filesystem::path allocation
-    // can throw, and bad_alloc terminating the test process is acceptable here.
-    // NOLINTNEXTLINE(bugprone-exception-escape)
     ~Directory()
     {
-        std::error_code error;
-        std::filesystem::remove_all(Path, error);
+        (void)ludus::test_support::RemoveTree(Path);
     }
 };
 audio::content::Sound Definition()
