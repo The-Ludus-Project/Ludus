@@ -475,8 +475,6 @@ struct RenderGraphItem final
     foundation::BorrowedView<const foundation::uint32> MaterialOverrides;
     foundation::math::Vector4 SurfaceTint{1, 1, 1, 1}; ///< Instance multiplier for the scene material profile.
 };
-/// Borrowed complete rendering inputs. Preparation consumes them before returning;
-/// scene/material GPU resources belong to Renderer and retain exact incarnations.
 /// @brief Lets a large ray scene read the borrowed inputs of one RenderGraph::Update after Update returns.
 ///
 /// Copying a large World's geometry, materials and lights into its ray scene takes seconds. With a retention the
@@ -495,6 +493,8 @@ struct RenderGraphInputRetention final
     /// End the guarantee RetainOrNull gave for tokenOrNull. Called once for each non-null token.
     void (*ReleaseOrNull)(void* tokenOrNull) noexcept = nullptr;
 };
+/// Borrowed complete rendering inputs. Preparation consumes them before returning, unless InputRetentionOrNull
+/// retains them for a large ray scene; scene/material GPU resources belong to Renderer and retain exact incarnations.
 struct RenderGraphSceneDescription final
 {
     foundation::BorrowedView<const RenderGraphMesh> Meshes; ///< Geometry and slot bindings.
