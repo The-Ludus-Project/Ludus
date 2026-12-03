@@ -39,6 +39,17 @@ def find_trace_manifest(trace_directory):
     return manifests[0]
 
 
+def read_execution(directory):
+    path = directory / 'execution.u32le'
+    require(path.is_file() and not path.is_symlink(),
+            'The producer did not publish execution.u32le. Inspect execution.log; launcher success does not prove child success.')
+    data = path.read_bytes()
+    require(len(data) == struct.calcsize('<2I'), 'The producer readback receipt must contain exactly two little-endian words.')
+    outputs = list(struct.unpack('<2I', data))
+    require(outputs == [5, 13], f'The producer readback differs from the known outputs: {outputs}.')
+    return outputs
+
+
 def worker_variants(worker, source, target, lock):
     requests = []
     for identity, (_, debug) in enumerate(OPTIONS, 1):
@@ -160,7 +171,8 @@ def pack_trace(directory, variant, artifact):
     trace_directory = directory / 'trace'
     manifest = find_trace_manifest(trace_directory)
     receipt = directory / 'producer.json'
-    names = [(artifact.name, 'artifact'), (SOURCE.name, 'source'), ('listing.txt', 'diagnostic'), ('result.json', 'diagnostic')]
+    names = [(artifact.name, 'artifact'), (SOURCE.name, 'source'), ('listing.txt', 'diagnostic'),
+             ('result.json', 'diagnostic'), ('execution.u32le', 'output'), ('execution.log', 'diagnostic')]
     receipt.write_bytes(capture.encode({'format': capture.RECEIPT_FORMAT, 'version': 1,
         'capture': capture.capture_binding(manifest), 'producer': {'role': 'Standalone', 'revision': variant['worker']},
         'files': [dict(path=name, kind=kind, sha256=capture.digest((directory / name).read_bytes())) for name, kind in names],
@@ -212,8 +224,10 @@ def main():
             if args.metal_capture or args.renderdoc_capture:
                 (run / 'trace').mkdir()
                 argv.append(str(run / 'trace'))
-            subprocess.run(argv, cwd=executable.parent, env=environment, timeout=120, check=True)
-            result['inputs'], result['outputs'] = [3, 5], [5, 13]
+            process = subprocess.run(argv, cwd=executable.parent, env=environment, timeout=120, capture_output=True, check=False)
+            (run / 'execution.log').write_bytes(process.stdout + b'\n' + process.stderr)
+            require(process.returncode == 0, f'The shader launch failed ({process.returncode}); inspect {run / "execution.log"}.')
+            result['inputs'], result['outputs'] = [3, 5], read_execution(run)
             qualify_listing(args.target, artifact, run, result, args.dxc_dump, args.spirv_dis)
             (run / 'result.json').write_bytes(capture.encode(result))
             if args.metal_capture or args.renderdoc_capture:
