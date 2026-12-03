@@ -26,7 +26,13 @@ enum class MutationAdmission : foundation::uint8
 class ControlReplies final
 {
 public:
-    ControlReplies(foundation::int32 descriptor, foundation::uint64 projectEpoch) noexcept;
+    struct Endpoint
+    {
+        foundation::int32 Descriptor = -1;
+        foundation::uint64 ProjectEpoch = 1;
+    };
+
+    explicit ControlReplies(const Endpoint& endpoint) noexcept;
 
     [[nodiscard]] LUDUS_INLINE foundation::int32 GetDescriptor() const noexcept
     {

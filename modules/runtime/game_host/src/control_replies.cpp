@@ -32,8 +32,8 @@ constexpr int32 MAX_TERMINAL_FLUSH_ATTEMPTS = 100;
 constexpr int32 TERMINAL_FLUSH_WAIT_MILLISECONDS = 2;
 } // namespace
 
-ControlReplies::ControlReplies(int32 descriptor, uint64 projectEpoch) noexcept
-    : mDescriptor(descriptor), mProjectEpoch(projectEpoch)
+ControlReplies::ControlReplies(const Endpoint& endpoint) noexcept
+    : mDescriptor(endpoint.Descriptor), mProjectEpoch(endpoint.ProjectEpoch)
 {
     // Queue growth can retry a failed initial reservation.
     (void)mOutput.TryEnsureCapacity(protocol::kMaxPendingCommands + TERMINAL_EXTRA_FRAMES);

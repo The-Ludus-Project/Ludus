@@ -106,7 +106,8 @@ std::string_view PlayStateName(PlayState state) noexcept
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 HostSession::HostSession(uint64 projectId, uint64 gameId, int32 controlFd, uint64 projectEpoch) noexcept
-    : ProjectId_(projectId), GameId_(gameId), ProjectEpoch_(projectEpoch), mReplies(controlFd, projectEpoch)
+    : ProjectId_(projectId), GameId_(gameId), ProjectEpoch_(projectEpoch),
+      mReplies({ .Descriptor = controlFd, .ProjectEpoch = projectEpoch })
 {
     SessionId_ = static_cast<uint64>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
                  (control_channel::GetCurrentProcessIdentifier() << SESSION_PROCESS_SHIFT_BITS);
