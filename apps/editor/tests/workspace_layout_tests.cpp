@@ -11,6 +11,8 @@
 #include "internal/renderer_workspace.h"
 #include "internal/world_workspace.h"
 
+#include <ludus/foundation/base/types.h>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <QAction>
@@ -21,6 +23,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHeaderView>
+#include <QHelpEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -33,11 +36,13 @@
 #include <QSize>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolBar>
+#include <QToolTip>
 #include <QTreeWidget>
 
 using namespace ludus::editor;
@@ -958,4 +963,135 @@ TEST_CASE("The Project Explorer opens a little wider on a MacBook Air and keeps 
     CHECK(explorer->width() <= MAXIMUM_DEFAULT_EXPLORER_PIXELS);
     CHECK((window.width() - explorer->width() - properties->width()) * PERCENT >=
           window.width() * DOCUMENT_SHARE_PERCENT);
+}
+
+namespace
+{
+/// Widths of a document strip that holds three tabs: roomy, a little short, and far too short for their titles.
+constexpr ludus::foundation::int32 ROOMY_STRIP_WIDTH = 700;
+constexpr ludus::foundation::int32 SHORT_STRIP_WIDTH = 340;
+constexpr ludus::foundation::int32 CROWDED_STRIP_WIDTH = 260;
+constexpr ludus::foundation::int32 STRIP_HEIGHT = 160;
+/// Longest Qt takes to take a hidden tool tip off the screen.
+constexpr ludus::foundation::int32 TOOL_TIP_CLOSE_MILLISECONDS = 2000;
+/// Letters of a title a tab always keeps (document_well.cpp), and the room its ellipsis and close button need.
+constexpr ludus::foundation::int32 TAB_KEPT_CHARACTERS = 8;
+
+/// The tool tip window Qt shows, or nullptr when no tool tip is open.
+QWidget* FindToolTipWindowOrNull()
+{
+    for (QWidget* window : QApplication::topLevelWidgets())
+    {
+        if (window->isVisible() == true &&
+            QString::fromLatin1(window->metaObject()->className()) == QStringLiteral("QTipLabel"))
+        {
+            return window;
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+TEST_CASE("Crowded document tabs shorten their titles with an ellipsis and keep a readable minimum",
+          "[editor][layout][document-tabs]")
+{
+    DocumentWell well;
+    const QStringList titles{QStringLiteral("Project Settings"),
+                             QStringLiteral("opening.world.json"),
+                             QStringLiteral("Scripts")};
+    QList<QWidget*> documents;
+    for (const QString& title : titles)
+    {
+        auto* document = new QWidget;
+        document->setObjectName(QStringLiteral("document:") + title);
+        well.AddDocument(document, title, DocumentCloseMode::OwnerCloses);
+        documents.append(document);
+    }
+    well.setFixedHeight(STRIP_HEIGHT);
+    ludus::foundation::int32 roomyFirstWidth = 0;
+    for (const ludus::foundation::int32 width : {ROOMY_STRIP_WIDTH, SHORT_STRIP_WIDTH, CROWDED_STRIP_WIDTH})
+    {
+        INFO("Strip width " << width);
+        well.setFixedWidth(width);
+        well.show();
+        for (QWidget* document : documents)
+        {
+            REQUIRE(well.OpenDocument(document) == true);
+        }
+        QApplication::processEvents();
+        QTabWidget* groupOrNull = well.findChild<QTabWidget*>(QStringLiteral("documentGroup"));
+        REQUIRE(groupOrNull != nullptr);
+        QTabBar* barOrNull = groupOrNull->tabBar();
+        // Titles are shortened with an ellipsis, never cut off by the strip's edge.
+        CHECK(barOrNull->elideMode() == Qt::ElideRight);
+        const QFontMetrics metrics(barOrNull->font());
+        ludus::foundation::int32 totalWidth = 0;
+        for (ludus::foundation::int32 index = 0; index < groupOrNull->count(); ++index)
+        {
+            INFO(titles.at(index).toStdString());
+            const QRect rect = barOrNull->tabRect(index);
+            totalWidth += rect.width();
+            // Every tab stays wide enough for the start of its title and a close button.
+            const ludus::foundation::int32 minimum =
+                metrics.horizontalAdvance(titles.at(index).left(TAB_KEPT_CHARACTERS));
+            CHECK(rect.width() > minimum);
+            CHECK(barOrNull->tabText(index) == titles.at(index));
+            CHECK(barOrNull->tabToolTip(index) == titles.at(index));
+        }
+        if (width == ROOMY_STRIP_WIDTH)
+        {
+            // Room for everything: nothing is shortened and nothing scrolls.
+            CHECK(totalWidth <= barOrNull->width());
+            roomyFirstWidth = barOrNull->tabRect(0).width();
+            CHECK(roomyFirstWidth > metrics.horizontalAdvance(titles.at(0)));
+        }
+        if (width == SHORT_STRIP_WIDTH)
+        {
+            // The tabs shrink together to fit before the strip would scroll.
+            CHECK(totalWidth <= barOrNull->width());
+            CHECK(barOrNull->tabRect(0).width() < roomyFirstWidth);
+        }
+    }
+}
+
+TEST_CASE("A document tab's tool tip opens below the strip and covers no tab", "[editor][layout][document-tabs]")
+{
+    DocumentWell well;
+    const QStringList titles{QStringLiteral("Project Settings"),
+                             QStringLiteral("opening.world.json"),
+                             QStringLiteral("Scripts")};
+    QList<QWidget*> documents;
+    for (const QString& title : titles)
+    {
+        auto* document = new QWidget;
+        document->setObjectName(QStringLiteral("document:") + title);
+        well.AddDocument(document, title, DocumentCloseMode::OwnerCloses);
+        documents.append(document);
+    }
+    well.setFixedSize(SHORT_STRIP_WIDTH, STRIP_HEIGHT);
+    well.show();
+    for (QWidget* document : documents)
+    {
+        REQUIRE(well.OpenDocument(document) == true);
+    }
+    QApplication::processEvents();
+    QTabWidget* groupOrNull = well.findChild<QTabWidget*>(QStringLiteral("documentGroup"));
+    REQUIRE(groupOrNull != nullptr);
+    QTabBar* barOrNull = groupOrNull->tabBar();
+    const QRect tab = barOrNull->tabRect(1);
+    const QPoint inside = tab.center();
+    QHelpEvent help(QEvent::ToolTip, inside, barOrNull->mapToGlobal(inside));
+    QApplication::sendEvent(barOrNull, &help);
+    QWidget* tipOrNull = FindToolTipWindowOrNull();
+    REQUIRE(tipOrNull != nullptr);
+    // The tip starts at the tab's left edge and below the strip, so neighbouring tabs stay readable.
+    CHECK(tipOrNull->geometry().top() >= barOrNull->mapToGlobal(QPoint(0, barOrNull->height())).y());
+    CHECK(tipOrNull->geometry().left() >= barOrNull->mapToGlobal(QPoint(tab.left(), 0)).x() - 1);
+    // A pointer over no tab shows no tip.
+    QToolTip::hideText();
+    QHelpEvent none(QEvent::ToolTip, QPoint(inside.x(), barOrNull->height() + 1), QPoint());
+    REQUIRE(barOrNull->tabAt(none.pos()) < 0);
+    QApplication::sendEvent(barOrNull, &none);
+    // Qt fades a hidden tip out, so it closes shortly after, not at once.
+    CHECK(QTest::qWaitFor([]() { return FindToolTipWindowOrNull() == nullptr; }, TOOL_TIP_CLOSE_MILLISECONDS) == true);
 }

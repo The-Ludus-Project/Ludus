@@ -3,9 +3,13 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <algorithm>
+
 #include <QAction>
 #include <QApplication>
 #include <QEvent>
+#include <QFontMetrics>
+#include <QHelpEvent>
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QLatin1StringView>
@@ -15,6 +19,7 @@
 #include <QSplitter>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QToolTip>
 #include <QVBoxLayout>
 
 // Thanks to Microsoft, "Customize window layouts and personalize document tabs in
@@ -43,6 +48,47 @@ constexpr QLatin1StringView VERTICAL{"vertical"};
 // arrays read from a local preference file independently of the registry size.
 constexpr qsizetype MAX_SAVED_DOCUMENTS = 64;
 constexpr foundation::int32 MAX_GROUP_PIXELS = 1 << 16;
+/// Letters of its title a tab keeps before it stops shrinking: "opening.w…" stays readable and the close button
+/// stays reachable. Tabs that would need to shrink below this scroll instead.
+constexpr foundation::int32 TAB_MINIMUM_VISIBLE_CHARACTERS = 8;
+/// Gap between a tab's bottom edge and the tool tip below it, so the tip never touches the strip.
+constexpr foundation::int32 TAB_TOOL_TIP_GAP = 2;
+
+/// The tab strip of a document group. Tabs shorten their titles with an ellipsis when the strip is crowded, each down
+/// to a readable minimum, and only then does the strip scroll.
+class DocumentTabBar final : public QTabBar
+{
+public:
+    using QTabBar::QTabBar;
+
+protected:
+    QSize minimumTabSizeHint(int index) const override
+    {
+        const QSize minimum = QTabBar::minimumTabSizeHint(index);
+        const QSize natural = tabSizeHint(index);
+        const QFontMetrics metrics(font());
+        const QString title = tabText(index);
+        if (title.size() <= TAB_MINIMUM_VISIBLE_CHARACTERS)
+        {
+            return natural;
+        }
+        // Everything in the tab but its title (padding, icon, close button) stays; the title keeps its first letters.
+        const foundation::int32 chrome = natural.width() - metrics.horizontalAdvance(title);
+        const foundation::int32 floorWidth =
+            chrome + metrics.horizontalAdvance(title.left(TAB_MINIMUM_VISIBLE_CHARACTERS) + QStringLiteral("…"));
+        return {std::min(natural.width(), std::max(minimum.width(), floorWidth)), minimum.height()};
+    }
+};
+
+/// A document group whose tab strip is a DocumentTabBar.
+class DocumentTabWidget final : public QTabWidget
+{
+public:
+    explicit DocumentTabWidget(QWidget* parentOrNull) : QTabWidget(parentOrNull)
+    {
+        setTabBar(new DocumentTabBar(this));
+    }
+};
 } // namespace
 
 DocumentWell::DocumentWell(QWidget* parentOrNull)
@@ -100,14 +146,15 @@ DocumentWell::~DocumentWell()
 
 QTabWidget* DocumentWell::createGroup(foundation::int32 index)
 {
-    QTabWidget* group = new QTabWidget(mSplitter);
+    QTabWidget* group = new DocumentTabWidget(mSplitter);
     group->setObjectName(QStringLiteral("documentGroup"));
     group->setAccessibleName(QStringLiteral("Document tab group"));
     group->setDocumentMode(true);
     group->setTabsClosable(true);
     group->setMovable(true);
     group->setUsesScrollButtons(true);
-    group->setElideMode(Qt::ElideNone);
+    // A crowded strip shortens titles with an ellipsis (the full title is in the tool tip) instead of cutting them.
+    group->setElideMode(Qt::ElideRight);
     // Documents own their overflow; a long tab strip must not widen the window.
     group->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     group->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -133,6 +180,30 @@ QTabWidget* DocumentWell::createGroup(foundation::int32 index)
 
 bool DocumentWell::eventFilter(QObject* watched, QEvent* event)
 {
+    if (event->type() == QEvent::ToolTip)
+    {
+        for (QTabWidget* group : mGroups)
+        {
+            if (watched != group->tabBar())
+            {
+                continue;
+            }
+            // The tip opens under the strip, where it covers the document and no neighbouring tab.
+            QTabBar* tabBar = group->tabBar();
+            const foundation::int32 tab = tabBar->tabAt(static_cast<QHelpEvent*>(event)->pos());
+            if (tab < 0 || tabBar->tabToolTip(tab).isEmpty() == true)
+            {
+                QToolTip::hideText();
+                return true;
+            }
+            const QRect tabRect = tabBar->tabRect(tab);
+            QToolTip::showText(tabBar->mapToGlobal(tabRect.bottomLeft() + QPoint(0, TAB_TOOL_TIP_GAP)),
+                               tabBar->tabToolTip(tab),
+                               tabBar,
+                               tabRect);
+            return true;
+        }
+    }
     if (event->type() == QEvent::MouseButtonPress)
     {
         for (QTabWidget* group : mGroups)

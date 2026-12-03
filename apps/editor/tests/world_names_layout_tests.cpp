@@ -35,6 +35,11 @@ constexpr int32 NARROW_SIDEBAR_WIDTH = 220;
 constexpr int32 USUAL_SIDEBAR_WIDTH = 300;
 constexpr int32 WIDE_SIDEBAR_WIDTH = 460;
 constexpr int32 SIDEBAR_HEIGHT = 520;
+/// World widths for the header row: narrow enough that the breadcrumb must give way, a middling one, and a roomy one.
+constexpr int32 NARROW_HEADER_WIDTH = 470;
+constexpr int32 MEDIUM_HEADER_WIDTH = 540;
+constexpr int32 WIDE_HEADER_WIDTH = 900;
+constexpr int32 HEADER_HOST_HEIGHT = 640;
 /// Properties dock widths: the narrowest the editor allows and a roomy one.
 constexpr int32 NARROW_DOCK_WIDTH = 260;
 constexpr int32 WIDE_DOCK_WIDTH = 480;
@@ -305,4 +310,64 @@ TEST_CASE("Properties shows as much of an identifier as fits", "[editor][world][
         Capture(captures, QStringLiteral("-properties-%1").arg(width), dock);
     }
     workspace.StopPreview();
+}
+
+TEST_CASE("The World breadcrumb keeps its name and a readable minimum when the header row is narrow",
+          "[editor][world][layout][breadcrumb]")
+{
+    ImportedFixture fixture;
+    MakeFixture(fixture, true);
+    REQUIRE(QDir().mkpath(QDir(fixture.Root).filePath(QStringLiteral("authoring"))) == true);
+    const QString path = QDir(fixture.Root).filePath(QStringLiteral("authoring/opening.world.json"));
+    QWidget host;
+    QVBoxLayout* hostLayout = new QVBoxLayout(&host);
+    hostLayout->setContentsMargins(0, 0, 0, 0);
+    WorldWorkspace* workspaceOrNull = new WorldWorkspace(MakeSceneTools(), &host);
+    hostLayout->addWidget(workspaceOrNull);
+    workspaceOrNull->SetProject(fixture.Root, 1);
+    REQUIRE(workspaceOrNull->Create(path) == true);
+    WaitForWorld(*workspaceOrNull);
+    const ElidedLabel* labelOrNull = workspaceOrNull->findChild<ElidedLabel*>(QStringLiteral("worldPath"));
+    REQUIRE(labelOrNull != nullptr);
+    const QWidget* newOrNull = workspaceOrNull->findChild<QWidget*>(QStringLiteral("worldNew"));
+    REQUIRE(newOrNull != nullptr);
+    const QString whole = labelOrNull->text();
+    CHECK(whole.endsWith(QStringLiteral("authoring › opening")) == true);
+    const QString full = QStringLiteral("authoring/opening.world.json");
+    for (const int32 width : {NARROW_HEADER_WIDTH, MEDIUM_HEADER_WIDTH, WIDE_HEADER_WIDTH})
+    {
+        INFO("Header width " << width);
+        host.setFixedSize(width, HEADER_HOST_HEIGHT);
+        host.show();
+        REQUIRE(QTest::qWaitForWindowExposed(&host) == true);
+        QApplication::processEvents();
+        // The label keeps its readable minimum, and the commands beside it keep theirs.
+        CHECK(labelOrNull->width() >= labelOrNull->minimumSizeHint().width());
+        CHECK(newOrNull->width() >= newOrNull->minimumSizeHint().width());
+        const QString shown = labelOrNull->GetShownText();
+        // Whatever is cut, the name at the end and the unsaved mark stay, and a cut ends at "…" or a whole segment,
+        // not at half a word.
+        CHECK(shown.startsWith(QStringLiteral("● ")) == true);
+        CHECK(shown.endsWith(QStringLiteral("opening")) == true);
+        if (labelOrNull->IsElided() == true)
+        {
+            CHECK(shown.contains(QStringLiteral("…")) == true);
+            CHECK(shown.contains(QStringLiteral("authoring")) == false);
+        }
+        else
+        {
+            CHECK(shown == whole);
+        }
+        // The full path is a hover away and in the accessible name, however much is shown.
+        CHECK(labelOrNull->toolTip().contains(QDir::toNativeSeparators(path)) == true);
+        CHECK(labelOrNull->accessibleName().contains(full) == true);
+    }
+    // Roomy: the whole breadcrumb shows. Narrow: it is shortened.
+    host.setFixedSize(WIDE_HEADER_WIDTH, HEADER_HOST_HEIGHT);
+    QApplication::processEvents();
+    CHECK(labelOrNull->IsElided() == false);
+    host.setFixedSize(NARROW_HEADER_WIDTH, HEADER_HOST_HEIGHT);
+    QApplication::processEvents();
+    CHECK(labelOrNull->IsElided() == true);
+    workspaceOrNull->StopPreview();
 }
