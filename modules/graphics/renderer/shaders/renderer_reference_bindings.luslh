@@ -102,6 +102,7 @@ extern slang "renderer_reference_bindings.slang"
         Skin = 12,
         CoatedConductor = 13,
         Eye = 14,
+        AnisotropicMetal = 15,
     };
     struct MaterialProgramInputs
     {
@@ -163,8 +164,21 @@ extern slang "renderer_reference_bindings.slang"
                                 out float32x3 outTransmittance);
     float32x3 ComputeConductorFresnelRgb(in float32 cosine, in float32x3 eta, in float32x3 extinction);
     float32 ComputeDielectricIndex(in float32 indexD, in float32 abbeNumber, in float32 wavelengthNanometers);
+    float32x3 ComputeDirectionalGgxWorld(in float32x2 widths,
+                                         in float32x3 normalWorld,
+                                         in float32x4 tangentWorld,
+                                         in float32 rotation,
+                                         in float32x3 viewWorld,
+                                         in float32x3 lightWorld,
+                                         in float32x3 halfWorld);
     float32 ComputeGgxNormalDistribution(in float32x3 normalWorld, in float32x3 halfWorld, in float32 alphaSquared);
     float32 ComputeMaterialAlpha(in MaterialModel model, in float32 roughness, in float32 conductorAlpha);
+    float32x3 SampleDirectionalGgxReflection(in float32x2 widths,
+                                             in float32x3 normalWorld,
+                                             in float32x4 tangentWorld,
+                                             in float32 rotation,
+                                             in float32x3 viewWorld,
+                                             in float32x2 disk);
     float32 ComputeMaterialSpecularProbability(in MaterialModel model, in float32 metallic);
     float32 ComputePlanetPointWeight(in float32x3 directionWorld,
                                      in float32x3 planetWorld,

@@ -5895,8 +5895,12 @@ samples the cosine hemisphere. `Conductor` uses retained RGB complex-IOR Fresnel
 GGX with directly supplied alpha, correlated Smith masking and visible-normal
 sampling with its matching PDF. Below-surface proposals remain null events;
 there is no retry, energy clamp or hidden change to conductor alpha. Storage
-preserves `AlphaU` and `AlphaV`; reference admission currently requires them to
-match, and requires positive alpha rather than implementing delta transport.
+preserves `AlphaU` and `AlphaV` as positive widths in the tangent and bitangent
+directions. The two directions lie in the final shading plane. The renderer
+projects the interpolated mesh tangent into that plane, normalizes it and
+constructs the bitangent from the signed cross product. Degenerate tangents
+use the normal-derived basis. Equal widths use the existing isotropic conductor
+evaluation and sampling.
 
 The conductor PDF is per unit solid angle about the reflected direction. For a
 fixed unit view direction `v` and a valid unit light direction `l`, the half
@@ -5909,6 +5913,44 @@ and `lambdaView = sqrt(viewCosine² * (1 - alpha²) + alpha²)`. The factor
 `dot(v, h)` cancels against the same factor in the visible-normal density.
 Use the returned directional PDF directly for MIS with another solid-angle
 proposal.
+
+For unequal widths, evaluate `D(h) = 1 / (pi alphaU alphaV q²)` where
+`q = (h.x / alphaU)² + (h.y / alphaV)² + h.z²` in the tangent frame. The
+projected Smith length of any direction `w` is
+`length(alphaU * w.x, alphaV * w.y, w.z)`. Use this length in the
+height-correlated visibility denominator and in place of `lambdaView` in
+the reflected-direction density above. Stretch and unstretch each axis
+separately in the visible-normal disk sampler. Proposals outside the surface
+hemisphere contribute zero and retain their probability. The isotropic
+multiple-scattering compensation table applies only to equal-width GGX.
+Unequal-width materials use single scattering in either reference profile.
+
+The imported `AnisotropicMetal` model keeps the base-color Schlick Fresnel
+of a pure metallic-roughness material. LUSCN v17 stores the resolved GGX
+widths and signed rotation in the existing typed material record. The angle
+in turns rotates from the tangent toward the signed bitangent, so mirrored
+tangents reverse the rotation in world space. See the
+[glTF profile](../development/best-effort-scene-import.md#gltf-anisotropy)
+for admission and fallback behavior.
+
+The directional regression uses widths 0.25 and 0.7 and an equal-width
+control. It checks brush rotation, mirrored tangents, and invariance when
+swapping the widths and turning the tangent frame by 90°. For the PDF probes,
+binary64 central differences with a step of `1e-5` radians recover the
+solid-angle Jacobian along two orthogonal tangents to the light direction.
+CPU and GPU PDF values must agree with the Jacobian-converted visible-normal
+density within a relative tolerance of `2e-5`.
+
+The weak white furnace integrates both hemispheres on a 384 × 512
+cosine-azimuth midpoint grid, with a total-mass tolerance of 0.002. It compares
+the upper-hemisphere mass with accepted proposals from the CPU sampler and
+from paired RT1 captures. The paired environment captures use 16 × 16 pixels,
+64 samples per pixel, two seeds, and a tolerance of 0.018 for acceptance rate
+and 0.001 for raw pixel radiance.
+
+Thanks to Eric Heitz, [*Understanding the Masking-Shadowing Function in
+Microfacet-Based BRDFs*, §§3.4 and 5.4](https://jcgt.org/published/0003/02/03/paper.pdf),
+for tangent-frame Smith masking and the weak white furnace.
 See [Mehdi NS, *Introduction to the Jacobian and its use in graphics*, example 2](https://web.archive.org/web/20170911052112/https://mehdins.wordpress.com/2017/09/04/introduction-to-the-jacobian-and-its-use-in-graphics/)
 and [Walter et al., *Microfacet Models for Refraction through Rough Surfaces*, Eq. 14](https://www.graphics.cornell.edu/~bjw/microfacetbsdf.pdf).
 

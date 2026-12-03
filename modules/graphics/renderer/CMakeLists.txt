@@ -506,7 +506,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         set(renderer_test_raster_timeout_seconds 180)
     endif()
     set_source_files_properties(tests/reference_compute_tests.cpp tests/render_graph_clear_glass_tests.cpp
-        tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp
+        tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp tests/anisotropic_ggx_gpu_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp
         PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
@@ -663,6 +663,14 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                  "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/graphics/renderer"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/restir_di/main_shaders/initial_emitter_sampling.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/graphics/renderer/scene_shader_layout.h")
+    target_sources(ludus_renderer_render_tests PRIVATE tests/anisotropic_ggx_gpu_tests.cpp)
+    ludus_compile_shader(TARGET ludus_renderer_render_tests NAME anisotropic_ggx_probe
+        SOURCE tests/anisotropic_ggx_probe.slang COMPUTE ComputeMain
+        INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                 "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format"
+                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+                 "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
+        DEPENDS shaders/material_scattering.slang)
     target_sources(ludus_renderer_render_tests PRIVATE tests/orthonormal_basis_gpu_tests.cpp)
     # FoundationMath's shader orthonormal basis, which the ReSTIR GI template samples hemispheres with.
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME orthonormal_basis_gpu

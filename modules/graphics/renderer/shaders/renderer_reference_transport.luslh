@@ -812,7 +812,8 @@ struct Bsdf
     float32x3 Eta;
     float32x3 K;
     float32 Alpha;
-    float32 ConductorAlpha; // A CoatedConductor's substrate alpha (MaterialScattering.AlphaV).
+    float32 AlphaV; // GGX bitangent width, or a CoatedConductor's substrate alpha.
+    float32x4 TangentWorld;
     float32 CoatingEta;
     float32 CoatingThickness;
     bool IsViewerInside;
@@ -837,7 +838,7 @@ CoatingMaterial MakeCoatingMaterial(Bsdf bsdf)
     material.Eta = bsdf.CoatingEta;
     material.Thickness = bsdf.CoatingThickness;
     material.IsConductor = bsdf.Model == MaterialModel::CoatedConductor;
-    material.ConductorAlpha = bsdf.ConductorAlpha;
+    material.ConductorAlpha = bsdf.AlphaV;
     material.ConductorEta = bsdf.Eta;
     material.ConductorK = bsdf.K;
     return material;
@@ -854,6 +855,21 @@ bool IsValidBsdf(Bsdf bsdf)
     return IsFiniteVector(bsdf.BaseColor) == true && all(bsdf.BaseColor >= float32x3(0.0)) == true && all(bsdf.BaseColor <= float32x3(1.0)) == true &&
         IsFiniteBits(bsdf.Metallic) == true && bsdf.Metallic >= 0 && bsdf.Metallic <= 1 && IsFiniteBits(bsdf.Roughness) == true &&
         bsdf.Roughness >= MINIMUM_ROUGHNESS && bsdf.Roughness <= 1;
+}
+
+bool HasDirectionalGgx(Bsdf bsdf)
+{
+    return (bsdf.Model == MaterialModel::Conductor || bsdf.Model == MaterialModel::AnisotropicMetal) &&
+        bsdf.Alpha != bsdf.AlphaV;
+}
+float32 GetReferenceGgxAlpha(Bsdf bsdf)
+{
+    return bsdf.Model == MaterialModel::AnisotropicMetal
+        ? bsdf.Alpha : ComputeMaterialAlpha(bsdf.Model, bsdf.Roughness, bsdf.Alpha);
+}
+float32 GetReferenceGgxRotation(Bsdf bsdf)
+{
+    return bsdf.Model == MaterialModel::AnisotropicMetal ? bsdf.CoatingThickness * (2 * PI) : 0;
 }
 float32 GetSpecularProbability(Bsdf bsdf)
 {
@@ -889,10 +905,10 @@ float32x3 EvaluateGgxCompensation(float32 alpha, float32 viewCosine, float32 lig
 float32 GetVisibleNormalProbability(Bsdf bsdf, float32 viewCosine)
 {
     float32 specular = GetSpecularProbability(bsdf);
-    if (IsMultipleScatteringProfile() == false)
+    if (IsMultipleScatteringProfile() == false || HasDirectionalGgx(bsdf) == true)
         return specular;
     return specular *
-        LookupGgxDirectionalAlbedo(ComputeMaterialAlpha(bsdf.Model, bsdf.Roughness, bsdf.Alpha), viewCosine);
+        LookupGgxDirectionalAlbedo(GetReferenceGgxAlpha(bsdf), viewCosine);
 }
 // Value and full mixture density, without the cosine.
 float32x4 EvaluateBsdf(Bsdf bsdf, float32x3 normalWorld, float32x3 viewWorld, float32x3 lightWorld, CoatingRandomContext random)
@@ -926,27 +942,41 @@ float32x4 EvaluateBsdf(Bsdf bsdf, float32x3 normalWorld, float32x3 viewWorld, fl
     }
     float32x3 halfWorld = NormalizeOrZero(viewWorld + lightWorld);
     float32 vh = clamp(dot(viewWorld, halfWorld), 0, 1);
-    float32 alpha = ComputeMaterialAlpha(bsdf.Model, bsdf.Roughness, bsdf.Alpha);
+    float32 alpha = GetReferenceGgxAlpha(bsdf);
     float32 alphaSquared = alpha * alpha;
     float32 distribution = ComputeGgxNormalDistribution(normalWorld, halfWorld, alphaSquared);
     float32 lambdaView = sqrt(nv * nv * (1 - alphaSquared) + alphaSquared);
     float32 lambdaLight = sqrt(nl * nl * (1 - alphaSquared) + alphaSquared);
     float32 visibility = .5 / max(nl * lambdaView + nv * lambdaLight, SMITH_DENOMINATOR_FLOOR);
-    float32x3 reflectance = float32x3(DIELECTRIC_REFLECTANCE) * (1 - bsdf.Metallic) + bsdf.BaseColor * bsdf.Metallic;
+    float32 specularPdf = distribution / (2 * (nv + lambdaView));
+    if (HasDirectionalGgx(bsdf) == true)
+    {
+        float32x3 terms = ComputeDirectionalGgxWorld(float32x2(alpha, bsdf.AlphaV),
+                                                     normalWorld,
+                                                     bsdf.TangentWorld,
+                                                     GetReferenceGgxRotation(bsdf),
+                                                     viewWorld,
+                                                     lightWorld,
+                                                     halfWorld);
+        distribution = terms.x;
+        visibility = terms.y;
+        specularPdf = terms.z;
+    }
+    float32x3 reflectance = bsdf.Model == MaterialModel::AnisotropicMetal
+        ? bsdf.BaseColor : float32x3(DIELECTRIC_REFLECTANCE) * (1 - bsdf.Metallic) + bsdf.BaseColor * bsdf.Metallic;
     float32 oneMinus = 1 - vh;
     float32 square = oneMinus * oneMinus;
     float32x3 fresnel = reflectance + (float32x3(1) - reflectance) * (square * square * oneMinus);
     bool isConductor = bsdf.Model == MaterialModel::Conductor;
     if (HasRoughConductorLobe(bsdf.Model) == true)
         fresnel = ComputeConductorFresnelRgb(vh, bsdf.Eta, bsdf.K);
-    float32 diffuseFraction = isConductor == true ? 0 : 1 - bsdf.Metallic;
+    float32 diffuseFraction = isConductor == true || bsdf.Model == MaterialModel::AnisotropicMetal ? 0 : 1 - bsdf.Metallic;
     // Adding the zero compensation of SingleScattering keeps that profile's values unchanged.
     float32x3 compensation = 0;
-    if (IsMultipleScatteringProfile() == true)
+    if (IsMultipleScatteringProfile() == true && HasDirectionalGgx(bsdf) == false)
         compensation = EvaluateGgxCompensation(alpha, nv, nl, ComputeFresnelAverage(bsdf, reflectance));
     float32x3 value = fresnel * (distribution * visibility) + compensation +
         bsdf.BaseColor * (float32x3(1) - fresnel) * (diffuseFraction / PI);
-    float32 specularPdf = distribution / (2 * (nv + lambdaView));
     float32 probability = GetSpecularProbability(bsdf);
     float32 visibleNormalProbability = GetVisibleNormalProbability(bsdf, nv);
     if (isMix == true)
@@ -974,6 +1004,13 @@ float32x3 SampleBsdfDirection(Bsdf bsdf, float32x3 normalWorld, float32x3 viewWo
     float32 angle = 2 * PI * samples.z;
     float32 diskX = radius * cos(angle);
     float32 diskY = radius * sin(angle);
+    if (HasDirectionalGgx(bsdf) == true)
+        return SampleDirectionalGgxReflection(float32x2(bsdf.Alpha, bsdf.AlphaV),
+                                              normalWorld,
+                                              bsdf.TangentWorld,
+                                              GetReferenceGgxRotation(bsdf),
+                                              viewWorld,
+                                              float32x2(diskX, diskY));
     float32x3 directionWorld;
     if (samples.x >= GetVisibleNormalProbability(bsdf, dot(normalWorld, viewWorld)))
         directionWorld = axisXWorld * diskX + axisYWorld * diskY + normalWorld * sqrt(max(0, 1 - samples.y));
@@ -981,7 +1018,7 @@ float32x3 SampleBsdfDirection(Bsdf bsdf, float32x3 normalWorld, float32x3 viewWo
     {
         float32x3 viewTangent =
             float32x3(dot(viewWorld, axisXWorld), dot(viewWorld, axisYWorld), dot(viewWorld, normalWorld));
-        float32 alpha = ComputeMaterialAlpha(bsdf.Model, bsdf.Roughness, bsdf.Alpha);
+        float32 alpha = GetReferenceGgxAlpha(bsdf);
         float32x3 stretchedTangent = NormalizeOrZero(float32x3(alpha * viewTangent.x, alpha * viewTangent.y, viewTangent.z));
         float32 tangentLength = stretchedTangent.x * stretchedTangent.x + stretchedTangent.y * stretchedTangent.y;
         float32x3 firstTangent = tangentLength > 0
@@ -2262,7 +2299,7 @@ bool TryPrepareSurface(inout PathSample inoutPath,
     bsdf.K = extinctionAndAlpha.xyz;
     bsdf.Alpha = extinctionAndAlpha.w;
     float32x4 coatingParameters = SurfaceValue(instance, LUDUS_GPU_PREVIEW_SCATTERING_ALPHA_WORD);
-    bsdf.ConductorAlpha = coatingParameters.x;
+    bsdf.AlphaV = coatingParameters.x;
     bsdf.CoatingEta = coatingParameters.y;
     bsdf.CoatingThickness = coatingParameters.z;
     bsdf.ProgramOffset = asuint(coatingParameters.w);
@@ -2285,6 +2322,7 @@ bool TryPrepareSurface(inout PathSample inoutPath,
         normalWorld = -normalWorld;
     // A dielectric's medium lies behind its oriented front side; viewed from the back, the ray is inside.
     bsdf.IsViewerInside = isBackFace;
+    bsdf.TangentWorld = HasDirectionalGgx(bsdf) == true ? InterpolateTriangle(triangle, 10, u, v) : float32x4(0);
     bsdf.SubsurfaceViewWorld = 0;
     outNormalWorld = normalWorld;
     outBsdf = bsdf;
