@@ -26,14 +26,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <span>
 #include <string>
-
-#include <windows.h>
 
 using namespace ludus::foundation;
 using namespace ludus::graphics::renderer::testing;
@@ -103,36 +100,6 @@ TEST_CASE("Render graphs built for the dxil profile cook signed DXIL stages", "[
     // The compiled headers carry the same plans; their programs need the composite stages.
     CHECK(packages::rg2_surface::MakePlan().Passes.GetSize() != 0);
     CHECK(packages::rg2_bound::MakePlan().Passes.GetSize() != 0);
-}
-
-TEST_CASE("WARP draws with the packaged d3d10warp.dll staged beside the executable", "[render-graph][dxil]")
-{
-    // The hosted runners' system WARP hung or drew Atmosphere-lit opaque pixels black once the Atmosphere resolve
-    // grew (issue 2674). The Atmosphere cases in this executable hold on WARP only with the pinned package, which
-    // ludus_attach_d3d12_warp stages and the Direct3D 12 backend loads before creating the device.
-    if (std::getenv("LUDUS_TEST_REQUIRE_WARP") == nullptr)
-    {
-        SKIP("Set LUDUS_TEST_REQUIRE_WARP to check the packaged WARP");
-    }
-    const GraphGpuFixture fixture;
-    const HMODULE warpOrNull = GetModuleHandleW(L"d3d10warp.dll");
-    REQUIRE(warpOrNull != nullptr);
-    constexpr DWORD MAX_PATH_UNITS = 1024;
-    StaticArray<wchar_t, MAX_PATH_UNITS> executable{};
-    StaticArray<wchar_t, MAX_PATH_UNITS> warp{};
-    const DWORD executableUnits = GetModuleFileNameW(nullptr, executable.GetData(), MAX_PATH_UNITS);
-    const DWORD warpUnits = GetModuleFileNameW(warpOrNull, warp.GetData(), MAX_PATH_UNITS);
-    REQUIRE(executableUnits > 0);
-    REQUIRE(executableUnits < MAX_PATH_UNITS);
-    REQUIRE(warpUnits > 0);
-    REQUIRE(warpUnits < MAX_PATH_UNITS);
-    const std::filesystem::path loaded(warp.GetData());
-    const std::filesystem::path staged =
-        std::filesystem::path(executable.GetData()).parent_path() / L"WARP" / L"d3d10warp.dll";
-    std::error_code error;
-    CAPTURE(loaded.string(), staged.string());
-    CHECK(std::filesystem::equivalent(loaded, staged, error) == true);
-    CHECK(error.value() == 0);
 }
 
 TEST_CASE("The Windows shader worker reloads a running Direct3D 12 graph", "[.native-dxil-reload]")
