@@ -326,6 +326,8 @@ void CheckDebugViews(const RenderScene& scene, const QString& captureSuffix)
         REQUIRE(QDir().mkpath(shotDirectory) == true);
     }
     QSet<QByteArray> images;
+    QByteArray litBytes;
+    QByteArray clearCoatBytes;
     for (usize i = 0; i < PREVIEW_SHADING_COUNT; ++i)
     {
         const PreviewShading shading = static_cast<PreviewShading>(i);
@@ -363,19 +365,30 @@ void CheckDebugViews(const RenderScene& scene, const QString& captureSuffix)
             }
             CHECK(CountPixelsOnRamp(image, PreviewLegendRamp::Viridis, positions) >= MINIMUM_RAMP_PIXELS);
         }
-        if (IsPreviewDebugShading(shading) == true)
+        if (IsPreviewDebugShading(shading) == true || shading == PreviewShading::ClearCoatTrial)
         {
             CHECK(preview.Status().contains(GetPreviewShadingStatus(shading)) == true);
         }
-        // An unlit World has no lights: Lit falls back to Albedo, and Light count is honestly black
-        // and may match Metallic 0, so only the remaining views must be unique there.
+        const QByteArray bytes(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes());
+        if (shading == PreviewShading::Lit)
+        {
+            litBytes = bytes;
+        }
+        if (shading == PreviewShading::ClearCoatTrial)
+        {
+            clearCoatBytes = bytes;
+            continue;
+        }
+        // Lit falls back to Albedo in an unlit World. Light count can also match Metallic 0.
         if (scene.Lit == true || (shading != PreviewShading::LightCount && shading != PreviewShading::Lit))
         {
-            const QByteArray bytes(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes());
             CHECK(images.contains(bytes) == false);
             images.insert(bytes);
         }
     }
+    // The fixture has no coated materials, so the clear-coat trial must render the same pixels as Lit.
+    REQUIRE(litBytes.isEmpty() == false);
+    CHECK(clearCoatBytes == litBytes);
     // Statistics were gathered while the views rendered; the GPU sample is read back with latency.
     const ViewportStatistics& statistics = preview.GetStatistics();
     CHECK(statistics.CpuMilliseconds.GetCount() > 0);
