@@ -503,23 +503,21 @@ use the packaged build instead of the copy that ships with Windows. Executables
 without the directory, including every shipped application, keep the system
 WARP.
 
-The Atmosphere and cloud DXIL suites use the packaged DLL in their own
-executable, `ludus_render_graph_dxil_atmosphere_tests`, as CTest shards
-`ludus_render_graph_dxil_atmosphere_tests_0` and `_1`. The WARP in the hosted
-Windows Server 2022 image hung or drew Atmosphere-lit opaque pixels black once
-the Atmosphere resolve shader grew to about 140 KB of DXIL. 1.0.23 removed that
-WARP's control flow nesting limit of 64 and draws them. With
-`LUDUS_TEST_REQUIRE_WARP` set, the executable checks that the process loaded the
-staged DLL. If it reports the system copy, rebuild the test target to restore
-its `WARP` folder.
+The render-graph DXIL suites (`ludus_render_graph_dxil_tests`) use it. The WARP
+in the hosted Windows Server 2022 image hung or drew Atmosphere-lit opaque
+pixels black once the Atmosphere resolve shader grew to about 140 KB of DXIL.
+1.0.23 removed that WARP's control flow nesting limit of 64, draws them, and
+runs the deferred suites about eight times faster, which keeps the Windows
+Ninja job inside its hour. With `LUDUS_TEST_REQUIRE_WARP` set, the suite checks
+that the process loaded the staged DLL. If it reports the system copy, rebuild
+the test target to restore its `WARP` folder.
 
-The ordinary render-graph DXIL shards use the system WARP. CMake gives their
-executable its own output directory, which also isolates it from a DLL retained
-in the default directory by an earlier build. On 1.0.23, the near directional
-doorway and reverse-Z far-receiver cases land outside their depth tolerances.
-The skin and deferred-shadow parity tests run a copy of the DXIL executable
-beside the packaged DLL. They pass on both WARP versions and finish sooner on
-the packaged build. See
+Two depth-precision cases miss their tolerances on 1.0.23: the near
+directional doorway and the reverse-Z far-receiver rebuild. They run on the
+system WARP in `ludus_render_graph_dxil_system_warp_tests`, which loads the
+main suite's cooked default graph. CMake places the two executables in separate
+output directories, so only the packaged suite finds the staged DLL beside it,
+including when an incremental build retains the DLL from an earlier build. See
 [Microsoft's WARP package notes](https://aka.ms/direct3dwarp) for the loading
 rules.
 

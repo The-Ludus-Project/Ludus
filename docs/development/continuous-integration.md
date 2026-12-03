@@ -943,11 +943,11 @@ control requires both a clean startup and a specific fatal heap-buffer-overflow
 finding. The job archives the probe, control logs and exact CTest results.
 Sanitized WARP work is slow and varies with the hosted runner, so this job has
 a 90-minute limit instead of 60. CTest runs `ludus_render_graph_dxil_tests` as
-eight Catch2 shards, `ludus_render_graph_dxil_tests_0` to `_7`, and the
-Atmosphere and cloud suites' `ludus_render_graph_dxil_atmosphere_tests` as two,
-each with a 600-second deadline, or 1200 seconds under ASan/UBSan. The
-Atmosphere executable and the separate skin and deferred-shadow parity tests
-draw on the [packaged WARP](../architecture/windows-direct3d12.md#packaged-warp-for-tests). A failing shard prints
+eight Catch2 shards, `ludus_render_graph_dxil_tests_0` to `_7`, each with a
+600-second deadline, or 1200 seconds under ASan/UBSan. The suite draws on the
+[packaged WARP](../architecture/windows-direct3d12.md#packaged-warp-for-tests),
+except two depth-precision cases in `ludus_render_graph_dxil_system_warp_tests`,
+which use the system WARP. A failing shard prints
 the duration of each of its cases. The qualification inventory requires every
 shard index named by `--shard-count`. On a typical runner the job takes about
 41 minutes and the whole suite about 510 seconds; a slow runner needs about
