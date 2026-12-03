@@ -403,10 +403,9 @@ if(LUDUS_BUILD_TESTS)
     target_compile_options(ludus_renderer_tests PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
     ludus_apply_project_defaults(ludus_renderer_tests)
     ludus_enable_test_exceptions(ludus_renderer_tests)
-    # The reference backend reports WebGPU and draws WGSL. ludus_compile_shader emits WGSL for the library's SDR
-    # composite only on Linux hosts with the shader tools; macOS and Windows builds carry Metal or DXIL alone.
-    if(LUDUS_SLANG_COMPILER AND NOT CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Windows)$")
-        target_compile_definitions(ludus_renderer_tests PRIVATE LUDUS_RENDERER_TEST_SDR_COMPOSITE_WGSL=1)
+    # This case matches the reference backend's reported API to the SDR composite's native artifact.
+    if(LUDUS_SLANG_COMPILER AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+        target_compile_definitions(ludus_renderer_tests PRIVATE LUDUS_RENDERER_TEST_SDR_COMPOSITE_NATIVE=1)
     endif()
     add_executable(ludus_reference_material_tests tests/reference_material_tests.cpp
         tests/reference_multiple_scattering_tests.cpp tests/raster_ggx_trial_tests.cpp

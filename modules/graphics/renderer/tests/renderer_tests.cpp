@@ -1,5 +1,6 @@
 #include "../src/internal/reference_data.h"
 #include "internal/lifecycle.h"
+#include "internal/resources.h"
 #include "reference_raster.h"
 #include "resource_mesh.h"
 #include <catch2/catch_approx.hpp>
@@ -10,6 +11,7 @@
 #include <initializer_list>
 #include <limits>
 #include <ludus/foundation/base/byte_order.hpp>
+#include <ludus/foundation/base/config.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -23,6 +25,8 @@
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/raster.h>
+#include <ludus/graphics/rhi/render.h>
+#include <string_view>
 using namespace ludus::foundation;
 namespace rr = ludus::graphics::renderer;
 namespace rhi = ludus::graphics::rhi;
@@ -36,6 +40,26 @@ extern bool SelectionSupported;
 } // namespace ludus::graphics::rhi::backend
 namespace
 {
+// The reference backend records raster commands without executing shader code. Its RHI registry
+// still requires an artifact for the selected API, including a SPIR-V module header for Vulkan.
+rhi::ShaderDescription
+MakeFixtureShaderArtifact(rhi::ShaderStage stage, std::string_view source, std::string_view entry) noexcept
+{
+    constexpr uint32 SPIRV_VERSION_1_3 = 0x00010300U;
+    static constexpr StaticArray<uint32, rhi::internal::SPIRV_HEADER_WORDS>
+        SPIRV_MODULE_HEADER{rhi::internal::SPIRV_MAGIC, SPIRV_VERSION_1_3, 0, 1, 0};
+    return
+    {
+        .Stage = stage,
+        .Spirv = {SPIRV_MODULE_HEADER.GetData(), SPIRV_MODULE_HEADER.GetSize()},
+        .Wgsl = source,
+        .SpirvEntry = entry,
+        .WgslEntry = entry,
+        .Msl = source,
+        .MslEntry = entry,
+    };
+}
+
 struct Session
 {
     rhi::DeviceHandle Device;
@@ -46,7 +70,8 @@ struct Session
                      const rr::Limits& limits = {},
                      const rhi::StorageLimits& storage = {},
                      bool isComputeAvailable = true,
-                     bool hasLineFill = true)
+                     bool hasLineFill = true,
+                     rhi::Backend backend = rhi::Backend::WebGPU)
     {
         rhi::Shutdown();
         rhi::reference::Reset();
@@ -55,7 +80,7 @@ struct Session
         rhi::reference::HasLineFill = hasLineFill;
         rhi::backend::ImmediateError = rhi::StartupError::None;
         rhi::backend::NextFrame = rhi::FrameStatus::Ready;
-        rhi::backend::ActiveKind = rhi::Backend::WebGPU;
+        rhi::backend::ActiveKind = backend;
         rhi::backend::SelectionSupported = true;
         rhi::DeviceDescription deviceDescription;
         deviceDescription.Storage = storage;
@@ -78,13 +103,10 @@ struct Session
             inputs[i] = {i, i == 0 ? rhi::RasterVertexFormat::Float3 : rhi::RasterVertexFormat::Float4};
         }
         rhi::RasterShaderDescription vertex, fragment;
-        vertex.Artifact.Stage = rhi::ShaderStage::Vertex;
-        vertex.Artifact.Wgsl = "flat vertex fixture";
-        vertex.Artifact.WgslEntry = "vertexMain";
+        vertex.Artifact = MakeFixtureShaderArtifact(rhi::ShaderStage::Vertex, "flat vertex fixture", "vertexMain");
         vertex.Inputs = inputs;
-        fragment.Artifact.Stage = rhi::ShaderStage::Fragment;
-        fragment.Artifact.Wgsl = "flat fragment fixture";
-        fragment.Artifact.WgslEntry = "fragmentMain";
+        fragment.Artifact =
+            MakeFixtureShaderArtifact(rhi::ShaderStage::Fragment, "flat fragment fixture", "fragmentMain");
         return renderer.Initialize(Device, vertex, fragment, limits);
     }
     void EnableViews()
@@ -93,13 +115,10 @@ struct Session
         const rhi::RasterBinding bindings[]{{0, rhi::RasterBindingKind::Texture2D, rhi::RasterVisibility::Fragment, 0},
                                             {1, rhi::RasterBindingKind::Sampler, rhi::RasterVisibility::Fragment, 0}};
         rhi::RasterShaderDescription vertex, fragment;
-        vertex.Artifact.Stage = rhi::ShaderStage::Vertex;
-        vertex.Artifact.Wgsl = "composite vertex fixture";
-        vertex.Artifact.WgslEntry = "vertexMain";
+        vertex.Artifact = MakeFixtureShaderArtifact(rhi::ShaderStage::Vertex, "composite vertex fixture", "vertexMain");
         vertex.Inputs = inputs;
-        fragment.Artifact.Stage = rhi::ShaderStage::Fragment;
-        fragment.Artifact.Wgsl = "composite fragment fixture";
-        fragment.Artifact.WgslEntry = "fragmentMain";
+        fragment.Artifact =
+            MakeFixtureShaderArtifact(rhi::ShaderStage::Fragment, "composite fragment fixture", "fragmentMain");
         fragment.Bindings = bindings;
         REQUIRE(Renderer.InitializeViews(vertex, fragment) == rhi::RasterStatus::Ready);
     }
@@ -971,13 +990,9 @@ struct LitFixture final
                           i == 10 ? 656 : i * 16,
                           i >= 9 ? rhi::RasterUniformShape::Float4Array : rhi::RasterUniformShape::Float4};
         }
-        Vertex.Artifact.Stage = rhi::ShaderStage::Vertex;
-        Vertex.Artifact.Wgsl = "lit vertex";
-        Vertex.Artifact.WgslEntry = "vertexMain";
+        Vertex.Artifact = MakeFixtureShaderArtifact(rhi::ShaderStage::Vertex, "lit vertex", "vertexMain");
         Vertex.Inputs = Inputs;
-        Fragment.Artifact.Stage = rhi::ShaderStage::Fragment;
-        Fragment.Artifact.Wgsl = "lit fragment";
-        Fragment.Artifact.WgslEntry = "fragmentMain";
+        Fragment.Artifact = MakeFixtureShaderArtifact(rhi::ShaderStage::Fragment, "lit fragment", "fragmentMain");
         if (clustered)
         {
             Bindings[0].MinSize = 16096;
@@ -991,7 +1006,7 @@ struct LitFixture final
         Fragment.Bindings = {Bindings, clustered ? 8U : 6U};
         Fragment.UniformMembers = {Members, clustered ? 14U : 11U};
         Shadow = Fragment;
-        Shadow.Artifact.Wgsl = "masked shadow";
+        Shadow.Artifact = MakeFixtureShaderArtifact(rhi::ShaderStage::Fragment, "masked shadow", "fragmentMain");
         Shadow.Bindings = {Bindings, 3};
     }
     void Enable(Session& session)
@@ -2360,12 +2375,15 @@ TEST_CASE("Raster viewport works without compute and retries an exhausted frame 
 
 TEST_CASE("Raster viewport presents its encoded GPU image in the producer submission", "[renderer][viewport]")
 {
-#if !defined(LUDUS_RENDERER_TEST_SDR_COMPOSITE_WGSL)
-    // Surface presentation prepares the library's compiled SDR composite, which this host builds without WGSL.
-    // ludus_world_frame_renderer_pixels draws it on the native backend.
-    SKIP("The reference backend draws WGSL; this host compiles the SDR composite for its native backend only");
+#if !defined(LUDUS_RENDERER_TEST_SDR_COMPOSITE_NATIVE)
+    SKIP("This fixture requires the offline Vulkan or Metal SDR composite");
 #endif
-    Session session(false);
+#if defined(LUDUS_PLATFORM_MACOS)
+    constexpr rhi::Backend NATIVE_BACKEND = rhi::Backend::Metal;
+#else
+    constexpr rhi::Backend NATIVE_BACKEND = rhi::Backend::Vulkan;
+#endif
+    Session session(false, {}, {}, true, true, NATIVE_BACKEND);
     LitFixture lighting;
     lighting.Enable(session);
     REQUIRE(rhi::SetFrameTarget(session.Device, session.Surface, { .Width = 96, .Height = 64 }) ==
