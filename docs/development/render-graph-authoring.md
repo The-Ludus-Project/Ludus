@@ -2772,7 +2772,7 @@ The following limits are deliberate and visible:
   proposal density. This profile has no importance correction for tilted
   shading normals. See the [adjoint scattering conventions](../architecture/renderer-systems.md#adjoint-scattering-conventions)
   for the transport contract a future light-side implementation would need.
-  Low-roughness conductors use random replay; other surfaces reconnect.
+  Low-roughness conductors use random replay. Other surfaces reconnect.
 - Indirect photons originate from finite mesh, point and spot sources. Environment
   and directional sources contribute through direct lighting and terminal camera
   emission, not through indirect photon transport.

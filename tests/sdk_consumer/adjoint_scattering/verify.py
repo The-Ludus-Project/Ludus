@@ -107,13 +107,12 @@ def predict_edge(column, row, center, face_normals):
     return None
 
 
+@cache
 def interface_probes(center):
-    for row in range(EXTENT):
-        for column in range(EXTENT):
-            direction = camera_ray(column + 0.5, row + 0.5)
-            x, y = (direction[axis] * -EYE[2] / direction[2] for axis in (0, 1))
-            if abs(x) < 0.28 and abs(y - center) < 0.35:
-                yield row * EXTENT + column
+    half_span = HALF_VIEW * -EYE[2]
+    columns = [column for column in range(EXTENT) if abs((1 - (2 * column + 1) / EXTENT) * half_span) < 0.28]
+    rows = [row for row in range(EXTENT) if abs((1 - (2 * row + 1) / EXTENT) * half_span - center) < 0.35]
+    return tuple(row * EXTENT + column for row in rows for column in columns)
 
 
 INTERFACES = ((5, REFLECTANCE, 4 / 9), (2, REFLECTANCE, 9 / 4), (-1, 0, 1), (-4, 1, 0))
@@ -123,10 +122,17 @@ def check_interfaces(label, pixels):
     for center, reflectance, weight in INTERFACES:
         region = [pixels[index] for index in interface_probes(center)]
         require(len(region) >= 8, "insufficient interface samples")
+        for red, green, blue, samples in region:
+            # Each unit reflected path adds one red count. Every remaining draw
+            # must carry the conditional transmission weight to the green window.
+            reflected = round(red * samples)
+            require(0 <= reflected <= samples and abs(red * samples - reflected) <= 0.001,
+                    f"{label} y={center}: reflection is not a count of unit red weights ({red=})")
+            require(abs(green - (1 - reflected / samples) * weight) <= 0.002 and blue == 0,
+                    f"{label} y={center}: directional markers or per-branch throughput disagree ({red=}, {green=}, {blue=})")
         red, green, blue = (sum(pixel[channel] for pixel in region) / len(region) for channel in range(3))
         tolerance = 5 * sqrt(reflectance * (1 - reflectance) / (len(region) * SAMPLES)) + 0.003
         require(abs(red - reflectance) <= tolerance, f"{label} y={center}: R={red}, expected {reflectance}")
-        require(blue == 0, f"{label} y={center}: stray blue light {blue}")
         if weight > 0:
             transmitted_weight = green / (1 - red)
             require(abs(transmitted_weight - weight) <= 0.002,

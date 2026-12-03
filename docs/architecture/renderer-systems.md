@@ -6314,9 +6314,9 @@ coefficient by an importance correction, the ratio in this notation is
 $s(v)g(l)/(g(v)s(l))$. Matching normals reduce it to one. The projected
 camera product cancels $g(l)$ before division. A future importance sampler
 must reject zero/negative cosines before division and handle the interior
-grazing limit explicitly. The standalone ratio can diverge; a finite
-cosine-weighted limit where factors cancel does not justify clamping the
-ratio in general. Geometric tangency has zero admitted mass. The tilted
+grazing limit explicitly. The standalone ratio can diverge even when the
+cosine-weighted product has a finite limit where factors cancel. Clamping
+the ratio would alter the estimator. Geometric tangency has zero admitted mass. The tilted
 diffuse control has $n_g=v=(0,0,1)$ and $n_s=l=(0.6,0,0.8)$, so using the
 untransposed kernel overweights that light-side direction pair by $25/16$.
 [Veach, Chapter 5 §5.3](https://graphics.stanford.edu/papers/veach_thesis/)
