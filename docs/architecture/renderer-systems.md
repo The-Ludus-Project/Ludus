@@ -522,6 +522,67 @@ dynamic direct specular remains. Indirect-only charts preserve all direct lighti
 A moved object or mismatched revision uses environment diffuse and all dynamic direct
 terms, counted by `ViewReport::BakeFallbacks`. No stale chart is silently applied.
 
+#### Minification of the World triangle charts
+
+The World worker packs each triangle into a four-by-four tile with a two-by-two
+interior and a replicated one-texel border. The minification trial holds the
+bake, UVs, and chart placement fixed and downsamples each tile independently.
+At mip one the two-by-two reduction blocks each contain four identical texels.
+The level reproduces all four interior samples exactly. The same UVs access
+only tap indices zero and one in each tile dimension. At mip two the tile
+shrinks to one texel and the old UVs need a tap in an adjoining tile. The
+admitted LOD range for unchanged UVs is therefore [0, 1], including fractional
+blending. This bound is specific to the worker layout.
+
+The comparison uses raw linear red irradiance, with green and blue set to zero.
+The metric is root mean square error against the exact integral over square
+pixel footprints. An uncut affine ramp supplies the continuous control, two
+constant triangles supply a true lighting step, and adjacent zero and one tiles
+check isolation. The offline test forces integer and quarter-step LODs to
+inspect each admitted footprint. Its manufactured receiver views use square
+footprints of 1/8 and 1/2 of the receiver width. The adoption budget is at least
+20% lower error, zero chart bleed, no seam regression beyond one encoding unit,
+at most 25% additional texture payload including gutters, and at most 5% more
+median native viewport GPU time. The renderer tests tagged
+`[lightmap-minification]` also cook a real centroid bake with a visibility
+boundary and compare it with the legacy level-zero path.
+
+| Offline control | Level-zero RMSE | Mip-one RMSE | Largest seam at mip one |
+| --- | ---: | ---: | ---: |
+| Continuous affine ramp | 0 | 0.05138 | 0.0625 |
+| Deliberate 0.25-to-0.75 step | 0.10964 | 0.10964 | 0.5 |
+| Unrelated zero and one charts | 0 | 0 | Separate surfaces |
+
+The ramp's seam was 0.03125 at LOD 0.5. The signed four-tile payload grew
+from 512 to 640 bytes and the two-tile centroid payload grew from 128 to
+160 bytes. A local Apple silicon run measured about 0.0002 ms of incremental
+cook time for the signed fixture and 0.0005 ms for the centroid fixture.
+These measurements cover CPU preparation of the added texel payload.
+
+The replicated mip cannot change the value in a constant centroid chart.
+Correctly integrating a pixel that spans those triangles requires weighting
+their coverage. The signed corner bake already reconstructs an affine signal
+inside each chart. Bilinear sampling of the reduced tile contracts that signal
+towards the tile centre. Two distinct chart mappings can therefore acquire a new
+jump across an otherwise continuous edge. Chart isolation alone does not
+qualify this mip for either of the tested representations. See the
+[native replay](../development/editor-workspace.md#replay-fixed-mip-lightmap-minification)
+for the World and camera setup.
+
+A separate aligned control uses two rectangular charts on an uncut affine
+field. The right chart rotates 90 degrees, with both texel grids sharing the
+same phase at every admitted level. Replicating across each chart's edge left
+a 0.125 irradiance jump and a maximum 0.0625 error at that seam. Filling both
+charts' seam filter support from the common field reduced both to zero for
+LODs zero through one, including the three fractional samples. Both variants
+used the same 640-byte packed payload. Local cook times were about 0.0025 ms
+for edge replication and 0.0013 ms for the shared-support control.
+The test assumes known shared sample locations. The current packed layout
+still fails the filter-footprint check at level two. Nicolas Ray, Vincent
+Nivoliers, Sylvain Lefebvre and Bruno Lévy describe the underlying
+grid-alignment and shared-support conditions in
+[*Invisible Seams*, EGSR 2010](https://doi.org/10.1111/j.1467-8659.2010.01746.x).
+
 ### Immutable shadow atlases
 
 `PrepareShadowAtlas(snapshot, description, atlas)` retains the exact opaque/masked
@@ -849,6 +910,11 @@ diameter. Near-plane intersections remain conservatively large. Feed
 `SelectedLods` back by `SourceIds` when authoring the next snapshot, not by array
 position. Shadow and reference views use full geometry. Automatic simplification,
 streaming, spatial indexing and occlusion are outside this implementation.
+
+Use conventional per-vertex UVs for these authored alternatives. The Infinite
+head retessellation trial found that the tested shared volume mappings missed
+either the projected texture-error budget or the per-vertex storage budget.
+[Volume-encoded UV trial](../development/benchmark-scenes.md#compare-volume-encoded-uvs-after-retessellation)
 
 ### Correctness and measurement
 
@@ -5829,8 +5895,12 @@ samples the cosine hemisphere. `Conductor` uses retained RGB complex-IOR Fresnel
 GGX with directly supplied alpha, correlated Smith masking and visible-normal
 sampling with its matching PDF. Below-surface proposals remain null events;
 there is no retry, energy clamp or hidden change to conductor alpha. Storage
-preserves `AlphaU` and `AlphaV`; reference admission currently requires them to
-match, and requires positive alpha rather than implementing delta transport.
+preserves `AlphaU` and `AlphaV` as positive widths in the tangent and bitangent
+directions. The two directions lie in the final shading plane. The renderer
+projects the interpolated mesh tangent into that plane, normalizes it and
+constructs the bitangent from the signed cross product. Degenerate tangents
+use the normal-derived basis. Equal widths use the existing isotropic conductor
+evaluation and sampling.
 
 The conductor PDF is per unit solid angle about the reflected direction. For a
 fixed unit view direction `v` and a valid unit light direction `l`, the half
@@ -5843,6 +5913,44 @@ and `lambdaView = sqrt(viewCosine² * (1 - alpha²) + alpha²)`. The factor
 `dot(v, h)` cancels against the same factor in the visible-normal density.
 Use the returned directional PDF directly for MIS with another solid-angle
 proposal.
+
+For unequal widths, evaluate `D(h) = 1 / (pi alphaU alphaV q²)` where
+`q = (h.x / alphaU)² + (h.y / alphaV)² + h.z²` in the tangent frame. The
+projected Smith length of any direction `w` is
+`length(alphaU * w.x, alphaV * w.y, w.z)`. Use this length in the
+height-correlated visibility denominator and in place of `lambdaView` in
+the reflected-direction density above. Stretch and unstretch each axis
+separately in the visible-normal disk sampler. Proposals outside the surface
+hemisphere contribute zero and retain their probability. The isotropic
+multiple-scattering compensation table applies only to equal-width GGX.
+Unequal-width materials use single scattering in either reference profile.
+
+The imported `AnisotropicMetal` model keeps the base-color Schlick Fresnel
+of a pure metallic-roughness material. LUSCN v17 stores the resolved GGX
+widths and signed rotation in the existing typed material record. The angle
+in turns rotates from the tangent toward the signed bitangent, so mirrored
+tangents reverse the rotation in world space. See the
+[glTF profile](../development/best-effort-scene-import.md#gltf-anisotropy)
+for admission and fallback behavior.
+
+The directional regression uses widths 0.25 and 0.7 and an equal-width
+control. It checks brush rotation, mirrored tangents, and invariance when
+swapping the widths and turning the tangent frame by 90°. For the PDF probes,
+binary64 central differences with a step of `1e-5` radians recover the
+solid-angle Jacobian along two orthogonal tangents to the light direction.
+CPU and GPU PDF values must agree with the Jacobian-converted visible-normal
+density within a relative tolerance of `2e-5`.
+
+The weak white furnace integrates both hemispheres on a 384 × 512
+cosine-azimuth midpoint grid, with a total-mass tolerance of 0.002. It compares
+the upper-hemisphere mass with accepted proposals from the CPU sampler and
+from paired RT1 captures. The paired environment captures use 16 × 16 pixels,
+64 samples per pixel, two seeds, and a tolerance of 0.018 for acceptance rate
+and 0.001 for raw pixel radiance.
+
+Thanks to Eric Heitz, [*Understanding the Masking-Shadowing Function in
+Microfacet-Based BRDFs*, §§3.4 and 5.4](https://jcgt.org/published/0003/02/03/paper.pdf),
+for tangent-frame Smith masking and the weak white furnace.
 See [Mehdi NS, *Introduction to the Jacobian and its use in graphics*, example 2](https://web.archive.org/web/20170911052112/https://mehdins.wordpress.com/2017/09/04/introduction-to-the-jacobian-and-its-use-in-graphics/)
 and [Walter et al., *Microfacet Models for Refraction through Rough Surfaces*, Eq. 14](https://www.graphics.cornell.edu/~bjw/microfacetbsdf.pdf).
 
@@ -6278,6 +6386,82 @@ cooker admits scalar `eta` and smooth roughness, and rejects rough dielectrics. 
 best-effort importer stores the typed model and imports a rough dielectric as a
 smooth one with `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
 separates these captures from the opaque approximation.
+
+#### Adjoint scattering conventions
+
+Write both directions pointing **away** from the surface. The direction toward
+the previous camera vertex is $v$, and the next ray points along $l$. Ordinary
+radiance uses solid angle, with geometric projected solid angle
+$d\mu(w) = |n_g \cdot w|\,d\omega(w)$ as the surface scattering measure. $n_g$ is the
+oriented geometric normal and $n_s$ the shading normal. The camera evaluates
+radiance flowing from $l$ to $v$. The adjoint for a light subpath transposes the
+radiance kernel in $\mu$. [Veach, Chapter 5 §§5.2–5.3](https://graphics.stanford.edu/papers/veach_thesis/)
+
+For one lossless smooth dielectric interface with matching normals, let
+$\eta_v$ and $\eta_l$ be the indices on the two ray sides. Snell's law conserves
+$\eta\sin\theta$. Its differential form preserves $\eta^2\,dμ$ across the
+interface. The delta selector has discrete masses $R$ and $1-R$, where $R$ is
+unpolarized Fresnel power reflectance. Reflection stays on the same geometric
+side and carries conditional weight one in either mode. Transmission crosses the
+surface and carries $(\eta_v/\eta_l)^2$ on a camera path and one on a light path,
+after division by the branch probability. Total internal reflection has mass
+one for reflection. Equal indices give straight-through transmission with mass
+and weight one. The camera coefficient for an air-side ray entering index 1.5
+glass is $4/9$ and the reverse coefficient is $9/4$. Using those coefficients
+for light transport would respectively lose 55.56% and add 125% of the
+transmitted power. Their product is one, so a parallel slab can hide the error.
+[Veach, Chapter 5 §5.2](https://graphics.stanford.edu/papers/veach_thesis/)
+
+For opaque diffuse reflection, write $g(w)=n_g\cdot w$ and $s(w)=n_s\cdot w$
+on the positive hemispheres. Require $g(v),g(l),s(v),s(l)>0$. For diffuse
+albedo $\rho$, the camera evaluates $(\rho/\pi)s(l)$ per solid angle, so its
+radiance kernel in $\mu$ is $f_R(l \to v)=(\rho/\pi)s(l)/g(l)$.
+The importance kernel is $f_I(l \to v)=(\rho/\pi)s(v)/g(v)$, and
+$f_I(v \to l)=f_R(l \to v)$. When multiplying the shading-cosine camera
+coefficient by an importance correction, the ratio in this notation is
+$s(v)g(l)/(g(v)s(l))$. Matching normals reduce it to one. The projected
+camera product cancels $g(l)$ before division. A future importance sampler
+must reject zero/negative cosines before division and handle the interior
+grazing limit explicitly. The standalone ratio can diverge even when the
+cosine-weighted product has a finite limit where factors cancel. Clamping
+the ratio would alter the estimator. Geometric tangency has zero admitted mass. The tilted
+diffuse control has $n_g=v=(0,0,1)$ and $n_s=l=(0.6,0,0.8)$, so using the
+untransposed kernel overweights that light-side direction pair by $25/16$.
+[Veach, Chapter 5 §5.3](https://graphics.stanford.edu/papers/veach_thesis/)
+
+RT1 uses the radiance sampler in `reference_dielectric.cpp` and
+`dielectric.slang` from the CPU and GPU camera continuation. Both use the
+shading frame for the Snell/diffuse directions and the geometric normal for
+side admission and ray offsets. For diffuse direct lighting and continuation,
+the camera uses the shading cosine after geometric admission. The standalone
+BSDF evaluation takes the shading frame, so the path owns geometric admission.
+The [bidirectional optical connection](../development/render-graph-authoring.md#bidirectional-optical-connections)
+uses a source ray to the first rough surface, then evaluates the same camera
+scattering integral there. If glass is the first hit, the light-vertex strategy
+has no contribution. Camera paths and optical relays handle those glass events.
+General importance-mode scattering for tilted normals and transmissive light
+subpaths remains outside these profiles.
+
+At grazing angles, a reflected direction about an interpolated normal can
+fall below its own geometric face. RT1 drops that continuation, which can
+produce a sharp linear throughput transition as the eye crosses the
+admission boundary. The authored ridge in `adjoint-scattering.pbrt` sweeps a
+view across two faces with a shared 83° vertex normal. Three emissive bands
+encode intervals of the escaped ray direction. The verifier independently
+intersects the triangles, interpolates their normals and predicts both the
+side test and the band. The Editor CPU, Editor Metal and installed Metal
+captures check stable pixel footprints from the same saved World in raw linear
+radiance. It also measures both single-interface weights,
+Fresnel branch frequencies, straight-through transmission and total internal
+reflection in that World. The Metal fixture produced full marker radiance on
+admitted probes and zero on 14 stable probes on the rejected face. Both faces
+kept full marker radiance in the face-normal control.
+
+This isolated drop is enough to motivate the scoped comparison in
+[#1928](https://github.com/The-Ludus-Project/Ludus/issues/1928). A material
+profile change would need its own comparison on an authored normal-mapped
+World, with reciprocity, raw linear energy and cost evidence.
+[Reshetov, Soupikov and Mark, *Consistent Normal Interpolation*](https://doi.org/10.1145/1882261.1866168)
 
 #### Clear-glass raster trial
 

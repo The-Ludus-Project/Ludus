@@ -14,96 +14,45 @@ struct InitialEmitterSelection
 };
 
 #if LUDUS_EMITTER_SAMPLING_MODE == LUDUS_EMITTER_SAMPLING_MODE_DISTANCE_WEIGHTED
-// This is a local algorithm capacity, not a scene admission limit. Larger sets
-// retain the exact same weighted proposal through the streaming path below.
-static const uint INITIAL_EMITTER_ALIAS_CAPACITY = 16;
-
-// Thanks to Pharr, Jakob and Humphreys, Physically Based Rendering, 4e,
-// Appendix A.1, "The Alias Method":
-// https://www.pbr-book.org/4ed/Sampling_Algorithms/The_Alias_Method
-// Adapt the small/large work lists to bounded GPU-local storage and use separate
-// bounded-index and threshold draws. The table uses binary32 for at most 16 bins.
-bool TrySelectInitialEmitterAlias(SceneContext scene,
-                                  SurfaceHit receiver,
-                                  uint emitterCount,
-                                  inout RayQueryContext queries,
-                                  out InitialEmitterSelection outSelections[RESTIR_INITIAL_CANDIDATE_COUNT])
+// The invocation owns the table. Its weights depend on this exact receiver and scene view.
+bool TrySelectInitialEmitterPrepared(SceneContext scene,
+                                     SurfaceHit receiver,
+                                     uint emitterCount,
+                                     inout RayQueryContext queries,
+                                     inout InitialEmitterSelection inoutSelections[RESTIR_INITIAL_CANDIDATE_COUNT])
 {
-    float weights[INITIAL_EMITTER_ALIAS_CAPACITY];
-    float probabilities[INITIAL_EMITTER_ALIAS_CAPACITY];
-    uint aliases[INITIAL_EMITTER_ALIAS_CAPACITY];
-    uint work[INITIAL_EMITTER_ALIAS_CAPACITY];
-    float totalWeight = 0;
+    float weights[LUDUS_PREPARED_CATEGORICAL_CAPACITY];
     [loop] for (uint emitter = 0; emitter < emitterCount; ++emitter)
     {
-        const float weight = ComputeSceneEmitterWeight(scene, emitter, receiver);
-        if (isfinite(weight) == false || weight < 0)
-        {
-            FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_WEIGHT);
-            return false;
-        }
-        weights[emitter] = weight;
-        totalWeight += weight;
-        if (isfinite(totalWeight) == false)
-        {
-            FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_WEIGHT);
-            return false;
-        }
+        weights[emitter] = ComputeSceneEmitterWeight(scene, emitter, receiver);
     }
-    if (totalWeight <= 0)
+    PreparedCategoricalTable table = (PreparedCategoricalTable)0;
+    const PreparedCategoricalStatus status = TryPrepareCategorical(weights, emitterCount, table);
+    if (status == PreparedCategoricalStatus::Invalid)
+    {
+        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_WEIGHT);
+    }
+    if (status != PreparedCategoricalStatus::Ready)
     {
         return false;
     }
-    uint smallCount = 0;
-    uint largeBegin = emitterCount;
-    [loop] for (uint emitter = 0; emitter < emitterCount; ++emitter)
-    {
-        probabilities[emitter] = (weights[emitter] / totalWeight) * float(emitterCount);
-        aliases[emitter] = emitter;
-        if (probabilities[emitter] < 1)
-        {
-            work[smallCount++] = emitter;
-        }
-        else
-        {
-            work[--largeBegin] = emitter;
-        }
-    }
-    [loop] while (smallCount > 0 && largeBegin < emitterCount)
-    {
-        const uint small = work[--smallCount];
-        const uint large = work[largeBegin++];
-        aliases[small] = large;
-        probabilities[large] = (probabilities[large] + probabilities[small]) - 1;
-        if (probabilities[large] < 1)
-        {
-            work[smallCount++] = large;
-        }
-        else
-        {
-            work[--largeBegin] = large;
-        }
-    }
-    // Residual entries differ from one only through floating-point accumulation.
-    [loop] while (smallCount > 0)
-    {
-        probabilities[work[--smallCount]] = 1;
-    }
-    [loop] while (largeBegin < emitterCount)
-    {
-        probabilities[work[largeBegin++]] = 1;
-    }
+
     [unroll] for (uint candidate = 0; candidate < RESTIR_INITIAL_CANDIDATE_COUNT; ++candidate)
     {
-        const uint column = SampleSceneRandom(queries, 0u, emitterCount);
-        const float randomValue = SampleSceneRandom(queries);
+        const float randomValue = SampleUniformFloat01(queries);
         if (queries.HasFailed == true)
         {
             return false;
         }
-        const uint emitter = randomValue < probabilities[column] ? column : aliases[column];
-        outSelections[candidate].EmitterIndex = emitter;
-        outSelections[candidate].SelectionPmf = weights[emitter] / totalWeight;
+        const uint ticket = uint(randomValue * float(LUDUS_PREPARED_CATEGORICAL_TICKET_COUNT));
+        uint emitter = 0;
+        if (TrySelectPreparedCategorical(table, ticket, emitter) == false)
+        {
+            FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_WEIGHT);
+            return false;
+        }
+        inoutSelections[candidate].EmitterIndex = emitter;
+        inoutSelections[candidate].SelectionPmf = EvaluatePreparedCategoricalPmf(table, emitter);
     }
     return true;
 }
@@ -133,13 +82,13 @@ bool TrySelectInitialEmitters(SceneContext scene,
 #elif LUDUS_EMITTER_SAMPLING_MODE == LUDUS_EMITTER_SAMPLING_MODE_UNIFORM
     [unroll] for (uint candidate = 0; candidate < RESTIR_INITIAL_CANDIDATE_COUNT; ++candidate)
     {
-        outSelections[candidate].EmitterIndex = SampleSceneRandom(queries, 0u, emitterCount);
+        outSelections[candidate].EmitterIndex = SampleUniformUInt(queries, 0u, emitterCount);
         outSelections[candidate].SelectionPmf = 1.0f / float(emitterCount);
     }
 #else
-    if (emitterCount <= INITIAL_EMITTER_ALIAS_CAPACITY)
+    if (emitterCount <= LUDUS_PREPARED_CATEGORICAL_CAPACITY)
     {
-        return TrySelectInitialEmitterAlias(scene, receiver, emitterCount, queries, outSelections);
+        return TrySelectInitialEmitterPrepared(scene, receiver, emitterCount, queries, outSelections);
     }
     float totalWeight = 0;
     [loop] for (uint emitter = 0; emitter < emitterCount; ++emitter)
@@ -166,7 +115,7 @@ bool TrySelectInitialEmitters(SceneContext scene,
         const float replacementProbability = weight / totalWeight;
         [unroll] for (uint candidate = 0; candidate < RESTIR_INITIAL_CANDIDATE_COUNT; ++candidate)
         {
-            const float randomValue = SampleSceneRandom(queries);
+            const float randomValue = SampleUniformFloat01(queries);
             if (queries.HasFailed == true)
             {
                 return false;

@@ -207,6 +207,23 @@ path = Path('examples/reference-scene/src/main.cpp')
 assert format_source(path.read_text(), path, 'out/host-tools/bin/clang-format') == path.read_text()
 PYFORMAT
 """),
+    Check('adjoint-scattering', 'Qualify RT1 adjoint fixtures in the Editor and relocated SDK on Metal',
+          needs=('sdk-install',),
+          run=r"""mkdir -p out/adjoint-scattering/relocated-sdk
+cp -R out/install/macos-clang-development/. out/adjoint-scattering/relocated-sdk
+out/host-tools/venv/bin/cmake -S examples/reference-scene -B out/adjoint-scattering/consumer -G Ninja \
+  -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" -DCMAKE_MAKE_PROGRAM="$PWD/out/host-tools/venv/bin/ninja" \
+  -DCMAKE_OSX_SYSROOT="$PWD/out/host-tools/macos-sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+  -DCMAKE_CXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem $PWD/out/host-tools/libcxx-include" \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF \
+  -DCMAKE_PREFIX_PATH="$PWD/out/adjoint-scattering/relocated-sdk" \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+  -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"
+out/host-tools/venv/bin/cmake --build out/adjoint-scattering/consumer
+out/host-tools/venv/bin/python tests/sdk_consumer/adjoint_scattering/verify.py \
+  --editor-tests out/build/macos-clang-development/apps/editor/ludus_editor_tests \
+  --sdk-capture out/adjoint-scattering/consumer/reference_scene --output out/adjoint-scattering/captures
+"""),
     Check('mesh-light-seams', 'Measure mesh-light cube seams on Metal', needs=('renderer-consumers',),
           run=r"""out/host-tools/venv/bin/python -m venv out/shadow-analysis
 out/shadow-analysis/bin/python -m pip install numpy==2.5.5
@@ -310,6 +327,23 @@ out/hair-skin-analysis/bin/python tests/sdk_consumer/hair_skin_bust/verify.py \
   --tools "$PWD" --sdk out/install/macos-clang-development \
   --editor out/build/macos-clang-development/apps/editor/ludus_editor_tests \
   --evidence out/hair-skin-bust
+"""),
+    Check('depth-separation-sdk', 'Measure float32 depth separation and replay the saved World on Metal',
+          needs=('sdk-install',), env={'QT_QPA_PLATFORM': 'offscreen'}, timeout_minutes=15,
+          run=r"""out/host-tools/venv/bin/ctest --preset macos-clang-development --no-tests=error -V -R '^ludus_renderer_depth_separation: '
+out/host-tools/venv/bin/cmake -S tests/sdk_consumer/depth_separation -B out/depth-separation-sdk -G Ninja \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" -DCMAKE_MAKE_PROGRAM="$PWD/out/host-tools/venv/bin/ninja" \
+  -DCMAKE_PREFIX_PATH="$PWD/out/install/macos-clang-development;$PWD/out/conan/macos-clang-development" \
+  -DCMAKE_OSX_SYSROOT="$PWD/out/host-tools/macos-sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+  -DCMAKE_CXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem $PWD/out/host-tools/libcxx-include" \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+  -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"
+out/host-tools/venv/bin/cmake --build out/depth-separation-sdk
+out/host-tools/venv/bin/python tests/sdk_consumer/depth_separation/verify.py \
+  --editor-tests out/build/macos-clang-development/apps/editor/ludus_editor_tests \
+  --consumer out/depth-separation-sdk/ludus_sdk_depth_separation --output out/depth-separation-evidence
+cat out/depth-separation-evidence/report.json
 """),
     Check('world-renderer', 'Verify native World renderer and camera authoring', needs=('build',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=15,
           run=r"""out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.render-native],[.level-native]'

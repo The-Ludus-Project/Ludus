@@ -1,0 +1,77 @@
+{
+  "relationshipNotes": {
+    "girl": "The girl remembers passing the trail marker with her family. She wants the adults to check her memory against the map. Expected response: verify the marked route.",
+    "companion": "The companion is carrying the bag and cannot see the snow-covered cut from the hut. She starts by favoring the signed service path. In the revised branch she points out that the bag hides her view of her feet. Expected response: consider the marked route only after a map check; discuss a bag handoff separately."
+  },
+  "texts": [
+    {"id": 101, "value": "Il segnavia del sentiero basso. L'ho visto con la mia famiglia."},
+    {"id": 102, "value": "Quel segno, qui sulla mappa."},
+    {"id": 103, "value": "I can see the upper service sign from here. I'd follow it until we check the map."},
+    {"id": 104, "value": "The bag blocks my view of my feet. I'd follow the upper service sign until we check the map."},
+    {"id": 105, "value": "Mi fermerei un momento, al riparo."},
+    {"id": 106, "value": "I can hand you the bag here."},
+    {"id": 107, "value": "The map confirms the marked route."},
+    {"id": 108, "value": "The bag has changed hands."},
+    {"id": 109, "value": "Quel segno, qui sulla mappa."},
+    {"id": 201, "value": "Check the lower trail marker on the map"},
+    {"id": 202, "value": "Repeat"},
+    {"id": 203, "value": "Show me"},
+    {"id": 204, "value": "Continue without checking"},
+    {"id": 205, "value": "Rest at the alcove (spend one daylight)"},
+    {"id": 206, "value": "Recover at the lower shelter"},
+    {"id": 207, "value": "Take the bag"},
+    {"id": 208, "value": "Rest now · 1 daylight"},
+    {"id": 209, "value": "Ask the girl to show you the marker"},
+    {"id": 301, "value": "Alcove rest needs one unreserved daylight. Choose recovery at the lower shelter."},
+    {"id": 302, "value": "Ask the companion again when she is holding the bag."},
+    {"id": 401, "value": "I know where she means now. We'll follow the marker together."},
+    {"id": 402, "value": "The trail marker matches the map. We can take the marked line."}
+  ],
+  "gestures": [11, 12, 13, 14, 15, 16, 17],
+  "comparisonNotes": {
+    "landmarks": "The lower trail marker and the upper service sign are both plausible referents from the hut. The full introduction names the lower marker. The shortened cue assumes that introduction.",
+    "gesture17": "The girl turns toward the traveler before the same point used for gesture 11. Keep the point and choice timing matched when walking the comparison in-game."
+  },
+  "predicates": [1, 2, 3],
+  "nodes": [
+    {"id": 1, "line": [101, 11], "demo": [102, 12], "choices": [
+      {"id": 1, "text": 201, "action": "confirm", "operation": 1, "target": 6, "predicate": 1, "waitForCue": true, "arguments": ["addressed", 1]},
+      {"id": 2, "text": 202, "action": "repeat"},
+      {"id": 3, "text": 203, "action": "demonstrate"},
+      {"id": 4, "text": 204, "action": "follow"}
+    ]},
+    {"id": 2, "line": [105, 13], "choices": [
+      {"id": 1, "text": 205, "action": "confirm", "operation": 2, "predicate": 2, "arguments": ["addressed"]},
+      {"id": 2, "text": 206, "action": "confirm", "operation": 3, "predicate": 3, "arguments": ["addressed"]},
+      {"id": 3, "text": 202, "action": "repeat"}
+    ]},
+    {"id": 3, "line": [106, 14], "demo": [106, 14], "choices": [
+      {"id": 1, "text": 207, "action": "confirm", "operation": 4, "target": 7, "arguments": ["addressed", "player"]},
+      {"id": 2, "text": 202, "action": "repeat"},
+      {"id": 3, "text": 203, "action": "demonstrate"},
+      {"id": 4, "text": 204, "action": "follow"}
+    ]},
+    {"id": 4, "line": [103, 15], "choices": [
+      {"id": 1, "text": 209, "action": "follow"},
+      {"id": 4, "text": 204, "action": "follow"}
+    ]},
+    {"id": 5, "line": [104, 15], "choices": [
+      {"id": 1, "text": 209, "action": "follow"},
+      {"id": 4, "text": 204, "action": "follow"}
+    ]},
+    {"id": 6, "line": [107, 0], "choices": [{"id": 4, "text": 204, "action": "follow"}]},
+    {"id": 7, "line": [108, 16], "choices": [{"id": 4, "text": 204, "action": "follow"}]},
+    {"id": 8, "line": [109, 12], "demo": [102, 12], "choices": [
+      {"id": 1, "text": 201, "action": "confirm", "operation": 1, "target": 6, "predicate": 1, "waitForCue": true, "arguments": ["addressed", 1]},
+      {"id": 2, "text": 202, "action": "repeat"},
+      {"id": 3, "text": 203, "action": "demonstrate"},
+      {"id": 4, "text": 204, "action": "follow"}
+    ]},
+    {"id": 9, "line": [101, 17], "demo": [102, 12], "choices": [
+      {"id": 1, "text": 201, "action": "confirm", "operation": 1, "target": 6, "predicate": 1, "waitForCue": true, "arguments": ["addressed", 1]},
+      {"id": 2, "text": 202, "action": "repeat"},
+      {"id": 3, "text": 203, "action": "demonstrate"},
+      {"id": 4, "text": 204, "action": "follow"}
+    ]}
+  ]
+}

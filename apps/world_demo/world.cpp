@@ -5,7 +5,6 @@
 #include "internal/room_scatter.h"
 
 #include <ludus/content/procedural/environment/scatter.h>
-#include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/containers/span_compatibility.hpp>
@@ -93,40 +92,16 @@ bool Overlap(Vec2 first, Vec2 a, Vec2 second, Vec2 b) noexcept
 {
     return std::abs(first.X - second.X) < a.X + b.X && std::abs(first.Y - second.Y) < a.Y + b.Y;
 }
+Status RunWorldTick(void* contextOrNull, TickInput input) noexcept
+{
+    LUDUS_ASSERT(contextOrNull != nullptr);
+    return static_cast<GameWorld*>(contextOrNull)->RunTick(input);
+}
 } // namespace
-void InputBridge::Sample(TickInput input) noexcept
+
+TickCallback MakeWorldTickCallback(GameWorld& inoutWorld) noexcept
 {
-    if (input.Cancelled)
-    {
-        Cancel();
-        return;
-    }
-    if (mGate)
-    {
-        if (input.Held == false && input.Axis.X == 0 && input.Axis.Y == 0)
-        {
-            mGate = false;
-        }
-        return;
-    }
-    mPending.Axis = input.Axis;
-    mPending.Held = input.Held;
-    mPending.Pressed |= input.Pressed;
-    mPending.Released |= input.Released;
-}
-void InputBridge::Cancel() noexcept
-{
-    mPending = {};
-    mPending.Cancelled = true;
-    mGate = true;
-}
-TickInput InputBridge::Consume() noexcept
-{
-    const auto result = mPending;
-    mPending.Pressed = false;
-    mPending.Released = false;
-    mPending.Cancelled = false;
-    return result;
+    return { .Run = RunWorldTick, .ContextOrNull = &inoutWorld };
 }
 Status GameWorld::Prepare(const Level& level,
                           uint32 capacity,
@@ -1018,7 +993,7 @@ Status GameWorld::Gameplay(TickInput input, Name& nextLevel) noexcept
     if (mRegistry.IsActive(mPlayer))
     {
         auto* player = mPlayers.Find(mPlayer);
-        if (input.Pressed && input.Cancelled == false && mTick + 1 >= player->AttackReady)
+        if (input.IsPressed == true && input.IsCancelled == false && mTick + 1 >= player->AttackReady)
         {
             if (mTick > std::numeric_limits<uint64>::max() - 31)
             {
@@ -1322,7 +1297,7 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
     {
         return Status::InvalidPhase;
     }
-    if (Finite(input.Axis) == false)
+    if (Finite({input.Axis.X, input.Axis.Y}) == false)
     {
         mPhase = Phase::Faulted;
         return Status::InvalidConfiguration;
@@ -1826,141 +1801,6 @@ uint64 GameWorld::GetReplayHash() const noexcept
     }
     return hash;
 }
-Status TickDriver::Configure(const TickPolicy& policy) noexcept
-{
-    if (policy.TicksPerSecond == 0 || policy.MaximumCatchUpTicks == 0)
-    {
-        return Status::InvalidConfiguration;
-    }
-    // Advance adds at most one clamped frame to a remainder below one tick; that sum must fit.
-    uint64 largestPhase = 0;
-    if (foundation::TryMultiply(policy.MaximumFrameDelta.Nanoseconds, policy.TicksPerSecond, largestPhase) == false ||
-        foundation::TryAdd(largestPhase, PHASE_UNITS_PER_TICK - 1, largestPhase) == false)
-    {
-        return Status::InvalidConfiguration;
-    }
-    mPolicy = policy;
-    mFrameClock = foundation::time::FrameClock{policy.MaximumFrameDelta};
-    dropTiming();
-    return Status::Success;
-}
-float32 TickDriver::GetAlpha() const noexcept
-{
-    // The largest float32 below one: rounding (PHASE_UNITS_PER_TICK - 1) / PHASE_UNITS_PER_TICK
-    // to float32 would otherwise yield exactly one.
-    constexpr float32 LARGEST_ALPHA = 1.0F - 0x1.0p-24F;
-    if (mMode != Mode::Playing)
-    {
-        return 1.0F;
-    }
-    const float64 alpha = static_cast<float64>(mTickPhase) / static_cast<float64>(PHASE_UNITS_PER_TICK);
-    return foundation::math::Min(static_cast<float32>(alpha), LARGEST_ALPHA);
-}
-void TickDriver::dropTiming() noexcept
-{
-    mFrameClock.Reset();
-    mTickPhase = 0;
-    mInput.Cancel();
-}
-void TickDriver::recordFrame(foundation::time::Duration interval) noexcept
-{
-    using foundation::time::Duration;
-    // Every observed interval is accepted, clamped or excluded; failed sums keep the previous totals.
-    const uint64 accounted = mFrameSample.Elapsed.Nanoseconds + mFrameSample.Discarded.Nanoseconds;
-    const Duration excluded{interval.Nanoseconds >= accounted ? interval.Nanoseconds - accounted : 0};
-    (void)foundation::time::TryAdd(mAccepted, mFrameSample.Elapsed, mAccepted);
-    (void)foundation::time::TryAdd(mClamped, mFrameSample.Discarded, mClamped);
-    (void)foundation::time::TryAdd(mExcluded, excluded, mExcluded);
-}
-Status TickDriver::Advance(GameWorld& inoutWorld,
-                           foundation::time::Timestamp now,
-                           TickInput input,
-                           bool isVisible,
-                           AgentScenario* scenarioOrNull) noexcept
-{
-    using foundation::time::Duration;
-    using foundation::time::TimeStatus;
-    // The high-water mark survives frame resets, so a regressed sample can never become a new baseline.
-    Duration interval;
-    const TimeStatus observed =
-        mHasObserved == true ? foundation::time::TryElapsed(mObserved, now, interval) : TimeStatus::Ok;
-    if (observed == TimeStatus::Ok)
-    {
-        mObserved = now;
-        mHasObserved = true;
-    }
-    else
-    {
-        ++mClockRegressions;
-    }
-    mFrameSample = { .Status = observed };
-    if (isVisible == false || mMode != Mode::Playing)
-    {
-        dropTiming();
-        recordFrame(interval);
-        return Status::Success;
-    }
-    mInput.Sample(input);
-    if (observed == TimeStatus::Ok)
-    {
-        mFrameSample = mFrameClock.Sample(now);
-    }
-    recordFrame(interval);
-    // The FrameClock is the only clamp; its discarded excess is already recorded. Configure proved that a
-    // clamped frame plus the carried remainder fits, so these checks only guard that invariant.
-    uint64 phase = 0;
-    if (foundation::TryMultiply(mFrameSample.Elapsed.Nanoseconds, mPolicy.TicksPerSecond, phase) == false ||
-        foundation::TryAdd(phase, mTickPhase, phase) == false)
-    {
-        SetMode(Mode::Faulted);
-        return Status::InvalidConfiguration;
-    }
-    mTickPhase = phase;
-    uint32 count = 0;
-    while (mTickPhase >= PHASE_UNITS_PER_TICK && count < mPolicy.MaximumCatchUpTicks)
-    {
-        const Status status = inoutWorld.RunTick(mInput.Consume(), scenarioOrNull);
-        if (status != Status::Success)
-        {
-            // The world did not publish the failed tick; the session stops with its debt dropped.
-            SetMode(Mode::Faulted);
-            return status;
-        }
-        mTickPhase -= PHASE_UNITS_PER_TICK;
-        ++count;
-    }
-    // Discard whole ticks beyond the catch-up budget; only the fractional remainder carries.
-    (void)foundation::TryAdd(mDiscardedTicks, mTickPhase / PHASE_UNITS_PER_TICK, mDiscardedTicks);
-    mTickPhase %= PHASE_UNITS_PER_TICK;
-    return Status::Success;
-}
-Status TickDriver::Step(GameWorld& world) noexcept
-{
-    if (mMode != Mode::Paused)
-    {
-        return Status::InvalidPhase;
-    }
-    const auto status = world.RunTick({});
-    if (status != Status::Success)
-    {
-        SetMode(Mode::Faulted);
-    }
-    return status;
-}
-void TickDriver::SetMode(Mode mode) noexcept
-{
-    mMode = mode;
-    dropTiming();
-}
-void TickDriver::Interrupt() noexcept
-{
-    dropTiming();
-}
-void TickDriver::Reset() noexcept
-{
-    mMode = Mode::Playing;
-    dropTiming();
-}
 LevelResult Session::RequestLoad(std::string_view source) noexcept
 {
     if (mTransition == std::numeric_limits<uint64>::max())
@@ -2158,7 +1998,7 @@ void Session::observeFlow() noexcept
     {
         return;
     }
-    if (Driver.GetMode() == Mode::Faulted || mActive.GetPhase() == Phase::Faulted)
+    if (Driver.GetMode() == TickMode::Faulted || mActive.GetPhase() == Phase::Faulted)
     {
         (void)mFlow.Observe({ .Kind = FlowRequestKind::Fault });
         return;
@@ -2229,7 +2069,7 @@ void Session::executeTransition(const FlowTransition& transition) noexcept
     if (IsSessionState(transition.From) == true && IsSessionState(transition.To) == false)
     {
         // Session superstate exit: hold the retained world and drop its frame debt.
-        Driver.SetMode(Mode::Paused);
+        Driver.SetMode(TickMode::Paused);
     }
     // The transition's own action.
     if (transition.Kind == FlowRequestKind::CandidateReady)
@@ -2248,13 +2088,13 @@ void Session::enterFlowState(FlowState state) noexcept
     switch (world_demo::GetFlowPolicy(state).Simulation)
     {
         case SimulationPolicy::Running:
-            Driver.SetMode(Mode::Playing);
+            Driver.SetMode(TickMode::Playing);
             break;
         case SimulationPolicy::Held:
-            Driver.SetMode(Mode::Paused);
+            Driver.SetMode(TickMode::Paused);
             break;
         case SimulationPolicy::Stopped:
-            Driver.SetMode(state == FlowState::Faulted ? Mode::Faulted : Mode::Paused);
+            Driver.SetMode(state == FlowState::Faulted ? TickMode::Faulted : TickMode::Paused);
             break;
     }
 }
@@ -2264,7 +2104,7 @@ Status Session::StepFlow() noexcept
     {
         return Status::InvalidPhase;
     }
-    return Driver.Step(mActive);
+    return Driver.Step(MakeWorldTickCallback(mActive));
 }
 uint64 Session::computeCheckpointContentIdentity(uint32 version) noexcept
 {

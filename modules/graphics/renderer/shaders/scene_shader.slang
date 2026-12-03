@@ -7,6 +7,7 @@
 #include "multiple_importance.slang"
 #include "orthonormal_basis.slang"
 #include "photon_layout.h"
+#include "prepared_categorical.slang"
 #include "ray_triangle.slang"
 #include "stochastic_pairwise_mis.slang"
 // Public logical scene shader interface v1. Packed buffers and traversal remain Renderer-owned.
@@ -189,6 +190,7 @@ struct MaterialSample
     float Roughness;
     float3 Emission;
     float3 ShadingNormalWorld;
+    float4 TangentWorld;
     bool IsEmissionTwoSided;
     float4 TexcoordTransformUv;
     float NormalScaleTangent;
@@ -509,6 +511,7 @@ MaterialSample EvaluateMaterial(SceneContext scene, SurfaceHit hit)
     result.BaseColor *= Texture(triangle, hit.TexcoordUv).xyz * InterpolateTriangle(triangle, 13, hit.Barycentric).xyz;
     result.Emission *= Texture(triangle, hit.TexcoordUv, 2).xyz;
     result.ShadingNormalWorld = hit.ShadingNormalWorld;
+    result.TangentWorld = hit.TangentWorld;
     if (asuint(Surface(triangle, 6).w) != 0)
     {
         SurfaceParameters parameters = DecodeSurfaceParameters(Texture(triangle, hit.TexcoordUv, 1),
@@ -1667,12 +1670,12 @@ SampleLight(SceneContext scene, SurfaceHit shadingHit, LightSelectionPolicy poli
 {
     return SampleLight(scene, shadingHit.PositionWorld, policy, inoutQueries);
 }
-/// Draw a pseudorandom float in [0,1), advancing the renderer-owned invocation stream.
+/// Draw a uniform pseudorandom float in [0,1) from the current invocation dimension, then advance the stream.
 /// Available in ray generation, closest-hit and miss with no ScenePayload fields.
 /// Forward the same queries through callbacks; do not reset or copy its state.
 /// Exhaustion latches HasFailed and returns zero, preventing sample publication.
-/// Use SampleUniformFloat01 to draw at an explicit pixel sample dimension.
-float SampleSceneRandom(inout RayQueryContext queries)
+/// A previously failed context returns zero and leaves the dimension and failure reason in place.
+float SampleUniformFloat01(inout RayQueryContext queries)
 {
     uint dimension;
     if (TryAdvanceSceneRandomDimension(queries, dimension) == false)
@@ -1685,7 +1688,7 @@ float SampleSceneRandom(inout RayQueryContext queries)
 /// Empty/reversed ranges latch HasFailed without consuming a dimension and return zero.
 /// Stream or bounded-mapping exhaustion also latches HasFailed and returns zero.
 /// Zero on failure is not a valid sample; the renderer rejects the invocation's result.
-uint SampleSceneRandom(inout RayQueryContext queries, uint minimumInclusive, uint maximumExclusive)
+uint SampleUniformUInt(inout RayQueryContext queries, uint minimumInclusive, uint maximumExclusive)
 {
     if (minimumInclusive >= maximumExclusive)
     {
@@ -1713,7 +1716,7 @@ uint SampleSceneRandom(inout RayQueryContext queries, uint minimumInclusive, uin
 /// returns SCENE_INVALID_INDEX. Stream exhaustion preserves the random failure reason.
 uint SampleSceneWeightedIndex<let WeightCount : int>(inout RayQueryContext queries, in float weights[WeightCount])
 {
-    const float randomValue = SampleSceneRandom(queries);
+    const float randomValue = SampleUniformFloat01(queries);
     if (queries.HasFailed == true)
         return SCENE_INVALID_INDEX;
 
@@ -1768,12 +1771,71 @@ float ComputeStandardBsdfCosine(MaterialSample material, float3 viewDirectionWor
         return 0;
     return max(0, dot(material.ShadingNormalWorld, directionWorld));
 }
+bool HasStandardDirectionalGgx(MaterialSample material)
+{
+    return material.Model == MaterialModel::AnisotropicMetal ||
+           (material.Model == MaterialModel::Conductor && material.AlphaU != material.AlphaV);
+}
+
+float GetStandardGgxRotation(MaterialSample material)
+{
+    return material.Model == MaterialModel::AnisotropicMetal ? material.CoatingThickness * (2 * PI) : 0;
+}
+
+void EvaluateStandardDirectionalGgx(MaterialSample material,
+                                    float3 viewWorld,
+                                    float3 lightWorld,
+                                    out float3 outValue,
+                                    out float outPdf)
+{
+    outValue = 0;
+    outPdf = 0;
+    float3 normalWorld = material.ShadingNormalWorld;
+    if (dot(normalWorld, viewWorld) <= 0 || dot(normalWorld, lightWorld) <= 0)
+        return;
+    float3 halfWorld = NormalizeOrZero(viewWorld + lightWorld);
+    float viewHalfCosine = saturate(dot(viewWorld, halfWorld));
+    float3 terms = ComputeDirectionalGgxWorld(float2(material.AlphaU, material.AlphaV),
+                                              normalWorld,
+                                              material.TangentWorld,
+                                              GetStandardGgxRotation(material),
+                                              viewWorld,
+                                              lightWorld,
+                                              halfWorld);
+    float oneMinusCosine = 1 - viewHalfCosine;
+    float cosineSquared = oneMinusCosine * oneMinusCosine;
+    float3 fresnel =
+        material.Model == MaterialModel::Conductor
+            ? ComputeConductorFresnelRgb(viewHalfCosine, material.Eta, material.K)
+            : material.BaseColor + (1 - material.BaseColor) * (cosineSquared * cosineSquared * oneMinusCosine);
+    outValue = fresnel * (terms.x * terms.y);
+    outPdf = terms.z;
+}
+
+float3 SampleStandardDirectionalGgx(MaterialSample material, float3 viewWorld, float2 samples)
+{
+    if (dot(material.ShadingNormalWorld, viewWorld) <= 0)
+        return 0;
+    float radius = sqrt(samples.x);
+    float angle = 2 * PI * samples.y;
+    return SampleDirectionalGgxReflection(float2(material.AlphaU, material.AlphaV),
+                                          material.ShadingNormalWorld,
+                                          material.TangentWorld,
+                                          GetStandardGgxRotation(material),
+                                          viewWorld,
+                                          radius * float2(cos(angle), sin(angle)));
+}
 void EvaluateStandardBsdf(MaterialSample material,
                           float3 viewDirectionWorld,
                           float3 lightDirectionWorld,
                           out float3 outValue,
                           out float outPdf)
 {
+    if (HasStandardDirectionalGgx(material) == true)
+    {
+        EvaluateStandardDirectionalGgx(material, viewDirectionWorld, lightDirectionWorld, outValue, outPdf);
+        return;
+    }
     EvaluateScattering(material.BaseColor,
                        material.Metallic,
                        material.Roughness,
@@ -1790,6 +1852,8 @@ void EvaluateStandardBsdf(MaterialSample material,
 }
 float3 SampleStandardBsdf(MaterialSample material, float3 viewDirectionWorld, float3 samples)
 {
+    if (HasStandardDirectionalGgx(material) == true)
+        return SampleStandardDirectionalGgx(material, viewDirectionWorld, samples.yz);
     if (material.Model == MaterialModel::Program)
     {
         MaterialProgramInputs inputs;
@@ -1822,7 +1886,8 @@ float3 SampleStandardBsdf(MaterialSample material, float3 viewDirectionWorld, fl
 /// ProjectBrdf and Program materials have no such lobe here.
 bool HasStandardSpecularLobe(MaterialSample material)
 {
-    if (material.Model == MaterialModel::MetallicRoughness || material.Model == MaterialModel::Conductor)
+    if (material.Model == MaterialModel::MetallicRoughness || material.Model == MaterialModel::Conductor ||
+        material.Model == MaterialModel::AnisotropicMetal)
         return true;
     return material.Model == MaterialModel::DiffuseConductorMix && material.Metallic > 0;
 }
@@ -1840,6 +1905,11 @@ void EvaluateStandardSpecularLobe(MaterialSample material,
     outPdf = 0;
     if (HasStandardSpecularLobe(material) == false)
         return;
+    if (HasStandardDirectionalGgx(material) == true)
+    {
+        EvaluateStandardDirectionalGgx(material, viewDirectionWorld, lightDirectionWorld, outValue, outPdf);
+        return;
+    }
     EvaluateScatteringSpecularLobe(material.BaseColor,
                                    material.Metallic,
                                    material.Roughness,
@@ -1860,6 +1930,8 @@ float3 SampleStandardSpecularLobe(MaterialSample material, float3 viewDirectionW
 {
     if (HasStandardSpecularLobe(material) == false)
         return float3(0);
+    if (HasStandardDirectionalGgx(material) == true)
+        return SampleStandardDirectionalGgx(material, viewDirectionWorld, samples);
     // Probability one selects the visible-normal branch of the standard mixture sampler.
     const float3 directionWorld =
         SampleScatteringBsdf(material.ShadingNormalWorld,

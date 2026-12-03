@@ -18,6 +18,7 @@
 #include <lua.h>
 #include <lualib.h>
 
+#include "internal/command_validation.h"
 #include "internal/runtime.h"
 
 namespace ludus::runtime::behavior
@@ -228,41 +229,31 @@ bool ValidInput(const Contract& contract, const Invocation& input, Services serv
            ValidRecord(input.State, contract.State, input, services) &&
            ValidRecord(input.Event, contract.Event, input, services);
 }
-const Operation* Find(const Contract& contract, uint32 id) noexcept
-{
-    for (const auto& operation : contract.Operations)
-    {
-        if (operation.Id == id)
-        {
-            return &operation;
-        }
-    }
-    return nullptr;
-}
 CommandStatus Admit(const Contract& contract,
                     const Invocation& input,
                     Services services,
                     uint32 operation,
                     std::span<const Value> arguments) noexcept
 {
-    const auto* op = Find(contract, operation);
-    if (op == nullptr || op->Arguments.size() != arguments.size())
+    const Operation* operationOrNull = detail::FindOperation(contract, operation);
+    if (operationOrNull == nullptr || operationOrNull->Arguments.size() != arguments.size())
     {
         return CommandStatus::InvalidValue;
     }
-    if (input.Phase != op->Phase)
+    if (input.Phase != operationOrNull->Phase)
     {
         return CommandStatus::InvalidPhase;
     }
-    if ((input.Capabilities & op->Capability) != op->Capability)
+    if ((input.Capabilities & operationOrNull->Capability) != operationOrNull->Capability)
     {
         return CommandStatus::MissingCapability;
     }
     for (usize i = 0; i < arguments.size(); ++i)
     {
-        if (ValidValue(arguments[i], op->Arguments[i], input, services) == false)
+        if (ValidValue(arguments[i], operationOrNull->Arguments[i], input, services) == false)
         {
-            return op->Arguments[i].Type == Kind::Entity ? CommandStatus::InvalidEntity : CommandStatus::InvalidValue;
+            return operationOrNull->Arguments[i].Type == Kind::Entity ? CommandStatus::InvalidEntity
+                                                                      : CommandStatus::InvalidValue;
         }
     }
     return CommandStatus::Accepted;
@@ -301,6 +292,31 @@ Status Convert(scripting::Status code) noexcept
     }
 }
 } // namespace
+
+const Operation* detail::FindOperation(const Contract& contract, uint32 id) noexcept
+{
+    for (const Operation& operation : contract.Operations)
+    {
+        if (operation.Id == id)
+        {
+            return &operation;
+        }
+    }
+    return nullptr;
+}
+
+bool detail::IsContractValid(const Contract& contract) noexcept
+{
+    return ValidContract(contract);
+}
+
+CommandStatus detail::ValidateCommand(const Contract& contract,
+                                      const Invocation& invocation,
+                                      Services services,
+                                      const Command& command) noexcept
+{
+    return Admit(contract, invocation, services, command.Operation, {command.Arguments, command.Count});
+}
 
 Transaction::Transaction(const Contract& contract, const Invocation& input, Services services) noexcept
     : mContract(contract), mInput(input), mServices(services), mCandidate{ .State = input.State }

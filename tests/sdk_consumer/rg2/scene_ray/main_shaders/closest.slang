@@ -13,15 +13,15 @@ void ShadeClosest(SceneContext scene, SurfaceHit hit, inout RayQueryContext quer
     MaterialSample material = EvaluateMaterial(scene, hit);
     payload.Radiance = material.BaseColor + EvaluateEmission(scene, hit, -hit.IncomingRay.DirectionWorld);
     SelectedLight selected = SelectLight(scene, queries);
-    float triangleChoice = SampleSceneRandom(queries);
-    float u = SampleSceneRandom(queries);
-    float v = SampleSceneRandom(queries);
+    float triangleChoice = SampleUniformFloat01(queries);
+    float u = SampleUniformFloat01(queries);
+    float v = SampleUniformFloat01(queries);
     if (any(float3(triangleChoice, u, v) != payload.ExpectedRandom) ||
         (selected.HasSample == true && selected.LightIndex != payload.ExpectedLightIndex))
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_AUTHORED_FIRST);
     const uint INTEGER_RANGE_MINIMUM = 5;
     const uint INTEGER_RANGE_MAXIMUM = 12;
-    uint integerSample = SampleSceneRandom(queries, INTEGER_RANGE_MINIMUM, INTEGER_RANGE_MAXIMUM);
+    uint integerSample = SampleUniformUInt(queries, INTEGER_RANGE_MINIMUM, INTEGER_RANGE_MAXIMUM);
     if (integerSample != payload.ExpectedInteger)
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_AUTHORED_FIRST);
     LightSample light = SampleIncidentLight(scene, selected, hit, float3(triangleChoice, u, v));

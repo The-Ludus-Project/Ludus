@@ -161,7 +161,7 @@ Start(const ApplicationInfo& appInfo, const WindowInfo& windowInfo, BackendSelec
 [[nodiscard]] StartupInfo GetStartup() noexcept;
 /// @brief Surface settings for the next frame.
 ///
-/// Zero dimensions skip acquisition.
+/// Zero dimensions skip opening a frame.
 /// Call only between frames after Ready; dimensions must fit negotiated limits.
 /// Native Vulkan negotiates/clamps the requested extent against surface limits.
 struct FrameTarget final
@@ -173,10 +173,10 @@ struct FrameTarget final
     ludus::foundation::float64 Blue = 0;
     ludus::foundation::float64 Alpha = 1;
     /// False records an offscreen-only frame without acquiring, clearing or
-    /// presenting the surface. Vulkan, Direct3D 12, WebGPU and WebGL 2 support
-    /// this mode. Metal returns Unsupported and preserves the previous target.
+    /// presenting the surface. Every backend supports this mode while the
+    /// drawable is unavailable, including when a native window is minimized.
     /// Offscreen and presented submissions share the same frame slots and resource
-    /// retirement. On Vulkan an offscreen frame can run while the drawable is unavailable.
+    /// retirement.
     /// Dimensions still describe the logical frame extent and must be nonzero
     /// to open a frame. Surface passes and compatibility fullscreen draws are
     /// invalid in this mode; explicit texture passes and compute remain usable.

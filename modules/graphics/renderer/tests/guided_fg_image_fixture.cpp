@@ -22,6 +22,7 @@ constexpr uint32 PHOTON_EVENTS = 2;
 constexpr uint16 EMITTER_DIMENSION = 8;
 constexpr uint16 SCATTER_DIMENSION = 12;
 constexpr uint16 GATHER_DIMENSION = 48;
+constexpr uint16 GLOSSY_CAMERA_DIMENSION = 32;
 
 math::Vector3 NarrowFgVector(math::Vector3d value) noexcept
 {
@@ -235,6 +236,137 @@ void GatherFgImageIndirect(const FgImageFixture& fixture,
         inoutImage[pixel] = inoutImage[pixel] + math::Hadamard(WidenFgVector(bsdf.Weight), density);
     }
 }
+// Probe the actual, disconnected receiver geometry while keeping the camera's
+// glossy lobe out of the footprint measurement. All receivers in this fixture
+// are untextured Lambertian triangles with matching geometric/shading normals.
+constexpr usize EDGE_COLUMNS = 8;
+constexpr usize RECEIVER_TRIANGLES = 2;
+
+void MeasureFgReceiverRows(const FgImageFixture& fixture,
+                           BorrowedView<const FgOraclePhoton> photons,
+                           usize receiverTriangle,
+                           usize firstRow,
+                           usize rowCount,
+                           FgEdgeProfile& inoutProfile)
+{
+    const FgOracleTriangle& receiver = fixture.Triangles[receiverTriangle];
+    const FgOracleTriangle& detached = fixture.Triangles[fixture.FirstDetachedReceiverTriangle];
+    const FgOracleTriangle& main = fixture.Triangles[fixture.FirstMainReceiverTriangle];
+    const float64 widthWorld = detached.BWorld.X - detached.AWorld.X;
+    const float64 stepWorld = (receiver.CWorld.Y - receiver.AWorld.Y) / static_cast<float64>(rowCount);
+    const math::Vector3d normalWorld{0, 0, 1};
+    Array<FgOraclePhoton> localPhotons;
+    for (usize index = 0; index < photons.GetSize(); ++index)
+    {
+        const FgOraclePhoton& photon = photons[index];
+        if (photon.TriangleIndex >= receiverTriangle && photon.TriangleIndex < receiverTriangle + RECEIVER_TRIANGLES)
+        {
+            REQUIRE(localPhotons.TryAdd(photon) == true);
+        }
+    }
+    const BorrowedView<const FgOraclePhoton> sameReceiver{localPhotons.GetData(), localPhotons.GetSize()};
+    for (usize row = 0; row < rowCount; ++row)
+    {
+        const float64 yWorld = receiver.AWorld.Y + (static_cast<float64>(row) + 0.5) * stepWorld;
+        FgEdgeRow& result = inoutProfile[firstRow + row];
+        result.DistanceFromEdgeWorld = yWorld - main.AWorld.Y;
+        result.AreaWorld = stepWorld * widthWorld;
+        for (usize column = 0; column < EDGE_COLUMNS; ++column)
+        {
+            const float64 xWorld = detached.AWorld.X + (static_cast<float64>(column) + 0.5) * widthWorld / EDGE_COLUMNS;
+            const math::Vector3d positionWorld{xWorld, yWorld, receiver.AWorld.Z};
+            const float64 measured = GatherFgOraclePhotons(photons,
+                                                           positionWorld,
+                                                           normalWorld,
+                                                           normalWorld,
+                                                           receiver.Material,
+                                                           FG_IMAGE_RADIUS_WORLD,
+                                                           true)
+                                         .X;
+            const float64 local = GatherFgOraclePhotons(sameReceiver,
+                                                        positionWorld,
+                                                        normalWorld,
+                                                        normalWorld,
+                                                        receiver.Material,
+                                                        FG_IMAGE_RADIUS_WORLD,
+                                                        true)
+                                      .X;
+            result.Radiance += measured / EDGE_COLUMNS;
+            result.CrossSurfaceRadiance += (measured - local) / EDGE_COLUMNS;
+        }
+    }
+}
+
+void AccumulateFgGlossyCamera(const FgImageFixture& fixture,
+                              const math::Matrix4& clipToWorld,
+                              math::Vector3d eyeWorld,
+                              BorrowedView<const FgOraclePhoton> photons,
+                              math::RandomKey key,
+                              uint32 sample,
+                              FgGlossyCausticsResult& inoutResult)
+{
+    const BorrowedView<const FgOracleTriangle> triangles{fixture.Triangles.GetData(), fixture.Triangles.GetSize()};
+    for (uint32 pixel = 0; pixel < FG_IMAGE_PHOTON_PATHS; ++pixel)
+    {
+        const float32 x = 2 * (static_cast<float32>(pixel % FG_IMAGE_WIDTH) + 0.5F) / FG_IMAGE_WIDTH - 1;
+        const float32 y = 1 - 2 * (static_cast<float32>(pixel / FG_IMAGE_WIDTH) + 0.5F) / FG_IMAGE_HEIGHT;
+        const math::Vector4 farPoint = clipToWorld * math::Vector4{x, y, 1, 1};
+        const math::Vector3d farWorld =
+            WidenFgVector({farPoint.X / farPoint.W, farPoint.Y / farPoint.W, farPoint.Z / farPoint.W});
+        const math::Vector3d directionWorld = NormalizeFgVector(farWorld - eyeWorld);
+        FgOracleHit reflector;
+        if (TraceFgOracleClosest(triangles, eyeWorld, directionWorld, reflector) == false)
+        {
+            continue;
+        }
+        const ReferenceBsdf& glossy = triangles[reflector.TriangleIndex].Material;
+        // The saved World has one finite metallic lobe below the graph's glossy threshold.
+        if (glossy.Scattering.Model != MaterialModel::MetallicRoughness)
+        {
+            continue;
+        }
+        ReferenceBsdfSample reflected;
+        REQUIRE(SampleReferenceBsdf(glossy,
+                                    NarrowFgVector(reflector.NormalWorld),
+                                    NarrowFgVector(-directionWorld),
+                                    SampleFgTriple(key, pixel, sample, GLOSSY_CAMERA_DIMENSION),
+                                    reflected) == rhi::RasterStatus::Ready);
+        if (reflected.Accepted == false)
+        {
+            continue;
+        }
+        const math::Vector3d reflectedDirectionWorld = WidenFgVector(reflected.Direction);
+        FgOracleHit receiver;
+        if (TraceFgOracleClosest(triangles,
+                                 reflector.PositionWorld + reflector.NormalWorld * RAY_EPSILON_WORLD,
+                                 reflectedDirectionWorld,
+                                 receiver) == false)
+        {
+            continue;
+        }
+        const ReferenceBsdf& material = triangles[receiver.TriangleIndex].Material;
+        if (material.Scattering.Model != MaterialModel::Diffuse)
+        {
+            continue;
+        }
+        ++inoutResult.ReflectedReceiverSamples;
+        ++inoutResult.ReflectedHitsPerPixel[pixel];
+        if (receiver.TriangleIndex >= fixture.FirstDetachedReceiverTriangle &&
+            receiver.TriangleIndex < fixture.FirstDetachedReceiverTriangle + RECEIVER_TRIANGLES)
+        {
+            ++inoutResult.DetachedReceiverSamples;
+            ++inoutResult.DetachedHitsPerPixel[pixel];
+        }
+        const math::Vector3d density = GatherFgOraclePhotons(photons,
+                                                             receiver.PositionWorld,
+                                                             receiver.NormalWorld,
+                                                             -reflectedDirectionWorld,
+                                                             material,
+                                                             FG_IMAGE_RADIUS_WORLD,
+                                                             true);
+        inoutResult.Image[pixel] = inoutResult.Image[pixel] + math::Hadamard(WidenFgVector(reflected.Weight), density);
+    }
+}
 } // namespace
 
 void FgImageFixture::Build(const source_format::SceneSource& source)
@@ -274,6 +406,8 @@ void FgImageFixture::Build(const source_format::SceneSource& source)
         REQUIRE(Materials.TryAdd(material) == true);
     }
     bool hasEmitter = false;
+    bool hasMainReceiver = false;
+    bool hasDetachedReceiver = false;
     for (const source_format::SourceObject& object : source.Objects)
     {
         REQUIRE(object.PositionsWorld.GetSize() == QUAD_CORNERS);
@@ -281,6 +415,18 @@ void FgImageFixture::Build(const source_format::SceneSource& source)
         REQUIRE(object.PolygonIndices.GetSize() == QUAD_CORNERS);
         REQUIRE(object.Material < Materials.GetSize());
         const SceneShaderMaterial& material = Materials[object.Material];
+        if (object.Name.GetView() == "Main receiver")
+        {
+            REQUIRE(hasMainReceiver == false);
+            hasMainReceiver = true;
+            FirstMainReceiverTriangle = Triangles.GetSize();
+        }
+        if (object.Name.GetView() == "Disconnected edge probe")
+        {
+            REQUIRE(hasDetachedReceiver == false);
+            hasDetachedReceiver = true;
+            FirstDetachedReceiverTriangle = Triangles.GetSize();
+        }
         const uint32 firstVertex = static_cast<uint32>(PositionsWorld.GetSize());
         for (uint32 corner : object.PolygonIndices)
         {
@@ -316,6 +462,8 @@ void FgImageFixture::Build(const source_format::SceneSource& source)
         }
     }
     REQUIRE(hasEmitter == true);
+    REQUIRE(hasMainReceiver == true);
+    REQUIRE(hasDetachedReceiver == true);
     const FgOracleTriangle& emitter = Triangles[FirstEmitterTriangle];
     REQUIRE(NormalizeFgVector(math::Cross(emitter.BWorld - emitter.AWorld, emitter.CWorld - emitter.AWorld)) ==
             math::Vector3d{0, -1, 0});
@@ -348,6 +496,155 @@ void ComputeFgImageOracle(const FgImageFixture& fixture,
     {
         outResult.Indirect[pixel] = outResult.Indirect[pixel] * (1 / static_cast<float64>(sampleCount));
         outResult.VisibleCaustics[pixel] = outResult.VisibleCaustics[pixel] * (1 / static_cast<float64>(sampleCount));
+    }
+}
+ViewDescription MakeFgGlossyEdgeView()
+{
+    constexpr math::Vector3 EYE_WORLD{-3, 1.1F, 1.9F};
+    constexpr math::Vector3 TARGET_WORLD{0.92F, -0.25F, 0.53F};
+    constexpr float32 VERTICAL_FOV_RADIANS = 0.17F;
+    constexpr float32 NEAR_WORLD = 0.05F;
+    constexpr float32 FAR_WORLD = 20;
+    math::Matrix4 viewToClip;
+    REQUIRE(math::TryPerspectiveReverseZ(VERTICAL_FOV_RADIANS,
+                                         static_cast<float32>(ASPECT),
+                                         NEAR_WORLD,
+                                         FAR_WORLD,
+                                         viewToClip) == math::MathStatus::Success);
+    for (math::Vector4& column : viewToClip.Columns)
+    {
+        column.Z = column.W - column.Z;
+    }
+    math::Matrix4 worldToView;
+    REQUIRE(math::TryLookAt(EYE_WORLD, TARGET_WORLD, {0, 1, 0}, worldToView) == math::MathStatus::Success);
+    ViewDescription view;
+    view.CameraPosition = EYE_WORLD;
+    view.WorldToClip = viewToClip * worldToView;
+    return view;
+}
+
+void ComputeFgGlossyCaustics(const FgImageFixture& fixture,
+                             const ViewDescription& view,
+                             uint64 seed,
+                             uint32 sampleCount,
+                             FgGlossyCausticsResult& outResult,
+                             FgEdgeProfile* outProfileOrNull)
+{
+    REQUIRE(sampleCount > 0);
+    REQUIRE(fixture.FirstMainReceiverTriangle != fixture.FirstDetachedReceiverTriangle);
+    outResult = {};
+    if (outProfileOrNull != nullptr)
+    {
+        *outProfileOrNull = {};
+    }
+    math::Matrix4 clipToWorld;
+    REQUIRE(math::TryInverse(view.WorldToClip, clipToWorld) == math::MathStatus::Success);
+    const math::RandomKey key{seed};
+    Array<FgOraclePhoton> photons;
+    Array<FgOraclePhoton> caustics;
+    uint64 lowScoreEmitted = 0;
+    for (uint32 sample = 0; sample < sampleCount; ++sample)
+    {
+        EmitFgImagePhotons(fixture, key, sample, false, photons, lowScoreEmitted);
+        caustics.Clear();
+        for (const FgOraclePhoton& photon : photons)
+        {
+            if (photon.IsCaustic == true)
+            {
+                REQUIRE(caustics.TryAdd(photon) == true);
+            }
+        }
+        outResult.RetainedCaustics += caustics.GetSize();
+        const BorrowedView<const FgOraclePhoton> records{caustics.GetData(), caustics.GetSize()};
+        AccumulateFgGlossyCamera(fixture,
+                                 clipToWorld,
+                                 WidenFgVector(view.CameraPosition),
+                                 records,
+                                 key,
+                                 sample,
+                                 outResult);
+        if (outProfileOrNull != nullptr)
+        {
+            MeasureFgReceiverRows(fixture,
+                                  records,
+                                  fixture.FirstDetachedReceiverTriangle,
+                                  0,
+                                  FG_DETACHED_EDGE_ROWS,
+                                  *outProfileOrNull);
+            MeasureFgReceiverRows(fixture,
+                                  records,
+                                  fixture.FirstMainReceiverTriangle,
+                                  FG_DETACHED_EDGE_ROWS,
+                                  FG_MAIN_EDGE_ROWS,
+                                  *outProfileOrNull);
+        }
+    }
+    const float64 inverseSamples = 1 / static_cast<float64>(sampleCount);
+    for (math::Vector3d& pixel : outResult.Image)
+    {
+        pixel = pixel * inverseSamples;
+    }
+    if (outProfileOrNull != nullptr)
+    {
+        for (FgEdgeRow& row : *outProfileOrNull)
+        {
+            row.Radiance *= inverseSamples;
+            row.CrossSurfaceRadiance *= inverseSamples;
+        }
+    }
+}
+void ComputeFgUnfilteredEdge(const FgImageFixture& fixture, uint64 seed, uint32 sampleCount, FgEdgeProfile& outProfile)
+{
+    REQUIRE(sampleCount > 0);
+    REQUIRE(fixture.FirstMainReceiverTriangle != fixture.FirstDetachedReceiverTriangle);
+    outProfile = {};
+    // Initialize the same physical row locations and areas as the center probes.
+    MeasureFgReceiverRows(fixture, {}, fixture.FirstDetachedReceiverTriangle, 0, FG_DETACHED_EDGE_ROWS, outProfile);
+    MeasureFgReceiverRows(fixture,
+                          {},
+                          fixture.FirstMainReceiverTriangle,
+                          FG_DETACHED_EDGE_ROWS,
+                          FG_MAIN_EDGE_ROWS,
+                          outProfile);
+    const FgOracleTriangle& detached = fixture.Triangles[fixture.FirstDetachedReceiverTriangle];
+    const FgOracleTriangle& main = fixture.Triangles[fixture.FirstMainReceiverTriangle];
+    const float64 detachedStepWorld = (detached.CWorld.Y - detached.AWorld.Y) / FG_DETACHED_EDGE_ROWS;
+    const float64 mainStepWorld = (main.CWorld.Y - main.AWorld.Y) / FG_MAIN_EDGE_ROWS;
+    const math::RandomKey key{seed};
+    Array<FgOraclePhoton> photons;
+    uint64 lowScoreEmitted = 0;
+    for (uint32 sample = 0; sample < sampleCount; ++sample)
+    {
+        EmitFgImagePhotons(fixture, key, sample, false, photons, lowScoreEmitted);
+        for (const FgOraclePhoton& photon : photons)
+        {
+            if (photon.IsCaustic == false || photon.PositionWorld.X < detached.AWorld.X ||
+                photon.PositionWorld.X >= detached.BWorld.X)
+            {
+                continue;
+            }
+            const bool isMain = photon.TriangleIndex >= fixture.FirstMainReceiverTriangle &&
+                                photon.TriangleIndex < fixture.FirstMainReceiverTriangle + RECEIVER_TRIANGLES;
+            const bool isDetached = photon.TriangleIndex >= fixture.FirstDetachedReceiverTriangle &&
+                                    photon.TriangleIndex < fixture.FirstDetachedReceiverTriangle + RECEIVER_TRIANGLES;
+            if (isMain == false && isDetached == false)
+            {
+                continue;
+            }
+            const FgOracleTriangle& receiver = isMain == true ? main : detached;
+            const float64 stepWorld = isMain == true ? mainStepWorld : detachedStepWorld;
+            const usize firstRow = isMain == true ? FG_DETACHED_EDGE_ROWS : 0;
+            const usize rowCount = isMain == true ? FG_MAIN_EDGE_ROWS : FG_DETACHED_EDGE_ROWS;
+            const float64 positionInRows = (photon.PositionWorld.Y - receiver.AWorld.Y) / stepWorld;
+            const usize row = math::Min(static_cast<usize>(math::Max(positionInRows, 0.0)), rowCount - 1);
+            outProfile[firstRow + row].Radiance += photon.Flux.X * static_cast<float64>(receiver.Material.BaseColor.X);
+        }
+    }
+    for (FgEdgeRow& row : outProfile)
+    {
+        // For a Lambertian receiver, incidence flux times rho/pi is the
+        // outgoing radiance integrated over the receiver cell.
+        row.Radiance /= math::kPi * row.AreaWorld * sampleCount;
     }
 }
 } // namespace ludus::graphics::renderer::testing

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cmath>
 
 namespace
@@ -59,12 +60,14 @@ struct Barycentric final
     float64 V;
 };
 
-// Independently emulate bilinear hardware sampling at the public UVs.
-float64 SampleIrradiance(const rr::StaticLightingChart& chart, uint32 triangle, Barycentric sample)
+struct AtlasPosition final
 {
-    const uint32 columns = chart.Width / format::BAKE_CHART_TILE_PIXELS;
-    const uint32 rows = chart.Height / format::BAKE_CHART_TILE_PIXELS;
-    const format::BakeChartLayout layout{chart.Width, chart.Height, columns * rows};
+    float64 X;
+    float64 Y;
+};
+
+AtlasPosition GetAtlasUv(const format::BakeChartLayout& layout, uint32 triangle, Barycentric sample)
+{
     float32 firstU = 0;
     float32 firstV = 0;
     float32 secondU = 0;
@@ -75,10 +78,23 @@ float64 SampleIrradiance(const rr::StaticLightingChart& chart, uint32 triangle, 
     REQUIRE(format::TryGetBakeChartUv(layout, triangle, 1, secondU, secondV) == true);
     REQUIRE(format::TryGetBakeChartUv(layout, triangle, 2, thirdU, thirdV) == true);
     const float64 weight = 1 - sample.U - sample.V;
-    const float64 x =
-        (float64(firstU) * weight + float64(secondU) * sample.U + float64(thirdU) * sample.V) * chart.Width - .5;
-    const float64 y =
-        (float64(firstV) * weight + float64(secondV) * sample.U + float64(thirdV) * sample.V) * chart.Height - .5;
+    return {
+        float64(firstU) * weight + float64(secondU) * sample.U + float64(thirdU) * sample.V,
+        float64(firstV) * weight + float64(secondV) * sample.U + float64(thirdV) * sample.V,
+    };
+}
+
+AtlasPosition GetBilinearCoordinate(const rr::StaticLightingChart& chart, AtlasPosition atlasUv)
+{
+    return {atlasUv.X * chart.Width - .5, atlasUv.Y * chart.Height - .5};
+}
+
+// Independently emulate bilinear hardware sampling at any stored level.
+float64 SampleLevelIrradiance(const rr::StaticLightingChart& chart, AtlasPosition atlasUv)
+{
+    const AtlasPosition coordinate = GetBilinearCoordinate(chart, atlasUv);
+    const float64 x = coordinate.X;
+    const float64 y = coordinate.Y;
     const usize left = static_cast<usize>(std::floor(x));
     const usize lower = static_cast<usize>(std::floor(y));
     const float64 horizontal = x - static_cast<float64>(left);
@@ -88,6 +104,14 @@ float64 SampleIrradiance(const rr::StaticLightingChart& chart, uint32 triangle, 
     const float64 top =
         std::lerp(ReadIrradiance(chart, left, lower + 1), ReadIrradiance(chart, left + 1, lower + 1), horizontal);
     return std::lerp(bottom, top, vertical);
+}
+
+float64 SampleIrradiance(const rr::StaticLightingChart& chart, uint32 triangle, Barycentric sample)
+{
+    const uint32 columns = chart.Width / format::BAKE_CHART_TILE_PIXELS;
+    const uint32 rows = chart.Height / format::BAKE_CHART_TILE_PIXELS;
+    const format::BakeChartLayout layout{chart.Width, chart.Height, columns * rows};
+    return SampleLevelIrradiance(chart, GetAtlasUv(layout, triangle, sample));
 }
 
 enum class ReceiverCase : uint8
@@ -631,4 +655,394 @@ TEST_CASE("A bounded unoccluded panel can reveal a peak missed by fixed receiver
                        << " reference peak x=" << reference.Features.PeakX << " mean abs " << uniform.MeanAbsolute
                        << '/' << selected.MeanAbsolute);
     }
+}
+
+namespace
+{
+// Tarini, Yuksel and Lefebvre, Rethinking Texture Mapping (SIGGRAPH 2017,
+// §§4.1, 4.3, doi:10.1145/3084873.3084911) motivate checking both the filter
+// footprint and surface continuity. Thanks to the authors. This trial keeps
+// the engine's existing UVs and replicates edges independently.
+constexpr uint32 CHART_MIP_DOWNSAMPLE = 2;
+constexpr uint32 CHART_MIP_TEXEL_AREA_RATIO = CHART_MIP_DOWNSAMPLE * CHART_MIP_DOWNSAMPLE;
+constexpr uint32 CHART_MIP_COUNT = 2;
+constexpr uint32 CHART_MIP_FIXTURE_TILES_PER_ROW = 2;
+constexpr uint32 CHART_MIP_FIXTURE_TRIANGLES = CHART_MIP_FIXTURE_TILES_PER_ROW * CHART_MIP_FIXTURE_TILES_PER_ROW;
+constexpr uint32 CHART_MIP_FIXTURE_SIDE = CHART_MIP_FIXTURE_TILES_PER_ROW * format::BAKE_CHART_TILE_PIXELS;
+constexpr usize CHART_MIP_FIXTURE_BYTES =
+    usize{CHART_MIP_FIXTURE_SIDE} * CHART_MIP_FIXTURE_SIDE * rr::internal::CORNER_CHART_TEXEL_BYTES;
+
+bool IsChartFootprintIsolated(const format::BakeChartLayout& layout,
+                              uint32 triangle,
+                              const rr::StaticLightingChart& level,
+                              uint32 divisor)
+{
+    const uint32 columns = layout.Width / format::BAKE_CHART_TILE_PIXELS;
+    const uint32 tileSide = format::BAKE_CHART_TILE_PIXELS / divisor;
+    const uint32 tileX = (triangle % columns) * tileSide;
+    const uint32 tileY = (triangle / columns) * tileSide;
+    // UV is affine over each triangle, so its extrema at the three corners
+    // bound every possible four-tap bilinear footprint inside that triangle.
+    for (const Barycentric corner : {Barycentric{0, 0}, Barycentric{1, 0}, Barycentric{0, 1}})
+    {
+        const AtlasPosition coordinate = GetBilinearCoordinate(level, GetAtlasUv(layout, triangle, corner));
+        if (coordinate.X < tileX || coordinate.Y < tileY || std::floor(coordinate.X) + 1 >= tileX + tileSide ||
+            std::floor(coordinate.Y) + 1 >= tileY + tileSide)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+void CookReplicatedChartMip(const rr::StaticLightingChart& source,
+                            BorrowedView<uint8> outPixels,
+                            rr::StaticLightingChart& outMip)
+{
+    const uint32 width = source.Width / CHART_MIP_DOWNSAMPLE;
+    const uint32 height = source.Height / CHART_MIP_DOWNSAMPLE;
+    const usize texelBytes = rr::GetStaticLightingChartTexelBytes(source.Format);
+    REQUIRE(outPixels.GetSize() == usize{width} * height * texelBytes);
+    // In the admitted 4x4 source tile, each 2x2 reduction block consists
+    // of one interior texel and three copies. The caller verifies this
+    // precondition. Copying preserves the exact linear box-filter result.
+    for (uint32 y = 0; y < height; ++y)
+    {
+        for (uint32 x = 0; x < width; ++x)
+        {
+            const usize sourceOffset = (usize{y} * source.Width + x) * CHART_MIP_DOWNSAMPLE * texelBytes;
+            const usize outputOffset = (usize{y} * width + x) * texelBytes;
+            for (usize channel = 0; channel < texelBytes; ++channel)
+            {
+                outPixels[outputOffset + channel] = source.Pixels[sourceOffset + channel];
+            }
+        }
+    }
+    outMip = source;
+    outMip.Width = width;
+    outMip.Height = height;
+    outMip.Pixels = outPixels;
+}
+
+void CheckMipSourceReplication(const rr::StaticLightingChart& chart)
+{
+    const usize texelBytes = rr::GetStaticLightingChartTexelBytes(chart.Format);
+    const usize rowBytes = chart.Width * texelBytes;
+    for (uint32 y = 0; y < chart.Height; y += CHART_MIP_DOWNSAMPLE)
+    {
+        for (uint32 x = 0; x < chart.Width; x += CHART_MIP_DOWNSAMPLE)
+        {
+            const usize offset = usize{y} * rowBytes + x * texelBytes;
+            for (usize channel = 0; channel < texelBytes; ++channel)
+            {
+                const uint8 value = chart.Pixels[offset + channel];
+                REQUIRE(value == chart.Pixels[offset + texelBytes + channel]);
+                REQUIRE(value == chart.Pixels[offset + rowBytes + channel]);
+                REQUIRE(value == chart.Pixels[offset + rowBytes + texelBytes + channel]);
+            }
+        }
+    }
+}
+
+float64 SampleChartLod(const rr::StaticLightingChart& source,
+                       const rr::StaticLightingChart& mip,
+                       AtlasPosition atlasUv,
+                       float64 lod)
+{
+    return std::lerp(SampleLevelIrradiance(source, atlasUv), SampleLevelIrradiance(mip, atlasUv), lod);
+}
+
+constexpr float64 DARK_STEP = .25;
+constexpr float64 BRIGHT_STEP = .75;
+constexpr float64 RAMP_OFFSET = .125;
+constexpr float64 RAMP_X_SLOPE = .5;
+constexpr float64 RAMP_Y_SLOPE = .25;
+
+constexpr float64 EvaluateRamp(float64 x, float64 y)
+{
+    return RAMP_OFFSET + RAMP_X_SLOPE * x + RAMP_Y_SLOPE * y;
+}
+
+// Exact box average over a footprint centred at (x,y) on the unit receiver.
+// x+y=1 divides the two constant triangles; integrate the clipped triangle
+// area by inclusion-exclusion over the axis-aligned square footprint.
+float64 IntegrateStep(float64 x, float64 y, float64 width)
+{
+    const float64 distance = (1 - x - y + width) / width;
+    const float64 first = std::max(distance, 0.);
+    const float64 second = std::max(distance - 1, 0.);
+    const float64 third = std::max(distance - 2, 0.);
+    const float64 darkAreaFraction = .5 * (first * first - 2 * second * second + third * third);
+    return std::lerp(BRIGHT_STEP, DARK_STEP, darkAreaFraction);
+}
+
+void EncodeMipFixtureTile(const format::BakeChartLayout& layout,
+                          uint32 triangle,
+                          math::Vector3 cornerIrradiance,
+                          BorrowedView<uint8> outPixels)
+{
+    constexpr usize CORNERS = rr::internal::BAKE_CORNERS_PER_TRIANGLE;
+    StaticArray<rr::internal::ReferenceSum, CORNERS> corners{};
+    corners[0].Value.X = cornerIrradiance.X;
+    corners[1].Value.X = cornerIrradiance.Y;
+    corners[2].Value.X = cornerIrradiance.Z;
+    rr::internal::EncodeStaticLightingCornerTile(layout, triangle, corners, 1, {1, 1, 1}, outPixels);
+}
+} // namespace
+
+TEST_CASE("Chart-aware mip trial isolates packed 4x4 tiles but does not improve minification",
+          "[static-lighting][lightmap-minification]")
+{
+    const bool hasDiscontinuity = GENERATE(false, true);
+    const format::BakeChartLayout layout{CHART_MIP_FIXTURE_SIDE, CHART_MIP_FIXTURE_SIDE, CHART_MIP_FIXTURE_TRIANGLES};
+    StaticArray<uint8, CHART_MIP_FIXTURE_BYTES> pixels{};
+    constexpr uint32 FIRST_TRIANGLE = 0;
+    constexpr uint32 SECOND_TRIANGLE = 1;
+    constexpr uint32 DARK_CONTROL = 2;
+    constexpr uint32 BRIGHT_CONTROL = 3;
+    EncodeMipFixtureTile(layout,
+                         FIRST_TRIANGLE,
+                         hasDiscontinuity == true
+                             ? math::Vector3{DARK_STEP, DARK_STEP, DARK_STEP}
+                             : math::Vector3{EvaluateRamp(0, 0), EvaluateRamp(1, 0), EvaluateRamp(0, 1)},
+                         pixels);
+    EncodeMipFixtureTile(layout,
+                         SECOND_TRIANGLE,
+                         hasDiscontinuity == true
+                             ? math::Vector3{BRIGHT_STEP, BRIGHT_STEP, BRIGHT_STEP}
+                             : math::Vector3{EvaluateRamp(1, 0), EvaluateRamp(1, 1), EvaluateRamp(0, 1)},
+                         pixels);
+    EncodeMipFixtureTile(layout, DARK_CONTROL, {0, 0, 0}, pixels);
+    EncodeMipFixtureTile(layout, BRIGHT_CONTROL, {1, 1, 1}, pixels);
+    const rr::StaticLightingChart source
+    {
+        .Width = layout.Width,
+        .Height = layout.Height,
+        .Pixels = pixels,
+        .Format = rhi::RasterFormat::Rgba16Float,
+    };
+    CheckMipSourceReplication(source);
+    StaticArray<uint8, CHART_MIP_FIXTURE_BYTES / CHART_MIP_TEXEL_AREA_RATIO> mipPixels{};
+    rr::StaticLightingChart mip;
+    constexpr uint32 TIMED_COOKS = 1000;
+    const uint64 start = time::NowTicks();
+    for (uint32 cook = 0; cook < TIMED_COOKS; ++cook)
+    {
+        CookReplicatedChartMip(source, mipPixels, mip);
+    }
+    const float64 cookMilliseconds = float64(time::NowTicks() - start) / (TIMED_COOKS * NANOSECONDS_PER_MILLISECOND);
+    rr::StaticLightingChart nextMip;
+    nextMip.Width = mip.Width / CHART_MIP_DOWNSAMPLE;
+    nextMip.Height = mip.Height / CHART_MIP_DOWNSAMPLE;
+    for (uint32 triangle = 0; triangle < layout.TriangleCount; ++triangle)
+    {
+        REQUIRE(IsChartFootprintIsolated(layout, triangle, source, 1));
+        REQUIRE(IsChartFootprintIsolated(layout, triangle, mip, CHART_MIP_DOWNSAMPLE));
+        CHECK(IsChartFootprintIsolated(layout, triangle, nextMip, CHART_MIP_TEXEL_AREA_RATIO) == false);
+    }
+
+    constexpr uint32 LOD_INTERVALS = 4;
+    constexpr uint32 SAMPLE_INTERVALS = 32;
+    constexpr float64 MIN_FOOTPRINT = .125;
+    constexpr float64 MAX_FOOTPRINT = .5;
+    for (uint32 level = 0; level <= LOD_INTERVALS; ++level)
+    {
+        const float64 lod = float64(level) / LOD_INTERVALS;
+        float64 maxSeam = 0;
+        float64 baselineSquaredError = 0;
+        float64 candidateSquaredError = 0;
+        usize sampleCount = 0;
+        for (uint32 row = 0; row <= SAMPLE_INTERVALS; ++row)
+        {
+            const float64 fraction = float64(row) / SAMPLE_INTERVALS;
+            const float64 left =
+                SampleChartLod(source, mip, GetAtlasUv(layout, FIRST_TRIANGLE, {1 - fraction, fraction}), lod);
+            const float64 right = SampleChartLod(source, mip, GetAtlasUv(layout, SECOND_TRIANGLE, {0, fraction}), lod);
+            maxSeam = std::max(maxSeam, std::abs(right - left));
+            if (hasDiscontinuity == true)
+            {
+                CHECK(left == DARK_STEP);
+                CHECK(right == BRIGHT_STEP);
+            }
+            for (uint32 column = 0; column <= SAMPLE_INTERVALS - row; ++column)
+            {
+                const Barycentric point{float64(column) / SAMPLE_INTERVALS, fraction};
+                CHECK(SampleChartLod(source, mip, GetAtlasUv(layout, DARK_CONTROL, point), lod) == 0);
+                CHECK(SampleChartLod(source, mip, GetAtlasUv(layout, BRIGHT_CONTROL, point), lod) == 1);
+            }
+
+            for (uint32 column = 0; column <= SAMPLE_INTERVALS; ++column)
+            {
+                for (const float64 width : {MIN_FOOTPRINT, MAX_FOOTPRINT})
+                {
+                    const float64 x = std::lerp(width * .5, 1 - width * .5, float64(column) / SAMPLE_INTERVALS);
+                    const float64 y = std::lerp(width * .5, 1 - width * .5, fraction);
+                    const bool isFirstTriangle = x + y <= 1;
+                    const AtlasPosition uv = isFirstTriangle == true
+                                                 ? GetAtlasUv(layout, FIRST_TRIANGLE, {x, y})
+                                                 : GetAtlasUv(layout, SECOND_TRIANGLE, {x + y - 1, 1 - x});
+                    const float64 reference =
+                        hasDiscontinuity == true ? IntegrateStep(x, y, width) : EvaluateRamp(x, y);
+                    const float64 baselineError = SampleLevelIrradiance(source, uv) - reference;
+                    const float64 candidateError = SampleChartLod(source, mip, uv, lod) - reference;
+                    baselineSquaredError += baselineError * baselineError;
+                    candidateSquaredError += candidateError * candidateError;
+                    ++sampleCount;
+                }
+            }
+        }
+        const float64 baselineRmse = std::sqrt(baselineSquaredError / float64(sampleCount));
+        const float64 candidateRmse = std::sqrt(candidateSquaredError / float64(sampleCount));
+        if (hasDiscontinuity == true)
+        {
+            CHECK(baselineRmse > 0);
+            CHECK(candidateRmse == baselineRmse);
+        }
+        else
+        {
+            CHECK(baselineRmse == 0);
+            CHECK((candidateRmse > 0) == (level > 0));
+            CHECK((maxSeam > 0) == (level > 0));
+        }
+        WARN("step=" << hasDiscontinuity << " lod=" << lod << " RMSE=" << baselineRmse << '/' << candidateRmse
+                     << " seam=" << maxSeam);
+    }
+    WARN("levels=" << CHART_MIP_COUNT << " atlas bytes=" << source.Pixels.GetSize() << '/'
+                   << source.Pixels.GetSize() + mip.Pixels.GetSize() << " additional cook ms=" << cookMilliseconds);
+}
+
+TEST_CASE("A chart mip keeps the cooked centroid visibility step identical to the single-mip asset",
+          "[static-lighting][lightmap-minification]")
+{
+    constexpr uint32 TRIANGLE_COUNT = 2;
+    constexpr uint32 TILE_SIDE_MIP = format::BAKE_CHART_TILE_PIXELS / CHART_MIP_DOWNSAMPLE;
+    constexpr usize MIP_BYTES = usize{TRIANGLE_COUNT} * TILE_SIDE_MIP * TILE_SIDE_MIP * format::TEXEL_BYTES;
+    const resources::SceneDefinition scene = MakeReceiver(ReceiverCase::Visibility);
+    rr::StaticLightingBake bake;
+    float64 bakeMilliseconds = 0;
+    const rr::StaticLightingChart source = RunBake(bake, scene, false, bakeMilliseconds);
+    REQUIRE(source.Format == rhi::RasterFormat::Rgba8Unorm);
+    const format::BakeChartLayout layout{source.Width, source.Height, TRIANGLE_COUNT};
+    CheckMipSourceReplication(source);
+    StaticArray<uint8, MIP_BYTES> pixels{};
+    rr::StaticLightingChart mip;
+    const uint64 started = time::NowTicks();
+    CookReplicatedChartMip(source, pixels, mip);
+    const float64 cookMilliseconds = float64(time::NowTicks() - started) / NANOSECONDS_PER_MILLISECOND;
+    constexpr float64 VISIBILITY_IRRADIANCE_TOLERANCE = .005;
+    REQUIRE(SampleIrradiance(source, 0, {.5, .5}) < VISIBILITY_IRRADIANCE_TOLERANCE);
+    REQUIRE(std::abs(SampleIrradiance(source, 1, {.5, .5}) - 2) < VISIBILITY_IRRADIANCE_TOLERANCE);
+    constexpr uint32 STEPS = 16;
+    for (uint32 triangle = 0; triangle < TRIANGLE_COUNT; ++triangle)
+    {
+        REQUIRE(IsChartFootprintIsolated(layout, triangle, mip, CHART_MIP_DOWNSAMPLE));
+        for (uint32 index = 0; index <= STEPS; ++index)
+        {
+            const float64 position = float64(index) / STEPS;
+            const AtlasPosition uv = GetAtlasUv(layout, triangle, {1 - position, position});
+            CHECK(SampleChartLod(source, mip, uv, position) == SampleLevelIrradiance(source, uv));
+        }
+    }
+    WARN("centroid atlas bytes=" << source.Pixels.GetSize() << '/' << source.Pixels.GetSize() + mip.Pixels.GetSize()
+                                 << " bake ms=" << bakeMilliseconds << " extra mip cook ms=" << cookMilliseconds);
+}
+
+namespace
+{
+// Thanks to Ray, Nivoliers, Lefebvre and Lévy, "Invisible Seams", EGSR 2010,
+// sections 3 and 4 (doi:10.1111/j.1467-8659.2010.01746.x), for matching
+// filter support across aligned chart grids. This control has known affine
+// irradiance, so the shared values come directly from the uncut field.
+constexpr float64 ALIGNED_RAMP_OFFSET = .25;
+constexpr float64 ALIGNED_RAMP_X_SLOPE = .25;
+constexpr float64 ALIGNED_RAMP_Y_SLOPE = .125;
+constexpr uint32 LEFT_CHART = 0;
+constexpr uint32 RIGHT_CHART = 1;
+
+constexpr float64 EvaluateAlignedRamp(float64 x, float64 y)
+{
+    return ALIGNED_RAMP_OFFSET + ALIGNED_RAMP_X_SLOPE * x + ALIGNED_RAMP_Y_SLOPE * y;
+}
+
+enum class SeamFilterSupport : uint8
+{
+    Replicated,
+    Shared
+};
+
+void EncodeAlignedRampSupport(const format::BakeChartLayout& layout,
+                              float64 firstCenter,
+                              float64 lastCenter,
+                              SeamFilterSupport support,
+                              BorrowedView<uint8> outPixels)
+{
+    for (const uint32 triangle : {LEFT_CHART, RIGHT_CHART})
+    {
+        const bool isLeft = triangle == LEFT_CHART;
+        const auto sample = [&](float64 u, float64 v) -> float32 {
+            // A 90-degree rotation maps the right chart's u to +y and v
+            // to -x around (0.5, 0.5). Both support grids have the same phase.
+            const float64 x = isLeft == true ? u : 1 - v;
+            const float64 y = isLeft == true ? v : u;
+            const float64 xSupport = support == SeamFilterSupport::Shared
+                                         ? x
+                                         : std::clamp(x, isLeft == true ? 0. : .5, isLeft == true ? .5 : 1.);
+            return static_cast<float32>(EvaluateAlignedRamp(xSupport, y));
+        };
+        EncodeMipFixtureTile(
+            layout,
+            triangle,
+            {sample(firstCenter, firstCenter), sample(lastCenter, firstCenter), sample(firstCenter, lastCenter)},
+            outPixels);
+    }
+}
+} // namespace
+
+TEST_CASE("Shared filter support stitches a grid-aligned rotated seam at both admitted mips",
+          "[static-lighting][lightmap-minification]")
+{
+    const SeamFilterSupport support = GENERATE(SeamFilterSupport::Replicated, SeamFilterSupport::Shared);
+    const format::BakeChartLayout layout{CHART_MIP_FIXTURE_SIDE, CHART_MIP_FIXTURE_SIDE, CHART_MIP_FIXTURE_TRIANGLES};
+    StaticArray<uint8, CHART_MIP_FIXTURE_BYTES> pixels{};
+    StaticArray<uint8, CHART_MIP_FIXTURE_BYTES> coarseSupport{};
+    StaticArray<uint8, CHART_MIP_FIXTURE_BYTES / CHART_MIP_TEXEL_AREA_RATIO> mipPixels{};
+    const rr::StaticLightingChart source
+    {
+        .Width = layout.Width,
+        .Height = layout.Height,
+        .Pixels = pixels,
+        .Format = rhi::RasterFormat::Rgba16Float,
+    };
+    const uint64 started = time::NowTicks();
+    EncodeAlignedRampSupport(layout, 0, 1, support, pixels);
+    // At LOD one, the first/last tap centres lie half a level-zero
+    // grid spacing beyond the ordinary endpoints. Evaluate the matching
+    // supports directly at those centres before packing the reduced tile.
+    EncodeAlignedRampSupport(layout, -.5, 1.5, support, coarseSupport);
+    rr::StaticLightingChart coarseSource = source;
+    coarseSource.Pixels = coarseSupport;
+    rr::StaticLightingChart mip;
+    CookReplicatedChartMip(coarseSource, mipPixels, mip);
+    const float64 cookMilliseconds = float64(time::NowTicks() - started) / NANOSECONDS_PER_MILLISECOND;
+
+    constexpr uint32 POSITIONS = 16;
+    constexpr float64 EXPECTED_REPLICATION_ERROR = ALIGNED_RAMP_X_SLOPE / 4;
+    const float64 expectedError = support == SeamFilterSupport::Shared ? 0 : EXPECTED_REPLICATION_ERROR;
+    for (const float64 lod : {0., .25, .5, .75, 1.})
+    {
+        for (uint32 index = 0; index <= POSITIONS; ++index)
+        {
+            const float64 y = float64(index) / POSITIONS;
+            const float64 expected = EvaluateAlignedRamp(.5, y);
+            const AtlasPosition leftUv = GetAtlasUv(layout, LEFT_CHART, {.5, y});
+            const AtlasPosition rightUv = GetAtlasUv(layout, RIGHT_CHART, {y, .5});
+            const float64 left = SampleChartLod(source, mip, leftUv, lod);
+            const float64 right = SampleChartLod(source, mip, rightUv, lod);
+            CHECK(expected - left == expectedError);
+            CHECK(right - expected == expectedError);
+        }
+    }
+    WARN("shared support=" << (support == SeamFilterSupport::Shared) << " max error=" << expectedError
+                           << " max seam=" << 2 * expectedError << " total atlas bytes="
+                           << source.Pixels.GetSize() + mip.Pixels.GetSize() << " cook ms=" << cookMilliseconds);
 }

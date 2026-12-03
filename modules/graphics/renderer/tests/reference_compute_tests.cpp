@@ -1,6 +1,7 @@
 #include "../shaders/renderer_reference_layout.h"
 #include "../shaders/wave_connection_layout.h"
 #include "../src/internal/spectral_sensor.h"
+#include "anisotropic_ggx_oracle.h"
 #include "baseline_renderer_reference.h"
 #include "baseline_renderer_reference_optical.h"
 #include "baseline_renderer_reference_permuted.h"
@@ -2107,6 +2108,11 @@ struct QuadItem final
     StaticArray<float32, 3> ConductorEta{{1, 1, 1}};
     StaticArray<float32, 3> ConductorK{};
     float32 ConductorAlpha = 1;
+    /// A positive override supplies the conductor's bitangent width; zero uses ConductorAlpha.
+    float32 BitangentAlpha = 0;
+    math::Vector4 TangentWorld{};
+    /// AnisotropicMetal only, counterclockwise from the tangent toward the signed bitangent.
+    float32 AnisotropyRotationRadians = 0;
     /// Optional base texture multiplying BaseColor, sampled nearest and clamped. Corners c0..c3 map to UVs (0, 1),
     /// (0, 0), (1, 0) and (1, 1), so u runs along c1 to c2.
     rhi::TextureHandle Texture{};
@@ -2114,6 +2120,8 @@ struct QuadItem final
     const ludus::content::scene_format::MaterialProgram* ProgramOrNull = nullptr;
     /// Skin model only: the RGB scattering distance in world metres.
     math::Vector3 ScatteringDistanceWorld{};
+    /// A test may supply one shading normal for all corners. Zero uses the geometric face normal.
+    math::Vector3 ShadingNormalWorld{};
 };
 /// Create the lit material of `quad` and wait until it is ready.
 void CreateQuadMaterial(rr::Renderer& inoutRenderer,
@@ -2140,7 +2148,13 @@ void CreateQuadMaterial(rr::Renderer& inoutRenderer,
         material.Scattering.Eta = quad.ConductorEta;
         material.Scattering.K = quad.ConductorK;
         material.Scattering.AlphaU = quad.ConductorAlpha;
-        material.Scattering.AlphaV = quad.ConductorAlpha;
+        material.Scattering.AlphaV = quad.BitangentAlpha > 0 ? quad.BitangentAlpha : quad.ConductorAlpha;
+    }
+    if (quad.Model == ludus::content::scene_format::MaterialModel::AnisotropicMetal)
+    {
+        material.Scattering.AlphaU = quad.ConductorAlpha;
+        material.Scattering.AlphaV = quad.BitangentAlpha;
+        material.Scattering.CoatingThickness = quad.AnisotropyRotationRadians / math::kTauF;
     }
     if (quad.Model == ludus::content::scene_format::MaterialModel::Skin)
     {
@@ -2186,11 +2200,19 @@ S BuildQuadSnapshot(rr::Renderer& inoutRenderer,
         const math::Vector3 normal =
             math::Cross(quad.CornersWorld[1] - quad.CornersWorld[0], quad.CornersWorld[3] - quad.CornersWorld[0]);
         const math::Vector3 unitNormal = normal * (1 / math::Length(normal));
-        const math::Vector3 normals[]{unitNormal, unitNormal, unitNormal, unitNormal};
+        const math::Vector3 shadingNormalWorld =
+            quad.ShadingNormalWorld == math::Vector3{} ? unitNormal : quad.ShadingNormalWorld;
+        const math::Vector3 normals[]{shadingNormalWorld, shadingNormalWorld, shadingNormalWorld, shadingNormalWorld};
         // Counterclockwise about the normal: (0, 1, 2) and (0, 2, 3).
         const uint32 indices[]{0, 1, 2, 0, 2, 3};
         rr::MeshDescription mesh{quad.CornersWorld.GetData(), 4, indices, 6};
         mesh.Normals = normals;
+        const StaticArray<math::Vector4, QUAD_CORNER_COUNT> tangents{
+            {quad.TangentWorld, quad.TangentWorld, quad.TangentWorld, quad.TangentWorld}};
+        if (quad.TangentWorld.W != 0)
+        {
+            mesh.Tangents = {tangents.GetData(), tangents.GetSize()};
+        }
         const math::Vector2 texcoords[]{{0, 1}, {0, 0}, {1, 0}, {1, 1}};
         const bool isTextured = quad.Texture != rhi::TextureHandle{};
         if (isTextured == true)
@@ -2668,6 +2690,86 @@ TEST_CASE("GPU-compute reference matches the CPU oracle where shading normals st
         // A rare near-edge hit or a near-tangent orientation can send one path elsewhere; the image stays matched.
         CHECK(math::Sqrt(comparison.SquaredRadiance) <= 1e-3F);
         CHECK(radianceMean <= 1e-4F);
+    }
+}
+
+TEST_CASE("RT1 diffuse uses the shading cosine inside the geometric hemisphere",
+          "[renderer][gpu][reference-compute][adjoint-scattering]")
+{
+    // Thanks to Eric Veach, Robust Monte Carlo Methods for Light Transport Simulation (1997),
+    // §5.3, https://graphics.stanford.edu/papers/veach_thesis/. A delta directional source
+    // makes the projected camera coefficient deterministic.
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No offscreen compute adapter");
+    }
+    constexpr math::Vector3 GEOMETRIC_WORLD{0, 0, -1};
+    constexpr math::Vector3 TILTED_WORLD{0.6F, 0, -0.8F};
+    constexpr math::Vector3 OUTSIDE_WORLD{0.8F, 0, 0.6F};
+    constexpr float32 GRAZING_COSINE = 1e-4F;
+    constexpr float32 KNOWN_ALBEDO = 0.5F;
+    constexpr float32 CAPTURE_TOLERANCE = 2e-6F;
+    const math::Vector3 nearHorizonWorld{math::Sqrt(1 - GRAZING_COSINE * GRAZING_COSINE), 0, -GRAZING_COSINE};
+    rr::ReferenceCaptureDescription capture;
+    capture.Width = 1;
+    capture.Height = 1;
+    capture.TargetSamples = 1;
+    capture.MaxDepth = 1;
+    capture.RouletteDepth = 1;
+    capture.CenterRays = true;
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[3].Z = 0.5F;
+    rr::DirectLight light;
+    light.SourceId = 1;
+    light.Kind = rr::LightKind::Directional;
+    light.Intensity = 1;
+    light.Color = {1, 1, 1};
+    capture.Lights = &light;
+    capture.LightCount = 1;
+    QuadItem patch;
+    patch.CornersWorld = {{{-1, -1, 0}, {-1, 1, 0}, {1, 1, 0}, {1, -1, 0}}};
+    patch.BaseColor = {KNOWN_ALBEDO, KNOWN_ALBEDO, KNOWN_ALBEDO};
+    patch.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+    for (const rr::ReferenceTraversal traversal :
+         {rr::ReferenceTraversal::CpuOracle, rr::ReferenceTraversal::GpuCompute})
+    {
+        CAPTURE(static_cast<uint32>(traversal));
+        Session session;
+        const S status = Prepare(device, traversal, session);
+        if (status == S::Unsupported && traversal == rr::ReferenceTraversal::GpuCompute)
+        {
+            SKIP("Compute storage is unavailable on this device");
+        }
+        REQUIRE(status == S::Ready);
+        for (const math::Vector3 normalWorld : {GEOMETRIC_WORLD, TILTED_WORLD})
+        {
+            REQUIRE(session.Renderer.Release(session.Snapshot) == S::Ready);
+            patch.ShadingNormalWorld = normalWorld;
+            REQUIRE(BuildQuadSnapshot(session.Renderer, session.Program, &patch, 1, session.Snapshot) == S::Ready);
+            for (const math::Vector3 incidentWorld : {TILTED_WORLD, OUTSIDE_WORLD, nearHorizonWorld})
+            {
+                CAPTURE(normalWorld.X, incidentWorld.X, incidentWorld.Z);
+                light.Direction = -incidentWorld;
+                Array<rr::ReferencePixel> pixels;
+                rr::ReferenceCaptureInfo info;
+                Capture(session, capture, surface, pixels, info);
+                REQUIRE(pixels.GetSize() == 1);
+                CHECK(info.InvalidContributions == 0);
+                const float32 expected =
+                    incidentWorld.Z < 0 ? KNOWN_ALBEDO * math::Dot(normalWorld, incidentWorld) / math::kPiF : 0;
+                CHECK(math::Abs(pixels[0].Radiance.X - expected) <= CAPTURE_TOLERANCE);
+            }
+        }
     }
 }
 
@@ -5249,6 +5351,259 @@ LobeShape MeasureLobe(const StaticArray<float64, COUNT>& degrees, const StaticAr
     return {degrees[peak], right - left};
 }
 } // namespace
+
+TEST_CASE("RT1 directional GGX matches brush rotation and null events in paired captures",
+          "[renderer][gpu][reference-compute][materials][anisotropy]")
+{
+    struct Shutdown final
+    {
+        ~Shutdown()
+        {
+            rhi::Shutdown();
+        }
+    } shutdown;
+    PairedSessions sessions;
+    if (const char* skipReasonOrNull = StartPairedSessions(sessions); skipReasonOrNull != nullptr)
+    {
+        SKIP(skipReasonOrNull);
+    }
+    constexpr float32 WIDTH_U = 0.25F;
+    constexpr float32 WIDTH_V = 0.7F;
+    QuadItem plane = MakeConductorPlane(WIDTH_U, GOLD_ETA, GOLD_K);
+    plane.BitangentAlpha = WIDTH_V;
+    plane.TangentWorld = {1, 0, 0, 1};
+    const math::Vector3 viewTangent = MakeTangentDirection(63);
+    const math::Vector3 lightTangent = MakeTangentDirection(-54);
+    const auto measure = [&]() {
+        UsePlane(sessions, plane);
+        const DirectionalResponse response =
+            CaptureDirectionalResponse(sessions, viewTangent, lightTangent, SINGLE_SCATTERING);
+        CHECK(math::Distance(response.Cpu, response.Gpu) < 0.0001F);
+        return response;
+    };
+
+    const DirectionalResponse brush = measure();
+    CHECK(brush.Cpu.X > 0);
+    plane.TangentWorld.W = -1;
+    const DirectionalResponse mirrored = measure();
+    CHECK(math::Distance(brush.Gpu, mirrored.Gpu) < 0.0001F);
+    plane.TangentWorld = {0, -1, 0, 1};
+    const DirectionalResponse turned = measure();
+    CHECK(math::Distance(brush.Gpu, turned.Gpu) > 0.01F);
+    plane.ConductorAlpha = WIDTH_V;
+    plane.BitangentAlpha = WIDTH_U;
+    const DirectionalResponse equivalent = measure();
+    CHECK(math::Distance(brush.Gpu, equivalent.Gpu) < 0.0001F);
+    plane.BitangentAlpha = WIDTH_V;
+    const DirectionalResponse isotropic = measure();
+    plane.TangentWorld = {1, 0, 0, 1};
+    CHECK(math::Distance(isotropic.Gpu, measure().Gpu) < 0.0001F);
+
+    namespace oracle = ludus::renderer_tests;
+    // An independent binary64 full-sphere integral predicts the acceptance rate, including mass below the plane.
+    // 16,384 samples per seed bound binomial standard error by 0.004; allow 0.018 for stratification and quadrature.
+    constexpr float64 RATE_TOLERANCE = 0.018;
+    constexpr float64 QUADRATURE_TOLERANCE = 0.002;
+    for (const float32 widthU : {WIDTH_U, WIDTH_V})
+    {
+        plane.ConductorAlpha = widthU;
+        for (const bool isTurned : {false, true})
+        {
+            plane.TangentWorld = isTurned == true ? math::Vector4{0, -1, 0, 1} : math::Vector4{1, 0, 0, 1};
+            UsePlane(sessions, plane);
+            for (const float64 angle : {63.0, 88.0})
+            {
+                const math::Vector3 view = MakeTangentDirection(angle);
+                const math::Vector3d viewBrush =
+                    isTurned == true ? math::Vector3d{float64(view.Y), -float64(view.X), float64(view.Z)}
+                                     : math::Vector3d{float64(view.X), float64(view.Y), float64(view.Z)};
+                const oracle::ReflectionHemisphereMass mass =
+                    oracle::IntegrateReflectionMass({float64(widthU), float64(WIDTH_V)},
+                                                    oracle::NormalizeAnisotropyProbe(viewBrush));
+                CAPTURE(widthU, isTurned, angle, mass.Upper, mass.Lower);
+                CHECK(math::Abs(mass.Upper + mass.Lower - 1) < QUADRATURE_TOLERANCE);
+                rr::ReferenceCaptureDescription capture = MakeTiltedCapture(view, 0.01F, 16);
+                capture.MaxDepth = 2;
+                capture.RouletteDepth = 2;
+                capture.TargetSamples = 64;
+                capture.Environment = {1, 1, 1};
+                for (const uint64 seed : {23, 59})
+                {
+                    capture.Seed = seed;
+                    Array<rr::ReferencePixel> cpuPixels;
+                    Array<rr::ReferencePixel> gpuPixels;
+                    rr::ReferenceCaptureInfo cpuInfo;
+                    rr::ReferenceCaptureInfo gpuInfo;
+                    Capture(sessions.Cpu, capture, sessions.Surface, cpuPixels, cpuInfo);
+                    Capture(sessions.Gpu, capture, sessions.Surface, gpuPixels, gpuInfo);
+                    CHECK(cpuInfo.InvalidContributions == 0);
+                    CHECK(gpuInfo.InvalidContributions == 0);
+                    const float64 proposals = float64(capture.Width * capture.Height * capture.TargetSamples);
+                    const float64 cpuAccepted = 1 - float64(cpuInfo.NullBsdfSamples) / proposals;
+                    const float64 gpuAccepted = 1 - float64(gpuInfo.NullBsdfSamples) / proposals;
+                    CAPTURE(seed, cpuAccepted, gpuAccepted);
+                    CHECK(math::Abs(cpuAccepted - mass.Upper) <= RATE_TOLERANCE);
+                    CHECK(math::Abs(gpuAccepted - mass.Upper) <= RATE_TOLERANCE);
+                    const Comparison comparison = Compare(cpuPixels, gpuPixels, capture.TargetSamples);
+                    CHECK(comparison.MaximumRadiance <= 0.001F);
+                    CHECK(comparison.MaximumDirect <= 0.001F);
+                    CHECK(comparison.MaximumIndirect <= 0.001F);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("RT1 scalar glTF metal rotates toward the signed bitangent",
+          "[renderer][gpu][reference-compute][materials][anisotropy]")
+{
+    struct Shutdown final
+    {
+        ~Shutdown()
+        {
+            rhi::Shutdown();
+        }
+    } shutdown;
+    PairedSessions sessions;
+    if (const char* skipReasonOrNull = StartPairedSessions(sessions); skipReasonOrNull != nullptr)
+    {
+        SKIP(skipReasonOrNull);
+    }
+    namespace format = ludus::content::scene_format;
+    QuadItem plane = MakeWhiteMetalPlane(0.5F);
+    plane.Model = format::MaterialModel::AnisotropicMetal;
+    plane.ConductorAlpha = 0.7F;
+    plane.BitangentAlpha = 0.25F;
+    plane.TangentWorld = {1, 0, 0, 1};
+    constexpr float32 ROTATION_RADIANS = 0.6F;
+    constexpr float32 RESPONSE_TOLERANCE = 0.0001F;
+    const math::Vector3 viewTangent = MakeTangentDirection(45);
+    math::Vector3 lightTangent;
+    REQUIRE(math::TryNormalize(math::Vector3{0.18F, -0.35F, 1}, lightTangent) == math::MathStatus::Success);
+    rr::ReferenceBsdf point;
+    point.Scattering.Model = plane.Model;
+    point.Scattering.AlphaU = plane.ConductorAlpha;
+    point.Scattering.AlphaV = plane.BitangentAlpha;
+    for (const float32 handedness : {1.0F, -1.0F})
+    {
+        plane.TangentWorld.W = handedness;
+        plane.AnisotropyRotationRadians = ROTATION_RADIANS;
+        UsePlane(sessions, plane);
+        const DirectionalResponse response =
+            CaptureDirectionalResponse(sessions, viewTangent, lightTangent, SINGLE_SCATTERING);
+        // Expand the angle in the known planar frame independently of the runtime's rotation code.
+        point.Scattering.CoatingThickness = 0;
+        point.TangentWorld = {math::Cos(ROTATION_RADIANS), -handedness * math::Sin(ROTATION_RADIANS), 0, handedness};
+        rr::ReferenceBsdfEvaluation expected;
+        REQUIRE(rr::EvaluateReferenceBsdf(point, {0, 0, -1}, ToWorld(viewTangent), ToWorld(lightTangent), expected) ==
+                S::Ready);
+        CHECK(math::Distance(response.Cpu, expected.Value * lightTangent.Z) < RESPONSE_TOLERANCE);
+        CHECK(math::Distance(response.Gpu, expected.Value * lightTangent.Z) < RESPONSE_TOLERANCE);
+    }
+}
+
+TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional quadrature",
+          "[renderer][gpu][reference-compute][materials][anisotropy]")
+{
+    struct Shutdown final
+    {
+        ~Shutdown()
+        {
+            rhi::Shutdown();
+        }
+    } shutdown;
+    PairedSessions sessions;
+    if (const char* skipReasonOrNull = StartPairedSessions(sessions); skipReasonOrNull != nullptr)
+    {
+        SKIP(skipReasonOrNull);
+    }
+    namespace format = ludus::content::scene_format;
+    namespace oracle = ludus::renderer_tests;
+    constexpr float32 WIDE_ALPHA = 0.7F;
+    constexpr float32 NARROW_ALPHA = 0.25F;
+    constexpr float32 MINIMUM_X_METERS = 0.5F;
+    constexpr float32 MAXIMUM_X_METERS = 0.9F;
+    constexpr float32 HALF_HEIGHT_METERS = 0.2F;
+    constexpr usize QUADRATURE_SIDE = 96;
+    constexpr usize QUAD_COUNT = 2;
+    StaticArray<QuadItem, QUAD_COUNT> quads;
+    QuadItem& plane = quads[0];
+    plane = MakeWhiteMetalPlane(0.5F);
+    plane.Model = format::MaterialModel::AnisotropicMetal;
+    plane.ConductorAlpha = WIDE_ALPHA;
+    plane.BitangentAlpha = NARROW_ALPHA;
+    plane.TangentWorld = {1, 0, 0, 1};
+    QuadItem& emitter = quads[1];
+    emitter.CornersWorld = {{
+        {MINIMUM_X_METERS, -HALF_HEIGHT_METERS, -1},
+        {MAXIMUM_X_METERS, -HALF_HEIGHT_METERS, -1},
+        {MAXIMUM_X_METERS, HALF_HEIGHT_METERS, -1},
+        {MINIMUM_X_METERS, HALF_HEIGHT_METERS, -1},
+    }};
+    emitter.Model = format::MaterialModel::Diffuse;
+    emitter.BaseColor = {};
+    emitter.Emission = {1, 1, 1};
+    emitter.IsEmissionTwoSided = false;
+    for (const bool isTurned : {false, true})
+    {
+        plane.AnisotropyRotationRadians = isTurned == true ? math::kPiF * 0.5F : 0;
+        for (Session* session : {&sessions.Cpu, &sessions.Gpu})
+        {
+            REQUIRE(session->Renderer.Release(session->Snapshot) == S::Ready);
+            REQUIRE(BuildQuadSnapshot(session->Renderer,
+                                      session->Program,
+                                      quads.GetData(),
+                                      quads.GetSize(),
+                                      session->Snapshot) == S::Ready);
+        }
+        const oracle::DistributionWidths widths =
+            isTurned == true ? oracle::DistributionWidths{float64(NARROW_ALPHA), float64(WIDE_ALPHA)}
+                             : oracle::DistributionWidths{float64(WIDE_ALPHA), float64(NARROW_ALPHA)};
+        for (const float64 angle : {0.0, 45.0})
+        {
+            const math::Vector3 view = MakeTangentDirection(angle);
+            const math::Vector3d viewTangent =
+                oracle::NormalizeAnisotropyProbe({float64(view.X), float64(view.Y), float64(view.Z)});
+            constexpr float64 WIDTH_METERS = float64(MAXIMUM_X_METERS) - float64(MINIMUM_X_METERS);
+            constexpr float64 HEIGHT_METERS = 2 * float64(HALF_HEIGHT_METERS);
+            constexpr float64 CELL_AREA_METERS_SQUARED =
+                WIDTH_METERS * HEIGHT_METERS / (QUADRATURE_SIDE * QUADRATURE_SIDE);
+            float64 expected = 0;
+            for (usize row = 0; row < QUADRATURE_SIDE; ++row)
+            {
+                const float64 y = (float64(row) + 0.5) / QUADRATURE_SIDE * HEIGHT_METERS - float64(HALF_HEIGHT_METERS);
+                for (usize column = 0; column < QUADRATURE_SIDE; ++column)
+                {
+                    const float64 x =
+                        float64(MINIMUM_X_METERS) + (float64(column) + 0.5) / QUADRATURE_SIDE * WIDTH_METERS;
+                    const math::Vector3d displacementTangent{x, y, 1};
+                    const math::Vector3d lightTangent = oracle::NormalizeAnisotropyProbe(displacementTangent);
+                    // cos(theta) / r^2 converts each area cell to solid angle; the second cosine projects it.
+                    const float64 geometry =
+                        lightTangent.Z * lightTangent.Z / math::Dot(displacementTangent, displacementTangent);
+                    expected += oracle::EvaluateWhiteDirectionalBrdf(widths, viewTangent, lightTangent) * geometry *
+                                CELL_AREA_METERS_SQUARED;
+                }
+            }
+            rr::ReferenceCaptureDescription capture = MakeTiltedCapture(view, 0.01F, 1);
+            capture.MaxDepth = 2;
+            capture.RouletteDepth = 2;
+            capture.TargetSamples = 8192;
+            capture.Seed = 1397;
+            for (Session* session : {&sessions.Cpu, &sessions.Gpu})
+            {
+                Array<rr::ReferencePixel> pixels;
+                rr::ReferenceCaptureInfo info;
+                Capture(*session, capture, sessions.Surface, pixels, info);
+                CHECK(info.InvalidContributions == 0);
+                REQUIRE(pixels.GetSize() == 1);
+                const float64 radiance = float64(pixels[0].Radiance.X);
+                CAPTURE(isTurned, angle, expected, radiance, info.Traversal);
+                CHECK(math::Abs(radiance - expected) <= 0.035 * expected);
+            }
+        }
+    }
+}
 
 TEST_CASE("RT1 smooths the camera-visible atmosphere on CPU and GPU", "[renderer][gpu][reference-compute]")
 {

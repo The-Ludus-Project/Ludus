@@ -17,6 +17,7 @@
 #include "renderer_composite.h"
 
 #include <ludus/content/content.h>
+#include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
 #include <ludus/foundation/base/byte_order.hpp>
@@ -202,6 +203,25 @@ void CountBoards(const resources::SceneDefinition& scene, usize& outProject, usi
     }
 }
 
+rhi::TextureCpuContent
+GetCookedTexture(const resources::SceneDefinition& scene, uint32 textureIndex, rhi::RasterFormat pixelFormat) noexcept
+{
+    if (textureIndex == format::NO_TEXTURE)
+    {
+        return {};
+    }
+    const resources::SceneTexture& texture = scene.Textures[textureIndex];
+    return
+    {
+        .Bytes = texture.Pixels.GetData(),
+        .Size = texture.Pixels.GetSize(),
+        .RowPitch = usize{texture.Width} * RGBA8_PIXEL_BYTES,
+        .Width = texture.Width,
+        .Height = texture.Height,
+        .Format = pixelFormat,
+    };
+}
+
 /// The cooked material's renderer description, with its closure program verbatim.
 void MakeShaderMaterial(const resources::SceneDefinition& scene,
                         const resources::SceneMaterial& source,
@@ -216,19 +236,13 @@ void MakeShaderMaterial(const resources::SceneDefinition& scene,
     outMaterial.Program = source.Program;
     outMaterial.IsAlphaMasked = source.IsAlphaMasked;
     outMaterial.AlphaCutoff = source.AlphaCutoff;
-    if (source.Texture != ~uint32{0})
-    {
-        const resources::SceneTexture& texture = scene.Textures[source.Texture];
-        outMaterial.ColorTexture =
-        {
-            .Bytes = texture.Pixels.GetData(),
-            .Size = texture.Pixels.GetSize(),
-            .RowPitch = usize{texture.Width} * RGBA8_PIXEL_BYTES,
-            .Width = texture.Width,
-            .Height = texture.Height,
-            .Format = rhi::RasterFormat::Rgba8Srgb,
-        };
-    }
+    outMaterial.NormalScale = source.NormalScale;
+    outMaterial.Sampler.Filter = rhi::RasterFilter::Linear;
+    outMaterial.Sampler.U = source.Repeat == true ? rhi::RasterAddress::Repeat : rhi::RasterAddress::Clamp;
+    outMaterial.Sampler.V = outMaterial.Sampler.U;
+    outMaterial.ColorTexture = GetCookedTexture(scene, source.Texture, rhi::RasterFormat::Rgba8Srgb);
+    outMaterial.SurfaceTexture = GetCookedTexture(scene, source.SurfaceTexture, rhi::RasterFormat::Rgba8Unorm);
+    outMaterial.EmissionTexture = GetCookedTexture(scene, source.EmissionTexture, rhi::RasterFormat::Rgba8Srgb);
 }
 
 /// Convert a cooked directional light into the renderer's light: the cooked RGB intensity is hue times magnitude.
@@ -290,6 +304,7 @@ bool BuildSceneBinding(const resources::SceneDefinition& scene, uint32 lightMask
         mesh.Geometry.IndexCount = sourceMesh.Indices.GetSize();
         mesh.Geometry.Normals = sourceMesh.Normals.IsEmpty() == true ? nullptr : sourceMesh.Normals.GetData();
         mesh.Geometry.Texcoords = sourceMesh.Texcoords.IsEmpty() == true ? nullptr : sourceMesh.Texcoords.GetData();
+        mesh.Geometry.Tangents = {sourceMesh.Tangents.GetData(), sourceMesh.Tangents.GetSize()};
         mesh.MaterialBindings = {&outBinding.MaterialBindings[i], 1};
         renderer::RenderGraphItem& item = outBinding.Items[i];
         item.SourceId = i + 1;
@@ -365,6 +380,56 @@ int CheckMaterials()
     return control == 0 ? EXIT_MISSING_PROJECT_MATERIAL : EXIT_OK;
 }
 
+bool CountAnisotropicObjects(const resources::SceneDefinition& scene, usize& outDirectional, usize& outOther)
+{
+    outDirectional = 0;
+    outOther = 0;
+    for (const resources::SceneObject& object : scene.Objects)
+    {
+        const resources::SceneMaterial& material = scene.Materials[object.Material];
+        if (material.Scattering.Model == format::MaterialModel::AnisotropicMetal)
+        {
+            if (scene.Meshes[object.Mesh].Tangents.IsEmpty() == true)
+            {
+                LUDUS_LOG_ERROR(LOG_PROJECT_BRDF, "Re-export the World with authored tangents for the brushed metal.");
+                return false;
+            }
+            ++outDirectional;
+        }
+        else
+        {
+            ++outOther;
+        }
+    }
+    if (outDirectional == 0)
+    {
+        LUDUS_LOG_ERROR(LOG_PROJECT_BRDF,
+                        "Import AnisotropyRotationTest.glb in World and export its cooked scene.luscn.");
+        return false;
+    }
+    return true;
+}
+
+int CheckAnisotropy()
+{
+    resources::SceneDefinition scene;
+    if (LoadCookedScene(scene) == false)
+    {
+        return EXIT_MISSING_DEPENDENCY;
+    }
+    usize directional = 0;
+    usize other = 0;
+    if (CountAnisotropicObjects(scene, directional, other) == false)
+    {
+        return EXIT_MISSING_PROJECT_MATERIAL;
+    }
+    LUDUS_LOG_INFO(LOG_PROJECT_BRDF,
+                   "Found {} directional GGX object(s) and {} comparison object(s).",
+                   directional,
+                   other);
+    return EXIT_OK;
+}
+
 /// Service the capture until it leaves `phase` or the timeout elapses.
 void ServiceWhile(renderer::RenderGraphCapture& inoutCapture, renderer::RenderGraphCapturePhase phase)
 {
@@ -375,7 +440,11 @@ void ServiceWhile(renderer::RenderGraphCapture& inoutCapture, renderer::RenderGr
     }
 }
 
-int Render(uint32 lightMask, std::string_view output, rhi::DeviceHandle device, rhi::SurfaceHandle surface)
+int Render(uint32 lightMask,
+           std::string_view output,
+           rhi::DeviceHandle device,
+           rhi::SurfaceHandle surface,
+           bool shouldCaptureAnisotropy)
 {
     resources::SceneDefinition scene;
     renderer::ViewDescription view;
@@ -385,10 +454,20 @@ int Render(uint32 lightMask, std::string_view output, rhi::DeviceHandle device, 
     }
     usize project = 0;
     usize control = 0;
-    CountBoards(scene, project, control);
-    if (project == 0)
+    if (shouldCaptureAnisotropy == true)
     {
-        return CheckMaterials();
+        if (CountAnisotropicObjects(scene, project, control) == false)
+        {
+            return EXIT_MISSING_PROJECT_MATERIAL;
+        }
+    }
+    else
+    {
+        CountBoards(scene, project, control);
+        if (project == 0)
+        {
+            return CheckMaterials();
+        }
     }
     ludus::content::Bytes packageBytes;
     if (ReadLocalFile("compute_ray_tracing.lurgrt", MAX_PACKAGE_BYTES, packageBytes) == false)
@@ -487,9 +566,9 @@ int Render(uint32 lightMask, std::string_view output, rhi::DeviceHandle device, 
         return EXIT_FAILURE_CODE;
     }
     LUDUS_LOG_INFO(LOG_PROJECT_BRDF,
-                   "Rendered '{}' on {} object(s) and the Diffuse control on {} through compute_ray_tracing at "
-                   "{}x{}, {} samples, {} of {} lights; SDK {} ({}, {})",
-                   PROJECT_MATERIAL_NAME,
+                   "Rendered '{}' on {} object(s) and the comparison materials on {} through compute_ray_tracing "
+                   "at {}x{}, {} samples, {} of {} lights; SDK {} ({}, {})",
+                   shouldCaptureAnisotropy == true ? std::string_view{"Anisotropic metal"} : PROJECT_MATERIAL_NAME,
                    project,
                    control,
                    CAPTURE_WIDTH,
@@ -503,7 +582,7 @@ int Render(uint32 lightMask, std::string_view output, rhi::DeviceHandle device, 
     return EXIT_OK;
 }
 
-int RunWithDevice(uint32 lightMask, std::string_view output)
+int RunWithDevice(uint32 lightMask, std::string_view output, bool shouldCaptureAnisotropy)
 {
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
@@ -527,7 +606,7 @@ int RunWithDevice(uint32 lightMask, std::string_view output)
         rhi::Shutdown();
         return EXIT_MISSING_DEPENDENCY;
     }
-    const int result = Render(lightMask, output, device, surface);
+    const int result = Render(lightMask, output, device, surface, shouldCaptureAnisotropy);
     static_cast<void>(rhi::DestroyDevice(device));
     rhi::Shutdown();
     return result;
@@ -540,12 +619,21 @@ int main(int argc, char** argv)
     {
         return CheckMaterials();
     }
-    uint32 lightMask = 0;
-    if (argc == 4 && std::string_view(argv[1]) == "--lights" && TryParseLightMask(argv[2], lightMask) == true)
+    if (argc == 2 && std::string_view(argv[1]) == "--check-anisotropy")
     {
-        return RunWithDevice(lightMask, argv[3]);
+        return CheckAnisotropy();
+    }
+    uint32 lightMask = 0;
+    if (argc == 4 && TryParseLightMask(argv[2], lightMask) == true)
+    {
+        const std::string_view command = argv[1];
+        if (command == "--lights" || command == "--anisotropy-lights")
+        {
+            return RunWithDevice(lightMask, argv[3], command == "--anisotropy-lights");
+        }
     }
     LUDUS_LOG_ERROR(LOG_PROJECT_BRDF,
-                    "Usage: project_brdf_capture --lights <decimal mask> <output.lurgcap> | --check-materials");
+                    "Usage: project_brdf_capture --lights|--anisotropy-lights <decimal mask> <output.lurgcap> "
+                    "| --check-materials | --check-anisotropy");
     return EXIT_FAILURE_CODE;
 }

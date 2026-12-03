@@ -21,13 +21,13 @@ inline rhi::RasterStatus PollAtmosphereGraph(GraphGpuFixture& inoutFixture, rhi:
     return status;
 }
 
-inline void ReadAtmosphereFrame(GraphGpuFixture& inoutFixture)
+inline void ReadGraphColorFrame(GraphGpuFixture& inoutFixture, foundation::uint32 colorResource)
 {
     rhi::SubmissionToken submission;
     REQUIRE(inoutFixture.Graph.Render(inoutFixture.Surface, WIDTH, HEIGHT, submission) == rhi::RasterStatus::Ready);
     rhi::TextureHandle texture;
     rhi::TextureAspect aspect;
-    REQUIRE(inoutFixture.Graph.GetExportAllocation(0, texture, aspect) == rhi::RasterStatus::Ready);
+    REQUIRE(inoutFixture.Graph.GetExportAllocation(colorResource, texture, aspect) == rhi::RasterStatus::Ready);
     REQUIRE(aspect == rhi::TextureAspect::Color);
     rhi::ReadbackTicket readback;
     constexpr usize ROW_BYTES = WIDTH * TEXEL_BYTES;
@@ -51,5 +51,9 @@ inline void ReadAtmosphereFrame(GraphGpuFixture& inoutFixture)
                               inoutFixture.Pixels.GetData(),
                               inoutFixture.Pixels.GetSize()) == rhi::RasterStatus::Ready);
     REQUIRE(rhi::Release(inoutFixture.Device, readback) == rhi::RasterStatus::Ready);
+}
+inline void ReadAtmosphereFrame(GraphGpuFixture& inoutFixture)
+{
+    ReadGraphColorFrame(inoutFixture, 0);
 }
 } // namespace ludus::graphics::renderer::testing

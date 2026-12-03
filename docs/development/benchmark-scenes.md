@@ -511,6 +511,121 @@ does. Pre- and post-scatter texturing keeps the base colour's lips, brows and
 stubble sharp. Red, which scatters furthest, reaches into the shadow under the
 chin. Specular highlights are unchanged.
 
+## Compare volume-encoded UVs after retessellation
+
+The Infinite head scan is the representative asset for this trial. The two
+exports share the same authored positions, UVs, materials and base-colour
+texture. The retessellation flips disjoint interior diagonals on one chart at a
+time. A separate folded-panel fixture has an explicit UV seam at `x = 0`, a
+sharp crease at `y = 0`, planar and mildly nonplanar authored quads, and two
+surfaces 0.4 mm apart with different UVs. The control triangulations change only the
+diagonal of each declared quad. [Issue #1381](https://github.com/The-Ludus-Project/Ludus/issues/1381) · [Infinite head fixture and attribution](../architecture/scene-source-format.md#character-bust)
+
+Before comparing UVs, require a 0.1 mm bidirectional surface bound and a
+one-pixel silhouette budget in the 768 × 768 fixed orthographic view. The
+orthographic gap at the two diagonals' intersection bounds the maximum
+separation over each replaced convex quad. Independently sample both
+triangulations against the closest point on the opposite pair of triangles.
+Verify that the original crease and boundary edges retain their endpoints and
+connectivity. [Botsch and Kobbelt, *A Remeshing Approach to Multiresolution Modeling*, §4](https://www.graphics.rwth-aachen.de/publication/03101/) · [Khan et al., *Surface Remeshing*, TVCG 28(3)](https://naist.repo.nii.ac.jp/record/4224/files/Surface%20Remeshing.pdf) · [Panozzo, *Demystifying Quadrilateral Remeshing*](https://cims.nyu.edu/gcl/papers/Demystifying-2015.pdf)
+
+Use source-triangle barycentrics as the independent authored UV reference.
+For changed triangles, evaluate the closest point on the corresponding
+retessellated quad. Probe both declared seam sides on and just inside the
+cut. On the control, probe each nearby sheet and the crease independently.
+Conventional reprojection retains the exact source UV at each unchanged
+vertex. Interior UVs are then interpolated in each export's own triangles.
+For both exports, transform UV error through the source triangle's local
+UV-to-position map and project the displacement into the fixed view. Count
+singular source UV triangles explicitly and record texel and level-zero
+linear RGB error for those probes as well.
+
+Cook a single sparse volume for both geometry versions. Each stored corner
+uses a 32-bit key and two binary16 UVs. The sampler interpolates eight corners
+from either one position-only field or a field selected by the source chart
+or control sheet. The latter counts one extra byte per triangle in each
+export. Each asset has the same mapping storage budget as its two conventional
+float32 UV streams combined. Require complete probe coverage and projected
+error at or below 1 px at the 95th percentile and 2 px at the maximum
+in every reported region. A singular source UV basis uses a 1-texel maximum
+instead. The experiment caps the grid at 256 samples per axis, 256 layers,
+250,000 stored corners, and 8 million cook visits.
+[Tarini, Yuksel and Lefebvre, *Rethinking Texture Mapping*, §7.3](https://doi.org/10.1145/3084873.3084911)
+
+### Reproduce the UV trial
+
+```sh
+python3.12 -m venv out/volume-uv-venv
+out/volume-uv-venv/bin/python -m pip install 'numpy==2.4.2' 'Pillow==12.1.1'
+out/volume-uv-venv/bin/python -O -m unittest discover -s tools/volume-uv -v
+out/volume-uv-venv/bin/python tools/volume-uv/compare.py out/volume-uv
+```
+
+The output directory must be new. It receives the raw per-region metrics in
+`results.json`, matched base-colour PNGs, the private `.vuv` files, and the
+two ordinary, lit Infinite head glTFs with their original licence. The report
+includes separate absolute texture error and drift between the two exports.
+Cook time includes grid construction and writing the volume. Conventional
+timing covers encoding the unchanged UV streams. Sampling times are warmed
+median host nanoseconds per probe for a batch of conventional interpolations
+or volume lookups. They exclude the base-colour texture sample and represent
+the NumPy implementation on the measured host.
+
+Run the offscreen native World check with an Editor test build and a supported
+GPU adapter. It imports both ordinary glTF versions into saved Worlds, exports
+their cooked scenes, and repeats the same camera capture after reopening each
+World. It checks the cooked bytes and rendered pixels against their
+pre-reopen counterparts. Each PNG is written beside the generated glTFs.
+
+```sh
+LUDUS_VOLUME_UV_HEAD_DIRECTORY="$PWD/out/volume-uv/infinite-head" \
+out/build/<preset>/apps/editor/ludus_editor_tests '[.volume-uv-world]'
+```
+
+### UV trial results
+
+The Infinite head pair changed 7,503 diagonals across 17,684 triangles. The
+forward and reverse sampled surface errors were both 0.0985 mm, with a
+0.09995 mm conservative bound. The 2,099 tracked crease and boundary edges
+retained their positions. Five silhouette pixels changed coverage, all
+within one pixel of the other mask. The control changed 48 diagonals, with a
+0.03663 mm bound and identical silhouette coverage.
+
+The table shows projected error of the alternate geometry against the source
+mapping. Large seam errors are local UV-to-position extrapolations and can
+exceed the viewport width. Use the texel errors and linear RGB errors in the
+raw report and the fixed-camera captures to inspect those failures.
+Timings are from a concurrent-workload run on macOS 26.6 arm64.
+
+| Asset and mapping | All probes p95 / max (px) | Seam sides p95 / max (px) | Mapping bytes | Cook or encode (ms) | Sample (ns/probe) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Infinite head, conventional | 0.71 / 19.93 | 0.30 / 2.17 | 148,464 | 0.034 | 68 |
+| Infinite head, 4 mm position only | 598.34 / 178,790.75 | 30,777.03 / 174,994.76 | 98,416 | 1,616 | 1,754 |
+| Infinite head, 4 mm chart layers | 14.27 / 1,242.77 | 362.92 / 1,242.77 | 148,000 | 3,079 | 13,290 |
+| Infinite head, 2 mm position only | 197.58 / 148,342.44 | 26,399.05 / 148,342.44 | 490,232 | 7,491 | 7,609 |
+| Infinite head, 2 mm chart layers | 8.82 / 853.16 | 238.69 / 853.16 | 559,976 | 2,749 | 5,699 |
+| Folded panels, conventional | 1.61 / 1.71 | 0.48 / 0.51 | 1,200 | 0.001 | 24 |
+| Folded panels, 2 mm position only | 330.50 / 393.70 | 281.83 / 298.73 | 22,160 | 676 | 23,928 |
+| Folded panels, 2 mm chart layers | 0.20 / 0.32 | 0.15 / 0.16 | 35,672 | 157 | 1,544 |
+
+On the Infinite head, the 2 mm chart layers reduced inter-tessellation
+drift to 0.16 px at p95 while increasing absolute error to 8.82 px at p95.
+The source has 204 probes at seams whose two sides belong to the same connected
+chart, so the chart selector returns the same layer on both sides. At
+1 mm, the head exceeded the corner cap in both configurations with 333,384
+position-only corners and 344,647 layered corners.
+
+The 2 mm chart layers distinguished the two thin control sheets. Projected
+p95 error on the front and back sheets was 0.18 and 0.25 px, respectively.
+The same position-only lattice measured 251.65 and 351.17 px. At 35,672
+bytes, the layered mapping used 29.7 times the 1,200-byte budget. The
+1 mm layered control also met the texture budget and used 170,384 bytes.
+
+Keep the conventional UV path for these assets. The prototype remains an
+offline comparison with a private cook/load format. A World or packaged app
+uses ordinary per-vertex UVs, and the reference paths retain their existing
+material sampling.
+
 ## Measure the black coating shortcut on Metal
 
 [PR #1364](https://github.com/The-Ludus-Project/Ludus/pull/1364) specializes the

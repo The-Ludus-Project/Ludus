@@ -245,7 +245,7 @@ in any refactoring:
 
 | # | Finding | Severity | Size | Issue |
 | --- | --- | --- | --- | --- |
-| 1 | [The fixed-tick contract has no engine implementation](#1-the-fixed-tick-contract-has-no-engine-implementation) | High | M | [#1783](https://github.com/The-Ludus-Project/Ludus/issues/1783) |
+| 1 | [The fixed-tick driver lived in the sample](#1-the-fixed-tick-contract-has-no-engine-implementation) | Resolved | M | [#1783](https://github.com/The-Ludus-Project/Ludus/issues/1783) |
 | 2 | [Game host ticks are coupled to frames](#2-game-host-ticks-are-coupled-to-frames) | High (decision) | M | [#1784](https://github.com/The-Ludus-Project/Ludus/issues/1784) |
 | 3 | [The engine game path cannot draw a World](#3-the-engine-game-path-cannot-draw-a-world) | High (direction) | L | [#1785](https://github.com/The-Ludus-Project/Ludus/issues/1785) |
 | 4 | [Subsystems are built ahead of any loop](#4-subsystems-are-built-ahead-of-any-loop) | High | Policy | [#1786](https://github.com/The-Ludus-Project/Ludus/issues/1786) |
@@ -258,14 +258,11 @@ in any refactoring:
 | 11 | [The input step contract names the wrong unit](#11-the-input-step-contract-names-the-wrong-unit) | Low | S | [#1793](https://github.com/The-Ludus-Project/Ludus/issues/1793) |
 | 12 | [Repeated helpers and constants in the loop path](#12-repeated-helpers-and-constants-in-the-loop-path) | Low | S | [#1794](https://github.com/The-Ludus-Project/Ludus/issues/1794) |
 
-#### 1. The fixed-tick contract has no engine implementation
+#### 1. The fixed-tick driver lived in the sample {#1-the-fixed-tick-contract-has-no-engine-implementation}
 
-[frame-update.md](frame-update.md) is written as an engine contract, but its
-only implementation, `TickDriver`, `TickPolicy`, `InputBridge`, `Mode` and the
-level `Session`, is in [apps/world_demo/world.cpp](../../apps/world_demo/world.cpp)
-(1,827 lines). The same file holds the sample's game rules: scatter, harvest
-and regrow, combat and replay hashing. As a result, every other loop derives
-its own time model:
+The baseline implementation put the driver beside the World Demo's gameplay
+rules. GameplayWorld now exports the driver, and the World Demo supplies a
+callback for its game rules. [Fixed-tick API](../modules/gameplay/world.md#fixed-tick-driving)
 
 | Loop | Time model |
 | --- | --- |
@@ -275,19 +272,9 @@ its own time model:
 | Browser game player | Variable step, 0.1 s clamp |
 | Editor walk preview (`WalkingController`) | Fixed 120 Hz `float64` accumulator, 0.1 s clamp, no interpolation or discard accounting |
 
-A user's game cannot reuse the reviewed driver without copying sample code.
-The second accumulator in
-[walking_controller.cpp](../../modules/gameplay/traversal/src/walking_controller.cpp)
-already differs in representation, rate, clamp and catch-up policy.
-
-**Recommendation.** Move the game-independent pieces, `TickPolicy`,
-`TickDriver`, `InputBridge` and the tick-mode state, into an engine module
-under `modules/gameplay/` (or FoundationTime if it stays world-agnostic). Make
-the driver call a non-template tick callback with a returned status instead of
-`GameWorld::RunTick`. Keep the World reference's rules in the app. Make it a
-structural move first, with the existing
-[simulation tests](../../apps/world_demo/tests/simulation_tests.cpp) moving
-alongside it, then adopt the driver in a separate change.
+Hosted games and the editor walk preview have their own integration work.
+The preview accumulator differs in representation, rate, clamp and
+catch-up policy. [Walking controller](../../modules/gameplay/traversal/src/walking_controller.cpp)
 
 #### 2. Game host ticks are coupled to frames
 
@@ -450,8 +437,6 @@ status translation, and adopt it in each entry point one at a time. Plan the
 renderer's split by responsibility (reference tracer, GPU preview, raster views)
 into real translation units with narrow state, following the existing
 [renderer decomposition priority](editor-gui-systems.md#implementation-boundaries-and-refactoring).
-Consider an offscreen-only frame on Vulkan and Metal before adding more
-standalone submissions.
 
 **Progress (2026-11-19, [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789)).**
 [frame_producer.h](../../modules/graphics/rhi/include/ludus/graphics/rhi/frame_producer.h)
@@ -486,11 +471,12 @@ example's 8×8 target. Those targets kept image work small. A window's drawable
 can become unavailable or have a zero extent when minimized, so using its
 presenting target cannot guarantee progress for standalone work.
 
-Vulkan now accepts offscreen-only targets alongside Direct3D 12, WebGPU and
-WebGL 2. Vulkan skips swapchain or hosted image acquisition, the surface clear
-and presentation for the offscreen frame. The logical frame extent still must
-be nonzero. Metal still returns `Unsupported`. The Editor's browser-only shadow
-path remains until Metal implements the contract and its evidence is recorded.
+Vulkan, Metal, Direct3D 12, WebGPU and WebGL 2 all accept offscreen-only
+targets. These frames skip surface image acquisition, clearing and presentation.
+They use a nonzero logical extent and can record explicit texture passes,
+compute and transfers. A later presented frame resumes drawable acquisition on
+the same device. Switching the Editor's standalone producers to the shared path
+is tracked in [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789).
 [FrameTarget contract](../../modules/graphics/rhi/include/ludus/graphics/rhi/rhi.h)
 
 The Vulkan Wayland fixture uses a host-signaled Vulkan timeline semaphore to hold two offscreen
@@ -501,10 +487,22 @@ acquiring a real swapchain image. Separate counters verify three completed
 submissions and one accepted presentation. The unavailable drawable is simulated
 at the Vulkan acquisition boundary, so the fixture does not depend on a particular
 compositor's minimize behavior. The gate requires Vulkan 1.2 timeline semaphore
-support. Portable transfer conformance also requires an
-offscreen target on Vulkan. The controlled Metal handoff remains to be verified.
+support.
 [Vulkan fixture](../../modules/graphics/rhi/tests/rhi_tests.cpp) ·
 [Direct3D 12 transfer reference](../../modules/graphics/rhi/tests/d3d12_transfer_tests.cpp)
+
+The Metal Cocoa fixture hides a real window and gates two owned-texture passes
+with a CPU-signaled `MTLSharedEvent`. It checks that both submissions stay
+pending with zero drawable acquisition attempts and zero presentations. After
+restoring the window, the fixture releases the first command buffer at the slot
+wait and verifies that it completes before drawable acquisition while the second
+submission and its texture retirement remain pending. It then checks three
+completed submissions and one native present request for the acquired drawable.
+The local run verified the request and its completed command buffer. A separate
+on-screen check reported a zero Metal display timestamp after restoration, so
+physical display remains unverified. Portable transfer conformance requires
+offscreen targets on both Vulkan and Metal.
+[Metal fixture](../../modules/graphics/rhi/tests/metal_tests.mm)
 
 Thanks to Uwe Zdun and coauthors for recording design context, alternatives and
 consequences together, and to Anton Jansen and Jan Bosch for treating explicit

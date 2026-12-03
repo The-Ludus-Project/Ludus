@@ -5,7 +5,7 @@ float3 TracePrimary(SceneContext scene, RayLaunch launch, inout RayQueryContext 
 {
     float2 jitterPixel = float2(SampleUniformFloat01(launch, 0), SampleUniformFloat01(launch, 1));
     // Recorded only so the shade pass can measure cross-pass stream correlation.
-    float automaticDraw = SampleSceneRandom(queries);
+    float automaticDraw = SampleUniformFloat01(queries);
     SurfaceHit hit;
     SceneQuery status = TraceClosest(scene, queries, MakeCameraRay(launch, jitterPixel), hit);
     uint base = GetHitRecordBase(launch);

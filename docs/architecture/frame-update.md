@@ -1,8 +1,9 @@
 # Frame and tick updates
 
 Status: Baseline implemented. Part of the [game world architecture](game-world.md).
-See [the reference guide](../examples/world-demo.md) for the concrete API,
-bounds and policies; conditional extensions in this document remain proposed.
+The [GameplayWorld SDK](../modules/gameplay/world.md#fixed-tick-driving) supplies
+the driver and input bridge. The [reference guide](../examples/world-demo.md)
+covers the sample's rules and session policies. Conditional extensions remain proposed.
 
 A presentation frame services the platform and draws current state. A simulation
 tick advances gameplay by a fixed duration. The game specifies the phase sequence
@@ -240,18 +241,18 @@ drive a new versioned contract.
 ## Input across frames and ticks
 
 The input module's step and a gameplay tick are not automatically the same unit.
-A game-owned `InputBridge` samples normalized actions after event pumping and
+The driver's `InputBridge` samples normalized input after event pumping and
 retains pending gameplay edges until a tick consumes them. Preserve the existing
 [action semantics](../../modules/input/include/ludus/input/actions.h), especially
 `Cancelled`, which does not fabricate `Released`.
 
-The initial bridge uses final held/axis values plus OR-accumulated `Pressed`,
-`Released`, and `Cancelled` flags per action. A quick press and release can carry
-both edges with a final unheld value. One tick consumes those flags exactly once;
-additional catch-up ticks reuse held values without replaying edges. If a frame
-runs zero ticks, its edges remain pending. This intentionally coalesces several
-presses of one action before a tick; rhythm/text-sensitive gameplay needs a
-separate ordered transition queue with its own bounds and overflow policy.
+The bridge keeps the final held and axis values and coalesces press and release
+edges for one action. A quick press and release can carry both edges with a final
+unheld value. Cancellation clears earlier input and queues one cancellation edge.
+One tick consumes the pending edges, and additional catch-up ticks reuse the
+held and axis values. When a frame runs zero ticks, its edges remain pending.
+Several presses before a tick coalesce into one. Rhythm and text-sensitive
+gameplay use a separate ordered queue with its own bounds and overflow policy.
 
 Input sampled now applies to the first following tick, including the oldest
 catch-up tick. Timestamp-based historical assignment is outside the jam baseline.
@@ -525,6 +526,15 @@ Verify zero-tick frames retain input edges; catch-up consumes edges once; held
 values persist; press/release coalescing and cancellation match policy; and UI
 consumption does not leak into gameplay. Check clamp/catch-up discard accounting,
 pause/resume, suspension, and single-step behavior.
+
+The World Demo and independent [installed SDK fixture](../modules/gameplay/world.md#fixed-tick-driving)
+exercise the same frame trace. At 0 ms the driver establishes a baseline.
+At 5 ms it queues a press and runs no ticks. At 105 ms a release arrives and
+the driver runs ticks 1–4. Only tick 1 receives the press and release, with the
+action unheld. The frame discards two whole ticks and retains 300,000,000 phase
+units. A second SDK case supplies enough time for multiple ticks and fails the
+second callback. The first commit survives, the caller receives the exact
+error, and the faulted driver makes no further calls.
 
 Use a headless scenario to prove event consumption, one-shot trigger rewards,
 pending-destroy filtering, end-tick spawn visibility, fault behavior, and teleport

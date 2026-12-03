@@ -127,6 +127,61 @@ TEST_CASE("Explicit glTF environment retains latitude longitude HDR energy and p
     CHECK(ImportGltfBestEffort(scratch.GetPath("scene.gltf"), options, result, error) == false);
 }
 
+TEST_CASE("The glTF anisotropy scalar profile survives cooking and reports textured fallback",
+          "[scene_cook][gltf][anisotropy]")
+{
+    namespace format = ludus::content::scene_format;
+    // One triangle with +Z normals and authored, mirrored +X tangents.
+    const std::string_view source = R"({
+        "asset":{"version":"2.0"},
+        "extensionsUsed":["KHR_materials_anisotropy"],
+        "scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[
+            {"attributes":{"POSITION":0,"NORMAL":1,"TANGENT":2},"material":0},
+            {"attributes":{"POSITION":0,"NORMAL":1,"TANGENT":2},"material":1},
+            {"attributes":{"POSITION":0,"NORMAL":1},"material":2}
+        ]}],
+        "buffers":[{"byteLength":120,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAACAvwAAgD8AAAAAAAAAAAAAgL8AAIA/AAAAAAAAAAAAAIC/"}],
+        "bufferViews":[
+            {"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},
+            {"buffer":0,"byteOffset":72,"byteLength":48}
+        ],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+            {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
+            {"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"}
+        ],
+        "materials":[
+            {"name":"Scalar brush","pbrMetallicRoughness":{"roughnessFactor":0.5},"extensions":{
+                "KHR_materials_anisotropy":{"anisotropyStrength":0.5,"anisotropyRotation":-0.4}}},
+            {"name":"Textured brush","extensions":{
+                "KHR_materials_anisotropy":{"anisotropyStrength":0.5,"anisotropyTexture":{"index":0}}}},
+            {"name":"Missing tangent","extensions":{
+                "KHR_materials_anisotropy":{"anisotropyStrength":0.5}}}
+        ]
+    })";
+    ScratchDirectory scratch;
+    WriteFile(scratch.GetPath("brush.gltf"), source);
+    BestEffortResult result;
+    CookError error;
+    REQUIRE(ImportGltfBestEffort(scratch.GetPath("brush.gltf"), {}, result, error) == true);
+    const std::string_view report(reinterpret_cast<const char*>(result.Report.GetData()), result.Report.GetSize());
+    INFO(report);
+    CHECK(report.find("opaque pure metal with constant strength") != std::string_view::npos);
+    CHECK(report.find("Re-export with authored normals and tangents") != std::string_view::npos);
+    ludus::resources::SceneDefinition decoded;
+    REQUIRE(ludus::resources::SceneDefinition::Decode(result.Bundle.GetData(), result.Bundle.GetSize(), decoded) ==
+            ludus::resources::Status::Ok);
+    REQUIRE(decoded.Materials.GetSize() == 3);
+    CHECK(decoded.Materials[0].Scattering.Model == format::MaterialModel::AnisotropicMetal);
+    CHECK(decoded.Materials[0].Scattering.AlphaU == 0.4375F);
+    CHECK(decoded.Materials[0].Scattering.AlphaV == 0.25F);
+    CHECK(decoded.Materials[0].Scattering.CoatingThickness == static_cast<float32>(-0.4 / math::kTau));
+    CHECK(decoded.Materials[0].Metallic == 1);
+    CHECK(decoded.Materials[1].Scattering.Model == format::MaterialModel::MetallicRoughness);
+    CHECK(decoded.Materials[2].Scattering.Model == format::MaterialModel::MetallicRoughness);
+}
+
 TEST_CASE("glTF lights of zero intensity are kept disabled and reported", "[scene_cook][gltf][lights]")
 {
     // Like the Intel Sponza glTF: a sun whose exporter wrote intensity 0, pointing down its -Z.

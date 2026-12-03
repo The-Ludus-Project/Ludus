@@ -69,13 +69,14 @@ def main():
         run([cmake,'--preset','behavior'],source)
         run([cmake,'--build','--preset','behavior'],source)
         run([tools/'venv/bin/ctest','--preset','behavior','--no-tests=error'],source)
-        replay_source = ROOT / 'tests/sdk_consumer/gameplay_agents/unlock'
-        replay_build = directory / 'unlock-replay'
-        run([cmake, '-S', replay_source, '-B', replay_build, '-G', 'Ninja',
-             *[f'-D{key}={value}' for key, value in cache.items()]], directory)
-        run([cmake, '--build', replay_build], directory)
-        run([tools / 'venv/bin/ctest', '--test-dir', replay_build, '--output-on-failure', '--no-tests=error'],
-            directory)
+        for replay in ('unlock', 'dialogue'):
+            replay_source = ROOT / 'tests/sdk_consumer/gameplay_agents' / replay
+            replay_build = directory / f'{replay}-replay'
+            run([cmake, '-S', replay_source, '-B', replay_build, '-G', 'Ninja',
+                 *[f'-D{key}={value}' for key, value in cache.items()]], directory)
+            run([cmake, '--build', replay_build], directory)
+            run([tools / 'venv/bin/ctest', '--test-dir', replay_build, '--output-on-failure', '--no-tests=error'],
+                directory)
         # Install only the player component, inspect its runtime closure, archive
         # it without SDK/compiler/source payload, then execute clean extraction.
         payload=directory/'player'
