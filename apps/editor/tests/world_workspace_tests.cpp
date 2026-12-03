@@ -5927,7 +5927,7 @@ TEST_CASE("A built-in World uses one Renderable inspector and draw per placed me
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
     const QString root = QFileInfo(directory.path()).canonicalFilePath();
-    const QString source = directory.filePath(QStringLiteral("external"));
+    const QString source = QDir(root).filePath(QStringLiteral("external"));
     const QString levelPath = QStringLiteral("scenes/room.lulevel");
     QString error;
     REQUIRE(tests::CopyTree(
@@ -5957,18 +5957,28 @@ TEST_CASE("A built-in World uses one Renderable inspector and draw per placed me
         true);
     const QString renderable = QStringLiteral("renderable");
     CHECK(document.Attach(prop, error, renderable) == false);
+    // An older Editor could store a redundant Renderable that never owned the imported draw.
+    const QString componentsKey = QStringLiteral("components");
+    const QJsonObject propEntity = document.Entity(prop);
+    QJsonObject propComponents = propEntity.value(componentsKey).toObject();
+    QJsonObject redundant = document.Entity(cube).value(componentsKey).toObject().value(renderable).toObject();
+    redundant.insert(QStringLiteral("visible"), false);
+    propComponents.insert(renderable, redundant);
+    REQUIRE(document.Edit(prop, propComponents, propEntity.value(QStringLiteral("name")).toString(), error) == true);
     REQUIRE(document.Attach(prop, error, GetGiProbeReceiverComponentId()) == true);
     REQUIRE(document.Attach(cube, error, GetGiProbeReceiverComponentId()) == true);
     REQUIRE(document.Attach(prop, error, GetStaticColliderComponentId()) == true);
     REQUIRE(document.Attach(cube, error, GetStaticColliderComponentId()) == true);
 
-    const QString path = directory.filePath(QStringLiteral("mixed.world.json"));
+    const QString path = QDir(root).filePath(QStringLiteral("mixed.world.json"));
     // Distinct file formatting detects an unsolicited write on open.
     const QByteArray original = QJsonDocument(document.Draft()).toJson(QJsonDocument::Indented);
     Write(path, original);
     WorldWorkspace workspace;
     workspace.SetProject(root, 1);
-    REQUIRE(workspace.Open(path) == true);
+    const bool hasOpened = workspace.Open(path);
+    INFO(workspace.findChild<QLabel*>(QStringLiteral("worldStatus"))->text().toStdString());
+    REQUIRE(hasOpened == true);
     WaitForValidatedScene(workspace);
     CHECK(workspace.Dirty() == false);
     CHECK(Read(path) == original);
@@ -6049,6 +6059,7 @@ TEST_CASE("A built-in World uses one Renderable inspector and draw per placed me
     CHECK(GetPresentedX(workspace, prop) == 2);
 
     const QJsonObject propBefore = workspace.Document().Entity(prop);
+    CHECK(propBefore.value(componentsKey).toObject().value(renderable).toObject() == redundant);
     const QJsonArray originalImports = level.value(QStringLiteral("imports")).toArray();
     REQUIRE(originalImports.size() == 1);
     REQUIRE(workspace.ImportScene(QDir(source).filePath(QStringLiteral("scene.gltf"))) == true);
