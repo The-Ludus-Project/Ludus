@@ -5,6 +5,7 @@
 #include "internal/document_well.h"
 #include "internal/main_window.h"
 #include "internal/script_workspace.h"
+#include "internal/state_view.h"
 
 #include <ludus/foundation/base/types.h>
 
@@ -27,6 +28,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
@@ -167,6 +169,102 @@ TEST_CASE("script assets retain drafts and reject external overwrite", "[editor]
     REQUIRE_FALSE(workspace.Dirty());
     Button(workspace, QStringLiteral("Redo"))->click();
     REQUIRE(workspace.Dirty());
+}
+namespace
+{
+/// Every control that needs a script, by its caption.
+const QStringList SCRIPT_CONTROL_CAPTIONS{QStringLiteral("Save asset"),
+                                          QStringLiteral("Reload asset"),
+                                          QStringLiteral("Undo"),
+                                          QStringLiteral("Redo"),
+                                          QStringLiteral("Cook scripts"),
+                                          QStringLiteral("Build / Reload"),
+                                          QStringLiteral("Binding example"),
+                                          QStringLiteral("Inspect"),
+                                          QStringLiteral("Interact"),
+                                          QStringLiteral("Set breakpoint"),
+                                          QStringLiteral("Clear breakpoint"),
+                                          QStringLiteral("Continue"),
+                                          QStringLiteral("Into"),
+                                          QStringLiteral("Over"),
+                                          QStringLiteral("Out"),
+                                          QStringLiteral("Restart behavior")};
+} // namespace
+TEST_CASE("scripts tab with no script says so and greys the controls that need one", "[editor][scripts]")
+{
+    EditorController controller({});
+    ScriptWorkspace workspace(&controller);
+    workspace.resize(1000, 640);
+    workspace.show();
+    QApplication::processEvents();
+
+    QWidget* emptyPage = workspace.findChild<QWidget*>(QStringLiteral("scriptEmptyPage"));
+    StateView* emptyState = workspace.findChild<StateView*>(QStringLiteral("scriptEmptyState"));
+    REQUIRE(emptyPage != nullptr);
+    REQUIRE(emptyState != nullptr);
+    CHECK(emptyPage->isVisibleTo(&workspace) == true);
+    CHECK(emptyState->GetContent().Message == QStringLiteral("No script selected"));
+    CHECK(emptyState->GetContent().Cause.isEmpty() == false);
+    // The blank editor with its lone line number and the empty node table give way to the state.
+    CHECK(workspace.findChild<QWidget*>(QStringLiteral("scriptText"))->isVisibleTo(&workspace) == false);
+    CHECK(workspace.findChild<QWidget*>(QStringLiteral("scriptNodes"))->isVisibleTo(&workspace) == false);
+    // An empty dropdown says why instead of staying blank, and has nothing to offer.
+    QComboBox* assets = workspace.findChild<QComboBox*>(QStringLiteral("scriptAssets"));
+    REQUIRE(assets != nullptr);
+    CHECK(assets->isEnabled() == false);
+    CHECK(assets->placeholderText().isEmpty() == false);
+
+    for (const QString& caption : SCRIPT_CONTROL_CAPTIONS)
+    {
+        QPushButton* button = Button(workspace, caption);
+        INFO(caption.toStdString());
+        REQUIRE(button != nullptr);
+        CHECK(button->isEnabled() == false);
+        CHECK(button->toolTip().contains(QStringLiteral("Choose a script")) == true);
+    }
+    CHECK(workspace.findChild<QSpinBox*>()->isEnabled() == false);
+    CHECK(workspace.findChild<QPlainTextEdit*>(QStringLiteral("scriptDebug"))->isEnabled() == false);
+}
+TEST_CASE("scripts tab hands the controls back once a script is chosen", "[editor][scripts]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid());
+    REQUIRE(QDir(project.path()).mkdir(QStringLiteral("behaviors")));
+    const auto root = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    const QDir sample(QDir(root).filePath(QStringLiteral("examples/scripted-game")));
+    for (const auto& name : {QStringLiteral("ludus.scripts.json"),
+                             QStringLiteral("behaviors/package.json"),
+                             QStringLiteral("behaviors/contract.json"),
+                             QStringLiteral("behaviors/encounter.json"),
+                             QStringLiteral("behaviors/encounter.luau")})
+    {
+        REQUIRE(QFile::copy(sample.filePath(name), project.filePath(name)));
+    }
+    EditorController controller({});
+    ScriptWorkspace workspace(&controller);
+    workspace.resize(1000, 640);
+    workspace.show();
+    workspace.SetProject(project.path(), project.path(), QStringLiteral("linux-clang-development"));
+    QApplication::processEvents();
+
+    CHECK(workspace.findChild<QWidget*>(QStringLiteral("scriptEmptyPage"))->isVisibleTo(&workspace) == false);
+    QComboBox* assets = workspace.findChild<QComboBox*>(QStringLiteral("scriptAssets"));
+    REQUIRE(assets != nullptr);
+    CHECK(assets->isEnabled() == true);
+    CHECK(assets->placeholderText().isEmpty() == true);
+    CHECK(assets->currentIndex() == 0);
+    for (const QString& caption : {QStringLiteral("Save asset"), QStringLiteral("Reload asset")})
+    {
+        QPushButton* button = Button(workspace, caption);
+        REQUIRE(button != nullptr);
+        CHECK(button->isEnabled() == true);
+        CHECK(button->toolTip().isEmpty() == true);
+    }
+    // The debugger controls still follow the play state, which is stopped here.
+    QPushButton* inspect = Button(workspace, QStringLiteral("Inspect"));
+    REQUIRE(inspect != nullptr);
+    CHECK(inspect->isEnabled() == false);
+    CHECK(inspect->toolTip().isEmpty() == true);
 }
 TEST_CASE("script document actions save pending graph cells and route history", "[editor][scripts]")
 {
