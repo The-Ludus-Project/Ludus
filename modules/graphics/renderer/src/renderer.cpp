@@ -5328,9 +5328,13 @@ Status Renderer::createLitMaterial(MaterialProgram program,
         }
         const float32 texelX = 1 / static_cast<float32>(texture.Width),
                       texelY = 1 / static_cast<float32>(texture.Height);
-        if (bake.SourceId == 0 || bake.SceneRevision == 0 || bake.DependencyRevision == 0 ||
-            texture.Format != rhi::RasterFormat::Rgba8Unorm || texture.MipLevels != 1 || texture.Attachment ||
-            texture.Width < 4 || texture.Height < 4 ||
+        const bool hasChartFormat =
+            texture.Format == rhi::RasterFormat::Rgba8Unorm ||
+            (bake.AreTriangleChartsEnabled == true && texture.Format == rhi::RasterFormat::Rgba16Float);
+        if (bake.SourceId == 0 || bake.SceneRevision == 0 || bake.DependencyRevision == 0 || hasChartFormat == false ||
+            texture.MipLevels != 1 || texture.Attachment == true ||
+            texture.Width < content::scene_format::BAKE_CHART_TILE_PIXELS ||
+            texture.Height < content::scene_format::BAKE_CHART_TILE_PIXELS ||
             (bake.AreTriangleChartsEnabled == true &&
              (bake.UvTransform != math::Vector4{1, 1, 0, 0} ||
               texture.Width > content::scene_format::MAX_BAKE_CHART_DIMENSION ||

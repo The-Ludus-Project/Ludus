@@ -231,8 +231,9 @@ PreviewGpuGeneration::PreviewGpuGeneration(rhi::DeviceHandle device,
 PreviewGpuGeneration::~PreviewGpuGeneration() noexcept
 {
     Viewport.Reset();
+    discardBake(mBakeCandidate);
+    discardBake(mPublishedBake);
     Renderer.Reset();
-    discardBakeCharts();
     Environment.Reset();
     for (rhi::TextureHandle& texture : Textures)
     {
@@ -809,7 +810,7 @@ bool PreviewGpuGeneration::shouldBakeLighting() const noexcept
 
 QByteArray PreviewGpuGeneration::GetPublishedBakeKey() const
 {
-    return mHasPublishedBake == true && mSurfaceBake.isNull() == false ? mSurfaceBake->LightingKey : QByteArray{};
+    return mPublishedBake.Source.isNull() == false ? mPublishedBake.Source->LightingKey : QByteArray{};
 }
 
 QString PreviewGpuGeneration::DescribeBake() const
@@ -818,10 +819,20 @@ QString PreviewGpuGeneration::DescribeBake() const
     {
         return mBakeFailure;
     }
-    if (mHasPublishedBake == true)
+    if (mWorkerBakeFailure.isEmpty() == false)
     {
-        return rhi::IsNull(mProbeVolume.Texture) == false ? QStringLiteral("always-on lighting and probe GI baked")
-                                                          : QStringLiteral("always-on lighting baked");
+        return mWorkerBakeFailure;
+    }
+    if (mPublishedBake.Source.isNull() == false)
+    {
+        QString description = rhi::IsNull(mPublishedBake.ProbeVolume.Texture) == false
+                                  ? QStringLiteral("always-on lighting and probe GI baked")
+                                  : QStringLiteral("always-on lighting baked");
+        if (mPublishedBake.Source->HasCornerCharts == true)
+        {
+            description += QStringLiteral(" (corner charts)");
+        }
+        return description;
     }
     if (shouldBakeLighting() == true)
     {
@@ -840,57 +851,55 @@ bool PreviewGpuGeneration::SetProbeGrid(const renderer::GiProbeGrid& grid) noexc
     {
         return false;
     }
-    discardBakedSnapshot();
+    if (mPublishedBake.Source.isNull() == false)
+    {
+        ++mBakePublication;
+    }
+    discardBake(mBakeCandidate);
+    discardBake(mPublishedBake);
     mProbeGrid = grid;
     mSurfaceBake.clear();
     mBakeFailure.clear();
+    mWorkerBakeFailure.clear();
     return true;
 }
 
 void PreviewGpuGeneration::SetSurfaceBake(const QSharedPointer<const WorldSurfaceBake>& bake, const QString& failure)
 {
-    if (bake.isNull() == false)
+    if (bake.isNull() == false && bake != mSurfaceBake)
     {
+        discardBake(mBakeCandidate);
+        if (mSurfaceBake.isNull() == false)
+        {
+            mBakeFailure.clear();
+        }
         mSurfaceBake = bake;
     }
-    if (mBakeFailure.isEmpty() == true)
-    {
-        mBakeFailure = failure;
-    }
+    mWorkerBakeFailure = failure;
 }
 
-void PreviewGpuGeneration::discardBakeCharts() noexcept
+void PreviewGpuGeneration::discardBake(BakeResources& inoutBake) noexcept
 {
-    for (renderer::BakedLighting& chart : mBakeCharts)
+    if (inoutBake.Source.isNull() == false)
     {
-        static_cast<void>(rhi::Destroy(Device, chart.Texture));
+        static_cast<void>(Renderer.Release(inoutBake.Snapshot));
     }
-    mBakeCharts.Clear();
-    static_cast<void>(rhi::Destroy(Device, mProbeVolume.Texture));
-    mProbeVolume = {};
-}
-
-void PreviewGpuGeneration::discardBakedSnapshot() noexcept
-{
-    if (mHasPublishedBake == true)
-    {
-        static_cast<void>(Renderer.Release(mBakedSnapshot));
-        mBakedSnapshot = {};
-        mHasPublishedBake = false;
-    }
-    for (renderer::MaterialVersion& material : mBakedMaterials)
+    for (renderer::MaterialVersion& material : inoutBake.Materials)
     {
         static_cast<void>(Renderer.Release(material));
     }
-    mBakedMaterials.Clear();
-    mBakedMaterialCursor = 0;
-    discardBakeCharts();
+    for (renderer::BakedLighting& chart : inoutBake.Charts)
+    {
+        static_cast<void>(rhi::Destroy(Device, chart.Texture));
+    }
+    static_cast<void>(rhi::Destroy(Device, inoutBake.ProbeVolume.Texture));
+    inoutBake = {};
 }
 
 rhi::RasterStatus PreviewGpuGeneration::prepareBake() noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW) && !defined(LUDUS_EDITOR_BROWSER_PREVIEW)
-    if (mBakeCharts.IsEmpty() == true)
+    if (mBakeCandidate.Charts.IsEmpty() == true)
     {
         if (mSurfaceBake.isNull() == true ||
             (mProbeGrid.Counts[0] != 0 && mSurfaceBake->ProbeAtlas.Pixels.isEmpty() == true))
@@ -901,27 +910,27 @@ rhi::RasterStatus PreviewGpuGeneration::prepareBake() noexcept
         {
             return rhi::RasterStatus::InvalidDescription;
         }
-        if (mBakeCharts.TryResize(Source.Definition->Objects.GetSize()) == false)
+        if (mBakeCandidate.Charts.TryResize(Source.Definition->Objects.GetSize()) == false)
         {
             return rhi::RasterStatus::OutOfMemory;
         }
         if (mProbeGrid.Counts[0] != 0)
         {
             const WorldProbeAtlas& atlas = mSurfaceBake->ProbeAtlas;
-            mProbeVolume.Grid = mProbeGrid;
-            mProbeVolume.IrradianceScale = atlas.IrradianceScale;
+            mBakeCandidate.ProbeVolume.Grid = mProbeGrid;
+            mBakeCandidate.ProbeVolume.IrradianceScale = atlas.IrradianceScale;
             const rhi::RasterStatus uploaded = rhi::CreateTexture(
                 Device,
                 { .Width = atlas.Width, .Height = atlas.Height, .Format = rhi::RasterFormat::Rgba8Unorm },
                 {{reinterpret_cast<const uint8*>(atlas.Pixels.constData()), static_cast<usize>(atlas.Pixels.size())},
                  usize{atlas.Width} * content::scene_format::TEXEL_BYTES},
-                mProbeVolume.Texture);
+                mBakeCandidate.ProbeVolume.Texture);
             if (IsAccepted(uploaded) == false)
             {
                 return uploaded;
             }
         }
-        for (usize i = 0; i < mBakeCharts.GetSize(); ++i)
+        for (usize i = 0; i < mBakeCandidate.Charts.GetSize(); ++i)
         {
             if (Lighting.Surfaces[i].ShouldExcludeFromBake == true)
             {
@@ -929,7 +938,7 @@ rhi::RasterStatus PreviewGpuGeneration::prepareBake() noexcept
             }
             const WorldSurfaceChart& chart = mSurfaceBake->Charts.at(static_cast<qsizetype>(i));
             const resources::SceneObject& object = Source.Definition->Objects[i];
-            renderer::BakedLighting& material = mBakeCharts[i];
+            renderer::BakedLighting& material = mBakeCandidate.Charts[i];
             material.Scale = chart.Scale;
             material.UvTransform = {1, 1, 0, 0};
             material.SourceId = object.SourceId;
@@ -940,9 +949,9 @@ rhi::RasterStatus PreviewGpuGeneration::prepareBake() noexcept
             material.ShouldAddToEnvironment = true;
             const rhi::RasterStatus uploaded = rhi::CreateTexture(
                 Device,
-                { .Width = chart.Width, .Height = chart.Height, .Format = rhi::RasterFormat::Rgba8Unorm },
+                { .Width = chart.Width, .Height = chart.Height, .Format = chart.Format },
                 {{reinterpret_cast<const uint8*>(chart.Pixels.constData()), static_cast<usize>(chart.Pixels.size())},
-                 usize{chart.Width} * content::scene_format::TEXEL_BYTES},
+                 chart.GetRowBytes()},
                 material.Texture);
             if (IsAccepted(uploaded) == false)
             {
@@ -950,15 +959,15 @@ rhi::RasterStatus PreviewGpuGeneration::prepareBake() noexcept
             }
         }
     }
-    if (rhi::IsNull(mProbeVolume.Texture) == false)
+    if (rhi::IsNull(mBakeCandidate.ProbeVolume.Texture) == false)
     {
-        const rhi::RasterStatus status = rhi::GetStatus(Device, mProbeVolume.Texture);
+        const rhi::RasterStatus status = rhi::GetStatus(Device, mBakeCandidate.ProbeVolume.Texture);
         if (status != rhi::RasterStatus::Ready)
         {
             return status;
         }
     }
-    for (const renderer::BakedLighting& chart : mBakeCharts)
+    for (const renderer::BakedLighting& chart : mBakeCandidate.Charts)
     {
         if (rhi::IsNull(chart.Texture) == true)
         {
@@ -979,7 +988,7 @@ rhi::RasterStatus PreviewGpuGeneration::prepareBake() noexcept
 void PreviewGpuGeneration::advanceBake() noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
-    if (shouldBakeLighting() == false || mHasPublishedBake == true)
+    if (shouldBakeLighting() == false || mSurfaceBake.isNull() == true || mSurfaceBake == mPublishedBake.Source)
     {
         return;
     }
@@ -990,10 +999,13 @@ void PreviewGpuGeneration::advanceBake() noexcept
     }
     if (status != rhi::RasterStatus::Ready && status != rhi::RasterStatus::Pending)
     {
-        discardBakedSnapshot();
-        mBakeFailure = QStringLiteral("Always-on bake failed (%1). Using realtime lighting. "
+        discardBake(mBakeCandidate);
+        const QString action = mPublishedBake.Source.isNull() == true ? QStringLiteral("Using realtime lighting.")
+                                                                      : QStringLiteral("Keeping the previous bake.");
+        mBakeFailure = QStringLiteral("Always-on bake upload failed (%1). %2 "
                                       "Simplify the World geometry or clear the bake option in Properties.")
-                           .arg(static_cast<uint32>(status));
+                           .arg(static_cast<uint32>(status))
+                           .arg(action);
     }
 #endif
 }
@@ -1002,26 +1014,32 @@ rhi::RasterStatus PreviewGpuGeneration::prepareBakedSnapshot() noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
     const usize count = Source.Definition->Objects.GetSize();
-    if (mBakedMaterials.IsEmpty() == true && mBakedMaterials.TryResize(count) == false)
+    if (mBakeCandidate.Materials.IsEmpty() == true && mBakeCandidate.Materials.TryResize(count) == false)
     {
         return rhi::RasterStatus::OutOfMemory;
     }
-    while (mBakedMaterialCursor < count)
+    while (mBakeCandidate.MaterialCursor < count)
     {
-        const usize index = mBakedMaterialCursor;
-        const rhi::RasterStatus status = createLightingMaterial(index, true, true, mBakedMaterials[index]);
+        const usize index = mBakeCandidate.MaterialCursor;
+        const rhi::RasterStatus status = createLightingMaterial(index, true, true, mBakeCandidate.Materials[index]);
         if (IsAccepted(status) == false)
         {
             return status;
         }
-        ++mBakedMaterialCursor;
+        ++mBakeCandidate.MaterialCursor;
     }
     renderer::Snapshot replacement;
-    const rhi::RasterStatus status = createLitSnapshot({mBakedMaterials.GetData(), count}, true, replacement);
+    const rhi::RasterStatus status = createLitSnapshot({mBakeCandidate.Materials.GetData(), count}, true, replacement);
     if (status == rhi::RasterStatus::Ready)
     {
-        mBakedSnapshot = replacement;
-        mHasPublishedBake = true;
+        mBakeCandidate.Snapshot = replacement;
+        mBakeCandidate.Source = mSurfaceBake;
+        // CreateSnapshot pins the new materials. Existing prepared views keep
+        // their snapshot pinned until the viewport switches to this generation.
+        discardBake(mPublishedBake);
+        mPublishedBake = Move(mBakeCandidate);
+        mBakeCandidate = {};
+        ++mBakePublication;
     }
     return status;
 #else
@@ -1121,11 +1139,11 @@ rhi::RasterStatus PreviewGpuGeneration::createLightingMaterial(usize objectIndex
     {
         if (surface.ShouldExcludeFromBake == true)
         {
-            material.ProbeVolume = mProbeVolume;
+            material.ProbeVolume = mBakeCandidate.ProbeVolume;
         }
         else
         {
-            material.Bake = mBakeCharts[objectIndex];
+            material.Bake = mBakeCandidate.Charts[objectIndex];
             material.BakedDirectLightIds = {Source.AlwaysOnLightIds.constData(),
                                             static_cast<usize>(Source.AlwaysOnLightIds.size())};
         }

@@ -80,6 +80,7 @@ public:
     /// Update lighting inputs without changing the World extraction or its geometry resources.
     void SetProbeGrid(const graphics::renderer::GiProbeGrid& grid) noexcept;
     void SetSurfaceBakeWorldPath(const QString& path);
+    void SetSurfaceChartCornersEnabled(bool areEnabled);
     [[nodiscard]] bool SaveSurfaceBake();
     [[nodiscard]] QSharedPointer<const WorldSurfaceBake> GetSurfaceBake() const;
     [[nodiscard]] QString GetSurfaceBakeFailure() const;

@@ -609,9 +609,13 @@ TraceReferenceOracle(const ReferenceSceneData&, const rhi::RayInput&, rhi::RayRe
 [[nodiscard]] bool ReferenceOpacity(const ReferenceInstance&, math::Vector2, float32 = 1) noexcept;
 struct ReferenceProbeAddress final
 {
+    static constexpr float32 CENTROID_COORDINATE = 1.F / 3.F;
     uint32 TriangleIndex = 0;
     uint32 SampleIndex = 0;
     bool ShouldIncludeAnalyticDirect = false;
+    // Coordinates in the original triangle. The default retains the legacy centroid.
+    math::Vector2 Barycentric{CENTROID_COORDINATE, CENTROID_COORDINATE};
+    uint32 Stream = 0;
 };
 // Reads the job immutably, so disjoint probes may run concurrently against one
 // prepared job. Path diagnostics go to the caller's counters, never job.Info.

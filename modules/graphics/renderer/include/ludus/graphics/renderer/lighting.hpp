@@ -175,9 +175,11 @@ struct LightClusters final
 /// Metadata accompanying one baked irradiance chart; no runtime bake or chart packing.
 struct BakedLighting final
 {
-    /// Ready single-mip linear RGBA8 chart with replicated gutters; null declares environment fallback.
+    /// Ready single-mip linear Rgba8Unorm chart with replicated gutters; null declares environment fallback.
+    /// Triangle charts also accept signed Rgba16Float, which must be filterable on the device.
     rhi::TextureHandle Texture{};
-    /// Linear irradiance multiplier in [0,10000]; texture stores normalized linear RGB.
+    /// Linear irradiance multiplier in [0,10000]. Signed texels can extend the RGB range beyond [0,1]
+    /// outside the triangle; covered points must still decode to nonnegative irradiance.
     ludus::foundation::math::Vector3 Scale{1, 1, 1};
     /// Bake UV scale XY and offset ZW, selecting at least two interior texel centers per axis.
     /// Bounds must leave a replicated gutter texel plus half a texel on every side (1e-6 UV rounding tolerance).

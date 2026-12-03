@@ -108,9 +108,9 @@ public:
     /// The preview supplies bake data only from the current extraction and grid.
     void SetSurfaceBake(const QSharedPointer<const WorldSurfaceBake>& bake, const QString& failure);
     [[nodiscard]] QByteArray GetPublishedBakeKey() const;
-    [[nodiscard]] LUDUS_INLINE bool HasPublishedBake() const noexcept
+    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetBakePublication() const noexcept
     {
-        return mHasPublishedBake;
+        return mBakePublication;
     }
 
     [[nodiscard]] LUDUS_INLINE graphics::renderer::Mesh GetMesh(foundation::usize index) const noexcept
@@ -119,7 +119,7 @@ public:
     }
     [[nodiscard]] LUDUS_INLINE graphics::renderer::Snapshot GetSnapshot() const noexcept
     {
-        return mHasPublishedBake == true ? mBakedSnapshot : mSnapshot;
+        return mPublishedBake.Source.isNull() == false ? mPublishedBake.Snapshot : mSnapshot;
     }
     // Generation-local handles used by viewport and shadow preparation.
     const graphics::rhi::DeviceHandle Device;
@@ -203,18 +203,25 @@ private:
                            bool hasShadows,
                            bool shouldUseBake,
                            graphics::renderer::MaterialVersion& outMaterial) noexcept;
+    struct BakeResources final
+    {
+        QSharedPointer<const WorldSurfaceBake> Source;
+        graphics::renderer::Snapshot Snapshot;
+        foundation::Array<graphics::renderer::BakedLighting> Charts;
+        graphics::renderer::BakedGiProbeVolume ProbeVolume{};
+        foundation::Array<graphics::renderer::MaterialVersion> Materials;
+        foundation::usize MaterialCursor = 0;
+    };
+
     void advanceBake() noexcept;
-    void discardBakeCharts() noexcept;
-    void discardBakedSnapshot() noexcept;
+    void discardBake(BakeResources& inoutBake) noexcept;
     graphics::renderer::GiProbeGrid mProbeGrid{};
-    graphics::renderer::Snapshot mBakedSnapshot{};
+    BakeResources mBakeCandidate;
+    BakeResources mPublishedBake;
+    foundation::uint64 mBakePublication = 0;
     QSharedPointer<const WorldSurfaceBake> mSurfaceBake;
-    foundation::Array<graphics::renderer::BakedLighting> mBakeCharts;
-    graphics::renderer::BakedGiProbeVolume mProbeVolume{};
-    foundation::Array<graphics::renderer::MaterialVersion> mBakedMaterials;
-    foundation::usize mBakedMaterialCursor = 0;
     QString mBakeFailure;
-    bool mHasPublishedBake = false;
+    QString mWorkerBakeFailure;
     foundation::StaticArray<graphics::renderer::Mesh, PREVIEW_MESH_CAPACITY> mMeshes{};
     foundation::StaticArray<graphics::renderer::MaterialVersion, PREVIEW_MATERIAL_CAPACITY> mMaterials{};
     foundation::Array<foundation::usize> mLightingMaterialOwners;

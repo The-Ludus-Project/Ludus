@@ -66,8 +66,9 @@ struct SceneSurfaceChart final
 {
     foundation::uint64 SourceId = 0;         ///< Matching RenderGraphItem identity; zero denotes an empty slot.
     foundation::math::Affine3 MeshToWorld{}; ///< Placement at bake time; mismatches select realtime.
-    rhi::TextureCpuContent Irradiance{};     ///< Linear RGBA8 chart in the shared triangle layout, copied on update.
-    foundation::math::Vector3 Scale{};       ///< Per-channel multiplier that decodes the stored texels.
+    rhi::TextureCpuContent
+        Irradiance{}; ///< Linear Rgba8Unorm or filterable Rgba16Float triangle chart, copied on update.
+    foundation::math::Vector3 Scale{}; ///< Per-channel multiplier that decodes the stored texels.
 };
 /// One ready baked probe volume, in the StaticGiProbeAtlas layout, for GI Probe Receivers of a render graph.
 /// An empty Atlas, or a grid that fails IsGiProbeGridValid, supplies no volume.

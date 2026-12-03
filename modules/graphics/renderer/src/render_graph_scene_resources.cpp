@@ -1409,9 +1409,10 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
             const rhi::TextureCpuContent& texture = chartOrNull->Irradiance;
             if (triangleCount <= scene_format::MAX_VERTICES &&
                 scene_format::TryMakeBakeChartLayout(static_cast<uint32>(triangleCount), layout) == true &&
-                texture.Format == rhi::RasterFormat::Rgba8Unorm && texture.Width == layout.Width &&
-                texture.Height == layout.Height && math::IsFinite(chartOrNull->Scale) == true &&
-                chartOrNull->Scale.X >= 0 && chartOrNull->Scale.Y >= 0 && chartOrNull->Scale.Z >= 0 &&
+                (texture.Format == rhi::RasterFormat::Rgba8Unorm || texture.Format == rhi::RasterFormat::Rgba16Float) &&
+                texture.Width == layout.Width && texture.Height == layout.Height &&
+                math::IsFinite(chartOrNull->Scale) == true && chartOrNull->Scale.X >= 0 && chartOrNull->Scale.Y >= 0 &&
+                chartOrNull->Scale.Z >= 0 &&
                 BuildSurfaceChartMesh(mesh.Geometry, layout, expandedMesh, placementGeometry) == true)
             {
                 const Status status = owner.AcquireTexture(texture, false, chartTexture);

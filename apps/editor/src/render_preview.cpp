@@ -435,6 +435,12 @@ void RenderPreview::SetSurfaceBakeWorldPath(const QString& path)
     mSurfaceBake.SetWorldPath(path);
 }
 
+void RenderPreview::SetSurfaceChartCornersEnabled(bool areEnabled)
+{
+    mSurfaceBake.SetChartCornersEnabled(areEnabled);
+    mFramePump.Wake();
+}
+
 bool RenderPreview::SaveSurfaceBake()
 {
     return mSurfaceBake.Save();
@@ -2177,7 +2183,7 @@ void RenderPreview::clearBuiltInViewFailure() noexcept
 bool RenderPreview::prepare()
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
-    const bool hasPublishedBake = mResources->HasPublishedBake();
+    const uint64 bakePublication = mResources->GetBakePublication();
     const QString previousBakeStatus = mResources->DescribeBake();
     // Tick services the replacement generation before this call. A reused generation has
     // matching lighting inputs, even when a camera edit changed the extraction identity.
@@ -2193,7 +2199,7 @@ bool RenderPreview::prepare()
         return true;
     }
     ViewDirty_ =
-        ViewDirty_ == true || hasPublishedBake != mResources->HasPublishedBake() || hasChangedProbeGrid == true;
+        ViewDirty_ == true || bakePublication != mResources->GetBakePublication() || hasChangedProbeGrid == true;
     FreshReport_ = FreshReport_ == true || previousBakeStatus != mResources->DescribeBake();
     if (Width_ == 0 || Height_ == 0 || mHasViewport == false)
     {
