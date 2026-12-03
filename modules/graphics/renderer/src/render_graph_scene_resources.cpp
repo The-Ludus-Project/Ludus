@@ -1484,11 +1484,10 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
         }
         MeshDescription placementGeometry = mesh.Geometry;
         SurfaceChartMesh expandedMesh;
-        const SceneSurfaceChart* chartOrNull = owner.HasSurfaceCharts == true &&
-                                                       scene.Inputs.SurfaceCharts.IsEmpty() == false &&
-                                                       candidate.BakedLightIds.IsEmpty() == false
-                                                   ? &scene.Inputs.SurfaceCharts[itemIndex]
-                                                   : nullptr;
+        const SceneSurfaceChart* chartOrNull =
+            owner.HasSurfaceCharts == true && scene.Inputs.SurfaceCharts.IsEmpty() == false
+                ? &scene.Inputs.SurfaceCharts[itemIndex]
+                : nullptr;
         usize chartTexture = NO_RESOURCE;
         if (chartOrNull != nullptr && chartOrNull->SourceId == item.SourceId && item.SourceId != 0 &&
             chartOrNull->MeshToWorld == item.MeshToWorld)

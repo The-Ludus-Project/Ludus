@@ -12,7 +12,7 @@ import unittest
 from dataclasses import asdict
 from unittest.mock import patch
 
-from ludus_tools import create, release, release_model
+from ludus_tools import create, release, release_model, world_release
 from ludus_tools.errors import ToolingError
 from ludus_tools.identity import SdkIdentity
 from ludus_tools import package_macos as mac
@@ -351,6 +351,63 @@ install(TARGETS helper LIBRARY DESTINATION Game.app/Contents/Frameworks)
         release._publish_directory(staging, dest)
         self.assertFalse(staging.exists())
         self.assertTrue(dest.is_dir())
+
+
+class WorldReleaseTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.world = self.root / "room.world.json"
+        self.world.write_text("{}")
+        self.settings = dict(version=1, world=self.world.name, spawn="entry", controller="firstPerson", renderer="raster")
+        self.save_start()
+
+    def save_start(self):
+        (self.root / world_release.START_FILE).write_text(json.dumps(self.settings))
+
+    def test_saved_inputs_track_changes_and_report_missing_world(self):
+        first = world_release.read_start(self.root)
+        self.world.write_text('{"revision":2}')
+        second = world_release.read_start(self.root)
+        self.assertEqual(first.settings_digest, second.settings_digest)
+        self.assertNotEqual(first.world_digest, second.world_digest)
+        self.world.rename(self.world.with_suffix(".backup"))
+        with self.assertRaisesRegex(ToolingError, "Restore the World file or select another Starting World"):
+            world_release.read_start(self.root)
+
+    def test_release_does_not_follow_links_or_accept_non_raster_starts(self):
+        self.settings["renderer"] = "reference"
+        self.save_start()
+        with self.assertRaisesRegex(ToolingError, "first-person Raster"):
+            world_release.read_start(self.root)
+        self.settings["renderer"] = "raster"
+        real_world = self.world.rename(self.world.with_suffix(".backup"))
+        self.world.symlink_to(real_world)
+        self.save_start()
+        with self.assertRaisesRegex(ToolingError, "Cannot read room.world.json"):
+            world_release.read_start(self.root)
+
+    def test_archive_world_metadata_matches_the_saved_spawn_and_cooked_snapshot(self):
+        start = world_release.read_start(self.root)
+        payload = self.root / "payload"
+        snapshot = payload / world_release.SNAPSHOT
+        snapshot.parent.mkdir(parents=True)
+        header = dict(source="room.world.json", renderer="raster", entities=[dict(id="entry", spawn={})],
+                      behaviorPackage={})
+        snapshot.write_bytes(json.dumps(header).encode() + b"\nfixture")
+        (payload / world_release.SPAWN).write_bytes(b"entry")
+        record = dict(source=start.relative_world, spawn=start.spawn, startSha256=start.settings_digest,
+                      worldSha256=start.world_digest, snapshotSha256=file_digest(snapshot), behavior=True)
+        world_release.verify_start_record(payload, record, inventory(payload))
+        with self.assertRaisesRegex(ToolingError, "spawn differs"):
+            world_release.verify_start_record(payload, {**record, "spawn": "elsewhere"}, inventory(payload))
+        with self.assertRaisesRegex(ToolingError, "Behavior data differs"):
+            world_release.verify_start_record(payload, {**record, "behavior": False}, inventory(payload))
+        header["entities"][0]["id"] = "elsewhere"
+        snapshot.write_bytes(json.dumps(header).encode() + b"\nfixture")
+        with self.assertRaisesRegex(ToolingError, "Spawn 'entry' is missing"):
+            world_release.verify_start_record(payload, {**record, "snapshotSha256": file_digest(snapshot)}, inventory(payload))
 
 
 if __name__ == "__main__": unittest.main()

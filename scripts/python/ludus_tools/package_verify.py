@@ -129,7 +129,7 @@ def extract_archive(archive: Path, destination: Path, *, run_command=None, env=N
         fail(f"missing build-info.json: {exc}", "InvalidPackage")
     fields(manifest, {"schemaVersion", "profile", "targetPlatform", "entryPoint", "version", "source",
                       "engineLockSha256", "releaseConfigSha256", "sdk", "localInputs", "policy",
-                      "systemLibraries", "files"}, set(), "build-info.json")
+                      "systemLibraries", "files"}, {"world"}, "build-info.json")
     from .package_web import WEB_POLICY, validate_web
     web = manifest["targetPlatform"] == "web"
     from .package_macos import POLICY as MAC_POLICY, validate_native as validate_macos
@@ -182,6 +182,13 @@ def extract_archive(archive: Path, destination: Path, *, run_command=None, env=N
             fail(f"payload hash/size/mode mismatch: {record['path']}", "InvalidPackage")
     if records_seen != seen - {"build-info.json"}:
         fail("manifest inventory differs from ZIP", "InvalidPackage")
+    from . import world_release
+    if manifest["profile"] == world_release.PROFILE:
+        if not macos or manifest["entryPoint"] != world_release.ENTRY_POINT or "world" not in manifest:
+            fail("missing or invalid built-in Raster World package metadata", "InvalidPackage")
+        world_release.verify_start_record(destination, manifest["world"], records)
+    elif "world" in manifest:
+        fail("World package metadata needs the built-in World profile", "InvalidPackage")
     external = validate_macos(destination, manifest["entryPoint"], manifest["targetPlatform"], runner=run_command, env=env, cancel_check=cancel_check) if macos else (validate_web if web else validate_native)(destination, manifest["entryPoint"])
     if external != manifest["systemLibraries"]:
         fail("system prerequisite inventory mismatch", "InvalidPackage")

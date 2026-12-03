@@ -17,6 +17,7 @@
 #include <ludus/foundation/strings/utf8.hpp>
 
 #include <string_view>
+#include <utility>
 
 #include <unicode/locid.h>
 #include <unicode/messagepattern.h>
@@ -68,7 +69,7 @@ inline UErrorCode MakeLocale(Bytes tag, icu::Locale& outLocale) noexcept
     {
         return U_MEMORY_ALLOCATION_ERROR;
     }
-    outLocale = locale;
+    outLocale = std::move(locale);
     return outLocale.isBogus() == true ? U_MEMORY_ALLOCATION_ERROR : U_ZERO_ERROR;
 }
 
@@ -340,7 +341,7 @@ inline bool DecodeLiteralPattern(Bytes text, icu::UnicodeString& outText) noexce
     {
         return false;
     }
-    outText = decoded;
+    outText = std::move(decoded);
     return outText.isBogus() == false;
 }
 } // namespace ludus::icu_probe

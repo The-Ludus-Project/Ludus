@@ -21,6 +21,7 @@ TARGET_TESTS = (
     "ludus_scene_source_tests", "ludus_content_world_restore_tests",
     "ludus_string_dictionary_tests", "ludus_string_dictionary_format_tests",
     "ludus_platform_win32_tests", "ludus_rhi_d3d12_tests", "ludus_rhi_lifecycle_tests",
+    "ludus_render_graph_dxil_system_warp_tests",
     "ludus_world_demo_tests", "ludus_content_tests", "ludus_resources_tests",
     "ludus_gameplay_world_tests", "ludus_gameplay_camera_tests", "ludus_gameplay_sequencer_tests",
     "ludus_text_tests", "ludus_graphics_text_tests", "ludus_localization_tests",
@@ -36,7 +37,7 @@ TARGET_TESTS = (
 )
 # Targets whose CTest tests are Catch2 shards named <target>_<index>; each shard's command names
 # --shard-count and --shard-index, and the inventory must cover every index (find_shards).
-SHARDED_TARGET_TESTS = ("ludus_render_graph_dxil_tests", "ludus_render_graph_dxil_atmosphere_tests")
+SHARDED_TARGET_TESTS = ("ludus_render_graph_dxil_tests",)
 OTHER_TARGETS = (
     "ludus_world_demo", "ludus_world_frame_renderer_tests", "ludus_rhi_render_tests", "ludus-shader-worker",
     "ludus_game_host_app", "ludus_cook",

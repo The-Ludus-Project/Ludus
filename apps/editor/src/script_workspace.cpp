@@ -4,6 +4,9 @@
 #include "internal/editor_file_write.h"
 #include "internal/item_selection.h"
 #include "internal/script_language_service.h"
+#include "internal/state_view.h"
+
+#include "design_tokens.h"
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/sort.hpp>
@@ -50,6 +53,8 @@ constexpr qsizetype MAX_SCRIPT_NAME_CHARACTERS = 64;
 constexpr char16_t FIRST_NON_ASCII_CODE_POINT = 128;
 /// Members of a `ludus.scripts.json` sidecar: version, name, contract and package.
 constexpr qsizetype SCRIPT_SIDECAR_FIELD_COUNT = 4;
+/// What a disabled control says while no script is chosen.
+const QString NO_SCRIPT_TOOLTIP = QStringLiteral("Choose a script first. This needs a script to act on.");
 QByteArray Read(const QString& path)
 {
     QFile file(path);
@@ -88,6 +93,7 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     auto button = [this, actions](const QString& text, auto callback) {
         auto* value = new QPushButton(text, this);
         actions->addWidget(value);
+        mScriptControls.append(value);
         connect(value, &QPushButton::clicked, this, callback);
         return value;
     };
@@ -120,6 +126,25 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     Text_->SetLanguage(CodeLanguage::Luau);
     SourceController_ = new CodeDocumentController(*Text_, this);
     layout->addWidget(Text_);
+    // With no script chosen the code editor would be a blank page with a lone line number, so a state view
+    // takes its place and says what to do (the same pattern as the Project Explorer with no project).
+    mEmptyPage = new QWidget(this);
+    mEmptyPage->setObjectName(QStringLiteral("scriptEmptyPage"));
+    QVBoxLayout* emptyPageLayout = new QVBoxLayout(mEmptyPage);
+    emptyPageLayout->setContentsMargins(design::SPACING_SMALL,
+                                        design::SPACING_EXTRA_LARGE,
+                                        design::SPACING_SMALL,
+                                        design::SPACING_SMALL);
+    mEmptyState = new StateView(mEmptyPage);
+    mEmptyState->setObjectName(QStringLiteral("scriptEmptyState"));
+    // In a row, not aligned, so the wrapped text gets the height it needs at the panel's width.
+    QHBoxLayout* emptyStateRow = new QHBoxLayout;
+    emptyStateRow->addStretch();
+    emptyStateRow->addWidget(mEmptyState, 1);
+    emptyStateRow->addStretch();
+    emptyPageLayout->addLayout(emptyStateRow);
+    emptyPageLayout->addStretch();
+    layout->addWidget(mEmptyPage, 1);
     Assistance_ = new ScriptLanguageService(*Text_,
                                             *SourceController_,
                                             {
@@ -245,6 +270,8 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
                 }
                 refreshCookDiagnostics();
             });
+    RenderGraph();
+    applyScriptAvailability();
 }
 ScriptWorkspace::~ScriptWorkspace()
 {
@@ -297,6 +324,8 @@ void ScriptWorkspace::SetProject(const QString& root, const QString& source, con
         Sidecar_ = {};
     }
     Rendering_ = true;
+    // A dropdown with a placeholder does not choose its first item, so the placeholder goes while it fills.
+    Assets_->setPlaceholderText(QString{});
     Assets_->clear();
     const auto packagePath = Within(root, Sidecar_.value(QStringLiteral("package")).toString());
     const auto package = Object(Read(packagePath));
@@ -565,11 +594,66 @@ void ScriptWorkspace::refreshCookDiagnostics()
     Text_->SetDiagnostics(markers, Dirty_ == false);
 }
 
+void ScriptWorkspace::renderEmptyState()
+{
+    const bool hasScript = Path_.isEmpty() == false;
+    mEmptyPage->setVisible(hasScript == false);
+    // A dropdown with nothing in it has nothing to choose, so it says why instead of staying blank.
+    Assets_->setEnabled(Assets_->count() > 0);
+    Assets_->setPlaceholderText(Assets_->count() > 0 ? QString{} : QStringLiteral("No scripts in this project"));
+    if (hasScript == true)
+    {
+        return;
+    }
+    StateViewContent content;
+    content.Icon = EditorIcon::Code;
+    content.Message = QStringLiteral("No script selected");
+    content.Cause = Assets_->count() > 0
+                        ? QStringLiteral("Choose a script from the list above to edit it here.")
+                        : QStringLiteral("This project has no scripts yet. Open a project with a ludus.scripts.json "
+                                         "file, then choose a script to edit it here.");
+    mEmptyState->SetContent(content);
+}
+void ScriptWorkspace::applyScriptAvailability()
+{
+    const bool hasScript = Path_.isEmpty() == false;
+    const QString tooltip = hasScript == true ? QString{} : NO_SCRIPT_TOOLTIP;
+    // The actions that need a script. Cook and Build / Reload add their own rules after this.
+    for (QPushButton* control : mScriptControls)
+    {
+        control->setEnabled(hasScript);
+        control->setToolTip(tooltip);
+    }
+    // With a script chosen, Refresh decides the debugger controls from the play state; without one, they all rest.
+    for (QPushButton* control : DebugControls_)
+    {
+        control->setToolTip(tooltip);
+        if (hasScript == false)
+        {
+            control->setEnabled(false);
+        }
+    }
+    Break_->setToolTip(tooltip);
+    ClearBreak_->setToolTip(tooltip);
+    if (hasScript == false)
+    {
+        Break_->setEnabled(false);
+        ClearBreak_->setEnabled(false);
+    }
+    Amount_->setEnabled(hasScript);
+    Amount_->setToolTip(tooltip);
+    Debug_->setEnabled(hasScript);
+    Debug_->setToolTip(tooltip);
+    LanguageTools_->setToolTip(tooltip);
+    LanguageTools_->setEnabled(hasScript == true && Graph_ == false && CodeFormatter::IsAvailable() == true);
+}
 void ScriptWorkspace::RenderGraph()
 {
-    Text_->setVisible(Graph_ == false);
-    Nodes_->setVisible(Graph_);
-    if (Graph_ == false)
+    const bool hasScript = Path_.isEmpty() == false;
+    Text_->setVisible(hasScript == true && Graph_ == false);
+    Nodes_->setVisible(hasScript == true && Graph_ == true);
+    renderEmptyState();
+    if (Graph_ == false || hasScript == false)
     {
         return;
     }
@@ -951,13 +1035,16 @@ void ScriptWorkspace::Refresh()
     {
         Evidence_ = Object(Read(Within(output, key + QStringLiteral("/evidence.json"))));
     }
+    applyScriptAvailability();
     const auto& play = Controller_->PlayState();
     Debug_->setPlainText(play.ScriptMessage + QLatin1Char('\n') +
                          QString::fromUtf8(QJsonDocument(play.ScriptStatus).toJson(QJsonDocument::Indented)));
     Cook_->setEnabled(Path_.isEmpty() == false && Sidecar_.isEmpty() == false && Dirty_ == false &&
                       Controller_->State().Busy() == false);
-    Reload_->setEnabled(Dirty_ == false && (Controller_->CanBuildReload() || Controller_->Caps().CanBuild));
-    const bool isReady = play.Phase == PlayPhase::Running && play.ScriptBusy == false && play.DebuggerStopped == false;
+    Reload_->setEnabled(Path_.isEmpty() == false && Dirty_ == false &&
+                        (Controller_->CanBuildReload() || Controller_->Caps().CanBuild));
+    const bool isReady = Path_.isEmpty() == false && play.Phase == PlayPhase::Running && play.ScriptBusy == false &&
+                         play.DebuggerStopped == false;
     for (auto* control : DebugControls_)
     {
         const auto action = control->property("scriptAction").toString();

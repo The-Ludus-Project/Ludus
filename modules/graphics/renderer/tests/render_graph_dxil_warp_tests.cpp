@@ -1,4 +1,4 @@
-// The Windows Atmosphere and cloud DXIL suites draw on Microsoft's packaged WARP (Microsoft.Direct3D.WARP, pinned in
+// The Windows render-graph DXIL suites draw on Microsoft's packaged WARP (Microsoft.Direct3D.WARP, pinned in
 // cmake/EngineD3D12Agility.cmake). The hosted runners' system WARP hung or drew Atmosphere-lit opaque pixels black
 // once the Atmosphere resolve shader grew past about 134 KB of DXIL (issue 2674). This case keeps those suites from
 // silently falling back to the system copy.

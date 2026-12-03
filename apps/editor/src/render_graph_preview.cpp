@@ -2194,8 +2194,12 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         renderer::SceneShaderInputs shaderInputs = state.Extraction.ShaderInputs;
         shaderInputs.SurfaceCharts = {state.Extraction.SurfaceCharts.constData(),
                                       static_cast<usize>(state.Extraction.SurfaceCharts.size())};
-        shaderInputs.BakedLightIds = {state.Extraction.Scene.AlwaysOnLightIds.constData(),
-                                      static_cast<usize>(state.Extraction.Scene.AlwaysOnLightIds.size())};
+        if (state.Extraction.SurfaceBake.isNull() == false &&
+            state.Extraction.SurfaceBake->Mode != WorldSurfaceBakeMode::BounceOnlyCorners)
+        {
+            shaderInputs.BakedLightIds = {state.Extraction.Scene.AlwaysOnLightIds.constData(),
+                                          static_cast<usize>(state.Extraction.Scene.AlwaysOnLightIds.size())};
+        }
         shaderInputs.ProbeReceiverIds = {state.Extraction.ProbeReceiverIds.constData(),
                                          static_cast<usize>(state.Extraction.ProbeReceiverIds.size())};
         shaderInputs.Lights = {state.Extraction.Lights.constData(), static_cast<usize>(state.Extraction.Lights.size())};
