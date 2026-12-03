@@ -21,8 +21,9 @@ const server = createServer(async (request, response) => {
 });
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 const args = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--use-vulkan=swiftshader', '--disable-vulkan-surface', '--enable-unsafe-swiftshader'];
-const CASE_COUNT = 3;
-const EXPECTED_CASES = [['1', '48', '32'], ['2', '96', '64'], ['2', '80', '60']];
+const CASE_COUNT = 4;
+const FILTER_CASE = CASE_COUNT - 1;
+const EXPECTED_CASES = [['1', '48', '32'], ['2', '96', '64'], ['2', '80', '60'], ['1', '48', '32']];
 const report = {kind: 'pinned Chromium software GPU; physical GPU qualification separate', cases: []};
 let browser;
 try {
@@ -45,19 +46,33 @@ try {
     assert.equal(state.cases, String(CASE_COUNT));
     assert.deepEqual(errors, []);
     const cases = [];
+    const readbacks = await page.locator('#status').evaluate(node => node.readbacks.map(bytes => Array.from(bytes)));
+    assert.equal(readbacks.length, CASE_COUNT);
+    const frames = [];
     for (let index = 0; index < CASE_COUNT; ++index) {
       const [scale, width, height, runs, textRuns, glyphs, culled, hash] = state[`case${index}`].split(',');
       assert.deepEqual([scale, width, height], EXPECTED_CASES[index], `${backend} case ${index} settings`);
-      assert.equal(runs, '3'); assert.equal(textRuns, '1');
-      assert.ok(Number(glyphs) > 0 && Number(culled) > 0, `${backend} case ${index} glyph counters`);
+      assert.equal(textRuns, '1');
+      if (index === FILTER_CASE) {
+        assert.equal(runs, '1');
+        assert.equal(glyphs, '10');
+        assert.equal(culled, '0');
+      } else {
+        assert.equal(runs, '3');
+        assert.ok(Number(glyphs) > 0 && Number(culled) > 0, `${backend} case ${index} glyph counters`);
+      }
+      const frame = Buffer.from(readbacks[index]);
+      assert.equal(frame.length, Number(width) * Number(height) * 4, `${backend} case ${index} RGBA8 size`);
+      await writeFile(resolve(output, `${backend}-case-${index + 1}.rgba8`), frame);
+      frames.push(frame);
       cases.push({scale: Number(scale), width: Number(width), height: Number(height), runs: Number(runs), textRuns: Number(textRuns), glyphs: Number(glyphs), culledGlyphs: Number(culled), hash});
     }
-    const observed = cases.map(entry => [entry.glyphs, entry.culledGlyphs, entry.hash]);
+    const observed = cases.slice(0, FILTER_CASE).map((entry, index) => [entry.glyphs, entry.culledGlyphs, frames[index]]);
     if (oracle) assert.deepEqual(observed, oracle, 'UiText cross-backend counters and readback bytes');
     else oracle = observed;
     report.cases.push({backend, cases});
     await context.close();
   }
   await writeFile(resolve(output, 'report.json'), JSON.stringify(report, null, 2));
-  console.log('U1 UiText: WebGPU and WebGL 2 draw clipped labels in paint order at scales 1 and 2 and after a resize, with byte-identical readbacks');
+  console.log('U1 UiText: WebGPU and WebGL 2 draw clipped labels in paint order at scales 1 and 2 and after a resize, with byte-identical baseline readbacks and a passing fractional filter control');
 } finally { await browser?.close(); server.close(); }

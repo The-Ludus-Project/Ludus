@@ -6341,6 +6341,103 @@ Status Renderer::Release(ShadowAtlas& handle) noexcept
 
 namespace ludus::graphics::renderer
 {
+namespace
+{
+void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPreparation) noexcept
+{
+    LUDUS_PROFILE_SCOPE(GpuPreviewScenePreparation);
+    if (inoutPreparation.IsSourcePending == true)
+    {
+        // The caller's retained inputs; diagnostics and World-feature tables already point at owned copies.
+        inoutPreparation.IsSourcePending = false;
+        const Status frozen = internal::FreezeMaterialGraphRayScene(inoutPreparation.Source,
+                                                                    inoutPreparation.Capture,
+                                                                    inoutPreparation.CpuRemaining,
+                                                                    inoutPreparation.Scene);
+        if (frozen != Status::Ready)
+        {
+            inoutPreparation.Result = frozen;
+            return;
+        }
+    }
+    ReferenceJob& scene = *inoutPreparation.Scene;
+    SceneShaderDiagnostics& diagnostics = inoutPreparation.Diagnostics;
+    const usize cpuRemaining = inoutPreparation.CpuRemaining;
+    Status status = Status::Ready;
+    if (scene.Info.CpuBytes > cpuRemaining)
+    {
+        status =
+            internal::RejectSceneMemory(&diagnostics, SceneMemoryBudget::CpuScene, scene.Info.CpuBytes, cpuRemaining);
+    }
+    const internal::ReferenceBuildStop& stop = inoutPreparation.Stop;
+    if (status == Status::Ready && inoutPreparation.IsGraphScene == true)
+    {
+        status = internal::FinishMaterialGraphRayScene(scene, &stop);
+        if (status == Status::Ready && stop.IsRequested.load(std::memory_order_relaxed) == true)
+        {
+            status = Status::InvalidState;
+        }
+        if (status == Status::Ready &&
+            ReferenceFingerprint(scene, cpuRemaining - scene.Info.CpuBytes, &diagnostics) == false)
+        {
+            status =
+                diagnostics.ExceededBudget != SceneMemoryBudget::None ? Status::CapacityExceeded : Status::OutOfMemory;
+        }
+    }
+    if (status == Status::Ready && stop.IsRequested.load(std::memory_order_relaxed) == true)
+    {
+        status = Status::InvalidState;
+    }
+    if (status == Status::Ready)
+    {
+        status = PackGpuScene(scene,
+                              inoutPreparation.ShouldPackVisibility,
+                              inoutPreparation.ShouldPartitionNativeOpacity,
+                              cpuRemaining - scene.Info.CpuBytes,
+                              inoutPreparation.Data,
+                              inoutPreparation.Texels,
+                              inoutPreparation.Uniform,
+                              &diagnostics);
+    }
+    // World-feature tables follow the scene words at an aligned offset, so each binds as its own range.
+    struct WorldTableRange final
+    {
+        const Array<math::Vector4>* Table;
+        usize* OutOffset;
+        usize* OutBytes;
+    };
+    internal::GpuPreviewWorldTables& worldTables = inoutPreparation.WorldTables;
+    constexpr usize WORLD_TABLE_COUNT = 2;
+    const StaticArray<WorldTableRange, WORLD_TABLE_COUNT> ranges{{
+        {&scene.AerialPerspectiveTable, &worldTables.AerialPerspectiveOffset, &worldTables.AerialPerspectiveBytes},
+        {&scene.AtmosphereSkyTable, &worldTables.AtmosphereSkyOffset, &worldTables.AtmosphereSkyBytes},
+    }};
+    Array<math::Vector4>& data = inoutPreparation.Data;
+    for (const WorldTableRange& range : ranges)
+    {
+        const Array<math::Vector4>& table = *range.Table;
+        if (status != Status::Ready || table.IsEmpty() == true)
+        {
+            continue;
+        }
+        constexpr usize ALIGNMENT_WORDS = LUDUS_GRAPH_WORLD_TABLE_ALIGNMENT_BYTES / sizeof(math::Vector4);
+        const usize offsetWords = (data.GetSize() + ALIGNMENT_WORDS - 1) / ALIGNMENT_WORDS * ALIGNMENT_WORDS;
+        if (data.TryResize(offsetWords + table.GetSize()) == false)
+        {
+            status = Status::OutOfMemory;
+            continue;
+        }
+        for (usize i = 0; i < table.GetSize(); ++i)
+        {
+            data[offsetWords + i] = table[i];
+        }
+        *range.OutOffset = offsetWords * sizeof(math::Vector4);
+        *range.OutBytes = table.GetSize() * sizeof(math::Vector4);
+    }
+    inoutPreparation.Result = status;
+}
+} // namespace
+
 Status Renderer::prepareGpuPreviewCamera(GpuPreview handle, const ViewDescription& camera, uint64 revision) noexcept
 {
     internal::GpuPreviewRecord* jobOrNull =
