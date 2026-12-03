@@ -2561,6 +2561,13 @@ void DrawSkyVisibilityScenes(const PackageLocation& location, Array<uint64>& ino
         CHECK(fixture.Pixels[under] < 192);
         CHECK(fixture.Pixels[under] == fixture.Pixels[under + 1]);
         CHECK(fixture.Pixels[under] == fixture.Pixels[under + 2]);
+
+        const uint8 coveredVisibility = fixture.Pixels[under];
+        inputs.Environment = {};
+        REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+        render();
+        CHECK(fixture.Pixels[above] >= 254);
+        CHECK(fixture.Pixels[under] == coveredVisibility);
     }
     SECTION("term views isolate the environment from emission and lights")
     {
