@@ -51,7 +51,7 @@ target_compile_options(ludus_renderer_probe_volume PRIVATE $<$<CXX_COMPILER_ID:C
 ludus_apply_project_defaults(ludus_renderer_probe_volume)
 
 add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/light_transformer_encoded_queries.cpp src/light_transformer_encoder.cpp src/light_transformer_topology.cpp src/light_transformer.cpp src/point_neighbors.cpp src/surface_points.cpp src/gpu_denoiser.cpp src/render_graph.cpp src/render_graph_forward.cpp src/render_graph_deferred.cpp src/raster_mesh_lights.cpp src/raster_mesh_light_polygons.cpp src/raster_mesh_light_grid.cpp src/raster_mesh_light_shadows.cpp src/directional_near_cascade.cpp src/render_graph_scene_resources.cpp src/texture_mip_chain.cpp src/visibility_buffer.cpp src/render_graph_ray.cpp src/render_graph_ray_path.cpp src/render_graph_capture.cpp src/render_graph_failures.cpp src/render_graph_upscale.cpp src/render_graph_program_cache.cpp src/render_graph_metalfx.cpp src/render_graph_ray_scene.cpp src/gpu_preview_ray.cpp src/gpu_preview_camera.cpp src/gpu_preview_graph.cpp src/render_graph_storage.cpp src/scene_shader.cpp src/render_graph_activation.cpp src/render_graph_pool.cpp src/renderer.cpp src/world_grid.cpp src/uniform_set_table.cpp src/viewport.cpp src/views.cpp src/overlays.cpp src/selection_outline.cpp src/lighting.cpp src/hair_card.cpp src/skin_diffusion.cpp src/static_lighting.cpp src/static_lighting_corners.cpp "$<TARGET_OBJECTS:ludus_renderer_probe_volume>" src/environment.cpp src/atmosphere_environment.cpp src/sdr_compositor.cpp src/reference_bsdf.cpp src/reference_coating.cpp src/reference_dielectric.cpp src/reference_medium.cpp src/reference_subsurface.cpp src/ltc_table.cpp "$<TARGET_OBJECTS:ludus_renderer_ltc_table_data>" src/ggx_albedo_table.cpp "${ludus_ggx_albedo_table_source}" src/reference_scene.cpp src/reference_path.cpp src/reference_light_sampling.cpp src/reference_compute.cpp src/metropolis.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/render_graph_atmosphere.cpp src/render_graph_world_features.cpp src/world_feature.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/render_graph_atmosphere.cpp src/render_graph_clear_glass.cpp src/render_graph_world_features.cpp src/world_feature.cpp)
 # The renderer binds the LUSL recipes its callers compile by the recipes' generated slot tables
 # (LUSL L5d wave 2). Lowering needs only luslc, so builds without offline shader tools keep them.
 ludus_generate_renderer_shader_slots(TARGET ludus_graphics_renderer SHADERS
@@ -65,9 +65,9 @@ if(LUDUS_SLANG_COMPILER)
         renderer_atmosphere_transmittance renderer_atmosphere_multiple renderer_atmosphere_sky
         renderer_atmosphere_display renderer_atmosphere_cloud_shadow renderer_atmosphere_deferred
         renderer_atmosphere_sky_visibility renderer_skin_deferred renderer_atmosphere_skin_deferred renderer_skin_blur
-        renderer_skin_composite renderer_sdr_composite)
+        renderer_skin_composite renderer_sdr_composite renderer_clear_glass renderer_clear_glass_background)
     target_compile_definitions(ludus_graphics_renderer PRIVATE LUDUS_RENDERER_ATMOSPHERE_SHADERS=1
-        LUDUS_RENDERER_SKIN_SHADERS=1 LUDUS_RENDERER_SDR_COMPOSITE=1)
+        LUDUS_RENDERER_SKIN_SHADERS=1 LUDUS_RENDERER_SDR_COMPOSITE=1 LUDUS_RENDERER_CLEAR_GLASS_SHADERS=1)
 else()
     # The skin and atmosphere bindings still use the slot tables; the passes report Unsupported without the shaders.
     ludus_generate_renderer_shader_slots(TARGET ludus_graphics_renderer SHADERS
@@ -156,6 +156,9 @@ install(FILES
     shaders/renderer_deferred_fullscreen.luslh
     shaders/skin_diffusion_layout.luslh
     shaders/renderer_skin_diffusion.luslh
+    shaders/renderer_clear_glass_view.luslh
+    shaders/renderer_clear_glass.lusl
+    shaders/renderer_clear_glass_background.lusl
     shaders/renderer_skin_blur.lusl
     shaders/renderer_skin_composite.lusl
     shaders/renderer_point_neighbors.lusl
@@ -501,7 +504,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
         set(renderer_test_raster_timeout_seconds 180)
     endif()
-    set_source_files_properties(tests/reference_compute_tests.cpp tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp
+    set_source_files_properties(tests/reference_compute_tests.cpp tests/render_graph_clear_glass_tests.cpp
+        tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp
         PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
@@ -512,7 +516,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     target_sources(ludus_renderer_render_tests PRIVATE tests/raster_clear_coat_tests.cpp)
     set_source_files_properties(tests/raster_clear_coat_tests.cpp PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
-    target_sources(ludus_renderer_render_tests PRIVATE tests/wave_tracing_parity_tests.cpp
+    target_sources(ludus_renderer_render_tests PRIVATE tests/render_graph_clear_glass_tests.cpp tests/wave_tracing_parity_tests.cpp
         tests/large_world_sky_tests.cpp tests/render_graph_cloud_validation_tests.cpp)
     ludus_add_software_vulkan_thread_stack(ludus_renderer_render_tests)
     target_sources(ludus_renderer_render_tests PRIVATE tests/viewport_antialiasing_coverage_tests.cpp
@@ -1289,7 +1293,7 @@ if(TARGET ludus_renderer_render_tests)
     add_test(NAME ludus_metropolis_graph_pixels COMMAND ludus_metropolis_graph_tests --durations yes)
     set_tests_properties(ludus_metropolis_graph_pixels PROPERTIES LABELS "renderer;gpu"
         TIMEOUT ${renderer_test_case_timeout_seconds})
-    add_executable(ludus_render_graph_ray_tests tests/render_graph_ray_tests.cpp)
+    add_executable(ludus_render_graph_ray_tests tests/render_graph_ray_tests.cpp tests/guided_fg_image_fixture.cpp)
     target_link_libraries(ludus_render_graph_ray_tests PRIVATE ludus_renderer_test_oracles Ludus::FoundationThreading Ludus::GraphicsRenderer
         Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::SceneSource Catch2::Catch2WithMain)
     # The engine's test scene files, which the scene-source checks compare with the fixtures.
@@ -1415,6 +1419,49 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET rg2_guided_fg_independent_RUNTIME_PACKAGE PARENT_PATH guided_fg_package_directory)
     target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
         "LUDUS_RG3_GUIDED_FG_INDEPENDENT_DIRECTORY=\"${guided_fg_package_directory}\"")
+    # Compile the no-reuse graph with each diagnostic output from the production shade callback.
+    # Keep the input manifest beside the complete staged shader/configuration closure.
+    foreach(guided_fg_component IN ITEMS 1 2 3 frozen)
+        set(guided_fg_output ${guided_fg_component})
+        if(guided_fg_component STREQUAL "frozen")
+            set(guided_fg_output 3)
+        endif()
+        set(guided_fg_component_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/guided_fg_component_${guided_fg_component}")
+        ludus_stage_render_graph_fixture("${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/guided_restir_fg_plus"
+            "${guided_fg_component_staged}")
+        set(guided_fg_component_manifest "${guided_fg_manifest}")
+        foreach(setting_index RANGE ${guided_fg_setting_last})
+            string(JSON setting_id GET "${guided_fg_component_manifest}" settings ${setting_index} id)
+            if(setting_id STREQUAL "FG_RADIANCE_COMPONENT")
+                string(JSON guided_fg_component_manifest SET "${guided_fg_component_manifest}"
+                    settings ${setting_index} value ${guided_fg_output})
+            elseif(setting_id STREQUAL "IS_FG_GUIDING_ENABLED" AND guided_fg_component STREQUAL "frozen")
+                string(JSON guided_fg_component_manifest SET "${guided_fg_component_manifest}"
+                    settings ${setting_index} value true)
+            elseif(setting_id STREQUAL "FG_PHOTON_BOUNCES")
+                string(JSON guided_fg_component_manifest SET "${guided_fg_component_manifest}"
+                    settings ${setting_index} value 2)
+            elseif(setting_id STREQUAL "FG_CAMERA_BOUNCES")
+                string(JSON guided_fg_component_manifest SET "${guided_fg_component_manifest}"
+                    settings ${setting_index} value 0)
+            endif()
+        endforeach()
+        file(WRITE "${guided_fg_component_staged}/main.lushader.json" "${guided_fg_component_manifest}\n")
+        if(guided_fg_component STREQUAL "frozen")
+            configure_file(tests/guided_fg_frozen_histogram.slang
+                "${guided_fg_component_staged}/main_shaders/frozen_histogram.slang" COPYONLY)
+            file(READ "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/guided_restir_fg_plus/main_shaders/guiding.slang"
+                guided_fg_guide_source)
+            file(WRITE "${guided_fg_component_staged}/main_shaders/guiding.slang"
+                "#include \"frozen_histogram.slang\"\n${guided_fg_guide_source}")
+        endif()
+        string(TOUPPER "${guided_fg_component}" guided_fg_component_definition)
+        ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME "rg2_guided_fg_component_${guided_fg_component}"
+            MANIFEST "${guided_fg_component_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        cmake_path(GET "rg2_guided_fg_component_${guided_fg_component}_RUNTIME_PACKAGE" PARENT_PATH guided_fg_component_directory)
+        target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+            "LUDUS_RG3_GUIDED_FG_COMPONENT_${guided_fg_component_definition}_DIRECTORY=\"${guided_fg_component_directory}\"")
+    endforeach()
     # Run the same production template with separate raw-linear components for CPU/GPU qualification.
     set(omv_template_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/one_more_vertex_nee_template")
     file(READ "${omv_template_staged}/main.lushader.json" omv_manifest)

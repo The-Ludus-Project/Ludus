@@ -237,6 +237,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [ADR 0025: Pin the native reference toolchain to LLVM 23](decisions/0025-llvm-toolchain-pin.md)
 - [ADR 0026: Adopt tree-sitter for code-editor syntax structure](decisions/0026-tree-sitter-syntax-dependency.md)
 - [ADR 0027: Ludus Shading Language as a front end that emits Slang](decisions/0027-ludus-shading-language.md)
+- [ADR 0028: Hosted World presentation with bounded render snapshots](decisions/0028-hosted-world-presentation.md)
 
 ## Research and reviews
 

@@ -3,13 +3,24 @@
 import os
 from pathlib import Path
 import struct
+import sys
 import traceback
 
 import renderdoc as rd
 
-from verify_exposure import CAMERAS, OUTPUT, require
-from ludus_tools import capture_evidence as evidence
-from ludus_tools import graphics_capture as capture
+# RenderDoc's startup script has no __file__, script directory or PYTHONPATH.
+# A normal Python import/runpy invocation does supply the file identity.
+try:
+    helper_directory = (Path(__file__).resolve().parent if '__file__' in globals() else
+                        Path(os.environ.get('LUDUS_G5_HELPER_DIRECTORY',
+                                            'tests/sdk_consumer/masked_prepass')).resolve())
+    sys.path.insert(0, str(helper_directory))
+    from verify_exposure import CAMERAS, OUTPUT, require
+    from ludus_tools import capture_evidence as evidence
+    from ludus_tools import graphics_capture as capture
+except Exception:
+    os.write(2, traceback.format_exc().encode())
+    os._exit(1)
 
 EMISSION_COVERAGE_SLOT = 2  # GBufferOutput.EmissionCoverage in renderer_deferred_material.lusl.
 DEPTH_TOLERANCE = 1e-6
@@ -178,6 +189,8 @@ def main():
 try:
     main()
 except Exception:
-    traceback.print_exc()
+    # qrenderdoc redirects Python's stderr to its GUI console. Keep failures
+    # visible in the caller's log even when the GUI never opens.
+    os.write(2, traceback.format_exc().encode())
     os._exit(1)
 os._exit(0)

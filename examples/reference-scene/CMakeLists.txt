@@ -64,3 +64,22 @@ if(BUILD_TESTING)
         set_tests_properties(scene_native_acceptance PROPERTIES TIMEOUT 90)
     endif()
 endif()
+
+option(LUDUS_SCENE_CLEAR_GLASS_TRIAL "Build and package the native clear-glass raster trial" OFF)
+if(LUDUS_SCENE_CLEAR_GLASS_TRIAL)
+    add_executable(clear_glass_scene src/clear_glass.cpp)
+    target_link_libraries(clear_glass_scene PRIVATE Ludus::GraphicsRenderer Ludus::Resources Ludus::Content
+        Ludus::FoundationTime Ludus::FoundationLogging)
+    ludus_apply_app_policy(clear_glass_scene)
+    target_compile_options(clear_glass_scene PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    ludus_compile_renderer_shaders(TARGET clear_glass_scene SHADERS renderer_composite)
+
+    # Cook the installed authored graph’s Default configuration, as the World viewport does.
+    cmake_path(GET Ludus_SDK_MANIFEST PARENT_PATH _glass_sdk_data)
+    set(_glass_graph_dir "${_glass_sdk_data}/render-graphs/default")
+    ludus_compile_render_graph(TARGET clear_glass_scene NAME clear_glass_default
+        MANIFEST "${_glass_graph_dir}/main.lushader.json" CONFIGURATION Default RUNTIME_PACKAGE)
+    install(TARGETS clear_glass_scene RUNTIME DESTINATION .)
+    install(FILES "${clear_glass_default_RUNTIME_PACKAGE}" DESTINATION . RENAME default.lurgrt)
+    ludus_install_denoiser_runtime(TARGET clear_glass_scene DESTINATION .)
+endif()

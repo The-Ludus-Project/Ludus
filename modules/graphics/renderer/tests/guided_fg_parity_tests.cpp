@@ -43,6 +43,70 @@ bool IsAccepted(RasterStatus status) noexcept
     return status == RasterStatus::Ready || status == RasterStatus::Pending;
 }
 
+// The flux supplied by one light is normalized to one. In a cell, the integral
+// of the unweighted allocation is its guided quota plus its share of leftovers.
+void CheckFrozenFgGuide(BorrowedView<const uint8> bytes, usize recordStride, usize guideOffset)
+{
+    constexpr usize CELL_COUNT = 16;
+    constexpr usize PATH_COUNT = 53;
+    constexpr usize SCHEDULE_CASES = PATH_COUNT + CELL_COUNT;
+    constexpr uint32 NO_GUIDED_CELL = 0xffffffffU;
+    constexpr float64 TOLERANCE = 1e-7;
+    constexpr usize GUIDE_RECORD_WORDS = 4;
+    constexpr usize CHOSEN_CELL_WORD = 0;
+    constexpr usize ACTUAL_CELL_WORD = 1;
+    constexpr usize RESIDUAL_WORD = 2;
+    constexpr usize FLUX_WORD = 3;
+    constexpr StaticArray<uint32, CELL_COUNT> SKEWED_QUOTAS{{15, 8, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2}};
+    for (usize schedule = 0; schedule < 2; ++schedule)
+    {
+        const bool isGuided = schedule == 1;
+        const uint32 expectedResidual = isGuided == true ? 3 : PATH_COUNT;
+        StaticArray<uint32, CELL_COUNT> measuredQuotas{};
+        float64 integratedPower = 0;
+        for (usize guideCase = 0; guideCase < SCHEDULE_CASES; ++guideCase)
+        {
+            CAPTURE(isGuided, guideCase);
+            StaticArray<uint32, GUIDE_RECORD_WORDS> result{};
+            const usize offset = (schedule * SCHEDULE_CASES + guideCase) * recordStride + guideOffset;
+            REQUIRE(offset + sizeof(result) <= bytes.GetSize());
+            std::memcpy(result.GetData(), &bytes[offset], sizeof(result));
+            const uint32 chosenCell = result[CHOSEN_CELL_WORD];
+            const uint32 actualCell = result[ACTUAL_CELL_WORD];
+            REQUIRE(actualCell < CELL_COUNT);
+            REQUIRE(result[RESIDUAL_WORD] == expectedResidual);
+            if (chosenCell != NO_GUIDED_CELL)
+            {
+                REQUIRE(guideCase < PATH_COUNT - expectedResidual);
+                CHECK(chosenCell == actualCell);
+                ++measuredQuotas[actualCell];
+            }
+            else
+            {
+                REQUIRE(guideCase >= PATH_COUNT - expectedResidual);
+                const usize inputCell = guideCase < PATH_COUNT ? guideCase % CELL_COUNT : guideCase - PATH_COUNT;
+                CHECK(actualCell == inputCell);
+            }
+            const uint32 quota = isGuided == true ? SKEWED_QUOTAS[actualCell] : 0;
+            const float64 expectedCount = quota + static_cast<float64>(expectedResidual) / CELL_COUNT;
+            float32 measuredScale = 0;
+            std::memcpy(&measuredScale, &result[FLUX_WORD], sizeof(measuredScale));
+            const float64 cellPower = expectedCount * static_cast<float64>(measuredScale);
+            CHECK(math::Abs(cellPower - 1.0 / CELL_COUNT) < TOLERANCE);
+            if (guideCase >= PATH_COUNT)
+            {
+                // One leftover evaluation per cell gives a deterministic integral.
+                integratedPower += cellPower;
+            }
+        }
+        for (usize cell = 0; cell < CELL_COUNT; ++cell)
+        {
+            CAPTURE(cell);
+            CHECK(measuredQuotas[cell] == (isGuided == true ? SKEWED_QUOTAS[cell] : 0));
+        }
+        CHECK(math::Abs(integratedPower - 1) < TOLERANCE);
+    }
+}
 } // namespace
 
 TEST_CASE("Guided FG shader weights, density and backprojection match the CPU oracle",
@@ -57,7 +121,8 @@ TEST_CASE("Guided FG shader weights, density and backprojection match the CPU or
         }
     } guard;
     constexpr usize INVOCATION_COUNT = 512;
-    constexpr usize RECORDS_PER_INVOCATION = 3;
+    constexpr usize RECORDS_PER_INVOCATION = 4;
+    constexpr usize GUIDE_RECORD = 3;
     constexpr usize WORDS_PER_RECORD = 4;
     constexpr usize RESULT_BYTES = INVOCATION_COUNT * RECORDS_PER_INVOCATION * WORDS_PER_RECORD * sizeof(uint32);
     constexpr usize GROUP_WIDTH = 64;
@@ -146,6 +211,9 @@ TEST_CASE("Guided FG shader weights, density and backprojection match the CPU or
         REQUIRE(rhi::CopyReadback(device, ticket, bytes.GetData() + offset, size) == RasterStatus::Ready);
         REQUIRE(rhi::Release(device, ticket) == RasterStatus::Ready);
     }
+    CheckFrozenFgGuide({bytes.GetData(), bytes.GetSize()},
+                       RECORDS_PER_INVOCATION * WORDS_PER_RECORD * sizeof(uint32),
+                       GUIDE_RECORD * WORDS_PER_RECORD * sizeof(uint32));
     using namespace ludus::graphics::renderer::testing;
     constexpr float64 RELATIVE_TOLERANCE = 2e-5;
     constexpr usize PIXEL_ROW = 30;
