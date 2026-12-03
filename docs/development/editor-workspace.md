@@ -3239,9 +3239,18 @@ QT_QPA_PLATFORM=cocoa LUDUS_LIGHTMAP_MIP_CAPTURE_DIR="$PWD/out/lightmap-minifica
 out/build/macos-clang-development/modules/graphics/renderer/ludus_renderer_tests '[lightmap-minification]'
 ```
 
+In the Apple M5 Metal centroid comparison, the first frames show a staircase
+along the lit floor diagonal. As the room recedes, individual pixels on the
+diagonal and silhouette change coverage. An isolated Editor trial uploaded
+both levels and used a linear mip sampler on the same chart UVs. All 24 paired
+PNGs were byte-identical. The chart payload grew from 256 to 320 bytes,
+including the level-zero gutters. Median viewport GPU timestamps at the
+fixed start view were 2.26 ms for mip zero and 2.09 ms for the two-level trial
+in one pair of runs. The timing is a measurement for that replay.
+
 The [offline comparison](../architecture/renderer-systems.md#minification-of-the-world-triangle-charts)
-reports the effect of the added mip independently of display and raster
-coverage.
+also measures the new seam that the extra level introduces in a continuous
+signed corner chart. The engine keeps mip zero for both tested chart types.
 
 #### Measure edit-to-bake latency
 
