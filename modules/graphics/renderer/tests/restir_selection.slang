@@ -55,12 +55,12 @@ float ComputeSceneEmitterWeight(SceneContext scene, uint emitter, SurfaceHit rec
     }
     return emitter == 1 ? 1 : emitter == 2 ? 3 : emitter == 4 ? 7 : 0;
 }
-float SampleSceneRandom(inout RayQueryContext queries)
+float SampleUniformFloat01(inout RayQueryContext queries)
 {
     const RandomAddress address = MakeRandomAddress(uint2(queries.Invocation, 0), 0, queries.Dimension++);
     return SampleRandomFloat01(uint2(1, 0), address);
 }
-uint SampleSceneRandom(inout RayQueryContext queries, uint minimumInclusive, uint maximumExclusive)
+uint SampleUniformUInt(inout RayQueryContext queries, uint minimumInclusive, uint maximumExclusive)
 {
     const RandomAddress address = MakeRandomAddress(uint2(queries.Invocation, 0), 0, queries.Dimension++);
     uint value;

@@ -24,8 +24,8 @@ void ShadeClosest(SceneContext scene, SurfaceHit hit, inout RayQueryContext quer
                 queries.HasFailed = true;
                 break;
             }
-            float u = SampleSceneRandom(queries);
-            float v = SampleSceneRandom(queries);
+            float u = SampleUniformFloat01(queries);
+            float v = SampleUniformFloat01(queries);
             float root = sqrt(u);
             float2 barycentric = float2(root * (1 - v), root * v);
             float proposalPdfArea = selectionPmf * conditionalPdfArea;
@@ -39,7 +39,7 @@ void ShadeClosest(SceneContext scene, SurfaceHit hit, inout RayQueryContext quer
                             barycentric,
                             weight,
                             1,
-                            SampleSceneRandom(queries),
+                            SampleUniformFloat01(queries),
                             result,
                             weightSum,
                             queries);

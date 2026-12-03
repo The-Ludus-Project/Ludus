@@ -61,7 +61,7 @@
 @declare EvaluateLightPdfSolidAngle EvaluateEnvironmentPdfSolidAngle EvaluateLightSelectionPmf
 @declare GetSurfaceLightIndex GetEnvironmentLightIndex EvaluateIncidentLightPdfSolidAngle
 @declare GetDistantCoherenceWidth
-@declare EvaluateIncidentEnvironmentPdfSolidAngle SampleUniformFloat01 SampleSceneRandom PixelRandomAddress
+@declare EvaluateIncidentEnvironmentPdfSolidAngle SampleUniformFloat01 SampleUniformUInt PixelRandomAddress
 /// Spectral camera (spectral_sensor.slang): a uniform wavelength draw in nanometres, the spectral value at
 /// a wavelength of an authored linear RGB colour, and the linear RGB estimate of a spectral radiance at a
 /// uniformly drawn wavelength.

@@ -1968,9 +1968,9 @@ void ShadeClosest(SceneContext scene, SurfaceHit hit, inout RayQueryContext quer
 float3 GenerateRay(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
     ScenePayload payload = (ScenePayload)0;
-    uint half = SampleSceneRandom(queries, 0, 2);
-    float u = SampleSceneRandom(queries);
-    float v = SampleSceneRandom(queries);
+    uint half = SampleUniformUInt(queries, 0, 2);
+    float u = SampleUniformFloat01(queries);
+    float v = SampleUniformFloat01(queries);
     float2 jitterPixel = float2((float(half) + u) * 0.5, v);
     TraceAndShade(scene, queries, MakeCameraRay(launch, jitterPixel), payload);
     return payload.Radiance;
@@ -1980,17 +1980,17 @@ float3 GenerateRay(SceneContext scene, RayLaunch launch, inout RayQueryContext q
 void ShadeClosest(SceneContext scene, SurfaceHit hit, inout RayQueryContext queries, inout ScenePayload payload)
 {
     SelectedLight selected = SelectLight(scene, queries);
-    float u = SampleSceneRandom(queries);
-    float v = SampleSceneRandom(queries);
-    uint index = SampleSceneRandom(queries, 0, 7);
+    float u = SampleUniformFloat01(queries);
+    float v = SampleUniformFloat01(queries);
+    uint index = SampleUniformUInt(queries, 0, 7);
     payload.Radiance = float3(u, v, float(index) * selected.SelectionPmf);
 }
 ''')
             (shaders / 'miss.slang').write_text('''
 void ShadeMiss(SceneContext scene, Ray ray, inout RayQueryContext queries, inout ScenePayload payload)
 {
-    uint index = SampleSceneRandom(queries, 1, 3);
-    payload.Radiance = float3(SampleSceneRandom(queries), float(index), 0);
+    uint index = SampleUniformUInt(queries, 1, 3);
+    payload.Radiance = float3(SampleUniformFloat01(queries), float(index), 0);
 }
 ''')
             result = build.build_package(manifest, root / 'build', helper=os.environ['LUDUS_RG1_HELPER'],

@@ -1667,12 +1667,12 @@ SampleLight(SceneContext scene, SurfaceHit shadingHit, LightSelectionPolicy poli
 {
     return SampleLight(scene, shadingHit.PositionWorld, policy, inoutQueries);
 }
-/// Draw a pseudorandom float in [0,1), advancing the renderer-owned invocation stream.
+/// Draw a uniform pseudorandom float in [0,1) from the current invocation dimension, then advance the stream.
 /// Available in ray generation, closest-hit and miss with no ScenePayload fields.
 /// Forward the same queries through callbacks; do not reset or copy its state.
 /// Exhaustion latches HasFailed and returns zero, preventing sample publication.
-/// Use SampleUniformFloat01 to draw at an explicit pixel sample dimension.
-float SampleSceneRandom(inout RayQueryContext queries)
+/// A previously failed context returns zero and leaves the dimension and failure reason in place.
+float SampleUniformFloat01(inout RayQueryContext queries)
 {
     uint dimension;
     if (TryAdvanceSceneRandomDimension(queries, dimension) == false)
@@ -1685,7 +1685,7 @@ float SampleSceneRandom(inout RayQueryContext queries)
 /// Empty/reversed ranges latch HasFailed without consuming a dimension and return zero.
 /// Stream or bounded-mapping exhaustion also latches HasFailed and returns zero.
 /// Zero on failure is not a valid sample; the renderer rejects the invocation's result.
-uint SampleSceneRandom(inout RayQueryContext queries, uint minimumInclusive, uint maximumExclusive)
+uint SampleUniformUInt(inout RayQueryContext queries, uint minimumInclusive, uint maximumExclusive)
 {
     if (minimumInclusive >= maximumExclusive)
     {
@@ -1713,7 +1713,7 @@ uint SampleSceneRandom(inout RayQueryContext queries, uint minimumInclusive, uin
 /// returns SCENE_INVALID_INDEX. Stream exhaustion preserves the random failure reason.
 uint SampleSceneWeightedIndex<let WeightCount : int>(inout RayQueryContext queries, in float weights[WeightCount])
 {
-    const float randomValue = SampleSceneRandom(queries);
+    const float randomValue = SampleUniformFloat01(queries);
     if (queries.HasFailed == true)
         return SCENE_INVALID_INDEX;
 

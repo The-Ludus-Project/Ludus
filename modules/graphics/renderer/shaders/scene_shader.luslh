@@ -333,8 +333,8 @@ extern slang
     float32 GetDistantCoherenceWidth(in SceneContext scene, in uint32 lightIndex);
     float32 EvaluateIncidentEnvironmentPdfSolidAngle(in SceneContext scene);
     float32 SampleUniformFloat01(in RayLaunch launch, in uint32 dimension);
-    float32 SampleSceneRandom(inout RayQueryContext queries);
-    uint32 SampleSceneRandom(inout RayQueryContext queries, in uint32 minimumInclusive, in uint32 maximumExclusive);
+    float32 SampleUniformFloat01(inout RayQueryContext queries);
+    uint32 SampleUniformUInt(inout RayQueryContext queries, in uint32 minimumInclusive, in uint32 maximumExclusive);
     RandomAddress PixelRandomAddress(in uint32 pixel, in uint32 sample, in uint32 dimension);
     /// Spectral camera (spectral_sensor.slang): a uniform wavelength draw in nanometres, the spectral value at
     /// a wavelength of an authored linear RGB colour, and the linear RGB estimate of a spectral radiance at a

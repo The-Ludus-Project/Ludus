@@ -788,7 +788,8 @@ class ComputeRayTracingTemplateTests(unittest.TestCase):
             source = root.with_name('main_shaders').joinpath(f'{kernel}.slang').read_text()
             self.assertIn('#include "hit_record.slang"', source)
             # Neither pass consumes the automatic stream, which every pass of a sequence shares.
-            self.assertNotIn('SampleSceneRandom(queries', source)
+            self.assertNotIn('SampleUniformFloat01(queries', source)
+            self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
             self.assertNotIn('TraceAndShade', source)
 
@@ -922,7 +923,8 @@ class VeachGuibasMisTemplateTests(unittest.TestCase):
         self.assertIn('SHADE_BSDF_DIMENSION_FIRST = SHADE_LIGHT_SHAPE_DIMENSION_FIRST + 3;', header)
         for kernel in ('primary', 'shade'):
             source = shaders.joinpath(f'{kernel}.slang').read_text()
-            self.assertNotIn('SampleSceneRandom(queries', source)
+            self.assertNotIn('SampleUniformFloat01(queries', source)
+            self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
 
     def test_native_ray_tracing_is_required(self):
@@ -1016,7 +1018,8 @@ class SteinbergPltTemplateTests(unittest.TestCase):
         self.assertIn('SHADE_FACET_QUADRATURE_DIMENSION = SHADE_TRACED_DIRECTION_DIMENSION + 1;', header)
         for kernel in ('primary', 'shade'):
             source = shaders.joinpath(f'{kernel}.slang').read_text()
-            self.assertNotIn('SampleSceneRandom(queries', source)
+            self.assertNotIn('SampleUniformFloat01(queries', source)
+            self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
 
     def test_native_ray_tracing_is_required(self):
@@ -1108,7 +1111,8 @@ class SteinbergPhysicalOpticsTemplateTests(unittest.TestCase):
         self.assertIn('SHADE_VERTEX_DIMENSION_COUNT = SHADE_VERTEX_WINDOW_DIMENSION + 1;', header)
         for kernel in ('primary', 'shade'):
             source = shaders.joinpath(f'{kernel}.slang').read_text()
-            self.assertNotIn('SampleSceneRandom(queries', source)
+            self.assertNotIn('SampleUniformFloat01(queries', source)
+            self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
 
     def test_metal_or_vulkan_ray_tracing_is_required(self):
@@ -1227,7 +1231,8 @@ class RestirGiTemplateTests(unittest.TestCase):
         # Every pass draws from its own addressed scope, never from the automatic stream that all passes share.
         for kernel in ('initial', 'temporal', 'spatial', 'shade', 'transport', 'reservoir'):
             source = shaders.joinpath(f'{kernel}.slang').read_text()
-            self.assertNotIn('SampleSceneRandom(queries', source)
+            self.assertNotIn('SampleUniformFloat01(queries', source)
+            self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
 
     def test_native_ray_tracing_is_required_and_destinations_are_preserved(self):
@@ -1329,7 +1334,8 @@ class LineSamplingTemplateTests(unittest.TestCase):
         self.assertIn('SHADE_LINE_U_POSITION_DIMENSION = SHADE_LINE_U_DIMENSION_FIRST + 4;', header)
         for kernel in ('primary', 'shade', 'line_sampling'):
             source = shaders.joinpath(f'{kernel}.slang').read_text()
-            self.assertNotIn('SampleSceneRandom(queries', source)
+            self.assertNotIn('SampleUniformFloat01(queries', source)
+            self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
 
     def test_browser_only_profiles_name_metal_or_vulkan_compute(self):
@@ -1492,7 +1498,8 @@ class RisProjectedSolidAngleTemplateTests(unittest.TestCase):
         # Every pass reads explicit addresses, never the automatic stream.
         for kernel in ('primary', 'shade', 'resampled_light'):
             source = shaders.joinpath(f'{kernel}.slang').read_text()
-            self.assertNotIn('SampleSceneRandom(queries', source)
+            self.assertNotIn('SampleUniformFloat01(queries', source)
+            self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
 
     def test_the_wrapper_includes_the_polygonal_light_helpers_only_when_declared(self):
@@ -1680,7 +1687,8 @@ class SalesinJaroszLinesTemplateTests(unittest.TestCase):
             self.assertIn(line, header)
         for kernel in ('primary', 'shade', 'line_sampling', 'multiple_importance'):
             source = shaders.joinpath(f'{kernel}.slang').read_text()
-            self.assertNotIn('SampleSceneRandom(queries', source)
+            self.assertNotIn('SampleUniformFloat01(queries', source)
+            self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
 
     def test_shade_passes_combine_three_strategies_with_attribution(self):
@@ -1893,7 +1901,8 @@ class PolygonalLightSamplingTemplateTests(unittest.TestCase):
         # Every pass reads explicit addresses, never the automatic stream.
         for kernel in ('shade', 'hit_record', 'polygonal_light'):
             source = shaders.joinpath(f'{kernel}.slang').read_text()
-            self.assertNotIn('SampleSceneRandom(queries', source)
+            self.assertNotIn('SampleUniformFloat01(queries', source)
+            self.assertNotIn('SampleUniformUInt(', source)
 
     def test_browser_only_profiles_name_metal_or_vulkan_compute(self):
         with self.assertRaises(ToolingError) as caught:
@@ -2044,7 +2053,8 @@ class SliceSamplingLuminaireTemplateTests(unittest.TestCase):
         # Every pass reads explicit addresses, never the automatic stream.
         for kernel in ('shade', 'hit_record', 'slice_sampling', 'luminaire'):
             source = shaders.joinpath(f'{kernel}.slang').read_text()
-            self.assertNotIn('SampleSceneRandom(queries', source)
+            self.assertNotIn('SampleUniformFloat01(queries', source)
+            self.assertNotIn('SampleUniformUInt(', source)
 
     def test_browser_only_profiles_name_metal_or_vulkan_compute(self):
         with self.assertRaises(ToolingError) as caught:

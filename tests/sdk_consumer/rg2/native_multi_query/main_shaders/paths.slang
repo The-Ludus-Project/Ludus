@@ -36,14 +36,15 @@ float3 TraceMultiQueryPaths(SceneContext scene, RayLaunch launch, inout RayQuery
         float3 normalWorld = hit.IsFrontFace == true ? hit.GeometricNormalWorld : -hit.GeometricNormalWorld;
         radiance += throughput * EvaluateEmission(scene, hit, -ray.DirectionWorld);
         SelectedLight selected = SelectLight(scene, queries);
-        float3 shapeSample = float3(SampleSceneRandom(queries), SampleSceneRandom(queries), SampleSceneRandom(queries));
+        float3 shapeSample =
+            float3(SampleUniformFloat01(queries), SampleUniformFloat01(queries), SampleUniformFloat01(queries));
         LightSample light = SampleIncidentLight(scene, selected, hit, shapeSample);
         float density = light.SelectionPmf * light.ConditionalPdf;
         float cosine = dot(normalWorld, light.DirectionWorld);
         if (light.HasSample == true && density > 0 && cosine > 0 &&
             TestVisibility(scene, queries, hit, light) == SceneQuery::Miss)
             radiance += throughput * material.BaseColor / PI * light.IncidentCoefficient * cosine / density;
-        float2 directionSample = float2(SampleSceneRandom(queries), SampleSceneRandom(queries));
+        float2 directionSample = float2(SampleUniformFloat01(queries), SampleUniformFloat01(queries));
         throughput *= material.BaseColor;
         ray = SpawnSurfaceRay(hit, SampleCosineDirectionWorld(normalWorld, directionSample), TRACE_DISTANCE_WORLD);
     }

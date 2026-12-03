@@ -25,8 +25,8 @@ void GenerateInitialReservoir(SceneContext scene, SurfaceHit hit, RayLaunch laun
                 FailSceneQuery(queries, LUDUS_SCENE_FAILURE_LIGHT_SAMPLE);
                 break;
             }
-            float u = SampleSceneRandom(queries);
-            float v = SampleSceneRandom(queries);
+            float u = SampleUniformFloat01(queries);
+            float v = SampleUniformFloat01(queries);
             float root = sqrt(u);
             float2 barycentric = float2(root * (1 - v), root * v);
             float proposalPdfArea = selectionPmf * conditionalPdfArea;
@@ -40,7 +40,7 @@ void GenerateInitialReservoir(SceneContext scene, SurfaceHit hit, RayLaunch laun
                             barycentric,
                             weight,
                             1,
-                            SampleSceneRandom(queries),
+                            SampleUniformFloat01(queries),
                             result,
                             weightSum,
                             queries);

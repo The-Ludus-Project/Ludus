@@ -108,7 +108,7 @@ bool TrySelectEmitter(SceneContext scene,
     outSelectionPmf = 1.0f;
     outTotalEmitterWeight = 1.0f;
 #elif LUDUS_EMITTER_SAMPLING_MODE == LUDUS_EMITTER_SAMPLING_MODE_UNIFORM
-    outEmitterIndex = SampleSceneRandom(queries, 0u, emitterCount);
+    outEmitterIndex = SampleUniformUInt(queries, 0u, emitterCount);
     outSelectionPmf = 1.0f / float(emitterCount);
     outTotalEmitterWeight = float(emitterCount);
 #else
@@ -134,7 +134,7 @@ bool TrySelectEmitter(SceneContext scene,
             FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_WEIGHT);
             return false;
         }
-        const float randomValue = SampleSceneRandom(queries);
+        const float randomValue = SampleUniformFloat01(queries);
         if (queries.HasFailed == true)
         {
             return false;
@@ -199,7 +199,7 @@ bool TrySampleEmitterTriangle(SceneContext scene,
         return false;
     }
 #if LUDUS_TRIANGLE_SAMPLING_MODE == LUDUS_TRIANGLE_SAMPLING_MODE_UNIFORM
-    const uint triangleIndex = SampleSceneRandom(queries, 0u, triangleCount);
+    const uint triangleIndex = SampleUniformUInt(queries, 0u, triangleCount);
     outTriangle = GetEmitterTriangle(scene, emitterIndex, triangleIndex);
 #else
     const float totalAreaWorld = emitter.z;
@@ -208,7 +208,7 @@ bool TrySampleEmitterTriangle(SceneContext scene,
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_WEIGHT);
         return false;
     }
-    const float targetAreaWorld = SampleSceneRandom(queries) * totalAreaWorld;
+    const float targetAreaWorld = SampleUniformFloat01(queries) * totalAreaWorld;
     float cumulativeAreaWorld = 0.0f;
     for (uint i = 0; i < triangleCount; ++i)
     {
