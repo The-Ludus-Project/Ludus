@@ -173,22 +173,25 @@ TEST_CASE("script assets retain drafts and reject external overwrite", "[editor]
 namespace
 {
 /// Every control that needs a script, by its caption.
-const QStringList SCRIPT_CONTROL_CAPTIONS{QStringLiteral("Save asset"),
-                                          QStringLiteral("Reload asset"),
-                                          QStringLiteral("Undo"),
-                                          QStringLiteral("Redo"),
-                                          QStringLiteral("Cook scripts"),
-                                          QStringLiteral("Build / Reload"),
-                                          QStringLiteral("Binding example"),
-                                          QStringLiteral("Inspect"),
-                                          QStringLiteral("Interact"),
-                                          QStringLiteral("Set breakpoint"),
-                                          QStringLiteral("Clear breakpoint"),
-                                          QStringLiteral("Continue"),
-                                          QStringLiteral("Into"),
-                                          QStringLiteral("Over"),
-                                          QStringLiteral("Out"),
-                                          QStringLiteral("Restart behavior")};
+QStringList GetScriptControlCaptions()
+{
+    return QStringList{QStringLiteral("Save asset"),
+                       QStringLiteral("Reload asset"),
+                       QStringLiteral("Undo"),
+                       QStringLiteral("Redo"),
+                       QStringLiteral("Cook scripts"),
+                       QStringLiteral("Build / Reload"),
+                       QStringLiteral("Binding example"),
+                       QStringLiteral("Inspect"),
+                       QStringLiteral("Interact"),
+                       QStringLiteral("Set breakpoint"),
+                       QStringLiteral("Clear breakpoint"),
+                       QStringLiteral("Continue"),
+                       QStringLiteral("Into"),
+                       QStringLiteral("Over"),
+                       QStringLiteral("Out"),
+                       QStringLiteral("Restart behavior")};
+}
 } // namespace
 TEST_CASE("scripts tab with no script says so and greys the controls that need one", "[editor][scripts]")
 {
@@ -214,7 +217,7 @@ TEST_CASE("scripts tab with no script says so and greys the controls that need o
     CHECK(assets->isEnabled() == false);
     CHECK(assets->placeholderText().isEmpty() == false);
 
-    for (const QString& caption : SCRIPT_CONTROL_CAPTIONS)
+    for (const QString& caption : GetScriptControlCaptions())
     {
         QPushButton* button = Button(workspace, caption);
         INFO(caption.toStdString());
