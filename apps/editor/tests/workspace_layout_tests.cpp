@@ -1,3 +1,4 @@
+#include "design_tokens.h"
 #include "internal/browser_player.h"
 #include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
@@ -7,6 +8,7 @@
 #include "internal/document_well.h"
 #include "internal/error_list.h"
 #include "internal/main_window.h"
+#include "internal/play_progress.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
 #include "internal/world_workspace.h"
@@ -22,6 +24,7 @@
 #include <QDockWidget>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontMetrics>
 #include <QHeaderView>
 #include <QHelpEvent>
 #include <QJsonArray>
@@ -29,6 +32,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QKeySequence>
+#include <QLabel>
 #include <QPixmap>
 #include <QPushButton>
 #include <QRect>
@@ -1094,4 +1098,96 @@ TEST_CASE("A document tab's tool tip opens below the strip and covers no tab", "
     QApplication::sendEvent(barOrNull, &none);
     // Qt fades a hidden tip out, so it closes shortly after, not at once.
     CHECK(QTest::qWaitFor([]() { return FindToolTipWindowOrNull() == nullptr; }, TOOL_TIP_CLOSE_MILLISECONDS) == true);
+}
+
+TEST_CASE("The Play notice stays a compact strip and never pushes the docks, at narrow and MacBook Air sizes",
+          "[editor][layout][play]")
+{
+    // A MacBook at its default window, a MacBook Air maximized, and a narrow window.
+    constexpr int NARROW_WIDTH = 640;
+    constexpr int MACBOOK_WIDTH = 1024;
+    constexpr int MACBOOK_HEIGHT = 666;
+    constexpr int MACBOOK_AIR_WIDTH = 1470;
+    constexpr int MACBOOK_AIR_HEIGHT = 920;
+    // The strip reads in about two lines on a wide window; a narrow one wraps the same words onto more.
+    constexpr int WIDE_LINE_LIMIT = 2;
+    constexpr int NARROW_LINE_LIMIT = 5;
+    // The notice may never take more than this share of the window's height.
+    constexpr int MAXIMUM_HEIGHT_PERCENT = 25;
+    constexpr int PERCENT = 100;
+    const QString longNote = QStringLiteral("Engine Raster leaves out ray-traced lighting, refraction and volumes. "
+                                            "Use Raster for Play to see the World as the game draws it.");
+    struct Size
+    {
+        int Width;
+        int Height;
+        int LineLimit;
+    };
+    for (const Size size : {Size{NARROW_WIDTH, MACBOOK_HEIGHT, NARROW_LINE_LIMIT},
+                            Size{MACBOOK_WIDTH, MACBOOK_HEIGHT, WIDE_LINE_LIMIT + 1},
+                            Size{MACBOOK_AIR_WIDTH, MACBOOK_AIR_HEIGHT, WIDE_LINE_LIMIT}})
+    {
+        QTemporaryDir directory;
+        EditorController controller(ToolingPaths{}, nullptr, directory.filePath(QStringLiteral("recent.json")));
+        QWidget layoutHost;
+        MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+        QFile descriptor(directory.filePath(QStringLiteral("ludus.project.json")));
+        REQUIRE(descriptor.open(QIODevice::WriteOnly) == true);
+        descriptor.write(QByteArrayLiteral(R"json({"version":1,"name":"demo","provider":"cmake",
+"source_dir":".","preset":"linux-clang-debug","target":"app","run":{"cwd":".","args":[]}})json"));
+        descriptor.close();
+        window.setParent(&layoutHost, Qt::Widget);
+        layoutHost.show();
+        window.resize(size.Width, size.Height);
+        window.show();
+        controller.OpenProject(descriptor.fileName());
+        QApplication::processEvents();
+        Reset(window);
+        WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+        REQUIRE(world != nullptr);
+        REQUIRE(world->Create(QFileInfo(directory.path()).canonicalFilePath() +
+                              QStringLiteral("/opening.world.json")) == true);
+        REQUIRE(window.GetDocumentWell().OpenDocument(world) == true);
+        QApplication::processEvents();
+        PlayProgressNotice* notice = window.findChild<PlayProgressNotice*>();
+        REQUIRE(notice != nullptr);
+        QLabel* text = notice->findChild<QLabel*>(QStringLiteral("playProgressText"));
+        QLabel* note = notice->findChild<QLabel*>(QStringLiteral("playProgressNote"));
+        QPushButton* stop = notice->findChild<QPushButton*>(QStringLiteral("playProgressStop"));
+        REQUIRE(text != nullptr);
+        REQUIRE(note != nullptr);
+        REQUIRE(stop != nullptr);
+        const int worldHeightBefore = world->height();
+        const int lineHeight = QFontMetrics(text->font()).lineSpacing();
+        REQUIRE(worldHeightBefore > 0);
+        for (const PlayProgressStage stage : {PlayProgressStage::WaitingForFirstFrame, PlayProgressStage::Controllable})
+        {
+            for (const bool hasNote : {false, true})
+            {
+                notice->ShowStage(stage, QStringLiteral("opening"), QStringLiteral("spawn"), true);
+                notice->SetNote(hasNote == true ? longNote : QString());
+                QApplication::processEvents();
+                QApplication::processEvents();
+                INFO("window " << size.Width << "x" << size.Height << ", stage " << int(stage) << ", note " << hasNote
+                               << ", notice " << notice->width() << "x" << notice->height() << ", world "
+                               << world->width() << "x" << world->height());
+                REQUIRE(notice->isVisible() == true);
+                // The strip is its text's lines, the larger of that and its button, and the toolbar's padding.
+                const int lines = size.LineLimit + (hasNote == true ? size.LineLimit : 0);
+                const int padding = 2 * design::SPACING_LARGE;
+                CHECK(notice->height() <= qMax(lines * lineHeight, stop->sizeHint().height()) + padding);
+                CHECK(notice->height() * PERCENT <= window.height() * MAXIMUM_HEIGHT_PERCENT);
+                // The text is fully shown: its label is as tall as the words need at its width, and the Stop or
+                // Cancel button sits inside the strip at its right edge.
+                CHECK(text->height() >= text->heightForWidth(text->width()));
+                CHECK(stop->geometry().right() <= notice->width());
+                CHECK(stop->isVisible() == true);
+                // The docks give up only the strip's own height, never more.
+                CHECK(worldHeightBefore - world->height() <= notice->height() + design::SPACING_LARGE);
+            }
+        }
+        notice->ShowStage(PlayProgressStage::Hidden, QStringLiteral("opening"), QStringLiteral("spawn"), true);
+        QApplication::processEvents();
+        CHECK(world->height() >= worldHeightBefore - design::SPACING_LARGE);
+    }
 }
