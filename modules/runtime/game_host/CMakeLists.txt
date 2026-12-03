@@ -65,7 +65,8 @@ target_sources(ludus_runtime_game_host
 target_sources(ludus_runtime_game_host PRIVATE
     src/host_session.cpp src/host_commands.cpp src/property_exchange.cpp src/module_loader.cpp src/timing_telemetry.cpp
     src/internal/control_channel.h src/internal/host_session.h src/internal/module_loader.h
-    src/internal/timing_telemetry.h)
+    src/internal/timing_telemetry.h
+    src/reload_transaction.cpp src/internal/reload_transaction.h)
 if(WIN32)
     ludus_configure_win32_target(ludus_runtime_game_host)
     target_sources(ludus_runtime_game_host PRIVATE src/control_channel_windows.cpp)
@@ -141,7 +142,7 @@ if(LUDUS_BUILD_TESTS)
 
     # Fixture module A and B share one source but differ by a compile define, so
     # each has its own code and the test can prove A and B run their own copy.
-    foreach(variant A B C D H)
+    foreach(variant A B C D H W BLegacy BNext BRejected)
         add_library(ludus_game_fixture_${variant} MODULE tests/fixture_module.cpp)
         target_link_libraries(ludus_game_fixture_${variant} PRIVATE Ludus::GameApi Threads::Threads)
         target_compile_definitions(ludus_game_fixture_${variant} PRIVATE
@@ -227,10 +228,16 @@ if(LUDUS_BUILD_TESTS)
         ludus_configure_win32_target(ludus_game_host_session_tests)
         target_link_libraries(ludus_game_host_session_tests PRIVATE ws2_32)
     endif()
-    add_dependencies(ludus_game_host_session_tests ludus_game_fixture_A ludus_game_fixture_B ludus_game_fixture_badid)
+    add_dependencies(ludus_game_host_session_tests
+        ludus_game_fixture_A ludus_game_fixture_B ludus_game_fixture_badid
+        ludus_game_fixture_W ludus_game_fixture_BLegacy ludus_game_fixture_BNext ludus_game_fixture_BRejected)
     target_compile_definitions(ludus_game_host_session_tests PRIVATE
         LUDUS_FIXTURE_A_PATH="$<TARGET_FILE:ludus_game_fixture_A>"
         LUDUS_FIXTURE_B_PATH="$<TARGET_FILE:ludus_game_fixture_B>"
+        LUDUS_FIXTURE_WORKER_PATH="$<TARGET_FILE:ludus_game_fixture_W>"
+        LUDUS_FIXTURE_LEGACY_PATH="$<TARGET_FILE:ludus_game_fixture_BLegacy>"
+        LUDUS_FIXTURE_NEXT_PATH="$<TARGET_FILE:ludus_game_fixture_BNext>"
+        LUDUS_FIXTURE_REJECTED_PATH="$<TARGET_FILE:ludus_game_fixture_BRejected>"
         LUDUS_FIXTURE_BADID_PATH="$<TARGET_FILE:ludus_game_fixture_badid>")
     add_test(NAME ludus_game_host_session_tests COMMAND ludus_game_host_session_tests)
     set_tests_properties(ludus_game_host_session_tests PROPERTIES TIMEOUT 120 LABELS "unit;runtime;session;reload")

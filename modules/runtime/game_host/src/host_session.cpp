@@ -28,7 +28,6 @@ using game_api::ByteView;
 using game_api::CheckpointHeader;
 using game_api::CreateInfo;
 using game_api::FrameInput;
-using game_api::GameCandidate;
 using game_api::GameInstance;
 using game_api::RenderParams;
 using game_api::Status;
@@ -37,43 +36,6 @@ using protocol::EventKind;
 using protocol::Message;
 using protocol::ReloadPhase;
 
-// Checkpoint body cap (design 8): 16 MiB.
-constexpr usize kMaxCheckpointBody = static_cast<usize>(16) * 1024 * 1024;
-
-// Thanks to Glenn Fowler, Landon Curt Noll and Phong Vo, "FNV Hash",
-// "FNV-1a alternate algorithm" and "Parameters of the FNV-1/FNV-1a hash":
-// https://www.isthe.com/chongo/tech/comp/fnv/ . Adopt the XOR/multiply sequence
-// and published constants for a non-cryptographic hash; collisions remain possible.
-// FNV-1a over the body for host-side envelope digest validation.
-[[nodiscard]] uint64 Fnv1a(const ludus::foundation::uint8* data, usize size) noexcept
-{
-    uint64 hash = 0xCBF29CE484222325ULL;
-    for (usize i = 0; i < size; ++i)
-    {
-        hash ^= data[i];
-        hash *= 0x100000001B3ULL;
-    }
-    return hash;
-}
-
-// Validate the checkpoint envelope the module produced BEFORE trusting the body
-// (design 8; review finding 6): bounded format version, non-zero schema, body
-// length agreeing with what was written, and a matching digest. The host does
-// not interpret the body (that is the module's schema) but it refuses to carry
-// a self-inconsistent envelope across the boundary.
-[[nodiscard]] bool
-ValidateCheckpointEnvelope(const CheckpointHeader& header, const ludus::foundation::uint8* body, usize written) noexcept
-{
-    if (header.FormatVersion != 1 || header.SchemaVersion == 0)
-    {
-        return false;
-    }
-    if (header.BodyLength != written || written == 0 || written > kMaxCheckpointBody)
-    {
-        return false;
-    }
-    return Fnv1a(body, written) == header.BodyDigest;
-}
 } // namespace
 
 std::string_view PlayStateName(PlayState state) noexcept
@@ -501,7 +463,7 @@ bool HostSession::PumpControl() noexcept
 
 CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGeneration) noexcept
 {
-    if (mIsScriptPaused)
+    if (mIsScriptPaused == true)
     {
         return CommandStatus::Busy;
     }
@@ -522,237 +484,32 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
     const PlayState priorState = mState;
     mState = PlayState::Reloading;
 
-    // Phase 1 Validate: load B from a distinct immutable path and copy its
-    // Query table. A keeps running on load/query failure (design 7).
-    EmitReloadPhase(ReloadPhase::Validate);
-    LoadedModule candidateModule;
-    const LoadStatus loadStatus = LoadModule(newModulePath,
-                                             newGeneration,
-                                             CurrentHostIdentity(),
-                                             CurrentAbiMajor(),
-                                             CurrentAbiMinor(),
-                                             candidateModule);
-    if (loadStatus != LoadStatus::Ok)
+    const ReloadRequest request
     {
-        mState = priorState;
-        EmitReloadPhase(ReloadPhase::Rejected);
-        return loadStatus == LoadStatus::IdentityRejected ? CommandStatus::IncompatibleModule
-                                                          : CommandStatus::ReloadRejected;
-    }
-    if (game_api::HasCapability(candidateModule.Metadata().Capabilities, game_api::Capability::Reload) == false)
-    {
-        mState = priorState;
-        EmitReloadPhase(ReloadPhase::Rejected);
-        return CommandStatus::RestartRequired;
-    }
-
-    const bool wasPaused = (priorState == PlayState::Paused);
-
-    // Recoverable rejection: discard the candidate module, restore A to its
-    // EXACT prior pause state (do NOT resume a previously-paused A), re-emit the
-    // phase and return the status. A keeps its instance/state/resources.
-    auto reject = [&](CommandStatus status) -> CommandStatus {
-        if (wasPaused == false)
-        {
-            mServices.Activate();
-            // A was running: it was quiesced for the attempt, so resume it. A
-            // Resume failure means A's liveness is uncertain -> restart.
-            if (ModuleHasReload() && mActive.Table().Resume != nullptr &&
-                mActive.Table().Resume(mInstanceOrNull) != Status::Ok)
-            {
-                mServices.GateWork();
-                mIsQuiesced = false;
-                mState = PlayState::CleanupUnknown;
-                EmitReloadPhase(ReloadPhase::Rejected);
-                return CommandStatus::RestartRequired;
-            }
-            mIsQuiesced = false;
-            mState = PlayState::Running;
-        }
-        else
-        {
-            // A was already paused: leave it quiesced/paused, no Resume.
-            mState = PlayState::Paused;
-        }
-        EmitReloadPhase(ReloadPhase::Rejected);
-        return status;
+        .ModulePath = newModulePath,
+        .ProjectId = ProjectId_,
+        .GameId = GameId_,
+        .ActiveGeneration = mActiveGeneration,
+        .NewGeneration = newGeneration,
+        .IsPaused = priorState == PlayState::Paused,
     };
-
-    // Phase 2 Quiesce: gate dispatch and pause A if it was running. A paused A
-    // is already quiesced; do not double-quiesce.
-    EmitReloadPhase(ReloadPhase::Quiesce);
-    mServices.GateWork();
-    if (wasPaused == false)
+    const ReloadObserver observer
     {
-        if (mActive.Table().Quiesce(mInstanceOrNull) != Status::Ok)
-        {
-            // Quiesce failed without mutating A: restore running state directly.
-            mServices.Activate();
-            mState = PlayState::Running;
-            EmitReloadPhase(ReloadPhase::Rejected);
-            return CommandStatus::ReloadRejected;
-        }
-    }
-    if (mServices.OutstandingWork() != 0)
-    {
-        return reject(CommandStatus::Busy);
-    }
-    mIsQuiesced = true;
-
-    // Phase 3 Snapshot: write A's read-only checkpoint into bounded host storage,
-    // then validate the host envelope (format/schema/length/digest) before it is
-    // trusted (design 8; review finding 6).
-    EmitReloadPhase(ReloadPhase::Snapshot);
-    usize bodySize = 0;
-    if (mActive.Table().CheckpointSize == nullptr ||
-        mActive.Table().CheckpointSize(mInstanceOrNull, &bodySize) != Status::Ok || bodySize == 0 ||
-        bodySize > kMaxCheckpointBody)
-    {
-        return reject(CommandStatus::ReloadRejected);
-    }
-    ludus::foundation::Array<ludus::foundation::uint8> body;
-    if (body.TryResize(bodySize) == false)
-    {
-        return reject(CommandStatus::ReloadRejected); // A keeps running unchanged.
-    }
-    CheckpointHeader header = {};
-    ByteSpan span = {body.GetData(), body.GetSize()};
-    usize written = 0;
-    if (mActive.Table().WriteCheckpoint(mInstanceOrNull, &header, span, &written) != Status::Ok || written != bodySize)
-    {
-        return reject(CommandStatus::ReloadRejected);
-    }
-    if (ValidateCheckpointEnvelope(header, body.GetData(), written) == false || header.ProjectId != ProjectId_ ||
-        header.GameId != GameId_ || header.ModuleBuildId != mActiveGeneration ||
-        header.SchemaVersion != mActive.Metadata().CheckpointSchemaVersion)
-    {
-        return reject(CommandStatus::ReloadRejected);
-    }
-
-    // Phase 4 Stage: create and validate B from the checkpoint in a staging
-    // context. Candidate B gets a staging-scoped service provider (its own
-    // allocation ledger and resource generation), so staging cannot mutate A's
-    // active resources (design 7; review finding 6). All fallible work happens
-    // here, BEFORE commit. B is created paused.
-    EmitReloadPhase(ReloadPhase::Stage);
-    HostServiceProvider stagingServices;
-    if (stagingServices.IsValid() == false)
-    {
-        return reject(CommandStatus::ReloadRejected);
-    }
-    if (stagingServices.CopyResourcesFrom(mServices) == false)
-    {
-        return reject(CommandStatus::ReloadRejected);
-    }
-    CreateInfo info = {};
-    info.StructSize = static_cast<uint32>(sizeof(CreateInfo));
-    info.Services = &stagingServices.Services();
-    info.ProjectId = ProjectId_;
-    info.GameId = GameId_;
-    info.ModuleGeneration = newGeneration;
-    GameCandidate* candidate = nullptr;
-    auto discard = [&](CommandStatus status) -> CommandStatus {
-        if (candidate != nullptr)
-        {
-            stagingServices.Retire();
-            candidateModule.Table().DiscardCandidate(candidate);
-            candidate = nullptr;
-        }
-        const CommandStatus result = reject(status);
-        if (stagingServices.OutstandingAllocations() != 0 || stagingServices.OutstandingWork() != 0)
-        {
-            Retired_ = std::move(candidateModule);
-            RetiredServices_ = std::move(stagingServices);
-            Retired_.PinUntilProcessExit();
-            RetiredServices_.PinUntilProcessExit();
-            mState = PlayState::CleanupUnknown;
-            return CommandStatus::RestartRequired;
-        }
-        return result;
+        .Context = this,
+        .ReportPhase = [](void* context,
+                          ReloadPhase phase) noexcept { static_cast<HostSession*>(context)->EmitReloadPhase(phase); },
+        .PublishGeneration =
+            [](void* context, uint64 generation) noexcept {
+                HostSession& session = *static_cast<HostSession*>(context);
+                session.mActiveGeneration = generation;
+                ++session.mSchemaEpoch;
+                session.resetFrameTiming();
+            },
     };
-    ByteView bodyView = {body.data(), body.size()};
-    const Status createStatus = candidateModule.Table().CreateCandidate(&info, &header, bodyView, &candidate);
-    if (createStatus != Status::Ok || candidate == nullptr)
-    {
-        return discard(createStatus == Status::MigrationUnsupported ? CommandStatus::RestartRequired
-                                                                    : CommandStatus::ReloadRejected);
-    }
-    if (candidateModule.Table().ValidateCandidate(candidate) != Status::Ok)
-    {
-        return discard(CommandStatus::ReloadRejected);
-    }
-
-    // Promote the candidate to B's live instance (still pre-commit from the
-    // host's perspective: all fallible work is done, the host swap below is
-    // allocation-free and non-failing). A CommitCandidate failure here is still
-    // a recoverable rejection because nothing in the host has changed yet.
-    GameInstance* newInstance = nullptr;
-    if (candidateModule.Table().CommitCandidate(candidate, &newInstance) != Status::Ok || newInstance == nullptr)
-    {
-        return discard(CommandStatus::ReloadRejected);
-    }
-
-    // Phase 5 Commit: the allocation-free, non-failing host swap. From here on
-    // there is no rollback; B is live. No user callback or allocation runs
-    // inside the swap itself.
-    EmitReloadPhase(ReloadPhase::Commit);
-    GameInstance* oldInstance = mInstanceOrNull;
-    Retired_ = std::move(mActive);
-    RetiredServices_ = std::move(mServices);
-    mInstanceOrNull = newInstance;
-    mActive = std::move(candidateModule);
-    mServices = std::move(stagingServices);
-    mIsQuiesced = true;
-    mActiveGeneration = newGeneration;
-    ++mSchemaEpoch;
-    resetFrameTiming();
-
-    // Phase 6 Retire: destroy A with its own code in a retired context, then
-    // release A's loader reference (only after its instance is destroyed and its
-    // services drained). Uncertain retirement disables further reload.
-    EmitReloadPhase(ReloadPhase::Retire);
-    RetiredServices_.Retire();
-    Retired_.Table().Destroy(oldInstance);
-    if (RetiredServices_.OutstandingAllocations() != 0 || RetiredServices_.OutstandingWork() != 0)
-    {
-        // A left host allocations outstanding: residency is uncertain. Keep B
-        // active but require restart rather than release code with live refs.
-        mState = PlayState::CleanupUnknown;
-        Retired_.PinUntilProcessExit();
-        RetiredServices_.PinUntilProcessExit();
-        EmitReloadPhase(ReloadPhase::Rejected);
-        return CommandStatus::RestartRequired;
-    }
-    if (Retired_.Close() == false)
-    {
-        RetiredServices_.PinUntilProcessExit();
-        // dlclose failed: the old image's residency is uncertain (design 8).
-        mState = PlayState::CleanupUnknown;
-        EmitReloadPhase(ReloadPhase::Rejected);
-        return CommandStatus::RestartRequired;
-    }
-
-    // Resume B only if A was running before the reload (preserve prior pause).
-    if (wasPaused)
-    {
-        mState = PlayState::Paused;
-    }
-    else
-    {
-        mServices.Activate();
-        if (mActive.Table().Resume != nullptr && mActive.Table().Resume(mInstanceOrNull) != Status::Ok)
-        {
-            mServices.GateWork();
-            mIsQuiesced = false;
-            mState = PlayState::CleanupUnknown;
-            return CommandStatus::RestartRequired;
-        }
-        mIsQuiesced = false;
-        mState = PlayState::Running;
-    }
-
-    EmitReloadPhase(ReloadPhase::Done);
-    return CommandStatus::Ok;
+    const ReloadOutcome outcome =
+        mReloadTransaction.Execute(request, {mActive, mServices, mInstanceOrNull, mIsQuiesced}, observer);
+    mState = outcome.IsCleanupUnknown == true ? PlayState::CleanupUnknown : priorState;
+    return outcome.Status;
 }
 
 usize HostSession::CaptureCheckpoint(ludus::foundation::uint8* buffer, usize capacity) noexcept
