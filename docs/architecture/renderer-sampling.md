@@ -176,6 +176,68 @@ is the existing graph consumer. [Bitterli et al., *Spatiotemporal reservoir resa
 ray tracing with dynamic direct lighting*, SIGGRAPH 2020](https://research.nvidia.com/publication/2020-07_spatiotemporal-reservoir-resampling-real-time-ray-tracing-dynamic-direct)
 is the reference for that distinction.
 
+#### Prepared emitter selection in ReSTIR DI
+
+The authored distance-weighted initial RIS selector prepares one V1
+[FoundationMath categorical table](../modules/foundation/math.md#prepared-categorical-choices)
+for up to 16 emitters. The invocation owns it for the eight draws at the
+current receiver. Its identity includes the scene view and ordered emitter
+list plus the receiver position and, when enabled, shading normal used by the
+weight heuristic. The scene view supplies triangle geometry, material facing
+policy and emitter identities. Every new receiver invocation prepares its own
+table, so camera, geometry, material or emitter changes require no separate
+cache invalidation. The table is retired at the end of the selector. Larger
+emitter sets keep the shared streaming reservoir path. The capacity bounds
+local storage and never truncates the emitter list.
+
+The selector evaluates each emitter weight once, and the prepared-PMF provider
+returns the ticket interval's mass for the chosen emitter index. Initial RIS
+multiplies it by the conditional triangle area PDF as before. Invalid weights
+latch a scene-query failure. An empty distribution consumes no selection
+coordinates. A scene RNG failure rejects that invocation's sample.
+
+The baseline at commit `b6e110bf1` used a binary32 alias table up to the same
+capacity. It stored 192 bytes of weights, thresholds and alias indices at
+capacity, plus a 4-byte total and 64 bytes for the setup work list. The
+cumulative table carries 72 bytes into the draws and uses up to 64 bytes of
+input weight scratch. These are logical array sizes before driver optimization.
+Both have linear preparation. Alias lookup uses a bounded integer column
+dimension and a threshold dimension with constant lookup work. The bounded
+mapper usually accepts its first word and caps rejection at 65,536 attempts.
+Cumulative lookup uses one unit-float dimension with no rejection, at most
+four binary comparisons for 16 emitters, and at most two bounds to evaluate
+the mass. Above capacity the unchanged streaming path uses one replacement
+coordinate per positive emitter per candidate.
+
+The selector-only qualification used Vulkan on Intel UHD Graphics 620 with
+Mesa 26.0.8 and Slang 2026.1.2 SPIR-V. Each dispatch prepared 65,536 independent
+receivers of one size, with synthetic weights
+`v = (5 * emitter + receiver % 19 + round % 17) % 17`, using zero when
+`v <= 2`. Five warm-up dispatches preceded 19 timed dispatches. The setup
+kernel consumes the prepared entries. The combined kernel calls the production
+selector and consumes all eight indices and PMFs. GPU timestamp medians are
+normalized by invocation count.
+
+| Emitters | Alias setup (ns) | Cumulative setup (ns) | Alias setup + 8 draws (ns) | Cumulative setup + 8 draws (ns) |
+| --- | ---: | ---: | ---: | ---: |
+| 5 | 11.38 | 9.81 | 42.52 | 34.84 |
+| 16 | 36.20 | 21.28 | 67.19 | 48.17 |
+
+The cumulative table reduced selector time by 18% and 28% in these two cases.
+The measurements isolate the selector and omit triangulated weight evaluation,
+traversal, visibility and shading. The smaller live table and one random
+coordinate per draw justify using it for the bounded initial batch. The new
+coordinate schedule changes individual results under a fixed seed.
+
+A second dispatch compared the two production selectors with fixed weights
+`[0, 1, 3, 0, 7]` and contributions `[0, 2, 5, 0, 9]`. Over 524,288 draws
+per selector, the pre-visibility mean of contribution divided by selection
+PMF was 16.0038 for alias and 16.0014 for cumulative, against an exact sum
+of 16. The standard error was about 0.0037 for each. The installed SDK case
+also measures the prepared and streaming frequency histograms against
+independent normalized weights, checks invalid and empty distributions, and
+verifies exact selection and PMF from CPU-uploaded words on Vulkan.
+
 #### Weight ReSTIR's initial light candidates
 
 Consider an initial RIS pass with two discrete lights, A and B. At the

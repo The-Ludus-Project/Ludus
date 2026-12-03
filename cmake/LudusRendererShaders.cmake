@@ -16,6 +16,7 @@ function(ludus_get_renderer_shader_roots out_directory out_includes)
                      "${root}/modules/content/render_graph_format/include/ludus/content/render_graph_format"
                      "${root}/modules/content/render_graph_format/include/ludus/content/render_graph_format/detail"
                      "${root}/modules/foundation/math/shaders"
+                     "${root}/modules/foundation/math/include/ludus/foundation/math/detail"
                      "${root}/modules/graphics/rhi/shaders"
                      "${root}/modules/graphics/renderer/include/ludus/graphics/renderer"
                      "${root}/modules/graphics/renderer/include/ludus/graphics/renderer/detail")

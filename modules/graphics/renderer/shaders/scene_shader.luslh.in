@@ -11,6 +11,7 @@
 @search "../../../content/render_graph_format/include/ludus/content/render_graph_format"
 @search "../../../content/render_graph_format/include/ludus/content/render_graph_format/detail"
 @search "../../../foundation/math/shaders"
+@search "../../../foundation/math/include/ludus/foundation/math/detail"
 @search "../../rhi/shaders"
 @search "../include/ludus/graphics/renderer"
 @search "../include/ludus/graphics/renderer/detail"

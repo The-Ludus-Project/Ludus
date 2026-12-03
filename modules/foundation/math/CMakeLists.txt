@@ -33,6 +33,7 @@ target_sources(
         src/enclosure.cpp
         src/projected_solid_angle.cpp
         src/linearly_transformed_cosine.cpp
+        src/prepared_categorical.cpp
         src/weighted_reservoir.cpp
         src/stochastic_pairwise_mis.cpp
         src/multiple_importance.cpp
@@ -70,6 +71,8 @@ target_sources(
             include/ludus/foundation/math/enclosure.hpp
             include/ludus/foundation/math/projected_solid_angle.hpp
             include/ludus/foundation/math/linearly_transformed_cosine.hpp
+            include/ludus/foundation/math/prepared_categorical.hpp
+            include/ludus/foundation/math/detail/prepared_categorical_layout.h
             include/ludus/foundation/math/weighted_reservoir.hpp
             include/ludus/foundation/math/stochastic_pairwise_mis.hpp
             include/ludus/foundation/math/multiple_importance.hpp
@@ -144,6 +147,7 @@ if(LUDUS_BUILD_TESTS)
             tests/enclosure_tests.cpp
             tests/projected_solid_angle_tests.cpp
             tests/linearly_transformed_cosine_tests.cpp
+            tests/prepared_categorical_tests.cpp
             tests/weighted_reservoir_tests.cpp
             tests/stochastic_pairwise_mis_tests.cpp
             tests/multiple_importance_tests.cpp
@@ -197,4 +201,6 @@ if(LUDUS_BUILD_TESTS)
     endif()
 endif()
 
+install(FILES shaders/prepared_categorical.slang include/ludus/foundation/math/detail/prepared_categorical_layout.h
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
 install(FILES shaders/elliptical_cone.slang shaders/math.slang shaders/math.luslh shaders/gaussian.slang shaders/projected_solid_angle.slang shaders/linearly_transformed_cosine.slang shaders/weighted_reservoir.slang shaders/metropolis.slang shaders/shading_normal.slang shaders/stochastic_pairwise_mis.slang shaders/multiple_importance.slang shaders/orthonormal_basis.slang shaders/ray_triangle.slang DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")

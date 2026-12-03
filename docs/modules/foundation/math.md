@@ -111,6 +111,64 @@ Keep the order stable and resolve the returned index to a stable item identity
 before persisting the choice. See the
 [weighted selection contract](../../architecture/randomness.md#weighted-selection-and-authored-gameplay-policies).
 
+### Prepared categorical choices
+
+Include `<ludus/foundation/math/prepared_categorical.hpp>` and link
+`Ludus::FoundationMath` to prepare several draws from the same weights.
+`TryPrepareCategorical` takes a borrowed view of up to 16 finite, nonnegative
+binary32 weights. On success the caller owns the table value. It can share a
+const table with concurrent readers while keeping the storage alive. Prepare a
+replacement when any weight or category identity changes, and synchronize its
+publication with readers.
+
+```cpp
+const uint32 ticket = SampleUInt32(key, address) >> 8;
+const float32 weights[] = {0, 1, 3};
+PreparedCategoricalTable table;
+if (TryPrepareCategorical(weights, table) == MathStatus::Success)
+{
+    uint32 category = 0;
+    if (table.TrySelect(ticket, category) == true)
+    {
+        const float32 selectionPmf = table.EvaluatePmf(category);
+        // Use selectionPmf as the discrete source probability.
+    }
+}
+```
+
+Supply a uniformly distributed integer `ticket` in `[0, 2^24)`. With
+FoundationMath's addressed random sampler use one attempt-zero word's high 24
+bits, or multiply its unit-float sample by `2^24` and convert to an integer.
+Draws need one coordinate and use no rejection attempts. A binary search finds
+the first exclusive upper bound greater than the ticket. Each positive weight
+gets one reserved ticket. For each prefix, preparation scales its fraction of the
+total by the number of remaining tickets and rounds down. The PMF is the interval width divided by `2^24`, in
+discrete category-index measure, and sums exactly to one. Zero weights have
+empty intervals. Tiny positive weights retain support at a minimum mass of
+`2^-24`. Use the evaluated PMF for estimator weights.
+
+The V1 upload is 72 bytes per table, stored as 18 consecutive `uint32` words.
+The words are version, active category count, then 16 exclusive upper bounds
+in original category order. Unused bounds are zero. `GetWords()` exposes
+read-only data for upload. With the portable shader SDK, bind the upload as
+a read-only `StructuredBuffer<uint>` and copy the 18 words at the table's
+offset into `PreparedCategoricalTable.Words`. Call
+`TrySelectPreparedCategorical` and `EvaluatePreparedCategoricalPmf` on that
+value. The owner must bound the read and supply trusted data from successful
+preparation.
+Host preparation accumulates binary32 inputs in binary64. Shader preparation
+uses shared binary32 exponent scaling, including subnormal decoding. Separately
+prepared tables can differ by rounding. Given the same V1 words and ticket,
+both implementations select the same category and evaluate the same mass.
+
+Empty and all-zero weights report `Degenerate` on C++ or `Empty` on Slang.
+NaN, infinity, negative weights and excess categories fail preparation. A
+failed preparation preserves the previous table and consumes no random
+coordinates. An unprepared table, incompatible shader header or out-of-range
+ticket rejects a draw and preserves the selected-index output. PMF evaluation
+returns zero for an unprepared table, incompatible shader header or
+out-of-range category. See the [ReSTIR DI workload and comparison](../../architecture/renderer-sampling.md#prepared-emitter-selection-in-restir-di).
+
 ### Random samples independent of job order
 
 For checked examples, address ownership and reproduction requirements, see the
