@@ -29,10 +29,24 @@ struct FgOraclePhoton final
     foundation::math::Vector3d Flux;
     bool IsValid = false;
     bool IsCaustic = false;
+    foundation::usize TriangleIndex = 0;
+    foundation::uint32 DirectionCell = 0;
 };
+struct FgOracleHit final
+{
+    foundation::usize TriangleIndex = 0;
+    foundation::float64 DistanceWorld = 0;
+    foundation::math::Vector3d PositionWorld;
+    foundation::math::Vector3d NormalWorld;
+};
+/// Find the nearest triangle independently of the GPU's traversal and hash construction.
+[[nodiscard]] bool TraceFgOracleClosest(foundation::BorrowedView<const FgOracleTriangle> triangles,
+                                        foundation::math::Vector3d originWorld,
+                                        foundation::math::Vector3d directionWorld,
+                                        FgOracleHit& outHit) noexcept;
 using FgOraclePhotons = foundation::StaticArray<FgOraclePhoton, FG_ORACLE_DEPTH>;
 using FgOracleSamples = foundation::StaticArray<foundation::math::Vector3, FG_ORACLE_DEPTH>;
-/// Trace at most four reflection events, recording diffuse endpoints before scattering.
+/// Trace up to eventCount reflection events, recording diffuse endpoints before scattering.
 /// Inputs are borrowed for the call; no allocation. Unsupported coatings/invalid BSDFs
 /// return false and preserve output. Direction is unit length; samples are in [0,1).
 [[nodiscard]] bool TraceFgOraclePhotons(foundation::BorrowedView<const FgOracleTriangle> triangles,
@@ -40,7 +54,8 @@ using FgOracleSamples = foundation::StaticArray<foundation::math::Vector3, FG_OR
                                         foundation::math::Vector3d directionWorld,
                                         foundation::math::Vector3d flux,
                                         const FgOracleSamples& samples,
-                                        FgOraclePhotons& outPhotons) noexcept;
+                                        FgOraclePhotons& outPhotons,
+                                        foundation::usize eventCount = FG_ORACLE_DEPTH) noexcept;
 /// Brute-force disc density estimate, Eq. 4; onlyCaustics restricts the path class.
 [[nodiscard]] foundation::math::Vector3d GatherFgOraclePhotons(foundation::BorrowedView<const FgOraclePhoton> photons,
                                                                foundation::math::Vector3d positionWorld,

@@ -28,6 +28,7 @@ using foundation::parsing::JsonValue;
 using foundation::parsing::ParseError;
 using foundation::parsing::ParseStatus;
 namespace math = foundation::math;
+namespace format = content::scene_format;
 
 // GLB container layout (glTF 2.0 section 4.4): magic, version and total length
 // as little-endian uint32 words, then chunks of (length, type, data).
@@ -117,6 +118,8 @@ constexpr float64 DEFAULT_OUTER_CONE_RADIANS = 0.7853981633974483;
 /// float32 cosines to stay strictly ordered, which these keep distinct.
 constexpr float64 MIN_OUTER_CONE_DEGREES = 0.1;
 constexpr float64 MIN_CONE_SEPARATION_DEGREES = 0.05;
+
+constexpr std::string_view ANISOTROPY_EXTENSION = "KHR_materials_anisotropy";
 
 /// Extensions whose semantics the profile implements; others may only be optional.
 constexpr usize SUPPORTED_EXTENSION_COUNT = 3;
@@ -645,6 +648,7 @@ private:
     [[nodiscard]] Status getImage(usize index, IrTexture& inoutTexture, bool& outIsUsable) noexcept;
     [[nodiscard]] Status getMaterial(JsonValue materialIndex, uint32& outMaterial) noexcept;
     [[nodiscard]] Status loadMaterial(usize index, uint32& outMaterial) noexcept;
+    void applyAnisotropy(usize index, JsonValue extensions, float64 metallic, IrMaterial& inoutMaterial) noexcept;
     [[nodiscard]] Status loadMesh(usize index) noexcept;
     [[nodiscard]] Status loadPrimitive(JsonValue primitive) noexcept;
     [[nodiscard]] Status traverseScene() noexcept;
@@ -813,7 +817,7 @@ Status GltfReader::checkAssetAndExtensions() noexcept
     for (usize i = 0; used.Valid() == true && i < used.Count(); ++i)
     {
         std::string_view name;
-        if (used.At(i).String(name) == true && isSupported(name) == false &&
+        if (used.At(i).String(name) == true && name != ANISOTROPY_EXTENSION && isSupported(name) == false &&
             rejectedExtensions.Find(name) == NameIndex::NOT_FOUND)
         {
             MessageBuilder message;
@@ -1450,7 +1454,8 @@ Status GltfReader::loadMaterial(usize index, uint32& outMaterial) noexcept
         {
             std::string_view key;
             JsonValue ignored;
-            if (extensions.MemberAt(i, key, ignored) == false || key == "KHR_materials_emissive_strength")
+            if (extensions.MemberAt(i, key, ignored) == false || key == "KHR_materials_emissive_strength" ||
+                key == ANISOTROPY_EXTENSION)
             {
                 continue;
             }
@@ -1492,6 +1497,7 @@ Status GltfReader::loadMaterial(usize index, uint32& outMaterial) noexcept
     bool isDoubleSided = false;
     (void)GetBoolean(object, "doubleSided", isDoubleSided);
     material.IsDoubleSided = isDoubleSided;
+    applyAnisotropy(index, extensions, metallic, material);
     if (material.AlphaMode == IrAlphaMode::Blend)
     {
         warn(codes::ALPHA_APPROXIMATED, "glTF alphaMode BLEND cooked as opaque");
@@ -1510,6 +1516,57 @@ Status GltfReader::loadMaterial(usize index, uint32& outMaterial) noexcept
     }
     outMaterial = static_cast<uint32>(mScene.Materials.GetSize());
     return mScene.Materials.TryAdd(static_cast<IrMaterial&&>(material)) == true ? Status::Ok : Status::OutOfMemory;
+}
+
+void GltfReader::applyAnisotropy(usize index,
+                                 JsonValue extensions,
+                                 float64 metallic,
+                                 IrMaterial& inoutMaterial) noexcept
+{
+    const JsonValue anisotropy = extensions.Get(ANISOTROPY_EXTENSION);
+    if (anisotropy.Valid() == false)
+    {
+        return;
+    }
+    float64 strength = 0;
+    float64 rotation = 0;
+    if (anisotropy.Object() == false || GetNumber(anisotropy, "anisotropyStrength", strength) == Field::Invalid ||
+        GetNumber(anisotropy, "anisotropyRotation", rotation) == Field::Invalid || strength < 0 || strength > 1 ||
+        math::IsFinite(rotation) == false)
+    {
+        failAt("materials",
+               index,
+               "KHR_materials_anisotropy needs a strength in [0,1] and a finite rotation in radians");
+        return;
+    }
+    if (strength == 0)
+    {
+        return;
+    }
+    if (anisotropy.Get("anisotropyTexture").Valid() == true || metallic != 1 ||
+        inoutMaterial.MetallicTexture != IR_NONE || inoutMaterial.RoughnessTexture != IR_NONE ||
+        inoutMaterial.AlphaMode != IrAlphaMode::Opaque || extensions.Get("KHR_materials_unlit").Valid() == true ||
+        extensions.Get("KHR_materials_pbrSpecularGlossiness").Valid() == true)
+    {
+        MessageBuilder message;
+        (void)message.Append("materials[")
+            .AppendUnsigned(index)
+            .Append("]: KHR_materials_anisotropy uses the isotropic metallic-roughness fallback. "
+                    "Re-export an opaque pure metal with constant strength, rotation, metalness and roughness.");
+        warn(codes::MATERIAL_APPROXIMATED, message.GetView());
+        inoutMaterial.IsApproximated = true;
+        return;
+    }
+    // Thanks to the Khronos 3D Formats Working Group, KHR_materials_anisotropy, "Anisotropy":
+    // alpha in the rotated tangent direction is mix(roughness squared, 1, strength squared).
+    // https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_anisotropy
+    const float64 alpha =
+        math::Max(static_cast<float64>(format::MIN_MATERIAL_ALPHA), inoutMaterial.Roughness * inoutMaterial.Roughness);
+    inoutMaterial.Scattering.Model = format::MaterialModel::AnisotropicMetal;
+    inoutMaterial.Scattering.AlphaU = static_cast<float32>(alpha + (1 - alpha) * strength * strength);
+    inoutMaterial.Scattering.AlphaV = static_cast<float32>(alpha);
+    inoutMaterial.Scattering.CoatingThickness =
+        static_cast<float32>(math::Atan2(math::Sin(rotation), math::Cos(rotation)) / math::kTau);
 }
 
 Status GltfReader::getMaterial(JsonValue materialIndex, uint32& outMaterial) noexcept
@@ -1735,6 +1792,20 @@ Status GltfReader::loadPrimitive(JsonValue primitive) noexcept
     {
         // An invalid material index was already reported as an error.
         return status;
+    }
+    IrMaterial& material = mScene.Materials[loaded.Material];
+    if (material.Scattering.Model == format::MaterialModel::AnisotropicMetal &&
+        (mesh.Normals.IsEmpty() == true || mesh.Tangents.IsEmpty() == true))
+    {
+        MessageBuilder message;
+        (void)message.Append(material.Name.GetView())
+            .Append(
+                ": KHR_materials_anisotropy uses the isotropic fallback for this material because a primitive lacks "
+                "NORMAL or TANGENT. Re-export with authored normals and tangents on every primitive using the "
+                "material.");
+        warn(codes::MATERIAL_APPROXIMATED, message.GetView());
+        material.Scattering = {};
+        material.IsApproximated = true;
     }
     loaded.Mesh = static_cast<uint32>(mScene.Meshes.GetSize());
     if (mScene.Meshes.TryAdd(static_cast<IrMesh&&>(mesh)) == false || mPrimitives.TryAdd(loaded) == false)
@@ -2293,6 +2364,19 @@ Status GltfReader::Read(std::span<const uint8> entryBytes) noexcept
     if (status == Status::Ok)
     {
         status = placeMeshes();
+    }
+    if (status == Status::Ok)
+    {
+        for (const IrMaterial& material : mScene.Materials)
+        {
+            if (material.Scattering.Model == format::MaterialModel::AnisotropicMetal)
+            {
+                inform(codes::MATERIAL_APPROXIMATED,
+                       "Scalar anisotropy is preserved for the reference renderer. Raster lighting uses the "
+                       "isotropic metallic-roughness approximation.");
+                break;
+            }
+        }
     }
     if (status == Status::Ok && mHasOverflowed == true)
     {

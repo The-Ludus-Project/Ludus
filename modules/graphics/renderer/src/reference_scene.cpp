@@ -715,8 +715,7 @@ math::Vector3 ApplyReferenceNormal(const ReferenceTriangle& triangle,
                                    float32 u,
                                    float32 v) noexcept
 {
-    const math::Vector4 authored =
-        triangle.Tangents[0] * (1 - u - v) + triangle.Tangents[1] * u + triangle.Tangents[2] * v;
+    const math::Vector4 authored = InterpolateReferenceTangent(triangle, {u, v});
     if (surface.AreAuthoredInputsEnabled == true && math::Abs(authored.W) > .5F)
     {
         math::Vector3 tangent{authored.X, authored.Y, authored.Z};

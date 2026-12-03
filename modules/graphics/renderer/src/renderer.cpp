@@ -5238,8 +5238,6 @@ Status Renderer::createLitMaterial(MaterialProgram program,
          content::scene_format::IsMaterialProgramValid(description.Program) == false) ||
         internal::IsReferenceCoatingSupported(description.Scattering) == false ||
         internal::IsReferenceDielectricSupported(description.Scattering) == false ||
-        (description.Scattering.Model == content::scene_format::MaterialModel::Conductor &&
-         description.Scattering.AlphaU != description.Scattering.AlphaV) ||
         (content::scene_format::RequiresZeroMetallic(description.Scattering.Model) == true &&
          description.Metallic != 0))
     {

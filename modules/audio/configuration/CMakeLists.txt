@@ -14,7 +14,8 @@ install(TARGETS ludus_audio_configuration EXPORT LudusTargets ARCHIVE DESTINATIO
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_audio_configuration_tests tests/audio_configuration_tests.cpp)
-    target_link_libraries(ludus_audio_configuration_tests PRIVATE Ludus::AudioConfiguration Catch2::Catch2WithMain)
+    target_link_libraries(ludus_audio_configuration_tests PRIVATE Ludus::AudioConfiguration Ludus::FoundationTime
+        Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_audio_configuration_tests)
     ludus_enable_test_exceptions(ludus_audio_configuration_tests)
     add_test(NAME ludus_audio_configuration_tests COMMAND ludus_audio_configuration_tests)

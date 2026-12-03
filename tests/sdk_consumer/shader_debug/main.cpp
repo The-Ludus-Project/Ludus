@@ -1,3 +1,4 @@
+#include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/diagnostic.hpp>
 #include <ludus/foundation/base/types.h>
 
@@ -65,11 +66,30 @@ bool ReadOutput(rhi::DeviceHandle device, rhi::BufferHandle buffer, Words& outWo
     return status == rhi::RasterStatus::Ready && released == rhi::RasterStatus::Ready;
 }
 
+bool SaveOutput(std::string_view directory, const Words& words) noexcept
+{
+    StaticArray<uint8, BUFFER_BYTES> encoded{};
+    for (usize i = 0; i < INVOCATION_COUNT; ++i)
+    {
+        if (TryWriteLittleEndian(words[i], {encoded.GetData() + i * sizeof(uint32), sizeof(uint32)}) == false)
+        {
+            return Fail("Cannot encode the verified GPU readback");
+        }
+    }
+    if (content::SaveFile(directory, "execution.u32le", {encoded.GetData(), encoded.GetSize()}, nullptr) !=
+        content::Status::Ok)
+    {
+        return Fail("Cannot save execution.u32le. Use a writable qualification directory.");
+    }
+    return true;
+}
+
 bool Run(rhi::DeviceHandle device,
          rhi::SurfaceHandle surface,
          const content::Bytes& data,
          std::string_view target,
-         std::string_view traceDirectory) noexcept
+         std::string_view traceDirectory,
+         Words& outWords) noexcept
 {
     constexpr uint32 FIRST_INPUT = 3;
     constexpr uint32 SECOND_INPUT = 5;
@@ -99,7 +119,9 @@ bool Run(rhi::DeviceHandle device,
         }
         shaderDescription.Artifact.Spirv = {reinterpret_cast<const uint32*>(data.Data().data()),
                                             data.Data().size() / sizeof(uint32)};
-        shaderDescription.Artifact.SpirvEntry = ENTRY;
+        // The worker keeps the authored name in OpName but emits the SPIR-V
+        // entry point as "main". Vulkan binds the OpEntryPoint name.
+        shaderDescription.Artifact.SpirvEntry = "main";
     }
     shaderDescription.WorkgroupSize[0] = INVOCATION_COUNT;
     const rhi::RasterBinding binding{0,
@@ -173,8 +195,7 @@ bool Run(rhi::DeviceHandle device,
             return Fail("Cannot finish native capture");
         }
     }
-    Words output;
-    if (ReadOutput(device, buffer, output) == false || output != expected)
+    if (ReadOutput(device, buffer, outWords) == false || outWords != expected)
     {
         return Fail("Expected shader invocation results 5 and 13");
     }
@@ -207,7 +228,9 @@ int main(int argumentCount, char** arguments)
         return 1;
     }
     const std::string_view trace = argumentCount == TRACE_ARGUMENT_COUNT ? arguments[TRACE_ARGUMENT_COUNT - 1] : "";
-    const bool hasPassed = Run(device, surface, bytes, target, trace);
+    Words output;
+    const bool hasPassed = Run(device, surface, bytes, target, trace, output);
     const rhi::DeviceStatus destroyed = rhi::DestroyDevice(device);
-    return hasPassed == true && destroyed == rhi::DeviceStatus::Ready ? 0 : 1;
+    return hasPassed == true && destroyed == rhi::DeviceStatus::Ready && SaveOutput(arguments[1], output) == true ? 0
+                                                                                                                  : 1;
 }

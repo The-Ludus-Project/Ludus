@@ -96,6 +96,26 @@ uint ComputeFgDirectionCount(float probability, uint lightPaths)
     return lightPaths > 2 * FG_DIRECTION_CELLS ? uint(floor(1 + probability * float(lightPaths - FG_DIRECTION_CELLS)))
                                                : 0;
 }
+uint AssignFgDirectionQuota(float probability,
+                            uint lightPaths,
+                            uint localPath,
+                            uint cell,
+                            inout uint inoutAssigned,
+                            inout uint inoutChosenCell)
+{
+    uint count = min(ComputeFgDirectionCount(probability, lightPaths), lightPaths - inoutAssigned);
+    if (inoutChosenCell == FG_INVALID && localPath < inoutAssigned + count)
+        inoutChosenCell = cell;
+    inoutAssigned += count;
+    return count;
+}
+float2 SampleFgDirectionUv(uint chosenCell, float2 directionUv)
+{
+    if (chosenCell == FG_INVALID)
+        return directionUv;
+    float2 cellUv = float2(chosenCell % FG_DIRECTION_SIDE, chosenCell / FG_DIRECTION_SIDE);
+    return (cellUv + directionUv) / float(FG_DIRECTION_SIDE);
+}
 float ComputeFgFluxScale(uint cellPaths, uint uniformPaths)
 {
     return 1 / float(FG_DIRECTION_CELLS * cellPaths + uniformPaths);

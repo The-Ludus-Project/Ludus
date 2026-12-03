@@ -12,7 +12,11 @@ from . import render_graph_templates as templates
 RESTIR_INITIAL_V1_SHA256 = '9e731a473fb2ff1a140b44b10c857732237040a1a67000b577204c42bc5a8d87'
 RESTIR_INITIAL_V2_SHA256 = 'c97c82bf0242b341fae9438e843b109cbb17b263b26a3fd3d3695a252a940ae6'
 RESTIR_ALIAS_HELPER = 'initial_emitter_sampling.slang'
-RESTIR_ALIAS_HELPER_SHA256 = 'b318afa75c31290067fa47808407c49b59e463b9387b217ddbe2dc407656dac1'
+# Exact alias helper revisions before and after the scene sampling API rename.
+RESTIR_ALIAS_HELPER_SHA256 = (
+    'b318afa75c31290067fa47808407c49b59e463b9387b217ddbe2dc407656dac1',
+    'ff5ca1ddff32a77054993370aa51fc835a7e899b4d575d555931b2ebaa10efb2',
+)
 
 
 def publish_new(path, data):
@@ -66,7 +70,7 @@ def update_restir_sampling(manifest_path, *, apply=False):
                 previous_helper = snapshot.load(helper_path)
                 if previous_helper != helper:
                     is_shipped_alias = (name == RESTIR_ALIAS_HELPER
-                                        and hashlib.sha256(previous_helper).hexdigest() == RESTIR_ALIAS_HELPER_SHA256)
+                                        and hashlib.sha256(previous_helper).hexdigest() in RESTIR_ALIAS_HELPER_SHA256)
                     build.require(is_shipped_alias, 'Conflict', helper_path,
                                   'existing helper differs; no files changed')
                     changes[helper_path] = (previous_helper, helper)

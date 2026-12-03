@@ -14,6 +14,88 @@ float ComputeGgxNormalDistribution(float3 normalWorld, float3 halfWorld, float a
     return alphaSquared / (PI * denominator * denominator);
 }
 
+// Tangent-frame Smith GGX (Heitz, JCGT 3(2), 2014, sections 3.4 and 5.4).
+// Thanks to Eric Heitz, https://jcgt.org/published/0003/02/03/paper.pdf.
+float3 ComputeDirectionalGgx(float2 widths, float3 viewTangent, float3 lightTangent, float3 halfTangent)
+{
+    float3 scaledHalfTangent = float3(halfTangent.xy / widths, halfTangent.z);
+    float denominator = dot(scaledHalfTangent, scaledHalfTangent);
+    float distribution = 1 / (PI * widths.x * widths.y * denominator * denominator);
+    float projectedView = length(float3(widths * viewTangent.xy, viewTangent.z));
+    float projectedLight = length(float3(widths * lightTangent.xy, lightTangent.z));
+    return float3(distribution,
+                  .5 / (lightTangent.z * projectedView + viewTangent.z * projectedLight),
+                  distribution / (2 * (viewTangent.z + projectedView)));
+}
+
+// Project the authored tangent into the final shading plane and rotate towards
+// the signed bitangent. Handedness is applied before rotation.
+float3 ComputeDirectionalGgxTangent(float3 normalWorld, float4 authoredWorld, float rotation)
+{
+    static const float BASIS_POLE_COSINE_THRESHOLD = .999;
+    float3 tangentWorld = NormalizeOrZero(authoredWorld.xyz - normalWorld * dot(normalWorld, authoredWorld.xyz));
+    if (all(tangentWorld == float3(0)) == true)
+    {
+        float3 poleWorld = abs(normalWorld.z) < BASIS_POLE_COSINE_THRESHOLD ? float3(0, 0, 1) : float3(0, 1, 0);
+        tangentWorld = NormalizeOrZero(cross(poleWorld, normalWorld));
+    }
+    float sign = authoredWorld.w < 0 ? -1 : 1;
+    return tangentWorld * cos(rotation) + cross(normalWorld, tangentWorld) * (sign * sin(rotation));
+}
+
+float3
+ProjectDirectionalGgxDirection(float3 directionWorld, float3 normalWorld, float3 tangentWorld, float3 bitangentWorld)
+{
+    return float3(dot(directionWorld, tangentWorld),
+                  dot(directionWorld, bitangentWorld),
+                  dot(directionWorld, normalWorld));
+}
+
+float3 ComputeDirectionalGgxWorld(float2 widths,
+                                  float3 normalWorld,
+                                  float4 tangentWorld,
+                                  float rotation,
+                                  float3 viewWorld,
+                                  float3 lightWorld,
+                                  float3 halfWorld)
+{
+    float3 axisWorld = ComputeDirectionalGgxTangent(normalWorld, tangentWorld, rotation);
+    float3 bitangentWorld = cross(normalWorld, axisWorld) * (tangentWorld.w < 0 ? -1 : 1);
+    return ComputeDirectionalGgx(widths,
+                                 ProjectDirectionalGgxDirection(viewWorld, normalWorld, axisWorld, bitangentWorld),
+                                 ProjectDirectionalGgxDirection(lightWorld, normalWorld, axisWorld, bitangentWorld),
+                                 ProjectDirectionalGgxDirection(halfWorld, normalWorld, axisWorld, bitangentWorld));
+}
+
+// Thanks to Eric Heitz, "Sampling the GGX Distribution of Visible Normals", JCGT 7(4), 2018,
+// sections 3–4 and Appendix B, https://jcgt.org/published/0007/04/01/paper.pdf. Stretch and
+// unstretch along the two GGX widths on either side of the visible disk warp.
+float3 SampleDirectionalGgxReflection(float2 widths,
+                                      float3 normalWorld,
+                                      float4 tangentWorld,
+                                      float rotation,
+                                      float3 viewWorld,
+                                      float2 disk)
+{
+    float3 axisWorld = ComputeDirectionalGgxTangent(normalWorld, tangentWorld, rotation);
+    float3 bitangentWorld = cross(normalWorld, axisWorld) * (tangentWorld.w < 0 ? -1 : 1);
+    float3 viewTangent = ProjectDirectionalGgxDirection(viewWorld, normalWorld, axisWorld, bitangentWorld);
+    float3 stretchedTangent = NormalizeOrZero(float3(widths * viewTangent.xy, viewTangent.z));
+    float tangentLengthSquared = dot(stretchedTangent.xy, stretchedTangent.xy);
+    float3 firstTangent = tangentLengthSquared > 0
+                              ? float3(-stretchedTangent.y, stretchedTangent.x, 0) / sqrt(tangentLengthSquared)
+                              : float3(1, 0, 0);
+    float3 secondTangent = cross(stretchedTangent, firstTangent);
+    float blend = .5 * (1 + stretchedTangent.z);
+    float warpedY = (1 - blend) * sqrt(max(0, 1 - disk.x * disk.x)) + blend * disk.y;
+    float3 hemisphereTangent = firstTangent * disk.x + secondTangent * warpedY +
+                               stretchedTangent * sqrt(max(0, 1 - disk.x * disk.x - warpedY * warpedY));
+    float3 halfTangent = NormalizeOrZero(float3(widths * hemisphereTangent.xy, max(0, hemisphereTangent.z)));
+    float3 halfWorld = axisWorld * halfTangent.x + bitangentWorld * halfTangent.y + normalWorld * halfTangent.z;
+    float3 reflectionWorld = NormalizeOrZero(halfWorld * (2 * dot(viewWorld, halfWorld)) - viewWorld);
+    return dot(normalWorld, reflectionWorld) > 0 ? reflectionWorld : float3(0);
+}
+
 // Thanks to Pharr, Jakob and Humphreys, Physically Based Rendering, 4th ed., section 9.3,
 // https://pbr-book.org/4ed/Reflection_Models/Specular_Reflection_and_Transmission:
 // complex-IOR unpolarized Fresnel, matching reference_bsdf.cpp's RGB proxy.
@@ -48,7 +130,7 @@ float ComputeMaterialSpecularProbability(MaterialModel model, float metallic)
         return 0;
     if (model == MaterialModel::DiffuseConductorMix)
         return metallic;
-    return model == MaterialModel::Conductor || metallic == 1 ? 1 : 0.5;
+    return model == MaterialModel::Conductor || model == MaterialModel::AnisotropicMetal || metallic == 1 ? 1 : 0.5;
 }
 bool HasRoughConductorLobe(MaterialModel model)
 {

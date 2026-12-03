@@ -492,6 +492,13 @@ InterpolateReferenceShadingNormal(const ReferenceTriangle& triangle, float32 u, 
 {
     return triangle.Normals[0] * (1 - u - v) + triangle.Normals[1] * u + triangle.Normals[2] * v;
 }
+/// Interpolated world tangent XYZ and signed handedness at the given barycentric coordinates.
+[[nodiscard]] LUDUS_INLINE math::Vector4 InterpolateReferenceTangent(const ReferenceTriangle& triangle,
+                                                                     math::Vector2 barycentric) noexcept
+{
+    return triangle.Tangents[0] * (1 - barycentric.X - barycentric.Y) + triangle.Tangents[1] * barycentric.X +
+           triangle.Tangents[2] * barycentric.Y;
+}
 // Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering: From Theory to
 // Implementation", 4th edition (2023), section 6.5.3 (Triangle Meshes, Intersection Coordinates) and pbrt-v4's
 // Triangle::InteractionFromIntersection and Triangle::Sample: an authored shading normal decides the side of the

@@ -39,7 +39,7 @@ bool TrySelectInitialEmitterPrepared(SceneContext scene,
 
     [unroll] for (uint candidate = 0; candidate < RESTIR_INITIAL_CANDIDATE_COUNT; ++candidate)
     {
-        const float randomValue = SampleSceneRandom(queries);
+        const float randomValue = SampleUniformFloat01(queries);
         if (queries.HasFailed == true)
         {
             return false;
@@ -82,7 +82,7 @@ bool TrySelectInitialEmitters(SceneContext scene,
 #elif LUDUS_EMITTER_SAMPLING_MODE == LUDUS_EMITTER_SAMPLING_MODE_UNIFORM
     [unroll] for (uint candidate = 0; candidate < RESTIR_INITIAL_CANDIDATE_COUNT; ++candidate)
     {
-        outSelections[candidate].EmitterIndex = SampleSceneRandom(queries, 0u, emitterCount);
+        outSelections[candidate].EmitterIndex = SampleUniformUInt(queries, 0u, emitterCount);
         outSelections[candidate].SelectionPmf = 1.0f / float(emitterCount);
     }
 #else
@@ -115,7 +115,7 @@ bool TrySelectInitialEmitters(SceneContext scene,
         const float replacementProbability = weight / totalWeight;
         [unroll] for (uint candidate = 0; candidate < RESTIR_INITIAL_CANDIDATE_COUNT; ++candidate)
         {
-            const float randomValue = SampleSceneRandom(queries);
+            const float randomValue = SampleUniformFloat01(queries);
             if (queries.HasFailed == true)
             {
                 return false;

@@ -1437,6 +1437,10 @@ rhi::RasterStatus PrepareReferenceSurface(const ReferenceJob& job,
     // A spectral path refracts at its own wavelength's index; RGB transport (zero) uses n_d.
     bsdf.WavelengthNanometers = path.WavelengthNanometers;
     bsdf.Profile = job.Description.MaterialProfile;
+    if (content::scene_format::UsesDirectionalGgx(bsdf.Scattering) == true)
+    {
+        bsdf.TangentWorld = InterpolateReferenceTangent(triangle, barycentric);
+    }
     outSurface.ShadingNormalWorld = normal;
     outSurface.Bsdf = bsdf;
     return rhi::RasterStatus::Ready;

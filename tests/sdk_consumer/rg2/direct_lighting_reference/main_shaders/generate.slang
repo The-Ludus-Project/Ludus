@@ -5,8 +5,8 @@
 float3 GenerateCameraRay(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
     float2 jitterPixel;
-    jitterPixel.x = SampleSceneRandom(queries);
-    jitterPixel.y = SampleSceneRandom(queries);
+    jitterPixel.x = SampleUniformFloat01(queries);
+    jitterPixel.y = SampleUniformFloat01(queries);
     ScenePayload payload = (ScenePayload)0;
     TraceAndShade(scene, queries, MakeCameraRay(launch, jitterPixel), payload);
     return payload.Radiance;

@@ -1,5 +1,6 @@
 #include "guided_fg_oracle.h"
 #include <catch2/catch_test_macros.hpp>
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
 using namespace ludus::foundation;
@@ -93,4 +94,57 @@ TEST_CASE("FG photon oracle distinguishes a glossy-to-diffuse caustic", "[render
     CHECK(photons[1].IsCaustic == true);
     CHECK(photons[1].Flux.X > 0);
     CHECK(photons[1].Flux.X <= 1);
+}
+
+TEST_CASE("FG fixed-radius density smooths a step and gathers from a close disconnected plane",
+          "[renderer][guided-fg][oracle]")
+{
+    // Thanks to Hey and Purgathofer, "Advanced Radiance Estimation for Photon Map Global
+    // Illumination", Computer Graphics Forum 21(3), https://doi.org/10.1111/1467-8659.00704.
+    // This control integrates the ordinary disk across a half-plane edge and keeps its
+    // full-area normalization, so a geometric support correction has an independent baseline.
+    constexpr float64 RADIUS_WORLD = 0.25;
+    constexpr usize CELLS_PER_RADIUS = 48;
+    constexpr float64 CELL_WIDTH_WORLD = RADIUS_WORLD / CELLS_PER_RADIUS;
+    constexpr float64 CELL_AREA_WORLD = CELL_WIDTH_WORLD * CELL_WIDTH_WORLD;
+    constexpr math::Vector3d NORMAL_WORLD{0, 0, 1};
+    renderer::ReferenceBsdf receiver;
+    receiver.Scattering.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+    receiver.BaseColor = {1, 1, 1};
+    Array<FgOraclePhoton> photons;
+    for (usize row = 0; row < 2 * CELLS_PER_RADIUS; ++row)
+    {
+        for (usize column = 0; column < 2 * CELLS_PER_RADIUS; ++column)
+        {
+            const float64 xWorld = (static_cast<float64>(column) + 0.5) * CELL_WIDTH_WORLD - 2 * RADIUS_WORLD;
+            const float64 yWorld = (static_cast<float64>(row) + 0.5) * CELL_WIDTH_WORLD - RADIUS_WORLD;
+            const math::Vector3d flux{CELL_AREA_WORLD, CELL_AREA_WORLD, CELL_AREA_WORLD};
+            REQUIRE(photons.TryAdd({{xWorld, yWorld, 0}, NORMAL_WORLD, NORMAL_WORLD, flux, true, true}) == true);
+        }
+    }
+    const BorrowedView<const FgOraclePhoton> records{photons.GetData(), photons.GetSize()};
+    const auto measure = [&](math::Vector3d positionWorld) {
+        return GatherFgOraclePhotons(records, positionWorld, NORMAL_WORLD, NORMAL_WORLD, receiver, RADIUS_WORLD, true)
+                   .X *
+               math::kPi;
+    };
+    // Area of a disk cap cut at half the radius, as a fraction of the full disk.
+    constexpr float64 CAP_ANGLE_DIVISOR = 3;
+    constexpr float64 CAP_TRIANGLE_DIVISOR = 4;
+    const float64 cap = 1.0 / CAP_ANGLE_DIVISOR - math::Sqrt(CAP_ANGLE_DIVISOR) / (CAP_TRIANGLE_DIVISOR * math::kPi);
+    // Midpoint cell membership approximates the circular boundary with a grid.
+    constexpr float64 GRID_TOLERANCE = 0.015;
+    CHECK(math::Abs(measure({-RADIUS_WORLD, 0, 0}) - 1) < GRID_TOLERANCE);
+    CHECK(math::Abs(measure({-RADIUS_WORLD / 2, 0, 0}) - (1 - cap)) < GRID_TOLERANCE);
+    CHECK(math::Abs(measure({0, 0, 0}) - 0.5) < GRID_TOLERANCE);
+    CHECK(math::Abs(measure({RADIUS_WORLD / 2, 0, 0}) - cap) < GRID_TOLERANCE);
+    CHECK(measure({RADIUS_WORLD, 0, 0}) == 0);
+
+    // The near probe belongs to a plane with no incident photons of its own. Its leakage
+    // is the intersection of that offset sphere with the uniformly illuminated plane.
+    constexpr float64 NEAR_PLANE_FRACTION = 0.05;
+    constexpr float64 FAR_PLANE_FRACTION = 0.125;
+    const float64 leaked = measure({-RADIUS_WORLD, 0, NEAR_PLANE_FRACTION * RADIUS_WORLD});
+    CHECK(math::Abs(leaked - (1 - NEAR_PLANE_FRACTION * NEAR_PLANE_FRACTION)) < GRID_TOLERANCE);
+    CHECK(measure({-RADIUS_WORLD, 0, FAR_PLANE_FRACTION * RADIUS_WORLD}) == 0);
 }

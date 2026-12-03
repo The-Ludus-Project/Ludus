@@ -110,9 +110,19 @@ class RestirTemplateUpdateTests(unittest.TestCase):
         self.assertEqual(self.helper.read_text(), '// custom helper')
 
     def test_shipped_alias_helper_upgrades_by_exact_content_with_backup(self):
-        self.initial.write_bytes(self.updated)
         alias = (Path(__file__).with_name('fixtures') / 'restir_initial_emitter_alias.slang').read_bytes()
-        self.assertEqual(hashlib.sha256(alias).hexdigest(), upgrade.RESTIR_ALIAS_HELPER_SHA256)
+        self.assertEqual(hashlib.sha256(alias).hexdigest(), upgrade.RESTIR_ALIAS_HELPER_SHA256[0])
+        self.check_alias_upgrade(alias)
+
+    def test_shipped_alias_helper_with_uniform_sampling_names_upgrades(self):
+        alias = (Path(__file__).with_name('fixtures') / 'restir_initial_emitter_alias.slang').read_bytes()
+        alias = alias.replace(b'SampleSceneRandom(queries)', b'SampleUniformFloat01(queries)')
+        alias = alias.replace(b'SampleSceneRandom(queries, 0u, emitterCount)', b'SampleUniformUInt(queries, 0u, emitterCount)')
+        self.assertEqual(hashlib.sha256(alias).hexdigest(), upgrade.RESTIR_ALIAS_HELPER_SHA256[1])
+        self.check_alias_upgrade(alias)
+
+    def check_alias_upgrade(self, alias):
+        self.initial.write_bytes(self.updated)
         self.helper.write_bytes(alias)
         preview = upgrade.update_restir_sampling(self.manifest)
         self.assertIn('main_shaders/initial_emitter_sampling.slang', preview['updates'])
