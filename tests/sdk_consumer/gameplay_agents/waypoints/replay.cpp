@@ -22,7 +22,8 @@ using namespace ludus::foundation::math;
 using namespace ludus::gameplay::world;
 namespace collision = ludus::physics::collision;
 
-constexpr logging::LogCategory LOG_WAYPOINT_REPLAY{"WaypointReplay"};
+// The trace report reads these only in Info lines and an assertion, which release builds compile out.
+[[maybe_unused]] constexpr logging::LogCategory LOG_WAYPOINT_REPLAY{"WaypointReplay"};
 constexpr usize FOLLOWER_COUNT = 2;
 constexpr usize ADULT = 0;
 constexpr usize GIRL = 1;
@@ -393,7 +394,7 @@ void RunReplay(ReplayCase scenario, uint64 presentationRate, Trace& outTrace) no
     }
     replay.VerifyEnd();
 }
-[[nodiscard]] const char* DescribeOutcome(FollowWaypointOutcome outcome) noexcept
+[[nodiscard, maybe_unused]] const char* DescribeOutcome(FollowWaypointOutcome outcome) noexcept
 {
     switch (outcome)
     {
@@ -413,7 +414,7 @@ void RunReplay(ReplayCase scenario, uint64 presentationRate, Trace& outTrace) no
     return "Unknown";
 }
 
-void ReportTrace(const char* scenario, const Trace& trace) noexcept
+void ReportTrace([[maybe_unused]] const char* scenario, const Trace& trace) noexcept
 {
     LUDUS_ASSERT(scenario != nullptr);
     Tick previous{};
