@@ -116,14 +116,14 @@ TEST_CASE("A cap paces presented frames and feeds exact frame time to the driver
     REQUIRE(pacing.EndFrame(true, clock).Outcome == PaceOutcome::Baseline);
     const uint64 anchor = synthetic.Now;
     // The frame reads its own timestamp after pacing; the first Advance is the driver baseline.
-    REQUIRE(session.Driver.Advance(session.World(), {synthetic.Now}, {}) == Status::Success);
+    REQUIRE(session.Driver.Advance(MakeWorldTickCallback(session.World()), {synthetic.Now}, {}) == Status::Success);
     for (uint64 frame = 1; frame <= 30; ++frame)
     {
         synthetic.Now += FRAME_WORK;
         const PaceResult result = pacing.EndFrame(true, clock);
         REQUIRE(result.Outcome == PaceOutcome::Waited);
         REQUIRE(result.Wake.Nanoseconds == anchor + frame * CAP_30_INTERVAL);
-        REQUIRE(session.Driver.Advance(session.World(), {synthetic.Now}, {}) == Status::Success);
+        REQUIRE(session.Driver.Advance(MakeWorldTickCallback(session.World()), {synthetic.Now}, {}) == Status::Success);
     }
     // 30 paced frames of 33,333,333 ns accept 999,999,990 ns: 59 ticks plus a remainder just short of
     // the sixtieth. Pacing rounds the cap; the simulation's rational phase keeps the result exact.
@@ -141,7 +141,7 @@ TEST_CASE("Simulation pause and resume do not interrupt presentation pacing", "[
     Load(session);
     REQUIRE(pacing.EndFrame(true, clock).Outcome == PaceOutcome::Baseline);
     const uint64 anchor = synthetic.Now;
-    REQUIRE(session.Driver.Advance(session.World(), {synthetic.Now}, {}) == Status::Success);
+    REQUIRE(session.Driver.Advance(MakeWorldTickCallback(session.World()), {synthetic.Now}, {}) == Status::Success);
     uint64 frame = 0;
     const auto runFrames = [&](uint64 count) {
         for (uint64 index = 0; index < count; ++index)
@@ -151,16 +151,17 @@ TEST_CASE("Simulation pause and resume do not interrupt presentation pacing", "[
             const PaceResult result = pacing.EndFrame(true, clock);
             REQUIRE(result.Outcome == PaceOutcome::Waited);
             REQUIRE(result.Wake.Nanoseconds == anchor + frame * CAP_30_INTERVAL);
-            REQUIRE(session.Driver.Advance(session.World(), {synthetic.Now}, {}) == Status::Success);
+            REQUIRE(session.Driver.Advance(MakeWorldTickCallback(session.World()), {synthetic.Now}, {}) ==
+                    Status::Success);
         }
     };
     runFrames(3);
     const uint64 tick = session.World().GetTick();
-    session.Driver.SetMode(Mode::Paused);
+    session.Driver.SetMode(TickMode::Paused);
     runFrames(30);
     CHECK(session.World().GetTick() == tick);
     // Resuming drops the driver's baseline, not the presentation schedule.
-    session.Driver.SetMode(Mode::Playing);
+    session.Driver.SetMode(TickMode::Playing);
     runFrames(3);
     CHECK(session.World().GetTick() > tick);
 }
@@ -256,14 +257,15 @@ TEST_CASE("Showing the window again restarts pacing without the hidden phase", "
     Load(session);
     pacing.SetVisible(false);
     REQUIRE(pacing.EndFrame(false, clock).Outcome == PaceOutcome::Baseline);
-    REQUIRE(session.Driver.Advance(session.World(), {synthetic.Now}, {}) == Status::Success);
+    REQUIRE(session.Driver.Advance(MakeWorldTickCallback(session.World()), {synthetic.Now}, {}) == Status::Success);
     const uint64 tick = session.World().GetTick();
     for (uint32 frame = 0; frame < 5; ++frame)
     {
         synthetic.Now += FRAME_WORK;
         REQUIRE(pacing.EndFrame(false, clock).Outcome == PaceOutcome::Waited);
         // Hidden frames drop simulation time, like a hidden browser page.
-        REQUIRE(session.Driver.Advance(session.World(), {synthetic.Now}, {}, false) == Status::Success);
+        REQUIRE(session.Driver.Advance(MakeWorldTickCallback(session.World()), {synthetic.Now}, {}, false) ==
+                Status::Success);
     }
     CHECK(session.World().GetTick() == tick);
     // The window is shown 30 ms into a hidden interval. Its first frame starts at once
@@ -287,7 +289,7 @@ TEST_CASE("Showing the window again restarts pacing without the hidden phase", "
     // Presented frames return to swapchain pacing.
     CHECK(pacing.EndFrame(true, clock).Outcome == PaceOutcome::Disabled);
     // The hidden gap is not simulated: the first visible frame is the driver's new baseline.
-    REQUIRE(session.Driver.Advance(session.World(), {synthetic.Now}, {}) == Status::Success);
+    REQUIRE(session.Driver.Advance(MakeWorldTickCallback(session.World()), {synthetic.Now}, {}) == Status::Success);
     CHECK(session.World().GetTick() == tick);
 }
 TEST_CASE("The hidden rate never raises a lower cap and survives a cap change", "[world-demo][pacing][visibility]")

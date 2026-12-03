@@ -152,7 +152,7 @@ CommandRun RunPartitioned(usize frames)
 {
     GameWorld world = Build();
     TickDriver driver;
-    REQUIRE(driver.Advance(world, At(0), {}) == Status::Success);
+    REQUIRE(driver.Advance(MakeWorldTickCallback(world), At(0), {}) == Status::Success);
     const EntityId player = world.FindAuthored("player-start");
     const EntityId guard = world.FindAuthored("guard-a");
     const EntityId exit = world.FindAuthored("exit-a");
@@ -163,7 +163,7 @@ CommandRun RunPartitioned(usize frames)
     const uint64 frameLength = ONE_TICK_FRAME * (PARTITIONED_TICKS / frames);
     for (usize frame = 1; frame <= frames; ++frame)
     {
-        REQUIRE(driver.Advance(world, At(frameLength * frame), {}) == Status::Success);
+        REQUIRE(driver.Advance(MakeWorldTickCallback(world), At(frameLength * frame), {}) == Status::Success);
     }
     REQUIRE(world.GetTick() == PARTITIONED_TICKS);
     CommandRun run;
@@ -484,7 +484,7 @@ TEST_CASE("Flow boots, prepares and plays through typed requests", "[world-demo]
     StartPlaying(session);
     REQUIRE(session.GetFlowPolicy() ==
             FlowPolicy{ .Simulation = SimulationPolicy::Running, .Input = InputRoute::Gameplay });
-    REQUIRE(session.Driver.GetMode() == Mode::Playing);
+    REQUIRE(session.Driver.GetMode() == TickMode::Playing);
     REQUIRE(session.GetFlow().GetLastChange().From == FlowState::Preparing);
     REQUIRE(session.GetFlow().GetLastChange().Cause == FlowRequestKind::CandidateReady);
     // Observed kinds belong to the session.
@@ -561,7 +561,7 @@ TEST_CASE("Pause holds ticks and commands until a step advances exactly one tick
     Session session;
     StartPlaying(session);
     REQUIRE(session.StepFlow() == Status::InvalidPhase);
-    REQUIRE(session.Driver.Advance(session.World(), At(0), {}) == Status::Success);
+    REQUIRE(session.Driver.Advance(MakeWorldTickCallback(session.World()), At(0), {}) == Status::Success);
     const uint64 pause = RequestFlow(session, { .Kind = FlowRequestKind::Pause });
     RunBoundary(session);
     REQUIRE(GetFlowResult(session, pause) == FlowRequestResult::Applied);
@@ -573,7 +573,8 @@ TEST_CASE("Pause holds ticks and commands until a step advances exactly one tick
     constexpr uint64 PAUSED_FRAMES = 10;
     for (uint64 frame = 1; frame <= PAUSED_FRAMES; ++frame)
     {
-        REQUIRE(session.Driver.Advance(session.World(), At(ONE_TICK_FRAME * frame), {}) == Status::Success);
+        REQUIRE(session.Driver.Advance(MakeWorldTickCallback(session.World()), At(ONE_TICK_FRAME * frame), {}) ==
+                Status::Success);
         RunBoundary(session);
     }
     REQUIRE(session.World().GetTick() == tick);
@@ -591,10 +592,14 @@ TEST_CASE("Pause holds ticks and commands until a step advances exactly one tick
     const uint64 resume = RequestFlow(session, { .Kind = FlowRequestKind::Resume });
     RunBoundary(session);
     REQUIRE(GetFlowResult(session, resume) == FlowRequestResult::Applied);
-    REQUIRE(session.Driver.GetMode() == Mode::Playing);
-    REQUIRE(session.Driver.Advance(session.World(), At(ONE_TICK_FRAME * (PAUSED_FRAMES + 1)), {}) == Status::Success);
+    REQUIRE(session.Driver.GetMode() == TickMode::Playing);
+    REQUIRE(session.Driver.Advance(MakeWorldTickCallback(session.World()),
+                                   At(ONE_TICK_FRAME * (PAUSED_FRAMES + 1)),
+                                   {}) == Status::Success);
     REQUIRE(session.World().GetTick() == tick + 1);
-    REQUIRE(session.Driver.Advance(session.World(), At(ONE_TICK_FRAME * (PAUSED_FRAMES + 2)), {}) == Status::Success);
+    REQUIRE(session.Driver.Advance(MakeWorldTickCallback(session.World()),
+                                   At(ONE_TICK_FRAME * (PAUSED_FRAMES + 2)),
+                                   {}) == Status::Success);
     REQUIRE(session.World().GetTick() == tick + 2);
     REQUIRE(session.World().GetCommandOutcomes().GetSize() == 1);
 }
@@ -612,7 +617,7 @@ TEST_CASE("A failed replacement keeps the retained session and its return state"
     RunBoundary(session);
     REQUIRE(GetFlowResult(session, unknown) == FlowRequestResult::PreflightFailed);
     REQUIRE(session.GetFlowState() == FlowState::Playing);
-    REQUIRE(session.Driver.GetMode() == Mode::Playing);
+    REQUIRE(session.Driver.GetMode() == TickMode::Playing);
     REQUIRE(session.GetLoadStage() == LoadStage::Empty);
 
     // Candidate failure: a parsed level that cannot be prepared returns to the paused session it left.
@@ -624,7 +629,7 @@ TEST_CASE("A failed replacement keeps the retained session and its return state"
     LoadThroughFlow(session, { .Source = LevelSource::Provided });
     REQUIRE(session.GetFlowState() == FlowState::Paused);
     REQUIRE(session.GetFlow().GetLastChange().Cause == FlowRequestKind::CandidateFailed);
-    REQUIRE(session.Driver.GetMode() == Mode::Paused);
+    REQUIRE(session.Driver.GetMode() == TickMode::Paused);
     REQUIRE(session.World().Registry().IsAlive(player));
     REQUIRE(session.World().GetReplayHash() == hash);
     REQUIRE(session.GetCancelledLoads() == 0);
@@ -680,16 +685,17 @@ TEST_CASE("An authoritative fault stops the flow until a load restarts it", "[wo
 {
     Session session;
     StartPlaying(session);
-    REQUIRE(session.Driver.Advance(session.World(), At(0), {}) == Status::Success);
+    REQUIRE(session.Driver.Advance(MakeWorldTickCallback(session.World()), At(0), {}) == Status::Success);
     const TickInput invalid{ .Axis = {std::numeric_limits<float32>::quiet_NaN(), 0} };
-    REQUIRE(session.Driver.Advance(session.World(), At(ONE_TICK_FRAME), invalid) == Status::InvalidConfiguration);
+    REQUIRE(session.Driver.Advance(MakeWorldTickCallback(session.World()), At(ONE_TICK_FRAME), invalid) ==
+            Status::InvalidConfiguration);
     const uint64 pause = RequestFlow(session, { .Kind = FlowRequestKind::Pause });
     RunBoundary(session);
     // The observed fault outranks the game's pause.
     REQUIRE(GetFlowResult(session, pause) == FlowRequestResult::Superseded);
     REQUIRE(session.GetFlowState() == FlowState::Faulted);
     REQUIRE(session.GetFlow().GetLastChange().Cause == FlowRequestKind::Fault);
-    REQUIRE(session.Driver.GetMode() == Mode::Faulted);
+    REQUIRE(session.Driver.GetMode() == TickMode::Faulted);
     REQUIRE(session.StepFlow() == Status::InvalidPhase);
     const uint64 resume = RequestFlow(session, { .Kind = FlowRequestKind::Resume });
     RunBoundary(session);
@@ -698,7 +704,7 @@ TEST_CASE("An authoritative fault stops the flow until a load restarts it", "[wo
     LoadThroughFlow(session, Builtin(EXAMPLE_LEVEL_ID));
     REQUIRE(session.GetFlowState() == FlowState::Playing);
     REQUIRE(session.World().GetPhase() == Phase::Idle);
-    REQUIRE(session.Driver.GetMode() == Mode::Playing);
+    REQUIRE(session.Driver.GetMode() == TickMode::Playing);
 }
 
 TEST_CASE("Quit keeps a reserved slot and wins from every state", "[world-demo][g1][flow]")

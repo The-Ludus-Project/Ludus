@@ -361,8 +361,9 @@ insertion and destruction removal together. Gameplay uses player/enemy/exit
 capabilities rather than branching on recipe kinds after construction.
 
 `RunTick` advances exactly 1/60 second (`TICKS_PER_SECOND`). The application
-reads one FoundationTime timestamp per callback and passes it to
-`TickDriver::Advance`. The driver owns the [FrameClock](../wiki/guides/time.md#keep-frame-stalls-visible):
+reads one FoundationTime timestamp per callback and calls the
+[GameplayWorld driver's](../modules/gameplay/world.md#fixed-tick-driving)
+`Advance` with a callback that runs the active World. The driver owns the [FrameClock](../wiki/guides/time.md#keep-frame-stalls-visible):
 it accepts at most 250 ms per frame (`MAXIMUM_FRAME_DELTA`) and runs at most four
 ticks (`MAXIMUM_CATCH_UP_TICKS`). Debt is an integer phase: each frame adds
 accepted nanoseconds times the tick rate and a tick consumes `PHASE_UNITS_PER_TICK`

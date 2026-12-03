@@ -2829,6 +2829,7 @@ def command_install_sdk(args: argparse.Namespace) -> int:
     run([cmake(root), "--build", consumer_build], cwd=root, env=tool_env(root))
     result = run([consumer_build / "ludus_sdk_consumer"], cwd=root, env=tool_env(root), capture=True)
     print(result.stdout, end="")
+    run([consumer_build / "fixed_tick" / "ludus_sdk_fixed_tick"], cwd=root, env=tool_env(root))
     run([consumer_build / "gameplay_agents" / "ludus_world_agent_replay"], cwd=root, env=tool_env(root))
     run([consumer_build / "gameplay_agents" / "waypoints" / "ludus_gameplay_waypoint_replay"],
         cwd=root, env=tool_env(root))

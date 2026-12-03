@@ -484,12 +484,12 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
     TickInput input
     {
         .Axis = {actions[0].Value, actions[1].Value},
-        .Held = actions[2].Value != 0,
-        .Pressed = actions[2].Pressed,
-        .Released = actions[2].Released,
-        .Cancelled = actions[0].Cancelled || actions[1].Cancelled || actions[2].Cancelled,
+        .IsHeld = actions[2].Value != 0,
+        .IsPressed = actions[2].Pressed,
+        .IsReleased = actions[2].Released,
+        .IsCancelled = actions[0].Cancelled == true || actions[1].Cancelled == true || actions[2].Cancelled == true,
     };
-    if (mSession.Driver.Advance(mSession.World(), now, input, window.Visible) != Status::Success)
+    if (mSession.Driver.Advance(MakeWorldTickCallback(mSession.World()), now, input, window.Visible) != Status::Success)
     {
         LUDUS_LOG_ERROR(logging::LOG_CORE, "Simulation fault at tick {}", mSession.World().GetTick());
     }
@@ -505,7 +505,7 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
                        "Frame stall discarded {} ns beyond the accepted delta",
                        frameSample.Discarded.Nanoseconds);
     }
-    if (mSession.Driver.GetMode() != Mode::Faulted)
+    if (mSession.Driver.GetMode() != TickMode::Faulted)
     {
         if (mSession.World().Extract(mSession.Driver.GetAlpha(), mFrame, mCameraFollow, mInputFrame) == false)
         {
