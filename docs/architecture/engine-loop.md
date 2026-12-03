@@ -313,22 +313,17 @@ is tracked in [#1787](https://github.com/The-Ludus-Project/Ludus/issues/1787).
 The hosted ABI's `RenderParams` is a clear colour plus four reserved scalars
 that are validated but never rendered
 ([services.h](../../modules/runtime/game_api/include/ludus/runtime/game_api/services.h)).
-`FramePresenter::Present` clears and presents the window, and that is all a
-GameHost game can show. World rendering, extraction and the engine `Renderer`
-run only in the World reference. The editor launches that reference as the
-`ludus_world_demo` executable target in a hosted window
-([main_window.cpp](../../apps/editor/src/main_window.cpp)), and the editor links
-the sample's level codec through
+`FramePresenter::Present` clears and presents a window. World Demo runs its own
+World extraction and Renderer, and the Editor links the sample's codec and
+draw conversion through
 [world_demo_adapter.h](../../apps/editor/src/internal/world_demo_adapter.h).
-So there are two game runtimes. The supervised, reloadable one cannot draw, and
-the one that draws is a sample the editor depends on.
+Built-in Starting World Play also has a dedicated first-person player that
+consumes prepared World content. The reloadable GameHost path still lacks
+a World draw contract.
 
-**Recommendation.** Make the next hosted presentation contract a bounded
-snapshot that the host hands to the engine `Renderer`, the `RenderFrame` that
-frame-update.md already defines, rather than growing `RenderParams` scalars.
-Do not add more reserved fields speculatively. Then decide whether the World
-reference becomes a GameHost module, which would remove the editor's dependency
-on sample internals. This is a design decision for an ADR, not a refactor.
+[ADR 0028](../decisions/0028-hosted-world-presentation.md) proposes a bounded
+`RenderFrame` handoff to the engine Renderer and a built-in GameApi provider
+that can draw a prepared World through the supervised host.
 
 #### 4. Subsystems are built ahead of any loop
 
