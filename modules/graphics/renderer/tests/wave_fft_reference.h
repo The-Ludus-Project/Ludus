@@ -57,8 +57,13 @@ inline constexpr FftTolerance GPU_FFT_TOLERANCE{4e-6, 8e-6};
 [[nodiscard]] const char* GetFftFixtureName(WaveFftFixture fixture);
 [[nodiscard]] ComplexGrid MakeFftInput(WaveFftFixture fixture);
 [[nodiscard]] ComplexGrid ComputeDirectTransform(const ComplexGrid& input, bool isInverse);
-[[nodiscard]] ComplexGrid
-PropagateDirect(const ComplexGrid& input, float64 distanceWorld, float64 wavelengthWorld, float64 halfWidthWorld);
+struct DirectPropagation final
+{
+    float64 DistanceWorld;
+    float64 WavelengthWorld = WAVELENGTH_WORLD;
+    float64 HalfWidthWorld = HALF_WIDTH_WORLD;
+};
+[[nodiscard]] ComplexGrid PropagateDirect(const ComplexGrid& input, const DirectPropagation& propagation);
 [[nodiscard]] float64 ComputeGridPower(const ComplexGrid& field);
 [[nodiscard]] float64 ComputeInputScale(const ComplexGrid& input);
 [[nodiscard]] float64 ComputePhaseFloor(const ComplexGrid& input);

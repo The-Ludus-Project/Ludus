@@ -26,12 +26,12 @@ constexpr usize SECOND_IMPULSE_CELL = 6 * GRID_AXIS + 9;
 /// Thanks to Kenneth Moreland and Edward Angel, "The FFT on a GPU", GH '03, §§2–4,
 /// https://www.kennethmoreland.com/fftgpu/fftgpu.pdf, for the transform/filter/inverse framing.
 /// Sum the 2D definition directly, with complex input throughout and no FFT ordering or twiddle recurrence.
-[[nodiscard]] float64 ComputeFrequency(usize index, float64 periodWorld)
+[[nodiscard]] isize GetFrequencyBin(usize index)
 {
     const isize bin = static_cast<isize>(index);
     const isize axis = static_cast<isize>(GRID_AXIS);
     // Unshifted bins [0, ..., N/2, -N/2+1, ..., -1] on both axes.
-    return static_cast<float64>(bin <= axis / 2 ? bin : bin - axis) / periodWorld;
+    return bin <= axis / 2 ? bin : bin - axis;
 }
 
 [[nodiscard]] ComplexField NarrowComponents(ComplexField value)
@@ -64,14 +64,10 @@ constexpr usize SECOND_IMPULSE_CELL = 6 * GRID_AXIS + 9;
     ComplexGrid second{};
     first[FIRST_IMPULSE_CELL] = {1, 0.5};
     second[SECOND_IMPULSE_CELL] = {1, 0};
-    const ComplexField firstContribution = PropagateDirect(first,
-                                                           FIRST_DISTANCE_WORLD + SECOND_DISTANCE_WORLD,
-                                                           WAVELENGTH_WORLD,
-                                                           HALF_WIDTH_WORLD)[RECEIVER_CELL];
-    const ComplexField secondContribution = PropagateDirect(second,
-                                                            FIRST_DISTANCE_WORLD + SECOND_DISTANCE_WORLD,
-                                                            WAVELENGTH_WORLD,
-                                                            HALF_WIDTH_WORLD)[RECEIVER_CELL];
+    const ComplexField firstContribution =
+        PropagateDirect(first, { .DistanceWorld = FIRST_DISTANCE_WORLD + SECOND_DISTANCE_WORLD })[RECEIVER_CELL];
+    const ComplexField secondContribution =
+        PropagateDirect(second, { .DistanceWorld = FIRST_DISTANCE_WORLD + SECOND_DISTANCE_WORLD })[RECEIVER_CELL];
     // Thanks to Eva Darulova and Viktor Kuncak, "Trustworthy Numerical Computation in Scala", OOPSLA '11, §§1–2,
     // https://lara.epfl.ch/~kuncak/papers/DarulovaKuncak11TrustworthyNumericalComputationinScala.pdf, for separating
     // roundoff from the mathematical result. Round the weights once so all three paths receive identical inputs.
@@ -205,19 +201,18 @@ ComplexGrid ComputeDirectTransform(const ComplexGrid& input, bool isInverse)
     return output;
 }
 
-ComplexGrid
-PropagateDirect(const ComplexGrid& input, float64 distanceWorld, float64 wavelengthWorld, float64 halfWidthWorld)
+ComplexGrid PropagateDirect(const ComplexGrid& input, const DirectPropagation& propagation)
 {
     ComplexGrid frequencyField = ComputeDirectTransform(input, false);
-    const float64 periodWorld = 2 * halfWidthWorld;
+    const float64 periodWorld = 2 * propagation.HalfWidthWorld;
     for (usize y = 0; y < GRID_AXIS; ++y)
     {
-        const float64 frequencyY = ComputeFrequency(y, periodWorld);
+        const float64 frequencyY = static_cast<float64>(GetFrequencyBin(y)) / periodWorld;
         for (usize x = 0; x < GRID_AXIS; ++x)
         {
-            const float64 frequencyX = ComputeFrequency(x, periodWorld);
-            const float64 angle =
-                -PI * wavelengthWorld * distanceWorld * (frequencyX * frequencyX + frequencyY * frequencyY);
+            const float64 frequencyX = static_cast<float64>(GetFrequencyBin(x)) / periodWorld;
+            const float64 angle = -PI * propagation.WavelengthWorld * propagation.DistanceWorld *
+                                  (frequencyX * frequencyX + frequencyY * frequencyY);
             frequencyField[y * GRID_AXIS + x] *= std::polar(1.0, angle);
         }
     }
@@ -283,8 +278,10 @@ FftGrids ComputeCpuFftGrids(const ComplexGrid& input)
 
 void CheckFftGrids(WaveFftFixture fixture, const ComplexGrid& input, const FftGrids& actual, FftTolerance tolerance)
 {
-    const ComplexGrid direct =
-        PropagateDirect(input, FIRST_DISTANCE_WORLD + SECOND_DISTANCE_WORLD, WAVELENGTH_WORLD, HALF_WIDTH_WORLD);
+    const ComplexGrid direct = PropagateDirect(input,
+                                               {
+                                                   .DistanceWorld = FIRST_DISTANCE_WORLD + SECOND_DISTANCE_WORLD,
+                                               });
     const FftGrids expected{{ComputeDirectTransform(input, false), input, direct, direct}};
     const float64 phaseFloor = ComputePhaseFloor(input);
     const float64 inputScale = ComputeInputScale(input);
@@ -447,7 +444,8 @@ ComplexField ComputeDirectApertureField()
     }
     const float64 originalPower = ComputeGridPower(masked);
     const ComplexGrid received =
-        PropagateDirect(masked, APERTURE_DISTANCE_WORLD - screenWorld, WAVELENGTH, halfWidthWorld);
+        PropagateDirect(masked,
+                        { .DistanceWorld = APERTURE_DISTANCE_WORLD - screenWorld, .HalfWidthWorld = halfWidthWorld });
     CHECK(std::abs(ComputeGridPower(received) - originalPower) <= CPU_FFT_TOLERANCE.Absolute * originalPower);
     // Divide by the analytic unobstructed receiver Gaussian (1 / (1 + i)).
     return received[RECEIVER_CELL] * ComplexField{1, 1};

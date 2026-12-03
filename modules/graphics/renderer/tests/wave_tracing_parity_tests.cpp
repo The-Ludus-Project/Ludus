@@ -66,14 +66,17 @@ bool IsAccepted(RasterStatus status) noexcept
     return status == RasterStatus::Ready || status == RasterStatus::Pending;
 }
 
-bool RunParityKernel(const Array<uint32>& caseWords,
-                     Array<uint32>& outResults,
-                     const rhi::RasterShaderDescription& shader = ludus::shaders::wave_tracing_parity::Compute(),
-                     usize resultWords = RESULT_WORDS,
-                     uint32 groups = 1)
+struct ParityDispatch final
+{
+    rhi::RasterShaderDescription Shader = ludus::shaders::wave_tracing_parity::Compute();
+    usize ResultWords = RESULT_WORDS;
+    uint32 Groups = 1;
+};
+
+bool RunParityKernel(const Array<uint32>& caseWords, Array<uint32>& outResults, const ParityDispatch& parameters = {})
 {
     const usize caseBytes = caseWords.GetSize() * sizeof(uint32);
-    const usize resultBytes = resultWords * sizeof(uint32);
+    const usize resultBytes = parameters.ResultWords * sizeof(uint32);
     const usize storageBytes = math::Max(caseBytes, resultBytes);
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
@@ -87,7 +90,7 @@ bool RunParityKernel(const Array<uint32>& caseWords,
         return false;
     }
     REQUIRE(started == rhi::DeviceStatus::Ready);
-    REQUIRE(outResults.TryResize(resultWords, uint32{0}) == true);
+    REQUIRE(outResults.TryResize(parameters.ResultWords, uint32{0}) == true);
     rhi::BufferHandle cases;
     rhi::BufferHandle results;
     REQUIRE(IsAccepted(rhi::CreateBuffer(device,
@@ -100,8 +103,8 @@ bool RunParityKernel(const Array<uint32>& caseWords,
                                          results)) == true);
     rhi::RasterShaderHandle shaderHandle;
     rhi::BindingLayoutHandle layout;
-    REQUIRE(IsAccepted(rhi::CreateRasterShader(device, shader, shaderHandle)) == true);
-    REQUIRE(IsAccepted(rhi::CreateBindingLayout(device, shader.Bindings, layout)) == true);
+    REQUIRE(IsAccepted(rhi::CreateRasterShader(device, parameters.Shader, shaderHandle)) == true);
+    REQUIRE(IsAccepted(rhi::CreateBindingLayout(device, parameters.Shader.Bindings, layout)) == true);
     WaitReady(device, cases);
     WaitReady(device, results);
     WaitReady(device, shaderHandle, "wave parity shader", COLD_GPU_TIMEOUT_NANOSECONDS);
@@ -136,7 +139,7 @@ bool RunParityKernel(const Array<uint32>& caseWords,
     {
         .Pipeline = pipeline,
         .Bindings = set,
-        .Groups = {groups, 1, 1},
+        .Groups = {parameters.Groups, 1, 1},
     };
     rhi::GraphPassDescription pass;
     pass.Name = "wave tracing parity";
@@ -2021,9 +2024,11 @@ TEST_CASE("GPU optical FFT matches the independent binary64 DFT", "[renderer][gp
     Array<uint32> output;
     if (RunParityKernel(input,
                         output,
-                        ludus::shaders::wave_fft_parity::Compute(),
-                        OUTPUT_WORDS,
-                        static_cast<uint32>(WORK_ITEMS)) == false)
+                        {
+                            .Shader = ludus::shaders::wave_fft_parity::Compute(),
+                            .ResultWords = OUTPUT_WORDS,
+                            .Groups = static_cast<uint32>(WORK_ITEMS),
+                        }) == false)
     {
         SKIP("No native GPU adapter");
     }
@@ -2043,10 +2048,8 @@ TEST_CASE("GPU optical FFT matches the independent binary64 DFT", "[renderer][gp
         if (fixture == WaveFftFixture::ModeX || fixture == WaveFftFixture::TwoModes ||
             fixture == WaveFftFixture::NearNull || fixture == WaveFftFixture::Constructive)
         {
-            const ComplexGrid direct = PropagateDirect(fixtures[index],
-                                                       FIRST_DISTANCE_WORLD + SECOND_DISTANCE_WORLD,
-                                                       WAVELENGTH_WORLD,
-                                                       HALF_WIDTH_WORLD);
+            const ComplexGrid direct =
+                PropagateDirect(fixtures[index], { .DistanceWorld = FIRST_DISTANCE_WORLD + SECOND_DISTANCE_WORLD });
             const usize propagated = static_cast<usize>(WaveFftOperation::Propagate);
             const float64 phaseFloor = ComputePhaseFloor(fixtures[index]);
             WriteFftReplayGrid("CPU", fixture, direct, ComputeCpuFftGrids(fixtures[index])[propagated], phaseFloor);
