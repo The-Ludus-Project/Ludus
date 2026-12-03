@@ -1051,7 +1051,8 @@ SampleIncidentLightAtCoordinates(SceneContext scene, LightInfo light, float3 pos
         float cosine = 1 - 2 * shapeSample.y;
         float radius = sqrt(max(0, 1 - cosine * cosine));
         float longitude = 2 * PI * shapeSample.z;
-        result.DirectionWorld = float3(radius * cos(longitude), cosine, radius * sin(longitude));
+        // Native trigonometric approximations need not preserve unit length; scene queries require that contract.
+        result.DirectionWorld = NormalizeOrZero(float3(radius * cos(longitude), cosine, radius * sin(longitude)));
         result.IncidentCoefficient = EvaluateEnvironment(scene, result.DirectionWorld);
         result.ConditionalProbability = UNIFORM_ENVIRONMENT_PDF_SOLID_ANGLE;
     }

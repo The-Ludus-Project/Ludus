@@ -1179,6 +1179,9 @@ void CapturePrism(const WaveDevice& device,
 }
 } // namespace
 
+#endif
+
+#if defined(LUDUS_PLATFORM_MACOS) || defined(LUDUS_PLATFORM_LINUX)
 namespace
 {
 /// The light of CaptureLitCorner.
@@ -1331,13 +1334,13 @@ void CheckCornerAgreement(CornerLight light,
 } // namespace
 
 TEST_CASE("Scene wave graph's bidirectional light vertices estimate the camera-subpath integral",
-          "[renderer][gpu][wave-tracing][wave-bidirectional][graph]")
+          "[renderer][gpu][wave-tracing][wave-bidirectional][graph][reference-compute]")
 {
     CheckCornerAgreement(CornerLight::Lamp);
 }
 
 TEST_CASE("Scene wave graph's bidirectional multiple-edge UTD estimates the camera-subpath integral",
-          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-utd-multiple][graph]")
+          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-utd-multiple][graph][reference-compute]")
 {
     // The chained operator's light segments under both strategies, with the lamp and with a directional light.
     const CornerLight light = GENERATE(CornerLight::Lamp, CornerLight::Directional);
@@ -1348,7 +1351,7 @@ TEST_CASE("Scene wave graph's bidirectional multiple-edge UTD estimates the came
 }
 
 TEST_CASE("Scene wave graph's distant light subpaths estimate the camera-subpath integral",
-          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-distant][graph]")
+          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-distant][graph][reference-compute]")
 {
     // Light subpaths of a directional light and of the environment start on the light disk across their sampled
     // direction (render-graph-authoring.md, "Distant and environment emission").
@@ -1357,6 +1360,9 @@ TEST_CASE("Scene wave graph's distant light subpaths estimate the camera-subpath
     CheckCornerAgreement(light);
 }
 
+#endif
+
+#if defined(LUDUS_PLATFORM_MACOS)
 TEST_CASE("Scene wave graph disperses white light through a flint prism by each wavelength's index",
           "[renderer][gpu][wave-tracing][wave-spectral][dispersion][graph]")
 {
