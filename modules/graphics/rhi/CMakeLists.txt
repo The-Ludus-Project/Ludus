@@ -481,6 +481,9 @@ endif()
 # Shared conformance uses the same authored shaders and image oracles on native backends.
 foreach(conformance_target IN ITEMS ludus_rhi_render_tests ludus_rhi_d3d12_tests)
     if(TARGET ${conformance_target} AND LUDUS_SLANG_COMPILER AND (NOT WIN32 OR LUDUS_DXC_DIRECTORY))
+        if(NOT WIN32 OR conformance_target STREQUAL "ludus_rhi_d3d12_tests")
+            target_sources(${conformance_target} PRIVATE tests/raster_pipeline_request_tests.cpp)
+        endif()
         foreach(conformance_entry IN ITEMS Write Mask Sample)
             string(TOLOWER "${conformance_entry}" conformance_name)
             ludus_compile_shader(TARGET ${conformance_target} NAME conformance_${conformance_name} RASTER

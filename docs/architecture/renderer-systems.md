@@ -1394,6 +1394,36 @@ load/store operations and the declared uses remain part of the
   existing single-sample portable raster contract. Sharing for compute and ray
   pipelines requires their own RHI qualification.
 
+The #1313 request-order qualification passed on 2026-12-03 with a physical Intel
+UHD 620 (PCI `8086:3ea0`), Ubuntu 26.04.1, Mesa 26.0.8 and Clang/LLD 23.1.4.
+The Development source build used warnings as errors. The reference-backend
+compatibility matrix now checks both request orders for attachment count,
+ordered formats, sample count, alpha-to-coverage and enabled stencil state,
+including both faces' operations, masks and reference. Together with the
+equivalent-request lifetime control, it passed 677 assertions in two cases.
+
+The native
+[`[pipeline-request]` case](../../modules/graphics/rhi/tests/raster_pipeline_request_tests.cpp)
+uses the same shaders and layout with reversed RGBA8 Unorm/sRGB attachment
+sequences. In each request order it creates exactly two native pipelines and
+shares an identical third request. It releases the first request after graph
+draw acceptance, verifies the other request remains usable, and releases each
+last request before submitting its retained graph. All four draws complete;
+their complete 8 × 8 Unorm readbacks match independently specified yellow/cyan
+outputs. Both output locations are checked as the Unorm attachment moves between
+them. Native residency returns to zero after completion. This case passed 178
+assertions with no skips; the existing physical MRT/stencil image control also
+passed.
+
+An isolated fault build omitted only the ordered-format comparison. Both native
+request orders failed the creation-count assertion (`1` instead of `2`); the
+reference matrix rejected the omission for attachment order and format in both
+orders. The production implementation was unchanged, and both clean binaries
+passed again after the control. This qualifies the Vulkan request-order and
+retained-draw path. Other compatibility fields have reference-matrix evidence;
+this record does not claim a physical per-field matrix, other native backends,
+or combined batch/promotion qualification.
+
 #### Acquisition, activation and release
 
 1. During graph preparation, resolve the required recipes for the selected
