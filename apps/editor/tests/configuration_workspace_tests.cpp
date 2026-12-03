@@ -8,12 +8,17 @@
 #    include "internal/project_store.h"
 
 #    include <QFileInfo>
+#    include <QJsonArray>
+#    include <QJsonDocument>
+#    include <QJsonObject>
 #    include <QLabel>
 #    include <QLineEdit>
 #    include <QProcess>
 #    include <QProcessEnvironment>
 #    include <QPushButton>
 #    include <QTest>
+
+#    include <string_view>
 #endif
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -138,7 +143,7 @@ void WriteBytes(const QString& path, const QByteArray& bytes)
     REQUIRE(file.flush());
 }
 
-void RunConfigurationFixture(const QStringList& arguments)
+QByteArray RunConfigurationFixture(const QStringList& arguments)
 {
     QStringList invocation{
         QStringLiteral("-B"),
@@ -158,16 +163,23 @@ void RunConfigurationFixture(const QStringList& arguments)
     INFO(process.readAllStandardError().toStdString());
     REQUIRE(process.exitStatus() == QProcess::NormalExit);
     REQUIRE(process.exitCode() == 0);
+    return process.readAllStandardOutput();
 }
 
-void CheckFramePreview(const ConfigurationWorkspace& workspace, ludus::foundation::uint64 frames, Layer source)
+Explanation ReadPreview(const ConfigurationWorkspace& workspace, std::string_view key)
 {
     const Context* preview = workspace.Preview();
     REQUIRE(preview != nullptr);
     Binding binding;
     Explanation explanation;
-    REQUIRE(preview->Bind("host.max_frames", binding) == Status::Ok);
+    REQUIRE(preview->Bind(key, binding) == Status::Ok);
     REQUIRE(preview->Explain(binding, explanation) == Status::Ok);
+    return explanation;
+}
+
+void CheckFramePreview(const ConfigurationWorkspace& workspace, ludus::foundation::uint64 frames, Layer source)
+{
+    const Explanation explanation = ReadPreview(workspace, "host.max_frames");
     CHECK(explanation.Requested.Unsigned == frames);
     CHECK(explanation.IsDefault == false);
     CHECK(explanation.Winner == source);
@@ -295,5 +307,100 @@ TEST_CASE("Project Configuration cooks, retries Save and launches the previewed 
     CHECK(projectStatus->text().contains(QStringLiteral("unknown profile")));
     CHECK(ReadBytes(paths.Startup()) == cooked);
     CHECK(ReadBytes(descriptor) == opened.Bytes);
+}
+
+TEST_CASE("Project Configuration preserves precedence and provenance through cook and Play",
+          "[editor][configuration][project-configuration]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    const QString root = directory.path();
+    const ProjectConfigurationPaths paths{root};
+    RunConfigurationFixture({QStringLiteral("--prepare-project"), root});
+    const QByteArray matrixBytes = RunConfigurationFixture({QStringLiteral("--startup-matrix")});
+    const QJsonDocument matrix = QJsonDocument::fromJson(matrixBytes);
+    REQUIRE(matrix.isArray());
+    REQUIRE(matrix.array().isEmpty() == false);
+
+    ConfigurationWorkspace workspace;
+    workspace.SetProject(directory.filePath(QStringLiteral("ludus.project.json")), PYTHON, TOOLING_ROOT);
+    QPushButton* cookOrNull = workspace.findChild<QPushButton*>(QStringLiteral("configurationCook"));
+    QLabel* statusOrNull = workspace.findChild<QLabel*>(QStringLiteral("configurationProjectStatus"));
+    REQUIRE(cookOrNull != nullptr);
+    REQUIRE(statusOrNull != nullptr);
+    const QTableWidget* settingsOrNull = workspace.findChild<QTableWidget*>(QStringLiteral("configurationSettings"));
+    REQUIRE(settingsOrNull != nullptr);
+    REQUIRE(QTest::qWaitFor([&]() { return cookOrNull->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
+
+    const QJsonArray rows = matrix.array();
+    for (const QJsonValue row : rows)
+    {
+        const QJsonArray fields = row.toArray();
+        const QString name = fields.at(0).toString();
+        const QJsonObject expected = fields.at(1).toObject();
+        INFO(name.toStdString());
+        RunConfigurationFixture({QStringLiteral("--author-case"), name, QStringLiteral("--project"), root});
+        const QJsonArray errors = expected.value(QStringLiteral("errors")).toArray();
+        if (errors.isEmpty() == false)
+        {
+            const QByteArray accepted = ReadBytes(paths.Startup());
+            const Explanation priorFrames = ReadPreview(workspace, "host.max_frames");
+            const Explanation priorHeadless = ReadPreview(workspace, "host.headless");
+            REQUIRE(workspace.Preview() != nullptr);
+            const ludus::foundation::uint64 revision = workspace.Preview()->Revision();
+            cookOrNull->click();
+            REQUIRE(QTest::qWaitFor([&]() { return cookOrNull->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
+            INFO(statusOrNull->text().toStdString());
+            for (const QJsonValue error : errors)
+            {
+                CHECK(statusOrNull->text().contains(error.toString()));
+            }
+            CHECK(ReadBytes(paths.Startup()) == accepted);
+            REQUIRE(workspace.Preview() != nullptr);
+            CHECK(workspace.Preview()->Revision() == revision);
+            const Explanation frames = ReadPreview(workspace, "host.max_frames");
+            const Explanation headless = ReadPreview(workspace, "host.headless");
+            CHECK(frames.Active.Unsigned == priorFrames.Active.Unsigned);
+            CHECK(frames.Winner == priorFrames.Winner);
+            CHECK(frames.From.Source.GetView() == priorFrames.From.Source.GetView());
+            CHECK(headless.Active.Boolean == priorHeadless.Active.Boolean);
+            CHECK(headless.Winner == priorHeadless.Winner);
+            CHECK(headless.From.Source.GetView() == priorHeadless.From.Source.GetView());
+            continue;
+        }
+
+        cookOrNull->click();
+        REQUIRE(QTest::qWaitFor([&]() { return cookOrNull->isEnabled(); }, CONFIGURATION_WAIT_MILLISECONDS));
+        INFO(statusOrNull->text().toStdString());
+        const Explanation frames = ReadPreview(workspace, "host.max_frames");
+        const Explanation headless = ReadPreview(workspace, "host.headless");
+        const int expectedFrames = expected.value(QStringLiteral("frames")).toInt();
+        REQUIRE(expectedFrames > 0);
+        CHECK(frames.Requested.Unsigned == static_cast<ludus::foundation::uint64>(expectedFrames));
+        CHECK(frames.Active.Unsigned == frames.Requested.Unsigned);
+        CHECK(frames.IsDefault == false);
+        CHECK(LayerName(frames.Winner) == expected.value(QStringLiteral("rank")).toString().toStdString());
+        CHECK(frames.From.Source.GetView() == expected.value(QStringLiteral("source")).toString().toStdString());
+        CHECK(headless.Active.Boolean == true);
+        CHECK(headless.IsDefault == false);
+        CHECK(headless.Winner == Layer::Project);
+        CHECK(headless.From.Source.GetView() == "game.toml");
+        constexpr int FRAME_SETTING_ROW = 1;
+        constexpr int REQUESTED_COLUMN = 3;
+        constexpr int SOURCE_COLUMN = 4;
+        const QTableWidgetItem* requestedOrNull = settingsOrNull->item(FRAME_SETTING_ROW, REQUESTED_COLUMN);
+        const QTableWidgetItem* sourceOrNull = settingsOrNull->item(FRAME_SETTING_ROW, SOURCE_COLUMN);
+        REQUIRE(requestedOrNull != nullptr);
+        REQUIRE(sourceOrNull != nullptr);
+        CHECK(requestedOrNull->text() == QString::number(expectedFrames));
+        CHECK(sourceOrNull->text() == expected.value(QStringLiteral("rank")).toString() + QStringLiteral(": ") +
+                                          expected.value(QStringLiteral("source")).toString());
+        RunConfigurationFixture({QStringLiteral("--launch-project"),
+                                 root,
+                                 QStringLiteral("--tooling-root"),
+                                 TOOLING_ROOT,
+                                 QStringLiteral("--frames"),
+                                 QString::number(expectedFrames)});
+    }
 }
 #endif

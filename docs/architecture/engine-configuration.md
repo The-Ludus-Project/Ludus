@@ -514,6 +514,130 @@ from measured results and correctness evidence. Update this architecture only
 when a reviewed experiment supports a contract change, and retain attribution
 near any affected implementation.
 
+## C5 qualification evidence
+
+The launch fixture uses `ludus.host.v1`. Its Engine file supplies one frame
+so the row with neither tested assignment still stops on its own. Project and
+Profile supply distinct values, 5 and 3. Profile outranks Project. Each valid
+row keeps `host.headless = true` at Project rank in `game.toml`. The
+single-file Project row is also the baseline for the same-rank split.
+
+| Authored row | Expected value, origin and launch | Observed native SDK | Observed browser SDK |
+| --- | --- | --- | --- |
+| Neither assignment | 1, Engine / `engine.toml`, 1 update | 1, Engine / `engine.toml`, 1 update | 1, Engine / `engine.toml` |
+| Project only | 5, Project / `game.toml`, 5 updates | 5, Project / `game.toml`, 5 updates | 5, Project / `game.toml` |
+| Profile only | 3, Profile / `profile.toml`, 3 updates | 3, Profile / `profile.toml`, 3 updates | 3, Profile / `profile.toml` |
+| Both | 3, Profile / `profile.toml`, 3 updates | 3, Profile / `profile.toml`, 3 updates | 3, Profile / `profile.toml` |
+| Project `-1`, Profile `3` | Reject `host.max_frames` in `game.toml` and retain the accepted Both output | Cook identified the file and kept the bytes. Startup reported `InvalidValue` at Project / `host.max_frames`, with zero updates. | Startup reported `InvalidValue` at Project / `host.max_frames`. |
+| Split the Project file | 5, Project / `frames.toml`, 5 updates | 5, Project / `frames.toml`, 5 updates | 5, Project / `frames.toml` |
+| Duplicate the moved key with value `5` | Reject the duplicate, identify both files and retain the accepted split output | Cook named `frames.toml` and `game.toml` and kept the bytes. | Rejected during cook. |
+| Restore the split | 5, Project / `frames.toml`, 5 updates | 5, Project / `frames.toml`, 5 updates | 5, Project / `frames.toml` |
+
+The Editor regression uses **Cook Startup** and inspects the accepted
+configuration before launching through the Play supervisor and then through
+standalone GameHost. The Linux offscreen run matched the table: both paths
+counted 1, 5, 3, 3, 5 and 5 updates in the accepted rows. The visible frame
+value and source matched the accepted configuration after each cook. Both
+failed cooks preserved the last accepted preview revision, values, origin
+and bytes. The [C3 authoring evidence](https://github.com/The-Ludus-Project/Ludus/issues/1290#issuecomment-7346722362)
+also covers sparse preferences, failed-save retry and restoring inheritance.
+The separately built SDK fixture uses the installed validator and SDK. It
+reports values and origin through the public startup loader and GameHost options
+adapter. Both SDKs reported Headless true at Project / `game.toml` across the
+accepted rows. The native GameHost and gameplay module are linked against the same
+installed SDK and count updates independently of the reported setting.
+
+Browser qualification runs the same cooked startup documents through the
+installed WebAssembly loader and GameHost options adapter in Chromium. The
+browser SDK has no GameHost executable, IDE Play supervisor or dynamic gameplay
+module, so it provides value, provenance and startup rejection evidence. Native
+process launches provide frame counts. Duplicate TOML is rejected during the
+shared native cook before any runtime document exists. The automated Editor
+Play journey runs on Linux and macOS with Python 3.11 or later. Windows can
+consume the native SDK startup and direct GameHost path, while its Editor Play
+journey uses different supervision and is outside this fixture. The local
+record covers Linux and Chromium. The platform batch supplies the remaining
+macOS and Windows coverage.
+
+### Allocation and cost observations
+
+Source baseline `ed70a4627` was built on Linux x86-64 (Intel Core i5-8265U) with
+Clang/LLD 23.1.4 and Emscripten 4.0.23. The native SDK comparison used an
+installed `1d73bc8e` SDK with the same configuration, cooker and GameHost sources.
+The browser comparison used the SDK installed from the source baseline and
+Chromium 158.
+
+| Workload | Retained configuration storage | Peak requested bytes during startup | Context initialize | Load startup JSON |
+| --- | ---: | ---: | ---: | ---: |
+| Native installed SDK, six accepted launches | 18,928 bytes / 7 blocks | 28,530–33,404 | 39–1,010 µs | 51–1,774 µs |
+| WebAssembly installed SDK, six accepted startup calls | 17,960 bytes / 7 blocks | 27,530–32,372 | 40–1,435 µs | 75–4,625 µs |
+
+Each row starts a new context. The browser range includes the first startup call
+in the page. The measuring domain includes parser scratch and assignment
+storage during decode, returns to the retained count before inspection, and
+releases every block on destruction. Its requested bytes exclude allocator
+overhead, borrowed schema metadata, process/browser startup, and other runtime
+allocations. Default context admission limits are 256 descriptors, 64 edits per
+transaction and 64 MiB of context storage. The cooked JSON adapter has a separate
+256 KiB input ceiling.
+
+The four-setting `ludus.audio.v1` context retained 37,464 bytes in seven blocks.
+Across 1,000 alternating music-volume changes, the mean Prepare cost was 3.00 µs,
+the mean standalone context Commit cost was 2.49 µs, and the mean owner Apply
+cost including Commit and command submission was 7.09 µs. Rendering one offline
+control quantum and servicing its acknowledgement averaged 10.7 µs. The
+configuration domain allocated zero blocks during the measured transactions.
+The offline measurement uses the production renderer and excludes wall-clock
+audio-device scheduling. These timings describe the sampled runs.
+
+### Reproduce qualification
+
+Use the [pinned toolchains and SDK installation workflow](../development/project-sdk-workflow.md).
+Configure the development build with tests, Editor and warnings-as-errors
+enabled. Use Python 3.11 or later for TOML. On Linux:
+
+```bash
+native=out/build/linux-clang-development
+web=out/build/web-emscripten-development
+cmake --build "$native" --target ludus_editor_tests ludus_config ludus_foundation_config_tests ludus_audio_configuration_tests
+ctest --test-dir "$native" --no-tests=error -R 'foundation_config_tests|audio_configuration_tests|configuration_cooker_tests|game_host_configuration_acceptance' --output-on-failure
+QT_QPA_PLATFORM=offscreen "$native/apps/editor/ludus_editor_tests" '[configuration]'
+"$native/modules/audio/configuration/ludus_audio_configuration_tests" '[.qualification]' -s
+
+cmake --build "$web" --target ludus_config_web_smoke
+ctest --test-dir "$web" --no-tests=error -R ludus_config_web_smoke --output-on-failure
+```
+
+Repeat the native configuration CTests with the `linux-clang-asan-ubsan`
+preset. For the installed comparison, fully build and install both SDKs. Use
+the native toolchain and dependency settings used to build the native SDK, and
+the Emscripten CMake toolchain used to build the browser SDK. Set
+`native_toolchain` and `emscripten_toolchain` to their CMake toolchain paths.
+
+```bash
+native_sdk="$PWD/out/install/linux-clang-development"
+web_sdk="$PWD/out/install/web-emscripten-development"
+consumer=tests/sdk_consumer/configuration
+cmake -S "$consumer" -B out/configuration-sdk-native -G Ninja \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_TOOLCHAIN_FILE="$native_toolchain" -DCMAKE_PREFIX_PATH="$native_sdk"
+cmake --build out/configuration-sdk-native
+python3 -B -O "$consumer/qualify.py" --validator "$native_sdk/bin/ludus-config" \
+    --consumer out/configuration-sdk-native/configuration_startup \
+    --host out/configuration-sdk-native/configuration_host \
+    --module out/configuration-sdk-native/configuration_game.so
+
+cmake -S "$consumer" -B out/configuration-sdk-web -G Ninja \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_TOOLCHAIN_FILE="$emscripten_toolchain" \
+    -DLudus_DIR="$web_sdk/lib/cmake/Ludus"
+cmake --build out/configuration-sdk-web
+python3 -B -O "$consumer/qualify.py" --validator "$native_sdk/bin/ludus-config" \
+    --consumer out/configuration-sdk-web/configuration_startup.js --node "$(command -v node)"
+```
+
+The browser runner resolves the `playwright` Node package and requires its
+Chromium installation. Both runners print a JSON record of observations.
+The native module suffix is `.so` on Linux and macOS and `.dll` on Windows.
+
 ## Verification and literature
 
 Tests cover precedence/reset, source explanations, semantic generations, stale
