@@ -1581,6 +1581,36 @@ TEST_CASE("Scene wave graph repeats its wave and closure-program exports bit for
     CHECK(mismatchCount == 0);
 }
 
+TEST_CASE("The fixed-wavelength wave export repeats its multi-vertex transport",
+          "[renderer][gpu][wave-tracing][graph][reference-compute][repeat]")
+{
+    // The complete camera path lost the Vulkan device on Intel UHD 620, while a one-vertex control succeeded.
+    // Keep the authored multi-vertex configuration and recreate the capture for every repeat.
+    constexpr uint32 HALF_SCREEN = 2;
+    WaveDevice device;
+    CreateWaveDevice(device, WaveConnection::SingleWavelengthComparison);
+    Array<math::Vector3> expected;
+    CaptureSceneWavePass(device, HALF_SCREEN, nullptr, WAVE_PASS, expected);
+    for (const math::Vector3& value : expected)
+    {
+        REQUIRE(math::IsFinite(value) == true);
+        REQUIRE(SumChannels(value) > 0);
+    }
+    Array<math::Vector3> pixels;
+    for (uint32 round = 1; round < REPEATED_CAPTURE_ROUNDS; ++round)
+    {
+        CaptureSceneWavePass(device, HALF_SCREEN, nullptr, WAVE_PASS, pixels);
+        REQUIRE(pixels.GetSize() == expected.GetSize());
+        for (usize index = 0; index < pixels.GetSize(); ++index)
+        {
+            CAPTURE(round, index);
+            CHECK(pixels[index].X == expected[index].X);
+            CHECK(pixels[index].Y == expected[index].Y);
+            CHECK(pixels[index].Z == expected[index].Z);
+        }
+    }
+}
+
 TEST_CASE("Scene optical template captures a supplied cooked test scene", "[.wave-supplied-scene]")
 {
     const char* sceneDirectoryOrNull = std::getenv("LUDUS_WAVE_SCENE_DIRECTORY");

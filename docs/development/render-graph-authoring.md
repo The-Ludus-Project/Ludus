@@ -1374,6 +1374,34 @@ To measure a kernel's SPIR-V size on a Mac, copy the staged graph inputs
 `spirv-val` is Linux-only, so for a scratch measurement only, cook with a copied
 helper whose SDK-pin checks are removed.
 
+#### Intel Mesa shader uploads
+
+An unpatched Intel ANV Mesa 26.0.8 build can lose the Vulkan device or produce
+incorrect results when a compiled native kernel crosses a shader-heap buffer
+boundary. The package's 2 MiB limit measures the cooked artifact; the driver also
+allocates its compiled native code. A successful SPIR-V cook and validation do
+not establish that the driver's upload is correct.
+
+Update to a distribution Mesa build carrying the upstream fix, then restart
+applications that loaded the old driver. The fix is included in
+[Mesa 26.1.8](https://docs.mesa3d.org/relnotes/26.1.8.html) and
+[26.2.1](https://docs.mesa3d.org/relnotes/26.2.1.html). Ubuntu 26.04's updates
+archive offers `26.2.4-1ubuntu1~26.04.1` as of December 2, 2026. Verify the driver
+actually loaded with `vulkaninfo --summary`; retain its version, PCI device ID
+and selected ICD with qualification evidence. An isolated comparison can select
+an installed, compatible ICD for one process:
+
+```sh
+VK_DRIVER_FILES=/absolute/path/to/intel_icd.json vulkaninfo --summary
+VK_DRIVER_FILES=/absolute/path/to/intel_icd.json ./scripts/test linux-clang-development
+```
+
+Keep the graph, inputs, artifact limits and test deadlines unchanged when
+comparing drivers. A smaller kernel can avoid the faulty upload without fixing
+the driver. Thank you to mmes for Mesa's
+["anv: fix upload of shader kernels spanning more than one heap BO"](https://chromium.googlesource.com/external/gitlab.freedesktop.org/mesa/mesa/+/769b2d6ab13ca509487ff38f12a0bdb892343c17),
+which corrects the source offset and tail copy across those buffers.
+
 ### Size an ordered Buffer from a shader struct
 
 On the canvas, open the Buffer's **Edit Node…** dialog or select it in
@@ -12986,7 +13014,10 @@ of Matt Pharr, Wenzel Jakob and Greg Humphreys,
 section 16.1.2 ("Sampling Light Rays"). Thank you to the authors. Code:
 `TryPlaceDistantLightEndpoint` and `ConnectLightVertex` (`reference_path.cpp`), with their
 twins in `renderer_reference.slang`, `renderer_reference_transport.luslh` and the
-template's `MakeWaveDistantEndpoint` and `ConnectWaveLightVertex` (`shade.slang`).
+template's `MakeWaveDistantEndpoint` and `PrepareWaveLightVertex` (`shade.slang`).
+Connection preparation retains the transport order and query charges; one shared
+optical solver call site evaluates the prepared next-event, light-vertex and
+specular-emitter chains without duplicating the solver across those branches.
 
 The operator is original. Its plane-wave UTD terms are the limit of Kouyoumjian and
 Pathak's spherical-wave coefficient. No noncommercial reference code is incorporated.
