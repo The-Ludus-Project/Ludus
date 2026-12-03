@@ -86,6 +86,11 @@ struct WavePropagation final
     float64 DistanceWorld;
     float64 WavelengthWorld;
     float64 HalfWidthWorld;
+    /// An astigmatic chain's lattice: the reduced-distance matrix of the step in lattice coordinates, which replaces
+    /// DistanceWorld, and the lattice's half width along its second axis.
+    bool IsAstigmatic = false;
+    WaveTransverseSymmetric DistanceMatrixWorld{};
+    float64 HalfWidthYWorld = 0;
 };
 void PropagateGrid(WaveGrid& inoutGrid, const WavePropagation& propagation) noexcept
 {
@@ -97,20 +102,29 @@ void PropagateGrid(WaveGrid& inoutGrid, const WavePropagation& propagation) noex
     {
         TransformLine(inoutGrid, index, AXIS, false);
     }
+    const float64 halfWidthYWorld =
+        propagation.IsAstigmatic == true ? propagation.HalfWidthYWorld : propagation.HalfWidthWorld;
     for (usize y = 0; y < AXIS; ++y)
     {
         const float64 frequencyY =
             static_cast<float64>(y <= AXIS / 2 ? static_cast<isize>(y)
                                                : static_cast<isize>(y) - static_cast<isize>(AXIS)) /
-            (2 * propagation.HalfWidthWorld);
+            (2 * halfWidthYWorld);
         for (usize x = 0; x < AXIS; ++x)
         {
             const float64 frequencyX =
                 static_cast<float64>(x <= AXIS / 2 ? static_cast<isize>(x)
                                                    : static_cast<isize>(x) - static_cast<isize>(AXIS)) /
                 (2 * propagation.HalfWidthWorld);
-            const float64 phase = -math::kPi * propagation.WavelengthWorld * propagation.DistanceWorld *
-                                  (frequencyX * frequencyX + frequencyY * frequencyY);
+            // The paraxial transfer function exp(-i pi lambda f^T D f) of a matrix reduced distance D.
+            const WaveTransverseSymmetric& matrix = propagation.DistanceMatrixWorld;
+            const float64 phase =
+                propagation.IsAstigmatic == true
+                    ? -math::kPi * propagation.WavelengthWorld *
+                          (matrix.XX * frequencyX * frequencyX + 2 * matrix.XY * frequencyX * frequencyY +
+                           matrix.YY * frequencyY * frequencyY)
+                    : -math::kPi * propagation.WavelengthWorld * propagation.DistanceWorld *
+                          (frequencyX * frequencyX + frequencyY * frequencyY);
             inoutGrid[y * AXIS + x] = MultiplyField(inoutGrid[y * AXIS + x], MakePhase(phase));
         }
     }
@@ -143,6 +157,83 @@ WaveField EvaluateGaussian(float64 radiusSquaredWorld, const GaussianWaveParamet
 math::Vector3d WidenVector(math::Vector3 value) noexcept
 {
     return {static_cast<float64>(value.X), static_cast<float64>(value.Y), static_cast<float64>(value.Z)};
+}
+} // namespace
+WaveField DivideWaveFields(WaveField numerator, WaveField denominator) noexcept
+{
+    const float64 power = denominator.Real * denominator.Real + denominator.Imaginary * denominator.Imaginary;
+    return {(numerator.Real * denominator.Real + numerator.Imaginary * denominator.Imaginary) / power,
+            (numerator.Imaginary * denominator.Real - numerator.Real * denominator.Imaginary) / power};
+}
+WaveField ComputeWaveFieldSquareRoot(WaveField value) noexcept
+{
+    const float64 magnitude = math::Sqrt(math::Sqrt(value.Real * value.Real + value.Imaginary * value.Imaginary));
+    const float64 angle = math::Atan2(value.Imaginary, value.Real) * 0.5;
+    return {magnitude * math::Cos(angle), magnitude * math::Sin(angle)};
+}
+WaveComplexSymmetric InvertWaveComplexSymmetric(const WaveComplexSymmetric& value) noexcept
+{
+    const WaveField determinant = ComputeWaveComplexDeterminant(value);
+    return
+    {
+        .XX = DivideWaveFields(value.YY, determinant),
+        .XY = DivideWaveFields({-value.XY.Real, -value.XY.Imaginary}, determinant),
+        .YY = DivideWaveFields(value.XX, determinant),
+    };
+}
+WaveField ComputeWaveComplexDeterminant(const WaveComplexSymmetric& value) noexcept
+{
+    const WaveField diagonal = MultiplyField(value.XX, value.YY);
+    const WaveField offDiagonal = MultiplyField(value.XY, value.XY);
+    return {diagonal.Real - offDiagonal.Real, diagonal.Imaginary - offDiagonal.Imaginary};
+}
+WaveField EvaluateWaveComplexQuadratic(const WaveComplexSymmetric& value, float64 x, float64 y) noexcept
+{
+    return {value.XX.Real * x * x + 2 * value.XY.Real * x * y + value.YY.Real * y * y,
+            value.XX.Imaginary * x * x + 2 * value.XY.Imaginary * x * y + value.YY.Imaginary * y * y};
+}
+namespace
+{
+/// The astigmatic mode at a screen, in lattice coordinates: sqrt(det Sigma0 / det Q) exp(-x^T Q^-1 x / 2) with
+/// Q = Sigma0 + i (D - W) / k = (W0 + i Delta) / k, W0 = k Sigma0 = D(L) and Delta = D(s) - W.
+struct AstigmaticGaussian final
+{
+    /// (W0 + i Delta)^-1, scaled by the wavenumber.
+    WaveComplexSymmetric Inverse{};
+    /// sqrt(det W0 / det(W0 + i Delta)).
+    WaveField Normalization{};
+};
+AstigmaticGaussian MakeAstigmaticGaussian(const WaveTransverseSymmetric& waistWorld,
+                                          const WaveTransverseSymmetric& depthWorld,
+                                          float64 wavenumber) noexcept
+{
+    const WaveComplexSymmetric beam
+    {
+        .XX = {waistWorld.XX, depthWorld.XX},
+        .XY = {waistWorld.XY, depthWorld.XY},
+        .YY = {waistWorld.YY, depthWorld.YY},
+    };
+    const WaveComplexSymmetric inverse = InvertWaveComplexSymmetric(beam);
+    const float64 waistDeterminant = waistWorld.XX * waistWorld.YY - waistWorld.XY * waistWorld.XY;
+    return
+    {
+        .Inverse =
+        {
+            .XX = {inverse.XX.Real * wavenumber, inverse.XX.Imaginary * wavenumber},
+            .XY = {inverse.XY.Real * wavenumber, inverse.XY.Imaginary * wavenumber},
+            .YY = {inverse.YY.Real * wavenumber, inverse.YY.Imaginary * wavenumber},
+        },
+        .Normalization =
+            ComputeWaveFieldSquareRoot(DivideWaveFields({waistDeterminant, 0}, ComputeWaveComplexDeterminant(beam))),
+    };
+}
+WaveField EvaluateAstigmaticGaussian(const AstigmaticGaussian& gaussian, float64 x, float64 y) noexcept
+{
+    const WaveField exponent = EvaluateWaveComplexQuadratic(gaussian.Inverse, x, y);
+    const float64 magnitude = math::Exp(-exponent.Real * 0.5);
+    return MultiplyField(
+        gaussian.Normalization,
+        {magnitude * math::Cos(-exponent.Imaginary * 0.5), magnitude * math::Sin(-exponent.Imaginary * 0.5)});
 }
 } // namespace
 bool IsProjectedPointBlocked(const ReferenceSceneData& scene,
@@ -199,6 +290,8 @@ rhi::RasterStatus TraceWaveBallistic(const ReferenceSceneData& scene,
 {
     rayCone.RadiusWorld = 0;
     rayCone.Slope = 0;
+    // A ray has no cross-section: an astigmatic envelope's ellipse would only condition the bounds test worse.
+    rayCone.MinorToMajor = 1;
     StaticArray<uint32, LUDUS_REFERENCE_STACK_SIZE> stack;
     usize stackCount = scene.Nodes.IsEmpty() == true ? 0 : 1;
     stack[0] = 0;
@@ -364,6 +457,295 @@ math::EllipticalCone MakeWaveLegEnvelopeCone(const WaveEnvelope& envelope,
     cone.RadiusWorld = ComputeWaveEnvelopeRadius(envelope, legStartReducedWorld);
     cone.Slope = envelope.Slope / leg.RefractiveIndex;
     cone.MinorToMajor = 1;
+    return cone;
+}
+
+// Astigmatic relays. The paraxial matrix (ABCD) optics of a planar interface between indices n1 and n2 magnifies a
+// beam's transverse coordinates in the plane of incidence by m = cos(theta_t) / cos(theta_i) and its reduced angles
+// by 1 / m, and leaves the perpendicular plane unchanged; this is the anamorphic magnification of a tilted plate and
+// its classical tangential/sagittal astigmatism. Thanks to Herwig Kogelnik and Tingye Li, "Laser Beams and
+// Resonators", Applied Optics 5(10), 1550-1567 (1966), https://doi.org/10.1364/AO.5.001550 , Section IV, for the
+// propagation of Gaussian beams through such systems by their complex beam parameter, and to Jacques A. Arnaud and
+// Herwig Kogelnik, "Gaussian Light Beams with General Astigmatism", Applied Optics 8(8), 1687-1693 (1969),
+// https://doi.org/10.1364/AO.8.001687 , for its generalization to a symmetric complex 2x2 beam matrix Q, which a
+// system of transverse matrices A, B, C, D maps to (A Q + B)(C Q + D)^-1 and which may shear and rotate as successive
+// planes of incidence turn. The reduction used here is original: with flat interfaces (B = 0, C = 0 at every event),
+// the chain from the first leg's coordinates to a leg's is [[M, M D], [0, M^-T]], so in the first leg's coordinates
+// the mode is free propagation over the matrix reduced distance D(s), Q(s) = Sigma0 + i (D(s) - W) / k, and each leg
+// sees M Q M^T. Sigma0 = D(L) / k generalizes the matched waist Sigma^2 = L / k of the stigmatic mode.
+namespace
+{
+WaveTransverseMap MultiplyWaveMaps(const WaveTransverseMap& first, const WaveTransverseMap& second) noexcept
+{
+    return
+    {
+        .XX = first.XX * second.XX + first.XY * second.YX,
+        .XY = first.XX * second.XY + first.XY * second.YY,
+        .YX = first.YX * second.XX + first.YY * second.YX,
+        .YY = first.YX * second.XY + first.YY * second.YY,
+    };
+}
+/// M^-1 M^-T of an invertible map.
+WaveTransverseSymmetric ComputeWaveInverseGram(const WaveTransverseMap& map) noexcept
+{
+    const float64 determinant = map.XX * map.YY - map.XY * map.YX;
+    const float64 scale = 1 / (determinant * determinant);
+    return
+    {
+        .XX = (map.YY * map.YY + map.XY * map.XY) * scale,
+        .XY = -(map.YY * map.YX + map.XY * map.XX) * scale,
+        .YY = (map.YX * map.YX + map.XX * map.XX) * scale,
+    };
+}
+WaveTransverseSymmetric AddWaveSymmetric(const WaveTransverseSymmetric& first,
+                                         const WaveTransverseSymmetric& second) noexcept
+{
+    return { .XX = first.XX + second.XX, .XY = first.XY + second.XY, .YY = first.YY + second.YY };
+}
+WaveTransverseSymmetric ScaleWaveSymmetric(const WaveTransverseSymmetric& value, float64 scale) noexcept
+{
+    return { .XX = value.XX * scale, .XY = value.XY * scale, .YY = value.YY * scale };
+}
+/// value + shift I.
+WaveTransverseSymmetric ShiftWaveSymmetric(const WaveTransverseSymmetric& value, float64 shift) noexcept
+{
+    return { .XX = value.XX + shift, .XY = value.XY, .YY = value.YY + shift };
+}
+float64 ComputeWaveDeterminant(const WaveTransverseSymmetric& value) noexcept
+{
+    return value.XX * value.YY - value.XY * value.XY;
+}
+WaveTransverseSymmetric InvertWaveSymmetric(const WaveTransverseSymmetric& value) noexcept
+{
+    const float64 scale = 1 / ComputeWaveDeterminant(value);
+    return { .XX = value.YY * scale, .XY = -value.XY * scale, .YY = value.XX * scale };
+}
+/// The anamorphic map of the interface event between two legs, in the incident leg's carried coordinates (axis
+/// axisXWorld, handedness): I + (m - 1) t t^T, with t the plane of incidence's transverse direction. Returns false,
+/// for the identity, at a reflection, between equal indices and at normal incidence.
+bool TryMakeWaveInterfaceMap(const WaveConnectionLeg& incident,
+                             const WaveConnectionLeg& outgoing,
+                             math::Vector3d axisXWorld,
+                             float64 handedness,
+                             WaveTransverseMap& outMap) noexcept
+{
+    if (outgoing.IsReflectedEntry == true || incident.RefractiveIndex == outgoing.RefractiveIndex)
+    {
+        return false;
+    }
+    const math::Vector3d rotationWorld = math::Cross(incident.DirectionWorld, outgoing.DirectionWorld);
+    if (math::Dot(rotationWorld, rotationWorld) <= 0)
+    {
+        return false;
+    }
+    // Snell's law in vector form: n1 d1 - n2 d2 lies along the interface normal.
+    const math::Vector3d normalWorld =
+        incident.DirectionWorld * incident.RefractiveIndex - outgoing.DirectionWorld * outgoing.RefractiveIndex;
+    const float64 normalLength = math::Sqrt(math::Dot(normalWorld, normalWorld));
+    if (normalLength <= 0 || math::IsFinite(normalLength) == false)
+    {
+        return false;
+    }
+    const math::Vector3d unitNormalWorld = normalWorld * (1 / normalLength);
+    const float64 incidentCosine = math::Abs(math::Dot(incident.DirectionWorld, unitNormalWorld));
+    const float64 outgoingCosine = math::Abs(math::Dot(outgoing.DirectionWorld, unitNormalWorld));
+    const math::Vector3d tangentialWorld =
+        unitNormalWorld - incident.DirectionWorld * math::Dot(unitNormalWorld, incident.DirectionWorld);
+    const float64 tangentialLength = math::Sqrt(math::Dot(tangentialWorld, tangentialWorld));
+    if (incidentCosine <= 0 || tangentialLength <= 0 || math::IsFinite(tangentialLength) == false)
+    {
+        return false;
+    }
+    const float64 magnification = outgoingCosine / incidentCosine;
+    const math::Vector3d axisYWorld = math::Cross(incident.DirectionWorld, axisXWorld);
+    const float64 tangentX = math::Dot(tangentialWorld, axisXWorld) / tangentialLength;
+    const float64 tangentY = handedness * math::Dot(tangentialWorld, axisYWorld) / tangentialLength;
+    const float64 stretch = magnification - 1;
+    outMap =
+    {
+        .XX = 1 + stretch * tangentX * tangentX,
+        .XY = stretch * tangentX * tangentY,
+        .YX = stretch * tangentX * tangentY,
+        .YY = 1 + stretch * tangentY * tangentY,
+    };
+    return true;
+}
+/// The cross-basis form (Y = Cross(DirectionWorld, AxisXWorld)) of a carried-coordinate matrix.
+WaveTransverseSymmetric MakeWaveCrossBasis(const WaveTransverseSymmetric& value, float64 handedness) noexcept
+{
+    return { .XX = value.XX, .XY = value.XY * handedness, .YY = value.YY };
+}
+} // namespace
+WaveTransverseSymmetric TransformWaveSymmetric(const WaveTransverseMap& map,
+                                               const WaveTransverseSymmetric& value) noexcept
+{
+    const float64 firstX = map.XX * value.XX + map.XY * value.XY;
+    const float64 firstY = map.XX * value.XY + map.XY * value.YY;
+    const float64 secondX = map.YX * value.XX + map.YY * value.XY;
+    const float64 secondY = map.YX * value.XY + map.YY * value.YY;
+    return
+    {
+        .XX = firstX * map.XX + firstY * map.XY,
+        .XY = firstX * map.YX + firstY * map.YY,
+        .YY = secondX * map.YX + secondY * map.YY,
+    };
+}
+WaveSymmetricAxes DecomposeWaveSymmetric(const WaveTransverseSymmetric& value) noexcept
+{
+    const float64 mean = (value.XX + value.YY) * 0.5;
+    const float64 half = (value.XX - value.YY) * 0.5;
+    const float64 radius = math::Sqrt(half * half + value.XY * value.XY);
+    const float64 angle = math::Atan2(value.XY, half) * 0.5;
+    return { .Larger = mean + radius, .Smaller = mean - radius, .Cosine = math::Cos(angle), .Sine = math::Sin(angle) };
+}
+void EnterWaveAstigmaticLeg(const WaveConnectionChain& chain,
+                            const WaveConnectionFrames& frames,
+                            uint32 leg,
+                            WaveAstigmatism& inoutAstigmatism) noexcept
+{
+    WaveTransverseMap map;
+    if (TryMakeWaveInterfaceMap(chain.Legs[leg - 1],
+                                chain.Legs[leg],
+                                frames.AxisXWorld[leg - 1],
+                                frames.Handedness[leg - 1],
+                                map) == false)
+    {
+        return;
+    }
+    inoutAstigmatism.SourceToLeg = MultiplyWaveMaps(map, inoutAstigmatism.SourceToLeg);
+    inoutAstigmatism.IsAstigmatic = true;
+}
+void AdvanceWaveAstigmatism(float64 reducedLengthWorld, WaveAstigmatism& inoutAstigmatism) noexcept
+{
+    if (inoutAstigmatism.IsAstigmatic == false)
+    {
+        inoutAstigmatism.DistanceWorld.XX += reducedLengthWorld;
+        inoutAstigmatism.DistanceWorld.YY += reducedLengthWorld;
+        return;
+    }
+    inoutAstigmatism.DistanceWorld =
+        AddWaveSymmetric(inoutAstigmatism.DistanceWorld,
+                         ScaleWaveSymmetric(ComputeWaveInverseGram(inoutAstigmatism.SourceToLeg), reducedLengthWorld));
+}
+WaveTransverseSymmetric ComputeWaveAstigmaticDistance(const WaveAstigmatism& legStart,
+                                                      float64 legStartReducedWorld,
+                                                      float64 reducedDepthWorld) noexcept
+{
+    return AddWaveSymmetric(
+        legStart.DistanceWorld,
+        ScaleWaveSymmetric(ComputeWaveInverseGram(legStart.SourceToLeg), reducedDepthWorld - legStartReducedWorld));
+}
+WaveAstigmatism MeasureWaveAstigmatism(const WaveConnectionChain& chain, const WaveConnectionFrames& frames) noexcept
+{
+    WaveAstigmatism astigmatism;
+    for (uint32 leg = 0; leg < chain.LegCount; ++leg)
+    {
+        if (leg > 0)
+        {
+            EnterWaveAstigmaticLeg(chain, frames, leg, astigmatism);
+        }
+        AdvanceWaveAstigmatism(chain.Legs[leg].LengthWorld / chain.Legs[leg].RefractiveIndex, astigmatism);
+    }
+    return astigmatism;
+}
+WaveLegAstigmatism MakeWaveLegAstigmatism(const WaveAstigmatism& legStart,
+                                          const WaveAstigmatism& total,
+                                          const WaveConnectionLeg& leg,
+                                          float64 handedness,
+                                          const WaveLegDepths& depths) noexcept
+{
+    if (total.IsAstigmatic == false)
+    {
+        return {};
+    }
+    // In the leg's carried coordinates the source's apparent-depth matrix is M D(s) M^T, which grows by the identity
+    // per reduced metre, and the receiver's is M (D(L) - D(s)) M^T. Virtual depths are n times reduced ones.
+    const WaveTransverseSymmetric sourceDepth =
+        MakeWaveCrossBasis(TransformWaveSymmetric(legStart.SourceToLeg, legStart.DistanceWorld), handedness);
+    const WaveTransverseSymmetric totalDepth =
+        MakeWaveCrossBasis(TransformWaveSymmetric(legStart.SourceToLeg, total.DistanceWorld), handedness);
+    const WaveTransverseSymmetric source =
+        ScaleWaveSymmetric(ShiftWaveSymmetric(sourceDepth, -depths.StartReducedWorld), leg.RefractiveIndex);
+    const WaveTransverseSymmetric receiver = AddWaveSymmetric(
+        ScaleWaveSymmetric(ShiftWaveSymmetric(totalDepth, -depths.DistanceReducedWorld), leg.RefractiveIndex),
+        ScaleWaveSymmetric(source, -1));
+    return { .SourceWorld = source, .ReceiverWorld = receiver, .IsAstigmatic = true };
+}
+namespace
+{
+/// An ellipse x^T E^-1 x <= 1 enclosing the Minkowski sum of the ellipses of `first` and `second`: with c the ratio of
+/// their root-mean-square radii, (1 + c) first + (1 + 1 / c) second, by the Cauchy-Schwarz inequality
+/// (h1 + h2)^2 <= (1 + c) h1^2 + (1 + 1 / c) h2^2 on their support functions. Exact when both are circles.
+WaveTransverseSymmetric EncloseWaveEllipseSum(const WaveTransverseSymmetric& first,
+                                              const WaveTransverseSymmetric& second) noexcept
+{
+    const float64 firstTrace = first.XX + first.YY;
+    const float64 secondTrace = second.XX + second.YY;
+    if (secondTrace <= 0)
+    {
+        return first;
+    }
+    const float64 ratio = math::Sqrt(secondTrace / firstTrace);
+    return AddWaveSymmetric(ScaleWaveSymmetric(first, 1 + ratio), ScaleWaveSymmetric(second, 1 + 1 / ratio));
+}
+} // namespace
+math::EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(const WaveConnectionLeg& leg,
+                                                       math::Vector3d axisXWorld,
+                                                       const WaveLegAstigmatism& astigmatism,
+                                                       const WaveLegDepths& depths,
+                                                       float64 wavenumberWorld,
+                                                       bool isDistantSource) noexcept
+{
+    // Virtual (apparent) depths in the leg's medium: n times reduced ones, at wavenumber n k. The mode's waist matrix
+    // is Sigma = W / (n k), with W the waist's virtual-depth matrix V I + Source + Receiver (D(L) in the leg's frame).
+    const float64 refractiveIndex = leg.RefractiveIndex;
+    const float64 virtualDistanceWorld = refractiveIndex * depths.DistanceReducedWorld;
+    const float64 virtualWavenumber = refractiveIndex * wavenumberWorld;
+    const WaveTransverseSymmetric waist =
+        ShiftWaveSymmetric(AddWaveSymmetric(astigmatism.SourceWorld, astigmatism.ReceiverWorld), virtualDistanceWorld);
+    constexpr float64 DEVIATIONS_SQUARED =
+        static_cast<float64>(LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS * LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS);
+    const WaveTransverseSymmetric footprint = ScaleWaveSymmetric(waist, DEVIATIONS_SQUARED / virtualWavenumber);
+    const float64 startWorld = refractiveIndex * depths.StartReducedWorld;
+    const float64 endWorld = startWorld + leg.LengthWorld;
+    // The envelope at virtual depth z: D (sqrt(v^T Sigma v) + |Sigma^-1/2 B(z) v| / (n k)) on each direction v, with
+    // B(z) = z I + Source the source's apparent-depth matrix, as MakeWaveEnvelope's 3 w0 (1 + z / L). A distant
+    // source's waist lies at the receiver, where its mode is narrowest; the mode is everywhere inside sqrt(2) times its
+    // waist ellipse, so the envelope is that cylinder, MakeWaveEnvelope's 3 sqrt(2) w0.
+    const auto bound = [&](float64 depthWorld) noexcept {
+        if (isDistantSource == true)
+        {
+            return ScaleWaveSymmetric(footprint, 2);
+        }
+        const WaveTransverseSymmetric spread = ShiftWaveSymmetric(astigmatism.SourceWorld, depthWorld);
+        const WaveTransverseMap spreadMap{ .XX = spread.XX, .XY = spread.XY, .YX = spread.XY, .YY = spread.YY };
+        const WaveTransverseSymmetric growth =
+            ScaleWaveSymmetric(TransformWaveSymmetric(spreadMap, InvertWaveSymmetric(waist)),
+                               DEVIATIONS_SQUARED / virtualWavenumber);
+        return EncloseWaveEllipseSum(footprint, growth);
+    };
+    // The bound's support grows convexly with depth (the norm of an affine function), so a cone of fixed shape that
+    // encloses both ends of the leg encloses the leg. Its shape is the far end's ellipse, scaled to hold the near end.
+    const WaveTransverseSymmetric farEllipse = bound(endWorld);
+    const WaveTransverseSymmetric nearEllipse = bound(startWorld);
+    const float64 farDeterminant = ComputeWaveDeterminant(farEllipse);
+    const float64 mixed =
+        farEllipse.XX * nearEllipse.YY + farEllipse.YY * nearEllipse.XX - 2 * farEllipse.XY * nearEllipse.XY;
+    const float64 discriminant =
+        math::Max(0.0, mixed * mixed - 4 * farDeterminant * ComputeWaveDeterminant(nearEllipse));
+    const float64 nearScale = math::Sqrt((mixed + math::Sqrt(discriminant)) / (2 * farDeterminant));
+    const WaveSymmetricAxes axes = DecomposeWaveSymmetric(farEllipse);
+    const float64 majorWorld = math::Sqrt(axes.Larger);
+    const math::Vector3d axisYWorld = math::Cross(leg.DirectionWorld, axisXWorld);
+    math::EllipticalCone cone;
+    cone.OriginWorld = leg.BeginWorld;
+    cone.DirectionWorld = leg.DirectionWorld;
+    cone.AxisXWorld = axisXWorld * axes.Cosine + axisYWorld * axes.Sine;
+    cone.RadiusWorld = majorWorld * nearScale;
+    cone.Slope = nearScale < 1 ? majorWorld * (1 - nearScale) / leg.LengthWorld : 0.0;
+    cone.MinorToMajor = math::Min(
+        1.0,
+        math::Max(LUDUS_WAVE_CONNECTION_MIN_MINOR_TO_MAJOR, math::Sqrt(math::Max(0.0, axes.Smaller / axes.Larger))));
     return cone;
 }
 bool TryAppendWaveConnectionLeg(WaveConnectionChain& inoutChain,
@@ -660,8 +1042,8 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
         return rhi::RasterStatus::InvalidDescription;
     }
     // Paraxially, a leg of geometric length l in a medium of index n propagates as l / n in vacuum at the vacuum
-    // wavelength: the reduced distance. Transverse coordinates are unchanged at the interfaces (Section 5.2's rule
-    // that an interaction keeps the beam's solid angle and eccentricity), so one Gaussian mode spans the chain.
+    // wavelength: the reduced distance. Reflections and normal incidence keep transverse coordinates, so one Gaussian
+    // mode spans the chain; oblique refraction makes that mode astigmatic (WaveAstigmatism).
     float64 distanceWorld = 0;
     float64 geometricLengthWorld = 0;
     float64 coordinateMagnitudeWorld = 0;
@@ -716,6 +1098,24 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
     {
         return rhi::RasterStatus::InvalidDescription;
     }
+    // An astigmatic chain's lattice keeps the first leg's coordinates, with a half width per axis that holds three
+    // amplitude radii of the mode where it is widest: the bounding box of sqrt(2) times its waist ellipse, Sigma0 =
+    // D(L) / k (the beam stays inside it, Re(Q^-1)^-1 <= 2 Sigma0 at every depth). A stigmatic chain keeps the square
+    // lattice of the scalar mode, which this box reduces to.
+    const WaveAstigmatism total = MeasureWaveAstigmatism(chain, frames);
+    const bool isAstigmatic = total.IsAstigmatic;
+    const WaveTransverseSymmetric& waistLatticeWorld = total.DistanceWorld;
+    float64 halfWidthYWorld = halfWidthWorld;
+    float64 halfWidthXWorld = halfWidthWorld;
+    if (isAstigmatic == true)
+    {
+        halfWidthXWorld =
+            LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS * math::Sqrt(2.0) * math::Sqrt(waistLatticeWorld.XX / wavenumber);
+        halfWidthYWorld =
+            LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS * math::Sqrt(2.0) * math::Sqrt(waistLatticeWorld.YY / wavenumber);
+    }
+    WaveAstigmatism walker;
+    WaveTransverseSymmetric fieldDistanceLatticeWorld{};
     WaveGrid grid;
     bool hasField = false;
     float64 fieldDistanceWorld = 0;
@@ -728,14 +1128,28 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
         const float64 handedness = frames.Handedness[index];
         const float64 legStartReducedWorld = legStartWorld;
         legStartWorld += leg.LengthWorld / leg.RefractiveIndex;
+        if (index > 0)
+        {
+            EnterWaveAstigmaticLeg(chain, frames, index, walker);
+        }
+        const WaveAstigmatism legStart = walker;
+        AdvanceWaveAstigmatism(leg.LengthWorld / leg.RefractiveIndex, walker);
         if (2 * endpointEscapeWorld >= leg.LengthWorld)
         {
             // Inside both endpoint escapes: no interaction region is resolvable on this leg.
             continue;
         }
         // The envelope cone encloses the propagated Gaussian along this leg (MakeWaveEnvelope).
+        const WaveLegDepths depths{ .StartReducedWorld = legStartReducedWorld, .DistanceReducedWorld = distanceWorld };
         math::EllipticalCone cone =
-            MakeWaveLegEnvelopeCone(envelope, leg, frames.AxisXWorld[index], legStartReducedWorld);
+            isAstigmatic == true
+                ? MakeWaveAstigmaticLegEnvelopeCone(leg,
+                                                    frames.AxisXWorld[index],
+                                                    MakeWaveLegAstigmatism(legStart, total, leg, handedness, depths),
+                                                    depths,
+                                                    wavenumber,
+                                                    chain.IsDistantSource)
+                : MakeWaveLegEnvelopeCone(envelope, leg, frames.AxisXWorld[index], legStartReducedWorld);
         cone.NearWorld = endpointEscapeWorld;
         cone.FarWorld = leg.LengthWorld - cone.NearWorld;
         WaveOriginEscape escapeResult;
@@ -791,6 +1205,8 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
             {
                 break;
             }
+            // Coverage is projected in the leg's frame; an elliptical cone's major axis need not be its first axis.
+            region.Frustum.AxisXWorld = frames.AxisXWorld[index];
             float64 screenDistanceWorld = region.Frustum.NearWorld * 0.5 + region.Frustum.FarWorld * 0.5;
             if (chain.LegCount > 1)
             {
@@ -798,12 +1214,30 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
                 // straight connection would: twice the envelope radius at the nearest intersection, clipped at the
                 // chain's far end rather than at the end of the leg.
                 const float64 nearReducedWorld = legStartReducedWorld + region.Frustum.NearWorld / leg.RefractiveIndex;
+                const float64 nearRadiusWorld = isAstigmatic == true
+                                                    ? cone.RadiusWorld + cone.Slope * region.Frustum.NearWorld
+                                                    : ComputeWaveEnvelopeRadius(envelope, nearReducedWorld);
                 const float64 farReducedWorld =
                     math::Max(nearReducedWorld,
-                              math::Min(distanceWorld - endpointEscapeWorld,
-                                        nearReducedWorld + 2 * ComputeWaveEnvelopeRadius(envelope, nearReducedWorld)));
+                              math::Min(distanceWorld - endpointEscapeWorld, nearReducedWorld + 2 * nearRadiusWorld));
                 screenDistanceWorld = nearReducedWorld * 0.5 + farReducedWorld * 0.5;
             }
+            // The screen's matrix reduced distance D(s), and the beam there, in lattice coordinates.
+            const WaveTransverseSymmetric screenLatticeWorld =
+                isAstigmatic == true
+                    ? ComputeWaveAstigmaticDistance(legStart, legStartReducedWorld, screenDistanceWorld)
+                    : WaveTransverseSymmetric{};
+            AstigmaticGaussian astigmaticBeam;
+            if (isAstigmatic == true && hasField == false)
+            {
+                const WaveTransverseSymmetric depthWorld =
+                    chain.IsDistantSource == true
+                        ? AddWaveSymmetric(screenLatticeWorld, ScaleWaveSymmetric(waistLatticeWorld, -1))
+                        : screenLatticeWorld;
+                astigmaticBeam = MakeAstigmaticGaussian(waistLatticeWorld, depthWorld, wavenumber);
+            }
+            // The leg's carried coordinates of a lattice point: M g.
+            const WaveTransverseMap& latticeToLeg = legStart.SourceToLeg;
             StaticArray<float64, CELLS> transmission;
             usize blockedCount = 0;
             for (usize y = 0; y < AXIS; ++y)
@@ -811,12 +1245,13 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
                 for (usize x = 0; x < AXIS; ++x)
                 {
                     const float64 positionXWorld =
-                        (2 * static_cast<float64>(x) / static_cast<float64>(AXIS) - 1) * halfWidthWorld;
+                        (2 * static_cast<float64>(x) / static_cast<float64>(AXIS) - 1) * halfWidthXWorld;
                     const float64 positionYWorld =
-                        (2 * static_cast<float64>(y) / static_cast<float64>(AXIS) - 1) * halfWidthWorld;
+                        (2 * static_cast<float64>(y) / static_cast<float64>(AXIS) - 1) * halfWidthYWorld;
                     const usize cell = y * AXIS + x;
                     usize coveredSamples = 0;
-                    const float64 cellWidthWorld = 2 * halfWidthWorld / static_cast<float64>(AXIS);
+                    const float64 cellWidthWorld = 2 * halfWidthXWorld / static_cast<float64>(AXIS);
+                    const float64 cellHeightWorld = 2 * halfWidthYWorld / static_cast<float64>(AXIS);
                     for (uint32 sampleY = 0; sampleY < LUDUS_WAVE_CONNECTION_MASK_AXIS; ++sampleY)
                     {
                         for (uint32 sampleX = 0; sampleX < LUDUS_WAVE_CONNECTION_MASK_AXIS; ++sampleX)
@@ -826,30 +1261,40 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
                                 cellWidthWorld;
                             const float64 offsetYWorld =
                                 ((static_cast<float64>(sampleY) + 0.5) / LUDUS_WAVE_CONNECTION_MASK_AXIS - 0.5) *
-                                cellWidthWorld;
+                                cellHeightWorld;
+                            float64 legXWorld = positionXWorld + offsetXWorld;
+                            float64 legYWorld = positionYWorld + offsetYWorld;
+                            if (isAstigmatic == true)
+                            {
+                                const float64 latticeXWorld = legXWorld;
+                                legXWorld = latticeToLeg.XX * latticeXWorld + latticeToLeg.XY * legYWorld;
+                                legYWorld = latticeToLeg.YX * latticeXWorld + latticeToLeg.YY * legYWorld;
+                            }
                             // The lattice keeps the first leg's transverse coordinates; a mirrored leg's frame has
                             // the opposite handedness, so its second coordinate changes sign.
-                            coveredSamples +=
-                                IsProjectedPointBlocked(scene,
-                                                        region,
-                                                        {
-                                                            .X = positionXWorld + offsetXWorld,
-                                                            .Y = (positionYWorld + offsetYWorld) * handedness,
-                                                        }) == true
-                                    ? 1
-                                    : 0;
+                            coveredSamples += IsProjectedPointBlocked(scene,
+                                                                      region,
+                                                                      {
+                                                                          .X = legXWorld,
+                                                                          .Y = legYWorld * handedness,
+                                                                      }) == true
+                                                  ? 1
+                                                  : 0;
                         }
                     }
                     transmission[cell] = 1 - static_cast<float64>(coveredSamples) / static_cast<float64>(MASK_SAMPLES);
                     blockedCount += coveredSamples;
                     if (hasField == false)
                     {
-                        grid[cell] = EvaluateGaussian(positionXWorld * positionXWorld + positionYWorld * positionYWorld,
-                                                      {
-                                                          .DistanceWorld = screenDistanceWorld - waistDepthWorld,
-                                                          .SigmaWorldSquared = sigmaWorldSquared,
-                                                          .Wavenumber = wavenumber,
-                                                      });
+                        grid[cell] =
+                            isAstigmatic == true
+                                ? EvaluateAstigmaticGaussian(astigmaticBeam, positionXWorld, positionYWorld)
+                                : EvaluateGaussian(positionXWorld * positionXWorld + positionYWorld * positionYWorld,
+                                                   {
+                                                       .DistanceWorld = screenDistanceWorld - waistDepthWorld,
+                                                       .SigmaWorldSquared = sigmaWorldSquared,
+                                                       .Wavenumber = wavenumber,
+                                                   });
                     }
                 }
             }
@@ -862,12 +1307,17 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
             {
                 if (hasField == true)
                 {
-                    PropagateGrid(grid,
-                                  {
-                                      .DistanceWorld = screenDistanceWorld - fieldDistanceWorld,
-                                      .WavelengthWorld = wavelengthWorld,
-                                      .HalfWidthWorld = halfWidthWorld,
-                                  });
+                    PropagateGrid(
+                        grid,
+                        {
+                            .DistanceWorld = screenDistanceWorld - fieldDistanceWorld,
+                            .WavelengthWorld = wavelengthWorld,
+                            .HalfWidthWorld = halfWidthXWorld,
+                            .IsAstigmatic = isAstigmatic,
+                            .DistanceMatrixWorld =
+                                AddWaveSymmetric(screenLatticeWorld, ScaleWaveSymmetric(fieldDistanceLatticeWorld, -1)),
+                            .HalfWidthYWorld = halfWidthYWorld,
+                        });
                 }
                 for (usize cell = 0; cell < CELLS; ++cell)
                 {
@@ -876,6 +1326,7 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
                 }
                 hasField = true;
                 fieldDistanceWorld = screenDistanceWorld;
+                fieldDistanceLatticeWorld = screenLatticeWorld;
             }
             const float64 nextNearWorld = math::NextFloat64Up(region.Frustum.FarWorld);
             if (nextNearWorld > cone.FarWorld)
@@ -930,8 +1381,14 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
                   {
                       .DistanceWorld = distanceWorld - fieldDistanceWorld,
                       .WavelengthWorld = wavelengthWorld,
-                      .HalfWidthWorld = halfWidthWorld,
+                      .HalfWidthWorld = halfWidthXWorld,
+                      .IsAstigmatic = isAstigmatic,
+                      .DistanceMatrixWorld =
+                          AddWaveSymmetric(waistLatticeWorld, ScaleWaveSymmetric(fieldDistanceLatticeWorld, -1)),
+                      .HalfWidthYWorld = halfWidthYWorld,
                   });
+    // The unobstructed astigmatic mode at the receiver equals the stigmatic one there, sqrt(det Sigma0 / det Q(L)):
+    // 1 / (1 + i) for a finite source and 1 for a distant one, because Sigma0 = D(L) / k.
     const WaveField field = grid[(AXIS / 2) * AXIS + AXIS / 2];
     const WaveField normalization = EvaluateGaussian(0,
                                                      {

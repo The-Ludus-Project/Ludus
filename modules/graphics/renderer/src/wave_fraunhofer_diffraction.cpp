@@ -53,6 +53,19 @@ WaveField MakePhase(float64 phase) noexcept
 {
     return {math::Cos(phase), math::Sin(phase)};
 }
+WaveField MultiplyFields(WaveField first, WaveField second) noexcept
+{
+    return {first.Real * second.Real - first.Imaginary * second.Imaginary,
+            first.Real * second.Imaginary + first.Imaginary * second.Real};
+}
+WaveField ScaleField(WaveField field, float64 scale) noexcept
+{
+    return {field.Real * scale, field.Imaginary * scale};
+}
+float64 MeasureFieldMagnitude(WaveField field) noexcept
+{
+    return math::Sqrt(field.Real * field.Real + field.Imaginary * field.Imaginary);
+}
 float64 EvaluateSinc(float64 value) noexcept
 {
     return math::Abs(value) < LUDUS_WAVE_UTD_SINC_LIMIT ? 1 - value * value * SINC_SECOND_TERM
@@ -91,6 +104,39 @@ BeamKernel EvaluateBeamKernel(const FraunhoferBeam& beam, float64 depthWorld) no
         .Curvature = correlationWorldSquared / denominator + beam.Wavenumber / (beam.DistanceWorld - depthWorld),
     };
 }
+/// An astigmatic beam's kernel matrix at one depth (FraunhoferBeam::Astigmatism): the beam
+/// k (W + i (Bs(z) - Wd))^-1 at depth z, then Fresnel propagation -i k Br(z)^-1 to the receiver on the axis. Its
+/// normalized integral sqrt(det beta) / (2 pi) times the integral of exp(-rho^T beta rho / 2) over the plane is one.
+WaveComplexSymmetric EvaluateAstigmaticKernel(const FraunhoferBeam& beam, float64 depthWorld) noexcept
+{
+    const WaveTransverseSymmetric& source = beam.Astigmatism.SourceWorld;
+    const WaveTransverseSymmetric& receiver = beam.Astigmatism.ReceiverWorld;
+    const float64 distanceWorld = beam.DistanceWorld;
+    const WaveTransverseSymmetric waist
+    {
+        .XX = distanceWorld + source.XX + receiver.XX,
+        .XY = source.XY + receiver.XY,
+        .YY = distanceWorld + source.YY + receiver.YY,
+    };
+    const float64 waistScale = beam.IsDistantSource == true ? 1.0 : 0.0;
+    const WaveComplexSymmetric mode
+    {
+        .XX = {waist.XX, depthWorld + source.XX - waistScale * waist.XX},
+        .XY = {waist.XY, source.XY - waistScale * waist.XY},
+        .YY = {waist.YY, depthWorld + source.YY - waistScale * waist.YY},
+    };
+    const WaveComplexSymmetric modeInverse = InvertWaveComplexSymmetric(mode);
+    const float64 receiverXX = distanceWorld - depthWorld + receiver.XX;
+    const float64 receiverYY = distanceWorld - depthWorld + receiver.YY;
+    const float64 receiverScale = 1 / (receiverXX * receiverYY - receiver.XY * receiver.XY);
+    const float64 wavenumber = beam.Wavenumber;
+    return
+    {
+        .XX = {wavenumber * modeInverse.XX.Real, wavenumber * (modeInverse.XX.Imaginary - receiverYY * receiverScale)},
+        .XY = {wavenumber * modeInverse.XY.Real, wavenumber * (modeInverse.XY.Imaginary + receiver.XY * receiverScale)},
+        .YY = {wavenumber * modeInverse.YY.Real, wavenumber * (modeInverse.YY.Imaginary - receiverXX * receiverScale)},
+    };
+}
 /// An edge's projected line in the connection frame.
 struct EdgeLine final
 {
@@ -124,6 +170,15 @@ struct KernelSample final
 };
 KernelSample SampleKernel(const EdgeLine& line, const FraunhoferBeam& beam, float64 alongWorld) noexcept
 {
+    if (beam.Astigmatism.IsAstigmatic == true)
+    {
+        // rho = OffsetWorld nu + along tangent, with nu the left normal (-tangent y, tangent x).
+        const WaveComplexSymmetric kernel = EvaluateAstigmaticKernel(beam, InterpolateDepth(line, alongWorld));
+        const float64 x = -line.TangentFrustum.Y * line.OffsetWorld + line.TangentFrustum.X * alongWorld;
+        const float64 y = line.TangentFrustum.X * line.OffsetWorld + line.TangentFrustum.Y * alongWorld;
+        const WaveField exponent = EvaluateWaveComplexQuadratic(kernel, x, y);
+        return { .Amplitude = math::Exp(-exponent.Real * 0.5), .Phase = -exponent.Imaginary * 0.5 };
+    }
     const BeamKernel kernel = EvaluateBeamKernel(beam, InterpolateDepth(line, alongWorld));
     const float64 radiusSquaredWorld = line.OffsetWorld * line.OffsetWorld + alongWorld * alongWorld;
     return
@@ -168,6 +223,58 @@ WaveField EvaluateSegment(const EdgeLine& line,
     {
         return {};
     }
+    // An astigmatic kernel weighs the subtended angle by sqrt(det beta) rho^2 / (rho^T beta rho), which is one for a
+    // scalar kernel: the boundary flux of the field rho exp(-rho^T beta rho / 2) / (rho^T beta rho), whose divergence
+    // is the kernel. Over the segment its integral is sgn(h) (atan(w(end)) - atan(w(begin))), with
+    // w(u) = (a u + b) / (|h| sqrt(det beta)), a = t^T beta t and b = h t^T beta nu, continued along the segment.
+    WaveField weight{angle / (2 * math::kPi), 0};
+    if (beam.Astigmatism.IsAstigmatic == true)
+    {
+        const WaveComplexSymmetric kernel = EvaluateAstigmaticKernel(beam, InterpolateDepth(line, (begin + end) * 0.5));
+        const float64 tangentX = line.TangentFrustum.X;
+        const float64 tangentY = line.TangentFrustum.Y;
+        const WaveField along = EvaluateWaveComplexQuadratic(kernel, tangentX, tangentY);
+        // t^T beta nu with nu = (-tangent y, tangent x).
+        const WaveField cross{
+            -kernel.XX.Real * tangentX * tangentY + kernel.XY.Real * (tangentX * tangentX - tangentY * tangentY) +
+                kernel.YY.Real * tangentX * tangentY,
+            -kernel.XX.Imaginary * tangentX * tangentY +
+                kernel.XY.Imaginary * (tangentX * tangentX - tangentY * tangentY) +
+                kernel.YY.Imaginary * tangentX * tangentY,
+        };
+        const WaveField scale = DivideWaveFields(
+            {1, 0},
+            ScaleField(ComputeWaveFieldSquareRoot(ComputeWaveComplexDeterminant(kernel)), distanceWorld));
+        const auto evaluateArgument = [&](float64 alongWorld) noexcept {
+            const WaveField numerator{along.Real * alongWorld + cross.Real * line.OffsetWorld,
+                                      along.Imaginary * alongWorld + cross.Imaginary * line.OffsetWorld};
+            return MultiplyFields(numerator, scale);
+        };
+        // 1 +- i w traces a straight segment that avoids zero, so the principal logarithm of the ratio of its ends is
+        // its continuous change while it turns by less than a half turn. Near the axis a segment turns by nearly a
+        // half turn, so it is split where w passes closest to zero, which leaves each part under three quarters.
+        const auto measureArc = [&](float64 fromWorld, float64 toWorld) noexcept {
+            const WaveField first = evaluateArgument(fromWorld);
+            const WaveField last = evaluateArgument(toWorld);
+            const WaveField forward =
+                DivideWaveFields({1 - last.Imaginary, last.Real}, {1 - first.Imaginary, first.Real});
+            const WaveField backward =
+                DivideWaveFields({1 + last.Imaginary, -last.Real}, {1 + first.Imaginary, -first.Real});
+            // (log forward ratio - log backward ratio), whose half divided by i is atan(last) - atan(first).
+            return WaveField{
+                math::Log(MeasureFieldMagnitude(forward)) - math::Log(MeasureFieldMagnitude(backward)),
+                math::Atan2(forward.Imaginary, forward.Real) - math::Atan2(backward.Imaginary, backward.Real),
+            };
+        };
+        const WaveField offsetCross = ScaleField(cross, line.OffsetWorld);
+        const float64 splitWorld = math::Min(end, math::Max(begin, -DivideWaveFields(offsetCross, along).Real));
+        const WaveField nearArc = measureArc(begin, splitWorld);
+        const WaveField farArc = measureArc(splitWorld, end);
+        // sgn(h) (log ratio) / 2i, divided by 2 pi.
+        const float64 scaleWeight = 0.5 * heightSign / (2 * math::kPi);
+        weight.Real = (nearArc.Imaginary + farArc.Imaginary) * scaleWeight;
+        weight.Imaginary = -(nearArc.Real + farArc.Real) * scaleWeight;
+    }
     const KernelSample first = SampleKernel(line, beam, begin);
     const KernelSample last = SampleKernel(line, beam, end);
     const KernelSample middle = SampleKernel(line, beam, (begin + end) * 0.5);
@@ -177,9 +284,13 @@ WaveField EvaluateSegment(const EdgeLine& line,
     // exp(i phase(mid)) (mean sinc(x) - i change (cos(x) - sinc(x)) / 2x), x half the phase change.
     const WaveField wave{mean * EvaluateSinc(halfPhase), -change * EvaluateLinearWeight(halfPhase)};
     const WaveField rotation = MakePhase(middle.Phase);
-    const float64 weight = angle / (2 * math::kPi);
-    return {weight * (wave.Real * rotation.Real - wave.Imaginary * rotation.Imaginary),
-            weight * (wave.Real * rotation.Imaginary + wave.Imaginary * rotation.Real)};
+    const WaveField rotated{wave.Real * rotation.Real - wave.Imaginary * rotation.Imaginary,
+                            wave.Real * rotation.Imaginary + wave.Imaginary * rotation.Real};
+    if (beam.Astigmatism.IsAstigmatic == true)
+    {
+        return MultiplyFields(weight, rotated);
+    }
+    return {weight.Real * rotated.Real, weight.Real * rotated.Imaginary};
 }
 /// Accumulated contribution of one edge and where its stationary point lies.
 struct EdgeAccumulation final
@@ -200,34 +311,96 @@ rhi::RasterStatus AccumulateEdge(const EdgeLine& line,
                                  EdgeAccumulation& outAccumulation) noexcept
 {
     outAccumulation = {};
+    const bool isAstigmatic = beam.Astigmatism.IsAstigmatic;
     // The cone's radius at the deeper end is its largest over the edge, so the clip encloses the envelope at every
     // point of the edge.
-    const float64 envelopeRadiusWorld = ComputeWaveEnvelopeRadius(MakeWaveEnvelope(
+    const float64 deeperWorld = math::Max(line.BeginDepthWorld, line.EndDepthWorld);
+    float64 lowWorld = line.BeginAlongWorld;
+    float64 highWorld = line.EndAlongWorld;
+    if (isAstigmatic == true)
     {
-        .SigmaWorldSquared = beam.SigmaWorldSquared,
-        .DistanceWorld = beam.DistanceWorld,
-        .IsDistantSource = beam.IsDistantSource,
-    }),
-                                                                  math::Max(line.BeginDepthWorld, line.EndDepthWorld));
-    const float64 chordSquaredWorld = envelopeRadiusWorld * envelopeRadiusWorld - line.OffsetWorld * line.OffsetWorld;
-    if (chordSquaredWorld <= 0)
-    {
-        return rhi::RasterStatus::Ready;
+        // The line's points in the envelope ellipse's whitened coordinates, where it is the unit circle.
+        const float64 radiusWorld = beam.EnvelopeRadiusWorld + beam.EnvelopeSlope * deeperWorld;
+        const ProjectedPointFrustum major = beam.EnvelopeAxisFrustum;
+        const ProjectedPointFrustum normal{ .X = -line.TangentFrustum.Y, .Y = line.TangentFrustum.X };
+        const float64 majorScale = 1 / radiusWorld;
+        const float64 minorScale = 1 / (radiusWorld * beam.EnvelopeMinorToMajor);
+        const float64 originX = (normal.X * major.X + normal.Y * major.Y) * line.OffsetWorld * majorScale;
+        const float64 originY = (normal.Y * major.X - normal.X * major.Y) * line.OffsetWorld * minorScale;
+        const float64 changeX = (line.TangentFrustum.X * major.X + line.TangentFrustum.Y * major.Y) * majorScale;
+        const float64 changeY = (line.TangentFrustum.Y * major.X - line.TangentFrustum.X * major.Y) * minorScale;
+        const float64 quadratic = changeX * changeX + changeY * changeY;
+        const float64 linear = originX * changeX + originY * changeY;
+        const float64 discriminant = linear * linear - quadratic * (originX * originX + originY * originY - 1);
+        if (discriminant <= 0 || quadratic <= 0)
+        {
+            return rhi::RasterStatus::Ready;
+        }
+        const float64 root = math::Sqrt(discriminant);
+        lowWorld = math::Max(lowWorld, (-linear - root) / quadratic);
+        highWorld = math::Min(highWorld, (-linear + root) / quadratic);
     }
-    const float64 chordWorld = math::Sqrt(chordSquaredWorld);
-    const float64 lowWorld = math::Max(line.BeginAlongWorld, -chordWorld);
-    const float64 highWorld = math::Min(line.EndAlongWorld, chordWorld);
+    else
+    {
+        const float64 envelopeRadiusWorld = ComputeWaveEnvelopeRadius(MakeWaveEnvelope(
+        {
+            .SigmaWorldSquared = beam.SigmaWorldSquared,
+            .DistanceWorld = beam.DistanceWorld,
+            .IsDistantSource = beam.IsDistantSource,
+        }),
+                                                                      deeperWorld);
+        const float64 chordSquaredWorld =
+            envelopeRadiusWorld * envelopeRadiusWorld - line.OffsetWorld * line.OffsetWorld;
+        if (chordSquaredWorld <= 0)
+        {
+            return rhi::RasterStatus::Ready;
+        }
+        const float64 chordWorld = math::Sqrt(chordSquaredWorld);
+        lowWorld = math::Max(line.BeginAlongWorld, -chordWorld);
+        highWorld = math::Min(line.EndAlongWorld, chordWorld);
+    }
     if (lowWorld >= highWorld)
     {
         return rhi::RasterStatus::Ready;
     }
     // The kernel's shortest length scale over the edge bounds the segment length near the stationary point.
-    const BeamKernel first = EvaluateBeamKernel(beam, line.BeginDepthWorld);
-    const BeamKernel last = EvaluateBeamKernel(beam, line.EndDepthWorld);
-    const float64 magnitude = math::Max(math::Sqrt(first.Damping * first.Damping + first.Curvature * first.Curvature),
-                                        math::Sqrt(last.Damping * last.Damping + last.Curvature * last.Curvature));
+    float64 magnitude = 0;
+    // Segments are shortest at the stationary point of the kernel's phase along the line: the closest point to the
+    // axis for a scalar kernel, shifted along the line by an astigmatic kernel's cross term.
+    float64 stationaryWorld = 0;
+    if (isAstigmatic == true)
+    {
+        const WaveComplexSymmetric first = EvaluateAstigmaticKernel(beam, line.BeginDepthWorld);
+        const WaveComplexSymmetric last = EvaluateAstigmaticKernel(beam, line.EndDepthWorld);
+        // The largest absolute row sum bounds the spectral radius.
+        const auto measureNorm = [](const WaveComplexSymmetric& kernel) noexcept {
+            const float64 crossMagnitude = MeasureFieldMagnitude(kernel.XY);
+            return math::Max(MeasureFieldMagnitude(kernel.XX) + crossMagnitude,
+                             MeasureFieldMagnitude(kernel.YY) + crossMagnitude);
+        };
+        magnitude = math::Max(measureNorm(first), measureNorm(last));
+        const WaveComplexSymmetric middle =
+            EvaluateAstigmaticKernel(beam, (line.BeginDepthWorld + line.EndDepthWorld) * 0.5);
+        const float64 tangentX = line.TangentFrustum.X;
+        const float64 tangentY = line.TangentFrustum.Y;
+        const float64 alongCurvature = EvaluateWaveComplexQuadratic(middle, tangentX, tangentY).Imaginary;
+        const float64 crossCurvature = -middle.XX.Imaginary * tangentX * tangentY +
+                                       middle.XY.Imaginary * (tangentX * tangentX - tangentY * tangentY) +
+                                       middle.YY.Imaginary * tangentX * tangentY;
+        if (alongCurvature != 0)
+        {
+            stationaryWorld = -line.OffsetWorld * crossCurvature / alongCurvature;
+        }
+    }
+    else
+    {
+        const BeamKernel first = EvaluateBeamKernel(beam, line.BeginDepthWorld);
+        const BeamKernel last = EvaluateBeamKernel(beam, line.EndDepthWorld);
+        magnitude = math::Max(math::Sqrt(first.Damping * first.Damping + first.Curvature * first.Curvature),
+                              math::Sqrt(last.Damping * last.Damping + last.Curvature * last.Curvature));
+    }
     const float64 shortestWorld = LUDUS_WAVE_FRAUNHOFER_SEGMENT_SCALE / math::Sqrt(magnitude);
-    const float64 startWorld = math::Min(math::Max(0.0, lowWorld), highWorld);
+    const float64 startWorld = math::Min(math::Max(stationaryWorld, lowWorld), highWorld);
     outAccumulation.StationaryAlongWorld = startWorld;
     for (uint32 direction = 0; direction < WALK_DIRECTIONS; ++direction)
     {
@@ -242,7 +415,8 @@ rhi::RasterStatus AccumulateEdge(const EdgeLine& line,
             }
             ++segment;
             const float64 stepWorld =
-                math::Max(shortestWorld, LUDUS_WAVE_FRAUNHOFER_SEGMENT_GROWTH * math::Abs(alongWorld));
+                math::Max(shortestWorld,
+                          LUDUS_WAVE_FRAUNHOFER_SEGMENT_GROWTH * math::Abs(alongWorld - stationaryWorld));
             const float64 nextWorld = walkSign > 0 ? math::Min(highWorld, alongWorld + stepWorld)
                                                    : math::Max(lowWorld, alongWorld - stepWorld);
             const SegmentSpan span
@@ -325,6 +499,15 @@ rhi::RasterStatus AddFraunhoferRegionFields(const ReferenceSceneData& scene,
         .DistanceWorld = connection.DistanceWorld,
         .WaistDepthWorld = connection.WaistDepthWorld,
         .IsDistantSource = connection.IsDistantSource,
+        .Astigmatism = connection.Astigmatism,
+        .EnvelopeRadiusWorld = connection.EnvelopeRadiusWorld,
+        .EnvelopeSlope = connection.EnvelopeSlope,
+        .EnvelopeMinorToMajor = connection.EnvelopeMinorToMajor,
+        .EnvelopeAxisFrustum =
+        {
+            .X = math::Dot(connection.EnvelopeAxisXWorld, connection.AxisXWorld),
+            .Y = math::Dot(connection.EnvelopeAxisXWorld, axisYWorld),
+        },
     };
     const auto project = [&](math::Vector3 position, float64& outDepthWorld) noexcept {
         const math::Vector3d offsetWorld = math::Vector3d{static_cast<float64>(position.X),

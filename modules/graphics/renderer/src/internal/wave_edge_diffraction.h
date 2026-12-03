@@ -49,7 +49,21 @@ struct WaveEdgeConnection final
     /// across DirectionWorld, incident rays run parallel to DirectionWorld, and the UTD operator diffracts a plane
     /// wave.
     bool IsDistantSource = false;
+    /// The leg's astigmatism in the frame basis (AxisXWorld, Cross(DirectionWorld, AxisXWorld)), in virtual metres
+    /// (WaveLegAstigmatism): the source's apparent-depth matrix at depth z is z I + Source, the receiver's
+    /// (DistanceWorld - z) I + Receiver. Zero for a stigmatic chain, which leaves every operator unchanged.
+    WaveLegAstigmatism Astigmatism{};
+    /// Minor/major radius ratio of the envelope's elliptical cross-section, whose major radius at depth z is
+    /// EnvelopeRadiusWorld + EnvelopeSlope z; one for a circular envelope.
+    float64 EnvelopeMinorToMajor = 1;
+    /// Unit major axis of the envelope's cross-section, transverse to DirectionWorld. Unused for a circular envelope.
+    math::Vector3d EnvelopeAxisXWorld{};
 };
+/// Whether radialWorld, a vector transverse to the connection's axis, lies inside the envelope's cross-section of
+/// major radius radiusWorld (an ellipse of EnvelopeMinorToMajor about EnvelopeAxisXWorld, or a circle).
+[[nodiscard]] bool IsInsideWaveEdgeEnvelope(const WaveEdgeConnection& connection,
+                                            math::Vector3d radialWorld,
+                                            float64 radiusWorld) noexcept;
 /// Start of the incident ray that reaches pointWorld: SourceWorld for a finite source, and the point's foot on the
 /// virtual source plane for a distant one.
 [[nodiscard]] LUDUS_INLINE math::Vector3d GetWaveIncidentOriginWorld(const WaveEdgeConnection& connection,
@@ -83,7 +97,8 @@ using AddWaveEdgeRegionFields = rhi::RasterStatus (*)(const ReferenceSceneData& 
 /// The shared edge-connection driver relayed through a chain of legs. Each leg is evaluated as the virtual straight
 /// connection a paraxial observer in its medium sees: the source and receiver at the refractive index times their
 /// reduced distances (apparent depth) along the leg's axis, at the wavelength in the medium. That connection has the
-/// reduced chain's Gaussian kernel. Only the leg's own interaction regions are visited, and diffracted rays are tested
+/// reduced chain's Gaussian kernel; an astigmatic chain gives it the leg's astigmatism (WaveLegAstigmatism) and
+/// elliptical envelope. Only the leg's own interaction regions are visited, and diffracted rays are tested
 /// for clearance within the leg. The result is single diffraction along the chain: the product of the legs' ballistic
 /// fields plus each leg's diffracted field times the other legs' ballistic fields. A one-leg chain is
 /// EvaluateWaveEdgeConnection. Accepts and rejects what EvaluateWaveChainConnection does; failure preserves outField.
@@ -120,6 +135,19 @@ struct UtdEdge final
     /// One face is a thin half-plane; two faces bound a wedge.
     uint32 FaceCount = 0;
 };
+/// The stigmatic connection whose UTD diffraction by an edge matches, paraxially, the astigmatic leg's
+/// (render-graph-authoring.md, "Astigmatic relays"). For a single edge (isSingleEdge) with transverse direction e,
+/// normal nu and signed offset c from the axis at depth z, the Fresnel-Kirchhoff integral over the edge's half plane
+/// reduces to one dimension across the edge, with the distance parameter nu^T P^-1 nu, P = Bs^-1 + Br^-1 of the
+/// source's and receiver's apparent-depth matrices, and a stationary point shifted by -c (e^T P nu) / (e^T P e) along
+/// the edge. The returned connection keeps the source at nu^T Bs nu before the edge's foot and sets the receiver
+/// distance to give that parameter, both shifted along the edge to put its stationary point there. A distant source
+/// keeps its plane wave, and Bs^-1 is zero. For a chain of edges (isSingleEdge false), the source side is fitted
+/// from firstEdge alone and the receiver side from lastEdge alone. A stigmatic connection is returned unchanged.
+[[nodiscard]] WaveEdgeConnection MakeAstigmaticWaveEdgeConnection(const WaveEdgeConnection& connection,
+                                                                  const UtdEdge& firstEdge,
+                                                                  const UtdEdge& lastEdge,
+                                                                  bool isSingleEdge) noexcept;
 /// One edge's diffracted contribution to a source/receiver connection.
 struct UtdEdgeField final
 {

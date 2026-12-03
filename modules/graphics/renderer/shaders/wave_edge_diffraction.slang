@@ -30,7 +30,148 @@ struct WaveEdgeConnection
     /// A distant source (WaveEdgeConnection::IsDistantSource in wave_edge_diffraction.h): SourceWorld lies on its
     /// virtual source plane, incident rays run parallel to DirectionWorld, and UTD diffracts a plane wave.
     bool IsDistantSource;
+    /// The leg's astigmatism in the frame basis, virtual metres; zero for a stigmatic chain.
+    WaveLegAstigmatism Astigmatism;
+    /// The envelope's cross-section: minor/major ratio (one for a circle) and unit major axis.
+    float EnvelopeMinorToMajor;
+    float3 EnvelopeAxisXWorld;
 };
+/// radialWorld in the envelope's whitened coordinates, where its cross-section is a circle of its major radius.
+float3 WhitenWaveEnvelopeRadial(WaveEdgeConnection connection, float3 radialWorld)
+{
+    if (connection.EnvelopeMinorToMajor == 1)
+        return radialWorld;
+    float3 minorWorld = cross(connection.DirectionWorld, connection.EnvelopeAxisXWorld);
+    return float3(dot(radialWorld, connection.EnvelopeAxisXWorld),
+                  dot(radialWorld, minorWorld) / connection.EnvelopeMinorToMajor,
+                  0);
+}
+/// Whether the transverse radialWorld lies inside the envelope's cross-section of major radius radiusWorld.
+bool IsInsideWaveEdgeEnvelope(WaveEdgeConnection connection, float3 radialWorld, float radiusWorld)
+{
+    float3 whitenedWorld = WhitenWaveEnvelopeRadial(connection, radialWorld);
+    return (dot(whitenedWorld, whitenedWorld) > radiusWorld * radiusWorld) == false;
+}
+/// An edge's paraxial geometry against the connection's axis (AstigmaticEdgeFoot in wave_edge_diffraction.cpp):
+/// (depth, offset) of its closest approach to the axis in projection, its transverse unit direction in the frame basis
+/// and in the world. False for an edge along the axis.
+bool TryMeasureAstigmaticEdgeFoot(WaveEdgeConnection connection,
+                                  float3 beginWorld,
+                                  float3 endWorld,
+                                  out float2 outFoot,
+                                  out float2 outTangent,
+                                  out float3 outTangentWorld)
+{
+    outFoot = float2(0);
+    outTangent = float2(0);
+    outTangentWorld = float3(0);
+    float3 axisYWorld = cross(connection.DirectionWorld, connection.AxisXWorld);
+    float3 edgeWorld = endWorld - beginWorld;
+    float edgeDepthWorld = dot(edgeWorld, connection.DirectionWorld);
+    float3 transverseWorld = edgeWorld - connection.DirectionWorld * edgeDepthWorld;
+    float transverseLength = length(transverseWorld);
+    if (transverseLength <= 0 || IsFiniteBits(transverseLength) == false)
+        return false;
+    outTangent =
+        float2(dot(transverseWorld, connection.AxisXWorld), dot(transverseWorld, axisYWorld)) / transverseLength;
+    float3 offsetWorld = beginWorld - connection.SourceWorld;
+    float2 beginPlaneWorld = float2(dot(offsetWorld, connection.AxisXWorld), dot(offsetWorld, axisYWorld));
+    float alongWorld = -dot(beginPlaneWorld, outTangent);
+    outFoot = float2(dot(offsetWorld, connection.DirectionWorld) + edgeDepthWorld * alongWorld / transverseLength,
+                     beginPlaneWorld.y * outTangent.x - beginPlaneWorld.x * outTangent.y);
+    outTangentWorld = transverseWorld / transverseLength;
+    return true;
+}
+bool IsWaveSymmetricPositive(float3 value)
+{
+    return value.x > 0 && ComputeWaveSymmetricDeterminant(value) > 0;
+}
+/// (distance across the edge, stationary shift along it) for one end's apparent-depth matrix (FitAstigmaticSide).
+float2 FitAstigmaticWaveSide(float3 depth, float2 foot, float2 tangent)
+{
+    float2 normal = float2(-tangent.y, tangent.x);
+    float3 inverse = InvertWaveSymmetric(depth);
+    return float2(EvaluateWaveBilinear(depth, normal, normal),
+                  -foot.y * EvaluateWaveBilinear(inverse, tangent, normal) /
+                      EvaluateWaveBilinear(inverse, tangent, tangent));
+}
+/// The stigmatic connection that diffracts by an edge as an astigmatic leg does paraxially
+/// (MakeAstigmaticWaveEdgeConnection in wave_edge_diffraction.cpp): a single edge (isSingleEdge) fits both ends
+/// together, a chain fits its source side to its first edge and its receiver side to its last. A stigmatic connection
+/// is returned unchanged.
+WaveEdgeConnection MakeAstigmaticWaveEdgeConnection(WaveEdgeConnection connection,
+                                                    float3 firstBeginWorld,
+                                                    float3 firstEndWorld,
+                                                    float3 lastBeginWorld,
+                                                    float3 lastEndWorld,
+                                                    bool isSingleEdge)
+{
+    if (connection.Astigmatism.IsAstigmatic == false)
+        return connection;
+    float2 firstFoot;
+    float2 firstTangent;
+    float3 firstTangentWorld;
+    float2 lastFoot;
+    float2 lastTangent;
+    float3 lastTangentWorld;
+    if (TryMeasureAstigmaticEdgeFoot(connection,
+                                     firstBeginWorld,
+                                     firstEndWorld,
+                                     firstFoot,
+                                     firstTangent,
+                                     firstTangentWorld) == false ||
+        TryMeasureAstigmaticEdgeFoot(connection,
+                                     lastBeginWorld,
+                                     lastEndWorld,
+                                     lastFoot,
+                                     lastTangent,
+                                     lastTangentWorld) == false)
+        return connection;
+    float3 firstSource = connection.Astigmatism.SourceWorld + float3(firstFoot.x, 0, firstFoot.x);
+    float lastRemainingWorld = connection.DistanceWorld - lastFoot.x;
+    float3 lastReceiver = connection.Astigmatism.ReceiverWorld + float3(lastRemainingWorld, 0, lastRemainingWorld);
+    if ((connection.IsDistantSource == false && IsWaveSymmetricPositive(firstSource) == false) ||
+        IsWaveSymmetricPositive(lastReceiver) == false)
+        return connection;
+    float2 sourceSide = FitAstigmaticWaveSide(firstSource, firstFoot, firstTangent);
+    float2 receiverSide = FitAstigmaticWaveSide(lastReceiver, lastFoot, lastTangent);
+    if (isSingleEdge == true)
+    {
+        float3 combined = InvertWaveSymmetric(lastReceiver);
+        if (connection.IsDistantSource == false)
+            combined += InvertWaveSymmetric(firstSource);
+        float2 normal = float2(-firstTangent.y, firstTangent.x);
+        float parameterWorld = EvaluateWaveBilinear(InvertWaveSymmetric(combined), normal, normal);
+        float shiftWorld = -firstFoot.y * EvaluateWaveBilinear(combined, firstTangent, normal) /
+                           EvaluateWaveBilinear(combined, firstTangent, firstTangent);
+        sourceSide.y = shiftWorld;
+        receiverSide.y = shiftWorld;
+        if (connection.IsDistantSource == true)
+            receiverSide.x = parameterWorld;
+        else
+        {
+            float inverseReceiver = 1 / parameterWorld - 1 / sourceSide.x;
+            if (inverseReceiver <= 0 || IsFiniteBits(inverseReceiver) == false)
+                return connection;
+            receiverSide.x = 1 / inverseReceiver;
+        }
+    }
+    if (IsFiniteBits(sourceSide.x) == false || IsFiniteBits(sourceSide.y) == false ||
+        IsFiniteBits(receiverSide.x) == false || IsFiniteBits(receiverSide.y) == false || receiverSide.x <= 0)
+        return connection;
+    WaveEdgeConnection result = connection;
+    float sourceDepthWorld = connection.IsDistantSource == true ? 0 : firstFoot.x - sourceSide.x;
+    if (connection.IsDistantSource == false)
+        result.SourceWorld =
+            connection.SourceWorld + connection.DirectionWorld * sourceDepthWorld + firstTangentWorld * sourceSide.y;
+    float receiverDepthWorld = lastFoot.x + receiverSide.x;
+    result.ReceiverWorld =
+        connection.SourceWorld + connection.DirectionWorld * receiverDepthWorld + lastTangentWorld * receiverSide.y;
+    result.DistanceWorld = receiverDepthWorld - sourceDepthWorld;
+    result.LegBeginWorld = connection.LegBeginWorld - sourceDepthWorld;
+    result.LegEndWorld = connection.LegEndWorld - sourceDepthWorld;
+    return result;
+}
 /// Start of the incident ray that reaches pointWorld: SourceWorld, or the point's foot on a distant source's plane.
 float3 GetWaveIncidentOriginWorld(WaveEdgeConnection connection, float3 pointWorld)
 {
@@ -165,8 +306,12 @@ WaveQuery AddUtdChainCandidate(SceneContext scene,
         if (lowerParameter > upperParameter)
             return WaveQuery::Ready;
     }
-    float3 beginRadialWorld = beginOffsetWorld - connection.DirectionWorld * beginDepthWorld;
-    float3 radialChangeWorld = endOffsetWorld - connection.DirectionWorld * endDepthWorld - beginRadialWorld;
+    // In the envelope's whitened coordinates its cross-section is a circle; the map is linear along the edge.
+    float3 beginRadialWorld =
+        WhitenWaveEnvelopeRadial(connection, beginOffsetWorld - connection.DirectionWorld * beginDepthWorld);
+    float3 radialChangeWorld =
+        WhitenWaveEnvelopeRadial(connection, endOffsetWorld - connection.DirectionWorld * endDepthWorld) -
+        beginRadialWorld;
     float radialChangeSquared = dot(radialChangeWorld, radialChangeWorld);
     float closestParameter =
         radialChangeSquared > 0
@@ -290,12 +435,15 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
                 if (candidateStatus != WaveQuery::Ready)
                     return candidateStatus;
             }
+            // An astigmatic leg diffracts as its paraxially equivalent stigmatic connection for this edge.
+            WaveEdgeConnection rays =
+                MakeAstigmaticWaveEdgeConnection(connection, beginWorld, endWorld, beginWorld, endWorld, true);
             UtdEdgeField diffracted = EvaluateUtdIncidentEdgeField(edge,
-                                                                   connection.SourceWorld,
-                                                                   connection.DirectionWorld,
-                                                                   connection.IsDistantSource,
-                                                                   connection.ReceiverWorld,
-                                                                   connection.WavelengthWorld);
+                                                                   rays.SourceWorld,
+                                                                   rays.DirectionWorld,
+                                                                   rays.IsDistantSource,
+                                                                   rays.ReceiverWorld,
+                                                                   rays.WavelengthWorld);
             if (diffracted.IsDiffracting == false)
                 continue;
             float3 pointOffsetWorld = diffracted.PointWorld - connection.SourceWorld;
@@ -303,7 +451,7 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
             float3 radialWorld = pointOffsetWorld - connection.DirectionWorld * axialWorld;
             float envelopeRadiusWorld = connection.EnvelopeRadiusWorld + connection.EnvelopeSlope * axialWorld;
             if (axialWorld < region.Frustum.NearWorld || axialWorld > region.Frustum.FarWorld ||
-                dot(radialWorld, radialWorld) > envelopeRadiusWorld * envelopeRadiusWorld)
+                IsInsideWaveEdgeEnvelope(connection, radialWorld, envelopeRadiusWorld) == false)
                 continue;
             float edgeCoordinate = dot(diffracted.PointWorld - beginWorld, tangent) / lengthWorld;
             UtdEdge covered = edge;
@@ -324,34 +472,34 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
             if (covered.FaceCount != edge.FaceCount)
             {
                 diffracted = EvaluateUtdIncidentEdgeField(covered,
-                                                          connection.SourceWorld,
-                                                          connection.DirectionWorld,
-                                                          connection.IsDistantSource,
-                                                          connection.ReceiverWorld,
-                                                          connection.WavelengthWorld);
+                                                          rays.SourceWorld,
+                                                          rays.DirectionWorld,
+                                                          rays.IsDistantSource,
+                                                          rays.ReceiverWorld,
+                                                          rays.WavelengthWorld);
                 if (diffracted.IsDiffracting == false)
                     continue;
             }
             uint2 excluded = uint2(faceTriangles[0], faceTriangles[1]);
             // Past an interface event the source is virtual: test the incident and diffracted rays within the leg. A
             // distant source's incident ray runs parallel to the axis from its source plane.
-            float3 incidentOriginWorld = GetWaveIncidentOriginWorld(connection, diffracted.PointWorld);
+            float3 incidentOriginWorld = GetWaveIncidentOriginWorld(rays, diffracted.PointWorld);
             float3 incidentWorld = diffracted.PointWorld - incidentOriginWorld;
-            float3 diffractedWorld = connection.ReceiverWorld - diffracted.PointWorld;
-            float incidentAxialWorld = dot(incidentWorld, connection.DirectionWorld);
-            float diffractedAxialWorld = dot(diffractedWorld, connection.DirectionWorld);
-            float beyondLegWorld = connection.DistanceWorld - connection.LegEndWorld;
-            if ((connection.LegBeginWorld > 0 && incidentAxialWorld <= 0) ||
+            float3 diffractedWorld = rays.ReceiverWorld - diffracted.PointWorld;
+            float incidentAxialWorld = dot(incidentWorld, rays.DirectionWorld);
+            float diffractedAxialWorld = dot(diffractedWorld, rays.DirectionWorld);
+            float beyondLegWorld = rays.DistanceWorld - rays.LegEndWorld;
+            if ((rays.LegBeginWorld > 0 && incidentAxialWorld <= 0) ||
                 (beyondLegWorld > 0 && diffractedAxialWorld <= 0))
                 continue;
-            float incidentNearWorld = connection.LegBeginWorld > 0
-                                          ? connection.EndpointEscapeWorld +
-                                                connection.LegBeginWorld * length(incidentWorld) / incidentAxialWorld
-                                          : connection.EndpointEscapeWorld;
+            float incidentNearWorld =
+                rays.LegBeginWorld > 0
+                    ? rays.EndpointEscapeWorld + rays.LegBeginWorld * length(incidentWorld) / incidentAxialWorld
+                    : rays.EndpointEscapeWorld;
             float diffractedMarginWorld =
                 beyondLegWorld > 0
-                    ? connection.EndpointEscapeWorld + beyondLegWorld * length(diffractedWorld) / diffractedAxialWorld
-                    : connection.EndpointEscapeWorld;
+                    ? rays.EndpointEscapeWorld + beyondLegWorld * length(diffractedWorld) / diffractedAxialWorld
+                    : rays.EndpointEscapeWorld;
             bool isIncidentClear;
             WaveQuery status = IsWaveSegmentClear(scene,
                                                   incidentOriginWorld,
@@ -367,7 +515,7 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
             bool isDiffractedClear;
             status = IsWaveSegmentClear(scene,
                                         diffracted.PointWorld,
-                                        connection.ReceiverWorld,
+                                        rays.ReceiverWorld,
                                         0,
                                         diffractedMarginWorld,
                                         excluded,
@@ -395,14 +543,24 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
     float3 tangents[WAVE_UTD_MAX_CHAIN_EDGES];
     float lengths[WAVE_UTD_MAX_CHAIN_EDGES];
     float along[WAVE_UTD_MAX_CHAIN_EDGES];
-    float3 sourceWorld = connection.SourceWorld;
-    float3 receiverWorld = connection.ReceiverWorld;
-    bool isPlaneWave = connection.IsDistantSource;
-    float3 axisWorld = isPlaneWave == true ? connection.DirectionWorld : normalize(receiverWorld - sourceWorld);
     for (uint index = 0; index < count; ++index)
     {
         if (TryMakeUtdChainEdge(scene, candidates, chosen[index], edges[index]) == false)
             return WaveQuery::Ready;
+    }
+    // An astigmatic leg's chain takes its source side from the first edge and its receiver side from the last.
+    WaveEdgeConnection rays = MakeAstigmaticWaveEdgeConnection(connection,
+                                                               edges[0].BeginWorld,
+                                                               edges[0].EndWorld,
+                                                               edges[count - 1].BeginWorld,
+                                                               edges[count - 1].EndWorld,
+                                                               false);
+    float3 sourceWorld = rays.SourceWorld;
+    float3 receiverWorld = rays.ReceiverWorld;
+    bool isPlaneWave = connection.IsDistantSource;
+    float3 axisWorld = isPlaneWave == true ? connection.DirectionWorld : normalize(receiverWorld - sourceWorld);
+    for (uint index = 0; index < count; ++index)
+    {
         float3 edgeWorld = edges[index].EndWorld - edges[index].BeginWorld;
         lengths[index] = length(edgeWorld);
         tangents[index] = edgeWorld / lengths[index];
@@ -495,12 +653,12 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
         if (along[index] <= 0 || along[index] >= lengths[index] || IsFiniteBits(along[index]) == false)
             return WaveQuery::Ready;
         points[index] = edges[index].BeginWorld + tangents[index] * along[index];
-        float3 pointOffsetWorld = points[index] - sourceWorld;
+        float3 pointOffsetWorld = points[index] - connection.SourceWorld;
         float depthWorld = dot(pointOffsetWorld, connection.DirectionWorld);
         float3 radialWorld = pointOffsetWorld - connection.DirectionWorld * depthWorld;
         float envelopeRadiusWorld = connection.EnvelopeRadiusWorld + connection.EnvelopeSlope * depthWorld;
         if (depthWorld <= previousDepthWorld || depthWorld >= connection.DistanceWorld ||
-            dot(radialWorld, radialWorld) > envelopeRadiusWorld * envelopeRadiusWorld)
+            IsInsideWaveEdgeEnvelope(connection, radialWorld, envelopeRadiusWorld) == false)
             return WaveQuery::Ready;
         previousDepthWorld = depthWorld;
         float edgeCoordinate = along[index] / lengths[index];
@@ -646,22 +804,21 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
     // ignores the faces of the edge it touches, and the last point to the receiver.
     float3 firstWorld = points[0];
     float3 lastWorld = points[count - 1];
-    float3 incidentOriginWorld = GetWaveIncidentOriginWorld(connection, firstWorld);
+    float3 incidentOriginWorld = GetWaveIncidentOriginWorld(rays, firstWorld);
     float3 incidentWorld = firstWorld - incidentOriginWorld;
     float3 diffractedWorld = receiverWorld - lastWorld;
-    float incidentAxialWorld = dot(incidentWorld, connection.DirectionWorld);
-    float diffractedAxialWorld = dot(diffractedWorld, connection.DirectionWorld);
-    float beyondLegWorld = connection.DistanceWorld - connection.LegEndWorld;
-    if ((connection.LegBeginWorld > 0 && incidentAxialWorld <= 0) || (beyondLegWorld > 0 && diffractedAxialWorld <= 0))
+    float incidentAxialWorld = dot(incidentWorld, rays.DirectionWorld);
+    float diffractedAxialWorld = dot(diffractedWorld, rays.DirectionWorld);
+    float beyondLegWorld = rays.DistanceWorld - rays.LegEndWorld;
+    if ((rays.LegBeginWorld > 0 && incidentAxialWorld <= 0) || (beyondLegWorld > 0 && diffractedAxialWorld <= 0))
         return WaveQuery::Ready;
     float incidentNearWorld =
-        connection.LegBeginWorld > 0
-            ? connection.EndpointEscapeWorld + connection.LegBeginWorld * length(incidentWorld) / incidentAxialWorld
-            : connection.EndpointEscapeWorld;
+        rays.LegBeginWorld > 0
+            ? rays.EndpointEscapeWorld + rays.LegBeginWorld * length(incidentWorld) / incidentAxialWorld
+            : rays.EndpointEscapeWorld;
     float diffractedMarginWorld =
-        beyondLegWorld > 0
-            ? connection.EndpointEscapeWorld + beyondLegWorld * length(diffractedWorld) / diffractedAxialWorld
-            : connection.EndpointEscapeWorld;
+        beyondLegWorld > 0 ? rays.EndpointEscapeWorld + beyondLegWorld * length(diffractedWorld) / diffractedAxialWorld
+                           : rays.EndpointEscapeWorld;
     for (uint segment = 0; segment <= 2 * count - 1; ++segment)
     {
         uint pointIndex = segment / 2;

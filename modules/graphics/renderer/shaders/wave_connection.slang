@@ -14,6 +14,12 @@ struct WaveConnectionGrid
 /// Adapter uses the same fixed-mip endpoint coverage as ordinary scene visibility.
 bool IsWaveTriangleCovered(SceneContext scene, uint triangleIndex, float2 barycentric);
 #include "wave_field.slang"
+/// The principal square root, with a nonnegative real part.
+float2 ComputeWaveFieldSquareRoot(float2 value)
+{
+    float angle = atan2(value.y, value.x) * 0.5;
+    return sqrt(length(value)) * float2(cos(angle), sin(angle));
+}
 void TransformWaveLine(inout WaveConnectionGrid inoutGrid, uint offset, uint stride, bool isInverse)
 {
     uint reversed = 0;
@@ -57,8 +63,14 @@ void TransformWaveLine(inout WaveConnectionGrid inoutGrid, uint offset, uint str
             inoutGrid.Values[offset + index * stride] /= float(LUDUS_WAVE_CONNECTION_AXIS);
     }
 }
-[noinline] void
-PropagateWaveGrid(inout WaveConnectionGrid inoutGrid, float distanceWorld, float wavelengthWorld, float halfWidthWorld)
+/// Propagate the lattice over a reduced distance. An astigmatic chain (isAstigmatic) gives the step's reduced-distance
+/// matrix distanceMatrixWorld (xx, xy, yy) in place of distanceWorld, and its lattice a half width per axis.
+[noinline] void PropagateWaveGrid(inout WaveConnectionGrid inoutGrid,
+                                  float distanceWorld,
+                                  float wavelengthWorld,
+                                  float2 halfWidthWorld,
+                                  float3 distanceMatrixWorld,
+                                  bool isAstigmatic)
 {
     for (uint index = 0; index < LUDUS_WAVE_CONNECTION_AXIS; ++index)
         TransformWaveLine(inoutGrid, index * LUDUS_WAVE_CONNECTION_AXIS, 1, false);
@@ -67,13 +79,19 @@ PropagateWaveGrid(inout WaveConnectionGrid inoutGrid, float distanceWorld, float
     for (uint y = 0; y < LUDUS_WAVE_CONNECTION_AXIS; ++y)
     {
         float frequencyY = float(y <= LUDUS_WAVE_CONNECTION_AXIS / 2 ? int(y) : int(y) - LUDUS_WAVE_CONNECTION_AXIS) /
-                           (2 * halfWidthWorld);
+                           (2 * halfWidthWorld.y);
         for (uint x = 0; x < LUDUS_WAVE_CONNECTION_AXIS; ++x)
         {
             float frequencyX =
                 float(x <= LUDUS_WAVE_CONNECTION_AXIS / 2 ? int(x) : int(x) - LUDUS_WAVE_CONNECTION_AXIS) /
-                (2 * halfWidthWorld);
-            float phase = -PI * wavelengthWorld * distanceWorld * (frequencyX * frequencyX + frequencyY * frequencyY);
+                (2 * halfWidthWorld.x);
+            // The paraxial transfer function exp(-i pi lambda f^T D f) of a matrix reduced distance D.
+            float phase = isAstigmatic == true ? -PI * wavelengthWorld *
+                                                     (distanceMatrixWorld.x * frequencyX * frequencyX +
+                                                      2 * distanceMatrixWorld.y * frequencyX * frequencyY +
+                                                      distanceMatrixWorld.z * frequencyY * frequencyY)
+                                               : -PI * wavelengthWorld * distanceWorld *
+                                                     (frequencyX * frequencyX + frequencyY * frequencyY);
             uint cell = y * LUDUS_WAVE_CONNECTION_AXIS + x;
             inoutGrid.Values[cell] = MultiplyWaveField(inoutGrid.Values[cell], MakeWavePhase(phase));
         }
@@ -129,6 +147,8 @@ TraceWaveBallistic(SceneContext scene, EllipticalCone rayCone, uint2 excluded, o
     outIsBlocked = false;
     rayCone.RadiusWorld = 0;
     rayCone.Slope = 0;
+    // A ray has no cross-section: an astigmatic envelope's ellipse would only condition the bounds test worse.
+    rayCone.MinorToMajor = 1;
     uint nodeCount = GetGeometryHierarchyNodeCount(scene);
     uint stack[LUDUS_REFERENCE_STACK_SIZE];
     uint stackCount = nodeCount == 0 ? 0 : 1;
@@ -492,6 +512,226 @@ EllipticalCone MakeWaveLegEnvelopeCone(WaveEnvelope envelope,
     cone.MinorToMajor = 1;
     return cone;
 }
+// Astigmatic relays: see WaveAstigmatism and the functions after MakeWaveLegEnvelopeCone in wave_connection.cpp for the
+// declared mode and its attribution (Kogelnik and Li 1966; Arnaud and Kogelnik 1969). A transverse map is
+// (xx, xy, yx, yy) by rows, and a symmetric matrix (xx, xy, yy).
+float4 MultiplyWaveMaps(float4 first, float4 second)
+{
+    return float4(first.x * second.x + first.y * second.z,
+                  first.x * second.y + first.y * second.w,
+                  first.z * second.x + first.w * second.z,
+                  first.z * second.y + first.w * second.w);
+}
+/// M S M^T.
+float3 TransformWaveSymmetric(float4 map, float3 value)
+{
+    float2 first = float2(map.x * value.x + map.y * value.y, map.x * value.y + map.y * value.z);
+    float2 second = float2(map.z * value.x + map.w * value.y, map.z * value.y + map.w * value.z);
+    return float3(first.x * map.x + first.y * map.y,
+                  first.x * map.z + first.y * map.w,
+                  second.x * map.z + second.y * map.w);
+}
+/// M^-1 M^-T.
+float3 ComputeWaveInverseGram(float4 map)
+{
+    float determinant = map.x * map.w - map.y * map.z;
+    return float3(map.w * map.w + map.y * map.y, -(map.w * map.z + map.y * map.x), map.z * map.z + map.x * map.x) /
+           (determinant * determinant);
+}
+float ComputeWaveSymmetricDeterminant(float3 value)
+{
+    return value.x * value.z - value.y * value.y;
+}
+float3 InvertWaveSymmetric(float3 value)
+{
+    return float3(value.z, -value.y, value.x) / ComputeWaveSymmetricDeterminant(value);
+}
+/// a^T value b.
+float EvaluateWaveBilinear(float3 value, float2 first, float2 second)
+{
+    return first.x * (value.x * second.x + value.y * second.y) + first.y * (value.y * second.x + value.z * second.y);
+}
+/// The paraxial astigmatism carried along a chain (WaveAstigmatism in wave_connection.h).
+struct WaveAstigmatism
+{
+    /// M: the first leg's transverse coordinates to the current leg's carried coordinates.
+    float4 SourceToLeg;
+    /// D at the start of the current leg, in the first leg's coordinates.
+    float3 DistanceWorld;
+    bool IsAstigmatic;
+};
+WaveAstigmatism MakeStigmaticWaveAstigmatism()
+{
+    WaveAstigmatism astigmatism;
+    astigmatism.SourceToLeg = float4(1, 0, 0, 1);
+    astigmatism.DistanceWorld = float3(0);
+    astigmatism.IsAstigmatic = false;
+    return astigmatism;
+}
+/// Apply the interface event that begins leg `leg` (at least 1) in the previous leg's carried frame (its axisXWorld and
+/// handedness), as EnterWaveAstigmaticLeg does: the plane-of-incidence magnification cos(theta_t) / cos(theta_i).
+void EnterWaveAstigmaticLeg(WaveConnectionChain chain,
+                            uint leg,
+                            float3 axisXWorld,
+                            float handedness,
+                            inout WaveAstigmatism inoutAstigmatism)
+{
+    float incidentIndex = chain.RefractiveIndex[leg - 1];
+    float outgoingIndex = chain.RefractiveIndex[leg];
+    if ((chain.ReflectedEntryMask & (1u << leg)) != 0 || incidentIndex == outgoingIndex)
+        return;
+    float3 incidentWorld = chain.DirectionWorld[leg - 1];
+    float3 outgoingWorld = chain.DirectionWorld[leg];
+    float3 rotationWorld = cross(incidentWorld, outgoingWorld);
+    if (dot(rotationWorld, rotationWorld) <= 0)
+        return;
+    // Snell's law in vector form: n1 d1 - n2 d2 lies along the interface normal.
+    float3 normalWorld = incidentWorld * incidentIndex - outgoingWorld * outgoingIndex;
+    float normalLength = length(normalWorld);
+    if (normalLength <= 0 || IsFiniteBits(normalLength) == false)
+        return;
+    float3 unitNormalWorld = normalWorld / normalLength;
+    float incidentCosine = abs(dot(incidentWorld, unitNormalWorld));
+    float outgoingCosine = abs(dot(outgoingWorld, unitNormalWorld));
+    float3 tangentialWorld = unitNormalWorld - incidentWorld * dot(unitNormalWorld, incidentWorld);
+    float tangentialLength = length(tangentialWorld);
+    if (incidentCosine <= 0 || tangentialLength <= 0 || IsFiniteBits(tangentialLength) == false)
+        return;
+    float stretch = outgoingCosine / incidentCosine - 1;
+    float2 tangent =
+        float2(dot(tangentialWorld, axisXWorld), handedness * dot(tangentialWorld, cross(incidentWorld, axisXWorld))) /
+        tangentialLength;
+    float shear = stretch * tangent.x * tangent.y;
+    float4 interfaceMap =
+        float4(1 + stretch * tangent.x * tangent.x, shear, shear, 1 + stretch * tangent.y * tangent.y);
+    inoutAstigmatism.SourceToLeg = MultiplyWaveMaps(interfaceMap, inoutAstigmatism.SourceToLeg);
+    inoutAstigmatism.IsAstigmatic = true;
+}
+/// Advance over a leg of reduced length reducedLengthWorld: D += reducedLengthWorld M^-1 M^-T.
+void AdvanceWaveAstigmatism(float reducedLengthWorld, inout WaveAstigmatism inoutAstigmatism)
+{
+    if (inoutAstigmatism.IsAstigmatic == false)
+    {
+        inoutAstigmatism.DistanceWorld.xz += reducedLengthWorld;
+        return;
+    }
+    inoutAstigmatism.DistanceWorld += ComputeWaveInverseGram(inoutAstigmatism.SourceToLeg) * reducedLengthWorld;
+}
+/// D(s) at reduced depth reducedDepthWorld inside the leg that legStart begins at legStartReducedWorld.
+float3 ComputeWaveAstigmaticDistance(WaveAstigmatism legStart, float legStartReducedWorld, float reducedDepthWorld)
+{
+    return legStart.DistanceWorld +
+           ComputeWaveInverseGram(legStart.SourceToLeg) * (reducedDepthWorld - legStartReducedWorld);
+}
+/// The astigmatism of the whole chain: D at its receiver and whether any interface is anamorphic. A chain whose frame
+/// cannot be carried is left to the operators, which reject it.
+WaveAstigmatism MeasureWaveAstigmatism(WaveConnectionChain chain)
+{
+    WaveAstigmatism astigmatism = MakeStigmaticWaveAstigmatism();
+    float3 axisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
+    float handedness = 1;
+    for (uint leg = 0; leg < chain.LegCount; ++leg)
+    {
+        if (leg > 0)
+        {
+            EnterWaveAstigmaticLeg(chain, leg, axisXWorld, handedness, astigmatism);
+            if (TryCarryWaveConnectionFrame(chain.DirectionWorld[leg - 1],
+                                            chain.DirectionWorld[leg],
+                                            (chain.ReflectedEntryMask & (1u << leg)) != 0,
+                                            axisXWorld,
+                                            handedness) == false)
+                break;
+        }
+        AdvanceWaveAstigmatism(chain.LengthWorld[leg] / chain.RefractiveIndex[leg], astigmatism);
+    }
+    return astigmatism;
+}
+/// One leg's astigmatism in its frame basis, in virtual metres (WaveLegAstigmatism in wave_connection.h).
+struct WaveLegAstigmatism
+{
+    float3 SourceWorld;
+    float3 ReceiverWorld;
+    bool IsAstigmatic;
+};
+WaveLegAstigmatism MakeWaveLegAstigmatism(WaveAstigmatism legStart,
+                                          WaveAstigmatism total,
+                                          float refractiveIndex,
+                                          float handedness,
+                                          float2 depthsReducedWorld)
+{
+    WaveLegAstigmatism astigmatism = (WaveLegAstigmatism)0;
+    if (total.IsAstigmatic == false)
+        return astigmatism;
+    float3 crossBasis = float3(1, handedness, 1);
+    float3 sourceDepth = TransformWaveSymmetric(legStart.SourceToLeg, legStart.DistanceWorld) * crossBasis;
+    float3 totalDepth = TransformWaveSymmetric(legStart.SourceToLeg, total.DistanceWorld) * crossBasis;
+    astigmatism.SourceWorld = (sourceDepth - float3(depthsReducedWorld.x, 0, depthsReducedWorld.x)) * refractiveIndex;
+    astigmatism.ReceiverWorld = (totalDepth - float3(depthsReducedWorld.y, 0, depthsReducedWorld.y)) * refractiveIndex -
+                                astigmatism.SourceWorld;
+    astigmatism.IsAstigmatic = true;
+    return astigmatism;
+}
+/// An ellipse enclosing the Minkowski sum of two ellipses (EncloseWaveEllipseSum in wave_connection.cpp).
+float3 EncloseWaveEllipseSum(float3 first, float3 second)
+{
+    float secondTrace = second.x + second.z;
+    if (secondTrace <= 0)
+        return first;
+    float ratio = sqrt(secondTrace / (first.x + first.z));
+    return first * (1 + ratio) + second * (1 + 1 / ratio);
+}
+/// The envelope cone of an astigmatic leg (MakeWaveAstigmaticLegEnvelopeCone in wave_connection.cpp), with zero clips.
+/// depthsReducedWorld holds the leg's start and the chain's length in reduced metres; wavenumber is the vacuum one.
+EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
+                                                 uint leg,
+                                                 float3 axisXWorld,
+                                                 WaveLegAstigmatism astigmatism,
+                                                 float2 depthsReducedWorld,
+                                                 float wavenumber)
+{
+    float refractiveIndex = chain.RefractiveIndex[leg];
+    float virtualWavenumber = refractiveIndex * wavenumber;
+    float virtualDistanceWorld = refractiveIndex * depthsReducedWorld.y;
+    float3 waist =
+        astigmatism.SourceWorld + astigmatism.ReceiverWorld + float3(virtualDistanceWorld, 0, virtualDistanceWorld);
+    float deviationsSquared = LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS * LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS;
+    float3 footprint = waist * (deviationsSquared / virtualWavenumber);
+    float3 inverseWaist = InvertWaveSymmetric(waist);
+    float startWorld = refractiveIndex * depthsReducedWorld.x;
+    float endWorld = startWorld + chain.LengthWorld[leg];
+    float3 nearEllipse = footprint * 2;
+    float3 farEllipse = nearEllipse;
+    if (chain.IsDistantSource == false)
+    {
+        float3 nearSpread = astigmatism.SourceWorld + float3(startWorld, 0, startWorld);
+        float3 farSpread = astigmatism.SourceWorld + float3(endWorld, 0, endWorld);
+        float growthScale = deviationsSquared / virtualWavenumber;
+        nearEllipse = EncloseWaveEllipseSum(footprint,
+                                            TransformWaveSymmetric(float4(nearSpread.xy, nearSpread.yz), inverseWaist) *
+                                                growthScale);
+        farEllipse = EncloseWaveEllipseSum(footprint,
+                                           TransformWaveSymmetric(float4(farSpread.xy, farSpread.yz), inverseWaist) *
+                                               growthScale);
+    }
+    float farDeterminant = ComputeWaveSymmetricDeterminant(farEllipse);
+    float mixed = farEllipse.x * nearEllipse.z + farEllipse.z * nearEllipse.x - 2 * farEllipse.y * nearEllipse.y;
+    float discriminant = max(0.0, mixed * mixed - 4 * farDeterminant * ComputeWaveSymmetricDeterminant(nearEllipse));
+    float nearScale = sqrt((mixed + sqrt(discriminant)) / (2 * farDeterminant));
+    float mean = (farEllipse.x + farEllipse.z) * 0.5;
+    float halfDifference = (farEllipse.x - farEllipse.z) * 0.5;
+    float radius = sqrt(halfDifference * halfDifference + farEllipse.y * farEllipse.y);
+    float angle = atan2(farEllipse.y, halfDifference) * 0.5;
+    float majorWorld = sqrt(mean + radius);
+    EllipticalCone cone = (EllipticalCone)0;
+    cone.OriginWorld = chain.BeginWorld[leg];
+    cone.DirectionWorld = chain.DirectionWorld[leg];
+    cone.AxisXWorld = axisXWorld * cos(angle) + cross(chain.DirectionWorld[leg], axisXWorld) * sin(angle);
+    cone.RadiusWorld = majorWorld * nearScale;
+    cone.Slope = nearScale < 1 ? majorWorld * (1 - nearScale) / chain.LengthWorld[leg] : 0;
+    cone.MinorToMajor =
+        min(1.0, max(LUDUS_WAVE_CONNECTION_MIN_MINOR_TO_MAJOR, sqrt(max(0.0, (mean - radius) / (mean + radius)))));
+    return cone;
+}
 /// Coherent angular-spectrum connection relayed through the chain's interface events (EvaluateWaveChainConnection in
 /// wave_connection.cpp): field / unoccluded field of the same chain. Failure preserves the output.
 [noinline] WaveQuery EvaluateWaveChainConnection(SceneContext scene,
@@ -515,6 +755,14 @@ EllipticalCone MakeWaveLegEnvelopeCone(WaveEnvelope envelope,
     // The periodic lattice holds the mode where it is widest, at the receiver (a distant source's, on its source
     // plane): sqrt(2) * w0 per amplitude radius.
     float halfWidthWorld = LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS * sqrt(2 * sigmaWorldSquared);
+    // An astigmatic chain's lattice holds the bounding box of sqrt(2) times its waist ellipse D(L) / k per axis.
+    WaveAstigmatism total = MeasureWaveAstigmatism(chain);
+    bool isAstigmatic = total.IsAstigmatic;
+    float2 halfWidthsWorld = float2(halfWidthWorld);
+    if (isAstigmatic == true)
+        halfWidthsWorld = LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS * sqrt(2 * total.DistanceWorld.xz / wavenumber);
+    WaveAstigmatism walker = MakeStigmaticWaveAstigmatism();
+    float3 fieldDistanceMatrixWorld = float3(0);
     float3 axisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
     float handedness = 1;
     WaveConnectionGrid grid;
@@ -524,6 +772,8 @@ EllipticalCone MakeWaveLegEnvelopeCone(WaveEnvelope envelope,
     uint interaction = 0;
     for (uint leg = 0; leg < chain.LegCount; ++leg)
     {
+        if (leg > 0)
+            EnterWaveAstigmaticLeg(chain, leg, axisXWorld, handedness, walker);
         if (leg > 0 && TryCarryWaveConnectionFrame(chain.DirectionWorld[leg - 1],
                                                    chain.DirectionWorld[leg],
                                                    (chain.ReflectedEntryMask & (1u << leg)) != 0,
@@ -534,10 +784,22 @@ EllipticalCone MakeWaveLegEnvelopeCone(WaveEnvelope envelope,
         float legLengthWorld = chain.LengthWorld[leg];
         float legStartReducedWorld = legStartWorld;
         legStartWorld += legLengthWorld / refractiveIndex;
+        WaveAstigmatism legStart = walker;
+        AdvanceWaveAstigmatism(legLengthWorld / refractiveIndex, walker);
         // Inside both endpoint escapes: no interaction region is resolvable on this leg.
         if (2 * endpointEscapeWorld >= legLengthWorld)
             continue;
-        EllipticalCone cone = MakeWaveLegEnvelopeCone(envelope, chain, leg, axisXWorld, legStartReducedWorld);
+        float2 depthsReducedWorld = float2(legStartReducedWorld, distanceWorld);
+        EllipticalCone cone =
+            isAstigmatic == true
+                ? MakeWaveAstigmaticLegEnvelopeCone(
+                      chain,
+                      leg,
+                      axisXWorld,
+                      MakeWaveLegAstigmatism(legStart, total, refractiveIndex, handedness, depthsReducedWorld),
+                      depthsReducedWorld,
+                      wavenumber)
+                : MakeWaveLegEnvelopeCone(envelope, chain, leg, axisXWorld, legStartReducedWorld);
         cone.NearWorld = endpointEscapeWorld;
         cone.FarWorld = legLengthWorld - cone.NearWorld;
         float sourceEscapeWorld;
@@ -588,16 +850,43 @@ EllipticalCone MakeWaveLegEnvelopeCone(WaveEnvelope envelope,
                 return status;
             if (region.TriangleCount == 0)
                 break;
+            // Coverage is projected in the leg's frame; an elliptical cone's major axis need not be its first axis.
+            region.Frustum.AxisXWorld = axisXWorld;
             float screenDistanceWorld = region.Frustum.NearWorld * 0.5 + region.Frustum.FarWorld * 0.5;
             if (chain.LegCount > 1)
             {
                 // Project onto the midpoint of the region's slab in reduced depth, as the unfolded connection would.
                 float nearReducedWorld = legStartReducedWorld + region.Frustum.NearWorld / refractiveIndex;
+                float nearRadiusWorld = isAstigmatic == true ? cone.RadiusWorld + cone.Slope * region.Frustum.NearWorld
+                                                             : ComputeWaveEnvelopeRadius(envelope, nearReducedWorld);
                 float farReducedWorld =
                     max(nearReducedWorld,
-                        min(distanceWorld - endpointEscapeWorld,
-                            nearReducedWorld + 2 * ComputeWaveEnvelopeRadius(envelope, nearReducedWorld)));
+                        min(distanceWorld - endpointEscapeWorld, nearReducedWorld + 2 * nearRadiusWorld));
                 screenDistanceWorld = nearReducedWorld * 0.5 + farReducedWorld * 0.5;
+            }
+            // The screen's matrix reduced distance D(s), and an astigmatic beam there: sqrt(det W0 / det(W0 + i B))
+            // exp(-k x^T (W0 + i B)^-1 x / 2) with W0 = D(L) and B = D(s) - W.
+            float3 screenMatrixWorld = float3(0);
+            float2 beamInverseXX = float2(0);
+            float2 beamInverseXY = float2(0);
+            float2 beamInverseYY = float2(0);
+            float2 beamNormalization = float2(0);
+            if (isAstigmatic == true)
+            {
+                screenMatrixWorld = ComputeWaveAstigmaticDistance(legStart, legStartReducedWorld, screenDistanceWorld);
+                if (hasField == false)
+                {
+                    float3 waist = total.DistanceWorld;
+                    float3 depth = chain.IsDistantSource == true ? screenMatrixWorld - waist : screenMatrixWorld;
+                    float2 determinant = MultiplyWaveField(float2(waist.x, depth.x), float2(waist.z, depth.z)) -
+                                         MultiplyWaveField(float2(waist.y, depth.y), float2(waist.y, depth.y));
+                    float2 scale = DivideWaveField(float2(wavenumber, 0), determinant);
+                    beamInverseXX = MultiplyWaveField(float2(waist.z, depth.z), scale);
+                    beamInverseXY = -MultiplyWaveField(float2(waist.y, depth.y), scale);
+                    beamInverseYY = MultiplyWaveField(float2(waist.x, depth.x), scale);
+                    beamNormalization = ComputeWaveFieldSquareRoot(
+                        DivideWaveField(float2(ComputeWaveSymmetricDeterminant(waist), 0), determinant));
+                }
             }
             float transmission[LUDUS_WAVE_CONNECTION_CELLS];
             uint blockedCount = 0;
@@ -605,11 +894,12 @@ EllipticalCone MakeWaveLegEnvelopeCone(WaveEnvelope envelope,
             {
                 for (uint x = 0; x < LUDUS_WAVE_CONNECTION_AXIS; ++x)
                 {
-                    float positionXWorld = (2 * float(x) / LUDUS_WAVE_CONNECTION_AXIS - 1) * halfWidthWorld;
-                    float positionYWorld = (2 * float(y) / LUDUS_WAVE_CONNECTION_AXIS - 1) * halfWidthWorld;
+                    float positionXWorld = (2 * float(x) / LUDUS_WAVE_CONNECTION_AXIS - 1) * halfWidthsWorld.x;
+                    float positionYWorld = (2 * float(y) / LUDUS_WAVE_CONNECTION_AXIS - 1) * halfWidthsWorld.y;
                     uint cell = y * LUDUS_WAVE_CONNECTION_AXIS + x;
                     uint coveredSamples = 0;
-                    float cellWidthWorld = 2 * halfWidthWorld / LUDUS_WAVE_CONNECTION_AXIS;
+                    float cellWidthWorld = 2 * halfWidthsWorld.x / LUDUS_WAVE_CONNECTION_AXIS;
+                    float cellHeightWorld = 2 * halfWidthsWorld.y / LUDUS_WAVE_CONNECTION_AXIS;
                     for (uint sampleY = 0; sampleY < LUDUS_WAVE_CONNECTION_MASK_AXIS; ++sampleY)
                     {
                         for (uint sampleX = 0; sampleX < LUDUS_WAVE_CONNECTION_MASK_AXIS; ++sampleX)
@@ -617,20 +907,32 @@ EllipticalCone MakeWaveLegEnvelopeCone(WaveEnvelope envelope,
                             float offsetXWorld =
                                 ((float(sampleX) + 0.5) / LUDUS_WAVE_CONNECTION_MASK_AXIS - 0.5) * cellWidthWorld;
                             float offsetYWorld =
-                                ((float(sampleY) + 0.5) / LUDUS_WAVE_CONNECTION_MASK_AXIS - 0.5) * cellWidthWorld;
-                            // A mirrored leg's frame has the opposite handedness: its second coordinate changes sign.
+                                ((float(sampleY) + 0.5) / LUDUS_WAVE_CONNECTION_MASK_AXIS - 0.5) * cellHeightWorld;
+                            // The leg's carried coordinates of a lattice point are M g; a mirrored leg's frame has the
+                            // opposite handedness, so its second coordinate changes sign.
+                            float2 legPlaneWorld = float2(positionXWorld + offsetXWorld, positionYWorld + offsetYWorld);
+                            if (isAstigmatic == true)
+                                legPlaneWorld = float2(dot(legStart.SourceToLeg.xy, legPlaneWorld),
+                                                       dot(legStart.SourceToLeg.zw, legPlaneWorld));
                             coveredSamples +=
                                 IsWavePointBlocked(scene,
                                                    region,
-                                                   float2(positionXWorld + offsetXWorld,
-                                                          (positionYWorld + offsetYWorld) * handedness)) == true
+                                                   float2(legPlaneWorld.x, legPlaneWorld.y * handedness)) == true
                                     ? 1
                                     : 0;
                         }
                     }
                     transmission[cell] = 1 - float(coveredSamples) / LUDUS_WAVE_CONNECTION_MASK_SAMPLES;
                     blockedCount += coveredSamples;
-                    if (hasField == false)
+                    if (hasField == false && isAstigmatic == true)
+                    {
+                        float2 exponent = beamInverseXX * (positionXWorld * positionXWorld) +
+                                          beamInverseXY * (2 * positionXWorld * positionYWorld) +
+                                          beamInverseYY * (positionYWorld * positionYWorld);
+                        grid.Values[cell] = exp(-exponent.x * 0.5) *
+                                            MultiplyWaveField(beamNormalization, MakeWavePhase(-exponent.y * 0.5));
+                    }
+                    else if (hasField == false)
                         grid.Values[cell] =
                             EvaluateWaveGaussian(positionXWorld * positionXWorld + positionYWorld * positionYWorld,
                                                  screenDistanceWorld - waistDepthWorld,
@@ -646,13 +948,19 @@ EllipticalCone MakeWaveLegEnvelopeCone(WaveEnvelope envelope,
             if (blockedCount > 0)
             {
                 if (hasField == true)
-                    PropagateWaveGrid(grid, screenDistanceWorld - fieldDistanceWorld, wavelengthWorld, halfWidthWorld);
+                    PropagateWaveGrid(grid,
+                                      screenDistanceWorld - fieldDistanceWorld,
+                                      wavelengthWorld,
+                                      halfWidthsWorld,
+                                      screenMatrixWorld - fieldDistanceMatrixWorld,
+                                      isAstigmatic);
                 for (uint cell = 0; cell < LUDUS_WAVE_CONNECTION_CELLS; ++cell)
                 {
                     grid.Values[cell] *= transmission[cell];
                 }
                 hasField = true;
                 fieldDistanceWorld = screenDistanceWorld;
+                fieldDistanceMatrixWorld = screenMatrixWorld;
             }
             float nextNearWorld = asfloat(asuint(region.Frustum.FarWorld) + 1);
             cone.NearWorld = min(cone.FarWorld, nextNearWorld);
@@ -692,7 +1000,13 @@ EllipticalCone MakeWaveLegEnvelopeCone(WaveEnvelope envelope,
         inoutField = float2(1, 0);
         return WaveQuery::Ready;
     }
-    PropagateWaveGrid(grid, distanceWorld - fieldDistanceWorld, wavelengthWorld, halfWidthWorld);
+    PropagateWaveGrid(grid,
+                      distanceWorld - fieldDistanceWorld,
+                      wavelengthWorld,
+                      halfWidthsWorld,
+                      total.DistanceWorld - fieldDistanceMatrixWorld,
+                      isAstigmatic);
+    // The unobstructed astigmatic mode at the receiver equals the stigmatic one there, because Sigma0 = D(L) / k.
     float2 field =
         grid.Values[(LUDUS_WAVE_CONNECTION_AXIS / 2) * LUDUS_WAVE_CONNECTION_AXIS + LUDUS_WAVE_CONNECTION_AXIS / 2];
     float2 normalization = EvaluateWaveGaussian(0, distanceWorld - waistDepthWorld, sigmaWorldSquared, wavenumber);
