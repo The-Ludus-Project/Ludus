@@ -1676,6 +1676,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_sources(ludus_editor_tests PRIVATE tests/preview_shader_reload_tests.cpp)
         target_sources(ludus_editor_tests PRIVATE tests/viewport_reference_capture_tests.cpp
             tests/reference_comparison_tests.cpp)
+        if(APPLE)
+            include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/wave_fft/graph.cmake")
+            ludus_compile_wave_fft_capture(ludus_editor_tests)
+            target_sources(ludus_editor_tests PRIVATE tests/wave_fft_capture_tests.cpp)
+        endif()
         get_target_property(editor_reference_cold_timeout Ludus::GraphicsRenderer LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS)
         target_include_directories(ludus_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/tests")
         set_source_files_properties(tests/viewport_reference_capture_tests.cpp tests/render_graph_preview_tests.cpp
@@ -1950,7 +1955,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
                 ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
         endforeach()
     endfunction()
-    set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]~[property-transactions]")
+    set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]~[property-transactions]~[wave-fft-capture]")
     add_test(NAME ludus_editor_world_property_transactions COMMAND ludus_editor_tests "[property-transactions]")
     # The quick PR suite runs these widget fixtures without shared resources.
     set_tests_properties(ludus_editor_world_property_transactions PROPERTIES LABELS "unit;editor"
@@ -1976,6 +1981,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_patch_seam_capture PROPERTIES LABELS "editor;geometry;gpu"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         if(APPLE)
+            add_test(NAME ludus_editor_metal_optical_fft COMMAND ludus_editor_tests "[wave-fft-capture]")
+            set_tests_properties(ludus_editor_metal_optical_fft PROPERTIES LABELS "editor;macos;gpu"
+                ENVIRONMENT "${editor_test_environment}" TIMEOUT 600 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
             # G4: Apple inserts its capture layer only when MTL_CAPTURE_ENABLED is set at launch, and
             # the first trace of a process takes seconds to write.
             add_test(NAME ludus_editor_graphics_capture COMMAND ludus_editor_tests "[.graphics-capture]")
