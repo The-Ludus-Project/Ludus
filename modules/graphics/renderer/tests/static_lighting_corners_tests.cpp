@@ -880,9 +880,13 @@ TEST_CASE("Chart-aware mip trial isolates packed 4x4 tiles but does not improve 
                     const float64 x = std::lerp(width * .5, 1 - width * .5, float64(column) / SAMPLE_INTERVALS);
                     const float64 y = std::lerp(width * .5, 1 - width * .5, fraction);
                     const bool isFirstTriangle = x + y <= 1;
-                    const AtlasPosition uv = isFirstTriangle == true
-                                                 ? GetAtlasUv(layout, FIRST_TRIANGLE, {x, y})
-                                                 : GetAtlasUv(layout, SECOND_TRIANGLE, {x + y - 1, 1 - x});
+                    // Select scalars, then call GetAtlasUv once. MSVC 14.44 /O2 passed a stale
+                    // AtlasPosition to SampleChartLod when uv came from a conditional operator
+                    // whose branches both returned the aggregate.
+                    const uint32 triangle = isFirstTriangle == true ? FIRST_TRIANGLE : SECOND_TRIANGLE;
+                    const float64 u = isFirstTriangle == true ? x : x + y - 1;
+                    const float64 v = isFirstTriangle == true ? y : 1 - x;
+                    const AtlasPosition uv = GetAtlasUv(layout, triangle, {u, v});
                     const float64 reference =
                         hasDiscontinuity == true ? IntegrateStep(x, y, width) : EvaluateRamp(x, y);
                     const float64 baselineError = SampleLevelIrradiance(source, uv) - reference;
