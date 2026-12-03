@@ -1669,7 +1669,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::GraphicsRhi Qt6::Quick)
     endif()
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
-        target_sources(ludus_editor_tests PRIVATE tests/world_lighting_latency_tests.cpp)
+        target_sources(ludus_editor_tests PRIVATE tests/world_lighting_latency_tests.cpp
+            tests/world_depth_separation_tests.cpp)
         # The preview definitions, compiled shaders, render-graph host fixture (whose package
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.
@@ -1965,13 +1966,16 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_measurement_filter
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
-        string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]")
+        string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]")
     endif()
     ludus_add_software_vulkan_thread_stack(ludus_editor_tests)
     ludus_add_editor_test_shards(ludus_editor_tests 4 600 "unit;editor" "${editor_shard_filter}")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         # Give each cold GPU capture its own deadline, independent of the editor shard's other tests.
         get_target_property(editor_reference_case_timeout Ludus::GraphicsRenderer LUDUS_REFERENCE_TEST_CASE_TIMEOUT_SECONDS)
+        add_test(NAME ludus_editor_world_depth_separation COMMAND ludus_editor_tests "[world-depth-separation]")
+        set_tests_properties(ludus_editor_world_depth_separation PROPERTIES LABELS "editor;gpu"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_patch_seam_capture COMMAND ludus_editor_tests "[patch-seam-capture]")
         set_tests_properties(ludus_editor_patch_seam_capture PROPERTIES LABELS "editor;geometry;gpu"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)

@@ -451,7 +451,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set(renderer_test_case_timeout_seconds 600)
     endif()
     set_source_files_properties(tests/render_graph_ray_tests.cpp tests/wave_tracing_parity_tests.cpp
-        tests/large_world_sky_tests.cpp tests/render_graph_default_render_tests.cpp
+        tests/large_world_sky_tests.cpp tests/render_graph_default_render_tests.cpp tests/render_graph_depth_separation_tests.cpp
         tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp
         tests/wave_tracing_graph_tests.cpp PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
@@ -508,6 +508,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     set_source_files_properties(tests/wave_scene_graph_tests.cpp PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_scene_cold_gpu_timeout_seconds}")
     add_executable(ludus_renderer_render_tests tests/render_tests.cpp tests/denoising_tests.cpp tests/gpu_preview_tests.cpp tests/ray_opacity_tests.cpp tests/visibility_tests.cpp tests/reference_compute_tests.cpp tests/reference_light_sampling_benchmark.cpp tests/gpu_random_tests.cpp tests/projected_solid_angle_parity_tests.cpp tests/power_cdf_parity_tests.cpp tests/ris_projected_solid_angle_weight_tests.cpp tests/reference_light_sampling_parity_tests.cpp tests/polygonal_light_sampling_parity_tests.cpp tests/slice_sampling_luminaire_estimator_tests.cpp tests/metropolis_parity_tests.cpp tests/steinberg_physical_optics_parity_tests.cpp tests/restir_selection_tests.cpp tests/pairwise_reuse_tests.cpp tests/guided_fg_parity_tests.cpp tests/authored_tests.cpp tests/render_graph_render_tests.cpp tests/directional_near_render_tests.cpp tests/render_graph_default_render_tests.cpp tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_hair_card_render_tests.cpp tests/render_graph_skin_render_tests.cpp tests/render_graph_reload_render_tests.cpp tests/render_graph_pool_render_tests.cpp tests/render_graph_ordered_render_tests.cpp tests/selection_outline_render_tests.cpp
+        tests/render_graph_depth_separation_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp)
     target_sources(ludus_renderer_render_tests PRIVATE tests/raster_clear_coat_tests.cpp)
     set_source_files_properties(tests/raster_clear_coat_tests.cpp PROPERTIES COMPILE_DEFINITIONS
@@ -751,7 +752,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     # frame cases timed out inside it after 108 s and 119 s of other cases (batches 46429621684 and 46724598024, after
     # more than 72 s and 61 s in it), so it runs as its own test.
     set(renderer_pixel_exclusions
-        "~[reference-compute]~[polygon-sampling]~[metropolis]~[steinberg-physical-optics]~[skin-parity]")
+        "~[reference-compute]~[polygon-sampling]~[metropolis]~[steinberg-physical-optics]~[skin-parity]~[depth-separation]")
     add_test(NAME ludus_renderer_pixels COMMAND ludus_renderer_render_tests
         "${renderer_pixel_exclusions}~[render-graph]" --durations yes)
     add_test(NAME ludus_renderer_graph_pixels COMMAND ludus_renderer_render_tests
@@ -766,6 +767,11 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     ludus_require_file("${catch_discovery_module}" "GPU correctness test discovery"
         "Restore the pinned Catch2 package with ./init.sh --cli, then rerun CMake.")
     include("${catch_discovery_module}")
+    catch_discover_tests(ludus_renderer_render_tests TEST_SPEC "[depth-separation]"
+        TEST_PREFIX "ludus_renderer_depth_separation: "
+        PROPERTIES LABELS "renderer;gpu" TIMEOUT ${renderer_test_case_timeout_seconds}
+        SKIP_RETURN_CODE 4 DISCOVERY_MODE PRE_TEST)
+
     # Raw-AOV parity alone performs three separately compiled captures (83 s on idle lavapipe).
     # Thanks to Catch2's authors, "CMake integration", automatic test registration:
     # https://github.com/catchorg/Catch2/blob/v3.4.0/docs/cmake-integration.md
@@ -1111,6 +1117,15 @@ if(TARGET ludus_renderer_render_tests)
     endif()
     ludus_add_render_graph_pixel_fixtures(ludus_renderer_render_tests)
     ludus_add_default_render_graph_fixtures(ludus_renderer_render_tests)
+    # Qualify the shipping configurations including their authored presentation operations.
+    foreach(configuration IN ITEMS Default ZPrepass)
+        ludus_compile_render_graph(TARGET ludus_renderer_render_tests NAME separation_${configuration}
+            MANIFEST "${default_render_graph}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
+        cmake_path(GET separation_${configuration}_RUNTIME_PACKAGE PARENT_PATH separation_directory)
+        string(TOUPPER "${configuration}" configuration_constant)
+        target_compile_definitions(ludus_renderer_render_tests PRIVATE
+            LUDUS_DEPTH_SEPARATION_${configuration_constant}_DIRECTORY="${separation_directory}")
+    endforeach()
     # RT2 hybrid shadows (tests/hybrid_shadow_tests.cpp) compare the built-in template's radiance with the default
     # graph and the RT1 reference, so this copy disables its ToneMap and exports clamped linear colour.
     set(hybrid_shadows_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/hybrid_shadows_linear")

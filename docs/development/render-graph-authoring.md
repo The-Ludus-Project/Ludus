@@ -11306,11 +11306,11 @@ asks for a finite reverse-Z projection of the same camera
   or image operations, draws that camera in reverse-Z: depth clears to 0, opaque
   geometry passes `Greater`, and colour after a depth prepass passes
   `GreaterEqual`. The default graph, with or without its prepass, is such a graph;
-  `RenderGraph::CanUseReverseDepth` reports it. Float32 reverse-Z depth keeps a
-  relative precision near 2^-24 at every distance, so the deferred resolve
-  rebuilds a receiver 50 m or 120 m from the camera within micrometres. The same
-  camera in conventional depth with the editor's 1 cm near plane misses it by
-  centimetres.
+  `RenderGraph::CanUseReverseDepth` reports it. For the tested receiver at 50 m
+  and 120 m, the deferred resolve reconstructs the reverse-Z position within
+  micrometres. The same camera in conventional depth with the editor's 1 cm near
+  plane misses it by centimetres. Surface ordering has a separate
+  [precision qualification](#float32-depth-separation).
 - Any other graph, with ray tracing passes or a visibility buffer, receives the
   exactly equivalent conventional camera: `RenderGraph::Update` rewrites clip z
   as `w - z` for the whole graph, so its depth targets and captures are
@@ -11393,6 +11393,57 @@ size changes. GPU timing is collected at completed frames and by the profiling
 controller, rather than on each completion poll. While a producer is pending,
 only the completion clock runs; the fallback clock resumes afterward. Explicit
 wakes remain coalesced and do not wait for the fallback interval.
+
+
+### Float32 depth separation
+
+Two surfaces can tie even when the depth attachment has a spare representable
+value between their ideal projections. Vertex inputs, transforms, projection
+and raster interpolation all affect which depth is stored. For a finite lens
+with near distance `n` and far distance `f`, reverse-Z depth `d` decodes to
+`n*f / (n + d*(f-n))`. Substitute `1-d` for conventional depth. With a 1 cm
+near plane and a 400 m far plane at 120 m, decoding the rounded depth and its
+adjacent binary32 value toward 1 gives about **5.24 µm** in reverse-Z and
+**85.85 mm** in conventional depth. These are attachment-only axial spacings.
+See [Lapidous and Jiao, GH ’99](https://diglib.eg.org/bitstream/handle/10.2312/EGGH.EGGH99.067-074/067-074.pdf)
+and [Akeley and Su, GH ’06](https://www.cs.cmu.edu/afs/cs/academic/class/15869-f11/www/readings/akeley06_triseparation.pdf).
+
+Run `ctest --test-dir <native-build> -V -R '^ludus_renderer_depth_separation: '`
+to measure ordering through the shipping `Default` and `ZPrepass` configurations.
+The fixture uses the same framing for both depth conventions and sweeps normal
+separation at 0.12, 1.2, 12 and 120 m. The near and far tests also change the plane
+slope, field of view and horizontal subpixel phase while keeping the requested
+normal gap. The report gives the 96 × 64 physical extent, the two interior pixel
+centres, the largest unresolved gap and the smallest larger tested gap after
+which every sample passes. Passing requires the correct colour and matching
+front-surface depth bits in both draw orders.
+
+Each transition table gives an independent binary64 ray-plane result, CPU
+binary32 estimates of transformed positions and projected depth, actual depth
+bits from each surface alone, and the paired depth and winner. The controls
+cover equal depths, a gap rounded away at input and distinct transformed
+positions that tie in the conventional attachment. The estimates can locate
+input rounding. The readback alone cannot assign a remaining discrepancy to
+GPU arithmetic, interpolation or attachment storage. This range and
+checkpoint approach follows [Misback et al., UIST ’23](https://doi.org/10.1145/3586183.3606819).
+
+On Apple M5 Metal, both graph configurations resolved the front-facing pair at
+120 m in reverse-Z starting at a tested gap of **15.26 µm**. The **7.63 µm** gap
+tied or misordered despite exceeding the **5.24 µm** attachment-only estimate.
+At the same depth, the conventional front-facing control landed near a rounding
+boundary and resolved at **7.63 µm**. Tilting the quads changed its transition by
+orders of magnitude. Treat these brackets as measurements of this fixture,
+sample phase and backend.
+
+The macOS native batch also runs `tests/sdk_consumer/depth_separation/verify.py`.
+The Editor opens the saved two-quad World and records the view actually
+presented by the selected default graph. The installed SDK draws that exact
+exported scene and camera through both graph configurations and conventions,
+with isolated draws and both orders at the 1280 × 720 framebuffer centre.
+Its report records the World and scene hashes, attachment bits, winner,
+graph package and backend. On the Apple M5, both SDK graph configurations
+kept the front quad's colour and depth in both orders. The saved camera placed
+the conventional depths one binary32 code apart (`0x3f7ffffe` and `0x3f7fffff`).
 
 ### Texture viewer
 
