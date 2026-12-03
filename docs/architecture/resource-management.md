@@ -6,6 +6,11 @@ explicit replacement transactions are implemented. Cooking, GPU residency adapte
 and streaming below remain proposals. The initial
 review used repository HEAD `144a708` on 2026-10-04. Stage 2 implementation and
 bounded acceptance are described below; no performance improvement is claimed.
+The Audio Content sample services the manager during acquisition, steady
+updates and shutdown. The Editor render preview services its scene residency
+during setup and teardown. The planned World Demo session services it at the
+[frame boundary](frame-update.md#time-and-frame-ownership), before polling and
+activating a ready level.
 
 Use **one explicit coordinator for resource metadata and loading, immutable
 resident versions, typed handles for identity, and explicit leases for lifetime**.

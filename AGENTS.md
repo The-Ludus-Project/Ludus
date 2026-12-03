@@ -807,6 +807,10 @@ headers. Separate the groups with a blank line.
 
 ### Build and test conventions
 
+- A new per-tick subsystem feature needs a consumer loop and tests. Name the
+  application loop, its [frame-update phase](docs/architecture/frame-update.md)
+  and the clock or delta it supplies in the owning module's status. Exercise
+  the call through that loop as well as in focused subsystem tests.
 - Tag GPU math/transport oracle cases with `[reference-compute]` so CTest discovers
   each with its own deadline. Reuse the renderer-owned cold preparation budget and
   yield during asynchronous polling; keep unrelated scenarios out of a shared

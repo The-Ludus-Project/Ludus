@@ -135,6 +135,10 @@ request is review-only, stop at the assessment and decision.
 
 ## Standard native validation
 
+For a per-tick subsystem feature, include a consumer loop alongside subsystem
+tests. The [build and test conventions](../../../AGENTS.md#build-and-test-conventions)
+specify what to document and verify at the call site.
+
 Prepare tests with initialization, then use the pinned tools:
 
 ```bash

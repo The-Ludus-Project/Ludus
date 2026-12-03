@@ -5,8 +5,14 @@ repository HEAD `144a708`, and reconciled with `216083e` on October 6, 2026.
 C0, C1 and C2 have initial runtime implementations, described under
 [C0 runtime and usage](#c0-runtime-and-usage),
 [C1 runtime and usage](#c1-runtime-and-usage) and
-[C2 runtime and usage](#c2-runtime-and-usage). C3–C5 remain proposed; no camera
-effects, optional target-visibility scoring or renderer temporal history is claimed.
+[C2 runtime and usage](#c2-runtime-and-usage). C4 implements the prepared rail
+and cinematic track adapter. C3 and C5 remain proposed, including camera
+effects, optional target-visibility scoring and renderer temporal history.
+The World Demo evaluates its stateless camera during presentation extraction,
+and the native first-person player advances its control view after input and
+before walking motion. Stateful rigs and the director have test consumers.
+The planned World Demo call runs in [presentation](frame-update.md#presentation-and-rendering)
+after target interpolation and before render-view extraction.
 
 Build a small camera system around one owner per output view, immutable rig
 definitions, explicit mutable state, and a fixed sequence of ordinary functions.
