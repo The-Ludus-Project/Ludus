@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render_graph_atmosphere.h"
+#include "render_graph_clear_glass.h"
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -23,6 +24,8 @@ struct DeferredMaterialBindings final
     /// An opaque packet of the view draws skin with a nonzero scattering distance, so the view runs the skin
     /// diffusion passes.
     bool HasSkin = false;
+    bool HasClearGlass = false;
+    foundation::math::Vector3 GlassReflectionRadiance{};
     /// Scattering distance in metres (xyz) of each skin profile slot, in slot order; free slots keep stale values,
     /// which no pixel references.
     foundation::StaticArray<foundation::math::Vector4, DEFERRED_MAX_SKIN_PROFILES> SkinProfiles{};
@@ -98,6 +101,7 @@ private:
     rhi::GpuScopeDescription mLightingScope{};
     rhi::GpuScopeDescription mDepthScope{};
     rhi::GpuScopeDescription mOverlayScope{};
+    rhi::GpuScopeDescription mClearGlassScope{};
     rhi::GpuScopeDescription mSkinBlurScope{};
     rhi::GpuScopeDescription mSkinCompositeScope{};
     rhi::GpuScopeDescription mSkyVisibilityScope{};
@@ -129,6 +133,7 @@ public:
     [[nodiscard]] rhi::RasterStatus PrepareSkin() noexcept;
     /// Logical color plus private depth bytes of the skin targets; zero until PrepareSkin allocates them.
     [[nodiscard]] foundation::uint64 GetSkinAttachmentBytes() const noexcept;
+    [[nodiscard]] foundation::uint64 GetClearGlassAttachmentBytes() const noexcept;
     /// Allocate the reduced-resolution sky lighting target on first use, then poll it: one RGBA16F attachment with
     /// private depth, SKY_VISIBILITY_RESOLUTION_DIVISOR times smaller than the G-buffer along each axis (rounded up),
     /// which an Atmosphere-lit view's sky visibility pass writes and its resolve samples.
@@ -152,6 +157,7 @@ private:
     foundation::StaticArray<rhi::TextureHandle, DEFERRED_TARGET_COUNT> mTextures{};
     foundation::StaticArray<rhi::TextureViewHandle, DEFERRED_TARGET_COUNT> mSampled{};
     foundation::StaticArray<rhi::TextureViewHandle, DEFERRED_TARGET_COUNT> mAttachments{};
+    ClearGlassTarget mClearGlass;
     rhi::TextureViewHandle mDepth{};
     rhi::TextureViewHandle mOutputDepth{};
     rhi::TextureHandle mOutput{};
@@ -215,6 +221,11 @@ private:
     [[nodiscard]] rhi::RasterStatus drawSkyVisibility() noexcept;
     RenderGraphDeferredTargets* mTargetsOrNull = nullptr;
     rhi::BufferHandle mParameters{};
+    rhi::BufferHandle mClearGlassParameters{};
+    rhi::BindingSetHandle mClearGlassBindings{};
+    bool mHasClearGlass = false;
+    bool mHasClearGlassBindings = false;
+    Renderer* mRendererOrNull = nullptr;
     rhi::BindingSetHandle mBindings{};
     rhi::RasterPipelineHandle mLightingPipeline{};
     DeferredMaterialBindings mMaterial;

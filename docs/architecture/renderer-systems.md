@@ -6127,12 +6127,88 @@ Scene assets need no format extension: LUSCN v7 already stores the model tag,
 `Eta`, `K` and alpha, and readers accept tags 4 and 5. The record's legacy base
 colour, metallic and roughness keep the previous opaque approximation, a smooth
 dark reflector with base colour `DIELECTRIC_FALLBACK_REFLECTANCE` (0.04). Raster
-shading and render-graph shaders without transmission still shade these legacy
-fields. They do not render glass as transparent. The typed `pbrt-reference-materials-v2`
+shading defaults to these legacy fields. The [clear-glass raster trial](#clear-glass-raster-trial)
+is an opt-in exception for clustered deferred views. The typed `pbrt-reference-materials-v2`
 cooker admits scalar `eta` and smooth roughness, and rejects rough dielectrics. The
 best-effort importer stores the typed model and imports a rough dielectric as a
 smooth one with `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
 separates these captures from the opaque approximation.
+
+#### Clear-glass raster trial
+
+The single-pass clustered deferred configuration can draw opaque-coverage
+typed `Dielectric` and `ThinDielectric` in an experimental screen-space pass.
+Set `ViewDescription::RasterClearGlassThicknessMetres` to a positive thickness
+up to one metre. Zero uses the opaque raster profile. Every solid dielectric
+in the view shares this thickness approximation, in world metres. Thin
+dielectrics use the same Fresnel model and transmit without displacement. The
+reference material and cooked scene format carry their existing contracts.
+
+1. Draw opaque and masked geometry into the G-buffer, omitting the selected
+   glass packets. Resolve lighting into one `RGBA16Float` pre-glass scene-color
+   attachment in scene-linear space. Keep the G-buffer's opaque depth available
+   as a separate read dependency.
+2. Begin the output pass with distinct color and depth attachments. A fullscreen
+   draw copies opaque color and depth and applies the graph's tone curve if
+   enabled. Glass triangles then test against and write the output depth.
+   Each covered pixel overwrites color using its own Fresnel-weighted sum,
+   with blending disabled. This leaves the nearest pane visible regardless of
+   draw order and preserves foreground occlusion. Overlays run afterward.
+3. Glass samples the same immutable pre-glass color and opaque depth for every
+   draw. Fresnel reflection uses the World's constant RGB environment value.
+   Dielectric IOR is the RGB reference's index at the d line. For a solid pane,
+   trace the entry direction through a parallel slab by Snell's law. The exit
+   direction is the incident direction. Intersect it with a plane through the
+   unrefracted opaque depth sample and parallel to the glass. Project that hit
+   and fetch the nearest pre-glass texel. On missing depth, an invalid projection,
+   or a candidate with foreground depth, use the undistorted texel.
+
+The Fresnel weights sum a lossless slab's internal reflections and assign all
+transmitted orders to the first exit's location. This approximates higher-order
+images as well as curved glass, a camera inside a volume, nonparallel surfaces,
+and discontinuous background depth. A second pane is absent from the shared
+background, even when two panes overlap in the view. Raster glass still casts
+its opaque shadow. Reflection omits spatial/directional HDR detail and local
+reflection. Colored medium attenuation, rough transmission and per-pane blend
+passes are outside this trial.
+
+The trial requires Metal or Vulkan, a single clear-and-store clustered deferred
+color/depth pass, and a Final view with Atmosphere and skin diffusion disabled.
+A rejected view keeps its last drawable generation. An opted-in view with no
+visible typed glass skips the pass. The scratch allocation is retained for reuse
+at the same extent, with logical cost 12 bytes per pixel (`RGBA16Float` and its
+RHI-owned `Depth32Float`), including the private depth even though it has no
+consumer. The allocation report counts these bytes, and the GPU scope
+`Deferred/ClearGlass` covers the background copy and glass geometry.
+
+The 96 × 64 qualification fixture compares the centre scanline of a closed
+0.20 m and 0.45 m slab at index 1.5, at incidence angles of 0°, 60° and 75.5°.
+GPU compute runs the existing reference kernel through Vulkan on Mesa llvmpipe
+and the CPU oracle traces the same centred rays. With tone mapping disabled,
+the transmitted feature stayed within 0.96 pixels of the independent entry
+and exit Snell construction in all three paths. Across the bright plateau
+samples, maximum raster errors against either reference were 0.0131 for red
+reflection and 0.0049 for green transmission on the unit linear scale. At the
+60° overlap, the reference moved the feature farther than at the single pane.
+The trial kept the single-pane location. Removing the backplate left the
+trial's clear background plus reflection, and an offscreen lookup kept the
+undistorted source.
+
+The World viewport rendered the imported Staircase2 balustrade at 1280 × 720
+through Vulkan on Mesa llvmpipe. Switching the trial off restored the baseline
+pixels. The installed-SDK app rendered the same saved World's cooked scene,
+verified against the editor export manifest's SHA-256.
+
+The packaged 640 × 360 Vulkan runs used three warm frames and the median of
+eleven completed timed frames. The overlapping panes on Intel UHD Graphics 620
+took 27.47 ms with opaque glass and 30.47 ms with the trial. The saved Staircase2
+World on the llvmpipe software adapter took 1.81 s and 1.33 s in one run. Each
+trial added 2,764,800 logical attachment bytes. These timings describe the named
+views and adapters.
+
+Retain the prototype as opt-in. Promotion depends on the packaged Metal
+measurement and an authored-shot tolerance for overlap and screen-edge fallback.
+See [the Staircase2 qualification workflow](../examples/reference-scene.md#try-clear-glass-in-the-world-viewport-and-sdk).
 
 #### Dispersive dielectrics
 

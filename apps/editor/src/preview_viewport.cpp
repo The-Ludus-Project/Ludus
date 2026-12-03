@@ -2710,6 +2710,12 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
                                                  QStringLiteral("viewportWorkLight"));
     workLightButton.setProperty("visualRole", QStringLiteral("toggle"));
     workLightButton.setAccessibleName(QStringLiteral("Work Light"));
+    QToolButton& clearGlassButton = InsertCommand(*mState->ControlsOrNull,
+                                                  mState->DisplayGroupActionOrNull,
+                                                  *graphControls.ClearGlassOrNull,
+                                                  QStringLiteral("viewportClearGlass"));
+    clearGlassButton.setProperty("visualRole", QStringLiteral("toggle"));
+    clearGlassButton.setAccessibleName(QStringLiteral("Clear Glass Trial"));
     // Tab follows the toolbar left to right: the graph controls take their places in it, though they
     // are created after the rest.
     QWidget* previousInTabOrder = this;
@@ -2723,6 +2729,7 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
     }
     QWidget::setTabOrder(mState->ControlsOrNull->widgetForAction(mState->FrameAllActionOrNull), &exposureButton);
     QWidget::setTabOrder(&exposureButton, &workLightButton);
+    QWidget::setTabOrder(&workLightButton, &clearGlassButton);
     SetControlVisible(*mState->ControlsOrNull, findChild<QComboBox*>(QStringLiteral("viewportShading")), false);
     SetControlVisible(*mState->ControlsOrNull, findChild<QToolButton*>(QStringLiteral("viewportLiveShaders")), false);
     QAction* statistics = findChild<QAction*>(QStringLiteral("viewportStatisticsAction"));

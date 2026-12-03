@@ -5311,7 +5311,7 @@ and the [source-preserving importer](../examples/reference-scene.md#material-pre
 | Steinberg physical optics | Glass keeps its IOR over a black base; its reflection is rendered, its transmission is not |
 | Guided ReSTIR FG+, one-more-vertex NEE, Rao-Blackwellized MH | Shade glass through its legacy opaque fields; these estimators have no transmission |
 | Light Transformer | Glass fails the pixel with the material-profile reason, as any non-diffuse surface does |
-| Raster, forward lit, visibility buffer, simple triangle loop | Draw glass with its record's legacy opaque approximation |
+| Raster, forward lit, visibility buffer, simple triangle loop | Draw glass with its record's legacy opaque approximation by default. The clustered deferred profile also offers the [opt-in clear-glass trial](../architecture/renderer-systems.md#clear-glass-raster-trial). |
 
 Each chain event costs one surface query, so these templates declare
 `SCENE_SPECULAR_CHAIN_EVENTS` more `surface_queries` than before.

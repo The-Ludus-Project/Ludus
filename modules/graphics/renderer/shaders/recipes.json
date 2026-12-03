@@ -29,6 +29,16 @@
     "vertex": "VertexMain",
     "fragment": "FragmentMain"
   },
+  "renderer_clear_glass": {
+    "source": "renderer_clear_glass.lusl",
+    "vertex": "TransformClearGlass",
+    "fragment": "DrawClearGlass"
+  },
+  "renderer_clear_glass_background": {
+    "source": "renderer_clear_glass_background.lusl",
+    "vertex": "DeferredVertexMain",
+    "fragment": "DrawClearGlassBackground"
+  },
   "renderer_sdr_composite": {
     "source": "renderer_sdr_composite.lusl",
     "vertex": "VertexMain",

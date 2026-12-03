@@ -6521,8 +6521,15 @@ void RendererWorkspace::ServicePreview()
                                                                    ? mPreviewSourceOrNull->GetSurfaceBake()
                                                                    : QSharedPointer<const WorldSurfaceBake>{};
     const bool shouldShowWorkLight = preview.ShouldShowWorkLight();
+    constexpr float32 TRIAL_GLASS_THICKNESS_METRES = 0.01F;
+    const float32 glassThicknessMetres =
+        preview.IsClearGlassEnabled() == true && mPreviewSourceOrNull != nullptr &&
+                mPreviewSourceOrNull->GetLightingView() == renderer::DeferredLightingView::Final
+            ? TRIAL_GLASS_THICKNESS_METRES
+            : 0;
     mArePreviewInputsDirty = mArePreviewInputsDirty == true || target != mPreviewTargetSize ||
-                             surfaceBake != mPreviewSurfaceBake || shouldShowWorkLight != mShouldShowPreviewWorkLight;
+                             surfaceBake != mPreviewSurfaceBake || shouldShowWorkLight != mShouldShowPreviewWorkLight ||
+                             glassThicknessMetres != mPreviewGlassThicknessMetres;
     mPreviewTargetSize = target;
     if (mPreviewSourceOrNull != nullptr && preview.IsAttached() == true && target.isEmpty() == false &&
         mArePreviewInputsDirty == true)
@@ -6562,6 +6569,7 @@ void RendererWorkspace::ServicePreview()
             view.Exposure = exposure.Mode;
             view.ExposureValue100 = exposure.ExposureValue100;
             view.ShouldShowWorkLight = shouldShowWorkLight;
+            view.RasterClearGlassThicknessMetres = glassThicknessMetres;
             view.LightingView = mPreviewSourceOrNull->GetLightingView();
             view.LightingViewSourceId = mPreviewSourceOrNull->GetLightingViewSourceId();
             if (hasView == true &&
@@ -6570,6 +6578,7 @@ void RendererWorkspace::ServicePreview()
                  view.RasterExposureStops != mPreviewExposureStops || view.Exposure != mPreviewExposureMode ||
                  view.ExposureValue100 != mPreviewExposureValue100 || view.LightingView != mPreviewLightingView ||
                  view.ShouldShowWorkLight != mShouldShowPreviewWorkLight ||
+                 view.RasterClearGlassThicknessMetres != mPreviewGlassThicknessMetres ||
                  view.LightingViewSourceId != mPreviewLightingViewSourceId))
             {
                 LUDUS_PROFILE_SCOPE(EditorGraphWorldExtraction);
@@ -6605,6 +6614,7 @@ void RendererWorkspace::ServicePreview()
                     mPreviewExposureMode = view.Exposure;
                     mPreviewExposureValue100 = view.ExposureValue100;
                     mShouldShowPreviewWorkLight = view.ShouldShowWorkLight;
+                    mPreviewGlassThicknessMetres = view.RasterClearGlassThicknessMetres;
                     mPreviewLightingView = view.LightingView;
                     mPreviewLightingViewSourceId = view.LightingViewSourceId;
                 }

@@ -259,6 +259,8 @@ Status RenderGraphDeferredProgram::Initialize(rhi::DeviceHandle device,
     constexpr char GEOMETRY_NAME[] = "Deferred/Material";
     constexpr char LIGHTING_NAME[] = "Deferred/Lighting";
     constexpr char DEPTH_NAME[] = "Deferred/PrepassDepth";
+    constexpr uint64 CLEAR_GLASS_SCOPE = SKY_VISIBILITY_SCOPE + 1;
+    constexpr char CLEAR_GLASS_NAME[] = "Deferred/ClearGlass";
     constexpr char OVERLAY_NAME[] = "Deferred/Overlays";
     constexpr char SKIN_BLUR_NAME[] = "Deferred/SkinBlur";
     constexpr char SKIN_COMPOSITE_NAME[] = "Deferred/SkinComposite";
@@ -266,6 +268,8 @@ Status RenderGraphDeferredProgram::Initialize(rhi::DeviceHandle device,
     if (rhi::MakeGpuScope(GEOMETRY_SCOPE, {GEOMETRY_NAME, sizeof(GEOMETRY_NAME) - 1}, mGeometryScope) == false ||
         rhi::MakeGpuScope(LIGHTING_SCOPE, {LIGHTING_NAME, sizeof(LIGHTING_NAME) - 1}, mLightingScope) == false ||
         rhi::MakeGpuScope(DEPTH_SCOPE, {DEPTH_NAME, sizeof(DEPTH_NAME) - 1}, mDepthScope) == false ||
+        rhi::MakeGpuScope(CLEAR_GLASS_SCOPE, {CLEAR_GLASS_NAME, sizeof(CLEAR_GLASS_NAME) - 1}, mClearGlassScope) ==
+            false ||
         rhi::MakeGpuScope(OVERLAY_SCOPE, {OVERLAY_NAME, sizeof(OVERLAY_NAME) - 1}, mOverlayScope) == false ||
         rhi::MakeGpuScope(SKIN_BLUR_SCOPE, {SKIN_BLUR_NAME, sizeof(SKIN_BLUR_NAME) - 1}, mSkinBlurScope) == false ||
         rhi::MakeGpuScope(SKIN_COMPOSITE_SCOPE,
@@ -739,11 +743,18 @@ uint64 RenderGraphDeferredTargets::GetSkyVisibilityAttachmentBytes() const noexc
                : 0;
 }
 
+uint64 RenderGraphDeferredTargets::GetClearGlassAttachmentBytes() const noexcept
+{
+    return mClearGlass.GetAttachmentBytes();
+}
+
 RenderGraphDeferredPass::~RenderGraphDeferredPass() noexcept
 {
     if (mTargetsOrNull != nullptr)
     {
         const rhi::DeviceHandle device = mTargetsOrNull->mProgramOrNull->mDevice;
+        static_cast<void>(rhi::Destroy(device, mClearGlassBindings));
+        static_cast<void>(rhi::Destroy(device, mClearGlassParameters));
         static_cast<void>(rhi::Destroy(device, mBindings));
         static_cast<void>(rhi::Destroy(device, mSkyVisibilityBindings));
         static_cast<void>(rhi::Destroy(device, mSkinLightingBindings));
@@ -774,6 +785,11 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
     {
         return status;
     }
+    mHasClearGlass = camera.RasterClearGlassThicknessMetres > 0 && mMaterial.HasClearGlass == true;
+    if (mHasClearGlass == true && mMaterial.HasSkin == true)
+    {
+        return Status::Unsupported;
+    }
     const AtmosphereDescription& atmosphere = camera.Atmosphere;
     const bool isCelestialBackgroundOnly =
         mMaterial.HasMaterial == false && atmosphere.IsEnabled == true && atmosphere.Celestial.IsEnabled == true;
@@ -783,6 +799,7 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
         return Status::InvalidDescription;
     }
     mTargetsOrNull = &inoutTargets;
+    mRendererOrNull = &inoutRenderer;
     mMeshLights = meshLights;
     mHasShadowAtlas = hasShadowAtlas;
     mShadowAtlas = shadowAtlas;
@@ -819,7 +836,7 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
     parameters.Options = {
         camera.Reference == true || camera.DirectLighting == true ? 1.0F : 0.0F,
         mClearDepth,
-        mExposure,
+        mHasClearGlass == true ? 0 : mExposure,
         static_cast<float32>(mToneCurve),
     };
     const bool shouldShowWorkLight = camera.ShouldShowWorkLight == true && camera.Reference == false &&
@@ -868,6 +885,18 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
                                {rhi::BufferRole::Uniform, sizeof(parameters)},
                                {reinterpret_cast<const uint8*>(&parameters), sizeof(parameters)},
                                mParameters);
+    if (IsAccepted(status) == true && mHasClearGlass == true)
+    {
+        status = CreateClearGlassParameters(inoutTargets.mProgramOrNull->mDevice,
+                                            camera,
+                                            clipToWorld,
+                                            inoutTargets.mWidth,
+                                            inoutTargets.mHeight,
+                                            mExposure,
+                                            mToneCurve,
+                                            mMaterial.GlassReflectionRadiance,
+                                            mClearGlassParameters);
+    }
     // Lighting views draw single terms through the ordinary resolve, so only the final colour spreads skin.
     mShouldSpreadSkin = mMaterial.HasSkin == true && camera.LightingView == DeferredLightingView::Final;
     if (IsAccepted(status) == true && mShouldSpreadSkin == true)
@@ -903,6 +932,47 @@ Status RenderGraphDeferredPass::Poll() noexcept
     if (atmosphere != Status::Ready || mMaterial.HasMaterial == false)
     {
         return mStatus = atmosphere;
+    }
+    if (mHasClearGlass == true)
+    {
+        const StaticArray<rhi::RasterVertexStream, QUAD_STREAM_COUNT> streams{{{sizeof(math::Vector4), false}}};
+        const StaticArray<rhi::RasterVertexAttribute, QUAD_STREAM_COUNT> attributes{
+            {{0, 0, 0, rhi::RasterVertexFormat::Float4}}};
+        rhi::RasterPipelineDescription lighting{program.mVertex,
+                                                program.mLighting,
+                                                program.mLayout,
+                                                {streams.GetData(), streams.GetSize()},
+                                                {attributes.GetData(), attributes.GetSize()}};
+        lighting.Depth = true;
+        lighting.DepthCompare = rhi::RasterDepthCompare::Always;
+        const Status prepared = mRendererOrNull->prepareClearGlass(mTargetsOrNull->mClearGlass,
+                                                                   mTargetsOrNull->mWidth,
+                                                                   mTargetsOrNull->mHeight,
+                                                                   lighting);
+        if (prepared != Status::Ready)
+        {
+            return mStatus = prepared;
+        }
+        const Status parameters = rhi::GetStatus(program.mDevice, mClearGlassParameters);
+        if (parameters != Status::Ready)
+        {
+            return mStatus = parameters;
+        }
+        if (mHasClearGlassBindings == false)
+        {
+            const Status bound =
+                mTargetsOrNull->mClearGlass.Bind(mClearGlassParameters, mTargetsOrNull->mDepth, mClearGlassBindings);
+            if (IsAccepted(bound) == false)
+            {
+                return mStatus = bound;
+            }
+            mHasClearGlassBindings = true;
+        }
+        const Status bound = rhi::GetStatus(program.mDevice, mClearGlassBindings);
+        if (bound != Status::Ready)
+        {
+            return mStatus = bound;
+        }
     }
     if (mHasBindings == false)
     {
@@ -942,7 +1012,7 @@ Status RenderGraphDeferredPass::Poll() noexcept
         AtmosphereLightingResources atmosphereResources;
         rhi::BindingLayoutHandle layout = program.mLayout;
         mIsAtmosphereLit = false;
-        mLightingPipeline = program.mPipeline;
+        mLightingPipeline = mHasClearGlass == true ? mTargetsOrNull->mClearGlass.GetLighting() : program.mPipeline;
         usize bindingCount = bindings.GetSize();
         if (mAtmosphere.TryGetLightingResources(atmosphereResources) == true)
         {
@@ -1290,7 +1360,10 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
     Status status = Status::NotReady;
     {
         const rhi::GpuScope scope(program.mDevice, program.mGeometryScope);
-        status = inoutRenderer.drawView(view, geometry, Renderer::DrawMode::GBuffer);
+        status = inoutRenderer.drawView(view,
+                                        geometry,
+                                        mHasClearGlass == true ? Renderer::DrawMode::GBufferWithoutGlass
+                                                               : Renderer::DrawMode::GBuffer);
     }
     if (status == Status::Ready && mHasSkyVisibility == true && mMaterial.HasMaterial == true)
     {
@@ -1298,6 +1371,12 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
     }
     rhi::RasterPassDescription lighting = description;
     lighting.ClearDepth = mClearDepth;
+    if (mHasClearGlass == true)
+    {
+        lighting.Color = targets.mClearGlass.GetColor();
+        lighting.ColorStore = rhi::RasterStore::Store;
+        lighting.DepthStore = rhi::RasterStore::Discard;
+    }
     if (status == Status::Ready && mHasSkin == true)
     {
         status = drawSkin(lighting);
@@ -1321,6 +1400,28 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
     if (status != Status::Ready)
     {
         return status;
+    }
+    if (mHasClearGlass == true)
+    {
+        const rhi::GpuScope scope(program.mDevice, program.mClearGlassScope);
+        lighting = description;
+        lighting.ClearDepth = mClearDepth;
+        status = rhi::BeginRasterPass(program.mDevice, lighting);
+        if (status == Status::Ready)
+        {
+            status = program.draw(targets.mClearGlass.GetBackground(), mClearGlassBindings);
+        }
+        if (status == Status::Ready)
+        {
+            status =
+                inoutRenderer.drawClearGlass(view,
+                                             targets.mClearGlass.GetGlass(mCamera.Depth == DepthConvention::ReverseZ),
+                                             mClearGlassBindings);
+        }
+        if (status != Status::Ready)
+        {
+            return status;
+        }
     }
     lighting.ColorLoad = rhi::RasterLoad::Load;
     lighting.DepthLoad = rhi::RasterLoad::Load;

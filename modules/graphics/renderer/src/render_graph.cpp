@@ -1431,6 +1431,10 @@ struct RenderGraph::State final
                 });
             if (IsAccepted(status) == false)
             {
+                if (status == Status::Unsupported && camera.RasterClearGlassThicknessMetres > 0)
+                {
+                    LastRejection = RenderGraphSceneRejection::ClearGlassProfile;
+                }
                 return status;
             }
         }
@@ -3974,6 +3978,25 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             admittedCamera.Depth = DepthConvention::Conventional;
         }
     }
+    for (const ViewDescription& camera : cameras)
+    {
+        const float32 thicknessMetres = camera.RasterClearGlassThicknessMetres;
+        if (math::IsFinite(thicknessMetres) == false || thicknessMetres < 0 || thicknessMetres > 1)
+        {
+            return Status::InvalidDescription;
+        }
+        if (thicknessMetres > 0 &&
+            (state.Programs.HasClusteredDeferred == false || state.Execution != RenderGraphExecution::Direct ||
+             state.Header.PassCount != 1 || state.Passes[0].Program != format::Technique::ColorAndDepth ||
+             state.Passes[0].ColorLoad != format::Load::Clear || state.Passes[0].DepthLoad != format::Load::Clear ||
+             state.Passes[0].ColorStore != format::Store::Store || state.Passes[0].DepthStore != format::Store::Store ||
+             camera.Atmosphere.IsEnabled == true || camera.LightingView != DeferredLightingView::Final ||
+             internal::CanRenderClearGlass(state.Device) == false))
+        {
+            state.LastRejection = RenderGraphSceneRejection::ClearGlassProfile;
+            return Status::Unsupported;
+        }
+    }
     cameras = {state.AdmittedCameras.GetData(), cameras.GetSize()};
     state.Step = RenderGraphFailureStage::ExtractionInputs;
     const bool hasRevisions = revisions.Geometry != 0 && revisions.Instances != 0 && revisions.Materials != 0 &&
@@ -4618,6 +4641,12 @@ RenderGraphAllocationReport RenderGraph::GetAllocationReport() const noexcept
         }
         for (const core::UniquePtr<internal::RenderGraphDeferredTargets>& targets : sceneOrNull->DeferredTargets)
         {
+            const uint64 glassBytes = targets.Get() != nullptr ? targets->GetClearGlassAttachmentBytes() : 0;
+            if (glassBytes != 0)
+            {
+                ++report.ClearGlassAllocations;
+                report.ClearGlassAttachmentBytes += glassBytes;
+            }
             const uint64 skinBytes = targets.Get() != nullptr ? targets->GetSkinAttachmentBytes() : 0;
             if (skinBytes != 0)
             {
