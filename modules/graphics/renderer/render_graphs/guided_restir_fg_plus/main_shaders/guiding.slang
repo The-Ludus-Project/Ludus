@@ -24,6 +24,9 @@ float3 UpdateGuideDirections(SceneContext scene, RayLaunch launch, inout RayQuer
             float probability = hasHistory == true ? asfloat(entry.x) : 1 / float(FG_DIRECTION_CELLS);
             if (total > 0)
                 probability = lerp(probability, float(entry.y) / float(total), FG_GUIDING_ALPHA);
+#if defined(LUDUS_FG_USE_FROZEN_TEST_GUIDE)
+            probability = GetFgFrozenTestProbability(cell);
+#endif
             GraphBuffer0[address + 1 + cell] = uint4(asuint(probability), 0, 0, 0);
         }
         uint4 header = GraphBuffer0[address];
