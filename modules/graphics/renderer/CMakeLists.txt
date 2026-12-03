@@ -414,6 +414,18 @@ if(LUDUS_BUILD_TESTS)
     ludus_enable_test_exceptions(ludus_reference_material_tests)
     add_test(NAME ludus_reference_material_tests COMMAND ludus_reference_material_tests)
     set_tests_properties(ludus_reference_material_tests PROPERTIES LABELS "unit;renderer;build-contract")
+
+    if(TARGET ludus_scene_cook AND NOT EMSCRIPTEN AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
+        add_executable(ludus_strand_proxy_preflight_tests tests/strand_proxy_preflight_tests.cpp)
+        target_include_directories(ludus_strand_proxy_preflight_tests PRIVATE
+            include "${PROJECT_SOURCE_DIR}/modules/content/scene_cook/src")
+        target_link_libraries(ludus_strand_proxy_preflight_tests PRIVATE
+            Ludus::SceneCook Ludus::SceneFormat Ludus::FoundationMath Ludus::FoundationTime Catch2::Catch2WithMain)
+        ludus_apply_project_defaults(ludus_strand_proxy_preflight_tests)
+        ludus_enable_test_exceptions(ludus_strand_proxy_preflight_tests)
+        add_test(NAME ludus_strand_proxy_preflight_tests COMMAND ludus_strand_proxy_preflight_tests)
+        set_tests_properties(ludus_strand_proxy_preflight_tests PROPERTIES LABELS "unit;renderer")
+    endif()
     add_test(NAME ludus_renderer_tests COMMAND ludus_renderer_tests)
     set_tests_properties(ludus_renderer_tests PROPERTIES LABELS "unit;renderer;build-contract")
 endif()

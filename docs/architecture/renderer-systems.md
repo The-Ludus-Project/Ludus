@@ -2364,6 +2364,12 @@ considering native procedural traversal. Revisit real-time strands and groom
 authoring when those measurements are available and a game or editor workflow
 needs them. Animated raster integration follows the skinned character
 renderer. Live deformed ray scenes follow RT3.
+
+The [Hair Curls preflight](../development/benchmark-scenes.md#check-the-hair-curls-strand-proxy-budget)
+selects one complete black lock and a 1 GiB geometry budget. Its four- and
+eight-sided tube candidates exceed the budget in packed GPU triangle records
+alone. Evaluate a compact curve representation on an admitted procedural
+profile before allocating either candidate’s triangle mesh.
 [Strand prototype #1374](https://github.com/The-Ludus-Project/Ludus/issues/1374) ·
 [Chiang et al.](https://media.disneyanimation.com/uploads/production/publication_asset/152/asset/eurographics2016Fur_Smaller.pdf) ·
 [Procedural traversal #1246](https://github.com/The-Ludus-Project/Ludus/issues/1246) ·
