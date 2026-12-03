@@ -58,6 +58,7 @@ extern slang
         Skin = 12,
         CoatedConductor = 13,
         Eye = 14,
+        AnisotropicMetal = 15,
     };
     enum class IncidentLightMeasure : uint32
     {
@@ -155,6 +156,7 @@ extern slang
         float32 Roughness;
         float32x3 Emission;
         float32x3 ShadingNormalWorld;
+        float32x4 TangentWorld;
         bool IsEmissionTwoSided;
         float32x4 TexcoordTransformUv;
         float32 NormalScaleTangent;

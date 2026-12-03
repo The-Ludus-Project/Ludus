@@ -105,8 +105,6 @@ bool IsMaterialValid(const SceneShaderMaterial& material) noexcept
             content::scene_format::IsMaterialProgramValid(material.Program) == true) &&
            internal::IsReferenceCoatingSupported(material.Scattering) == true &&
            internal::IsReferenceDielectricSupported(material.Scattering) == true &&
-           (material.Scattering.Model != content::scene_format::MaterialModel::Conductor ||
-            material.Scattering.AlphaU == material.Scattering.AlphaV) &&
            (content::scene_format::RequiresZeroMetallic(material.Scattering.Model) == false ||
             material.Metallic == 0) &&
            material.HasError == false && ReferenceColor(material.BaseColor, 1) &&

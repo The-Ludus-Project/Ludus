@@ -32,12 +32,13 @@ enum class ReferenceMaterialProfile : ludus::foundation::uint8
     /// The default: single-scattering GGX with height-correlated Smith visibility. Energy scattered between
     /// microfacets is lost, so a white rough metal reflects about 0.31 of a white furnace at roughness 1.
     SingleScattering,
-    /// Opt-in prototype: every MetallicRoughness, Conductor and DiffuseConductorMix GGX lobe adds Christopher Kulla
+    /// Opt-in prototype: isotropic GGX lobes add Christopher Kulla
     /// and Alejandro Conty's reciprocal compensation lobe for scattering between microfacets, from a tabulated
     /// unit-Fresnel directional albedo, and the revised Fresnel multiplier Favg^2 Eavg / (1 - Favg (1 - Eavg)).
-    /// Lossless GGX reflection then integrates to unit albedo within the table's accuracy. Diffuse lobes, project
-    /// BRDFs, closure programs, coatings and dielectrics are unchanged. The lobe is cosine sampled with the probability
-    /// of the deficit 1 - E(view) within each GGX proposal; sampling keeps three fixed dimensions.
+    /// Lossless GGX reflection then integrates to unit albedo within the table's accuracy. Directional GGX,
+    /// diffuse lobes, project BRDFs, closure programs, coatings and dielectrics keep their original integrals. The lobe
+    /// is cosine sampled with the probability of the deficit 1 - E(view) within each GGX proposal; sampling keeps three
+    /// fixed dimensions.
     MultipleScatteringGgx,
 };
 /// Field operator of an optical reference capture's light connections (positive OpticalWavelengthWorld). Finite lights
@@ -96,7 +97,8 @@ enum class ReferenceOpticalPathSampling : ludus::foundation::uint8
     Bidirectional,
 };
 /// RT1 RGB reflection input. Scattering selects legacy metallic/roughness,
-/// Lambertian diffuse or isotropic rough conductor with complex-IOR Fresnel.
+/// Lambertian diffuse, a tangent-frame rough conductor with complex-IOR Fresnel, or an imported anisotropic
+/// metal with base-color Schlick Fresnel. Unequal widths use TangentWorld and single scattering.
 /// CoatedDiffuse is a rough dielectric layer over Lambertian reflection with
 /// absorption and zero medium scattering. CoatedConductor is the same layer over an
 /// isotropic rough conductor (metallic paint): Scattering.AlphaU is the coat alpha,
@@ -134,6 +136,10 @@ struct ReferenceBsdf final
     ludus::foundation::float32 WavelengthNanometers = 0;
     /// Declared reflection integral of the GGX lobes; values outside the enumeration are invalid input.
     ReferenceMaterialProfile Profile = ReferenceMaterialProfile::SingleScattering;
+    /// World-space surface tangent and handedness for unequal GGX widths. XYZ is projected onto the
+    /// shading plane, and W is -1 for mirrored tangents or +1 for ordinary tangents. A zero or
+    /// degenerate tangent uses the reference normal-derived basis. Other lobes ignore the tangent.
+    foundation::math::Vector4 TangentWorld{};
 };
 /// BSDF value and directional density in inverse steradians, without the cosine.
 struct ReferenceBsdfEvaluation final
@@ -184,17 +190,15 @@ struct ReferenceBsdfSample final
 /// Sample the matching mixture with three independent values in [0,1): X selects
 /// the lobe, Y/Z sample it. Diffuse uses cosine sampling; conductors and legacy
 /// pure metals use visible-GGX reflection; legacy mixed surfaces mix cosine diffuse
-/// and GGX equally. MultipleScatteringGgx cosine samples the fraction 1 - E(view) of each GGX proposal for its
-/// compensation lobe. DiffuseConductorMix uses Metallic as the conductor proposal
-/// probability and returns the weighted sum of both lobe densities. ProjectBrdf
-/// chooses one authored cosine-power lobe and returns the full mixture density. A closure program
-/// chooses one of its lobes in proportion to the mean of its weight and returns the full mixture density.
-/// Dielectrics reflect with probability equal to their
-/// Fresnel reflectance (a thin slab's includes its interreflections) and otherwise refract, or pass straight through a
-/// thin slab; transmitted radiance is scaled by the inverse squared relative index. Coatings sample an internal layered
-/// path using the supplied random context; Weight and MisPdf have distinct contracts. Internal depth and roulette
-/// termination are ordinary null samples. Failure preserves output. No allocation, retries, global RNG, energy clamp or
-/// hidden roughness change.
+/// and GGX equally. MultipleScatteringGgx cosine samples the fraction 1 - E(view) of each isotropic GGX proposal for
+/// its compensation lobe. DiffuseConductorMix uses Metallic as the conductor proposal probability and returns the
+/// weighted sum of both lobe densities. ProjectBrdf chooses one authored cosine-power lobe and returns the full mixture
+/// density. A closure program chooses one of its lobes in proportion to the mean of its weight and returns the full
+/// mixture density. Dielectrics reflect with probability equal to their Fresnel reflectance (a thin slab's includes its
+/// interreflections) and otherwise refract, or pass straight through a thin slab; transmitted radiance is scaled by the
+/// inverse squared relative index. Coatings sample an internal layered path using the supplied random context; Weight
+/// and MisPdf have distinct contracts. Internal depth and roulette termination are ordinary null samples. Failure
+/// preserves output. No allocation, retries, global RNG, energy clamp or hidden roughness change.
 [[nodiscard]] rhi::RasterStatus SampleReferenceBsdf(const ReferenceBsdf&,
                                                     ludus::foundation::math::Vector3 normal,
                                                     ludus::foundation::math::Vector3 view,

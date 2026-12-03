@@ -131,8 +131,8 @@ names only, because JSON values carry no line numbers.
 | Images | PNG and JPEG by URI, data URI or buffer view |
 | Cameras | the first perspective camera in scene order (`yfov`, `aspectRatio`, `znear`, `zfar`); orthographic is approximated |
 | Lights | `KHR_lights_punctual` directional (lux), point and spot (candela) with colour, intensity and cone angles; `range` reported |
-| Extensions | `KHR_lights_punctual`, `KHR_materials_emissive_strength` and `KHR_mesh_quantization` are implemented. The importer rejects other required extensions with `EXTENSION_REQUIRED` and reports ignored optional extensions with `EXTENSION_IGNORED`. It also reports approximated texture transforms with `TEXTURE_APPROXIMATED`. |
-| Not imported (reported) | ambient occlusion textures (`TEXTURE_DROPPED`), skins and animation (`ANIMATION_IGNORED`, undeformed mesh with static node transforms), morph targets, sparse accessors, Draco/meshopt without an uncompressed fallback, `KHR_texture_basisu`/WebP images, `KHR_materials_*` other than emissive strength |
+| Extensions | `KHR_lights_punctual`, `KHR_materials_emissive_strength` and `KHR_mesh_quantization` are implemented. The [scalar anisotropy profile](#gltf-anisotropy) admits an optional subset of `KHR_materials_anisotropy`. The importer rejects other required extensions with `EXTENSION_REQUIRED` and reports ignored optional extensions with `EXTENSION_IGNORED`. It also reports approximated texture transforms with `TEXTURE_APPROXIMATED`. |
+| Not imported (reported) | ambient occlusion textures (`TEXTURE_DROPPED`), skins and animation (`ANIMATION_IGNORED`, undeformed mesh with static node transforms), morph targets, sparse accessors, Draco/meshopt without an uncompressed fallback, `KHR_texture_basisu`/WebP images, `KHR_materials_*` beyond emissive strength and the scalar anisotropy profile |
 
 glTF is right-handed with +Y up and metres, matching the engine's world
 convention, so nodes are not converted. glTF texture coordinates already have a
@@ -162,6 +162,33 @@ and in games that load the bundle. For a supported export, use a
 metallic-roughness material in the source scene (for example, Principled BSDF
 in Blender) and re-export. An asset that requires the unlit extension fails
 with `EXTENSION_REQUIRED`.
+
+### glTF anisotropy
+
+Ludus cooks the scalar subset of optional
+[`KHR_materials_anisotropy`](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_anisotropy)
+on opaque pure metals with constant metallic and roughness factors. Every
+primitive using the material needs authored `NORMAL` and `TANGENT` attributes.
+Base-color textures remain usable. The cook resolves the tangent width as
+`mix(alpha, 1, strength²)` and the bitangent width as `alpha`, where
+`alpha` is perceptual roughness squared with the engine's positive GGX floor.
+LUSCN v17 preserves the widths, authored tangent handedness and rotation
+modulo a full turn. The [reference material contract](../architecture/renderer-systems.md#typed-diffuse-and-conductor-reference-materials)
+describes the ray-traced appearance. Raster lighting uses the isotropic
+metallic-roughness approximation, as shown in the Import Report.
+
+Anisotropy textures, metallic-roughness textures on an anisotropic material,
+non-opaque materials, fractional metalness and missing tangents take the
+isotropic fallback with `MATERIAL_APPROXIMATED`. Re-export with scalar inputs
+and authored normals and tangents to use directional GGX. Assets that declare
+the extension as required fail with `EXTENSION_REQUIRED`. The Khronos
+[Anisotropy Rotation Test](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/AnisotropyRotationTest)
+contains two scalar cases and two anisotropy-texture cases, so importing it
+exercises both paths. Cooking the
+[unmodified GLB](https://github.com/KhronosGroup/glTF-Sample-Assets/blob/5bad5aaa0bbb5d0f9cdc934e626f27d0df1e79b8/Models/AnisotropyRotationTest/glTF-Binary/AnisotropyRotationTest.glb)
+produces six materials in LUSCN v17. **Aniso Tangents** and **Aniso Tan +
+Rotation** retain their scalar input profile. **Aniso Tan + Texture** and
+**Aniso Tan + Rotation + Texture** emit one fallback warning each.
 
 ### Export static 3D art for Ludus
 

@@ -1,3 +1,4 @@
+#include "anisotropic_ggx_oracle.h"
 #include "material_program_fixtures.h"
 
 #include <ludus/content/scene_format/material.h>
@@ -82,7 +83,7 @@ TEST_CASE("Typed diffuse has Lambertian energy and conductor Fresnel preserves c
         }
     }
     const rr::ReferenceBsdfEvaluation previous = evaluated;
-    conductor.Scattering.AlphaV = 0.2F;
+    conductor.Scattering.AlphaV = 0;
     CHECK(rr::EvaluateReferenceBsdf(conductor, normalWorld, normalWorld, normalWorld, evaluated) ==
           rhi::RasterStatus::InvalidDescription);
     CHECK(evaluated.Value == previous.Value);
@@ -151,6 +152,123 @@ TEST_CASE("Conductor visible-normal sampling preserves its density, null mass an
         CHECK(math::Abs(energyIntegral / sampleCount - sampledEnergy / sampleCount) < 0.01);
         CHECK(sampledEnergy / sampleCount <= 1.001);
         CHECK(accepted < SIDE * SIDE);
+    }
+}
+
+using ludus::renderer_tests::ConvertAnisotropyProbe;
+using ludus::renderer_tests::DistributionWidths;
+using ludus::renderer_tests::EvaluateVisibleNormalDensity;
+using ludus::renderer_tests::IntegrateReflectionMass;
+using ludus::renderer_tests::MeasureReflectionJacobian;
+using ludus::renderer_tests::NormalizeAnisotropyProbe;
+using ludus::renderer_tests::ReflectionHemisphereMass;
+
+TEST_CASE("Directional GGX matches the visible-normal reflection measure and brush-frame changes",
+          "[renderer][rt1][materials][anisotropy]")
+{
+    namespace format = ludus::content::scene_format;
+    constexpr DistributionWidths WIDTHS{0.25, 0.7};
+    const math::Vector3 normalWorld{0, 0, 1};
+    rr::ReferenceBsdf conductor;
+    conductor.Scattering.Model = format::MaterialModel::Conductor;
+    conductor.Scattering.AlphaU = static_cast<float32>(WIDTHS.X);
+    conductor.Scattering.AlphaV = static_cast<float32>(WIDTHS.Y);
+    conductor.Scattering.K[0] = 3;
+    conductor.TangentWorld = {1, 0, 0, 1};
+    rr::ReferenceBsdf swapped = conductor;
+    swapped.TangentWorld = {0, 1, 0, 1};
+    swapped.Scattering.AlphaU = conductor.Scattering.AlphaV;
+    swapped.Scattering.AlphaV = conductor.Scattering.AlphaU;
+    rr::ReferenceBsdf rotated = conductor;
+    rotated.TangentWorld = swapped.TangentWorld;
+    rr::ReferenceBsdf mirrored = conductor;
+    mirrored.TangentWorld.W = -1;
+    for (const float64 viewHeight : {0.5, 0.025})
+    {
+        const math::Vector3d viewWorld = NormalizeAnisotropyProbe({1, 0.12, viewHeight});
+        const math::Vector3d lightWorld = NormalizeAnisotropyProbe({-1, 0.27, viewHeight * 0.8});
+        const math::Vector3d halfWorld = NormalizeAnisotropyProbe(viewWorld + lightWorld);
+        const float64 expected = EvaluateVisibleNormalDensity(WIDTHS, viewWorld, halfWorld) *
+                                 MeasureReflectionJacobian(viewWorld, lightWorld);
+        const auto evaluate = [&](const rr::ReferenceBsdf& bsdf) {
+            rr::ReferenceBsdfEvaluation result;
+            REQUIRE(rr::EvaluateReferenceBsdf(bsdf,
+                                              normalWorld,
+                                              ConvertAnisotropyProbe(viewWorld),
+                                              ConvertAnisotropyProbe(lightWorld),
+                                              result) == rhi::RasterStatus::Ready);
+            return result;
+        };
+        const rr::ReferenceBsdfEvaluation original = evaluate(conductor);
+        const rr::ReferenceBsdfEvaluation swappedResult = evaluate(swapped);
+        const rr::ReferenceBsdfEvaluation rotatedResult = evaluate(rotated);
+        const rr::ReferenceBsdfEvaluation mirroredResult = evaluate(mirrored);
+        CHECK(original.Pdf == Catch::Approx(expected).epsilon(2e-5));
+        CHECK(swappedResult.Pdf == Catch::Approx(original.Pdf).epsilon(2e-6));
+        CHECK(swappedResult.Value.X == Catch::Approx(original.Value.X).epsilon(2e-6));
+        CHECK(mirroredResult.Pdf == Catch::Approx(original.Pdf).epsilon(2e-6));
+        CHECK(mirroredResult.Value.X == Catch::Approx(original.Value.X).epsilon(2e-6));
+        CHECK(math::Abs(rotatedResult.Value.X - original.Value.X) > original.Value.X * 0.1F);
+        rr::ReferenceBsdf isotropic = conductor;
+        isotropic.Scattering.AlphaV = isotropic.Scattering.AlphaU;
+        const rr::ReferenceBsdfEvaluation equalWidths = evaluate(isotropic);
+        isotropic.TangentWorld = rotated.TangentWorld;
+        CHECK(evaluate(isotropic).Pdf == equalWidths.Pdf);
+        CHECK(evaluate(isotropic).Value == equalWidths.Value);
+    }
+}
+
+TEST_CASE("Directional GGX weak white furnace preserves below-surface probability",
+          "[renderer][rt1][materials][anisotropy]")
+{
+    namespace format = ludus::content::scene_format;
+    constexpr usize SAMPLING_INTERVALS = 192;
+    constexpr float64 QUADRATURE_TOLERANCE = 0.002;
+    constexpr float64 ACCEPTANCE_TOLERANCE = 0.007;
+    const math::Vector3 normalWorld{0, 0, 1};
+    for (const DistributionWidths widths : {DistributionWidths{0.25, 0.7}, DistributionWidths{0.7, 0.7}})
+    {
+        rr::ReferenceBsdf conductor;
+        conductor.Scattering.Model = format::MaterialModel::Conductor;
+        conductor.Scattering.AlphaU = static_cast<float32>(widths.X);
+        conductor.Scattering.AlphaV = static_cast<float32>(widths.Y);
+        conductor.Scattering.K[0] = 3;
+        conductor.TangentWorld = {1, 0, 0, 1};
+        for (const float64 height : {0.5, 0.025})
+        {
+            for (const bool isAlongBrush : {false, true})
+            {
+                const math::Vector3d viewWorld = NormalizeAnisotropyProbe(isAlongBrush ? math::Vector3d{1, 0, height}
+                                                                                       : math::Vector3d{0, 1, height});
+                const ReflectionHemisphereMass mass = IntegrateReflectionMass(widths, viewWorld);
+                usize accepted = 0;
+                for (usize row = 0; row < SAMPLING_INTERVALS; ++row)
+                {
+                    for (usize column = 0; column < SAMPLING_INTERVALS; ++column)
+                    {
+                        const math::Vector3 uniform{
+                            0.5F,
+                            (static_cast<float32>(row) + 0.5F) / SAMPLING_INTERVALS,
+                            (static_cast<float32>(column) + 0.5F) / SAMPLING_INTERVALS,
+                        };
+                        rr::ReferenceBsdfSample sampled;
+                        REQUIRE(rr::SampleReferenceBsdf(conductor,
+                                                        normalWorld,
+                                                        ConvertAnisotropyProbe(viewWorld),
+                                                        uniform,
+                                                        sampled) == rhi::RasterStatus::Ready);
+                        if (sampled.Accepted == true)
+                        {
+                            ++accepted;
+                        }
+                    }
+                }
+                const float64 acceptedMass = static_cast<float64>(accepted) / (SAMPLING_INTERVALS * SAMPLING_INTERVALS);
+                CAPTURE(widths.X, widths.Y, height, isAlongBrush, mass.Upper, mass.Lower, acceptedMass);
+                CHECK(math::Abs(mass.Upper + mass.Lower - 1) < QUADRATURE_TOLERANCE);
+                CHECK(math::Abs(acceptedMass - mass.Upper) < ACCEPTANCE_TOLERANCE);
+            }
+        }
     }
 }
 

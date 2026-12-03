@@ -46,6 +46,8 @@ static const MaterialModelTag LUDUS_MATERIAL_MODEL_SKIN = 12;
 static const MaterialModelTag LUDUS_MATERIAL_MODEL_COATED_CONDUCTOR = 13;
 /// Raster eye: a refracting cornea over an iris and sclera.
 static const MaterialModelTag LUDUS_MATERIAL_MODEL_EYE = 14;
+/// Scalar glTF brushed-metal scattering wire tag, shared with shader code.
+static const MaterialModelTag LUDUS_MATERIAL_MODEL_ANISOTROPIC_METAL = 15;
 /// Maximum authored cosine exponent before applying perceptual roughness.
 static const MaterialScalar LUDUS_PROJECT_BRDF_MAX_POWER = 32;
 /// Minimum total lobe weight, to keep normalization bounded in binary32.
@@ -83,9 +85,9 @@ static const MaterialCapabilityBits LUDUS_MATERIAL_CAPABILITY_DELTA = 16U;
 enum class MaterialModel : foundation::uint32
 {
     MetallicRoughness =
-        LUDUS_MATERIAL_MODEL_METALLIC_ROUGHNESS,         ///< Legacy RGB GGX/Schlick and Fresnel-weighted diffuse.
-    Diffuse = LUDUS_MATERIAL_MODEL_DIFFUSE,              ///< Ideal Lambertian reflection without a specular lobe.
-    Conductor = LUDUS_MATERIAL_MODEL_CONDUCTOR,          ///< Isotropic GGX with complex-IOR Fresnel; no diffuse lobe.
+        LUDUS_MATERIAL_MODEL_METALLIC_ROUGHNESS, ///< Legacy RGB GGX/Schlick and Fresnel-weighted diffuse.
+    Diffuse = LUDUS_MATERIAL_MODEL_DIFFUSE,      ///< Ideal Lambertian reflection without a specular lobe.
+    Conductor = LUDUS_MATERIAL_MODEL_CONDUCTOR,  ///< Tangent-frame GGX with complex-IOR Fresnel; no diffuse lobe.
     CoatedDiffuse = LUDUS_MATERIAL_MODEL_COATED_DIFFUSE, ///< Rough dielectric coating over a diffuse base;
                                                          ///< non-scattering reference profile.
     /// Interface of a nonabsorbing dielectric with real index Eta: Fresnel-weighted
@@ -138,9 +140,12 @@ enum class MaterialModel : foundation::uint32
     /// Raster eye with a projected iris behind a spherical cornea. Reference surface reflection uses
     /// the ordinary dielectric metallic/roughness approximation.
     Eye = LUDUS_MATERIAL_MODEL_EYE,
+    /// Opaque pure metal with base-color Schlick Fresnel, GGX widths and tangent rotation.
+    /// Reference transport uses the base color as normal-incidence reflectance and a single specular lobe.
+    AnisotropicMetal = LUDUS_MATERIAL_MODEL_ANISOTROPIC_METAL,
 };
 /// Highest stored MaterialModel tag; readers reject larger tags.
-inline constexpr MaterialModel LAST_MATERIAL_MODEL = MaterialModel::Eye;
+inline constexpr MaterialModel LAST_MATERIAL_MODEL = MaterialModel::AnisotropicMetal;
 /// Report whether the model uses the complex-IOR GGX lobe and its authored alpha.
 [[nodiscard]] constexpr bool HasRoughConductorLobe(MaterialModel model) noexcept
 {
@@ -168,6 +173,7 @@ inline constexpr MaterialModel LAST_MATERIAL_MODEL = MaterialModel::Eye;
         case MaterialModel::HairCard:
         case MaterialModel::Skin:
         case MaterialModel::Eye:
+        case MaterialModel::AnisotropicMetal:
             return LUDUS_MATERIAL_CAPABILITY_CONTINUOUS_REFLECTION | LUDUS_MATERIAL_CAPABILITY_FIXED_DIMENSION_SAMPLER;
         case MaterialModel::CoatedDiffuse:
         case MaterialModel::CoatedConductor:
@@ -257,7 +263,7 @@ inline constexpr foundation::float32 DEFAULT_HAIR_CARD_PRIMARY_WEIGHT = 0.1F;
 inline constexpr foundation::float32 DEFAULT_HAIR_CARD_SECONDARY_WEIGHT = 0.05F;
 /// Source material parameters, shared by tools and runtime without renderer dependencies.
 /// AlphaU/V are the resolved GGX distribution widths, not perceptual roughness.
-/// Reference conductors and coatings currently admit isotropic alpha only; a
+/// Coatings use isotropic GGX at each interface. A
 /// CoatedConductor stores its coat alpha in AlphaU and its conductor alpha in AlphaV. The
 /// coating reference profile models absorption without medium scattering; omitted
 /// source coating controls resolve to the shared PBRT default policy constants.
@@ -277,8 +283,15 @@ struct MaterialScattering final
     foundation::float32 AlphaV = 1;                       ///< GGX alpha along the bitangent; same domain.
     foundation::float32 CoatingEta = DEFAULT_COATING_ETA; ///< Dielectric coating index of refraction.
     foundation::float32 CoatingThickness =
-        DEFAULT_COATING_THICKNESS; ///< Optical thickness, or project BRDF guarantee (0 or 1).
+        DEFAULT_COATING_THICKNESS; ///< Optical thickness, project BRDF guarantee (0 or 1), or AnisotropicMetal
+                                   ///< tangent-to-bitangent rotation in turns within [-0.5, 0.5].
 };
+/// Report whether the model consumes an oriented tangent frame for unequal GGX widths.
+[[nodiscard]] constexpr bool UsesDirectionalGgx(const MaterialScattering& scattering) noexcept
+{
+    return (scattering.Model == MaterialModel::Conductor || scattering.Model == MaterialModel::AnisotropicMetal) &&
+           scattering.AlphaU != scattering.AlphaV;
+}
 /// Report the capabilities of one material's scattering, including a project BRDF's declared
 /// fixed-dimension sampler (stored in CoatingThickness as 0 or 1).
 /// @return A mask of LUDUS_MATERIAL_CAPABILITY_* bits.
@@ -544,7 +557,7 @@ inline constexpr foundation::usize MATERIAL_SCATTERING_FLOATS = MATERIAL_RGB_CHA
 /// IsHairCardValid. Skin admits only its scattering distances in K, each in
 /// [0, MAX_SKIN_SCATTERING_DISTANCE], with every other field at its default. A dielectric's
 /// K holds its declared dispersion (IsDielectricDispersionValid) and zero K[1..2].
-/// An evaluator separately admits the supported anisotropy.
+/// AnisotropicMetal requires default optical constants, AlphaV <= AlphaU, and a finite tangent rotation.
 [[nodiscard]] constexpr bool IsMaterialScatteringValid(const MaterialScattering& scattering) noexcept
 {
     if (scattering.Model == MaterialModel::Program)
@@ -559,6 +572,20 @@ inline constexpr foundation::usize MATERIAL_SCATTERING_FLOATS = MATERIAL_RGB_CHA
         }
         return scattering.AlphaU == defaults.AlphaU && scattering.AlphaV == defaults.AlphaV &&
                scattering.CoatingEta == defaults.CoatingEta && scattering.CoatingThickness == defaults.CoatingThickness;
+    }
+    if (scattering.Model == MaterialModel::AnisotropicMetal)
+    {
+        const MaterialScattering defaults;
+        for (foundation::usize channel = 0; channel < MATERIAL_RGB_CHANNELS; ++channel)
+        {
+            if (scattering.Eta[channel] != defaults.Eta[channel] || scattering.K[channel] != defaults.K[channel])
+            {
+                return false;
+            }
+        }
+        return scattering.AlphaV >= MIN_MATERIAL_ALPHA && scattering.AlphaU >= scattering.AlphaV &&
+               scattering.AlphaU <= 1 && scattering.CoatingEta == defaults.CoatingEta &&
+               scattering.CoatingThickness >= -0.5F && scattering.CoatingThickness <= 0.5F;
     }
     if (scattering.Model == MaterialModel::HairCard)
     {
@@ -671,7 +698,7 @@ enum MaterialModel : MaterialModelTag
     MetallicRoughness =
         LUDUS_MATERIAL_MODEL_METALLIC_ROUGHNESS,           ///< Legacy RGB GGX/Schlick and Fresnel-weighted diffuse.
     Diffuse = LUDUS_MATERIAL_MODEL_DIFFUSE,                ///< Ideal Lambertian reflection.
-    Conductor = LUDUS_MATERIAL_MODEL_CONDUCTOR,            ///< Isotropic GGX with complex-IOR Fresnel.
+    Conductor = LUDUS_MATERIAL_MODEL_CONDUCTOR,            ///< Tangent-frame GGX with complex-IOR Fresnel.
     CoatedDiffuse = LUDUS_MATERIAL_MODEL_COATED_DIFFUSE,   ///< Rough dielectric coating over a diffuse base.
     Dielectric = LUDUS_MATERIAL_MODEL_DIELECTRIC,          ///< Smooth nonabsorbing dielectric interface.
     ThinDielectric = LUDUS_MATERIAL_MODEL_THIN_DIELECTRIC, ///< Thin dielectric slab.
@@ -682,5 +709,6 @@ enum MaterialModel : MaterialModelTag
     Skin = LUDUS_MATERIAL_MODEL_SKIN,          ///< Ray evaluators receive MetallicRoughness; K is scattering distance.
     CoatedConductor = LUDUS_MATERIAL_MODEL_COATED_CONDUCTOR, ///< Rough dielectric coat over a rough conductor.
     Eye = LUDUS_MATERIAL_MODEL_EYE,                          ///< Raster eye; ray evaluators receive MetallicRoughness.
+    AnisotropicMetal = LUDUS_MATERIAL_MODEL_ANISOTROPIC_METAL, ///< Opaque tangent-frame GGX with Schlick Fresnel.
 };
 #endif // __cplusplus
