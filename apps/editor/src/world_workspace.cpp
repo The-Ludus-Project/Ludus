@@ -17,6 +17,7 @@
 #include "internal/world_earth_time_field.h"
 #include "internal/world_earth_time_zone.h"
 #include "internal/world_entity_search.h"
+#include "internal/world_light_flicker.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_property_editor.h"
 
@@ -4137,6 +4138,7 @@ void WorldWorkspace::RenderInspector()
     Fields_.clear();
     Name_ = nullptr;
     mPropertyEditorOrNull = nullptr;
+    mLightFlickerEditorOrNull = nullptr;
     while (auto* item = Inspector_->takeAt(0))
     {
         // The Add Component row lives as long as the workspace; only the rows built for this entity go.
@@ -4727,26 +4729,48 @@ void WorldWorkspace::RenderInspector()
                 suggestion->setObjectName(QStringLiteral("worldLightBakeSuggestion"));
                 suggestion->setWordWrap(true);
                 rows->addRow(suggestion);
-                const auto refresh =
-                    [staticTransformOrNull, bakeOrNull, enabledOrNull, kindOrNull, roleOrNull, suggestion, rows]() {
-                        const bool isStatic = staticTransformOrNull->isChecked();
-                        const bool isDynamicCelestial =
-                            kindOrNull != nullptr &&
-                            kindOrNull->currentData().toString() == QStringLiteral("directional") &&
-                            roleOrNull != nullptr && roleOrNull->currentData().toString() == WORLD_CELESTIAL_DYNAMIC;
-                        if (isStatic == false)
-                        {
-                            bakeOrNull->setChecked(false);
-                        }
-                        const bool hasOptedIn = bakeOrNull->isChecked();
-                        rows->setRowVisible(bakeOrNull,
-                                            isStatic == true && (isDynamicCelestial == false || hasOptedIn == true));
-                        bakeOrNull->setEnabled(enabledOrNull->isChecked());
-                        enabledOrNull->setEnabled(hasOptedIn == false);
-                        suggestion->setVisible(isStatic == true && isDynamicCelestial == false && hasOptedIn == false);
-                    };
+                mLightFlickerEditorOrNull = new WorldLightFlickerEditor(values.value(WORLD_LIGHT_FLICKER),
+                                                                        ComputeEntitySourceId(Selected_),
+                                                                        *bakeOrNull,
+                                                                        group);
+                rows->addRow(mLightFlickerEditorOrNull);
+                QCheckBox& flickerEnabled = mLightFlickerEditorOrNull->GetEnabledToggle();
+                const QString bakeTooltip = bakeOrNull->toolTip();
+                connect(mLightFlickerEditorOrNull, &WorldLightFlickerEditor::DraftChanged, this, [this]() {
+                    markInspectorPending(false);
+                });
+                const auto refresh = [staticTransformOrNull,
+                                      bakeOrNull,
+                                      enabledOrNull,
+                                      kindOrNull,
+                                      roleOrNull,
+                                      suggestion,
+                                      rows,
+                                      bakeTooltip,
+                                      &flickerEnabled]() {
+                    const bool isStatic = staticTransformOrNull->isChecked();
+                    const bool isDynamicCelestial =
+                        kindOrNull != nullptr &&
+                        kindOrNull->currentData().toString() == QStringLiteral("directional") &&
+                        roleOrNull != nullptr && roleOrNull->currentData().toString() == WORLD_CELESTIAL_DYNAMIC;
+                    if (isStatic == false)
+                    {
+                        bakeOrNull->setChecked(false);
+                    }
+                    const bool hasOptedIn = bakeOrNull->isChecked();
+                    rows->setRowVisible(bakeOrNull,
+                                        isStatic == true && (isDynamicCelestial == false || hasOptedIn == true));
+                    const bool hasFlicker = flickerEnabled.isChecked();
+                    bakeOrNull->setEnabled(enabledOrNull->isChecked() == true && hasFlicker == false);
+                    bakeOrNull->setToolTip(hasFlicker == true ? QStringLiteral("Turn off Flicker to bake this light.")
+                                                              : bakeTooltip);
+                    enabledOrNull->setEnabled(hasOptedIn == false);
+                    suggestion->setVisible(isStatic == true && isDynamicCelestial == false && hasOptedIn == false &&
+                                           hasFlicker == false);
+                };
                 connect(staticTransformOrNull, &QCheckBox::toggled, group, refresh);
                 connect(bakeOrNull, &QCheckBox::toggled, group, refresh);
+                connect(&flickerEnabled, &QCheckBox::toggled, group, refresh);
                 connect(enabledOrNull, &QCheckBox::toggled, group, refresh);
                 if (kindOrNull != nullptr)
                 {
@@ -5671,6 +5695,14 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
                 {
                     values.insert(property, value);
                 }
+            }
+        }
+        if (mLightFlickerEditorOrNull != nullptr && c.key() == QStringLiteral("light"))
+        {
+            const QJsonValue flicker = mLightFlickerEditorOrNull->Encode();
+            if (flicker.isUndefined() == false)
+            {
+                values.insert(WORLD_LIGHT_FLICKER, flicker);
             }
         }
         if (IsBuiltInWorld(Document_) == true && c.key() == RENDERABLE_COMPONENT &&

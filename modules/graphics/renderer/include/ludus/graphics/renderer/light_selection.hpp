@@ -3,6 +3,7 @@
 // Light authoring data and the selected light list, split from lighting.hpp so
 // code that only stores lights does not parse the lighting and raster APIs.
 
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/math/vector.hpp>
@@ -83,6 +84,12 @@ struct DirectLight final
     /// Allows automatic shadow-map assignment in raster graphs that support this light kind.
     /// The graph's shadow budget and selection rule still apply. Ray visibility is independent.
     bool ShouldCastRasterShadows = true;
+    /// Realtime raster multiplier in [0,1]. Changes shading while leaving shadow-map eligibility and priority
+    /// based on Intensity. Reference transport and static lighting use the authored Intensity.
+    ludus::foundation::float32 RasterIntensityMultiplier = 1;
+
+    /// Compare the complete authored and realtime raster light values.
+    [[nodiscard]] LUDUS_INLINE constexpr bool operator==(const DirectLight&) const noexcept = default;
 };
 /// Stable bounded forward list; entries sorted by SourceId, not brightness or opaque depth.
 struct LightSelection final

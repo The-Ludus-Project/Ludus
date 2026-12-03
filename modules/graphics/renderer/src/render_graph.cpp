@@ -1387,7 +1387,7 @@ struct RenderGraph::State final
         StaticArray<core::UniquePtr<internal::RenderGraphDeferredPass>, format::MAX_PASSES> DeferredPasses{};
         StaticArray<bool, format::MAX_PASSES> HasRayCamera{};
         StaticArray<ViewDescription, format::MAX_CAMERAS> Cameras{};
-        core::UniquePtr<internal::PreparedShadowResources> Shadows;
+        SharedPtr<internal::PreparedShadowResources> Shadows;
         uint64 Revision = 0;
         ~CameraUpdate() noexcept
         {
@@ -4375,20 +4375,26 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         source.Inputs = sceneInputsOrNull != nullptr ? *sceneInputsOrNull : SceneShaderInputs{};
         source.HasMaterialInterface = sceneInputsOrNull != nullptr;
         source.SourceGeneration = sceneRevision;
-        // The caller's separate domain identities permit an environment-only replacement to
-        // retain submitted visibility even as material bindings acquire the new sky.
+        // Unchanged caster inputs allow a replacement to retain submitted visibility. The resource owner
+        // separately checks normalized light values that participate in shadow allocation.
         const internal::ForwardSceneGeneration* matchingCastersOrNull = nullptr;
+        bool canReuseGeometry = false;
         if (hasRevisions == true && state.Current.Get() != nullptr && state.Current->CoveragePolicy == policy)
         {
             RenderGraphSceneRevisions previous = state.Current->Revisions;
+            previous.Lights = revisions.Lights;
+            canReuseGeometry = previous == revisions;
             previous.Environment = revisions.Environment;
             if (previous == revisions)
             {
                 matchingCastersOrNull = state.Current->ForwardGeneration.Get();
             }
         }
-        const Status prepared =
-            state.ForwardResources.Prepare(source, candidate->ForwardGeneration, footprint, matchingCastersOrNull);
+        const Status prepared = state.ForwardResources.Prepare(source,
+                                                               candidate->ForwardGeneration,
+                                                               footprint,
+                                                               matchingCastersOrNull,
+                                                               canReuseGeometry);
         if (IsAccepted(prepared) == false)
         {
             return prepared;

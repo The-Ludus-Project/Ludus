@@ -47,6 +47,13 @@ constexpr usize TRIANGLE_CORNER_COUNT = 3;
 /// World-space margin for the sky visibility maps.
 constexpr math::Vector3 SKY_VISIBILITY_BOUNDS_PADDING_METRES{0.5F, 0.5F, 0.5F};
 
+bool HasCompletedShadowAtlas(const DeferredShadowAtlas& atlas) noexcept
+{
+    const uint32 leadingCount = atlas.DirectionalCount + atlas.NearCount + atlas.SkyCount + atlas.LocalSkyCount;
+    return atlas.Submitted.IsCleared == true && atlas.Submitted.DrawnDirectional == leadingCount &&
+           atlas.Submitted.NextFace == atlas.Faces.GetSize();
+}
+
 bool IsDirectionalShadowCandidate(const DirectLight& light) noexcept
 {
     return light.Kind == LightKind::Directional && light.ShouldCastRasterShadows == true && light.Intensity > 0 &&
@@ -687,7 +694,7 @@ struct ForwardSceneGeneration::State final
     /// Shadow casters with allocated atlas faces; empty without a culling grid.
     Array<MeshLightShadowCaster> MeshLightShadowCasters;
     /// Shared directional and mesh-light atlas. It exists only when at least one projection is needed.
-    core::UniquePtr<PreparedShadowResources> ShadowResources;
+    SharedPtr<PreparedShadowResources> ShadowResources;
     uint64 OccupiedMeshLightTexels = 0;
     /// Eligible directional lights beyond MAX_DIRECTIONAL_SHADOW_REGIONS, which illuminate unshadowed.
     uint32 UnshadowedDirectionalLights = 0;
@@ -696,9 +703,8 @@ struct ForwardSceneGeneration::State final
     uint64 SkyAnchorSourceId = 0;
     bool HasSkyAnchor = false;
     bool HasRoomScaleItem = false;
-    EnvironmentMap Environment;
+    SharedPtr<EnvironmentMap> Environment;
     usize PreparedMaterials = 0;
-    bool HasEnvironment = false;
     ~State() noexcept
     {
         if (OwnerOrNull == nullptr)
@@ -883,17 +889,15 @@ const PreparedShadowResources& ForwardSceneGeneration::GetShadowResources() cons
 {
     return *mState->ShadowResources;
 }
-Status
-ForwardSceneGeneration::PrepareCameraShadows(const DirectionalNearFootprint& footprint,
-                                             core::UniquePtr<PreparedShadowResources>& outReplacement) const noexcept
+Status ForwardSceneGeneration::PrepareCameraShadows(const DirectionalNearFootprint& footprint,
+                                                    SharedPtr<PreparedShadowResources>& outReplacement) const noexcept
 {
     if (CanReuseDirectionalNearCascades(footprint) == true)
     {
         return Status::Ready;
     }
-    core::UniquePtr<PreparedShadowResources> candidate;
-    candidate.Reset(new (std::nothrow) PreparedShadowResources);
-    if (candidate.Get() == nullptr)
+    SharedPtr<PreparedShadowResources> candidate;
+    if (TryMakeShared(GetSystemAllocationDomain(), candidate) != OwnershipStatus::Ok)
     {
         return Status::OutOfMemory;
     }
@@ -927,7 +931,7 @@ ForwardSceneGeneration::PrepareCameraShadows(const DirectionalNearFootprint& foo
     }
     return status;
 }
-void ForwardSceneGeneration::CommitCameraShadows(core::UniquePtr<PreparedShadowResources>& inoutReplacement) noexcept
+void ForwardSceneGeneration::CommitCameraShadows(SharedPtr<PreparedShadowResources>& inoutReplacement) noexcept
 {
     mState->ShadowResources.Swap(inoutReplacement);
     RenderGraphSceneResourceReport& report = mState->OwnerOrNull->Report;
@@ -1177,9 +1181,9 @@ Status ForwardSceneGeneration::Poll() noexcept
             }
         }
     }
-    if (state.HasEnvironment == true)
+    if (state.Environment.Get() != nullptr)
     {
-        const Status status = state.Environment.GetStatus();
+        const Status status = state.Environment->GetStatus();
         if (status != Status::Ready)
         {
             return status;
@@ -1223,10 +1227,59 @@ Status ForwardSceneGeneration::Poll() noexcept
     }
     return Status::Ready;
 }
+Status ForwardSceneResources::prepareIntensityUpdate(ForwardSceneGeneration& inoutGeneration,
+                                                     const ForwardSceneGeneration& previous,
+                                                     const LightSelection& normalized) noexcept
+{
+    const ForwardSceneGeneration::State& source = *previous.mState;
+    ForwardSceneGeneration::State& candidate = *inoutGeneration.mState;
+    // Copy the lightweight draw/material descriptions and pin the same immutable geometry and textures.
+    // The published generation remains drawable until the ordinary material preparation has completed.
+    if (candidate.MeshPins.TryAddRange(source.MeshPins.AsView()) == false ||
+        candidate.TexturePins.TryAddRange(source.TexturePins.AsView()) == false ||
+        candidate.Items.TryAddRange(source.Items.AsView()) == false ||
+        candidate.Descriptions.TryAddRange(source.Descriptions.AsView()) == false ||
+        candidate.Lights.TryAddRange({normalized.Lights, normalized.Count}) == false ||
+        candidate.BakedLightIds.TryAddRange(source.BakedLightIds.AsView()) == false ||
+        candidate.MeshLightWords.TryAddRange(source.MeshLightWords.AsView()) == false ||
+        candidate.MeshLightShadowCasters.TryAddRange(source.MeshLightShadowCasters.AsView()) == false ||
+        candidate.Materials.TryResize(source.Descriptions.GetSize()) == false)
+    {
+        return Status::OutOfMemory;
+    }
+    ForwardSceneResources::State& owner = *mState;
+    for (const usize index : candidate.MeshPins)
+    {
+        ++owner.Meshes[index].Pins;
+        ++owner.Report.ReusedMeshes;
+    }
+    for (const usize index : candidate.TexturePins)
+    {
+        if (index != NO_RESOURCE)
+        {
+            ++owner.Textures[index].Pins;
+            ++owner.Report.ReusedTextures;
+        }
+    }
+    candidate.OwnerOrNull = &owner;
+    candidate.SurfaceChartDraws = source.SurfaceChartDraws;
+    candidate.ProbeReceiverDraws = source.ProbeReceiverDraws;
+    candidate.MeshLightCount = source.MeshLightCount;
+    candidate.MeshLightGridWord = source.MeshLightGridWord;
+    candidate.ShadowResources = source.ShadowResources;
+    candidate.OccupiedMeshLightTexels = source.OccupiedMeshLightTexels;
+    candidate.UnshadowedDirectionalLights = source.UnshadowedDirectionalLights;
+    candidate.Clusters = source.Clusters;
+    candidate.BoundsWorld = source.BoundsWorld;
+    candidate.Environment = source.Environment;
+    return inoutGeneration.Poll();
+}
+
 Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                                       core::UniquePtr<ForwardSceneGeneration>& outGeneration,
                                       const DirectionalNearFootprint& footprint,
-                                      const ForwardSceneGeneration* matchingCastersOrNull) noexcept
+                                      const ForwardSceneGeneration* matchingCastersOrNull,
+                                      bool canReuseGeometry) noexcept
 {
     if (mState.Get() == nullptr || outGeneration.Get() != nullptr)
     {
@@ -1245,13 +1298,6 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
         return Status::OutOfMemory;
     }
     ForwardSceneGeneration::State& candidate = *generation->mState;
-    candidate.OwnerOrNull = &owner;
-    candidate.ShadowResources.Reset(new (std::nothrow) PreparedShadowResources);
-    if (candidate.ShadowResources.Get() == nullptr)
-    {
-        return Status::OutOfMemory;
-    }
-    candidate.ShadowResources->Device = owner.Device;
     if (scene.HasMaterialInterface == false || scene.Inputs.Materials.IsValid() == false ||
         scene.Inputs.Lights.IsValid() == false || scene.Inputs.EnvironmentPixels.IsValid() == false ||
         scene.Inputs.Materials.GetSize() > format::MAX_ITEMS || IsSceneRadianceValid(scene.Inputs.Environment) == false)
@@ -1279,6 +1325,45 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
             return Status::Unsupported;
         }
     }
+    if (matchingCastersOrNull != nullptr)
+    {
+        const Array<DirectLight>& previous = matchingCastersOrNull->mState->Lights;
+        if (previous.GetSize() != normalized.Count)
+        {
+            matchingCastersOrNull = nullptr;
+        }
+        for (usize index = 0; matchingCastersOrNull != nullptr && index < normalized.Count; ++index)
+        {
+            DirectLight light = normalized.Lights[index];
+            light.RasterIntensityMultiplier = previous[index].RasterIntensityMultiplier;
+            if (light != previous[index])
+            {
+                matchingCastersOrNull = nullptr;
+            }
+        }
+    }
+    if (canReuseGeometry == true && matchingCastersOrNull != nullptr &&
+        matchingCastersOrNull->CanReuseDirectionalNearCascades(footprint) == true)
+    {
+        const DeferredShadowAtlas& atlas = matchingCastersOrNull->GetShadowResources().Atlas;
+        // Completed shadow maps need no new packets. Old mask packet material slots belong to the
+        // original generation and are never read when no faces remain to draw.
+        if (atlas.WidthTexels == 0 || HasCompletedShadowAtlas(atlas) == true)
+        {
+            const Status status = prepareIntensityUpdate(*generation, *matchingCastersOrNull, normalized);
+            if (IsAccepted(status) == true)
+            {
+                outGeneration = Move(generation);
+            }
+            return status;
+        }
+    }
+    candidate.OwnerOrNull = &owner;
+    if (TryMakeShared(GetSystemAllocationDomain(), candidate.ShadowResources) != OwnershipStatus::Ok)
+    {
+        return Status::OutOfMemory;
+    }
+    candidate.ShadowResources->Device = owner.Device;
     if (owner.HasSurfaceCharts == true &&
         (scene.Inputs.SurfaceCharts.IsValid() == false || scene.Inputs.BakedLightIds.IsValid() == false ||
          (scene.Inputs.SurfaceCharts.IsEmpty() == false &&
@@ -1346,12 +1431,15 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
         environment.FilterWidth = ENVIRONMENT_FILTER_WIDTH;
         environment.FilterSamples = ENVIRONMENT_FILTER_SAMPLES;
         environment.CpuByteBudget = ENVIRONMENT_CPU_BYTES;
-        const Status status = candidate.Environment.Initialize(owner.Device, environment);
+        if (TryMakeShared(GetSystemAllocationDomain(), candidate.Environment) != OwnershipStatus::Ok)
+        {
+            return Status::OutOfMemory;
+        }
+        const Status status = candidate.Environment->Initialize(owner.Device, environment);
         if (IsAccepted(status) == false)
         {
             return status;
         }
-        candidate.HasEnvironment = true;
     }
     usize probeTexture = NO_RESOURCE;
     if (owner.HasProbeGi == true && hasProbeVolume == true && scene.Inputs.ProbeReceiverIds.IsEmpty() == false)
@@ -1562,7 +1650,7 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
             description.IsEmissionTwoSided = material.IsEmissionTwoSided;
             description.EnvironmentIrradiance = scene.Inputs.Environment;
             description.EnvironmentRadiance = scene.Inputs.Environment;
-            description.EnvironmentOrNull = candidate.HasEnvironment == true ? &candidate.Environment : nullptr;
+            description.EnvironmentOrNull = candidate.Environment.Get();
             const StaticArray<rhi::TextureCpuContent, MATERIAL_TEXTURE_COUNT> sources{
                 {material.ColorTexture, material.SurfaceTexture, material.EmissionTexture}};
             StaticArray<rhi::TextureHandle*, MATERIAL_TEXTURE_COUNT> destinations{
@@ -1759,10 +1847,7 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                 const DeferredShadowAtlas& old = previous.Atlas;
                 if (old.WidthTexels == atlas.WidthTexels && old.HeightTexels == atlas.HeightTexels &&
                     old.NearCount == atlas.NearCount && old.LocalSkyCount == atlas.LocalSkyCount &&
-                    old.Submitted.IsCleared == true &&
-                    old.Submitted.DrawnDirectional ==
-                        old.DirectionalCount + old.NearCount + old.SkyCount + old.LocalSkyCount &&
-                    old.Submitted.NextFace == old.Faces.GetSize())
+                    HasCompletedShadowAtlas(old) == true)
                 {
                     candidate.ShadowResources->Backing = previous.Backing;
                     atlas.Submitted = old.Submitted;

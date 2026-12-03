@@ -3149,6 +3149,27 @@ Save and Undo work through the normal World commands. A World can have one
 Atmosphere.
 [Renderer contract](../architecture/renderer-systems.md#clear-sky-atmosphere-design)
 
+### Realtime light flicker
+
+Select an authored **Point Light**, **Spot Light**, or **Directional Light** and
+open **Properties → Light → Flicker**. Turn on **Intermittent dips** and use
+**Apply Faulty Fixture Preset** to return the controls to their starting values.
+Set minimum intensity as a percentage of the light's intensity, choose dips per
+minute, then set fade-down, hold and recovery in milliseconds. Irregularity
+moves the dip within each window without letting envelopes overlap. At 0% the
+dip is centred in each window. Change **Seed** to choose a different pattern for
+the same light. **Play curve preview** moves a marker over the calculated
+intensity without advancing the World.
+
+Use **Apply**, **Undo** and **Save World** as with other Light edits. A light with
+**Bake always-on lighting** enabled asks for confirmation before converting to
+realtime. **Convert and enable** clears the bake flag and enables flicker in one
+undoable edit. A disabled light stays off.
+
+The built-in native Raster player applies the effect during Play and in native
+exports. Restarting Play restarts the pattern. A World saved before Flicker was
+added keeps its steady lights.
+
 ### Baking always-on lights
 
 In the default World, select an authored **Point Light**, **Spot Light**, or

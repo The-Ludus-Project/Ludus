@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 
-def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None):
+def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=False):
     # Version 4 indexed LUSCN. The wall faces +Z two metres in front of spawn.
     scene = bytearray(b"LUSCN01\0")
 
@@ -30,8 +30,12 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None):
         put("6I", 0, 1, 2, 0, 2, 3)
     for index in range(2):
         put("2I12fQ", index, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, index + 1)
-    put("4I3f", 1, 1, 0, 0, 0, 0, 0)
-    put("Q2I12f", 3, 0, 1, 100, 100, 100, 0, 0, 0, 0, -.8, -.6, 100, .9, .8)
+    put("4I3f", 1, 3 if flicker else 1, 0, 0, 0, 0, 0)
+    sun = 1 if flicker else 100
+    put("Q2I12f", 3, 0, 1, sun, sun, sun, 0, 0, 0, 0, -.8, -.6, 100, .9, .8)
+    if flicker:
+        for source, x in [(4, -.62), (5, .62)]:
+            put("Q2I12f", source, 1, 1, 100, 100, 100, x, 1.6, -1.7, 0, 0, -1, .74, .9, .8)
     zero = [0, 0, 0]
     sky = dict(enabled=True, anchorWorld=zero, upWorld=[0, 1, 0], toSunWorld=[0, .8, .6],
                solarIlluminance=[100]*3, solarRadiusRadians=.004675, sunSourceId="3", lightScene=True,
@@ -51,6 +55,13 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None):
         header["entities"].append(dict(id="switch", interactBehavior=dict(
             asset="1", revision="1", light="3", position=[0, 1.6, 0], reach=2)))
         header["behaviorPackage"] = dict(bytes=behavior_bundle.hex(), sha256=hashlib.sha256(behavior_bundle).hexdigest())
+    if flicker:
+        sky["enabled"] = False
+        header["version"] = 4
+        header["entities"].append(dict(id="fixture", lightSourceId="4", light=dict(
+            enabled=True, flicker=dict(enabled=True, minimumPercent=0, dipsPerMinute=60,
+                fadeDownMilliseconds=200, holdMilliseconds=100, recoveryMilliseconds=200,
+                irregularityPercent=0, seed=4))))
     path.write_bytes(json.dumps(header).encode() + b"\n" + scene)
 
 
@@ -74,6 +85,27 @@ def require_rendered_toggle(output):
         return sum((color >> shift) & 255 for shift in (0, 8, 16))
     if not brightness(rgb[1]) < min(brightness(rgb[0]), brightness(rgb[6])):
         raise RuntimeError(f"The rendered center pixel did not darken and recover: {rgb}")
+
+
+def verify_flicker(player):
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "flicker.luplay"
+        make_fixture(path, flicker=True)
+        output, _ = run_fixture(player, path)
+        samples = [tuple(map(int, values)) for values in re.findall(
+            r"Flicker sample (\d+) rgb (\d+) steady (\d+) meshes (\d+) shadow revision (\d+) maps (\d+)", output)]
+        if len(samples) != 3:
+            raise RuntimeError(f"Expected steady, dip and recovered samples: {output[-4000:]}")
+        before, dip, after = samples
+        def brightness(rgb):
+            return sum((rgb >> shift) & 255 for shift in (0, 8, 16))
+        if not (before[1] == after[1] and brightness(before[1]) > brightness(dip[1]) + 30):
+            raise RuntimeError(f"The left fixture did not visibly dip and recover: {samples}")
+        if before[2] == 0 or not before[2] == dip[2] == after[2]:
+            raise RuntimeError(f"The right fixture did not stay lit at a constant intensity: {samples}")
+        if not all(before[3:]) or not before[3:] == dip[3:] == after[3:]:
+            raise RuntimeError(f"The intensity change recreated meshes or submitted a new shadow atlas: {samples}")
+        print(f"Metal fixture (frame, flickering RGB, steady RGB, meshes, shadow revision, maps): {samples}")
 
 
 def verify(player, behavior_bundle=None):
@@ -165,6 +197,8 @@ def verify_editor_preparation(editor, player, behavior_bundle, fixture_world):
 if __name__ == "__main__":
     if sys.argv[1] == "--write":
         make_fixture(Path(sys.argv[2]))
+    elif sys.argv[1] == "--flicker":
+        verify_flicker(sys.argv[2])
     else:
         package = None
         if len(sys.argv) > 2:
