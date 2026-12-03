@@ -406,6 +406,10 @@ if(LUDUS_BUILD_TESTS)
     target_compile_options(ludus_renderer_tests PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
     ludus_apply_project_defaults(ludus_renderer_tests)
     ludus_enable_test_exceptions(ludus_renderer_tests)
+    # This case matches the reference backend's reported API to the SDR composite's native artifact.
+    if(LUDUS_SLANG_COMPILER AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+        target_compile_definitions(ludus_renderer_tests PRIVATE LUDUS_RENDERER_TEST_SDR_COMPOSITE_NATIVE=1)
+    endif()
     add_executable(ludus_reference_material_tests tests/reference_material_tests.cpp
         tests/reference_multiple_scattering_tests.cpp tests/raster_ggx_trial_tests.cpp
         tests/hair_card_tests.cpp tests/skin_diffusion_tests.cpp)
