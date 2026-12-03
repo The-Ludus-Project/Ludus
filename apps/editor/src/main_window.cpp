@@ -2268,6 +2268,14 @@ void MainWindow::RenderStatus()
     // The line is a glance, not a log: the state, then at most a short result and a short setup state, each a
     // phrase. Each problem is said once: the banner and Error List carry the full text, and the tooltip keeps
     // every detail this line leaves out (the result's message and the whole setup status).
+    // While the built-in player runs, the line says what is playing. The last result and the saved setup state say
+    // nothing about the game, so they wait until it ends; the notice above the toolbar says how to control it.
+    const bool isPlaying =
+        mPlayProgressOrNull->GetStage() == PlayProgressStage::Controllable && state.OperationPhase == Phase::Running;
+    if (isPlaying == true)
+    {
+        phase = QStringLiteral("Playing %1").arg(mPlayWorldName);
+    }
     QStringList parts{state.OperationPhase == Phase::Idle ? QStringLiteral("Ready") : phase};
     // A failed setup check is described by the setup problem below, in its own words; a generic code
     // description beside it would say something different about the same event.
@@ -2277,11 +2285,11 @@ void MainWindow::RenderStatus()
     // Only a message's headline, the part before any colon: "Setup checked: presets, SDKs, tools…" reads
     // "Setup checked". The tooltip keeps the rest.
     const auto headline = [](const QString& text) { return text.section(QStringLiteral(": "), 0, 0).trimmed(); };
-    if (state.Result.Kind == Outcome::Success && resultSummary.isEmpty() == false)
+    if (isPlaying == false && state.Result.Kind == Outcome::Success && resultSummary.isEmpty() == false)
     {
         parts.append(headline(resultSummary));
     }
-    else if (state.Result.Kind != Outcome::None && isResultExplainedBySetup == false)
+    else if (isPlaying == false && state.Result.Kind != Outcome::None && isResultExplainedBySetup == false)
     {
         parts.append(QStringLiteral("Last result: %1").arg(DescribeResultCode(state.Result.Code)));
     }
@@ -2299,7 +2307,7 @@ void MainWindow::RenderStatus()
                                                                            : setupGuidance.StatusPhrase)
                          : setupGuidance.Headline);
     }
-    else if (setupSummary.isEmpty() == false &&
+    else if (isPlaying == false && setupSummary.isEmpty() == false &&
              (resultSummary.isEmpty() == true || setupSummary.contains(resultSummary) == false))
     {
         parts.append(headline(setupSummary));

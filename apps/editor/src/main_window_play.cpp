@@ -629,6 +629,8 @@ void MainWindow::showPlayStage(PlayProgressStage stage)
     }
     mPlayProgressOrNull->ShowStage(stage, mPlayWorldName, mPlaySpawnName, mIsPlayProgressInViewport);
     mPlayProgressOrNull->SetNote(stage == PlayProgressStage::Hidden ? QString() : mPlayRasterNote);
+    // The status line names a game that is playing; a stage change is its cue.
+    RenderStatus();
     // Stop and Cancel retire a Play that is still waiting, before any job exists to stop.
     RenderCapabilities();
 }

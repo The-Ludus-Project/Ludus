@@ -4,10 +4,13 @@
 #include "internal/play_progress.h"
 #include "design_tokens.h"
 
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QSize>
 #include <QSizePolicy>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -19,6 +22,60 @@ namespace
 /// The busy indicator's size beside the stage text.
 constexpr int BUSY_WIDTH = 120;
 constexpr int BUSY_HEIGHT = design::SPACING_SMALL;
+
+/// A wrapping text label for a toolbar row: it is as tall as its text needs at its current width, and no taller.
+///
+/// A word-wrapped QLabel reports a minimum height for its narrowest width, one word to a line, and a toolbar row
+/// takes that as its height. The stage text then made the notice a band of about 40 lines. A toolbar does not ask
+/// a widget for its height at a given width, so this label turns the wrapped height into its size hint and asks
+/// the toolbar for a new height only when a resize changes the line count.
+class NoticeTextLabel final : public QLabel
+{
+public:
+    explicit NoticeTextLabel(QWidget* parent) : QLabel(parent)
+    {
+        setWordWrap(true);
+        // The row gives the label its width; its words never ask for more.
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+
+    [[nodiscard]] bool hasHeightForWidth() const override
+    {
+        return false;
+    }
+
+    [[nodiscard]] QSize sizeHint() const override
+    {
+        return QSize(0, wrappedHeight());
+    }
+
+    [[nodiscard]] QSize minimumSizeHint() const override
+    {
+        return QSize(0, wrappedHeight());
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QLabel::resizeEvent(event);
+        const int height = wrappedHeight();
+        if (height != mWrappedHeight)
+        {
+            mWrappedHeight = height;
+            updateGeometry();
+        }
+    }
+
+private:
+    /// The height of the text wrapped to the label's width; one line before the label has a width.
+    [[nodiscard]] int wrappedHeight() const
+    {
+        const int line = fontMetrics().lineSpacing() + contentsMargins().top() + contentsMargins().bottom();
+        return width() > 0 && text().isEmpty() == false ? qMax(line, QLabel::heightForWidth(width())) : line;
+    }
+
+    int mWrappedHeight = 0;
+};
 } // namespace
 
 bool IsPlayWaitStage(PlayProgressStage stage) noexcept
@@ -62,8 +119,9 @@ QString DescribePlayProgress(PlayProgressStage stage, const QString& world, cons
 }
 
 PlayProgressNotice::PlayProgressNotice(QWidget* parent)
-    : QToolBar(QStringLiteral("Play progress"), parent), mText(new QLabel(this)), mNote(new QLabel(this)),
-      mBusy(new QProgressBar(this)), mStop(new QPushButton(QStringLiteral("Cancel"), this))
+    : QToolBar(QStringLiteral("Play progress"), parent), mText(new NoticeTextLabel(this)),
+      mNote(new NoticeTextLabel(this)), mBusy(new QProgressBar(this)),
+      mStop(new QPushButton(QStringLiteral("Cancel"), this))
 {
     setObjectName(QStringLiteral("playProgress"));
     setMovable(false);
@@ -76,13 +134,9 @@ PlayProgressNotice::PlayProgressNotice(QWidget* parent)
     mText->setParent(row);
     mText->setObjectName(QStringLiteral("playProgressText"));
     mText->setTextFormat(Qt::PlainText);
-    mText->setWordWrap(true);
-    mText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     mNote->setParent(row);
     mNote->setObjectName(QStringLiteral("playProgressNote"));
     mNote->setTextFormat(Qt::PlainText);
-    mNote->setWordWrap(true);
-    mNote->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     mNote->hide();
     QVBoxLayout* text = new QVBoxLayout;
     text->setContentsMargins(0, 0, 0, 0);
