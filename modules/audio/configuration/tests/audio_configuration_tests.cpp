@@ -5,6 +5,8 @@
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/memory/allocation_domain.hpp>
+#include <ludus/foundation/memory/allocation_statistics.hpp>
+#include <ludus/foundation/time/time.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -20,6 +22,16 @@ constexpr uint32 MUSIC_BUS = 1;
 constexpr uint32 EFFECTS_BUS = 2;
 constexpr usize BUS_COUNT = 3;
 constexpr AudioMixBuses ROLES{ .Master = MASTER_BUS, .Music = MUSIC_BUS, .Effects = EFFECTS_BUS };
+
+void* AllocateSystemStorage(void*, usize bytes, usize alignment) noexcept
+{
+    return GetSystemAllocationDomain().TryAllocate(bytes, alignment);
+}
+
+void FreeSystemStorage(void*, void* allocation, usize bytes, usize alignment) noexcept
+{
+    GetSystemAllocationDomain().Free(allocation, bytes, alignment);
+}
 
 config::Explanation Explain(const config::Context& context, std::string_view name)
 {
@@ -38,10 +50,10 @@ Set(config::Context& inoutContext, config::Layer layer, std::string_view name, c
     return inoutContext.Prepare(layer, {&edit, 1}, false, inoutContext.Revision(), error);
 }
 
-void Startup(config::Context& outContext, float32 master)
+void Startup(config::Context& outContext, float32 master, const AllocationDomain& domain = GetSystemAllocationDomain())
 {
     config::Diagnostic error;
-    REQUIRE(outContext.Initialize(AudioSchema(), GetSystemAllocationDomain(), error) == config::Status::Ok);
+    REQUIRE(outContext.Initialize(AudioSchema(), domain, error) == config::Status::Ok);
     REQUIRE(Set(outContext, config::Layer::Preference, "audio.volume.master", config::Value::FromFloat32(master)) ==
             config::Status::Ok);
     REQUIRE(outContext.Commit(outContext.Revision(), error) == config::Status::Ok);
@@ -63,13 +75,18 @@ void StartSession(AudioSystem& outSystem, const config::Context& context)
     REQUIRE(outSystem.Initialize(settings) == Status::Ok);
 }
 
-void RenderBoundary(AudioSystem& inoutSystem)
+Status RenderQuantum(AudioSystem& inoutSystem)
 {
     StaticArray<float32, static_cast<usize>(CONTROL_QUANTUM_FRAMES) * 2> output{};
-    REQUIRE(inoutSystem.RenderOffline({output.GetData(), output.GetSize()},
-                                      ChannelLayout::Stereo,
-                                      BufferLayout::Interleaved,
-                                      CONTROL_QUANTUM_FRAMES) == Status::Ok);
+    return inoutSystem.RenderOffline({output.GetData(), output.GetSize()},
+                                     ChannelLayout::Stereo,
+                                     BufferLayout::Interleaved,
+                                     CONTROL_QUANTUM_FRAMES);
+}
+
+void RenderBoundary(AudioSystem& inoutSystem)
+{
+    REQUIRE(RenderQuantum(inoutSystem) == Status::Ok);
 }
 
 float32 TargetGain(const AudioSystem& system, uint32 bus)
@@ -85,9 +102,9 @@ struct Fixture final
     config::Context Settings;
     AudioSystem Audio;
     AudioMixOwner Mix;
-    explicit Fixture(float32 master = 0.5F)
+    explicit Fixture(float32 master = 0.5F, const AllocationDomain& domain = GetSystemAllocationDomain())
     {
-        Startup(Settings, master);
+        Startup(Settings, master, domain);
         StartSession(Audio, Settings);
         REQUIRE(Mix.Initialize(Settings, Audio, ROLES) == MixStatus::Ok);
         REQUIRE(Settings.SealStartup() == config::Status::Ok);
@@ -344,4 +361,89 @@ TEST_CASE("Mix status names are stable", "[audio][configuration]")
     CHECK(MixStatusName(MixStatus::Ok) == "Ok");
     CHECK(MixStatusName(MixStatus::AwaitingAcknowledgement) == "AwaitingAcknowledgement");
     CHECK(MixStatusName(MixStatus::ConfigurationFailed) == "ConfigurationFailed");
+}
+
+TEST_CASE("Measure configuration prepare, commit and offline mix acknowledgement", "[audio][.qualification]")
+{
+    constexpr uint64 SAMPLE_COUNT = 1000;
+    const AllocationDomain domain(nullptr, AllocateSystemStorage, FreeSystemStorage);
+    {
+        Fixture fixture(0.5F, domain);
+        const AllocationStatistics before = GetAllocationStatistics(domain);
+        uint64 prepareNanoseconds = 0;
+        uint64 applyNanoseconds = 0;
+        uint64 acknowledgeNanoseconds = 0;
+        for (uint64 i = 0; i < SAMPLE_COUNT; ++i)
+        {
+            const config::Assignment edit
+            {
+                .Name = "audio.volume.music",
+                .Data = config::Value::FromFloat32(i % 2 == 0 ? 0.5F : 1.0F),
+            };
+            config::Diagnostic error;
+            const uint64 revision = fixture.Settings.Revision();
+            const uint64 beforePrepare = time::NowTicks();
+            const config::Status prepared =
+                fixture.Settings.Prepare(config::Layer::Session, {&edit, 1}, false, revision, error);
+            const uint64 afterPrepare = time::NowTicks();
+            REQUIRE(prepared == config::Status::Ok);
+
+            const uint64 beforeApply = time::NowTicks();
+            const MixStatus applied = fixture.Mix.Apply(revision, error);
+            const uint64 afterApply = time::NowTicks();
+            REQUIRE(applied == MixStatus::Ok);
+            REQUIRE(fixture.Mix.GetReport().IsAwaitingAcknowledgement == true);
+
+            const uint64 beforeBoundary = time::NowTicks();
+            const Status rendered = RenderQuantum(fixture.Audio);
+            fixture.Mix.Service();
+            const uint64 afterBoundary = time::NowTicks();
+            REQUIRE(rendered == Status::Ok);
+            const AudioMixReport report = fixture.Mix.GetReport();
+            REQUIRE(report.IsAwaitingAcknowledgement == false);
+            REQUIRE(report.AppliedGeneration == report.PublishedGeneration);
+            prepareNanoseconds += afterPrepare - beforePrepare;
+            applyNanoseconds += afterApply - beforeApply;
+            acknowledgeNanoseconds += afterBoundary - beforeBoundary;
+        }
+
+        const AllocationStatistics after = GetAllocationStatistics(domain);
+        CHECK(after.Validity == AccountingValidity::Valid);
+        CHECK(after.AllocationCount == before.AllocationCount);
+        CHECK(after.LiveRequestedBytes == before.LiveRequestedBytes);
+        CHECK(after.PeakRequestedBytes == before.PeakRequestedBytes);
+        INFO("Audio config retained bytes="
+             << before.LiveRequestedBytes << " blocks=" << before.LiveBlocks << " samples=" << SAMPLE_COUNT
+             << " mean prepare ns=" << prepareNanoseconds / SAMPLE_COUNT
+             << " mean apply including commit ns=" << applyNanoseconds / SAMPLE_COUNT
+             << " mean offline render quantum and acknowledgement ns=" << acknowledgeNanoseconds / SAMPLE_COUNT);
+        SUCCEED("Measured the production offline owner");
+    }
+    CHECK(GetAllocationStatistics(domain).LiveRequestedBytes == 0);
+
+    // Measure the core commit separately before connecting an audio owner.
+    config::Context settings;
+    config::Diagnostic error;
+    REQUIRE(settings.Initialize(AudioSchema(), domain, error) == config::Status::Ok);
+    const AllocationStatistics before = GetAllocationStatistics(domain);
+    uint64 commitNanoseconds = 0;
+    for (uint64 i = 0; i < SAMPLE_COUNT; ++i)
+    {
+        const config::Assignment edit
+        {
+            .Name = "audio.volume.music",
+            .Data = config::Value::FromFloat32(i % 2 == 0 ? 0.5F : 1.0F),
+        };
+        const uint64 revision = settings.Revision();
+        REQUIRE(settings.Prepare(config::Layer::Session, {&edit, 1}, false, revision, error) == config::Status::Ok);
+        const uint64 beforeCommit = time::NowTicks();
+        const config::Status committed = settings.Commit(revision, error);
+        const uint64 afterCommit = time::NowTicks();
+        REQUIRE(committed == config::Status::Ok);
+        commitNanoseconds += afterCommit - beforeCommit;
+    }
+    CHECK(GetAllocationStatistics(domain).AllocationCount == before.AllocationCount);
+    INFO("Audio config samples=" << SAMPLE_COUNT
+                                 << " mean context-only commit ns=" << commitNanoseconds / SAMPLE_COUNT);
+    SUCCEED("Measured context commit without an owner");
 }

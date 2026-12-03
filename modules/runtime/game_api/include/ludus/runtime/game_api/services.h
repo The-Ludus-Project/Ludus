@@ -40,13 +40,15 @@ enum class LogSeverity : uint32
 
 /// @brief Per-frame data handed to Update.
 ///
-/// Fixed-width, POD. Times are host-owned; the module does not advance wall-clock time itself (design 8). Input is
-/// the current held state, normalized by the host from the Platform contract.
+/// Fixed-width, POD. Input is the current held state, normalized by the host from Platform input.
+/// Native hosted Play at ordinary speed advances one fixed tick per running loop iteration, including the
+/// 10 Hz pacing target while minimized or occluded. A delayed iteration or window restore adds no catch-up.
+/// @see GameApiTable::Update
 struct FrameInput final
 {
-    /// Update callback ordinal. Debug fast-forward can run several updates per presented image.
+    /// Zero-based ordinal of completed Update callbacks in native hosted Play, including paused renders.
     uint64 FrameIndex = 0;
-    /// Simulation timestep in seconds for an advancing update. Paused updates leave the simulation clock frozen.
+    /// Simulation timestep in seconds. Native hosted Play passes 1/60 even on paused render callbacks.
     float64 DeltaSeconds = 0;
     /// Host-owned simulation seconds at the start of the update, excluding paused time.
     float64 ElapsedSeconds = 0;
@@ -57,7 +59,8 @@ struct FrameInput final
     /// The host maps bit 0 to Left (A/left arrow), bit 1 to Right (D/right arrow), and bit 2 to Space.
     /// Focus/reset suppression follows Ludus::Input.
     uint32 HeldActions = 0;
-    uint8 Paused = 0; ///< 1 while the host has the session paused.
+    /// 1 for a paused render callback, 0 for an advancing callback including an explicit paused Step.
+    uint8 Paused = 0;
     uint8 Reserved0 = 0;
     uint8 Reserved1 = 0;
     uint8 Reserved2 = 0;

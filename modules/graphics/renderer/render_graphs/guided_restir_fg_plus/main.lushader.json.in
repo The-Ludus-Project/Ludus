@@ -317,6 +317,14 @@
       "label": "Spatial path reuse (caustics remain temporal only)",
       "type": "Bool",
       "value": true
+    },
+    {
+      "id": "FG_RADIANCE_COMPONENT",
+      "label": "Radiance (0 combined, 1 direct, 2 gather, 3 visible caustics, 4 glossy caustics)",
+      "type": "UInt32",
+      "value": 0,
+      "minimum": 0,
+      "maximum": 4
     }
   ]
 }

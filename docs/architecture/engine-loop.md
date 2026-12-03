@@ -4,6 +4,8 @@ Status: Overview and architecture assessment of the implemented runtime loops,
 read from `develop` at `46f03beb7` on 2026-11-18. The ordering and timing
 contracts stay with their owners; this page maps how executables compose them
 and records where the implementation has drifted from those contracts.
+The [subsystem inventory](#what-drives-each-subsystem) was refreshed for
+[#1786](https://github.com/The-Ludus-Project/Ludus/issues/1786).
 
 Read this page to answer three questions: which loop runs a given executable,
 what happens in one iteration and in which order, and which engine module owns
@@ -192,17 +194,17 @@ called, if at all, by an application loop:
 | Input | `InputSystem::ConsumeStep` | Game host presenter, World reference, input demo: once per presented frame |
 | Gameplay world storage | None (`EntityRegistry`, `ComponentPool` are storage) | World reference `GameWorld::RunTick`, app code |
 | Camera | `TryEvaluateCamera` (stateless) | World reference extraction, cornell-box, editor |
-| Camera rigs and director | `TryAdvanceCameraRig`, `CameraDirector::TryUpdate`, `TryAdvanceControlView` | Nothing outside module tests |
+| [Camera rigs and director](camera-systems.md) | `TryAdvanceCameraRig`, `CameraDirector::TryUpdate`, `TryAdvanceControlView` | The first-person player advances the control view before motion. Stateful rig and director calls are exercised in module tests. |
 | Collision queries | `CollisionWorld` raycasts and casts | Editor walk preview through `first_person_player`'s `WalkingController::Advance` |
-| Fluid field | `Field::TryAdvance` | Nothing outside the SDK consumer test and web probe |
-| Animation | `TryEvaluateComponentPose` | Nothing outside the SDK consumer test |
-| Sequencer | `TryEvaluateSequenceObject`, `TryEvaluateSequenceCamera` | Nothing outside the SDK consumer test |
-| Network | `LinkSimulator::Send`, `Receive` | Nothing outside the SDK consumer test |
-| Audio | `AudioSystem::Service`, `AudioAppAdapter::Update`, content `Loader::Service` | `audio-content` example; editor audio preview and startup sound threads |
-| Resources | `resources::Manager::Service` | `audio-content` example; editor render preview at start and teardown only |
+| [Fluid field](fluid-field.md) | `Field::TryAdvance` | Module and SDK tests, Wasm probe |
+| [Animation](skeletal-animation.md) | `TryEvaluateComponentPose` | Module and SDK tests |
+| [Sequencer](sequencer-cinematics.md) | `TryEvaluateSequenceObject`, `TryEvaluateSequenceCamera` | Offline sequence capture samples cameras before rendering each output frame. Object sampling is exercised in tests. |
+| [Network link simulator](networking.md) | `LinkSimulator::Send`, `Receive` | Core, session, replication and SDK tests |
+| [Audio](audio-authoring.md) | `AudioSystem::Service`, `AudioAppAdapter::Update`, content `Loader::Service` | `audio-content` example; editor audio preview and startup sound service loops |
+| [Resources](resource-management.md) | `resources::Manager::Service` | `audio-content` example; editor render preview during scene residency setup and teardown |
 | Behavior and Luau | `LuauProvider::Invoke`, `BeginDebug` (per event) | `scripted-game` module on a key press; `tools/script-session` |
 | Live properties | `property_binding` codecs | `live-edit-game` callbacks, dispatched by `HostSession::PumpControl` |
-| Shader development | `ShaderReload::Service` | Nothing outside renderer tests; the editor's preview reload mirrors its vocabulary separately |
+| [Shader development](render-graph-authoring.md#persistent-native-compilation-boundary) | `ReloadSession::Service` | Renderer reload tests; Editor Live Preview has its own reload path |
 
 ## Startup and shutdown around the loop
 
@@ -245,7 +247,7 @@ in any refactoring:
 
 | # | Finding | Severity | Size | Issue |
 | --- | --- | --- | --- | --- |
-| 1 | [The fixed-tick contract has no engine implementation](#1-the-fixed-tick-contract-has-no-engine-implementation) | High | M | [#1783](https://github.com/The-Ludus-Project/Ludus/issues/1783) |
+| 1 | [The fixed-tick driver lived in the sample](#1-the-fixed-tick-contract-has-no-engine-implementation) | Resolved | M | [#1783](https://github.com/The-Ludus-Project/Ludus/issues/1783) |
 | 2 | [Game host ticks are coupled to frames](#2-game-host-ticks-are-coupled-to-frames) | High (decision) | M | [#1784](https://github.com/The-Ludus-Project/Ludus/issues/1784) |
 | 3 | [The engine game path cannot draw a World](#3-the-engine-game-path-cannot-draw-a-world) | High (direction) | L | [#1785](https://github.com/The-Ludus-Project/Ludus/issues/1785) |
 | 4 | [Subsystems are built ahead of any loop](#4-subsystems-are-built-ahead-of-any-loop) | High | Policy | [#1786](https://github.com/The-Ludus-Project/Ludus/issues/1786) |
@@ -258,14 +260,11 @@ in any refactoring:
 | 11 | [The input step contract names the wrong unit](#11-the-input-step-contract-names-the-wrong-unit) | Low | S | [#1793](https://github.com/The-Ludus-Project/Ludus/issues/1793) |
 | 12 | [Repeated helpers and constants in the loop path](#12-repeated-helpers-and-constants-in-the-loop-path) | Low | S | [#1794](https://github.com/The-Ludus-Project/Ludus/issues/1794) |
 
-#### 1. The fixed-tick contract has no engine implementation
+#### 1. The fixed-tick driver lived in the sample {#1-the-fixed-tick-contract-has-no-engine-implementation}
 
-[frame-update.md](frame-update.md) is written as an engine contract, but its
-only implementation, `TickDriver`, `TickPolicy`, `InputBridge`, `Mode` and the
-level `Session`, is in [apps/world_demo/world.cpp](../../apps/world_demo/world.cpp)
-(1,827 lines). The same file holds the sample's game rules: scatter, harvest
-and regrow, combat and replay hashing. As a result, every other loop derives
-its own time model:
+The baseline implementation put the driver beside the World Demo's gameplay
+rules. GameplayWorld now exports the driver, and the World Demo supplies a
+callback for its game rules. [Fixed-tick API](../modules/gameplay/world.md#fixed-tick-driving)
 
 | Loop | Time model |
 | --- | --- |
@@ -275,88 +274,59 @@ its own time model:
 | Browser game player | Variable step, 0.1 s clamp |
 | Editor walk preview (`WalkingController`) | Fixed 120 Hz `float64` accumulator, 0.1 s clamp, no interpolation or discard accounting |
 
-A user's game cannot reuse the reviewed driver without copying sample code.
-The second accumulator in
-[walking_controller.cpp](../../modules/gameplay/traversal/src/walking_controller.cpp)
-already differs in representation, rate, clamp and catch-up policy.
-
-**Recommendation.** Move the game-independent pieces, `TickPolicy`,
-`TickDriver`, `InputBridge` and the tick-mode state, into an engine module
-under `modules/gameplay/` (or FoundationTime if it stays world-agnostic). Make
-the driver call a non-template tick callback with a returned status instead of
-`GameWorld::RunTick`. Keep the World reference's rules in the app. Make it a
-structural move first, with the existing
-[simulation tests](../../apps/world_demo/tests/simulation_tests.cpp) moving
-alongside it, then adopt the driver in a separate change.
+Hosted games and the editor walk preview have their own integration work.
+The preview accumulator differs in representation, rate, clamp and
+catch-up policy. [Walking controller](../../modules/gameplay/traversal/src/walking_controller.cpp)
 
 #### 2. Game host ticks are coupled to frames
 
 `HostSession::updateGame` ([host_session.cpp](../../modules/runtime/game_host/src/host_session.cpp))
 passes a constant `1/60 s` delta for each `Update`, and `RunLoop` calls it once
 per paced frame. Its `FrameClock` feeds telemetry only. The code says this is
-intended ("Ticks still follow frames"), but it departs from
-[frame-update.md](frame-update.md#time-and-frame-ownership) in three ways:
+intended ("Ticks still follow frames"), and it differs from the
+[world reference policy](frame-update.md#time-and-frame-ownership) in three ways:
 
 - Simulation speed follows the frame rate: a 30 fps stretch runs the game at
   half speed, with no catch-up.
 - A minimized or occluded window keeps ticking at the 10 Hz hidden rate. The
-  contract says hidden frames drop time.
+  world reference drops hidden time.
 - `FrameInput` carries no interpolation alpha or accepted elapsed time, so a
   module cannot decouple presentation from ticks itself.
 
-**Recommendation.** Decide which contract governs hosted games. Either adopt
-the shared driver from finding 1 in `HostSession` and append the alpha and tick
-count to `FrameInput` through the ABI's negotiated `StructSize` tail, or record
-the frame-coupled model as an explicit exception in frame-update.md and the
-[game API](../../modules/runtime/game_api/include/ludus/runtime/game_api/services.h)
-documentation. As it stands, the code and the design disagree without saying so.
+**Decision.** The [hosted time model and trace](frame-update.md#hosted-gamehost-time-model)
+record frame coupling as the ABI 1 exception. The shared player implementation
+is tracked in [#1787](https://github.com/The-Ludus-Project/Ludus/issues/1787).
 
 #### 3. The engine game path cannot draw a World
 
 The hosted ABI's `RenderParams` is a clear colour plus four reserved scalars
 that are validated but never rendered
 ([services.h](../../modules/runtime/game_api/include/ludus/runtime/game_api/services.h)).
-`FramePresenter::Present` clears and presents the window, and that is all a
-GameHost game can show. World rendering, extraction and the engine `Renderer`
-run only in the World reference. The editor launches that reference as the
-`ludus_world_demo` executable target in a hosted window
-([main_window.cpp](../../apps/editor/src/main_window.cpp)), and the editor links
-the sample's level codec through
+`FramePresenter::Present` clears and presents a window. World Demo runs its own
+World extraction and Renderer, and the Editor links the sample's codec and
+draw conversion through
 [world_demo_adapter.h](../../apps/editor/src/internal/world_demo_adapter.h).
-So there are two game runtimes. The supervised, reloadable one cannot draw, and
-the one that draws is a sample the editor depends on.
+Built-in Starting World Play also has a dedicated first-person player that
+consumes prepared World content. The reloadable GameHost path still lacks
+a World draw contract.
 
-**Recommendation.** Make the next hosted presentation contract a bounded
-snapshot that the host hands to the engine `Renderer`, the `RenderFrame` that
-frame-update.md already defines, rather than growing `RenderParams` scalars.
-Do not add more reserved fields speculatively. Then decide whether the World
-reference becomes a GameHost module, which would remove the editor's dependency
-on sample internals. This is a design decision for an ADR, not a refactor.
+[ADR 0028](../decisions/0028-hosted-world-presentation.md) proposes a bounded
+`RenderFrame` handoff to the engine Renderer and a built-in GameApi provider
+that can draw a prepared World through the supervised host.
 
 #### 4. Subsystems are built ahead of any loop
 
-This is the clearest sign of bloat. Several modules implement per-tick
-behaviour, with tests and SDK consumer coverage, but no loop calls them (see
-[what drives each subsystem](#what-drives-each-subsystem)):
+The [consumer inventory](#what-drives-each-subsystem) distinguishes game loops,
+offline tools, examples, editor services and tests. Those consumers exercise
+different timing contracts. For example, offline capture samples the
+sequencer at an output time, while interactive playback must share a time
+with camera and draw extraction.
 
-- **No caller at all:** camera rigs and the camera director, animation pose
-  evaluation, the sequencer, the fluid field, the network link simulator and
-  `ShaderReload::Service`.
-- **Callers outside the game path only:** audio and resource servicing run in
-  one example and in editor worker threads.
-
-None of these is reachable from the game host or from a game module's
-`Update`. Their timing contracts (who calls them, at which phase, with which
-delta) are therefore untested against a real frame. When the first game
-integrates them, it may find that the API shape is wrong.
-
-**Recommendation.** Before more feature work on these modules, connect each to
-one loop through its frame-update phase: for example camera rigs in
-presentation, animation evaluation after Motion, and audio delivery from the
-presentation outbox. Do this in the shared driver from finding 1, or in the
-World reference until that driver exists. Record in each module's status line
-which loop drives it. Treat "has a consumer loop" as an acceptance condition for
-new per-tick subsystem work, alongside tests.
+The [contributor guide](../../AGENTS.md#build-and-test-conventions) requires a
+consumer loop alongside subsystem tests for new per-tick features. The
+[integration follow-ups](https://github.com/The-Ludus-Project/Ludus/issues/1786)
+name the World reference or a shared-driver application consumer and define
+what each must verify.
 
 #### 5. Three game-API frame loops
 
@@ -458,8 +428,6 @@ status translation, and adopt it in each entry point one at a time. Plan the
 renderer's split by responsibility (reference tracer, GPU preview, raster views)
 into real translation units with narrow state, following the existing
 [renderer decomposition priority](editor-gui-systems.md#implementation-boundaries-and-refactoring).
-Consider an offscreen-only frame on Vulkan and Metal before adding more
-standalone submissions.
 
 **Progress (2026-11-19, [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789)).**
 [frame_producer.h](../../modules/graphics/rhi/include/ludus/graphics/rhi/frame_producer.h)
@@ -494,11 +462,12 @@ example's 8×8 target. Those targets kept image work small. A window's drawable
 can become unavailable or have a zero extent when minimized, so using its
 presenting target cannot guarantee progress for standalone work.
 
-Vulkan now accepts offscreen-only targets alongside Direct3D 12, WebGPU and
-WebGL 2. Vulkan skips swapchain or hosted image acquisition, the surface clear
-and presentation for the offscreen frame. The logical frame extent still must
-be nonzero. Metal still returns `Unsupported`. The Editor's browser-only shadow
-path remains until Metal implements the contract and its evidence is recorded.
+Vulkan, Metal, Direct3D 12, WebGPU and WebGL 2 all accept offscreen-only
+targets. These frames skip surface image acquisition, clearing and presentation.
+They use a nonzero logical extent and can record explicit texture passes,
+compute and transfers. A later presented frame resumes drawable acquisition on
+the same device. Switching the Editor's standalone producers to the shared path
+is tracked in [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789).
 [FrameTarget contract](../../modules/graphics/rhi/include/ludus/graphics/rhi/rhi.h)
 
 The Vulkan Wayland fixture uses a host-signaled Vulkan timeline semaphore to hold two offscreen
@@ -509,10 +478,22 @@ acquiring a real swapchain image. Separate counters verify three completed
 submissions and one accepted presentation. The unavailable drawable is simulated
 at the Vulkan acquisition boundary, so the fixture does not depend on a particular
 compositor's minimize behavior. The gate requires Vulkan 1.2 timeline semaphore
-support. Portable transfer conformance also requires an
-offscreen target on Vulkan. The controlled Metal handoff remains to be verified.
+support.
 [Vulkan fixture](../../modules/graphics/rhi/tests/rhi_tests.cpp) ·
 [Direct3D 12 transfer reference](../../modules/graphics/rhi/tests/d3d12_transfer_tests.cpp)
+
+The Metal Cocoa fixture hides a real window and gates two owned-texture passes
+with a CPU-signaled `MTLSharedEvent`. It checks that both submissions stay
+pending with zero drawable acquisition attempts and zero presentations. After
+restoring the window, the fixture releases the first command buffer at the slot
+wait and verifies that it completes before drawable acquisition while the second
+submission and its texture retirement remain pending. It then checks three
+completed submissions and one native present request for the acquired drawable.
+The local run verified the request and its completed command buffer. A separate
+on-screen check reported a zero Metal display timestamp after restoration, so
+physical display remains unverified. Portable transfer conformance requires
+offscreen targets on both Vulkan and Metal.
+[Metal fixture](../../modules/graphics/rhi/tests/metal_tests.mm)
 
 Thanks to Uwe Zdun and coauthors for recording design context, alternatives and
 consequences together, and to Anton Jansen and Jan Bosch for treating explicit
@@ -599,8 +580,8 @@ lines.
    extraction serves one loop or several.
 2. Finding 1 as a structural move, then finding 5 (one game-API loop), which
    removes most of finding 12. Fix finding 11's comment at the same time.
-3. Finding 4's integration rule before the next per-tick subsystem feature;
-   connect existing modules through the shared driver.
+3. Connect the remaining subsystems in the World reference or an application
+   using the shared driver, following [finding 4](#4-subsystems-are-built-ahead-of-any-loop).
 4. Finding 6's three extractions and finding 7's frame producer helper, one
    boundary per change.
 5. Finding 3 as an ADR, followed by findings 9 and 10, which depend on it.

@@ -37,7 +37,7 @@
 /// vertices (VertexRecordV6 adds a tangent frame), within the same import profile.
 /// Version 7 appends MaterialExtensionV7 after each MaterialRecordV6 to preserve
 /// source names, reflectance and typed optical parameters; other v6 records remain unchanged.
-/// Versions 8 to 10 and 12 to 14 admit further material models in the same layout. Version 11 appends a
+/// Versions 8 to 10 and 12 to 17 admit further material models in the same layout. Version 11 appends a
 /// MaterialProgram record (material_program.h) after the extension of every material whose
 /// model is MaterialModel::Program, and only there.
 ///
@@ -89,10 +89,13 @@ inline constexpr uint32 VERSION_14 = 14;
 inline constexpr uint32 VERSION_15 = 15;
 /// Version 16 admits the raster Eye material using the version-7 record layout.
 inline constexpr uint32 VERSION_16 = 16;
+/// Version 17 admits AnisotropicMetal using the version-7 record layout.
+inline constexpr uint32 VERSION_17 = 17;
 /// Earliest typed bundle version that can store a validated material model.
 [[nodiscard]] constexpr uint32 GetMaterialModelBundleVersion(MaterialModel model) noexcept
 {
-    return model == MaterialModel::Eye                   ? VERSION_16
+    return model == MaterialModel::AnisotropicMetal      ? VERSION_17
+           : model == MaterialModel::Eye                 ? VERSION_16
            : model == MaterialModel::CoatedConductor     ? VERSION_15
            : model == MaterialModel::Skin                ? VERSION_14
            : model == MaterialModel::HairCard            ? VERSION_13
@@ -120,7 +123,8 @@ struct MaterialExtensionV7 final
     float32 AlphaU;                             ///< Resolved GGX alpha, preserving remaproughness=false semantics.
     float32 AlphaV;                             ///< Resolved GGX alpha in the second tangent direction.
     float32 CoatingEta;                         ///< Retained dielectric coating IOR.
-    float32 CoatingThickness;                   ///< Retained PBRT layer optical thickness.
+    float32 CoatingThickness; ///< Model-specific field, including coating optical thickness or anisotropy rotation in
+                              ///< turns.
 };
 static_assert(sizeof(MaterialExtensionV7) == MATERIAL_EXTENSION_V7_BYTES);
 /// Linear Rec.709 RGB photometric proxy; not a spectral PBRT representation.
@@ -171,7 +175,7 @@ inline constexpr float32 MAX_EMISSION = 10000.0F;
 struct Header final
 {
     char Magic[8];        ///< MAGIC.
-    uint32 Version;       ///< VERSION_1 through VERSION_16.
+    uint32 Version;       ///< VERSION_1 through VERSION_17.
     uint32 MeshCount;     ///< 1..BundleLimits::Meshes of the version.
     uint32 MaterialCount; ///< 1..BundleLimits::Materials of the version.
     uint32 TextureCount;  ///< 0..BundleLimits::Textures of the version.
@@ -466,7 +470,7 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 /// True for a version this header describes.
 [[nodiscard]] constexpr bool IsSupportedVersion(uint32 version) noexcept
 {
-    return version >= VERSION_1 && version <= VERSION_16;
+    return version >= VERSION_1 && version <= VERSION_17;
 }
 /// True when the version carries version 3 material emission terms, object source
 /// IDs and the lighting trailer (versions 3 through 15).

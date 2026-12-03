@@ -296,6 +296,10 @@ rhi::RasterStatus EvaluateMetropolisPath(const ReferenceSceneData& scene,
         }
         ReferenceBsdf bsdf = surface.Bsdf;
         bsdf.ProgramOrNull = &surface.Program;
+        if (content::scene_format::UsesDirectionalGgx(bsdf.Scattering) == true)
+        {
+            bsdf.TangentWorld = InterpolateReferenceTangent(triangle, {hit.U, hit.V});
+        }
         math::Vector4 texel = SampleReferenceTexture(instance, uv);
         if (surface.AreAuthoredInputsEnabled == true)
         {

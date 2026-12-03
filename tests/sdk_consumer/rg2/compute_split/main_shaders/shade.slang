@@ -30,7 +30,7 @@ float3 ShadeRecordedHit(SceneContext scene, RayLaunch launch, inout RayQueryCont
                          abs(traced.DistanceWorld - asfloat(surfaceWord.y)) <= RETRACE_TOLERANCE_WORLD &&
                          all(abs(traced.PositionWorld - recorded.PositionWorld) <= RETRACE_TOLERANCE_WORLD);
     }
-    bool isCorrelated = asuint(SampleSceneRandom(queries)) == sampleWord.w;
+    bool isCorrelated = asuint(SampleUniformFloat01(queries)) == sampleWord.w;
     bool isOffsetIndependent = SampleUniformFloat01(launch, PRIMARY_RANDOM_DIMENSION_COUNT) != asfloat(sampleWord.w);
     float triangleShade = isHit == true ? float(surfaceWord.x) / float(GetSceneInfo(scene).TriangleCount) : 0;
     return float3(isCurrent == true && isSameIdentity == true ? 1 : 0,

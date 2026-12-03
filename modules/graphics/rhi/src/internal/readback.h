@@ -21,5 +21,17 @@ struct MetalSurfaceDepthAllocations final
 };
 /// Inspect the active surface's native depth caches.
 [[nodiscard]] MetalSurfaceDepthAllocations GetMetalSurfaceDepthAllocations() noexcept;
+
+/// Synchronous observation points for test-owned completion gates and drawable inspection.
+enum class MetalFrameEvent : ludus::foundation::uint8
+{
+    WaitForSlot,
+    AcquireDrawable,
+    OpenCommand,
+    PresentDrawable,
+};
+using MetalFrameObserver = void (*)(void* contextOrNull, MetalFrameEvent event, void* objectOrNull) noexcept;
+/// Install an observer on the bound owner. The event borrows a command buffer or the acquired drawable.
+void SetMetalFrameObserver(MetalFrameObserver observerOrNull, void* contextOrNull) noexcept;
 #endif
 } // namespace ludus::graphics::rhi::backend

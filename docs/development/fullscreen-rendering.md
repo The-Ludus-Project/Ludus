@@ -1477,6 +1477,56 @@ compute/CPU, upload/readback, resize and loss suites remain acceptance regressio
 those cases have no new speedup claim. Physical/hosted browser, Vulkan/Wayland and
 presentation qualification are separate from software Chromium and headless Metal.
 
+### Final depth discard: physical Vulkan qualification
+
+On 2026-12-03 UTC, the final-depth-discard section of
+[`raster_render_tests.cpp`](../../modules/graphics/rhi/tests/raster_render_tests.cpp)
+passed on a physical Intel UHD 620 (WHL GT2, PCI `8086:3ea0`), Ubuntu 26.04.1,
+Clang/LLD 23.1.4. The headless target was 96 × 64 RGBA8. Each driver profile ran
+three repetitions of 144 paired merged/unmerged frames: 432 complete-image
+comparisons per profile, including 48 warmup pairs and 384 timed pairs. Every
+comparison passed, including the independent foreground/background probes.
+The four draws used three raster scopes without merging and two with merging,
+including the final composite. Available per-pass GPU timings matched those
+physical scope counts and the logical member counts.
+
+| Process-selected Intel driver | Median GPU frame duration, unmerged (µs) | Merged (µs) |
+| --- | --- | --- |
+| Installed Mesa 26.0.8-1ubuntu0.3 | 132.08–132.29 | 122.50–122.75 |
+| Staged Mesa 26.2.4-1ubuntu1~26.04.1 | 144.25–144.42 | 128.08–128.33 |
+
+Ranges contain the medians of the three runs, with 128 measured samples per
+mode per run. These are device-clock frame intervals, separate from the logged
+CPU setup, encoding and completion waits. The tiny fixture does not establish a
+general performance gain or tile-memory traffic reduction. Attachment-traffic
+counters were unavailable. Driver selection was process-scoped; the system
+driver configuration was unchanged.
+
+Supplemental checks on the same physical device rejected a later depth load
+after the discarded frame with `InvalidDescription`, with merging both disabled
+and enabled. Preserved-depth controls were admitted in both modes. A side effect
+between otherwise compatible raster passes retained two separate scopes through
+execution and GPU timing readback. The four canonical `[merge]` contract cases
+also passed (567 assertions), covering boundary mismatches, versioned attachment
+chains and retained submission lifetimes.
+
+Representative merged/unmerged raw readbacks were byte-identical, including
+between the two driver profiles. A private fault variant disabled depth testing
+only for the merged overlay draw; its full-image comparison failed on both
+drivers with 3,696 differing pixels. The unmerged control remained byte-identical
+to the clean frame. Both original positive test targets passed again afterward.
+No production implementation or canonical fixture predicate was changed.
+
+The tests used the verified relocated Development SDK from
+`40ca2b52eda1079a96084bc134375f604eb1063f` and fixture snapshot
+`c750d9f66769efa7abe341c774f9e7de35d7b4aa`. RHI, Platform, Foundation and the
+shared frame/shader fixture sources are unchanged between those revisions.
+This is additional physical Vulkan evidence for the bounded single-color,
+single-sample trial. It does not qualify renderer integration, other backends,
+presentation, or the combined develop batch. The existing tile-device evidence
+and separate renderer integration scope remain recorded in
+[#1318](https://github.com/The-Ludus-Project/Ludus/issues/1318).
+
 
 ## Scalable resource and plan storage (R6)
 

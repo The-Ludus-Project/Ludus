@@ -1758,7 +1758,7 @@ unchanged. The readable plan summary names the source with a
 
 **Random streams in multi-pass sequences.** Every pass of a sequence is seeded
 identically, and each pass's automatic stream starts at dimension zero. Two passes
-that both draw automatic samples (`SampleSceneRandom(queries)`, `SelectLight(scene,
+that both draw automatic samples (`SampleUniformFloat01(queries)`, `SelectLight(scene,
 queries)`) therefore see the same values at each pixel. Decorrelate them with one
 of two patterns:
 
@@ -2379,17 +2379,15 @@ world units. Reprojection, denoising and reduction of correlations from overlapp
 separate shader improvements.
 
 Initial proposal generation evaluates the distance-weighted emitter geometry once
-per receiver, sharing those weights across all initial candidates. For at most
-16 emitters it builds a local alias table; larger sets use independent weighted
-reservoir selections over one shared emitter stream. Sixteen is a local table
-capacity, not an emitter admission limit. Each candidate keeps the original
-emitter PMF and the original conditional triangle/area proposal, so the RIS
-normalization above is unchanged. Selection draws remain independent; no candidate
-count or history/spatial setting is reduced. Random dimensions change, so images
-are statistically comparable rather than bit-identical. Conditional triangle
-sampling still scans the chosen emitter's triangles per candidate, and three
-passes still trace their camera rays. Large emitters and traversal-heavy scenes
-can therefore remain expensive.
+per receiver, sharing those weights across all eight initial candidates. For up
+to 16 emitters it builds a
+[prepared cumulative table](../architecture/renderer-sampling.md#prepared-emitter-selection-in-restir-di).
+Larger sets use independent weighted reservoir selections over one shared
+emitter stream. Each candidate uses the prepared selection mass and the
+conditional triangle/area proposal in its RIS weight. The new random schedule
+produces statistically comparable images under a different draw sequence.
+Conditional triangle sampling scans the chosen emitter's triangles per
+candidate, and three passes trace their camera rays.
 
 Created template shaders are project-owned copies. Upgrading the SDK updates the
 built-in template for future imports, but does not overwrite those copies. To
@@ -2401,15 +2399,12 @@ ludus --json render-graph update-template graphs/Main/main.lushader.json
 ludus --json render-graph update-template graphs/Main/main.lushader.json --apply
 ```
 
-This operation recognizes the original initial-RIS source by its exact content
-hash, replaces that source and adds `initial_emitter_sampling.slang` beside it.
-It supports both standalone and imported/prefixed programs. It leaves manifests,
-graph wiring, settings, generic emitter helpers and customized initial callbacks
-unchanged; the JSON report lists preserved custom sources for manual adaptation.
-A conflicting helper aborts the update. Originals are backed up under the package's
-`out/template-updates/restir-initial-sampling-v3/`, preserving relative paths.
-The update publishes both the emitter selector and shared initial-reservoir helper
-before replacing the callback, and preserves earlier v2 backups.
+This operation recognizes shipped initial-RIS callbacks and the shipped alias
+helper by exact content hash. It updates standalone and imported/prefixed programs
+and publishes the emitter selector and initial-reservoir helper before replacing
+an older callback. The JSON report lists customized callbacks for manual adaptation.
+A conflicting helper aborts the update. Backups preserve relative paths under
+`out/template-updates/restir-initial-sampling-v4/`. Earlier backups are retained.
 Repeated application is harmless; a missing helper beside an already-current
 callback is repaired. Failed publication rolls back this operation's writes if
 those bytes have not changed externally. Keep the graph closed during the update,
@@ -2430,11 +2425,10 @@ and Wojciech Jarosz, [*Spatiotemporal reservoir resampling for real-time ray tra
 with dynamic direct lighting*, ACM TOG 39(4), 2020](https://doi.org/10.1145/3386569.3392481),
 and its [supplemental reservoir-combination algorithms](https://benedikt-bitterli.me/restir/bitterli20restir-supplemental.pdf).
 The authored source retains the supplied emitter-sampling attribution to Pharr,
-Jakob and Humphreys, PBRT 4e, Appendix A.2. The optimized selector also thanks
-those authors for [Appendix A.1, “The Alias Method”](https://pbr-book.org/4ed/Sampling_Algorithms/The_Alias_Method)
-and [Appendix A.2, “Reservoir Sampling”](https://pbr-book.org/4ed/Sampling_Algorithms/Reservoir_Sampling);
-it adapts their sampling ideas to bounded GPU-local tables and one shared emitter
-stream, rather than copying the book's container implementation.
+Jakob and Humphreys, PBRT 4e, Appendix A.2. The previous alias baseline adapts
+[Appendix A.1, “The Alias Method”](https://pbr-book.org/4ed/Sampling_Algorithms/The_Alias_Method).
+The current selector uses FoundationMath's cumulative inversion and retains the
+shared emitter stream based on [Appendix A.2, “Reservoir Sampling”](https://pbr-book.org/4ed/Sampling_Algorithms/Reservoir_Sampling).
 
 ### When template names are already in use
 
@@ -2736,7 +2730,12 @@ Graph Settings, available in Properties and the canvas menu, expose photon count
 and depth, glossy camera-prefix depth, gather radius in World units, glossy
 roughness threshold, guiding EMA, confidence limit, and independent guiding,
 temporal and spatial switches. Direct light uses NEE plus a BSDF sample with
-power MIS, rather than embedding a second copy of the ReSTIR DI graph.
+power MIS. **Radiance output** selects combined (0), emission and direct (1),
+final gather (2), directly visible caustics (3), or caustics after a glossy
+camera bounce (4). The fourth diagnostic component exports the part of final
+gather selected from caustic-density candidates. Selection happens in the
+production Shade callback after transport. Read its linear accumulation for
+numerical comparison. The normal color export applies ToneMap.
 
 The photon pool is 64 MiB. Three path buffers use 192 bytes per render pixel each;
 the double-buffered caustic history uses 256 bytes, for 832 bytes per pixel in
@@ -2766,7 +2765,13 @@ The following limits are deliberate and visible:
 - Reflection only: diffuse, metallic/roughness and isotropic conductors use the
   existing scene BSDFs. Coated diffuse reports the material-profile repair.
   Dielectrics shade through their legacy opaque fields; external transmission and
-  glass caustics are unavailable to this graph. Low-roughness conductors use random replay; other surfaces reconnect.
+  glass caustics are unavailable to this graph. Photon continuation in
+  `photons.slang` and camera continuation in `path.slang` share
+  `TrySampleFgBsdf`, which uses the reflection BSDF, shading cosine and
+  proposal density. This profile has no importance correction for tilted
+  shading normals. See the [adjoint scattering conventions](../architecture/renderer-systems.md#adjoint-scattering-conventions)
+  for the transport contract a future light-side implementation would need.
+  Low-roughness conductors use random replay. Other surfaces reconnect.
 - Indirect photons originate from finite mesh, point and spot sources. Environment
   and directional sources contribute through direct lighting and terminal camera
   emission, not through indirect photon transport.
@@ -2796,10 +2801,141 @@ checks. Graph execution tests compare raw linear emission with CPU intersection,
 exercise all ten callbacks and scene-history reset, and compare guided/reused image
 means with independent sampling. A 64-frame test splits one point source into 64
 coincident, equal-total-intensity sources and checks raw linear image means within
-15%, exercising per-light quota normalization. End-to-end CPU/GPU image parity
-for indirect and caustic transport remains a coverage gap: the CPU photon oracle
-and numerical shader checks do not replace that evidence. These checks do not
-establish parity for the unsupported paths listed above.
+15%, exercising per-light quota normalization.
+
+The `[guided-fg][template]` image case reads
+`tests/scenes/reflective_caustics/reflective-caustics.luscene.json`. Import this
+source into a World to use its authored camera, finite one-sided emitter,
+diffuse panel, finite glossy reflector, isolated receiver strip and shielded
+receiver. The image comparison uses 24×16 pixels, a 0.25 m disk, two photon
+events, zero glossy camera-prefix events and 32 complete samples per seed
+(1, 17 and 43). Each frame launches 384 uniform photon paths. Guiding and both
+forms of reuse are off. The CPU traces triangles independently and sums the
+disk estimate and the visible-caustic splats separately. The GPU reads the
+production Shade accumulation. The receiver crop uses columns [6, 17) and
+rows [4, 12), and the blocked control uses column 20 and rows [7, 9), in
+top-left pixel coordinates. Directly visible caustics use a perspective pixel
+splat. The gather radius controls the final gather and caustics behind a
+glossy camera prefix.
+
+The frozen guide math test uses 53 paths in each schedule. The skewed histogram
+allocates 50 guided paths and leaves three uniform paths. It checks the assigned
+cell and flux of every path, probes the leftover weight in every cell, and
+integrates the combined proposal's power in each cell. A zero-score cell still
+has support. The analytic edge test uses uniform unit incident flux on a
+half-plane. It checks the disk's expected edge response and exposes leakage
+to a disconnected parallel probe inside the plane tolerance. The no-reuse
+image fixture uses the same scene source as the Editor capture below.
+
+A Metal run on Apple M5 completed all 32 samples per pixel for each component.
+These are linear red-channel crop means. The paired standard error is computed
+from the three GPU-minus-CPU differences.
+
+| Component | CPU mean | Metal mean | Paired standard error |
+| --- | ---: | ---: | ---: |
+| Final gather | 0.00046985 | 0.00049891 | 0.00003733 |
+| Directly visible caustics, uniform | 0.00388400 | 0.00380145 | 0.00014964 |
+| Directly visible caustics, frozen guide | 0.00497193 | 0.00476042 | 0.00074978 |
+
+The CPU retained 4,479, 4,476 and 4,424 diffuse photon records out of 12,288
+launched paths per seed. It projected 198, 180 and 184 visible-caustic records,
+respectively. Under the frozen histogram each frame assigns 376 paths to
+cells and leaves eight uniform paths. Cell 14 has zero input weight. Across
+the three seeds that cell emitted 43, 53 and 56 paths and contributed 4, 6 and
+8 visible caustic samples in the CPU record. The standalone installed SDK
+read the cooked World and returned a seed-1 visible-caustic crop mean of
+0.00386326, with all 384 pixels completed and zero failures. The blocked
+crop returned zero in both hosts. For seed 1, graph setup took 7.20 s for final gather and 8.07 s for visible caustics. The first
+32-frame captures took 1.45 s and 1.41 s, respectively. The five photon and
+reservoir buffers for this extent occupy 64 MiB plus 312 KiB of logical storage
+per live graph. This figure excludes scene, film, and backend allocations.
+
+To capture the saved World, run the Editor's hidden `[.guided-fg-world]` case
+with `LUDUS_FG_WORLD_PACKAGE` set to the native no-reuse visible-caustic
+`.lurgrt`, `LUDUS_FG_WORLD_PATH` set to the saved World, and
+`LUDUS_FG_WORLD_OUTPUT` set to a fresh directory. The test opens the saved
+World and exports its resident scene, then records the graph capture and a pair
+of 4,096-sample RT1 captures at four scattering events.
+The paired CPU and Metal RT1 captures returned a red-channel indirect crop
+mean of 0.00531172 with 4,096 completed samples per pixel. The RT1 indirect
+channel combines later-surface paths. Treat the comparison with the photon
+channels as a transport comparison. The independent CPU photon estimates
+check the actual disk and splat estimators. The Editor and installed-SDK
+graph captures used identical cooked scene bytes. Their raw caustic outputs
+differed by at most 2.10 × 10⁻⁹ in any channel.
+
+#### Glossy camera parity and physical receiver edge
+
+The glossy-camera regression uses the same reflective-caustics World. Its
+24×16 perspective view looks from `(-3, 1.1, 1.9)` toward `(0.92, -0.25, 0.53)`
+with a 0.17 rad vertical field of view. The camera samples one finite glossy
+event and the photons trace two events. Each frame launches 384 photon paths.
+The 0.25 m gather disk uses uniform emission with guiding and both forms of
+reuse off. The CPU traces the glossy bounce independently and evaluates the
+fixed-radius caustic density through its sampled BSDF throughput. Metal runs all
+ten production graph passes and reads component 4 from the raw accumulation.
+
+The installed SDK on Apple M5 captured the same cooked World bytes at three
+budgets for seeds 1, 17 and 43. Every pixel completed and all pass failure
+counters were zero. All three RGB channels met the paired tolerance at each
+budget. The tolerance is five paired standard errors plus 3% of the CPU mean
+for projections and gather-boundary differences. The table shows the red
+channel and the paired standard error across seeds.
+
+| Samples per pixel | Launched paths per seed | CPU image mean | Metal image mean | Paired standard error |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 12,288 | 0.00113276 | 0.00116721 | 0.00004916 |
+| 128 | 49,152 | 0.00114900 | 0.00111945 | 0.00006107 |
+| 512 | 196,608 | 0.00113887 | 0.00112590 | 0.00002776 |
+
+At 128 samples the regression also compares red means in pixels where the
+CPU path landed on the disconnected strip in at least one eighth of samples
+and at least half of reflected receiver hits. The region contains 6–7 pixels
+per seed and its red means are 0.00091173 on CPU and 0.00073361 on Metal, with a
+paired standard error of 0.00018846. At 512 samples the CPU retained 2,989,
+2,931 and 2,934 caustic records and counted 2,161, 2,199 and 2,096 camera samples
+reaching the strip through the reflector. In the repeated SDK capture, setup
+took 7.40 s and seed 1 took 23.85 s across the three capture intervals through
+512 samples, including readbacks. The five photon and reservoir buffers used
+64 MiB plus 312 KiB of logical storage. Peak reported logical graph storage was
+72,143,260 bytes across resources.
+
+The native Metal Editor also captured component 4 using a copy of the saved
+World with the glossy camera pose. The installed SDK used the Editor's cooked
+scene export. Both completed 32 samples per pixel with zero failures.
+Their raw captures differed by at most 2.43 × 10⁻⁸ in any pixel channel.
+The Editor's separate depth-four RT1 indirect crop was 0.02059681 on both CPU
+and Metal at 4,096 completed samples per pixel. That crop includes other
+indirect paths alongside the glossy caustics.
+
+The world-space sweep evaluates the same CPU disk at eight column centers across
+the strip's X span and at 40 main-receiver and eight disconnected-strip row
+centers. It measures the photon kernel before the glossy camera lobe. Distances
+are relative to the main receiver's physical edge. The disconnected strip is
+0.02 m beyond that edge and 0.015 m off its plane. Cross-surface excess is the
+strip mean contributed by photons recorded on another receiver, measured from
+the same photon draws. The independent radius-free reference bins emitted
+caustic flux on its hit surfaces over 9,437,184 paths from seeds 701, 1701 and
+2701. Patch width is the distance between the 10% and 90% quantiles of main
+receiver area-integrated red radiance in the sampled band.
+
+| Samples per pixel | Main area-integrated red | Patch width (m) | Strip mean red | Strip cross-surface excess |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 0.00137163 | 0.67575 | 0.00165761 | 0.00100747 |
+| 128 | 0.00128614 | 0.71312 | 0.00198567 | 0.00105340 |
+| 512 | 0.00133412 | 0.71377 | 0.00190655 | 0.00098551 |
+| Radius-free reference | 0.00130441 | 0.67583 | 0.00321163 | 0 |
+
+At 512 samples, the three-seed standard errors for patch width and strip excess
+were 0.01155 m and 0.00006251. The disk broadened the measured patch by about
+0.038 m relative to the radius-free profile. It also admitted foreign photons
+on the strip while smoothing the strip's own caustic. The strip's net red mean
+was 0.00131 below the radius-free result even with the foreign contribution.
+
+Run the renderer test named
+`Guided FG matches the CPU disk estimate for caustics seen through a glossy reflector`
+for the 128-sample regression. Run `ludus_render_graph_ray_tests '[.guided-fg-edge-profile]' -s`
+to print the physical rows for the three budgets and the radius-free reference.
 
 ### Use the built-in ReSTIR GI template
 
@@ -5379,7 +5515,9 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | TraceClosest / TestVisibility | Closest or occlusion query with explicit miss/surface/failure status. `TestVisibility` accepts a `SurfaceHit` or a world-space ray origin. |
 | FindVisibleLineIntervals / ClearLineVisibility | Visible parts of a world-space segment from a receiver, as sorted parameter intervals; see [Find the visible parts of a segment](#find-the-visible-parts-of-a-segment) |
 | SpawnSurfaceRay | Error-bound origin offset for a unit world direction and explicit maximum distance |
-| SampleUniformFloat01 / SampleSceneRandom | Uniform draw at an explicit pixel sample dimension / next draw from the invocation stream |
+| SampleUniformFloat01 | Uniform float in `[0, 1)` at an explicit pixel sample dimension or from the invocation stream |
+| SampleUniformUInt | Uniform unsigned integer in a half-open range from the invocation stream |
+| SampleSceneWeightedIndex | Categorical index from caller-provided weights using the invocation stream |
 | MakeCameraRay | Camera ray through a chosen subpixel position |
 | RequireSceneBsdf | Check the assigned scene materials against a pass’s transport or fixed-dimension reflection requirements and report a repairable failure. The renderer decides from each material's declared capabilities, not its model name |
 | EvaluateStandardBsdf / SampleStandardBsdf | Optional existing scattering-model primitives; no integrator or MIS |
@@ -5499,6 +5637,7 @@ Templates are starting points that users copy and edit, so a function that more
 than one graph needs belongs to the engine, not to a template. The scene interface
 already includes `scene_shader.slang`, FoundationMath's
 [MIS weights](../modules/foundation/math.md#multiple-importance-sampling-weights),
+[prepared categorical sampling](../modules/foundation/math.md#prepared-categorical-choices),
 [stochastic pairwise MIS](../modules/foundation/math.md#stochastic-pairwise-mis),
 the [reusable cell sampler](#use-stochastic-pairwise-mis-for-large-spatial-kernels),
 [primary hit records and shading points](#share-primary-hit-records-between-passes),
@@ -5964,8 +6103,8 @@ The renderer initializes a deterministic stream from the seed, pixel and
 progressive sample index before invoking raygen. Each call advances the stream:
 
 ```slang
-const float u = SampleSceneRandom(queries);
-const float v = SampleSceneRandom(queries);
+const float u = SampleUniformFloat01(queries);
+const float v = SampleUniformFloat01(queries);
 const float root = sqrt(u);
 const float2 barycentric = float2(root * (1 - v), root * v);
 ```
@@ -5982,7 +6121,7 @@ For a uniform unsigned integer, pass an inclusive lower bound and an exclusive
 upper bound:
 
 ```slang
-const uint index = SampleSceneRandom(queries, 0, count);
+const uint index = SampleUniformUInt(queries, 0, count);
 ```
 
 For positive `count`, this returns an index in `[0, count)`. Any `uint` bounds
@@ -6006,11 +6145,13 @@ Each index has probability proportional to its weight, so the example selects
 index 0 one quarter of the time and index 2 three quarters of the time. Weights
 may be normalized or unnormalized. Float precision limits how small a weight
 can be relative to the total and still occupy an interval. The helper uses a
-linear scan and spends one dimension from the same invocation stream. Negative
-or nonfinite weights and a zero total latch an invalid-argument failure. On
-failure the helper returns `SCENE_INVALID_INDEX`. LUSL provides the vector
-overloads through `scene_shader.luslh` using `float32x2`, `float32x3`, and
-`float32x4`.
+linear scan and draws one dimension from the invocation stream before validating
+the weights. Negative or nonfinite weights and a zero total latch
+`LUDUS_SCENE_FAILURE_INVALID_ARGUMENT`. An exhausted stream latches
+`LUDUS_SCENE_FAILURE_RANDOM_EXHAUSTED`. A prior failure preserves its first
+reason and leaves the stream in place. Each failure returns
+`SCENE_INVALID_INDEX`. LUSL exposes fixed-size float arrays and
+`float32x2`, `float32x3`, and `float32x4` through `scene_shader.luslh`.
 
 The stream admits dimensions zero through FoundationMath's
 `RANDOM_MAX_DIMENSION`, inclusive. Exhaustion latches `HasFailed` and returns
@@ -6023,6 +6164,42 @@ the automatic stream at its current dimension. For image launches, explicit and
 automatic draws can use the same addresses, so reserve disjoint dimensions when
 combining them.
 
+#### Migrate existing shader draws
+
+Update copied project shaders before rebuilding them against the new SDK.
+Replace each call by its argument list.
+
+| Previous call | Current call |
+| --- | --- |
+| `SampleSceneRandom(launch, dimension)` | `SampleUniformFloat01(launch, dimension)` |
+| `SampleSceneRandom(queries)` | `SampleUniformFloat01(queries)` |
+| `SampleSceneRandom(queries, minimumInclusive, maximumExclusive)` | `SampleUniformUInt(queries, minimumInclusive, maximumExclusive)` |
+
+Keep the arguments and their evaluation order. In LUSL, keep the explicit
+`inout` on the stream argument. The replacements preserve the draws, dimension
+consumption, and failure behavior. The SDK exports the current names, so the
+source rename is required when recompiling older graph projects. Existing built
+packages need no format migration.
+
+#### Name sampling APIs and proposal hooks
+
+Name new draws `Sample<Distribution><Domain>`, as in `SampleUniformFloat01`.
+Express the sampling source in the parameters. Use `SelectLight`-style names
+for choices from scene data and keep their matching PMF functions.
+The existing `SampleSceneWeightedIndex` spelling identifies the categorical
+draw from caller-provided weights.
+
+Name sample patterns for how they arrange unit coordinates, such as stratified
+pixel or scrambled Sobol, and declare their dimension groups and sample count
+constraints. For a typed proposal hook, name its role in the graph, such as
+`ContinuationProposal`. Name its methods for the outcome and probability
+measure, such as `TrySampleDirection` and `EvaluatePdfSolidAngle`. Use the same
+bound proposal type for the draw and its probability evaluation. See the
+[renderer sampling architecture](../architecture/renderer-sampling.md#project-authored-proposals)
+for the typed hook contract.
+
+#### Sample scene lights from the invocation stream
+
 The default distribution is uniform over analytic sources, emitting instance/slot
 groups and the optional environment. Mesh triangles are selected by world area,
 then sampled uniformly on the triangle. Splitting a triangle does not multiply
@@ -6031,7 +6208,7 @@ black texels and back-side one-sided samples remain zero-contribution events.
 The initial environment proposal is uniform sphere, including HDR maps.
 
 `SampleLight(scene, pointWorld, policy, queries)` draws from the same invocation
-stream as `SampleSceneRandom`. Pass a position in world metres, such as a point
+stream as the uniform and weighted draws. Pass a position in world metres, such as a point
 on a diffraction edge, or pass a `SurfaceHit`. With eligible lights, the call
 reserves one slot for choosing the light and three for its incident sample.
 Empty eligible light sets leave the stream in place. If the remaining stream
@@ -11130,11 +11307,11 @@ asks for a finite reverse-Z projection of the same camera
   or image operations, draws that camera in reverse-Z: depth clears to 0, opaque
   geometry passes `Greater`, and colour after a depth prepass passes
   `GreaterEqual`. The default graph, with or without its prepass, is such a graph;
-  `RenderGraph::CanUseReverseDepth` reports it. Float32 reverse-Z depth keeps a
-  relative precision near 2^-24 at every distance, so the deferred resolve
-  rebuilds a receiver 50 m or 120 m from the camera within micrometres. The same
-  camera in conventional depth with the editor's 1 cm near plane misses it by
-  centimetres.
+  `RenderGraph::CanUseReverseDepth` reports it. For the tested receiver at 50 m
+  and 120 m, the deferred resolve reconstructs the reverse-Z position within
+  micrometres. The same camera in conventional depth with the editor's 1 cm near
+  plane misses it by centimetres. Surface ordering has a separate
+  [precision qualification](#float32-depth-separation).
 - Any other graph, with ray tracing passes or a visibility buffer, receives the
   exactly equivalent conventional camera: `RenderGraph::Update` rewrites clip z
   as `w - z` for the whole graph, so its depth targets and captures are
@@ -11217,6 +11394,57 @@ size changes. GPU timing is collected at completed frames and by the profiling
 controller, rather than on each completion poll. While a producer is pending,
 only the completion clock runs; the fallback clock resumes afterward. Explicit
 wakes remain coalesced and do not wait for the fallback interval.
+
+
+### Float32 depth separation
+
+Two surfaces can tie even when the depth attachment has a spare representable
+value between their ideal projections. Vertex inputs, transforms, projection
+and raster interpolation all affect which depth is stored. For a finite lens
+with near distance `n` and far distance `f`, reverse-Z depth `d` decodes to
+`n*f / (n + d*(f-n))`. Substitute `1-d` for conventional depth. With a 1 cm
+near plane and a 400 m far plane at 120 m, decoding the rounded depth and its
+adjacent binary32 value toward 1 gives about **5.24 µm** in reverse-Z and
+**85.85 mm** in conventional depth. These are attachment-only axial spacings.
+See [Lapidous and Jiao, GH ’99](https://diglib.eg.org/bitstream/handle/10.2312/EGGH.EGGH99.067-074/067-074.pdf)
+and [Akeley and Su, GH ’06](https://www.cs.cmu.edu/afs/cs/academic/class/15869-f11/www/readings/akeley06_triseparation.pdf).
+
+Run `ctest --test-dir <native-build> -V -R '^ludus_renderer_depth_separation: '`
+to measure ordering through the shipping `Default` and `ZPrepass` configurations.
+The fixture uses the same framing for both depth conventions and sweeps normal
+separation at 0.12, 1.2, 12 and 120 m. The near and far tests also change the plane
+slope, field of view and horizontal subpixel phase while keeping the requested
+normal gap. The report gives the 96 × 64 physical extent, the two interior pixel
+centres, the largest unresolved gap and the smallest larger tested gap after
+which every sample passes. Passing requires the correct colour and matching
+front-surface depth bits in both draw orders.
+
+Each transition table gives an independent binary64 ray-plane result, CPU
+binary32 estimates of transformed positions and projected depth, actual depth
+bits from each surface alone, and the paired depth and winner. The controls
+cover equal depths, a gap rounded away at input and distinct transformed
+positions that tie in the conventional attachment. The estimates can locate
+input rounding. The readback alone cannot assign a remaining discrepancy to
+GPU arithmetic, interpolation or attachment storage. This range and
+checkpoint approach follows [Misback et al., UIST ’23](https://doi.org/10.1145/3586183.3606819).
+
+On Apple M5 Metal, both graph configurations resolved the front-facing pair at
+120 m in reverse-Z starting at a tested gap of **15.26 µm**. The **7.63 µm** gap
+tied or misordered despite exceeding the **5.24 µm** attachment-only estimate.
+At the same depth, the conventional front-facing control landed near a rounding
+boundary and resolved at **7.63 µm**. Tilting the quads changed its transition by
+orders of magnitude. Treat these brackets as measurements of this fixture,
+sample phase and backend.
+
+The macOS native batch also runs `tests/sdk_consumer/depth_separation/verify.py`.
+The Editor opens the saved two-quad World and records the view actually
+presented by the selected default graph. The installed SDK draws that exact
+exported scene and camera through both graph configurations and conventions,
+with isolated draws and both orders at the 1280 × 720 framebuffer centre.
+Its report records the World and scene hashes, attachment bits, winner,
+graph package and backend. On the Apple M5, both SDK graph configurations
+kept the front quad's colour and depth in both orders. The saved camera placed
+the conventional depths one binary32 code apart (`0x3f7ffffe` and `0x3f7fffff`).
 
 ### Texture viewer
 

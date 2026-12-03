@@ -11,6 +11,10 @@ scene adapter that builds a binding catalog from a World, parent composition
 and object-track capture remain proposed.
 Existing camera, geometry and capture facilities are identified under
 [integration](#integration-and-ownership).
+The offline capture runner samples the camera at each scheduled output time
+before rendering. The planned World Demo playback samples cameras and object
+tracks at an absolute sequence time during
+[presentation](frame-update.md#presentation-and-rendering), before draw extraction.
 
 The first deliverable is a repeatable camera traversal through an authored
 World, exported as numbered rendered images. Authors can also animate scene

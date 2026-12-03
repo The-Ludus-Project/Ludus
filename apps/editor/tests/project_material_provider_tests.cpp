@@ -920,6 +920,28 @@ bool CanCaptureGraph(const CaptureDevice& device)
            automatic != renderer::RenderGraphRenderer::Raster;
 }
 
+/// Table indices used to select the same directional lights in the standalone capture.
+QJsonObject GetCookedLightIndices(const RenderScene& saved)
+{
+    const WorldLights lights = GetWorldLights(saved);
+    REQUIRE(saved.Definition != nullptr);
+    QJsonObject lightIndices;
+    for (usize index = 0; index < saved.Definition->Lights.GetSize(); ++index)
+    {
+        const uint64 sourceId = saved.Definition->Lights[index].SourceId;
+        if (sourceId == lights.First.SourceId)
+        {
+            lightIndices.insert(QStringLiteral("first"), static_cast<int32>(index));
+        }
+        else if (sourceId == lights.Second.SourceId)
+        {
+            lightIndices.insert(QStringLiteral("second"), static_cast<int32>(index));
+        }
+    }
+    REQUIRE(lightIndices.size() == 2);
+    return lightIndices;
+}
+
 /// Write the World's capture view for the standalone app: "LUVIEW01", then little-endian uint32 depth convention
 /// and orthographic flag, the sixteen float32 of WorldToClip column by column, and the camera position.
 QByteArray EncodeView(const renderer::ViewDescription& view)
@@ -1148,23 +1170,7 @@ TEST_CASE("The project Oren-Nayar provider World exports its cooked scene and ma
     }
     WriteFile(QDir(directory).filePath(QStringLiteral("labels.bin")), labels);
 
-    // The cooked light table order the standalone app switches by.
-    const WorldLights lights = GetWorldLights(saved);
-    REQUIRE(saved.Definition != nullptr);
-    QJsonObject lightIndices;
-    for (usize index = 0; index < saved.Definition->Lights.GetSize(); ++index)
-    {
-        const uint64 sourceId = saved.Definition->Lights[index].SourceId;
-        if (sourceId == lights.First.SourceId)
-        {
-            lightIndices.insert(QStringLiteral("first"), static_cast<int32>(index));
-        }
-        else if (sourceId == lights.Second.SourceId)
-        {
-            lightIndices.insert(QStringLiteral("second"), static_cast<int32>(index));
-        }
-    }
-    REQUIRE(lightIndices.size() == 2);
+    const QJsonObject lightIndices = GetCookedLightIndices(saved);
     QJsonObject sets;
     for (usize setIndex = 0; setIndex < LIGHT_SETS.GetSize(); ++setIndex)
     {
@@ -1186,4 +1192,120 @@ TEST_CASE("The project Oren-Nayar provider World exports its cooked scene and ma
                                    {QStringLiteral("sets"), sets}};
     WriteFile(QDir(directory).filePath(QStringLiteral("expectations.json")),
               QJsonDocument(expectations).toJson(QJsonDocument::Indented));
+}
+
+// The unmodified Khronos asset is an external fixture. Export it once so the standalone consumer
+// receives the same mesh, tangent, material and light bytes used by the World.
+TEST_CASE("The Khronos anisotropy World exports its cooked scene and matched captures",
+          "[.sdk-anisotropy-world-export]")
+{
+    namespace format = ludus::content::scene_format;
+    const QString source = qEnvironmentVariable("LUDUS_ANISOTROPY_GLTF");
+    const QString directory = qEnvironmentVariable("LUDUS_ANISOTROPY_EXPORT");
+    REQUIRE(QFileInfo::exists(source) == true);
+    REQUIRE(directory.isEmpty() == false);
+    const QDir output(directory);
+    REQUIRE(QDir().mkpath(output.path()) == true);
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QDir root(QFileInfo(project.path()).canonicalFilePath());
+    const QString fixture = root.filePath(QStringLiteral("AnisotropyRotationTest.glb"));
+    REQUIRE(QFile::copy(source, fixture) == true);
+    const QString worldPath = AuthorTwoLightWorld(root);
+    {
+        WorldWorkspace world;
+        world.SetProject(root.path(), 1);
+        REQUIRE(world.Open(worldPath) == true);
+        REQUIRE(world.ImportScene(fixture) == true);
+        WaitForValidatedScene(world);
+        REQUIRE(world.Save() == true);
+        WaitForValidatedScene(world);
+        REQUIRE(world.Dirty() == false);
+        world.StopPreview();
+    }
+
+    RenderScene saved;
+    {
+        WorldWorkspace reopened;
+        reopened.SetProject(root.path(), 2);
+        REQUIRE(reopened.Open(worldPath) == true);
+        WaitForValidatedScene(reopened);
+        saved = GetLevel(reopened).PreviewScene();
+        QString error;
+        REQUIRE(ExportCookedWorldScene(root.path(),
+                                       reopened.Document(),
+                                       output.filePath(QStringLiteral("scene.luscn")),
+                                       output.filePath(QStringLiteral("scene.manifest.json")),
+                                       error) == true);
+        INFO(error.toStdString());
+        reopened.StopPreview();
+    }
+    bool hasUnrotated = false;
+    bool hasRotated = false;
+    usize fallbackCount = 0;
+    for (const PreviewObject& object : saved.Objects)
+    {
+        const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(saved, object.Id);
+        if (materialOrNull == nullptr)
+        {
+            continue;
+        }
+        const std::string_view name = materialOrNull->Name.View();
+        if (name == "Aniso Tangents" || name == "Aniso Tan + Rotation")
+        {
+            REQUIRE(materialOrNull->Scattering.Model == format::MaterialModel::AnisotropicMetal);
+            CHECK(materialOrNull->Scattering.AlphaU > materialOrNull->Scattering.AlphaV);
+            hasUnrotated |= name == "Aniso Tangents" && materialOrNull->Scattering.CoatingThickness == 0;
+            hasRotated |= name == "Aniso Tan + Rotation" && materialOrNull->Scattering.CoatingThickness > 0;
+        }
+        if (name == "Aniso Tan + Texture" || name == "Aniso Tan + Rotation + Texture")
+        {
+            CHECK(materialOrNull->Scattering.Model == format::MaterialModel::MetallicRoughness);
+            ++fallbackCount;
+        }
+    }
+    CHECK(hasUnrotated == true);
+    CHECK(hasRotated == true);
+    CHECK(fallbackCount >= 2);
+
+    CaptureDevice device;
+    REQUIRE(device.IsAvailable == true);
+    renderer::ViewDescription referenceView;
+    renderer::ViewDescription graphView;
+    QString error;
+    REQUIRE(saved.DescribeSavedView(CAPTURE_WIDTH, CAPTURE_HEIGHT, false, referenceView, error) == true);
+    REQUIRE(saved.DescribeSavedView(CAPTURE_WIDTH, CAPTURE_HEIGHT, true, graphView, error) == true);
+    WriteFile(output.filePath(QStringLiteral("view.bin")), EncodeView(graphView));
+    WriteFile(output.filePath(QStringLiteral("light-indices.json")),
+              QJsonDocument(GetCookedLightIndices(saved)).toJson(QJsonDocument::Indented));
+    for (const LightSet set : {LIGHT_SETS[0], LIGHT_SETS[1]})
+    {
+        const RenderScene presented = SwitchLights(saved, set);
+        const QString stem = output.filePath(QStringLiteral("editor-%1").arg(QLatin1String(GetLightSetName(set))));
+        const Array<math::Vector3> cpu = CaptureReference(device,
+                                                          presented,
+                                                          referenceView,
+                                                          renderer::ReferenceTraversal::CpuOracle,
+                                                          stem + QStringLiteral("-cpu.luhdr"));
+        const Array<math::Vector3> gpu = CaptureReference(device,
+                                                          presented,
+                                                          referenceView,
+                                                          renderer::ReferenceTraversal::GpuCompute,
+                                                          stem + QStringLiteral("-gpu.luhdr"));
+        REQUIRE(cpu.GetSize() == gpu.GetSize());
+        float64 radiance = 0;
+        float64 difference = 0;
+        for (usize index = 0; index < cpu.GetSize(); ++index)
+        {
+            radiance += float64(math::Length(cpu[index]));
+            difference += float64(math::Distance(cpu[index], gpu[index]));
+        }
+        CAPTURE(radiance, difference);
+        CHECK(radiance > 0);
+        CHECK(difference <= radiance * 0.03);
+        if (CanCaptureGraph(device) == true)
+        {
+            static_cast<void>(CaptureGraph(device, presented, graphView, stem + QStringLiteral("-graph.lurgcap")));
+        }
+    }
 }

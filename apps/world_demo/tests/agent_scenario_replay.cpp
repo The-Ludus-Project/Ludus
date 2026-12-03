@@ -185,6 +185,19 @@ bool BuildRoom(GameWorld& outWorld, bool isReversed)
     return false;
 }
 
+struct ScenarioTickContext final
+{
+    GameWorld& World;
+    AgentScenario& Scenario;
+};
+
+Status RunScenarioTick(void* contextOrNull, TickInput input) noexcept
+{
+    LUDUS_ASSERT(contextOrNull != nullptr);
+    const ScenarioTickContext& context = *static_cast<ScenarioTickContext*>(contextOrNull);
+    return context.World.RunTick(input, &context.Scenario);
+}
+
 bool AdvanceWorld(GameWorld& inoutWorld, AgentScenario& inoutScenario, uint64 presentationRate)
 {
     if (presentationRate == 0)
@@ -198,13 +211,15 @@ bool AdvanceWorld(GameWorld& inoutWorld, AgentScenario& inoutScenario, uint64 pr
         }
         return true;
     }
+    ScenarioTickContext context{ .World = inoutWorld, .Scenario = inoutScenario };
+    const TickCallback callback{ .Run = RunScenarioTick, .ContextOrNull = &context };
     TickDriver driver;
-    driver.SetMode(Mode::Playing);
+    driver.SetMode(TickMode::Playing);
     for (uint64 frame = 0; frame < MAX_FRAMES && inoutWorld.GetTick() < LAST_TICK; ++frame)
     {
         // Round each presentation boundary up so a nominal 30 Hz frame can provide two complete 60 Hz ticks.
         const uint64 nanoseconds = (frame * NANOSECONDS_PER_SECOND + presentationRate - 1) / presentationRate;
-        if (driver.Advance(inoutWorld, {nanoseconds}, {}, true, &inoutScenario) != Status::Success)
+        if (driver.Advance(callback, {nanoseconds}, {}) != Status::Success)
         {
             return false;
         }

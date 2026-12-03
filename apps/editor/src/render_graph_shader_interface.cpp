@@ -40,6 +40,7 @@ QString ReadShaderApi(bool isScene)
     {
         const QStringList samplingResources{QStringLiteral(":/shader-api/multiple_importance.slang"),
                                             QStringLiteral(":/shader-api/orthonormal_basis.slang"),
+                                            QStringLiteral(":/shader-api/prepared_categorical.slang"),
                                             QStringLiteral(":/shader-api/stochastic_pairwise_mis.slang"),
                                             QStringLiteral(":/shader-api/stochastic_reuse.slang"),
                                             QStringLiteral(":/shader-api/primary_hit_record.slang"),

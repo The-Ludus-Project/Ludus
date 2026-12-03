@@ -6,6 +6,11 @@ This document defines the composer workflow and runtime
 contracts to implement through [the milestones](audio-content-milestones.md).
 Read [content resources](content-resources.md) for identity/loading/saving and
 [the Codex handoff](audio-content-codex-handoff.md) for an implementation prompt.
+The Audio Content sample delivers copied requests and services audio/content
+after delivery. Editor audition and startup sound use their own service loops.
+The planned World Demo adapter consumes the
+[presentation outbox](frame-update.md#presentation-and-rendering) after ticks,
+before image acquisition.
 
 ## Quick workflow
 

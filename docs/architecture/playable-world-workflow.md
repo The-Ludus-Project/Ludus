@@ -197,6 +197,9 @@ See [GUI systems](editor-gui-systems.md#play-in-the-editor-viewport),
 [gameplay tick ownership](gameplay-foundations.md#simulation-and-publication),
 [celestial sampling](game-world.md#earth-celestial-transforms), and
 [package verification](game-packaging-publishing.md#package-identity-and-verification).
+The proposed [hosted World presentation decision](../decisions/0028-hosted-world-presentation.md)
+defines how a built-in GameApi provider can draw a prepared World through
+supervised Play.
 
 ## Capture the mouse on macOS
 

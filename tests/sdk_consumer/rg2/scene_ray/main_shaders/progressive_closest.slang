@@ -2,6 +2,6 @@
 void ShadeClosest(SceneContext scene, SurfaceHit hit, inout RayQueryContext queries, inout ScenePayload payload)
 {
     MaterialSample material = EvaluateMaterial(scene, hit);
-    float sample = SampleSceneRandom(queries);
+    float sample = SampleUniformFloat01(queries);
     payload.Radiance = material.BaseColor * sample + EvaluateEmission(scene, hit, -hit.IncomingRay.DirectionWorld);
 }

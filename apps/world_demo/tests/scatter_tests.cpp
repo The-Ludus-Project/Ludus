@@ -201,7 +201,7 @@ TEST_CASE("Presentation isolation: rendering, pacing, interpolation and cosmetic
     RenderFrame again;
     for (usize tick = 0; tick < 90; ++tick)
     {
-        const TickInput input{ .Axis = {tick < 45 ? 1.0F : -0.5F, 0.25F}, .Pressed = tick % 30 == 0 };
+        const TickInput input{ .Axis = {tick < 45 ? 1.0F : -0.5F, 0.25F}, .IsPressed = tick % 30 == 0 };
         REQUIRE(drawn.RunTick(input) == Status::Success);
         REQUIRE(blind.RunTick(input) == Status::Success);
         // Extra cosmetic draws: several extractions per tick with different alphas, cameras and sequences.
@@ -242,18 +242,23 @@ TEST_CASE("Presentation isolation: rendering, pacing, interpolation and cosmetic
     GameWorld slow = Build(BuiltinLevel("first-room"));
     TickDriver fastDriver;
     TickDriver slowDriver;
-    REQUIRE(fastDriver.Advance(fast, At(0), {}) == Status::Success);
-    REQUIRE(slowDriver.Advance(slow, At(0), {}) == Status::Success);
+    REQUIRE(fastDriver.Advance(MakeWorldTickCallback(fast), At(0), {}) == Status::Success);
+    REQUIRE(slowDriver.Advance(MakeWorldTickCallback(slow), At(0), {}) == Status::Success);
     for (uint64 frameIndex = 1; frameIndex <= 120; ++frameIndex)
     {
-        REQUIRE(fastDriver.Advance(fast, At(frameIndex * NANOSECONDS_PER_SECOND / 120), { .Axis = {1, 0} }) ==
-                Status::Success);
+        REQUIRE(fastDriver.Advance(MakeWorldTickCallback(fast),
+                                   At(frameIndex * NANOSECONDS_PER_SECOND / 120),
+                                   { .Axis = {1, 0} }) == Status::Success);
         RenderFrame interpolated;
         REQUIRE(fast.Extract(fastDriver.GetAlpha(), interpolated));
     }
     for (uint64 frameIndex = 1; frameIndex <= 40; ++frameIndex)
     {
-        REQUIRE(slowDriver.Advance(slow, At(frameIndex * 25 * MILLISECOND), { .Axis = {1, 0} }) == Status::Success);
+        REQUIRE(slowDriver.Advance(MakeWorldTickCallback(slow),
+                                   At(frameIndex * 25 * MILLISECOND),
+                                   {
+                                       .Axis = {1, 0},
+                                   }) == Status::Success);
     }
     REQUIRE(fast.GetTick() == 60);
     REQUIRE(slow.GetTick() == 60);

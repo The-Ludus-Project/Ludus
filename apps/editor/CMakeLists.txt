@@ -394,6 +394,7 @@ function(ludus_editor_add_shader_api target)
         PREFIX "/shader-api" BASE "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
         FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang"
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/prepared_categorical.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
 endfunction()
@@ -1669,7 +1670,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::GraphicsRhi Qt6::Quick)
     endif()
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
-        target_sources(ludus_editor_tests PRIVATE tests/world_lighting_latency_tests.cpp)
+        target_sources(ludus_editor_tests PRIVATE tests/world_lighting_latency_tests.cpp
+            tests/world_depth_separation_tests.cpp)
         # The preview definitions, compiled shaders, render-graph host fixture (whose package
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.
@@ -1819,7 +1821,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${compute_ray_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_COMPUTE_RAY_GRAPH_FIXTURE=\"${editor_compute_ray_tracing_RUNTIME_PACKAGE}\"")
-        target_sources(ludus_editor_tests PRIVATE tests/project_material_provider_tests.cpp)
+        target_sources(ludus_editor_tests PRIVATE tests/project_material_provider_tests.cpp tests/guided_fg_world_tests.cpp)
         # The same sources' frame capture profile, as `render-graph capture-profile` cooks it.
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_progressive_ray_capture
             MANIFEST "${progressive_staged}/main.lushader.json" CAPTURE_PROFILE_PACKAGE)
@@ -1970,13 +1972,16 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_measurement_filter
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
-        string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]")
+        string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]")
     endif()
     ludus_add_software_vulkan_thread_stack(ludus_editor_tests)
     ludus_add_editor_test_shards(ludus_editor_tests 4 600 "unit;editor" "${editor_shard_filter}")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         # Give each cold GPU capture its own deadline, independent of the editor shard's other tests.
         get_target_property(editor_reference_case_timeout Ludus::GraphicsRenderer LUDUS_REFERENCE_TEST_CASE_TIMEOUT_SECONDS)
+        add_test(NAME ludus_editor_world_depth_separation COMMAND ludus_editor_tests "[world-depth-separation]")
+        set_tests_properties(ludus_editor_world_depth_separation PROPERTIES LABELS "editor;gpu"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_patch_seam_capture COMMAND ludus_editor_tests "[patch-seam-capture]")
         set_tests_properties(ludus_editor_patch_seam_capture PROPERTIES LABELS "editor;geometry;gpu"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
@@ -1984,6 +1989,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             add_test(NAME ludus_editor_metal_optical_fft COMMAND ludus_editor_tests "[wave-fft-capture]")
             set_tests_properties(ludus_editor_metal_optical_fft PROPERTIES LABELS "editor;macos;gpu"
                 ENVIRONMENT "${editor_test_environment}" TIMEOUT 600 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
+            add_test(NAME ludus_editor_reference_adjoint_world COMMAND ludus_editor_tests
+                "[reference-compute][adjoint-world]" --durations yes)
+            set_tests_properties(ludus_editor_reference_adjoint_world PROPERTIES LABELS "unit;editor;macos;gpu"
+                ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_reference_case_timeout}"
+                SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
             # G4: Apple inserts its capture layer only when MTL_CAPTURE_ENABLED is set at launch, and
             # the first trace of a process takes seconds to write.
             add_test(NAME ludus_editor_graphics_capture COMMAND ludus_editor_tests "[.graphics-capture]")

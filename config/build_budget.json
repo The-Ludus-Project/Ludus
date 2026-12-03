@@ -93,9 +93,20 @@
     "tighten toward the observed figure; do NOT raise further to mask a regression",
     "(ADR 0005)."
   ],
+  "$total_growth_note_2026_12_03": [
+    "Batch 47010894029 (candidate ed70a462) measured 334.1 s summed frontend parsing over 943",
+    "compilations, 321.3 s after runner-speed normalization, over the 320 s aggregate. Batch",
+    "46701580536 (2026-12-01) measured 293.3 s normalized over 866 compilations. The 77 added",
+    "translation units account for the growth: the analyzer's expensive headers are Catch2,",
+    "<string> and <span> spread across test TUs, and every per-header average stays under the",
+    "2000 ms default. This is the 'total scales with TU count' growth the $comment describes, not",
+    "a heavy include leaking into a header. Raise the aggregate from 320 s to 360 s (about 12 %",
+    "headroom over 321.3 s). Per-header limits are unchanged; do NOT raise further to mask a real",
+    "regression (ADR 0005)."
+  ],
   "preset": "linux-clang-development",
   "default_header_avg_ms": 2000,
-  "total_frontend_seconds": 320,
+  "total_frontend_seconds": 360,
   "runner_speed_reference": {
     "$comment": [
       "Budgets are compared with measured times divided by this host's speed factor:",

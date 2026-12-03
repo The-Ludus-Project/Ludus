@@ -870,10 +870,18 @@ or start the standalone producer under the existing [G3 launch setup](#delivered
 Use the same scope and attachment inspection model as G3 for off-tree replay:
 
 ```sh
-PYTHONPATH="$PWD/scripts/python:$PWD/tests/sdk_consumer/masked_prepass" \
-  LUDUS_RENDERDOC_CAPTURE_DIRECTORY="$PWD/out/exposure-review" \
+LUDUS_RENDERDOC_CAPTURE_DIRECTORY="$PWD/out/exposure-review" \
   qrenderdoc --python tests/sdk_consumer/masked_prepass/verify_exposure_replay.py
 ```
+
+Run this command from the checkout root. RenderDoc 1.47's embedded Python
+does not inherit `PYTHONPATH`, add the startup script's directory or define
+`__file__`. The replay helper handles that startup environment and writes
+failures to the command's error log before exiting. For helpers staged outside
+the checkout, set `LUDUS_G5_HELPER_DIRECTORY` to their directory and install the
+host tooling package into that same directory; keep `verify_exposure.py` beside
+`verify_exposure_replay.py`. The evidence directory itself needs no producer
+checkout or build outputs.
 
 `renderdoc-replay.json` records actual draw events, the EmissionCoverage slot
 and depth samples, the resolve's read of EmissionCoverage and the matching

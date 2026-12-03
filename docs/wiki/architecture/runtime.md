@@ -8,6 +8,7 @@ shared by the wiki and offline readers.
 - [Engine loop overview](../../architecture/engine-loop.md)
 - [live-editing guide](../../development/project-live-reload.md)
 - [ABI decision](../../decisions/0012-game-host-and-live-reload.md)
+- [Hosted World presentation decision](../../decisions/0028-hosted-world-presentation.md)
 - [reload design](../../architecture/project-live-reload.md)
 - [S2 scripting slice](../../architecture/luau-s2.md)
 - [commands and limits](../guides/build-and-debug.md#s2-debug-and-program-replacement)

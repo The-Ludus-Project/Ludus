@@ -22,6 +22,7 @@ See docs/development/project-sdk-workflow.md#qualify-a-project-brdf-provider.
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import struct
@@ -33,6 +34,7 @@ from pathlib import Path
 FIXTURE = Path(__file__).resolve().parent
 ROOT = FIXTURE.parents[2]
 EXPORT_TEST = "The project Oren-Nayar provider World exports its cooked scene and matched captures"
+ANISOTROPY_EXPORT_TEST = "The Khronos anisotropy World exports its cooked scene and matched captures"
 APP = "bin/project_brdf_capture"
 PACKAGE_GRAPH = "compute_ray_tracing.lurgrt"
 # Distinct exit codes the standalone app returns; they must match capture.cpp.
@@ -198,14 +200,14 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def provenance(tools, sdk, export, package):
+def provenance(tools, sdk, export, package, issue=1310):
     commit = subprocess.check_output(["git", "-C", str(tools), "rev-parse", "HEAD"], text=True).strip()
     manifest = json.loads((Path(sdk) / "share/Ludus/LudusSdkManifest.json").read_text())
     exported = json.loads((export / "scene.manifest.json").read_text())
     if exported.get("sceneSha256") != sha256(package / "scene.luscn"):
         raise RuntimeError("The staged scene.luscn differs from the Editor export")
     return {
-        "issue": 1310,
+        "issue": issue,
         "commit": commit,
         "sdk_version": manifest.get("version", "unknown"),
         "sdk_source_revision": manifest.get("source_revision", "unknown"),
@@ -233,6 +235,65 @@ def plan(editor, tools, sdk, consumer, build, package, preset):
     print("# 4. Compare each board's mean with expectations.json: analytic, editorCpu, editorGpu, editorGraph.")
 
 
+def stage_consumer(tools, sdk, consumer, workspace, export, env, evidence, preset):
+    relocated = workspace / "relocated-sdk"
+    build = workspace / "build"
+    package = workspace / "package"
+    shutil.copytree(sdk, relocated)
+    run([Path(tools) / "out/host-tools/venv/bin/python", "scripts/python/engine.py",
+         "bundle-sdk-dependencies", preset, "--prefix", relocated],
+        cwd=tools, env=env, log=evidence / "bundle.log")
+    for command in build_commands(tools, relocated, consumer, build, package, preset):
+        run(command, cwd=workspace, env=env, log=evidence / "build.log")
+    for name in ("scene.luscn", "view.bin"):
+        shutil.copyfile(export / name, package / name)
+    assert_clean_dependencies(package / APP, tools, evidence)
+    return package, relocated
+
+
+def verify_anisotropy(editor, tools, sdk, consumer, evidence, preset, source):
+    evidence.mkdir(parents=True, exist_ok=True)
+    export = evidence / "export"
+    export.mkdir(exist_ok=False)
+    env = dict(os.environ)
+    export_env = dict(env, LUDUS_ANISOTROPY_GLTF=str(source), LUDUS_ANISOTROPY_EXPORT=str(export),
+                      QT_QPA_PLATFORM="offscreen")
+    with tempfile.TemporaryDirectory() as directory:
+        workspace = Path(directory)
+        run([editor, ANISOTROPY_EXPORT_TEST], cwd=workspace, env=export_env, log=evidence / "editor-export.log")
+        indices = json.loads((export / "light-indices.json").read_text())
+        for name in ("first", "second"):
+            if not (export / f"editor-{name}-graph.lurgcap").is_file():
+                raise RuntimeError("The World reference capture ran. The SDK graph comparison needs native ray queries.")
+        package, relocated = stage_consumer(tools, sdk, consumer, workspace, export, env, evidence, preset)
+        run([package / APP, "--check-anisotropy"], cwd=package, env=env, log=evidence / "sdk.log")
+        recorded = provenance(tools, relocated, export, package, issue=1397)
+        recorded["source_sha256"] = sha256(source)
+        (evidence / "provenance.json").write_text(json.dumps(recorded, indent=2) + "\n")
+        tolerance = 0.03
+        results = {}
+        for name in ("first", "second"):
+            output = f"sdk-{name}.lurgcap"
+            expected = export / f"editor-{name}-graph.lurgcap"
+            run([package / APP, "--anisotropy-lights", str(1 << indices[name]), output],
+                cwd=package, env=env, log=evidence / "sdk.log")
+            width, height, failed, pixels = read_capture(package / output)
+            expected_width, expected_height, expected_failed, reference = read_capture(expected)
+            if (width, height) != (expected_width, expected_height) or failed or expected_failed:
+                raise RuntimeError(f"{output}: capture size or failed-pixel count differs")
+            energy = sum(sum(channel * channel for channel in pixel) ** 0.5 for pixel in reference)
+            if not math.isfinite(energy) or energy <= 0:
+                raise RuntimeError(f"{expected} has no finite, positive radiance")
+            error = sum(sum((a - b) ** 2 for a, b in zip(pixel, baseline)) ** 0.5
+                        for pixel, baseline in zip(pixels, reference)) / energy
+            results[name] = error
+            shutil.copyfile(package / output, evidence / output)
+        (evidence / "comparison.json").write_text(json.dumps(
+            {"relativeRadianceTolerance": tolerance, "relativeRadianceErrors": results}, indent=2) + "\n")
+        if any(not math.isfinite(error) or error > tolerance for error in results.values()):
+            raise RuntimeError(f"Standalone anisotropy captures differ from World: {results}")
+
+
 def verify(editor, tools, sdk, consumer, evidence, preset):
     evidence.mkdir(parents=True, exist_ok=True)
     for log in evidence.glob("*.log"):
@@ -251,19 +312,8 @@ def verify(editor, tools, sdk, consumer, evidence, preset):
         expectations = json.loads((export / "expectations.json").read_text())
         labels = list((export / "labels.bin").read_bytes())
 
-        relocated = workspace / "relocated-sdk"
-        build = workspace / "build"
-        package = workspace / "package"
-        shutil.copytree(sdk, relocated)
-        run([Path(tools) / "out/host-tools/venv/bin/python", "scripts/python/engine.py",
-             "bundle-sdk-dependencies", preset, "--prefix", relocated],
-            cwd=tools, env=env, log=evidence / "bundle.log")
-        for command in build_commands(tools, relocated, consumer, build, package, preset):
-            run(command, cwd=workspace, env=env, log=evidence / "build.log")
-        for name in ("scene.luscn", "view.bin"):
-            shutil.copyfile(export / name, package / name)
+        package, relocated = stage_consumer(tools, sdk, consumer, workspace, export, env, evidence, preset)
         executable = package / APP
-        assert_clean_dependencies(executable, tools, evidence)
         (evidence / "provenance.json").write_text(
             json.dumps(provenance(tools, relocated, export, package), indent=2) + "\n")
         check = run([executable, "--check-materials"], cwd=package, env=env, capture=True)
@@ -308,9 +358,16 @@ def main():
     parser.add_argument("--preset", default="macos-clang-development",
                         help="Native preset that installed the SDK; selects its dependency bundle and build type.")
     parser.add_argument("--consumer", type=Path, default=FIXTURE, help="This fixture directory.")
-    parser.add_argument("--evidence", type=Path, default=ROOT / "out/project-brdf-world")
+    parser.add_argument("--evidence", type=Path, help="Directory for the export and comparison evidence.")
     parser.add_argument("--plan", action="store_true", help="Print the command sequence without executing.")
+    parser.add_argument("--anisotropy", type=Path, help="Qualify the Khronos AnisotropyRotationTest.glb instead.")
     arguments = parser.parse_args()
+    if arguments.evidence is None:
+        arguments.evidence = ROOT / ("out/anisotropy-world" if arguments.anisotropy else "out/project-brdf-world")
+    if arguments.plan and arguments.anisotropy is not None:
+        print(f"Export {arguments.anisotropy} with the Editor test {ANISOTROPY_EXPORT_TEST!r}")
+        print(f"Build the relocated SDK consumer and compare one capture per light in {arguments.evidence}")
+        return
     if arguments.plan:
         plan(arguments.editor or Path("<ludus_editor_tests>"), arguments.tools,
              arguments.sdk or Path("<sdk-prefix>"), arguments.consumer,
@@ -319,6 +376,13 @@ def main():
     for required in ("editor", "sdk"):
         if getattr(arguments, required) is None:
             parser.error(f"--{required} is required unless --plan is given")
+    if arguments.anisotropy is not None:
+        if not arguments.anisotropy.is_file():
+            parser.error("--anisotropy needs the AnisotropyRotationTest.glb file")
+        verify_anisotropy(arguments.editor.resolve(), arguments.tools.resolve(), arguments.sdk.resolve(),
+                          arguments.consumer.resolve(), arguments.evidence.resolve(), arguments.preset,
+                          arguments.anisotropy.resolve())
+        return
     verify(arguments.editor.resolve(), arguments.tools.resolve(), arguments.sdk.resolve(),
            arguments.consumer.resolve(), arguments.evidence.resolve(), arguments.preset)
 

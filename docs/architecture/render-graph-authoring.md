@@ -7,6 +7,11 @@ and trusted in-editor preview implemented, October 16, 2026; execution profile w
 to per-draw uniform bindings and authored masked coverage, October 17, 2026; RG4a
 exact-descriptor transient pooling with a serial control implemented, October 18,
 2026; the remaining RG4 optimizations remain proposed.
+Development-game `ReloadSession::Service` is driven by renderer reload tests.
+The Editor's Live Preview drives its own reload path. The planned World Demo
+development graph will poll `ReloadSession` on the renderer owner thread
+between frames, before activation and draw.
+
 Design update, October 19, 2026: GPU work uses graphics, compute and ray tracing
 pipeline nodes with customizable interfaces and node-owned shaders/state. This
 authoring records, editor controls and explicit raster conversion are implemented.

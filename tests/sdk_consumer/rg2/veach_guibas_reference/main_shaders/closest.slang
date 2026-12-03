@@ -62,13 +62,13 @@ void ShadeDirectLighting(SceneContext scene, SurfaceHit hit, inout RayQueryConte
     // Draw in the template's order: light selection, three light-shape and three BSDF coordinates.
     SelectedLight selected = SelectLight(scene, queries);
     float3 shapeSample;
-    shapeSample.x = SampleSceneRandom(queries);
-    shapeSample.y = SampleSceneRandom(queries);
-    shapeSample.z = SampleSceneRandom(queries);
+    shapeSample.x = SampleUniformFloat01(queries);
+    shapeSample.y = SampleUniformFloat01(queries);
+    shapeSample.z = SampleUniformFloat01(queries);
     float3 directionSample;
-    directionSample.x = SampleSceneRandom(queries);
-    directionSample.y = SampleSceneRandom(queries);
-    directionSample.z = SampleSceneRandom(queries);
+    directionSample.x = SampleUniformFloat01(queries);
+    directionSample.y = SampleUniformFloat01(queries);
+    directionSample.z = SampleUniformFloat01(queries);
     float3 normalWorld = normalize(material.ShadingNormalWorld);
 
     if (REFERENCE_STRATEGY != REFERENCE_STRATEGY_BSDF)

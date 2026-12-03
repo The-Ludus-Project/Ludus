@@ -23,7 +23,7 @@ file(SHA256 "${behavior_compile}" behavior_compiler)
 file(SHA256 "${behavior_analyze}" behavior_analyzer)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/profile.json"
     "{\"version\":1,\"profile\":\"${behavior_profile}\",\"compiler\":\"${behavior_compiler}\",\"analyzer\":\"${behavior_analyzer}\"}\n")
-add_library(ludus_runtime_behavior STATIC src/behavior.cpp)
+add_library(ludus_runtime_behavior STATIC src/behavior.cpp src/dialogue.cpp)
 add_library(Ludus::Behavior ALIAS ludus_runtime_behavior)
 set_target_properties(ludus_runtime_behavior PROPERTIES EXPORT_NAME Behavior)
 if(LUDUS_BEHAVIOR_TARGET_PROFILE MATCHES "-wasm32$")
@@ -35,7 +35,8 @@ else()
 endif()
 target_compile_definitions(ludus_runtime_behavior PUBLIC "LUDUS_BEHAVIOR_EXPECTED_ARCH=${behavior_arch}")
 target_sources(ludus_runtime_behavior PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
-    include/ludus/runtime/behavior/behavior.h)
+    include/ludus/runtime/behavior/behavior.h
+    include/ludus/runtime/behavior/dialogue.h)
 target_compile_definitions(ludus_runtime_behavior PRIVATE "LUDUS_BEHAVIOR_PROFILE=\"${behavior_profile}\"")
 target_include_directories(ludus_runtime_behavior PRIVATE "${PROJECT_SOURCE_DIR}/modules/runtime/scripting/src")
 target_link_libraries(ludus_runtime_behavior PUBLIC Ludus::FoundationBase PRIVATE

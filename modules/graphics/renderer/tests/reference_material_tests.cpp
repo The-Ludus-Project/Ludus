@@ -1,3 +1,4 @@
+#include "anisotropic_ggx_oracle.h"
 #include "material_program_fixtures.h"
 
 #include <ludus/content/scene_format/material.h>
@@ -82,7 +83,7 @@ TEST_CASE("Typed diffuse has Lambertian energy and conductor Fresnel preserves c
         }
     }
     const rr::ReferenceBsdfEvaluation previous = evaluated;
-    conductor.Scattering.AlphaV = 0.2F;
+    conductor.Scattering.AlphaV = 0;
     CHECK(rr::EvaluateReferenceBsdf(conductor, normalWorld, normalWorld, normalWorld, evaluated) ==
           rhi::RasterStatus::InvalidDescription);
     CHECK(evaluated.Value == previous.Value);
@@ -151,6 +152,123 @@ TEST_CASE("Conductor visible-normal sampling preserves its density, null mass an
         CHECK(math::Abs(energyIntegral / sampleCount - sampledEnergy / sampleCount) < 0.01);
         CHECK(sampledEnergy / sampleCount <= 1.001);
         CHECK(accepted < SIDE * SIDE);
+    }
+}
+
+using ludus::renderer_tests::ConvertAnisotropyProbe;
+using ludus::renderer_tests::DistributionWidths;
+using ludus::renderer_tests::EvaluateVisibleNormalDensity;
+using ludus::renderer_tests::IntegrateReflectionMass;
+using ludus::renderer_tests::MeasureReflectionJacobian;
+using ludus::renderer_tests::NormalizeAnisotropyProbe;
+using ludus::renderer_tests::ReflectionHemisphereMass;
+
+TEST_CASE("Directional GGX matches the visible-normal reflection measure and brush-frame changes",
+          "[renderer][rt1][materials][anisotropy]")
+{
+    namespace format = ludus::content::scene_format;
+    constexpr DistributionWidths WIDTHS{0.25, 0.7};
+    const math::Vector3 normalWorld{0, 0, 1};
+    rr::ReferenceBsdf conductor;
+    conductor.Scattering.Model = format::MaterialModel::Conductor;
+    conductor.Scattering.AlphaU = static_cast<float32>(WIDTHS.X);
+    conductor.Scattering.AlphaV = static_cast<float32>(WIDTHS.Y);
+    conductor.Scattering.K[0] = 3;
+    conductor.TangentWorld = {1, 0, 0, 1};
+    rr::ReferenceBsdf swapped = conductor;
+    swapped.TangentWorld = {0, 1, 0, 1};
+    swapped.Scattering.AlphaU = conductor.Scattering.AlphaV;
+    swapped.Scattering.AlphaV = conductor.Scattering.AlphaU;
+    rr::ReferenceBsdf rotated = conductor;
+    rotated.TangentWorld = swapped.TangentWorld;
+    rr::ReferenceBsdf mirrored = conductor;
+    mirrored.TangentWorld.W = -1;
+    for (const float64 viewHeight : {0.5, 0.025})
+    {
+        const math::Vector3d viewWorld = NormalizeAnisotropyProbe({1, 0.12, viewHeight});
+        const math::Vector3d lightWorld = NormalizeAnisotropyProbe({-1, 0.27, viewHeight * 0.8});
+        const math::Vector3d halfWorld = NormalizeAnisotropyProbe(viewWorld + lightWorld);
+        const float64 expected = EvaluateVisibleNormalDensity(WIDTHS, viewWorld, halfWorld) *
+                                 MeasureReflectionJacobian(viewWorld, lightWorld);
+        const auto evaluate = [&](const rr::ReferenceBsdf& bsdf) {
+            rr::ReferenceBsdfEvaluation result;
+            REQUIRE(rr::EvaluateReferenceBsdf(bsdf,
+                                              normalWorld,
+                                              ConvertAnisotropyProbe(viewWorld),
+                                              ConvertAnisotropyProbe(lightWorld),
+                                              result) == rhi::RasterStatus::Ready);
+            return result;
+        };
+        const rr::ReferenceBsdfEvaluation original = evaluate(conductor);
+        const rr::ReferenceBsdfEvaluation swappedResult = evaluate(swapped);
+        const rr::ReferenceBsdfEvaluation rotatedResult = evaluate(rotated);
+        const rr::ReferenceBsdfEvaluation mirroredResult = evaluate(mirrored);
+        CHECK(original.Pdf == Catch::Approx(expected).epsilon(2e-5));
+        CHECK(swappedResult.Pdf == Catch::Approx(original.Pdf).epsilon(2e-6));
+        CHECK(swappedResult.Value.X == Catch::Approx(original.Value.X).epsilon(2e-6));
+        CHECK(mirroredResult.Pdf == Catch::Approx(original.Pdf).epsilon(2e-6));
+        CHECK(mirroredResult.Value.X == Catch::Approx(original.Value.X).epsilon(2e-6));
+        CHECK(math::Abs(rotatedResult.Value.X - original.Value.X) > original.Value.X * 0.1F);
+        rr::ReferenceBsdf isotropic = conductor;
+        isotropic.Scattering.AlphaV = isotropic.Scattering.AlphaU;
+        const rr::ReferenceBsdfEvaluation equalWidths = evaluate(isotropic);
+        isotropic.TangentWorld = rotated.TangentWorld;
+        CHECK(evaluate(isotropic).Pdf == equalWidths.Pdf);
+        CHECK(evaluate(isotropic).Value == equalWidths.Value);
+    }
+}
+
+TEST_CASE("Directional GGX weak white furnace preserves below-surface probability",
+          "[renderer][rt1][materials][anisotropy]")
+{
+    namespace format = ludus::content::scene_format;
+    constexpr usize SAMPLING_INTERVALS = 192;
+    constexpr float64 QUADRATURE_TOLERANCE = 0.002;
+    constexpr float64 ACCEPTANCE_TOLERANCE = 0.007;
+    const math::Vector3 normalWorld{0, 0, 1};
+    for (const DistributionWidths widths : {DistributionWidths{0.25, 0.7}, DistributionWidths{0.7, 0.7}})
+    {
+        rr::ReferenceBsdf conductor;
+        conductor.Scattering.Model = format::MaterialModel::Conductor;
+        conductor.Scattering.AlphaU = static_cast<float32>(widths.X);
+        conductor.Scattering.AlphaV = static_cast<float32>(widths.Y);
+        conductor.Scattering.K[0] = 3;
+        conductor.TangentWorld = {1, 0, 0, 1};
+        for (const float64 height : {0.5, 0.025})
+        {
+            for (const bool isAlongBrush : {false, true})
+            {
+                const math::Vector3d viewWorld = NormalizeAnisotropyProbe(isAlongBrush ? math::Vector3d{1, 0, height}
+                                                                                       : math::Vector3d{0, 1, height});
+                const ReflectionHemisphereMass mass = IntegrateReflectionMass(widths, viewWorld);
+                usize accepted = 0;
+                for (usize row = 0; row < SAMPLING_INTERVALS; ++row)
+                {
+                    for (usize column = 0; column < SAMPLING_INTERVALS; ++column)
+                    {
+                        const math::Vector3 uniform{
+                            0.5F,
+                            (static_cast<float32>(row) + 0.5F) / SAMPLING_INTERVALS,
+                            (static_cast<float32>(column) + 0.5F) / SAMPLING_INTERVALS,
+                        };
+                        rr::ReferenceBsdfSample sampled;
+                        REQUIRE(rr::SampleReferenceBsdf(conductor,
+                                                        normalWorld,
+                                                        ConvertAnisotropyProbe(viewWorld),
+                                                        uniform,
+                                                        sampled) == rhi::RasterStatus::Ready);
+                        if (sampled.Accepted == true)
+                        {
+                            ++accepted;
+                        }
+                    }
+                }
+                const float64 acceptedMass = static_cast<float64>(accepted) / (SAMPLING_INTERVALS * SAMPLING_INTERVALS);
+                CAPTURE(widths.X, widths.Y, height, isAlongBrush, mass.Upper, mass.Lower, acceptedMass);
+                CHECK(math::Abs(mass.Upper + mass.Lower - 1) < QUADRATURE_TOLERANCE);
+                CHECK(math::Abs(acceptedMass - mass.Upper) < ACCEPTANCE_TOLERANCE);
+            }
+        }
     }
 }
 
@@ -812,65 +930,153 @@ TEST_CASE("Smooth dielectrics split by Fresnel reflectance and refract by Snell'
     glass.Scattering.Eta = {{1.5F, 1.5F, 1.5F}};
     glass.Scattering.AlphaU = format::MIN_MATERIAL_ALPHA;
     glass.Scattering.AlphaV = format::MIN_MATERIAL_ALPHA;
-    const float32 incidentSine = 0.6F;
-    const math::Vector3 viewWorld{incidentSine, 0, 0.8F};
-    // Delta lobes have no density for any finite pair of directions.
-    rr::ReferenceBsdfEvaluation evaluated;
-    REQUIRE(rr::EvaluateReferenceBsdf(glass, normalWorld, viewWorld, {-incidentSine, 0, 0.8F}, evaluated) ==
-            rhi::RasterStatus::Ready);
-    CHECK(evaluated.Value == math::Vector3{});
-    CHECK(evaluated.Pdf == 0);
-    // Independent Fresnel oracle in float64: s and p amplitudes at a 0.8 cosine.
-    for (const bool isViewerInside : {false, true})
+    // Thanks to Eric Veach, Robust Monte Carlo Methods for Light Transport Simulation (1997),
+    // §5.2, https://graphics.stanford.edu/papers/veach_thesis/. Reverse the same Snell pair to expose
+    // the camera coefficient in both directions, and keep a unit-throughput importance control.
+    struct InterfaceCase final
     {
-        CAPTURE(isViewerInside);
-        glass.IsViewerInside = isViewerInside;
-        const float64 eta = isViewerInside == true ? 1 / 1.5 : 1.5;
-        const float64 incidentCosine = 0.8;
-        const float64 transmittedSine = static_cast<float64>(incidentSine) / eta;
-        const float64 transmittedCosine = math::Sqrt(1 - transmittedSine * transmittedSine);
-        const float64 perpendicular =
-            (incidentCosine - eta * transmittedCosine) / (incidentCosine + eta * transmittedCosine);
-        const float64 parallel =
-            (eta * incidentCosine - transmittedCosine) / (eta * incidentCosine + transmittedCosine);
-        const float64 reflectance = (perpendicular * perpendicular + parallel * parallel) * 0.5;
-        rr::ReferenceBsdfSample reflected;
-        REQUIRE(rr::SampleReferenceBsdf(glass,
-                                        normalWorld,
-                                        viewWorld,
-                                        {static_cast<float32>(reflectance) * 0.99F, 0.5F, 0.5F},
-                                        reflected) == rhi::RasterStatus::Ready);
-        REQUIRE(reflected.Accepted == true);
-        CHECK(reflected.IsSpecular == true);
-        CHECK(reflected.MisPdf == 0);
-        CHECK(reflected.Direction.X == Catch::Approx(-incidentSine));
-        CHECK(reflected.Direction.Z == Catch::Approx(0.8F));
-        CHECK(reflected.Weight == math::Vector3{1, 1, 1});
-        rr::ReferenceBsdfSample transmitted;
-        REQUIRE(rr::SampleReferenceBsdf(glass,
-                                        normalWorld,
-                                        viewWorld,
-                                        {static_cast<float32>(reflectance) * 1.01F, 0.5F, 0.5F},
-                                        transmitted) == rhi::RasterStatus::Ready);
-        REQUIRE(transmitted.Accepted == true);
-        CHECK(transmitted.IsSpecular == true);
-        // Snell: the transmitted direction lies below the surface with sine sin(theta_i) / eta.
-        CHECK(transmitted.Direction.X == Catch::Approx(-transmittedSine).margin(1e-6));
-        CHECK(transmitted.Direction.Z == Catch::Approx(-transmittedCosine).margin(1e-6));
-        // Radiance transport: the selected lobe's probability cancels its Fresnel factor and 1 / eta^2 remains.
-        CHECK(transmitted.Weight.Y == Catch::Approx(1 / (eta * eta)));
-    }
-    // Total internal reflection: from inside at a sine beyond 1 / 1.5, every sample reflects.
-    glass.IsViewerInside = true;
-    const math::Vector3 grazingWorld{0.8F, 0, 0.6F};
-    for (const float32 lobeSample : {0.0F, 0.5F, 0.999F})
+        bool IsInside;
+        float32 Index;
+        float32 IncidentSine;
+        float32 IncidentCosine;
+        float32 TransmittedSine;
+        float32 TransmittedCosine;
+        float64 Reflectance;
+        float64 CameraWeight;
+    };
+    constexpr float32 AIR_SINE = 0.6F;
+    constexpr float32 AIR_COSINE = 0.8F;
+    constexpr float32 GLASS_SINE = 0.4F;
+    // Snell gives 1 * .6 = 1.5 * .4. Substituting cosines .8 and sqrt(.84) into the
+    // two electric-field boundary amplitudes gives the same power reflectance in reverse.
+    constexpr float32 GLASS_COSINE = 0.916515139F;
+    constexpr float64 PAIR_REFLECTANCE = 0.043894736003448245;
+    constexpr float32 GLASS_INDEX = 1.5F;
+    constexpr float64 CAMERA_ENTER_WEIGHT = 4.0 / 9.0;
+    constexpr float64 CAMERA_EXIT_WEIGHT = 9.0 / 4.0;
+    constexpr InterfaceCase CASES[]{
+        {false, GLASS_INDEX, AIR_SINE, AIR_COSINE, GLASS_SINE, GLASS_COSINE, PAIR_REFLECTANCE, CAMERA_ENTER_WEIGHT},
+        {true, GLASS_INDEX, GLASS_SINE, GLASS_COSINE, AIR_SINE, AIR_COSINE, PAIR_REFLECTANCE, CAMERA_EXIT_WEIGHT},
+        {false, 1, AIR_SINE, AIR_COSINE, AIR_SINE, AIR_COSINE, 0, 1},
+        {true, GLASS_INDEX, AIR_COSINE, AIR_SINE, 0, 0, 1, 0},
+    };
+    constexpr float32 PROBABILITY_MARGIN = 2e-6F;
+    constexpr float32 DIRECTION_MARGIN = 1e-6F;
+    for (const InterfaceCase& fixture : CASES)
     {
-        rr::ReferenceBsdfSample sampled;
-        REQUIRE(rr::SampleReferenceBsdf(glass, normalWorld, grazingWorld, {lobeSample, 0.5F, 0.5F}, sampled) ==
+        CAPTURE(fixture.IsInside, fixture.Index, fixture.IncidentSine);
+        glass.IsViewerInside = fixture.IsInside;
+        glass.Scattering.Eta = {{fixture.Index, fixture.Index, fixture.Index}};
+        const math::Vector3 viewWorld{fixture.IncidentSine, 0, fixture.IncidentCosine};
+        const math::Vector3 reflectionWorld{-fixture.IncidentSine, 0, fixture.IncidentCosine};
+        rr::ReferenceBsdfEvaluation evaluated;
+        REQUIRE(rr::EvaluateReferenceBsdf(glass, normalWorld, viewWorld, reflectionWorld, evaluated) ==
                 rhi::RasterStatus::Ready);
-        CHECK(sampled.Direction.Z == Catch::Approx(0.6F));
-        CHECK(sampled.Weight == math::Vector3{1, 1, 1});
+        CHECK(evaluated.Value == math::Vector3{});
+        CHECK(evaluated.Pdf == 0);
+
+        const float32 threshold = static_cast<float32>(fixture.Reflectance);
+        const float32 lower = math::Max(0.0F, threshold - PROBABILITY_MARGIN);
+        const float32 upper = math::Min(1 - PROBABILITY_MARGIN, threshold + PROBABILITY_MARGIN);
+        for (const float32 lobeSample : {0.0F, lower, upper, 1 - PROBABILITY_MARGIN})
+        {
+            CAPTURE(lobeSample);
+            rr::ReferenceBsdfSample sampled;
+            REQUIRE(rr::SampleReferenceBsdf(glass, normalWorld, viewWorld, {lobeSample, 0.5F, 0.5F}, sampled) ==
+                    rhi::RasterStatus::Ready);
+            REQUIRE(sampled.Accepted == true);
+            CHECK(sampled.IsSpecular == true);
+            CHECK(sampled.MisPdf == 0);
+            const bool isReflected = lobeSample < threshold;
+            if (isReflected == true)
+            {
+                CHECK(math::Distance(sampled.Direction, reflectionWorld) < DIRECTION_MARGIN);
+                CHECK(sampled.Weight == math::Vector3{1, 1, 1});
+            }
+            else
+            {
+                CHECK(sampled.Direction.X == Catch::Approx(-fixture.TransmittedSine).margin(DIRECTION_MARGIN));
+                CHECK(sampled.Direction.Y == 0);
+                CHECK(sampled.Direction.Z == Catch::Approx(-fixture.TransmittedCosine).margin(DIRECTION_MARGIN));
+                CHECK(sampled.Weight.X == Catch::Approx(fixture.CameraWeight));
+                CHECK(sampled.Weight.Y == sampled.Weight.X);
+                CHECK(sampled.Weight.Z == sampled.Weight.X);
+
+                // Wrong-factor light-path control: the importance coefficient is one after lobe selection.
+                // With Fresnel restored, misuse still loses 5/9 of transmitted flux entering glass and adds
+                // 5/4 leaving it. Multiplying both factors in a slab would conceal both errors.
+                const float64 transmittance = 1 - fixture.Reflectance;
+                const float64 correctFlux = transmittance;
+                const float64 wrongFlux = transmittance * static_cast<float64>(sampled.Weight.X);
+                const float64 relativeError = (wrongFlux - correctFlux) / correctFlux;
+                CHECK(relativeError == Catch::Approx(fixture.CameraWeight - 1).margin(DIRECTION_MARGIN));
+            }
+        }
     }
+}
+
+TEST_CASE("The tilted diffuse camera evaluation defines a distinct geometric-measure adjoint",
+          "[renderer][rt1][adjoint-scattering]")
+{
+    // Thanks to Eric Veach, Robust Monte Carlo Methods for Light Transport Simulation (1997),
+    // §5.3 equations (5.17) and (5.18), https://graphics.stanford.edu/papers/veach_thesis/.
+    namespace format = ludus::content::scene_format;
+    constexpr math::Vector3 GEOMETRIC_WORLD{0, 0, 1};
+    constexpr math::Vector3 TILTED_WORLD{0.6F, 0, 0.8F};
+    constexpr math::Vector3 OUTSIDE_WORLD{0.8F, 0, -0.6F};
+    constexpr math::Vector3 BELOW_WORLD{1, 0, -0.0001F};
+    constexpr math::Vector3 GRAZING_WORLD{1, 0, 0.0001F};
+    constexpr float64 ALBEDO = 0.5;
+    constexpr float64 TOLERANCE = 1e-7;
+    rr::ReferenceBsdf diffuse;
+    diffuse.BaseColor = {ALBEDO, ALBEDO, ALBEDO};
+    diffuse.Scattering.Model = format::MaterialModel::Diffuse;
+    const float64 lambert = ALBEDO / math::kPi;
+    for (const math::Vector3 shadingWorld : {GEOMETRIC_WORLD, TILTED_WORLD})
+    {
+        rr::ReferenceBsdfEvaluation forward;
+        rr::ReferenceBsdfEvaluation reverse;
+        REQUIRE(rr::EvaluateReferenceBsdf(diffuse, shadingWorld, GEOMETRIC_WORLD, TILTED_WORLD, forward) ==
+                rhi::RasterStatus::Ready);
+        REQUIRE(rr::EvaluateReferenceBsdf(diffuse, shadingWorld, TILTED_WORLD, GEOMETRIC_WORLD, reverse) ==
+                rhi::RasterStatus::Ready);
+        CHECK(forward.Value.X == Catch::Approx(lambert));
+        CHECK(reverse.Value.X == Catch::Approx(lambert));
+        const float64 lightGeometric = static_cast<float64>(TILTED_WORLD.Z);
+        const float64 viewGeometric = static_cast<float64>(GEOMETRIC_WORLD.Z);
+        const float64 lightShading = static_cast<float64>(math::Dot(shadingWorld, TILTED_WORLD));
+        const float64 viewShading = static_cast<float64>(shadingWorld.Z);
+        CHECK(forward.Pdf == Catch::Approx(lightShading / math::kPi));
+
+        const float64 radiance = static_cast<float64>(forward.Value.X) * lightShading / lightGeometric;
+        const float64 swappedImportance = lambert * lightShading / lightGeometric;
+        const float64 importance = lambert * viewShading / viewGeometric;
+        CHECK(radiance == Catch::Approx(swappedImportance).margin(TOLERANCE));
+        CHECK(static_cast<float64>(reverse.Value.X) * viewShading / viewGeometric ==
+              Catch::Approx(importance).margin(TOLERANCE));
+        const float64 wrongRatio = shadingWorld == GEOMETRIC_WORLD ? 1.0 : 25.0 / 16.0;
+        CHECK(radiance / importance == Catch::Approx(wrongRatio));
+    }
+
+    const auto evaluateProjectedCamera = [&](math::Vector3 lightWorld) {
+        if (lightWorld.Z <= 0)
+        {
+            return 0.0;
+        }
+        rr::ReferenceBsdfEvaluation evaluation;
+        REQUIRE(rr::EvaluateReferenceBsdf(diffuse, TILTED_WORLD, GEOMETRIC_WORLD, lightWorld, evaluation) ==
+                rhi::RasterStatus::Ready);
+        return static_cast<float64>(evaluation.Value.X) * static_cast<float64>(math::Dot(TILTED_WORLD, lightWorld));
+    };
+    // The hemisphere gate precedes the ratio. Use the already projected coefficient on the
+    // admitted side: the raw f_R grows like 1/g, while f_R*g tends to (albedo/pi)*0.6.
+    CHECK(math::Dot(TILTED_WORLD, BELOW_WORLD) > 0);
+    CHECK(evaluateProjectedCamera(OUTSIDE_WORLD) == 0);
+    CHECK(evaluateProjectedCamera(BELOW_WORLD) == 0);
+    CHECK(evaluateProjectedCamera({1, 0, 0}) == 0);
+    constexpr float64 LIMIT_MARGIN = 2e-5;
+    CHECK(evaluateProjectedCamera(GRAZING_WORLD) ==
+          Catch::Approx(lambert * static_cast<float64>(TILTED_WORLD.X)).margin(LIMIT_MARGIN));
 }
 
 TEST_CASE("Thin dielectrics sum their interreflections and pass light undeviated", "[renderer][rt1][dielectric]")

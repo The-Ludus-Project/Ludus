@@ -4,6 +4,7 @@
 #include "../src/internal/reference_data.h"
 #include "../src/internal/render_graph_ray.h"
 #include "../src/internal/render_graph_ray_scene.h"
+#include "guided_fg_image_fixture.h"
 #include "hair_card_coverage_fixture.h"
 
 #include "ltc_lookup_cases.h"
@@ -12408,6 +12409,298 @@ TEST_CASE("Guided FG transports reflected photons and agrees with independent sa
     REQUIRE(expected.Y > MINIMUM_RADIANCE);
     constexpr float32 RELATIVE_TOLERANCE = 0.15F;
     CheckMeansAgree(measured, expected, RELATIVE_TOLERANCE);
+}
+
+namespace
+{
+constexpr ExportExtent FG_IMAGE_EXTENT{testing::FG_IMAGE_WIDTH, testing::FG_IMAGE_HEIGHT};
+constexpr ExportExtent FG_VIEW_EXTENT{FG_IMAGE_EXTENT.Width * 2, FG_IMAGE_EXTENT.Height * 2};
+constexpr uint32 FG_IMAGE_FRAMES = 32;
+constexpr usize FG_IMAGE_SEED_COUNT = 3;
+constexpr StaticArray<uint64, FG_IMAGE_SEED_COUNT> FG_IMAGE_SEEDS{{1, 17, 43}};
+constexpr PackageLocation FG_DIRECT_PACKAGE{LUDUS_RG3_GUIDED_FG_COMPONENT_1_DIRECTORY,
+                                            "rg2_guided_fg_component_1.lurgrt"};
+constexpr PackageLocation FG_GATHER_PACKAGE{LUDUS_RG3_GUIDED_FG_COMPONENT_2_DIRECTORY,
+                                            "rg2_guided_fg_component_2.lurgrt"};
+constexpr PackageLocation FG_CAUSTIC_PACKAGE{LUDUS_RG3_GUIDED_FG_COMPONENT_3_DIRECTORY,
+                                             "rg2_guided_fg_component_3.lurgrt"};
+
+constexpr PackageLocation FG_FROZEN_PACKAGE{LUDUS_RG3_GUIDED_FG_COMPONENT_FROZEN_DIRECTORY,
+                                            "rg2_guided_fg_component_frozen.lurgrt"};
+
+struct FgImageRegion final
+{
+    uint32 Left;
+    uint32 Top;
+    uint32 Right;
+    uint32 Bottom;
+};
+
+constexpr FgImageRegion FG_RECEIVER_REGION{6, 4, 17, 12};
+constexpr FgImageRegion FG_BLOCKED_REGION{20, 7, 21, 9};
+
+template <typename Image>
+float64 ComputeFgRegionRed(const Image& image, FgImageRegion region)
+{
+    float64 sum = 0;
+    for (uint32 y = region.Top; y < region.Bottom; ++y)
+        for (uint32 x = region.Left; x < region.Right; ++x)
+            sum += static_cast<float64>(image[usize{y} * FG_IMAGE_EXTENT.Width + x].X);
+    return sum / ((region.Right - region.Left) * (region.Bottom - region.Top));
+}
+
+struct FgImagePairs final
+{
+    StaticArray<float64, FG_IMAGE_SEED_COUNT> Cpu{};
+    StaticArray<float64, FG_IMAGE_SEED_COUNT> Gpu{};
+};
+
+void CheckFgImageAgreement(const FgImagePairs& values)
+{
+    float64 cpu = 0;
+    float64 gpu = 0;
+    for (usize seed = 0; seed < FG_IMAGE_SEED_COUNT; ++seed)
+    {
+        cpu += values.Cpu[seed] / FG_IMAGE_SEED_COUNT;
+        gpu += values.Gpu[seed] / FG_IMAGE_SEED_COUNT;
+    }
+    float64 differenceVariance = 0;
+    for (usize seed = 0; seed < FG_IMAGE_SEED_COUNT; ++seed)
+    {
+        const float64 centered = values.Gpu[seed] - values.Cpu[seed] - (gpu - cpu);
+        differenceVariance += centered * centered / (FG_IMAGE_SEED_COUNT - 1);
+    }
+    const float64 standardError = math::Sqrt(differenceVariance / FG_IMAGE_SEED_COUNT);
+    CAPTURE(cpu, gpu, standardError);
+    REQUIRE(cpu > 0);
+    REQUIRE(gpu > 0);
+    // Three paired replicates estimate variation from RGB reservoir selection and edge decisions.
+    // Five standard errors are approximately the 95% two-sided t bound at two degrees of freedom.
+    // The relative floor covers projections or the gather disk touching a triangle/pixel edge.
+    constexpr float64 ERROR_MULTIPLIER = 5;
+    constexpr float64 RELATIVE_FLOOR = 0.03;
+    CHECK(math::Abs(gpu - cpu) <= ERROR_MULTIPLIER * standardError + RELATIVE_FLOOR * cpu);
+}
+} // namespace
+
+TEST_CASE("Guided FG raw gather and visible caustic channels agree with independent photon transport",
+          "[render-graph][gpu][guided-fg][template]")
+{
+    scene_source::SceneSource scene;
+    ReadTestScene("reflective_caustics/reflective-caustics.luscene.json", scene);
+    testing::FgImageFixture room;
+    room.Build(scene);
+    GraphGpuFixture fixture(false, false);
+    FgImagePairs indirect;
+    FgImagePairs caustic;
+    for (usize repeat = 0; repeat < FG_IMAGE_SEED_COUNT; ++repeat)
+    {
+        const uint64 seed = FG_IMAGE_SEEDS[repeat];
+        testing::FgImageOracleResult expected;
+        const uint64 cpuStart = time::NowTicks();
+        testing::ComputeFgImageOracle(room, seed, FG_IMAGE_FRAMES, expected);
+        const uint64 cpuTicks = time::NowTicks() - cpuStart;
+        CAPTURE(seed, FG_IMAGE_FRAMES, cpuTicks, expected.StoredPhotons, expected.VisibleCausticPhotons);
+        REQUIRE(expected.VisibleCausticPhotons > 0);
+        indirect.Cpu[repeat] = ComputeFgRegionRed(expected.Indirect, FG_RECEIVER_REGION);
+        caustic.Cpu[repeat] = ComputeFgRegionRed(expected.VisibleCaustics, FG_RECEIVER_REGION);
+        constexpr float64 DARK_TOLERANCE = 1e-6;
+        CHECK(ComputeFgRegionRed(expected.Indirect, FG_BLOCKED_REGION) <= DARK_TOLERANCE);
+        CHECK(ComputeFgRegionRed(expected.VisibleCaustics, FG_BLOCKED_REGION) <= DARK_TOLERANCE);
+        const auto capture = [&](PackageLocation location, uint32 frameCount, Array<math::Vector3>& outImage) {
+            const uint64 setupStart = time::NowTicks();
+            PreparedGraph graph(fixture, location, room, seed, FG_VIEW_EXTENT);
+            const uint64 setupTicks = time::NowTicks() - setupStart;
+            const uint64 captureStart = time::NowTicks();
+            RenderGuidedFgMean(graph, fixture, frameCount, outImage, FG_IMAGE_EXTENT);
+            const uint64 captureTicks = time::NowTicks() - captureStart;
+            CAPTURE(setupTicks, captureTicks);
+            CHECK(ComputeFgRegionRed(outImage, FG_BLOCKED_REGION) <= DARK_TOLERANCE);
+        };
+        Array<math::Vector3> measured;
+        capture(FG_GATHER_PACKAGE, FG_IMAGE_FRAMES, measured);
+        indirect.Gpu[repeat] = ComputeFgRegionRed(measured, FG_RECEIVER_REGION);
+        capture(FG_CAUSTIC_PACKAGE, FG_IMAGE_FRAMES, measured);
+        caustic.Gpu[repeat] = ComputeFgRegionRed(measured, FG_RECEIVER_REGION);
+        CAPTURE(indirect.Cpu[repeat], indirect.Gpu[repeat], caustic.Cpu[repeat], caustic.Gpu[repeat]);
+        if (repeat == 0)
+        {
+            capture(FG_DIRECT_PACKAGE, FG_IMAGE_FRAMES, measured);
+            CHECK(ComputeFgRegionRed(measured, FG_RECEIVER_REGION) > 0);
+        }
+    }
+    CheckFgImageAgreement(indirect);
+    CheckFgImageAgreement(caustic);
+
+    PreparedGraph replacement(fixture, FG_CAUSTIC_PACKAGE, room, FG_IMAGE_SEEDS[0], FG_VIEW_EXTENT);
+    Array<math::Vector3> pixels;
+    RenderGuidedFgMean(replacement, fixture, FG_IMAGE_FRAMES, pixels, FG_IMAGE_EXTENT);
+    REQUIRE(ComputeFgRegionRed(pixels, FG_RECEIVER_REGION) > 0);
+    room.Materials[room.MaterialSlots[room.FirstEmitterTriangle]].Emission = {};
+    replacement.Update(room, FG_IMAGE_SEEDS[0] + 1);
+    RenderGuidedFgMean(replacement, fixture, 1, pixels, FG_IMAGE_EXTENT);
+    CHECK(ComputeFgRegionRed(pixels, {0, 0, FG_IMAGE_EXTENT.Width, FG_IMAGE_EXTENT.Height}) == 0);
+}
+
+TEST_CASE("Guided FG matches the CPU disk estimate for caustics seen through a glossy reflector",
+          "[render-graph][gpu][guided-fg][template][reference-compute]")
+{
+    scene_source::SceneSource scene;
+    ReadTestScene("reflective_caustics/reflective-caustics.luscene.json", scene);
+    testing::FgImageFixture room;
+    room.Build(scene);
+    room.Cameras[0] = testing::MakeFgGlossyEdgeView();
+    constexpr PackageLocation PACKAGE{LUDUS_RG3_GUIDED_FG_COMPONENT_4_DIRECTORY, "rg2_guided_fg_component_4.lurgrt"};
+    constexpr uint32 FRAME_COUNT = 128;
+    constexpr usize COLOR_CHANNELS = 3;
+    constexpr uint32 MINIMUM_DETACHED_HITS = FRAME_COUNT / 8;
+    StaticArray<FgImagePairs, COLOR_CHANNELS> channels{};
+    FgImagePairs detachedRegion;
+    GraphGpuFixture fixture(false, false);
+    PreparedGraph graph(fixture, PACKAGE, room, FG_IMAGE_SEEDS[0], FG_VIEW_EXTENT);
+    for (usize repeat = 0; repeat < FG_IMAGE_SEED_COUNT; ++repeat)
+    {
+        const uint64 seed = FG_IMAGE_SEEDS[repeat];
+        if (repeat > 0)
+        {
+            graph.Update(room, seed);
+        }
+        testing::FgGlossyCausticsResult expected;
+        testing::FgEdgeProfile profile{};
+        testing::ComputeFgGlossyCaustics(room, room.Cameras[0], seed, FRAME_COUNT, expected, &profile);
+        CAPTURE(seed, expected.ReflectedReceiverSamples, expected.DetachedReceiverSamples, expected.RetainedCaustics);
+        REQUIRE(expected.RetainedCaustics > 0);
+        REQUIRE(expected.ReflectedReceiverSamples > 0);
+        REQUIRE(expected.DetachedReceiverSamples > 0);
+        float64 detachedExcess = 0;
+        for (usize row = 0; row < testing::FG_DETACHED_EDGE_ROWS; ++row)
+        {
+            REQUIRE(profile[row].DistanceFromEdgeWorld < 0);
+            detachedExcess += profile[row].CrossSurfaceRadiance * profile[row].AreaWorld;
+        }
+        // The detached strip is within the disk and plane tests. A same-surface
+        // reference excludes the excess contributed by photons on the main receiver.
+        CHECK(detachedExcess > 0);
+        Array<math::Vector3> measured;
+        RenderGuidedFgMean(graph, fixture, FRAME_COUNT, measured, FG_IMAGE_EXTENT);
+        math::Vector3d referenceMean{};
+        usize detachedPixelCount = 0;
+        float64 detachedCpu = 0;
+        float64 detachedGpu = 0;
+        for (usize pixelIndex = 0; pixelIndex < expected.Image.GetSize(); ++pixelIndex)
+        {
+            const math::Vector3d referencePixel = expected.Image[pixelIndex];
+            referenceMean = referenceMean + referencePixel * (1.0 / testing::FG_IMAGE_PHOTON_PATHS);
+            const uint32 detachedHits = expected.DetachedHitsPerPixel[pixelIndex];
+            if (detachedHits >= MINIMUM_DETACHED_HITS && 2 * detachedHits >= expected.ReflectedHitsPerPixel[pixelIndex])
+            {
+                detachedCpu += referencePixel.X;
+                detachedGpu += static_cast<float64>(measured[pixelIndex].X);
+                ++detachedPixelCount;
+            }
+        }
+        REQUIRE(detachedPixelCount > 0);
+        detachedRegion.Cpu[repeat] = detachedCpu / static_cast<float64>(detachedPixelCount);
+        detachedRegion.Gpu[repeat] = detachedGpu / static_cast<float64>(detachedPixelCount);
+        const math::Vector3 measuredMean = ComputeImageMean(measured);
+        channels[0].Cpu[repeat] = referenceMean.X;
+        channels[1].Cpu[repeat] = referenceMean.Y;
+        channels[2].Cpu[repeat] = referenceMean.Z;
+        channels[0].Gpu[repeat] = static_cast<float64>(measuredMean.X);
+        channels[1].Gpu[repeat] = static_cast<float64>(measuredMean.Y);
+        channels[2].Gpu[repeat] = static_cast<float64>(measuredMean.Z);
+    }
+    for (const FgImagePairs& channel : channels)
+    {
+        CheckFgImageAgreement(channel);
+    }
+    CheckFgImageAgreement(detachedRegion);
+}
+
+// Run this hidden evidence case with -s to print the physical profile and its
+// independently seeded, radius-free reference over the same receiver rows.
+TEST_CASE("Guided FG measures the saved receiver's physical edge", "[.guided-fg-edge-profile]")
+{
+    scene_source::SceneSource scene;
+    ReadTestScene("reflective_caustics/reflective-caustics.luscene.json", scene);
+    testing::FgImageFixture room;
+    room.Build(scene);
+    const renderer::ViewDescription view = testing::MakeFgGlossyEdgeView();
+    constexpr uint32 REFERENCE_FRAMES = 8192;
+    constexpr usize BUDGET_COUNT = 3;
+    constexpr StaticArray<uint32, BUDGET_COUNT> BUDGETS{{32, 128, 512}};
+    constexpr StaticArray<uint64, FG_IMAGE_SEED_COUNT> REFERENCE_SEEDS{{701, 1701, 2701}};
+    for (usize repeat = 0; repeat < FG_IMAGE_SEED_COUNT; ++repeat)
+    {
+        testing::FgEdgeProfile unfiltered{};
+        testing::ComputeFgUnfilteredEdge(room, REFERENCE_SEEDS[repeat], REFERENCE_FRAMES, unfiltered);
+        for (uint32 budget : BUDGETS)
+        {
+            testing::FgGlossyCausticsResult result;
+            testing::FgEdgeProfile filtered{};
+            testing::ComputeFgGlossyCaustics(room, view, FG_IMAGE_SEEDS[repeat], budget, result, &filtered);
+            for (usize row = 0; row < filtered.GetSize(); ++row)
+            {
+                const testing::FgEdgeRow& probe = filtered[row];
+                INFO("seed " << FG_IMAGE_SEEDS[repeat] << " frames " << budget << " edge distance "
+                             << probe.DistanceFromEdgeWorld << " row area " << probe.AreaWorld << " red "
+                             << probe.Radiance << " cross-surface red " << probe.CrossSurfaceRadiance
+                             << " reference seed " << REFERENCE_SEEDS[repeat] << " reference red "
+                             << unfiltered[row].Radiance);
+                CHECK(math::IsFinite(probe.Radiance) == true);
+                CHECK(probe.DistanceFromEdgeWorld == unfiltered[row].DistanceFromEdgeWorld);
+                CHECK(probe.AreaWorld == unfiltered[row].AreaWorld);
+            }
+        }
+    }
+}
+
+TEST_CASE("Guided FG retains the low-score caustic under a frozen direction schedule",
+          "[render-graph][gpu][guided-fg][template]")
+{
+    scene_source::SceneSource scene;
+    ReadTestScene("reflective_caustics/reflective-caustics.luscene.json", scene);
+    testing::FgImageFixture room;
+    room.Build(scene);
+    GraphGpuFixture fixture(false, false);
+    PreparedGraph graph(fixture, FG_FROZEN_PACKAGE, room, FG_IMAGE_SEEDS[0], FG_VIEW_EXTENT);
+    FgImagePairs guided;
+    FgImagePairs uniformVersusGuided;
+    uint64 lowScoreVisible = 0;
+    for (usize repeat = 0; repeat < FG_IMAGE_SEED_COUNT; ++repeat)
+    {
+        const uint64 seed = FG_IMAGE_SEEDS[repeat];
+        if (repeat > 0)
+        {
+            graph.Update(room, seed);
+        }
+        testing::FgImageOracleResult frozen;
+        testing::ComputeFgImageOracle(room, seed, FG_IMAGE_FRAMES, frozen, true);
+        testing::FgImageOracleResult uniform;
+        testing::ComputeFgImageOracle(room, seed, FG_IMAGE_FRAMES, uniform);
+        CAPTURE(seed,
+                frozen.StoredPhotons,
+                frozen.VisibleCausticPhotons,
+                frozen.LowScoreEmitted,
+                frozen.LowScoreVisible,
+                uniform.StoredPhotons,
+                uniform.VisibleCausticPhotons,
+                uniform.LowScoreEmitted,
+                uniform.LowScoreVisible);
+        REQUIRE(frozen.LowScoreEmitted > 0);
+        lowScoreVisible += frozen.LowScoreVisible;
+        Array<math::Vector3> measured;
+        RenderGuidedFgMean(graph, fixture, FG_IMAGE_FRAMES, measured, FG_IMAGE_EXTENT);
+        guided.Cpu[repeat] = ComputeFgRegionRed(frozen.VisibleCaustics, FG_RECEIVER_REGION);
+        guided.Gpu[repeat] = ComputeFgRegionRed(measured, FG_RECEIVER_REGION);
+        uniformVersusGuided.Cpu[repeat] = ComputeFgRegionRed(uniform.VisibleCaustics, FG_RECEIVER_REGION);
+        uniformVersusGuided.Gpu[repeat] = guided.Cpu[repeat];
+        constexpr float64 DARK_TOLERANCE = 1e-6;
+        CHECK(ComputeFgRegionRed(measured, FG_BLOCKED_REGION) <= DARK_TOLERANCE);
+    }
+    CHECK(lowScoreVisible > 0);
+    CheckFgImageAgreement(guided);
+    CheckFgImageAgreement(uniformVersusGuided);
 }
 
 TEST_CASE("Guided FG preserves radiance when one point source is split into many lights",
