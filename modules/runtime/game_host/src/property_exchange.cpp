@@ -21,8 +21,6 @@ using protocol::Message;
 constexpr protocol::int64 MIN_INT32_VALUE = -2147483648LL;
 constexpr protocol::int64 MAX_INT32_VALUE = 2147483647LL;
 constexpr uint64 MAX_ENUM_VALUE = 2147483647ULL;
-constexpr usize CONTROL_FRAME_PREFIX_BYTES = sizeof(uint32);
-constexpr usize PROPERTY_RESULT_RESERVE_BYTES = 4096;
 
 [[nodiscard]] uint32 FloatBits(float32 value) noexcept
 {
@@ -330,15 +328,13 @@ protocol::CommandStatus HostSession::PublishProperties(uint64 requestId) noexcep
             return CommandStatus::HostFailed;
         }
     }
-    if (mOutputBytes + total + frames.GetSize() * CONTROL_FRAME_PREFIX_BYTES + PROPERTY_RESULT_RESERVE_BYTES >
-            protocol::kMaxCommandQueueBytes ||
-        mOutput.GetSize() + frames.GetSize() + 1 > protocol::kMaxPendingCommands)
+    if (mReplies.HasRoomForPropertyReply(total, frames.GetSize()) == false)
     {
         return CommandStatus::Busy;
     }
-    for (const auto& frame : frames)
+    for (const Message& frame : frames)
     {
-        Emit(frame);
+        mReplies.Emit(frame);
     }
     return CommandStatus::Ok;
 }

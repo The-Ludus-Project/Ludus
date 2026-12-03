@@ -1088,6 +1088,94 @@ TEST_CASE("duplicate Step is applied once and acknowledged IDs are never replaye
     CloseSocket(sv[1]);
 }
 
+TEST_CASE("a full retained-result store replays known Steps and admits refused requests after Ack",
+          "[session][protocol]")
+{
+    int32 sockets[2] = {-1, -1};
+    REQUIRE(MakeSocketPair(sockets));
+    const int32 editor = sockets[0];
+    HostSession session(1, 1, sockets[1]);
+    REQUIRE(session.LoadInitial(LUDUS_FIXTURE_A_PATH));
+    HostWorker worker(editor, [&session] { (void)session.RunLoop(0); });
+    FrameReader reader;
+    (void)AwaitEvent(editor, reader, "ModuleReady");
+
+    uint64 nextRequest = 1;
+    auto exchange = [&](const char* commandName, uint64 request, const char* expected, uint64 acknowledged = 0) {
+        Message command;
+        command.SetString("command", commandName);
+        command.SetHexId("request", request);
+        if (acknowledged != 0)
+        {
+            command.SetHexId("acknowledge", acknowledged);
+        }
+        SendCommand(editor, command);
+        const Array<Message> events = AwaitStatus(editor, reader, request);
+        for (const Message& event : events)
+        {
+            uint64 replied = 0;
+            std::string status;
+            if (event.GetHexId("request", replied) == true && replied == request &&
+                event.GetString("status", status) == true)
+            {
+                CHECK(status == expected);
+                return event;
+            }
+        }
+        FAIL("missing reply for request " << request);
+        LUDUS_UNREACHABLE();
+    };
+    auto checkStatus = [&](uint64 expectedTicks, uint64 expectedRetained) {
+        const Message status = exchange("Status", nextRequest++, "Ok");
+        uint64 ticks = 0;
+        REQUIRE(status.GetUint("sim_ticks", ticks));
+        CHECK(ticks == expectedTicks);
+        uint64 retained = 0;
+        REQUIRE(status.GetUint("retained_results", retained));
+        CHECK(retained == expectedRetained);
+    };
+
+    const uint64 pause = nextRequest++;
+    (void)exchange("Pause", pause, "Ok");
+    (void)exchange("Ack", nextRequest++, "Ok", pause);
+    const Message before = exchange("Status", nextRequest++, "Ok");
+    uint64 initialTicks = 0;
+    REQUIRE(before.GetUint("sim_ticks", initialTicks));
+    // Read every reply as it arrives, leaving only the retention ledger full.
+    const uint64 firstStep = nextRequest++;
+    const Message original = exchange("Step", firstStep, "Ok");
+    for (uint64 index = 1; index < protocol::kMaxRetainedResults; ++index)
+    {
+        (void)exchange("Step", nextRequest++, "Ok");
+    }
+    const uint64 fullTicks = initialTicks + protocol::kMaxRetainedResults;
+    checkStatus(fullTicks, protocol::kMaxRetainedResults);
+    CHECK(exchange("Step", firstStep, "Ok").Serialize() == original.Serialize());
+    checkStatus(fullTicks, protocol::kMaxRetainedResults);
+
+    const uint64 refused = nextRequest++;
+    (void)exchange("Step", refused, "Busy");
+    checkStatus(fullTicks, protocol::kMaxRetainedResults);
+    for (uint64 index = 0; index < protocol::kMaxRetainedResults; ++index)
+    {
+        (void)exchange("Ack", nextRequest++, "Ok", firstStep + index);
+    }
+    checkStatus(fullTicks, 0);
+    const Message accepted = exchange("Step", refused, "Ok");
+    checkStatus(fullTicks + 1, 1);
+    CHECK(exchange("Step", refused, "Ok").Serialize() == accepted.Serialize());
+    checkStatus(fullTicks + 1, 1);
+
+    Message stop;
+    stop.SetString("command", "Stop");
+    stop.SetHexId("request", nextRequest);
+    SendCommand(editor, stop);
+    (void)AwaitEvent(editor, reader, "SessionEnded");
+    worker.join();
+    CloseSocket(editor);
+    CloseSocket(sockets[1]);
+}
+
 TEST_CASE("Status reports runtime-computed frame timing", "[session][timing]")
 {
     ludus::foundation::StaticArray<ludus::foundation::int32, 2> sockets{-1, -1};
