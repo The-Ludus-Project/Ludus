@@ -92,9 +92,51 @@ def prepare_project(project):
     (project / "config/game.toml").write_text("[host]\nheadless = true\nmax_frames = 5\n", encoding="utf-8")
 
 
+# Thanks to Richard Kuhn, Dolores Wallace and Albert Gallo, "Software Fault Interactions and
+# Implications for Software Testing", IEEE TSE 30(6), pp. 418–421 (https://doi.org/10.1109/TSE.2004.24),
+# and Flávio Medeiros et al., "A Comparison of 10 Sampling Algorithms for Configurable Systems",
+# ICSE 2016 (https://arxiv.org/abs/1602.02052). Cover all presence combinations of two admitted ranks.
+# Thanks to David Spielmann et al., "Metamorphic Testing for Infrastructure-as-Code Engines",
+# OOPSLA 2026, §§1 and 4 (https://doi.org/10.1145/3798226). Splitting a rank preserves values and ranks
+# across launches, while provenance follows the moved assignment. The duplicate is a rejection case.
+STARTUP_MATRIX = {
+    "neither": {"frames": 1, "rank": "engine", "source": "engine.toml"},
+    "project": {"frames": 5, "rank": "project", "source": "game.toml"},
+    "profile": {"frames": 3, "rank": "profile", "source": "profile.toml"},
+    "both": {"frames": 3, "rank": "profile", "source": "profile.toml"},
+    "out-of-range": {"errors": ["project layer", "game.toml", "InvalidValue", "host.max_frames"]},
+    "split": {"frames": 5, "rank": "project", "source": "frames.toml"},
+    "duplicate": {"errors": ["duplicate project setting", "host.max_frames", "frames.toml", "game.toml"]},
+    "restored": {"frames": 5, "rank": "project", "source": "frames.toml"},
+}
+
+
+def author_startup_case(project, case):
+    """Change the existing fixture's authored inputs without cooking or modifying its accepted output."""
+    config = project / "config"
+    split = case in ("split", "duplicate", "restored")
+    profile = case in ("profile", "both", "out-of-range")
+    project_files = ["game.toml", "frames.toml"] if split else ["game.toml"]
+    (config / "startup.toml").write_text(
+        f'version = 1\nengine = ["engine.toml"]\nproject = {json.dumps(project_files)}\n'
+        f'[profiles.default]\nfiles = {json.dumps(["profile.toml"] if profile else [])}\n',
+        encoding="utf-8")
+    (config / "engine.toml").write_text("[host]\nmax_frames = 1\n", encoding="utf-8")
+    if profile:
+        (config / "profile.toml").write_text("[host]\nmax_frames = 3\n", encoding="utf-8")
+    if split:
+        (config / "frames.toml").write_text("[host]\nmax_frames = 5\n", encoding="utf-8")
+    game = "[host]\nheadless = true\n"
+    if case in ("project", "both", "duplicate"):
+        game += "max_frames = 5\n"
+    if case == "out-of-range":
+        game += "max_frames = -1\n"
+    (config / "game.toml").write_text(game, encoding="utf-8")
+
+
 def run_project(host, module, project, frames, tooling_root):
     sys.path.insert(0, str(tooling_root / "scripts/python"))
-    from ludus_tools.project_configuration import PREFERENCES, STARTUP
+    from ludus_tools.project_configuration import launch_arguments
     from play_build import project_identity, source_inputs
     from play_documents import digest, read_play_descriptor
     from test_play_host_acceptance import Client, fixture_publisher
@@ -129,8 +171,7 @@ def run_project(host, module, project, frames, tooling_root):
     if counter.read_bytes() != b"F" * frames:
         raise RuntimeError(f"Project Play executed {counter.stat().st_size} updates; expected {frames}")
     counter.unlink()
-    run(host, module, ["--startup-config", str(project / STARTUP), "--preferences", str(project / PREFERENCES)],
-        env=env)
+    run(host, module, launch_arguments(project, []), env=env)
     if counter.read_bytes() != b"F" * frames:
         raise RuntimeError(f"Standalone GameHost executed {counter.stat().st_size} updates; expected {frames}")
 
@@ -142,11 +183,20 @@ def main():
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--prepare-project", type=Path)
     action.add_argument("--launch-project", type=Path)
+    action.add_argument("--startup-matrix", action="store_true")
+    action.add_argument("--author-case", choices=STARTUP_MATRIX)
+    parser.add_argument("--project", type=Path)
     parser.add_argument("--frames", type=int)
     parser.add_argument("--tooling-root", type=Path)
     args = parser.parse_args()
     if args.prepare_project is not None:
         prepare_project(args.prepare_project)
+    elif args.startup_matrix:
+        print(json.dumps(list(STARTUP_MATRIX.items())))
+    elif args.author_case is not None:
+        if args.project is None:
+            parser.error("--author-case requires --project")
+        author_startup_case(args.project, args.author_case)
     elif args.launch_project is not None:
         if args.frames is None or args.tooling_root is None:
             parser.error("--launch-project requires --frames and --tooling-root")
