@@ -26,6 +26,17 @@ struct PlayerSpawn final
     foundation::float32 Speed = 0;
 };
 
+/// One cooked interaction, addressed by the authored entity, package entrypoint, and resolved light identity.
+struct PlayerBehaviorBinding final
+{
+    std::string_view Entity;
+    foundation::math::Vector3 PositionWorld;
+    foundation::float32 ReachMetres = 0;
+    foundation::uint64 LightSourceId = 0;
+    foundation::uint64 Asset = 0;
+    foundation::uint64 Revision = 0;
+};
+
 /// CPU-owned runtime content, independent of the editor, source files and asset cooker.
 /// Object records in Manifest are indexed in Scene.Objects order. Collider indices select that table.
 struct PlayableSnapshot final
@@ -34,6 +45,8 @@ struct PlayableSnapshot final
     resources::SceneDefinition Scene;
     graphics::renderer::AtmosphereDescription Atmosphere;
     foundation::Array<PlayerSpawn> Spawns;
+    foundation::Array<PlayerBehaviorBinding> Behaviors;
+    foundation::Array<foundation::uint8> BehaviorPackage;
     foundation::Array<foundation::usize> ColliderObjects;
     /// Analytic sources whose authored light component disables raster shadow casting.
     foundation::Array<foundation::uint64> RasterUnshadowedLightIds;

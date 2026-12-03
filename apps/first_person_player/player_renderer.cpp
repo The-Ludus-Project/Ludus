@@ -124,8 +124,12 @@ bool PlayerRenderer::preparePresentation() noexcept
     return true;
 }
 
-Status PlayerRenderer::Update(const PlayerScene& scene, const rr::ViewDescription& view) noexcept
+Status PlayerRenderer::Update(const PlayerScene& scene, const rr::ViewDescription& view, bool hasChangedScene) noexcept
 {
+    if (hasChangedScene == true)
+    {
+        ++mSceneRevision;
+    }
     rr::RenderGraphReport report;
     const Status updated = AwaitStatus(mGraph.Update(scene.Meshes.AsView(),
                                                      scene.Items.AsView(),
@@ -134,7 +138,7 @@ Status PlayerRenderer::Update(const PlayerScene& scene, const rr::ViewDescriptio
                                                      rr::RenderGraphCoveragePolicy::RejectIncomplete,
                                                      report,
                                                      &scene.Inputs,
-                                                     1),
+                                                     mSceneRevision),
                                        [&] { return mGraph.Poll(); });
     if (updated != Status::Ready)
     {

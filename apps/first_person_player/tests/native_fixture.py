@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 
-def make_fixture(path, orientation=(0, 0, 0, 1)):
+def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None):
     # Version 4 indexed LUSCN. The wall faces +Z two metres in front of spawn.
     scene = bytearray(b"LUSCN01\0")
 
@@ -45,11 +45,17 @@ def make_fixture(path, orientation=(0, 0, 0, 1)):
                       eyeWorld=[0, 1.601, 0], orientation=orientation, speed=4))],
                   objects=[dict(entity="room", sourceId=str(i), staticCollider=True) for i in (1, 2)],
                   artifacts=[], warnings=[], earthObserver={}, atmosphere=sky, climate=None)
+    if behavior_bundle is not None:
+        sky["enabled"] = False
+        header["version"] = 3
+        header["entities"].append(dict(id="switch", interactBehavior=dict(
+            asset="1", revision="1", light="3", position=[0, 1.6, 0], reach=2)))
+        header["behaviorPackage"] = dict(bytes=behavior_bundle.hex(), sha256=hashlib.sha256(behavior_bundle).hexdigest())
     path.write_bytes(json.dumps(header).encode() + b"\n" + scene)
 
 
-def run_fixture(player, path):
-    run = subprocess.run([player, path, "start", "--verify-fixture"], capture_output=True, text=True, timeout=180)
+def run_fixture(player, path, spawn="start"):
+    run = subprocess.run([player, path, spawn, "--verify-fixture"], capture_output=True, text=True, timeout=180)
     output = run.stdout + run.stderr
     if run.returncode:
         raise RuntimeError(f"Player exited {run.returncode} in {path.name}: {output[-4000:]}")
@@ -62,7 +68,15 @@ def run_fixture(player, path):
     return output, poses
 
 
-def verify(player):
+def require_rendered_toggle(output):
+    rgb = {int(frame): int(color) for frame, color in re.findall(r"Fixture sample (\d+) rgb (\d+)", output)}
+    def brightness(color):
+        return sum((color >> shift) & 255 for shift in (0, 8, 16))
+    if not brightness(rgb[1]) < min(brightness(rgb[0]), brightness(rgb[6])):
+        raise RuntimeError(f"The rendered center pixel did not darken and recover: {rgb}")
+
+
+def verify(player, behavior_bundle=None):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "room.luplay"
         make_fixture(path)
@@ -99,10 +113,65 @@ def verify(player):
                     or not math.isclose(poses[120][3], yaw - 0.0025, abs_tol=1e-5)):
                 raise RuntimeError(f"Unexpected {spawn} poses: {poses[0]}, {poses[59]}, {poses[120]}")
             print(f"Metal presented {len(poses)} frames at {spawn}. Initial yaw={yaw}, pitch={pitch}.")
+        if behavior_bundle is not None:
+            script_path = path.with_name("behavior.luplay")
+            make_fixture(script_path, behavior_bundle=Path(behavior_bundle).read_bytes())
+            unacknowledged = subprocess.run([player, script_path, "start"], capture_output=True, text=True, timeout=15)
+            if unacknowledged.returncode == 0 or "--project-behavior" not in unacknowledged.stderr:
+                raise RuntimeError(f"Expected the explicit paired-cook launch diagnostic: {unacknowledged.stderr}")
+            output, _ = run_fixture(player, script_path)
+            effects = [float(value) for value in re.findall(
+                r"switch / Interact Behavior asset 1: light intensity (\S+)\.", output)]
+            if effects != [0, 100]:
+                raise RuntimeError(f"Expected two reachable presses, with held and out-of-range presses ignored: {effects}")
+            require_rendered_toggle(output)
+            print("The real Raster player dispatched both script presses and applied their light changes.")
+
+
+def verify_editor_preparation(editor, player, behavior_bundle, fixture_world):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        authored = json.loads(Path(fixture_world).read_text())
+        authored["entities"].append(dict(id="switch", name="Luau Switch", components=dict(
+            transform=dict(x=0, y=1.6, z=0, rx=0, ry=0, rz=0, sx=1, sy=1, sz=1),
+            interactBehavior=dict(asset="0000000000000001", revision="1", light="sun", reach=2))))
+        world = root / "fixture.world.json"
+        world.write_text(json.dumps(authored))
+        snapshot = root / "fixture.luplay"
+        prepare = [editor, "--prepare-world", root, world.name, "raster", snapshot, behavior_bundle]
+        prepared = subprocess.run(prepare, cwd=root, capture_output=True, text=True, timeout=60)
+        if prepared.returncode != 0:
+            raise RuntimeError(f"Could not prepare the authored binding: {prepared.stdout}{prepared.stderr}")
+        accepted = snapshot.read_bytes()
+        header = json.loads(accepted.split(b"\n", 1)[0])
+        if header["version"] != 3 or not any(
+                row["id"] == "switch" and row["interactBehavior"]["asset"] == "1" for row in header["entities"]):
+            raise RuntimeError("The saved World binding did not survive Editor preparation")
+        output, _ = run_fixture(player, snapshot, "entrance")
+        effects = [float(value) for value in re.findall(
+            r"switch / Interact Behavior asset 1: light intensity (\S+)\.", output)]
+        if effects != [0, 3]:
+            raise RuntimeError(f"Editor-prepared World did not apply the selected behavior: {effects}")
+        require_rendered_toggle(output)
+        authored["entities"][-1]["components"]["interactBehavior"]["light"] = ""
+        world.write_text(json.dumps(authored))
+        rejected = subprocess.run(prepare, cwd=root, capture_output=True, text=True, timeout=60)
+        if (rejected.returncode == 0 or "choose an enabled World Light" not in rejected.stderr
+                or snapshot.read_bytes() != accepted):
+            raise RuntimeError(f"An invalid target must preserve the accepted snapshot: {rejected.stderr}")
+        print("Editor preparation retained the binding and preserved the accepted snapshot after an invalid target.")
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "--write":
         make_fixture(Path(sys.argv[2]))
     else:
-        verify(sys.argv[1])
+        package = None
+        if len(sys.argv) > 2:
+            directory = Path(sys.argv[2]).resolve()
+            key = json.loads((directory / "current.json").read_text())["key"]
+            package = directory / key / "behavior.lupack"
+        if len(sys.argv) > 3:
+            verify_editor_preparation(sys.argv[3], sys.argv[1], package, sys.argv[4])
+        else:
+            verify(sys.argv[1], package)

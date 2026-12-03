@@ -16,6 +16,14 @@ inline constexpr foundation::int32 MAX_WORLD_ENTITIES =
 /// Version of the playable World manifest. One compact JSON line precedes its LUSCN bytes. Version 2 adds the
 /// "climate" member: null, or the World's cooked LUWTH climate as lowercase hex "bytes" with its "sha256".
 inline constexpr foundation::uint32 PLAYABLE_WORLD_VERSION = 2;
+/// Adds the optional compiled interaction behavior package and checked entity bindings.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_BEHAVIOR_VERSION = 3;
+/// Built-in schema component for a project behavior dispatched by a reachable Interact press.
+inline constexpr std::string_view PLAYABLE_INTERACT_BEHAVIOR = "interactBehavior";
+/// Smallest accepted distance in metres from the player eye to an interaction origin.
+inline constexpr foundation::float32 MIN_PLAYABLE_INTERACT_REACH_METRES = 0.1F;
+/// Largest accepted distance in metres from the player eye to an interaction origin.
+inline constexpr foundation::float32 MAX_PLAYABLE_INTERACT_REACH_METRES = 10;
 /// Fixed session ticks per second of Editor and standalone Play. A playable World's climate durations use it.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_TICKS_PER_SECOND = 60;
 /// Maximum UTF-8 bytes before the line terminator, independent of the LUSCN version's bundle budget.

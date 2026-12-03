@@ -4805,6 +4805,31 @@ void WorldWorkspace::RenderInspector()
         {
             group->setMinimumHeight(rows->totalHeightForWidth(WORLD_PROPERTY_LAYOUT_WIDTH));
         }
+        if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("interactBehavior"))
+        {
+            QPushButton* openScript = new QPushButton(QStringLiteral("Open Behavior Script"), group);
+            openScript->setObjectName(QStringLiteral("worldOpenBehaviorScript"));
+            rows->addRow(openScript);
+            connect(openScript, &QPushButton::clicked, this, [this, componentId = cid, entityId = Selected_]() {
+                if (Apply() == true)
+                {
+                    const QJsonObject selectedEntity = Document_.Entity(entityId);
+                    const QString asset = selectedEntity.value(QStringLiteral("components"))
+                                              .toObject()
+                                              .value(componentId)
+                                              .toObject()
+                                              .value(QStringLiteral("asset"))
+                                              .toString();
+                    Q_EMIT BehaviorScriptRequested(asset);
+                }
+            });
+            QPushButton* showResult = new QPushButton(QStringLiteral("Show Last Play Result"), group);
+            showResult->setObjectName(QStringLiteral("worldShowBehaviorResult"));
+            rows->addRow(showResult);
+            connect(showResult, &QPushButton::clicked, this, [this, entityId = Selected_]() {
+                Q_EMIT BehaviorResultRequested(entityId);
+            });
+        }
         ConfigureConditionalFields(*rows, component, Fields_, [group, rows]() {
             group->setMinimumHeight(rows->totalHeightForWidth(WORLD_PROPERTY_LAYOUT_WIDTH));
         });

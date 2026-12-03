@@ -443,6 +443,34 @@ checks initial aim and continued input from straight-up and straight-down spawns
 python3 apps/first_person_player/tests/native_fixture.py /path/to/ludus_first_person_player
 ```
 
+### Attach a Luau interaction to a World entity
+
+Use a macOS Editor and matching SDK built with the optional Behavior provider.
+Set up the project Scripts workspace with `ludus.scripts.json` and the
+World Interact contract from `apps/first_person_player/behaviors/contract.json`.
+The neighboring script and package are a starting point. Open the project in
+the Editor and select the script from the **Scripts** workspace to edit it.
+
+Select an entity with a Transform and choose **Add Component → Interact
+Behavior**. Enter the entrypoint's asset ID and revision from the script
+package, choose an enabled **Light** as its target, and set its **Reach**.
+**Open Behavior Script** opens the bound asset in Scripts. Save the World
+and script, then start **Play**. Play cooks the project script, prepares the
+saved World, and opens it with the built-in Raster player. Press **E** within
+reach to invoke the nearest binding. **Show Last Play Result** selects the
+entity's most recent invocation in **Output**, including its asset and the
+accepted result or reported error.
+
+The World Interact contract delivers the bound `Event.Light` reference and
+admits `ToggleLight` for that light. Each binding owns its declared state for
+the Play session. The first-person player dispatches at the input update after
+movement, then publishes the staged light and script state after Raster accepts
+the change. For a standalone run, prepare the World with the paired cook's
+`behavior.lupack` as the final argument to `--prepare-world`. The resulting
+`.luplay` carries the package. Pass `--project-behavior` to the
+Behavior-enabled native first-person player when launching a snapshot you
+prepared with the paired project cooker.
+
 ### First-Play fixture World
 
 `tests/fixtures/first_play/first-play.world.json` is a small redistributable

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "programs": [
+    {
+      "asset": "0000000000000001",
+      "revision": 1,
+      "source": "toggle_light.luau",
+      "entrypoint": true,
+      "imports": []
+    }
+  ]
+}

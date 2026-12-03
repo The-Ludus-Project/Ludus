@@ -524,6 +524,49 @@ class RealProcessTests(unittest.TestCase):
                 self.assertEqual(result["code"], "Cancelled" if should_stop else "RuntimeFailed")
                 self.assertEqual(result["exit_code"], 0 if should_stop else 7)
 
+    @unittest.skipUnless(sys.platform == "darwin", "Built-in World Play uses Metal")
+    def test_builtin_world_cooks_project_behavior_before_preparing_play(self) -> None:
+        digest = self.write_project()
+        (self.source / "CMakeLists.txt").unlink(missing_ok=True)
+        (self.source / "CMakePresets.json").unlink(missing_ok=True)
+        (self.source / "room.world.json").write_text(json.dumps({
+            "entities": [{"components": {"interactBehavior": {}}}],
+        }))
+        (self.source / "ludus.scripts.json").write_text(json.dumps({
+            "version": 1, "name": "world", "contract": "contract.json", "package": "package.json",
+        }))
+        for metadata in ("contract.json", "package.json"):
+            (self.source / metadata).write_text("{}")
+        resources = self.root / "out/install/linux-clang-debug/share/Ludus/behavior"
+        (resources / "bin").mkdir(parents=True)
+        for tool in ("profile.json", "bin/luau-compile", "bin/luau-analyze", "behavior_graph.py"):
+            (resources / tool).touch()
+        (resources / "behavior_cook.py").write_text(
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "output = Path(sys.argv[sys.argv.index('--output') + 1])\n"
+            "key = 'a' * 64\n"
+            "(output / key).mkdir(parents=True)\n"
+            "(output / key / 'behavior.lupack').write_bytes(b'paired cook')\n"
+            "(output / 'current.json').write_text(json.dumps({'key': key}))\n")
+        editor = self.make_runtime(
+            "import sys\nfrom pathlib import Path\n"
+            "if len(sys.argv) != 7 or Path(sys.argv[6]).read_bytes() != b'paired cook': sys.exit(7)\n"
+            "Path(sys.argv[5]).write_bytes(b'prepared World')\n")
+        editor = editor.rename(self.root / "prepare.py")
+        player = self.make_runtime(
+            "import sys\nfrom pathlib import Path\n"
+            "if Path(sys.argv[1]).read_bytes() != b'prepared World' or sys.argv[3] != '--project-behavior': sys.exit(8)\n"
+            "print('World ready.', flush=True)\n")
+        context = self.context(player)
+        context.editor_executable = editor
+        context.builtin_player = player
+        client = self.client(context)
+        client.send({**self.request("play_world", digest), "world": "room.world.json", "spawn": "start"})
+        events = client.events()
+        self.assertIn("runtime_ready", [event["type"] for event in events])
+        self.assertEqual(events[-1]["code"], "Ok", events[-1])
+
     # --- configure --------------------------------------------------------- #
     def test_configure_discovers_targets_and_succeeds(self) -> None:
         digest = self.write_project()

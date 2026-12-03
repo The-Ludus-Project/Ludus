@@ -39,20 +39,12 @@ bool MatchesDigest(std::string_view encoded, const content::Digest& digest) noex
     return true;
 }
 
-/// Decode the manifest's climate member: null means no climate; otherwise lowercase hex LUWTH bytes whose SHA-256
-/// matches, admitted by the runtime loader with the same rules as the Editor's cooker.
-bool ReadClimate(JsonValue value, gameplay::weather::Climate& outClimate) noexcept
+bool ReadHashedBytes(JsonValue value, usize maximumBytes, Array<uint8>& outBytes) noexcept
 {
-    if (value.Null() == true)
-    {
-        outClimate = {};
-        return true;
-    }
     std::string_view hex;
     std::string_view digest;
     if (value.Fields({"bytes", "sha256"}) == false || value.Get("bytes").String(hex) == false ||
-        value.Get("sha256").String(digest) == false || hex.size() % 2 != 0 ||
-        hex.size() / 2 > content::weather_format::MAX_CLIMATE_BYTES)
+        value.Get("sha256").String(digest) == false || hex.size() % 2 != 0 || hex.size() / 2 > maximumBytes)
     {
         return false;
     }
@@ -86,8 +78,25 @@ bool ReadClimate(JsonValue value, gameplay::weather::Climate& outClimate) noexce
         }
         bytes[i] = static_cast<uint8>((high << NIBBLE_BITS) | low);
     }
+    if (MatchesDigest(digest, content::Hash(std::span<const uint8>(bytes.GetData(), bytes.GetSize()))) == false)
+    {
+        return false;
+    }
+    outBytes = Move(bytes);
+    return true;
+}
+
+/// Decode the manifest's climate member with the runtime loader that also validates the Editor's cooker output.
+bool ReadClimate(JsonValue value, gameplay::weather::Climate& outClimate) noexcept
+{
+    if (value.Null() == true)
+    {
+        outClimate = {};
+        return true;
+    }
+    Array<uint8> bytes;
     gameplay::weather::Climate climate;
-    if (MatchesDigest(digest, content::Hash(std::span<const uint8>(bytes.GetData(), bytes.GetSize()))) == false ||
+    if (ReadHashedBytes(value, content::weather_format::MAX_CLIMATE_BYTES, bytes) == false ||
         gameplay::weather::TryLoadClimate({bytes.GetData(), bytes.GetSize()}, climate) !=
             content::weather_format::WeatherFormatStatus::Success)
     {
@@ -144,6 +153,25 @@ bool ReadVector(JsonValue value, math::Vector3& outValue) noexcept
     constexpr usize COMPONENTS = 3;
     return value.Count() == COMPONENTS && ReadScalar(value.At(0), outValue.X) == true &&
            ReadScalar(value.At(1), outValue.Y) == true && ReadScalar(value.At(2), outValue.Z) == true;
+}
+
+bool ReadBehaviorBinding(JsonValue value, std::string_view entity, PlayerBehaviorBinding& outBinding) noexcept
+{
+    PlayerBehaviorBinding candidate;
+    candidate.Entity = entity;
+    if (value.Fields({"asset", "revision", "light", "position", "reach"}) == false ||
+        ReadSourceId(value.Get("asset"), candidate.Asset) == false || candidate.Asset == 0 ||
+        ReadSourceId(value.Get("revision"), candidate.Revision) == false || candidate.Revision == 0 ||
+        ReadSourceId(value.Get("light"), candidate.LightSourceId) == false || candidate.LightSourceId == 0 ||
+        ReadVector(value.Get("position"), candidate.PositionWorld) == false ||
+        ReadScalar(value.Get("reach"), candidate.ReachMetres) == false ||
+        candidate.ReachMetres < format::MIN_PLAYABLE_INTERACT_REACH_METRES ||
+        candidate.ReachMetres > format::MAX_PLAYABLE_INTERACT_REACH_METRES)
+    {
+        return false;
+    }
+    outBinding = candidate;
+    return true;
 }
 
 /// A snapshot written before the climate drove the cloud layer has no "weather" object and keeps it homogeneous.
@@ -293,6 +321,16 @@ bool ReadBindings(JsonValue root, PlayableSnapshot& inoutSnapshot) noexcept
         {
             return false;
         }
+        const JsonValue behavior = entity.Get("interactBehavior");
+        if (behavior.Valid() == true)
+        {
+            PlayerBehaviorBinding binding;
+            if (ReadBehaviorBinding(behavior, key, binding) == false ||
+                inoutSnapshot.Behaviors.TryAdd(binding) == false)
+            {
+                return false;
+            }
+        }
         const JsonValue rasterShadows = entity.Get("light").Get("rasterShadows");
         if (rasterShadows.Valid() == true)
         {
@@ -363,19 +401,41 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
         return;
     }
     const JsonValue root = candidate.Manifest.Root();
-    if (root.Fields({"version",
-                     "renderer",
-                     "world",
-                     "source",
-                     "worldSha256",
-                     "sceneSha256",
-                     "entities",
-                     "objects",
-                     "artifacts",
-                     "warnings",
-                     "earthObserver",
-                     "atmosphere",
-                     "climate"}) == false)
+    uint64 version = 0;
+    if (root.Get("version").Integer(version) == false ||
+        (version != format::PLAYABLE_WORLD_VERSION && version != format::PLAYABLE_WORLD_BEHAVIOR_VERSION))
+    {
+        return;
+    }
+    const bool hasBehaviorPackage = version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION;
+    const bool hasManifestFields = hasBehaviorPackage == true ? root.Fields({"version",
+                                                                             "renderer",
+                                                                             "world",
+                                                                             "source",
+                                                                             "worldSha256",
+                                                                             "sceneSha256",
+                                                                             "entities",
+                                                                             "objects",
+                                                                             "artifacts",
+                                                                             "warnings",
+                                                                             "earthObserver",
+                                                                             "atmosphere",
+                                                                             "climate",
+                                                                             "behaviorPackage"})
+                                                              : root.Fields({"version",
+                                                                             "renderer",
+                                                                             "world",
+                                                                             "source",
+                                                                             "worldSha256",
+                                                                             "sceneSha256",
+                                                                             "entities",
+                                                                             "objects",
+                                                                             "artifacts",
+                                                                             "warnings",
+                                                                             "earthObserver",
+                                                                             "atmosphere",
+                                                                             "climate"});
+    if (hasManifestFields == false)
     {
         return;
     }
@@ -386,15 +446,13 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     {
         return;
     }
-    uint64 version = 0;
     std::string_view renderer;
     std::string_view world;
     std::string_view digest;
     const std::span<const uint8> bundle(bytes.GetDataOrNull() + end + 1, bytes.GetSize() - end - 1);
     // Separate an unsupported renderer from an unreadable file: once the manifest header is well-formed and names
     // a valid renderer string, a renderer other than raster is a World the player cannot draw, not a corrupt file.
-    if (root.Get("version").Integer(version) == false || version != format::PLAYABLE_WORLD_VERSION ||
-        root.Get("renderer").String(renderer) == false)
+    if (root.Get("renderer").String(renderer) == false)
     {
         return;
     }
@@ -419,6 +477,14 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          resources::SceneDefinition::Decode(bundle.data(), bundle.size(), candidate.Scene) != resources::Status::Ok) ||
         ReadAtmosphere(root.Get("atmosphere"), candidate.Atmosphere) == false ||
         ReadClimate(root.Get("climate"), candidate.Climate) == false || ReadBindings(root, candidate) == false)
+    {
+        return;
+    }
+    if (hasBehaviorPackage != (candidate.Behaviors.IsEmpty() == false) ||
+        (hasBehaviorPackage == true && (ReadHashedBytes(root.Get("behaviorPackage"),
+                                                        format::MAX_PLAYABLE_MANIFEST_BYTES / 2,
+                                                        candidate.BehaviorPackage) == false ||
+                                        candidate.BehaviorPackage.IsEmpty() == true)))
     {
         return;
     }
