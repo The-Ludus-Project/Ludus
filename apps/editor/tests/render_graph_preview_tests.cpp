@@ -3750,7 +3750,14 @@ TEST_CASE("Graph output menu offers built-in debug views drawn by the World prev
         }
         return isReady();
     };
-    REQUIRE(waitFor([&]() { return graphView->GetImage().isNull() == false; }) == true);
+    const bool hasGraphFrame = waitFor([&]() {
+        const RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
+        return graphView->GetImage().isNull() == false ||
+               (graphOrNull != nullptr && graphOrNull->HasGpuFrame() == true);
+    });
+    INFO(workspace.GetStatusText().toStdString());
+    INFO(workspace.GetRenderProblem().toStdString());
+    REQUIRE(hasGraphFrame == true);
     RenderPreview& preview = world.GetRenderPreview();
     const PreviewShading original = preview.GetShading();
     QComboBox* targets = viewport->findChild<QComboBox*>(QStringLiteral("worldGraphTargets"));
@@ -3774,6 +3781,17 @@ TEST_CASE("Graph output menu offers built-in debug views drawn by the World prev
     CHECK(debugItems.contains(QStringLiteral("Debug: Albedo")) == true);
     CHECK(debugItems.contains(QStringLiteral("Debug: Normal")) == true);
     CHECK(debugItems.contains(QStringLiteral("Debug: Wireframe")) == true);
+    const int32 baselineIndex = targets->findText(QStringLiteral("Raster: Lit"));
+    const int32 trialIndex = targets->findText(QStringLiteral("Raster: Clear coat (experimental)"));
+    REQUIRE(baselineIndex >= 0);
+    REQUIRE(trialIndex >= 0);
+    targets->setCurrentIndex(baselineIndex);
+    CHECK(preview.GetShading() == PreviewShading::Lit);
+    targets->setCurrentIndex(trialIndex);
+    CHECK(preview.GetShading() == PreviewShading::ClearCoatTrial);
+    CHECK(preview.IsBuiltInViewShown() == true);
+    targets->setCurrentIndex(0);
+    CHECK(preview.GetShading() == original);
     const auto selectDebugView = [&](PreviewShading shading) {
         const int32 index = targets->findText(QStringLiteral("Debug: %1").arg(GetPreviewShadingName(shading)));
         REQUIRE(index >= 0);
@@ -3835,7 +3853,9 @@ TEST_CASE("Graph output menu offers built-in debug views drawn by the World prev
     CHECK(graphView->TryGetDebugView(chosen) == false);
     CHECK(preview.IsBuiltInViewShown() == false);
     CHECK(preview.GetShading() == original);
-    CHECK(graphView->isHidden() == false);
+    const RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(graphOrNull != nullptr);
+    CHECK(graphView->isHidden() == graphOrNull->HasGpuFrame());
     // Moving between graph outputs leaves the preview's shading alone.
     REQUIRE(targets->count() > 1);
     targets->setCurrentIndex(1);

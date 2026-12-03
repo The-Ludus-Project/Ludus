@@ -3931,9 +3931,10 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
         else
         {
             state.PreviewStatus = QStringLiteral(
-                "The raster viewport approximates coat roughness. Compatible reference captures use all three values. "
-                "The coat runs an internal walk, so a fixed-dimension profile cannot capture it; choose a compatible "
-                "reference profile or keep the raster approximation.");
+                "Raster: Lit approximates coat roughness. Choose Raster: Clear coat (experimental) to preview all "
+                "three "
+                "values on opaque slots. For the layered reference, choose a capture profile that supports the coat’s "
+                "internal walk.");
         }
         view->SetState(state);
     };

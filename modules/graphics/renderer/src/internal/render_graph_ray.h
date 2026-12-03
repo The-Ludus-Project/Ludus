@@ -43,6 +43,10 @@ public:
     // Set the CPU ceiling the ray contexts of graphs initialized next are created with; zero restores
     // RENDER_GRAPH_RAY_CPU_BYTES. Not thread-safe: a test sets it, initializes its graph, then restores it.
     static void SetNextGraphRayCpuBytesForTesting(foundation::usize bytes) noexcept;
+    // Prepare graph ray scenes of at least workerTriangles frozen triangles on the renderer's worker lane, and hold
+    // every worker preparation before its stages while isHeld is set. Zero triangles restores
+    // GPU_PREVIEW_WORKER_SCENE_TRIANGLES. Process-wide; a released or destroyed job cancels its held preparation.
+    static void SetScenePreparationForTesting(foundation::usize workerTriangles, bool isHeld) noexcept;
     // Updates of the graph that built a ray scene, so a test can tell a rebuild from an immediate refusal.
     [[nodiscard]] static foundation::uint64 GetGraphRaySceneBuildsForTesting(const RenderGraph& graph) noexcept;
     [[nodiscard]] static rhi::RasterStatus GetGraphAccumulationForTesting(RenderGraph& inoutGraph,

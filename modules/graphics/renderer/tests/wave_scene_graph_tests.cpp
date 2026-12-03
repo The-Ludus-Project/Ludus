@@ -1179,6 +1179,9 @@ void CapturePrism(const WaveDevice& device,
 }
 } // namespace
 
+#endif
+
+#if defined(LUDUS_PLATFORM_MACOS) || defined(LUDUS_PLATFORM_LINUX)
 namespace
 {
 /// The light of CaptureLitCorner.
@@ -1331,13 +1334,13 @@ void CheckCornerAgreement(CornerLight light,
 } // namespace
 
 TEST_CASE("Scene wave graph's bidirectional light vertices estimate the camera-subpath integral",
-          "[renderer][gpu][wave-tracing][wave-bidirectional][graph]")
+          "[renderer][gpu][wave-tracing][wave-bidirectional][graph][reference-compute]")
 {
     CheckCornerAgreement(CornerLight::Lamp);
 }
 
 TEST_CASE("Scene wave graph's bidirectional multiple-edge UTD estimates the camera-subpath integral",
-          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-utd-multiple][graph]")
+          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-utd-multiple][graph][reference-compute]")
 {
     // The chained operator's light segments under both strategies, with the lamp and with a directional light.
     const CornerLight light = GENERATE(CornerLight::Lamp, CornerLight::Directional);
@@ -1348,7 +1351,7 @@ TEST_CASE("Scene wave graph's bidirectional multiple-edge UTD estimates the came
 }
 
 TEST_CASE("Scene wave graph's distant light subpaths estimate the camera-subpath integral",
-          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-distant][graph]")
+          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-distant][graph][reference-compute]")
 {
     // Light subpaths of a directional light and of the environment start on the light disk across their sampled
     // direction (render-graph-authoring.md, "Distant and environment emission").
@@ -1357,6 +1360,9 @@ TEST_CASE("Scene wave graph's distant light subpaths estimate the camera-subpath
     CheckCornerAgreement(light);
 }
 
+#endif
+
+#if defined(LUDUS_PLATFORM_MACOS)
 TEST_CASE("Scene wave graph disperses white light through a flint prism by each wavelength's index",
           "[renderer][gpu][wave-tracing][wave-spectral][dispersion][graph]")
 {
@@ -1579,6 +1585,36 @@ TEST_CASE("Scene wave graph repeats its wave and closure-program exports bit for
         compare(firstProgram, round, GEOMETRIC_PASS);
     }
     CHECK(mismatchCount == 0);
+}
+
+TEST_CASE("The fixed-wavelength wave export repeats its multi-vertex transport",
+          "[renderer][gpu][wave-tracing][graph][reference-compute][repeat]")
+{
+    // The complete camera path lost the Vulkan device on Intel UHD 620, while a one-vertex control succeeded.
+    // Keep the authored multi-vertex configuration and recreate the capture for every repeat.
+    constexpr uint32 HALF_SCREEN = 2;
+    WaveDevice device;
+    CreateWaveDevice(device, WaveConnection::SingleWavelengthComparison);
+    Array<math::Vector3> expected;
+    CaptureSceneWavePass(device, HALF_SCREEN, nullptr, WAVE_PASS, expected);
+    for (const math::Vector3& value : expected)
+    {
+        REQUIRE(math::IsFinite(value) == true);
+        REQUIRE(SumChannels(value) > 0);
+    }
+    Array<math::Vector3> pixels;
+    for (uint32 round = 1; round < REPEATED_CAPTURE_ROUNDS; ++round)
+    {
+        CaptureSceneWavePass(device, HALF_SCREEN, nullptr, WAVE_PASS, pixels);
+        REQUIRE(pixels.GetSize() == expected.GetSize());
+        for (usize index = 0; index < pixels.GetSize(); ++index)
+        {
+            CAPTURE(round, index);
+            CHECK(pixels[index].X == expected[index].X);
+            CHECK(pixels[index].Y == expected[index].Y);
+            CHECK(pixels[index].Z == expected[index].Z);
+        }
+    }
 }
 
 TEST_CASE("Scene optical template captures a supplied cooked test scene", "[.wave-supplied-scene]")

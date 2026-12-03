@@ -27,6 +27,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLocale>
+#include <QScopedPointer>
 #include <QSize>
 #include <QStringList>
 
@@ -740,6 +741,40 @@ void PackGenerationItems(const RenderGraphExtraction& extraction,
     }
     outPacked = Move(packed);
 }
+/// The preview's inputs of its graph Updates, which a large World's ray scene may retain.
+struct GraphInputSources final
+{
+    const RenderGraphExtraction& Extraction;
+    const PackedGenerationItems& ActiveItems;
+    const PackedGenerationItems& CandidateItems;
+};
+/// @brief The inputs of one graph Update that a large World's ray scene copies on the renderer's worker.
+///
+/// Everything the Update's meshes, items and scene inputs point into belongs to the extraction (whose scene shares
+/// its geometry storage) and the packed generation items. Qt's implicitly shared copies keep exactly those buffers
+/// alive and unchanged: a later edit of the preview's own extraction detaches from them.
+struct RetainedGraphInputs final
+{
+    RenderGraphExtraction Extraction;
+    PackedGenerationItems ActiveItems;
+    PackedGenerationItems CandidateItems;
+};
+/// RenderGraphInputRetention::RetainOrNull for the preview's GraphInputSources, on the GUI thread during Update.
+void* RetainGraphInputs(void* contextOrNull) noexcept
+{
+    const GraphInputSources& sources = *static_cast<const GraphInputSources*>(contextOrNull);
+    return new (std::nothrow) RetainedGraphInputs
+    {
+        .Extraction = sources.Extraction,
+        .ActiveItems = sources.ActiveItems,
+        .CandidateItems = sources.CandidateItems,
+    };
+}
+/// RenderGraphInputRetention::ReleaseOrNull, on the GUI thread once the ray scene no longer reads the inputs.
+void ReleaseGraphInputs(void* tokenOrNull) noexcept
+{
+    const QScopedPointer<RetainedGraphInputs> inputs{static_cast<RetainedGraphInputs*>(tokenOrNull)};
+}
 } // namespace
 
 struct RenderGraphPreview::State final
@@ -876,6 +911,8 @@ struct RenderGraphPreview::State final
     /// Extraction.Items with per-draw values packed for each generation's uniform fields; see PackGenerationItems.
     PackedGenerationItems ActiveItems;
     PackedGenerationItems CandidateItems;
+    /// What the graphs' input retention copies (RetainGraphInputs); State is never moved.
+    GraphInputSources InputSources{Extraction, ActiveItems, CandidateItems};
     bool HasExtraction = false;
     uint64 UpdatedRevision = 0;
     rhi::RasterStatus ExtractionUpdateStatus = rhi::RasterStatus::NotReady;
@@ -1022,6 +1059,13 @@ bool RenderGraphPreview::Attach(rhi::DeviceHandle device, rhi::SurfaceHandle sur
                       .arg(DescribeRasterStatus(initialized)));
         return false;
     }
+    // A large World's ray scene then copies its inputs on the renderer's worker instead of this thread.
+    state.Activation.SetInputRetention(
+    {
+        .ContextOrNull = &state.InputSources,
+        .RetainOrNull = &RetainGraphInputs,
+        .ReleaseOrNull = &ReleaseGraphInputs,
+    });
     if (state.CanAdmitNamedUniforms == true)
     {
         const rhi::RasterStatus admitted =
@@ -2093,6 +2137,14 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
     // No export consumer is outstanding here, so Poll may activate and Reset the old generation.
     const rhi::RasterStatus preparation = state.Activation.Poll();
     state.HasPendingPreparation = preparation == rhi::RasterStatus::Pending;
+    // The drawing graph refused a large World's ray scene after Update accepted it, while the scene prepared off
+    // this thread. Offer the extraction again: Update then reports that refusal at once, which names the repair.
+    const renderer::RenderGraph* preparingGraphOrNull = state.Activation.GetActiveOrNull();
+    if (IsAccepted(preparation) == false && preparingGraphOrNull != nullptr &&
+        preparingGraphOrNull->GetLastFailureStage() == renderer::RenderGraphFailureStage::RayScene)
+    {
+        state.UpdatedRevision = 0;
+    }
     const renderer::RenderGraphActivationReport report = state.Activation.GetReport();
     const bool hasActivated =
         report.ActiveGeneration != before.ActiveGeneration && report.ActiveGeneration == state.Candidate.Serial;

@@ -3,6 +3,7 @@
 #include "../../shaders/renderer_gpu_preview_layout.h"
 #include "gpu_denoiser.h"
 #include "gpu_preview_camera.h"
+#include "reference_build_stop.h"
 #include "reference_data.h"
 #include "render_graph_storage.h"
 
@@ -12,11 +13,14 @@
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/foundation/threading/worker_queue.hpp>
 #include <ludus/graphics/renderer/gpu_preview.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/graph.h>
+
+#include <atomic>
 
 namespace ludus::graphics::renderer::internal
 {
@@ -125,6 +129,11 @@ struct GpuPreviewWorldTables final
 struct GpuPreviewSceneRecord final
 {
     usize References = 0;
+    /// The job that owns this record still awaits its scene's CPU preparation; sharing jobs wait for it. Set
+    /// when the job is reserved, with SceneData and Capture, so a sharing job can join before the scene exists.
+    bool IsPreparing = false;
+    /// Why the owning job's creation failed or was abandoned while preparing; sharing jobs fail with it.
+    rhi::RasterStatus PreparationFailure = rhi::RasterStatus::Ready;
     rhi::BufferHandle Data{};
     rhi::BufferHandle Texels{};
     rhi::RayGeometryHandle NativeGeometry{};
@@ -147,6 +156,142 @@ struct GpuPreviewSceneRecord final
     usize SceneCpuBytes = 0;
     /// World-feature table ranges packed with the scene; a reusing job binds the same ranges.
     GpuPreviewWorldTables WorldTables{};
+};
+/// Graph ray scenes with at least this many frozen triangles finish their CPU preparation on the preview's worker
+/// lane (GpuPreviewState::Worker): BVH, emitter selection, environment distribution, camera, fingerprint and
+/// packing. A large World's BVH takes seconds, which the caller's thread (the editor's GUI thread) must not wait
+/// for. Smaller scenes finish on the caller's thread, where a worker round trip would only add a Pending poll.
+inline constexpr usize GPU_PREVIEW_WORKER_SCENE_TRIANGLES = usize{1} << 14;
+/// Who may touch a handed-off GpuPreviewScenePreparation's scene.
+enum class GpuPreviewPreparationStage : uint8
+{
+    Queued,    ///< Waiting on the worker lane; the owner thread may still cancel it.
+    Running,   ///< Claimed by the worker, which runs the stages to the end.
+    Cancelled, ///< Claimed by the owner thread before the worker started it; the worker skips it.
+};
+/// The CPU stages of one job's ray scene after its inputs were frozen or built: for a graph scene the BVH,
+/// emitter selection, camera and fingerprint, then for every scene the packed words and World-feature tables.
+/// The owner thread fills the inputs, then either runs the stages itself or hands the whole object to the
+/// worker lane. A handed-off preparation is read and written only by the worker until its completion runs on
+/// the owner thread, except for ShouldCancel. Owned by its job's GpuPreviewCreation; when the job lets go of an
+/// unfinished one, the worker's completion destroys it.
+struct GpuPreviewScenePreparation final
+{
+    GpuPreviewScenePreparation() noexcept = default;
+    GpuPreviewScenePreparation(const GpuPreviewScenePreparation&) = delete;
+    GpuPreviewScenePreparation& operator=(const GpuPreviewScenePreparation&) = delete;
+    /// Destroyed on the owner thread, which returns retained caller inputs if no stage did.
+    ~GpuPreviewScenePreparation() noexcept
+    {
+        ReleaseInputs();
+    }
+    /// Return the caller's retained inputs (RenderGraphInputRetention); owner thread only, once the worker no
+    /// longer reads them. Idempotent.
+    void ReleaseInputs() noexcept
+    {
+        if (InputsTokenOrNull != nullptr && ReleaseInputsOrNull != nullptr)
+        {
+            ReleaseInputsOrNull(InputsTokenOrNull);
+        }
+        InputsTokenOrNull = nullptr;
+        ReleaseInputsOrNull = nullptr;
+    }
+    /// Owned scene; a graph scene arrives frozen (FreezeMaterialGraphRayScene), or is frozen first from Source,
+    /// and leaves finished.
+    foundation::core::UniquePtr<ReferenceJob> Scene;
+    /// Graph scene still to be frozen on the worker: views into the caller's retained inputs, its World-feature
+    /// tables redirected to the owned copies below and its diagnostics to Diagnostics. Meaningless once frozen.
+    RenderGraphSceneDescription Source{};
+    bool IsSourcePending = false;
+    /// Capture the scene is frozen for.
+    ReferenceCaptureDescription Capture{};
+    Array<math::Vector4> AtmosphereSkyTable;
+    Array<math::Vector4> AerialPerspectiveTable;
+    /// Token of the caller's retention that keeps Source's inputs alive, and its release.
+    void* InputsTokenOrNull = nullptr;
+    void (*ReleaseInputsOrNull)(void* tokenOrNull) noexcept = nullptr;
+    /// Renderer CPU budget left when the job was reserved; bounds the fingerprint and packing scratch.
+    usize CpuRemaining = 0;
+    /// Finish and fingerprint a frozen graph scene before packing it.
+    bool IsGraphScene = false;
+    bool ShouldPackVisibility = false;
+    bool ShouldPartitionNativeOpacity = false;
+    /// Seeded from the caller's diagnostics after the freeze; the stages add their budget findings.
+    SceneShaderDiagnostics Diagnostics{};
+    /// Outcome of the stages; Pending until they ran.
+    rhi::RasterStatus Result = rhi::RasterStatus::Pending;
+    Array<math::Vector4> Data;
+    Array<math::Vector4> Texels;
+    GpuPreviewUniform Uniform{};
+    GpuPreviewWorldTables WorldTables{};
+    /// Queued until the worker claims it (Running) or the owner thread cancels it first (Cancelled). Only the
+    /// side that moves it out of Queued touches Scene afterwards, so a cancelled preparation frees its frozen scene
+    /// at once; a running one finishes, and its completion destroys it.
+    std::atomic<GpuPreviewPreparationStage> Stage{GpuPreviewPreparationStage::Queued};
+    /// Set by the owner thread when no job wants the result; a running preparation stops at its next checkpoint, so
+    /// a renderer destroyed meanwhile waits for a short stage rather than a whole BVH build.
+    ReferenceBuildStop Stop;
+    /// Owner thread only: the preparation was handed to the worker lane.
+    bool IsSubmitted = false;
+    /// Owner thread only: the stages ran (on this thread, or on the worker with its completion delivered).
+    bool IsComplete = false;
+    /// Owner thread only: no job holds the preparation any longer, so its completion destroys it.
+    bool IsAbandoned = false;
+};
+/// Hand an unfinished preparation to the worker's completion, which destroys it, or destroy a finished one.
+LUDUS_INLINE void
+ReleaseGpuPreviewScenePreparation(foundation::core::UniquePtr<GpuPreviewScenePreparation>& inoutPreparation) noexcept
+{
+    if (inoutPreparation.Get() == nullptr)
+    {
+        return;
+    }
+    if (inoutPreparation->IsSubmitted == false || inoutPreparation->IsComplete == true)
+    {
+        inoutPreparation.Reset();
+        return;
+    }
+    inoutPreparation->Stop.IsRequested.store(true, std::memory_order_relaxed);
+    GpuPreviewPreparationStage expected = GpuPreviewPreparationStage::Queued;
+    if (inoutPreparation->Stage.compare_exchange_strong(expected,
+                                                        GpuPreviewPreparationStage::Cancelled,
+                                                        std::memory_order_acq_rel) == true)
+    {
+        // The worker will not read the scene or the caller's inputs now; release them instead of holding them
+        // until its turn.
+        inoutPreparation->Scene.Reset();
+        inoutPreparation->ReleaseInputs();
+    }
+    inoutPreparation->IsAbandoned = true;
+    // Ownership passes to the worker lane: CompleteGpuPreviewScenePreparation deletes it on the owner thread.
+    static_cast<void>(inoutPreparation.Release());
+}
+/// What a reserved job still needs to create its GPU resources once its ray scene is ready: its own
+/// preparation, or the packed scene of the record it shares. The invocation's borrowed buffer view is copied, and
+/// its scene source is resolved to SharedScene. Owner thread only.
+struct GpuPreviewCreation final
+{
+    GpuPreviewCreation() noexcept = default;
+    GpuPreviewCreation(const GpuPreviewCreation&) = delete;
+    GpuPreviewCreation& operator=(const GpuPreviewCreation&) = delete;
+    ~GpuPreviewCreation() noexcept
+    {
+        ReleaseGpuPreviewScenePreparation(Preparation);
+    }
+    ReferenceCaptureDescription Description{};
+    GpuPreviewGraphInvocation Invocation{};
+    bool HasInvocation = false;
+    StaticArray<GpuPreviewGraphBuffer, GPU_GRAPH_BUFFER_COUNT> Buffers{};
+    /// Record this job shares, or NO_GPU_PREVIEW_SCENE when the job owns its record.
+    usize SharedScene = NO_GPU_PREVIEW_SCENE;
+    /// The shared record's capture equals Description, so its packed words are reused; Preparation is null.
+    bool ShouldReusePackedScene = false;
+    /// Renderer CPU budget left when the job was reserved.
+    usize CpuRemaining = 0;
+    /// Caller diagnostics of a graph scene, which outlive the owned job; null selects LocalDiagnostics.
+    SceneShaderDiagnostics* DiagnosticsOrNull = nullptr;
+    SceneShaderDiagnostics LocalDiagnostics{};
+    foundation::core::UniquePtr<GpuPreviewScenePreparation> Preparation;
 };
 struct GpuPreviewShaderTexture final
 {
@@ -220,6 +365,8 @@ struct GpuPreviewRecord final
     rhi::RasterStatus Setup = rhi::RasterStatus::Pending;
     /// This job's own bytes; its referenced scene record charges the shared scene separately.
     usize GpuBytes = 0;
+    /// Present while the reserved job waits for its ray scene; its GPU resources do not exist yet.
+    foundation::core::UniquePtr<GpuPreviewCreation> CreationOrNull;
 };
 struct GpuPreviewState final
 {
@@ -290,5 +437,11 @@ struct GpuPreviewState final
     /// At most one record per job, so a free record exists whenever a job slot does.
     StaticArray<GpuPreviewSceneRecord, GPU_PREVIEW_JOB_COUNT> Scenes{};
     usize GpuBytes = 0;
+    /// One lane for the CPU preparation of large graph ray scenes, started by the first one. Declared after Jobs,
+    /// so destruction drains it first: its completions then touch only the preparations, never a destroyed job.
+    foundation::threading::WorkerQueue Worker;
+    bool IsWorkerStarted = false;
+    /// Starting the lane failed, or the build has no threads (browser): preparation stays on the caller's thread.
+    bool IsWorkerUnavailable = false;
 };
 } // namespace ludus::graphics::renderer::internal

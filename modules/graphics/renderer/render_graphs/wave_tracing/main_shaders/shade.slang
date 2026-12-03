@@ -47,6 +47,10 @@ static const uint WAVE_LIGHT_VERTEX_DIMENSION_FIRST = WAVE_WAVELENGTH_DIMENSION 
 static const uint WAVE_LIGHT_VERTEX_SHAPE_FIRST = 1;
 static const uint WAVE_LIGHT_VERTEX_DIRECTION_FIRST = 4;
 static const uint WAVE_LIGHT_VERTEX_SIDE = 6;
+/// Ordered connection stages share one optical solver invocation site.
+static const uint WAVE_CAMERA_CONNECTION_STAGES = 2;
+static const uint WAVE_BIDIRECTIONAL_CONNECTION_STAGES = 3;
+static const uint WAVE_LIGHT_VERTEX_CONNECTION_STAGE = 1;
 /// A distant light or environment with a declared coherence width (GetDistantCoherenceWidth) tilts the direction of its
 /// optical connection by two dimensions after every light-vertex dimension, one stride per vertex: next-event
 /// estimation, the light vertex's light segment and the environment relayed through glass. Lights without a width draw
@@ -159,28 +163,26 @@ float3 SampleWaveCoherenceDirection(RayLaunch launch,
         ComputeDistantCoherenceDeviation(coherenceWidthWorld, GetOpticalWavelengthWorld(0)),
         float2(SampleUniformFloat01(launch, coherenceDimension), SampleUniformFloat01(launch, coherenceDimension + 1)));
 }
-/// Power of the optical connection of `light` at `receiver`. A directional light or the environment of declared
-/// coherence width coherenceWidthWorld tilts its direction by the two dimensions at coherenceDimension.
-float EvaluateOpticalVisibility(SceneContext scene,
-                                RayLaunch launch,
-                                SurfaceHit receiver,
-                                IncidentLightSample light,
-                                float coherenceWidthWorld,
-                                uint coherenceDimension,
-                                float wavelengthWorld,
-                                inout RayQueryContext queries)
+/// Prepare and charge the optical connection of light at receiver. A distant source's declared coherence width
+/// tilts its direction by the addressed draw. Failure latches queries and leaves outChain cleared.
+bool TryPrepareOpticalVisibility(SceneContext scene,
+                                 RayLaunch launch,
+                                 SurfaceHit receiver,
+                                 IncidentLightSample light,
+                                 float coherenceWidthWorld,
+                                 uint coherenceDimension,
+                                 float wavelengthWorld,
+                                 inout RayQueryContext queries,
+                                 out WaveConnectionChain outChain)
 {
+    outChain = (WaveConnectionChain)0;
     if (queries.VisibilityQueries >= queries.MaximumVisibilityQueries)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET);
-        return 0;
+        return false;
     }
     queries.VisibilityQueries += 1;
     Ray shadow = SpawnSurfaceRay(receiver, light.DirectionWorld, 0);
-    // One chain and one operator call for every light keeps the shade kernel's SPIR-V well under the runtime package's
-    // 2 MiB artifact limit. A directional light or the environment connects from its virtual source plane beyond the
-    // scene (render-graph-authoring.md, "Distant and environment emission").
-    WaveConnectionChain chain;
     bool isChained = true;
     if (light.HasFiniteEndpoint == false)
         isChained = TryMakeDistantWaveConnection(
@@ -188,7 +190,7 @@ float EvaluateOpticalVisibility(SceneContext scene,
             shadow.OriginWorld,
             SampleWaveCoherenceDirection(launch, light.DirectionWorld, coherenceWidthWorld, coherenceDimension),
             wavelengthWorld,
-            chain);
+            outChain);
     else
     {
         float3 sourceWorld = light.PositionWorld;
@@ -196,74 +198,61 @@ float EvaluateOpticalVisibility(SceneContext scene,
             sourceWorld = OffsetPositionWorld(sourceWorld, light.TriangleIndex, -light.DirectionWorld);
         float3 deltaWorld = shadow.OriginWorld - sourceWorld;
         float distanceWorld = length(deltaWorld);
-        chain = MakeStraightWaveConnection(sourceWorld, shadow.OriginWorld, deltaWorld / distanceWorld, distanceWorld);
+        outChain =
+            MakeStraightWaveConnection(sourceWorld, shadow.OriginWorld, deltaWorld / distanceWorld, distanceWorld);
     }
-    float2 field = float2(0);
-    WaveQuery status = WaveQuery::Invalid;
-    if (isChained == true)
-        status = EvaluateTemplateWaveChain(scene, chain, wavelengthWorld, field);
-    if (status != WaveQuery::Ready)
+    if (isChained == false)
     {
-        FailWaveConnection(queries, status);
-        return 0;
+        outChain = (WaveConnectionChain)0;
+        FailWaveConnection(queries, WaveQuery::Invalid);
     }
-    return dot(field, field);
+    return isChained;
 }
-/// Power of the emitter connection from sourceWorld, or with isDistant of the environment in the direction
-/// sourceWorld, relayed back through the glass events of `relay`. The environment's declared coherence width tilts
-/// its direction by the two dimensions at coherenceDimension.
-float EvaluateRelayedVisibility(SceneContext scene,
-                                RayLaunch launch,
-                                uint coherenceDimension,
-                                WaveRelay relay,
-                                float3 sourceWorld,
-                                bool isDistant,
-                                float wavelengthWorld,
-                                inout RayQueryContext queries)
+/// Prepare and charge the emitter or environment connection through relay. The environment retains its addressed
+/// coherence-width draw. Failure latches queries and leaves outChain cleared.
+bool TryPrepareRelayedVisibility(SceneContext scene,
+                                 RayLaunch launch,
+                                 uint coherenceDimension,
+                                 WaveRelay relay,
+                                 float3 sourceWorld,
+                                 bool isDistant,
+                                 float wavelengthWorld,
+                                 inout RayQueryContext queries,
+                                 out WaveConnectionChain outChain)
 {
+    outChain = (WaveConnectionChain)0;
     if (queries.VisibilityQueries >= queries.MaximumVisibilityQueries)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET);
-        return 0;
+        return false;
     }
     queries.VisibilityQueries += 1;
-    // One operator call for both sources, as in EvaluateOpticalVisibility; EvaluateWaveRelay and
-    // EvaluateDistantWaveRelay in wave_relay.slang declare the same admission.
-    float2 field = float2(0);
     bool isAdmitted =
         relay.HasConflict == false && relay.SegmentCount >= 2 && relay.SegmentCount <= LUDUS_WAVE_CONNECTION_LEGS;
-    WaveQuery status = WaveQuery::Ready;
-    if (isAdmitted == true)
-    {
-        WaveConnectionChain chain;
-        bool isChained;
-        if (isDistant == true)
-            isChained = TryMakeDistantWaveRelayChain(
-                scene,
-                relay,
-                SampleWaveCoherenceDirection(launch,
-                                             sourceWorld,
-                                             GetDistantCoherenceWidth(scene, GetEnvironmentLightIndex(scene)),
-                                             coherenceDimension),
-                wavelengthWorld,
-                chain);
-        else
-            isChained = TryMakeWaveRelayChain(relay, sourceWorld, chain);
-        status = WaveQuery::Invalid;
-        if (isChained == true)
-            status = EvaluateTemplateWaveChain(scene, chain, wavelengthWorld, field);
-    }
-    if (status == WaveQuery::Ready && isAdmitted == false)
+    if (isAdmitted == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_WAVE_INTERFACE);
-        return 0;
+        return false;
     }
-    if (status != WaveQuery::Ready)
+    bool isChained;
+    if (isDistant == true)
+        isChained = TryMakeDistantWaveRelayChain(
+            scene,
+            relay,
+            SampleWaveCoherenceDirection(launch,
+                                         sourceWorld,
+                                         GetDistantCoherenceWidth(scene, GetEnvironmentLightIndex(scene)),
+                                         coherenceDimension),
+            wavelengthWorld,
+            outChain);
+    else
+        isChained = TryMakeWaveRelayChain(relay, sourceWorld, outChain);
+    if (isChained == false)
     {
-        FailWaveConnection(queries, status);
-        return 0;
+        outChain = (WaveConnectionChain)0;
+        FailWaveConnection(queries, WaveQuery::Invalid);
     }
-    return dot(field, field);
+    return isChained;
 }
 /// The start y0 of a light subpath: a point on a mesh light, the position of a finite analytic light, or a point on a
 /// distant light's disk.
@@ -437,8 +426,8 @@ float ComputeWaveNextEventWeight(SceneContext scene,
 /// subpath y0 -> y1 connects its rough vertex y1 to the receiver by binary visibility, with next-event estimation's
 /// light connection at y1. A directional light or the environment starts y0 on its disk across the direction that
 /// SampleLight drew, which next-event estimation at y1 draws from the same dimensions. Returns the spectral
-/// contribution before the path throughput.
-float3 ConnectWaveLightVertex(SceneContext scene,
+/// contribution before path throughput and optical power, with its charged, prepared optical chain.
+float3 PrepareWaveLightVertex(SceneContext scene,
                               RayLaunch launch,
                               SurfaceHit receiver,
                               MaterialSample material,
@@ -447,8 +436,12 @@ float3 ConnectWaveLightVertex(SceneContext scene,
                               uint depth,
                               float wavelengthNanometers,
                               float wavelengthWorld,
-                              inout RayQueryContext queries)
+                              inout RayQueryContext queries,
+                              out WaveConnectionChain outChain,
+                              out bool outShouldEvaluateConnection)
 {
+    outChain = (WaveConnectionChain)0;
+    outShouldEvaluateConnection = false;
     uint dimension = WAVE_LIGHT_VERTEX_DIMENSION_FIRST + depth * WAVE_RANDOM_VERTEX_STRIDE;
     SceneLightSample sample = SampleLight(scene,
                                           receiver,
@@ -570,7 +563,7 @@ float3 ConnectWaveLightVertex(SceneContext scene,
     connection.HasSample = true;
     if (TestVisibility(scene, queries, receiver, connection) != SceneQuery::Miss)
         return float3(0);
-    float transmission = EvaluateOpticalVisibility(
+    outShouldEvaluateConnection = TryPrepareOpticalVisibility(
         scene,
         launch,
         vertex,
@@ -578,8 +571,9 @@ float3 ConnectWaveLightVertex(SceneContext scene,
         GetDistantCoherenceWidth(scene, sample.Selection.LightIndex),
         WAVE_COHERENCE_DIMENSION_FIRST + depth * WAVE_COHERENCE_VERTEX_STRIDE + WAVE_COHERENCE_LIGHT_VERTEX,
         wavelengthWorld,
-        queries);
-    return contribution * transmission;
+        queries,
+        outChain);
+    return contribution;
 }
 enum WaveSurfaceOutput : uint
 {
@@ -634,6 +628,8 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
     bool hasRoughPrevious = false;
     float3 previousWorld = float3(0);
     float previousPdf = 0;
+    uint connectionStageCount =
+        isBidirectional == true ? WAVE_BIDIRECTIONAL_CONNECTION_STAGES : WAVE_CAMERA_CONNECTION_STAGES;
     for (uint depth = 0; depth < WT_PATH_VERTICES; ++depth)
     {
         float3 viewWorld = -ray.DirectionWorld;
@@ -645,140 +641,203 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
         }
         float3 shadingNormalWorld = dot(material.ShadingNormalWorld, viewWorld) < 0 ? -material.ShadingNormalWorld
                                                                                     : material.ShadingNormalWorld;
-        // Glass keeps its outward normal, which tells its BSDF whether the path is inside; it takes no light sample.
         bool isDielectric = IsDielectricMaterial(material);
         if (isDielectric == false)
             material.ShadingNormalWorld = shadingNormalWorld;
         float3 geometricNormalWorld =
             dot(hit.GeometricNormalWorld, viewWorld) < 0 ? -hit.GeometricNormalWorld : hit.GeometricNormalWorld;
         uint dimension = SHADE_RANDOM_DIMENSION_FIRST + depth * WAVE_RANDOM_VERTEX_STRIDE;
-        SceneLightSample sample = SampleLight(scene,
-                                              hit,
-                                              launch,
-                                              dimension,
-                                              dimension + WAVE_LIGHT_SHAPE_FIRST,
-                                              LightSelectionPolicy::Uniform,
-                                              queries);
-        if (sample.Selection.HasSample == true)
+        bool shouldEndPath = false;
+        // Keep one solver call site: separate branches can duplicate the complete solver and its live workspace
+        // in native kernels. Preserve next-event, light-vertex and continuation order, including sample addresses
+        // and query charging. Do not unroll these stages back into separate solver calls.
+        [loop] for (uint phase = 0; phase < connectionStageCount; ++phase)
         {
-            IncidentLightSample light = sample.Incident;
-            float probability = sample.Selection.SelectionPmf * light.ConditionalProbability;
-            float cosine = dot(shadingNormalWorld, light.DirectionWorld);
-            if (isDielectric == false && light.HasSample == true && probability > 0 && cosine > 0 &&
-                dot(geometricNormalWorld, light.DirectionWorld) > 0 && any(light.IncidentCoefficient > 0) == true)
+            bool shouldAccumulate = false;
+            bool shouldEvaluateConnection = false;
+            WaveConnectionChain chain = (WaveConnectionChain)0;
+            IncidentLightSample light = (IncidentLightSample)0;
+            float3 contribution = float3(0);
+            float probability = 1;
+            float cosine = 0;
+            float transmission = 0;
+            if (phase == 0)
             {
-                float3 value;
-                float pdf;
-                EvaluateStandardBsdf(material,
-                                     viewWorld,
-                                     light.DirectionWorld,
-                                     MakeWaveMaterialRandom(launch, depth),
-                                     value,
-                                     pdf);
-                float transmission = output == WaveSurfaceOutput::Geometric
-                                         ? (TestVisibility(scene, queries, hit, light) == SceneQuery::Miss ? 1 : 0)
-                                         : EvaluateOpticalVisibility(
-                                               scene,
-                                               launch,
-                                               hit,
-                                               light,
-                                               GetDistantCoherenceWidth(scene, sample.Selection.LightIndex),
-                                               WAVE_COHERENCE_DIMENSION_FIRST + depth * WAVE_COHERENCE_VERTEX_STRIDE +
-                                                   WAVE_COHERENCE_NEXT_EVENT,
-                                               wavelengthWorld,
-                                               queries);
-                if (output == WaveSurfaceOutput::Transmission)
-                    return float3(transmission);
-                float weight = isBidirectional == true && hasRoughPrevious == true
-                                   ? ComputeWaveNextEventWeight(scene,
-                                                                hit,
-                                                                geometricNormalWorld,
-                                                                light,
-                                                                previousWorld,
-                                                                previousPdf,
-                                                                queries)
-                                   : 1;
-                radiance += throughput * ProjectWaveSpectrum(wavelengthNanometers, value) *
-                            ProjectWaveSpectrum(wavelengthNanometers, light.IncidentCoefficient) *
-                            (cosine * transmission * weight / probability);
-            }
-        }
-        if (output == WaveSurfaceOutput::Transmission || depth + 1 == WT_PATH_VERTICES)
-            break;
-        if (isBidirectional == true && isDielectric == false)
-            radiance += throughput * ConnectWaveLightVertex(scene,
-                                                            launch,
-                                                            hit,
-                                                            material,
-                                                            viewWorld,
-                                                            geometricNormalWorld,
-                                                            depth,
-                                                            wavelengthNanometers,
-                                                            wavelengthWorld,
-                                                            queries);
-        float3 samples = float3(SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST),
-                                SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST + 1),
-                                SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST + 2));
-        StandardBsdfTransportSample continuation = SampleStandardBsdfTransport(material,
-                                                                               viewWorld,
-                                                                               samples,
-                                                                               MakeWaveMaterialRandom(launch, depth),
-                                                                               wavelengthNanometers);
-        // Refraction must also leave through the geometric back side.
-        bool isContinuationAbove = dot(geometricNormalWorld, continuation.DirectionWorld) > 0;
-        if (continuation.HasSample == false || isContinuationAbove == continuation.IsTransmission)
-            break;
-        throughput *= ProjectWaveSpectrum(wavelengthNanometers, continuation.Weight);
-        hasRoughPrevious = continuation.IsSpecular == false;
-        previousWorld = hit.PositionWorld;
-        previousPdf = continuation.Pdf;
-        ray = SpawnSurfaceRay(hit, continuation.DirectionWorld, WAVE_MAXIMUM_TRACE_DISTANCE_WORLD);
-        if (continuation.IsSpecular == true)
-            AppendWaveRelayEvent(relay,
-                                 material.Model == MaterialModel::Dielectric,
-                                 GetDielectricIndex(material, wavelengthNanometers),
-                                 dot(material.ShadingNormalWorld, viewWorld) < 0,
-                                 continuation.IsTransmission == false,
-                                 hit.PositionWorld);
-        else
-            relay = BeginWaveRelay(ray.OriginWorld);
-        SceneQuery query = TraceClosest(scene, queries, ray, hit);
-        bool isEnvironment = query == SceneQuery::Miss;
-        if (continuation.IsSpecular == true && (isEnvironment == true || query == SceneQuery::Surface))
-        {
-            // No light sample reaches a delta direction: the emitter or the environment keeps full weight, behind the
-            // relayed field; the environment's is a distant connection along the escaped direction.
-            float3 emission;
-            float3 sourceWorld;
-            if (isEnvironment == true)
-            {
-                emission = EvaluateEnvironment(scene, ray.DirectionWorld);
-                sourceWorld = ray.DirectionWorld;
+                SceneLightSample sample = SampleLight(scene,
+                                                      hit,
+                                                      launch,
+                                                      dimension,
+                                                      dimension + WAVE_LIGHT_SHAPE_FIRST,
+                                                      LightSelectionPolicy::Uniform,
+                                                      queries);
+                if (sample.Selection.HasSample == true)
+                {
+                    light = sample.Incident;
+                    probability = sample.Selection.SelectionPmf * light.ConditionalProbability;
+                    cosine = dot(shadingNormalWorld, light.DirectionWorld);
+                    if (isDielectric == false && light.HasSample == true && probability > 0 && cosine > 0 &&
+                        dot(geometricNormalWorld, light.DirectionWorld) > 0 &&
+                        any(light.IncidentCoefficient > 0) == true)
+                    {
+                        float3 value;
+                        float pdf;
+                        EvaluateStandardBsdf(material,
+                                             viewWorld,
+                                             light.DirectionWorld,
+                                             MakeWaveMaterialRandom(launch, depth),
+                                             value,
+                                             pdf);
+                        contribution = throughput * ProjectWaveSpectrum(wavelengthNanometers, value) *
+                                       ProjectWaveSpectrum(wavelengthNanometers, light.IncidentCoefficient);
+                        shouldAccumulate = true;
+                        if (output == WaveSurfaceOutput::Geometric)
+                            transmission = TestVisibility(scene, queries, hit, light) == SceneQuery::Miss ? 1 : 0;
+                        else
+                            shouldEvaluateConnection = TryPrepareOpticalVisibility(
+                                scene,
+                                launch,
+                                hit,
+                                light,
+                                GetDistantCoherenceWidth(scene, sample.Selection.LightIndex),
+                                WAVE_COHERENCE_DIMENSION_FIRST + depth * WAVE_COHERENCE_VERTEX_STRIDE +
+                                    WAVE_COHERENCE_NEXT_EVENT,
+                                wavelengthWorld,
+                                queries,
+                                chain);
+                    }
+                }
             }
             else
             {
-                emission = EvaluateEmission(scene, hit, -ray.DirectionWorld);
-                sourceWorld = OffsetPositionWorld(hit.PositionWorld, hit.TriangleIndex, -ray.DirectionWorld);
+                if (output == WaveSurfaceOutput::Transmission || depth + 1 == WT_PATH_VERTICES)
+                {
+                    shouldEndPath = true;
+                    break;
+                }
+                if (isBidirectional == true && phase == WAVE_LIGHT_VERTEX_CONNECTION_STAGE)
+                {
+                    if (isDielectric == false)
+                    {
+                        contribution = PrepareWaveLightVertex(scene,
+                                                              launch,
+                                                              hit,
+                                                              material,
+                                                              viewWorld,
+                                                              geometricNormalWorld,
+                                                              depth,
+                                                              wavelengthNanometers,
+                                                              wavelengthWorld,
+                                                              queries,
+                                                              chain,
+                                                              shouldEvaluateConnection);
+                        shouldAccumulate = true;
+                    }
+                }
+                else
+                {
+                    float3 samples = float3(SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST),
+                                            SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST + 1),
+                                            SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST + 2));
+                    StandardBsdfTransportSample continuation =
+                        SampleStandardBsdfTransport(material,
+                                                    viewWorld,
+                                                    samples,
+                                                    MakeWaveMaterialRandom(launch, depth),
+                                                    wavelengthNanometers);
+                    bool isContinuationAbove = dot(geometricNormalWorld, continuation.DirectionWorld) > 0;
+                    if (continuation.HasSample == false || isContinuationAbove == continuation.IsTransmission)
+                    {
+                        shouldEndPath = true;
+                        break;
+                    }
+                    throughput *= ProjectWaveSpectrum(wavelengthNanometers, continuation.Weight);
+                    hasRoughPrevious = continuation.IsSpecular == false;
+                    previousWorld = hit.PositionWorld;
+                    previousPdf = continuation.Pdf;
+                    ray = SpawnSurfaceRay(hit, continuation.DirectionWorld, WAVE_MAXIMUM_TRACE_DISTANCE_WORLD);
+                    if (continuation.IsSpecular == true)
+                        AppendWaveRelayEvent(relay,
+                                             material.Model == MaterialModel::Dielectric,
+                                             GetDielectricIndex(material, wavelengthNanometers),
+                                             dot(material.ShadingNormalWorld, viewWorld) < 0,
+                                             continuation.IsTransmission == false,
+                                             hit.PositionWorld);
+                    else
+                        relay = BeginWaveRelay(ray.OriginWorld);
+                    SceneQuery query = TraceClosest(scene, queries, ray, hit);
+                    bool isEnvironment = query == SceneQuery::Miss;
+                    if (continuation.IsSpecular == true && (isEnvironment == true || query == SceneQuery::Surface))
+                    {
+                        float3 emission;
+                        float3 sourceWorld;
+                        if (isEnvironment == true)
+                        {
+                            emission = EvaluateEnvironment(scene, ray.DirectionWorld);
+                            sourceWorld = ray.DirectionWorld;
+                        }
+                        else
+                        {
+                            emission = EvaluateEmission(scene, hit, -ray.DirectionWorld);
+                            sourceWorld =
+                                OffsetPositionWorld(hit.PositionWorld, hit.TriangleIndex, -ray.DirectionWorld);
+                        }
+                        emission = ProjectWaveSpectrum(wavelengthNanometers, emission);
+                        if (any(emission > 0) == true)
+                        {
+                            shouldAccumulate = true;
+                            contribution = throughput * emission;
+                            if (output == WaveSurfaceOutput::Geometric)
+                                transmission = 1;
+                            else
+                                shouldEvaluateConnection = TryPrepareRelayedVisibility(
+                                    scene,
+                                    launch,
+                                    WAVE_COHERENCE_DIMENSION_FIRST + depth * WAVE_COHERENCE_VERTEX_STRIDE +
+                                        WAVE_COHERENCE_RELAY,
+                                    relay,
+                                    sourceWorld,
+                                    isEnvironment,
+                                    wavelengthWorld,
+                                    queries,
+                                    chain);
+                        }
+                    }
+                    shouldEndPath = query != SceneQuery::Surface;
+                }
             }
-            emission = ProjectWaveSpectrum(wavelengthNanometers, emission);
-            if (any(emission > 0) == true)
+            if (shouldEvaluateConnection == true)
             {
-                float transmission =
-                    output == WaveSurfaceOutput::Geometric
-                        ? 1
-                        : EvaluateRelayedVisibility(scene,
-                                                    launch,
-                                                    WAVE_COHERENCE_DIMENSION_FIRST +
-                                                        depth * WAVE_COHERENCE_VERTEX_STRIDE + WAVE_COHERENCE_RELAY,
-                                                    relay,
-                                                    sourceWorld,
-                                                    isEnvironment,
-                                                    wavelengthWorld,
-                                                    queries);
-                radiance += throughput * emission * transmission;
+                float2 field = float2(0);
+                WaveQuery status = EvaluateTemplateWaveChain(scene, chain, wavelengthWorld, field);
+                if (status != WaveQuery::Ready)
+                    FailWaveConnection(queries, status);
+                else
+                    transmission = dot(field, field);
+            }
+            if (shouldAccumulate == true)
+            {
+                if (phase == 0)
+                {
+                    if (output == WaveSurfaceOutput::Transmission)
+                        return float3(transmission);
+                    float weight = isBidirectional == true && hasRoughPrevious == true
+                                       ? ComputeWaveNextEventWeight(scene,
+                                                                    hit,
+                                                                    geometricNormalWorld,
+                                                                    light,
+                                                                    previousWorld,
+                                                                    previousPdf,
+                                                                    queries)
+                                       : 1;
+                    radiance += contribution * (cosine * transmission * weight / probability);
+                }
+                else if (isBidirectional == true && phase == WAVE_LIGHT_VERTEX_CONNECTION_STAGE)
+                    radiance += throughput * (contribution * transmission);
+                else
+                    radiance += contribution * transmission;
             }
         }
-        if (query != SceneQuery::Surface)
+        if (shouldEndPath == true)
             break;
     }
     radiance = ResolveWaveSpectrum(wavelengthNanometers, radiance);
