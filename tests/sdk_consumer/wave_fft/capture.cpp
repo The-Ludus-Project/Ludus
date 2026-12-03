@@ -113,7 +113,7 @@ bool HasRejectedOpticalProfile(renderer::RenderGraphCapture& inoutCapture)
         const Status status = inoutCapture.PollRayFailures(0, failures);
         if (status == Status::Ready)
         {
-            return failures.TotalPixels == EXTENT * EXTENT &&
+            return failures.TotalPixels == CAPTURE_PIXEL_COUNT &&
                    failures.MainReason == static_cast<uint32>(renderer::RenderGraphFailureReason::WaveConnection);
         }
         if (status != Status::Pending && status != Status::NotReady)

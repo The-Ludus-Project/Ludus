@@ -228,7 +228,7 @@ struct WaveTransverseSymmetric final
     float64 YY = 0;
 };
 
-inline constexpr usize WAVE_GRID_CELLS = LUDUS_WAVE_CONNECTION_CELLS;
+inline constexpr usize WAVE_GRID_CELLS = static_cast<usize>(LUDUS_WAVE_CONNECTION_CELLS);
 using WaveGrid = StaticArray<WaveField, WAVE_GRID_CELLS>;
 
 struct WavePropagation final

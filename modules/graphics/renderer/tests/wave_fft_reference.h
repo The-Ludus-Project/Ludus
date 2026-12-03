@@ -10,7 +10,7 @@ namespace ludus::graphics::renderer::test
 using namespace ludus::foundation;
 using ComplexField = std::complex<float64>;
 inline constexpr usize GRID_AXIS = LUDUS_WAVE_CONNECTION_AXIS;
-inline constexpr usize GRID_CELLS = LUDUS_WAVE_CONNECTION_CELLS;
+inline constexpr usize GRID_CELLS = internal::WAVE_GRID_CELLS;
 using ComplexGrid = StaticArray<ComplexField, GRID_CELLS>;
 
 inline constexpr float64 HALF_WIDTH_WORLD = 0.5;
@@ -19,7 +19,7 @@ inline constexpr float64 FIRST_DISTANCE_WORLD = 0.375;
 inline constexpr float64 SECOND_DISTANCE_WORLD = 0.625;
 inline constexpr usize RECEIVER_CELL = (GRID_AXIS / 2) * GRID_AXIS + GRID_AXIS / 2;
 
-enum class WaveFftFixture : uint32
+enum class WaveFftFixture : uint8
 {
     Impulse,
     Constant,
@@ -32,7 +32,7 @@ enum class WaveFftFixture : uint32
     Count,
 };
 
-enum class WaveFftOperation : uint32
+enum class WaveFftOperation : uint8
 {
     Forward,
     Identity,

@@ -13,6 +13,7 @@ using namespace foundation;
 namespace renderer = graphics::renderer;
 
 inline constexpr uint32 EXTENT = LUDUS_FFT_CAPTURE_EXTENT;
+inline constexpr usize CAPTURE_PIXEL_COUNT = usize{EXTENT} * EXTENT;
 inline constexpr float32 SCREEN_SHIFT_WORLD = LUDUS_FFT_CAPTURE_SHIFT_WORLD;
 inline constexpr float64 FIELD_ENCODING_SCALE = LUDUS_FFT_CAPTURE_COMPONENT_SCALE;
 inline constexpr usize VERTEX_COUNT = 4;
@@ -52,7 +53,7 @@ LUDUS_INLINE math::Vector3d DecodeFieldPower(const renderer::RenderGraphCaptureP
 
 inline bool IsCaptureMatched(BorrowedView<const renderer::RenderGraphCapturePixel> pixels, math::Vector3d expected)
 {
-    if (pixels.GetSize() != EXTENT * EXTENT)
+    if (pixels.GetSize() != CAPTURE_PIXEL_COUNT)
     {
         return false;
     }
