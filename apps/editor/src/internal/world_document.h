@@ -41,6 +41,8 @@ inline constexpr QLatin1StringView WORLD_SCATTER_GENERATION{"scatter_generation"
 class WorldDocument final
 {
 public:
+    /// Largest UTF-8 display name of a World entity.
+    static constexpr foundation::int64 MAX_NAME_BYTES = 128;
     /// Most entities a World admits beside the objects of its imported scene.
     static constexpr foundation::int32 MAX_AUTHORED_ENTITIES = content::scene_format::MAX_AUTHORED_WORLD_ENTITIES;
     /// Most entities one World admits; validation rejects a larger entity list. Every object of an

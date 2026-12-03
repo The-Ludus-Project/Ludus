@@ -16,6 +16,17 @@
 namespace ludus::editor
 {
 class WorldDocument;
+struct RenderScene;
+inline constexpr QLatin1StringView WORLD_LIGHT_FIXTURE_MESH{"fixtureMesh"};
+/// Create an editable analytic light and set the selected imported slot to Display-only in one World undo step.
+/// The initial position and photometry are estimated from the presented mesh. Failure preserves the World.
+[[nodiscard]] bool CreateWorldSubstituteLight(WorldDocument& inoutWorld,
+                                              const foundation::identity::EntropySource& entropy,
+                                              const RenderScene& presented,
+                                              const QString& meshId,
+                                              bool isSpot,
+                                              QString& outId,
+                                              QString& outError);
 /// True only for the editor-owned default schema; project schemas keep their own contracts.
 [[nodiscard]] bool IsBuiltInWorld(const WorldDocument& world);
 /// Read a bundled default-World asset. Failure preserves outBytes.

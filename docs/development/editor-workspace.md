@@ -2780,6 +2780,28 @@ lights and can occlude them. For a power-authored material, display-only uses
 the authored RGB as a luminance factor and leaves per-instance lumen
 normalization to physical mode.
 
+### Approximate an emissive mesh with a light
+
+Select an imported emissive mesh and open **Material → Add Substitute Light**.
+Choose **Spotlight** for a directional fixture such as a handlight, or
+**Point Light** for a torch or chandelier. This makes the slot **Display-only**
+and adds an ordinary editable **Light** in one undoable step. Repeat the command
+to add a wide beam and a hotspot, or several point sources for a larger fixture.
+
+The light's **Fixture mesh** field records which mesh it replaces. Its position
+and rotation are local to that mesh, and the viewport and native Raster export
+use the fixture's resolved World placement. Select a linked light from the
+mesh's Material inspector to tune its intensity, range, colour and cone. On an
+existing Point or Spot light, choose an explicitly Display-only slot in
+**Fixture mesh** to use that light as a substitute.
+
+The initial point uses an area-weighted centre and an isotropic estimate of the
+mesh's luminous flux. The initial spot uses the largest triangle's centre and
+normal, an estimated on-axis intensity, and the default Light cone. Tune these
+starting values in the viewport for the desired beam, coverage and shadows.
+Keep movement and aim in the fixture's transform. To delete the mesh or restore
+its physical emission, clear the light's **Fixture mesh** assignment first.
+
 ### Scene start view
 
 A World with an imported scene has a **start view**: the level `camera` (`eye`,

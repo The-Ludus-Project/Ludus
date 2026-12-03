@@ -2686,6 +2686,28 @@ void WorldWorkspace::updateShownRenderPreview(bool isSceneShown)
         Q_EMIT RenderPreviewChanged();
     }
 }
+void WorldWorkspace::addSubstituteLight(bool isSpot)
+{
+    if (Pending_ == true || SceneBusy() == true || mAddEntity->isEnabled() == false)
+    {
+        Changed(QStringLiteral("Apply pending edits and try adding the substitute light when the World is ready."));
+        return;
+    }
+    QString id;
+    QString error;
+    if (CreateWorldSubstituteLight(Document_, mEntropy, Scene_->PreviewScene(), Selected_, isSpot, id, error) == false)
+    {
+        Changed(error);
+        return;
+    }
+    Selected_ = id;
+    mSelectedEntities = {id};
+    Render();
+    Snapshot();
+    Changed(QStringLiteral(
+        "Substitute light added and the fixture mesh set to Display-only. Tune the light in Properties."));
+}
+
 void WorldWorkspace::addMaterialGroup()
 {
     InspectorSection* section = new InspectorSection(QStringLiteral("Material"), QStringLiteral("material"), nullptr);
@@ -2795,6 +2817,33 @@ void WorldWorkspace::addMaterialGroup()
         connect(mode, &QComboBox::currentIndexChanged, this, [this]() { markInspectorPending(); });
         Fields_.insert(key, mode);
         AddInspectorRow(*rows, QStringLiteral("Emission mode"), *mode);
+        if (Document_.HasBuiltInSchema() == true && materialOrNull->Emission != foundation::math::Vector3{})
+        {
+            QPushButton* addLight = new QPushButton(QStringLiteral("Add Substitute Light"), group);
+            addLight->setObjectName(QStringLiteral("worldAddSubstituteLight"));
+            addLight->setToolTip(QStringLiteral("Add an editable fixture light and set this mesh to Display-only."));
+            QMenu* choices = new QMenu(addLight);
+            choices->addAction(QStringLiteral("Point Light"), this, [this]() { addSubstituteLight(false); });
+            choices->addAction(QStringLiteral("Spotlight"), this, [this]() { addSubstituteLight(true); });
+            addLight->setMenu(choices);
+            rows->addRow(addLight);
+            for (const QJsonValue entry : Document_.Draft().value(QStringLiteral("entities")).toArray())
+            {
+                const QJsonObject entity = entry.toObject();
+                const QJsonObject light =
+                    entity.value(QStringLiteral("components")).toObject().value(QStringLiteral("light")).toObject();
+                if (light.value(WORLD_LIGHT_FIXTURE_MESH).toString() == Selected_)
+                {
+                    const QString id = Document_.GetEntityKey(entity);
+                    QPushButton* openLight = new QPushButton(entity.value(QStringLiteral("name")).toString(), group);
+                    openLight->setToolTip(QStringLiteral("Select the light attached to this fixture."));
+                    connect(openLight, &QPushButton::clicked, this, [this, id]() {
+                        static_cast<void>(SelectEntity(id));
+                    });
+                    AddInspectorRow(*rows, QStringLiteral("Substitute light"), *openLight);
+                }
+            }
+        }
     }
     if (materialOrNull != nullptr &&
         materialOrNull->Scattering.Model == content::scene_format::MaterialModel::Unresolved)
@@ -4567,6 +4616,8 @@ void WorldWorkspace::RenderInspector()
                     choices->addItem(QStringLiteral("None"), QString());
                     const bool isAtmosphereLight =
                         Document_.HasBuiltInSchema() == true && IsWorldAtmosphereLightField(cid, pid);
+                    const bool isFixtureMesh = Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light") &&
+                                               pid == WORLD_LIGHT_FIXTURE_MESH;
                     const auto candidates = type == QStringLiteral("entity")
                                                 ? Document_.Draft().value(QStringLiteral("entities")).toArray()
                                                 : Document_.Schema().value(QStringLiteral("assets")).toArray();
@@ -4586,6 +4637,12 @@ void WorldWorkspace::RenderInspector()
                             continue;
                         }
                         if (isAtmosphereLight == true && IsWorldAtmosphereLight(entry) == false)
+                        {
+                            continue;
+                        }
+                        if (isFixtureMesh == true &&
+                            entry.value(QStringLiteral("scene")).toObject().value(QStringLiteral("emission_mode")) !=
+                                QJsonValue(QStringLiteral("display_only")))
                         {
                             continue;
                         }
