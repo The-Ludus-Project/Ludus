@@ -2,6 +2,7 @@
 
 #include <ludus/content/scene_cook/scene_cook.h>
 
+#include <QByteArray>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -45,7 +46,8 @@ struct RasterPlayOmission final
                                         const QString& destination,
                                         const content::scene_cook::Cancellation* cancelOrNull,
                                         QString& outError,
-                                        QStringList* warningsOrNull = nullptr);
+                                        QStringList* warningsOrNull = nullptr,
+                                        const QByteArray& cookedBehaviorPackage = {});
 
 /// Read a saved project World with its schema: the project's `authoring/world.schema.json`, or the bundled
 /// default schema when the project has none. Reads only bounded files inside root. GUI or worker thread.
@@ -59,7 +61,8 @@ LoadSavedProjectWorld(const QString& root, const QString& relativeWorld, WorldDo
                                              const QString& renderer,
                                              const QString& destination,
                                              QString& outError,
-                                             QStringList* warningsOrNull = nullptr);
+                                             QStringList* warningsOrNull = nullptr,
+                                             const QByteArray& cookedBehaviorPackage = {});
 
 /// Export a saved World's cooked render scene for an external installed-SDK consumer. It runs the same
 /// Load(no lighting composition) -> AssembleImports -> RenderScene::Merge path as Play, but emits the

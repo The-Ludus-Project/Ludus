@@ -49,12 +49,46 @@ if(LUDUS_BUILD_TESTS)
 endif()
 
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
-    add_executable(ludus_first_person_player main.cpp player_scene.cpp player_renderer.cpp)
+    add_executable(ludus_first_person_player main.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal ludus_playable_snapshot
         ludus_player_cloud_weather
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)
+    if(LUDUS_BUILD_BEHAVIOR)
+        ludus_require_python("World Behavior cooking")
+        set(world_behavior_directory "${CMAKE_CURRENT_BINARY_DIR}/world_behavior")
+        set(world_behavior_cooker "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/behavior_cook.py")
+        set(world_behavior_tools "${PROJECT_SOURCE_DIR}/out/luau-probe/host-compiler")
+        add_custom_command(OUTPUT "${world_behavior_directory}/contract.h"
+            COMMAND "${Python3_EXECUTABLE}" "${world_behavior_cooker}"
+                --contract "${CMAKE_CURRENT_SOURCE_DIR}/behaviors/contract.json"
+                --package "${CMAKE_CURRENT_SOURCE_DIR}/behaviors/package.json"
+                --output "${world_behavior_directory}"
+                --profile "${PROJECT_BINARY_DIR}/modules/runtime/behavior/profile.json"
+                --compiler "${world_behavior_tools}/luau-compile"
+                --analyzer "${world_behavior_tools}/luau-analyze"
+            DEPENDS "${world_behavior_cooker}" "${PROJECT_BINARY_DIR}/modules/runtime/behavior/profile.json"
+                behaviors/contract.json behaviors/package.json behaviors/toggle_light.luau
+            VERBATIM)
+        target_sources(ludus_first_person_player PRIVATE "${world_behavior_directory}/contract.h")
+        target_include_directories(ludus_first_person_player PRIVATE "${world_behavior_directory}")
+        target_compile_definitions(ludus_first_person_player PRIVATE LUDUS_FIRST_PERSON_BEHAVIOR)
+        target_link_libraries(ludus_first_person_player PRIVATE Ludus::Behavior)
+        if(LUDUS_BUILD_TESTS)
+            add_test(NAME ludus_first_person_world_behavior
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
+                    "$<TARGET_FILE:ludus_first_person_player>" "${world_behavior_directory}")
+            set_tests_properties(ludus_first_person_world_behavior PROPERTIES TIMEOUT 180 LABELS "native;renderer")
+            if(LUDUS_BUILD_EDITOR)
+                add_test(NAME ludus_first_person_editor_behavior
+                    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
+                        "$<TARGET_FILE:ludus_first_person_player>" "${world_behavior_directory}"
+                        "$<TARGET_FILE:ludus_editor>" "${PROJECT_SOURCE_DIR}/tests/fixtures/first_play/first-play.world.json")
+                set_tests_properties(ludus_first_person_editor_behavior PROPERTIES TIMEOUT 180 LABELS "native;editor")
+            endif()
+        endif()
+    endif()
     ludus_compile_renderer_shaders(TARGET ludus_first_person_player SHADERS renderer_flat renderer_composite)
     get_property(player_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)
     ludus_compile_render_graph(TARGET ludus_first_person_player NAME player_raster

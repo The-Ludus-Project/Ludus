@@ -1,3 +1,4 @@
+#include "player_behavior.h"
 #include "player_cloud_weather.h"
 #include "player_device.h"
 #include "player_renderer.h"
@@ -17,6 +18,7 @@
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
+#include <ludus/input/keyboard.h>
 #include <ludus/platform/base/window.h>
 
 #include <signal.h>
@@ -64,14 +66,23 @@ bool Load(std::string_view path, PlayableSnapshot& outSnapshot, PlayableSnapshot
 }
 struct Controls final
 {
+    input::InputSystem Actions;
     StaticArray<bool, static_cast<usize>(input::Key::Count)> IsDown{};
     bool ShouldJump = false;
     bool ShouldCapture = false;
     bool ShouldRelease = false;
 };
+constexpr input::ActionId INTERACT_ACTION = 0;
+constexpr input::Binding INTERACT_BINDINGS[] = {
+    { .Action = INTERACT_ACTION, .PhysicalKey = input::Key::KeyE },
+};
 void Record(void* context, const input::KeyboardRecord& record) noexcept
 {
     Controls& controls = *static_cast<Controls*>(context);
+    if (record.PhysicalKey == input::Key::KeyE)
+    {
+        static_cast<void>(controls.Actions.Ingest(record));
+    }
     const usize index = static_cast<usize>(record.PhysicalKey);
     if (record.Repeat == true || index >= controls.IsDown.GetSize())
     {
@@ -86,9 +97,14 @@ void Record(void* context, const input::KeyboardRecord& record) noexcept
         controls.ShouldRelease |= record.PhysicalKey == input::Key::Escape;
     }
 }
-void ResetControls(void* context, input::ResetReason, const input::FocusBaseline&) noexcept
+void ResetControls(void* context, input::ResetReason reason, const input::FocusBaseline& baseline) noexcept
 {
-    *static_cast<Controls*>(context) = {};
+    Controls& controls = *static_cast<Controls*>(context);
+    controls.Actions.RequestReset(reason, baseline);
+    controls.IsDown = {};
+    controls.ShouldJump = false;
+    controls.ShouldCapture = false;
+    controls.ShouldRelease = false;
 }
 // The keyboard sink borrows Controls, including on a failed frame or a cancelled launch.
 struct InputAttachment final
@@ -113,7 +129,9 @@ bool Play(const PlayableSnapshot& snapshot,
           bool shouldVerifyFixture) noexcept
 {
     PlayerScene scene;
-    if (scene.Build(snapshot) == false || inoutRenderer.Open(device) == false)
+    PlayerBehavior behavior;
+    if (scene.Build(snapshot) == false || behavior.Open(snapshot, scene) == false ||
+        inoutRenderer.Open(device) == false)
     {
         return false;
     }
@@ -140,6 +158,12 @@ bool Play(const PlayableSnapshot& snapshot,
                                               LOOK_SETTINGS.Pitch.Maximum)};
     math::Vector3d eyeWorld = spawn.Pose.Position;
     Controls controls;
+    if (controls.Actions.IsValid() == false ||
+        controls.Actions.ReplaceBindings({INTERACT_BINDINGS}) != input::BindingStatus::Ok)
+    {
+        return false;
+    }
+    uint64 inputStep = 0;
     const InputAttachment inputAttachment{inoutWindow};
     uint32 width = 0;
     uint32 height = 0;
@@ -209,12 +233,37 @@ bool Play(const PlayableSnapshot& snapshot,
         constexpr uint32 FIXTURE_WALK_FRAMES = 60;
         constexpr uint32 FIXTURE_JUMP_FRAME = 2;
         constexpr uint32 FIXTURE_LOOK_FRAME = FIXTURE_WALK_FRAMES * 2;
+        constexpr uint32 FIRST_INTERACT_FRAME = 1;
+        constexpr uint32 FIRST_INTERACT_RELEASE_FRAME = 4;
+        constexpr uint32 SECOND_INTERACT_FRAME = 6;
+        const bool shouldVerifyBehavior = shouldVerifyFixture == true && snapshot.Behaviors.IsEmpty() == false;
         if (shouldVerifyFixture == true)
         {
             controls.IsDown[static_cast<usize>(input::Key::KeyW)] = frames > 0 && frames < FIXTURE_WALK_FRAMES;
             controls.IsDown[static_cast<usize>(input::Key::KeyD)] = frames >= FIXTURE_WALK_FRAMES;
             controls.ShouldJump = frames == FIXTURE_JUMP_FRAME;
             motion.Horizontal = frames == FIXTURE_LOOK_FRAME ? 1 : 0;
+            if (shouldVerifyBehavior == true)
+            {
+                if (frames <= SECOND_INTERACT_FRAME)
+                {
+                    controls.IsDown[static_cast<usize>(input::Key::KeyW)] = false;
+                    controls.ShouldJump = false;
+                }
+                if (frames == FIRST_INTERACT_FRAME || frames == SECOND_INTERACT_FRAME || frames == FIXTURE_LOOK_FRAME ||
+                    frames == FIRST_INTERACT_FRAME + 2)
+                {
+                    Record(&controls, { .PhysicalKey = input::Key::KeyE });
+                }
+                if (frames == FIRST_INTERACT_FRAME + 1)
+                {
+                    Record(&controls, { .PhysicalKey = input::Key::KeyE, .Repeat = true });
+                }
+                if (frames == FIRST_INTERACT_RELEASE_FRAME || frames == SECOND_INTERACT_FRAME + 1)
+                {
+                    Record(&controls, { .Transition = input::KeyTransition::Up, .PhysicalKey = input::Key::KeyE });
+                }
+            }
         }
         const math::Vector3d priorEyeWorld = eyeWorld;
         if (camera::TryAdvanceControlView(aim,
@@ -243,8 +292,17 @@ bool Play(const PlayableSnapshot& snapshot,
                                      elapsed,
                                      controls.ShouldJump);
         controls.ShouldJump = false;
-        if (isResized == true || hasPresented == false || eyeWorld != priorEyeWorld || motion.Horizontal != 0 ||
-            motion.Vertical != 0 || shouldAnimateAurora == true || shouldAnimateClouds == true)
+        input::ActionState interact;
+        if (controls.Actions.ConsumeStep(++inputStep) != input::StepStatus::Ok ||
+            controls.Actions.GetAction(INTERACT_ACTION, interact) != input::ActionStatus::Ok)
+        {
+            return false;
+        }
+        const bool hasBehaviorChange =
+            hasPresented == true && interact.Pressed == true && behavior.Interact(eyeWorld, inputStep, scene);
+        if (hasBehaviorChange == true || isResized == true || hasPresented == false || eyeWorld != priorEyeWorld ||
+            motion.Horizontal != 0 || motion.Vertical != 0 || shouldAnimateAurora == true ||
+            shouldAnimateClouds == true)
         {
             rr::ViewDescription view;
             math::Quaternion orientation;
@@ -280,7 +338,15 @@ bool Play(const PlayableSnapshot& snapshot,
                 auroraTimeSeconds -= math::Floor(auroraTimeSeconds / LOOP_SECONDS) * LOOP_SECONDS;
                 view.Atmosphere.Aurora.TimeSeconds = static_cast<float32>(auroraTimeSeconds);
             }
-            const rhi::RasterStatus updated = inoutRenderer.Update(scene, view);
+            rhi::RasterStatus updated = inoutRenderer.Update(scene, view, hasBehaviorChange);
+            if (hasBehaviorChange == true)
+            {
+                behavior.Finish(updated == rhi::RasterStatus::Ready, scene);
+                if (updated != rhi::RasterStatus::Ready)
+                {
+                    updated = inoutRenderer.Update(scene, view, true);
+                }
+            }
             if (updated == rhi::RasterStatus::CapacityExceeded)
             {
                 constexpr uint64 MEBIBYTE = uint64{1024} * 1024;
@@ -313,7 +379,14 @@ bool Play(const PlayableSnapshot& snapshot,
         if (hasPresented == false)
         {
             hasPresented = true;
-            inoutWindow.AttachKeyboardSink({Record, ResetControls, &controls});
+            if (shouldVerifyFixture == true)
+            {
+                controls.Actions.RequestReset(input::ResetReason::FocusEntered, { .Focused = true });
+            }
+            else
+            {
+                inoutWindow.AttachKeyboardSink({Record, ResetControls, &controls});
+            }
             // The Editor's Play job reads "World ready." on stdout as the first controllable frame
             // (BUILTIN_PLAYER_READY_MARKER in scripts/python/editor_tool.py); keep the words and the Info level.
             LUDUS_LOG_INFO(LOG_PLAYER, "World ready. WASD moves and Space jumps.");
@@ -324,7 +397,9 @@ bool Play(const PlayableSnapshot& snapshot,
         }
         if (shouldVerifyFixture == true)
         {
-            if (frames == 0 || frames == FIXTURE_LOOK_FRAME)
+            const bool shouldSampleBehavior =
+                shouldVerifyBehavior == true && (frames == FIRST_INTERACT_FRAME || frames == SECOND_INTERACT_FRAME);
+            if (frames == 0 || frames == FIXTURE_LOOK_FRAME || shouldSampleBehavior == true)
             {
                 uint32 rgb = 0;
                 const rr::RenderGraphReport report = inoutRenderer.GetReport();
@@ -420,7 +495,10 @@ bool MountWeather(const PlayableSnapshot& snapshot,
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the command line's .luplay path, then the spawn entity.
-bool Run(std::string_view path, std::string_view entity, bool shouldVerifyFixture) noexcept
+bool Run(std::string_view path,
+         std::string_view entity,
+         bool shouldVerifyFixture,
+         bool shouldRunProjectBehavior) noexcept
 {
     PlayableSnapshot snapshot;
     PlayableSnapshotDiagnostic diagnostic;
@@ -435,6 +513,13 @@ bool Run(std::string_view path, std::string_view entity, bool shouldVerifyFixtur
             return false;
         }
         LUDUS_LOG_ERROR(LOG_PLAYER, "Cannot read the cooked World. Prepare the World again and pass its .luplay file.");
+        return false;
+    }
+    if (snapshot.Behaviors.IsEmpty() == false && shouldRunProjectBehavior == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER,
+                        "Open this script-bound World through Editor Play, or pass --project-behavior for a World "
+                        "you prepared with the paired project cooker.");
         return false;
     }
     for (const PlayerSpawn& spawn : snapshot.Spawns)
@@ -516,16 +601,18 @@ int main(int argc, char** argv)
     config.EnableFile = false;
     logging::LogSystem::Initialize(config);
     constexpr int REQUIRED_ARGUMENTS = 3;
-    const bool shouldVerifyFixture =
-        argc == REQUIRED_ARGUMENTS + 1 && std::string_view(argv[REQUIRED_ARGUMENTS]) == "--verify-fixture";
+    const std::string_view option = argc == REQUIRED_ARGUMENTS + 1 ? argv[REQUIRED_ARGUMENTS] : "";
+    const bool shouldVerifyFixture = option == "--verify-fixture";
+    const bool shouldRunProjectBehavior = option == "--project-behavior" || shouldVerifyFixture == true;
     bool isSuccessful = false;
-    if (argc == REQUIRED_ARGUMENTS || shouldVerifyFixture == true)
+    if (argc == REQUIRED_ARGUMENTS || shouldRunProjectBehavior == true)
     {
-        isSuccessful = Run(argv[1], argv[2], shouldVerifyFixture);
+        isSuccessful = Run(argv[1], argv[2], shouldVerifyFixture, shouldRunProjectBehavior);
     }
     else
     {
-        LUDUS_LOG_ERROR(LOG_PLAYER, "Usage: ludus_first_person_player <world.luplay> <spawn-entity>");
+        LUDUS_LOG_ERROR(LOG_PLAYER,
+                        "Usage: ludus_first_person_player <world.luplay> <spawn-entity> [--project-behavior]");
     }
     logging::LogSystem::Shutdown();
     return isSuccessful == true ? 0 : 1;

@@ -284,6 +284,8 @@ public:
     void SetEntropySource(const foundation::identity::EntropySource& entropy) noexcept;
 Q_SIGNALS:
     void DocumentChanged();
+    void BehaviorScriptRequested(const QString& asset);
+    void BehaviorResultRequested(const QString& entity);
     void MaterialPropertiesRequested();
     void PreviewStarting();
     /// Play saved World was chosen, or the separate-window offer after a refusal.

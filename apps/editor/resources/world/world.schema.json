@@ -166,6 +166,48 @@
       ]
     },
     {
+      "id": "interactBehavior",
+      "label": "Interact Behavior",
+      "help": "Run a project Luau entrypoint when the player presses E near this entity's Transform.",
+      "required": false,
+      "properties": [
+        {
+          "id": "asset",
+          "label": "Script asset ID",
+          "type": "string",
+          "default": "",
+          "unit": "",
+          "help": "Enter the 16-digit hexadecimal entrypoint ID from the project script package."
+        },
+        {
+          "id": "revision",
+          "label": "Script revision",
+          "type": "string",
+          "default": "1",
+          "unit": "",
+          "help": "Enter the entrypoint revision from the project script package."
+        },
+        {
+          "id": "light",
+          "label": "Target light",
+          "type": "entity",
+          "default": "",
+          "unit": "",
+          "help": "Choose the authored Light the script can control."
+        },
+        {
+          "id": "reach",
+          "label": "Reach",
+          "type": "number",
+          "default": 2,
+          "min": 0.1,
+          "max": 10,
+          "unit": "m",
+          "help": "Distance from the player's eye to the interaction entity."
+        }
+      ]
+    },
+    {
       "id": "light",
       "label": "Light",
       "help": "Authored photometric light. Uses a rigid Transform with -Z forward; no light is added automatically.",

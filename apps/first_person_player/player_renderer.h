@@ -12,7 +12,8 @@ public:
     /// Publish the scene and view to the Raster graph and wait for it. Ready once drawable; CapacityExceeded when the
     /// World does not fit the device's admission budgets (MakePlayerDeviceDescription); another status otherwise.
     [[nodiscard]] graphics::rhi::RasterStatus Update(const PlayerScene& scene,
-                                                     const graphics::renderer::ViewDescription& view) noexcept;
+                                                     const graphics::renderer::ViewDescription& view,
+                                                     bool hasChangedScene = false) noexcept;
     [[nodiscard]] graphics::rhi::RasterStatus Present(graphics::rhi::SurfaceHandle surface) noexcept;
 
     [[nodiscard]] bool
@@ -27,6 +28,7 @@ private:
     graphics::renderer::Presentation mPresentation;
     foundation::uint32 mColorResource = 0;
     foundation::uint64 mViewRevision = 0;
+    foundation::uint64 mSceneRevision = 1;
     foundation::uint32 mWidth = 0;
     foundation::uint32 mHeight = 0;
     bool mShouldPreparePresentation = false;
