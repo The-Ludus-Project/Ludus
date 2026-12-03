@@ -187,6 +187,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     renderer = Renderer(args.graph, args.room, args.compiler, args.luslc, args.output, args.extent)
     print('adapter',renderer.adapter, flush=True)
+    training = json.loads((args.graph / 'comparison-model.json').read_text())
     calibration = {}
     timings = {}
     for method in renderer.pipelines:
@@ -231,13 +232,16 @@ def main():
             extension['samples_per_gpu_second']=extension['pixel_samples']/extension['gpu_seconds'] if extension['gpu_seconds'] else None
             pair['slice']=(image,counts,extension)
         difference=abs(pair['slice'][2]['wall_seconds']-pair['portable-purelight'][2]['wall_seconds'])
-        if difference > .01*max(pair['slice'][2]['wall_seconds'],pair['portable-purelight'][2]['wall_seconds']):
-            raise ValueError('Completed render budgets differ by more than 1%; preserve and investigate.')
+        matched = difference <= .01*max(pair['slice'][2]['wall_seconds'],pair['portable-purelight'][2]['wall_seconds'])
         for method in ('slice','portable-purelight'):
             image,counts,record=pair[method]
             np.savez(args.output/f'{method}-{run}.npz',image=image,samples=counts)
             rows.append(record)
-            print('matched completed',json.dumps(record),flush=True)
+            print('matched completed' if matched else 'unmatched completed',json.dumps(record),flush=True)
+        if not matched:
+            (args.output/'unmatched.json').write_text(json.dumps(
+                dict(run=run, seconds_difference=difference, results=rows, training=training), indent=2)+'\n')
+            raise ValueError('Completed render budgets differ by more than 1%. Inspect the saved unmatched trial.')
     largest = max(row['spp_max'] for row in rows)
     reference_samples = max(args.reference_samples, 8*largest)
     # Both references are independent of measured renders and each other.
@@ -260,8 +264,8 @@ def main():
         reference_seconds=first_seconds+second_seconds,
         reference_half_difference=metrics(first,second),
         reference_estimated_normalized_rmse=math.sqrt(float(np.sum((first-second)**2)/(4*np.sum(reference**2)))),
-        training=json.loads((args.graph/'comparison-model.json').read_text()), results=rows,
-        limitations=['portable quantized 1000-step model trained on eight receivers',
+        training=training, results=rows,
+        limitations=['portable quantized model trained on eight fixed receivers',
                      'linear triangle traversal, not Ludus BVH/editor timing',
                      'CPU training and model loading excluded from steady-state budgets'])
     (args.output/'report.json').write_text(json.dumps(report,indent=2)+'\n')

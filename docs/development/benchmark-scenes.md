@@ -1081,21 +1081,239 @@ This records the current portable implementation, including substantial host
 synchronization overhead for slice sampling and an unoptimized neural shader.
 It does not measure the official PureLight model or establish a SOTA advantage.
 
+### Qualify near-field and occlusion results
+
+The controlled comparison keeps one 0.7 m panel at `(0, 0.97, 0)` and uses the
+original horizontal blocker. It sweeps the left blocker edge at 1.47 m and
+1.97 m below the panel, or 2.10 and 2.81 panel widths. Each probe row centres
+the projected panel along the blocker’s Z interval. The apparent geometric
+coverage determines fully lit, penumbra and fully blocked strata before either
+estimator is run. Brightness does not determine stratum membership. The
+near-field sweep follows [Deville and Paul’s fixture emission study](https://doi.org/10.1007/978-3-7091-9430-0_15)
+and the edge checks follow [Collins’ area luminaire reconstruction study](https://doi.org/10.1007/978-3-7091-9430-0_26).
+
+```bash
+python tools/luminaire-benchmark/qualify_room.py profile \
+  --room out/luminaire-room --output out/luminaire-shadow
+python tools/luminaire-benchmark/qualify_room.py train \
+  --room out/luminaire-room --upstream out/purelight-upstream --output out/luminaire-sweep
+python tools/luminaire-benchmark/emission_comparison.py \
+  --room out/luminaire-room --output out/luminaire-emission
+python tools/luminaire-benchmark/polygon_comparison.py \
+  --room out/luminaire-room --output out/luminaire-polygon --probes 17
+```
+
+The shadow report retains raw linear outgoing RGB from unit diffuse receivers.
+It includes the reference, absolute change between independent quadrature
+orders 48 and 96, sampled means and within-run Monte Carlo standard errors.
+The recorded quadrature order difference indicates numerical sensitivity. The
+standard error indicates sampling variation. A discrepancy requires both to
+be considered before attributing bias. Error is absolute in RGB L2 units for
+every probe and relative only when the reference is above 0.1% of the strongest
+unoccluded probe. The penumbra position is the 50% crossing of the unoccluded
+profile. Width is the distance from 90% to 10% after linear interpolation across
+adjacent samples. Profiles with ambiguous crossings retain their raw values
+and state why a width could not be resolved.
+
+The paired report retains signed candidate-minus-baseline changes in absolute
+error for every probe, the mean for each distance/visibility stratum and the
+pooled mean. A probe is flagged when its deterioration exceeds the declared
+limit after allowing twice the reference sensitivity in RGB L2 units. This is
+a regression screen. The synthetic report fixtures share a pooled improvement
+of 0.25 linear units, yet one has a 1.0-unit near-penumbra regression that can be
+traced to its probe, raw capture and pixel. The report design follows
+[Gelman, Hullman and Kennedy’s Causal Quartets](https://doi.org/10.1080/00031305.2023.2267597).
+
+The December 2 Apple M5 CPU run used 33 probes at each distance. Orders 48 and
+96 passed the 0.1%-of-peak convergence check. The reference 90–10% widths were
+7.90 mm and 27.84 mm, with 50% crossings at X = −0.20576 m and −0.21939 m.
+Across the three paired seeds, defensive slice reduced pooled RGB L2 error by
+0.144–0.213 at 1,024 draws and by 0.057–0.074 at 8,192 draws compared with
+uniform panel area. This run samples fixed receiver points, including the
+virtual near receiver. The native fixture moves the floor to make that plane
+visible to the camera.
+
+The portable training sweep uses seeds 871–873 at 32, 128 and 512 optimizer
+steps and measures 1,024 and 8,192 draws against the same unoccluded eight
+receivers. `sweep.json` records fit-loop, end-to-end training and export wall
+times separately from sampling. It identifies the checkpoints and CPU probe
+reports. For seed 871, measured training-loop time was 9.6 s, 74.1 s and
+346.7 s. At 8,192 draws the decoded int8 model reached 5.57%, 2.21% and 2.25%
+RGB NRMSE against quadrature, while defensive slice reached 0.58%. More
+training did not improve this seed from 128 to 512 steps at that draw budget.
+The wall times include competing host work and describe the runs on this Mac.
+All five raw GPU inference records passed their CPU tolerances at each of
+the three training budgets for seed 871.
+
+### Native World and standalone captures
+
+Create the near and far PBRT variants in a fresh directory. Each uses the same
+panel placement, blocker and room bounds. The near variant raises the floor.
+The downward camera sits underneath the blocker to view the receiver directly.
+
+```bash
+python tools/luminaire-benchmark/qualify_room.py prepare-native \
+  --room out/luminaire-room --output out/luminaire-native
+```
+
+Build the portable exported graph as described above. Its `output` and
+`portablePureLightOutput` exports share the same unit Lambertian shading and
+emission. For the separate uniform-area control, build the original room
+graph and select `uniformAreaOutput`. Its normal World shading uses the
+standard material evaluation. The standalone `render_comparison.py` uses a
+unit Lambertian receiver and fixed pixel centres. Native World graph captures
+use subpixel jitter. Compare native outputs from the same frozen camera and
+account for that pixel footprint in the uncertainty used with point quadrature.
+
+Use the Editor’s [raw render graph capture](editor-workspace.md#capture-the-render-graph)
+or the hidden `[.supplied-luminaire-capture]` Editor test. To prepare each
+isolated project, pass its directory as `LUDUS_LUMINAIRE_TEST_PROJECT`, set
+`LUDUS_LUMINAIRE_TEST_WORLD=room.world.json` and pass the absolute PBRT variant
+path as `LUDUS_LUMINAIRE_TEST_PBRT` on the first invocation. This imports and
+saves the World with the frozen panel. Reopen the saved World for every paired
+capture after that, leaving the PBRT variable unset. In both invocations set
+`LUDUS_LUMINAIRE_TEST_RUNTIME` to the cooked `.lurgrt`,
+`LUDUS_LUMINAIRE_TEST_EXPORT` to the complete ID from its resource sidecar,
+`LUDUS_LUMINAIRE_TEST_RAW` to a fresh absolute capture path and
+`LUDUS_LUMINAIRE_TEST_SAMPLES` to the common completed sample count.
+`LUDUS_LUMINAIRE_TEST_SIDE` defaults to 128. The test logs elapsed completion
+time including preparation and readback. Save its log with each capture.
+
+`native_report.py --manifest <json> --output <directory>` validates two
+native routes per distance. The manifest names `fixture_sha256`,
+`quadrature_report` and `quadrature_sha256`, `target_samples`,
+`dark_reference_floor`, `absolute_regression_limit`, `parity_relative_limit`,
+`parity_absolute_limit`, `uncertainty_source` and
+`additional_uncertainty_rgb` keyed by quadrature probe ID. The `captures` map
+contains `near` and `far`, each with `baseline` and `candidate` records
+containing `path`, `sha256`, `scene_identity`, `package_identity`,
+`output_resource` and `accumulation_pass`. Read the actual capture identities with `native_report.py --describe <capture>`
+and verify the named exports against the cooked package’s resource sidecar.
+Paths are relative to the manifest. It rejects mismatched World, view, extent
+or sample budget, projects each probe to its unique pixel and retains route
+identity and raw RGB for each reported comparison. Set the tolerances before
+comparing results. Additional uncertainty must have a measured source, such as
+variation across the pixel footprint or independent runs. A failed parity or
+regression check preserves the report.
+
+A standalone Apple M5 Metal trial used a 32-step int8 portable receiver flow,
+three 32 × 32 image pairs and median completed budgets of about 25.3 s. The
+largest paired mismatch was 0.203%. Defensive slice used a median 478.25 spp
+and reached 2.63% linear RGB NRMSE. The learned proposal used 10.5 spp and
+reached 167.70%. The 4,480-spp reference halves estimated 0.663% reference
+NRMSE. The separate check passed at all eight lit CPU quadrature probes
+with a maximum relative discrepancy of 2.05%. Slang and
+wgpu execute different runtime paths from the Editor; these are standalone
+measurements.
+
+An installed-SDK Apple M5 Metal run captured the original graph's
+uniform-area and defensive-slice routes at 128 × 128 and 512 spp per pixel
+for both distances. Each pair shared its package, cooked probe geometry,
+panel, and camera. This run supplied the cooked scene and panel to the native
+SDK capture directly. The Editor World capture path remains a separate check.
+Defensive slice resolved 7.76/27.24 mm penumbrae, with 50% crossings at
+X = −0.20531/−0.21816 m. Uniform sampling had multiple 90% crossings at the
+same budget, so the report leaves its width unresolved. Defensive slice
+reduced pooled RGB L2 error by 0.264 relative to uniform area.
+
+| Distance | Fully lit | Penumbra | Fully blocked |
+| --- | --- | --- | --- |
+| Near | −0.730 | −0.379 | 0 |
+| Far | −0.074 | −0.190 | 0 |
+
+The table shows signed defensive-minus-uniform changes in mean absolute
+RGB L2 error, using one raw capture per route. The matched blocked probes
+had zero absolute RGB error for both routes. This is a one-seed comparison
+against point quadrature. Pixel footprint, sampling uncertainty and eventual
+Editor/SDK parity are tracked separately.
+
+### Compare emitted-light representations
+
+The small table addresses position within each panel tile and two outgoing
+slope coordinates. It uses multilinear interpolation, no cross-tile blending
+and zero outside the declared square slope range ±0.375. The angular-only
+control averages over source positions. The structured panel uses the same
+proxy shape, a narrow displaced bright region and an authored dark slope
+region. See [Heidrich et al., Canned Lightsources](https://vccimaging.org/Publications/Heidrich1998CL/Heidrich1998CL.pdf)
+and [Condor and Jarabo, A Learned Radiance-Field Representation for Complex Luminaires](https://arcanous98.github.io/projectPages/complexLum.html).
+
+The sparse fit stores a coarse ancestor table plus indexed residuals. The
+wavelet fit keeps the strongest indexed separable Haar coefficients. The dense
+table, sparse fit and wavelet fit each use 27,648 bytes of little-endian
+payload. The reports give decoded resident bytes separately. Fit, decode and
+CPU lookup are timed separately. Independent held-out positions and directions
+evaluate interpolation, flux and dark leakage. Fixed-area quadrature compares
+scene-linear receiver profiles, with and without the blocker. This tests the
+emission reconstructions independently of their sampling proposals.
+
+In the 17-probe-per-distance run, the analytic table had 82.16% joint
+held-out RGB NRMSE and 64.51% relative RGB flux error over the admitted slopes.
+The angular-only control had 98.30% NRMSE and gave a near/far penumbra width of
+51.8/177.2 mm. The full table measured 18.3/80.6 mm on the same grid, compared
+with a measured reference of 13.8/48.4 mm. These width estimates are sensitive
+to probe spacing. The 33-probe sweep above resolves the edges more finely.
+
+| Structured field | Joint held-out NRMSE | Relative RGB flux error | Near / far width | CPU fit / decode |
+| --- | --- | --- | --- | --- |
+| Analytic reference | — | — | 14.3 / 54.0 mm | — |
+| Table | 81.76% | 58.20% | 26.8 / 93.0 mm | 4.8 / 0 ms |
+| Sparse | 46.51% | 0.83% | 15.9 / 56.6 mm | 71.4 / 0.5 ms |
+| Wavelet | 46.98% | 11.81% | 15.9 / 56.5 mm | 70.9 / 4.5 ms |
+
+All structured representations exceeded the 25% joint held-out error limit.
+The table and wavelet also exceeded the 10% flux limit. The sparse fit needs
+to meet both limits before its native query timing and SDK run. GPU results
+for the table and wavelet remain open. The decoded sparse and wavelet grids each occupied 442,368 bytes. Mean lookup
+cost for a 65,536-query NumPy batch was 2.79, 3.60 and 3.34 µs per query for
+table, sparse and wavelet. The absolute RGB RMSE on dark emission samples
+was 15.06, 9.97 and 10.52, respectively.
+
+The wavelet proposal experiment holds reconstructed radiance fixed, checks
+normalization and sample/PDF replay, then compares uniform and decoded
+importance sampling at a paired 0.25 s CPU budget. The measured budget
+includes amortized decode, proposal build, sampling and integrand evaluation.
+The joint emitter density is expressed in normalized panel area and outgoing
+slope area. The receiver proposal is a separate area density evaluated at the
+direction to each receiver. The experiment adapts the representation and
+sampling comparison in [Atanasov and Koylazov’s wavelet study](https://www.chaos.com/papers/wavelet-representation-and-sampling-of-complex-luminaires).
+
+All 8,192 joint samples replayed their densities within 1.5e−14.
+The three nonzero receiver pairs that matched wall time within 5% had
+11–241 times lower estimated variance with the decoded proposal. Two
+fully blocked pairs had zero variance, and one lit pair exceeded the
+wall-time tolerance. The report preserves the unmatched pair.
+
+The polygonal control fits an angular Gaussian to each of the panel’s 18
+triangles and normalizes the substitute to the same independently integrated
+RGB flux. It approximates each triangle’s surface integral with one centroid.
+Held-out directions give the angular profile. Near/far diffuse and GGX
+rough-specular comparisons distinguish emitter substitution from the
+simplified specular term. The blocker pass tests the effect of using
+centroid visibility. The comparison is inspired by [Luksch, Prost and
+Wimmer’s photometric polygonal lights](https://doi.org/10.1145/3384537).
+The 17-probe-per-distance run had 11.2% angular NRMSE, 271.2% open diffuse NRMSE
+and 69.6% open specular NRMSE from substituting the emitter. The simplified
+specular term changed the result by 0.019% of the reference L2 norm. The
+substitute exceeded the 10% diffuse and specular qualification limit, so the
+raster timing was skipped.
+
 ### Qualification still required
 
-The setup does not establish a SOTA advantage. The released rough-flower receiver
-checkpoints represent a different luminaire and are rejected for this panel
-experiment. A complex-fixture comparison additionally needs its invertible
-emission teacher, radiance evaluator, compatible geometry and complete inverse
-branch handling. The release documents pretrained distilled appearance and
-receiver proposals, but its teacher must be acquired or trained separately.
+The setup does not establish a state-of-the-art advantage. The released
+rough-flower receiver checkpoints represent a different luminaire and are
+rejected for this panel experiment. A complex-fixture comparison additionally
+needs its invertible emission teacher, radiance evaluator, compatible geometry
+and complete inverse branch handling. The release documents pretrained
+distilled appearance and receiver proposals. Its teacher must be acquired or
+trained separately.
 
-Matched native image captures and timings, convergence/training-budget sweeps,
-quantization ablations, comparison against the official trained receiver model,
-Fast-system bias comparisons, occlusion, distance sweeps, edits and CPU/GPU
-statistical image parity remain unqualified. Report the portable adaptation's
-limitations and all training costs rather than calling its measurements a
-reproduction of PureLight's published performance.
+The native World image parity and installed SDK replay remain independent
+acceptance steps. The CPU proxy comparisons qualify the bounded fixture and
+declared thresholds. The sparse proxy needs further fit work before native
+query timing or SDK capture. The wavelet comparison still needs matched
+native World and SDK captures. Official retrained PureLight performance and Fast-system bias need the
+original CUDA path. Keep training time separate from steady-state sampling
+time and report the portable model and arithmetic actually exercised.
 
 ## Measure raster eyes against PBR
 

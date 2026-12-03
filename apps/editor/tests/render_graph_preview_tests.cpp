@@ -4979,10 +4979,26 @@ TEST_CASE("Supplied World renders its luminaires through the slice-sampling-lumi
         qEnvironmentVariable("LUDUS_LUMINAIRE_TEST_WORLD", QStringLiteral("assets/staircase2.world.json"));
     constexpr int32 TIMEOUT_MILLISECONDS = 600000;
     constexpr int32 POLL_MILLISECONDS = 10;
-    WorldWorkspace world;
+    const QString pbrt = qEnvironmentVariable("LUDUS_LUMINAIRE_TEST_PBRT");
+    ToolingPaths tooling;
+    if (pbrt.isEmpty() == false)
+    {
+        tooling.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    }
+    WorldWorkspace world(tooling, nullptr);
     world.SetProject(root, 1);
     world.resize(1000, 700);
-    REQUIRE(world.Open(QDir(root).filePath(worldPath)) == true);
+    const QString worldFile = QDir(root).filePath(worldPath);
+    if (pbrt.isEmpty() == true)
+    {
+        REQUIRE(world.Open(worldFile) == true);
+    }
+    else
+    {
+        REQUIRE(QFileInfo::exists(worldFile) == false);
+        REQUIRE(world.Create(worldFile) == true);
+        REQUIRE(world.ImportScene(pbrt) == true);
+    }
     QElapsedTimer timer;
     const auto waitUntilSettled = [&]() {
         timer.restart();
@@ -5004,7 +5020,24 @@ TEST_CASE("Supplied World renders its luminaires through the slice-sampling-lumi
     {
         QTest::qWait(POLL_MILLISECONDS);
     }
-    if (qEnvironmentVariableIntValue("LUDUS_LUMINAIRE_TEST_REPAIR") != 0)
+    if (pbrt.isEmpty() == false)
+    {
+        constexpr float32 PANEL_HEIGHT_WORLD = 0.97F; // benchmark.py CENTER
+        RenderGraphLuminaireCoverage placement;
+        placement.Repair = RenderGraphLuminaireRepair::AddLuminaire;
+        placement.Placement.PositionWorld.Y = PANEL_HEIGHT_WORLD;
+        placement.Placement.RotationDegrees.X = WORLD_LUMINAIRE_DOWNWARD_DEGREES;
+        REQUIRE(world.ApplyLuminaireRepair(placement) == true);
+        waitUntilSettled();
+        QElapsedTimer panelTimer;
+        panelTimer.start();
+        while (worldPreview.Scene().Luminaires.Count == 0 && panelTimer.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            QTest::qWait(POLL_MILLISECONDS);
+        }
+        REQUIRE(world.Save() == true);
+    }
+    else if (qEnvironmentVariableIntValue("LUDUS_LUMINAIRE_TEST_REPAIR") != 0)
     {
         // The repair the Error List offers, fitted around the World's start view.
         const RenderScene& presented = worldPreview.Scene();
@@ -5042,6 +5075,59 @@ TEST_CASE("Supplied World renders its luminaires through the slice-sampling-lumi
     }
     DeviceFixture device(MakeViewportDeviceDescription().Storage, true);
     REQUIRE(device.IsAvailable == true);
+    const QString rawCapture = qEnvironmentVariable("LUDUS_LUMINAIRE_TEST_RAW");
+    if (rawCapture.isEmpty() == false)
+    {
+        REQUIRE(QFileInfo::exists(rawCapture) == false);
+        const QString exportId =
+            qEnvironmentVariable("LUDUS_LUMINAIRE_TEST_EXPORT", QStringLiteral("SliceSamplingLuminaire/output"));
+        bool hasSamples = false;
+        const uint32 samples = qEnvironmentVariable("LUDUS_LUMINAIRE_TEST_SAMPLES").toUInt(&hasSamples);
+        REQUIRE(hasSamples == true);
+        REQUIRE(samples != 0);
+        constexpr int32 DEFAULT_SIDE = 128;
+        constexpr int32 MAXIMUM_SIDE = 512;
+        bool hasSide = false;
+        const int32 configuredSide = qEnvironmentVariableIntValue("LUDUS_LUMINAIRE_TEST_SIDE", &hasSide);
+        const int32 side = hasSide == true ? configuredSide : DEFAULT_SIDE;
+        REQUIRE(side > 0);
+        REQUIRE(side <= MAXIMUM_SIDE);
+        const QSize requested(side, side);
+        ViewportRasterSource source;
+        source.PackagePath = runtime;
+        QString error;
+        const bool hasExport = ViewportGraphCapture::FindExportResource(runtime,
+                                                                        exportId,
+                                                                        source.OutputResource,
+                                                                        error,
+                                                                        &source.OutputTarget);
+        INFO(error.toStdString());
+        REQUIRE(hasExport == true);
+        ViewportGraphCapture capture;
+        QSize extent;
+        timer.restart();
+        REQUIRE(capture.Load(device.Device, device.Surface, source, {}, requested, samples, extent, error) == true);
+        REQUIRE(extent == requested);
+        renderer::ViewDescription view;
+        REQUIRE(worldPreview.DescribeConventionalView(side, side, view, error) == true);
+        REQUIRE(capture.Begin(scene, view, error) == true);
+        while (capture.IsRunning() == true && timer.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            static_cast<void>(capture.Service());
+            QTest::qWait(1);
+        }
+        const int64 captureWallMilliseconds = timer.elapsed();
+        INFO(capture.GetError().toStdString());
+        REQUIRE(capture.GetPhase() == renderer::RenderGraphCapturePhase::Complete);
+        CHECK(capture.GetInfo().MinimumSamples == samples);
+        CHECK(capture.GetInfo().SubmittedSamples == samples);
+        REQUIRE(capture.Save(rawCapture, error) == true);
+        WARN("Raw World graph capture, " << exportId.toStdString() << ", " << samples << " spp, "
+                                         << captureWallMilliseconds << " ms including preparation and readback");
+        capture.Release();
+        world.StopPreview();
+        return;
+    }
     RenderGraphPreview preview = MakePreview();
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
     constexpr uint32 TARGET_WIDTH = 640;
