@@ -35,16 +35,19 @@ void WriteOrigin(parsing::JsonWriter& inoutWriter, const Explanation& value) noe
     inoutWriter.Raw("}");
 }
 
+void* AllocateSystemStorage(void*, usize bytes, usize alignment) noexcept
+{
+    return GetSystemAllocationDomain().TryAllocate(bytes, alignment);
+}
+
+void FreeSystemStorage(void*, void* allocation, usize bytes, usize alignment) noexcept
+{
+    GetSystemAllocationDomain().Free(allocation, bytes, alignment);
+}
+
 bool ObserveStartup(BorrowedView<const char> input, parsing::JsonWriter& inoutWriter) noexcept
 {
-    const AllocationDomain domain(
-        nullptr,
-        [](void*, usize bytes, usize alignment) noexcept {
-            return GetSystemAllocationDomain().TryAllocate(bytes, alignment);
-        },
-        [](void*, void* allocation, usize bytes, usize alignment) noexcept {
-            GetSystemAllocationDomain().Free(allocation, bytes, alignment);
-        });
+    const AllocationDomain domain(nullptr, AllocateSystemStorage, FreeSystemStorage);
     {
         Context settings;
         Diagnostic error;

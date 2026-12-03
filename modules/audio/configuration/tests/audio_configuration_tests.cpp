@@ -23,6 +23,16 @@ constexpr uint32 EFFECTS_BUS = 2;
 constexpr usize BUS_COUNT = 3;
 constexpr AudioMixBuses ROLES{ .Master = MASTER_BUS, .Music = MUSIC_BUS, .Effects = EFFECTS_BUS };
 
+void* AllocateSystemStorage(void*, usize bytes, usize alignment) noexcept
+{
+    return GetSystemAllocationDomain().TryAllocate(bytes, alignment);
+}
+
+void FreeSystemStorage(void*, void* allocation, usize bytes, usize alignment) noexcept
+{
+    GetSystemAllocationDomain().Free(allocation, bytes, alignment);
+}
+
 config::Explanation Explain(const config::Context& context, std::string_view name)
 {
     config::Binding binding;
@@ -356,14 +366,7 @@ TEST_CASE("Mix status names are stable", "[audio][configuration]")
 TEST_CASE("Measure configuration prepare, commit and offline mix acknowledgement", "[audio][.qualification]")
 {
     constexpr uint64 SAMPLE_COUNT = 1000;
-    const AllocationDomain domain(
-        nullptr,
-        [](void*, usize bytes, usize alignment) noexcept {
-            return GetSystemAllocationDomain().TryAllocate(bytes, alignment);
-        },
-        [](void*, void* allocation, usize bytes, usize alignment) noexcept {
-            GetSystemAllocationDomain().Free(allocation, bytes, alignment);
-        });
+    const AllocationDomain domain(nullptr, AllocateSystemStorage, FreeSystemStorage);
     {
         Fixture fixture(0.5F, domain);
         const AllocationStatistics before = GetAllocationStatistics(domain);
