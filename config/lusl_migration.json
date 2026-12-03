@@ -48,7 +48,7 @@
     },
     {
       "path": "modules/graphics/renderer/shaders/renderer_atmosphere.slang",
-      "reason": "Differential oracle of the LUSL recipes renderer_atmosphere_transmittance, renderer_atmosphere_multiple, renderer_atmosphere_sky and renderer_atmosphere_display (renderer_atmosphere.lusl, L5d wave 2): the renderer GPU suites draw each table and the display with both programs on one device and require identical pixels"
+      "reason": "Differential oracle of the LUSL recipes renderer_atmosphere_transmittance, renderer_atmosphere_multiple, renderer_atmosphere_sky, renderer_atmosphere_display and renderer_atmosphere_cloud_shadow (renderer_atmosphere.lusl, L5d wave 2): the renderer GPU suites draw each table and the display with both programs on one device and require identical pixels"
     },
     {
       "path": "modules/graphics/renderer/shaders/renderer_composite.slang",

@@ -617,9 +617,10 @@ whole-tick accumulation.
 ### Cloud shadows on the direct Sun
 
 The cloud layer attenuates the Atmosphere's linked Sun on lit surfaces
-([#1708](https://github.com/The-Ludus-Project/Ludus/issues/1708), first
-slice). This slice uses the design's non-temporal comparison path: it marches
-the light ray at every lit pixel instead of resolving a transmittance map.
+([#1708](https://github.com/The-Ludus-Project/Ludus/issues/1708)). The first
+slice marched the light ray at every lit pixel, the design's non-temporal
+comparison path. The resolve now reads a bounded cloud shadow map instead, and
+the per-pixel march remains as the map's texel function and its reference.
 
 - **Where it applies.** `EvaluateAtmosphereSun` gives the matched direct Sun's
   illuminance at a receiver. It is the only place the clustered deferred
@@ -630,9 +631,10 @@ the light ray at every lit pixel instead of resolving a transmittance map.
   lights, local lights, the sky's diffuse light and the specular environment
   are unchanged. The solar disk still follows the view ray. The World viewport
   and the SDK player draw the same graph, so both show the shadow.
-- **Transmittance.** The receiver's world position moves into the layer frame,
-  anchored at the view's camera like the drawn layer. The ray toward the Sun is
-  clipped to the layer exactly as a view ray is: the footprint box and the flat
+- **Light-ray transmittance.** `ComputeCloudLayerSunTransmittance` defines the
+  shadow. The receiver's world position moves into the layer frame, anchored at
+  the view's camera like the drawn layer. The ray toward the Sun is clipped to
+  the layer exactly as a view ray is: the footprint box and the flat
   or curved faces. The optical depth uses the drawn layer's density rule: the
   extinction at the ray's entry, split at a test field's plane, times the
   mean of the selected density profile and the edge fade at the crossed
@@ -641,23 +643,55 @@ the light ray at every lit pixel instead of resolving a transmittance map.
   can cross the whole layer, often a kilometre or more slanted, where the
   weather map's finest octave changes several times. It takes 16 midpoint
   samples of either profile.
-- **Declared receivers, update and fallback.** Any receiver altitude works:
-  below, inside or above the layer, or beside the footprint, where the light
-  ray misses the layer and transmits everything. There is no map, history or
-  generation to go stale. The shadow is evaluated each frame from the frame's
-  own layer uniform, so it moves with the wind and with a new climate tick at
-  once. Without a layer (none authored, zero coverage, an orthographic or
-  orbital view) the transmittance is exactly one.
+- **Cloud shadow map.** `AtmosphereCloudShadowMain`
+  (`renderer_atmosphere_cloud_shadow`) draws a 512 × 512 map with 100 m texels.
+  Each texel holds the light-ray transmittance from just below the base, flat
+  or curved, under the texel's centre. A receiver below the base whose light
+  ray enters through the base sees exactly that transmittance at its entry
+  point. The map is anchored in the layer frame and centred on the view's
+  camera, snapped to whole texels (`GetCloudShadowMapCorner`), so its texels
+  stay put under a moving camera. The map pass and the resolve derive the
+  anchor from the same layer uniform. The map occupies rows 64 to 575 of the
+  transmittance table's texture, below the table. Every pass that reads the
+  table can therefore read the map without another binding: the resolve's
+  sixteen raster slots are all in use. The texture grows from 256 × 64 to
+  512 × 576 RGBA16F, adding 2.2 MiB once per renderer.
+- **Declared receivers, update and fallback.** `SampleCloudShadowMap` serves
+  three cases:
+  - **Missing the layer.** A light ray that misses the layer transmits
+    everything, so receivers above the layer or beside the footprint are
+    exact.
+  - **Inside the map.** A receiver below the base whose ray enters through the
+    base within the map, about 25.6 km around the camera, reads it bilinearly
+    at the entry point.
+  - **Anywhere else.** Inside the layer, or entering beyond the map, the
+    receiver takes the low-frequency mean-cover estimate of
+    [Light under clouds](#light-under-clouds) over the span above it. That
+    estimate is exact for a homogeneous layer covering the light ray.
+
+  The table passes draw the map again every frame the view has a layer, before
+  the resolve reads it. It therefore follows the wind and each climate tick at
+  once, and has no history to age or stale generation to admit. Without a
+  layer (none authored, zero coverage, or an orthographic or orbital view) the
+  map is not drawn and the transmittance is exactly one.
+- **Skin resolve.** The skin-lit atmosphere resolve keeps the per-pixel light
+  ray. On Apple M5 the Metal compiler service failed on every retry building
+  that resolve with any version of the map lookup, even one reduced to the
+  layer clip and a constant. It builds the resolve with the exact march.
+  Skin covers a small share of pixels.
+- **Cost.** The per-pixel march on a sunlit ground filling a 1080p view cost
+  about 5 ms of GPU frame time on Apple M5. Halving its samples saved under
+  1 ms, so most of that cost came from the march's code in the resolve, not
+  its samples. The map replaces it with one bilinear read, plus a pass
+  over 512 × 512 texels per frame. An interleaved A/B under a host load of 16
+  to 53 measured what a weather layer added to that view, including its
+  environment light and haze. With the per-pixel march it added 10.6 and
+  11.1 ms. With the map it added 1.1, 1.7, 3.2 and 3.8 ms.
 - **Limits.** The shadow darkens only the direct Sun. Light from the cloud
   base reaches surfaces through the environment
-  ([Light under clouds](#light-under-clouds)). The cost is per lit pixel. On Apple M5 at 1920 × 1080, a weather layer
-  over a sunlit ground that fills the view added about 5 ms of GPU frame time
-  (10.0 → 14.8 ms and 10.2 → 15.3 ms in two in-process A/B runs of the
-  `cloud_shadow_ground` benchmark). Halving the samples to 8 saved under 1 ms,
-  so most of the cost does not scale with the map samples. A bounded
-  light-space transmittance map, sampled once per pixel, is the next step
-  before this profile ships to lower-end targets. It needs no new memory
-  until then.
+  ([Light under clouds](#light-under-clouds)). Bilinear texels of 100 m
+  smooth the map's detail below about 200 m, well under the weather map's
+  6 km features. Beyond the map the mean-cover estimate places no gaps.
 
 The `[cloud-shadow]` renderer test lights a grey receiver below the layer with
 a linked red Sun and an unlinked green control light from the same direction.
@@ -669,11 +703,17 @@ readback codes plus a stated fraction of the direct term. The cases are:
 - a thick homogeneous layer under a 30° Sun, `e^−2`;
 - a 6° Sun through 5 km of thinner cloud, `e^−1`;
 - a receiver whose light ray leaves through the footprint's side halfway up;
+- a 1.7° Sun whose ray enters the base about 33 km away, beyond the map, where
+  the mean-cover fallback must equal the exact light ray of a wide homogeneous
+  layer;
 - two wind displacements of a stratiform weather map, against a 1024-step
   march of the map along the light ray.
 
-The green control must not change. Moving the camera along its view
-re-anchors the layer frame without moving the shadow. The cloud also changes
+Every case below the base now reads the map, so the homogeneous cases bound
+its bilinear error by 1% of the direct term and the weather cases by 0.5%.
+The second weather displacement is drawn in the next frame, which proves the
+map is redrawn. The green control must not change. Moving the camera along
+its view re-anchors the layer frame and the map without moving the shadow. The cloud also changes
 the receiver's sky light, so each case draws its sky-only frame under the same
 layer, and the tolerance is two readback codes.
 

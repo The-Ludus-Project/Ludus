@@ -10,6 +10,7 @@
 #include <new>
 
 #if defined(LUDUS_RENDERER_ATMOSPHERE_SHADERS)
+#    include "renderer_atmosphere_cloud_shadow.h"
 #    include "renderer_atmosphere_deferred.h"
 #    include "renderer_atmosphere_display.h"
 #    include "renderer_atmosphere_multiple.h"
@@ -112,6 +113,16 @@ constexpr uint32 MULTIPLE_SLOT = atmosphere_slots::ATMOSPHERE_MULTIPLE;
 constexpr usize TABLE_BINDING_COUNT = 3;
 constexpr usize DISPLAY_BINDING_COUNT = 4;
 constexpr usize MULTIPLE_BINDING_COUNT = 1;
+constexpr usize CLOUD_SHADOW_BINDING_COUNT = 1;
+constexpr uint32 CLOUD_SHADOW_SIZE = LUDUS_CLOUD_SHADOW_MAP_SIZE;
+constexpr uint32 CLOUD_SHADOW_ROW = LUDUS_CLOUD_SHADOW_MAP_ROW;
+static_assert(CLOUD_SHADOW_ROW >= LUDUS_ATMOSPHERE_TRANSMITTANCE_HEIGHT);
+#if defined(LUDUS_RENDERER_ATMOSPHERE_SHADERS)
+// The transmittance table's texture holds the table, then the cloud shadow map below it (RecordTables).
+constexpr uint32 TRANSMITTANCE_TEXTURE_WIDTH =
+    LUDUS_ATMOSPHERE_TRANSMITTANCE_WIDTH > CLOUD_SHADOW_SIZE ? LUDUS_ATMOSPHERE_TRANSMITTANCE_WIDTH : CLOUD_SHADOW_SIZE;
+constexpr uint32 TRANSMITTANCE_TEXTURE_HEIGHT = CLOUD_SHADOW_ROW + CLOUD_SHADOW_SIZE;
+#endif
 
 bool IsAccepted(Status status) noexcept
 {
@@ -590,8 +601,6 @@ Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
     if (mPhase == Phase::Empty)
     {
 #if defined(LUDUS_RENDERER_ATMOSPHERE_SHADERS)
-        constexpr uint32 TRANSMITTANCE_WIDTH = LUDUS_ATMOSPHERE_TRANSMITTANCE_WIDTH;
-        constexpr uint32 TRANSMITTANCE_HEIGHT = LUDUS_ATMOSPHERE_TRANSMITTANCE_HEIGHT;
         mDevice = device;
         StaticArray<rhi::RasterShaderDescription, static_cast<usize>(Stage::Count)> descriptions{
             {shaders::renderer_atmosphere_transmittance::Fragment(),
@@ -599,7 +608,8 @@ Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
              shaders::renderer_atmosphere_sky::Fragment(),
              shaders::renderer_atmosphere_display::Fragment(),
              shaders::renderer_atmosphere_deferred::Fragment(),
-             shaders::renderer_atmosphere_sky_visibility::Fragment()}};
+             shaders::renderer_atmosphere_sky_visibility::Fragment(),
+             shaders::renderer_atmosphere_cloud_shadow::Fragment()}};
         rhi::RasterShaderDescription vertex = shaders::renderer_atmosphere_transmittance::Vertex();
 #    if defined(LUDUS_RENDERER_TEST_READBACK)
         if (hasAtmosphereShadersForTesting == true)
@@ -610,6 +620,11 @@ Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
             descriptions[static_cast<usize>(Stage::Sky)] = atmosphereShadersForTesting.Sky;
             descriptions[static_cast<usize>(Stage::Display)] = atmosphereShadersForTesting.Display;
             descriptions[static_cast<usize>(Stage::Surface)] = atmosphereShadersForTesting.Surface;
+            // A fragment reflects at least its uniform; an empty override keeps the built-in cloud shadow program.
+            if (atmosphereShadersForTesting.CloudShadow.Bindings.GetSize() > 0)
+            {
+                descriptions[static_cast<usize>(Stage::CloudShadow)] = atmosphereShadersForTesting.CloudShadow;
+            }
         }
 #    endif
         Status status = rhi::CreateRasterShader(device, vertex, mVertex);
@@ -626,11 +641,11 @@ Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
         }
         if (IsAccepted(status) == true)
         {
-            status =
-                rhi::CreateTexture(device,
-                                   {TRANSMITTANCE_WIDTH, TRANSMITTANCE_HEIGHT, rhi::RasterFormat::Rgba16Float, true},
-                                   {},
-                                   mTransmittance);
+            status = rhi::CreateTexture(
+                device,
+                {TRANSMITTANCE_TEXTURE_WIDTH, TRANSMITTANCE_TEXTURE_HEIGHT, rhi::RasterFormat::Rgba16Float, true},
+                {},
+                mTransmittance);
         }
         if (IsAccepted(status) == true)
         {
@@ -640,6 +655,7 @@ Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
                                         {},
                                         mMultiple);
         }
+
         mPhase = IsAccepted(status) == true ? Phase::Dependencies : Phase::Failed;
         mStatus = status;
 #else
@@ -706,6 +722,7 @@ Status RenderGraphAtmosphereProgram::pollDependencies() noexcept
         {
             return status;
         }
+
         const rhi::RasterBindingResource transmittance{ .Binding = TRANSMITTANCE_SLOT, .Texture = mTransmittanceView };
         status = rhi::CreateBindingSet(mDevice,
                                        mPasses[static_cast<usize>(Stage::Multiple)].Layout,
@@ -845,6 +862,7 @@ RenderGraphAtmosphereView::~RenderGraphAtmosphereView() noexcept
     if (mProgramOrNull != nullptr)
     {
         const rhi::DeviceHandle device = mProgramOrNull->mDevice;
+        static_cast<void>(rhi::Destroy(device, mCloudShadowBindings));
         static_cast<void>(rhi::Destroy(device, mDisplayBindings));
         static_cast<void>(rhi::Destroy(device, mSkyBindings));
         static_cast<void>(rhi::Destroy(device, mUniform));
@@ -949,6 +967,7 @@ Status RenderGraphAtmosphereView::Prepare(RenderGraphAtmosphereProgram& inoutPro
                           exposure,
                           static_cast<float32>(curve)};
         mProgramOrNull = &inoutProgram;
+        mHasCloudLayer = uniform.CloudLayer.AxisXWorld.W > 0;
         Status status = inoutProgram.acquireSky(uniform, mSkyOrNull);
         if (IsAccepted(status) == false)
         {
@@ -1008,6 +1027,19 @@ Status RenderGraphAtmosphereView::Prepare(RenderGraphAtmosphereProgram& inoutPro
         }
         mHasSkyBindings = true;
     }
+    if (mHasCloudLayer == true && mHasCloudShadowBindings == false)
+    {
+        // The cloud shadow map reads only the view uniform's cloud layer and Sun.
+        status = rhi::CreateBindingSet(device,
+                                       inoutProgram.mPasses[static_cast<usize>(Stage::CloudShadow)].Layout,
+                                       {resources.GetData(), CLOUD_SHADOW_BINDING_COUNT},
+                                       mCloudShadowBindings);
+        if (IsAccepted(status) == false)
+        {
+            return status;
+        }
+        mHasCloudShadowBindings = true;
+    }
     if (mHasDisplayBindings == false)
     {
         const StaticArray<rhi::RasterBindingResource, DISPLAY_BINDING_COUNT> displayResources{
@@ -1029,6 +1061,10 @@ Status RenderGraphAtmosphereView::Prepare(RenderGraphAtmosphereProgram& inoutPro
         mHasDisplayBindings = true;
     }
     status = rhi::GetStatus(device, mSkyBindings);
+    if (status == Status::Ready && mHasCloudShadowBindings == true)
+    {
+        status = rhi::GetStatus(device, mCloudShadowBindings);
+    }
     return status == Status::Ready ? rhi::GetStatus(device, mDisplayBindings) : status;
 }
 
@@ -1081,6 +1117,12 @@ Status RenderGraphAtmosphereView::RecordTables(const rhi::RasterVertexSlice& ver
         rhi::RasterPassDescription pass;
         pass.Color = texture;
         pass.DepthLoad = rhi::RasterLoad::Discard;
+        if (stage == Stage::Transmittance)
+        {
+            // The table fills its own rows; the cloud shadow map below them is drawn by the views.
+            pass.UseViewport = true;
+            pass.Viewport = {0, 0, LUDUS_ATMOSPHERE_TRANSMITTANCE_WIDTH, LUDUS_ATMOSPHERE_TRANSMITTANCE_HEIGHT};
+        }
         status = rhi::BeginRasterPass(program.mDevice, pass);
         return status == Status::Ready ? program.draw(stage, bindings, vertices, indices) : status;
     };
@@ -1089,8 +1131,24 @@ Status RenderGraphAtmosphereView::RecordTables(const rhi::RasterVertexSlice& ver
     {
         status = drawTable(Stage::Multiple, program.mMultiple, program.mMultipleBindings);
     }
-    return status == Status::Ready && mIsOrbital == false ? drawTable(Stage::Sky, mSkyOrNull->Texture, mSkyBindings)
-                                                          : status;
+    if (status == Status::Ready && mIsOrbital == false)
+    {
+        status = drawTable(Stage::Sky, mSkyOrNull->Texture, mSkyBindings);
+    }
+    if (status != Status::Ready || mHasCloudLayer == false)
+    {
+        return status;
+    }
+    // The cloud shadow map follows the wind and the camera, so it is drawn again every frame, before the resolve reads
+    // it: it has no history to age and no earlier generation to admit. It keeps the table's rows and fills its own.
+    rhi::RasterPassDescription cloudShadow;
+    cloudShadow.Color = program.mTransmittance;
+    cloudShadow.ColorLoad = rhi::RasterLoad::Load;
+    cloudShadow.DepthLoad = rhi::RasterLoad::Discard;
+    cloudShadow.UseViewport = true;
+    cloudShadow.Viewport = {0, CLOUD_SHADOW_ROW, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SIZE};
+    status = rhi::BeginRasterPass(program.mDevice, cloudShadow);
+    return status == Status::Ready ? program.draw(Stage::CloudShadow, mCloudShadowBindings, vertices, indices) : status;
 }
 
 Status RenderGraphAtmosphereView::RecordSky(const rhi::RasterVertexSlice& vertices,

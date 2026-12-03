@@ -496,6 +496,11 @@
     "vertex": "DeferredVertexMain",
     "fragment": "AtmosphereDisplayMain"
   },
+  "renderer_atmosphere_cloud_shadow": {
+    "source": "renderer_atmosphere.lusl",
+    "vertex": "DeferredVertexMain",
+    "fragment": "AtmosphereCloudShadowMain"
+  },
   "renderer_skin_deferred": {
     "source": "renderer_deferred_lighting.lusl",
     "vertex": "DeferredVertexMain",

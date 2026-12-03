@@ -63,9 +63,9 @@ if(LUDUS_SLANG_COMPILER)
     # The compiled LUSL skin diffusion and atmosphere recipes bring their slot tables.
     ludus_compile_renderer_shaders(TARGET ludus_graphics_renderer SHADERS
         renderer_atmosphere_transmittance renderer_atmosphere_multiple renderer_atmosphere_sky
-        renderer_atmosphere_display renderer_atmosphere_deferred renderer_atmosphere_sky_visibility
-        renderer_skin_deferred renderer_atmosphere_skin_deferred renderer_skin_blur renderer_skin_composite
-        renderer_sdr_composite renderer_clear_glass renderer_clear_glass_background)
+        renderer_atmosphere_display renderer_atmosphere_cloud_shadow renderer_atmosphere_deferred
+        renderer_atmosphere_sky_visibility renderer_skin_deferred renderer_atmosphere_skin_deferred renderer_skin_blur
+        renderer_skin_composite renderer_sdr_composite renderer_clear_glass renderer_clear_glass_background)
     target_compile_definitions(ludus_graphics_renderer PRIVATE LUDUS_RENDERER_ATMOSPHERE_SHADERS=1
         LUDUS_RENDERER_SKIN_SHADERS=1 LUDUS_RENDERER_SDR_COMPOSITE=1 LUDUS_RENDERER_CLEAR_GLASS_SHADERS=1)
 else()
@@ -219,7 +219,7 @@ function(ludus_compile_renderer_slang_baselines target)
     ludus_get_renderer_shader_roots(directory includes)
     foreach(recipe IN LISTS ARGN)
         # The four atmosphere recipes share one Slang original.
-        string(REGEX REPLACE "^renderer_atmosphere_(transmittance|multiple|sky|display)$" "renderer_atmosphere"
+        string(REGEX REPLACE "^renderer_atmosphere_(transmittance|multiple|sky|display|cloud_shadow)$" "renderer_atmosphere"
             source "${recipe}")
         # The reduction is the second entry point of the reference kernel's original.
         string(REGEX REPLACE "^renderer_reference_reduce$" "renderer_reference" source "${source}")
@@ -265,6 +265,8 @@ function(ludus_compile_renderer_slang_baselines target)
             set(entries VERTEX DeferredVertexMain FRAGMENT AtmosphereSkyMain)
         elseif(recipe STREQUAL "renderer_atmosphere_display")
             set(entries VERTEX DeferredVertexMain FRAGMENT AtmosphereDisplayMain)
+        elseif(recipe STREQUAL "renderer_atmosphere_cloud_shadow")
+            set(entries VERTEX DeferredVertexMain FRAGMENT AtmosphereCloudShadowMain)
         elseif(recipe MATCHES "^renderer_reference(_optical|_repeat_closest|_repeat_visibility|_permuted)?$")
             set(entries COMPUTE TraceMain)
         elseif(recipe STREQUAL "renderer_reference_reduce")
@@ -417,6 +419,18 @@ if(LUDUS_BUILD_TESTS)
     ludus_enable_test_exceptions(ludus_reference_material_tests)
     add_test(NAME ludus_reference_material_tests COMMAND ludus_reference_material_tests)
     set_tests_properties(ludus_reference_material_tests PROPERTIES LABELS "unit;renderer;build-contract")
+
+    if(TARGET ludus_scene_cook AND NOT EMSCRIPTEN AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
+        add_executable(ludus_strand_proxy_preflight_tests tests/strand_proxy_preflight_tests.cpp)
+        target_include_directories(ludus_strand_proxy_preflight_tests PRIVATE
+            include "${PROJECT_SOURCE_DIR}/modules/content/scene_cook/src")
+        target_link_libraries(ludus_strand_proxy_preflight_tests PRIVATE
+            Ludus::SceneCook Ludus::SceneFormat Ludus::FoundationMath Ludus::FoundationTime Catch2::Catch2WithMain)
+        ludus_apply_project_defaults(ludus_strand_proxy_preflight_tests)
+        ludus_enable_test_exceptions(ludus_strand_proxy_preflight_tests)
+        add_test(NAME ludus_strand_proxy_preflight_tests COMMAND ludus_strand_proxy_preflight_tests)
+        set_tests_properties(ludus_strand_proxy_preflight_tests PROPERTIES LABELS "unit;renderer")
+    endif()
     add_test(NAME ludus_renderer_tests COMMAND ludus_renderer_tests)
     set_tests_properties(ludus_renderer_tests PROPERTIES LABELS "unit;renderer;build-contract")
 endif()
@@ -698,7 +712,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         renderer_overlay renderer_grid renderer_selection_mask renderer_selection_outline
         renderer_skin_blur renderer_skin_composite renderer_material renderer_flat renderer_output renderer_shadow
         renderer_atmosphere_transmittance renderer_atmosphere_multiple renderer_atmosphere_sky
-        renderer_atmosphere_display renderer_atmosphere_deferred renderer_skin_deferred renderer_atmosphere_skin_deferred)
+        renderer_atmosphere_display renderer_atmosphere_cloud_shadow renderer_atmosphere_deferred renderer_skin_deferred
+        renderer_atmosphere_skin_deferred)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_material)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_clustered)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_clustered_shadow)
@@ -1020,7 +1035,8 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_atmosphere_display)
     ludus_compile_renderer_slang_baselines(ludus_render_graph_dxil_tests renderer_skin_blur renderer_skin_composite
         renderer_atmosphere_transmittance renderer_atmosphere_multiple renderer_atmosphere_sky
-        renderer_atmosphere_display renderer_atmosphere_deferred renderer_skin_deferred renderer_atmosphere_skin_deferred)
+        renderer_atmosphere_display renderer_atmosphere_cloud_shadow renderer_atmosphere_deferred renderer_skin_deferred
+        renderer_atmosphere_skin_deferred)
     set(RG2_TEST_PROFILES "[\"dxil\"]")
     ludus_add_render_graph_pixel_fixtures(ludus_render_graph_dxil_tests)
     ludus_add_default_render_graph_fixtures(ludus_render_graph_dxil_tests)

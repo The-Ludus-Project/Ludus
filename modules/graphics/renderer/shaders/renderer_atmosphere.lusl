@@ -125,6 +125,8 @@ extern slang "renderer_cloud_layer.slang"
     };
 
     CloudLayerParameters UnpackCloudLayer(in float32x4 rows[CLOUD_LAYER_ROWS]);
+    float32x3 ToCloudLayerLocal(in CloudLayerParameters cloud, in float32x3 directionWorld);
+    float32 ComputeCloudShadowMapTexel(in CloudLayerParameters cloud, in float32x3 sunLocal, in uint32x2 texel);
     AtmosphereCloudShade PrepareAtmosphereCloudShade(in CloudLayerParameters cloud,
                                                      in Texture2D<float32x4> transmittanceTable,
                                                      in float32x3 sunWorld);
@@ -231,6 +233,20 @@ float32x4 AtmosphereSkyMain(in DeferredVarying input)
                                                           atmosphereView.Lighting.x > 0.0,
                                                           shade);
     return float32x4(segment.Radiance, 1.0);
+}
+
+// The cloud shadow map (LUDUS_CLOUD_SHADOW_MAP_SIZE texels per side) in the transmittance table's texture from row
+// LUDUS_CLOUD_SHADOW_MAP_ROW: each texel's transmittance toward the Sun from the layer's base under it
+// (ComputeCloudShadowMapTexel), drawn every frame the view has a cloud layer.
+[stage(fragment)]
+float32x4 AtmosphereCloudShadowMain(in DeferredVarying input)
+{
+    CloudLayerParameters cloud = UnpackCloudLayer(atmosphereView.CloudLayer);
+    float32 transmittance = ComputeCloudShadowMapTexel(cloud,
+                                                       ToCloudLayerLocal(cloud, atmosphereView.DirectionToSunWorld.xyz),
+                                                       uint32x2(input.PositionClip.xy) -
+                                                       uint32x2(0, LUDUS_CLOUD_SHADOW_MAP_ROW));
+    return float32x4(transmittance, transmittance, transmittance, 1.0);
 }
 
 float32x3 GetViewDirectionWorld(in float32x2 positionPixel)
