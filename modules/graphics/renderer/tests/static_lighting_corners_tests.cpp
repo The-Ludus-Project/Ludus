@@ -66,7 +66,7 @@ struct AtlasPosition final
     float64 Y;
 };
 
-AtlasPosition GetAtlasUv(const format::BakeChartLayout& layout, uint32 triangle, Barycentric sample)
+AtlasPosition GetAtlasUv(const format::BakeChartLayout& layout, uint32 triangle, const Barycentric& sample)
 {
     float32 firstU = 0;
     float32 firstV = 0;
@@ -84,13 +84,15 @@ AtlasPosition GetAtlasUv(const format::BakeChartLayout& layout, uint32 triangle,
     };
 }
 
-AtlasPosition GetBilinearCoordinate(const rr::StaticLightingChart& chart, AtlasPosition atlasUv)
+AtlasPosition GetBilinearCoordinate(const rr::StaticLightingChart& chart, const AtlasPosition& atlasUv)
 {
     return {atlasUv.X * chart.Width - .5, atlasUv.Y * chart.Height - .5};
 }
 
 // Independently emulate bilinear hardware sampling at any stored level.
-float64 SampleLevelIrradiance(const rr::StaticLightingChart& chart, AtlasPosition atlasUv)
+// AtlasPosition and Barycentric are passed by reference: MSVC 14.44 /O2 gave
+// SampleChartLod a stale by-value AtlasPosition in the chart mip trial.
+float64 SampleLevelIrradiance(const rr::StaticLightingChart& chart, const AtlasPosition& atlasUv)
 {
     const AtlasPosition coordinate = GetBilinearCoordinate(chart, atlasUv);
     const float64 x = coordinate.X;
@@ -106,7 +108,7 @@ float64 SampleLevelIrradiance(const rr::StaticLightingChart& chart, AtlasPositio
     return std::lerp(bottom, top, vertical);
 }
 
-float64 SampleIrradiance(const rr::StaticLightingChart& chart, uint32 triangle, Barycentric sample)
+float64 SampleIrradiance(const rr::StaticLightingChart& chart, uint32 triangle, const Barycentric& sample)
 {
     const uint32 columns = chart.Width / format::BAKE_CHART_TILE_PIXELS;
     const uint32 rows = chart.Height / format::BAKE_CHART_TILE_PIXELS;
@@ -746,7 +748,7 @@ void CheckMipSourceReplication(const rr::StaticLightingChart& chart)
 
 float64 SampleChartLod(const rr::StaticLightingChart& source,
                        const rr::StaticLightingChart& mip,
-                       AtlasPosition atlasUv,
+                       const AtlasPosition& atlasUv,
                        float64 lod)
 {
     return std::lerp(SampleLevelIrradiance(source, atlasUv), SampleLevelIrradiance(mip, atlasUv), lod);
