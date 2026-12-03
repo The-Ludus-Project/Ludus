@@ -65,7 +65,8 @@ target_sources(ludus_runtime_game_host
 target_sources(ludus_runtime_game_host PRIVATE
     src/host_session.cpp src/property_exchange.cpp src/module_loader.cpp src/timing_telemetry.cpp
     src/internal/control_channel.h src/internal/host_session.h src/internal/module_loader.h
-    src/internal/timing_telemetry.h)
+    src/internal/timing_telemetry.h
+    src/reload_transaction.cpp src/internal/reload_transaction.h)
 if(WIN32)
     ludus_configure_win32_target(ludus_runtime_game_host)
     target_sources(ludus_runtime_game_host PRIVATE src/control_channel_windows.cpp)
