@@ -4319,8 +4319,8 @@ void WorldWorkspace::RenderInspector()
     mAttachRow->show();
     const WorldRenderable meshSlot = ReadWorldRenderable(entity);
     const bool hasImportedMesh = meshSlot.Source == WorldRenderableSource::ImportedMesh;
-    const bool hasBuiltInRenderable = hasImportedMesh == true && Document_.HasBuiltInSchema() == true;
-    if (hasImportedMesh == true && hasBuiltInRenderable == false)
+    const bool shouldUseRenderableSection = hasImportedMesh == true && Document_.HasBuiltInSchema() == true;
+    if (hasImportedMesh == true && shouldUseRenderableSection == false)
     {
         InspectorSection* section =
             new InspectorSection(QStringLiteral("Scene instance"), QStringLiteral("scene"), nullptr);
@@ -4358,7 +4358,7 @@ void WorldWorkspace::RenderInspector()
             }
             continue;
         }
-        const bool isImportedRenderable = hasBuiltInRenderable == true && cid == RENDERABLE_COMPONENT;
+        const bool isImportedRenderable = shouldUseRenderableSection == true && cid == RENDERABLE_COMPONENT;
         if (attached.contains(cid) == false && isImportedRenderable == false)
         {
             if (Document_.HasBuiltInSchema() == false || cid != GetStaticColliderComponentId() ||

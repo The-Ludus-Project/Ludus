@@ -3628,9 +3628,11 @@ with 2 to 12 points on each axis and spacing from 0.1 to 100 metres.
 
 Opt one or more static lights into [always-on baking](#baking-always-on-lights),
 then select the volume and click **Bake GI**. Attach **GI Probe Receiver** to
-each authored mesh that should use the volume. Receiver geometry is excluded
-from the bake. Receivers keep realtime direct lighting and sample bounced
-diffuse at their current position. Static surfaces use their own charts.
+each moving mesh that should use the volume. Both imported and World-created
+meshes can receive bounced light. Receiver geometry is excluded from the bake.
+Receivers keep realtime direct
+lighting and sample bounced diffuse at their current position. Static surfaces
+use their own charts.
 
 Moving or resizing a standalone probe volume updates its placement immediately.
 Edits in Properties update the volume when you apply them. When baked GI is

@@ -1379,7 +1379,8 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         if (HasBuiltInSchema() == true && components.contains(GetGiProbeReceiverComponentId()) == true &&
             ReadWorldRenderable(e).Source == WorldRenderableSource::None)
         {
-            return Fail(error, QStringLiteral("GI Probe Receiver needs a Renderable. Attach it to a mesh entity."));
+            return Fail(error,
+                        QStringLiteral("Attach GI Probe Receiver to an imported mesh or an entity with Renderable."));
         }
     }
     if (outInvalidEntityOrNull != nullptr)

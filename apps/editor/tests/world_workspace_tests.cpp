@@ -69,7 +69,9 @@
 #include <QFileInfo>
 #include <QGroupBox>
 #include <QItemSelectionModel>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLayout>
@@ -85,6 +87,7 @@
 #include <QQuickWindow>
 #include <QRect>
 #include <QScrollBar>
+#include <QSet>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSplitter>
@@ -6094,6 +6097,88 @@ TEST_CASE("Undo republishes the saved Light Court Sun after its live inspector p
     WaitForValidatedScene(workspace);
     CHECK(workspace.Dirty() == false);
     CHECK(scene.GetPresentedScene().Identity == originalIdentity);
+}
+
+TEST_CASE("An imported World mesh receives probe GI through its cooked draw identity", "[editor][world][probe-gi]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument document;
+    REQUIRE(document.LoadSchema(schema, error) == true);
+    REQUIRE(document.New(error) == true);
+    const ludus::foundation::identity::EntropySource entropy = ludus::platform::GetSystemEntropySource();
+    QString light;
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Point Light"), light, error) == true);
+    CHECK(document.Attach(light, error, GetGiProbeReceiverComponentId()) == false);
+    CHECK(error.contains(QStringLiteral("imported mesh")) == true);
+
+    QString staticMesh;
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Cube"), staticMesh, error) == true);
+
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString path = QDir(root).filePath(QStringLiteral("probe-receiver.world.json"));
+    Write(path, document.Encode());
+    WorldWorkspace workspace;
+    workspace.SetProject(root, 1);
+    const bool hasOpened = workspace.Open(path);
+    INFO(workspace.findChild<QLabel*>(QStringLiteral("worldStatus"))->text().toStdString());
+    REQUIRE(hasOpened == true);
+    const QString source = QDir(root).filePath(QStringLiteral("receiver.luscene.json"));
+    Write(source, QByteArrayLiteral(R"({
+        "format":"ludus.scene","version":1,"name":"Probe receivers",
+        "materials":[{"name":"Paint","model":"metallic_roughness","base_color":[0.8,0.8,0.8],"roughness":1}],
+        "objects":[
+            {"name":"Moving panel","material":"Paint",
+             "positions":[[0,0,0],[1,0,0],[0,1,0]],"polygons":[[0,1,2]]}
+        ]
+    })"));
+    REQUIRE(workspace.ImportScene(source) == true);
+    WaitForValidatedScene(workspace);
+    const RenderScene& initial = GetLevel(workspace).PreviewScene();
+    REQUIRE(initial.Objects.size() == 2);
+    REQUIRE(initial.Definition != nullptr);
+    CHECK(initial.Objects[1].Id == staticMesh);
+    const QString receiver = initial.Objects[0].Id;
+    const ludus::foundation::uint64 receiverSource = initial.Definition->Objects[0].SourceId;
+    CHECK(receiverSource != ComputeEntitySourceId(receiver));
+    REQUIRE(workspace.SelectEntity(receiver) == true);
+
+    QAction* attachOrNull =
+        workspace.findChild<QAction*>(QStringLiteral("worldAttach:") + GetGiProbeReceiverComponentId());
+    REQUIRE(attachOrNull != nullptr);
+    attachOrNull->trigger();
+    WaitForValidatedScene(workspace);
+    const RenderScene& marked = GetLevel(workspace).PreviewScene();
+    REQUIRE(marked.Objects.size() == 2);
+    REQUIRE(marked.GiProbeReceiverIds == QVector<ludus::foundation::uint64>{receiverSource});
+
+    preview_lighting::Inputs inputs;
+    REQUIRE(preview_lighting::BuildInputs(marked,
+                                          preview_lighting::MakeKey(marked),
+                                          inputs,
+                                          preview_lighting::InputsTarget::Surfaces) ==
+            ludus::graphics::rhi::RasterStatus::Ready);
+    CHECK(inputs.Surfaces[0].ShouldExcludeFromBake == true);
+    CHECK(inputs.Surfaces[1].ShouldExcludeFromBake == false);
+
+    workspace.Undo();
+    WaitForValidatedScene(workspace);
+    CHECK(GetLevel(workspace).PreviewScene().GiProbeReceiverIds.isEmpty() == true);
+    workspace.Redo();
+    WaitForValidatedScene(workspace);
+    REQUIRE(workspace.Save() == true);
+    WaitForValidatedScene(workspace);
+    workspace.StopPreview();
+
+    WorldWorkspace reopened;
+    reopened.SetProject(root, 2);
+    REQUIRE(reopened.Open(path) == true);
+    WaitForValidatedScene(reopened);
+    CHECK(GetLevel(reopened).PreviewScene().GiProbeReceiverIds == QVector<ludus::foundation::uint64>{receiverSource});
+    reopened.StopPreview();
 }
 
 TEST_CASE("An open World publishes newly imported diffuse conductor Mix geometry", "[editor][world][mix]")
