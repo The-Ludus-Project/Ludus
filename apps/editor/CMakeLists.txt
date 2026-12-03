@@ -394,6 +394,7 @@ function(ludus_editor_add_shader_api target)
         PREFIX "/shader-api" BASE "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
         FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang"
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/prepared_categorical.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
 endfunction()

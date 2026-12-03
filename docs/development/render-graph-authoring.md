@@ -2379,17 +2379,15 @@ world units. Reprojection, denoising and reduction of correlations from overlapp
 separate shader improvements.
 
 Initial proposal generation evaluates the distance-weighted emitter geometry once
-per receiver, sharing those weights across all initial candidates. For at most
-16 emitters it builds a local alias table; larger sets use independent weighted
-reservoir selections over one shared emitter stream. Sixteen is a local table
-capacity, not an emitter admission limit. Each candidate keeps the original
-emitter PMF and the original conditional triangle/area proposal, so the RIS
-normalization above is unchanged. Selection draws remain independent; no candidate
-count or history/spatial setting is reduced. Random dimensions change, so images
-are statistically comparable rather than bit-identical. Conditional triangle
-sampling still scans the chosen emitter's triangles per candidate, and three
-passes still trace their camera rays. Large emitters and traversal-heavy scenes
-can therefore remain expensive.
+per receiver, sharing those weights across all eight initial candidates. For up
+to 16 emitters it builds a
+[prepared cumulative table](../architecture/renderer-sampling.md#prepared-emitter-selection-in-restir-di).
+Larger sets use independent weighted reservoir selections over one shared
+emitter stream. Each candidate uses the prepared selection mass and the
+conditional triangle/area proposal in its RIS weight. The new random schedule
+produces statistically comparable images under a different draw sequence.
+Conditional triangle sampling scans the chosen emitter's triangles per
+candidate, and three passes trace their camera rays.
 
 Created template shaders are project-owned copies. Upgrading the SDK updates the
 built-in template for future imports, but does not overwrite those copies. To
@@ -2401,15 +2399,12 @@ ludus --json render-graph update-template graphs/Main/main.lushader.json
 ludus --json render-graph update-template graphs/Main/main.lushader.json --apply
 ```
 
-This operation recognizes the original initial-RIS source by its exact content
-hash, replaces that source and adds `initial_emitter_sampling.slang` beside it.
-It supports both standalone and imported/prefixed programs. It leaves manifests,
-graph wiring, settings, generic emitter helpers and customized initial callbacks
-unchanged; the JSON report lists preserved custom sources for manual adaptation.
-A conflicting helper aborts the update. Originals are backed up under the package's
-`out/template-updates/restir-initial-sampling-v3/`, preserving relative paths.
-The update publishes both the emitter selector and shared initial-reservoir helper
-before replacing the callback, and preserves earlier v2 backups.
+This operation recognizes shipped initial-RIS callbacks and the shipped alias
+helper by exact content hash. It updates standalone and imported/prefixed programs
+and publishes the emitter selector and initial-reservoir helper before replacing
+an older callback. The JSON report lists customized callbacks for manual adaptation.
+A conflicting helper aborts the update. Backups preserve relative paths under
+`out/template-updates/restir-initial-sampling-v4/`. Earlier backups are retained.
 Repeated application is harmless; a missing helper beside an already-current
 callback is repaired. Failed publication rolls back this operation's writes if
 those bytes have not changed externally. Keep the graph closed during the update,
@@ -2430,11 +2425,10 @@ and Wojciech Jarosz, [*Spatiotemporal reservoir resampling for real-time ray tra
 with dynamic direct lighting*, ACM TOG 39(4), 2020](https://doi.org/10.1145/3386569.3392481),
 and its [supplemental reservoir-combination algorithms](https://benedikt-bitterli.me/restir/bitterli20restir-supplemental.pdf).
 The authored source retains the supplied emitter-sampling attribution to Pharr,
-Jakob and Humphreys, PBRT 4e, Appendix A.2. The optimized selector also thanks
-those authors for [Appendix A.1, “The Alias Method”](https://pbr-book.org/4ed/Sampling_Algorithms/The_Alias_Method)
-and [Appendix A.2, “Reservoir Sampling”](https://pbr-book.org/4ed/Sampling_Algorithms/Reservoir_Sampling);
-it adapts their sampling ideas to bounded GPU-local tables and one shared emitter
-stream, rather than copying the book's container implementation.
+Jakob and Humphreys, PBRT 4e, Appendix A.2. The previous alias baseline adapts
+[Appendix A.1, “The Alias Method”](https://pbr-book.org/4ed/Sampling_Algorithms/The_Alias_Method).
+The current selector uses FoundationMath's cumulative inversion and retains the
+shared emitter stream based on [Appendix A.2, “Reservoir Sampling”](https://pbr-book.org/4ed/Sampling_Algorithms/Reservoir_Sampling).
 
 ### When template names are already in use
 
@@ -5643,6 +5637,7 @@ Templates are starting points that users copy and edit, so a function that more
 than one graph needs belongs to the engine, not to a template. The scene interface
 already includes `scene_shader.slang`, FoundationMath's
 [MIS weights](../modules/foundation/math.md#multiple-importance-sampling-weights),
+[prepared categorical sampling](../modules/foundation/math.md#prepared-categorical-choices),
 [stochastic pairwise MIS](../modules/foundation/math.md#stochastic-pairwise-mis),
 the [reusable cell sampler](#use-stochastic-pairwise-mis-for-large-spatial-kernels),
 [primary hit records and shading points](#share-primary-hit-records-between-passes),

@@ -7,6 +7,7 @@
 #include "multiple_importance.slang"
 #include "orthonormal_basis.slang"
 #include "photon_layout.h"
+#include "prepared_categorical.slang"
 #include "ray_triangle.slang"
 #include "stochastic_pairwise_mis.slang"
 // Public logical scene shader interface v1. Packed buffers and traversal remain Renderer-owned.
