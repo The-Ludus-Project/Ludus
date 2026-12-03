@@ -34,8 +34,9 @@ struct Fixture final
         path += name;
         return path;
     }
-    void Write(std::string_view name, std::string_view data)
+    void Write(const char* name, std::string_view data)
     {
+        REQUIRE(name != nullptr);
         const std::span<const uint8> bytes(reinterpret_cast<const uint8*>(data.data()), data.size());
         REQUIRE(ludus::test_support::WriteFile(GetPath(name), bytes) == true);
     }
