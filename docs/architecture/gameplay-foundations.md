@@ -584,6 +584,64 @@ responses, event/poll combinations and rearm semantics. Explicit live-versus-lat
 meaning, staged outcomes and generated schemas refine the historical design.
 [Review](gameplay-foundations-gems-review.md#flow-and-trigger-semantics).
 
+### Authored dialogue choices
+
+The optional installed `Ludus::Behavior` component exposes
+`ludus/runtime/behavior/dialogue.h`. Decode the game's dialogue asset into
+immutable nodes and choices, then call `PreparedDialogue::Prepare` with the
+game's text, gesture and predicate catalogs and its Behavior contract. The
+diagnostic identifies the first offending node, choice and reference. Keep the
+decoded arrays and contract alive while any prepared value or active run uses
+them. The Dolomites fixture loads
+`tests/sdk_consumer/gameplay_agents/dialogue/dolomites.json`. It uses stable IDs
+for branch destinations, choice labels and cue references.
+
+Bind each run to the current chapter generation and both live participants.
+Display the current node and eligible choices. Submit a stable choice ID when
+the player chooses, and retain the returned selection ticket with any confirm
+input event from that view. Feed the ordered physical button level to
+`SetConfirmPressed` even while dialogue is closed. A consumed press must be
+released before another press can confirm, including across runs and after
+repair. Keep camera and other independent game input active while an untimed
+choice remains open. When the chapter or participant identity changes, call
+`Synchronize` and retire the corresponding game-owned cancellation scope.
+
+Read the presentation snapshot after opening, choosing or publishing a result.
+Deliver each new nonzero presentation ticket once to the HUD or localization
+adapter, resolving its line and gesture for the supplied actor. A branch,
+Repeat or Demonstrate can replace the current cue. Report completion with that
+cue's ticket. A stale completion preserves the newer cue and the open choice.
+A choice may explicitly wait for the current cue's completion before it can
+stage a command on a fresh confirm press.
+
+| Input or tick | Runner transition | Game-owned application |
+| --- | --- | --- |
+| Choose Follow, Repeat or Demonstrate | Follow the authored target or replay a cue | None |
+| Fresh Confirm with the current selection after completed tick N | Stage one addressed Behavior command | None |
+| Next gameplay tick, N+1 | Take once into the game's addressed queue | Still pending until delivery |
+| Ordered delivery after cancellation and liveness checks | Claim once using the original selection and validate phase, capability and typed arguments | Apply or reject in the domain owner, then publish the result in the same tick |
+| Reject at delivery | Keep the node, clear the selected ticket, expose the reason and reevaluate available choices | Preserve domain state |
+| Dismiss, replace the run, or invalidate a participant before claim | Retire the request and any current presentation ticket | None |
+
+Record the request with the game's G1 queue token and cancellation scope. If
+queue admission is temporarily full, retain the copied request to retry later
+with the same selection identity. At delivery, use the command copied out by
+`ClaimCommand`. A held or duplicate confirm and repeated delivery of the same
+request cannot claim a second action. The selection predicate controls what can
+be chosen. If availability changes after selection, the game checks it at
+application and may publish a reason with an authored alternative still
+available for explicit confirmation. Show bag ownership as changed only once
+the game has accepted the transfer and published its outcome.
+
+The headless installed-SDK fixture exercises Widow and Technician response
+profiles, the girl's landmark and rest routes, the companion's bag handoff,
+camera look, stale addresses and inputs, and response repair. From an SDK built
+with `LUDUS_BUILD_BEHAVIOR=ON`, configure
+`tests/sdk_consumer/gameplay_agents/dialogue` using the
+[native SDK consumer settings](../development/project-sdk-workflow.md), build,
+then run
+`ctest --test-dir <build-dir> -R ludus_gameplay_dialogue_replay --output-on-failure --no-tests=error`.
+
 ## Session flow and hierarchical state machines
 
 The game owns one small session controller. Game modes, menus, world preparation,
