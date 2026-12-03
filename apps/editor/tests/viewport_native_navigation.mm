@@ -494,6 +494,23 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
     SendNativeMouse(surface, NSEventTypeLeftMouseUp, moved, NSEventModifierFlagControl);
     QToolButton* frameAll = viewport.findChild<QToolButton*>(QStringLiteral("viewportFrameAll"));
     REQUIRE(frameAll != nullptr);
+    // A graph with two configurations shows its configuration choice on the toolbar, which moves Frame all into the
+    // overflow menu of the small GPU fixture window. Widen the window until the button is on the row again, since a
+    // native click can only reach a visible button.
+    constexpr int32 HOST_WIDTH_STEP = 40;
+    constexpr int32 MAXIMUM_HOST_WIDTH = 960;
+    if (frameAll->isVisible() == false)
+    {
+        presented = viewport.PresentedFrames();
+        previousRevision = getGraphRevision();
+        while (frameAll->isVisible() == false && host.width() < MAXIMUM_HOST_WIDTH)
+        {
+            host.resize(host.width() + HOST_WIDTH_STEP, host.height());
+            QCoreApplication::processEvents();
+        }
+        RequirePresentation(viewport, presented, &preview, workspace.GetPreviewOrNull(), previousRevision);
+    }
+    REQUIRE(frameAll->isVisible() == true);
     const QJsonObject beforeFrameAll = preview.Navigation();
     presented = viewport.PresentedFrames();
     previousRevision = getGraphRevision();
