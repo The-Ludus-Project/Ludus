@@ -46,7 +46,7 @@ if(EMSCRIPTEN)
 endif()
 
 # U1 clip/hit qualification: Ui paint through UiRender, compared with routed presses per pixel.
-add_executable(ludus_sdk_ui_render_consumer ../ui_render.cpp)
+add_executable(ludus_sdk_ui_render_consumer ../ui_render.cpp ../ui_hard_mask.cpp)
 target_link_libraries(ludus_sdk_ui_render_consumer PRIVATE Ludus::UiRender Ludus::FoundationTime)
 target_compile_options(ludus_sdk_ui_render_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
 ludus_compile_renderer_shaders(TARGET ludus_sdk_ui_render_consumer SHADERS renderer_overlay)
@@ -57,7 +57,7 @@ if(EMSCRIPTEN)
 endif()
 
 # U1 text qualification: labels on Ui elements drawn through UiText inside UiRender's scissored runs.
-add_executable(ludus_sdk_ui_text_consumer ../ui_text.cpp)
+add_executable(ludus_sdk_ui_text_consumer ../ui_text.cpp ../ui_filter_footprint.cpp)
 target_link_libraries(ludus_sdk_ui_text_consumer PRIVATE Ludus::UiText Ludus::FoundationTime)
 target_compile_options(ludus_sdk_ui_text_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
 ludus_compile_renderer_shaders(TARGET ludus_sdk_ui_text_consumer SHADERS renderer_overlay)

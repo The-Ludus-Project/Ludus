@@ -8,6 +8,7 @@
 // Contract: docs/architecture/ui.md#u1-render-adapter.
 
 #include "renderer_overlay.h"
+#include "ui_hard_mask.h"
 
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/base/types.h>
@@ -41,6 +42,7 @@ namespace rr = ludus::graphics::renderer;
 namespace rhi = ludus::graphics::rhi;
 namespace ui = ludus::ui;
 namespace ui_render = ludus::graphics::ui_render;
+namespace fixture = ludus::sdk_fixture;
 using Status = rhi::RasterStatus;
 
 constexpr logging::LogCategory LOG_UI_RENDER{"UiRenderFixture"};
@@ -109,12 +111,14 @@ struct ScaleCase final
     float32 Scale = 1;
     uint32 Width = 0;
     uint32 Height = 0;
+    bool isHardMask = false;
 };
-constexpr usize CASE_COUNT = 3;
+constexpr usize CASE_COUNT = 4;
 constexpr core::StaticArray<ScaleCase, CASE_COUNT> CASES{{
     {"scale 1", 1, 48, 32},
     {"scale 2", 2, 96, 64},
     {"scale 2 after resize", 2, 80, 60},
+    {"translucent hard mask", 1, 48, 32, true},
 }};
 
 enum class Step : uint8
@@ -139,7 +143,6 @@ rhi::ReadbackTicket gReadback;
 Step gStep = Step::StartOverlays;
 usize gCaseIndex = 0;
 ui_render::PaintReport gReport;
-core::StaticArray<uint64, CASE_COUNT> gHashes;
 /// Global, not a Tick local: the browser main loop runs on a 64 KiB stack.
 Pixels gPixels;
 bool isFixtureDone = false;
@@ -149,9 +152,16 @@ bool hasFixtureFailed = false;
 core::UniquePtr<ludus::platform::Window> gWindow;
 // clang-format off
 EM_JS(int32, SelectBackend, (), { const s = new URL(location.href).searchParams.get('backend'); return s === 'webgpu' ? 1 : s === 'webgl2' ? 2 : 0; });
-EM_JS(void, ReportCase, (int32 index, uint32 scale, uint32 width, uint32 height, uint32 runs, uint32 quads, uint32 hashHigh, uint32 hashLow), {
+EM_JS(void, ReportCase, (int32 index, uint32 scale, uint32 width, uint32 height, uint32 runs, uint32 quads, uint32 hashHigh, uint32 hashLow, const uint8* pixels, usize bytes), {
     const node = document.querySelector('#status');
+    node.readbacks = node.readbacks || [];
+    node.readbacks[index] = HEAPU8.slice(pixels, pixels + bytes);
     node.dataset['case' + index] = [scale, width, height, runs, quads, (hashHigh >>> 0).toString(16).padStart(8, '0') + (hashLow >>> 0).toString(16).padStart(8, '0')].join(',');
+});
+EM_JS(void, ReportMask, (usize mismatches, usize partialMaskDifferences), {
+    const node = document.querySelector('#status');
+    node.dataset.maskMismatches = mismatches;
+    node.dataset.partialMaskDifferences = partialMaskDifferences;
 });
 EM_JS(void, ReportState, (int32 state, int32 backend, uint32 cases), {
     const node = document.querySelector('#status');
@@ -165,7 +175,8 @@ int32 SelectBackend() noexcept
 {
     return 0;
 }
-void ReportCase(int32, uint32, uint32, uint32, uint32, uint32, uint32, uint32) noexcept {}
+void ReportCase(int32, uint32, uint32, uint32, uint32, uint32, uint32, uint32, const uint8*, usize) noexcept {}
+void ReportMask(usize, usize) noexcept {}
 void ReportState(int32, int32, uint32) noexcept {}
 #endif
 
@@ -267,7 +278,7 @@ void Stop(bool hasFailed) noexcept
     return gContext.Route({ui::EventKind::PointerUp, x, y, 0}).Activated;
 }
 
-[[nodiscard]] bool PrepareCase(const ScaleCase& test) noexcept
+[[nodiscard]] bool PrepareUiPaint(const ScaleCase& test) noexcept
 {
     const Document document = MakeDocument();
     const ui::Viewport viewport{
@@ -278,7 +289,6 @@ void Stop(bool hasFailed) noexcept
         Stop(true);
         return false;
     }
-    gList.Clear();
     const Status appended = ui_render::AppendPaint(gList, gContext.GetPaintCommands(), GetMapping(test), gReport);
     if (appended != Status::Ready)
     {
@@ -298,6 +308,33 @@ void Stop(bool hasFailed) noexcept
                         gReport.Runs,
                         gReport.Culled);
         Stop(true);
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] bool PrepareCase(const ScaleCase& test) noexcept
+{
+    gList.Clear();
+    if (test.isHardMask == true)
+    {
+        const Status appended = fixture::AppendHardMask(gList, test.Width, test.Height);
+        if (appended != Status::Ready)
+        {
+            return Fail("appending translucent scissored paint", appended);
+        }
+        constexpr usize QUAD_VERTICES = 6;
+        const usize vertices = gList.VertexCount();
+        if (gList.CommandCount() != fixture::HARD_MASK_RUNS || vertices != fixture::HARD_MASK_QUADS * QUAD_VERTICES ||
+            gList.Commands()[0].Style.Clip == false || gList.Commands()[1].Style.Clip == true)
+        {
+            return Fail("checking translucent scissor runs", Status::Failed);
+        }
+        gReport.Quads = vertices / QUAD_VERTICES;
+        gReport.Runs = gList.CommandCount();
+    }
+    else if (PrepareUiPaint(test) == false)
+    {
         return false;
     }
     const Status prepared = gOverlays.Prepare(gList, rhi::TextureHandle{}, gOverlay);
@@ -334,7 +371,7 @@ void Stop(bool hasFailed) noexcept
     pass.DepthStore = rhi::RasterStore::Store;
     for (usize channel = 0; channel < CHANNEL_COUNT; ++channel)
     {
-        pass.Clear[channel] = 0;
+        pass.Clear[channel] = test.isHardMask == true ? fixture::HARD_MASK_BACKGROUND[channel] : 0;
     }
     const Status begunPass = rhi::BeginRasterPass(gDevice, pass);
     const Status drawn = begunPass == Status::Ready ? gOverlays.Draw(gOverlay, pass) : begunPass;
@@ -386,7 +423,7 @@ void Stop(bool hasFailed) noexcept
 }
 
 /// Check every pixel's color and routed press, then the named logical probes.
-[[nodiscard]] bool CheckCase(const ScaleCase& test, std::span<const uint8> pixels) noexcept
+[[nodiscard]] bool CheckCase(const ScaleCase& test, std::span<const uint8> pixels, uint64 hash) noexcept
 {
     const ui_render::SurfaceMapping mapping = GetMapping(test);
     const std::span<const ui::PaintCommand> commands = gContext.GetPaintCommands();
@@ -476,17 +513,6 @@ void Stop(bool hasFailed) noexcept
             ++probeFailures;
         }
     }
-    const uint64 hash = HashPixels(pixels);
-    gHashes[gCaseIndex] = hash;
-    constexpr uint32 HASH_HALF_BITS = 32;
-    ReportCase(static_cast<int32>(gCaseIndex),
-               static_cast<uint32>(test.Scale),
-               test.Width,
-               test.Height,
-               static_cast<uint32>(gReport.Runs),
-               static_cast<uint32>(gReport.Quads),
-               static_cast<uint32>(hash >> HASH_HALF_BITS),
-               static_cast<uint32>(hash));
     LUDUS_LOG_INFO(LOG_UI_RENDER,
                    "{} on backend {}: {}x{} physical, {} quads in {} runs, {} color and {} hit mismatches, "
                    "{} probe failures, hash {}",
@@ -501,6 +527,43 @@ void Stop(bool hasFailed) noexcept
                    probeFailures,
                    hash);
     return colorMismatches == 0 && hitMismatches == 0 && probeFailures == 0;
+}
+
+void ReportReadback(const ScaleCase& test, std::span<const uint8> pixels, uint64 hash) noexcept
+{
+    constexpr uint32 HASH_HALF_BITS = 32;
+    ReportCase(static_cast<int32>(gCaseIndex),
+               static_cast<uint32>(test.Scale),
+               test.Width,
+               test.Height,
+               static_cast<uint32>(gReport.Runs),
+               static_cast<uint32>(gReport.Quads),
+               static_cast<uint32>(hash >> HASH_HALF_BITS),
+               static_cast<uint32>(hash),
+               pixels.data(),
+               pixels.size());
+}
+
+[[nodiscard]] bool CheckReadback(const ScaleCase& test, std::span<const uint8> pixels) noexcept
+{
+    const uint64 hash = HashPixels(pixels);
+    ReportReadback(test, pixels, hash);
+    if (test.isHardMask == false)
+    {
+        return CheckCase(test, pixels, hash);
+    }
+    const fixture::HardMaskResult result =
+        fixture::CheckHardMask({pixels.data(), pixels.size()}, test.Width, test.Height);
+    ReportMask(result.MismatchedPixels, result.PartialMaskDifferences);
+    LUDUS_LOG_INFO(LOG_UI_RENDER,
+                   "Translucent hard mask on backend {}: {} quads in {} runs, {} pixel mismatches, "
+                   "{} overlap pixels distinguish the partial mask",
+                   GetBackend(),
+                   gReport.Quads,
+                   gReport.Runs,
+                   result.MismatchedPixels,
+                   result.PartialMaskDifferences);
+    return result.MismatchedPixels == 0 && result.PartialMaskDifferences > 0;
 }
 
 void Tick() noexcept
@@ -642,7 +705,7 @@ void Tick() noexcept
             static_cast<void>(Fail("releasing overlay", released));
             return;
         }
-        if (CheckCase(test, {gPixels.GetData(), imageBytes}) == false)
+        if (CheckReadback(test, {gPixels.GetData(), imageBytes}) == false)
         {
             Stop(true);
             return;

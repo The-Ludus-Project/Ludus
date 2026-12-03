@@ -107,7 +107,7 @@ clip, the sibling over A, and the sibling below the panel.
 | --- | --- | --- | --- |
 | Metal (`Backend::Metal`) | Apple silicon Mac, installed Debug SDK, offscreen RGBA8 target | 1, 2, 3 | Every case: 4 quads in 3 runs, 0 colour, 0 hit and 0 probe mismatches (2026-11-19) |
 | Vulkan (`Backend::Vulkan`) | Physical Intel UHD 620, Ubuntu 26.04.1, installed Development SDK, Mesa 26.0.8 and 26.2.4, offscreen RGBA8 | 1, 2, 3 | Every case: 4 quads in 3 runs, 0 colour, 0 hit and 0 probe mismatches (2026-12-03 UTC); promotion remains pending |
-| WebGPU, WebGL 2 | Pinned Chromium SwiftShader, renderer-baseline browser suite | 1, 2, 3 | Pending: runs in batch CI; also requires byte-identical readbacks across both |
+| WebGPU, WebGL 2 | Chromium 140.0.7339.186, SwiftShader, installed Development SDK | 1, 2, 3 | Both passed every colour, hit and probe check with byte-identical RGBA8 readbacks (2026-12-03 UTC) |
 
 The Metal readback hashes (FNV-1a 64) were 15348001186566893997,
 2367401795274365253 and 11905181414727121221 for cases 1-3. The browser suite
@@ -136,17 +136,41 @@ physical pixel in X, keeping the paint/hit oracles unchanged. Case 1 rejected it
 with 88 colour mismatches and one failed probe. The unmodified fixtures passed
 again after the fault controls; the production implementation was not changed.
 
-Limits: the browser runs use a software GPU; physical GPU evidence is limited to
-the Intel Vulkan row above, with no mobile or frame-time qualification. Solid fills are opaque, so the parity
-comparison does not cover translucent blending; the
-[overlay reuse fixture](../../tests/sdk_consumer/overlay_reuse.cpp) owns that.
+### Translucent hard mask
+
+The fourth UiRender case sends two overlapping, half-opacity quads through one
+scissored overlay run. A following sibling uses a second, unscissored run.
+The quads cross the integer-aligned, half-open clip so incorrect GPU scissoring
+changes the frame. An independent reference composites the two quads in painter
+order onto transparent pixels, applies a binary mask, then composites over the
+same partially transparent background before drawing the sibling. The comparison
+uses raw linear premultiplied RGBA8 with a tolerance of two bytes per channel.
+The negative control applies a 50% mask to the group.
+
+| Backend | Quads / runs | Binary-mask mismatches | Overlap pixels differing from the partial mask |
+| --- | --- | --- | --- |
+| Vulkan, Intel UHD 620, Mesa 26.0.8 | 3 / 2 | 0 | 60 |
+| WebGPU, Chromium SwiftShader | 3 / 2 | 0 | 60 |
+| WebGL 2, Chromium SwiftShader | 3 / 2 | 0 | 60 |
+
+The browser runs retained identical raw hard-mask frames. This equivalence applies
+to source-over draws in the same colour space with an integer binary rectangle.
+The overlap test rules out the same substitution for the partial-opacity group.
+
+The new controls and browser rows used release-pinned Emscripten 4.0.23 and the
+Development SDK built from `da7aec687`, with the updated SDK consumer fixtures.
+The Vulkan control used the native SDK built from the same revision with
+Clang/LLD 23.1.4. Browser evidence uses a software GPU. Physical GPU evidence
+covers the listed Vulkan GPU and the earlier Metal baseline. Mobile and
+frame-time measurements remain outside the fixture.
 
 ## U1 text adapter
 
 Scope: the [UiText contract](ui.md#u1-text-adapter) for issue #1219: labels on
 Ui elements, shaping fixtures, atlas exhaustion, device loss and batching and
-overdraw counters. The fractional-origin, display-scale raster-size and
-baseline-phase sweeps in the issue are later U1 work.
+overdraw counters. The native fixture also checks display-scale raster sizing.
+A one-texel filter control measures fractional atlas sampling on the three
+required backends.
 
 The fixture document has a gray panel at logical (4, 4), 40 x 20, that clips its
 children, so its right clip edge is 44. Its child button (red, 24 x 10 at
@@ -163,10 +187,13 @@ same `AppendUi` path. Each case renders offscreen into RGBA8 and checks every
 pixel against an independent composite: snapped fills, then each label's glyphs
 bilinearly sampled from the CPU atlas shadow under the element's snapped clip,
 blended premultiplied in the linear target (two bytes of tolerance). Probes
-require the clear color past the clip edge, pure blue where the sibling covers
-the button label, and a press on the button label to activate the button. Every
+require the clear colour past the clip edge, pure blue where the sibling covers
+the button label, and logical presses at the label and button edges. Every
 case expects three fills and three runs, one of which holds both labels' glyphs,
 with at least one glyph culled by the clip.
+
+The case numbers in this table identify the original clip and recovery cases.
+The native fixture now includes additional scale steps before the resize.
 
 | Case | Scale | Physical extent | Backends |
 | --- | --- | --- | --- |
@@ -192,7 +219,7 @@ explicit destruction; it does not inject a driver loss.
 | --- | --- | --- | --- |
 | Metal (`Backend::Metal`) | Apple silicon Mac, installed Debug SDK, offscreen RGBA8 target | 1-5 | Every case: 3 fills in 3 runs (1 with text), 0 pixel mismatches and 0 probe failures; cases 4 and 5 byte-identical to case 3 (2026-11-21) |
 | Vulkan (`Backend::Vulkan`) | Physical Intel UHD 620, Ubuntu 26.04.1, installed Development SDK, Mesa 26.0.8 and 26.2.4, offscreen RGBA8 | 1-5 | Every case: 3 fills in 3 runs (1 with text), 0 pixel mismatches and 0 probe failures; cases 4 and 5 byte-identical to case 3 (2026-12-03 UTC); promotion remains pending |
-| WebGPU, WebGL 2 | Pinned Chromium SwiftShader, renderer-baseline browser suite | 1-3 | Pending: runs in batch CI with copied glyph fixtures; also requires byte-identical readbacks and equal counters across both |
+| WebGPU, WebGL 2 | Chromium 140.0.7339.186, SwiftShader, installed Development SDK | 1-3 | Both passed every pixel and probe check with byte-identical readbacks and matching counters (2026-12-03 UTC) |
 
 Native batching and overdraw counters on Metal (glyph quads exclude whitespace;
 shaded pixels count each quad's pixel centres inside its scissor):
@@ -239,15 +266,106 @@ The Vulkan one-pixel GPU-mapping fault variant failed case 1 with 345 pixel
 mismatches and one failed probe. All seven unmodified test targets then passed:
 the two native fixtures (eight GPU cases) plus 71 canonical UI, adapter, atlas
 and font unit cases containing 2,435 assertions. Those unit cases include Latin,
-Hangul and Arabic shaping and warm atlas reuse. They do not replace the issue's
-fractional-origin and baseline-phase outline comparisons, the 1x/1.5x/2x/1x GPU
-scale sweep, or its translucent hard-mask equivalence control; those remain
-unqualified, together with the pending browser rows.
+Hangul and Arabic shaping and warm atlas reuse.
 
-Limits: device loss is emulated by destroying the device, not injected by a
-driver; the browser cases use copied glyph fixtures, not shaped text; browser
-runs use a software GPU; the Intel Vulkan evidence does not qualify other
-physical adapters, mobile or frame-time behavior. Labels
-are opaque-colored but their coverage edges are translucent, so the comparison
-covers coverage blending over the fills and the clear target.
+### Display-scale raster sizing
+
+On Intel Vulkan, the same 48 × 32 logical viewport and the same Noto Sans labels
+were rendered through the installed SDK at 1×, 1.5×, 2× and 1× again. The fixture
+verifies each quad addresses its glyph ID at the current physical raster size.
+The button's half-open hit edges, label origin and baseline are tested in logical
+units. Normalized pen advances agree within one 26.6 unit per shaped glyph, which
+allows for independent rounding at the two sizes.
+
+| Scale | Physical extent | Raster height | New raster calls | Atlas cells | New uploads |
+| --- | --- | --- | --- | --- | --- |
+| 1× | 48 × 32 | 8 px | 16 | 16 | 1 |
+| 1.5× | 72 × 48 | 12 px | 16 | 32 | 1 |
+| 2× | 96 × 64 | 16 px | 16 | 48 | 1 |
+| 1× return | 48 × 32 | 8 px | 0 | 48 | 0 |
+
+The return frame matched the first frame byte for byte. The maximum observed
+normalized advance difference was 0.0261 logical pixels on the caption.
+The same run passed the subsequent resize, exhaustion and device recreation
+checks. Recreation uploaded the retained atlas once and kept the last frame.
+
+### Fractional atlas filter footprint
+
+A synthetic opaque R8 texel in the UiText atlas was drawn with the current tight
+geometry and with a quad extended one pixel on each side, using matching UVs
+into the cell's transparent gutter. The adjacent atlas cell was occupied. Each
+backend agreed with the independent bilinear impulse reference within two
+RGBA8 bytes per channel and had zero coverage wherever the reference was zero.
+
+| Physical phase (X, Y) | Tight summed alpha bytes | Extended summed alpha bytes |
+| --- | --- | --- |
+| (0, 0) | 255 | 255 |
+| (0.25, 0) | 191 | 255 |
+| (0.5, 0) | 128 | 256 |
+| (0.75, 0) | 191 | 255 |
+| (0.25, 0.25) | 143 | 255 |
+
+Vulkan, WebGPU and WebGL 2 produced these same sums in linear RGBA8. At quarter
+phase the tight quad retained 191 and the extended quad recovered an additional
+64 in the adjacent pixel. The slight excess at half phase comes from rounding
+both half-coverage samples to 128. This shows how the tight quad can clip the
+filter footprint.
+
+### Shaped fractional origins and baseline phase
+
+An exploratory installed-SDK capture drew Noto Sans `IllEOo` at 8 and 12
+physical pixels, corresponding to a logical size of 8 px at 1× and 1.5×.
+The installed native Text module supplied the shaped glyph IDs, 26.6 pen
+positions and hinted R8 bitmaps. Vulkan, WebGPU and WebGL 2 drew those identical
+inputs through UiText. Each panel moved the whole run from 0 through 0.9 physical
+pixels in 0.1-pixel steps on one axis. Each run used both black-on-white and
+white-on-black in linear RGBA8. Pen positions, baseline relative to the applied
+phase and raster size were held fixed. The two polarities gave complementary
+RGB within one byte in the tight-quad captures.
+
+The reference rasterized the outlines separately with FreeType 2.14.2 at
+64 times the target resolution with hinting disabled, then box-averaged to
+physical pixels. Repeating at 32 times the resolution moved the phase-relative
+position results by less than 0.001 pixels and integrated ink by less than
+0.014 full-coverage pixels. Stem positions use coverage centroids over three
+middle rows. The lower contour uses the position of the lowest eighth of glyph
+ink. Comparing rounded `O` and `o` against flat-bottomed `E` and subtracting their
+phase-zero offsets removes the static overshoot and hinting differences from the
+drift measure. These residue measurements are diagnostics for this font and
+sampling procedure. The experiment used no perceptual pass threshold.
+
+| Physical text size | Quad geometry | Largest run ink range across phases (pixel equivalents) | Largest phase-relative stem spacing error (px) | Largest rounded-to-flat differential drift (px) |
+| --- | --- | --- | --- | --- |
+| 8 px | Tight | 2.522 | 0.885 | 0.375 |
+| 8 px | One-texel gutter | 0.314 | 0.821 | 0.250 |
+| 12 px | Tight | 10.086 | 0.555 | 0.336 |
+| 12 px | One-texel gutter | 0.149 | 0.230 | 0.101 |
+
+The table takes the largest result across Vulkan, WebGPU, WebGL 2 and the two
+polarities. In the tight-quad captures, the browser backends differed by up to
+116 bytes at 8 px and 128 bytes at 12 px at the half-pixel vertical phase.
+At all other measured phases they differed by at most one byte. Extending the
+geometry into the gutter brought the maximum difference to one byte at both
+sizes. Each size used five live atlas cells and one upload for all phases
+and both polarities. The 8 px cells occupied 256 texels and the 12 px cells
+occupied 393. Gutter extension reused those same cells and uploads.
+
+A separate CPU control re-rasterized the hinted grayscale outline at each
+vertical phase. Its maximum differential drift was 0.144 px at 8 px and
+0.102 px at 12 px. The captured GPU geometry variant and this CPU control
+are experimental. The shipped tight-quad path still exhibits the half-phase
+difference, so the shaped sweep does not establish parity.
+
+The horizontal coverage procedure follows the subpixel sampling questions
+studied by [John E. Warnock](https://doi.org/10.1145/800250.807508). The phase
+step and both polarities follow Figure 7 and section 2.5 of
+[Nicolas P. Rougier, *Higher Quality 2D Text Rendering*](https://jcgt.org/published/0002/01/04/).
+The straight and rounded baseline comparison follows
+[Roger D. Hersch, *Outline Phase Control for Character Rasterization*](https://infoscience.epfl.ch/entities/publication/80e26140-2a47-4b98-bf33-5c55359b3dc9).
+
+Device loss is emulated by destroying the device. Browser baseline cases use
+copied glyph fixtures, and the phase study copies the native shaped masks and
+placements into the browser fixture. Browser runs use a software GPU. The
+Intel Vulkan runs qualify that physical adapter for these cases. Text colour is
+opaque and the glyph edges exercise translucent coverage blending.
 

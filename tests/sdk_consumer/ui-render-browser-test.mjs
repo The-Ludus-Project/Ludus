@@ -19,8 +19,9 @@ const server = createServer(async (request, response) => {
 });
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 const args = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--use-vulkan=swiftshader', '--disable-vulkan-surface', '--enable-unsafe-swiftshader'];
-const CASE_COUNT = 3;
-const EXPECTED_CASES = [['1', '48', '32'], ['2', '96', '64'], ['2', '80', '60']];
+const CASE_COUNT = 4;
+const EXPECTED_CASES = [['1', '48', '32'], ['2', '96', '64'], ['2', '80', '60'], ['1', '48', '32']];
+const HARD_MASK_INDEX = CASE_COUNT - 1;
 const report = {kind: 'pinned Chromium software GPU; physical GPU qualification separate', cases: []};
 let browser;
 try {
@@ -43,18 +44,36 @@ try {
     assert.equal(state.cases, String(CASE_COUNT));
     assert.deepEqual(errors, []);
     const cases = [];
+    const readbacks = await page.locator('#status').evaluate(node => node.readbacks.map(bytes => Array.from(bytes)));
+    assert.equal(readbacks.length, CASE_COUNT);
+    const frames = [];
     for (let index = 0; index < CASE_COUNT; ++index) {
       const [scale, width, height, runs, quads, hash] = state[`case${index}`].split(',');
       assert.deepEqual([scale, width, height], EXPECTED_CASES[index], `${backend} case ${index} settings`);
-      assert.equal(runs, '3'); assert.equal(quads, '4');
+      if (index === HARD_MASK_INDEX) {
+        assert.equal(runs, '2');
+        assert.equal(quads, '3');
+        assert.equal(state.maskMismatches, '0');
+        assert.equal(state.partialMaskDifferences, '60');
+      } else {
+        assert.equal(runs, '3');
+        assert.equal(quads, '4');
+      }
+      const frame = Buffer.from(readbacks[index]);
+      assert.equal(frame.length, Number(width) * Number(height) * 4, `${backend} case ${index} RGBA8 size`);
+      await writeFile(resolve(output, `${backend}-case-${index + 1}.rgba8`), frame);
+      frames.push(frame);
       cases.push({scale: Number(scale), width: Number(width), height: Number(height), runs: Number(runs), quads: Number(quads), hash});
     }
-    const hashes = cases.map(entry => entry.hash);
-    if (oracle) assert.deepEqual(hashes, oracle, 'UiRender cross-backend readback bytes');
-    else oracle = hashes;
-    report.cases.push({backend, cases});
+    const opaqueFrames = frames.slice(0, HARD_MASK_INDEX);
+    if (oracle) assert.deepEqual(opaqueFrames, oracle, 'UiRender cross-backend readback bytes');
+    else oracle = opaqueFrames;
+    report.cases.push({
+      backend, cases,
+      hardMask: {mismatches: Number(state.maskMismatches), partialMaskDifferences: Number(state.partialMaskDifferences)},
+    });
     await context.close();
   }
   await writeFile(resolve(output, 'report.json'), JSON.stringify(report, null, 2));
-  console.log('U1 UiRender: WebGPU and WebGL 2 paint exactly the routed pixels at scales 1 and 2 and after a resize, with byte-identical readbacks');
+  console.log('U1 UiRender: WebGPU and WebGL 2 paint exactly the routed pixels at scales 1 and 2 and after a resize, with byte-identical opaque readbacks and a passing translucent hard-mask control');
 } finally { await browser?.close(); server.close(); }
