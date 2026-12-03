@@ -140,7 +140,7 @@ struct MetalSurface final
     BOOL PreviousWantsLayer = NO;
     /// Producer of a hosted window's surface; connected only for WindowSystem::Hosted.
     HostedProducerMetal Hosted;
-    /// Color attachment of a headless surface, resized with its target.
+    /// Color attachment of a headless surface, resized on presented frames.
     id<MTLTexture> HeadlessOrNull = nil;
     id<MTLTexture> PrivateDepthOrNull = nil;
     id<MTLTexture> MemorylessDepthOrNull = nil;
@@ -180,6 +180,10 @@ struct MetalState final
     uint32 Token = 0;
     bool IsConnected = false;
     bool IsRendering = false;
+#if defined(LUDUS_RHI_TEST_READBACK)
+    MetalFrameObserver FrameObserverOrNull = nullptr;
+    void* FrameObserverContextOrNull = nullptr;
+#endif
 };
 StaticArray<MetalState, MAX_DEVICE_OWNERS> gMetalStates{};
 /// The Metal device state of the bound owner slot.
@@ -187,6 +191,15 @@ MetalState& GetMetal() noexcept
 {
     return gMetalStates[internal::GetBoundOwnerSlot()];
 }
+#if defined(LUDUS_RHI_TEST_READBACK)
+void ObserveFrame(MetalFrameEvent event, id objectOrNull) noexcept
+{
+    if (GetMetal().FrameObserverOrNull != nullptr)
+    {
+        GetMetal().FrameObserverOrNull(GetMetal().FrameObserverContextOrNull, event, (__bridge void*)objectOrNull);
+    }
+}
+#endif
 
 // A compiler service failure reports only "Compilation failed", unlike a source error, whose description carries
 // the program_source log. The domain, code and underlying error tell the two apart in CI logs.
@@ -543,6 +556,21 @@ bool PollHostedSurfaces() noexcept
     }
     return true;
 }
+bool OpenFrameCommand() noexcept
+{
+    GetMetal().Command = [GetMetal().Queue commandBuffer];
+    if (GetMetal().Command == nil)
+    {
+        return false;
+    }
+    GetMetal().Command.label = @"Ludus/Frame";
+#if defined(LUDUS_RHI_TEST_READBACK)
+    ObserveFrame(MetalFrameEvent::OpenCommand, GetMetal().Command);
+#endif
+    BeginPassTimingFrame();
+    RasterFrameExtent();
+    return true;
+}
 // R14a adapter catalog. Thanks to Apple, "MTLCopyAllDevices()" and "registryID",
 // Metal documentation, for enumerating adapters and their stable identities:
 // https://developer.apple.com/documentation/metal/mtlcopyalldevices()
@@ -773,6 +801,9 @@ void Shutdown() noexcept
         GetMetal().Device = nil;
         GetMetal().IsConnected = false;
         GetMetal().Token = 0;
+#if defined(LUDUS_RHI_TEST_READBACK)
+        SetMetalFrameObserver(nullptr, nullptr);
+#endif
     }
 }
 // R14c: every owner slot keeps its own MetalState, command queue and native tables.
@@ -833,11 +864,7 @@ SurfaceCompletion GetSurfaceCompletion(usize slot) noexcept
 }
 FrameStatus SetTarget(const FrameTarget& target) noexcept
 {
-    if (target.ShouldPresentToSurface == false)
-    {
-        return FrameStatus::Unsupported;
-    }
-    if (GetMetal().Encoder != nil)
+    if (GetMetal().Command != nil)
     {
         return FrameStatus::InvalidState;
     }
@@ -858,7 +885,7 @@ FrameStatus Begin() noexcept
         {
             return FrameStatus::NotReady;
         }
-        if (GetMetal().Encoder != nil)
+        if (GetMetal().Command != nil)
         {
             return FrameStatus::InvalidState;
         }
@@ -889,11 +916,14 @@ FrameStatus Begin() noexcept
         }
         const FrameTarget& target = surface.Target;
         if (target.Width == 0 || target.Height == 0 ||
-            (surface.WindowOrNull != nil &&
-             (surface.WindowOrNull.miniaturized || surface.WindowOrNull.visible == false)))
+            (target.ShouldPresentToSurface == true && surface.WindowOrNull != nil &&
+             (surface.WindowOrNull.miniaturized == YES || surface.WindowOrNull.visible == NO)))
         {
             return FrameStatus::Skipped;
         }
+#if defined(LUDUS_RHI_TEST_READBACK)
+        ObserveFrame(MetalFrameEvent::WaitForSlot, GetMetal().Submitted[GetMetal().Slot]);
+#endif
         [GetMetal().Submitted[GetMetal().Slot] waitUntilCompleted];
         (void)RasterCompleted();
         if (GetMetal().Submitted[GetMetal().Slot] != nil &&
@@ -904,6 +934,15 @@ FrameStatus Begin() noexcept
         GetMetal().Submitted[GetMetal().Slot] = nil;
         GetMetal().CommandPrefixes[GetMetal().Slot] = {};
         GetMetal().HasNativeComputeSplit = false;
+        if (target.ShouldPresentToSurface == false)
+        {
+            if (OpenFrameCommand() == false)
+            {
+                return FrameFailure();
+            }
+            GetMetal().Frame = {target.Width, target.Height, SurfaceEncoding::Unorm};
+            return FrameStatus::Ready;
+        }
         id<MTLTexture> texture = nil;
         if (surface.Hosted.IsConnected() == true)
         {
@@ -923,6 +962,9 @@ FrameStatus Begin() noexcept
             surface.LayerOrNull.contentsScale = surface.WindowOrNull.backingScaleFactor;
             surface.LayerOrNull.drawableSize = CGSizeMake(target.Width, target.Height);
             GetMetal().Drawable = [surface.LayerOrNull nextDrawable];
+#if defined(LUDUS_RHI_TEST_READBACK)
+            ObserveFrame(MetalFrameEvent::AcquireDrawable, GetMetal().Drawable);
+#endif
             if (GetMetal().Drawable == nil)
             {
                 return FrameStatus::Skipped;
@@ -959,14 +1001,11 @@ FrameStatus Begin() noexcept
             surface.MemorylessDepthOrNull = nil;
         }
         id<MTLTexture> depthOrNull = GetSurfaceDepthOrNull(texture, RasterLoad::Clear, RasterStore::Discard);
-        if (depthOrNull == nil)
+        if (depthOrNull == nil || OpenFrameCommand() == false)
         {
             surface.Hosted.Cancel();
             return FrameFailure();
         }
-        GetMetal().Command = [GetMetal().Queue commandBuffer];
-        GetMetal().Command.label = @"Ludus/Frame";
-        BeginPassTimingFrame();
         MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
         pass.depthAttachment.texture = depthOrNull;
         pass.depthAttachment.loadAction = MTLLoadActionClear;
@@ -983,7 +1022,6 @@ FrameStatus Begin() noexcept
             return FrameFailure();
         }
         GetMetal().SurfaceTexture = texture;
-        RasterFrameExtent();
         // Extent comes from the acquired texture, bounded by the target above.
         GetMetal().Frame = {static_cast<uint32>(texture.width),
                             static_cast<uint32>(texture.height),
@@ -1010,12 +1048,15 @@ FrameStatus End() noexcept
         if (GetMetal().Drawable != nil)
         {
             [GetMetal().Command presentDrawable:GetMetal().Drawable];
+#if defined(LUDUS_RHI_TEST_READBACK)
+            ObserveFrame(MetalFrameEvent::PresentDrawable, GetMetal().Drawable);
+#endif
             isPresented = true;
         }
         TimingEnd();
         SubmitPassTimings();
         [GetMetal().Command commit];
-        if (surface.Hosted.IsConnected() == true)
+        if (surface.Target.ShouldPresentToSurface == true && surface.Hosted.IsConnected() == true)
         {
             // Announced with Present once the command buffer completes (CPU fence).
             surface.Hosted.Submit(GetMetal().Command);
@@ -1143,6 +1184,10 @@ FrameInfo GetFrameInfo() noexcept
 }
 ResourceStatus Draw(usize slot) noexcept
 {
+    if (GetActiveSurface().Target.ShouldPresentToSurface == false)
+    {
+        return ResourceStatus::InvalidState;
+    }
     Pipeline& pipeline = GetMetal().Pipelines[slot];
     Uniform& uniform = GetMetal().Uniforms[pipeline.UniformSlot];
     id<MTLBuffer> buffer = uniform.Buffers[GetMetal().Slot];
@@ -1163,6 +1208,11 @@ ResourceStatus Draw(usize slot) noexcept
     return ResourceStatus::Ready;
 }
 #if defined(LUDUS_RHI_TEST_READBACK)
+void SetMetalFrameObserver(MetalFrameObserver observerOrNull, void* contextOrNull) noexcept
+{
+    GetMetal().FrameObserverOrNull = observerOrNull;
+    GetMetal().FrameObserverContextOrNull = contextOrNull;
+}
 MetalSurfaceDepthAllocations GetMetalSurfaceDepthAllocations() noexcept
 {
     const MetalSurface& surface = GetActiveSurface();
@@ -1179,7 +1229,7 @@ bool ReadHeadlessPixels(std::span<uint8> pixels) noexcept
     @autoreleasepool
     {
         id<MTLTexture> headlessOrNull = GetActiveSurface().HeadlessOrNull;
-        if (GetMetal().IsRendering == false || GetActiveSurface().LayerOrNull != nil || GetMetal().Encoder != nil ||
+        if (GetMetal().IsRendering == false || GetActiveSurface().LayerOrNull != nil || GetMetal().Command != nil ||
             headlessOrNull == nil)
         {
             return false;

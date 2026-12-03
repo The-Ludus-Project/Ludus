@@ -26,6 +26,7 @@
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/CATransaction.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -106,6 +107,17 @@ TEST_CASE("Metal clears a headless target and restarts after shutdown", "[rhi][m
         CHECK(pixels[i + 2] == 191);
         CHECK(pixels[i + 3] == 255);
     }
+    REQUIRE(rhi::SetFrameTarget(
+    {
+        .Width = 2,
+        .Height = 1,
+        .ShouldPresentToSurface = false,
+    }) == rhi::FrameStatus::Ready);
+    REQUIRE(rhi::BeginFrameStatus() == rhi::FrameStatus::Ready);
+    REQUIRE(rhi::EndFrameStatus() == rhi::FrameStatus::Ready);
+    uint8 preserved[sizeof(pixels)]{};
+    REQUIRE(rhi::backend::ReadHeadlessPixels(preserved));
+    CHECK(std::memcmp(pixels, preserved, sizeof(pixels)) == 0);
     CHECK(rhi::SetFrameTarget({ .Width = 0, .Height = 9 }) == rhi::FrameStatus::Ready);
     CHECK(rhi::BeginFrameStatus() == rhi::FrameStatus::Skipped);
     CHECK(rhi::SetFrameTarget({ .Width = 17, .Height = 9, .Red = -1 }) == rhi::FrameStatus::Failed);
@@ -212,6 +224,200 @@ TEST_CASE("Metal presents through a borrowed Cocoa view and restores its layer",
         rhi::Shutdown();
         CHECK(view.wantsLayer == wantsLayer);
         CHECK(view.layer == previous);
+    }
+}
+
+namespace
+{
+struct OffscreenFrameProbe final
+{
+    static constexpr uint64 FIRST_GATE = 1;
+    static constexpr uint64 SECOND_GATE = 2;
+
+    rhi::NativeDeviceLease Lease;
+    id<MTLSharedEvent> GateOrNull = nil;
+    id<MTLCommandBuffer> FirstOrNull = nil;
+    id<MTLCommandBuffer> SecondOrNull = nil;
+    id<MTLCommandBuffer> PresentedCommandOrNull = nil;
+    id<CAMetalDrawable> DrawableOrNull = nil;
+    id<CAMetalDrawable> ScheduledDrawableOrNull = nil;
+    usize AcquireCalls = 0;
+    usize PresentCalls = 0;
+    bool HasWaitedForPendingFirst = false;
+    bool HasCompletedFirstAtAcquire = false;
+
+    ~OffscreenFrameProbe() noexcept
+    {
+        GateOrNull.signaledValue = SECOND_GATE;
+        rhi::backend::SetMetalFrameObserver(nullptr, nullptr);
+        static_cast<void>(rhi::ReleaseNativeDevice(Lease));
+    }
+
+    void Install(rhi::DeviceHandle device)
+    {
+        REQUIRE(rhi::AcquireNativeDevice(device, Lease) == rhi::RasterStatus::Ready);
+        rhi::NativeDeviceInfo native;
+        REQUIRE(rhi::GetNativeDeviceInfo(Lease, native) == rhi::RasterStatus::Ready);
+        id<MTLDevice> metal = (__bridge id<MTLDevice>)native.Identity.Device.GetObject();
+        GateOrNull = [metal newSharedEvent];
+        REQUIRE(GateOrNull != nil);
+        rhi::backend::SetMetalFrameObserver(Observe, this);
+    }
+
+    static void Observe(void* contextOrNull, rhi::backend::MetalFrameEvent event, void* objectOrNull) noexcept
+    {
+        OffscreenFrameProbe& probe = *static_cast<OffscreenFrameProbe*>(contextOrNull);
+        using rhi::backend::MetalFrameEvent;
+        switch (event)
+        {
+            case MetalFrameEvent::WaitForSlot: {
+                id<MTLCommandBuffer> commandOrNull = (__bridge id<MTLCommandBuffer>)objectOrNull;
+                if (commandOrNull != nil)
+                {
+                    probe.HasWaitedForPendingFirst =
+                        commandOrNull == probe.FirstOrNull && commandOrNull.status < MTLCommandBufferStatusCompleted;
+                    // Release only the first job at slot reuse. Release both on an unexpected wait
+                    // so the failed assertion can finish without blocking teardown.
+                    probe.GateOrNull.signaledValue = commandOrNull == probe.FirstOrNull ? FIRST_GATE : SECOND_GATE;
+                }
+                break;
+            }
+            case MetalFrameEvent::AcquireDrawable:
+                ++probe.AcquireCalls;
+                probe.DrawableOrNull = (__bridge id<CAMetalDrawable>)objectOrNull;
+                probe.HasCompletedFirstAtAcquire = probe.FirstOrNull.status == MTLCommandBufferStatusCompleted;
+                break;
+            case MetalFrameEvent::PresentDrawable:
+                ++probe.PresentCalls;
+                probe.ScheduledDrawableOrNull = (__bridge id<CAMetalDrawable>)objectOrNull;
+                break;
+            case MetalFrameEvent::OpenCommand: {
+                id<MTLCommandBuffer> command = (__bridge id<MTLCommandBuffer>)objectOrNull;
+                // A CPU signal releases actual GPU work in each Metal command buffer.
+                // https://developer.apple.com/documentation/metal/synchronizing-events-between-a-gpu-and-the-cpu
+                if (probe.FirstOrNull == nil)
+                {
+                    probe.FirstOrNull = command;
+                    [command encodeWaitForEvent:probe.GateOrNull value:FIRST_GATE];
+                }
+                else if (probe.SecondOrNull == nil)
+                {
+                    probe.SecondOrNull = command;
+                    [command encodeWaitForEvent:probe.GateOrNull value:SECOND_GATE];
+                }
+                else
+                {
+                    probe.PresentedCommandOrNull = command;
+                }
+                break;
+            }
+        }
+    }
+};
+} // namespace
+
+TEST_CASE("Metal offscreen frames reuse Cocoa frame slots before presentation resumes",
+          "[rhi][macos][cocoa][gpu][offscreen]")
+{
+    if (std::getenv("LUDUS_TEST_COCOA") == nullptr)
+    {
+        SKIP("Set LUDUS_TEST_COCOA=1 with a WindowServer session");
+    }
+    @autoreleasepool
+    {
+        Guard guard;
+        RequireDevice();
+        rhi::Shutdown();
+        ludus::platform::WindowManager manager;
+        REQUIRE(manager.Initialize({}));
+        UniquePtr<ludus::platform::Window> window;
+        REQUIRE(manager.CreateWindow({ .Name = "Metal offscreen frame slots", .Width = 160, .Height = 120 }, window));
+        Guard connectionGuard;
+        const ludus::platform::NativeWindowInfo native = window->GetNativeWindowInfo();
+        NSWindow* nativeWindow = (__bridge NSWindow*)native.CocoaWindow;
+        // Make the temporary surface visible even when the active Space has a fullscreen window.
+        nativeWindow.level = NSFloatingWindowLevel;
+        nativeWindow.collectionBehavior =
+            NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+        rhi::DeviceHandle device;
+        rhi::SurfaceHandle surface;
+        REQUIRE(rhi::CreateDevice({}, native, {}, device, surface) == rhi::DeviceStatus::Ready);
+        OffscreenFrameProbe probe;
+        probe.Install(device);
+
+        [nativeWindow orderOut:nil];
+        REQUIRE(nativeWindow.visible == NO);
+        REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Skipped);
+        REQUIRE(rhi::SetFrameTarget(device, surface, { .ShouldPresentToSurface = false }) == rhi::DeviceStatus::Ready);
+        REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Skipped);
+        const rhi::FrameTarget offscreen{ .Width = 2, .Height = 1, .ShouldPresentToSurface = false };
+        REQUIRE(rhi::SetFrameTarget(device, surface, offscreen) == rhi::DeviceStatus::Ready);
+        rhi::TextureHandle texture;
+        REQUIRE(rhi::CreateTexture(device,
+                                   { .Width = offscreen.Width, .Height = offscreen.Height, .Attachment = true },
+                                   {},
+                                   texture) == rhi::RasterStatus::Ready);
+        rhi::SubmissionToken first;
+        rhi::SubmissionToken second;
+        for (rhi::SubmissionToken* token : {&first, &second})
+        {
+            REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);
+            rhi::FrameInfo frame;
+            REQUIRE(rhi::GetFrameInfo(device, surface, frame) == rhi::DeviceStatus::Ready);
+            CHECK(frame.Width == offscreen.Width);
+            CHECK(frame.Height == offscreen.Height);
+            CHECK(rhi::BeginRasterPass(device, {}) == rhi::RasterStatus::InvalidState);
+            rhi::RasterPassDescription pass;
+            pass.Color = texture;
+            pass.Clear[0] = 1;
+            REQUIRE(rhi::BeginRasterPass(device, pass) == rhi::RasterStatus::Ready);
+            REQUIRE(rhi::EndFrame(device, *token) == rhi::RasterStatus::Ready);
+        }
+        CHECK(rhi::GetStatus(device, first) == rhi::RasterStatus::Pending);
+        CHECK(rhi::GetStatus(device, second) == rhi::RasterStatus::Pending);
+        CHECK(probe.AcquireCalls == 0);
+        CHECK(probe.PresentCalls == 0);
+        REQUIRE(rhi::Destroy(device, texture) == rhi::RasterStatus::Ready);
+        rhi::StorageUsage usage;
+        REQUIRE(rhi::GetStorageUsage(device, usage) == rhi::RasterStatus::Ready);
+        CHECK(usage.DetachedRecords == 1);
+        rhi::SurfaceInfo info;
+        REQUIRE(rhi::GetSurfaceInfo(device, surface, info) == rhi::DeviceStatus::Ready);
+        CHECK(info.SubmittedFrames == 2);
+        CHECK(info.RenderedFrames == 0);
+        CHECK(info.PresentedFrames == 0);
+
+        [nativeWindow orderFrontRegardless];
+        REQUIRE(window->HandleEvent({}) == true);
+        REQUIRE(nativeWindow.visible == YES);
+        // The fixture drives AppKit without NSApplication's continuous event loop.
+        [CATransaction flush];
+        REQUIRE(rhi::SetFrameTarget(device, surface, { .Width = native.Width, .Height = native.Height }) ==
+                rhi::DeviceStatus::Ready);
+        REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);
+        CHECK(probe.HasWaitedForPendingFirst == true);
+        CHECK(probe.HasCompletedFirstAtAcquire == true);
+        CHECK(probe.AcquireCalls == 1);
+        REQUIRE(probe.DrawableOrNull != nil);
+        CHECK(rhi::GetStatus(device, first) == rhi::RasterStatus::Ready);
+        CHECK(rhi::GetStatus(device, second) == rhi::RasterStatus::Pending);
+        REQUIRE(rhi::GetStorageUsage(device, usage) == rhi::RasterStatus::Ready);
+        CHECK(usage.DetachedRecords == 1);
+        [CATransaction flush];
+        REQUIRE(rhi::EndFrame(device) == rhi::DeviceStatus::Ready);
+        CHECK(probe.PresentCalls == 1);
+        CHECK(probe.ScheduledDrawableOrNull == probe.DrawableOrNull);
+        probe.GateOrNull.signaledValue = OffscreenFrameProbe::SECOND_GATE;
+        REQUIRE(probe.PresentedCommandOrNull != nil);
+        [probe.PresentedCommandOrNull waitUntilCompleted];
+        CHECK(probe.PresentedCommandOrNull.status == MTLCommandBufferStatusCompleted);
+        CHECK(rhi::GetStatus(device, second) == rhi::RasterStatus::Ready);
+        REQUIRE(rhi::GetStorageUsage(device, usage) == rhi::RasterStatus::Ready);
+        CHECK(usage.DetachedRecords == 0);
+        REQUIRE(rhi::GetSurfaceInfo(device, surface, info) == rhi::DeviceStatus::Ready);
+        CHECK(info.SubmittedFrames == 3);
+        CHECK(info.RenderedFrames == 3);
+        CHECK(info.PresentedFrames == 1);
     }
 }
 

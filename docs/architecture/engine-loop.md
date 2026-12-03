@@ -458,8 +458,6 @@ status translation, and adopt it in each entry point one at a time. Plan the
 renderer's split by responsibility (reference tracer, GPU preview, raster views)
 into real translation units with narrow state, following the existing
 [renderer decomposition priority](editor-gui-systems.md#implementation-boundaries-and-refactoring).
-Consider an offscreen-only frame on Vulkan and Metal before adding more
-standalone submissions.
 
 **Progress (2026-11-19, [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789)).**
 [frame_producer.h](../../modules/graphics/rhi/include/ludus/graphics/rhi/frame_producer.h)
@@ -494,11 +492,12 @@ example's 8×8 target. Those targets kept image work small. A window's drawable
 can become unavailable or have a zero extent when minimized, so using its
 presenting target cannot guarantee progress for standalone work.
 
-Vulkan now accepts offscreen-only targets alongside Direct3D 12, WebGPU and
-WebGL 2. Vulkan skips swapchain or hosted image acquisition, the surface clear
-and presentation for the offscreen frame. The logical frame extent still must
-be nonzero. Metal still returns `Unsupported`. The Editor's browser-only shadow
-path remains until Metal implements the contract and its evidence is recorded.
+Vulkan, Metal, Direct3D 12, WebGPU and WebGL 2 all accept offscreen-only
+targets. These frames skip surface image acquisition, clearing and presentation.
+They use a nonzero logical extent and can record explicit texture passes,
+compute and transfers. A later presented frame resumes drawable acquisition on
+the same device. Switching the Editor's standalone producers to the shared path
+is tracked in [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789).
 [FrameTarget contract](../../modules/graphics/rhi/include/ludus/graphics/rhi/rhi.h)
 
 The Vulkan Wayland fixture uses a host-signaled Vulkan timeline semaphore to hold two offscreen
@@ -509,10 +508,22 @@ acquiring a real swapchain image. Separate counters verify three completed
 submissions and one accepted presentation. The unavailable drawable is simulated
 at the Vulkan acquisition boundary, so the fixture does not depend on a particular
 compositor's minimize behavior. The gate requires Vulkan 1.2 timeline semaphore
-support. Portable transfer conformance also requires an
-offscreen target on Vulkan. The controlled Metal handoff remains to be verified.
+support.
 [Vulkan fixture](../../modules/graphics/rhi/tests/rhi_tests.cpp) ·
 [Direct3D 12 transfer reference](../../modules/graphics/rhi/tests/d3d12_transfer_tests.cpp)
+
+The Metal Cocoa fixture hides a real window and gates two owned-texture passes
+with a CPU-signaled `MTLSharedEvent`. It checks that both submissions stay
+pending with zero drawable acquisition attempts and zero presentations. After
+restoring the window, the fixture releases the first command buffer at the slot
+wait and verifies that it completes before drawable acquisition while the second
+submission and its texture retirement remain pending. It then checks three
+completed submissions and one native present request for the acquired drawable.
+The local run verified the request and its completed command buffer. A separate
+on-screen check reported a zero Metal display timestamp after restoration, so
+physical display remains unverified. Portable transfer conformance requires
+offscreen targets on both Vulkan and Metal.
+[Metal fixture](../../modules/graphics/rhi/tests/metal_tests.mm)
 
 Thanks to Uwe Zdun and coauthors for recording design context, alternatives and
 consequences together, and to Anton Jansen and Jan Bosch for treating explicit
