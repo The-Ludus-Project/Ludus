@@ -60,6 +60,8 @@ endif()
 
 # Stage the pinned WARP in the WARP/ subdirectory beside a test executable, where the Direct3D 12 backend loads it
 # before creating a device. The package README requires that directory to differ from the executable's own.
+# The executable builds into its own directory: the backend loads any WARP/ folder beside the running executable,
+# so in a shared output directory the package would also replace the system WARP for every other test there.
 function(ludus_attach_d3d12_warp target_name)
     if(NOT DEFINED LUDUS_D3D12_WARP_BINARY)
         message(FATAL_ERROR "Stage the WARP package only in Windows test builds (LUDUS_BUILD_TESTS).")
@@ -67,6 +69,7 @@ function(ludus_attach_d3d12_warp target_name)
     if(TARGET "${target_name}_d3d12_warp")
         return()
     endif()
+    set_target_properties(${target_name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${target_name}")
     # Run for incremental builds too so a deleted DLL is restored without relinking.
     add_custom_target("${target_name}_d3d12_warp"
         COMMAND "${CMAKE_COMMAND}"

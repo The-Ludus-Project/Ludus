@@ -515,7 +515,10 @@ its `WARP` folder.
 
 The other render-graph DXIL suites (`ludus_render_graph_dxil_tests`) stay on the
 system WARP. On 1.0.23, the near directional doorway and the reverse-Z
-far-receiver cases land outside their depth tolerances. See
+far-receiver cases land outside their depth tolerances. Because the backend
+loads any `WARP` folder beside the running executable, `ludus_attach_d3d12_warp`
+also builds its executable into a directory of its own, and
+`ludus_render_graph_dxil_tests` checks that it loaded the system DLL. See
 [Microsoft's WARP package notes](https://aka.ms/direct3dwarp) for the loading
 rules.
 
