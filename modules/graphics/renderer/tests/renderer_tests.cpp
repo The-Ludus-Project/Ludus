@@ -2360,11 +2360,12 @@ TEST_CASE("Raster viewport works without compute and retries an exhausted frame 
 
 TEST_CASE("Raster viewport presents its encoded GPU image in the producer submission", "[renderer][viewport]")
 {
-#if !defined(LUDUS_RENDERER_TEST_SDR_COMPOSITE_WGSL)
-    // Surface presentation prepares the library's compiled SDR composite, which this host builds without WGSL.
-    // ludus_world_frame_renderer_pixels draws it on the native backend.
-    SKIP("The reference backend draws WGSL; this host compiles the SDR composite for its native backend only");
-#endif
+    // Since #2719 surface presentation prepares the library's compiled SDR composite. The reference backend's device
+    // reports WebGPU so that the WGSL placeholder fixtures above validate, and no host's compiled composite passes the
+    // WebGPU artifact check there (macOS and Windows carry Metal or DXIL only; the Linux batch rejects it too). The
+    // composite's surface draw is covered on native backends by ludus_world_frame_renderer_pixels and, on Linux,
+    // ludus_renderer_sdr_pixels.
+    SKIP("The reference backend cannot validate the compiled SDR composite that surface presentation prepares");
     Session session(false);
     LitFixture lighting;
     lighting.Enable(session);
