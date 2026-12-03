@@ -522,6 +522,67 @@ dynamic direct specular remains. Indirect-only charts preserve all direct lighti
 A moved object or mismatched revision uses environment diffuse and all dynamic direct
 terms, counted by `ViewReport::BakeFallbacks`. No stale chart is silently applied.
 
+#### Minification of the World triangle charts
+
+The World worker packs each triangle into a four-by-four tile with a two-by-two
+interior and a replicated one-texel border. The minification trial holds the
+bake, UVs, and chart placement fixed and downsamples each tile independently.
+At mip one the two-by-two reduction blocks each contain four identical texels.
+The level reproduces all four interior samples exactly. The same UVs access
+only tap indices zero and one in each tile dimension. At mip two the tile
+shrinks to one texel and the old UVs need a tap in an adjoining tile. The
+admitted LOD range for unchanged UVs is therefore [0, 1], including fractional
+blending. This bound is specific to the worker layout.
+
+The comparison uses raw linear red irradiance, with green and blue set to zero.
+The metric is root mean square error against the exact integral over square
+pixel footprints. An uncut affine ramp supplies the continuous control, two
+constant triangles supply a true lighting step, and adjacent zero and one tiles
+check isolation. The offline test forces integer and quarter-step LODs to
+inspect each admitted footprint. Its manufactured receiver views use square
+footprints of 1/8 and 1/2 of the receiver width. The adoption budget is at least
+20% lower error, zero chart bleed, no seam regression beyond one encoding unit,
+at most 25% additional texture payload including gutters, and at most 5% more
+median native viewport GPU time. The renderer tests tagged
+`[lightmap-minification]` also cook a real centroid bake with a visibility
+boundary and compare it with the legacy level-zero path.
+
+| Offline control | Level-zero RMSE | Mip-one RMSE | Largest seam at mip one |
+| --- | ---: | ---: | ---: |
+| Continuous affine ramp | 0 | 0.05138 | 0.0625 |
+| Deliberate 0.25-to-0.75 step | 0.10964 | 0.10964 | 0.5 |
+| Unrelated zero and one charts | 0 | 0 | Separate surfaces |
+
+The ramp's seam was 0.03125 at LOD 0.5. The signed four-tile payload grew
+from 512 to 640 bytes and the two-tile centroid payload grew from 128 to
+160 bytes. A local Apple silicon run measured about 0.0002 ms of incremental
+cook time for the signed fixture and 0.0005 ms for the centroid fixture.
+These measurements cover CPU preparation of the added texel payload.
+
+The replicated mip cannot change the value in a constant centroid chart.
+Correctly integrating a pixel that spans those triangles requires weighting
+their coverage. The signed corner bake already reconstructs an affine signal
+inside each chart. Bilinear sampling of the reduced tile contracts that signal
+towards the tile centre. Two distinct chart mappings can therefore acquire a new
+jump across an otherwise continuous edge. Chart isolation alone does not
+qualify this mip for either of the tested representations. See the
+[native replay](../development/editor-workspace.md#replay-fixed-mip-lightmap-minification)
+for the World and camera setup.
+
+A separate aligned control uses two rectangular charts on an uncut affine
+field. The right chart rotates 90 degrees, with both texel grids sharing the
+same phase at every admitted level. Replicating across each chart's edge left
+a 0.125 irradiance jump and a maximum 0.0625 error at that seam. Filling both
+charts' seam filter support from the common field reduced both to zero for
+LODs zero through one, including the three fractional samples. Both variants
+used the same 640-byte packed payload. Local cook times were about 0.0025 ms
+for edge replication and 0.0013 ms for the shared-support control.
+The test assumes known shared sample locations. The current packed layout
+still fails the filter-footprint check at level two. Nicolas Ray, Vincent
+Nivoliers, Sylvain Lefebvre and Bruno Lévy describe the underlying
+grid-alignment and shared-support conditions in
+[*Invisible Seams*, EGSR 2010](https://doi.org/10.1111/j.1467-8659.2010.01746.x).
+
 ### Immutable shadow atlases
 
 `PrepareShadowAtlas(snapshot, description, atlas)` retains the exact opaque/masked
