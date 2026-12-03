@@ -3,12 +3,20 @@
 #include <QPalette>
 #include <QProxyStyle>
 
+class QStyleOptionMenuItem;
+
 namespace ludus::editor
 {
 /// Dynamic property naming the padding, in logical pixels, an item view adds around each row.
 inline constexpr const char* ITEM_PADDING_PROPERTY = "itemPadding";
 /// Row padding of the Welcome recent-projects list.
 inline constexpr int RECENT_PROJECT_ITEM_PADDING = 8;
+
+/// Dynamic property on a menu (set to true) whose items the editor style lays out in one column of state marks, one of
+/// icons and one of text, so every label starts at the same edge whether or not an item has an icon, and a switch shows
+/// whether it is on in a box like a check box's, whatever the platform style would draw. The viewport toolbar's
+/// overflow menu uses it, because the platform style draws a switch's state only when it is on, or not at all.
+inline constexpr const char* MENU_STATE_COLUMN_PROPERTY = "menuStateColumn";
 
 /// The editor palette: the platform palette with every role the widgets read taken from the design tokens, so the
 /// style needs no per-widget colour rules. Appearance and contrast pick the token set.
@@ -85,6 +93,10 @@ public:
     [[nodiscard]] int GetFocusRingWidth() const noexcept;
 
 private:
+    /// The size and the painting of one item of a menu with MENU_STATE_COLUMN_PROPERTY.
+    [[nodiscard]] QSize measureStateColumnMenuItem(const QStyleOptionMenuItem& item, const QWidget* menuOrNull) const;
+    void drawStateColumnMenuItem(const QStyleOptionMenuItem& item, QPainter* painter, const QWidget* menuOrNull) const;
+
     struct Colours final
     {
         QColor Workspace;

@@ -100,9 +100,13 @@ def get_ludus_target(entry):
 def should_enable_test_exceptions(target, source):
     if target.endswith("_tests"):
         return True
+    path = Path(source)
+    # The shared renderer oracle archive contains Catch2 assertions and is used
+    # only by test executables. Limit its permission to its own test sources.
+    if target == "ludus_renderer_test_oracles":
+        return path.parent.parts[-4:] == ("modules", "graphics", "renderer", "tests")
     # Shared Catch2 entry objects are test-only too. Keep their permission tied
     # to test source or their own generated MOC aggregator, never engine source.
-    path = Path(source)
     return target.endswith("_test_main") and (
         "tests" in path.parts or
         (path.parent.name == target + "_autogen" and path.name == "mocs_compilation.cpp")
@@ -114,7 +118,7 @@ def main():
     checked = 0
     exception_macros = {}
     for entry in entries:
-        # Catch2 executables and their shared test-main objects opt in. Native
+        # Catch2 executables and their shared test support opt in. Native
         # assertion child executables intentionally do not opt into exceptions.
         target = get_ludus_target(entry)
         if target is None:

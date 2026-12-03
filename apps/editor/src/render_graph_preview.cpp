@@ -176,7 +176,7 @@ QString DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection re
         }
         case renderer::RenderGraphSceneRejection::ClearGlassProfile:
             return QStringLiteral("Clear glass needs the Default clustered deferred view on Metal or Vulkan, "
-                                  "with Atmosphere and skin diffusion disabled. Turn off Clear Glass Trial to "
+                                  "with Atmosphere and skin diffusion disabled. Turn off Glass refraction (trial) to "
                                   "use the current graph with opaque glass.");
         case renderer::RenderGraphSceneRejection::MaskedDepthPrepass:
             return QStringLiteral("This World has alpha-masked materials, and the graph's opaque depth-only prepass "

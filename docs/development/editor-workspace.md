@@ -884,6 +884,11 @@ and output choice, size and view, then editing (object tool, **Edit Terrain…**
 when the graph defines more than one configuration. When the viewport is too
 narrow, commands from the right end move into the **»** overflow menu whole,
 rather than being squeezed until their text is cut off.
+The overflow menu has one column for state, one for icons and one for text, drawn by the editor itself on every
+platform: each switch (**Work Light**, **Glass refraction (trial)**, **Force raster**, **Stats**, **Live
+shaders**) shows an empty box when off and a filled, ticked box when on, always the same state as its button on the row, and
+every label starts at the same edge whether or not its item has an icon. Hovering an item shows the button's tooltip.
+**Glass refraction (trial)** bends light through smooth clear glass in **Final output**; off draws glass as opaque.
 
 Turn on **Work Light** to illuminate nearby surfaces while navigating or editing in a dark area. Its soft spotlight
 follows the editor camera and starts off each editor session. It is available on **Final output** with the default

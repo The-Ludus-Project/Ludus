@@ -87,7 +87,7 @@ Import Modern Hall into a new World from `scene-v4.pbrt` so the balustrade
 retains its typed dielectric. The PBRT source also binds an absorbing green
 medium to the glass. The best-effort import reports that medium as omitted.
 Use the engine Default graph and **Final** output.
-Turn on **Clear Glass Trial** in the viewport display controls to try a
+Turn on **Glass refraction (trial)** in the viewport display controls to try a
 one-centimetre thickness. This trial setting is local to the viewport session.
 If the view reports a profile mismatch, turn the trial off to restore the graph's
 opaque material behavior. See the [trial's pass and resource contract](../architecture/renderer-systems.md#clear-glass-raster-trial).
