@@ -1422,7 +1422,7 @@ if(TARGET ludus_renderer_render_tests)
         "LUDUS_RG3_GUIDED_FG_INDEPENDENT_DIRECTORY=\"${guided_fg_package_directory}\"")
     # Compile the no-reuse graph with each diagnostic output from the production shade callback.
     # Keep the input manifest beside the complete staged shader/configuration closure.
-    foreach(guided_fg_component IN ITEMS 1 2 3 frozen)
+    foreach(guided_fg_component IN ITEMS 1 2 3 4 frozen)
         set(guided_fg_output ${guided_fg_component})
         if(guided_fg_component STREQUAL "frozen")
             set(guided_fg_output 3)
@@ -1443,8 +1443,12 @@ if(TARGET ludus_renderer_render_tests)
                 string(JSON guided_fg_component_manifest SET "${guided_fg_component_manifest}"
                     settings ${setting_index} value 2)
             elseif(setting_id STREQUAL "FG_CAMERA_BOUNCES")
+                set(guided_fg_camera_bounces 0)
+                if(guided_fg_component STREQUAL "4")
+                    set(guided_fg_camera_bounces 1)
+                endif()
                 string(JSON guided_fg_component_manifest SET "${guided_fg_component_manifest}"
-                    settings ${setting_index} value 0)
+                    settings ${setting_index} value ${guided_fg_camera_bounces})
             endif()
         endforeach()
         file(WRITE "${guided_fg_component_staged}/main.lushader.json" "${guided_fg_component_manifest}\n")
