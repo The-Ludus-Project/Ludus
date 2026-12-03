@@ -1,0 +1,26 @@
+{
+  "format": "ludus.scene",
+  "version": 1,
+  "name": "Reflective photon caustics",
+  "description": "A finite area emitter, diffuse and glossy reflectors, a separated receiver edge, and a black open-front enclosure.",
+  "camera": {"eye": [0, 0, 4], "target": [0, 0, 0], "up": [0, 1, 0], "vertical_fov_degrees": 37},
+  "materials": [
+    {"name": "Receiver", "model": "diffuse", "base_color": [0.65, 0.65, 0.65]},
+    {"name": "Diffuse reflector", "model": "diffuse", "base_color": [0.12, 0.65, 0.28]},
+    {"name": "Glossy reflector", "model": "metallic_roughness", "base_color": [0.85, 0.7, 0.48], "metallic": 1, "roughness": 0.12},
+    {"name": "Black baffle", "model": "diffuse", "base_color": [0, 0, 0]},
+    {"name": "Area emitter", "model": "diffuse", "base_color": [0, 0, 0], "emission": {"radiance": [16, 16, 16], "two_sided": false}}
+  ],
+  "objects": [
+    {"name": "Main receiver", "material": "Receiver", "positions": [[-1.2, -0.75, 0], [1.03, -0.75, 0], [1.03, 0.7, 0], [-1.2, 0.7, 0]], "polygons": [[0, 1, 2, 3]]},
+    {"name": "Disconnected edge probe", "material": "Receiver", "positions": [[-0.92, -0.91, 0.015], [-0.43, -0.91, 0.015], [-0.43, -0.77, 0.015], [-0.92, -0.77, 0.015]], "polygons": [[0, 1, 2, 3]]},
+    {"name": "Diffuse bounce panel", "material": "Diffuse reflector", "positions": [[-1.2, -0.7, 0.19], [-1.2, 0.6, 0.19], [-1.2, 0.6, 0.78], [-1.2, -0.7, 0.78]], "polygons": [[0, 1, 2, 3]]},
+    {"name": "Finite glossy reflector", "material": "Glossy reflector", "positions": [[0.92, -0.35, 0.19], [0.92, -0.35, 0.79], [0.92, 0.6, 0.79], [0.92, 0.6, 0.19]], "polygons": [[0, 1, 2, 3]]},
+    {"name": "One-sided area emitter", "material": "Area emitter", "positions": [[-0.23, 0.89, 0.47], [0.23, 0.89, 0.47], [0.23, 0.89, 0.7], [-0.23, 0.89, 0.7]], "polygons": [[0, 1, 2, 3]]},
+    {"name": "Blocked receiver", "material": "Receiver", "positions": [[1.08, -0.4, 0], [1.54, -0.4, 0], [1.54, 0.18, 0], [1.08, 0.18, 0]], "polygons": [[0, 1, 2, 3]]},
+    {"name": "Control roof", "material": "Black baffle", "positions": [[1.08, 0.18, 0], [1.54, 0.18, 0], [1.54, 0.18, 0.9], [1.08, 0.18, 0.9]], "polygons": [[0, 1, 2, 3]]},
+    {"name": "Control floor", "material": "Black baffle", "positions": [[1.08, -0.4, 0], [1.54, -0.4, 0], [1.54, -0.4, 0.9], [1.08, -0.4, 0.9]], "polygons": [[0, 1, 2, 3]]},
+    {"name": "Control left wall", "material": "Black baffle", "positions": [[1.08, -0.4, 0], [1.08, -0.4, 0.9], [1.08, 0.18, 0.9], [1.08, 0.18, 0]], "polygons": [[0, 1, 2, 3]]},
+    {"name": "Control right wall", "material": "Black baffle", "positions": [[1.54, -0.4, 0], [1.54, -0.4, 0.9], [1.54, 0.18, 0.9], [1.54, 0.18, 0]], "polygons": [[0, 1, 2, 3]]}
+  ]
+}

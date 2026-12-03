@@ -1294,7 +1294,7 @@ if(TARGET ludus_renderer_render_tests)
     add_test(NAME ludus_metropolis_graph_pixels COMMAND ludus_metropolis_graph_tests --durations yes)
     set_tests_properties(ludus_metropolis_graph_pixels PROPERTIES LABELS "renderer;gpu"
         TIMEOUT ${renderer_test_case_timeout_seconds})
-    add_executable(ludus_render_graph_ray_tests tests/render_graph_ray_tests.cpp)
+    add_executable(ludus_render_graph_ray_tests tests/render_graph_ray_tests.cpp tests/guided_fg_image_fixture.cpp)
     target_link_libraries(ludus_render_graph_ray_tests PRIVATE ludus_renderer_test_oracles Ludus::FoundationThreading Ludus::GraphicsRenderer
         Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::SceneSource Catch2::Catch2WithMain)
     # The engine's test scene files, which the scene-source checks compare with the fixtures.
@@ -1420,6 +1420,49 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET rg2_guided_fg_independent_RUNTIME_PACKAGE PARENT_PATH guided_fg_package_directory)
     target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
         "LUDUS_RG3_GUIDED_FG_INDEPENDENT_DIRECTORY=\"${guided_fg_package_directory}\"")
+    # Compile the no-reuse graph with each diagnostic output from the production shade callback.
+    # Keep the input manifest beside the complete staged shader/configuration closure.
+    foreach(guided_fg_component IN ITEMS 1 2 3 frozen)
+        set(guided_fg_output ${guided_fg_component})
+        if(guided_fg_component STREQUAL "frozen")
+            set(guided_fg_output 3)
+        endif()
+        set(guided_fg_component_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/guided_fg_component_${guided_fg_component}")
+        ludus_stage_render_graph_fixture("${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/guided_restir_fg_plus"
+            "${guided_fg_component_staged}")
+        set(guided_fg_component_manifest "${guided_fg_manifest}")
+        foreach(setting_index RANGE ${guided_fg_setting_last})
+            string(JSON setting_id GET "${guided_fg_component_manifest}" settings ${setting_index} id)
+            if(setting_id STREQUAL "FG_RADIANCE_COMPONENT")
+                string(JSON guided_fg_component_manifest SET "${guided_fg_component_manifest}"
+                    settings ${setting_index} value ${guided_fg_output})
+            elseif(setting_id STREQUAL "IS_FG_GUIDING_ENABLED" AND guided_fg_component STREQUAL "frozen")
+                string(JSON guided_fg_component_manifest SET "${guided_fg_component_manifest}"
+                    settings ${setting_index} value true)
+            elseif(setting_id STREQUAL "FG_PHOTON_BOUNCES")
+                string(JSON guided_fg_component_manifest SET "${guided_fg_component_manifest}"
+                    settings ${setting_index} value 2)
+            elseif(setting_id STREQUAL "FG_CAMERA_BOUNCES")
+                string(JSON guided_fg_component_manifest SET "${guided_fg_component_manifest}"
+                    settings ${setting_index} value 0)
+            endif()
+        endforeach()
+        file(WRITE "${guided_fg_component_staged}/main.lushader.json" "${guided_fg_component_manifest}\n")
+        if(guided_fg_component STREQUAL "frozen")
+            configure_file(tests/guided_fg_frozen_histogram.slang
+                "${guided_fg_component_staged}/main_shaders/frozen_histogram.slang" COPYONLY)
+            file(READ "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/guided_restir_fg_plus/main_shaders/guiding.slang"
+                guided_fg_guide_source)
+            file(WRITE "${guided_fg_component_staged}/main_shaders/guiding.slang"
+                "#include \"frozen_histogram.slang\"\n${guided_fg_guide_source}")
+        endif()
+        string(TOUPPER "${guided_fg_component}" guided_fg_component_definition)
+        ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME "rg2_guided_fg_component_${guided_fg_component}"
+            MANIFEST "${guided_fg_component_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        cmake_path(GET "rg2_guided_fg_component_${guided_fg_component}_RUNTIME_PACKAGE" PARENT_PATH guided_fg_component_directory)
+        target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+            "LUDUS_RG3_GUIDED_FG_COMPONENT_${guided_fg_component_definition}_DIRECTORY=\"${guided_fg_component_directory}\"")
+    endforeach()
     # Run the same production template with separate raw-linear components for CPU/GPU qualification.
     set(omv_template_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/one_more_vertex_nee_template")
     file(READ "${omv_template_staged}/main.lushader.json" omv_manifest)
