@@ -1725,7 +1725,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
             }
             else
 #endif
-            if (shouldSeparateDiffuse == true)
+                if (shouldSeparateDiffuse == true)
             {
                 reflectance = EvaluateBrdfLobes(baseColor.rgb,
                                                 normalWorld,
