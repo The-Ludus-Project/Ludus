@@ -3494,6 +3494,8 @@ TEST_CASE("The Infinite head triangle exports survive a World save and reopen", 
     QTemporaryDir project(fixture.filePath(QStringLiteral("world-project-XXXXXX")));
     REQUIRE(project.isValid() == true);
     const QDir root(QFileInfo(project.path()).canonicalFilePath());
+    const QDir art(root.filePath(QStringLiteral("infinite-head")));
+    REQUIRE(QDir().mkpath(art.path()) == true);
     const QStringList inputs{
         QStringLiteral("infinite-head-lit.gltf"),
         QStringLiteral("infinite-head-retessellated.gltf"),
@@ -3505,13 +3507,8 @@ TEST_CASE("The Infinite head triangle exports survive a World save and reopen", 
     };
     for (const QString& input : inputs)
     {
-        REQUIRE(QFile::copy(fixture.filePath(input), root.filePath(input)) == true);
+        REQUIRE(QFile::copy(fixture.filePath(input), art.filePath(input)) == true);
     }
-    DeviceFixture device(MakeViewportDeviceDescription().Storage);
-    REQUIRE(device.IsAvailable == true);
-    WorldWorkspace world;
-    world.SetProject(root.path(), 1);
-
     const auto waitFor = [](const auto& isReady) {
         QElapsedTimer timer;
         timer.start();
@@ -3521,25 +3518,28 @@ TEST_CASE("The Infinite head triangle exports survive a World save and reopen", 
         }
         return isReady();
     };
-    const auto capture = [&](const QString& label, QByteArray& outSceneBytes) {
+    const auto exportScene = [&](const WorldDocument& document, const QString& label, RenderScene& outScene) {
         const QString scenePath = root.filePath(label + QStringLiteral(".luscn"));
         const QString manifestPath = root.filePath(label + QStringLiteral(".manifest.json"));
-        RenderScene scene;
         QString error;
         const bool isExported =
-            ExportCookedWorldScene(root.path(), world.Document(), scenePath, manifestPath, error, &scene);
+            ExportCookedWorldScene(root.path(), document, scenePath, manifestPath, error, &outScene);
         INFO(error.toStdString());
         REQUIRE(isExported == true);
-        REQUIRE(scene.Objects.isEmpty() == false);
+        REQUIRE(outScene.Objects.isEmpty() == false);
         QFile file(scenePath);
         REQUIRE(file.open(QIODevice::ReadOnly) == true);
-        outSceneBytes = file.readAll();
-        REQUIRE(outSceneBytes.isEmpty() == false);
+        const QByteArray bytes = file.readAll();
+        REQUIRE(bytes.isEmpty() == false);
+        return bytes;
+    };
 
+    const auto capture = [&](const DeviceFixture& device, const QString& label, const RenderScene& scene) {
         ViewportRasterSource source;
         source.PackagePath = GetDefaultRenderGraphRuntime();
         ViewportRasterCapture raster;
         QSize extent;
+        QString error;
         REQUIRE(raster.Load(device.Device, device.Surface, source, requestedExtent, extent, error) == true);
         REQUIRE(extent == requestedExtent);
         REQUIRE(raster.Begin(scene, view, error) == true);
@@ -3557,18 +3557,53 @@ TEST_CASE("The Infinite head triangle exports survive a World save and reopen", 
     for (const QString& name : {QStringLiteral("infinite-head-lit"), QStringLiteral("infinite-head-retessellated")})
     {
         INFO(name.toStdString());
-        const QString path = root.filePath(name + QStringLiteral(".world.json"));
-        REQUIRE(world.Create(path) == true);
-        REQUIRE(world.ImportScene(root.filePath(name + QStringLiteral(".gltf"))) == true);
-        REQUIRE(waitFor([&]() { return world.CanSave() == true; }) == true);
-        REQUIRE(world.Save() == true);
-        REQUIRE(waitFor([&]() { return world.Dirty() == false; }) == true);
-        QByteArray before;
-        const QImage beforeImage = capture(name + QStringLiteral("-world"), before);
-        REQUIRE(world.Open(path) == true);
-        QByteArray reopened;
-        const QImage reopenedImage = capture(name + QStringLiteral("-world-reopened"), reopened);
-        CHECK(reopened == before);
+        const QString savedLabel = name + QStringLiteral("-world");
+        const QString reopenedLabel = name + QStringLiteral("-world-reopened");
+        RenderScene savedScene;
+        RenderScene reopenedScene;
+        {
+            RendererWorkspace workspace({});
+            WorldWorkspace world;
+            world.UseProjectGraph(workspace);
+            workspace.SetPreviewSource(&world.GetRenderPreview());
+            QObject::connect(&world, &WorldWorkspace::RenderPreviewChanged, &workspace, [&]() {
+                workspace.SetPreviewSource(&world.GetRenderPreview());
+            });
+            workspace.EnableWorldRendering();
+            workspace.SetProject(root.path(), 1);
+            world.SetProject(root.path(), 1);
+            world.resize(requestedExtent);
+            world.show();
+            const QLabel* statusOrNull = world.findChild<QLabel*>(QStringLiteral("worldStatus"));
+            REQUIRE(statusOrNull != nullptr);
+            const QString path = root.filePath(name + QStringLiteral(".world.json"));
+            REQUIRE(world.Create(path) == true);
+            REQUIRE(world.ImportScene(art.filePath(name + QStringLiteral(".gltf"))) == true);
+            const bool hasSettled = waitFor([&]() {
+                workspace.ServicePreview();
+                return world.CanSave() == true;
+            });
+            INFO(statusOrNull->text().toStdString());
+            REQUIRE(hasSettled == true);
+            REQUIRE(world.Document().SceneLevel().isEmpty() == false);
+            REQUIRE(world.Save() == true);
+            REQUIRE(waitFor([&]() {
+                        workspace.ServicePreview();
+                        return world.Dirty() == false;
+                    }) == true);
+            const QByteArray before = exportScene(world.Document(), savedLabel, savedScene);
+            REQUIRE(world.Open(path) == true);
+            const QByteArray reopened = exportScene(world.Document(), reopenedLabel, reopenedScene);
+            CHECK(reopened == before);
+            world.StopPreview();
+            workspace.SetPreviewSource(nullptr);
+        }
+
+        // Give the offscreen device the RHI session after the World preview releases it.
+        DeviceFixture device(MakeViewportDeviceDescription().Storage);
+        REQUIRE(device.IsAvailable == true);
+        const QImage beforeImage = capture(device, savedLabel, savedScene);
+        const QImage reopenedImage = capture(device, reopenedLabel, reopenedScene);
         CHECK(reopenedImage == beforeImage);
         if (sourceImage.isNull() == true)
         {
