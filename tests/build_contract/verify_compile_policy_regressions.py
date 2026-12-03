@@ -1,4 +1,4 @@
-"""Probe exception classification with real compiler macros, including test-only MOC objects."""
+"""Probe exception classification with real compiler macros, including shared test support."""
 
 import json
 from pathlib import Path
@@ -14,6 +14,9 @@ def main():
         ("ludus_policy_tests", "tests/probe.cpp", True, True, []),
         ("ludus_editor_test_main", "apps/editor/tests/main.cpp", True, True, []),
         ("ludus_editor_test_main", "apps/editor/ludus_editor_test_main_autogen/mocs_compilation.cpp", True, True, []),
+        ("ludus_renderer_test_oracles", "modules/graphics/renderer/tests/wave_fft_reference.cpp", True, True, []),
+        ("ludus_renderer_test_oracles", "modules/graphics/renderer/src/renderer.cpp", True, False, []),
+        ("ludus_graphics_renderer", "modules/graphics/renderer/tests/wave_fft_reference.cpp", True, False, []),
         ("ludus_engine", "modules/probe.cpp", False, True, []),
         ("ludus_assert_child", "tests/probe.cpp", False, True, []),
         ("ludus_engine", "modules/probe.cpp", True, False, []),
