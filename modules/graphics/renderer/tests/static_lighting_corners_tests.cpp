@@ -97,6 +97,11 @@ float64 SampleLevelIrradiance(const rr::StaticLightingChart& chart, const AtlasP
     const AtlasPosition coordinate = GetBilinearCoordinate(chart, atlasUv);
     const float64 x = coordinate.X;
     const float64 y = coordinate.Y;
+    // Check both taps on each axis before converting the coordinates to array indices.
+    REQUIRE(x >= 0);
+    REQUIRE(y >= 0);
+    REQUIRE(x < float64(chart.Width) - 1);
+    REQUIRE(y < float64(chart.Height) - 1);
     const usize left = static_cast<usize>(std::floor(x));
     const usize lower = static_cast<usize>(std::floor(y));
     const float64 horizontal = x - static_cast<float64>(left);
@@ -887,8 +892,11 @@ TEST_CASE("Chart-aware mip trial isolates packed 4x4 tiles but does not improve 
                                                  : GetAtlasUv(layout, SECOND_TRIANGLE, {x + y - 1, 1 - x});
                     const float64 reference =
                         hasDiscontinuity == true ? IntegrateStep(x, y, width) : EvaluateRamp(x, y);
-                    const float64 baselineError = SampleLevelIrradiance(source, uv) - reference;
-                    const float64 candidateError = SampleChartLod(source, mip, uv, lod) - reference;
+                    // Compare both filters using the same base-level sample at this position.
+                    const float64 baseIrradiance = SampleLevelIrradiance(source, uv);
+                    const float64 mipIrradiance = SampleLevelIrradiance(mip, uv);
+                    const float64 baselineError = baseIrradiance - reference;
+                    const float64 candidateError = std::lerp(baseIrradiance, mipIrradiance, lod) - reference;
                     baselineSquaredError += baselineError * baselineError;
                     candidateSquaredError += candidateError * candidateError;
                     ++sampleCount;

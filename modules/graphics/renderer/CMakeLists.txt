@@ -1054,6 +1054,10 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     add_executable(ludus_render_graph_dxil_tests tests/render_graph_dxil_tests.cpp tests/render_graph_render_tests.cpp
         tests/render_graph_pool_render_tests.cpp tests/directional_near_render_tests.cpp tests/render_graph_default_render_tests.cpp
         tests/render_graph_hair_card_render_tests.cpp tests/render_graph_skin_render_tests.cpp)
+    # The D3D12 backend finds WARP relative to the executable. Keep the system suites out of both the packaged
+    # suite's directory and the default directory, where an incremental build may still have a staged WARP.
+    set_target_properties(ludus_render_graph_dxil_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dxil/system-warp")
     target_link_libraries(ludus_render_graph_dxil_tests PRIVATE Ludus::FoundationThreading Ludus::FoundationTime Ludus::GraphicsRenderer Ludus::FoundationContainers
         Ludus::FoundationMath Catch2::Catch2WithMain)
     target_compile_definitions(ludus_render_graph_dxil_tests PRIVATE LUDUS_TEST_DXIL=1)
@@ -1122,6 +1126,8 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     add_executable(ludus_render_graph_dxil_atmosphere_tests tests/render_graph_atmosphere_render_tests.cpp
         tests/render_graph_cloud_validation_tests.cpp tests/render_graph_dxil_warp_tests.cpp
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>")
+    set_target_properties(ludus_render_graph_dxil_atmosphere_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dxil/packaged-warp")
     target_link_libraries(ludus_render_graph_dxil_atmosphere_tests PRIVATE Ludus::FoundationThreading Ludus::FoundationTime
         Ludus::GraphicsRenderer Ludus::FoundationContainers Ludus::FoundationMath Catch2::Catch2WithMain)
     target_compile_definitions(ludus_render_graph_dxil_atmosphere_tests PRIVATE LUDUS_TEST_DXIL=1)

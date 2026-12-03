@@ -139,7 +139,10 @@ struct SimState
         // the release decision and no test mutates the process environment while it runs.
         return std::strcmp(state.Label, "release-worker") != 0;
     }
-    return ShouldFail("work_pending");
+    else
+    {
+        return ShouldFail("work_pending");
+    }
 }
 
 void SleepOneMillisecond() noexcept
@@ -727,21 +730,22 @@ Status FixtureCreateCandidate(const CreateInfo* info,
 
 Status FixtureValidateCandidate(GameCandidate* candidate) noexcept
 {
-    auto* state = reinterpret_cast<SimState*>(candidate);
-    if (state == nullptr)
+    const SimState* stateOrNull = reinterpret_cast<const SimState*>(candidate);
+    if (stateOrNull == nullptr)
     {
         return Status::InvalidArgument;
     }
-    if (IS_LATE_REJECTION == true || ShouldFail("validate") == true)
+    if constexpr (IS_LATE_REJECTION == true)
     {
         return Status::OutOfRange;
     }
-    // Reject impossible migrated state (design 8: validate before commit).
-    if (state->Speed < 0.0F || state->Bounces < 0)
+    else
     {
-        return Status::OutOfRange;
+        // Reject impossible migrated state (design 8: validate before commit).
+        const bool isCandidateRejected =
+            ShouldFail("validate") == true || stateOrNull->Speed < 0.0F || stateOrNull->Bounces < 0;
+        return isCandidateRejected == true ? Status::OutOfRange : Status::Ok;
     }
-    return Status::Ok;
 }
 
 Status FixtureCommitCandidate(GameCandidate* candidate, GameInstance** outInstance) noexcept

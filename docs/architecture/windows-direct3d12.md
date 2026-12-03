@@ -513,8 +513,11 @@ WARP's control flow nesting limit of 64 and draws them. With
 staged DLL. If it reports the system copy, rebuild the test target to restore
 its `WARP` folder.
 
-The other render-graph DXIL suites (`ludus_render_graph_dxil_tests`) stay on the
-system WARP. On 1.0.23, the near directional doorway and the reverse-Z
+The other render-graph DXIL suites (`ludus_render_graph_dxil_tests`) use the
+system WARP. CMake places the two executables in separate output directories
+so only the Atmosphere executable can find the staged DLL beside it, including
+when an incremental build retains the DLL from an earlier build. On 1.0.23,
+the near directional doorway and the reverse-Z
 far-receiver cases land outside their depth tolerances. See
 [Microsoft's WARP package notes](https://aka.ms/direct3dwarp) for the loading
 rules.
