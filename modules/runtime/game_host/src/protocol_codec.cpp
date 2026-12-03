@@ -791,7 +791,7 @@ bool EncodeFrame(std::string_view payload, ludus::foundation::Array<uint8>& outF
     uint32 length{};
     usize frameSize{};
     if (ludus::foundation::TryIntegerCast(payload.size(), length) == false ||
-        ludus::foundation::TryAdd(payload.size(), sizeof(length), frameSize) == false)
+        ludus::foundation::TryAdd(payload.size(), CONTROL_FRAME_PREFIX_BYTES, frameSize) == false)
     {
         return false;
     }
@@ -801,7 +801,7 @@ bool EncodeFrame(std::string_view payload, ludus::foundation::Array<uint8>& outF
     {
         return false;
     }
-    frame.Resize(sizeof(length)); // within the reserved capacity; cannot allocate
+    frame.Resize(CONTROL_FRAME_PREFIX_BYTES); // within the reserved capacity; cannot allocate
     const bool written = ludus::foundation::TryWriteLittleEndian(length, frame);
     LUDUS_ASSERT(written);
     (void)written;
@@ -831,7 +831,7 @@ void FrameReader::Append(const uint8* data, usize size)
 
 bool FrameReader::Next(std::string& outPayload)
 {
-    if (Failed_ || Buffer_.GetSize() < 4)
+    if (Failed_ == true || Buffer_.GetSize() < CONTROL_FRAME_PREFIX_BYTES)
     {
         return false;
     }
@@ -844,12 +844,12 @@ bool FrameReader::Next(std::string& outPayload)
         Failed_ = true;
         return false;
     }
-    if (Buffer_.GetSize() < 4 + static_cast<usize>(length))
+    if (Buffer_.GetSize() < CONTROL_FRAME_PREFIX_BYTES + static_cast<usize>(length))
     {
         return false; // incomplete; wait for more bytes
     }
-    outPayload.assign(reinterpret_cast<const char*>(Buffer_.GetData() + 4), length);
-    Buffer_.RemoveRange(0, 4 + static_cast<usize>(length));
+    outPayload.assign(reinterpret_cast<const char*>(Buffer_.GetData() + CONTROL_FRAME_PREFIX_BYTES), length);
+    Buffer_.RemoveRange(0, CONTROL_FRAME_PREFIX_BYTES + static_cast<usize>(length));
     return true;
 }
 } // namespace ludus::runtime::game_host::protocol

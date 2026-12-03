@@ -2,6 +2,7 @@
 #include "internal/frame_presenter.h"
 
 #include "internal/control_channel.h"
+#include "internal/control_replies.h"
 #include "internal/identity.h"
 
 #include <ludus/foundation/base/core.h>
@@ -24,6 +25,7 @@ constexpr usize MAX_CONTROL_READ_BYTES = 4096;
 /// The process identifier fills the upper half of a session identity.
 constexpr uint32 SESSION_PROCESS_SHIFT_BITS = 32;
 
+using control_channel::MutationAdmission;
 using game_api::ByteSpan;
 using game_api::ByteView;
 using game_api::CheckpointHeader;
@@ -104,24 +106,13 @@ std::string_view PlayStateName(PlayState state) noexcept
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 HostSession::HostSession(uint64 projectId, uint64 gameId, int32 controlFd, uint64 projectEpoch) noexcept
-    : ProjectId_(projectId), GameId_(gameId), ProjectEpoch_(projectEpoch), ControlFd_(controlFd)
+    : ProjectId_(projectId), GameId_(gameId), ProjectEpoch_(projectEpoch), mReplies(controlFd, projectEpoch)
 {
     SessionId_ = static_cast<uint64>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
                  (control_channel::GetCurrentProcessIdentifier() << SESSION_PROCESS_SHIFT_BITS);
     if (SessionId_ == 0)
     {
         SessionId_ = 1;
-    }
-    // Reserve so warm emission does not allocate. A failed reservation is not
-    // fatal here: queueing retries growth and latches a channel failure.
-    (void)Output_.TryEnsureCapacity(protocol::kMaxPendingCommands + 2);
-    (void)Results_.TryEnsureCapacity(protocol::kMaxRetainedResults);
-    if (ControlFd_ >= 0 && control_channel::Open(ControlFd_) == false)
-    {
-        // An unusable inherited channel ends the session like a send failure would.
-        LUDUS_LOG_ERROR(LOG_SESSION, "control channel could not be prepared for nonblocking use");
-        ChannelFailed_ = true;
-        StopLatched_ = true;
     }
 }
 
@@ -174,81 +165,6 @@ bool HostSession::RetireActive() noexcept
     return true;
 }
 
-void HostSession::Emit(const Message& message, bool priority) noexcept
-{
-    if (ControlFd_ < 0)
-    {
-        return;
-    }
-    Message event = message;
-    event.SetHexId("epoch", ProjectEpoch_);
-    const std::string payload = event.Serialize();
-    ludus::foundation::Array<ludus::foundation::uint8> frame;
-    if (protocol::EncodeFrame(payload, frame) == false)
-    {
-        if (payload.size() <= protocol::kMaxControlFrameBytes)
-        {
-            latchOutputAllocationFailure(); // An in-bound frame failed to allocate.
-        }
-        return;
-    }
-    constexpr usize kTerminalReserve = 4096;
-    const usize budget = protocol::kMaxCommandQueueBytes - (priority ? 0 : kTerminalReserve);
-    const usize frameBudget = protocol::kMaxPendingCommands + (priority ? 2 : 0);
-    if (OutputBytes_ > budget || frame.GetSize() > budget - OutputBytes_ || Output_.GetSize() >= frameBudget)
-    {
-        // Never discard a partial frame or silently lose a mutation outcome.
-        // Backpressure stops new mutations; Status/retained results reconcile.
-        return;
-    }
-    const usize frameBytes = frame.GetSize();
-    if (Output_.TryAdd({std::move(frame), 0}) == false)
-    {
-        latchOutputAllocationFailure();
-        return;
-    }
-    OutputBytes_ += frameBytes;
-    FlushOutput();
-}
-
-void HostSession::latchOutputAllocationFailure() noexcept
-{
-    // Dropping a whole event would silently lose an outcome; fail the channel
-    // like a send error so the client observes the session end instead.
-    LUDUS_LOG_ERROR(LOG_SESSION, "control-channel output allocation failed");
-    ChannelFailed_ = true;
-    StopLatched_ = true;
-}
-
-void HostSession::FlushOutput() noexcept
-{
-    while (Output_.IsEmpty() == false && ChannelFailed_ == false)
-    {
-        OutputFrame& frame = Output_.GetFirst();
-        usize sent = 0;
-        const control_channel::TransferStatus status = control_channel::Send(ControlFd_,
-                                                                             frame.Bytes.GetData() + frame.Offset,
-                                                                             frame.Bytes.GetSize() - frame.Offset,
-                                                                             sent);
-        if (status == control_channel::TransferStatus::WouldBlock)
-        {
-            return;
-        }
-        if (status != control_channel::TransferStatus::Transferred)
-        {
-            ChannelFailed_ = true;
-            StopLatched_ = true;
-            return;
-        }
-        frame.Offset += sent;
-        OutputBytes_ -= sent;
-        if (frame.Offset == frame.Bytes.GetSize())
-        {
-            Output_.RemoveAt(0);
-        }
-    }
-}
-
 void HostSession::EmitReloadPhase(ReloadPhase phase) noexcept
 {
     Message m;
@@ -257,7 +173,7 @@ void HostSession::EmitReloadPhase(ReloadPhase phase) noexcept
     m.SetHexId("session", SessionId_);
     m.SetString("phase", protocol::ReloadPhaseName(phase));
     m.SetHexId("generation", ActiveGeneration_);
-    Emit(m);
+    mReplies.Emit(m);
 }
 
 void HostSession::EmitCommandResult(uint64 requestId, CommandStatus status, std::string_view message) noexcept
@@ -276,17 +192,7 @@ void HostSession::EmitCommandResult(uint64 requestId, CommandStatus status, std:
     {
         m.SetString("message", message);
     }
-    if (RetainPending_ && requestId == PendingRequest_)
-    {
-        RetainPending_ = false;
-        if (Results_.TryAdd({requestId, std::move(PendingPayload_), m}) == false)
-        {
-            // A mutation outcome that cannot be retained cannot be reconciled.
-            latchOutputAllocationFailure();
-            return;
-        }
-    }
-    Emit(m, StopLatched_);
+    mReplies.EmitResult(m, requestId, shouldStop());
 }
 
 void HostSession::EmitReady() noexcept
@@ -304,12 +210,12 @@ void HostSession::EmitReady() noexcept
     ready.SetUint("abi_major", CurrentAbiMajor());
     ready.SetUint("abi_minor", CurrentAbiMinor());
     ready.SetUint("fast_forward_multiplier", HOST_FAST_FORWARD_TICKS_PER_FRAME);
-    Emit(ready);
+    mReplies.Emit(ready);
 }
 
 bool HostSession::PrepareInitialLoad(std::string_view path, uint64 generation, game_api::ByteView authored) noexcept
 {
-    if (ControlFd_ < 0 || Services_.IsValid() == false || generation == 0 || path.empty() ||
+    if (mReplies.GetDescriptor() < 0 || Services_.IsValid() == false || generation == 0 || path.empty() ||
         State_ != PlayState::Stopped)
     {
         return false;
@@ -379,7 +285,7 @@ bool HostSession::LoadInitial(std::string_view modulePath, uint64 generation, ga
         mod.SetUint("capabilities", Active_.Metadata().Capabilities);
         mod.SetUint("property_schema", Active_.Metadata().PropertySchemaVersion);
         mod.SetUint("checkpoint_schema", Active_.Metadata().CheckpointSchemaVersion);
-        Emit(mod);
+        mReplies.Emit(mod);
     }
     return true;
 }
@@ -435,7 +341,7 @@ bool HostSession::updateGame(bool shouldAdvance) noexcept
         // silently ignored result (review finding 8). Latch Failed and stop.
         LUDUS_LOG_ERROR(LOG_SESSION, "module Update failed at frame {}: {}", FrameIndex_, static_cast<uint32>(status));
         State_ = PlayState::Failed;
-        StopLatched_ = true;
+        mIsStopLatched = true;
         return false;
     }
     LastRender_ = render;
@@ -451,19 +357,19 @@ bool HostSession::updateGame(bool shouldAdvance) noexcept
 
 bool HostSession::PumpControl() noexcept
 {
-    FlushOutput();
-    if (StopLatched_ || ChannelFailed_)
+    mReplies.Flush();
+    if (shouldStop() == true)
     {
         return false;
     }
-    if (ControlFd_ < 0)
+    if (mReplies.GetDescriptor() < 0)
     {
         return true;
     }
     std::array<ludus::foundation::uint8, MAX_CONTROL_READ_BYTES> buffer = {};
     usize received = 0;
     const control_channel::TransferStatus status =
-        control_channel::Receive(ControlFd_, buffer.data(), buffer.size(), received);
+        control_channel::Receive(mReplies.GetDescriptor(), buffer.data(), buffer.size(), received);
     if (status == control_channel::TransferStatus::Closed)
     {
         // EOF cancels the session (design 10); it does not reconnect.
@@ -484,7 +390,7 @@ bool HostSession::PumpControl() noexcept
             continue;
         }
         Dispatch(command);
-        if (StopLatched_)
+        if (shouldStop() == true)
         {
             return false;
         }
@@ -517,7 +423,7 @@ void HostSession::Dispatch(const Message& command) noexcept
         EmitCommandResult(requestId, CommandStatus::ProtocolError, "protocol/request/session/epoch mismatch");
         return;
     }
-    RetainPending_ = false;
+    mReplies.ResetPendingResult();
     bool knownFields = false;
     if (type == "Ack")
     {
@@ -591,21 +497,14 @@ void HostSession::Dispatch(const Message& command) noexcept
             EmitCommandResult(requestId, CommandStatus::InvalidRequest, "missing acknowledge id");
             return;
         }
-        for (usize i = 0; i < Results_.GetSize(); ++i)
-        {
-            if (Results_[i].Request == acknowledged)
-            {
-                Results_.RemoveAt(i);
-                break;
-            }
-        }
+        mReplies.Acknowledge(acknowledged);
         EmitCommandResult(requestId, CommandStatus::Ok, "acknowledged");
         return;
     }
 
     if (type == protocol::CommandKindName(CommandKind::Stop))
     {
-        StopLatched_ = true;
+        mIsStopLatched = true;
         if (State_ != PlayState::CleanupUnknown && State_ != PlayState::Failed)
         {
             State_ = PlayState::Stopping;
@@ -627,7 +526,7 @@ void HostSession::Dispatch(const Message& command) noexcept
         AwaitingLoad_ = false; // No retry may create a second instance.
         if (LoadInitial(InitialPath_, InitialGeneration_, InitialAuthored_) == false)
         {
-            StopLatched_ = true;
+            mIsStopLatched = true;
             EmitCommandResult(requestId, CommandStatus::IncompatibleModule, "initial load failed");
         }
         else
@@ -636,50 +535,38 @@ void HostSession::Dispatch(const Message& command) noexcept
         }
         return;
     }
-    const bool mutation = type != protocol::CommandKindName(CommandKind::Status) && type != "Hello" &&
-                          type != protocol::CommandKindName(CommandKind::ReadProperties);
-    if (mutation)
+    const bool isMutation = type != protocol::CommandKindName(CommandKind::Status) && type != "Hello" &&
+                            type != protocol::CommandKindName(CommandKind::ReadProperties);
+    if (isMutation == true)
     {
         if (State_ == PlayState::CleanupUnknown || State_ == PlayState::Failed)
         {
             EmitCommandResult(requestId, CommandStatus::RestartRequired, "retirement is uncertain; restart the host");
             return;
         }
-        const std::string payload = command.Serialize();
-        for (const auto& retained : Results_)
+        switch (mReplies.AdmitMutation(command, requestId))
         {
-            if (retained.Request == requestId)
-            {
-                if (retained.Payload == payload)
-                {
-                    Emit(retained.Result);
-                }
-                else
-                {
-                    EmitCommandResult(requestId, CommandStatus::InvalidRequest, "request id payload mismatch");
-                }
+            case MutationAdmission::Accepted:
+                break;
+            case MutationAdmission::Replayed:
+            case MutationAdmission::ChannelFailed:
                 return;
-            }
+            case MutationAdmission::PayloadMismatch:
+                EmitCommandResult(requestId, CommandStatus::InvalidRequest, "request id payload mismatch");
+                return;
+            case MutationAdmission::OutcomeExpired:
+                EmitCommandResult(requestId,
+                                  CommandStatus::InvalidRequest,
+                                  "outcome no longer retained; reconcile with Status");
+                return;
+            case MutationAdmission::Busy:
+                EmitCommandResult(requestId,
+                                  CommandStatus::Busy,
+                                  "acknowledge results or drain output before mutation");
+                return;
         }
-        if (requestId <= HighestMutationRequest_)
-        {
-            EmitCommandResult(requestId,
-                              CommandStatus::InvalidRequest,
-                              "outcome no longer retained; reconcile with Status");
-            return;
-        }
-        if (Results_.GetSize() >= protocol::kMaxRetainedResults || OutputBytes_ > protocol::kMaxCommandQueueBytes / 2 ||
-            Output_.GetSize() >= protocol::kMaxPendingCommands / 2)
-        {
-            EmitCommandResult(requestId, CommandStatus::Busy, "acknowledge results or drain output before mutation");
-            return;
-        }
-        PendingRequest_ = requestId;
-        HighestMutationRequest_ = requestId;
-        PendingPayload_ = payload;
-        RetainPending_ = true;
     }
-    if (mutation || type == "ReadProperties")
+    if (isMutation == true || type == "ReadProperties")
     {
         uint64 expected = 0;
         if (command.GetHexId("expected_generation", expected) == false || expected != ActiveGeneration_)
@@ -712,7 +599,7 @@ void HostSession::Dispatch(const Message& command) noexcept
         m.SetHexId("clear_asset_generation", Presenter_ == nullptr ? 0 : Presenter_->ClearConfigurationGeneration());
         m.SetUint("work_leases", Services_.OutstandingWork());
         m.SetUint("host_allocations", Services_.OutstandingAllocations());
-        m.SetUint("retained_results", Results_.GetSize());
+        m.SetUint("retained_results", mReplies.GetRetainedCount());
         m.SetString("identity", CurrentHostIdentity());
         m.SetUint("capabilities", Active_.Metadata().Capabilities);
         m.SetUint("schema_version", Active_.Metadata().PropertySchemaVersion);
@@ -728,27 +615,10 @@ void HostSession::Dispatch(const Message& command) noexcept
                 EmitCommandResult(requestId, CommandStatus::InvalidRequest, "invalid reconciliation id");
                 return;
             }
-            m.SetHexId("reconciled_request", reconcile);
-            m.SetString("reconciled_status", "NotRetained");
-            for (const auto& retained : Results_)
-            {
-                if (retained.Request == reconcile)
-                {
-                    std::string status;
-                    (void)retained.Result.GetString("status", status);
-                    m.SetString("reconciled_status", status);
-                    break;
-                }
-            }
+            mReplies.WriteReconciliation(reconcile, m);
         }
-        if (Results_.IsEmpty() == false)
-        {
-            m.SetHexId("last_request", Results_.GetLast().Request);
-            std::string status;
-            (void)Results_.GetLast().Result.GetString("status", status);
-            m.SetString("last_status", status);
-        }
-        Emit(m);
+        mReplies.WriteLastResult(m);
+        mReplies.Emit(m);
         return;
     }
     if (type == "ScriptDebug")
@@ -1307,7 +1177,7 @@ RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenter) noex
         const uint64 maximumUpdates = maxFrames == 0 ? HOST_FAST_FORWARD_TICKS_PER_FRAME
                                                      : (FrameIndex_ < maxFrames ? maxFrames - FrameIndex_ : 0);
         stepFrame(maximumUpdates);
-        if (StopLatched_)
+        if (shouldStop() == true)
         {
             break;
         }
@@ -1323,7 +1193,7 @@ RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenter) noex
                 frame.SetHexId("session", SessionId_);
                 frame.SetHexId("generation", ActiveGeneration_);
                 frame.SetUint("presented_frames", 1);
-                Emit(frame);
+                mReplies.Emit(frame);
             }
             if (result != RunResult::Ok)
             {
@@ -1354,17 +1224,9 @@ RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenter) noex
         ended.SetUint("protocol", protocol::kProtocolVersion);
         ended.SetHexId("session", SessionId_);
         ended.SetString("state", PlayStateName(State_));
-        Emit(ended, true);
+        mReplies.Emit(ended, true);
     }
-    // Bounded terminal flush; a client that never reads cannot hang Stop.
-    for (int i = 0; i < 100 && Output_.IsEmpty() == false && ChannelFailed_ == false; ++i)
-    {
-        FlushOutput();
-        if (Output_.IsEmpty() == false)
-        {
-            control_channel::WaitWritable(ControlFd_, 2);
-        }
-    }
+    mReplies.FlushTerminal();
 
     if (State_ == PlayState::CleanupUnknown || State_ == PlayState::Failed)
     {

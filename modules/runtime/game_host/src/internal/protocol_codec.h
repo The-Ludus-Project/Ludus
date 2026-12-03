@@ -86,6 +86,8 @@ private:
 // reject NUL; the JSON codec permits an escaped NUL in an ordinary string.
 [[nodiscard]] bool ValidUtf8(std::string_view text, bool allowNul = false) noexcept;
 
+inline constexpr usize CONTROL_FRAME_PREFIX_BYTES = sizeof(uint32);
+
 // Frame a serialized message with a 4-byte little-endian length prefix.
 // Returns false if the payload exceeds kMaxControlFrameBytes or the frame
 // cannot be allocated; outFrame is unchanged on failure.

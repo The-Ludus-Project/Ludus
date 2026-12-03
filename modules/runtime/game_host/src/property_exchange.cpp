@@ -328,14 +328,13 @@ protocol::CommandStatus HostSession::PublishProperties(uint64 requestId) noexcep
             return CommandStatus::HostFailed;
         }
     }
-    if (OutputBytes_ + total + frames.GetSize() * 4 + 4096 > protocol::kMaxCommandQueueBytes ||
-        Output_.GetSize() + frames.GetSize() + 1 > protocol::kMaxPendingCommands)
+    if (mReplies.HasRoomForPropertyReply(total, frames.GetSize()) == false)
     {
         return CommandStatus::Busy;
     }
-    for (const auto& frame : frames)
+    for (const Message& frame : frames)
     {
-        Emit(frame);
+        mReplies.Emit(frame);
     }
     return CommandStatus::Ok;
 }

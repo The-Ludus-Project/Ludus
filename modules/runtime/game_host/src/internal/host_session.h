@@ -10,6 +10,7 @@
 // property/asset commands are implemented here so one owner serializes reload
 // against property/pause/step commands and Stop supersedes queued work.
 
+#include "internal/control_replies.h"
 #include "internal/host_pacing.h"
 #include "internal/host_services.h"
 #include "internal/module_loader.h"
@@ -20,6 +21,7 @@
 #include <ludus/runtime/game_host/host.h>
 #include <ludus/runtime/game_host/protocol.h>
 
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/containers/array.hpp>
@@ -133,11 +135,10 @@ public:
     [[nodiscard]] protocol::CommandStatus ReloadTo(std::string_view newModulePath, uint64 newGeneration) noexcept;
 
 private:
-    // Emit an event frame on the control channel (no-op if no control fd).
-    void Emit(const protocol::Message& message, bool priority = false) noexcept;
-    void FlushOutput() noexcept;
-    // Fails the control channel after an output/result allocation failure.
-    void latchOutputAllocationFailure() noexcept;
+    [[nodiscard]] LUDUS_INLINE bool shouldStop() const noexcept
+    {
+        return mIsStopLatched == true || mReplies.HasFailed() == true;
+    }
     void EmitReloadPhase(protocol::ReloadPhase phase) noexcept;
     void EmitCommandResult(uint64 requestId, protocol::CommandStatus status, std::string_view message) noexcept;
     void EmitReady() noexcept;
@@ -163,11 +164,10 @@ private:
     uint64 ProjectId_ = 0;
     uint64 GameId_ = 0;
     uint64 ProjectEpoch_ = 1;
-    int32 ControlFd_ = -1;
 
     PlayState State_ = PlayState::Stopped;
     RunResult InitialFailure_ = RunResult::IncompatibleModule;
-    bool StopLatched_ = false;
+    bool mIsStopLatched = false;
     bool ActiveRetired_ = false;
     bool InstanceReady_ = false;
     bool Quiesced_ = false;
@@ -204,26 +204,6 @@ private:
     game_api::GameInstance* Instance_ = nullptr;
 
     protocol::FrameReader Reader_;
-    struct OutputFrame
-    {
-        ludus::foundation::Array<ludus::foundation::uint8> Bytes;
-        usize Offset = 0;
-    };
-    // Capacity is reserved at construction; an allocation failure while
-    // queueing latches the channel as failed instead of dropping a frame.
-    ludus::foundation::Array<OutputFrame> Output_;
-    usize OutputBytes_ = 0;
-    bool ChannelFailed_ = false;
-    struct RetainedResult
-    {
-        uint64 Request = 0;
-        std::string Payload;
-        protocol::Message Result;
-    };
-    ludus::foundation::Array<RetainedResult> Results_;
-    uint64 PendingRequest_ = 0;
-    std::string PendingPayload_;
-    bool RetainPending_ = false;
-    uint64 HighestMutationRequest_ = 0;
+    control_channel::ControlReplies mReplies;
 };
 } // namespace ludus::runtime::game_host
