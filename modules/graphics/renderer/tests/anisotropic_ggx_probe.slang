@@ -1,19 +1,18 @@
 #include "material_scattering.slang"
 #include "raster_bindings.slang"
 
-struct DirectionalGgxProbe
-{
-    float4 ViewTangent;
-    float4 LightTangent;
-    float4 WidthsAndResult;
-};
+static const uint WORDS_PER_PROBE = 3;
+static const uint LIGHT_WORD = 1;
+static const uint WIDTHS_AND_RESULT_WORD = 2;
+LUDUS_SHADER_BINDING(0) RWStructuredBuffer<float4> Probes;
 
-LUDUS_SHADER_BINDING(0) RWStructuredBuffer<DirectionalGgxProbe> Probes;
-
-[shader("compute")][numthreads(1, 1, 1)] void ComputeMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
-    DirectionalGgxProbe probe = Probes[dispatchThreadId.x];
-    float3 halfTangent = NormalizeOrZero(probe.ViewTangent.xyz + probe.LightTangent.xyz);
-    probe.WidthsAndResult.z =
-        ComputeDirectionalGgx(probe.WidthsAndResult.xy, probe.ViewTangent.xyz, probe.LightTangent.xyz, halfTangent).z;
-    Probes[dispatchThreadId.x] = probe;
+[shader("compute")][numthreads(1, 1, 1)] void
+ComputeMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    uint baseWord = dispatchThreadId.x * WORDS_PER_PROBE;
+    float3 viewTangent = Probes[baseWord].xyz;
+    float3 lightTangent = Probes[baseWord + LIGHT_WORD].xyz;
+    float4 widthsAndResult = Probes[baseWord + WIDTHS_AND_RESULT_WORD];
+    float3 halfTangent = NormalizeOrZero(viewTangent + lightTangent);
+    widthsAndResult.z = ComputeDirectionalGgx(widthsAndResult.xy, viewTangent, lightTangent, halfTangent).z;
+    Probes[baseWord + WIDTHS_AND_RESULT_WORD] = widthsAndResult;
 }

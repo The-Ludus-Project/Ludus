@@ -190,6 +190,25 @@ produces six materials in LUSCN v17. **Aniso Tangents** and **Aniso Tan +
 Rotation** retain their scalar input profile. **Aniso Tan + Texture** and
 **Aniso Tan + Rotation + Texture** emit one fallback warning each.
 
+To compare the World and installed SDK, build the native Editor tests and
+install the SDK. Run the [standalone capture driver](project-sdk-workflow.md#run-the-standalone-qualification)
+with the Khronos GLB on a device with native ray queries:
+
+```bash
+python3 tests/sdk_consumer/project_brdf_world/verify.py \
+    --anisotropy /path/to/AnisotropyRotationTest.glb \
+    --editor out/build/macos-clang-development/apps/editor/ludus_editor_tests \
+    --sdk out/install/macos-clang-development \
+    --evidence out/anisotropy-world
+```
+
+The Editor imports the asset, adds two directional lights, saves and reopens
+the World, and exports one cooked scene and its camera. The driver checks that
+the installed SDK app draws exactly those bytes. It compares the SDK's raw
+graph capture with the World's graph capture for each light using a 3% bound
+on summed per-pixel RGB error relative to the World's radiance. The export
+also saves the World's paired CPU and GPU reference captures for both lights.
+
 ### Export static 3D art for Ludus
 
 Prefer glTF 2.0 for static 3D art from a modelling tool. It carries the scene
