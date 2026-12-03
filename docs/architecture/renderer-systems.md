@@ -911,6 +911,11 @@ diameter. Near-plane intersections remain conservatively large. Feed
 position. Shadow and reference views use full geometry. Automatic simplification,
 streaming, spatial indexing and occlusion are outside this implementation.
 
+Use conventional per-vertex UVs for these authored alternatives. The Infinite
+head retessellation trial found that the tested shared volume mappings missed
+either the projected texture-error budget or the per-vertex storage budget.
+[Volume-encoded UV trial](../development/benchmark-scenes.md#compare-volume-encoded-uvs-after-retessellation)
+
 ### Correctness and measurement
 
 The [shared SDK fixture](../../tests/sdk_consumer/l5_scene.h) contains 256 objects,
