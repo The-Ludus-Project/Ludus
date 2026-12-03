@@ -11,6 +11,7 @@
 // Contract: docs/architecture/ui.md#u1-text-adapter.
 
 #include "renderer_overlay.h"
+#include "ui_filter_footprint.h"
 
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/base/types.h>
@@ -48,6 +49,7 @@
 namespace
 {
 using namespace ludus::foundation;
+namespace fixture = ludus::sdk_fixture;
 namespace rr = ludus::graphics::renderer;
 namespace rhi = ludus::graphics::rhi;
 namespace gt = ludus::graphics::text;
@@ -105,10 +107,16 @@ enum class CaseKind : uint8
 {
     /// Prepare labels for the case's scale, draw them and check every pixel.
     Draw,
+    /// Return to the first raster size and reuse its coverage without an upload.
+    ReturnToOne,
+    /// Change the logical viewport extent while keeping the current raster size.
+    Resize,
     /// Request a label the atlas cannot hold; the last ready labels must draw unchanged.
     Exhausted,
     /// Destroy the device and rebuild every GPU object from the CPU labels and atlas shadow.
     DeviceLoss,
+    /// Measure a one-texel atlas cell over horizontal and diagonal phases.
+    FilterFootprint,
 };
 
 struct TextCase final
@@ -120,20 +128,25 @@ struct TextCase final
     CaseKind Kind = CaseKind::Draw;
 };
 #if defined(LUDUS_PLATFORM_WEB)
-constexpr usize CASE_COUNT = 3;
+constexpr usize CASE_COUNT = 4;
 #else
-constexpr usize CASE_COUNT = 5;
+constexpr usize CASE_COUNT = 8;
 #endif
-/// Cases after the third reuse its mapping and must reproduce its bytes.
-constexpr usize REFERENCE_CASE = 2;
 constexpr core::StaticArray<TextCase, CASE_COUNT> CASES{{
     {"scale 1", 1, 48, 32, CaseKind::Draw},
+#if !defined(LUDUS_PLATFORM_WEB)
+    {"scale 1.5", 1.5F, 72, 48, CaseKind::Draw},
+#endif
     {"scale 2", 2, 96, 64, CaseKind::Draw},
-    {"scale 2 after resize", 2, 80, 60, CaseKind::Draw},
+#if !defined(LUDUS_PLATFORM_WEB)
+    {"scale 1 after other raster sizes", 1, 48, 32, CaseKind::ReturnToOne},
+#endif
+    {"scale 2 after resize", 2, 80, 60, CaseKind::Resize},
 #if !defined(LUDUS_PLATFORM_WEB)
     {"atlas exhaustion keeps the last ready labels", 2, 80, 60, CaseKind::Exhausted},
     {"rebuilt after device loss", 2, 80, 60, CaseKind::DeviceLoss},
 #endif
+    {"fractional atlas filter footprint", 1, 48, 32, CaseKind::FilterFootprint},
 }};
 
 enum class Step : uint8
@@ -159,6 +172,7 @@ ui::Context gContext;
 rr::PreparedOverlay gOverlay;
 core::StaticArray<rhi::TextureHandle, CASE_COUNT> gTargets;
 rhi::TextureHandle gAtlasTexture;
+gt::CoverageAtlas gFootprintAtlas;
 /// Atlas revision gAtlasTexture holds; a new texture is published when the labels need a newer one.
 uint64 gPublishedRevision = 0;
 bool hasPublishedAtlas = false;
@@ -166,11 +180,14 @@ rhi::ReadbackTicket gReadback;
 Step gStep = Step::StartDevice;
 usize gCaseIndex = 0;
 ui_text::UiTextReport gReport;
-core::StaticArray<uint64, CASE_COUNT> gHashes;
 /// Globals, not Tick locals: the browser main loop runs on a 64 KiB stack.
 Pixels gPixels;
 /// The last checked frame, kept while a replacement is prepared so a failure never erases it.
 Pixels gLastFrame;
+#if !defined(LUDUS_PLATFORM_WEB)
+Pixels gFirstFrame;
+usize gAtlasUploads = 0;
+#endif
 bool isFixtureDone = false;
 bool hasFixtureFailed = false;
 
@@ -178,8 +195,10 @@ bool hasFixtureFailed = false;
 core::UniquePtr<ludus::platform::Window> gPlatformWindow;
 // clang-format off
 EM_JS(int32, SelectBackend, (), { const s = new URL(location.href).searchParams.get('backend'); return s === 'webgpu' ? 1 : s === 'webgl2' ? 2 : 0; });
-EM_JS(void, ReportCase, (int32 index, uint32 scale, uint32 width, uint32 height, uint32 runs, uint32 textRuns, uint32 glyphs, uint32 culled, uint32 hashHigh, uint32 hashLow), {
+EM_JS(void, ReportCase, (int32 index, uint32 scale, uint32 width, uint32 height, uint32 runs, uint32 textRuns, uint32 glyphs, uint32 culled, uint32 hashHigh, uint32 hashLow, const uint8* pixels, usize bytes), {
     const node = document.querySelector('#status');
+    node.readbacks = node.readbacks || [];
+    node.readbacks[index] = HEAPU8.slice(pixels, pixels + bytes);
     node.dataset['case' + index] = [scale, width, height, runs, textRuns, glyphs, culled, (hashHigh >>> 0).toString(16).padStart(8, '0') + (hashLow >>> 0).toString(16).padStart(8, '0')].join(',');
 });
 EM_JS(void, ReportState, (int32 state, int32 backend, uint32 cases), {
@@ -194,7 +213,20 @@ int32 SelectBackend() noexcept
 {
     return 0;
 }
-void ReportCase(int32, uint32, uint32, uint32, uint32, uint32, uint32, uint32, uint32, uint32) noexcept {}
+void ReportCase(int32,
+                uint32,
+                uint32,
+                uint32,
+                uint32,
+                uint32,
+                uint32,
+                uint32,
+                uint32,
+                uint32,
+                const uint8*,
+                usize) noexcept
+{
+}
 void ReportState(int32, int32, uint32) noexcept {}
 #endif
 
@@ -414,6 +446,8 @@ constexpr uint32 EXHAUSTING_PIXELS = 256;
 cpu::FontSystem* gFontsOrNull = nullptr;
 cpu::FontId gFont;
 ui_text::LabelCache gCache;
+float32 gButtonLogicalAdvance = 0;
+float32 gCaptionLogicalAdvance = 0;
 /// Font-system counters before the device-loss rebuild; shaping and rasterization must not rerun.
 cpu::FontSystemCounters gCountersBeforeLoss;
 
@@ -434,6 +468,64 @@ cpu::FontSystemCounters gCountersBeforeLoss;
            cpu::CreateFontSystem({}, &gFontsOrNull) == cpu::Status::Ok &&
            cpu::LoadFont(gFontsOrNull, {bytes.GetData(), bytes.GetSize()}, 0, &gFont) == cpu::Status::Ok &&
            gCache.Initialize(gFontsOrNull) == Status::Ready;
+}
+
+[[nodiscard]] bool
+CheckRasterCells(const cpu::LayoutView& layout, const ui_text::Label& label, uint32 rasterPixels) noexcept
+{
+    if (layout.PixelHeight != rasterPixels || label.Glyphs.size() != layout.Glyphs.size() ||
+        label.OffsetX != LABEL_OFFSET_X || label.BaselineY != LABEL_BASELINE_Y)
+    {
+        return false;
+    }
+    for (usize index = 0; index < layout.Glyphs.size(); ++index)
+    {
+        gt::AtlasGlyph expected;
+        const gt::TextQuad& quad = label.Glyphs[index];
+        if (gCache.GetAtlas().Find({FONT_VERSION, layout.Glyphs[index].GlyphId, rasterPixels}, expected) !=
+                Status::Ready ||
+            quad.Uv != expected.Uv)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] bool CheckLabel(cpu::LayoutId layout, ui::WidgetId element, uint32 rasterPixels, float32 scale) noexcept
+{
+    cpu::LayoutView view;
+    if (cpu::GetLayout(gFontsOrNull, layout, &view) != cpu::Status::Ok)
+    {
+        return false;
+    }
+    for (const ui_text::Label& label : gCache.GetLabels())
+    {
+        if (label.Element == element)
+        {
+            const float32 logicalAdvance = view.Metrics.AdvanceX / scale;
+            float32& firstAdvance = element == BUTTON ? gButtonLogicalAdvance : gCaptionLogicalAdvance;
+            if (gCaseIndex == 0)
+            {
+                firstAdvance = logicalAdvance;
+            }
+            // Each shaped advance is independently rounded to 26.6 units at
+            // both sizes. One logical unit in that representation per glyph
+            // bounds the combined rounding at scales greater than or equal to 1.
+            const float32 tolerance = static_cast<float32>(view.Glyphs.size()) / cpu::ShapedGlyph::UNITS_PER_PIXEL;
+            const float32 difference = logicalAdvance - firstAdvance;
+            LUDUS_LOG_INFO(LOG_UI_TEXT,
+                           "Label {}: raster {} px, logical pen advance {}, origin {}, baseline {}",
+                           element,
+                           rasterPixels,
+                           logicalAdvance,
+                           label.OffsetX,
+                           label.BaselineY);
+            return difference >= -tolerance && difference <= tolerance && label.Scale == scale &&
+                   CheckRasterCells(view, label, rasterPixels) == true;
+        }
+    }
+    return false;
 }
 
 /// Shape a run, copy it into the element's label and destroy the layout: the cache keeps no borrow.
@@ -457,7 +549,11 @@ cpu::FontSystemCounters gCountersBeforeLoss;
     source.OffsetX = LABEL_OFFSET_X;
     source.BaselineY = LABEL_BASELINE_Y;
     source.Color = color;
-    const Status set = gCache.SetLabel(source, outUpdate);
+    Status set = gCache.SetLabel(source, outUpdate);
+    if (set == Status::Ready && CheckLabel(layout, element, pixelHeight, scale) == false)
+    {
+        set = Status::Failed;
+    }
     static_cast<void>(cpu::DestroyLayout(gFontsOrNull, layout));
     return set;
 }
@@ -465,11 +561,29 @@ cpu::FontSystemCounters gCountersBeforeLoss;
 [[nodiscard]] bool PrepareLabels(const TextCase& test) noexcept
 {
     ui_text::LabelUpdate update;
-    if (test.Kind == CaseKind::Draw)
+    if (test.Kind == CaseKind::Draw || test.Kind == CaseKind::ReturnToOne || test.Kind == CaseKind::Resize)
     {
         const uint32 pixels = GetRasterPixels(test);
-        return SetLabel(BUTTON, BUTTON_TEXT, pixels, test.Scale, WHITE, update) == Status::Ready &&
-               SetLabel(CAPTION, CAPTION_TEXT, pixels, test.Scale, YELLOW, update) == Status::Ready;
+        const uint64 revision = gCache.GetAtlasRevision();
+        const uint64 rasterCalls = cpu::GetCounters(gFontsOrNull).RasterizeCalls;
+        if (SetLabel(BUTTON, BUTTON_TEXT, pixels, test.Scale, WHITE, update) != Status::Ready ||
+            SetLabel(CAPTION, CAPTION_TEXT, pixels, test.Scale, YELLOW, update) != Status::Ready)
+        {
+            return false;
+        }
+        const uint64 addedRasterCalls = cpu::GetCounters(gFontsOrNull).RasterizeCalls - rasterCalls;
+        const bool hasNewCells = gCache.GetAtlasRevision() != revision;
+        LUDUS_LOG_INFO(LOG_UI_TEXT,
+                       "{}: {} new raster calls at {} px, atlas revision {}",
+                       test.Name,
+                       addedRasterCalls,
+                       pixels,
+                       gCache.GetAtlasRevision());
+        // The resized case keeps the 2x raster size. All other Draw cases
+        // introduce a size; the explicit return must reuse the initial cells.
+        const bool shouldReuse = test.Kind == CaseKind::ReturnToOne || test.Kind == CaseKind::Resize;
+        return shouldReuse == true ? hasNewCells == false && addedRasterCalls == 0
+                                   : hasNewCells == true && addedRasterCalls > 0;
     }
     if (test.Kind == CaseKind::Exhausted)
     {
@@ -507,8 +621,46 @@ cpu::FontSystemCounters gCountersBeforeLoss;
 }
 #endif
 
+[[nodiscard]] bool PublishAtlas(const TextCase& test, const gt::CoverageAtlas& atlas) noexcept
+{
+    // Earlier overlay versions were released after readback.
+    if (hasPublishedAtlas == true)
+    {
+        const Status destroyed = rhi::Destroy(gDevice, gAtlasTexture);
+        if (destroyed != Status::Ready)
+        {
+            return Fail("releasing the previous atlas", destroyed);
+        }
+        gAtlasTexture = {};
+    }
+    const Status published = atlas.Publish(gDevice, gAtlasTexture);
+    if (IsAccepted(published) == false)
+    {
+        return Fail("publishing atlas", published);
+    }
+#if !defined(LUDUS_PLATFORM_WEB)
+    ++gAtlasUploads;
+    LUDUS_LOG_INFO(LOG_UI_TEXT, "{}: atlas upload {}", test.Name, gAtlasUploads);
+#else
+    static_cast<void>(test);
+#endif
+    hasPublishedAtlas = true;
+    return true;
+}
+
 [[nodiscard]] bool PrepareCase(const TextCase& test) noexcept
 {
+    if (test.Kind == CaseKind::FilterFootprint)
+    {
+        gList.Clear();
+        const Status prepared =
+            fixture::PrepareFilterFootprint(gFootprintAtlas, gList, gContext, test.Width, test.Height, gReport);
+        if (prepared != Status::Ready)
+        {
+            return Fail(test.Name, prepared);
+        }
+        return PublishAtlas(test, gFootprintAtlas);
+    }
     const Document document = MakeDocument();
     const ui::Viewport viewport{
         {0, 0, static_cast<float32>(test.Width) / test.Scale, static_cast<float32>(test.Height) / test.Scale}};
@@ -524,21 +676,14 @@ cpu::FontSystemCounters gCountersBeforeLoss;
         Stop(true);
         return false;
     }
-    if (hasPublishedAtlas == false || GetAtlasRevision() != gPublishedRevision)
+    const uint64 revision = GetAtlasRevision();
+    if (hasPublishedAtlas == false || revision != gPublishedRevision)
     {
-        // Earlier overlay versions were released after their readback, so the old texture is unused.
-        if (hasPublishedAtlas == true)
+        if (PublishAtlas(test, GetAtlas()) == false)
         {
-            static_cast<void>(rhi::Destroy(gDevice, gAtlasTexture));
-            gAtlasTexture = {};
+            return false;
         }
-        const Status published = GetAtlas().Publish(gDevice, gAtlasTexture);
-        if (IsAccepted(published) == false)
-        {
-            return Fail("publishing atlas", published);
-        }
-        hasPublishedAtlas = true;
-        gPublishedRevision = GetAtlasRevision();
+        gPublishedRevision = revision;
     }
     gList.Clear();
     const Status appended = ui_text::AppendUi(gList,
@@ -777,9 +922,54 @@ struct Composite final
     return true;
 }
 
+void ReportReadback(const TextCase& test, std::span<const uint8> pixels, uint64 hash) noexcept
+{
+    constexpr uint32 HASH_HALF_BITS = 32;
+    ReportCase(static_cast<int32>(gCaseIndex),
+               static_cast<uint32>(test.Scale),
+               test.Width,
+               test.Height,
+               static_cast<uint32>(gReport.Runs),
+               static_cast<uint32>(gReport.TextRuns),
+               static_cast<uint32>(gReport.GlyphQuads),
+               static_cast<uint32>(gReport.CulledGlyphs),
+               static_cast<uint32>(hash >> HASH_HALF_BITS),
+               static_cast<uint32>(hash),
+               pixels.data(),
+               pixels.size());
+}
+
+[[nodiscard]] bool CheckFootprintCase(const TextCase& test, std::span<const uint8> pixels) noexcept
+{
+    ReportReadback(test, pixels, HashPixels(pixels));
+    const fixture::FilterFootprintResult result =
+        fixture::CheckFilterFootprint({pixels.data(), pixels.size()}, test.Width, test.Height);
+    for (usize index = 0; index < fixture::FILTER_PHASES; ++index)
+    {
+        LUDUS_LOG_INFO(LOG_UI_TEXT,
+                       "Filter phase {}: tight ink {} / 255, extended ink {} / 255",
+                       index,
+                       result.TightInkBytes[index],
+                       result.ExtendedInkBytes[index]);
+    }
+    LUDUS_LOG_INFO(LOG_UI_TEXT, "{}: {} pixel mismatches", test.Name, result.Mismatches);
+    return result.Mismatches == 0 && gReport.Runs == 1 && gReport.TextRuns == 1 &&
+           gReport.GlyphQuads == fixture::FILTER_PHASES * 2 && gReport.CulledGlyphs == 0;
+}
+
+[[nodiscard]] ui::WidgetId Press(float32 x, float32 y) noexcept
+{
+    static_cast<void>(gContext.Route({ui::EventKind::PointerDown, x, y, 0}));
+    return gContext.Route({ui::EventKind::PointerUp, x, y, 0}).Activated;
+}
+
 /// Check every pixel against the composite and require text actually reached the frame.
 [[nodiscard]] bool CheckCase(const TextCase& test, std::span<const uint8> pixels) noexcept
 {
+    if (test.Kind == CaseKind::FilterFootprint)
+    {
+        return CheckFootprintCase(test, pixels);
+    }
     usize mismatches = 0;
     usize textPixels = 0;
     for (uint32 y = 0; y < test.Height; ++y)
@@ -813,47 +1003,53 @@ struct Composite final
     }
     // Probes: the overflow beyond the panel clip keeps the clear color, the sibling covers the
     // labels it overlaps with pure blue, and a press on the button's label activates the button.
-    const uint32 scale = static_cast<uint32>(test.Scale);
-    const uint32 overflowX = static_cast<uint32>(PANEL_OFFSET + PANEL_WIDTH) * scale;
-    const uint32 overflowY = static_cast<uint32>(PANEL_OFFSET + CAPTION_OFFSET_Y + LABEL_BASELINE_Y - 1) * scale;
+    const uint32 overflowX = static_cast<uint32>((PANEL_OFFSET + PANEL_WIDTH) * test.Scale);
+    const uint32 overflowY = static_cast<uint32>((PANEL_OFFSET + CAPTION_OFFSET_Y + LABEL_BASELINE_Y - 1) * test.Scale);
     usize probeFailures = 0;
     if (overflowX < test.Width)
     {
         const uint8* pixel = pixels.data() + (usize{overflowY} * test.Width + overflowX) * CHANNEL_COUNT;
         probeFailures += pixel[3] == 0 ? 0 : 1;
     }
-    const uint32 siblingX = static_cast<uint32>(SIBLING_OFFSET_X + 1) * scale;
-    const uint32 siblingY = static_cast<uint32>(PANEL_OFFSET + CHILD_OFFSET + LABEL_BASELINE_Y - 1) * scale;
+    const uint32 siblingX = static_cast<uint32>((SIBLING_OFFSET_X + 1) * test.Scale);
+    const uint32 siblingY = static_cast<uint32>((PANEL_OFFSET + CHILD_OFFSET + LABEL_BASELINE_Y - 1) * test.Scale);
     const uint8* sibling = pixels.data() + (usize{siblingY} * test.Width + siblingX) * CHANNEL_COUNT;
     constexpr uint8 FULL = 255;
     probeFailures += sibling[0] == 0 && sibling[1] == 0 && sibling[2] == FULL && sibling[3] == FULL ? 0 : 1;
     const float32 pressX = PANEL_OFFSET + CHILD_OFFSET + LABEL_OFFSET_X + 1;
     const float32 pressY = PANEL_OFFSET + CHILD_OFFSET + LABEL_BASELINE_Y - 1;
-    static_cast<void>(gContext.Route({ui::EventKind::PointerDown, pressX, pressY, 0}));
-    probeFailures += gContext.Route({ui::EventKind::PointerUp, pressX, pressY, 0}).Activated == BUTTON ? 0 : 1;
+    probeFailures += Press(pressX, pressY) == BUTTON ? 0 : 1;
+    const float32 buttonLeft = PANEL_OFFSET + CHILD_OFFSET;
+    const float32 buttonRight = buttonLeft + BUTTON_WIDTH;
+    const float32 buttonTop = PANEL_OFFSET + CHILD_OFFSET;
+    // Probe the authored bounds in logical units above the overlapping sibling.
+    probeFailures += Press(buttonLeft - 0.5F, buttonTop) == 0 ? 0 : 1;
+    probeFailures += Press(buttonLeft, buttonTop) == BUTTON ? 0 : 1;
+    probeFailures += Press(buttonRight - 0.5F, buttonTop) == BUTTON ? 0 : 1;
+    probeFailures += Press(buttonRight, buttonTop) == 0 ? 0 : 1;
 
     const uint64 hash = HashPixels(pixels);
-    gHashes[gCaseIndex] = hash;
     // A repeated case must reproduce the last ready frame, which it keeps until then, byte for byte.
     bool doesRepeatMatch = true;
-    if (gCaseIndex > REFERENCE_CASE)
+    if (test.Kind == CaseKind::Exhausted || test.Kind == CaseKind::DeviceLoss)
     {
         for (usize index = 0; index < pixels.size(); ++index)
         {
             doesRepeatMatch = doesRepeatMatch == true && pixels[index] == gLastFrame[index];
         }
     }
-    constexpr uint32 HASH_HALF_BITS = 32;
-    ReportCase(static_cast<int32>(gCaseIndex),
-               scale,
-               test.Width,
-               test.Height,
-               static_cast<uint32>(gReport.Runs),
-               static_cast<uint32>(gReport.TextRuns),
-               static_cast<uint32>(gReport.GlyphQuads),
-               static_cast<uint32>(gReport.CulledGlyphs),
-               static_cast<uint32>(hash >> HASH_HALF_BITS),
-               static_cast<uint32>(hash));
+#if !defined(LUDUS_PLATFORM_WEB)
+    if (test.Kind == CaseKind::ReturnToOne)
+    {
+        constexpr usize COLD_UPLOADS = 3;
+        doesRepeatMatch = gAtlasUploads == COLD_UPLOADS;
+        for (usize index = 0; index < pixels.size(); ++index)
+        {
+            doesRepeatMatch = doesRepeatMatch == true && pixels[index] == gFirstFrame[index];
+        }
+    }
+#endif
+    ReportReadback(test, pixels, hash);
     LUDUS_LOG_INFO(LOG_UI_TEXT,
                    "{} on backend {}: {}x{} physical, {} fills and {} glyphs ({} culled) in {} runs ({} with text), "
                    "{} shaded pixels, atlas {} glyphs / {} texels, {} text pixels, {} mismatches, {} probe failures, "
@@ -1097,6 +1293,12 @@ void Tick() noexcept
             Stop(true);
             return;
         }
+#if !defined(LUDUS_PLATFORM_WEB)
+        if (gCaseIndex == 0)
+        {
+            gFirstFrame = gPixels;
+        }
+#endif
         gLastFrame = gPixels;
         ++gCaseIndex;
         gStep = gCaseIndex == CASE_COUNT ? Step::Complete : Step::PrepareCase;
