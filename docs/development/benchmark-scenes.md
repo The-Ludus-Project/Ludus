@@ -325,6 +325,63 @@ and joint reflectance filtering. [Blinn (1978)](https://ohiostate.pressbooks.pub
 [Baker (2005)](https://renderwonk.com/publications/i3d2005-tutorial/),
 [Lagarde (2017)](https://openproblems.realtimerendering.com/s2017/02-PhysicallyBasedMaterialWhereAreWe.pdf#page=31).
 
+## Check the Hair Curls strand proxy budget
+
+[Hair Curls](https://noobody.org/resources/#hair-curl) by Benedikt Bitterli is
+the static groom for [#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374).
+The test uses the complete black lock in `hair-curl/models/black_hair.pbrt`.
+It contains 10,000 cylindrical strands, each with 64 cubic B-spline spans.
+The [PBRT archive](https://noobody.org/resources/pbrt-v4/hair-curl.zip) includes
+the CC0 license. Its SHA-256 is
+`a0b130cc70b5032282740964afeb85da04e70f66ecd7f374f9bed714b9bdc102`.
+
+The prototype's ceiling is **1 GiB of combined incremental host and device
+geometry memory**, including cooking, BVH build, packing, upload and retained
+geometry. The workstation has 7.1 GiB of system memory shared with its Intel UHD
+620 GPU. A necessary admission check charges the GPU triangle records first.
+The existing reference-compute representation uses 16 float4 words per
+triangle, or 256 bytes. All the remaining allocations increase that cost.
+
+The offline preflight counts four- and eight-sided tubes with flat triangulated
+end caps. It converts each uniform cubic B-spline span to Bézier form and uses
+FoundationMath subdivision until the inner controls of the curve-minus-chord
+differ by at most one quarter of the strand radius. This threshold controls
+longitudinal centerline approximation. On a straight section the four- and
+eight-sided cross-sections have maximum radial errors of about 29% and 7.6%
+of the radius respectively.
+
+| Sides | Minimum triangles | Minimum packed bytes | Refined triangles | Refined packed bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 4 | 5,160,000 | 1,320,960,000 | 68,642,192 | 17,572,401,152 |
+| 8 | 10,360,000 | 2,652,160,000 | 137,324,384 | 35,155,042,304 |
+
+The minimum uses one segment per source span. Refinement yielded 8,575,274
+longitudinal segments. On Linux with Clang 23.1.4 and an Intel Core i5-8265U,
+the streamed preflight took 4.6 s with about 5 MiB of peak process RSS.
+The table reports projected bytes for the packed triangle records.
+
+Both resolutions exceed the entire cap with GPU triangle records alone. The
+preflight rejects them before allocating a proxy, leaving any active scene
+untouched. Evaluate a compact curve representation using native procedural
+AABBs on the qualified
+[Metal profile](fullscreen-rendering.md#procedural-bounds-and-triangle-motion-r16cr17c).
+BVH build, tracing time and matched CPU/GPU strand captures remain pending.
+
+To reproduce the count, build the test target with `LUDUS_BUILD_TESTS=ON`:
+
+```bash
+cmake --build --preset linux-clang-development --target ludus_strand_proxy_preflight_tests
+mkdir -p out/hair-curls
+curl --fail --location https://noobody.org/resources/pbrt-v4/hair-curl.zip \
+    --output out/hair-curls/hair-curl.zip
+sha256sum out/hair-curls/hair-curl.zip
+unzip -p out/hair-curls/hair-curl.zip hair-curl/models/black_hair.pbrt \
+    > out/hair-curls/black_hair.pbrt
+LUDUS_HAIR_CURLS_GEOMETRY=out/hair-curls/black_hair.pbrt \
+    /usr/bin/time -v out/build/linux-clang-development/modules/graphics/renderer/ludus_strand_proxy_preflight_tests \
+    '[.strand-proxy-asset]'
+```
+
 ## Measure raster hair on the character bust
 
 Compare the [raster hair-card lobe](../architecture/renderer-systems.md#raster-hair-cards)
