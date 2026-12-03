@@ -244,6 +244,9 @@ chosen smoothness tradeoff. Teleports, newly spawned entities, and explicit
 discontinuities use equal previous/current values. UI and cosmetic effects may
 use separate presentation state.
 
+For the GameHost boundary, see the proposed
+[hosted World presentation contract](../decisions/0028-hosted-world-presentation.md).
+
 `RenderFrame` owns reusable arrays of camera data and draw values plus logical
 asset references. No draw contains a component pointer, JSON view, or callback
 into gameplay. Sort draws with an explicit layer/depth/tie key. Initial extraction
