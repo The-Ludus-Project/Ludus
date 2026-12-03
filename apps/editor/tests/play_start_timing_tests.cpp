@@ -5,9 +5,12 @@
 // as they are. See docs/architecture/playable-world-workflow.md#measure-play-start-up.
 
 #include "internal/controller.h"
+#include "internal/document_well.h"
 #include "internal/main_window.h"
 #include "internal/play_progress.h"
 #include "internal/play_start.h"
+#include "internal/render_graph_preview.h"
+#include "internal/renderer_workspace.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/core.h>
@@ -76,7 +79,118 @@ struct StageTime
     foundation::int64 Milliseconds = 0;
 };
 #endif
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+/// How long the World open case watches the editor when LUDUS_WORLD_OPEN_TIMING_SECONDS is unset, in seconds: long
+/// enough for a large World's ray scene to prepare (Sponza's BVH alone takes 4 to 12 s on this Mac).
+constexpr int DEFAULT_WORLD_OPEN_SECONDS = 60;
+/// How often the World open case returns to its event-loop poll, in milliseconds.
+constexpr int WORLD_OPEN_POLL_MILLISECONDS = 2;
+/// Bound on a project open, in milliseconds.
+constexpr int WORLD_OPEN_PROJECT_MILLISECONDS = 120'000;
+/// Event-loop gaps the World open case lists in its timeline, in milliseconds.
+constexpr foundation::int64 WORLD_OPEN_REPORTED_STALL_MILLISECONDS = 250;
+/// How much of the end of Output a failed World open shows.
+constexpr qsizetype WORLD_OPEN_OUTPUT_CHARACTERS = 4000;
+#endif
 } // namespace
+
+TEST_CASE("A cold World open keeps the editor's event loop responsive while its viewport prepares",
+          "[editor][world][.world-open-timing]")
+{
+#if !defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    SKIP("Needs the editor's native GPU preview.");
+#else
+    // Opening a World prepares its viewport graph's scene. A large World's ray scene and BVH take seconds of CPU;
+    // that work must not run on the GUI thread. The case opens the World the way the Project Explorer does, then
+    // reports the longest time the event loop went without returning to this poll.
+    const QString project = qEnvironmentVariable("LUDUS_WORLD_OPEN_TIMING_PROJECT");
+    const QString relativeWorld = qEnvironmentVariable("LUDUS_WORLD_OPEN_TIMING_WORLD");
+    if (project.isEmpty() == true || relativeWorld.isEmpty() == true)
+    {
+        SKIP("Set LUDUS_WORLD_OPEN_TIMING_PROJECT to a copy of a project and LUDUS_WORLD_OPEN_TIMING_WORLD to one "
+             "of its Worlds.");
+    }
+    bool isSecondsValid = false;
+    const int requestedSeconds = qEnvironmentVariableIntValue("LUDUS_WORLD_OPEN_TIMING_SECONDS", &isSecondsValid);
+    const int seconds = isSecondsValid == true && requestedSeconds > 0 ? requestedSeconds : DEFAULT_WORLD_OPEN_SECONDS;
+    const QString root = QFileInfo(project).canonicalFilePath();
+    const QString descriptor = QDir(root).filePath(QStringLiteral("ludus.project.json"));
+    REQUIRE(QFileInfo(descriptor).isFile() == true);
+    ToolingPaths tooling;
+    tooling.PythonPath = QStringLiteral(LUDUS_TEST_PYTHON);
+    tooling.AdapterPath = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/scripts/python/editor_tool.py");
+    tooling.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    QTemporaryDir settings;
+    REQUIRE(settings.isValid() == true);
+    EditorController controller(tooling, nullptr, settings.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, settings.filePath(QStringLiteral("workspace.json")));
+    window.show();
+    controller.OpenProject(descriptor);
+    REQUIRE(QTest::qWaitFor(
+                [&] {
+                    return controller.State().OperationPhase == Phase::Idle &&
+                           controller.State().Result.Kind != Outcome::None;
+                },
+                WORLD_OPEN_PROJECT_MILLISECONDS) == true);
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    RendererWorkspace* renderer = window.findChild<RendererWorkspace*>();
+    QLabel* status = window.findChild<QLabel*>(QStringLiteral("workspaceStatus"));
+    REQUIRE(world != nullptr);
+    REQUIRE(renderer != nullptr);
+    REQUIRE(status != nullptr);
+
+    INFO("Project result: " << controller.State().Result.Message.toStdString()
+                            << "\nStatus: " << status->text().toStdString() << "\nOutput ends:\n"
+                            << controller.Log().Text().right(WORLD_OPEN_OUTPUT_CHARACTERS).toStdString());
+    QElapsedTimer clock;
+    clock.start();
+    static_cast<void>(window.GetDocumentWell().OpenDocument(world));
+    REQUIRE(world->Open(QDir(root).filePath(relativeWorld)) == true);
+    const foundation::int64 opened = clock.elapsed();
+    foundation::int64 longestStall = 0;
+    foundation::int64 longestStallEnd = 0;
+    foundation::int64 previousPoll = clock.elapsed();
+    foundation::int64 settled = -1;
+    // Each graph status the viewport showed and when it appeared, to place the stalls in its preparation.
+    QString statusLog;
+    QString lastStatus;
+    while (clock.elapsed() < foundation::int64{seconds} * 1000)
+    {
+        const foundation::int64 now = clock.elapsed();
+        if (now - previousPoll > longestStall)
+        {
+            longestStall = now - previousPoll;
+            longestStallEnd = now;
+        }
+        if (now - previousPoll > WORLD_OPEN_REPORTED_STALL_MILLISECONDS)
+        {
+            statusLog += QStringLiteral("\n  %1 ms: stall of %2 ms").arg(now).arg(now - previousPoll);
+        }
+        previousPoll = now;
+        const RenderGraphPreview* previewOrNull = renderer->GetPreviewOrNull();
+        const QString graphStatus = previewOrNull != nullptr ? previewOrNull->GetStatus() : QString{};
+        if (graphStatus != lastStatus)
+        {
+            statusLog += QStringLiteral("\n  %1 ms: %2").arg(now).arg(graphStatus);
+            lastStatus = graphStatus;
+        }
+        if (settled < 0 && world->CanSave() == true && previewOrNull != nullptr &&
+            previewOrNull->HasPendingWork() == false)
+        {
+            settled = now;
+        }
+        QTest::qWait(WORLD_OPEN_POLL_MILLISECONDS);
+    }
+    const RenderGraphPreview* previewOrNull = renderer->GetPreviewOrNull();
+    WARN("World open " << relativeWorld.toStdString() << ": Open returned after " << opened
+                       << " ms, viewport settled at " << settled << " ms, longest editor stall " << longestStall
+                       << " ms ending at " << longestStallEnd << " ms; graph status: "
+                       << (previewOrNull != nullptr ? previewOrNull->GetStatus().toStdString() : std::string{})
+                       << "; workspace status: " << status->text().toStdString()
+                       << "\nTimeline:" << statusLog.toStdString());
+    world->StopPreview();
+#endif
+}
 
 TEST_CASE("Play start-up time from Play to the first controllable frame, cold then warm",
           "[editor][play][.play-start-timing]")

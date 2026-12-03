@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "id": "FocusedWireStudy",
+  "default": "Default",
+  "configurations": [
+    {
+      "id": "Default",
+      "inputs": [],
+      "outputs": [],
+      "nodes": [
+        { "id": "upper", "kind": "Target", "type": "ColorTexture", "format": "RGBA8Unorm", "extent": [96, 64], "samples": 1, "imported": true, "initialized": true, "presentation": false },
+        { "id": "lower", "kind": "Target", "type": "ColorTexture", "format": "RGBA8Unorm", "extent": [96, 64], "samples": 1, "imported": true, "initialized": true, "presentation": false },
+        { "id": "reference", "kind": "Target", "type": "ColorTexture", "format": "RGBA8Unorm", "extent": [96, 64], "samples": 1, "imported": true, "initialized": true, "presentation": false },
+        { "id": "warm", "kind": "Subgraph", "asset": "forward-color.lurender.json", "configuration": "Default" },
+        { "id": "cool", "kind": "Subgraph", "asset": "forward-color.lurender.json", "configuration": "Default" },
+        { "id": "neutral", "kind": "Subgraph", "asset": "forward-color.lurender.json", "configuration": "Default" },
+        { "id": "warmOut", "kind": "Export", "type": "ColorTexture" },
+        { "id": "coolOut", "kind": "Export", "type": "ColorTexture" },
+        { "id": "referenceOut", "kind": "Export", "type": "ColorTexture" }
+      ],
+      "edges": [
+        { "from": "upper.texture", "to": "warm.color" },
+        { "from": "lower.texture", "to": "cool.color" },
+        { "from": "reference.texture", "to": "neutral.color" },
+        { "from": "warm.color", "to": "warmOut.texture" },
+        { "from": "cool.color", "to": "coolOut.texture" },
+        { "from": "neutral.color", "to": "referenceOut.texture" }
+      ],
+      "layout": {
+        "positions": [
+          { "node": "upper", "x": 0, "y": 0 },
+          { "node": "lower", "x": 0, "y": 230 },
+          { "node": "reference", "x": 0, "y": 415 },
+          { "node": "cool", "x": 650, "y": 0 },
+          { "node": "warm", "x": 650, "y": 230 },
+          { "node": "neutral", "x": 410, "y": 415 },
+          { "node": "coolOut", "x": 920, "y": 0 },
+          { "node": "warmOut", "x": 920, "y": 230 },
+          { "node": "referenceOut", "x": 650, "y": 415 }
+        ],
+        "routes": [
+          { "from": "upper.texture", "to": "warm.color", "points": [{ "x": 470, "y": 156 }] },
+          { "from": "lower.texture", "to": "cool.color", "points": [{ "x": 385, "y": 110 }, { "x": 540, "y": 288 }, { "x": 626, "y": 285 }] }
+        ]
+      }
+    }
+  ]
+}

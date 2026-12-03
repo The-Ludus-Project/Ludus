@@ -434,7 +434,22 @@ WorldGraphControls WorldGraphView::TakeControls(QWidget* parent, RenderPreview& 
     mSourceOrNull = &inoutSource;
     connect(&inoutSource, &RenderPreview::Changed, this, [this]() { refreshLightingTargets(); });
     refreshTargets();
-    return { .OutputOrNull = controls, .ExposureOrNull = exposureAction, .WorkLightOrNull = workLightAction };
+    QAction* clearGlassAction = new QAction(QStringLiteral("Clear Glass Trial"), parent);
+    clearGlassAction->setObjectName(QStringLiteral("viewportClearGlassAction"));
+    clearGlassAction->setCheckable(true);
+    clearGlassAction->setChecked(mPreview.IsClearGlassEnabled());
+    clearGlassAction->setToolTip(QStringLiteral("Try screen-space refraction for smooth dielectrics in Final output."));
+    connect(clearGlassAction, &QAction::triggered, &mPreview, &RenderGraphPreview::SetClearGlassEnabled);
+    connect(&mPreview, &RenderGraphPreview::Changed, clearGlassAction, [this, clearGlassAction]() {
+        clearGlassAction->setChecked(mPreview.IsClearGlassEnabled());
+    });
+    return
+    {
+        .OutputOrNull = controls,
+        .ExposureOrNull = exposureAction,
+        .WorkLightOrNull = workLightAction,
+        .ClearGlassOrNull = clearGlassAction,
+    };
 }
 void WorldGraphView::SetCanPresent(bool canPresent)
 {
@@ -545,12 +560,14 @@ void WorldGraphView::refreshTargets()
     for (foundation::usize i = 0; i < PREVIEW_SHADING_COUNT; ++i)
     {
         const PreviewShading shading = static_cast<PreviewShading>(i);
-        if (IsPreviewGraphDebugView(shading) == false)
+        if (IsPreviewGraphDebugView(shading) == false && IsPreviewRasterComparison(shading) == false)
         {
             continue;
         }
         const foundation::int32 item = mTargets->count();
-        mTargets->addItem(QStringLiteral("Debug: %1").arg(GetPreviewShadingName(shading)));
+        const QString format =
+            IsPreviewRasterComparison(shading) == true ? QStringLiteral("Raster: %1") : QStringLiteral("Debug: %1");
+        mTargets->addItem(format.arg(GetPreviewShadingName(shading)));
         mTargets->setItemData(item, static_cast<foundation::int32>(shading), DEBUG_VIEW_ROLE);
         mTargets->setItemData(item, GetPreviewShadingLabel(shading), Qt::ToolTipRole);
     }

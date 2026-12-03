@@ -48,7 +48,9 @@ template <class Predicate>
 bool WaitForNativeCondition(const Predicate& predicate, int32 timeoutMilliseconds)
 {
     if (predicate() == true)
+    {
         return true;
+    }
     QEventLoop loop;
     QTimer poll;
     QTimer timeout;
@@ -57,7 +59,9 @@ bool WaitForNativeCondition(const Predicate& predicate, int32 timeoutMillisecond
     timeout.setSingleShot(true);
     QObject::connect(&poll, &QTimer::timeout, &loop, [&loop, &predicate]() {
         if (predicate() == true)
+        {
             loop.quit();
+        }
     });
     QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
     poll.start();
@@ -181,13 +185,19 @@ void RequirePresentation(PreviewViewport& inoutViewport,
         [&inoutViewport, previous, graphOrNull, previousRevision, &requiredSerial]() {
             if (previousRevision != 0 &&
                 (graphOrNull == nullptr || graphOrNull->GetPresentedRevision() <= previousRevision))
+            {
                 return false;
+            }
             if (graphOrNull != nullptr && graphOrNull->HasGpuFrame() == true)
             {
                 if (requiredSerial == 0)
+                {
                     requiredSerial = graphOrNull->GetDisplayFrames().GetLatestSerial();
+                }
                 if (inoutViewport.GetPresentedGraphFrameSerial() < requiredSerial)
+                {
                     return false;
+                }
             }
             return inoutViewport.PresentedFrames() > previous;
         },
@@ -196,7 +206,9 @@ void RequirePresentation(PreviewViewport& inoutViewport,
     for (QWindow* window : QGuiApplication::allWindows())
     {
         if (window->objectName() != QStringLiteral("LudusGpuViewport"))
+        {
             continue;
+        }
         NSView* view = GetNativeView(*window);
         nativeWindows.append(QStringLiteral("%1x%2 exposed=%3 visible=%4 nativeVisible=%5 occlusion=%6 hidden=%7")
                                  .arg(window->width())
@@ -271,7 +283,9 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
         {
             QJsonObject entity = entities.at(index).toObject();
             if (entity.value(QStringLiteral("id")).toString() != QStringLiteral("preview.camera"))
+            {
                 continue;
+            }
             QJsonObject components = entity.value(QStringLiteral("components")).toObject();
             components.insert(QStringLiteral("light"),
                               QJsonObject{{QStringLiteral("enabled"), true},
@@ -344,9 +358,13 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
             [&graph, &viewport, &candidate, &requiredSerial, previousCandidate, previousPaint]() {
                 candidate = graph.GetReport().CandidateGeneration;
                 if (candidate <= previousCandidate || graph.GetPresentedGeneration() != candidate)
+                {
                     return false;
+                }
                 if (requiredSerial == 0)
+                {
                     requiredSerial = graph.GetDisplayFrames().GetLatestSerial();
+                }
                 return viewport.PresentedFrames() > previousPaint &&
                        viewport.GetPresentedGraphFrameSerial() >= requiredSerial;
             },
@@ -355,6 +373,7 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
         for (const QWindow* window : QGuiApplication::allWindows())
         {
             if (window->objectName() == QStringLiteral("LudusGpuViewport"))
+            {
                 windows.append(QStringLiteral("%1x%2 at %3,%4 exposed=%5 visible=%6 nativeVisible=%7 occlusion=%8")
                                    .arg(window->width())
                                    .arg(window->height())
@@ -364,6 +383,7 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
                                    .arg(window->isVisible() == true ? 1 : 0)
                                    .arg(GetNativeView(*window).window.isVisible)
                                    .arg(static_cast<uint64>(GetNativeView(*window).window.occlusionState)));
+            }
         }
         INFO(windows.join(QStringLiteral("; ")).toStdString());
         INFO("viewport " << viewport.width() << "x" << viewport.height() << ", paints=" << viewport.PresentedFrames()
@@ -398,7 +418,9 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
     const QJsonObject beforeOrbit = preview.Navigation();
     const QImage originalImage = runtime.isEmpty() == true ? surface.grabWindow() : QImage{};
     if (runtime.isEmpty() == true)
+    {
         REQUIRE(originalImage.isNull() == false);
+    }
     const QPoint start(surface.width() / 2, surface.height() / 2);
     const QPoint moved = start + QPoint(60, 25);
     const auto getGraphRevision = [&workspace, &runtime]() -> uint64 {
@@ -412,8 +434,10 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
     REQUIRE(preview.Navigation() != beforeOrbit);
     RequirePresentation(viewport, presented, &preview, workspace.GetPreviewOrNull(), previousRevision);
     if (runtime.isEmpty() == true)
+    {
         REQUIRE(WaitForNativeCondition([&surface, &originalImage]() { return surface.grabWindow() != originalImage; },
                                        5000) == true);
+    }
 
     const QJsonObject beforeTrackpadPan = preview.Navigation();
     const uint64 beforeTrackpadPaint = viewport.PresentedFrames();
@@ -428,15 +452,19 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
     CHECK(afterTrackpadPan.value(QStringLiteral("yaw")) == beforeTrackpadPan.value(QStringLiteral("yaw")));
     CHECK(afterTrackpadPan.value(QStringLiteral("pitch")) == beforeTrackpadPan.value(QStringLiteral("pitch")));
     if (runtime.isEmpty() == true)
+    {
         REQUIRE(WaitForNativeCondition(
                     [&surface, &beforeTrackpadPanImage]() { return surface.grabWindow() != beforeTrackpadPanImage; },
                     5000) == true);
+    }
     else
+    {
         RequirePresentation(viewport,
                             beforeTrackpadPaint,
                             &preview,
                             workspace.GetPreviewOrNull(),
                             beforeTrackpadRevision);
+    }
 
     const QJsonObject beforePan = preview.Navigation();
     presented = viewport.PresentedFrames();
@@ -494,6 +522,23 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
     SendNativeMouse(surface, NSEventTypeLeftMouseUp, moved, NSEventModifierFlagControl);
     QToolButton* frameAll = viewport.findChild<QToolButton*>(QStringLiteral("viewportFrameAll"));
     REQUIRE(frameAll != nullptr);
+    // A graph with two configurations shows its configuration choice on the toolbar, which moves Frame all into the
+    // overflow menu of the small GPU fixture window. Widen the window until the button is on the row again, since a
+    // native click can only reach a visible button.
+    constexpr int32 HOST_WIDTH_STEP = 40;
+    constexpr int32 MAXIMUM_HOST_WIDTH = 960;
+    if (frameAll->isVisible() == false)
+    {
+        presented = viewport.PresentedFrames();
+        previousRevision = getGraphRevision();
+        while (frameAll->isVisible() == false && host.width() < MAXIMUM_HOST_WIDTH)
+        {
+            host.resize(host.width() + HOST_WIDTH_STEP, host.height());
+            QCoreApplication::processEvents();
+        }
+        RequirePresentation(viewport, presented, &preview, workspace.GetPreviewOrNull(), previousRevision);
+    }
+    REQUIRE(frameAll->isVisible() == true);
     const QJsonObject beforeFrameAll = preview.Navigation();
     presented = viewport.PresentedFrames();
     previousRevision = getGraphRevision();
@@ -529,7 +574,9 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
         {
             QJsonObject entity = entities.at(index).toObject();
             if (entity.value(QStringLiteral("id")).toString() != QStringLiteral("starter.cube"))
+            {
                 continue;
+            }
             QJsonObject components = entity.value(QStringLiteral("components")).toObject();
             QJsonObject transform = components.value(QStringLiteral("transform")).toObject();
             transform.insert(QStringLiteral("x"), -1);
@@ -603,9 +650,13 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
                 replacementGeneration = graph.GetReport().CandidateGeneration;
                 if (replacementGeneration <= previousCandidate ||
                     graph.GetPresentedGeneration() != replacementGeneration)
+                {
                     return false;
+                }
                 if (requiredReplacementSerial == 0)
+                {
                     requiredReplacementSerial = graph.GetDisplayFrames().GetLatestSerial();
+                }
                 return viewport.PresentedFrames() > beforeReplacement &&
                        viewport.GetPresentedGraphFrameSerial() >= requiredReplacementSerial;
             };
@@ -633,7 +684,9 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
         }
         const QString capture = qEnvironmentVariable("LUDUS_NATIVE_GRAPH_CAPTURE");
         if (capture.isEmpty() == false)
+        {
             REQUIRE(surface.grabWindow().save(capture) == true);
+        }
     }
     preview.Stop();
     workspace.SetPreviewSource(nullptr);

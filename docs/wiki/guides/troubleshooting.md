@@ -8,6 +8,7 @@ avoid repeatedly rebuilding an incompatible or stale setup.
 | --- | --- |
 | Editor executable missing | Build it using the [install guide for your host](../getting-started/install.md). The launcher opens an existing build. |
 | Qt/platform plugin error | Check the [Qt prerequisites](../../development/editor-workspace.md#prerequisites-optional-editor-setup) and the Wayland or Cocoa plugin. For Windows, check the [MSVC Qt build and PATH setup](../../development/editor-workspace.md#windows-authoring-viewport). |
+| Intel Vulkan device loss or incorrect output in large scene-compute graphs | Check the loaded Mesa driver and apply the [Intel Mesa shader-upload repair](../../development/render-graph-authoring.md#intel-mesa-shader-uploads). |
 | New Project cannot create a folder | Use an absolute Location, a valid name and an absent destination; check parent-folder permissions |
 | Automatic engine selection fails | Check an explicit Advanced override or `LUDUS_SDK_PREFIX`; invalid overrides do not silently fall back |
 | Missing or stale local CMake presets | Run Check Setup, then explicit Repair Project Setup with the intended compatible engine |

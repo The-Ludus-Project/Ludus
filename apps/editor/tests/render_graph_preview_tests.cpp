@@ -3909,7 +3909,14 @@ TEST_CASE("Graph output menu offers built-in debug views drawn by the World prev
         }
         return isReady();
     };
-    REQUIRE(waitFor([&]() { return graphView->GetImage().isNull() == false; }) == true);
+    const bool hasGraphFrame = waitFor([&]() {
+        const RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
+        return graphView->GetImage().isNull() == false ||
+               (graphOrNull != nullptr && graphOrNull->HasGpuFrame() == true);
+    });
+    INFO(workspace.GetStatusText().toStdString());
+    INFO(workspace.GetRenderProblem().toStdString());
+    REQUIRE(hasGraphFrame == true);
     RenderPreview& preview = world.GetRenderPreview();
     const PreviewShading original = preview.GetShading();
     QComboBox* targets = viewport->findChild<QComboBox*>(QStringLiteral("worldGraphTargets"));
@@ -3933,6 +3940,17 @@ TEST_CASE("Graph output menu offers built-in debug views drawn by the World prev
     CHECK(debugItems.contains(QStringLiteral("Debug: Albedo")) == true);
     CHECK(debugItems.contains(QStringLiteral("Debug: Normal")) == true);
     CHECK(debugItems.contains(QStringLiteral("Debug: Wireframe")) == true);
+    const int32 baselineIndex = targets->findText(QStringLiteral("Raster: Lit"));
+    const int32 trialIndex = targets->findText(QStringLiteral("Raster: Clear coat (experimental)"));
+    REQUIRE(baselineIndex >= 0);
+    REQUIRE(trialIndex >= 0);
+    targets->setCurrentIndex(baselineIndex);
+    CHECK(preview.GetShading() == PreviewShading::Lit);
+    targets->setCurrentIndex(trialIndex);
+    CHECK(preview.GetShading() == PreviewShading::ClearCoatTrial);
+    CHECK(preview.IsBuiltInViewShown() == true);
+    targets->setCurrentIndex(0);
+    CHECK(preview.GetShading() == original);
     const auto selectDebugView = [&](PreviewShading shading) {
         const int32 index = targets->findText(QStringLiteral("Debug: %1").arg(GetPreviewShadingName(shading)));
         REQUIRE(index >= 0);
@@ -3994,7 +4012,9 @@ TEST_CASE("Graph output menu offers built-in debug views drawn by the World prev
     CHECK(graphView->TryGetDebugView(chosen) == false);
     CHECK(preview.IsBuiltInViewShown() == false);
     CHECK(preview.GetShading() == original);
-    CHECK(graphView->isHidden() == false);
+    const RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(graphOrNull != nullptr);
+    CHECK(graphView->isHidden() == graphOrNull->HasGpuFrame());
     // Moving between graph outputs leaves the preview's shading alone.
     REQUIRE(targets->count() > 1);
     targets->setCurrentIndex(1);
@@ -5738,6 +5758,108 @@ TEST_CASE("Supplied staircase2 World stays drawable through the engine default f
     }
     world.StopPreview();
     renderer.SetPreviewSource(nullptr);
+}
+
+TEST_CASE("Staircase2 previews typed glass and exports the same World for the SDK", "[.staircase2-clear-glass]")
+{
+    const QString source = qEnvironmentVariable("LUDUS_STAIRCASE2_SOURCE");
+    const QString output = qEnvironmentVariable("LUDUS_STAIRCASE2_CLEAR_GLASS_EXPORT");
+    if (source.isEmpty() == true || output.isEmpty() == true)
+    {
+        SKIP("Set LUDUS_STAIRCASE2_SOURCE to scene-v4.pbrt and LUDUS_STAIRCASE2_CLEAR_GLASS_EXPORT to an evidence "
+             "directory.");
+    }
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QDir exportDirectory(output);
+    REQUIRE(QDir().mkpath(exportDirectory.path()) == true);
+    const ToolingPaths tooling{{}, {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)};
+    RendererWorkspace workspace(tooling);
+    WorldWorkspace world(tooling, nullptr);
+    world.UseProjectGraph(workspace);
+    workspace.SetPreviewSource(&world.GetRenderPreview());
+    QObject::connect(&world, &WorldWorkspace::RenderPreviewChanged, &workspace, [&]() {
+        workspace.SetPreviewSource(&world.GetRenderPreview());
+    });
+    workspace.EnableWorldRendering();
+    workspace.SetProject(project.path(), 1);
+    world.SetProject(project.path(), 1);
+    world.resize(1000, 700);
+    world.show();
+    const QString worldPath = QDir(project.path()).filePath(QStringLiteral("staircase2.world.json"));
+    REQUIRE(world.Create(worldPath) == true);
+    LevelWorkspace* levelOrNull = world.findChild<LevelWorkspace*>();
+    REQUIRE(levelOrNull != nullptr);
+    REQUIRE(world.ImportScene(source) == true);
+    constexpr int32 TIMEOUT_MILLISECONDS = 120000;
+    const auto waitFor = [&](const auto& isReady) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (isReady() == false && elapsed.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            QTest::qWait(1);
+            workspace.ServicePreview();
+        }
+        INFO(workspace.GetStatusText().toStdString());
+        INFO(workspace.GetRenderProblem().toStdString());
+        INFO(levelOrNull->StatusText().toStdString());
+        REQUIRE(isReady() == true);
+    };
+    waitFor([&]() { return world.CanSave() == true; });
+    world.ResumePreview();
+    waitFor([&]() { return world.GetRenderPreview().Scene().Objects.isEmpty() == false; });
+    const RenderScene& extracted = world.GetRenderPreview().Scene();
+    bool hasTypedGlass = false;
+    for (const PreviewObject& object : extracted.Objects)
+    {
+        const ludus::resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(extracted, object.Id);
+        hasTypedGlass = hasTypedGlass == true ||
+                        (materialOrNull != nullptr &&
+                         ludus::content::scene_format::IsDielectricModel(materialOrNull->Scattering.Model) == true);
+    }
+    REQUIRE(hasTypedGlass == true);
+    REQUIRE(world.Save() == true);
+    waitFor([&]() { return world.Dirty() == false; });
+    RenderGraphPreview* previewOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(previewOrNull != nullptr);
+    previewOrNull->SetDirectPresentation(false);
+    QComboBox* sizeOrNull = levelOrNull->GetViewport().findChild<QComboBox*>(QStringLiteral("viewportSize"));
+    REQUIRE(sizeOrNull != nullptr);
+    const int32 fixedSize = sizeOrNull->findText(QStringLiteral("720p"));
+    REQUIRE(fixedSize >= 0);
+    sizeOrNull->setCurrentIndex(fixedSize);
+    const QSize fixedExtent(1280, 720);
+    waitFor([&]() {
+        return workspace.IsUsingDefaultRenderer() == true && previewOrNull->GetImage().size() == fixedExtent;
+    });
+    const QImage baseline = previewOrNull->GetImage();
+    QAction* glassOrNull = world.findChild<QAction*>(QStringLiteral("viewportClearGlassAction"));
+    REQUIRE(glassOrNull != nullptr);
+    glassOrNull->trigger();
+    waitFor([&]() {
+        renderer::ViewDescription presented;
+        return previewOrNull->TryGetPresentedView(presented) == true && presented.RasterClearGlassThicknessMetres > 0 &&
+               previewOrNull->GetImage().size() == fixedExtent && previewOrNull->GetImage() != baseline;
+    });
+    REQUIRE(baseline.save(exportDirectory.filePath(QStringLiteral("world-baseline.png"))) == true);
+    REQUIRE(previewOrNull->GetImage().save(exportDirectory.filePath(QStringLiteral("world-glass.png"))) == true);
+    glassOrNull->trigger();
+    waitFor([&]() {
+        renderer::ViewDescription presented;
+        return previewOrNull->TryGetPresentedView(presented) == true &&
+               presented.RasterClearGlassThicknessMetres == 0 && previewOrNull->GetImage() == baseline;
+    });
+
+    QString exportError;
+    const bool isExported = ExportCookedWorldScene(project.path(),
+                                                   world.Document(),
+                                                   exportDirectory.filePath(QStringLiteral("scene.luscn")),
+                                                   exportDirectory.filePath(QStringLiteral("scene.manifest.json")),
+                                                   exportError);
+    INFO(exportError.toStdString());
+    REQUIRE(isExported == true);
+    world.StopPreview();
+    workspace.SetPreviewSource(nullptr);
 }
 
 TEST_CASE("Viewport exposure adjusts the live frame without editing the graph",

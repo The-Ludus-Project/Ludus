@@ -1083,7 +1083,7 @@ if(EMSCRIPTEN)
     target_link_libraries(ludus_editor_application PUBLIC Ludus::GraphicsRhi)
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
         renderer_flat renderer_composite renderer_material renderer_lit renderer_output renderer_shadow
-        renderer_grid renderer_lit_shadow renderer_clustered_authored renderer_clustered_authored_shadow
+        renderer_grid renderer_lit_shadow renderer_clustered_authored renderer_clustered_authored_shadow renderer_clustered_clear_coat_trial
         renderer_lit_debug renderer_lit_debug_shadow
         renderer_clustered_authored_debug renderer_clustered_authored_debug_shadow)
 endif()
@@ -1108,7 +1108,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         renderer_light_transformer_encoder)
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
         renderer_lit_shadow renderer_clustered renderer_clustered_shadow
-        renderer_clustered_authored renderer_clustered_authored_shadow
+        renderer_clustered_authored renderer_clustered_authored_shadow renderer_clustered_clear_coat_trial
         renderer_lit_debug renderer_lit_debug_shadow
         renderer_clustered_authored_debug renderer_clustered_authored_debug_shadow)
     ludus_editor_compile_render_graph_host(ludus_editor_application)
@@ -2096,6 +2096,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_executable(ludus_render_graph_configuration_tests
         tests/render_graph_upscale_tests.cpp tests/render_graph_configuration_tests.cpp tests/render_graph_template_tests.cpp tests/render_graph_luminaire_coverage_tests.cpp tests/world_lighting_coverage_tests.cpp tests/render_graph_template_registry_tests.cpp tests/render_graph_quick_add_tests.cpp tests/render_graph_rename_tests.cpp tests/render_graph_selection_tests.cpp tests/render_graph_light_transport_tests.cpp tests/render_graph_configuration_rename_tests.cpp tests/render_graph_canvas_tests.cpp tests/render_graph_navigation_tests.cpp tests/render_graph_history_tests.cpp tests/render_graph_layout_tests.cpp tests/render_graph_minimap_tests.cpp tests/render_graph_execution_plan_tests.cpp tests/render_graph_comment_tests.cpp tests/render_graph_reroute_tests.cpp tests/render_graph_resource_inspection_tests.cpp tests/render_graph_canvas_feedback_tests.cpp tests/render_graph_diagnostic_tests.cpp tests/render_graph_diagnostic_navigation_tests.cpp
         tests/render_graph_availability_tests.cpp
+        tests/render_graph_focused_wire_study_tests.cpp
         # The workspace class and default graph compile here without the GPU preview; the
         # shared render-graph objects below are the same objects the editor links.
         src/internal/renderer_workspace.h src/renderer_workspace.cpp

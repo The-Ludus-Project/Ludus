@@ -135,10 +135,12 @@ endif()
 # Installed authored/HDR declarations and recipe dependencies must compile together.
 if(NOT EMSCRIPTEN)
     add_executable(ludus_sdk_renderer_authored_consumer ../renderer_authored.cpp)
-    target_link_libraries(ludus_sdk_renderer_authored_consumer PRIVATE Ludus::GraphicsRenderer Ludus::FoundationTime)
+    target_link_libraries(ludus_sdk_renderer_authored_consumer PRIVATE Ludus::GraphicsRenderer Ludus::FoundationTime
+        Ludus::Content Ludus::Resources)
     target_compile_options(ludus_sdk_renderer_authored_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
     ludus_compile_renderer_shaders(TARGET ludus_sdk_renderer_authored_consumer SHADERS
-        renderer_flat renderer_composite renderer_output renderer_shadow renderer_authored renderer_authored_shadow)
+        renderer_flat renderer_composite renderer_output renderer_shadow renderer_authored renderer_authored_shadow
+        renderer_clustered_clear_coat_trial renderer_clustered_authored_shadow)
 endif()
 
 # RG3: the installed render-graph helper cooks two offscreen graphs into compiled headers and their

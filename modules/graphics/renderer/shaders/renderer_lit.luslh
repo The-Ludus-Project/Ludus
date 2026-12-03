@@ -1,12 +1,13 @@
 // The lit material body (MaterialDescription with a lighting profile): the forward and clustered PBR fragment, its
 // shadow-map coverage, the clustered opaque depth prepass, and the material and lighting functions of the deferred
 // G-buffer (renderer_deferred_material.lusl) and resolve (renderer_deferred_lighting.lusl). Port of renderer_lit.slang
-// (LUSL L5d wave 2), whose variant files become configurations: every recipe sets each macro below to 0 or 1
+// (LUSL L5d wave 2), whose variant files become configurations: the recipes and their source files set each macro below to 0 or 1
 // (recipes.json "defines"), and the render-graph forward profile sets LUDUS_GRAPH_REALTIME, LUDUS_GRAPH_SURFACE_CHART,
 // LUDUS_GRAPH_PROBE_GI or LUDUS_OPAQUE_COVERAGE for its fragments (render_graph_forward.py).
 // - LUDUS_CLUSTERED: the clustered light list (CLUSTERED_LIGHT_COUNT lights in an 8x8x8 grid).
 // - LUDUS_SURFACE_FIDELITY: the packed surface texture (metallic, roughness and tangent-space normal).
 // - LUDUS_AUTHORED_INPUTS: authored vertex inputs, environment lighting, emission maps, hair cards and skin profiles.
+// - LUDUS_RASTER_CLEAR_COAT_TRIAL: opt-in forward prototype for opaque coated diffuse.
 // - LUDUS_DEBUG_VIEW: the material debug views (MATERIAL_DEBUG_VIEW_*).
 // - LUDUS_GRAPH_REALTIME: no baked lighting; the bake texture binding is omitted.
 // - LUDUS_GRAPH_SURFACE_CHART: every fragment reads its surface chart's baked diffuse.
@@ -353,6 +354,57 @@ float32 ComputeFifth(float32 x)
     float32 square = x * x;
     return square * square * x;
 }
+#if LUDUS_RASTER_CLEAR_COAT_TRIAL != 0
+extern slang "dielectric.slang"
+{
+    float32 ComputeDielectricFresnel(in float32 cosine, in float32 eta);
+};
+
+// Thanks to Michał Drobot and Adam Micciulla, Practical Multilayered Materials in Call of Duty: Infinite
+// Warfare, SIGGRAPH 2017, slides 38 and 45–54, for treating the interfaces and absorbing medium separately.
+// https://www.activision.com/cdn/research/s2017_pbs_multilayered_slides_final.pdf#page=38
+// Use the macroscopic normal for the two transmitted legs. Each crosses the coat once; the Lambertian
+// substrate is seen through the exit's radiance conversion. Roughening the interface affects its reflection
+// here while the transmission directions remain those of a flat interface.
+float32 ComputeClearCoatTransmission(float32 cosine, float32 eta, float32 thickness)
+{
+    if (cosine <= 0)
+        return 0;
+    float32 cosineCoat = eta == 1 ? cosine : sqrt(max(0, 1 - (1 - cosine * cosine) / (eta * eta)));
+    float32 reflectance = eta == 1 ? 0 : ComputeDielectricFresnel(cosine, eta);
+    return (1 - reflectance) * (thickness > 0 ? exp(-thickness / cosineCoat) : 1);
+}
+
+float32x3 EvaluateClearCoat(in float32x3 substrate,
+                            in float32x3 normalWorld,
+                            in float32x3 viewDirectionWorld,
+                            in float32x3 lightDirectionWorld,
+                            in float32x3 coat,
+                            float32 viewTransmission,
+                            bool isBakedDiffuse)
+{
+    float32 cosineView = dot(normalWorld, viewDirectionWorld);
+    float32 cosineLight = dot(normalWorld, lightDirectionWorld);
+    if (cosineView <= 0 || cosineLight <= 0)
+        return float32x3(0);
+    float32 eta = coat.y;
+    float32 interfaceReflection = 0;
+    if (eta != 1)
+    {
+        float32x3 halfDirectionWorld = NormalizeOrZero(viewDirectionWorld + lightDirectionWorld);
+        float32 alphaSquared = coat.x * coat.x;
+        float32 distribution = ComputeGgxNormalDistribution(normalWorld, halfDirectionWorld, alphaSquared);
+        float32 viewLength = sqrt(cosineView * cosineView * (1 - alphaSquared) + alphaSquared);
+        float32 lightLength = sqrt(cosineLight * cosineLight * (1 - alphaSquared) + alphaSquared);
+        float32 fresnel = ComputeDielectricFresnel(saturate(dot(lightDirectionWorld, halfDirectionWorld)), eta);
+        interfaceReflection = 0.5 * distribution * fresnel / (cosineLight * viewLength + cosineView * lightLength);
+    }
+    float32 substrateWeight = isBakedDiffuse == true ? 0
+        : viewTransmission * ComputeClearCoatTransmission(cosineLight, eta, coat.z);
+    return cosineLight * (float32x3(interfaceReflection) + substrate * substrateWeight / PI);
+}
+#endif
+
 float32x3 EvaluateBrdf(float32x3 baseColor,
                        float32x3 normalWorld,
                        float32x3 viewDirectionWorld,
@@ -1423,6 +1475,21 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
     float32 nv = max(dot(normalWorld, viewDirectionWorld), 0);
     float32x3 f0 = lerp(float32x3(0.04), baseColor.rgb, metallic);
     float32x3 f = f0 + (1 - f0) * ComputeFifth(1 - nv);
+#if LUDUS_RASTER_CLEAR_COAT_TRIAL != 0
+    float32x3 coat = material.SkinScattering.xyz;
+    bool isClearCoated = coat.y >= 1 && material.SkinScattering.w == 0;
+    float32 viewTransmission = 0;
+    if (isClearCoated == true)
+    {
+        float32 relativeIndex = (coat.y - 1) / (coat.y + 1);
+        f0 = float32x3(relativeIndex * relativeIndex);
+        roughness = sqrt(coat.x);
+        viewTransmission = ComputeClearCoatTransmission(nv, coat.y, coat.z) / (coat.y * coat.y);
+        // A broad incident lobe uses the cosine-weighted mean cosine of a uniform hemisphere.
+        static const float32 ENVIRONMENT_MEAN_COSINE = 2.0 / 3.0;
+        f = float32x3(1 - viewTransmission * ComputeClearCoatTransmission(ENVIRONMENT_MEAN_COSINE, coat.y, coat.z));
+    }
+#endif
 #if LUDUS_DEFERRED_MESH_LIGHTS != 0
 #    if LUDUS_ATMOSPHERE_SURFACE != 0
 #        if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
@@ -1483,6 +1550,13 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
     float32x3 irradiance =
         material.EnvironmentIrradiance.rgb * lerp(material.EnvironmentIrradiance.w, 1, normalWorld.y * 0.5 + 0.5);
     float32x3 specularEnvironment = material.EnvironmentRadiance.rgb * f;
+#    if LUDUS_RASTER_CLEAR_COAT_TRIAL != 0
+    if (isClearCoated == true)
+    {
+        float32x2 dfg = EvaluateEnvironmentDfg(roughness, nv);
+        specularEnvironment = coat.y == 1 ? float32x3(0) : material.EnvironmentRadiance.rgb * (f0 * dfg.x + dfg.y);
+    }
+#    endif
 #    if LUDUS_AUTHORED_INPUTS != 0
     if (material.Authored.z > .5)
     {
@@ -1495,6 +1569,10 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
             material.IrradianceSh[0].w;
         float32x2 dfg = EvaluateEnvironmentDfg(roughness, nv);
         specularEnvironment = radiance * (f0 * dfg.x + dfg.y);
+#        if LUDUS_RASTER_CLEAR_COAT_TRIAL != 0
+        if (isClearCoated == true && coat.y == 1)
+            specularEnvironment = float32x3(0);
+#        endif
     }
 #    endif
 #    if LUDUS_DEFERRED_MESH_LIGHTS != 0
@@ -1634,7 +1712,20 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
 #endif
             float32x3 diffuseReflectance = float32x3(0);
             float32x3 reflectance;
-            if (shouldSeparateDiffuse == true)
+#if LUDUS_RASTER_CLEAR_COAT_TRIAL != 0
+            if (isClearCoated == true)
+            {
+                reflectance = EvaluateClearCoat(baseColor.rgb,
+                                                normalWorld,
+                                                viewDirectionWorld,
+                                                lightDirectionWorld,
+                                                coat,
+                                                viewTransmission,
+                                                shouldReplaceDiffuse);
+            }
+            else
+#endif
+                if (shouldSeparateDiffuse == true)
             {
                 reflectance = EvaluateBrdfLobes(baseColor.rgb,
                                                 normalWorld,

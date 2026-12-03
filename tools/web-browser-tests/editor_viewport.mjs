@@ -5,10 +5,15 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {resolve, sep} from 'node:path';
 import {chromium} from 'playwright';
 import {PNG} from 'pngjs';
+import {measureWebGlState} from './editor_webgl_state.mjs';
 import {qualifyWorldEdits} from './editor_world_edit.mjs';
 
-const root = resolve(process.argv[2] || '../../out/editor-pages');
-const output = resolve(process.argv[3] || '../../out/editor-viewport-qa');
+const commandLine = process.argv.slice(2);
+const shouldMeasureState = commandLine.includes('--webgl-state');
+const [editorPath, outputPath] = commandLine.filter(argument => argument !== '--webgl-state');
+const root = resolve(editorPath || '../../out/editor-pages');
+const defaultOutput = shouldMeasureState ? '../../out/webgl-state-qa' : '../../out/editor-viewport-qa';
+const output = resolve(outputPath || defaultOutput);
 await mkdir(output, {recursive: true});
 const launchArgs = process.env.LUDUS_QA_GPU === 'hardware'
   ? ['--enable-unsafe-webgpu', '--no-proxy-server', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])]
@@ -37,7 +42,9 @@ const server = createServer(async (request, response) => {
   } catch { response.writeHead(404).end(); }
 });
 await new Promise(done => server.listen(0, '127.0.0.1', done));
-const browser = await chromium.launch({executablePath: process.env.LUDUS_QA_BROWSER || undefined, args: launchArgs});
+const headless = process.env.LUDUS_QA_HEADED !== '1';
+const browser = await chromium.launch({executablePath: process.env.LUDUS_QA_BROWSER || undefined, args: launchArgs, headless});
+report.headless = headless;
 report.browser = browser.version();
 const base = `http://127.0.0.1:${server.address().port}`;
 const canvas = page => page.locator('.ludus-gpu-viewport').last();
@@ -72,12 +79,12 @@ async function open(page, query = '', {beforeNewWorld, shouldCreateWorld = true}
   await page.keyboard.type('gpu.world.json');
   await click(page, 991, 664);
 }
-async function importScene(page) {
+async function importScene(page, scene = source) {
   await click(page, 1056, 297);
   await page.screenshot({path: resolve(output, 'import-menu.png')});
   const chooser = page.waitForEvent('filechooser', {timeout: 10000});
   await click(page, 1100, 350);
-  await (await chooser).setFiles({name: 'scene.pbrt', mimeType: 'text/plain', buffer: source});
+  await (await chooser).setFiles({name: 'scene.pbrt', mimeType: 'text/plain', buffer: scene});
   await page.waitForTimeout(500);
   await page.screenshot({path: resolve(output, 'import-preview.png')});
   await click(page, 1020, 406); // Import previewed scene: actual SceneCook + MEMFS publication.
@@ -149,7 +156,7 @@ async function waitForPixels(page, name, predicate) {
   assert.fail(`Expected ${name} GPU pixels; last geometry sample ${captured.geometry}`);
 }
 let activePage;
-try {
+async function qualifyViewport() {
   const page = await browser.newPage({viewport: {width: 1440, height: 1000}});
   activePage = page;
   await page.addInitScript(() => {
@@ -336,6 +343,14 @@ try {
   await unavailable.screenshot({path: resolve(output, 'unavailable.png')});
   report.cases.push('Missing WebGPU and WebGL 2 report both causes, also in the import failure, without a CPU rendering fallback');
   await qualifyWorldEdits({browser, canvas, click, importScene, open, rendered, output, report});
+}
+
+try {
+  if (shouldMeasureState) {
+    await measureWebGlState({browser, base, canvas, click, importScene, open, rendered, root, output, report});
+  } else {
+    await qualifyViewport();
+  }
   assert.deepEqual(report.errors, []);
   report.passed = true;
 } catch (error) {

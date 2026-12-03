@@ -626,6 +626,71 @@ offline comparison with a private cook/load format. A World or packaged app
 uses ordinary per-vertex UVs, and the reference paths retain their existing
 material sampling.
 
+## Measure the black coating shortcut on Metal
+
+[PR #1364](https://github.com/The-Ludus-Project/Ludus/pull/1364) specializes the
+reference BSDF when the resolved substrate is exactly black. To isolate the
+cost of the shortcut, compare its base
+`d2a0868a23cd3f882f60dd8ab199f6a1fd6219ff` with its head
+`42884d70baa6343a33b3128de18cb8723e0576af`. Configure both revisions in
+separate worktrees using the same macOS Clang Development preset and pinned
+shader tools. Build `ludus_reference_benchmark` on both and `ludus_cook` on
+the head. Run the comparison from the task worktree.
+
+```sh
+python3 scripts/python/benchmark_black_coating.py \
+  --base "$base_build/modules/graphics/renderer/ludus_reference_benchmark" \
+  --head "$head_build/modules/graphics/renderer/ludus_reference_benchmark" \
+  --cook "$head_build/modules/content/scene_cook/ludus-cook" \
+  --target "Apple M5 / Metal" --blocks 8 --output out/black-coating
+```
+
+The generated PBRT fixture is a camera-filling plane under a uniform white
+environment. All layouts use the same 128 strips and GGX alpha 0.1, IOR 1.5,
+and optical thickness 0.01. The cooker groups strips by material. The black
+substrate occupies either one contiguous region or alternating two-pixel
+stripes, mirrored at the center. The control uses the
+colored substrate everywhere. Captures use 256×256 pixels, 32 samples per
+pixel, seed 871 and one scattering bounce. The plane gives one coating hit per
+camera path. The reported black-hit proportion comes from the strip widths.
+The script checks those regions against achromatic and chromatic pixels in
+the exported linear image and counts ambiguities at shared strip edges.
+
+Each process runs two warmup captures followed by three measured captures.
+The script pairs independent base and head processes, alternates their order,
+and rotates the three workloads. The Metal stage timestamps bracket the
+compute encoder for one reference transport dispatch. Each reported capture
+value is the summed transport interval divided by the number of dispatches.
+The original benchmark prints each capture total to 0.1 ms.
+The script requires all 32 timestamps for each capture, matching query counts,
+and raw scene-linear RGB RMS at most `1e-3` using the Euclidean per-pixel
+distance from the typed reference comparison. Logs, cooked fixture hashes,
+paired timing values in `results.json` and raw RGB images remain in the
+result directory.
+
+### Apple M5 Metal results
+
+On December 2, 2026, the 8-core Apple M5 GPU ran these captures on macOS 26.6
+(build 25G72). Both revisions used Clang 23.1.3 Development (`-O2`), Slang
+2026.1.2, and the same Metal shader settings. Eight process pairs per layout
+gave 24 measured captures per revision. The table shows the median and
+full range across those captures. The paired reduction uses each process's
+three-capture median, with positive values meaning lower time on the head.
+
+| Layout | Black primary hits by strip width | Base ms/dispatch | Head ms/dispatch | Paired reduction, median (range) | Pairs faster on head |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Coherent | ~50% | 3.402 (1.144–4.584) | 3.381 (1.863–4.478) | +1.27% (−22.26% to +46.62%) | 4/8 |
+| Interleaved | ~50% | 3.995 (1.366–4.769) | 3.867 (1.275–4.447) | +4.73% (−17.63% to +64.37%) | 6/8 |
+| Colored control | 0% | 4.239 (2.703–4.794) | 3.944 (1.663–5.056) | +6.95% (−21.23% to +36.47%) | 7/8 |
+
+All paired images were bit-identical in raw linear RGB (RMS 0 against the
+`1e-3` limit), with matching query counts and complete timestamps. The
+interleaved layout had eight ambiguous pixels out of 65,536 at strip edges
+on both revisions. The other layouts had none. Every layout produced pairs
+in both directions, and the colored control's median reduction exceeded
+both black-coated layouts. This run leaves the shortcut's GPU speedup
+unresolved on this target.
+
 ## SMS Figure 17 rough reflector
 
 `tools/sms-benchmark` reproduces Figure 17 of Tizian Zeltner, Iliyan Georgiev and

@@ -1,0 +1,126 @@
+// Thanks to Turner Whitted, "An Improved Illumination Model for Shaded Display", CACM 23(6), 1980, Fig. 1,
+// https://doi.org/10.1145/358876.358882, for the reflected and transmitted ray construction. Intersect the outside
+// ray with a locally parallel backplate inferred from camera depth, then fetch one shared pre-glass image instead of
+// tracing visibility. Thanks to Douglas Scott Kay and Donald P. Greenberg, "Transparency for Computer Synthesized
+// Images", SIGGRAPH 1979, pp. 158–164, https://doi.org/10.1145/800249.807438, for background-image refraction.
+#include "renderer_clear_glass_view.luslh"
+#include "math.luslh"
+
+extern slang "dielectric.slang"
+{
+    float32 ComputeDielectricFresnel(float32 cosine, float32 eta);
+};
+
+static const float32 MINIMUM_EXIT_COSINE = 0.0001;
+
+struct ClearGlassInput
+{
+    float32x3 PositionMesh;
+    float32x4 MeshToClipRow0;
+    float32x4 MeshToClipRow1;
+    float32x4 MeshToClipRow2;
+    float32x4 MeshToClipRow3;
+    float32x3 NormalMesh;
+    float32x4 NormalMeshToWorldRow0;
+    float32x4 NormalMeshToWorldRow1;
+    float32x4 NormalMeshToWorldRow2;
+};
+
+struct ClearGlassVarying
+{
+    float32x4 PositionClip : ClipPosition;
+    float32x3 NormalWorld;
+    float32x2 Optics;
+};
+
+[stage(vertex)]
+ClearGlassVarying TransformClearGlass(in ClearGlassInput input)
+{
+    float32x4 positionMesh = float32x4(input.PositionMesh, 1);
+    ClearGlassVarying result =
+    {
+        .PositionClip = float32x4(dot(input.MeshToClipRow0, positionMesh), dot(input.MeshToClipRow1, positionMesh),
+                                  dot(input.MeshToClipRow2, positionMesh), dot(input.MeshToClipRow3, positionMesh)),
+        .NormalWorld = float32x3(dot(input.NormalMeshToWorldRow0.xyz, input.NormalMesh),
+                                 dot(input.NormalMeshToWorldRow1.xyz, input.NormalMesh),
+                                 dot(input.NormalMeshToWorldRow2.xyz, input.NormalMesh)),
+        .Optics = float32x2(input.NormalMeshToWorldRow0.w, input.NormalMeshToWorldRow1.w),
+    };
+    return result;
+}
+
+float32x3 ReconstructClearGlassPositionWorld(in float32x2 positionPixel, float32 depth)
+{
+    float32x2 positionClip = positionPixel / glassView.TargetSizePixel.xy * float32x2(2, -2) + float32x2(-1, 1);
+    float32x4 positionHomogeneousClip = float32x4(positionClip, depth, 1);
+    float32x4 positionHomogeneousWorld =
+        float32x4(dot(glassView.ClipToWorldRows[0], positionHomogeneousClip),
+                  dot(glassView.ClipToWorldRows[1], positionHomogeneousClip),
+                  dot(glassView.ClipToWorldRows[2], positionHomogeneousClip),
+                  dot(glassView.ClipToWorldRows[3], positionHomogeneousClip));
+    return positionHomogeneousWorld.xyz / positionHomogeneousWorld.w;
+}
+
+bool IsClearGlassBackgroundBehind(float32 sampleDepth, float32 paneDepth)
+{
+    return glassView.TargetSizePixel.z == 0 ? sampleDepth < paneDepth : sampleDepth > paneDepth;
+}
+
+float32x3 SampleClearGlassTransmission(in ClearGlassVarying input, in float32x3 positionWorld,
+                                       in float32x3 normalWorld, in float32x3 incidentWorld, float32 cosine)
+{
+    int32x3 originalPixel = int32x3(int32x2(input.PositionClip.xy), 0);
+    float32x3 undistorted = sceneColor.Load(originalPixel).rgb;
+    float32 opaqueDepth = sceneDepth.Load(originalPixel);
+    // Thin dielectrics transmit straight through. Clear depth represents the configured background at infinity.
+    if (input.Optics.y == 0 || opaqueDepth == glassView.TargetSizePixel.z || cosine < MINIMUM_EXIT_COSINE)
+        return undistorted;
+
+    float32 eta = input.Optics.x;
+    float32 cosineInside = sqrt(max(0, 1 - (1 - cosine * cosine) / (eta * eta)));
+    if (cosineInside < MINIMUM_EXIT_COSINE)
+        return undistorted;
+
+    float32x3 insideWorld = incidentWorld / eta + (cosine / eta - cosineInside) * normalWorld;
+    float32x3 exitWorld = positionWorld + insideWorld * (input.Optics.y / cosineInside);
+    // At the opposite parallel interface Snell's law restores the original direction.
+    float32x3 backplateWorld = ReconstructClearGlassPositionWorld(input.PositionClip.xy, opaqueDepth);
+    float32 exitDistanceWorld = dot(exitWorld - backplateWorld, normalWorld) / cosine;
+    if (exitDistanceWorld < 0)
+        return undistorted;
+
+    float32x4 targetWorld = float32x4(exitWorld + incidentWorld * exitDistanceWorld, 1);
+    float32x3 targetClip = float32x3(dot(glassView.WorldToClipRows[0], targetWorld),
+                                     dot(glassView.WorldToClipRows[1], targetWorld),
+                                     dot(glassView.WorldToClipRows[3], targetWorld));
+    if (targetClip.z <= 0)
+        return undistorted;
+
+    float32x2 projectedUv = targetClip.xy / targetClip.z * float32x2(0.5, -0.5) + float32x2(0.5);
+    if (projectedUv.x < 0 || projectedUv.y < 0 || projectedUv.x >= 1 || projectedUv.y >= 1)
+        return undistorted;
+
+    int32x3 targetPixel = int32x3(int32x2(projectedUv * glassView.TargetSizePixel.xy), 0);
+    float32 targetDepth = sceneDepth.Load(targetPixel);
+    if (targetDepth == glassView.TargetSizePixel.z || IsClearGlassBackgroundBehind(targetDepth, input.PositionClip.z) == false)
+        return undistorted;
+
+    return sceneColor.Load(targetPixel).rgb;
+}
+
+[stage(fragment)]
+float32x4 DrawClearGlass(in ClearGlassVarying input)
+{
+    float32x3 positionWorld = ReconstructClearGlassPositionWorld(input.PositionClip.xy, input.PositionClip.z);
+    float32x3 viewWorld = NormalizeOrZero(glassView.EyeWorld.w == 0 ? glassView.EyeWorld.xyz - positionWorld
+                                          : glassView.EyeWorld.xyz);
+    float32x3 normalWorld = NormalizeOrZero(input.NormalWorld);
+    normalWorld = dot(normalWorld, viewWorld) < 0 ? -normalWorld : normalWorld;
+    float32 cosine = saturate(dot(viewWorld, normalWorld));
+    float32 eta = input.Optics.x;
+    float32 interfaceReflectance = eta == 1 ? 0 : ComputeDielectricFresnel(cosine, eta);
+    // Sum interreflection weights for a plane-parallel slab. Place the transmitted orders at the first exit.
+    float32 reflectance = 2 * interfaceReflectance / (1 + interfaceReflectance);
+    float32x3 transmission = SampleClearGlassTransmission(input, positionWorld, normalWorld, -viewWorld, cosine);
+    return float32x4(MapClearGlassOutput(lerp(transmission, glassView.ReflectionRadiance.xyz, reflectance)), 1);
+}

@@ -475,8 +475,26 @@ struct RenderGraphItem final
     foundation::BorrowedView<const foundation::uint32> MaterialOverrides;
     foundation::math::Vector4 SurfaceTint{1, 1, 1, 1}; ///< Instance multiplier for the scene material profile.
 };
-/// Borrowed complete rendering inputs. Preparation consumes them before returning;
-/// scene/material GPU resources belong to Renderer and retain exact incarnations.
+/// @brief Lets a large ray scene read the borrowed inputs of one RenderGraph::Update after Update returns.
+///
+/// Copying a large World's geometry, materials and lights into its ray scene takes seconds. With a retention the
+/// renderer makes that copy on its worker lane instead of the caller's thread. When an Update hands its inputs to
+/// such a copy, the graph calls RetainOrNull once, on its owner thread during that Update. The token it returns
+/// stands for everything that Update's meshes, items and scene inputs point into: the caller keeps all of it alive
+/// and unchanged until the graph calls ReleaseOrNull with that token, once, on its owner thread. That happens during
+/// a later Update or Poll, a job release, or the graph's destruction, as soon as the copy no longer reads the inputs.
+/// A null token declines, and that Update copies its inputs before it returns, as without a retention.
+struct RenderGraphInputRetention final
+{
+    /// Caller state passed to RetainOrNull; it stays valid while the graph may call RetainOrNull.
+    void* ContextOrNull = nullptr;
+    /// Keep the inputs of the Update in progress readable and unchanged; returns the token to release, or null.
+    void* (*RetainOrNull)(void* contextOrNull) noexcept = nullptr;
+    /// End the guarantee RetainOrNull gave for tokenOrNull. Called once for each non-null token.
+    void (*ReleaseOrNull)(void* tokenOrNull) noexcept = nullptr;
+};
+/// Borrowed complete rendering inputs. Preparation consumes them before returning, unless InputRetentionOrNull
+/// retains them for a large ray scene; scene/material GPU resources belong to Renderer and retain exact incarnations.
 struct RenderGraphSceneDescription final
 {
     foundation::BorrowedView<const RenderGraphMesh> Meshes; ///< Geometry and slot bindings.
@@ -502,6 +520,9 @@ struct RenderGraphSceneDescription final
     /// preparation; empty binds no table.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const foundation::math::Vector4> AerialPerspectiveTable{};
+    /// Optional retention through which preparation may read Meshes, Items and Inputs after the call that received
+    /// this description returns (RenderGraphInputRetention). Null consumes them before that call returns.
+    const RenderGraphInputRetention* InputRetentionOrNull = nullptr;
 };
 /// Scene compatibility for a rendering role, independent of runtime culling.
 enum class RenderGraphCoverage : foundation::uint8
@@ -537,6 +558,7 @@ enum class RenderGraphSceneRejection : foundation::uint8
     CameraDepth,        ///< A camera has an infinite far plane or an unknown depth convention.
     Coverage,           ///< Conflicting coverage, or incomplete coverage under RejectIncomplete.
     MaskedDepthPrepass, ///< Legacy rejection value; current clustered depth prepasses support masked coverage.
+    ClearGlassProfile,  ///< The requested clear-glass trial cannot run with the graph, view or device profile.
 };
 /// Step at which a graph operation last failed, so a host can say where a generation was rejected and what to repair.
 /// RenderGraph records the steps of Poll and Update (GetLastFailureStage); RenderGraphActivation adds Setup and Resize
@@ -843,6 +865,10 @@ struct RenderGraphAllocationReport final
     foundation::uint32 DeferredSkyVisibilityAllocations = 0;
     /// Logical color plus private depth bytes of the sky lighting allocations, 12 per texel.
     foundation::uint64 DeferredSkyVisibilityAttachmentBytes = 0;
+    /// RGBA16F pre-glass color allocations, shared across camera updates of the same extent.
+    foundation::uint32 ClearGlassAllocations = 0;
+    /// Logical bytes of the retained pre-glass color and its RHI-private Depth32Float per extent.
+    foundation::uint64 ClearGlassAttachmentBytes = 0;
 };
 /// How Render and Encode record the raster passes of the drawable scene.
 /// See "Logical resource uses and submitted work" in docs/architecture/render-graph-authoring.md.
@@ -1039,12 +1065,23 @@ public:
     /// @return Ready after Initialize was accepted; NotReady for an empty graph; device admission failures.
     [[nodiscard]] rhi::RasterStatus GetPipelineReport(RenderGraphPipelineReport& outReport) const noexcept;
     /// Poll prewarming and pending replacement; publish only a complete Ready candidate.
-    /// Returns a candidate failure once while preserving the prior drawable scene.
+    /// Returns a candidate failure once while preserving the prior drawable scene. A ray scene refused while it
+    /// prepared after Update returned fails with RenderGraphFailureStage::RayScene; the next Update of the same
+    /// inputs reports that refusal at once instead of preparing them again.
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
+    /// Let later Updates hand their inputs to a large ray scene's copy on the renderer's worker
+    /// (RenderGraphInputRetention). A retention without both callbacks removes it. Owner thread only; scenes that
+    /// already hold a token keep it until they release it.
+    void SetInputRetention(const RenderGraphInputRetention& retention) noexcept;
     /// Copy current World extraction and all generation-local cameras. One full coverage scan
     /// precedes visibility culling. Pending/failed preparation preserves prior drawing.
     /// Rejection updates diagnostic report but preserves the current and pending scene.
     /// Source storage need only survive this call. Revision must be nonzero.
+    /// A large ray scene (16,384 triangles or more) finishes its BVH and packing on the renderer's worker,
+    /// and with SetInputRetention also copies its inputs there, so Update returns Pending at once and Poll publishes
+    /// it. While it prepares, an Update with the same content,
+    /// coverage policy, ray Atmosphere and extents keeps it and returns Pending; Poll prepares the newest such
+    /// cameras once it publishes.
     /// @param meshes Borrowed static geometry table, copied during a full extraction.
     /// @param items Borrowed instances, transforms, material bindings and per-draw values.
     /// @param cameras Complete generation-local camera table; consumed before return. Each camera uses

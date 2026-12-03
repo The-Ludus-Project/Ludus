@@ -29,10 +29,12 @@ enum class PreviewShaderProgram : foundation::uint8
     ClusteredAuthoredShadow,      ///< renderer_clustered_authored_shadow: their shadow casters.
     ClusteredAuthoredDebug,       ///< renderer_clustered_authored_debug: debug views of cooked scenes.
     ClusteredAuthoredDebugShadow, ///< renderer_clustered_authored_debug_shadow: their shadow casters.
+    ClusteredClearCoatTrial,      ///< Opt-in authored clear-coat shading.
     Grid,                         ///< renderer_grid: analytic world grid.
 };
 /// Number of PreviewShaderProgram values.
-inline constexpr foundation::usize PREVIEW_SHADER_PROGRAM_COUNT = 14;
+inline constexpr foundation::usize PREVIEW_SHADER_PROGRAM_COUNT =
+    static_cast<foundation::usize>(PreviewShaderProgram::Grid) + 1;
 /// Raster stage of one PreviewShaderProgram.
 enum class PreviewShaderStage : foundation::uint8
 {
