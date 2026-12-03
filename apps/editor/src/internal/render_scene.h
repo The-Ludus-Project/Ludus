@@ -80,6 +80,7 @@ struct PreviewSurface final
     content::scene_format::MaterialProgram Program{};
     foundation::math::Vector3 Emission{};
     bool IsEmissionTwoSided = false;
+    bool IsEmissionDisplayOnly = false;
     bool HasEmissionPower = false;
     foundation::float32 EmissionPower = 0;
     /// Discard where the base texture's alpha is below AlphaCutoff (cooked LUSCN v5 masks);

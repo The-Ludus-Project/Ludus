@@ -2779,6 +2779,24 @@ void WorldWorkspace::addMaterialGroup()
         addRow(*row);
     }
     if (materialOrNull != nullptr &&
+        materialOrNull->Scattering.Model != content::scene_format::MaterialModel::Unresolved &&
+        (materialOrNull->Emission != foundation::math::Vector3{} || materialOrNull->IsEmissionDisplayOnly == true ||
+         scene.contains(QStringLiteral("emission_mode")) == true))
+    {
+        QComboBox* mode = new QComboBox(group);
+        const QString key = QStringLiteral("scene/emission_mode");
+        mode->setObjectName(QStringLiteral("worldField:") + key);
+        mode->addItem(QStringLiteral("Inherited"), QString());
+        mode->addItem(QStringLiteral("Physical"), QStringLiteral("physical"));
+        mode->addItem(QStringLiteral("Display-only"), QStringLiteral("display_only"));
+        mode->setCurrentIndex(mode->findData(scene.value(QStringLiteral("emission_mode")).toString()));
+        mode->setToolTip(QStringLiteral("Display-only keeps the authored glow in direct Raster views. "
+                                        "It emits no light in reflections, bakes, or reference views."));
+        connect(mode, &QComboBox::currentIndexChanged, this, [this]() { markInspectorPending(); });
+        Fields_.insert(key, mode);
+        AddInspectorRow(*rows, QStringLiteral("Emission mode"), *mode);
+    }
+    if (materialOrNull != nullptr &&
         materialOrNull->Scattering.Model == content::scene_format::MaterialModel::Unresolved)
     {
         addMaterialRepair(*rows);
@@ -5723,6 +5741,23 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
                 values[axis] = value;
             }
             scene.insert(key, values);
+        }
+    }
+    if (shouldReadMaterial == true)
+    {
+        const QComboBox* emissionModeOrNull =
+            qobject_cast<QComboBox*>(Fields_.value(QStringLiteral("scene/emission_mode")));
+        if (emissionModeOrNull != nullptr)
+        {
+            const QString mode = emissionModeOrNull->currentData().toString();
+            if (mode.isEmpty() == true)
+            {
+                scene.remove(QStringLiteral("emission_mode"));
+            }
+            else
+            {
+                scene.insert(QStringLiteral("emission_mode"), mode);
+            }
         }
     }
     if (shouldReadMaterial == true && (readCoatingFields(scene, outError, outInvalidOrNull) == false ||

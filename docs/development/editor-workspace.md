@@ -2761,6 +2761,25 @@ file and original slot assignments are preserved. See
 A reference capture requires resolved materials. The purple color is a viewport
 diagnostic, separate from the World's lighting.
 
+### Display-only emission
+
+Select an emissive mesh slot in World, then choose **Display-only** under
+**Material → Emission mode** and apply the edit. **Inherited** uses the
+imported mode for that slot. **Physical** restores physical emission. The slot
+edit supports Undo and is stored when you save the World. Other instances with
+the same source material can choose their own mode.
+
+Display-only keeps the material's authored linear RGB, emission map and sidedness
+in direct Raster views and native Raster packages. The lens stays bright when
+its analytic spotlight is off. Use the spotlight for the beam and its effect
+on nearby surfaces. The Lights panel shows the analytic lights and omits the
+display-only material. Its glow produces no mesh lights or light-selection
+records, contributes zero baked and indirect radiance, and is absent from
+reference views and specular camera paths. The surface still reflects other
+lights and can occlude them. For a power-authored material, display-only uses
+the authored RGB as a luminance factor and leaves per-instance lumen
+normalization to physical mode.
+
 ### Scene start view
 
 A World with an imported scene has a **start view**: the level `camera` (`eye`,

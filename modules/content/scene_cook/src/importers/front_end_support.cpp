@@ -73,6 +73,7 @@ bool AddDataFile(SceneIr& inoutScene, std::string_view relative, const Digest& d
 
 void ApplyMaterialEmission(const IrMaterial& material, bool isTwoSided, IrShape& inoutShape) noexcept
 {
+    inoutShape.IsEmissionDisplayOnly = material.IsEmissionDisplayOnly;
     const float64 luminance = ComputeRec709Luminance(material.Emission);
     if (luminance <= 0.0)
     {

@@ -104,6 +104,7 @@ constexpr float64 MODEL_MISMATCH_DISTANCE = 8.0;
 struct EmitterUse final
 {
     math::Vector3 Emission{};
+    bool IsDisplayOnly = false;
     bool IsTwoSided = false;
     bool HasPower = false;
     /// Every member is decorative (IrShape::IsEmissionOptional); the group may be demoted.
@@ -125,6 +126,11 @@ struct EmitterUse final
 [[nodiscard]] bool ResolveEmission(const IrShape& shape, float64 area, math::Vector3& outEmission) noexcept
 {
     const float64 luminance = ComputeLuminance(shape.Emission);
+    if (shape.IsEmissionDisplayOnly == true && luminance == 0)
+    {
+        outEmission = {};
+        return true;
+    }
     float64 scale = shape.EmissionScale;
     if (shape.HasEmissionPower == true)
     {
@@ -275,12 +281,12 @@ PlanBudget(const SceneIr& scene, DiagnosticLog& inoutLog, CookPlan& outPlan, con
     for (Placement& placement : plan.Placements)
     {
         const IrShape& shape = scene.Shapes[placement.Shape];
-        if (IsEmissive(shape) == true)
+        if (IsEmissive(shape) == true || shape.IsEmissionDisplayOnly == true)
         {
             math::Vector3 emission;
             if (ResolveEmission(shape, placement.Area, emission) == false)
             {
-                if (shape.IsEmissionOptional == true)
+                if (shape.IsEmissionOptional == true && shape.IsEmissionDisplayOnly == false)
                 {
                     ++droppedEmitters;
                     (void)inoutLog.Add(
@@ -295,19 +301,25 @@ PlanBudget(const SceneIr& scene, DiagnosticLog& inoutLog, CookPlan& outPlan, con
                                    codes::LIMIT_EXCEEDED,
                                    {},
                                    shape.Line,
-                                   "area-light normalization exceeds the finite RGB-nits profile");
+                                   shape.IsEmissionDisplayOnly == true
+                                       ? "display-only emission exceeds the finite RGB-nits profile; reduce its RGB"
+                                       : "area-light normalization exceeds the finite RGB-nits profile");
                 return Status::Invalid;
             }
             const bool hasSurfaceDetail =
                 shape.Material != IR_NONE && (scene.Materials[shape.Material].NormalTexture != IR_NONE ||
                                               scene.Materials[shape.Material].AlphaMode == IrAlphaMode::Mask);
             const uint32 emitterMaterial =
-                shape.IsEmissionOptional == true || hasSurfaceDetail == true ? shape.Material : IR_NONE;
+                shape.IsEmissionDisplayOnly == true || shape.IsEmissionOptional == true || hasSurfaceDetail == true
+                    ? shape.Material
+                    : IR_NONE;
+            const bool isOptional = shape.IsEmissionOptional == true && shape.IsEmissionDisplayOnly == false;
             for (usize i = 0; i < emitters.GetSize(); ++i)
             {
                 if (emitters[i].Emission == emission && emitters[i].IsTwoSided == shape.IsEmissionTwoSided &&
-                    emitters[i].HasPower == shape.HasEmissionPower &&
-                    emitters[i].IsOptional == shape.IsEmissionOptional && emitters[i].Material == emitterMaterial)
+                    emitters[i].IsDisplayOnly == shape.IsEmissionDisplayOnly &&
+                    emitters[i].HasPower == shape.HasEmissionPower && emitters[i].IsOptional == isOptional &&
+                    emitters[i].Material == emitterMaterial)
                 {
                     placement.EmitterGroup = static_cast<uint32>(i);
                     break;
@@ -322,9 +334,10 @@ PlanBudget(const SceneIr& scene, DiagnosticLog& inoutLog, CookPlan& outPlan, con
                     return Status::OutOfMemory;
                 }
                 emitterOrNull->Emission = emission;
+                emitterOrNull->IsDisplayOnly = shape.IsEmissionDisplayOnly;
                 emitterOrNull->IsTwoSided = shape.IsEmissionTwoSided;
                 emitterOrNull->HasPower = shape.HasEmissionPower;
-                emitterOrNull->IsOptional = shape.IsEmissionOptional;
+                emitterOrNull->IsOptional = isOptional;
                 emitterOrNull->Material = emitterMaterial;
             }
             EmitterUse& emitter = emitters[placement.EmitterGroup];
@@ -462,7 +475,8 @@ PlanBudget(const SceneIr& scene, DiagnosticLog& inoutLog, CookPlan& outPlan, con
                            codes::LIMIT_EXCEEDED,
                            {},
                            0,
-                           "distinct emitter radiance/sidedness groups exceed the material/mesh budget");
+                           "distinct emission groups exceed the material/mesh budget; combine emissive surfaces "
+                           "or reduce the number of material variants");
         return Status::Invalid;
     }
     const usize keptLimit = slotLimit - emitters.GetSize();
@@ -520,17 +534,21 @@ PlanBudget(const SceneIr& scene, DiagnosticLog& inoutLog, CookPlan& outPlan, con
         {
             return Status::OutOfMemory;
         }
-        plannedOrNull->IsEmissive = true;
+        plannedOrNull->IsEmissive = emitter.IsDisplayOnly == false;
+        plannedOrNull->IsEmissionDisplayOnly = emitter.IsDisplayOnly;
         plannedOrNull->IsEmissionTwoSided = emitter.IsTwoSided;
         plannedOrNull->HasEmissionPower = emitter.HasPower;
         plannedOrNull->EmissionPowerLumens = emitter.PowerLumens;
-        plannedOrNull->EmitterSources = static_cast<Array<uint32>&&>(emitter.Sources);
+        if (plannedOrNull->IsEmissive == true)
+        {
+            plannedOrNull->EmitterSources = Move(emitter.Sources);
+        }
         plannedOrNull->BaseColour[0] = plannedOrNull->BaseColour[1] = plannedOrNull->BaseColour[2] = 1.0;
         plannedOrNull->IsTextureRepeated = false;
         if (emitter.Material != IR_NONE)
         {
             ApplyMaterialTerms(scene, emitter.Material, *plannedOrNull);
-            if (emitter.IsOptional == false)
+            if (emitter.IsOptional == false && emitter.IsDisplayOnly == false)
             {
                 // Required PBRT emission keeps its white surface approximation,
                 // with the authored shape coverage and normal detail intact.
@@ -627,7 +645,7 @@ PlanBudget(const SceneIr& scene, DiagnosticLog& inoutLog, CookPlan& outPlan, con
         totalIndices += static_cast<uint32>(indices);
         planned.VertexCount += static_cast<uint32>(vertices);
         planned.IndexCount += static_cast<uint32>(indices);
-        if (planned.IsEmissive == false)
+        if (planned.IsEmissive == false && planned.IsEmissionDisplayOnly == false)
         {
             planned.Area += placement.Area;
         }

@@ -2279,6 +2279,51 @@ TEST_CASE("V3 lighting artifacts survive save reopen publish and relocation", "[
     CHECK(repeated.Materials[0].AreaSourceId == scene.Materials[0].AreaSourceId);
 }
 
+TEST_CASE("World emission mode override preserves authored RGB and restores the physical emitter",
+          "[scene_assets][lighting]")
+{
+    GoldenProject golden;
+    const std::string root = golden.Project.string();
+    AssetOptions options = golden.Options;
+    options.CookOrNull = CookV3;
+    options.SourceOrigin = "/lighting/emission-mode";
+    AssetError error;
+    Array<uint8> empty;
+    Array<uint8> level;
+    REQUIRE(CreateLevel("Emission mode", options, empty, error) == true);
+    REQUIRE(ImportScene(root, golden.Source, ToSpan(empty), options, level, error) == true);
+    const resources::SceneDefinition physical = DecodeAssembled(root, level);
+    REQUIRE(physical.Objects.GetSize() == 1);
+    const resources::SceneMaterial& original = physical.Materials[physical.Objects[0].Material];
+    REQUIRE(original.AreaSourceId != 0);
+    REQUIRE(original.HasEmissionPower == true);
+
+    std::string placed = ToText(level);
+    const usize slot = placed.find(R"("transform":[)");
+    REQUIRE(slot != std::string::npos);
+    placed.insert(slot, R"("emission_mode":"display_only",)");
+    Array<uint8> bytes;
+    REQUIRE(AssembleLevel(root, ToSpan(placed), {}, bytes, error) == true);
+    resources::SceneDefinition display;
+    REQUIRE(resources::SceneDefinition::Decode(bytes.GetData(), bytes.GetSize(), display) == resources::Status::Ok);
+    REQUIRE(display.Objects.GetSize() == 1);
+    const resources::SceneMaterial& lens = display.Materials[display.Objects[0].Material];
+    CHECK(lens.IsEmissionDisplayOnly == true);
+    CHECK(lens.AreaSourceId == 0);
+    CHECK(lens.HasEmissionPower == false);
+    CHECK(lens.EmissionPower == 0);
+    CHECK(lens.Emission == original.Emission);
+    CHECK(lens.IsEmissionTwoSided == original.IsEmissionTwoSided);
+    CHECK(display.Lights.GetSize() == physical.Lights.GetSize());
+    CHECK(original.IsEmissionDisplayOnly == false);
+
+    placed.replace(placed.find("display_only"), std::string_view("display_only").size(), "physical");
+    REQUIRE(AssembleLevel(root, ToSpan(placed), {}, bytes, error) == true);
+    resources::SceneDefinition restored;
+    REQUIRE(resources::SceneDefinition::Decode(bytes.GetData(), bytes.GetSize(), restored) == resources::Status::Ok);
+    CHECK(restored.Materials[restored.Objects[0].Material].AreaSourceId == original.AreaSourceId);
+}
+
 TEST_CASE("Multiple lighting imports scope IDs sum environments and upgrade legacy meshes", "[scene_assets][lighting]")
 {
     GoldenProject golden;

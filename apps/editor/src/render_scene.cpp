@@ -2389,6 +2389,10 @@ bool ComposeWorldScene(const RenderScene& authored,
     for (const resources::SceneMaterial& material : imported.Materials)
     {
         version = math::Max(version, format::GetMaterialModelBundleVersion(material.Scattering.Model));
+        if (material.IsEmissionDisplayOnly == true)
+        {
+            version = format::VERSION_18;
+        }
     }
     stream << version << static_cast<uint32>(meshCount) << static_cast<uint32>(materialCount)
            << static_cast<uint32>(textureCount) << static_cast<uint32>(objectCount);
@@ -2448,7 +2452,8 @@ bool ComposeWorldScene(const RenderScene& authored,
         stream << material.Texture << uint32{material.Repeat ? 1U : 0U} << material.Metallic << material.Roughness
                << material.Emission.X << material.Emission.Y << material.Emission.Z;
         const uint32 flags = (material.IsEmissionTwoSided == true ? format::EMISSION_TWO_SIDED : 0U) |
-                             (material.HasEmissionPower == true ? format::EMISSION_HAS_POWER : 0U);
+                             (material.HasEmissionPower == true ? format::EMISSION_HAS_POWER : 0U) |
+                             (material.IsEmissionDisplayOnly == true ? format::EMISSION_DISPLAY_ONLY : 0U);
         stream << flags;
         WriteLittleEndianUint64(stream, material.AreaSourceId);
         stream << material.EmissionPower
@@ -2727,6 +2732,7 @@ bool RenderScene::LoadCooked(const QByteArray& bytes,
         surface.Program = source.Program;
         surface.Emission = source.Emission;
         surface.IsEmissionTwoSided = source.IsEmissionTwoSided;
+        surface.IsEmissionDisplayOnly = source.IsEmissionDisplayOnly;
         surface.HasEmissionPower = source.HasEmissionPower;
         surface.EmissionPower = source.EmissionPower;
         surface.IsAlphaMasked = source.IsAlphaMasked;

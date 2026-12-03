@@ -338,6 +338,28 @@ TEST_CASE("Static area bake lights all thirteen emitters, respects blockers and 
     REQUIRE(dark.X < lit.X * .01F);
     REQUIRE(dark.Z < lit.Z * .01F);
 }
+TEST_CASE("Static bake treats display-only emission like an unlit lens", "[renderer][static-lighting]")
+{
+    resources::SceneDefinition scene = MakeBakeScene(true, false, true);
+    const auto bake = [&](const rr::StaticLightingBakeDescription& description) {
+        rr::StaticLightingBake job;
+        REQUIRE(job.Initialize(scene, description) == rhi::RasterStatus::Pending);
+        return ReadChart(CompleteBake(job, 17));
+    };
+    const rr::StaticLightingBakeDescription description = MakeBakeDescription();
+    const math::Vector3 physical = bake(description);
+    const math::Vector3 glow = scene.Materials[1].Emission;
+    scene.Materials[1].Emission = {};
+    scene.Materials[1].AreaSourceId = 0;
+    const math::Vector3 dark = bake(description);
+    CHECK(physical.Z > dark.Z);
+    CHECK(dark.X > 0);
+
+    scene.Materials[1].IsEmissionDisplayOnly = true;
+    scene.Materials[1].Emission = glow;
+    CHECK(bake(description) == dark);
+}
+
 TEST_CASE("Static bake respects mirrored geometric emitter sidedness", "[renderer][static-lighting]")
 {
     resources::SceneDefinition scene = MakeBakeScene(true, false, false);

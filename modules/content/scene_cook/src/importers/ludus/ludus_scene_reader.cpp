@@ -222,16 +222,19 @@ void CopyRgb(math::Vector3d value, float64 (&outRgb)[IR_RGB_CHANNEL_COUNT]) noex
     shape.Material = static_cast<uint32>(object.Material);
     shape.SourceFile = 0;
     const SourceMaterial& material = source.Materials[object.Material];
-    if (IsEmitting(material) == true)
+    if (IsEmitting(material) == true || material.IsEmissionDisplayOnly == true)
     {
         // A required area light, like a pbrt AreaLightSource: the planner keeps its exact
         // radiance (Emission over its luminance, times EmissionScale) or fails the import.
         CopyRgb(material.EmittedRadiance, shape.Emission);
         shape.EmissionScale = ComputeRec709Luminance(shape.Emission);
         shape.IsEmissionTwoSided = material.IsEmissionTwoSided;
-        shape.IsEmissionOptional = false;
-        shape.AreaLight = inoutScene.Lights.Area;
-        ++inoutScene.Lights.Area;
+        shape.IsEmissionDisplayOnly = material.IsEmissionDisplayOnly;
+        if (shape.IsEmissionDisplayOnly == false)
+        {
+            shape.AreaLight = inoutScene.Lights.Area;
+            ++inoutScene.Lights.Area;
+        }
     }
     if (inoutScene.Meshes.TryAdd(static_cast<IrMesh&&>(mesh)) == false ||
         inoutScene.WorldShapes.TryAdd(static_cast<uint32>(inoutScene.Shapes.GetSize())) == false ||
@@ -250,7 +253,7 @@ void ReportEmitterSurfaces(const SceneSource& source, DiagnosticLog& inoutLog) n
         const bool isWhiteRough = material.Model == SourceMaterialModel::MetallicRoughness &&
                                   material.BaseColor == math::Vector3d{1.0, 1.0, 1.0} && material.Metallic == 0.0 &&
                                   material.Roughness == 1.0;
-        if (IsEmitting(material) == true && isWhiteRough == false)
+        if (IsEmitting(material) == true && material.IsEmissionDisplayOnly == false && isWhiteRough == false)
         {
             MessageBuilder message;
             message.Append("emitting material '")

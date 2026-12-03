@@ -443,6 +443,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         material.Program = source.Program;
         material.Emission = source.Emission;
         material.IsEmissionTwoSided = source.IsEmissionTwoSided;
+        material.IsEmissionDisplayOnly = source.IsEmissionDisplayOnly;
         material.NormalScale = source.NormalScale;
         material.IsAlphaMasked = source.IsAlphaMasked;
         material.AlphaCutoff = source.AlphaCutoff;

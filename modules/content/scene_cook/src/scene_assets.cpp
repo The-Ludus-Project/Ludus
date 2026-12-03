@@ -1388,10 +1388,16 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
         const JsonIndex hairCard = tree.GetMember(item, "hair_card");
         const JsonIndex skinNode = tree.GetMember(item, "skin");
         const JsonIndex eyeNode = tree.GetMember(item, "eye");
+        const JsonIndex emissionMode = tree.GetMember(item, "emission_mode");
+        if (emissionMode != NO_JSON_NODE && tree.IsString(emissionMode, "physical") == false &&
+            tree.IsString(emissionMode, "display_only") == false)
+        {
+            return inoutFailure.FailInvalid("Invalid slot emission mode. Choose Physical, Display-only, or Inherited.");
+        }
         const usize optionalObjectFields =
             (coating == NO_JSON_NODE ? usize{0} : usize{1}) + (binding == NO_JSON_NODE ? usize{0} : usize{1}) +
             (hairCard == NO_JSON_NODE ? usize{0} : usize{1}) + (skinNode == NO_JSON_NODE ? usize{0} : usize{1}) +
-            (eyeNode == NO_JSON_NODE ? usize{0} : usize{1});
+            (eyeNode == NO_JSON_NODE ? usize{0} : usize{1}) + (emissionMode == NO_JSON_NODE ? usize{0} : usize{1});
         if (tree.GetKind(item) != JsonKind::Object ||
             tree.GetCount(item) != REQUIRED_OBJECT_FIELDS + optionalObjectFields)
         {
@@ -2536,10 +2542,10 @@ struct BundleParts final
             const uint8* reservedOrNull = alpha.empty() == true     ? extra.data() + MATERIAL_V3_RESERVED_OFFSET
                                           : hasSurfaceMaps == false ? alpha.data() + sizeof(float32)
                                                                     : nullptr;
-            if ((flags & ~format::EMISSION_FLAGS) != 0 ||
+            if (format::AreMaterialEmissionFlagsValid(version, flags, sourceId, emissionMaximum > 0) == false ||
                 (reservedOrNull != nullptr && DecodeUint32(reservedOrNull) != 0) || math::IsFinite(power) == false ||
                 power < 0 || power > static_cast<float64>(format::MAX_LIGHT_INTENSITY) ||
-                ((flags & format::EMISSION_HAS_POWER) == 0 && power != 0) || (emissionMaximum > 0 && sourceId == 0))
+                ((flags & format::EMISSION_HAS_POWER) == 0 && power != 0))
             {
                 return inoutFailure.FailInvalid("Invalid authored emitter flags, identity or power");
             }
@@ -3070,15 +3076,20 @@ void ComposeWorld(const JsonTree& tree, JsonIndex objects, JsonIndex item, Trans
             return inoutFailure.FailInvalid("Invalid material emitter metadata");
         }
         const JsonIndex emissionValues = tree.GetMember(root, "emission");
-        if (AreAuthoredNumbers(tree, emissionValues, RGB_COMPONENTS) == true && sourceId == 0)
+        bool hasEmission = false;
+        if (AreAuthoredNumbers(tree, emissionValues, RGB_COMPONENTS) == true)
         {
             for (usize channel = 0; channel < RGB_COMPONENTS; ++channel)
             {
-                if (GetNumberItem(tree, emissionValues, channel).ToFloat() > 0)
-                {
-                    return inoutFailure.FailInvalid("Missing emitter source identity");
-                }
+                hasEmission = hasEmission == true || GetNumberItem(tree, emissionValues, channel).ToFloat() > 0;
             }
+        }
+        if (format::AreMaterialEmissionFlagsValid(format::VERSION_18,
+                                                  static_cast<uint32>(flags.Integer),
+                                                  sourceId,
+                                                  hasEmission) == false)
+        {
+            return inoutFailure.FailInvalid("Invalid material emission mode or emitter identity");
         }
     }
     const JsonIndex address = tree.GetMember(root, "address");
@@ -3490,6 +3501,7 @@ struct MaterialVariant final
     EyeOverride Eye;
     /// The level's created material for the source material, shared by all of its variants.
     MaterialDefinition Definition;
+    bool IsEmissionDisplayOnly = false;
 };
 
 /// Preserve source material ordering and share records for identical slot overrides.
@@ -3522,6 +3534,10 @@ struct MaterialVariant final
         const JsonIndex shared = tree.GetMember(sharedCoatings, materials[sourceIndex]);
         const Document& description = descriptions[sourceIndex];
         const JsonIndex sourceNode = description.Tree.GetMember(description.Root, "source_material");
+        const JsonIndex emissionFlags = description.Tree.GetMember(description.Root, "emission_flags");
+        const bool isInheritedDisplayOnly =
+            emissionFlags != NO_JSON_NODE &&
+            (description.Tree.GetNode(emissionFlags).Integer & format::EMISSION_DISPLAY_ONLY) != 0;
         const float32 defaultRoughness =
             static_cast<float32>(GetNumberMember(description.Tree, description.Root, "roughness").ToFloat());
         SourceMaterialRecord source;
@@ -3544,6 +3560,9 @@ struct MaterialVariant final
                 continue;
             }
             const JsonIndex object = tree.GetItem(objects, objectIndex);
+            const JsonIndex emissionMode = tree.GetMember(object, "emission_mode");
+            const bool isEmissionDisplayOnly =
+                emissionMode == NO_JSON_NODE ? isInheritedDisplayOnly : tree.IsString(emissionMode, "display_only");
             CoatingOverride coating;
             const JsonIndex binding = tree.GetMember(object, "project_brdf");
             float32 roughness = 0;
@@ -3635,7 +3654,8 @@ struct MaterialVariant final
                    (outVariants[variantIndex].Coating != coating ||
                     outVariants[variantIndex].ProjectRoughness != roughness ||
                     outVariants[variantIndex].HairCard != hair || outVariants[variantIndex].Skin != skin ||
-                    outVariants[variantIndex].Eye != eye))
+                    outVariants[variantIndex].Eye != eye ||
+                    outVariants[variantIndex].IsEmissionDisplayOnly != isEmissionDisplayOnly))
             {
                 ++variantIndex;
             }
@@ -3646,8 +3666,14 @@ struct MaterialVariant final
                     return inoutFailure.FailInvalid("Scene material capacity exceeded. Reset a slot override or reuse "
                                                     "existing material parameters.");
                 }
-                if (outVariants.TryAdd(MaterialVariant{sourceIndex, coating, roughness, hair, skin, eye, definition}) ==
-                    false)
+                if (outVariants.TryAdd(MaterialVariant{sourceIndex,
+                                                       coating,
+                                                       roughness,
+                                                       hair,
+                                                       skin,
+                                                       eye,
+                                                       definition,
+                                                       isEmissionDisplayOnly}) == false)
                 {
                     return inoutFailure.FailOutOfMemory();
                 }
@@ -3752,6 +3778,11 @@ struct MaterialVariant final
     }
     for (const MaterialVariant& variant : variants)
     {
+        if (variant.IsEmissionDisplayOnly == true)
+        {
+            isVersion7 = true;
+            typedVersion = format::VERSION_18;
+        }
         if (variant.Definition.IsAssigned == true)
         {
             // A created material stores its model and base colour in the typed record of LUSCN v7, and a model
@@ -4076,12 +4107,22 @@ struct MaterialVariant final
                     return inoutFailure.FailInvalid("Invalid emitter identity");
                 }
             }
+            if (variant.IsEmissionDisplayOnly == true)
+            {
+                flags = (flags & format::EMISSION_TWO_SIDED) | format::EMISSION_DISPLAY_ONLY;
+                sourceId = 0;
+                power = 0;
+            }
+            else
+            {
+                flags &= ~format::EMISSION_DISPLAY_ONLY;
+            }
             bool isEmissive = sourceId != 0;
             for (usize channel = 0; channel < RGB_COMPONENTS; ++channel)
             {
                 isEmissive = isEmissive == true || GetNumberItem(tree, emission, channel).ToFloat() > 0;
             }
-            if (isEmissive == true &&
+            if (variant.IsEmissionDisplayOnly == false && isEmissive == true &&
                 MakeScopedSourceId(hasLighting == true ? GetMaterialScope(closure, materials[materialIndex])
                                                        : materials[materialIndex],
                                    sourceId,

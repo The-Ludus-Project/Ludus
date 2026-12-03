@@ -1528,6 +1528,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         const bool hasHairCard = scene.contains(QStringLiteral("hair_card"));
         const bool hasSkin = scene.contains(QStringLiteral("skin"));
         const bool hasEye = scene.contains(QStringLiteral("eye"));
+        const bool hasEmissionMode = scene.contains(QStringLiteral("emission_mode"));
         constexpr qsizetype BOUND_PLACEMENT_FIELDS = 4;
         constexpr qsizetype INLINE_PLACEMENT_FIELDS = 7;
         const qsizetype placementFields = Schema_.contains(QStringLiteral("scene_transform")) == true
@@ -1547,14 +1548,22 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                     QStringLiteral("project_brdf"),
                     QStringLiteral("hair_card"),
                     QStringLiteral("skin"),
-                    QStringLiteral("eye")}) == false ||
+                    QStringLiteral("eye"),
+                    QStringLiteral("emission_mode")}) == false ||
             scene.size() != placementFields + (hasCoating == true ? 1 : 0) + (hasProjectBrdf == true ? 1 : 0) +
-                                (hasHairCard == true ? 1 : 0) + (hasSkin == true ? 1 : 0) + (hasEye == true ? 1 : 0) ||
+                                (hasHairCard == true ? 1 : 0) + (hasSkin == true ? 1 : 0) + (hasEye == true ? 1 : 0) +
+                                (hasEmissionMode == true ? 1 : 0) ||
             ResourceId(scene.value(QStringLiteral("mesh")), QStringLiteral("mesh")) == false ||
             ResourceId(scene.value(QStringLiteral("material")), QStringLiteral("material")) == false ||
             scene.value(QStringLiteral("parent")).isString() == false)
         {
             return Fail(error, QStringLiteral("Invalid scene instance."));
+        }
+        const QString emissionMode = scene.value(QStringLiteral("emission_mode")).toString();
+        if (hasEmissionMode == true && emissionMode != QStringLiteral("physical") &&
+            emissionMode != QStringLiteral("display_only"))
+        {
+            return Fail(error, QStringLiteral("Choose Physical, Display-only, or Inherited for the slot's emission."));
         }
         if (hasCoating == true && ValidateCoating(scene.value(QStringLiteral("coating")), error) == false)
         {
@@ -2145,6 +2154,10 @@ bool WorldDocument::ImportScene(const QJsonObject& level, QString& outError, con
         {
             instance.insert(QStringLiteral("eye"), object.value(QStringLiteral("eye")));
         }
+        if (object.contains(QStringLiteral("emission_mode")) == true)
+        {
+            instance.insert(QStringLiteral("emission_mode"), object.value(QStringLiteral("emission_mode")));
+        }
         const auto binding = Schema_.value(QStringLiteral("scene_transform")).toObject();
         if (binding.isEmpty())
         {
@@ -2532,6 +2545,10 @@ QJsonObject WorldDocument::SceneLevel() const
         if (scene.contains(QStringLiteral("eye")) == true)
         {
             object.insert(QStringLiteral("eye"), scene.value(QStringLiteral("eye")));
+        }
+        if (scene.contains(QStringLiteral("emission_mode")) == true)
+        {
+            object.insert(QStringLiteral("emission_mode"), scene.value(QStringLiteral("emission_mode")));
         }
         objects.append(object);
     }
