@@ -163,7 +163,8 @@ private:
     /// views read the same surface maps, clusters and lights as Lit.
     [[nodiscard]] LUDUS_INLINE bool shouldUseAuthoredLighting() const noexcept
     {
-        return Source.Lit == true && (Shading == PreviewShading::Lit || IsPreviewDebugShading(Shading) == true);
+        return Source.Lit == true &&
+               (IsPreviewRasterComparison(Shading) == true || IsPreviewDebugShading(Shading) == true);
     }
     /// Unlit authored Worlds draw debug views with the L4 debug program and editor-derived normals.
     [[nodiscard]] LUDUS_INLINE bool shouldUseUnlitDebugView() const noexcept

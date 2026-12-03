@@ -7,6 +7,7 @@
 #    include "renderer_clustered_authored_debug.h"
 #    include "renderer_clustered_authored_debug_shadow.h"
 #    include "renderer_clustered_authored_shadow.h"
+#    include "renderer_clustered_clear_coat_trial.h"
 #    include "renderer_composite.h"
 #    include "renderer_flat.h"
 #    include "renderer_grid.h"
@@ -69,6 +70,8 @@ const char* GetPreviewShaderRecipeName(PreviewShaderProgram program) noexcept
             return "renderer_clustered_authored_debug";
         case PreviewShaderProgram::ClusteredAuthoredDebugShadow:
             return "renderer_clustered_authored_debug_shadow";
+        case PreviewShaderProgram::ClusteredClearCoatTrial:
+            return "renderer_clustered_clear_coat_trial";
         case PreviewShaderProgram::Grid:
             return "renderer_grid";
     }
@@ -117,6 +120,10 @@ rhi::RasterShaderDescription GetBuiltInPreviewShader(PreviewShaderProgram progra
             return SelectStage(stage,
                                shaders::renderer_clustered_authored_debug_shadow::Vertex,
                                shaders::renderer_clustered_authored_debug_shadow::Fragment);
+        case PreviewShaderProgram::ClusteredClearCoatTrial:
+            return SelectStage(stage,
+                               shaders::renderer_clustered_clear_coat_trial::Vertex,
+                               shaders::renderer_clustered_clear_coat_trial::Fragment);
         case PreviewShaderProgram::Grid:
             return SelectStage(stage, shaders::renderer_grid::Vertex, shaders::renderer_grid::Fragment);
     }

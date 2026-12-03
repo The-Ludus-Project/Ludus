@@ -76,6 +76,11 @@ constexpr ShadingDescription SHADING_DESCRIPTIONS[PREVIEW_SHADING_COUNT]{
      "Wireframe — triangle edges only",
      " · Wireframe: triangle edges, dimmer where surfaces turn edge-on",
      rr::MaterialDebugView::Wireframe},
+    {PreviewShading::ClearCoatTrial,
+     "clearCoatTrial",
+     "Clear coat (experimental) — scene lighting with opaque clear coat",
+     " · Clear coat (experimental): scene lighting",
+     rr::MaterialDebugView::None},
 };
 /// Degree of the viridis polynomial that renderer_lit.luslh evaluates.
 constexpr usize VIRIDIS_DEGREE = 6;
@@ -109,6 +114,10 @@ rr::MaterialDebugView GetMaterialDebugView(PreviewShading shading) noexcept
 bool IsPreviewLineShading(PreviewShading shading) noexcept
 {
     return shading == PreviewShading::Wireframe;
+}
+bool IsPreviewRasterComparison(PreviewShading shading) noexcept
+{
+    return shading == PreviewShading::Lit || shading == PreviewShading::ClearCoatTrial;
 }
 bool IsPreviewGraphDebugView(PreviewShading shading) noexcept
 {

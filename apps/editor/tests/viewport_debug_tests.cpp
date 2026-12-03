@@ -203,7 +203,7 @@ TEST_CASE("Viewport shading modes have unique keys, self-explaining labels and r
         PreviewShading parsed = PreviewShading::Solid;
         REQUIRE(TryParsePreviewShading(key, parsed) == true);
         CHECK(parsed == shading);
-        const bool isDebug = i > static_cast<usize>(PreviewShading::Lit);
+        const bool isDebug = i > static_cast<usize>(PreviewShading::Lit) && shading != PreviewShading::ClearCoatTrial;
         CHECK(IsPreviewDebugShading(shading) == isDebug);
         CHECK((GetMaterialDebugView(shading) != renderer::MaterialDebugView::None) == isDebug);
     }
@@ -226,8 +226,9 @@ TEST_CASE("Viewport shading modes have unique keys, self-explaining labels and r
         const PreviewShading shading = static_cast<PreviewShading>(i);
         INFO(GetPreviewShadingKey(shading).toStdString());
         CHECK(IsPreviewLineShading(shading) == (shading == PreviewShading::Wireframe));
-        // The graph viewport leaves Solid and Lit to the graph's own output.
-        CHECK(IsPreviewGraphDebugView(shading) == (shading != PreviewShading::Solid && shading != PreviewShading::Lit));
+        const bool isRasterComparison = shading == PreviewShading::Lit || shading == PreviewShading::ClearCoatTrial;
+        CHECK(IsPreviewRasterComparison(shading) == isRasterComparison);
+        CHECK(IsPreviewGraphDebugView(shading) == (shading != PreviewShading::Solid && isRasterComparison == false));
     }
     PreviewShading unchanged = PreviewShading::Metallic;
     CHECK(TryParsePreviewShading(QStringLiteral("overdraw"), unchanged) == false);

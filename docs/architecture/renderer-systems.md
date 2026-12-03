@@ -5815,6 +5815,94 @@ round trips and a mixed diffuse/conductor scene comparing raw CPU/GPU reference
 AOVs. Full staircase2 source-PBRT fidelity and the previously recorded dense
 native-query qualification gap remain separate acceptance items.
 
+### Opaque clear-coat raster trial
+
+The experimental World output and the installed shader recipe
+`renderer_clustered_clear_coat_trial` use the clustered forward lighting
+interface. They read the isotropic GGX alpha, relative IOR and optical thickness
+of opaque coated-diffuse slots from the same cooked material as the reference.
+The color pass uses the existing shadow recipe and texture, normal-map, light
+and environment inputs. Graph **Final output** continues to use the selected
+graph's shader recipes.
+
+The direct term adds an exact dielectric Fresnel and correlated Smith GGX
+reflection to a Lambertian substrate. For each of the incident and outgoing
+directions, the substrate term uses macroscopic Snell refraction, Fresnel
+transmission and Beer attenuation. The exit carries the radiance factor
+`1 / eta²`. At matched IOR, the coat reflection vanishes and the two absorption
+distances reduce to the reciprocal of the incident and outgoing cosines.
+The approximation omits rough transmission and internal returns. For
+environment specular it reuses the split-sum GGX filter with the coat alpha and
+normal-incidence Fresnel. It approximates the incidence cosine of environment
+and baked irradiance as 2/3. These approximations can affect near-grazing
+bright substrates and narrow environment highlights.
+[Drobot and Micciulla, SIGGRAPH 2017, slides 38 and 45–54](https://www.activision.com/cdn/research/s2017_pbs_multilayered_slides_final.pdf#page=38)
+
+The lacquered-wood fixture compares identical black, wood and bare wood patches
+in scene-linear output. Black isolates the direct interface. Wood minus black
+isolates the substrate, and the bare wood patch tracks the uncoated baseline.
+The predeclared budgets are 15% substrate error with a 0.015 scene-linear
+scattering floor, highlight full width at half maximum within 10% or one
+degree, and added GPU frame time within both 0.25 ms and 10% at 1080p.
+
+On Apple M5 Metal, readback before tone mapping measured the red channel in a
+linear RGBA8 attachment. The direct reference was the converged layered CPU
+evaluator. The named typed-material test independently checked the paired GPU
+transport. For the highlight scan, the unit-direction sweep crossed the mirror
+axis perpendicular to the view-normal plane.
+
+| Measurement | Roughness-only raster | Clear-coat trial | Layered reference |
+| --- | ---: | ---: | ---: |
+| Worst direct substrate error across six probes | 875% | 46.9% | Baseline for error |
+| Black highlight width, normal view | 38.00° | 38.00° | 38.25° |
+| Black highlight width, grazing view (cosine 0.28) | 10.55° | 10.91° | 10.76° |
+| Unit environment, normal view, black patch | 0.0392 | 0.0314 | 0.0355 |
+| Unit environment, normal view, wood minus black | 0.4627 | 0.1490 | 0.1609 |
+| Unit environment, grazing view, black patch | 0.2275 | 0.1137 | 0.1138 |
+| Unit environment, grazing view, wood minus black | 0.3686 | 0.1137 | 0.1255 |
+
+The GPU timing used 12 alternating blocks of 20 measured frames at 1920×1080 per
+variant, with three warm-up frames per block. Two runs produced median paired
+differences of −0.789 ms and +0.095 ms. A same-shader control measured +0.009 ms.
+The spread limits the performance conclusion to this fixture and device. The
+prototype stays opt-in because the direct substrate error exceeds the 15% budget.
+
+A separate experiment fitted one reciprocal power lobe to the substrate while
+holding coat reflection fixed. Its two coefficients take eight bytes and need
+no table. With alpha 0.6, IOR 1.5 and optical thickness 0.125, worst held-out
+substrate error increased from 21.4% to 28.5%. The fit fell back to the attenuation
+model below cosine 0.2, and matched IOR reduced to the same absorption model.
+Held-out directions stayed within the fitted domain. About 29% of threads used
+the fallback in a 2,073,600-thread Metal compute microbenchmark covering cosines
+from 0.05 to 1. The median paired GPU dispatch difference was −0.031 ms, within
+the +0.033 ms same-kernel control. The quality result excludes the fitted lobe
+from the raster recipe.
+[de Dinechin and Belcour, I3D 2022](https://arxiv.org/abs/2203.11835)
+
+Reciprocity probes swap two distinct directions and remove the lighting cosine.
+The raster residuals were 0.00187 sr⁻¹ for the coat and 0.00467 sr⁻¹ for the
+substrate. The layered substrate residual was at most 0.000086 sr⁻¹ in the
+fitted-lobe trial (tolerance 0.025 sr⁻¹). The independent cosine-weighted white-furnace
+integrals stayed below one for normal and grazing incidence in the trial and
+reference (energy tolerance 0.02). At matched IOR, the integrated substrate
+reflectance was 0.7040 and 0.5105 for the trial, and 0.7044 and 0.5108 for the
+reference. The coat reflection was zero in both cases.
+[Weidlich and Wilkie, Eurographics 2011](https://doi.org/10.2312/EG2011/tutorials/t5)
+
+Run `ludus_renderer_render_tests "[raster-clear-coat]"` on a supported native
+raster device. Set `LUDUS_CLEAR_COAT_ANGULAR_SWEEP=1` for the width measurements
+or `LUDUS_RENDERER_BENCHMARK=1` for the 1080p timestamp comparison. The timing
+helper's first variant is `renderer_clustered_authored`; its second is the trial.
+The fit and reflectance integrals run with `ludus_renderer_render_tests "[.clear-coat-fit]"`.
+
+The native Editor test **Material document edits a coated-diffuse slot with
+World history and preview** verifies the published World revision. Set
+`LUDUS_CLEAR_COAT_REPLAY_DIRECTORY` to export its cooked before-and-after
+snapshots with scene and World digests. In that directory, run
+`ludus_sdk_renderer_authored_consumer before.luscn after.luscn` built against the
+installed SDK. The replay renders the selected slot with its saved camera and
+lighting and checks the scene-linear output changes after the edit.
+
 ### Non-scattering coated-diffuse reference
 
 Reference profile 6 evaluates staircase2's `Wood` and `FloorTiles` as an isotropic

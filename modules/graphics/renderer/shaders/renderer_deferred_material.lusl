@@ -7,6 +7,7 @@
 // Material attributes are stored before clustered lighting. This portable profile
 // retains L5's CPU-assigned world-space cells and full-list overflow fallback.
 #include "deferred_layout.luslh"
+#define LUDUS_RASTER_CLEAR_COAT_TRIAL 0
 #include "renderer_lit.luslh"
 
 struct GBufferOutput

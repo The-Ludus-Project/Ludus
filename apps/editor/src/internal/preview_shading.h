@@ -36,10 +36,12 @@ enum class PreviewShading : foundation::uint8
     LightCount,
     /// Triangle edges only, light grey dimming where surfaces turn edge-on. Needs a GPU backend with line fill.
     Wireframe,
+    /// Opt-in opaque clear-coat raster prototype using authored lights.
+    ClearCoatTrial,
 };
 /// Number of PreviewShading values, for enumeration and validation.
 inline constexpr foundation::usize PREVIEW_SHADING_COUNT =
-    static_cast<foundation::usize>(PreviewShading::Wireframe) + 1;
+    static_cast<foundation::usize>(PreviewShading::ClearCoatTrial) + 1;
 
 /// Whether the mode is a renderer debug view rather than an ordinary shading mode.
 [[nodiscard]] bool IsPreviewDebugShading(PreviewShading shading) noexcept;
@@ -47,8 +49,9 @@ inline constexpr foundation::usize PREVIEW_SHADING_COUNT =
 [[nodiscard]] graphics::renderer::MaterialDebugView GetMaterialDebugView(PreviewShading shading) noexcept;
 /// Whether the mode rasterizes triangle edges rather than filled triangles (Wireframe).
 [[nodiscard]] bool IsPreviewLineShading(PreviewShading shading) noexcept;
-/// Whether a project-graph viewport offers the mode as a built-in debug view: Albedo and every renderer debug view.
-/// Solid and Lit are left to the graph, whose final output is the lit image.
+/// Whether the mode is one of the built-in raster comparisons for the World output selector.
+[[nodiscard]] bool IsPreviewRasterComparison(PreviewShading shading) noexcept;
+/// Whether the World output selector offers this mode as a built-in debug view.
 [[nodiscard]] bool IsPreviewGraphDebugView(PreviewShading shading) noexcept;
 /// Short mode name, the label before its explanation, such as "Normal" or "Light count".
 [[nodiscard]] QString GetPreviewShadingName(PreviewShading shading);
