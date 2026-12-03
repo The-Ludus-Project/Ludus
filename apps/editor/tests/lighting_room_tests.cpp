@@ -5,9 +5,12 @@
 #include "internal/render_preview.h"
 #include "internal/static_lighting_job.h"
 #include "internal/world_document.h"
+#include "internal/world_probe_volume.h"
 #include "internal/world_surface_bake.h"
+#include "internal/world_workspace.h"
 #include "observations.h"
 #include "probe_qualification.h"
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
 #include <ludus/graphics/rhi/native_interop.h>
@@ -17,11 +20,14 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLineEdit>
 #include <QProcess>
+#include <QPushButton>
 #include <QQuickWindow>
 #include <QTemporaryDir>
 #include <QTest>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace
 {
@@ -454,7 +460,8 @@ TEST_CASE("Lighting Room World retains the baked diffuse and live specular compo
                 CHECK(measured >= .5F * expected.X);
             }
             const float32 lookup =
-                testing::ReadPositiveZProbeIrradiance(preview.GetSurfaceBake()->ProbeAtlas, scene.ProbeGrid, position);
+                testing::EvaluatePositiveZProbeSample(preview.GetSurfaceBake()->ProbeAtlas, scene.ProbeGrid, position)
+                    .Irradiance;
             CHECK(math::Abs(measured - lookup) <= .02F + .03F * lookup);
             if (QString::fromLatin1(observation.Name) == QStringLiteral("divider") && measured > expected.X + .01F)
             {
@@ -572,5 +579,224 @@ TEST_CASE("Lighting Room game measures its Forward Lit output while presented by
     viewport.SetFrameSource(nullptr);
     play.Stop();
     preview.Stop();
+}
+} // namespace
+
+namespace
+{
+constexpr usize FIRST_RECEIVER_PAST_OPENING = 2;
+constexpr usize RECEIVER_BEHIND_DIVIDER = 4;
+constexpr usize OUTSIDE_CONTROL = PATH_COUNT - 1;
+constexpr float32 MAX_DIVIDER_LEAK = .01F;
+constexpr float32 MIN_RETAINED_BOUNCE = .5F;
+constexpr float64 NANOSECONDS_PER_MILLISECOND = 1'000'000;
+
+struct AuthoredGrid final
+{
+    math::Vector3d OriginWorld;
+    math::Vector3d SizeWorld;
+    float64 SpacingMetres;
+};
+
+QString WriteProbeAuthoringWorld(const Fixture& fixture, bool hasDivider)
+{
+    QJsonObject world = fixture.Original;
+    QJsonArray entities = world.value(QStringLiteral("entities")).toArray();
+    for (qsizetype index = 0; index < entities.size(); ++index)
+    {
+        QJsonObject entity = entities[index].toObject();
+        const QString id = entity.value(QStringLiteral("id")).toString();
+        QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+        if (id == QStringLiteral("probe-volume"))
+        {
+            WriteWorldGiProbeOrigin(components, QJsonArray{0, 0, 0});
+            for (usize axis = 0; axis < rr::GI_PROBE_DIMENSIONS; ++axis)
+            {
+                WriteWorldGiProbeSize(components, axis, DEFAULT_GI_PROBE_VOLUME_SIZE_METRES);
+            }
+            QJsonObject volume = components.value(GetGiProbeVolumeComponentId()).toObject();
+            volume.insert(GetGiProbeLayoutKey(), GetGiProbeLayoutWord(GiProbeLayout::Volume));
+            volume.insert(QStringLiteral("enabled"), false);
+            components.insert(GetGiProbeVolumeComponentId(), volume);
+        }
+        else if (id == QStringLiteral("switchable"))
+        {
+            QJsonObject light = components.value(QStringLiteral("light")).toObject();
+            light.insert(QStringLiteral("enabled"), false);
+            components.insert(QStringLiteral("light"), light);
+        }
+        else if (hasDivider == false && (id == QStringLiteral("door-lower") || id == QStringLiteral("door-upper")))
+        {
+            // Move the divider beyond the receiver path for the open control.
+            QJsonObject transform = components.value(QStringLiteral("transform")).toObject();
+            transform.insert(QStringLiteral("x"), 2);
+            components.insert(QStringLiteral("transform"), transform);
+        }
+        entity.insert(QStringLiteral("components"), components);
+        entities[index] = entity;
+    }
+    world.insert(QStringLiteral("entities"), entities);
+    QFile file(fixture.Directory.filePath(QStringLiteral("probe-authoring.world.json")));
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    const QByteArray bytes = QJsonDocument(world).toJson();
+    REQUIRE(file.write(bytes) == bytes.size());
+    return QFileInfo(file).canonicalFilePath();
+}
+
+void EnterGrid(WorldWorkspace& inoutWorkspace, const AuthoredGrid& grid)
+{
+    struct Field final
+    {
+        const char* Name;
+        float64 Value;
+    };
+    constexpr usize FIELD_COUNT = 2 * rr::GI_PROBE_DIMENSIONS + 1;
+    const StaticArray<Field, FIELD_COUNT> fields{Field{"transform/x", grid.OriginWorld.X},
+                                                 {"transform/y", grid.OriginWorld.Y},
+                                                 {"transform/z", grid.OriginWorld.Z},
+                                                 {"transform/sx", grid.SizeWorld.X},
+                                                 {"transform/sy", grid.SizeWorld.Y},
+                                                 {"transform/sz", grid.SizeWorld.Z},
+                                                 {"giProbeVolume/spacing", grid.SpacingMetres}};
+    for (const Field& field : fields)
+    {
+        QLineEdit* inputOrNull =
+            inoutWorkspace.findChild<QLineEdit*>(QStringLiteral("worldField:") + QString::fromLatin1(field.Name));
+        REQUIRE(inputOrNull != nullptr);
+        const QString text = QString::number(field.Value);
+        if (inputOrNull->text() != text)
+        {
+            inputOrNull->setFocus();
+            inputOrNull->selectAll();
+            QTest::keyClicks(inputOrNull, text);
+        }
+    }
+    REQUIRE(inoutWorkspace.Apply() == true);
+}
+
+struct GridQuality final
+{
+    usize Uncovered = 0;
+    float32 PeakError = 0;
+    float32 DividerLeak = 0;
+    float32 RetainedBounce = 0;
+};
+
+GridQuality MeasureGridQuality(const RenderScene& scene, const WorldProbeAtlas& atlas, const char* trial)
+{
+    const math::Vector3 panelAlbedo = ReadPlaneAlbedo(scene, FindObject(scene, QStringLiteral("Bounce Panel")));
+    GridQuality quality;
+    for (usize index = 0; index < PATH_COUNT; ++index)
+    {
+        const math::Vector3 positionWorld = RECEIVER_PATH[index];
+        const testing::PositiveZProbeSample sample =
+            testing::EvaluatePositiveZProbeSample(atlas, scene.ProbeGrid, positionWorld);
+        if (index == OUTSIDE_CONTROL)
+        {
+            CHECK(sample.HasCoverage == false);
+            continue;
+        }
+        const float32 reference = IntegratePanel(scene, positionWorld, panelAlbedo, false).X;
+        if (sample.HasCoverage == false)
+        {
+            ++quality.Uncovered;
+        }
+        quality.PeakError = math::Max(quality.PeakError, math::Abs(sample.Irradiance - reference));
+        if (index == FIRST_RECEIVER_PAST_OPENING)
+        {
+            REQUIRE(reference > MIN_CONTROL_SIGNAL);
+            quality.RetainedBounce = sample.Irradiance / reference;
+        }
+        if (index == RECEIVER_BEHIND_DIVIDER)
+        {
+            quality.DividerLeak = math::Max(0.F, sample.Irradiance - reference);
+        }
+        qInfo("Probe authoring %s, receiver %zu: covered=%d irradiance=%.5f reference=%.5f",
+              trial,
+              index,
+              static_cast<int32>(sample.HasCoverage),
+              static_cast<float64>(sample.Irradiance),
+              static_cast<float64>(reference));
+    }
+    return quality;
+}
+
+TEST_CASE("World probe authoring baseline covers an open bay and a narrow doorway", "[.probe-authoring]")
+{
+    const bool hasDivider = GENERATE(false, true);
+    const int32 replay = GENERATE(1, 2, 3);
+    CAPTURE(replay);
+    Fixture fixture;
+    WorldWorkspace workspace;
+    workspace.SetProject(QFileInfo(fixture.Directory.path()).canonicalFilePath(), 1);
+    REQUIRE(workspace.Open(WriteProbeAuthoringWorld(fixture, hasDivider)) == true);
+    REQUIRE(workspace.SelectEntity(QStringLiteral("probe-volume")) == true);
+    const usize initialCursor = workspace.Document().GetHistory().GetCursor();
+    const AuthoredGrid authored{{-1, .5, -.5}, {2, 1, 1}, 1};
+    QElapsedTimer timer;
+    timer.start();
+    EnterGrid(workspace, authored);
+    REQUIRE(workspace.Document().GetHistory().GetCursor() == initialCursor + 1);
+    QPushButton* bakeOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldBakeGi"));
+    REQUIRE(bakeOrNull != nullptr);
+    REQUIRE(bakeOrNull->isEnabled() == true);
+    bakeOrNull->click();
+    const usize edits = workspace.Document().GetHistory().GetCursor() - initialCursor;
+    REQUIRE(edits == 2);
+    const float64 setupMilliseconds = static_cast<float64>(timer.nsecsElapsed()) / NANOSECONDS_PER_MILLISECOND;
+
+    RenderScene scene;
+    QString error;
+    const bool isLoaded = RenderScene::Load(fixture.Directory.path(), workspace.Document(), scene, error);
+    INFO(error.toStdString());
+    REQUIRE(isLoaded == true);
+    REQUIRE(scene.GiProbeReceiverIds.size() == 1);
+    const rr::GiProbeGrid& grid = scene.ProbeGrid;
+    constexpr GiProbeCounts EXPECTED_COUNTS{3, 2, 2};
+    const math::Vector3 expectedOriginWorld{-1, .5F, -.5F};
+    REQUIRE(grid.OriginWorld == expectedOriginWorld);
+    REQUIRE(grid.Counts == EXPECTED_COUNTS);
+    REQUIRE(grid.Spacing == static_cast<float32>(authored.SpacingMetres));
+
+    timer.restart();
+    WorldSurfaceBakeState baker;
+    baker.SetScene(scene);
+    REQUIRE(QTest::qWaitFor(
+                [&]() {
+                    baker.Poll(scene);
+                    return baker.GetReady().isNull() == false || baker.GetFailure().isEmpty() == false;
+                },
+                PREPARATION_MS) == true);
+    const float64 waitMilliseconds = static_cast<float64>(timer.nsecsElapsed()) / NANOSECONDS_PER_MILLISECOND;
+    INFO(baker.GetFailure().toStdString());
+    const QSharedPointer<const WorldSurfaceBake> bake = baker.GetReady();
+    REQUIRE(bake.isNull() == false);
+    REQUIRE(bake->LightingKey == preview_lighting::MakeKey(scene));
+    REQUIRE(rr::HasGiProbeAtlasExtent(grid, bake->ProbeAtlas.Width, bake->ProbeAtlas.Height) == true);
+
+    const char* room = hasDivider == true ? "doorway" : "open bay";
+    const GridQuality quality = MeasureGridQuality(scene, bake->ProbeAtlas, room);
+    qInfo("Probe authoring %s, replay %d: edits=%zu setup=%.2f ms wait=%.2f ms "
+          "grid=%ux%ux%u bytes=%lld uncovered=%zu error=%.5f leak=%.5f retained=%.3f",
+          room,
+          replay,
+          edits,
+          setupMilliseconds,
+          waitMilliseconds,
+          grid.Counts[0],
+          grid.Counts[1],
+          grid.Counts[2],
+          static_cast<long long>(bake->ProbeAtlas.Pixels.size()),
+          quality.Uncovered,
+          static_cast<float64>(quality.PeakError),
+          static_cast<float64>(quality.DividerLeak),
+          static_cast<float64>(quality.RetainedBounce));
+    CHECK(quality.Uncovered == 0);
+    CHECK(quality.RetainedBounce >= MIN_RETAINED_BOUNCE);
+    if (hasDivider == true)
+    {
+        CHECK(quality.DividerLeak <= MAX_DIVIDER_LEAK);
+    }
+    workspace.StopPreview();
 }
 } // namespace
