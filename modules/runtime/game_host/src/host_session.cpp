@@ -6,7 +6,6 @@
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/logging/log_format.hpp>
-#include <ludus/runtime/game_api/frame_clear.h>
 
 #include <array>
 #include <chrono>
@@ -17,10 +16,9 @@ namespace ludus::runtime::game_host
 namespace
 {
 LUDUS_DEFINE_LOG_CATEGORY(LOG_SESSION, "GameHost");
-/// Longest script debugger request payload forwarded to a game, in bytes.
-constexpr usize MAX_SCRIPT_DEBUG_PAYLOAD_BYTES = 4096;
 /// Control bytes read per frame; larger commands continue on later frames.
 constexpr usize MAX_CONTROL_READ_BYTES = 4096;
+constexpr int MAX_TERMINAL_FLUSH_ATTEMPTS = 100;
 /// The process identifier fills the upper half of a session identity.
 constexpr uint32 SESSION_PROCESS_SHIFT_BITS = 32;
 
@@ -33,7 +31,6 @@ using game_api::GameCandidate;
 using game_api::GameInstance;
 using game_api::RenderParams;
 using game_api::Status;
-using protocol::CommandKind;
 using protocol::CommandStatus;
 using protocol::EventKind;
 using protocol::Message;
@@ -104,24 +101,24 @@ std::string_view PlayStateName(PlayState state) noexcept
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 HostSession::HostSession(uint64 projectId, uint64 gameId, int32 controlFd, uint64 projectEpoch) noexcept
-    : ProjectId_(projectId), GameId_(gameId), ProjectEpoch_(projectEpoch), ControlFd_(controlFd)
+    : ProjectId_(projectId), GameId_(gameId), mProjectEpoch(projectEpoch), ControlFd_(controlFd)
 {
-    SessionId_ = static_cast<uint64>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
+    mSessionId = static_cast<uint64>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
                  (control_channel::GetCurrentProcessIdentifier() << SESSION_PROCESS_SHIFT_BITS);
-    if (SessionId_ == 0)
+    if (mSessionId == 0)
     {
-        SessionId_ = 1;
+        mSessionId = 1;
     }
     // Reserve so warm emission does not allocate. A failed reservation is not
     // fatal here: queueing retries growth and latches a channel failure.
-    (void)Output_.TryEnsureCapacity(protocol::kMaxPendingCommands + 2);
-    (void)Results_.TryEnsureCapacity(protocol::kMaxRetainedResults);
+    (void)mOutput.TryEnsureCapacity(protocol::kMaxPendingCommands + 2);
+    (void)mResults.TryEnsureCapacity(protocol::kMaxRetainedResults);
     if (ControlFd_ >= 0 && control_channel::Open(ControlFd_) == false)
     {
         // An unusable inherited channel ends the session like a send failure would.
         LUDUS_LOG_ERROR(LOG_SESSION, "control channel could not be prepared for nonblocking use");
         ChannelFailed_ = true;
-        StopLatched_ = true;
+        mIsStopLatched = true;
     }
 }
 
@@ -134,41 +131,41 @@ bool HostSession::RetireActive() noexcept
 {
     if (ActiveRetired_)
     {
-        return State_ != PlayState::CleanupUnknown;
+        return mState != PlayState::CleanupUnknown;
     }
     ActiveRetired_ = true;
-    Services_.GateWork();
-    if (InstanceReady_ && Instance_ != nullptr && Active_.IsLoaded() && Quiesced_ == false && ModuleHasReload())
+    mServices.GateWork();
+    if (InstanceReady_ && mInstanceOrNull != nullptr && mActive.IsLoaded() && mIsQuiesced == false && ModuleHasReload())
     {
-        Quiesced_ = Active_.Table().Quiesce != nullptr && Active_.Table().Quiesce(Instance_) == Status::Ok;
+        mIsQuiesced = mActive.Table().Quiesce != nullptr && mActive.Table().Quiesce(mInstanceOrNull) == Status::Ok;
     }
-    if ((InstanceReady_ && ModuleHasReload() && Quiesced_ == false) || Services_.OutstandingWork() != 0)
+    if ((InstanceReady_ && ModuleHasReload() && mIsQuiesced == false) || mServices.OutstandingWork() != 0)
     {
         // A worker may still use the instance and execute its module code.
         // Leave all three alive; process exit is the only safe recovery.
-        Active_.PinUntilProcessExit();
-        Services_.PinUntilProcessExit();
-        Instance_ = nullptr;
-        State_ = PlayState::CleanupUnknown;
+        mActive.PinUntilProcessExit();
+        mServices.PinUntilProcessExit();
+        mInstanceOrNull = nullptr;
+        mState = PlayState::CleanupUnknown;
         return false;
     }
-    Services_.Retire();
-    if (Instance_ != nullptr && Active_.IsLoaded())
+    mServices.Retire();
+    if (mInstanceOrNull != nullptr && mActive.IsLoaded())
     {
-        Active_.Table().Destroy(Instance_);
-        Instance_ = nullptr;
+        mActive.Table().Destroy(mInstanceOrNull);
+        mInstanceOrNull = nullptr;
     }
-    if (Services_.OutstandingAllocations() != 0 || Services_.OutstandingWork() != 0)
+    if (mServices.OutstandingAllocations() != 0 || mServices.OutstandingWork() != 0)
     {
-        Active_.PinUntilProcessExit();
-        Services_.PinUntilProcessExit();
-        State_ = PlayState::CleanupUnknown;
+        mActive.PinUntilProcessExit();
+        mServices.PinUntilProcessExit();
+        mState = PlayState::CleanupUnknown;
         return false;
     }
-    if (Active_.Close() == false)
+    if (mActive.Close() == false)
     {
-        Services_.PinUntilProcessExit();
-        State_ = PlayState::CleanupUnknown;
+        mServices.PinUntilProcessExit();
+        mState = PlayState::CleanupUnknown;
         return false;
     }
     return true;
@@ -181,7 +178,7 @@ void HostSession::Emit(const Message& message, bool priority) noexcept
         return;
     }
     Message event = message;
-    event.SetHexId("epoch", ProjectEpoch_);
+    event.SetHexId("epoch", mProjectEpoch);
     const std::string payload = event.Serialize();
     ludus::foundation::Array<ludus::foundation::uint8> frame;
     if (protocol::EncodeFrame(payload, frame) == false)
@@ -195,19 +192,19 @@ void HostSession::Emit(const Message& message, bool priority) noexcept
     constexpr usize kTerminalReserve = 4096;
     const usize budget = protocol::kMaxCommandQueueBytes - (priority ? 0 : kTerminalReserve);
     const usize frameBudget = protocol::kMaxPendingCommands + (priority ? 2 : 0);
-    if (OutputBytes_ > budget || frame.GetSize() > budget - OutputBytes_ || Output_.GetSize() >= frameBudget)
+    if (mOutputBytes > budget || frame.GetSize() > budget - mOutputBytes || mOutput.GetSize() >= frameBudget)
     {
         // Never discard a partial frame or silently lose a mutation outcome.
         // Backpressure stops new mutations; Status/retained results reconcile.
         return;
     }
     const usize frameBytes = frame.GetSize();
-    if (Output_.TryAdd({std::move(frame), 0}) == false)
+    if (mOutput.TryAdd({std::move(frame), 0}) == false)
     {
         latchOutputAllocationFailure();
         return;
     }
-    OutputBytes_ += frameBytes;
+    mOutputBytes += frameBytes;
     FlushOutput();
 }
 
@@ -217,14 +214,14 @@ void HostSession::latchOutputAllocationFailure() noexcept
     // like a send error so the client observes the session end instead.
     LUDUS_LOG_ERROR(LOG_SESSION, "control-channel output allocation failed");
     ChannelFailed_ = true;
-    StopLatched_ = true;
+    mIsStopLatched = true;
 }
 
 void HostSession::FlushOutput() noexcept
 {
-    while (Output_.IsEmpty() == false && ChannelFailed_ == false)
+    while (mOutput.IsEmpty() == false && ChannelFailed_ == false)
     {
-        OutputFrame& frame = Output_.GetFirst();
+        OutputFrame& frame = mOutput.GetFirst();
         usize sent = 0;
         const control_channel::TransferStatus status = control_channel::Send(ControlFd_,
                                                                              frame.Bytes.GetData() + frame.Offset,
@@ -237,14 +234,14 @@ void HostSession::FlushOutput() noexcept
         if (status != control_channel::TransferStatus::Transferred)
         {
             ChannelFailed_ = true;
-            StopLatched_ = true;
+            mIsStopLatched = true;
             return;
         }
         frame.Offset += sent;
-        OutputBytes_ -= sent;
+        mOutputBytes -= sent;
         if (frame.Offset == frame.Bytes.GetSize())
         {
-            Output_.RemoveAt(0);
+            mOutput.RemoveAt(0);
         }
     }
 }
@@ -254,9 +251,9 @@ void HostSession::EmitReloadPhase(ReloadPhase phase) noexcept
     Message m;
     m.SetString("event", protocol::EventKindName(EventKind::ReloadPhase));
     m.SetUint("protocol", protocol::kProtocolVersion);
-    m.SetHexId("session", SessionId_);
+    m.SetHexId("session", mSessionId);
     m.SetString("phase", protocol::ReloadPhaseName(phase));
-    m.SetHexId("generation", ActiveGeneration_);
+    m.SetHexId("generation", mActiveGeneration);
     Emit(m);
 }
 
@@ -265,28 +262,28 @@ void HostSession::EmitCommandResult(uint64 requestId, CommandStatus status, std:
     Message m;
     m.SetString("event", protocol::EventKindName(EventKind::CommandResult));
     m.SetUint("protocol", protocol::kProtocolVersion);
-    m.SetHexId("session", SessionId_);
+    m.SetHexId("session", mSessionId);
     m.SetHexId("request", requestId);
     m.SetString("status", protocol::CommandStatusName(status));
-    m.SetHexId("generation", ActiveGeneration_);
-    m.SetUint("schema_epoch", SchemaEpoch_);
-    m.SetString("state", PlayStateName(State_));
+    m.SetHexId("generation", mActiveGeneration);
+    m.SetUint("schema_epoch", mSchemaEpoch);
+    m.SetString("state", PlayStateName(mState));
     m.SetBool("fast_forward", mIsFastForwarding);
     if (message.empty() == false)
     {
         m.SetString("message", message);
     }
-    if (RetainPending_ && requestId == PendingRequest_)
+    if (mShouldRetainPending && requestId == mPendingRequest)
     {
-        RetainPending_ = false;
-        if (Results_.TryAdd({requestId, std::move(PendingPayload_), m}) == false)
+        mShouldRetainPending = false;
+        if (mResults.TryAdd({requestId, std::move(mPendingPayload), m}) == false)
         {
             // A mutation outcome that cannot be retained cannot be reconciled.
             latchOutputAllocationFailure();
             return;
         }
     }
-    Emit(m, StopLatched_);
+    Emit(m, mIsStopLatched);
 }
 
 void HostSession::EmitReady() noexcept
@@ -299,7 +296,7 @@ void HostSession::EmitReady() noexcept
     Message ready;
     ready.SetString("event", protocol::EventKindName(EventKind::SessionReady));
     ready.SetUint("protocol", protocol::kProtocolVersion);
-    ready.SetHexId("session", SessionId_);
+    ready.SetHexId("session", mSessionId);
     ready.SetString("identity", CurrentHostIdentity());
     ready.SetUint("abi_major", CurrentAbiMajor());
     ready.SetUint("abi_minor", CurrentAbiMinor());
@@ -309,64 +306,64 @@ void HostSession::EmitReady() noexcept
 
 bool HostSession::PrepareInitialLoad(std::string_view path, uint64 generation, game_api::ByteView authored) noexcept
 {
-    if (ControlFd_ < 0 || Services_.IsValid() == false || generation == 0 || path.empty() ||
-        State_ != PlayState::Stopped)
+    if (ControlFd_ < 0 || mServices.IsValid() == false || generation == 0 || path.empty() ||
+        mState != PlayState::Stopped)
     {
         return false;
     }
-    InitialPath_ = path;
-    InitialGeneration_ = generation;
-    InitialAuthored_ = authored; // Borrowed from RunMain for the entire Run call.
-    AwaitingLoad_ = true;
-    State_ = PlayState::Starting;
+    mInitialPath = path;
+    mInitialGeneration = generation;
+    mInitialAuthored = authored; // Borrowed from RunMain for the entire Run call.
+    mIsAwaitingLoad = true;
+    mState = PlayState::Starting;
     EmitReady();
     return true;
 }
 
 bool HostSession::LoadInitial(std::string_view modulePath, uint64 generation, game_api::ByteView authored) noexcept
 {
-    if (Services_.IsValid() == false || generation == 0 || Instance_ != nullptr)
+    if (mServices.IsValid() == false || generation == 0 || mInstanceOrNull != nullptr)
     {
         InitialFailure_ = RunResult::Internal;
-        State_ = PlayState::Failed;
+        mState = PlayState::Failed;
         return false;
     }
-    State_ = PlayState::Starting;
-    ActiveGeneration_ = generation;
+    mState = PlayState::Starting;
+    mActiveGeneration = generation;
     const LoadStatus loadStatus =
-        LoadModule(modulePath, ActiveGeneration_, CurrentHostIdentity(), CurrentAbiMajor(), CurrentAbiMinor(), Active_);
+        LoadModule(modulePath, mActiveGeneration, CurrentHostIdentity(), CurrentAbiMajor(), CurrentAbiMinor(), mActive);
     if (loadStatus != LoadStatus::Ok)
     {
         LUDUS_LOG_ERROR(LOG_SESSION, "initial load rejected: {}", LoadStatusName(loadStatus));
         InitialFailure_ = loadStatus == LoadStatus::PathInvalid || loadStatus == LoadStatus::DlopenFailed
                               ? RunResult::ModuleLoadFailed
                               : RunResult::IncompatibleModule;
-        State_ = PlayState::Failed;
+        mState = PlayState::Failed;
         return false;
     }
 
     CreateInfo info = {};
     info.StructSize = static_cast<uint32>(sizeof(CreateInfo));
-    info.Services = &Services_.Services();
+    info.Services = &mServices.Services();
     info.ProjectId = ProjectId_;
     info.GameId = GameId_;
-    info.ModuleGeneration = ActiveGeneration_;
+    info.ModuleGeneration = mActiveGeneration;
     info.AuthoredDocument = authored;
-    const Status createStatus = Active_.Table().Create(&info, &Instance_);
-    if (createStatus != Status::Ok || Instance_ == nullptr)
+    const Status createStatus = mActive.Table().Create(&info, &mInstanceOrNull);
+    if (createStatus != Status::Ok || mInstanceOrNull == nullptr)
     {
         LUDUS_LOG_ERROR(LOG_SESSION, "initial Create failed: {}", static_cast<uint32>(createStatus));
         InitialFailure_ = RunResult::IncompatibleModule;
         // A failed Create may still return an instance or own service memory.
         // Keep its code/table reachable until the session destructor destroys
         // it and proves allocation retirement, or pins both until process exit.
-        State_ = PlayState::Failed;
+        mState = PlayState::Failed;
         return false;
     }
 
-    Services_.Activate();
+    mServices.Activate();
     InstanceReady_ = true;
-    State_ = PlayState::Running;
+    mState = PlayState::Running;
 
     // SessionReady then ModuleReady declare actual capabilities/build identity.
     EmitReady();
@@ -374,11 +371,11 @@ bool HostSession::LoadInitial(std::string_view modulePath, uint64 generation, ga
         Message mod;
         mod.SetString("event", protocol::EventKindName(EventKind::ModuleReady));
         mod.SetUint("protocol", protocol::kProtocolVersion);
-        mod.SetHexId("session", SessionId_);
-        mod.SetHexId("generation", ActiveGeneration_);
-        mod.SetUint("capabilities", Active_.Metadata().Capabilities);
-        mod.SetUint("property_schema", Active_.Metadata().PropertySchemaVersion);
-        mod.SetUint("checkpoint_schema", Active_.Metadata().CheckpointSchemaVersion);
+        mod.SetHexId("session", mSessionId);
+        mod.SetHexId("generation", mActiveGeneration);
+        mod.SetUint("capabilities", mActive.Metadata().Capabilities);
+        mod.SetUint("property_schema", mActive.Metadata().PropertySchemaVersion);
+        mod.SetUint("checkpoint_schema", mActive.Metadata().CheckpointSchemaVersion);
         Emit(mod);
     }
     return true;
@@ -386,14 +383,15 @@ bool HostSession::LoadInitial(std::string_view modulePath, uint64 generation, ga
 
 void HostSession::stepFrame(uint64 maximumUpdates) noexcept
 {
-    if (ScriptPaused_ == true || Instance_ == nullptr || Active_.IsLoaded() == false ||
-        (State_ != PlayState::Running && State_ != PlayState::Paused))
+    if (mIsScriptPaused == true || mInstanceOrNull == nullptr || mActive.IsLoaded() == false ||
+        (mState != PlayState::Running && mState != PlayState::Paused))
     {
         return;
     }
-    const bool shouldAdvance = State_ == PlayState::Running || (State_ == PlayState::Paused && StepRequested_ == true);
+    const bool shouldAdvance =
+        mState == PlayState::Running || (mState == PlayState::Paused && mIsStepRequested == true);
     const uint64 batchSize =
-        State_ == PlayState::Running && mIsFastForwarding == true ? HOST_FAST_FORWARD_TICKS_PER_FRAME : 1;
+        mState == PlayState::Running && mIsFastForwarding == true ? HOST_FAST_FORWARD_TICKS_PER_FRAME : 1;
     for (uint64 update = 0; update < batchSize && update < maximumUpdates; ++update)
     {
         if (updateGame(shouldAdvance) == false)
@@ -408,51 +406,51 @@ bool HostSession::updateGame(bool shouldAdvance) noexcept
     constexpr ludus::foundation::float64 TICKS_PER_SECOND = 60;
     constexpr ludus::foundation::float64 FIXED_DELTA_SECONDS = 1.0 / TICKS_PER_SECOND;
     FrameInput input = {};
-    input.FrameIndex = FrameIndex_;
+    input.FrameIndex = mFrameIndex;
     input.DeltaSeconds = FIXED_DELTA_SECONDS;
-    input.ElapsedSeconds = static_cast<ludus::foundation::float64>(SimTicks_) * FIXED_DELTA_SECONDS;
+    input.ElapsedSeconds = static_cast<ludus::foundation::float64>(mSimTicks) * FIXED_DELTA_SECONDS;
     input.Width = 800;
     input.Height = 600;
-    if (Presenter_ != nullptr)
+    if (mPresenterOrNull != nullptr)
     {
-        Presenter_->FillInput(input);
+        mPresenterOrNull->FillInput(input);
     }
     // Paused==0 drives the module to advance one tick; the module advances on
     // input.Paused alone (a single Step while paused advances exactly one tick).
     input.Paused = shouldAdvance == true ? 0 : 1;
 
     RenderParams render = {};
-    const game_api::Status status = Active_.Table().Update(Instance_, &input, &render);
+    const game_api::Status status = mActive.Table().Update(mInstanceOrNull, &input, &render);
     if (status == game_api::Status::ScriptPaused &&
-        game_api::HasCapability(Active_.Metadata().Capabilities, game_api::Capability::ScriptDebug))
+        game_api::HasCapability(mActive.Metadata().Capabilities, game_api::Capability::ScriptDebug))
     {
-        ScriptPaused_ = true;
+        mIsScriptPaused = true;
         return false; // Partial invocation: no simulation tick/frame/checkpoint advances.
     }
     if (status != game_api::Status::Ok)
     {
         // A module Update error is a host failure for this session, not a
         // silently ignored result (review finding 8). Latch Failed and stop.
-        LUDUS_LOG_ERROR(LOG_SESSION, "module Update failed at frame {}: {}", FrameIndex_, static_cast<uint32>(status));
-        State_ = PlayState::Failed;
-        StopLatched_ = true;
+        LUDUS_LOG_ERROR(LOG_SESSION, "module Update failed at frame {}: {}", mFrameIndex, static_cast<uint32>(status));
+        mState = PlayState::Failed;
+        mIsStopLatched = true;
         return false;
     }
     LastRender_ = render;
-    ++FrameIndex_; // Ordinal of completed Update callbacks, including paused renders.
+    ++mFrameIndex; // Ordinal of completed Update callbacks, including paused renders.
     if (shouldAdvance == true)
     {
-        ++SimTicks_; // simulation ticks only advance when not paused
-        Timing_.RecordTick();
+        ++mSimTicks; // simulation ticks only advance when not paused
+        mTiming.RecordTick();
     }
-    StepRequested_ = false;
+    mIsStepRequested = false;
     return true;
 }
 
 bool HostSession::PumpControl() noexcept
 {
     FlushOutput();
-    if (StopLatched_ || ChannelFailed_)
+    if (mIsStopLatched || ChannelFailed_)
     {
         return false;
     }
@@ -483,8 +481,8 @@ bool HostSession::PumpControl() noexcept
             EmitCommandResult(0, CommandStatus::ProtocolError, "malformed frame");
             continue;
         }
-        Dispatch(command);
-        if (StopLatched_)
+        dispatch(command);
+        if (mIsStopLatched)
         {
             return false;
         }
@@ -497,496 +495,28 @@ bool HostSession::PumpControl() noexcept
     return true;
 }
 
-void HostSession::Dispatch(const Message& command) noexcept
-{
-    std::string type;
-    if (command.GetString("command", type) == false)
-    {
-        EmitCommandResult(0, CommandStatus::ProtocolError, "missing command");
-        return;
-    }
-    uint64 requestId = 0;
-    uint64 version = 0;
-    uint64 session = 0;
-    uint64 epoch = 0;
-    if (command.GetUint("protocol", version) == false || version != protocol::kProtocolVersion ||
-        command.GetHexId("request", requestId) == false || requestId == 0 ||
-        command.GetHexId("session", session) == false || session != SessionId_ ||
-        command.GetHexId("epoch", epoch) == false || epoch != ProjectEpoch_)
-    {
-        EmitCommandResult(requestId, CommandStatus::ProtocolError, "protocol/request/session/epoch mismatch");
-        return;
-    }
-    RetainPending_ = false;
-    bool knownFields = false;
-    if (type == "Ack")
-    {
-        knownFields = command.HasOnly({"command", "protocol", "request", "session", "epoch", "acknowledge"});
-    }
-    else if (type == "Status")
-    {
-        knownFields = command.HasOnly({"command", "protocol", "request", "session", "epoch", "reconcile"});
-    }
-    else if (type == "Stop" || type == "Hello")
-    {
-        knownFields = command.HasOnly({"command", "protocol", "request", "session", "epoch"});
-    }
-    else if (type == "Reload")
-    {
-        knownFields = command.HasOnly(
-            {"command", "protocol", "request", "session", "epoch", "expected_generation", "module_path", "generation"});
-    }
-    else if (type == "Load")
-    {
-        knownFields = command.HasOnly({"command", "protocol", "request", "session", "epoch", "generation"});
-    }
-    else if (type == "ReloadAsset")
-    {
-        knownFields = command.HasOnly({"command",
-                                       "protocol",
-                                       "request",
-                                       "session",
-                                       "epoch",
-                                       "expected_generation",
-                                       "asset_id",
-                                       "artifact",
-                                       "digest"});
-    }
-    else if (type == "ScriptDebug")
-    {
-        knownFields = command.HasOnly(
-            {"command", "protocol", "request", "session", "epoch", "expected_generation", "extension", "payload"});
-    }
-    else if (type == protocol::CommandKindName(CommandKind::SetFastForward))
-    {
-        knownFields = command.HasOnly(
-            {"command", "protocol", "request", "session", "epoch", "expected_generation", "fast_forward"});
-    }
-    else if (type == "ApplyEdits")
-    {
-        knownFields = command.HasOnly({"command",
-                                       "protocol",
-                                       "request",
-                                       "session",
-                                       "epoch",
-                                       "expected_generation",
-                                       "schema_epoch",
-                                       "schema_version",
-                                       "edits"});
-    }
-    else if (type == "Pause" || type == "Resume" || type == "Step" || type == "ReadProperties")
-    {
-        knownFields = command.HasOnly({"command", "protocol", "request", "session", "epoch", "expected_generation"});
-    }
-    if (knownFields == false)
-    {
-        EmitCommandResult(requestId, CommandStatus::InvalidRequest, "unknown command or fields");
-        return;
-    }
-    if (type == "Ack")
-    {
-        uint64 acknowledged = 0;
-        if (command.GetHexId("acknowledge", acknowledged) == false)
-        {
-            EmitCommandResult(requestId, CommandStatus::InvalidRequest, "missing acknowledge id");
-            return;
-        }
-        for (usize i = 0; i < Results_.GetSize(); ++i)
-        {
-            if (Results_[i].Request == acknowledged)
-            {
-                Results_.RemoveAt(i);
-                break;
-            }
-        }
-        EmitCommandResult(requestId, CommandStatus::Ok, "acknowledged");
-        return;
-    }
-
-    if (type == protocol::CommandKindName(CommandKind::Stop))
-    {
-        StopLatched_ = true;
-        if (State_ != PlayState::CleanupUnknown && State_ != PlayState::Failed)
-        {
-            State_ = PlayState::Stopping;
-        }
-        EmitCommandResult(requestId, CommandStatus::Ok, "stopping");
-        return;
-    }
-    if (type == "Load")
-    {
-        uint64 generation = 0;
-        if (AwaitingLoad_ == false || HelloReceived_ == false || State_ != PlayState::Starting ||
-            command.GetHexId("generation", generation) == false || generation != InitialGeneration_)
-        {
-            EmitCommandResult(requestId,
-                              CommandStatus::InvalidRequest,
-                              "Hello and the selected initial generation are required");
-            return;
-        }
-        AwaitingLoad_ = false; // No retry may create a second instance.
-        if (LoadInitial(InitialPath_, InitialGeneration_, InitialAuthored_) == false)
-        {
-            StopLatched_ = true;
-            EmitCommandResult(requestId, CommandStatus::IncompatibleModule, "initial load failed");
-        }
-        else
-        {
-            EmitCommandResult(requestId, CommandStatus::Ok, "initial generation loaded");
-        }
-        return;
-    }
-    const bool mutation = type != protocol::CommandKindName(CommandKind::Status) && type != "Hello" &&
-                          type != protocol::CommandKindName(CommandKind::ReadProperties);
-    if (mutation)
-    {
-        if (State_ == PlayState::CleanupUnknown || State_ == PlayState::Failed)
-        {
-            EmitCommandResult(requestId, CommandStatus::RestartRequired, "retirement is uncertain; restart the host");
-            return;
-        }
-        const std::string payload = command.Serialize();
-        for (const auto& retained : Results_)
-        {
-            if (retained.Request == requestId)
-            {
-                if (retained.Payload == payload)
-                {
-                    Emit(retained.Result);
-                }
-                else
-                {
-                    EmitCommandResult(requestId, CommandStatus::InvalidRequest, "request id payload mismatch");
-                }
-                return;
-            }
-        }
-        if (requestId <= HighestMutationRequest_)
-        {
-            EmitCommandResult(requestId,
-                              CommandStatus::InvalidRequest,
-                              "outcome no longer retained; reconcile with Status");
-            return;
-        }
-        if (Results_.GetSize() >= protocol::kMaxRetainedResults || OutputBytes_ > protocol::kMaxCommandQueueBytes / 2 ||
-            Output_.GetSize() >= protocol::kMaxPendingCommands / 2)
-        {
-            EmitCommandResult(requestId, CommandStatus::Busy, "acknowledge results or drain output before mutation");
-            return;
-        }
-        PendingRequest_ = requestId;
-        HighestMutationRequest_ = requestId;
-        PendingPayload_ = payload;
-        RetainPending_ = true;
-    }
-    if (mutation || type == "ReadProperties")
-    {
-        uint64 expected = 0;
-        if (command.GetHexId("expected_generation", expected) == false || expected != ActiveGeneration_)
-        {
-            EmitCommandResult(requestId, CommandStatus::SchemaChanged, "module generation changed; refresh values");
-            return;
-        }
-    }
-    if (type == "Hello" || type == protocol::CommandKindName(CommandKind::Status))
-    {
-        if (type == "Hello")
-        {
-            HelloReceived_ = true;
-        }
-        Message m;
-        m.SetString("event", protocol::EventKindName(EventKind::CommandResult));
-        m.SetUint("protocol", protocol::kProtocolVersion);
-        m.SetHexId("session", SessionId_);
-        m.SetHexId("request", requestId);
-        m.SetString("status", protocol::CommandStatusName(CommandStatus::Ok));
-        m.SetHexId("generation", ActiveGeneration_);
-        m.SetUint("schema_epoch", SchemaEpoch_);
-        m.SetString("state", PlayStateName(State_));
-        m.SetUint("sim_ticks", SimTicks_);
-        m.SetBool("script_paused", ScriptPaused_);
-        m.SetBool("fast_forward", mIsFastForwarding);
-        m.SetUint("frame_index", FrameIndex_);
-        m.SetUint("presented_frames", Presenter_ == nullptr ? 0 : Presenter_->PresentedFrames());
-        m.SetBool("windowed", Presenter_ != nullptr && Presenter_->Windowed());
-        m.SetHexId("clear_asset_generation", Presenter_ == nullptr ? 0 : Presenter_->ClearConfigurationGeneration());
-        m.SetUint("work_leases", Services_.OutstandingWork());
-        m.SetUint("host_allocations", Services_.OutstandingAllocations());
-        m.SetUint("retained_results", Results_.GetSize());
-        m.SetString("identity", CurrentHostIdentity());
-        m.SetUint("capabilities", Active_.Metadata().Capabilities);
-        m.SetUint("schema_version", Active_.Metadata().PropertySchemaVersion);
-        // Runtime-computed intervals and counts only; the editor never compares clocks.
-        Message timing;
-        WriteTimingRecord(Timing_.GetReport(), timing);
-        m.SetRecords(TIMING_RECORD_KEY, {&timing, 1});
-        uint64 reconcile = 0;
-        if (command.Has("reconcile"))
-        {
-            if (command.GetHexId("reconcile", reconcile) == false)
-            {
-                EmitCommandResult(requestId, CommandStatus::InvalidRequest, "invalid reconciliation id");
-                return;
-            }
-            m.SetHexId("reconciled_request", reconcile);
-            m.SetString("reconciled_status", "NotRetained");
-            for (const auto& retained : Results_)
-            {
-                if (retained.Request == reconcile)
-                {
-                    std::string status;
-                    (void)retained.Result.GetString("status", status);
-                    m.SetString("reconciled_status", status);
-                    break;
-                }
-            }
-        }
-        if (Results_.IsEmpty() == false)
-        {
-            m.SetHexId("last_request", Results_.GetLast().Request);
-            std::string status;
-            (void)Results_.GetLast().Result.GetString("status", status);
-            m.SetString("last_status", status);
-        }
-        Emit(m);
-        return;
-    }
-    if (type == "ScriptDebug")
-    {
-        uint64 extension = 0;
-        std::string payload;
-        if (State_ != PlayState::Running || command.GetUint("extension", extension) == false || extension != 1 ||
-            command.GetString("payload", payload) == false || payload.empty() ||
-            payload.size() > MAX_SCRIPT_DEBUG_PAYLOAD_BYTES || protocol::ValidUtf8(payload) == false ||
-            game_api::HasCapability(Active_.Metadata().Capabilities, game_api::Capability::ScriptDebug) == false)
-        {
-            EmitCommandResult(requestId,
-                              CommandStatus::InvalidRequest,
-                              "script-debug capability/extension/payload unavailable");
-            return;
-        }
-        ludus::foundation::uint8 output[4096] = {};
-        usize written = 0;
-        uint32 paused = ScriptPaused_ ? 1 : 0;
-        const auto status = Active_.Table().ProcessScriptDebug(
-            Instance_,
-            {reinterpret_cast<const ludus::foundation::uint8*>(payload.data()), payload.size()},
-            {output, sizeof(output)},
-            &written,
-            &paused);
-        if (status != Status::Ok || written > sizeof(output) || paused > 1 ||
-            protocol::ValidUtf8({reinterpret_cast<const char*>(output), written}) == false)
-        {
-            EmitCommandResult(requestId, CommandStatus::InvalidRequest, "script-debug request rejected");
-            return;
-        }
-        ScriptPaused_ = paused != 0;
-        EmitCommandResult(requestId, CommandStatus::Ok, {reinterpret_cast<const char*>(output), written});
-        return;
-    }
-    if (ScriptPaused_)
-    {
-        EmitCommandResult(requestId, CommandStatus::Busy, "partial script tick; use script-debug resume or Stop");
-        return;
-    }
-    if (type == protocol::CommandKindName(CommandKind::ReloadAsset))
-    {
-        uint64 assetId = 0;
-        uint64 digest = 0;
-        std::string encoded;
-        if (Presenter_ == nullptr || command.GetHexId("asset_id", assetId) == false ||
-            assetId != game_api::kFrameClearAssetId || command.GetHexId("digest", digest) == false ||
-            command.GetString("artifact", encoded) == false || encoded.size() != game_api::kFrameClearArtifactBytes * 2)
-        {
-            EmitCommandResult(requestId,
-                              CommandStatus::InvalidRequest,
-                              "only the host frame-clear configuration is supported");
-            return;
-        }
-        std::array<ludus::foundation::uint8, game_api::kFrameClearArtifactBytes> bytes = {};
-        for (usize i = 0; i < encoded.size(); ++i)
-        {
-            const char digit = encoded[i];
-            if ((digit < '0' || digit > '9') && (digit < 'a' || digit > 'f'))
-            {
-                EmitCommandResult(requestId, CommandStatus::InvalidRequest, "invalid cooked artifact encoding");
-                return;
-            }
-            const auto nibble = static_cast<ludus::foundation::uint8>(digit <= '9' ? digit - '0' : digit - 'a' + 10);
-            bytes[i / 2] = static_cast<ludus::foundation::uint8>((bytes[i / 2] << 4U) | nibble);
-        }
-        if (Services_.PrepareResource(assetId) == false ||
-            Presenter_->ReplaceClearConfiguration({bytes.data(), bytes.size()}, digest) == false)
-        {
-            EmitCommandResult(requestId,
-                              CommandStatus::ReloadRejected,
-                              "configuration validation failed; previous asset retained");
-            return;
-        }
-        // PrepareResource completed all fallible storage work before commit.
-        const bool resourceSet = Services_.SetResource(assetId, digest);
-        LUDUS_REQUIRE(resourceSet);
-        EmitCommandResult(requestId, CommandStatus::Ok, "frame-clear configuration replaced");
-        return;
-    }
-    if (type == protocol::CommandKindName(CommandKind::SetFastForward))
-    {
-        bool shouldFastForward = false;
-        if ((State_ != PlayState::Running && State_ != PlayState::Paused) ||
-            command.GetBool("fast_forward", shouldFastForward) == false)
-        {
-            EmitCommandResult(requestId,
-                              CommandStatus::InvalidRequest,
-                              "fast-forward needs a running or paused game and a boolean value");
-            return;
-        }
-        mIsFastForwarding = shouldFastForward;
-        EmitCommandResult(requestId,
-                          CommandStatus::Ok,
-                          shouldFastForward == true ? "fast-forward enabled" : "normal speed");
-        return;
-    }
-    if (type == protocol::CommandKindName(CommandKind::Pause))
-    {
-        if (State_ == PlayState::Running)
-        {
-            Services_.GateWork();
-            // Quiesce is a reload-capability callback; a mandatory-only module
-            // may lack it. Host-level pause still stops simulation advance via
-            // the Paused state even when the module has no Quiesce hook.
-            if (ModuleHasReload() && Active_.Table().Quiesce != nullptr)
-            {
-                if (Active_.Table().Quiesce(Instance_) != game_api::Status::Ok)
-                {
-                    Services_.Activate();
-                    EmitCommandResult(requestId, CommandStatus::InvalidRequest, "quiesce failed");
-                    return;
-                }
-            }
-            if (Services_.OutstandingWork() != 0)
-            {
-                Services_.Activate();
-                if (ModuleHasReload() && Active_.Table().Resume != nullptr &&
-                    Active_.Table().Resume(Instance_) != Status::Ok)
-                {
-                    Services_.GateWork();
-                    State_ = PlayState::CleanupUnknown;
-                    EmitCommandResult(requestId, CommandStatus::RestartRequired, "resume after busy pause failed");
-                    return;
-                }
-                EmitCommandResult(requestId, CommandStatus::Busy, "work leases have not drained");
-                return;
-            }
-            Quiesced_ = true;
-            State_ = PlayState::Paused;
-            if (Presenter_ != nullptr)
-            {
-                Presenter_->ResetInput();
-            }
-        }
-        EmitCommandResult(requestId, CommandStatus::Ok, PlayStateName(State_));
-        return;
-    }
-    if (type == protocol::CommandKindName(CommandKind::Resume))
-    {
-        if (State_ == PlayState::Paused)
-        {
-            Services_.Activate();
-            if (ModuleHasReload() && Active_.Table().Resume != nullptr)
-            {
-                if (Active_.Table().Resume(Instance_) != game_api::Status::Ok)
-                {
-                    Services_.GateWork();
-                    Quiesced_ = false;
-                    State_ = PlayState::CleanupUnknown;
-                    EmitCommandResult(requestId, CommandStatus::RestartRequired, "resume failed");
-                    return;
-                }
-            }
-            Quiesced_ = false;
-            State_ = PlayState::Running;
-            if (Presenter_ != nullptr)
-            {
-                Presenter_->ResetInput();
-            }
-        }
-        EmitCommandResult(requestId, CommandStatus::Ok, PlayStateName(State_));
-        return;
-    }
-    if (type == protocol::CommandKindName(CommandKind::Step))
-    {
-        if (State_ == PlayState::Paused)
-        {
-            StepRequested_ = true;
-            stepFrame();
-            EmitCommandResult(requestId,
-                              State_ == PlayState::Failed ? CommandStatus::InvalidRequest : CommandStatus::Ok,
-                              State_ == PlayState::Failed ? "step failed" : "stepped");
-        }
-        else
-        {
-            EmitCommandResult(requestId, CommandStatus::InvalidRequest, "step only while paused");
-        }
-        return;
-    }
-    if (type == protocol::CommandKindName(CommandKind::Reload))
-    {
-        std::string path;
-        uint64 generation = 0;
-        if (command.GetString("module_path", path) == false || command.GetHexId("generation", generation) == false)
-        {
-            EmitCommandResult(requestId, CommandStatus::InvalidRequest, "reload needs module_path+generation");
-            return;
-        }
-        const CommandStatus status = ReloadTo(path, generation);
-        EmitCommandResult(requestId, status, protocol::CommandStatusName(status));
-        return;
-    }
-
-    if (type == "ReadProperties")
-    {
-        const auto status = PublishProperties(requestId);
-        EmitCommandResult(requestId, status, protocol::CommandStatusName(status));
-        return;
-    }
-    if (type == "ApplyEdits")
-    {
-        const auto status = ApplyPropertyEdits(command);
-        EmitCommandResult(requestId, status, protocol::CommandStatusName(status));
-        if (status == CommandStatus::Ok || status == CommandStatus::StaleRevision)
-        {
-            // The retained result proves the mutation outcome. A bounded value
-            // transfer can be retried independently if a slow reader fills it.
-            (void)PublishProperties(requestId);
-        }
-        return;
-    }
-
-    EmitCommandResult(requestId, CommandStatus::InvalidRequest, "unsupported command");
-}
-
 CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGeneration) noexcept
 {
-    if (ScriptPaused_)
+    if (mIsScriptPaused)
     {
         return CommandStatus::Busy;
     }
-    if (Instance_ == nullptr || Active_.IsLoaded() == false ||
-        (State_ != PlayState::Running && State_ != PlayState::Paused) || newGeneration <= ActiveGeneration_)
+    if (mInstanceOrNull == nullptr || mActive.IsLoaded() == false ||
+        (mState != PlayState::Running && mState != PlayState::Paused) || newGeneration <= mActiveGeneration)
     {
         return CommandStatus::InvalidRequest;
     }
-    if (game_api::HasCapability(Active_.Metadata().Capabilities, game_api::Capability::Reload) == false)
+    if (game_api::HasCapability(mActive.Metadata().Capabilities, game_api::Capability::Reload) == false)
     {
         return CommandStatus::RestartRequired;
     }
 
-    if (Presenter_ != nullptr)
+    if (mPresenterOrNull != nullptr)
     {
-        Presenter_->ResetInput();
+        mPresenterOrNull->ResetInput();
     }
-    const PlayState priorState = State_;
-    State_ = PlayState::Reloading;
+    const PlayState priorState = mState;
+    mState = PlayState::Reloading;
 
     // Phase 1 Validate: load B from a distinct immutable path and copy its
     // Query table. A keeps running on load/query failure (design 7).
@@ -1000,14 +530,14 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
                                              candidateModule);
     if (loadStatus != LoadStatus::Ok)
     {
-        State_ = priorState;
+        mState = priorState;
         EmitReloadPhase(ReloadPhase::Rejected);
         return loadStatus == LoadStatus::IdentityRejected ? CommandStatus::IncompatibleModule
                                                           : CommandStatus::ReloadRejected;
     }
     if (game_api::HasCapability(candidateModule.Metadata().Capabilities, game_api::Capability::Reload) == false)
     {
-        State_ = priorState;
+        mState = priorState;
         EmitReloadPhase(ReloadPhase::Rejected);
         return CommandStatus::RestartRequired;
     }
@@ -1020,25 +550,25 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
     auto reject = [&](CommandStatus status) -> CommandStatus {
         if (wasPaused == false)
         {
-            Services_.Activate();
+            mServices.Activate();
             // A was running: it was quiesced for the attempt, so resume it. A
             // Resume failure means A's liveness is uncertain -> restart.
-            if (ModuleHasReload() && Active_.Table().Resume != nullptr &&
-                Active_.Table().Resume(Instance_) != Status::Ok)
+            if (ModuleHasReload() && mActive.Table().Resume != nullptr &&
+                mActive.Table().Resume(mInstanceOrNull) != Status::Ok)
             {
-                Services_.GateWork();
-                Quiesced_ = false;
-                State_ = PlayState::CleanupUnknown;
+                mServices.GateWork();
+                mIsQuiesced = false;
+                mState = PlayState::CleanupUnknown;
                 EmitReloadPhase(ReloadPhase::Rejected);
                 return CommandStatus::RestartRequired;
             }
-            Quiesced_ = false;
-            State_ = PlayState::Running;
+            mIsQuiesced = false;
+            mState = PlayState::Running;
         }
         else
         {
             // A was already paused: leave it quiesced/paused, no Resume.
-            State_ = PlayState::Paused;
+            mState = PlayState::Paused;
         }
         EmitReloadPhase(ReloadPhase::Rejected);
         return status;
@@ -1047,31 +577,31 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
     // Phase 2 Quiesce: gate dispatch and pause A if it was running. A paused A
     // is already quiesced; do not double-quiesce.
     EmitReloadPhase(ReloadPhase::Quiesce);
-    Services_.GateWork();
+    mServices.GateWork();
     if (wasPaused == false)
     {
-        if (Active_.Table().Quiesce(Instance_) != Status::Ok)
+        if (mActive.Table().Quiesce(mInstanceOrNull) != Status::Ok)
         {
             // Quiesce failed without mutating A: restore running state directly.
-            Services_.Activate();
-            State_ = PlayState::Running;
+            mServices.Activate();
+            mState = PlayState::Running;
             EmitReloadPhase(ReloadPhase::Rejected);
             return CommandStatus::ReloadRejected;
         }
     }
-    if (Services_.OutstandingWork() != 0)
+    if (mServices.OutstandingWork() != 0)
     {
         return reject(CommandStatus::Busy);
     }
-    Quiesced_ = true;
+    mIsQuiesced = true;
 
     // Phase 3 Snapshot: write A's read-only checkpoint into bounded host storage,
     // then validate the host envelope (format/schema/length/digest) before it is
     // trusted (design 8; review finding 6).
     EmitReloadPhase(ReloadPhase::Snapshot);
     usize bodySize = 0;
-    if (Active_.Table().CheckpointSize == nullptr ||
-        Active_.Table().CheckpointSize(Instance_, &bodySize) != Status::Ok || bodySize == 0 ||
+    if (mActive.Table().CheckpointSize == nullptr ||
+        mActive.Table().CheckpointSize(mInstanceOrNull, &bodySize) != Status::Ok || bodySize == 0 ||
         bodySize > kMaxCheckpointBody)
     {
         return reject(CommandStatus::ReloadRejected);
@@ -1084,13 +614,13 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
     CheckpointHeader header = {};
     ByteSpan span = {body.GetData(), body.GetSize()};
     usize written = 0;
-    if (Active_.Table().WriteCheckpoint(Instance_, &header, span, &written) != Status::Ok || written != bodySize)
+    if (mActive.Table().WriteCheckpoint(mInstanceOrNull, &header, span, &written) != Status::Ok || written != bodySize)
     {
         return reject(CommandStatus::ReloadRejected);
     }
     if (ValidateCheckpointEnvelope(header, body.GetData(), written) == false || header.ProjectId != ProjectId_ ||
-        header.GameId != GameId_ || header.ModuleBuildId != ActiveGeneration_ ||
-        header.SchemaVersion != Active_.Metadata().CheckpointSchemaVersion)
+        header.GameId != GameId_ || header.ModuleBuildId != mActiveGeneration ||
+        header.SchemaVersion != mActive.Metadata().CheckpointSchemaVersion)
     {
         return reject(CommandStatus::ReloadRejected);
     }
@@ -1106,7 +636,7 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
     {
         return reject(CommandStatus::ReloadRejected);
     }
-    if (stagingServices.CopyResourcesFrom(Services_) == false)
+    if (stagingServices.CopyResourcesFrom(mServices) == false)
     {
         return reject(CommandStatus::ReloadRejected);
     }
@@ -1131,7 +661,7 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
             RetiredServices_ = std::move(stagingServices);
             Retired_.PinUntilProcessExit();
             RetiredServices_.PinUntilProcessExit();
-            State_ = PlayState::CleanupUnknown;
+            mState = PlayState::CleanupUnknown;
             return CommandStatus::RestartRequired;
         }
         return result;
@@ -1162,15 +692,15 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
     // there is no rollback; B is live. No user callback or allocation runs
     // inside the swap itself.
     EmitReloadPhase(ReloadPhase::Commit);
-    GameInstance* oldInstance = Instance_;
-    Retired_ = std::move(Active_);
-    RetiredServices_ = std::move(Services_);
-    Instance_ = newInstance;
-    Active_ = std::move(candidateModule);
-    Services_ = std::move(stagingServices);
-    Quiesced_ = true;
-    ActiveGeneration_ = newGeneration;
-    ++SchemaEpoch_;
+    GameInstance* oldInstance = mInstanceOrNull;
+    Retired_ = std::move(mActive);
+    RetiredServices_ = std::move(mServices);
+    mInstanceOrNull = newInstance;
+    mActive = std::move(candidateModule);
+    mServices = std::move(stagingServices);
+    mIsQuiesced = true;
+    mActiveGeneration = newGeneration;
+    ++mSchemaEpoch;
     resetFrameTiming();
 
     // Phase 6 Retire: destroy A with its own code in a retired context, then
@@ -1183,7 +713,7 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
     {
         // A left host allocations outstanding: residency is uncertain. Keep B
         // active but require restart rather than release code with live refs.
-        State_ = PlayState::CleanupUnknown;
+        mState = PlayState::CleanupUnknown;
         Retired_.PinUntilProcessExit();
         RetiredServices_.PinUntilProcessExit();
         EmitReloadPhase(ReloadPhase::Rejected);
@@ -1193,7 +723,7 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
     {
         RetiredServices_.PinUntilProcessExit();
         // dlclose failed: the old image's residency is uncertain (design 8).
-        State_ = PlayState::CleanupUnknown;
+        mState = PlayState::CleanupUnknown;
         EmitReloadPhase(ReloadPhase::Rejected);
         return CommandStatus::RestartRequired;
     }
@@ -1201,20 +731,20 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
     // Resume B only if A was running before the reload (preserve prior pause).
     if (wasPaused)
     {
-        State_ = PlayState::Paused;
+        mState = PlayState::Paused;
     }
     else
     {
-        Services_.Activate();
-        if (Active_.Table().Resume != nullptr && Active_.Table().Resume(Instance_) != Status::Ok)
+        mServices.Activate();
+        if (mActive.Table().Resume != nullptr && mActive.Table().Resume(mInstanceOrNull) != Status::Ok)
         {
-            Services_.GateWork();
-            Quiesced_ = false;
-            State_ = PlayState::CleanupUnknown;
+            mServices.GateWork();
+            mIsQuiesced = false;
+            mState = PlayState::CleanupUnknown;
             return CommandStatus::RestartRequired;
         }
-        Quiesced_ = false;
-        State_ = PlayState::Running;
+        mIsQuiesced = false;
+        mState = PlayState::Running;
     }
 
     EmitReloadPhase(ReloadPhase::Done);
@@ -1223,24 +753,25 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
 
 usize HostSession::CaptureCheckpoint(ludus::foundation::uint8* buffer, usize capacity) noexcept
 {
-    if (ScriptPaused_)
+    if (mIsScriptPaused)
     {
         return 0;
     }
-    if (Instance_ == nullptr || Active_.IsLoaded() == false || Active_.Table().CheckpointSize == nullptr ||
-        Active_.Table().WriteCheckpoint == nullptr || buffer == nullptr)
+    if (mInstanceOrNull == nullptr || mActive.IsLoaded() == false || mActive.Table().CheckpointSize == nullptr ||
+        mActive.Table().WriteCheckpoint == nullptr || buffer == nullptr)
     {
         return 0;
     }
     usize bodySize = 0;
-    if (Active_.Table().CheckpointSize(Instance_, &bodySize) != Status::Ok || bodySize == 0 || bodySize > capacity)
+    if (mActive.Table().CheckpointSize(mInstanceOrNull, &bodySize) != Status::Ok || bodySize == 0 ||
+        bodySize > capacity)
     {
         return 0;
     }
     CheckpointHeader header = {};
     ByteSpan span = {buffer, capacity};
     usize written = 0;
-    if (Active_.Table().WriteCheckpoint(Instance_, &header, span, &written) != Status::Ok || written != bodySize)
+    if (mActive.Table().WriteCheckpoint(mInstanceOrNull, &header, span, &written) != Status::Ok || written != bodySize)
     {
         return 0;
     }
@@ -1255,19 +786,19 @@ void HostSession::resetFrameTiming() noexcept
 
 bool HostSession::ModuleHasReload() const noexcept
 {
-    return Active_.IsLoaded() && game_api::HasCapability(Active_.Metadata().Capabilities, game_api::Capability::Reload);
+    return mActive.IsLoaded() && game_api::HasCapability(mActive.Metadata().Capabilities, game_api::Capability::Reload);
 }
 
 usize HostSession::ReadActiveProperties(ludus::foundation::uint8* buffer, usize capacity) noexcept
 {
-    if (Instance_ == nullptr || Active_.IsLoaded() == false || Active_.Table().ReadProperties == nullptr ||
+    if (mInstanceOrNull == nullptr || mActive.IsLoaded() == false || mActive.Table().ReadProperties == nullptr ||
         buffer == nullptr)
     {
         return 0;
     }
     ByteSpan span = {buffer, capacity};
     usize written = 0;
-    if (Active_.Table().ReadProperties(Instance_, span, &written) != Status::Ok)
+    if (mActive.Table().ReadProperties(mInstanceOrNull, span, &written) != Status::Ok)
     {
         return 0;
     }
@@ -1276,14 +807,14 @@ usize HostSession::ReadActiveProperties(ludus::foundation::uint8* buffer, usize 
 
 RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenter) noexcept
 {
-    if (State_ != PlayState::Running && State_ != PlayState::Paused && State_ != PlayState::Starting)
+    if (mState != PlayState::Running && mState != PlayState::Paused && mState != PlayState::Starting)
     {
         return RunResult::Internal;
     }
-    Presenter_ = presenter;
+    mPresenterOrNull = presenter;
     RunResult result = RunResult::Ok;
     mPacing.Reset();
-    Timing_.SetPacingInterval(mPacing.GetInterval());
+    mTiming.SetPacingInterval(mPacing.GetInterval());
     FrameClock_.Reset();
     for (;;)
     {
@@ -1291,7 +822,7 @@ RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenter) noex
         // the rate when frame work varies (high-resolution-time.md, "Native
         // frame pacing"). No busy spin and no pause/reload catch-up.
         const platform::PaceResult pace = mPacing.Pace(PacingClock_);
-        Timing_.Record(FrameClock_.Sample(ludus::foundation::time::Now()), pace);
+        mTiming.Record(FrameClock_.Sample(ludus::foundation::time::Now()), pace);
         if ((presenter != nullptr && presenter->Poll() == false) || PumpControl() == false)
         {
             break;
@@ -1302,16 +833,16 @@ RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenter) noex
             // frame on, and the change drops the schedule. Ticks still follow
             // frames: the editor's Pause remains the only pause.
             mPacing.SetVisible(presenter->IsWindowVisible());
-            Timing_.SetPacingInterval(mPacing.GetInterval());
+            mTiming.SetPacingInterval(mPacing.GetInterval());
         }
         const uint64 maximumUpdates = maxFrames == 0 ? HOST_FAST_FORWARD_TICKS_PER_FRAME
-                                                     : (FrameIndex_ < maxFrames ? maxFrames - FrameIndex_ : 0);
+                                                     : (mFrameIndex < maxFrames ? maxFrames - mFrameIndex : 0);
         stepFrame(maximumUpdates);
-        if (StopLatched_)
+        if (mIsStopLatched)
         {
             break;
         }
-        if (presenter != nullptr && Instance_ != nullptr)
+        if (presenter != nullptr && mInstanceOrNull != nullptr)
         {
             const auto presentedBefore = presenter->PresentedFrames();
             result = presenter->Present(LastRender_);
@@ -1320,57 +851,57 @@ RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenter) noex
                 Message frame;
                 frame.SetString("event", protocol::EventKindName(EventKind::FramePresented));
                 frame.SetUint("protocol", protocol::kProtocolVersion);
-                frame.SetHexId("session", SessionId_);
-                frame.SetHexId("generation", ActiveGeneration_);
+                frame.SetHexId("session", mSessionId);
+                frame.SetHexId("generation", mActiveGeneration);
                 frame.SetUint("presented_frames", 1);
                 Emit(frame);
             }
             if (result != RunResult::Ok)
             {
-                State_ = PlayState::Failed;
+                mState = PlayState::Failed;
                 break;
             }
         }
-        if (maxFrames != 0 && FrameIndex_ >= maxFrames)
+        if (maxFrames != 0 && mFrameIndex >= maxFrames)
         {
             break;
         }
     }
 
-    Presenter_ = nullptr;
+    mPresenterOrNull = nullptr;
     // Stop: retire the instance before releasing the loader reference.
     if (RetireActive() == false)
     {
         LUDUS_LOG_ERROR(LOG_SESSION, "module retirement uncertain; process restart required");
     }
-    if (State_ != PlayState::CleanupUnknown && State_ != PlayState::Failed)
+    if (mState != PlayState::CleanupUnknown && mState != PlayState::Failed)
     {
-        State_ = PlayState::Stopped;
+        mState = PlayState::Stopped;
     }
 
     {
         Message ended;
         ended.SetString("event", protocol::EventKindName(EventKind::SessionEnded));
         ended.SetUint("protocol", protocol::kProtocolVersion);
-        ended.SetHexId("session", SessionId_);
-        ended.SetString("state", PlayStateName(State_));
+        ended.SetHexId("session", mSessionId);
+        ended.SetString("state", PlayStateName(mState));
         Emit(ended, true);
     }
     // Bounded terminal flush; a client that never reads cannot hang Stop.
-    for (int i = 0; i < 100 && Output_.IsEmpty() == false && ChannelFailed_ == false; ++i)
+    for (int i = 0; i < MAX_TERMINAL_FLUSH_ATTEMPTS && mOutput.IsEmpty() == false && ChannelFailed_ == false; ++i)
     {
         FlushOutput();
-        if (Output_.IsEmpty() == false)
+        if (mOutput.IsEmpty() == false)
         {
             control_channel::WaitWritable(ControlFd_, 2);
         }
     }
 
-    if (State_ == PlayState::CleanupUnknown || State_ == PlayState::Failed)
+    if (mState == PlayState::CleanupUnknown || mState == PlayState::Failed)
     {
         return result == RunResult::Ok ? RunResult::Internal : result;
     }
-    State_ = PlayState::Stopped;
+    mState = PlayState::Stopped;
     return result;
 }
 } // namespace ludus::runtime::game_host

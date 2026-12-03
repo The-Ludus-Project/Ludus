@@ -63,7 +63,7 @@ target_sources(ludus_runtime_game_host
 # Dynamic modules load and reload on every native host. Only the supervisor transport is
 # platform-specific: a Unix socket descriptor, or an inherited Winsock socket (D6c).
 target_sources(ludus_runtime_game_host PRIVATE
-    src/host_session.cpp src/property_exchange.cpp src/module_loader.cpp src/timing_telemetry.cpp
+    src/host_session.cpp src/host_commands.cpp src/property_exchange.cpp src/module_loader.cpp src/timing_telemetry.cpp
     src/internal/control_channel.h src/internal/host_session.h src/internal/module_loader.h
     src/internal/timing_telemetry.h)
 if(WIN32)

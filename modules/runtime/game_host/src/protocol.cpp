@@ -1,39 +1,62 @@
+#include "internal/protocol_codec.h"
+
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/runtime/game_host/protocol.h>
+
+#include <string_view>
 
 namespace ludus::runtime::game_host::protocol
 {
+namespace
+{
+struct CommandName
+{
+    CommandKind Kind;
+    std::string_view WireName;
+};
+
+constexpr usize COMMAND_NAME_COUNT = 14;
+constexpr ludus::foundation::StaticArray<CommandName, COMMAND_NAME_COUNT> COMMAND_NAMES{
+    CommandName{CommandKind::Hello, "Hello"},
+    CommandName{CommandKind::Status, "Status"},
+    CommandName{CommandKind::Load, "Load"},
+    CommandName{CommandKind::Pause, "Pause"},
+    CommandName{CommandKind::Resume, "Resume"},
+    CommandName{CommandKind::Step, "Step"},
+    CommandName{CommandKind::Reload, "Reload"},
+    CommandName{CommandKind::ReadProperties, "ReadProperties"},
+    CommandName{CommandKind::ApplyEdits, "ApplyEdits"},
+    CommandName{CommandKind::ReloadAsset, "ReloadAsset"},
+    CommandName{CommandKind::Stop, "Stop"},
+    CommandName{CommandKind::ScriptDebug, "ScriptDebug"},
+    CommandName{CommandKind::SetFastForward, "SetFastForward"},
+    CommandName{CommandKind::Ack, "Ack"},
+};
+} // namespace
+
 std::string_view CommandKindName(CommandKind kind) noexcept
 {
-    switch (kind)
+    for (const CommandName& command : COMMAND_NAMES)
     {
-        case CommandKind::Hello:
-            return "Hello";
-        case CommandKind::Status:
-            return "Status";
-        case CommandKind::Load:
-            return "Load";
-        case CommandKind::Pause:
-            return "Pause";
-        case CommandKind::Resume:
-            return "Resume";
-        case CommandKind::Step:
-            return "Step";
-        case CommandKind::Reload:
-            return "Reload";
-        case CommandKind::ReadProperties:
-            return "ReadProperties";
-        case CommandKind::ApplyEdits:
-            return "ApplyEdits";
-        case CommandKind::ReloadAsset:
-            return "ReloadAsset";
-        case CommandKind::Stop:
-            return "Stop";
-        case CommandKind::ScriptDebug:
-            return "ScriptDebug";
-        case CommandKind::SetFastForward:
-            return "SetFastForward";
+        if (command.Kind == kind)
+        {
+            return command.WireName;
+        }
     }
     return "Unknown";
+}
+
+bool TryDecodeCommandKind(std::string_view name, CommandKind& outKind) noexcept
+{
+    for (const CommandName& command : COMMAND_NAMES)
+    {
+        if (command.WireName == name)
+        {
+            outKind = command.Kind;
+            return true;
+        }
+    }
+    return false;
 }
 
 std::string_view EventKindName(EventKind kind) noexcept
