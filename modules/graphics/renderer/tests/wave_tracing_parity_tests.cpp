@@ -4,6 +4,9 @@
 #include "../src/internal/wave_fraunhofer_diffraction.h"
 #include "../src/internal/wave_scene_queries.h"
 #include "wave_diffraction_reference.h"
+#include "wave_fft_parity.h"
+#include "wave_fft_parity_layout.h"
+#include "wave_fft_reference.h"
 #include "wave_tracing_parity.h"
 #include "wave_tracing_parity_layout.h"
 #include <catch2/catch_test_macros.hpp>
@@ -37,8 +40,6 @@ constexpr usize WORDS_PER_RECORD = 4;
 constexpr usize CASE_WORDS = CASE_COUNT * LUDUS_WAVE_PARITY_CASE_RECORDS * WORDS_PER_RECORD;
 constexpr usize RESULT_WORDS = CASE_COUNT * LUDUS_WAVE_PARITY_RESULT_RECORDS * WORDS_PER_RECORD;
 constexpr usize CELL_COUNT = usize{LUDUS_WAVE_PARITY_RESOLUTION} * LUDUS_WAVE_PARITY_RESOLUTION;
-constexpr usize CASE_BYTES = CASE_WORDS * sizeof(uint32);
-constexpr usize RESULT_BYTES = RESULT_WORDS * sizeof(uint32);
 template <typename Handle>
 void WaitReady(rhi::DeviceHandle device,
                Handle handle,
@@ -65,44 +66,53 @@ bool IsAccepted(RasterStatus status) noexcept
     return status == RasterStatus::Ready || status == RasterStatus::Pending;
 }
 
-bool RunParityKernel(const Array<uint32>& caseWords, Array<uint32>& outResults)
+struct ParityDispatch final
 {
+    rhi::RasterShaderDescription Shader = ludus::shaders::wave_tracing_parity::Compute();
+    usize ResultWords = RESULT_WORDS;
+    uint32 Groups = 1;
+};
+
+bool RunParityKernel(const Array<uint32>& caseWords, Array<uint32>& outResults, const ParityDispatch& parameters = {})
+{
+    const usize caseBytes = caseWords.GetSize() * sizeof(uint32);
+    const usize resultBytes = parameters.ResultWords * sizeof(uint32);
+    const usize storageBytes = math::Max(caseBytes, resultBytes);
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
     rhi::DeviceDescription description;
     description.Required.Compute = true;
-    description.RequiredProfile.Raster.MinBufferSize = CASE_BYTES;
-    description.RequiredProfile.Compute.MinStorageRange = CASE_BYTES;
+    description.RequiredProfile.Raster.MinBufferSize = storageBytes;
+    description.RequiredProfile.Compute.MinStorageRange = storageBytes;
     const rhi::DeviceStatus started = rhi::CreateDevice({}, { .Width = 8, .Height = 8 }, description, device, surface);
     if (started != rhi::DeviceStatus::Ready && rhi::GetStartup().Error == rhi::StartupError::AdapterUnavailable)
     {
         return false;
     }
     REQUIRE(started == rhi::DeviceStatus::Ready);
-    REQUIRE(outResults.TryResize(RESULT_WORDS, uint32{0}) == true);
+    REQUIRE(outResults.TryResize(parameters.ResultWords, uint32{0}) == true);
     rhi::BufferHandle cases;
     rhi::BufferHandle results;
     REQUIRE(IsAccepted(rhi::CreateBuffer(device,
-                                         { .Role = rhi::BufferRole::Storage, .Size = CASE_BYTES },
-                                         {reinterpret_cast<const uint8*>(caseWords.GetData()), CASE_BYTES},
+                                         { .Role = rhi::BufferRole::Storage, .Size = caseBytes },
+                                         {reinterpret_cast<const uint8*>(caseWords.GetData()), caseBytes},
                                          cases)) == true);
     REQUIRE(IsAccepted(rhi::CreateBuffer(device,
-                                         { .Role = rhi::BufferRole::Storage, .Size = RESULT_BYTES },
-                                         {reinterpret_cast<const uint8*>(outResults.GetData()), RESULT_BYTES},
+                                         { .Role = rhi::BufferRole::Storage, .Size = resultBytes },
+                                         {reinterpret_cast<const uint8*>(outResults.GetData()), resultBytes},
                                          results)) == true);
-    const rhi::RasterShaderDescription shader = ludus::shaders::wave_tracing_parity::Compute();
     rhi::RasterShaderHandle shaderHandle;
     rhi::BindingLayoutHandle layout;
-    REQUIRE(IsAccepted(rhi::CreateRasterShader(device, shader, shaderHandle)) == true);
-    REQUIRE(IsAccepted(rhi::CreateBindingLayout(device, shader.Bindings, layout)) == true);
+    REQUIRE(IsAccepted(rhi::CreateRasterShader(device, parameters.Shader, shaderHandle)) == true);
+    REQUIRE(IsAccepted(rhi::CreateBindingLayout(device, parameters.Shader.Bindings, layout)) == true);
     WaitReady(device, cases);
     WaitReady(device, results);
     WaitReady(device, shaderHandle, "wave parity shader", COLD_GPU_TIMEOUT_NANOSECONDS);
     WaitReady(device, layout);
     constexpr usize BINDING_COUNT = 2;
     const StaticArray<rhi::RasterBindingResource, BINDING_COUNT> resources{{
-        { .Binding = 0, .Buffer = cases, .Size = CASE_BYTES },
-        { .Binding = 1, .Buffer = results, .Size = RESULT_BYTES },
+        { .Binding = 0, .Buffer = cases, .Size = caseBytes },
+        { .Binding = 1, .Buffer = results, .Size = resultBytes },
     }};
     rhi::BindingSetHandle set;
     rhi::ComputePipelineHandle pipeline;
@@ -122,14 +132,14 @@ bool RunParityKernel(const Array<uint32>& caseWords, Array<uint32>& outResults)
     REQUIRE(rhi::ImportGraphBuffer(device, graph, results, resultsOriginal) == RasterStatus::Ready);
     REQUIRE(rhi::NextGraphVersion(device, graph, resultsOriginal, resultsVersion) == RasterStatus::Ready);
     const StaticArray<rhi::GraphUse, BINDING_COUNT> uses{{
-        {casesVersion, rhi::GraphAccessMode::StorageReadWrite, 0, CASE_BYTES, rhi::RasterVisibility::Compute},
-        {resultsVersion, rhi::GraphAccessMode::StorageReadWrite, 0, RESULT_BYTES, rhi::RasterVisibility::Compute},
+        {casesVersion, rhi::GraphAccessMode::StorageReadWrite, 0, caseBytes, rhi::RasterVisibility::Compute},
+        {resultsVersion, rhi::GraphAccessMode::StorageReadWrite, 0, resultBytes, rhi::RasterVisibility::Compute},
     }};
     const rhi::ComputeDispatch dispatch
     {
         .Pipeline = pipeline,
         .Bindings = set,
-        .Groups = {static_cast<uint32>(CASE_COUNT / CASE_COUNT), 1, 1},
+        .Groups = {parameters.Groups, 1, 1},
     };
     rhi::GraphPassDescription pass;
     pass.Name = "wave tracing parity";
@@ -146,22 +156,25 @@ bool RunParityKernel(const Array<uint32>& caseWords, Array<uint32>& outResults)
     const uint64 beginning = time::NowTicks();
     while (executed == RasterStatus::NotReady && time::NowTicks() - beginning < TIMEOUT_NANOSECONDS)
     {
+        threading::SleepFor(COMPLETION_POLL_INTERVAL);
         executed = rhi::ExecuteOrderedGraph(device, surface, graph, completion);
     }
     REQUIRE(executed == RasterStatus::Ready);
     WaitReady(device, completion, "wave parity first submission", COLD_GPU_TIMEOUT_NANOSECONDS);
     rhi::ReadbackTicket ticket;
-    RasterStatus status = rhi::RequestBufferReadback(device, results, 0, RESULT_BYTES, ticket);
+    RasterStatus status = rhi::RequestBufferReadback(device, results, 0, resultBytes, ticket);
     const uint64 start = time::NowTicks();
     while (status == RasterStatus::Pending && time::NowTicks() - start < TIMEOUT_NANOSECONDS)
     {
         REQUIRE(rhi::PollLifetime(device) == RasterStatus::Ready);
+        threading::SleepFor(COMPLETION_POLL_INTERVAL);
         status = rhi::GetStatus(device, ticket);
     }
     REQUIRE(status == RasterStatus::Ready);
-    REQUIRE(rhi::CopyReadback(device, ticket, reinterpret_cast<uint8*>(outResults.GetData()), RESULT_BYTES) ==
+    REQUIRE(rhi::CopyReadback(device, ticket, reinterpret_cast<uint8*>(outResults.GetData()), resultBytes) ==
             RasterStatus::Ready);
     REQUIRE(rhi::Release(device, ticket) == RasterStatus::Ready);
+    UNSCOPED_INFO("Validation readback, including copy and polling: " << time::NowTicks() - start << " ns");
     return true;
 }
 
@@ -1970,4 +1983,122 @@ TEST_CASE("The spectral camera matches its CPU twin on GPU",
         }
     }
     CHECK(clampedCount > 0);
+}
+
+TEST_CASE("GPU optical FFT matches the independent binary64 DFT", "[renderer][gpu][reference-compute][wave-fft]")
+{
+    using namespace ludus::graphics::renderer::test;
+    static_assert(static_cast<usize>(WaveFftOperation::Forward) == LUDUS_WAVE_FFT_FORWARD);
+    static_assert(static_cast<usize>(WaveFftOperation::Identity) == LUDUS_WAVE_FFT_IDENTITY);
+    static_assert(static_cast<usize>(WaveFftOperation::Propagate) == LUDUS_WAVE_FFT_PROPAGATE);
+    static_assert(static_cast<usize>(WaveFftOperation::Compose) == LUDUS_WAVE_FFT_COMPOSE);
+    static_assert(FFT_OPERATION_COUNT == LUDUS_WAVE_FFT_OPERATION_COUNT);
+    constexpr usize WORK_ITEMS = FFT_FIXTURE_COUNT * FFT_OPERATION_COUNT;
+    constexpr usize INPUT_WORDS = (LUDUS_WAVE_FFT_SETTINGS_RECORDS + FFT_FIXTURE_COUNT * GRID_CELLS) * WORDS_PER_RECORD;
+    constexpr usize OUTPUT_WORDS = WORK_ITEMS * GRID_CELLS * WORDS_PER_RECORD;
+    rhi::Shutdown();
+    struct Session
+    {
+        ~Session()
+        {
+            rhi::Shutdown();
+        }
+    } session;
+    Array<uint32> input;
+    REQUIRE(input.TryResize(INPUT_WORDS, uint32{0}) == true);
+    WriteFloat(0, input, FIRST_DISTANCE_WORLD);
+    WriteFloat(1, input, SECOND_DISTANCE_WORLD);
+    WriteFloat(2, input, WAVELENGTH_WORLD);
+    WriteFloat(3, input, HALF_WIDTH_WORLD);
+    StaticArray<ComplexGrid, FFT_FIXTURE_COUNT> fixtures;
+    for (usize index = 0; index < FFT_FIXTURE_COUNT; ++index)
+    {
+        fixtures[index] = MakeFftInput(static_cast<WaveFftFixture>(index));
+        for (usize cell = 0; cell < GRID_CELLS; ++cell)
+        {
+            const usize offset = (LUDUS_WAVE_FFT_SETTINGS_RECORDS + index * GRID_CELLS + cell) * WORDS_PER_RECORD;
+            WriteFloat(offset, input, fixtures[index][cell].real());
+            WriteFloat(offset + 1, input, fixtures[index][cell].imag());
+        }
+    }
+    Array<uint32> output;
+    if (RunParityKernel(input,
+                        output,
+                        {
+                            .Shader = ludus::shaders::wave_fft_parity::Compute(),
+                            .ResultWords = OUTPUT_WORDS,
+                            .Groups = static_cast<uint32>(WORK_ITEMS),
+                        }) == false)
+    {
+        SKIP("No native GPU adapter");
+    }
+    for (usize index = 0; index < FFT_FIXTURE_COUNT; ++index)
+    {
+        FftGrids actual;
+        for (usize operation = 0; operation < FFT_OPERATION_COUNT; ++operation)
+        {
+            for (usize cell = 0; cell < GRID_CELLS; ++cell)
+            {
+                const usize offset = ((index * FFT_OPERATION_COUNT + operation) * GRID_CELLS + cell) * WORDS_PER_RECORD;
+                actual[operation][cell] = {ReadFloat(output, offset), ReadFloat(output, offset + 1)};
+            }
+        }
+        const WaveFftFixture fixture = static_cast<WaveFftFixture>(index);
+        CheckFftGrids(fixture, fixtures[index], actual, GPU_FFT_TOLERANCE);
+        if (fixture == WaveFftFixture::ModeX || fixture == WaveFftFixture::TwoModes ||
+            fixture == WaveFftFixture::NearNull || fixture == WaveFftFixture::Constructive)
+        {
+            const ComplexGrid direct =
+                PropagateDirect(fixtures[index], { .DistanceWorld = FIRST_DISTANCE_WORLD + SECOND_DISTANCE_WORLD });
+            const usize propagated = static_cast<usize>(WaveFftOperation::Propagate);
+            const float64 phaseFloor = ComputePhaseFloor(fixtures[index]);
+            WriteFftReplayGrid("CPU", fixture, direct, ComputeCpuFftGrids(fixtures[index])[propagated], phaseFloor);
+            WriteFftReplayGrid("GPU", fixture, direct, actual[propagated], phaseFloor);
+        }
+    }
+}
+
+TEST_CASE("GPU optical connection matches direct DFT through an asymmetric aperture",
+          "[renderer][gpu][reference-compute][wave-fft]")
+{
+    using namespace ludus::graphics::renderer::test;
+    rhi::Shutdown();
+    struct Session
+    {
+        ~Session()
+        {
+            rhi::Shutdown();
+        }
+    } session;
+    internal::ReferenceSceneData scene;
+    MakeAsymmetricAperture(scene);
+    Array<uint32> input;
+    REQUIRE(input.TryResize(CASE_WORDS, uint32{0}) == true);
+    PackParityScene(scene, input);
+    input[3] = LUDUS_WAVE_PARITY_CONNECTION_TAG;
+    constexpr usize DIRECTION_Z_WORD = WORDS_PER_RECORD + 2;
+    constexpr usize FAR_DISTANCE_WORD = 3 * WORDS_PER_RECORD + 2;
+    constexpr usize WAVELENGTH_WORD = FAR_DISTANCE_WORD + 1;
+    for (usize index = 0; index < CASE_COUNT; ++index)
+    {
+        const usize offset =
+            (LUDUS_WAVE_PARITY_REGION_CONE_FIRST + index * LUDUS_WAVE_PARITY_REGION_CONE_RECORDS) * WORDS_PER_RECORD;
+        WriteFloat(offset + DIRECTION_Z_WORD, input, 1);
+        WriteFloat(offset + FAR_DISTANCE_WORD, input, APERTURE_DISTANCE_WORLD);
+        WriteFloat(offset + WAVELENGTH_WORD, input, WAVELENGTH_WORLD);
+    }
+    Array<uint32> output;
+    if (RunParityKernel(input, output) == false)
+    {
+        SKIP("No native GPU adapter");
+    }
+    const ComplexField expected = ComputeDirectApertureField();
+    REQUIRE(output[3] == LUDUS_WAVE_QUERY_READY);
+    const float64 realError = ReadFloat(output, 0) - expected.real();
+    const float64 imaginaryError = ReadFloat(output, 1) - expected.imag();
+    const float64 powerError = ReadFloat(output, 2) - std::norm(expected);
+    CAPTURE(realError, imaginaryError, powerError);
+    CHECK(math::Abs(realError) <= GPU_APERTURE_COMPONENT_BUDGET);
+    CHECK(math::Abs(imaginaryError) <= GPU_APERTURE_COMPONENT_BUDGET);
+    CHECK(math::Abs(powerError) <= GPU_APERTURE_POWER_BUDGET);
 }

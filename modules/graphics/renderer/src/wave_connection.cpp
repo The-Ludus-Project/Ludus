@@ -24,7 +24,6 @@ constexpr float64 MIN_WAVELENGTH_WORLD =
     static_cast<float64>(static_cast<float32>(LUDUS_WAVE_CONNECTION_MIN_WAVELENGTH_WORLD));
 constexpr float64 UNIT_DIRECTION_TOLERANCE = 1e-6;
 constexpr float64 MAX_WAVELENGTH_TO_DISTANCE = 1.0 / 32;
-using WaveGrid = StaticArray<WaveField, CELLS>;
 WaveField MultiplyField(WaveField first, WaveField second) noexcept
 {
     return {first.Real * second.Real - first.Imaginary * second.Imaginary,
@@ -81,27 +80,23 @@ void TransformLine(WaveGrid& inoutGrid, usize offset, usize stride, bool isInver
         }
     }
 }
-struct WavePropagation final
+} // namespace
+
+void TransformWaveGrid(WaveGrid& inoutGrid, bool isInverse) noexcept
 {
-    float64 DistanceWorld;
-    float64 WavelengthWorld;
-    float64 HalfWidthWorld;
-    /// An astigmatic chain's lattice: the reduced-distance matrix of the step in lattice coordinates, which replaces
-    /// DistanceWorld, and the lattice's half width along its second axis.
-    bool IsAstigmatic = false;
-    WaveTransverseSymmetric DistanceMatrixWorld{};
-    float64 HalfWidthYWorld = 0;
-};
+    for (usize row = 0; row < AXIS; ++row)
+    {
+        TransformLine(inoutGrid, row * AXIS, 1, isInverse);
+    }
+    for (usize column = 0; column < AXIS; ++column)
+    {
+        TransformLine(inoutGrid, column, AXIS, isInverse);
+    }
+}
+
 void PropagateGrid(WaveGrid& inoutGrid, const WavePropagation& propagation) noexcept
 {
-    for (usize index = 0; index < AXIS; ++index)
-    {
-        TransformLine(inoutGrid, index * AXIS, 1, false);
-    }
-    for (usize index = 0; index < AXIS; ++index)
-    {
-        TransformLine(inoutGrid, index, AXIS, false);
-    }
+    TransformWaveGrid(inoutGrid, false);
     const float64 halfWidthYWorld =
         propagation.IsAstigmatic == true ? propagation.HalfWidthYWorld : propagation.HalfWidthWorld;
     for (usize y = 0; y < AXIS; ++y)
@@ -128,15 +123,11 @@ void PropagateGrid(WaveGrid& inoutGrid, const WavePropagation& propagation) noex
             inoutGrid[y * AXIS + x] = MultiplyField(inoutGrid[y * AXIS + x], MakePhase(phase));
         }
     }
-    for (usize index = 0; index < AXIS; ++index)
-    {
-        TransformLine(inoutGrid, index * AXIS, 1, true);
-    }
-    for (usize index = 0; index < AXIS; ++index)
-    {
-        TransformLine(inoutGrid, index, AXIS, true);
-    }
+    TransformWaveGrid(inoutGrid, true);
 }
+
+namespace
+{
 struct GaussianWaveParameters final
 {
     float64 DistanceWorld;

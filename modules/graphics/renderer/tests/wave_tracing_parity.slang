@@ -94,3 +94,37 @@ WaveTracingParityMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     float rho = third.y + third.z * aperture.WavelengthWorld / (2 * PI);
     Results[destination + 1] = asuint(ComputeWaveMoments(aperture.SigmaWorldSquared, rho));
 }
+
+// Separate entry so the direct-DFT probe does not increase the fixture's scene-query shader cost.
+#include "wave_fft_parity_layout.h"
+    [shader("compute")][numthreads(1, 1, 1)] void WaveFftParityMain(uint3 dispatchThreadId : SV_DispatchThreadID)
+{
+    uint fixture = dispatchThreadId.x / LUDUS_WAVE_FFT_OPERATION_COUNT;
+    uint operation = dispatchThreadId.x % LUDUS_WAVE_FFT_OPERATION_COUNT;
+    uint inputBase = LUDUS_WAVE_FFT_SETTINGS_RECORDS + fixture * LUDUS_WAVE_CONNECTION_CELLS;
+    WaveConnectionGrid grid;
+    for (uint cell = 0; cell < LUDUS_WAVE_CONNECTION_CELLS; ++cell)
+        grid.Values[cell] = asfloat(Cases[inputBase + cell].xy);
+    float4 settings = asfloat(Cases[0]);
+    float wavelengthWorld = settings.z;
+    float2 halfWidthWorld = float2(settings.w);
+    switch (operation)
+    {
+        case LUDUS_WAVE_FFT_FORWARD:
+            TransformWaveGrid(grid, false);
+            break;
+        case LUDUS_WAVE_FFT_IDENTITY:
+            PropagateWaveGrid(grid, 0, wavelengthWorld, halfWidthWorld, float3(0), false);
+            break;
+        case LUDUS_WAVE_FFT_PROPAGATE:
+            PropagateWaveGrid(grid, settings.x + settings.y, wavelengthWorld, halfWidthWorld, float3(0), false);
+            break;
+        case LUDUS_WAVE_FFT_COMPOSE:
+            PropagateWaveGrid(grid, settings.x, wavelengthWorld, halfWidthWorld, float3(0), false);
+            PropagateWaveGrid(grid, settings.y, wavelengthWorld, halfWidthWorld, float3(0), false);
+            break;
+    }
+    uint outputBase = dispatchThreadId.x * LUDUS_WAVE_CONNECTION_CELLS;
+    for (uint cell = 0; cell < LUDUS_WAVE_CONNECTION_CELLS; ++cell)
+        Results[outputBase + cell] = uint4(asuint(grid.Values[cell]), 0, 0);
+}

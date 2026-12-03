@@ -343,10 +343,13 @@ if(LUDUS_BUILD_TESTS)
     # deterministic oracle tests and the GPU parity suites compare against the same objects.
     # A static archive lets each executable pull only the oracles it calls.
     add_library(ludus_renderer_test_oracles STATIC tests/guided_fg_oracle.cpp tests/one_more_vertex_oracle.cpp
+        tests/wave_fft_reference.cpp
         tests/polygonal_light_sampling_oracle.cpp tests/shadow_occlusion_oracle.cpp
         tests/steinberg_physical_optics_oracle.cpp)
     target_link_libraries(ludus_renderer_test_oracles PUBLIC Ludus::GraphicsRenderer Ludus::FoundationContainers
-        Ludus::FoundationMath)
+        Ludus::FoundationMath PRIVATE Catch2::Catch2)
+    target_include_directories(ludus_renderer_test_oracles PUBLIC "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
+    ludus_enable_test_exceptions(ludus_renderer_test_oracles)
     target_compile_options(ludus_renderer_test_oracles PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
     ludus_apply_project_defaults(ludus_renderer_test_oracles)
     add_executable(ludus_metropolis_tests tests/metropolis_tests.cpp ../../foundation/math/tests/metropolis_tests.cpp)
@@ -389,6 +392,7 @@ if(LUDUS_BUILD_TESTS)
         tests/texture_mip_chain_tests.cpp
         tests/wave_tracing_tests.cpp
         tests/wave_scene_queries_tests.cpp
+        tests/wave_fft_tests.cpp
         tests/wave_edge_diffraction_tests.cpp
         tests/wave_fraunhofer_diffraction_tests.cpp
         tests/wave_relay_tests.cpp
@@ -640,6 +644,15 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_tracing_parity_layout.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wave_aperture/main_shaders/wave.slang"
                 "${renderer_shader_directory}/spectral_sensor.slang" "${renderer_shader_directory}/spectral_sensor_layout.h")
+    ludus_compile_shader(TARGET ludus_renderer_render_tests NAME wave_fft_parity
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_tracing_parity.slang" COMPUTE WaveFftParityMain
+        INCLUDES "${renderer_shader_directory}" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wave_aperture/main_shaders"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_fft_parity_layout.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_tracing_parity_layout.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_scene_query_fixture.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wave_aperture/main_shaders/wave.slang"
+                "${renderer_shader_directory}/wave_connection.slang")
     # Test-only kernel running the steinberg-physical-optics template's scattering core against its CPU oracle.
     set(steinberg_physical_optics_shaders "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/steinberg_physical_optics/main_shaders")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME steinberg_physical_optics_parity
