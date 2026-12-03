@@ -108,6 +108,12 @@ const char* const VISUAL_ROLE_PROPERTY = "visualRole";
 const char* const SEGMENT_POSITION_PROPERTY = "segmentPosition";
 const char* const DENSITY_PROPERTY = "density";
 const char* const SECONDARY_LABEL_MARKER = "ludusSecondaryLabel";
+/// A menu with a state column: the room around and between its columns, in logical pixels. The state mark is a check
+/// box's size, so a switch in a menu looks like a switch anywhere else.
+constexpr int MENU_ITEM_PADDING_HORIZONTAL = design::SPACING_SMALL;
+constexpr int MENU_ITEM_PADDING_VERTICAL = design::SPACING_EXTRA_SMALL;
+constexpr int MENU_COLUMN_GAP = design::SPACING_SMALL;
+constexpr int MENU_SEPARATOR_HEIGHT = design::SPACING_SMALL;
 
 foundation::int32 ComputeTextAdvancePaddingPixels(const QFontMetrics& fontMetrics, const QString& text) noexcept
 {
@@ -339,6 +345,76 @@ ComputeGroupBoxLayout(const QStyleOptionGroupBox& groupBox, const QFont& titleFo
     layout.Contents = QRect(rect.left(), contentsTop, rect.width(), rect.bottom() + 1 - contentsTop);
     layout.Minimum = QSize(labelLeft - rect.left() + textWidth, contentsTop - rect.top());
     return layout;
+}
+
+/// Whether a menu lays its items out in columns of state marks, icons and text.
+bool HasMenuStateColumn(const QWidget* menuOrNull)
+{
+    return menuOrNull != nullptr && menuOrNull->property(MENU_STATE_COLUMN_PROPERTY).toBool() == true;
+}
+
+/// The label of a menu item, without the shortcut that follows a tab.
+QString GetMenuItemLabel(const QStyleOptionMenuItem& item)
+{
+    return item.text.section(QLatin1Char('\t'), 0, 0);
+}
+
+/// The shortcut of a menu item, which follows its label after a tab; empty when it has none.
+QString GetMenuItemShortcut(const QStyleOptionMenuItem& item)
+{
+    return item.text.section(QLatin1Char('\t'), 1);
+}
+
+/// Whether an item opens a submenu or a command, as against a separator or the menu's scroll and margin parts.
+bool IsMenuEntry(const QStyleOptionMenuItem& item)
+{
+    return item.menuItemType == QStyleOptionMenuItem::Normal || item.menuItemType == QStyleOptionMenuItem::SubMenu;
+}
+
+/// The columns of a menu item with a state column, left to right in the item's rectangle: the state mark, the icon,
+/// the label, then the shortcut or the submenu chevron at the trailing edge.
+struct MenuItemColumns final
+{
+    QRect State;
+    QRect Icon;
+    QRect Label;
+    QRect Trailing;
+};
+
+MenuItemColumns
+LayoutMenuItem(const QStyle& style, const QStyleOptionMenuItem& item, int edgeWidth, const QWidget* menuOrNull)
+{
+    const int stateSize = static_cast<int>(design::SIZE_CHECKBOX);
+    const int iconSize = style.pixelMetric(QStyle::PM_SmallIconSize, &item, menuOrNull);
+    const int iconColumn = item.maxIconWidth > 0 ? std::max(item.maxIconWidth, iconSize) : 0;
+    const QRect inner =
+        item.rect.adjusted(MENU_ITEM_PADDING_HORIZONTAL + edgeWidth, 0, -MENU_ITEM_PADDING_HORIZONTAL - edgeWidth, 0);
+    MenuItemColumns columns;
+    int left = inner.left();
+    columns.State = QRect(left, inner.top(), stateSize, inner.height());
+    left += stateSize + MENU_COLUMN_GAP;
+    if (iconColumn > 0)
+    {
+        columns.Icon = QRect(left, inner.top(), iconColumn, inner.height());
+        left += iconColumn + MENU_COLUMN_GAP;
+    }
+    int right = inner.right() + 1;
+    if (item.menuItemType == QStyleOptionMenuItem::SubMenu)
+    {
+        columns.Trailing = QRect(right - TOOL_BUTTON_MENU_INDICATOR_WIDTH,
+                                 inner.top(),
+                                 TOOL_BUTTON_MENU_INDICATOR_WIDTH,
+                                 inner.height());
+        right -= TOOL_BUTTON_MENU_INDICATOR_WIDTH;
+    }
+    else if (GetMenuItemShortcut(item).isEmpty() == false)
+    {
+        const int shortcutWidth = item.fontMetrics.horizontalAdvance(GetMenuItemShortcut(item));
+        columns.Trailing = QRect(right - shortcutWidth, inner.top(), shortcutWidth, inner.height());
+        right -= shortcutWidth + MENU_COLUMN_GAP;
+    }
+    columns.Label = QRect(left, inner.top(), std::max(0, right - left), inner.height());
+    return columns;
 }
 
 /// Colours of a check box indicator.
@@ -1015,6 +1091,108 @@ namespace
 }
 } // namespace
 
+QSize EditorStyle::measureStateColumnMenuItem(const QStyleOptionMenuItem& item, const QWidget* menuOrNull) const
+{
+    const int iconSize = pixelMetric(PM_SmallIconSize, &item, menuOrNull);
+    const int iconColumn = item.maxIconWidth > 0 ? std::max(item.maxIconWidth, iconSize) : 0;
+    const QString shortcut = GetMenuItemShortcut(item);
+    int width = 2 * (MENU_ITEM_PADDING_HORIZONTAL + GetEdgeWidth()) + static_cast<int>(design::SIZE_CHECKBOX) +
+                MENU_COLUMN_GAP + item.fontMetrics.horizontalAdvance(GetMenuItemLabel(item));
+    if (iconColumn > 0)
+    {
+        width += iconColumn + MENU_COLUMN_GAP;
+    }
+    if (item.menuItemType == QStyleOptionMenuItem::SubMenu)
+    {
+        width += TOOL_BUTTON_MENU_INDICATOR_WIDTH;
+    }
+    else if (shortcut.isEmpty() == false)
+    {
+        width += MENU_COLUMN_GAP + item.fontMetrics.horizontalAdvance(shortcut);
+    }
+    const int height =
+        std::max(item.fontMetrics.height(), std::max(iconSize, static_cast<int>(design::SIZE_CHECKBOX))) +
+        2 * MENU_ITEM_PADDING_VERTICAL;
+    return QSize(width, height);
+}
+
+void EditorStyle::drawStateColumnMenuItem(const QStyleOptionMenuItem& item,
+                                          QPainter* painter,
+                                          const QWidget* menuOrNull) const
+{
+    const bool isEnabled = item.state.testFlag(State_Enabled);
+    if (item.menuItemType == QStyleOptionMenuItem::Separator)
+    {
+        const QRect rule(item.rect.left() + MENU_ITEM_PADDING_HORIZONTAL,
+                         item.rect.center().y(),
+                         item.rect.width() - 2 * MENU_ITEM_PADDING_HORIZONTAL,
+                         CONTROL_EDGE_WIDTH);
+        painter->fillRect(visualRect(item.direction, item.rect, rule), mColours.SubtleBorder);
+        return;
+    }
+    if (IsMenuEntry(item) == false)
+    {
+        QProxyStyle::drawControl(CE_MenuItem, &item, painter, menuOrNull);
+        return;
+    }
+    const bool isSelected = item.state.testFlag(State_Selected) && isEnabled == true;
+    if (isSelected == true)
+    {
+        painter->fillRect(item.rect, mColours.Selected);
+    }
+    const MenuItemColumns columns = LayoutMenuItem(*this, item, GetEdgeWidth(), menuOrNull);
+    const auto place = [&item](const QRect& rect) { return visualRect(item.direction, item.rect, rect); };
+    // A switch always shows its state: an empty box when off, the accent box and tick when on.
+    if (item.checkType != QStyleOptionMenuItem::NotCheckable)
+    {
+        QStyleOption mark;
+        mark.rect = place(columns.State);
+        mark.state = (item.checked == true ? State_On : State_Off) | (isEnabled == true ? State_Enabled : State_None);
+        DrawCheckIndicator(mark,
+                           {
+                               .Panel = mColours.Panel,
+                               .Border = mColours.Border,
+                               .Accent = mColours.Accent,
+                               .Mark = mColours.AccentText,
+                               .Disabled = mColours.Disabled,
+                           },
+                           GetEdgeWidth(),
+                           *painter);
+    }
+    if (columns.Icon.isEmpty() == false && item.icon.isNull() == false)
+    {
+        const int iconSize = pixelMetric(PM_SmallIconSize, &item, menuOrNull);
+        QRect iconRect(QPoint(0, 0), QSize(iconSize, iconSize));
+        iconRect.moveCenter(columns.Icon.center());
+        const QIcon::Mode mode =
+            isEnabled == false ? QIcon::Disabled : (isSelected == true ? QIcon::Active : QIcon::Normal);
+        const QPixmap pixmap = item.icon.pixmap(iconSize, mode, item.checked == true ? QIcon::On : QIcon::Off);
+        const QRect target = place(iconRect);
+        painter->drawPixmap(target.topLeft(), pixmap);
+    }
+    painter->save();
+    painter->setFont(item.font);
+    painter->setPen(isEnabled == true ? mColours.Text : mColours.Disabled);
+    const int textFlags = Qt::AlignVCenter | Qt::TextSingleLine | Qt::TextHideMnemonic;
+    const int textAlign = item.direction == Qt::RightToLeft ? Qt::AlignRight : Qt::AlignLeft;
+    painter->drawText(place(columns.Label), textFlags | textAlign, GetMenuItemLabel(item));
+    if (item.menuItemType == QStyleOptionMenuItem::SubMenu)
+    {
+        DrawChevron(painter,
+                    place(columns.Trailing),
+                    item.direction == Qt::RightToLeft ? PE_IndicatorArrowLeft : PE_IndicatorArrowRight,
+                    isEnabled == true ? mColours.Text : mColours.Disabled);
+    }
+    else if (columns.Trailing.isEmpty() == false)
+    {
+        painter->setPen(isEnabled == true ? mColours.Secondary : mColours.Disabled);
+        painter->drawText(place(columns.Trailing),
+                          textFlags | (item.direction == Qt::RightToLeft ? Qt::AlignLeft : Qt::AlignRight),
+                          GetMenuItemShortcut(item));
+    }
+    painter->restore();
+}
+
 void EditorStyle::drawControl(ControlElement element,
                               const QStyleOption* option,
                               QPainter* painter,
@@ -1033,6 +1211,15 @@ void EditorStyle::drawControl(ControlElement element,
             QCommonStyle::drawControl(element, option, painter, widgetOrNull);
             return;
 #endif
+        case CE_MenuItem: {
+            const QStyleOptionMenuItem* item = qstyleoption_cast<const QStyleOptionMenuItem*>(option);
+            if (item == nullptr || HasMenuStateColumn(widgetOrNull) == false)
+            {
+                break;
+            }
+            drawStateColumnMenuItem(*item, painter, widgetOrNull);
+            return;
+        }
         case CE_PushButton:
             // The common style lays a push button out from SE_PushButtonContents and draws it through the bevel and
             // label below, which the platform style might otherwise do natively in one piece.
@@ -1565,6 +1752,22 @@ QSize EditorStyle::sizeFromContents(ContentsType type,
     const int edgeWidth = GetEdgeWidth();
     switch (type)
     {
+        case CT_MenuItem: {
+            const QStyleOptionMenuItem* item = qstyleoption_cast<const QStyleOptionMenuItem*>(option);
+            if (item == nullptr || HasMenuStateColumn(widgetOrNull) == false)
+            {
+                break;
+            }
+            if (item->menuItemType == QStyleOptionMenuItem::Separator)
+            {
+                return QSize(contentsSize.width(), MENU_SEPARATOR_HEIGHT);
+            }
+            if (IsMenuEntry(*item) == false)
+            {
+                break;
+            }
+            return measureStateColumnMenuItem(*item, widgetOrNull);
+        }
         case CT_PushButton: {
             const bool isCompact = HasProperty(widgetOrNull, DENSITY_PROPERTY, "compact");
             const int vertical = isCompact == true ? COMPACT_BUTTON_PADDING_VERTICAL : BUTTON_PADDING_VERTICAL;

@@ -434,11 +434,14 @@ WorldGraphControls WorldGraphView::TakeControls(QWidget* parent, RenderPreview& 
     mSourceOrNull = &inoutSource;
     connect(&inoutSource, &RenderPreview::Changed, this, [this]() { refreshLightingTargets(); });
     refreshTargets();
-    QAction* clearGlassAction = new QAction(QStringLiteral("Clear Glass Trial"), parent);
+    QAction* clearGlassAction = new QAction(QStringLiteral("Glass refraction (trial)"), parent);
     clearGlassAction->setObjectName(QStringLiteral("viewportClearGlassAction"));
     clearGlassAction->setCheckable(true);
     clearGlassAction->setChecked(mPreview.IsClearGlassEnabled());
-    clearGlassAction->setToolTip(QStringLiteral("Try screen-space refraction for smooth dielectrics in Final output."));
+    clearGlassAction->setToolTip(
+        QStringLiteral("Trial: bend light through smooth clear glass (screen-space refraction) in Final output. "
+                       "Off draws glass as opaque. Needs the Default clustered deferred view on Metal or Vulkan, "
+                       "with Atmosphere and skin diffusion off."));
     connect(clearGlassAction, &QAction::triggered, &mPreview, &RenderGraphPreview::SetClearGlassEnabled);
     connect(&mPreview, &RenderGraphPreview::Changed, clearGlassAction, [this, clearGlassAction]() {
         clearGlassAction->setChecked(mPreview.IsClearGlassEnabled());

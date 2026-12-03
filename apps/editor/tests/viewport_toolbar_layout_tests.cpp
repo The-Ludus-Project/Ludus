@@ -1,3 +1,6 @@
+#include "design_tokens.h"
+#include "internal/editor_icons.h"
+#include "internal/editor_style.h"
 #include "internal/orientation_widget.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_preview.h"
@@ -8,6 +11,7 @@
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QApplication>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
@@ -42,6 +46,13 @@ constexpr int32 MEDIUM_WIDTH = 900;
 constexpr int32 COMPACT_WIDTH = 640;
 constexpr int32 NARROW_WIDTH = 420;
 constexpr int32 NARROWEST_WIDTH = 300;
+/// From the left edge of a menu row to a point just inside its state box, where the box is filled and the tick is not:
+/// the row's padding, the box's edge and two more pixels.
+constexpr int32 STATE_BOX_EDGE = 1;
+constexpr int32 STATE_BOX_INSET = 2;
+constexpr int32 STATE_BOX_SAMPLE_OFFSET = design::SPACING_SMALL + STATE_BOX_EDGE + STATE_BOX_INSET;
+/// Columns at the menu's right edge, and rows at a row's top and bottom, that may hold its frame, not an item.
+constexpr int32 MENU_FRAME_MARGIN = 3;
 constexpr int32 WIDTHS[] = {ROOMY_WIDTH, MEDIUM_WIDTH, COMPACT_WIDTH, NARROW_WIDTH, NARROWEST_WIDTH};
 
 /// Rectangle of @p control in toolbar coordinates.
@@ -377,4 +388,132 @@ TEST_CASE("A narrow viewport toolbar overflow menu stays inside the viewport", "
     const QRect bounds(viewport.mapToGlobal(QPoint()), viewport.size());
     CHECK(bounds.contains(menuGlobal) == true);
     CHECK(menuGlobal.intersects(viewport.GetOrientationWidgetGlobalRect()) == false);
+}
+
+TEST_CASE("The viewport overflow menu shows whether each switch is on", "[editor][viewport][toolbar][layout]")
+{
+    InstallEditorStyle();
+    QApplication::setPalette(MakeEditorPalette(QApplication::palette(), true, false));
+    GetEditorStyleOrNull()->Refresh();
+    const QColor accent = QColor::fromRgb(design::GetThemeArgb(design::ThemeColour::AccentPrimary, true, false));
+    RendererWorkspace workspace({});
+    RenderPreview source;
+    PreviewViewport viewport(&source, static_cast<QWidget*>(nullptr), false);
+    viewport.SetTerrainActions();
+    viewport.UseProjectGraph(workspace);
+    viewport.GetEditTerrainAction().setVisible(true);
+    viewport.resize(NARROW_WIDTH, VIEWPORT_HEIGHT);
+    viewport.show();
+    QTest::qWait(SETTLE_MILLISECONDS);
+    // The state comes from the preview, not from the menu: turning a switch on elsewhere is what the menu shows.
+    source.SetStatisticsVisible(true);
+    source.SetForceRaster(true);
+    QToolBar* toolbar = viewport.findChild<QToolBar*>(QStringLiteral("viewportControls"));
+    REQUIRE(toolbar != nullptr);
+    QToolButton* chevron = toolbar->findChild<QToolButton*>(QStringLiteral("qt_toolbar_ext_button"));
+    REQUIRE(chevron != nullptr);
+    REQUIRE(chevron->isVisible() == true);
+    QMenu* menu = chevron->menu();
+    REQUIRE(menu != nullptr);
+    QAction* statistics = viewport.findChild<QAction*>(QStringLiteral("viewportStatisticsAction"));
+    REQUIRE(statistics != nullptr);
+    CHECK(statistics->isChecked() == true);
+    const QSignalSpy menuShown(menu, &QMenu::aboutToShow);
+    QStringList failures;
+    int32 checkedRows = 0;
+    int32 uncheckedRows = 0;
+    QTimer inspect;
+    inspect.setSingleShot(true);
+    QObject::connect(&inspect, &QTimer::timeout, menu, [&]() {
+        const QImage image = menu->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        const qreal ratio = static_cast<qreal>(image.width()) / static_cast<qreal>(menu->width());
+        for (QAction* action : menu->actions())
+        {
+            if (action->isCheckable() == false || action->isVisible() == false)
+            {
+                continue;
+            }
+            // Just inside the left edge of the state box, where the fill is and the tick is not.
+            const QRect row = menu->actionGeometry(action);
+            const QPoint sample(row.left() + STATE_BOX_SAMPLE_OFFSET, row.center().y());
+            const QColor pixel = image.pixelColor(
+                QPoint(static_cast<int32>(sample.x() * ratio), static_cast<int32>(sample.y() * ratio)));
+            const bool isFilled = pixel.rgb() == accent.rgb();
+            if (isFilled != action->isChecked())
+            {
+                failures.append(action->text());
+            }
+            (action->isChecked() == true ? checkedRows : uncheckedRows) += 1;
+        }
+        menu->close();
+    });
+    inspect.start(SETTLE_MILLISECONDS);
+    chevron->showMenu();
+    REQUIRE(menuShown.size() == 1);
+    INFO(failures.join(QStringLiteral(", ")).toStdString());
+    CHECK(failures.isEmpty() == true);
+    CHECK(checkedRows >= 1);
+    CHECK(uncheckedRows >= 1);
+    CHECK(menu->property(MENU_STATE_COLUMN_PROPERTY).toBool() == true);
+    // A hovered item says what it does, as its toolbar button does.
+    CHECK(menu->toolTipsVisible() == true);
+}
+
+TEST_CASE("The viewport overflow menu names Glass refraction and says what it does",
+          "[editor][viewport][toolbar][layout]")
+{
+    RendererWorkspace workspace({});
+    RenderPreview source;
+    PreviewViewport viewport(&source, static_cast<QWidget*>(nullptr), false);
+    viewport.UseProjectGraph(workspace);
+    QAction* glass = viewport.findChild<QAction*>(QStringLiteral("viewportClearGlassAction"));
+    if (glass == nullptr)
+    {
+        SKIP("This build has no native project graph preview");
+    }
+    CHECK(glass->text() == QStringLiteral("Glass refraction (trial)"));
+    CHECK(glass->toolTip().contains(QStringLiteral("refraction")) == true);
+    CHECK(glass->toolTip().contains(QStringLiteral("opaque")) == true);
+}
+
+TEST_CASE("A menu with a state column lines labels up whether or not an item has an icon",
+          "[editor][viewport][toolbar][layout]")
+{
+    InstallEditorStyle();
+    QApplication::setPalette(MakeEditorPalette(QApplication::palette(), true, false));
+    QMenu menu;
+    menu.setProperty(MENU_STATE_COLUMN_PROPERTY, true);
+    const QString label = QStringLiteral("MMMMMMMMMMMMMMMMMMMM");
+    menu.addAction(label)->setCheckable(true);
+    menu.addAction(GetEditorIcon(EditorIcon::ReferenceRender), label);
+    menu.addAction(label);
+    menu.popup(QPoint(0, 0));
+    QTest::qWait(SETTLE_MILLISECONDS);
+    const QImage image = menu.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+    const QList<QAction*> actions = menu.actions();
+    REQUIRE(actions.size() == 3);
+    const QRect first = menu.actionGeometry(actions[0]);
+    CHECK(menu.actionGeometry(actions[1]).height() == first.height());
+    CHECK(menu.actionGeometry(actions[2]).height() == first.height());
+    // The same long label ends at the same place in every row only if it starts at the same place, so the last
+    // column that holds any ink of the label is the same in every row, whether or not the row has an icon or a switch.
+    const auto labelEnd = [&](QAction* action) {
+        const QRect row = menu.actionGeometry(action);
+        const QColor background = image.pixelColor(image.width() - 1 - MENU_FRAME_MARGIN, row.center().y());
+        for (int32 x = image.width() - 1 - MENU_FRAME_MARGIN; x >= 0; --x)
+        {
+            for (int32 y = row.top() + MENU_FRAME_MARGIN; y <= row.bottom() - MENU_FRAME_MARGIN; ++y)
+            {
+                if (image.pixelColor(x, y) != background)
+                {
+                    return x;
+                }
+            }
+        }
+        return -1;
+    };
+    CHECK(labelEnd(actions[0]) > 0);
+    CHECK(labelEnd(actions[1]) == labelEnd(actions[0]));
+    CHECK(labelEnd(actions[2]) == labelEnd(actions[0]));
+    menu.close();
 }
