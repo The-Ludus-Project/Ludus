@@ -2766,7 +2766,13 @@ The following limits are deliberate and visible:
 - Reflection only: diffuse, metallic/roughness and isotropic conductors use the
   existing scene BSDFs. Coated diffuse reports the material-profile repair.
   Dielectrics shade through their legacy opaque fields; external transmission and
-  glass caustics are unavailable to this graph. Low-roughness conductors use random replay; other surfaces reconnect.
+  glass caustics are unavailable to this graph. Photon continuation in
+  `photons.slang` and camera continuation in `path.slang` share
+  `TrySampleFgBsdf`, which uses the reflection BSDF, shading cosine and
+  proposal density. This profile has no importance correction for tilted
+  shading normals. See the [adjoint scattering conventions](../architecture/renderer-systems.md#adjoint-scattering-conventions)
+  for the transport contract a future light-side implementation would need.
+  Low-roughness conductors use random replay; other surfaces reconnect.
 - Indirect photons originate from finite mesh, point and spot sources. Environment
   and directional sources contribute through direct lighting and terminal camera
   emission, not through indirect photon transport.
