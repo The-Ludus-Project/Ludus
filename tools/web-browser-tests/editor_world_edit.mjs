@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {PNG} from 'pngjs';
 
-const worldFile = 'gpu.world.json';
+export const worldFile = 'gpu.world.json';
 const recoveryFile = worldFile + '.ludus-recovery';
 const viewport = {width: 1440, height: 1000};
 const timeLimit = 30000;
@@ -40,15 +40,18 @@ function repeatPlacements(world, placementCount) {
   return marker.id || marker.uuid;
 }
 
-async function observeEditor(page) {
-  // Qt's loader already returns the running module. Read its real recovery
-  // checkpoints without adding a Wasm test command or bypassing the editor UI.
+export async function exposeEditor(page) {
+  // Expose Qt's running module for the fixtures' existing MEMFS files and recovery checkpoints.
   await page.route('**/editor.js', async route => {
     const response = await route.fetch();
     const loader = await response.text();
     assert.ok(loader.includes('await qtLoad({'), 'The editor loader entry point changed');
     await route.fulfill({response, body: loader.replace('await qtLoad({', 'globalThis.qaEditor = await qtLoad({')});
   });
+}
+
+async function observeEditor(page) {
+  await exposeEditor(page);
   await page.addInitScript(({worldFile, recoveryFile}) => {
     const createWritable = FileSystemFileHandle.prototype.createWritable;
     window.qaWorld = {isWriteRefused: false, refusals: [], accepted: [], frames: [], revisions: [], drawable: [], worldCommits: 0};
@@ -153,7 +156,7 @@ async function observeEditor(page) {
   }, {worldFile, recoveryFile});
 }
 
-async function openProject(page, folderName, shouldSeed) {
+export async function openProject(page, folderName, shouldSeed) {
   await page.evaluate(async ({folderName, shouldSeed}) => {
     const root = await navigator.storage.getDirectory();
     const folder = await root.getDirectoryHandle(folderName, {create: shouldSeed});
@@ -164,12 +167,12 @@ async function openProject(page, folderName, shouldSeed) {
         source_dir: '.', preset: 'linux-clang-development', target: 'fixture', run: {cwd: '.', args: []}}));
       await writable.close();
     }
-    window.qaWorld.folder = folder;
+    (window.qaWorld ??= {}).folder = folder;
     window.showDirectoryPicker = async () => folder;
   }, {folderName, shouldSeed});
 }
 
-async function readSavedWorld(page) {
+export async function readSavedWorld(page) {
   return page.evaluate(async name => {
     try {
       return await (await (await window.qaWorld.folder.getFileHandle(name)).getFile()).text();

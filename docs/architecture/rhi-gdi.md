@@ -468,14 +468,19 @@ replacement publish a new binding snapshot; old packets use the old retained
 version. Shader hot reload similarly builds new pipelines and atomically
 publishes a ready compatible version at a frame boundary.
 
-The WebGL backend owns a context-local shadow cache for program, VAO, framebuffer,
-texture/sampler units, uniform ranges, blend/depth/raster state, and dirty uploads.
+A WebGL shadow cache belongs to its context and can cover program, VAO,
+framebuffer, texture/sampler units, uniform ranges, blend/depth/raster state,
+and dirty uploads.
 Apply required state at a draw boundary and eliminate identical backend calls.
 Use indexed slots/revisions, not a heap-allocated observer per uniform. Reset
 known state on context recreation and invalidate touched cache categories if an
 explicit foreign integration is ever allowed. Do not query GL to reconstruct
 state per draw. **Large uploads still schedule before drawing**; state deferral
 must not delay the bulk transfer work that should overlap GPU execution.
+
+The [WebGL 2 draw-state measurement](../development/tools/web-browser-tests.md#webgl-2-draw-state-measurement)
+records repeated calls and CPU encode time on the browser World viewport and
+the packaged fullscreen consumer.
 
 Keep the pinned offline shader chain: Slang to SPIR-V/WGSL and macOS MSL 2.3,
 plus SPIR-V through SPIRV-Cross to GLSL ES 3.00. General packages add versioned
