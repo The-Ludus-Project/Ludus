@@ -139,7 +139,10 @@ struct SimState
         // the release decision and no test mutates the process environment while it runs.
         return std::strcmp(state.Label, "release-worker") != 0;
     }
-    return ShouldFail("work_pending");
+    else
+    {
+        return ShouldFail("work_pending");
+    }
 }
 
 void SleepOneMillisecond() noexcept
@@ -732,7 +735,14 @@ Status FixtureValidateCandidate(GameCandidate* candidate) noexcept
     {
         return Status::InvalidArgument;
     }
-    if (IS_LATE_REJECTION == true || ShouldFail("validate") == true)
+    // The late-rejection variant fails every validation. It is chosen at compile time: MSVC rejects a constant
+    // operand in a runtime condition (C4127), and an early constexpr return would leave the rest unreachable (C4702).
+    bool isRejected = false;
+    if constexpr (IS_LATE_REJECTION == true)
+    {
+        isRejected = true;
+    }
+    if (isRejected == true || ShouldFail("validate") == true)
     {
         return Status::OutOfRange;
     }
