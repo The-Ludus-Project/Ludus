@@ -283,8 +283,10 @@ TEST_CASE("World creates a substitute light and keeps its pose attached to the e
     const bool isSpot = GENERATE(false, true);
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
-    const QString project = directory.filePath(QStringLiteral("project"));
-    REQUIRE(QDir().mkpath(project) == true);
+    const QString projectPath = directory.filePath(QStringLiteral("project"));
+    REQUIRE(QDir().mkpath(projectPath) == true);
+    const QString project = QFileInfo(projectPath).canonicalFilePath();
+    REQUIRE(project.isEmpty() == false);
     const QString source = directory.filePath(QStringLiteral("source/scene.pbrt"));
     WriteSwitchSource(source);
     const QString path = QDir(project).filePath(QStringLiteral("fixture.world.json"));
@@ -419,8 +421,10 @@ TEST_CASE("World links an existing spotlight without moving it and edits its fix
 {
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
-    const QString project = directory.filePath(QStringLiteral("project"));
-    REQUIRE(QDir().mkpath(project) == true);
+    const QString projectPath = directory.filePath(QStringLiteral("project"));
+    REQUIRE(QDir().mkpath(projectPath) == true);
+    const QString project = QFileInfo(projectPath).canonicalFilePath();
+    REQUIRE(project.isEmpty() == false);
     const QString source = directory.filePath(QStringLiteral("source/scene.pbrt"));
     WriteSwitchSource(source);
     const QString file = QStringLiteral("fixture.world.json");
