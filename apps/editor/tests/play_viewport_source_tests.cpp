@@ -356,6 +356,10 @@ TEST_CASE("An imported World viewport presents Metal game frames and returns to 
     viewport.resize(VIEWPORT_WIDTH + RESIZE_PIXELS, VIEWPORT_HEIGHT + RESIZE_PIXELS);
     const uint64 resized = viewport.PresentedFrames();
     REQUIRE(AwaitCondition([&] { return viewport.PresentedFrames() >= resized + PRESENTED_FRAMES; }));
+    // Return to the edit extent so a resize does not require fresh edit-frame admission after Stop.
+    viewport.resize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+    const uint64 restoredSize = viewport.PresentedFrames();
+    REQUIRE(AwaitCondition([&] { return viewport.PresentedFrames() >= restoredSize + PRESENTED_FRAMES; }));
     const uint64 stopped = viewport.PresentedFrames();
     panel.EndPlay();
     REQUIRE(game.waitForFinished(TIMEOUT_MILLISECONDS) == true);
