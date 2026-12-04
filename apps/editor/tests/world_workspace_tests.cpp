@@ -2091,7 +2091,7 @@ TEST_CASE("Separate-window Play leaves the viewport alone and a refusal offers i
     view.EndPlayInViewport();
     view.StopPreview();
 }
-TEST_CASE("The World viewport is labelled while the game plays in its own window", "[editor][world][play]")
+TEST_CASE("The World viewport reports its pause during a separate game session", "[editor][world][play]")
 {
     QTemporaryDir dir;
     const QString path = Fixture(dir);
@@ -2106,7 +2106,7 @@ TEST_CASE("The World viewport is labelled while the game plays in its own window
     REQUIRE(renderOrNull != nullptr);
     REQUIRE(sceneOrNull != nullptr);
     view.SetPlayingElsewhere(true);
-    CHECK(status->text().startsWith(QStringLiteral("Playing in a separate window.")));
+    CHECK(status->text().startsWith(QStringLiteral("Viewport paused for the game session.")) == true);
     // Neither preview prepares a new graph scene while the game plays: a large World's takes seconds of GUI time.
     CHECK(renderOrNull->Preview().IsPausedForPlay() == true);
     CHECK(sceneOrNull->GetRenderPreview().IsPausedForPlay() == true);
@@ -2143,7 +2143,7 @@ TEST_CASE("Viewport status messages reach the status bar without resizing the Wo
     settleLayout();
     CHECK(viewport.size() == viewportSize);
     REQUIRE(messages.size() == 1);
-    CHECK(messages.back()[0].toString().startsWith(QStringLiteral("Playing in a separate window.")) == true);
+    CHECK(messages.back()[0].toString().startsWith(QStringLiteral("Viewport paused for the game session.")) == true);
     CHECK(messages.back()[1].toBool() == false);
 
     // A failure several lines long at this width stays out of the World's layout and is kept in the status bar.

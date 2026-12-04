@@ -707,6 +707,7 @@ void MainWindow::BuildUi()
     auto* inspectorLayout = new QVBoxLayout(inspector);
     // --- Runtime status area (describes the running app; not a framebuffer) ---
     RuntimeLabel_ = new QLabel(inspector);
+    RuntimeLabel_->setObjectName(QStringLiteral("runtimeStatus"));
     RuntimeLabel_->setText(QStringLiteral("No runtime."));
     RuntimeLabel_->setWordWrap(true);
     Properties_ = new QTableWidget(inspector);
