@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 
 namespace ludus::editor
 {
@@ -29,13 +30,13 @@ inline constexpr QLatin1StringView WORLD_LIGHT_FIXTURE_MESH{"fixtureMesh"};
                                               QString& outError);
 /// Whether this entity is an editable analytic World light that can be linked to a fixture.
 [[nodiscard]] bool CanLinkWorldSubstituteLight(const QJsonObject& entity);
-/// Attach an existing World light and set the imported slot to Display-only in one undoable edit.
-/// Preserve the light's world position and optical axis. Failure preserves the World.
-[[nodiscard]] bool LinkWorldSubstituteLight(WorldDocument& inoutWorld,
-                                            const RenderScene& presented,
-                                            const QString& meshId,
-                                            const QString& lightId,
-                                            QString& outError);
+/// Attach existing World lights and set the imported slot to Display-only in one undoable edit.
+/// Preserve each light's world position and optical axis. Failure preserves the World.
+[[nodiscard]] bool LinkWorldSubstituteLights(WorldDocument& inoutWorld,
+                                             const RenderScene& presented,
+                                             const QString& meshId,
+                                             const QStringList& lightIds,
+                                             QString& outError);
 /// Re-express a light pose when its fixture changes. Empty fixture keys mean world space.
 [[nodiscard]] bool RebaseWorldLightTransform(const RenderScene& presented,
                                              const QString& oldFixture,
