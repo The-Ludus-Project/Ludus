@@ -506,8 +506,11 @@ bool ToolProcess::DispatchFrame(const QByteArray& line)
     }
     if (type == QStringLiteral("runtime_ready"))
     {
-        // Only the built-in player reports its first controllable frame, and only while its job runs.
-        if (Launch_.Operation != ToolOperation::PlayWorld || TerminalDelivered_)
+        // World Play reports its first controllable frame. Standalone Launch can report a visible game window.
+        const bool isWindowLaunch = Launch_.Operation == ToolOperation::BuildRun &&
+                                    Launch_.ShouldWaitForGameWindow == true &&
+                                    Launch_.HostedWindowAddress.isEmpty() == true;
+        if ((Launch_.Operation != ToolOperation::PlayWorld && isWindowLaunch == false) || TerminalDelivered_ == true)
         {
             FailProtocol(QStringLiteral("unexpected runtime readiness"));
             return false;

@@ -196,7 +196,8 @@ QString WriteFakeAdapter(QTemporaryDir& dir, const QString& body)
 
 ludus::foundation::Array<ProtocolEvent> RunAdapter(const QString& adapterBody,
                                                    ToolOperation op = ToolOperation::Configure,
-                                                   const QString& hostedWindowAddress = {})
+                                                   const QString& hostedWindowAddress = {},
+                                                   bool shouldWaitForGameWindow = false)
 {
     QTemporaryDir dir;
     const QString adapter = WriteFakeAdapter(dir, adapterBody);
@@ -213,6 +214,7 @@ ludus::foundation::Array<ProtocolEvent> RunAdapter(const QString& adapterBody,
     launch.ExpectedSha256 = QString(64, QLatin1Char('a'));
     launch.Operation = op;
     launch.HostedWindowAddress = hostedWindowAddress;
+    launch.ShouldWaitForGameWindow = shouldWaitForGameWindow;
     launch.Job = 1;
 
     REQUIRE(tool.Start(launch));
@@ -495,7 +497,7 @@ TEST_CASE("A debugger frame cannot claim game Running or escape its operation", 
     CHECK(rejected);
 }
 
-TEST_CASE("Only built-in World Play reports its first controllable frame", "[editor][tool][play][protocol]")
+TEST_CASE("World Play and window-waiting Launch report runtime readiness", "[editor][tool][play][protocol]")
 {
     const QString body = QStringLiteral("import json, sys\n"
                                         "print(json.dumps({'protocol':1,'type':'ready'}), flush=True)\n"
@@ -505,18 +507,27 @@ TEST_CASE("Only built-in World Play reports its first controllable frame", "[edi
                                         "print(json.dumps({'protocol':1,'job':r['job'],'type':'result',"
                                         "'outcome':'success','code':'Ok','message':'runtime exited cleanly',"
                                         "'cleanup_confirmed':True}), flush=True)\n");
-    for (const ToolOperation operation : {ToolOperation::PlayWorld, ToolOperation::BuildRun})
+    struct ReadinessCase
     {
-        INFO(ToolOperationName(operation));
+        ToolOperation Operation;
+        bool ShouldWaitForGameWindow;
+        bool ShouldAcceptReadiness;
+    };
+    for (const ReadinessCase scenario : {ReadinessCase{ToolOperation::PlayWorld, false, true},
+                                         ReadinessCase{ToolOperation::BuildRun, true, true},
+                                         ReadinessCase{ToolOperation::BuildRun, false, false},
+                                         ReadinessCase{ToolOperation::BuildDebug, false, false}})
+    {
+        INFO(ToolOperationName(scenario.Operation) << " with window wait " << scenario.ShouldWaitForGameWindow);
         bool isReady = false;
         bool isRejected = false;
-        for (const ProtocolEvent& event : RunAdapter(body, operation))
+        for (const ProtocolEvent& event : RunAdapter(body, scenario.Operation, {}, scenario.ShouldWaitForGameWindow))
         {
             isReady = isReady || event.Kind == ProtocolEvent::Type::RuntimeReady;
             isRejected = isRejected || event.Kind == ProtocolEvent::Type::Error;
         }
-        CHECK(isReady == (operation == ToolOperation::PlayWorld));
-        CHECK(isRejected == (operation != ToolOperation::PlayWorld));
+        CHECK(isReady == scenario.ShouldAcceptReadiness);
+        CHECK(isRejected != scenario.ShouldAcceptReadiness);
     }
 }
 

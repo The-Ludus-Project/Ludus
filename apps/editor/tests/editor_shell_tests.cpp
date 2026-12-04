@@ -1943,9 +1943,11 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
     // A project without a custom game plays its Starting World with the built-in player on macOS.
     const QString playLabel = QStringLiteral("Play");
     const QString playHint = QStringLiteral("Starting World");
+    const QString launchHint = QStringLiteral("wait for its window to open");
 #else
     const QString playLabel = QStringLiteral("Live Play");
     const QString playHint = QStringLiteral("reload");
+    const QString launchHint = QStringLiteral("own program");
 #endif
     // History is its own group, after File.
     CHECK(labels(standard) == QStringList{QStringLiteral("Open"),
@@ -1969,8 +1971,7 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
         CHECK((action->isSeparator() == true || action->toolTip() != action->iconText()) == true);
     }
     CHECK(Action(window, QStringLiteral("play.start"))->toolTip().contains(playHint) == true);
-    CHECK(Action(window, QStringLiteral("buildLaunchAction"))->toolTip().contains(QStringLiteral("own program")) ==
-          true);
+    CHECK(Action(window, QStringLiteral("buildLaunchAction"))->toolTip().contains(launchHint) == true);
     // No game is running: the session group, and every command in it, is hidden. It is the last toolbar, so its
     // appearing moves nothing else.
     CHECK(session->isHidden() == true);
