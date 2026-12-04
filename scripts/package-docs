@@ -4,6 +4,7 @@
 No build, dependency installation or network access is performed here.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from pathlib import Path
 import subprocess
@@ -23,13 +24,19 @@ def main():
     args = parser.parse_args()
     root = args.root.resolve()
     output = args.output or root / "out/ludus-docs-offline.zip"
-    for script in ("check-docs", "check-wiki"):
-        command = [sys.executable, str(root / "scripts" / script), "--root", str(root)]
-        if script == "check-wiki":
-            command.append("--documentation-only")
-        result = subprocess.run(command, check=False)
-        if result.returncode:
-            return result.returncode
+    checks = (("check-docs", ()), ("check-wiki", ("--documentation-only",)))
+    # Both checks only read the sources and site; report their results in the original order.
+    with ThreadPoolExecutor(max_workers=len(checks)) as executor:
+        results = [executor.submit(subprocess.run,
+                                   [sys.executable, str(root / "scripts" / script), "--root", str(root), *options],
+                                   check=False, capture_output=True, text=True)
+                   for script, options in checks]
+        for check in results:
+            result = check.result()
+            sys.stdout.write(result.stdout)
+            sys.stderr.write(result.stderr)
+            if result.returncode:
+                return result.returncode
     output.parent.mkdir(parents=True, exist_ok=True)
     # Use a temporary sibling so failure cannot replace a previously good bundle.
     temporary = output.with_suffix(".zip.tmp")

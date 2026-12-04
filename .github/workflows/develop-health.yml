@@ -27,6 +27,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      checks: read
       pull-requests: read
     steps:
       # Trusted default-branch (or dispatched) revision; no pull request code runs here.
