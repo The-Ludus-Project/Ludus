@@ -1,3 +1,4 @@
+import math
 import struct
 import tempfile
 import unittest
@@ -5,10 +6,10 @@ from pathlib import Path
 
 import numpy as np
 
-from benchmark import Panel
+from benchmark import Panel, write_room
 from emission_comparison import AreaProposal, LinearGrid, grid, haar_axis, verify_joint_proposal
 from native_report import project, read_capture
-from qualify_room import DISTANCES, STRATA, make_probes, paired_report, penumbra
+from qualify_room import DISTANCES, STRATA, make_probes, paired_report, penumbra, prepare_native
 
 
 class QualificationTests(unittest.TestCase):
@@ -46,6 +47,26 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(profile['status'], 'resolved')
         self.assertAlmostEqual(profile['centre_50_metres'], selected[16]['point_world'][0])
         self.assertEqual(penumbra(selected, measured * 0, unoccluded, .001)['status'], 'unresolved')
+
+    def test_native_probe_views_fit_the_editor_lens_and_cover_each_probe(self):
+        lower, upper = np.array([-.2, -.3, -.35]), np.array([.4, -.3, -.05])
+        probes = list(make_probes(lower, upper, 33))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_room(root / 'room', Panel())
+            prepare_native(root / 'room', root / 'native')
+            for distance in DISTANCES:
+                look_at, camera, *_ = (root / 'native' / distance / 'scene-v4.pbrt').read_text().splitlines()
+                eye, target, _ = np.array(look_at.split()[1:], dtype=float).reshape(3, 3)
+                field_of_view = float(camera.split('[')[1].rstrip(']'))
+                self.assertLess(field_of_view, 120.)
+                self.assertLess(eye[1], lower[1])
+                half_span = (eye[1] - target[1]) * math.tan(math.radians(field_of_view / 2))
+                offsets = np.array([probe['point_world'][0] - target[0] for probe in probes
+                                    if probe['distance'] == distance])
+                self.assertTrue(np.all(abs(offsets) < half_span))
+                pixels = np.floor(128 * (offsets / half_span + 1) / 2)
+                self.assertEqual(len(np.unique(pixels)), len(offsets))
 
     def test_haar_round_trip_and_defensive_proposal(self):
         rng = np.random.default_rng(9)

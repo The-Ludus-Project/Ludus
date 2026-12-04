@@ -5319,7 +5319,11 @@ TEST_CASE("Supplied World renders its luminaires through the slice-sampling-lumi
         ViewportGraphCapture capture;
         QSize extent;
         timer.restart();
-        REQUIRE(capture.Load(device.Device, device.Surface, source, {}, requested, samples, extent, error) == true);
+        REQUIRE(scene.Identity.size() == static_cast<qsizetype>(format::CAPTURE_IDENTITY_BYTES));
+        REQUIRE(
+            capture
+                .Load(device.Device, device.Surface, source, {}, requested, samples, extent, error, scene.Identity) ==
+            true);
         REQUIRE(extent == requested);
         renderer::ViewDescription view;
         REQUIRE(worldPreview.DescribeConventionalView(side, side, view, error) == true);
@@ -5335,6 +5339,10 @@ TEST_CASE("Supplied World renders its luminaires through the slice-sampling-lumi
         CHECK(capture.GetInfo().MinimumSamples == samples);
         CHECK(capture.GetInfo().SubmittedSamples == samples);
         REQUIRE(capture.Save(rawCapture, error) == true);
+        QFile saved(rawCapture);
+        REQUIRE(saved.open(QIODevice::ReadOnly) == true);
+        CHECK(saved.read(format::CAPTURE_HEADER_BYTES)
+                  .mid(format::CAPTURE_SCENE_IDENTITY_OFFSET, format::CAPTURE_IDENTITY_BYTES) == scene.Identity);
         WARN("Raw World graph capture, " << exportId.toStdString() << ", " << samples << " spp, "
                                          << captureWallMilliseconds << " ms including preparation and readback");
         capture.Release();
@@ -7259,6 +7267,7 @@ TEST_CASE("A viewport graph capture converges an accumulating ray output and sav
     // A lit World, so the fixture's material scatters stochastic samples.
     RenderScene scene = MakeScene({1, 0, 0, 1});
     scene.Lit = true;
+    scene.Identity = QCryptographicHash::hash(QByteArrayLiteral("fixture World"), QCryptographicHash::Sha256);
     renderer::ViewDescription view{};
     view.OrthographicCamera = true;
     ViewportRasterSource source;
@@ -7268,7 +7277,18 @@ TEST_CASE("A viewport graph capture converges an accumulating ray output and sav
     ViewportGraphCapture capture;
     QSize extent;
     QString error;
-    REQUIRE(capture.Load(device.Device, device.Surface, source, {}, requested, SAMPLES, extent, error) == true);
+    const QByteArray expectedIdentity = scene.Identity;
+    REQUIRE(
+        capture.Load(device.Device, device.Surface, source, {}, requested, SAMPLES, extent, error, expectedIdentity) ==
+        true);
+    scene.Identity = QCryptographicHash::hash(QByteArrayLiteral("edited fixture World"), QCryptographicHash::Sha256);
+    CHECK(capture.Begin(scene, view, error) == false);
+    CHECK(error.contains(QStringLiteral("World changed")) == true);
+    CHECK(capture.GetPhase() == renderer::RenderGraphCapturePhase::Idle);
+    scene.Identity = expectedIdentity;
+    REQUIRE(
+        capture.Load(device.Device, device.Surface, source, {}, requested, SAMPLES, extent, error, expectedIdentity) ==
+        true);
     CHECK(extent.isEmpty() == false);
     CHECK(capture.IsCaptureProfile() == false);
     REQUIRE(capture.Begin(scene, view, error) == true);
@@ -7306,6 +7326,7 @@ TEST_CASE("A viewport graph capture converges an accumulating ray output and sav
     REQUIRE(package.open(QIODevice::ReadOnly) == true);
     CHECK(bytes.mid(format::CAPTURE_PACKAGE_IDENTITY_OFFSET, format::CAPTURE_IDENTITY_BYTES) ==
           QCryptographicHash::hash(package.readAll(), QCryptographicHash::Sha256));
+    CHECK(bytes.mid(format::CAPTURE_SCENE_IDENTITY_OFFSET, format::CAPTURE_IDENTITY_BYTES) == expectedIdentity);
     const QImage savedImage(ViewportGraphCapture::GetDisplayImagePath(path));
     CHECK(savedImage.convertToFormat(image.format()) == image);
     capture.Release();

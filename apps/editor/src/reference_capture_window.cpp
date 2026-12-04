@@ -1238,7 +1238,8 @@ bool ReferenceCaptureWindow::startGraphCapture(const QSize& requestedSize,
                            requestedSize,
                            samples,
                            extent,
-                           outError) == false)
+                           outError,
+                           mPreview->Scene().Identity) == false)
     {
         return false;
     }
@@ -1440,7 +1441,8 @@ bool ReferenceCaptureWindow::startPowerPairFrame(PowerCapturePair& inoutPair, QS
                                                         inoutPair.RequestedExtent,
                                                         inoutPair.Reference.Samples,
                                                         extent,
-                                                        outError) == false)
+                                                        outError,
+                                                        scene.Identity) == false)
     {
         return false;
     }
