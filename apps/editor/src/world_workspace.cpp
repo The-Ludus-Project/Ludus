@@ -804,17 +804,21 @@ QMenu& GetMaterialPresetMenu(QFormLayout& inoutRows, const resources::SceneMater
     AddInspectorRow(inoutRows, QStringLiteral("Convert to"), *button);
     return *menu;
 }
+/// The id and words of one material preset.
+struct MaterialPresetWords
+{
+    QString ObjectName;
+    QString Text;
+    QString ToolTip;
+};
 /// Add one preset to the slot's "Convert to" menu. The action keeps the id and the words the button it replaces had.
-QAction& AddMaterialPreset(QFormLayout& inoutRows,
-                           const resources::SceneMaterial& material,
-                           const QString& objectName,
-                           const QString& text,
-                           const QString& toolTip)
+QAction&
+AddMaterialPreset(QFormLayout& inoutRows, const resources::SceneMaterial& material, const MaterialPresetWords& words)
 {
     QMenu& menu = GetMaterialPresetMenu(inoutRows, material);
-    QAction* action = menu.addAction(text);
-    action->setObjectName(objectName);
-    action->setToolTip(toolTip);
+    QAction* action = menu.addAction(words.Text);
+    action->setObjectName(words.ObjectName);
+    action->setToolTip(words.ToolTip);
     return *action;
 }
 } // namespace
@@ -3031,21 +3035,23 @@ void WorldWorkspace::addMaterialModelControls(QFormLayout& inoutRows,
         materialOrNull->IsAlphaMasked == false && materialOrNull->SurfaceTexture == content::scene_format::NO_TEXTURE &&
         materialOrNull->EmissionTexture == content::scene_format::NO_TEXTURE)
     {
-        QAction& makeDiffuse = AddMaterialPreset(inoutRows,
-                                                 *materialOrNull,
-                                                 QStringLiteral("worldMakeDiffuse"),
-                                                 QStringLiteral("Make Diffuse…"),
-                                                 QStringLiteral("Convert this slot to a plain diffuse material."));
+        QAction& makeDiffuse =
+            AddMaterialPreset(inoutRows,
+                              *materialOrNull,
+                              MaterialPresetWords{QStringLiteral("worldMakeDiffuse"),
+                                                  QStringLiteral("Make Diffuse…"),
+                                                  QStringLiteral("Convert this slot to a plain diffuse material.")});
         makeDiffuse.setEnabled(Pending_ == false && SceneBusy() == false);
         connect(&makeDiffuse, &QAction::triggered, this, [this, source]() {
             createImportedMaterial(source, QString::fromLatin1(CREATED_MATERIAL_DIFFUSE));
         });
     }
-    QAction& assign = AddMaterialPreset(inoutRows,
-                                        *materialOrNull,
-                                        QStringLiteral("worldMakeCoatedDiffuse"),
-                                        QStringLiteral("Make Coated Diffuse…"),
-                                        QStringLiteral("Add a clear coat over this slot's base colour."));
+    QAction& assign =
+        AddMaterialPreset(inoutRows,
+                          *materialOrNull,
+                          MaterialPresetWords{QStringLiteral("worldMakeCoatedDiffuse"),
+                                              QStringLiteral("Make Coated Diffuse…"),
+                                              QStringLiteral("Add a clear coat over this slot's base colour.")});
     assign.setEnabled(Pending_ == false && SceneBusy() == false);
     connect(&assign, &QAction::triggered, this, [this, source]() {
         createImportedMaterial(source, QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE));
@@ -3053,9 +3059,10 @@ void WorldWorkspace::addMaterialModelControls(QFormLayout& inoutRows,
     QAction& paint = AddMaterialPreset(
         inoutRows,
         *materialOrNull,
-        QStringLiteral("worldMakeCoatedConductor"),
-        QStringLiteral("Make Coated Conductor…"),
-        QStringLiteral("Make this slot metallic paint: a clear coat over a conductor of its base colour."));
+        MaterialPresetWords{
+            QStringLiteral("worldMakeCoatedConductor"),
+            QStringLiteral("Make Coated Conductor…"),
+            QStringLiteral("Make this slot metallic paint: a clear coat over a conductor of its base colour.")});
     paint.setEnabled(Pending_ == false && SceneBusy() == false);
     connect(&paint, &QAction::triggered, this, [this, source]() {
         createImportedMaterial(source, QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR));
@@ -3082,9 +3089,10 @@ void WorldWorkspace::addHairCardControls(QFormLayout& inoutRows,
         QAction& assign = AddMaterialPreset(
             inoutRows,
             *materialOrNull,
-            QStringLiteral("worldAssignHairCard"),
-            QStringLiteral("Make Hair Card"),
-            QStringLiteral("Shade this slot as a two-sided hair card with strand-aligned highlights."));
+            MaterialPresetWords{
+                QStringLiteral("worldAssignHairCard"),
+                QStringLiteral("Make Hair Card"),
+                QStringLiteral("Shade this slot as a two-sided hair card with strand-aligned highlights.")});
         connect(&assign, &QAction::triggered, this, [this]() { assignHairCard(true); });
         return;
     }
@@ -3269,9 +3277,10 @@ void WorldWorkspace::addEyeControls(QFormLayout& inoutRows,
         QAction& assign = AddMaterialPreset(
             inoutRows,
             *materialOrNull,
-            QStringLiteral("worldAssignEye"),
-            QStringLiteral("Make Eye"),
-            QStringLiteral("Use a refracting cornea on a spherical eyeball with front-projected UVs."));
+            MaterialPresetWords{
+                QStringLiteral("worldAssignEye"),
+                QStringLiteral("Make Eye"),
+                QStringLiteral("Use a refracting cornea on a spherical eyeball with front-projected UVs.")});
         connect(&assign, &QAction::triggered, this, [this]() { assignEye(true); });
         return;
     }
@@ -3407,12 +3416,12 @@ void WorldWorkspace::addSkinControls(QFormLayout& inoutRows,
         {
             return;
         }
-        QAction& assign =
-            AddMaterialPreset(inoutRows,
-                              *materialOrNull,
-                              QStringLiteral("worldAssignSkin"),
-                              QStringLiteral("Make Skin"),
-                              QStringLiteral("Shade this slot as skin: light spreads under the surface."));
+        QAction& assign = AddMaterialPreset(
+            inoutRows,
+            *materialOrNull,
+            MaterialPresetWords{QStringLiteral("worldAssignSkin"),
+                                QStringLiteral("Make Skin"),
+                                QStringLiteral("Shade this slot as skin: light spreads under the surface.")});
         connect(&assign, &QAction::triggered, this, [this]() { assignSkin(true); });
         return;
     }
