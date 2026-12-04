@@ -94,6 +94,10 @@ WorldLightingSummary SummarizeWorldLighting(const RenderScene& scene, bool canRe
             continue;
         }
         const PreviewSurface& surface = scene.Surfaces[object.Surface];
+        if (surface.IsEmissionDisplayOnly == true)
+        {
+            continue;
+        }
         const math::Vector3 emission = surface.Emission;
         if ((emission.X > 0 || emission.Y > 0 || emission.Z > 0) == false &&
             (surface.HasEmissionPower == true && surface.EmissionPower > 0) == false)

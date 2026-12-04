@@ -2763,6 +2763,52 @@ file and original slot assignments are preserved. See
 A reference capture requires resolved materials. The purple color is a viewport
 diagnostic, separate from the World's lighting.
 
+### Display-only emission
+
+Select an emissive mesh slot in World, then choose **Display-only** under
+**Material → Emission mode** and apply the edit. **Inherited** uses the
+imported mode for that slot. **Physical** restores physical emission. The slot
+edit supports Undo and is stored when you save the World. Other instances with
+the same source material can choose their own mode.
+
+Display-only keeps the material's authored linear RGB, emission map and sidedness
+in direct Raster views and native Raster packages. The lens stays bright when
+its analytic spotlight is off. Use the spotlight for the beam and its effect
+on nearby surfaces. The Lights panel shows the analytic lights and omits the
+display-only material. Its glow produces no mesh lights or light-selection
+records, contributes zero baked and indirect radiance, and is absent from
+reference views and specular camera paths. The surface still reflects other
+lights and can occlude them. For a power-authored material, display-only uses
+the authored RGB as a luminance factor and leaves per-instance lumen
+normalization to physical mode.
+
+### Approximate an emissive mesh with a light
+
+Select an imported emissive mesh and open **Material**.
+
+- Choose **Add Substitute Light → Spotlight** for a handlight or **Point Light**
+  for a torch or chandelier. Repeat to add a wide beam and a hotspot, or several
+  point sources for a larger fixture.
+- Choose **Link Existing Light** to attach an editable Point Light or Spotlight
+  already in the World. The command keeps the light's world position and aim.
+
+Both actions set the mesh slot to **Display-only** and link the light in one
+undoable edit. The Material inspector lists the linked lights. Select one and
+use **Fixture-local Transform** to edit its position and rotation relative to
+the mesh. Use the Light fields to tune intensity, range, colour and cone. Moving or rotating the mesh also moves or rotates the
+light in the viewport and at native Raster export.
+
+The light's **Fixture mesh** field shows its parent. Use that field to reassign
+the light to a Display-only mesh or choose **None** to detach it. Changing the
+parent preserves the light's world position and aim.
+
+The initial point uses an area-weighted centre and an isotropic estimate of the
+mesh's luminous flux. The initial spot uses the largest triangle's centre and
+normal, an estimated on-axis intensity, and the default Light cone. Tune these
+starting values in the viewport for the desired beam, coverage and shadows.
+Keep movement and aim in the fixture's transform. To delete the mesh or restore
+its physical emission, clear the light's **Fixture mesh** assignment first.
+
 ### Scene start view
 
 A World with an imported scene has a **start view**: the level `camera` (`eye`,

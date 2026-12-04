@@ -152,6 +152,22 @@ TEST_CASE("Scene shader triangles resolve independent mesh slots and instance ov
     CHECK(job->Scene.Triangles[0].ShaderMaterial == 1);
     CHECK(job->Scene.Triangles[1].ShaderMaterial == 1);
 }
+TEST_CASE("Display-only glow is absent from ray surfaces and emitter selection", "[scene-shader]")
+{
+    SceneFixture fixture;
+    fixture.Materials[1].IsEmissionDisplayOnly = true;
+    core::UniquePtr<internal::ReferenceJob> job;
+    REQUIRE(internal::BuildMaterialGraphRayScene(fixture.Scene, fixture.Camera, BUDGET, job) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(job->Scene.Triangles.GetSize() == 2);
+    CHECK(job->Scene.Triangles[1].ShaderMaterial == 1);
+    CHECK(job->FlatSurfaces[1].Emission == math::Vector3{});
+    CHECK(job->FlatSurfaces[1].HasEmissionMap == false);
+    CHECK(job->Scene.Emitters.IsEmpty() == true);
+    CHECK(job->ShaderEmitters.IsEmpty() == true);
+    CHECK(job->ShaderEmitterBounds.IsEmpty() == true);
+}
+
 TEST_CASE("Missing materials use neutral default while broken bindings require explicit diagnostic admission",
           "[scene-shader]")
 {

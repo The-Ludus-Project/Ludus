@@ -47,7 +47,8 @@ struct PlannedMaterial final
     /// Tangent-normal strength of the surface map; zero without a normal map.
     float64 NormalScale = 0.0;
     float64 Emission[3] = {0.0, 0.0, 0.0};
-    bool IsEmissive = false;
+    bool IsEmissive = false; ///< Physical emission with an area-light identity.
+    bool IsEmissionDisplayOnly = false;
     bool IsEmissionTwoSided = false;
     bool HasEmissionPower = false;
     /// Sum of requested lumens after scale when all merged placements are power-authored.

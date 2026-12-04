@@ -151,6 +151,8 @@ struct IrMaterial final
     float64 Emission[IR_RGB_CHANNEL_COUNT] = {0.0, 0.0, 0.0};
     /// Emission texture multiplying Emission; the cook stores it as a LUSCN v6 emission map.
     uint32 EmissionTexture = IR_NONE;
+    /// Keep material emission for direct Raster visibility, independently of transport.
+    bool IsEmissionDisplayOnly = false;
     /// Normal or height detail texture; tangent-space maps enter the LUSCN v6 surface map,
     /// height maps are not stored.
     uint32 NormalTexture = IR_NONE;
@@ -233,6 +235,7 @@ struct IrShape final
     /// the radiance profile cannot hold it, the planner cooks the surface as a
     /// non-emitter with EMISSION_DROPPED instead of failing. pbrt area lights are required.
     bool IsEmissionOptional = false;
+    bool IsEmissionDisplayOnly = false;
     /// Optional source photometric power in lumens; normalized after surface area is known.
     bool HasEmissionPower = false;
     float64 EmissionPowerLumens = 0.0;

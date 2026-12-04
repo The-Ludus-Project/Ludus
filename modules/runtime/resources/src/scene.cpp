@@ -299,8 +299,8 @@ Status SceneDefinition::Decode(const uint8* bytesOrNull, usize count, SceneDefin
             uint32 alphaMode = format::ALPHA_OPAQUE;
             uint32 reserved = 0;
             const bool hasSurfaceMaps = format::HasSurfaceMaps(version);
-            if (reader.Read(flags) == false || (flags & ~format::EMISSION_FLAGS) != 0 ||
-                reader.Read(material.AreaSourceId) == false || reader.Read(material.EmissionPower) == false ||
+            if (reader.Read(flags) == false || reader.Read(material.AreaSourceId) == false ||
+                reader.Read(material.EmissionPower) == false ||
                 (format::HasMaterialAlpha(version) == true &&
                  (reader.Read(alphaMode) == false || reader.Read(material.AlphaCutoff) == false)) ||
                 (hasSurfaceMaps == false && (reader.Read(reserved) == false || reserved != 0)) ||
@@ -320,8 +320,12 @@ Status SceneDefinition::Decode(const uint8* bytesOrNull, usize count, SceneDefin
             material.IsAlphaMasked = alphaMode == format::ALPHA_MASKED;
             material.IsEmissionTwoSided = (flags & format::EMISSION_TWO_SIDED) != 0;
             material.HasEmissionPower = (flags & format::EMISSION_HAS_POWER) != 0;
-            if ((material.HasEmissionPower == false && material.EmissionPower != 0) ||
-                (IsNonzero(material.Emission) == true && material.AreaSourceId == 0))
+            material.IsEmissionDisplayOnly = (flags & format::EMISSION_DISPLAY_ONLY) != 0;
+            if (format::AreMaterialEmissionFlagsValid(version,
+                                                      flags,
+                                                      material.AreaSourceId,
+                                                      IsNonzero(material.Emission)) == false ||
+                (material.HasEmissionPower == false && material.EmissionPower != 0))
             {
                 return Status::Failed;
             }

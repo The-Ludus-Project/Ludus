@@ -633,7 +633,8 @@ void RepackSurfaceBand(void* context, usize band) noexcept
                                      DiagnosticLog& inoutLog,
                                      Array<CookedTexture>& inoutTextures) noexcept
 {
-    if (inoutPlanned.Representative == IR_NONE || inoutPlanned.IsEmissive == false)
+    if (inoutPlanned.Representative == IR_NONE ||
+        (inoutPlanned.IsEmissive == false && inoutPlanned.IsEmissionDisplayOnly == false))
     {
         return Status::Ok;
     }
@@ -898,8 +899,8 @@ PlanTextureDecodes(const SceneIr& scene, const CookPlan& plan, TextureDecodeQueu
             }
             textureCount += doesFit == true ? 1 : 0;
         }
-        if (planned.IsEmissive == true && HasImageTexture(scene, material.EmissionTexture) == true &&
-            textureCount < format::IMPORT_LIMITS.Textures)
+        if ((planned.IsEmissive == true || planned.IsEmissionDisplayOnly == true) &&
+            HasImageTexture(scene, material.EmissionTexture) == true && textureCount < format::IMPORT_LIMITS.Textures)
         {
             isPlanned = isPlanned == true && inoutDecodes.TryPlan(material.EmissionTexture) == true;
             ++textureCount;
@@ -1473,6 +1474,10 @@ void ResolveCamera(const SceneIr& scene,
     for (const PlannedMaterial& material : plan.Materials)
     {
         version = math::Max(version, format::GetMaterialModelBundleVersion(material.Scattering.Model));
+        if (material.IsEmissionDisplayOnly == true)
+        {
+            version = format::VERSION_18;
+        }
     }
     return version;
 }
@@ -1526,7 +1531,8 @@ void PackBundle(const SceneIr& scene,
             inoutBlob.AppendFloat32(channel);
         }
         const uint32 flags = (planned.IsEmissionTwoSided == true ? format::EMISSION_TWO_SIDED : 0U) |
-                             (planned.HasEmissionPower == true ? format::EMISSION_HAS_POWER : 0U);
+                             (planned.HasEmissionPower == true ? format::EMISSION_HAS_POWER : 0U) |
+                             (planned.IsEmissionDisplayOnly == true ? format::EMISSION_DISPLAY_ONLY : 0U);
         inoutBlob.AppendUint32(flags);
         inoutBlob.AppendUint64(planned.IsEmissive == true ? static_cast<uint64>(slot) + 1 : 0);
         inoutBlob.AppendFloat32(planned.EmissionPowerLumens);
@@ -1787,6 +1793,11 @@ void WriteReport(const SceneIr& scene,
         writeCount("slot", slot);
         json.WriteKey("emissive");
         json.WriteBoolean(planned.IsEmissive);
+        if (planned.IsEmissionDisplayOnly == true)
+        {
+            json.WriteKey("emission_mode");
+            json.WriteString("display_only");
+        }
         json.WriteKey("sources");
         json.BeginArray();
         for (const uint32 source : planned.Sources)

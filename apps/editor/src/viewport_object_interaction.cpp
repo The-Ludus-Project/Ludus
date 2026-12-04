@@ -361,7 +361,11 @@ void ViewportObjectInteraction::SetWorld(const WorldDocument& world, const QStri
             mShouldPreviewPlayerMove =
                 mHasPlayerSpawn == true && binding.value(QStringLiteral("component")) == QStringLiteral("transform");
             mPlacement.insert(QStringLiteral("basis"), QJsonArray{1, 0, 0, 0, 1, 0, 0, 0, 1});
-            mPlacement.insert(QStringLiteral("parent"), QString());
+            const QString fixtureMesh =
+                world.HasBuiltInSchema() == true
+                    ? components.value(QStringLiteral("light")).toObject().value(WORLD_LIGHT_FIXTURE_MESH).toString()
+                    : QString();
+            mPlacement.insert(QStringLiteral("parent"), fixtureMesh);
             const TransformPropertyNames keys{QStringLiteral("position"),
                                               QStringLiteral("rotation"),
                                               QStringLiteral("scale")};

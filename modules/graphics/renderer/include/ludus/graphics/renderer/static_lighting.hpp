@@ -58,8 +58,9 @@ struct StaticLightingBakeDescription final
     foundation::uint64 DependencyRevision = 0;       ///< Nonzero exact cooked dependency version.
     /// Optional synchronous borrowed current-World overrides, exactly one per
     /// SceneDefinition::Object. Resolved emission power must already include
-    /// the current placement's world area and side count. Initialize copies all
-    /// terms, so the override array need not outlive that call.
+    /// the current placement's world area and side count. Materials marked display-only
+    /// have zero transport emission, including when an override supplies emission.
+    /// Initialize copies all terms, so the override array need not outlive that call.
     foundation::BorrowedView<const StaticLightingSurfaceDescription> Surfaces;
     foundation::usize CpuByteBudget =
         foundation::usize{256} * 1024 * 1024; ///< Upper bound on owned job arrays, including BVH scratch.

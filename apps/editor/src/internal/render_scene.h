@@ -80,6 +80,7 @@ struct PreviewSurface final
     content::scene_format::MaterialProgram Program{};
     foundation::math::Vector3 Emission{};
     bool IsEmissionTwoSided = false;
+    bool IsEmissionDisplayOnly = false;
     bool HasEmissionPower = false;
     foundation::float32 EmissionPower = 0;
     /// Discard where the base texture's alpha is below AlphaCutoff (cooked LUSCN v5 masks);
@@ -199,6 +200,9 @@ struct RenderScene final
     /// Entity names of the authored lights by source ID, for lighting-view menus and legends. Kept through Merge;
     /// imported lights have none.
     QHash<foundation::uint64, QString> LightNames;
+    /// Imported mesh entity by authored light source. During extraction these lights are fixture-local.
+    /// Composition resolves them against the cooked mesh placement and keeps the associations for edits.
+    QHash<foundation::uint64, QString> LightFixtures;
     /// Source IDs of enabled authored lights excluded from raster shadow-map assignment.
     /// Kept with the World snapshot when cooked lighting is composed or switched.
     QVector<foundation::uint64> RasterUnshadowedLightIds;

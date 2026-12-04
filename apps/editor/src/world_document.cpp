@@ -674,6 +674,15 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
                 {
                     properties.append(property);
                 }
+                properties.append(
+                    QJsonObject{{QStringLiteral("id"), QString(WORLD_LIGHT_FIXTURE_MESH)},
+                                {QStringLiteral("label"), QStringLiteral("Fixture mesh")},
+                                {QStringLiteral("type"), QStringLiteral("entity")},
+                                {QStringLiteral("default"), QString()},
+                                {QStringLiteral("unit"), QString()},
+                                {QStringLiteral("help"),
+                                 QStringLiteral("Attach this Point or Spot to a Display-only mesh. Its Transform "
+                                                "uses fixture-local position and rotation.")}});
                 properties.append(QJsonObject{
                     {QStringLiteral("id"), QString(WORLD_RASTER_SHADOWS)},
                     {QStringLiteral("label"), QStringLiteral("Raster Shadows")},
@@ -1100,6 +1109,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
     // Entity keys: version-2 UUIDs or version-1 IDs, the values entity-typed properties hold.
     QSet<QString> ids;
     QSet<QString> labels;
+    QSet<QString> displayFixtureMeshes;
     QSet<QString> assets;
     for (const auto value : Schema_.value(QStringLiteral("assets")).toArray())
     {
@@ -1126,7 +1136,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                QStringLiteral("scene")}) == true &&
                                            Id(id) == true;
         if (value.isObject() == false || hasIdentity == false || ids.contains(id) == true ||
-            Text(e.value(QStringLiteral("name")), MAX_LABEL_BYTES) == false ||
+            Text(e.value(QStringLiteral("name")), WorldDocument::MAX_NAME_BYTES) == false ||
             e.value(QStringLiteral("name")).toString().trimmed().isEmpty() == true ||
             e.value(QStringLiteral("components")).isObject() == false)
         {
@@ -1138,6 +1148,11 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         }
         ids.insert(id);
         labels.insert(label);
+        if (e.value(QStringLiteral("scene")).toObject().value(QStringLiteral("emission_mode")) ==
+            QJsonValue(QStringLiteral("display_only")))
+        {
+            displayFixtureMeshes.insert(id);
+        }
     }
     const QString terrainComponent = GetTerrainComponentId();
     const QString apertureComponent = GetApertureComponentId();
@@ -1274,7 +1289,8 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                         isNewProbeVolumeField == true ||
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||
-                          property == QStringLiteral("bakeAlwaysOn") || property == WORLD_RASTER_SHADOWS)))
+                          property == QStringLiteral("bakeAlwaysOn") || property == WORLD_RASTER_SHADOWS ||
+                          property == WORLD_LIGHT_FIXTURE_MESH)))
                     {
                         continue;
                     }
@@ -1288,6 +1304,20 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                     error = e.value(QStringLiteral("name")).toString() + QStringLiteral(" / ") +
                             definition.value(QStringLiteral("label")).toString() + QStringLiteral(" / ") + error;
                     return false;
+                }
+                if (isBuiltInLight == true && property == WORLD_LIGHT_FIXTURE_MESH && v.toString().isEmpty() == false)
+                {
+                    const QString kind = props.value(QStringLiteral("kind")).toString();
+                    if ((kind != QStringLiteral("point") && kind != QStringLiteral("spot")) ||
+                        displayFixtureMeshes.contains(v.toString()) == false)
+                    {
+                        return Fail(
+                            error,
+                            QStringLiteral("“%1” needs a Point or Spot light and an imported mesh set to "
+                                           "Display-only. Choose a matching Fixture mesh or clear the assignment "
+                                           "in the Light inspector.")
+                                .arg(e.value(QStringLiteral("name")).toString()));
+                    }
                 }
                 const auto type = p.value(QStringLiteral("type")).toString();
                 hasAuthoredNumberList = hasAuthoredNumberList == true || type == WORLD_NUMBER_LIST_TYPE;
@@ -1545,6 +1575,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         const bool hasHairCard = scene.contains(QStringLiteral("hair_card"));
         const bool hasSkin = scene.contains(QStringLiteral("skin"));
         const bool hasEye = scene.contains(QStringLiteral("eye"));
+        const bool hasEmissionMode = scene.contains(QStringLiteral("emission_mode"));
         constexpr qsizetype BOUND_PLACEMENT_FIELDS = 4;
         constexpr qsizetype INLINE_PLACEMENT_FIELDS = 7;
         const qsizetype placementFields = Schema_.contains(QStringLiteral("scene_transform")) == true
@@ -1564,14 +1595,22 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                     QStringLiteral("project_brdf"),
                     QStringLiteral("hair_card"),
                     QStringLiteral("skin"),
-                    QStringLiteral("eye")}) == false ||
+                    QStringLiteral("eye"),
+                    QStringLiteral("emission_mode")}) == false ||
             scene.size() != placementFields + (hasCoating == true ? 1 : 0) + (hasProjectBrdf == true ? 1 : 0) +
-                                (hasHairCard == true ? 1 : 0) + (hasSkin == true ? 1 : 0) + (hasEye == true ? 1 : 0) ||
+                                (hasHairCard == true ? 1 : 0) + (hasSkin == true ? 1 : 0) + (hasEye == true ? 1 : 0) +
+                                (hasEmissionMode == true ? 1 : 0) ||
             ResourceId(scene.value(QStringLiteral("mesh")), QStringLiteral("mesh")) == false ||
             ResourceId(scene.value(QStringLiteral("material")), QStringLiteral("material")) == false ||
             scene.value(QStringLiteral("parent")).isString() == false)
         {
             return Fail(error, QStringLiteral("Invalid scene instance."));
+        }
+        const QString emissionMode = scene.value(QStringLiteral("emission_mode")).toString();
+        if (hasEmissionMode == true && emissionMode != QStringLiteral("physical") &&
+            emissionMode != QStringLiteral("display_only"))
+        {
+            return Fail(error, QStringLiteral("Choose Physical, Display-only, or Inherited for the slot's emission."));
         }
         if (hasCoating == true && ValidateCoating(scene.value(QStringLiteral("coating")), error) == false)
         {
@@ -2167,6 +2206,10 @@ bool WorldDocument::ImportScene(const QJsonObject& level, QString& outError, con
         {
             instance.insert(QStringLiteral("eye"), object.value(QStringLiteral("eye")));
         }
+        if (object.contains(QStringLiteral("emission_mode")) == true)
+        {
+            instance.insert(QStringLiteral("emission_mode"), object.value(QStringLiteral("emission_mode")));
+        }
         const auto binding = Schema_.value(QStringLiteral("scene_transform")).toObject();
         if (binding.isEmpty())
         {
@@ -2559,6 +2602,10 @@ QJsonObject WorldDocument::SceneLevel() const
         if (scene.contains(QStringLiteral("eye")) == true)
         {
             object.insert(QStringLiteral("eye"), scene.value(QStringLiteral("eye")));
+        }
+        if (scene.contains(QStringLiteral("emission_mode")) == true)
+        {
+            object.insert(QStringLiteral("emission_mode"), scene.value(QStringLiteral("emission_mode")));
         }
         objects.append(object);
     }

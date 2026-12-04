@@ -184,7 +184,7 @@ QVector<WorldLightRow> CollectWorldLightRows(const WorldDocument& world, const R
             const resources::SceneMaterial& material = definition.Materials[i];
             const bool isEmissive = material.Emission.X > 0 || material.Emission.Y > 0 || material.Emission.Z > 0 ||
                                     material.HasEmissionPower == true;
-            if (material.AreaSourceId == 0 || isEmissive == false)
+            if (material.IsEmissionDisplayOnly == true || material.AreaSourceId == 0 || isEmissive == false)
             {
                 continue;
             }

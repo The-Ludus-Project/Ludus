@@ -356,7 +356,7 @@ ReadCamera(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceC
 [[nodiscard]] SceneSourceStatus
 ReadEmission(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceMaterial& inoutMaterial) noexcept
 {
-    SceneSourceStatus status = CheckMembers(value, {"radiance"}, {"two_sided"}, path, inoutFailure);
+    SceneSourceStatus status = CheckMembers(value, {"radiance"}, {"two_sided", "mode"}, path, inoutFailure);
     if (status == SceneSourceStatus::Success)
     {
         // The cooked format bounds emission; the source format only requires finite nonnegative radiance.
@@ -372,6 +372,18 @@ ReadEmission(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
         twoSided.Boolean(inoutMaterial.IsEmissionTwoSided) == false)
     {
         return inoutFailure.Fail(SceneSourceStatus::Malformed, "must be a boolean", JsonPath(path, "two_sided"));
+    }
+    const JsonValue mode = value.Get("mode");
+    if (status == SceneSourceStatus::Success && mode.Valid() == true)
+    {
+        std::string_view name;
+        if (mode.String(name) == false || (name != "physical" && name != "display_only"))
+        {
+            return inoutFailure.Fail(SceneSourceStatus::InvalidValue,
+                                     "must be physical or display_only",
+                                     JsonPath(path, "mode"));
+        }
+        inoutMaterial.IsEmissionDisplayOnly = name == "display_only";
     }
     return status;
 }

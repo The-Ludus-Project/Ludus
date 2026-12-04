@@ -738,6 +738,10 @@ bool DescribeSceneObjectMaterial(const RenderScene& scene,
                                          static_cast<foundation::float64>(material.Emission.Z / brightest));
     }
     rows.append(emission);
+    if (material.IsEmissionDisplayOnly == true)
+    {
+        rows.append({QStringLiteral("Resolved emission"), QStringLiteral("Display-only")});
+    }
     if (isEmissive == true)
     {
         rows.append({QStringLiteral("Emitting sides"),

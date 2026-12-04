@@ -409,6 +409,9 @@ private:
     void addMaterialGroup();
     void
     addImportedRenderableRows(InspectorSection& inoutSection, QFormLayout& inoutRows, const WorldRenderable& meshSlot);
+    void addSubstituteLight(bool isSpot);
+    void linkSubstituteLight(const QString& meshId, const QString& lightId);
+    void addSubstituteLightActions(QFormLayout& inoutRows);
     void addMaterialRepair(QFormLayout& inoutRows);
     /// Explain a slot whose material the World created from an unsupported import, and offer to edit it.
     void addCreatedMaterial(QFormLayout& inoutRows);

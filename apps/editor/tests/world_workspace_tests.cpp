@@ -6879,6 +6879,55 @@ TEST_CASE(
     }
 }
 
+TEST_CASE("World validates and undoes material slot emission mode", "[editor][world][display-emission]")
+{
+    QTemporaryDir directory;
+    static_cast<void>(Fixture(directory));
+    const QString external = directory.filePath(QStringLiteral("external"));
+    QString error;
+    REQUIRE(ludus::editor::tests::CreateFixtureSource(external) == true);
+    REQUIRE(ludus::editor::tests::PrepareImportedLevel(directory.path(),
+                                                       QStringLiteral("scenes/room.lulevel"),
+                                                       external,
+                                                       error) == true);
+    const QJsonObject level =
+        QJsonDocument::fromJson(Read(directory.filePath(QStringLiteral("scenes/room.lulevel")))).object();
+    WorldDocument document = Document();
+    REQUIRE(document.ImportScene(level, error) == true);
+    const QJsonArray objects = level.value(QStringLiteral("objects")).toArray();
+    REQUIRE(objects.isEmpty() == false);
+    const QString id = objects.first().toObject().value(QStringLiteral("id")).toString();
+    const QJsonObject entity = document.Entity(id);
+    const QString key = QStringLiteral("emission_mode");
+    QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+    const auto edit = [&](const QString& mode) {
+        placement.insert(key, mode);
+        return document.Edit(id,
+                             entity.value(QStringLiteral("components")).toObject(),
+                             entity.value(QStringLiteral("name")).toString(),
+                             error,
+                             &placement,
+                             "Edit Emission Mode");
+    };
+    CHECK(edit(QStringLiteral("invalid")) == false);
+    CHECK(document.Entity(id).value(QStringLiteral("scene")) == entity.value(QStringLiteral("scene")));
+    REQUIRE(edit(QStringLiteral("display_only")) == true);
+    CHECK(document.Entity(id).value(QStringLiteral("scene")).toObject().value(key) == QStringLiteral("display_only"));
+    bool isWritten = false;
+    for (const QJsonValue value : document.SceneLevel().value(QStringLiteral("objects")).toArray())
+    {
+        const QJsonObject object = value.toObject();
+        if (object.value(QStringLiteral("id")).toString() == id)
+        {
+            CHECK(object.value(key) == QStringLiteral("display_only"));
+            isWritten = true;
+        }
+    }
+    CHECK(isWritten == true);
+    REQUIRE(document.Undo() == true);
+    CHECK(document.Entity(id).value(QStringLiteral("scene")).toObject().contains(key) == false);
+}
+
 TEST_CASE("World document validates skin slots and writes them to the level", "[editor][world][skin]")
 {
     QTemporaryDir directory;
