@@ -432,11 +432,7 @@ float ProjectShadowCaster(in ShadowLookup lookup, float2 sampleUv, out float out
     float2 offsetTexels = lookup.ReceiverTexel - centerTexel;
     if (lookup.IsNearCascade == true)
     {
-        // Each signed square-root slope rounded to an 8-bit code. Bound its squared endpoint
-        // error before extrapolating the caster plane to the receiver.
-        float halfStep = 0.5 / SHADOW_SLOPE_CODE_RADIUS;
-        float2 slopeError = halfStep * (2 * sqrt(abs(slope)) + halfStep);
-        outTolerance += dot(abs(offsetTexels), slopeError);
+        outTolerance += dot(abs(offsetTexels), ComputeShadowSlopeRoundingError(slope));
     }
     return outStored + dot(slope, offsetTexels);
 }
@@ -599,7 +595,6 @@ float ComputeShadowCoverage(int light, Varying input, out int outCoverage)
         float visibility = ComputePunctualShadowVisibility(casterWord,
                                                            input.PositionWorld,
                                                            input.PositionUncertaintyWorld,
-                                                           input.NormalWorld,
                                                            hasCoverage);
         outCoverage = hasCoverage == true ? SHADOW_COVERAGE_INSIDE : SHADOW_COVERAGE_OUTSIDE;
         return visibility;

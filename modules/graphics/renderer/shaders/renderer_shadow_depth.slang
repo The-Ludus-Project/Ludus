@@ -59,3 +59,10 @@ float2 DecodeShadowSlope(float2 code)
     float2 slopeRoot = (code * SHADOW_BYTE_MAXIMUM - SHADOW_SLOPE_ZERO_CODE) / SHADOW_SLOPE_CODE_RADIUS;
     return slopeRoot * abs(slopeRoot);
 }
+
+// The signed square-root slope is rounded to a byte. Bound the error of squaring either end of that code's interval.
+float2 ComputeShadowSlopeRoundingError(float2 slope)
+{
+    const float halfStep = 0.5 / SHADOW_SLOPE_CODE_RADIUS;
+    return halfStep * (2 * sqrt(abs(slope)) + halfStep);
+}

@@ -1831,6 +1831,74 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
             CHECK(fixture.Pixels[center + 2] > 16);
         }
     }
+    SECTION("point shadow filtering keeps grazing receivers clean across a cube seam")
+    {
+        // The flat receiver straddles the -X and -Z cube faces. Its smooth shading normal is almost tangent to the
+        // light direction, so the old receiver-plane comparison could mistake its own depth for a blocker.
+        constexpr math::Vector3 TILTED_NORMAL_WORLD{-.7F, 0, .714F};
+        const StaticArray<math::Vector3, VERTEX_COUNT> tiltedNormals{
+            {TILTED_NORMAL_WORLD, TILTED_NORMAL_WORLD, TILTED_NORMAL_WORLD}};
+        meshes[0].Geometry.Normals = tiltedNormals.GetData();
+        renderer::DirectLight light;
+        light.SourceId = 1;
+        light.Kind = renderer::LightKind::Point;
+        light.Position = {1, 0, 1.5F};
+        light.Range = 9;
+        inputs.Lights = {&light, 1};
+        fixture.Cameras[0].LightingView = renderer::DeferredLightingView::ShadowCoverage;
+        fixture.Cameras[0].LightingViewSourceId = light.SourceId;
+        REQUIRE(update(1) == rhi::RasterStatus::Ready);
+        render();
+        constexpr usize HALF_SIZE_PIXELS = 6;
+        constexpr uint8 FULL_VISIBILITY = 255;
+        usize selfShadowed = 0;
+        for (usize row = HEIGHT / 2 - HALF_SIZE_PIXELS; row <= HEIGHT / 2 + HALF_SIZE_PIXELS; ++row)
+        {
+            for (usize column = WIDTH / 2 - HALF_SIZE_PIXELS; column <= WIDTH / 2 + HALF_SIZE_PIXELS; ++column)
+            {
+                selfShadowed += fixture.Pixels[GetPixel(column, row)] < FULL_VISIBILITY ? 1 : 0;
+            }
+        }
+        CHECK(selfShadowed == 0);
+    }
+    SECTION("a magnified point shadow has fractional coverage at the blocker edge")
+    {
+        // The half-plane caster is behind the camera-visible receiver in clip depth but between that surface and
+        // the light. At the centre of the view the caster's straight edge projects onto receiverWorld.x = 0.
+        constexpr float32 BLOCKER_DEPTH_WORLD = .75F;
+        const StaticArray<math::Vector3, WALL_VERTEX_COUNT> blockerPositionsWorld{{{-1, -1, BLOCKER_DEPTH_WORLD},
+                                                                                   {0, -1, BLOCKER_DEPTH_WORLD},
+                                                                                   {0, 1, BLOCKER_DEPTH_WORLD},
+                                                                                   {-1, 1, BLOCKER_DEPTH_WORLD}}};
+        meshes[2].Geometry.Positions = blockerPositionsWorld.GetData();
+        materials[1].Emission = {};
+        renderer::DirectLight light;
+        light.SourceId = 1;
+        light.Kind = renderer::LightKind::Point;
+        light.Position = {0, 0, 1.5F};
+        light.Range = 9;
+        inputs.Lights = {&light, 1};
+        fixture.Cameras[0].LightingView = renderer::DeferredLightingView::ShadowCoverage;
+        fixture.Cameras[0].LightingViewSourceId = light.SourceId;
+        constexpr float32 CAMERA_ZOOM = 24;
+        fixture.Cameras[0].WorldToClip.Columns[0].X = CAMERA_ZOOM;
+        fixture.Cameras[0].WorldToClip.Columns[1].Y = CAMERA_ZOOM;
+        REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+        render();
+        constexpr usize PROBE_DELTA_PIXELS = 12;
+        constexpr uint8 FULL_VISIBILITY = 255;
+        const usize probeStart = WIDTH / 2 - PROBE_DELTA_PIXELS;
+        const usize probeEnd = WIDTH / 2 + PROBE_DELTA_PIXELS;
+        CHECK(fixture.Pixels[GetPixel(probeStart, HEIGHT / 2)] <= 1);
+        CHECK(fixture.Pixels[GetPixel(probeEnd, HEIGHT / 2)] == FULL_VISIBILITY);
+        usize filtered = 0;
+        for (usize column = probeStart; column <= probeEnd; ++column)
+        {
+            const uint8 pixel = fixture.Pixels[GetPixel(column, HEIGHT / 2)];
+            filtered += pixel > 1 && pixel < FULL_VISIBILITY ? 1 : 0;
+        }
+        CHECK(filtered > 0);
+    }
     SECTION("a textured hair card blocks a directional shadow only where its mask passes")
     {
         constexpr usize MATERIAL_COUNT = 3;
