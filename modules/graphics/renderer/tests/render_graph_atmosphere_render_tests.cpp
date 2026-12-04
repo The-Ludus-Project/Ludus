@@ -1786,8 +1786,10 @@ TEST_CASE("The LUSL atmosphere recipes render their Slang original's pixels", "[
                   display_slots::ATMOSPHERE_SKY == 2 && display_slots::ATMOSPHERE_MULTIPLE == 3);
     const renderer::internal::AtmosphereTableShaders slangShaders = GetSlangAtmosphereShaders();
     // Keep both sets of readbacks alive without consuming the rendering calls' stack budget under MSVC ASan.
-    const core::UniquePtr<AtmosphereImages> luslImages(new (std::nothrow) AtmosphereImages{});
-    const core::UniquePtr<AtmosphereImages> slangImages(new (std::nothrow) AtmosphereImages{});
+    AtmosphereImages* luslAllocationOrNull = new (std::nothrow) AtmosphereImages{};
+    const core::UniquePtr<AtmosphereImages> luslImages(luslAllocationOrNull);
+    AtmosphereImages* slangAllocationOrNull = new (std::nothrow) AtmosphereImages{};
+    const core::UniquePtr<AtmosphereImages> slangImages(slangAllocationOrNull);
     REQUIRE(luslImages.Get() != nullptr);
     REQUIRE(slangImages.Get() != nullptr);
     RenderAtmosphereScenes(*luslImages);
