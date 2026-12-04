@@ -156,7 +156,7 @@ class DocumentationBuildTests(unittest.TestCase):
                                 cwd=cls.root, capture_output=True, text=True, check=False)
         if result.returncode:
             raise AssertionError(result.stdout + result.stderr)
-        for name in ("check-docs", "check-wiki", "package-docs", "python/documentation.py"):
+        for name in ("check-docs", "check-wiki", "package-docs", "python/documentation.py", "python/wiki_pages.py"):
             target = cls.root / "scripts" / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(SCRIPTS / name, target)

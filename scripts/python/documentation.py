@@ -1,5 +1,6 @@
 """Shared inventory of canonical authored documentation and its local index."""
 from hashlib import sha256
+from html.parser import HTMLParser
 from pathlib import Path
 
 # Doxygen's input landing page is rendered by the API generator, not as a guide.
@@ -20,6 +21,26 @@ def sources(root):
 
 def digest(path):
     return sha256(path.read_bytes()).hexdigest()
+
+
+class MarkdownDocument(HTMLParser):
+    """Collect links and explicit anchors from rendered authored Markdown."""
+
+    def __init__(self, text):
+        import markdown
+
+        super().__init__()
+        self.links = []
+        self.ids = set()
+        self.feed(markdown.markdown(text, extensions=["toc", "attr_list", "md_in_html", "pymdownx.superfences"]))
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if "id" in attrs:
+            self.ids.add(attrs["id"])
+        value = attrs.get("href" if tag == "a" else "src") if tag in {"a", "img"} else None
+        if value:
+            self.links.append(value)
 
 
 def title(path):

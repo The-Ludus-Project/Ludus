@@ -69,6 +69,18 @@ class WikiArtifactTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing anchor", result.stderr)
 
+    def test_large_wiki_resolves_cross_page_anchors(self):
+        search = self.site / "search/search_index.json"
+        index = json.loads(search.read_text())
+        for number in range(70):
+            name = f"page-{number}.html"
+            (self.site / name).write_text('<h1 id="title">Title</h1><a href="page-0.html#title">First</a>')
+            index["docs"].append({"location": name})
+        search.write_text(json.dumps(index))
+        self.assertEqual(self.run_check().returncode, 0)
+        (self.site / "page-0.html").write_text('<h1 id="changed">Title</h1>')
+        self.assertIn("page-69.html: missing anchor page-0.html#title", self.run_check().stderr)
+
     def test_api_links_and_shared_search_are_checked(self):
         api, _, navigation = self.api()
         self.assertEqual(self.run_check().returncode, 0)

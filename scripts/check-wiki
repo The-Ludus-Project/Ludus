@@ -7,17 +7,22 @@ at the configured project-site base path. Third-party sites are not crawled.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 from functools import cache
-from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import sys
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, urlsplit
 
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "python"))
 from documentation import digest, sources
+from wiki_pages import link_parts, read_page
+
+PAGE_BATCH_SIZE = 32
+MAX_PAGE_WORKERS = 4
 
 # Application documents still undergo link/asset validation. Keep this inventory
 # explicit so unrelated HTML cannot bypass the authored-page search gate, and
@@ -74,21 +79,14 @@ def check_sources(root, site):
     return failures
 
 
-class Page(HTMLParser):
-    def __init__(self, text):
-        super().__init__(convert_charrefs=True)
-        self.anchors = set()
-        self.links = []
-        self.feed(text)
-
-    def handle_starttag(self, tag, attrs):
-        for key, value in attrs:
-            if value is None:
-                continue
-            if key == "id" or (tag == "a" and key == "name"):
-                self.anchors.add(value)
-            if key == "href" or (key == "src" and tag in {"img", "script", "iframe", "source"}):
-                self.links.append(value)
+def read_pages(paths, base):
+    workers = min(MAX_PAGE_WORKERS, os.cpu_count() or 1, len(paths) // PAGE_BATCH_SIZE)
+    if workers < 2:
+        return {origin: read_page(path, base + origin) for origin, path in paths.items()}
+    # Parse independently, then keep cross-page validation and diagnostics in the parent.
+    with ProcessPoolExecutor(max_workers=workers) as executor:
+        pages = executor.map(read_page, paths.values(), (base + origin for origin in paths), chunksize=PAGE_BATCH_SIZE)
+        return dict(zip(paths, pages, strict=True))
 
 
 def check(root, site, config, documentation_only=False):
@@ -102,11 +100,12 @@ def check(root, site, config, documentation_only=False):
     for path in site.rglob("*"):
         if path.is_symlink():
             failures.append(f"Symlink in site artifact: {path.relative_to(site)}")
-    pages = {
-        path.relative_to(site).as_posix(): Page(path.read_text(encoding="utf-8"))
+    page_paths = {
+        path.relative_to(site).as_posix(): path
         for path in site.rglob("*.html") if not path.is_symlink()
         and not (documentation_only and path.relative_to(site).as_posix() in APPLICATION_PAGES)
     }
+    pages = read_pages(page_paths, base)
 
     @cache
     def has_repository_source(relative):
@@ -125,10 +124,7 @@ def check(root, site, config, documentation_only=False):
             return None, "missing local destination "
         return target.relative_to(site).as_posix(), None
 
-    def destination(value, origin):
-        if not value or value.startswith(("mailto:", "tel:", "data:")):
-            return
-        parts = urlsplit(urljoin(base + origin, value))
+    def destination(value, origin, parts):
         if parts.netloc == repo_parts.netloc and parts.path.startswith(repo_parts.path + "/"):
             remainder = parts.path[len(repo_parts.path) + 1:].split("/", 2)
             if len(remainder) == 3 and remainder[0] in {"blob", "tree", "edit"} and remainder[1] == "main":
@@ -152,7 +148,7 @@ def check(root, site, config, documentation_only=False):
         return target
 
     for path, page in pages.items():
-        destinations = {destination(value, path) for value in page.links}
+        destinations = {destination(value, path, parts) for value, parts in page.links}
         if path.startswith("api/"):
             for target in ("index.html", "reference/index.html"):
                 if target not in destinations:
@@ -172,7 +168,9 @@ def check(root, site, config, documentation_only=False):
                     failures.append("Invalid search destination")
                     continue
                 # MkDocs represents the site's home page with an empty URL.
-                target = destination(location or ".", "index.html")
+                value = location or "."
+                parts = link_parts(base + "index.html", value)
+                target = destination(value, "index.html", parts) if parts is not None else None
                 if target is not None:
                     indexed.add(target)
             static_pages = set()
