@@ -227,6 +227,7 @@ private:
     /// pane instead, in openProjectItem, before this is reached.
     void openCodeFile(const QString& path, bool isPreview, foundation::int32 line = 0, foundation::int32 column = 0);
     void changeProjectItem(ProjectItemAction action, ProjectItemKind kind, const QString& path);
+    void removeProjectItems(ProjectItemKind kind, const QStringList& paths);
     void activateErrorEntry(const ErrorListEntry& entry);
     /// Offer the preview warning's luminaire repair in a confirmation box (Cancel is the default) and apply it to the
     /// World on acceptance. Returns false when the warning offers no repair.

@@ -125,6 +125,23 @@ TEST_CASE("Render graph duplicates stage a complete package and roll back refuse
     CHECK(QFileInfo(graph).isFile() == true);
 }
 
+TEST_CASE("Bulk removal rejects a stale selection before moving any project file", "[editor][project-explorer]")
+{
+    QTemporaryDir project;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QDir directory(root);
+    const QString first = directory.filePath(QStringLiteral("first.lurender.json"));
+    const QString second = directory.filePath(QStringLiteral("second.lurender.json"));
+    const QString missing = directory.filePath(QStringLiteral("missing.lurender.json"));
+    WriteExplorerFile(first);
+    WriteExplorerFile(second);
+    ProjectFileResult result;
+    CHECK(ProjectFiles::Remove(root, QStringList{first, second, missing}, result) == false);
+    CHECK(ReadExplorerFile(first) == "saved bytes");
+    CHECK(ReadExplorerFile(second) == "saved bytes");
+    CHECK(QFileInfo::exists(directory.filePath(QStringLiteral(".ludus-trash"))) == false);
+}
+
 TEST_CASE("Explorer menus target the clicked file and expose each authoring category", "[editor][project-explorer]")
 {
     QTemporaryDir project;

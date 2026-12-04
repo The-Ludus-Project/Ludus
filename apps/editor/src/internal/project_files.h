@@ -4,6 +4,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 
 namespace ludus::editor
 {
@@ -44,5 +45,9 @@ public:
     /// Move one file to a unique directory under .ludus-trash. References are never rewritten.
     /// outResult.Path receives the recoverable file's location only on success.
     [[nodiscard]] static bool Remove(const QString& root, const QString& source, ProjectFileResult& outResult);
+    /// Move files together, preserving their relative paths in one recovery folder.
+    /// A failed move rolls back prior moves. An interrupted rollback reports the recovery folder.
+    /// On success Path holds the recovered file for one source or the folder for multiple sources.
+    [[nodiscard]] static bool Remove(const QString& root, const QStringList& sources, ProjectFileResult& outResult);
 };
 } // namespace ludus::editor

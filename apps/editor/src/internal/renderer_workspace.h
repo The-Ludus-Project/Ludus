@@ -268,6 +268,9 @@ public:
     [[nodiscard]] bool OpenSourceInCodeEditor();
     /// Adopt external saves if there are no conflicting local edits; writes nothing.
     [[nodiscard]] bool ReloadSourcesFromDisk();
+    /// Reopen the saved package after Project Explorer removes files from it, or load the
+    /// current project default when the root was removed. The caller has saved any edits.
+    void ReloadAfterGraphRemoval();
     /// True while the engine default is shown and Save has not created a project copy yet.
     [[nodiscard]] bool IsBuiltIn() const;
     /// Explicitly copy the shown engine default, with any draft edits, into graphs/Main/ in
@@ -588,7 +591,7 @@ private:
     [[nodiscard]] bool buildAndPreview(RenderGraphSource source);
     [[nodiscard]] bool isUneditedBuiltIn() const;
     [[nodiscard]] bool writeDocument();
-    void openProjectGraph();
+    [[nodiscard]] bool openProjectGraph();
     void showDocument(const RenderGraphDocument& document);
     [[nodiscard]] QByteArray getBuildIdentity(RenderGraphSource source = RenderGraphSource::Draft) const;
     void scheduleLiveBuild(bool hasDebouncedSource = false);
