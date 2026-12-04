@@ -2932,10 +2932,11 @@ default, including for older Worlds.
 
 The [default Raster graph](render-graph-authoring.md#directional-shadows) assigns
 maps to the two brightest eligible directional lights, such as an Atmosphere's
-Sun and Moon. In that graph, point and spot lights illuminate without shadow
-maps. The native Lit preview also supports shadow maps for point and spot lights. Reference path
-tracing and baked lighting compute visibility from scene geometry independently
-of this setting.
+Sun and Moon, and cube-map faces to eligible point and spot lights. Moving a light
+updates its shadows. The native Lit preview also supports point and spot shadows.
+Reference path tracing and baked lighting compute visibility from scene geometry
+independently of this setting. Recook older Raster graph packages to use punctual
+shadows in Final output and Raster Play.
 
 ### Inspect lighting terms
 
@@ -2948,8 +2949,8 @@ one term of its lighting with the final output's camera, shadows and exposure:
   cannot reach, such as Sun inside a roofed corridor, is a leak in that light.
 - **Shadow coverage: *name*** shows that light's shadow map at each surface: white
   lit, black shadowed. Magenta marks surfaces outside every map of the light, which
-  it lights unshadowed; cyan means the light has no map (its **Raster Shadows** is
-  off or two brighter lights hold the maps).
+  it lights unshadowed. Cyan means the light has no map. Check **Raster Shadows**
+  and the atlas capacity. Directional maps go to at most two lights.
 - **Lighting: Sky diffuse** and **Sky specular** show environment and Atmosphere sky
   light, and **Lighting: Sky visibility** how much of the sky each surface sees
   past the World's geometry. Sky light enters interiors only through openings

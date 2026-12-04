@@ -590,6 +590,21 @@ float ComputeShadowCoverage(int light, Varying input, out int outCoverage)
     outCoverage = SHADOW_COVERAGE_NONE;
     if ((GetEyeFlags(input) & 1) == 0)
         return 1;
+#ifdef LUDUS_DEFERRED_MESH_LIGHTS
+    static const uint LIGHT_PARAMETER_WORD = FORWARD_LIGHT_WORDS - 1;
+    uint casterWord = uint(material.Lights[light * int(FORWARD_LIGHT_WORDS) + int(LIGHT_PARAMETER_WORD)].w);
+    if (casterWord != 0)
+    {
+        bool hasCoverage;
+        float visibility = ComputePunctualShadowVisibility(casterWord,
+                                                           input.PositionWorld,
+                                                           input.PositionUncertaintyWorld,
+                                                           input.NormalWorld,
+                                                           hasCoverage);
+        outCoverage = hasCoverage == true ? SHADOW_COVERAGE_INSIDE : SHADOW_COVERAGE_OUTSIDE;
+        return visibility;
+    }
+#endif
     bool hasLocalShadowCoverage = false;
     for (int region = 0; region < SHADOW_REGION_CAPACITY; ++region)
     {

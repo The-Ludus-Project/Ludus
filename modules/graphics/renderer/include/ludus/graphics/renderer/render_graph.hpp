@@ -698,6 +698,10 @@ struct RenderGraphSceneResourceReport final
     foundation::uint64 DrawableMeshLightFaceTexels = 0;
     /// Cumulative near projections prepared on a cache miss (including a replacement scene).
     foundation::uint64 PreparedDirectionalNearRegions = 0;
+    /// Eligible point and spot lights whose cube maps fit in the latest prepared scene's atlas.
+    foundation::uint32 PunctualShadowLights = 0;
+    /// Eligible point and spot lights left unshadowed because the atlas could not fit their minimum tiles.
+    foundation::uint32 UnshadowedPunctualLights = 0;
 };
 /// Summary of the latest candidate, separately from the last rendered image.
 struct RenderGraphReport final

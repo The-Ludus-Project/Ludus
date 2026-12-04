@@ -749,11 +749,36 @@ float32 SampleShadowRegion(int32 region, int32 light, float32x3 positionWorld, V
 static const int32 SHADOW_COVERAGE_NONE = 0; // The light has no map.
 static const int32 SHADOW_COVERAGE_INSIDE = 1; // A map of the light covers the receiver.
 static const int32 SHADOW_COVERAGE_OUTSIDE = 2; // The light has maps, but none covers the receiver.
+#if LUDUS_DEFERRED_MESH_LIGHTS != 0
+extern slang "renderer_deferred_lighting_bindings.slang"
+{
+    float32 ComputePunctualShadowVisibility(in uint32 casterWord,
+                                            in float32x3 positionWorld,
+                                            in float32x3 positionUncertaintyWorld,
+                                            in float32x3 normalWorld,
+                                            out bool outHasCoverage);
+};
+#endif
 float32 ComputeShadowCoverage(int32 light, Varying input, out int32 outCoverage)
 {
     outCoverage = SHADOW_COVERAGE_NONE;
     if ((GetEyeFlags(input) & 1) == 0)
         return 1;
+#if LUDUS_DEFERRED_MESH_LIGHTS != 0
+    static const uint32 LIGHT_PARAMETER_WORD = FORWARD_LIGHT_WORDS - 1;
+    uint32 casterWord = uint32(material.Lights[light * int32(FORWARD_LIGHT_WORDS) + int32(LIGHT_PARAMETER_WORD)].w);
+    if (casterWord != 0)
+    {
+        bool hasCoverage;
+        float32 visibility = ComputePunctualShadowVisibility(casterWord,
+                                                             input.PositionWorld,
+                                                             input.PositionUncertaintyWorld,
+                                                             input.NormalWorld,
+                                                             out hasCoverage);
+        outCoverage = hasCoverage == true ? SHADOW_COVERAGE_INSIDE : SHADOW_COVERAGE_OUTSIDE;
+        return visibility;
+    }
+#endif
     bool hasLocalShadowCoverage = false;
     for (int32 region = 0; region < int32(SHADOW_REGION_CAPACITY); ++region)
     {
