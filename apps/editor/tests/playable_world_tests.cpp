@@ -231,14 +231,14 @@ TEST_CASE("Playable World freezes an applied glTF placement and admits only a co
     SECTION("Flicker travels with the authored light identity and respects the enabled state")
     {
         const QString flickerOutput = temporary.filePath("flicker.luplay"_L1);
-        const QJsonObject flicker{{"enabled"_L1, true},
-                                  {"minimumPercent"_L1, 20},
-                                  {"dipsPerMinute"_L1, 9},
-                                  {"fadeDownMilliseconds"_L1, 80},
-                                  {"holdMilliseconds"_L1, 110},
-                                  {"recoveryMilliseconds"_L1, 180},
-                                  {"irregularityPercent"_L1, 70},
-                                  {"seed"_L1, 4}};
+        QJsonObject flicker{{"enabled"_L1, true},
+                            {"minimumPercent"_L1, 20},
+                            {"dipsPerMinute"_L1, 9},
+                            {"fadeDownMilliseconds"_L1, 80},
+                            {"holdMilliseconds"_L1, 110},
+                            {"recoveryMilliseconds"_L1, 180},
+                            {"irregularityPercent"_L1, 70},
+                            {"seed"_L1, 4}};
         sunLight.insert("flicker"_L1, flicker);
         sunComponents.insert("light"_L1, sunLight);
         REQUIRE(world.Edit(sun, sunComponents, sunEntity.value("name"_L1).toString(), error) == true);
@@ -250,7 +250,40 @@ TEST_CASE("Playable World freezes an applied glTF placement and admits only a co
         CHECK(played.LightFlickers[0].SourceId == ComputeEntitySourceId(sun));
         CHECK(played.LightFlickers[0].Settings.Seed == 4);
         CHECK(played.LightFlickers[0].Settings.HoldMilliseconds == 110);
+        CHECK(played.LightFlickers[0].Settings.HasWeightedDips == false);
         CHECK(played.Scene.Lights[0].IntensityRgb == accepted.Scene.Lights[0].IntensityRgb);
+
+        const QJsonObject cutout{{"weight"_L1, 5},
+                                 {"minimumPercent"_L1, 0},
+                                 {"fadeDownMilliseconds"_L1, 80},
+                                 {"holdMilliseconds"_L1, 110},
+                                 {"recoveryMilliseconds"_L1, 180}};
+        QJsonObject steady = cutout;
+        steady.insert("weight"_L1, 70);
+        steady.insert("minimumPercent"_L1, 100);
+        QJsonObject deep = cutout;
+        deep.insert("weight"_L1, 25);
+        deep.insert("minimumPercent"_L1, 30);
+        flicker.insert("variants"_L1, QJsonArray{steady, deep, cutout});
+        sunLight.insert("flicker"_L1, flicker);
+        sunComponents.insert("light"_L1, sunLight);
+        REQUIRE(world.Edit(sun, sunComponents, sunEntity.value("name"_L1).toString(), error) == true);
+        REQUIRE(PreparePlayableWorld(root, relative, world, QStringLiteral("raster"), flickerOutput, nullptr, error) ==
+                true);
+        const QByteArray weightedBytes = ReadBytes(flickerOutput);
+        REQUIRE(Decode(weightedBytes, played) == true);
+        REQUIRE(played.LightFlickers.GetSize() == 1);
+        CHECK(played.LightFlickers[0].Settings.HasWeightedDips == true);
+        CHECK(played.LightFlickers[0].Settings.Variants[1].MinimumPercent == 30);
+        CHECK(played.LightFlickers[0].Settings.Variants[2].Weight == 5);
+        const qsizetype headerEnd = weightedBytes.indexOf('\n');
+        REQUIRE(headerEnd > 0);
+        QJsonObject legacyHeader = QJsonDocument::fromJson(weightedBytes.left(headerEnd)).object();
+        legacyHeader.insert(
+            "version"_L1,
+            static_cast<foundation::int32>(content::scene_format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION));
+        CHECK(Decode(QJsonDocument(legacyHeader).toJson(QJsonDocument::Compact) + weightedBytes.mid(headerEnd),
+                     played) == false);
 
         sunLight.insert("enabled"_L1, false);
         sunComponents.insert("light"_L1, sunLight);

@@ -301,29 +301,55 @@ bool ReadSpawn(JsonValue value, std::string_view key, PlayerSpawn& outSpawn) noe
     return true;
 }
 
-bool ReadLightFlicker(JsonValue value, gameplay::world::LightFlicker& outSettings) noexcept
+bool ReadFlickerInteger(JsonValue value, uint32& outNumber) noexcept
 {
-    const auto readUint32 = [](JsonValue property, uint32& outNumber) noexcept {
-        uint64 number = 0;
-        return property.Integer(number) == true && TryIntegerCast(number, outNumber) == true;
-    };
+    uint64 number = 0;
+    return value.Integer(number) == true && TryIntegerCast(number, outNumber) == true;
+}
+
+bool ReadFlickerVariants(JsonValue values, gameplay::world::LightFlicker& inoutSettings) noexcept
+{
+    if (values.Array() == false || values.Count() != inoutSettings.Variants.GetSize())
+    {
+        return false;
+    }
+    for (usize index = 0; index < values.Count(); ++index)
+    {
+        const JsonValue value = values.At(index);
+        gameplay::world::LightFlickerVariant& variant = inoutSettings.Variants[index];
+        if (value.Fields(
+                {"weight", "minimumPercent", "fadeDownMilliseconds", "holdMilliseconds", "recoveryMilliseconds"}) ==
+                false ||
+            ReadFlickerInteger(value.Get("weight"), variant.Weight) == false ||
+            ReadFlickerInteger(value.Get("minimumPercent"), variant.MinimumPercent) == false ||
+            ReadFlickerInteger(value.Get("fadeDownMilliseconds"), variant.FadeDownMilliseconds) == false ||
+            ReadFlickerInteger(value.Get("holdMilliseconds"), variant.HoldMilliseconds) == false ||
+            ReadFlickerInteger(value.Get("recoveryMilliseconds"), variant.RecoveryMilliseconds) == false)
+        {
+            return false;
+        }
+    }
+    inoutSettings.HasWeightedDips = true;
+    return true;
+}
+
+bool ReadLightFlicker(JsonValue value, bool hasWeightedFormat, gameplay::world::LightFlicker& outSettings) noexcept
+{
+    const JsonValue variants = value.Get("variants");
+    constexpr usize SINGLE_FIELD_COUNT = 8;
+    const usize fieldCount = SINGLE_FIELD_COUNT + (variants.Valid() == true ? 1 : 0);
     gameplay::world::LightFlicker candidate;
-    if (value.Fields({"enabled",
-                      "minimumPercent",
-                      "dipsPerMinute",
-                      "fadeDownMilliseconds",
-                      "holdMilliseconds",
-                      "recoveryMilliseconds",
-                      "irregularityPercent",
-                      "seed"}) == false ||
+    if (value.Object() == false || value.MemberCount() != fieldCount ||
         value.Get("enabled").Boolean(candidate.IsEnabled) == false ||
-        readUint32(value.Get("minimumPercent"), candidate.MinimumPercent) == false ||
-        readUint32(value.Get("dipsPerMinute"), candidate.DipsPerMinute) == false ||
-        readUint32(value.Get("fadeDownMilliseconds"), candidate.FadeDownMilliseconds) == false ||
-        readUint32(value.Get("holdMilliseconds"), candidate.HoldMilliseconds) == false ||
-        readUint32(value.Get("recoveryMilliseconds"), candidate.RecoveryMilliseconds) == false ||
-        readUint32(value.Get("irregularityPercent"), candidate.IrregularityPercent) == false ||
-        readUint32(value.Get("seed"), candidate.Seed) == false ||
+        ReadFlickerInteger(value.Get("minimumPercent"), candidate.MinimumPercent) == false ||
+        ReadFlickerInteger(value.Get("dipsPerMinute"), candidate.DipsPerMinute) == false ||
+        ReadFlickerInteger(value.Get("fadeDownMilliseconds"), candidate.FadeDownMilliseconds) == false ||
+        ReadFlickerInteger(value.Get("holdMilliseconds"), candidate.HoldMilliseconds) == false ||
+        ReadFlickerInteger(value.Get("recoveryMilliseconds"), candidate.RecoveryMilliseconds) == false ||
+        ReadFlickerInteger(value.Get("irregularityPercent"), candidate.IrregularityPercent) == false ||
+        ReadFlickerInteger(value.Get("seed"), candidate.Seed) == false ||
+        (variants.Valid() == true &&
+         (hasWeightedFormat == false || ReadFlickerVariants(variants, candidate) == false)) ||
         gameplay::world::IsLightFlickerValid(candidate) == false)
     {
         return false;
@@ -332,14 +358,14 @@ bool ReadLightFlicker(JsonValue value, gameplay::world::LightFlicker& outSetting
     return true;
 }
 
-bool ReadLightFlickerBinding(JsonValue entity, PlayableSnapshot& inoutSnapshot) noexcept
+bool ReadLightFlickerBinding(JsonValue entity, bool hasWeightedFormat, PlayableSnapshot& inoutSnapshot) noexcept
 {
     const JsonValue light = entity.Get("light");
     PlayerLightFlicker entry;
     bool isLightEnabled = false;
     bool shouldBake = false;
     const JsonValue bake = light.Get("bakeAlwaysOn");
-    if (ReadLightFlicker(light.Get("flicker"), entry.Settings) == false ||
+    if (ReadLightFlicker(light.Get("flicker"), hasWeightedFormat, entry.Settings) == false ||
         light.Get("enabled").Boolean(isLightEnabled) == false ||
         (bake.Valid() == true && bake.Boolean(shouldBake) == false) ||
         (shouldBake == true && entry.Settings.IsEnabled == true) ||
@@ -368,8 +394,10 @@ bool ReadLightFlickerBinding(JsonValue entity, PlayableSnapshot& inoutSnapshot) 
     return false;
 }
 
-bool ReadBindings(JsonValue root, bool hasFlickerFormat, PlayableSnapshot& inoutSnapshot) noexcept
+bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapshot) noexcept
 {
+    const bool hasWeightedFormat = version == format::PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION;
+    const bool hasFlickerFormat = version == format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION || hasWeightedFormat == true;
     const JsonValue entities = root.Get("entities");
     const JsonValue objects = root.Get("objects");
     if (entities.Array() == false || entities.Count() > static_cast<usize>(format::MAX_WORLD_ENTITIES) ||
@@ -401,7 +429,7 @@ bool ReadBindings(JsonValue root, bool hasFlickerFormat, PlayableSnapshot& inout
             }
         }
         if (entity.Get("light").Get("flicker").Valid() == true &&
-            (hasFlickerFormat == false || ReadLightFlickerBinding(entity, inoutSnapshot) == false))
+            (hasFlickerFormat == false || ReadLightFlickerBinding(entity, hasWeightedFormat, inoutSnapshot) == false))
         {
             return false;
         }
@@ -478,11 +506,13 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     uint64 version = 0;
     if (root.Get("version").Integer(version) == false ||
         (version != format::PLAYABLE_WORLD_VERSION && version != format::PLAYABLE_WORLD_BEHAVIOR_VERSION &&
-         version != format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION))
+         version != format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION &&
+         version != format::PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION))
     {
         return;
     }
-    const bool hasFlickerFormat = version == format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION;
+    const bool hasFlickerFormat = version == format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION ||
+                                  version == format::PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION;
     const bool hasBehaviorPackage = version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION ||
                                     (hasFlickerFormat == true && root.Get("behaviorPackage").Valid() == true);
     const bool hasManifestFields = hasBehaviorPackage == true ? root.Fields({"version",
@@ -553,8 +583,7 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
         (bundle.empty() == false &&
          resources::SceneDefinition::Decode(bundle.data(), bundle.size(), candidate.Scene) != resources::Status::Ok) ||
         ReadAtmosphere(root.Get("atmosphere"), candidate.Atmosphere) == false ||
-        ReadClimate(root.Get("climate"), candidate.Climate) == false ||
-        ReadBindings(root, hasFlickerFormat, candidate) == false)
+        ReadClimate(root.Get("climate"), candidate.Climate) == false || ReadBindings(root, version, candidate) == false)
     {
         return;
     }

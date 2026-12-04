@@ -158,11 +158,11 @@ bool EncodeClimate(const WorldDocument& world, const QString& relativeWorld, QJs
 bool ExtractEntities(const WorldDocument& world,
                      QJsonArray& outEntities,
                      QJsonArray& outWarnings,
-                     bool& outHasLightFlicker,
+                     uint32& outManifestVersion,
                      QString& outError)
 {
     bool hasSpawn = false;
-    outHasLightFlicker = false;
+    outManifestVersion = content::scene_format::PLAYABLE_WORLD_VERSION;
     for (const RasterPlayOmission& omission : CollectRasterPlayOmissions(world))
     {
         outWarnings.append(QStringLiteral("%1 / %2 is outside the built-in Raster player profile.")
@@ -199,7 +199,15 @@ bool ExtractEntities(const WorldDocument& world,
         if (components.contains("light"_L1) == true)
         {
             const QJsonObject light = MakeWorldLightValues(components.value("light"_L1).toObject(), world.Draft());
-            outHasLightFlicker = outHasLightFlicker == true || light.contains(WORLD_LIGHT_FLICKER) == true;
+            const QJsonValue flicker = light.value(WORLD_LIGHT_FLICKER);
+            if (flicker.toObject().contains(WORLD_LIGHT_FLICKER_VARIANTS) == true)
+            {
+                outManifestVersion = content::scene_format::PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION;
+            }
+            else if (flicker.isObject() == true && outManifestVersion == content::scene_format::PLAYABLE_WORLD_VERSION)
+            {
+                outManifestVersion = content::scene_format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION;
+            }
             record.insert("light"_L1, light);
             record.insert("lightSourceId"_L1, QString::number(ComputeEntitySourceId(key)));
             record.insert("transform"_L1, components.value("transform"_L1));
@@ -312,11 +320,11 @@ bool PreparePlayableWorld(const QString& root,
     QJsonArray warnings;
     QJsonValue climate;
     QJsonObject behaviorPackage;
-    bool hasLightFlicker = false;
+    uint32 manifestVersion = 0;
     RenderScene authored;
     if (CheckCancellation(cancelOrNull, outError) == false ||
         EncodeClimate(world, relativeWorld, climate, outError) == false ||
-        ExtractEntities(world, entities, warnings, hasLightFlicker, outError) == false ||
+        ExtractEntities(world, entities, warnings, manifestVersion, outError) == false ||
         EncodeWorldPlayBehaviors(world, cookedBehaviorPackage, entities, behaviorPackage, outError) == false ||
         RenderScene::Load(root, world, authored, outError, false) == false)
     {
@@ -407,8 +415,12 @@ bool PreparePlayableWorld(const QString& root,
     {
         dependencies.append(QJsonObject{{"id"_L1, entry.key()}, {"key"_L1, entry.value()}});
     }
+    if (behaviorPackage.isEmpty() == false && manifestVersion == content::scene_format::PLAYABLE_WORLD_VERSION)
+    {
+        manifestVersion = content::scene_format::PLAYABLE_WORLD_BEHAVIOR_VERSION;
+    }
     QJsonObject manifest{
-        {"version"_L1, static_cast<int32>(content::scene_format::PLAYABLE_WORLD_VERSION)},
+        {"version"_L1, static_cast<int32>(manifestVersion)},
         {"world"_L1, id},
         {"source"_L1, relativeWorld},
         {"worldSha256"_L1, ComputeDigest(world.Encode())},
@@ -424,12 +436,7 @@ bool PreparePlayableWorld(const QString& root,
         {"warnings"_L1, warnings}};
     if (behaviorPackage.isEmpty() == false)
     {
-        manifest.insert("version"_L1, static_cast<int32>(content::scene_format::PLAYABLE_WORLD_BEHAVIOR_VERSION));
         manifest.insert("behaviorPackage"_L1, behaviorPackage);
-    }
-    if (hasLightFlicker == true)
-    {
-        manifest.insert("version"_L1, static_cast<int32>(content::scene_format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION));
     }
     const QByteArray header = QJsonDocument(manifest).toJson(QJsonDocument::Compact) + '\n';
     if (header.size() - 1 > static_cast<qsizetype>(content::scene_format::MAX_PLAYABLE_MANIFEST_BYTES))
