@@ -30,6 +30,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFontMetrics>
+#include <QFontMetricsF>
 #include <QGroupBox>
 #include <QHash>
 #include <QJsonArray>
@@ -47,6 +48,7 @@
 #include <QSignalSpy>
 #include <QStringList>
 #include <QStyleFactory>
+#include <QStyleOptionButton>
 #include <QStyleOptionComboBox>
 #include <QStyleOptionGroupBox>
 #include <QTemporaryDir>
@@ -54,6 +56,7 @@
 #include <QToolBar>
 #include <QToolButton>
 
+#include <cmath>
 #include <cstring>
 
 #include <catch2/catch_test_macros.hpp>
@@ -645,6 +648,62 @@ TEST_CASE("a group title is never cut into an ellipsis by the editor style", "[p
         // The title is drawn elided to the label's width, so the label must hold its whole width, fractions included.
         CHECK(QFontMetrics(titleFont).elidedText(title, Qt::ElideRight, label.width()) == title);
     }
+}
+
+TEST_CASE("profiling panel buttons are never narrower than their text and padding in either theme",
+          "[profiling][layout][editor]")
+{
+    constexpr int NARROW_DOCK_WIDTH = 360;
+    constexpr int MEDIUM_DOCK_WIDTH = 560;
+    constexpr int WIDE_DOCK_WIDTH = 1000;
+    constexpr int DOCK_HEIGHT = 1400;
+    InstallEditorStyle();
+    const QPalette original = QApplication::palette();
+    for (const bool isDark : {true, false})
+    {
+        QApplication::setPalette(MakeEditorPalette(original, isDark, false));
+        GetEditorStyleOrNull()->Refresh();
+        RenderPreview preview;
+        QAction* record = CreateEditorCommand(PROFILING_RECORD_COMMAND, &preview);
+        ProfilingPanel panel(&preview, record);
+        panel.show();
+        for (const int width : {NARROW_DOCK_WIDTH, MEDIUM_DOCK_WIDTH, WIDE_DOCK_WIDTH})
+        {
+            INFO((isDark == true ? "dark" : "light") << " dock " << width);
+            panel.resize(width, DOCK_HEIGHT);
+            QApplication::processEvents();
+            const QList<QPushButton*> buttons = panel.findChildren<QPushButton*>();
+            qsizetype shown = 0;
+            for (const QPushButton* button : buttons)
+            {
+                if (button->isVisibleTo(&panel) == false)
+                {
+                    continue;
+                }
+                ++shown;
+                INFO(button->text().toStdString() << " " << button->width() << "x" << button->height());
+                // The style's own size for the text plus its padding is the least a button may be given.
+                CHECK(button->width() >= button->sizeHint().width());
+                CHECK(button->width() >= button->minimumSizeHint().width());
+                CHECK(button->height() >= button->sizeHint().height());
+                QStyleOptionButton option;
+                option.initFrom(button);
+                option.text = button->text();
+                const QRect contents = button->style()->subElementRect(QStyle::SE_PushButtonContents, &option, button);
+                // The label is drawn elided to the contents, so its whole width, fractions included, must fit.
+                const int textWidth =
+                    static_cast<int>(std::ceil(QFontMetricsF(button->font()).horizontalAdvance(button->text())));
+                CHECK(textWidth <= contents.width());
+                CHECK(QFontMetrics(button->font()).elidedText(button->text(), Qt::ElideRight, contents.width()) ==
+                      button->text());
+            }
+            // Retry Save, Discard, Reveal Last Trace, Open Perfetto, Capture Frame, Cancel, Reveal Capture, Open in
+            // Viewer.
+            CHECK(shown >= 8);
+        }
+    }
+    QApplication::setPalette(original);
+    GetEditorStyleOrNull()->Refresh();
 }
 
 TEST_CASE("a flow layout that keeps natural widths wraps its buttons like words", "[profiling][layout][editor]")
