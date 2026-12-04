@@ -423,6 +423,7 @@ void EditorController::StartJob(ActionKind kind, ToolOperation operation, const 
     PendingDebuggerPrompt_ = false;
     PendingSetupDetails_.clear();
     State_ = BeginJob(State_, kind);
+    mIsGameWindowLaunch = options.ShouldWaitForGameWindow;
     ScriptCookJob_ = operation == ToolOperation::CookScripts ? State_.ActiveJob : 0;
     ScriptCookOutput_.clear();
     SetupCheckJob_ = operation == ToolOperation::ProjectCheck || operation == ToolOperation::ProjectSetup ||
@@ -597,12 +598,13 @@ void EditorController::Build()
         StartJob(ActionKind::Build, ToolOperation::Build);
     }
 }
-void EditorController::BuildRun(const QString& hostedWindowAddress)
+void EditorController::BuildRun(const QString& hostedWindowAddress, bool shouldWaitForGameWindow)
 {
     if (Caps().CanBuildRun)
     {
         ToolLaunch options;
         options.HostedWindowAddress = hostedWindowAddress;
+        options.ShouldWaitForGameWindow = shouldWaitForGameWindow && hostedWindowAddress.isEmpty() == true;
         StartJob(ActionKind::BuildRun, ToolOperation::BuildRun, options);
     }
 }
@@ -626,9 +628,14 @@ void EditorController::PlayWorld(const ToolLaunch& launch)
     }
 }
 
-bool EditorController::IsPlayWorldReady() const noexcept
+bool EditorController::IsRuntimeReady() const noexcept
 {
-    return mReadyPlayWorldJob != 0 && mReadyPlayWorldJob == State_.ActiveJob;
+    return mReadyRuntimeJob != 0 && mReadyRuntimeJob == State_.ActiveJob;
+}
+
+bool EditorController::IsGameWindowLaunch() const noexcept
+{
+    return State_.ActiveAction == ActionKind::BuildRun && mIsGameWindowLaunch == true;
 }
 
 void EditorController::BuildDebug(const QString& debugger, bool setup)
@@ -795,7 +802,7 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
         case ProtocolEvent::Type::RuntimeReady:
             if (event.Job == State_.ActiveJob && State_.StopLatched == false)
             {
-                mReadyPlayWorldJob = event.Job;
+                mReadyRuntimeJob = event.Job;
             }
             break;
         case ProtocolEvent::Type::DebuggerStarted: {
@@ -845,6 +852,10 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
             result.ExitCode = event.ExitCode;
             result.Signal = event.Signal;
             result.CleanupConfirmed = event.CleanupConfirmed;
+            if (result.Code == ResultCode::GameWindowMissing)
+            {
+                Log_.Append(OutputStream::Stderr, result.Message + QLatin1Char('\n'));
+            }
             if (event.CleanupConfirmed == false)
             {
                 result.Kind = Outcome::CleanupUnknown;

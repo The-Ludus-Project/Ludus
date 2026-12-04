@@ -177,7 +177,7 @@ public:
     void Build();
     /// Build and run the configured target. hostedWindowAddress, when set, is the game's
     /// hosted-window channel: the game then opens in the editor's viewport (Play in the viewport).
-    void BuildRun(const QString& hostedWindowAddress = {});
+    void BuildRun(const QString& hostedWindowAddress = {}, bool shouldWaitForGameWindow = false);
     /// @brief Start later games played in the viewport with Metal's capture layer.
     ///
     /// Applies to every launch with a hosted-window address; a running game keeps how it started.
@@ -186,7 +186,8 @@ public:
     void PlayWorld(const ToolLaunch& launch);
     /// Whether the active PlayWorld job's player reported its first presented frame, so the game takes input.
     /// False before that report, for every other job and once the job ends.
-    [[nodiscard]] bool IsPlayWorldReady() const noexcept;
+    [[nodiscard]] bool IsRuntimeReady() const noexcept;
+    [[nodiscard]] bool IsGameWindowLaunch() const noexcept;
     void BuildDebug(const QString& debugger = {}, bool setup = false);
     void CheckProjectSetup();
     /// Mark the current project's setup incomplete after a trusted rendering job detects missing tools.
@@ -324,8 +325,9 @@ private:
     QList<CommandRecord> Commands_;
     QStringList Transitions_;
     qint64 LastPid_ = 0;
-    /// The job whose built-in player reported its first frame; 0 when none has.
-    uint64 mReadyPlayWorldJob = 0;
+    /// The job whose player reported its first frame or opened a verified game window.
+    uint64 mReadyRuntimeJob = 0;
+    bool mIsGameWindowLaunch = false;
     foundation::uint64 ScriptCookJob_ = 0;
     QString ScriptCookOutput_;
     QString PendingCreatedProject_;

@@ -5388,10 +5388,17 @@ never launches any artifact, including a previously successful one.** Run uses
 the resolved absolute artifact, the explicit `run.cwd`, the inherited session
 environment, and the exact argument list — no shell, no detached launch.
 
-**Process running** confirms that the project executable started. The executable
-decides whether and when to open a window. If you expected a window, open
-**View → Output** for runtime messages and use **Copy Job Details** to check
-the executable, working directory and arguments.
+On macOS, **Launch** waits up to 30 seconds for the selected executable to open
+a visible window. If the window never opens, the Editor stops the process and
+names the executable in the launch failure. Choose the playable executable in
+**Project Settings**, or choose **Build → Build and Run Without a Window** for
+a target that is meant to run without one. Launch checks window ownership by
+the game's process group using macOS window metadata.
+
+On other desktop platforms and for an explicit windowless run, **Process
+running** confirms that the project executable started. **View → Output** shows
+runtime messages and **Copy Job Details** gives the executable, working directory
+and arguments.
 
 ### External installed-SDK projects (provider `cmake`)
 

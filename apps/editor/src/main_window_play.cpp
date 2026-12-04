@@ -661,7 +661,7 @@ void MainWindow::renderPlayProgress()
         case Phase::Running: {
             // In the viewport the editor sees the game's first frame itself; a separate window's player reports it.
             const bool isControllable =
-                mIsPlayProgressInViewport == true ? World_->IsShowingPlayFrames() : Controller_->IsPlayWorldReady();
+                mIsPlayProgressInViewport == true ? World_->IsShowingPlayFrames() : Controller_->IsRuntimeReady();
             showPlayStage(isControllable == true ? PlayProgressStage::Controllable
                                                  : PlayProgressStage::WaitingForFirstFrame);
             return;

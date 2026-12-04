@@ -49,6 +49,7 @@ enum class ResultCode : foundation::uint8
     BuildFailed,
     ArtifactInvalid,
     SpawnFailed,
+    GameWindowMissing,
     RuntimeFailed,
     RuntimeSignaled,
     ProtocolError,

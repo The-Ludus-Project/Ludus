@@ -548,8 +548,19 @@ void MainWindow::BuildMenus()
     BuildAction_->setToolTip(QStringLiteral("Compile the game's code with the saved build profile. Nothing starts."));
     BuildRunAction_ = buildMenu->addAction(QStringLiteral("Build and La&unch"));
     BuildRunAction_->setObjectName(QStringLiteral("buildLaunchAction"));
+#if defined(Q_OS_MACOS)
+    BuildRunAction_->setToolTip(QStringLiteral("Build the selected game target and wait for its window to open."));
+    mBuildRunWithoutWindowActionOrNull = buildMenu->addAction(QStringLiteral("Build and Run Without a Window"));
+    mBuildRunWithoutWindowActionOrNull->setObjectName(QStringLiteral("buildRunWithoutWindowAction"));
+    mBuildRunWithoutWindowActionOrNull->setToolTip(
+        QStringLiteral("Build and run a target that is intended to work without a window."));
+    connect(mBuildRunWithoutWindowActionOrNull, &QAction::triggered, this, [this]() {
+        launchAfterPreview(LaunchAction::RunWithoutWindow);
+    });
+#else
     BuildRunAction_->setToolTip(QStringLiteral("Build the game, then start it as its own program, the way "
                                                "players run it. Use Live Play to edit it while it runs."));
+#endif
     BuildDebugAction_ = buildMenu->addAction(QStringLiteral("Build && &Debug in RAD..."));
     BuildDebugAction_->setObjectName(QStringLiteral("buildDebugAction"));
     BuildDebugAction_->setToolTip(
@@ -1051,6 +1062,11 @@ void MainWindow::launchAfterPreview(LaunchAction action,
                 switch (action)
                 {
                     case LaunchAction::Run:
+#if defined(Q_OS_MACOS)
+                        Controller_->BuildRun(hostedWindowAddress, true);
+                        break;
+#endif
+                    case LaunchAction::RunWithoutWindow:
                         Controller_->BuildRun(hostedWindowAddress);
                         break;
                     case LaunchAction::BuiltInWorld:
@@ -1853,6 +1869,9 @@ void MainWindow::RenderCapabilities()
     ConfigureAction_->setEnabled(caps.CanConfigure);
     BuildAction_->setEnabled(caps.CanBuild);
     BuildRunAction_->setEnabled(caps.CanBuildRun && AudioLaunchPending_ == false);
+#if defined(Q_OS_MACOS)
+    mBuildRunWithoutWindowActionOrNull->setEnabled(BuildRunAction_->isEnabled());
+#endif
     BuildDebugAction_->setEnabled(caps.CanBuildDebug && AudioLaunchPending_ == false);
     // A built-in Play waiting before its job (save, viewport, spawn check) can be cancelled too.
     StopAction_->setEnabled(caps.CanStop || mPlayProgressOrNull->GetStage() != PlayProgressStage::Hidden);
@@ -2259,6 +2278,12 @@ void MainWindow::RenderStatus()
             phase = QStringLiteral("RAD session open");
             break;
         case Phase::Running:
+            if (Controller_->IsGameWindowLaunch() == true)
+            {
+                phase = Controller_->IsRuntimeReady() == true ? QStringLiteral("Game window opened")
+                                                              : QStringLiteral("Waiting for game window");
+                break;
+            }
             phase = QStringLiteral("Process running");
             break;
         case Phase::Stopping:
@@ -2345,9 +2370,22 @@ void MainWindow::RenderStatus()
     }
     else if (state.OperationPhase == Phase::Running)
     {
-        RuntimeLabel_->setText(
-            QStringLiteral("The project executable is running. See Output for runtime messages and Copy Job Details "
-                           "for the launch command."));
+        if (Controller_->IsGameWindowLaunch() == true)
+        {
+            RuntimeLabel_->setText(Controller_->IsRuntimeReady() == true
+                                       ? QStringLiteral("%1 opened a game window.").arg(project.Target)
+                                       : QStringLiteral("Waiting for %1 to open a game window.").arg(project.Target));
+        }
+        else
+        {
+            RuntimeLabel_->setText(QStringLiteral(
+                "The project executable is running. See Output for runtime messages and Copy Job Details "
+                "for the launch command."));
+        }
+    }
+    else if (state.Result.Code == ResultCode::GameWindowMissing)
+    {
+        RuntimeLabel_->setText(state.Result.Message);
     }
     else
     {
