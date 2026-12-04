@@ -50,6 +50,13 @@ constexpr int32 COLOUR_WRAP_DOCK_WIDTH = 300;
 /// A light range typed in the round-trip test, in metres.
 constexpr float64 EDITED_RANGE_METRES = 12;
 constexpr int32 WIDE_DOCK_WIDTH = 480;
+constexpr int32 DOCK_WIDTHS[] = {
+    WORLD_PROPERTIES_MINIMUM_WIDTH,
+    NARROW_DOCK_WIDTH,
+    COLOUR_WRAP_DOCK_WIDTH,
+    MEDIUM_DOCK_WIDTH,
+    WIDE_DOCK_WIDTH,
+};
 /// Wide enough for a section's whole help on one line, so narrowing it brings "More" in during a resize.
 constexpr int32 WIDE_SECTION_WIDTH = 2000;
 /// The range of section widths the help line is cut at, and the step between them (pixels); the step is prime so
@@ -80,6 +87,7 @@ void WriteTexturedSource(const QString& path)
                                        "\"point2 uv\" [0 0  1 0  1 1  0 1] \"integer indices\" [0 1 2  0 2 3]\n"));
     QImage texture(TEXTURE_SIZE, TEXTURE_SIZE, QImage::Format_RGB32);
     texture.fill(QColor(Qt::darkCyan));
+    texture.setPixelColor(0, 0, QColor(Qt::white));
     const QString texturePath = QDir(QFileInfo(path).absolutePath()).filePath(QStringLiteral("textures/checks.png"));
     REQUIRE(QDir().mkpath(QFileInfo(texturePath).absolutePath()) == true);
     REQUIRE(texture.save(texturePath) == true);
@@ -201,10 +209,13 @@ void CheckNothingClipped(const QWidget& panel)
         {
             if (elidedOrNull->IsElided() == true)
             {
-                // The tooltip holds the whole reference; the label may already show a shortened form of it.
-                const QString head = elidedOrNull->text().section(QStringLiteral("…"), 0, 0);
                 CHECK(elidedOrNull->toolTip().isEmpty() == false);
-                CHECK(elidedOrNull->toolTip().startsWith(head) == true);
+                // Material values use descriptive tooltips with the texture's role and metadata, checked below.
+                if (elidedOrNull->objectName().startsWith(QStringLiteral("worldMaterial:")) == false)
+                {
+                    const QString head = elidedOrNull->text().section(QStringLiteral("…"), 0, 0);
+                    CHECK(elidedOrNull->toolTip().startsWith(head) == true);
+                }
             }
         }
         else if (labelOrNull != nullptr && labelOrNull->text().isEmpty() == false)
@@ -294,10 +305,9 @@ TEST_CASE("Properties keeps every field, label and value whole from the narrowes
     REQUIRE(workspace.SelectEntity(floor) == true);
     dock.resize(WIDE_DOCK_WIDTH, DOCK_HEIGHT);
     dock.show();
-    // Every section the Mac captures showed clipping: the scene instance, its material, Renderable and Transform.
-    AttachComponent(dock, QStringLiteral("renderable"));
-    AttachComponent(dock, QStringLiteral("transform"));
-    WaitForWorld(workspace);
+    // The imported floor already owns its Renderable. A World-created cube exercises the authored colour rows below.
+    REQUIRE(dock.findChildren<InspectorSection*>(QStringLiteral("worldComponent:renderable")).size() == 1);
+    CHECK(dock.findChild<QAction*>(QStringLiteral("worldAttach:renderable")) == nullptr);
     REQUIRE(QTest::qWaitFor(
                 [&dock]() {
                     const QWidget* thumbnailOrNull =
@@ -305,23 +315,13 @@ TEST_CASE("Properties keeps every field, label and value whole from the narrowes
                     return thumbnailOrNull != nullptr && thumbnailOrNull->isVisible() == true;
                 },
                 SETTLE_TIMEOUT_MILLISECONDS) == true);
-    // A long colour value, as the staircase's Renderable showed it ("0.818579" read as "818579").
-    QLineEdit* redOrNull = dock.findChild<QLineEdit*>(QStringLiteral("worldField:renderable/r"));
-    REQUIRE(redOrNull != nullptr);
-    redOrNull->setText(QStringLiteral("0.818579"));
     REQUIRE(dock.findChild<InspectorSection*>(QStringLiteral("worldMaterial")) != nullptr);
     REQUIRE(dock.findChild<QLineEdit*>(QStringLiteral("worldField:scene/position2")) != nullptr);
-    REQUIRE(dock.findChild<QLineEdit*>(QStringLiteral("worldField:transform/sz")) != nullptr);
     const QScrollArea* scrollOrNull = dock.findChild<QScrollArea*>(QStringLiteral("worldInspectorScroll"));
     REQUIRE(scrollOrNull != nullptr);
     REQUIRE(scrollOrNull->widget() != nullptr);
 
-    for (const int32 width : {WORLD_PROPERTIES_MINIMUM_WIDTH,
-                              NARROW_DOCK_WIDTH,
-                              COLOUR_WRAP_DOCK_WIDTH,
-                              MEDIUM_DOCK_WIDTH,
-                              WIDE_DOCK_WIDTH})
-    {
+    const auto checkDockWidth = [&dock, panelOrNull, scrollOrNull](const int32 width) {
         INFO("Dock width " << width);
         dock.resize(width, DOCK_HEIGHT);
         // The forms wrap at the new width. Let the scroll area process the resulting layout requests
@@ -357,6 +357,12 @@ TEST_CASE("Properties keeps every field, label and value whole from the narrowes
                   SETTLE_TIMEOUT_MILLISECONDS) == true);
         CHECK(dock.width() == width);
         CheckNothingClipped(*panelOrNull);
+    };
+
+    for (const int32 width : DOCK_WIDTHS)
+    {
+        INFO("Imported floor, dock width " << width);
+        checkDockWidth(width);
         // The Material section's labels read whole at every width, beside their values or above them ("Reflectance",
         // not "Reflectance (li…" or "Mod…"), and from the narrow dock up the texture reads whole beside its thumbnail.
         InspectorSection* materialOrNull = dock.findChild<InspectorSection*>(QStringLiteral("worldMaterial"));
@@ -370,6 +376,7 @@ TEST_CASE("Properties keeps every field, label and value whole from the narrowes
         REQUIRE(textureOrNull != nullptr);
         CHECK((width < NARROW_DOCK_WIDTH || textureOrNull->IsElided() == false));
         CHECK(textureOrNull->toolTip().startsWith(QStringLiteral("Base colour map: texture")) == true);
+        CHECK(textureOrNull->toolTip().contains(QStringLiteral("%1 × %1, sRGB colour").arg(TEXTURE_SIZE)) == true);
         if (qEnvironmentVariableIsSet("LUDUS_PROPERTIES_SCREENSHOT_DIRECTORY") == true)
         {
             const QDir shots(qEnvironmentVariable("LUDUS_PROPERTIES_SCREENSHOT_DIRECTORY"));
@@ -377,6 +384,22 @@ TEST_CASE("Properties keeps every field, label and value whole from the narrowes
             REQUIRE(scrollOrNull->widget()->grab().save(
                         shots.filePath(QStringLiteral("properties-%1.png").arg(width))) == true);
         }
+    }
+
+    QAction* createCubeOrNull = workspace.findChild<QAction*>(QStringLiteral("worldCreateCube"));
+    REQUIRE(createCubeOrNull != nullptr);
+    createCubeOrNull->trigger();
+    WaitForWorld(workspace);
+    REQUIRE(workspace.GetSelectedEntity() != floor);
+    REQUIRE(dock.findChildren<InspectorSection*>(QStringLiteral("worldComponent:renderable")).size() == 1);
+    // A long colour value, as the staircase's Renderable showed it ("0.818579" read as "818579").
+    QLineEdit* redOrNull = dock.findChild<QLineEdit*>(QStringLiteral("worldField:renderable/r"));
+    REQUIRE(redOrNull != nullptr);
+    redOrNull->setText(QStringLiteral("0.818579"));
+    for (const int32 width : DOCK_WIDTHS)
+    {
+        INFO("World-created cube");
+        checkDockWidth(width);
     }
 
     // The default World's Transform reads as one Position, Rotation and Scale line each, typed or scrubbed by its
@@ -387,13 +410,22 @@ TEST_CASE("Properties keeps every field, label and value whole from the narrowes
         REQUIRE(fieldOrNull != nullptr);
         return fieldOrNull;
     };
-    const QRect x = GetRectangleIn(dock, *findField("x"));
-    const QRect y = GetRectangleIn(dock, *findField("y"));
-    const QRect z = GetRectangleIn(dock, *findField("z"));
+    const QLineEdit& xField = *findField("x");
+    const QLineEdit& yField = *findField("y");
+    const QLineEdit& zField = *findField("z");
+    CHECK(QTest::qWaitFor(
+              [&dock, &xField, &yField, &zField]() {
+                  const QRect x = GetRectangleIn(dock, xField);
+                  const QRect y = GetRectangleIn(dock, yField);
+                  const QRect z = GetRectangleIn(dock, zField);
+                  return x.right() < y.left() && y.right() < z.left();
+              },
+              SETTLE_TIMEOUT_MILLISECONDS) == true);
+    const QRect x = GetRectangleIn(dock, xField);
+    const QRect y = GetRectangleIn(dock, yField);
+    const QRect z = GetRectangleIn(dock, zField);
     CHECK(y.top() < x.bottom());
     CHECK(z.top() < x.bottom());
-    CHECK(x.right() < y.left());
-    CHECK(y.right() < z.left());
     CHECK(GetRectangleIn(dock, *findField("rx")).top() >= x.bottom());
     CHECK(GetRectangleIn(dock, *findField("sx")).top() >= GetRectangleIn(dock, *findField("rx")).bottom());
     for (const char* key : {"x", "rx", "sx"})
@@ -413,7 +445,7 @@ TEST_CASE("Properties keeps every field, label and value whole from the narrowes
     scaleOrNull->selectAll();
     QTest::keyClicks(scaleOrNull, QStringLiteral("2"));
     CHECK(footerOrNull->isVisible() == true);
-    // Reset brings back the applied values (including the long red typed above) and hides the footer again.
+    // Reset brings back the applied values and hides the footer again.
     QPushButton* resetOrNull = dock.findChild<QPushButton*>(QStringLiteral("worldReset"));
     REQUIRE(resetOrNull != nullptr);
     resetOrNull->click();
