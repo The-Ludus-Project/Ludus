@@ -1587,6 +1587,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/native_session_listener.cpp
         # MainWindow compiles here without the application's crash capture; see ludus_editor_application.
         src/main_window.cpp)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+        # The instrumented World workspace suite can exceed MSVC's default COFF section limit.
+        set_property(SOURCE tests/world_workspace_tests.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+    endif()
     # Keep the small software rasterizer only as an independent test oracle.
     target_sources(ludus_editor_tests PRIVATE src/software_viewport.cpp)
     set_target_properties(ludus_editor_tests PROPERTIES AUTOMOC ON)
