@@ -1,5 +1,7 @@
 #pragma once
 
+#include "internal/world_list_fit.h"
+
 #include <QString>
 #include <QVector>
 #include <QWidget>
@@ -8,6 +10,7 @@ QT_BEGIN_NAMESPACE
 class QEvent;
 class QJsonObject;
 class QPushButton;
+class QShowEvent;
 class QTreeWidget;
 class QTreeWidgetItem;
 QT_END_NAMESPACE
@@ -51,17 +54,26 @@ public:
     void RevealResource(const QString& id);
     void ShowMissingRenderable();
     void ShowStatus(const QString& message);
+    /// The height this panel wants at its current width: its list fitted to its visible rows (WorldListFit), plus
+    /// its actions and caption. The World sidebar sizes the divider above its tabs from it.
+    [[nodiscard]] foundation::int32 GetPreferredHeight() const;
 
 Q_SIGNALS:
+    /// The rows or the expanded materials changed, so the height GetPreferredHeight reports may have too.
+    void PreferredHeightChanged();
     void RenderableActivated(const QString& entityId);
     void MaterialEditRequested(const QString& entityId);
 
 private:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    /// Fit the list to its visible rows and tell the sidebar when that changed the height the panel wants.
+    void fitList();
     [[nodiscard]] bool tryActivateRenderable(const QTreeWidgetItem* itemOrNull);
     void updateActions();
 
     QTreeWidget* mTree;
+    WorldListFit mListFit;
     QPushButton* mCopy;
     QPushButton* mEdit;
     CaptionLabel* mStatus;

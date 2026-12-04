@@ -564,6 +564,9 @@ private:
     void updateHierarchySectionSizes();
     /// Height the entity section needs for its search row and visible rows.
     [[nodiscard]] foundation::int32 entitySectionContentHeight() const;
+    /// Height the current Lights / Materials / Environment tab wants, tab bar included: Lights and Materials fit
+    /// their rows and share the taller of the two, the other tabs keep a fixed minimum.
+    [[nodiscard]] foundation::int32 worldListsPreferredHeight() const;
     WorldMaterialsPanel* mMaterialsPanel;
     WorldEnvironmentPanel* mEnvironmentPanel;
     WorldScatterPanel* mScatterPanel;

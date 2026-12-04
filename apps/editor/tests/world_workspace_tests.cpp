@@ -33,6 +33,7 @@
 #include "internal/world_lighting_coverage.h"
 #include "internal/world_lights_panel.h"
 #include "internal/world_material_creation.h"
+#include "internal/world_materials_panel.h"
 #include "internal/world_parent_conflict.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_surface_bake.h"
@@ -68,6 +69,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGroupBox>
+#include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -101,6 +103,8 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QVBoxLayout>
+#include <algorithm>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -9515,6 +9519,225 @@ TEST_CASE("The World entity list sizes to its rows and leaves leftover height to
         ->setCurrentItem(entitiesOrNull->topLevelItem(0), 0, QItemSelectionModel::ClearAndSelect);
     QApplication::processEvents();
     CHECK(sectionsOrNull->sizes() == afterDrag);
+}
+
+namespace
+{
+/// A World with `entityCount` entities, opened in a sidebar-sized workspace like the one the MacBook capture shows.
+struct LightsTabWorld final
+{
+    QTemporaryDir Directory;
+    WorldWorkspace View;
+    WorldLightsPanel* LightsOrNull = nullptr;
+    WorldMaterialsPanel* MaterialsOrNull = nullptr;
+    QTabWidget* TabsOrNull = nullptr;
+    QSplitter* SectionsOrNull = nullptr;
+};
+
+/// Light rows named like the capture's: two point lights and a spot light, then generic ones.
+QVector<WorldLightRow> MakeLightRows(qsizetype count)
+{
+    QVector<WorldLightRow> rows;
+    for (qsizetype index = 0; index < count; ++index)
+    {
+        WorldLightRow row;
+        row.Origin = WorldLightOrigin::WorldLight;
+        row.Key = {LightSourceKind::Light, static_cast<ludus::foundation::uint64>(index + 1)};
+        row.EntityKey = QStringLiteral("light-%1").arg(index);
+        row.Label = QStringLiteral("Light %1").arg(index + 1);
+        row.KindLabel = QStringLiteral("Point light");
+        rows.append(row);
+    }
+    return rows;
+}
+
+/// Fails for every pair of shown child widgets of `page` that overlap, and for any that leaves the page.
+void CheckNoOverlappingPageChildren(const QWidget& page)
+{
+    QVector<const QWidget*> shown;
+    for (const QWidget* childOrNull : page.findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
+    {
+        if (childOrNull->isVisible() == true && childOrNull->isWindow() == false)
+        {
+            shown.append(childOrNull);
+        }
+    }
+    REQUIRE(shown.isEmpty() == false);
+    for (qsizetype first = 0; first < shown.size(); ++first)
+    {
+        INFO(shown[first]->objectName().toStdString());
+        CHECK(page.rect().contains(shown[first]->geometry()) == true);
+        for (qsizetype second = first + 1; second < shown.size(); ++second)
+        {
+            INFO("overlaps " << shown[second]->objectName().toStdString());
+            CHECK(shown[first]->geometry().intersects(shown[second]->geometry()) == false);
+        }
+    }
+}
+} // namespace
+
+TEST_CASE("The World Lights tab fits its rows and gives the entity list the rest", "[editor][world][layout]")
+{
+    using ludus::foundation::int32;
+    // The entity list is crowded: 19 entities in a window as short as a 13-inch MacBook's default.
+    constexpr int32 ENTITY_COUNT = 19;
+    constexpr int32 SHORT_LIST_ROWS = 3;
+    constexpr int32 LONG_LIST_ROWS = 14;
+    // Rows beyond this scroll instead of pushing the entity list out.
+    constexpr int32 PREFERRED_MAXIMUM_ROWS = 8;
+    QTemporaryDir directory;
+    const auto path = Fixture(directory);
+    QJsonObject world = QJsonDocument::fromJson(Read(path)).object();
+    const QJsonObject prototype = world.value(QStringLiteral("entities")).toArray().first().toObject();
+    QJsonArray entities;
+    for (int32 index = 0; index < ENTITY_COUNT; ++index)
+    {
+        QJsonObject entity = prototype;
+        entity.insert(QStringLiteral("id"), QStringLiteral("entity-%1").arg(index));
+        entity.insert(QStringLiteral("name"), QStringLiteral("Entity %1").arg(index));
+        entities.append(entity);
+    }
+    world.insert(QStringLiteral("entities"), entities);
+    Write(path, QJsonDocument(world).toJson());
+    WorldWorkspace view;
+    view.SetProject(directory.path(), 1);
+    REQUIRE(view.Open(path) == true);
+    ApplyWorkspaceStyle(&view);
+    WorldLightsPanel* lightsOrNull = view.findChild<WorldLightsPanel*>();
+    WorldMaterialsPanel* materialsOrNull = view.findChild<WorldMaterialsPanel*>();
+    QTabWidget* tabsOrNull = view.findChild<QTabWidget*>(QStringLiteral("worldSidebarLists"));
+    QSplitter* sectionsOrNull = view.findChild<QSplitter*>(QStringLiteral("worldHierarchySections"));
+    QTreeWidget* entityTreeOrNull = view.findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+    REQUIRE(lightsOrNull != nullptr);
+    REQUIRE(materialsOrNull != nullptr);
+    REQUIRE(tabsOrNull != nullptr);
+    REQUIRE(sectionsOrNull != nullptr);
+    REQUIRE(entityTreeOrNull != nullptr);
+    QTreeWidget* lightTreeOrNull = lightsOrNull->findChild<QTreeWidget*>(QStringLiteral("worldLights"));
+    const QPushButton* soloOrNull = lightsOrNull->findChild<QPushButton*>(QStringLiteral("worldLightsSolo"));
+    const QLabel* hintOrNull = lightsOrNull->findChild<QLabel*>(QStringLiteral("worldLightsStatus"));
+    REQUIRE(lightTreeOrNull != nullptr);
+    REQUIRE(soloOrNull != nullptr);
+    REQUIRE(hintOrNull != nullptr);
+
+    for (const QSize size : {QSize(1024, 520), QSize(900, 520)})
+    {
+        view.resize(size);
+        view.show();
+        QApplication::processEvents();
+        QTest::qWait(50);
+        // The list with rows comes first: an empty list has no row to measure.
+        int32 shortListRowHeight = 0;
+        for (const int32 count : {SHORT_LIST_ROWS, 0, LONG_LIST_ROWS})
+        {
+            INFO(size.width() << "x" << size.height() << " with " << count << " lights");
+            lightsOrNull->SetRows(MakeLightRows(count), {});
+            if (count > 0 && shortListRowHeight == 0)
+            {
+                shortListRowHeight = lightTreeOrNull->sizeHintForRow(0);
+            }
+            // Refreshing the World also settles the divider; nudge the window as a resize would.
+            view.resize(size.width(), size.height() + 1);
+            QApplication::processEvents();
+            view.resize(size);
+            QApplication::processEvents();
+            tabsOrNull->setCurrentWidget(lightsOrNull);
+            QApplication::processEvents();
+
+            CheckNoOverlappingPageChildren(*lightsOrNull);
+            const QList<int> sizes = sectionsOrNull->sizes();
+            REQUIRE(sizes.size() == 2);
+            const int32 chrome = tabsOrNull->height() - lightsOrNull->height();
+            const int32 rowHeight =
+                lightTreeOrNull->sizeHintForRow(0) > 0 ? lightTreeOrNull->sizeHintForRow(0) : shortListRowHeight;
+            const int32 listChrome = lightTreeOrNull->header()->height() + lightTreeOrNull->frameWidth() * 2;
+            // The tabs are no taller than the taller of the two lists asks for: the empty area under three lights is
+            // gone, and the entity list has the rest.
+            const int32 asked = std::max(lightsOrNull->GetPreferredHeight(), materialsOrNull->GetPreferredHeight());
+            CHECK(sizes[1] <= chrome + asked + 1);
+            CHECK(sizes[0] + sectionsOrNull->handleWidth() + sizes[1] == sectionsOrNull->height());
+            // Solo and Enable All sit directly under the list, however many lights there are.
+            CHECK(soloOrNull->geometry().top() - lightTreeOrNull->geometry().bottom() <=
+                  lightsOrNull->layout()->spacing() + 1);
+            if (count <= PREFERRED_MAXIMUM_ROWS)
+            {
+                // A short list is no taller than its rows (at least a few), so no empty area is left inside it. An
+                // empty list has no row to measure, so it may be a row off.
+                const int32 slack = count == 0 ? rowHeight : lightTreeOrNull->frameWidth();
+                CHECK(lightTreeOrNull->height() <= listChrome + std::max(count, SHORT_LIST_ROWS) * rowHeight + slack);
+            }
+            else
+            {
+                // A long list takes the room it is given and scrolls.
+                CHECK(lightTreeOrNull->verticalScrollBar()->maximum() > 0);
+                CHECK(lightTreeOrNull->height() >= listChrome + SHORT_LIST_ROWS * rowHeight);
+            }
+            if (count == 0)
+            {
+                // The empty list keeps its one-paragraph hint, wrapped to the sidebar's width and not cut off.
+                CHECK(hintOrNull->isVisible() == true);
+                CHECK(hintOrNull->height() >= hintOrNull->heightForWidth(hintOrNull->width()));
+            }
+            // The Materials tab keeps the divider where it is.
+            tabsOrNull->setCurrentWidget(materialsOrNull);
+            QApplication::processEvents();
+            CHECK(sectionsOrNull->sizes() == sizes);
+            CheckNoOverlappingPageChildren(*materialsOrNull);
+            // The Environment tab may need more room than a list, and gets at least its own minimum.
+            tabsOrNull->setCurrentIndex(2);
+            QApplication::processEvents();
+            CHECK(sectionsOrNull->sizes()[1] >= tabsOrNull->minimumSizeHint().height());
+        }
+    }
+}
+
+TEST_CASE("The World Materials list is as tall as its visible rows, and stops at a screenful",
+          "[editor][world][layout]")
+{
+    using ludus::foundation::int32;
+    constexpr int32 SHORT_LIST_ROWS = 3;
+    constexpr int32 LONG_LIST_ROWS = 20;
+    QVector<WorldMaterialRow> rows;
+    for (int32 index = 0; index < LONG_LIST_ROWS; ++index)
+    {
+        rows.append({QStringLiteral("material/%1").arg(index, 8, 16, QLatin1Char('0')),
+                     QStringLiteral("Material %1").arg(index),
+                     {{QStringLiteral("entity-%1").arg(index), QStringLiteral("Entity %1").arg(index)}}});
+    }
+    QWidget window;
+    QVBoxLayout* layout = new QVBoxLayout(&window);
+    WorldMaterialsPanel* panelOrNull = new WorldMaterialsPanel(&window);
+    layout->addWidget(panelOrNull);
+    window.resize(240, 400);
+    window.show();
+    QTreeWidget* treeOrNull = panelOrNull->findChild<QTreeWidget*>(QStringLiteral("worldMaterials"));
+    REQUIRE(treeOrNull != nullptr);
+    QSignalSpy heightChanged(panelOrNull, &WorldMaterialsPanel::PreferredHeightChanged);
+
+    panelOrNull->SetRows(rows.mid(0, SHORT_LIST_ROWS));
+    QApplication::processEvents();
+    const int32 shortHeight = treeOrNull->height();
+    const int32 shortPreferred = panelOrNull->GetPreferredHeight();
+    // A short list is only as tall as its rows, however tall the window: its actions sit under the last row.
+    CHECK(treeOrNull->height() == treeOrNull->maximumHeight());
+    CHECK(window.height() > panelOrNull->height());
+    const QPushButton* copyOrNull = panelOrNull->findChild<QPushButton*>(QStringLiteral("worldCopyMaterialId"));
+    REQUIRE(copyOrNull != nullptr);
+    CHECK(copyOrNull->geometry().top() - treeOrNull->geometry().bottom() <= layout->spacing() + 1);
+
+    // Expanding a material adds its renderable to the rows the list asks for.
+    treeOrNull->topLevelItem(0)->setExpanded(true);
+    QApplication::processEvents();
+    CHECK(heightChanged.isEmpty() == false);
+    CHECK(treeOrNull->height() > shortHeight);
+    CHECK(panelOrNull->GetPreferredHeight() > shortPreferred);
+
+    // A long list asks for a screenful, no more, and scrolls the rest.
+    panelOrNull->SetRows(rows);
+    QApplication::processEvents();
+    CHECK(treeOrNull->maximumHeight() >= QWIDGETSIZE_MAX);
+    CHECK(panelOrNull->GetPreferredHeight() < treeOrNull->sizeHintForRow(0) * LONG_LIST_ROWS);
+    CHECK(treeOrNull->verticalScrollBar()->maximum() > 0);
 }
 
 TEST_CASE("World eye assignments and optical edits survive save, reopen and reimport", "[editor][world][eye]")

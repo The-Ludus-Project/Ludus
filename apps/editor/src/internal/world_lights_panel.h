@@ -4,6 +4,7 @@
 
 #include "internal/light_switches.h"
 #include "internal/world_document.h"
+#include "internal/world_list_fit.h"
 
 #include <QString>
 #include <QStringList>
@@ -12,6 +13,7 @@
 
 QT_BEGIN_NAMESPACE
 class QLabel;
+class QShowEvent;
 class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -121,14 +123,22 @@ public:
     /// EntityKeys contain it, or clear the selection when no light does. An empty key keeps a selected light that
     /// has no entity, whose properties the inspector shows in place of an entity's.
     void SelectEntityLight(const QString& entityKey);
+    /// The height this panel wants at its current width: its list fitted to its rows (WorldListFit), plus its
+    /// commands and hint. The World sidebar sizes the divider above its tabs from it.
+    [[nodiscard]] foundation::int32 GetPreferredHeight() const;
 
 Q_SIGNALS:
+    /// The rows changed, so the height GetPreferredHeight reports may have too.
+    void PreferredHeightChanged();
     /// The user asked for `change`; `message` describes it for the status line.
     void LightsChangeRequested(const ludus::editor::WorldLightChange& change, const QString& message);
     /// The user selected `row`; show its entity's properties, or its own when EntityKeys is empty.
     void LightSelected(const ludus::editor::WorldLightRow& row);
 
 private:
+    void showEvent(QShowEvent* event) override;
+    /// Fit the list to its rows and tell the sidebar when that changed the height the panel wants.
+    void fitList();
     void rowChanged(QTreeWidgetItem* item);
     /// Refresh labels, tooltips and switches of an unchanged list without touching scroll or selection.
     void updateItems();
@@ -141,6 +151,7 @@ private:
     QVector<WorldLightRow> mRows;
     LightSwitchSet mSwitches;
     QTreeWidget* mTreeOrNull = nullptr;
+    WorldListFit mListFit;
     QPushButton* mSoloOrNull = nullptr;
     QPushButton* mEnableAllOrNull = nullptr;
     QPushButton* mRemoveMissingOrNull = nullptr;

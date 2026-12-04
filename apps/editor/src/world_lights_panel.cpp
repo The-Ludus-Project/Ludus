@@ -10,9 +10,11 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLayout>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSet>
+#include <QShowEvent>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -29,8 +31,6 @@ constexpr int32 NAME_COLUMN = 0;
 constexpr int32 KIND_COLUMN = 1;
 /// Significant digits of radiance, intensity and power in row tooltips.
 constexpr int32 DISPLAY_SIGNIFICANT_DIGITS = 4;
-/// Smallest list height that still shows a header and a few rows.
-constexpr int32 MIN_LIST_HEIGHT = 120;
 
 bool IsImported(WorldLightOrigin origin) noexcept
 {
@@ -428,7 +428,8 @@ WorldLightsPanel::WorldLightsPanel(QWidget* parentOrNull) : QWidget(parentOrNull
     mTreeOrNull->header()->setSectionResizeMode(KIND_COLUMN, QHeaderView::ResizeToContents);
     mTreeOrNull->setItemsExpandable(false);
     mTreeOrNull->setRootIsDecorated(false);
-    mTreeOrNull->setMinimumHeight(MIN_LIST_HEIGHT);
+    // Every row is one line, so the list can size itself from its first row, and a long list stays cheap.
+    mTreeOrNull->setUniformRowHeights(true);
     // A long name loses its middle, as in the Materials list, so its start and its end both stay visible; the full
     // name is in the row's tooltip.
     mTreeOrNull->setTextElideMode(Qt::ElideMiddle);
@@ -436,6 +437,8 @@ WorldLightsPanel::WorldLightsPanel(QWidget* parentOrNull) : QWidget(parentOrNull
     mTreeOrNull->setAllColumnsShowFocus(true);
     mTreeOrNull->setToolTip(QStringLiteral("Switch any light on or off. An imported area light can cover several "
                                            "emissive shapes. Switching it off keeps its authored values."));
+    // The list is only as tall as its rows (up to a screenful), so Solo and Enable All sit directly under the last
+    // light instead of at the far end of a tall empty list. Spare height is left empty at the foot of the page.
     layout->addWidget(mTreeOrNull, 1);
     QHBoxLayout* commands = new QHBoxLayout;
     mSoloOrNull = new QPushButton(QStringLiteral("Solo"), this);
@@ -465,6 +468,9 @@ WorldLightsPanel::WorldLightsPanel(QWidget* parentOrNull) : QWidget(parentOrNull
     mStatusOrNull->setWordWrap(true);
     mStatusOrNull->setProperty("visualRole", QStringLiteral("secondary"));
     layout->addWidget(mStatusOrNull);
+    // Takes the height the list does not: a short page ends in empty space rather than stretching its commands.
+    layout->addStretch(0);
+    fitList();
     connect(mTreeOrNull, &QTreeWidget::itemChanged, this, &WorldLightsPanel::rowChanged);
     connect(mTreeOrNull, &QTreeWidget::itemSelectionChanged, this, &WorldLightsPanel::selectionChanged);
     connect(mSoloOrNull, &QPushButton::clicked, this, [this]() {
@@ -524,6 +530,30 @@ void WorldLightsPanel::SetRows(QVector<WorldLightRow> rows, LightSwitchSet switc
     mStatusOrNull->setText(status);
     mStatusOrNull->setVisible(status.isEmpty() == false);
     updateCommands();
+    fitList();
+}
+foundation::int32 WorldLightsPanel::GetPreferredHeight() const
+{
+    const QLayout* panelLayout = layout();
+    const foundation::int32 minimum = panelLayout->hasHeightForWidth() == true
+                                          ? panelLayout->minimumHeightForWidth(width())
+                                          : panelLayout->minimumSize().height();
+    return minimum - mTreeOrNull->minimumHeight() + mListFit.PreferredHeight;
+}
+void WorldLightsPanel::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    // The first rows may have been measured before the style gave them their height.
+    fitList();
+}
+void WorldLightsPanel::fitList()
+{
+    const WorldListFit previous = mListFit;
+    mListFit = ApplyWorldListFit(*mTreeOrNull);
+    if (mListFit.PreferredHeight != previous.PreferredHeight)
+    {
+        Q_EMIT PreferredHeightChanged();
+    }
 }
 void WorldLightsPanel::updateItems()
 {

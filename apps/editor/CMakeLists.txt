@@ -913,6 +913,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_property_editor.h
     src/internal/caption_label.h
     src/caption_label.cpp
+    src/internal/world_list_fit.h
+    src/world_list_fit.cpp
     src/internal/world_lights_panel.h
     src/world_lights_panel.cpp
     src/internal/world_material_document.h

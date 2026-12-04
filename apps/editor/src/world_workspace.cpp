@@ -101,6 +101,8 @@
 #include <QStringList>
 #include <QStringView>
 #include <QStyle>
+#include <QStyleOption>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -162,7 +164,7 @@ constexpr foundation::int32 ENTITY_LIST_MINIMUM_HEIGHT = 96;
 constexpr foundation::int32 HIERARCHY_MINIMUM_WIDTH = 130;
 constexpr foundation::int32 ENTITY_SECTION_STRETCH = 0;
 constexpr foundation::int32 WORLD_LISTS_SECTION_STRETCH = 1;
-/// Smallest Lights / Materials pane: tab bar, a short list and its commands.
+/// Smallest pane for a tab that does not fit its rows (Environment, Scatter): tab bar and a short form.
 constexpr foundation::int32 WORLD_LISTS_MINIMUM_HEIGHT = 180;
 /// Slack added to the entity section so the last row is not flush with the divider.
 constexpr foundation::int32 ENTITY_SECTION_PADDING = design::SPACING_EXTRA_SMALL;
@@ -173,6 +175,28 @@ constexpr QLatin1StringView LEVEL_FILE_SUFFIX(".lulevel");
 constexpr QStringView WORLD_BREADCRUMB_SEPARATOR = u" › ";
 /// Starts the breadcrumb while the World has unsaved changes; it stays visible however narrow the row is.
 constexpr QStringView WORLD_UNSAVED_MARK = u"● ";
+/// The Lights / Materials / Environment tabs, as tall as the tab on show rather than the tallest tab, so a short list
+/// is not held open by the Environment form. Switching tabs changes the height; the width stays that of the widest.
+class WorldListTabs final : public QTabWidget
+{
+public:
+    using QTabWidget::QTabWidget;
+    [[nodiscard]] QSize minimumSizeHint() const override
+    {
+        const QWidget* pageOrNull = currentWidget();
+        if (pageOrNull == nullptr)
+        {
+            return QTabWidget::minimumSizeHint();
+        }
+        QStyleOptionTabWidgetFrame option;
+        initStyleOption(&option);
+        option.state = QStyle::State_None;
+        const QSize padding = style()->sizeFromContents(QStyle::CT_TabWidget, &option, QSize(0, 0), this);
+        const foundation::int32 tabs = tabBar()->isVisibleTo(this) == true ? tabBar()->sizeHint().height() : 0;
+        return QSize(QTabWidget::minimumSizeHint().width(),
+                     padding.height() + tabs + pageOrNull->minimumSizeHint().height());
+    }
+};
 /// A project-relative World path as a breadcrumb: "authoring/starter.world.json" reads "authoring › starter".
 QString MakeWorldBreadcrumb(const QString& relativePath)
 {
@@ -1215,7 +1239,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     });
     connect(generateTerrain, &QAction::triggered, this, [this]() { showTerrainAuthoring(); });
 
-    mWorldLists = new QTabWidget(sections);
+    mWorldLists = new WorldListTabs(sections);
     mWorldLists->setObjectName(QStringLiteral("worldSidebarLists"));
     mLightsPanel = new WorldLightsPanel(mWorldLists);
     mMaterialsPanel = new WorldMaterialsPanel(mWorldLists);
@@ -1234,6 +1258,19 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     sections->setStretchFactor(0, ENTITY_SECTION_STRETCH);
     sections->setStretchFactor(1, WORLD_LISTS_SECTION_STRETCH);
     connect(sections, &QSplitter::splitterMoved, this, [this]() { mHasUserMovedHierarchySections = true; });
+    // The tabs ask for different heights, so the divider follows the tab shown and the rows it lists.
+    connect(mWorldLists, &QTabWidget::currentChanged, this, [this]() {
+        mWorldLists->updateGeometry();
+        updateHierarchySectionSizes();
+    });
+    connect(mLightsPanel,
+            &WorldLightsPanel::PreferredHeightChanged,
+            this,
+            &WorldWorkspace::updateHierarchySectionSizes);
+    connect(mMaterialsPanel,
+            &WorldMaterialsPanel::PreferredHeightChanged,
+            this,
+            &WorldWorkspace::updateHierarchySectionSizes);
     connect(mMaterialsPanel, &WorldMaterialsPanel::RenderableActivated, this, [this](const QString& id) {
         if (Pending_ == false && SceneBusy() == false && SelectEntity(id) == false)
         {
@@ -2542,6 +2579,28 @@ foundation::int32 WorldWorkspace::entitySectionContentHeight() const
     return searchHeight + spacing + treeHeight + ENTITY_SECTION_PADDING;
 }
 
+foundation::int32 WorldWorkspace::worldListsPreferredHeight() const
+{
+    if (mWorldLists == nullptr)
+    {
+        return WORLD_LISTS_MINIMUM_HEIGHT;
+    }
+    const QWidget* currentOrNull = mWorldLists->currentWidget();
+    if (currentOrNull == nullptr)
+    {
+        return WORLD_LISTS_MINIMUM_HEIGHT;
+    }
+    // The tab bar and the frame around the page: what the tabs add to the page they show.
+    const foundation::int32 chrome =
+        mWorldLists->minimumSizeHint().height() - currentOrNull->minimumSizeHint().height();
+    if (currentOrNull == mLightsPanel || currentOrNull == mMaterialsPanel)
+    {
+        // Both lists ask for the same room, so the divider stays put when the user flips between them.
+        return chrome + std::max(mLightsPanel->GetPreferredHeight(), mMaterialsPanel->GetPreferredHeight());
+    }
+    return std::max(mWorldLists->minimumSizeHint().height(), WORLD_LISTS_MINIMUM_HEIGHT);
+}
+
 void WorldWorkspace::updateHierarchySectionSizes()
 {
     if (mHierarchySectionsOrNull == nullptr || mHasUserMovedHierarchySections == true)
@@ -2557,9 +2616,7 @@ void WorldWorkspace::updateHierarchySectionSizes()
     const foundation::int32 entityMinimum =
         (mEntitySearch != nullptr ? mEntitySearch->sizeHint().height() : 0) + ENTITY_LIST_MINIMUM_HEIGHT;
     const foundation::int32 entityHint = std::max(entitySectionContentHeight(), entityMinimum);
-    const foundation::int32 listsPreferred =
-        mWorldLists != nullptr ? std::max(mWorldLists->minimumSizeHint().height(), WORLD_LISTS_MINIMUM_HEIGHT)
-                               : WORLD_LISTS_MINIMUM_HEIGHT;
+    const foundation::int32 listsPreferred = worldListsPreferredHeight();
     foundation::int32 entitySize = entityHint;
     foundation::int32 listsSize = total - handle - entitySize;
     if (listsSize < listsPreferred && total - handle - listsPreferred >= entityMinimum)
