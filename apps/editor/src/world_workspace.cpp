@@ -107,6 +107,10 @@
 #include <QWidgetAction>
 
 #if defined(Q_OS_WASM)
+#    include <QEvent>
+#    include <QRect>
+#    include <QScreen>
+
 #    include <emscripten.h>
 #endif
 
@@ -138,7 +142,53 @@ EM_JS(void, TraceWorldApplyAvailability, (foundation::int32 isEnabled), {
     if (screen?.dataset.measureWorldEdits !== 'true') return;
     screen.dataset.worldApplyEnabled = isEnabled !== 0 ? 'true' : 'false';
 });
+EM_JS(foundation::int32, IsWorldEditMeasurementEnabled, (), {
+    return document.getElementById('screen')?.dataset.measureWorldEdits === 'true' ? 1 : 0;
+});
+EM_JS(void, TraceWorldControlPoint, (const char* name, foundation::int32 x, foundation::int32 y,
+                                     foundation::int32 width, foundation::int32 height), {
+    const screen = document.getElementById('screen');
+    if (screen == null || width <= 0 || height <= 0) return;
+    const bounds = screen.getBoundingClientRect();
+    const point = JSON.stringify({x: bounds.left + x * bounds.width / width,
+        y: bounds.top + y * bounds.height / height, width: innerWidth, height: innerHeight});
+    const key = UTF8ToString(name);
+    if (screen.dataset[key] !== point) screen.dataset[key] = point;
+});
 // clang-format on
+
+// Qt/Wasm draws these controls on a canvas. Publish their painted centers for
+// the opt-in browser qualification, which still clicks and types through Qt.
+class WorldControlPointTrace final : public QObject
+{
+public:
+    WorldControlPointTrace(QWidget& inoutControl, const char* name)
+        : QObject(&inoutControl), mControl(inoutControl), mName(name)
+    {
+        inoutControl.installEventFilter(this);
+    }
+
+private:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::Paint)
+        {
+            const QPoint center = mControl.rect().center();
+            if (mControl.visibleRegion().contains(center) == true)
+            {
+                const QScreen* screen = mControl.screen();
+                LUDUS_REQUIRE(screen != nullptr);
+                const QRect bounds = screen->geometry();
+                const QPoint position = mControl.mapToGlobal(center) - bounds.topLeft();
+                TraceWorldControlPoint(mName, position.x(), position.y(), bounds.width(), bounds.height());
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+    QWidget& mControl;
+    const char* mName;
+};
 #endif
 
 /// Room in a recovery envelope for its header line and SHA-256 hex digest line.
@@ -1348,6 +1398,12 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     Reset_->setToolTip(QStringLiteral("Return the fields to the last applied edit"));
     Apply_ = new QPushButton(QStringLiteral("Apply Changes"), commitButtons);
     Apply_->setObjectName(QStringLiteral("worldApply"));
+#if defined(Q_OS_WASM)
+    if (IsWorldEditMeasurementEnabled() != 0)
+    {
+        new WorldControlPointTrace(*Apply_, "worldApplyPoint");
+    }
+#endif
     Apply_->setProperty("visualRole", QStringLiteral("primary"));
     Apply_->setToolTip(QStringLiteral("Validate the edited fields together and apply them as one undo step"));
     commit->AddWidget(*Reset_, 1);
@@ -4349,6 +4405,12 @@ void WorldWorkspace::addImportedRenderableRows(InspectorSection& inoutSection,
                 ShowCompactNumber(*field, values[axis], QString());
                 field->setObjectName(QStringLiteral("worldField:") + fieldKey);
                 field->setAccessibleName(vector.Title + QStringLiteral(" ") + QString(QChar('X' + axis)));
+#if defined(Q_OS_WASM)
+                if (fieldKey == QStringLiteral("scene/position0") && IsWorldEditMeasurementEnabled() != 0)
+                {
+                    new WorldControlPointTrace(*field, "worldPositionXPoint");
+                }
+#endif
                 Fields_.insert(fieldKey, field);
                 connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(); });
                 components.append(

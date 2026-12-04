@@ -243,27 +243,48 @@ async function describeStall(page) {
       })),
       qtEvents: control ? {isWaiting: control.resume != null, unsent: control.pendingEvents?.length} : null,
       status: document.querySelector('#screen')?.dataset.viewportPrompt,
+      controls: {
+        positionX: document.querySelector('#screen')?.dataset.worldPositionXPoint,
+        apply: document.querySelector('#screen')?.dataset.worldApplyPoint,
+        applyEnabled: document.querySelector('#screen')?.dataset.worldApplyEnabled,
+      },
     };
   });
 }
 
+async function readControlPoint(page, name) {
+  const point = await page.waitForFunction(name => {
+    const {dataset} = document.querySelector('#screen');
+    if (name === 'worldApplyPoint' && dataset.worldApplyEnabled !== 'true') return null;
+    const point = JSON.parse(dataset[name] ?? 'null');
+    return point?.width === innerWidth && point?.height === innerHeight ? point : null;
+  }, name, {timeout: timeLimit}).catch(error => {
+    throw new Error(`The World inspector did not paint an available ${name} control`, {cause: error});
+  });
+  try {
+    return await point.jsonValue();
+  } finally {
+    await point.dispose();
+  }
+}
+
 async function replaceField(page, x) {
-  await page.mouse.click(1280, 429);
+  const point = await readControlPoint(page, 'worldPositionXPoint');
+  await page.mouse.click(point.x, point.y);
   await page.keyboard.press('Home');
   await page.keyboard.press('Shift+End');
   await page.keyboard.type(String(x));
 }
 
 async function applyField(page) {
-  await page.waitForFunction(() => document.querySelector('#screen').dataset.worldApplyEnabled === 'true',
-    null, {timeout: timeLimit});
+  const point = await readControlPoint(page, 'worldApplyPoint');
   // Capture the real browser input before Qt processes the action.
   await page.evaluate(() => {
     document.addEventListener('pointerdown', event => {
       if (event.isTrusted) window.qaWorld.input = performance.now();
     }, {capture: true, once: true});
   });
-  await page.mouse.click(1350, 880);
+  await page.mouse.click(point.x, point.y);
   return page.evaluate(() => window.qaWorld.input);
 }
 
@@ -389,6 +410,7 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
         if (shouldResize) {
           const narrow = {width: 1200, height: viewport.height};
           await page.setViewportSize(narrow);
+          await readControlPoint(page, 'worldApplyPoint');
           await page.screenshot({path: resolve(output, `draft-narrow-${api}-${placementCount}.png`)});
           await page.setViewportSize(viewport);
           await page.screenshot({path: resolve(output, `draft-restored-${api}-${placementCount}.png`)});
