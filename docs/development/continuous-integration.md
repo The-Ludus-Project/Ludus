@@ -404,9 +404,10 @@ The **Develop health** job in `develop-health-gate.yml` runs on every pull
 request targeting `develop`, alone in its workflow (see
 [pull-request runner budget](#pull-request-runner-budget)). It reads completed `Batched integration and promotion` runs on `main`,
 newest first, and uses the latest *validated* batch: one whose suites ran. Ticks
-that captured nothing, failed captures and cancelled runs are skipped, except a
-batch [stopped early](#stop-a-failed-batch-early) by **Cancel failed batch**: it is
-red, and its failed (not cancelled) suite jobs are the jobs to fix. A batch
+that captured nothing, failed captures and ordinary cancellations are skipped.
+A batch [stopped early](#stop-a-failed-batch-early) by **Cancel failed batch** is
+red. If GitHub marks a running job cancelled and annotates it with an execution
+timeout, Develop health counts that job as failed. A batch
 whose suites all passed is green even if its promotion then failed. If no
 validated batch appears within the scan bound, develop is treated as open.
 Because the gate reads run history rather than coordinator state, it applies as
@@ -763,7 +764,8 @@ the batch holds at most three ARM runners. They used to wait for native, which p
 their ten minutes after the longest job (batch 44859003421 ended at 147 minutes,
 136 of them on the macOS chain). The Linux wiki call, Intel documentation tools and Windows threading
 start at candidate capture alongside the browser, Windows and recovery
-workflows. The Linux call builds and verifies the public API
+workflows. Intel documentation tools have 25 minutes for the cold Doxygen
+source build and the same reference and offline checks as ARM. The Linux call builds and verifies the public API
 and the browser editor, checks sample playback and uploads the Pages artifact.
 Promotion waits for all three wiki calls and both threading checks. Only the
 post-promotion job deploys the candidate wiki.

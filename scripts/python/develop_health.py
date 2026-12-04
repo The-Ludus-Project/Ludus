@@ -50,6 +50,7 @@ PENDING_PROMOTION_SUCCESSORS: dict[tuple[str, str], str] = {}
 WORKFLOW_DIRECTORY = Path(".github/workflows")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
 FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "cancelled", "startup_failure"})
+EXECUTION_TIMEOUT = re.compile(r"The job has exceeded the maximum execution time of (?:\d+h)?\d+m\d+s")
 DECLARATION = re.compile(r"^[ \t]*Batch-Fix:[ \t]*(\S[^\r\n]*?)[ \t]*\r?$", re.MULTILINE)
 MAX_DECLARATIONS = 32
 MAX_METADATA_BYTES = 2 * 1024 * 1024
@@ -147,7 +148,26 @@ def list_jobs(client, run_id: int) -> list[dict]:
     raise HealthError(f"Run {run_id} has more jobs than the bounded listing reads.")
 
 
-def classify_batch(run: dict, jobs: list[dict]) -> Health | None:
+def reported_execution_timeouts(client, jobs: list[dict]) -> frozenset[str]:
+    """Read GitHub's timeout reason when a running suite is marked cancelled."""
+    timeouts = set()
+    for job in jobs:
+        if (split_batch_job(job.get("name")) is None or job.get("conclusion") != "cancelled"
+                or not job.get("runner_name") or not isinstance(job.get("id"), int)):
+            continue
+        if not any(step.get("conclusion") == "cancelled" and step.get("started_at")
+                   for step in (job.get("steps") or ()) if isinstance(step, dict)):
+            continue
+        annotations = client.get(f"check-runs/{job['id']}/annotations?per_page=50")
+        if not isinstance(annotations, list):
+            raise HealthError(f"Job {job['id']} returned no annotation listing.")
+        if any(isinstance(annotation, dict) and annotation.get("annotation_level") == "failure"
+               and EXECUTION_TIMEOUT.fullmatch(str(annotation.get("message", ""))) for annotation in annotations):
+            timeouts.add(job["name"])
+    return frozenset(timeouts)
+
+
+def classify_batch(run: dict, jobs: list[dict], *, execution_timeouts: frozenset[str] = frozenset()) -> Health | None:
     """Return the health a completed batch run establishes, or None if it validated nothing.
 
     A tick that captured nothing skips every suite; a cancelled run, or one whose
@@ -157,7 +177,8 @@ def classify_batch(run: dict, jobs: list[dict]) -> Health | None:
 
     A batch that the coordinator's stop job cancelled after a suite failed is
     red: its failed suites rejected the candidate, and the jobs cancelled to free
-    the queue are not failures.
+    the queue are not failures. GitHub can also label a job that exhausted its
+    execution timeout as cancelled, which still rejects the candidate.
     """
     if not isinstance(run.get("id"), int):
         return None
@@ -165,13 +186,22 @@ def classify_batch(run: dict, jobs: list[dict]) -> Health | None:
     if run.get("conclusion") == "cancelled":
         stopped = any(job.get("name") == batch_ci.STOP_JOB and job.get("conclusion") not in {None, "skipped"}
                       for job in jobs)
-        failed = sorted({job["name"] for job in batch_ci.failed_suite_jobs(suites)}) if stopped else []
+        if not stopped and not execution_timeouts:
+            return None
+        failed = sorted(execution_timeouts | {job["name"] for job in batch_ci.failed_suite_jobs(suites)})
         return Health(run["id"], str(run.get("html_url", "")), tuple(failed)) if failed else None
     ran = [job for job in suites if job.get("conclusion") not in {None, "skipped"}]
     if not ran:
         return None
     failed = sorted({job["name"] for job in ran if job.get("conclusion") in FAILED_CONCLUSIONS})
     return Health(run["id"], str(run.get("html_url", "")), tuple(failed))
+
+
+def read_batch(client, run: dict) -> Health | None:
+    jobs = list_jobs(client, run["id"])
+    if run.get("conclusion") == "cancelled":
+        return classify_batch(run, jobs, execution_timeouts=reported_execution_timeouts(client, jobs))
+    return classify_batch(run, jobs)
 
 
 def validated_batches(client):
@@ -189,7 +219,7 @@ def validated_batches(client):
         for run in sorted((run for run in runs if isinstance(run, dict) and isinstance(run.get("id"), int)),
                           key=lambda run: run["id"], reverse=True):
             scanned += 1
-            health = classify_batch(run, list_jobs(client, run["id"]))
+            health = read_batch(client, run)
             if health is not None:
                 yield health
             if scanned >= MAX_SCANNED_BATCH_RUNS:
@@ -359,7 +389,7 @@ def reevaluate(client, trigger_run_id: int | None) -> list[str]:
         run = client.get(f"actions/runs/{int(trigger_run_id)}")
         if run.get("path") != f".github/workflows/{BATCH_WORKFLOW}" or run.get("head_branch") != "main":
             return [f"Run {trigger_run_id} is not a main batch run; nothing to re-evaluate."]
-        current = classify_batch(run, list_jobs(client, int(trigger_run_id)))
+        current = read_batch(client, run)
         if current is None:
             return [f"Batch {trigger_run_id} validated nothing; develop health is unchanged."]
         previous = next((health for health in validated_batches(client)

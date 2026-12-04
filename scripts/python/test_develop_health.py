@@ -119,6 +119,24 @@ class HealthTests(unittest.TestCase):
         health = develop_health.classify_batch({"id": 6, "conclusion": "failure"}, jobs)
         self.assertEqual(health.failed_jobs, ("browser / compile-and-package", "native / ASan and UBSan"))
 
+    def test_cancelled_suite_counts_only_when_github_reports_an_execution_timeout(self):
+        client = FakeGitHub()
+        intel = "wiki-macos-intel / Documentation tools (macos-15-intel)"
+        running = {"runner_name": "GitHub Actions 18", "steps": [
+            {"name": "Build API", "conclusion": "cancelled", "started_at": "2026-12-04T16:33:08Z"}]}
+        jobs = [job("Capture develop candidate", "success"),
+                job(intel, "cancelled", 11) | running,
+                job("native / ASan and UBSan", "cancelled", 12) | running,
+                job("native / macOS backend", "cancelled", 13)]
+        client.add_batches((7, "cancelled", jobs), (5, "success", validated_jobs(failed=(), promoted=True)))
+        client.responses["check-runs/11/annotations?per_page=50"] = [
+            {"annotation_level": "failure", "message": "The job has exceeded the maximum execution time of 15m0s"}]
+        client.responses["check-runs/12/annotations?per_page=50"] = [
+            {"annotation_level": "failure", "message": "The operation was canceled."}]
+        health = develop_health.read_health(client)
+        self.assertEqual(health.run_id, 7)
+        self.assertEqual(health.failed_jobs, (intel,))
+
     def test_scan_is_bounded_and_unknown_health_is_open(self):
         client = FakeGitHub()
         runs = [(1000 - i, "success", no_op_jobs()) for i in range(develop_health.MAX_SCANNED_BATCH_RUNS + 5)]
