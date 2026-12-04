@@ -1143,6 +1143,10 @@ public:
     /// Inspect the current drawable sky atlas on the graph owner thread. An empty report precedes publication.
     /// Counts advance on submission. Pending and failed replacement scenes preserve the current report.
     [[nodiscard]] SkyVisibilityReport GetSkyVisibilityReport() const noexcept;
+    /// Whether any clustered deferred pass of the currently drawable scene uses screen-space diffuse.
+    /// Owner-thread query. False before a compatible scene is ready, including trial-off and fallback views.
+    /// Pending or rejected replacements do not affect the result. GPU completion is tracked separately.
+    [[nodiscard]] bool HasDrawableScreenSpaceDiffuse() const noexcept;
     /// Return the revision of the last Ready extraction, or zero when none exists.
     [[nodiscard]] foundation::uint64 GetDrawableSceneRevision() const noexcept;
     /// True when the last ray writer of any color target outputs individual samples or has an

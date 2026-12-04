@@ -150,8 +150,10 @@ static const LightingLayoutValue DEFERRED_LIGHTING_VIEW_AERIAL_PERSPECTIVE = 7;
 static const LightingLayoutValue DEFERRED_LIGHTING_VIEW_DOMINANT_LIGHT = 8;
 /// Cosine-weighted sky visibility about the surface normal as grey.
 static const LightingLayoutValue DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY = 9;
+/// Reconstructed screen-space indirect diffuse radiance in isolation.
+static const LightingLayoutValue DEFERRED_LIGHTING_VIEW_INDIRECT_DIFFUSE = 10;
 /// Largest lighting view code.
-static const LightingLayoutValue DEFERRED_LIGHTING_VIEW_LAST = DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY;
+static const LightingLayoutValue DEFERRED_LIGHTING_VIEW_LAST = DEFERRED_LIGHTING_VIEW_INDIRECT_DIFFUSE;
 /// Contributor categories of the dominant-light view, each drawn in its own hue (GetDeferredLightingViewHue): the
 /// environment or sky, then all area lights together, then analytic light index i at category
 /// DEFERRED_LIGHTING_VIEW_FIRST_LIGHT_CATEGORY + i in ascending source ID order.

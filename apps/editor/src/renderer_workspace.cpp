@@ -6545,11 +6545,14 @@ void RendererWorkspace::ServicePreview()
                                                                    : QSharedPointer<const WorldSurfaceBake>{};
     const bool shouldShowWorkLight = preview.ShouldShowWorkLight();
     constexpr float32 TRIAL_GLASS_THICKNESS_METRES = 0.01F;
-    const float32 glassThicknessMetres =
-        preview.IsClearGlassEnabled() == true && mPreviewSourceOrNull != nullptr &&
-                mPreviewSourceOrNull->GetLightingView() == renderer::DeferredLightingView::Final
-            ? TRIAL_GLASS_THICKNESS_METRES
-            : 0;
+    const renderer::DeferredLightingView lightingView = mPreviewSourceOrNull != nullptr
+                                                            ? mPreviewSourceOrNull->GetLightingView()
+                                                            : renderer::DeferredLightingView::Final;
+    const float32 glassThicknessMetres = preview.IsClearGlassEnabled() == true && mPreviewSourceOrNull != nullptr &&
+                                                 (lightingView == renderer::DeferredLightingView::Final ||
+                                                  lightingView == renderer::DeferredLightingView::IndirectDiffuse)
+                                             ? TRIAL_GLASS_THICKNESS_METRES
+                                             : 0;
     const renderer::ScreenSpaceDiffuse diffuseBounce =
         preview.IsScreenSpaceGiEnabled() == true && preview.CanShowWorkLight() == true
             ? renderer::ScreenSpaceDiffuse::Half
@@ -6599,7 +6602,7 @@ void RendererWorkspace::ServicePreview()
             view.ShouldShowWorkLight = shouldShowWorkLight;
             view.RasterClearGlassThicknessMetres = glassThicknessMetres;
             view.DiffuseBounce = diffuseBounce;
-            view.LightingView = mPreviewSourceOrNull->GetLightingView();
+            view.LightingView = lightingView;
             view.LightingViewSourceId = mPreviewSourceOrNull->GetLightingViewSourceId();
             if (hasView == true &&
                 (scene.Identity != mPreviewSceneIdentity || surfaceBake != mPreviewSurfaceBake ||
