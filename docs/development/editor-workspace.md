@@ -2318,9 +2318,11 @@ World; they do not expose another object hierarchy or authoring document.
    admitted instances join the current World's entity list in one undoable edit,
    and the viewport shows the scene from its own camera (its
    [start view](#scene-start-view)).
-4. Select an imported entity. Its **Scene instance** inspector edits local
-   position in metres, rotation in degrees, and positive scale; gameplay fields
-   and **Add Component** are in that same inspector. **Apply Changes** validates
+4. Select an imported entity. In a built-in World, its **Renderable** section
+   shows the mesh and material binding and edits local position in metres,
+   rotation in degrees, and positive scale. World-created meshes use the same
+   section for their project mesh, optional texture, linear tint and visibility.
+   Gameplay fields and **Add Component** are in the same inspector. **Apply Changes** validates
    placement, name and component values together. Valid draft fields update the
    embedded viewport before Apply; invalid buffers retain its last valid image.
    Camera and material data retain the imported scene profile. The
@@ -2380,7 +2382,7 @@ whole name and resource ID. The identifier rows in **Properties** (**Stable ID**
 dock is wide, eliding the middle of the rest. Their tooltip and **Copy** button
 give the full ID.
 
-From an imported entity, choose **Show in Materials** in **Scene instance** to
+From an imported entity, choose **Show in Materials** in **Renderable** to
 find its material and the other renderables using it. The list follows material
 mappings and explicit Project BRDF assignments. Renderables that override
 coating or roughness still appear under the same resource. Inspect an individual
@@ -2859,14 +2861,17 @@ required component. This binding makes component values the placement source for
 imported instances. Their `scene` then stores only mesh, material, parent and
 basis, and the inspector displays the component's transform fields once.
 The live-edit-game sample declares this binding. The editor does not infer it
-from component names. Without a binding, the built-in Scene instance placement
-fields own the imported transform. Scene metadata and components are saved and
-recovered together, with one history.
+from component names. Without a binding, the imported placement fields own the
+transform. A custom schema keeps the **Scene instance** section and its explicit
+bindings. Scene metadata and components are saved and recovered together, with
+one history.
 
 When `authoring/render.preview.json` is present, schema-bound visible meshes and
-imported geometry compose into the same embedded viewport. Scene instances use
-their cooked bindings; they are not rendered a second time through the schema
-adapter. The combined World is a LUSCN version 6 bundle, so the import profile
+imported geometry compose into the same embedded viewport. Both saved layouts
+resolve one Renderable per mesh entity. Imported placements use their cooked
+bindings and draw IDs. If an older entity contains both forms, its imported slot
+supplies the draw and the saved component values are preserved. Opening a World
+retains its saved layout. The combined World is a LUSCN version 6 bundle, so the import profile
 permits 256 meshes, materials and textures and 1,024 visible instances (see
 [the import profile](../architecture/content-resources.md#import-profile-and-alpha-masks-luscn-v5));
 overflow retains the previous viewport and reports the capacity. Alpha-masked
@@ -3703,10 +3708,9 @@ prerequisite, queued, baking, ready for the current World, or failed. If the
 bake fails, read the cause in Properties and choose **Retry bake** to rerun it
 with the same applied inputs.
 
-Attach **GI Probe Receiver** to
-each moving mesh that should use the volume. Imported meshes use their existing
-**Scene instance** and authored meshes use their **Renderable** component.
-Receiver geometry is excluded from the bake. Receivers keep realtime direct
+Attach **GI Probe Receiver** to each moving mesh that should use the volume.
+Both imported and World-created meshes can receive bounced light. Receiver
+geometry is excluded from the bake. Receivers keep realtime direct
 lighting and sample bounced diffuse at their current position. Static surfaces
 use their own charts. After the bake is ready, **Viewport use** shows how many
 receiver draws in the shown **Final output** or built-in **Lit** view bind the

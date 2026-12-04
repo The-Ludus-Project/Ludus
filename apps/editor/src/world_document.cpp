@@ -12,6 +12,7 @@
 #include "internal/world_light_flicker.h"
 #include "internal/world_material_creation.h"
 #include "internal/world_probe_volume.h"
+#include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
 
 #include <ludus/content/identity_records/migration_manifest.h>
@@ -1422,7 +1423,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
             }
         }
         if (HasBuiltInSchema() == true && components.contains(GetGiProbeReceiverComponentId()) == true &&
-            components.contains(QStringLiteral("renderable")) == false && e.contains(QStringLiteral("scene")) == false)
+            ReadWorldRenderable(e).Source == WorldRenderableSource::None)
         {
             return Fail(error,
                         QStringLiteral("Attach GI Probe Receiver to an imported mesh or an entity with Renderable."));
@@ -2068,6 +2069,11 @@ bool WorldDocument::AttachToEntities(const QStringList& ids, QString& outError, 
             continue;
         }
         QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+        if (HasBuiltInSchema() == true && component == GetWorldRenderableComponentId() &&
+            ReadWorldRenderable(entity).Source == WorldRenderableSource::ImportedMesh)
+        {
+            return Fail(outError, QStringLiteral("The imported mesh already has a Renderable. Edit it in Properties."));
+        }
         if (components.contains(component) == true)
         {
             return Fail(outError, unavailable);
@@ -2144,7 +2150,7 @@ bool WorldDocument::ImportScene(const QJsonObject& level, QString& outError, con
         const auto id = object.value(QStringLiteral("id")).toString();
         if (Entity(id).isEmpty() == false)
         {
-            if (Entity(id).value(QStringLiteral("scene")).isObject() == false)
+            if (ReadWorldRenderable(Entity(id)).Source != WorldRenderableSource::ImportedMesh)
             {
                 return Fail(outError, QStringLiteral("An imported ID collides with an existing gameplay entity."));
             }
@@ -2451,8 +2457,13 @@ bool WorldDocument::SetClimate(const QJsonValue& climate, QString& outError)
 }
 QJsonObject WorldDocument::ScenePlacement(const QJsonObject& entity) const
 {
-    auto scene = entity.value(QStringLiteral("scene")).toObject();
-    const auto binding = Schema_.value(QStringLiteral("scene_transform")).toObject();
+    WorldRenderable renderable = ReadWorldRenderable(entity);
+    if (renderable.Source != WorldRenderableSource::ImportedMesh)
+    {
+        return {};
+    }
+    QJsonObject scene = foundation::Move(renderable.Properties);
+    const QJsonObject binding = Schema_.value(QStringLiteral("scene_transform")).toObject();
     if (binding.isEmpty() == false && scene.isEmpty() == false)
     {
         const auto values = entity.value(QStringLiteral("components"))

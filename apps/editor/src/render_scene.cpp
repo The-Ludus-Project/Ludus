@@ -9,6 +9,7 @@
 #include "internal/world_climate.h"
 #include "internal/world_demo_adapter.h"
 #include "internal/world_probe_volume.h"
+#include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
 
 #include <ludus/content/scene_format/limits.h>
@@ -186,6 +187,26 @@ void ConvertToConventionalDepth(rr::ViewDescription& inoutView) noexcept
     inoutView.Depth = rr::DepthConvention::Conventional;
     inoutView.InfiniteFar = false;
 }
+void ResolveGiProbeReceiverDraws(RenderScene& inoutScene)
+{
+    inoutScene.GiProbeReceiverIds.clear();
+    if (inoutScene.GiProbeReceiverEntityIds.isEmpty() == true)
+    {
+        return;
+    }
+    for (qsizetype index = 0; index < inoutScene.Objects.size(); ++index)
+    {
+        const PreviewObject& object = inoutScene.Objects[index];
+        if (inoutScene.GiProbeReceiverEntityIds.contains(object.Id) == true)
+        {
+            const uint64 sourceId = inoutScene.Definition != nullptr
+                                        ? inoutScene.Definition->Objects[static_cast<usize>(index)].SourceId
+                                        : ComputeRenderSceneSourceId(object.Id);
+            inoutScene.GiProbeReceiverIds.append(sourceId);
+        }
+    }
+}
+
 /// Carry the authored snapshot's bindings, cameras, luminaires and medium into a composed scene, and fold the authored
 /// identities into its own so that an authored edit is a new scene.
 void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
@@ -200,18 +221,8 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.RasterUnshadowedLightIds = authored.RasterUnshadowedLightIds;
     inoutScene.AlwaysOnLightIds = authored.AlwaysOnLightIds;
     inoutScene.ProbeGrid = authored.ProbeGrid;
-    inoutScene.GiProbeReceiverIds = authored.GiProbeReceiverIds;
-    if (authored.ImportedGiProbeReceiverKeys.isEmpty() == false && inoutScene.Definition != nullptr)
-    {
-        for (usize index = 0; index < inoutScene.Definition->Objects.GetSize(); ++index)
-        {
-            const PreviewObject& object = inoutScene.Objects[static_cast<qsizetype>(index)];
-            if (authored.ImportedGiProbeReceiverKeys.contains(object.Id) == true)
-            {
-                inoutScene.GiProbeReceiverIds.append(inoutScene.Definition->Objects[index].SourceId);
-            }
-        }
-    }
+    inoutScene.GiProbeReceiverEntityIds = authored.GiProbeReceiverEntityIds;
+    ResolveGiProbeReceiverDraws(inoutScene);
     inoutScene.LuminaireBinding = authored.LuminaireBinding;
     inoutScene.Luminaires = authored.Luminaires;
     inoutScene.Medium = authored.Medium;
@@ -1312,17 +1323,18 @@ bool RenderScene::Load(const QString& root,
     math::Vector3 low{}, high{};
     for (const auto value : world.Draft().value(QStringLiteral("entities")).toArray())
     {
-        const auto entity = value.toObject();
+        const QJsonObject entity = value.toObject();
+        const QString id = world.GetEntityKey(entity);
         const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
-        const bool isProbeReceiver =
-            IsBuiltInWorld(world) == true && components.contains(GetGiProbeReceiverComponentId()) == true;
-        if (entity.contains(QStringLiteral("scene")) == true)
+        const WorldRenderable meshSlot = ReadWorldRenderable(entity, renderable);
+        if (IsBuiltInWorld(world) == true && meshSlot.IsVisible() == true &&
+            components.contains(GetGiProbeReceiverComponentId()) == true)
         {
-            if (isProbeReceiver == true)
-            {
-                candidate.ImportedGiProbeReceiverKeys.insert(world.GetEntityKey(entity));
-            }
-            continue;
+            candidate.GiProbeReceiverEntityIds.insert(id);
+        }
+        if (meshSlot.Source == WorldRenderableSource::ImportedMesh)
+        {
+            continue; // The scene cooker resolves imported mesh, material and parent-local placement.
         }
         if (IsBuiltInWorld(world) == true && components.contains(GetGiProbeVolumeComponentId()) == true &&
             ReadWorldGiProbeGrid(components, candidate.ProbeGrid, outError) == false)
@@ -1342,15 +1354,13 @@ bool RenderScene::Load(const QString& root,
         const QJsonObject medium =
             canGenerateMedium == true ? components.value(mediumComponent).toObject() : QJsonObject{};
         const bool hasMedium = medium.isEmpty() == false;
-        const bool hasRenderable = Attached(entity, renderable);
+        const bool hasRenderable = meshSlot.Source == WorldRenderableSource::WorldAsset;
         if (hasTerrain == false && hasAperture == false && hasMedium == false && hasRenderable == false &&
             Attached(entity, cameraBinding) == false && Attached(entity, lightBinding) == false &&
             Attached(entity, luminaireBinding) == false)
         {
             continue;
         }
-        // The entity key: a version-2 UUID or a version-1 ID.
-        const QString id = world.GetEntityKey(entity);
         const auto name = entity.value(QStringLiteral("name")).toString();
         math::TransformTRS trs;
         if (Attached(entity, transform) == false || Transform(Values(entity, transform), trs, outError) == false)
@@ -1506,8 +1516,8 @@ bool RenderScene::Load(const QString& root,
         }
         if (hasRenderable == true || hasTerrain == true || hasAperture == true)
         {
-            const QJsonObject values = Values(entity, renderable);
-            if (hasRenderable == false || values.value(QStringLiteral("visible")).toBool() == true)
+            const QJsonObject& values = meshSlot.Properties;
+            if (hasRenderable == false || meshSlot.IsVisible() == true)
             {
                 PreviewObject object;
                 object.Id = id;
@@ -1608,7 +1618,7 @@ bool RenderScene::Load(const QString& root,
                 }
                 else
                 {
-                    object.Mesh = Find(candidate.Meshes, values.value(QStringLiteral("mesh")).toString());
+                    object.Mesh = Find(candidate.Meshes, meshSlot.GetMesh());
                 }
                 const auto textureId = values.value(QStringLiteral("texture")).toString();
                 object.Texture = textureId.isEmpty() ? -1 : Find(candidate.Textures, textureId);
@@ -1666,10 +1676,6 @@ bool RenderScene::Load(const QString& root,
                         candidate.Surfaces.append(
                             { .Texture = object.Texture, .Tint = object.Tint, .FlatTint = object.Tint });
                     }
-                }
-                if (isProbeReceiver == true)
-                {
-                    candidate.GiProbeReceiverIds.append(ComputeSourceId(id));
                 }
                 for (const auto vertex : candidate.Meshes[object.Mesh].Positions)
                 {
@@ -1781,6 +1787,7 @@ bool RenderScene::Load(const QString& root,
     candidate.Radius = bounds ? math::Max(0.001F, math::Length(high - low) * 0.5F) : 1.0F;
     candidate.AssetsIdentity = QCryptographicHash::hash(assetsIdentity, QCryptographicHash::Sha256);
     candidate.Identity = QCryptographicHash::hash(identity + candidate.AssetsIdentity, QCryptographicHash::Sha256);
+    ResolveGiProbeReceiverDraws(candidate);
     if (shouldComposeLighting == true && hasAuthoredLighting == true && candidate.Objects.isEmpty() == false)
     {
         const math::Vector3 eye = candidate.Center + math::Vector3{0, 0, candidate.Radius * 3};
@@ -1950,9 +1957,7 @@ bool RenderScene::TryExcludeCaptureObject(const QString& objectId, RenderScene& 
                 "Could not allocate the capture without the mesh. Close other Worlds or load captures from disk.");
             return false;
         }
-        const uint64 excludedSource = definition->Objects[static_cast<usize>(objectIndex)].SourceId;
         definition->Objects.RemoveAt(static_cast<usize>(objectIndex));
-        candidate.GiProbeReceiverIds.removeAll(excludedSource);
         for (qsizetype index = 0; index < candidate.Textures.size(); ++index)
         {
             const resources::SceneTexture& texture = definition->Textures[static_cast<usize>(index)];
@@ -1970,6 +1975,8 @@ bool RenderScene::TryExcludeCaptureObject(const QString& objectId, RenderScene& 
         candidate.Definition = Move(definition);
     }
     candidate.Objects.removeAt(objectIndex);
+    candidate.GiProbeReceiverEntityIds.remove(objectId);
+    ResolveGiProbeReceiverDraws(candidate);
     candidate.StaticColliderEntityIds.remove(objectId);
     QCryptographicHash identity(QCryptographicHash::Sha256);
     identity.addData(Identity);
