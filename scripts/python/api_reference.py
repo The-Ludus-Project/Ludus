@@ -272,33 +272,47 @@ def main(argv=None):
                       f'\nOUTPUT_DIRECTORY = "{output}"\n' +
                       "INPUT = " + " ".join('"' + str(p) + '"' for p in paths) + "\n")
     invocation = [executable, str(config)]
-    status = subprocess.run(invocation, cwd=ROOT, check=False)
-    if (status.returncode == -signal.SIGSEGV and platform.system() == "Darwin"
-            and platform.machine() == "x86_64"):
+    is_native_intel = platform.system() == "Darwin" and platform.machine() == "x86_64"
+    if is_native_intel:
         import resource
 
         original_stack = resource.getrlimit(resource.RLIMIT_STACK)
-        print(f"Intel Doxygen crashed with stack limits {original_stack}", flush=True)
-        debug = config.with_name("Doxyfile.debug")
-        debug.write_text(re.sub(r"^QUIET\s*=\s*YES$", "QUIET = NO", config.read_text(), flags=re.MULTILINE))
-        log = output / "doxygen-lldb.log"
-        with log.open("w") as trace:
-            subprocess.run(
-                ["/usr/bin/lldb", "--no-lldbinit", "--batch", "-o", "settings set target.disable-aslr false",
-                 "-o", "run", "-k", "thread backtrace -c 32", "--", executable, str(debug)],
-                cwd=ROOT, stdout=trace, stderr=subprocess.STDOUT, check=False, timeout=120,
-            )
-        print("\n".join(log.read_text(errors="replace").splitlines()[-85:]), flush=True)
+        print(f"Intel runner, stack limits {original_stack}", flush=True)
+        subprocess.run(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string", "hw.memsize"],
+                       cwd=ROOT, check=False)
+        for attempt in range(1, 11):
+            shutil.rmtree(output / "xml", ignore_errors=True)
+            status = subprocess.run(invocation, cwd=ROOT, check=False, timeout=90)
+            print(f"Intel Doxygen attempt {attempt} exit: {status.returncode}", flush=True)
+            if status.returncode != 0:
+                break
+        if status.returncode == -signal.SIGSEGV:
+            soft, hard = original_stack
+            wanted = max(soft, 64 * 1024 * 1024)
+            if hard != resource.RLIM_INFINITY:
+                wanted = min(wanted, hard)
+            if wanted > soft:
+                resource.setrlimit(resource.RLIMIT_STACK, (wanted, hard))
+                print(f"Intel Doxygen stack control: {wanted} bytes", flush=True)
+                control = subprocess.run(invocation, cwd=ROOT, check=False, timeout=90)
+                print(f"Intel Doxygen stack control exit: {control.returncode}", flush=True)
+                resource.setrlimit(resource.RLIMIT_STACK, original_stack)
 
-        soft, hard = original_stack
-        wanted = max(soft, 64 * 1024 * 1024)
-        if hard != resource.RLIM_INFINITY:
-            wanted = min(wanted, hard)
-        if wanted > soft:
-            resource.setrlimit(resource.RLIMIT_STACK, (wanted, hard))
-            print(f"Intel Doxygen stack control: {wanted} bytes", flush=True)
-            control = subprocess.run(invocation, cwd=ROOT, check=False, timeout=120)
-            print(f"Intel Doxygen stack control exit: {control.returncode}", flush=True)
+            debug = config.with_name("Doxyfile.debug")
+            debug.write_text(re.sub(r"^QUIET\s*=\s*YES$", "QUIET = NO", config.read_text(), flags=re.MULTILINE))
+            log = output / "doxygen-lldb.log"
+            try:
+                with log.open("w") as trace:
+                    subprocess.run(
+                        ["/usr/bin/lldb", "--no-lldbinit", "--batch", "-o", "settings set target.disable-aslr false",
+                         "-o", "run", "-k", "thread backtrace -c 32", "--", executable, str(debug)],
+                        cwd=ROOT, stdout=trace, stderr=subprocess.STDOUT, check=False, timeout=120,
+                    )
+            except subprocess.TimeoutExpired:
+                print("Intel Doxygen debugger timed out", flush=True)
+            print("\n".join(log.read_text(errors="replace").splitlines()[-85:]), flush=True)
+    else:
+        status = subprocess.run(invocation, cwd=ROOT, check=False)
     status.check_returncode()
     check_extracted_files(ROOT, output / "xml", paths)
     symbols, missing = coverage(output / "xml")
