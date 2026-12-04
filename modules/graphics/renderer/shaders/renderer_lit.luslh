@@ -50,11 +50,11 @@ extern slang "renderer_eye.slang"
 extern slang "renderer_shadow_depth.slang"
 {
     static const float32 SHADOW_DEPTH_CODE_MAXIMUM;
-    static const float32 SHADOW_SLOPE_CODE_RADIUS;
     float32 SelectShadowDepth(in float32 rasterizedDepth, in float32 depthTag, in float32 linearDepth);
     float32x4 EncodeShadowDepth(in float32 depth);
     float32 DecodeShadowDepth(in float32x2 code);
     float32x2 DecodeShadowSlope(in float32x2 code);
+    float32x2 ComputeShadowSlopeRoundingError(in float32x2 slope);
 };
 
 extern slang "shading_normal.slang"
@@ -596,11 +596,7 @@ float32 ProjectShadowCaster(in ShadowLookup lookup, float32x2 sampleUv, out floa
     float32x2 offsetTexels = lookup.ReceiverTexel - centerTexel;
     if (lookup.IsNearCascade == true)
     {
-        // Each signed square-root slope rounded to an 8-bit code. Bound its squared endpoint
-        // error before extrapolating the caster plane to the receiver.
-        float32 halfStep = 0.5 / SHADOW_SLOPE_CODE_RADIUS;
-        float32x2 slopeError = halfStep * (2 * sqrt(abs(slope)) + halfStep);
-        outTolerance += dot(abs(offsetTexels), slopeError);
+        outTolerance += dot(abs(offsetTexels), ComputeShadowSlopeRoundingError(slope));
     }
     return outStored + dot(slope, offsetTexels);
 }
@@ -755,7 +751,6 @@ extern slang "renderer_deferred_lighting_bindings.slang"
     float32 ComputePunctualShadowVisibility(in uint32 casterWord,
                                             in float32x3 positionWorld,
                                             in float32x3 positionUncertaintyWorld,
-                                            in float32x3 normalWorld,
                                             out bool outHasCoverage);
 };
 #endif
@@ -773,7 +768,6 @@ float32 ComputeShadowCoverage(int32 light, Varying input, out int32 outCoverage)
         float32 visibility = ComputePunctualShadowVisibility(casterWord,
                                                              input.PositionWorld,
                                                              input.PositionUncertaintyWorld,
-                                                             input.NormalWorld,
                                                              out hasCoverage);
         outCoverage = hasCoverage == true ? SHADOW_COVERAGE_INSIDE : SHADOW_COVERAGE_OUTSIDE;
         return visibility;
