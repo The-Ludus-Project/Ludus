@@ -1,31 +1,28 @@
-"""Commands of the macOS GPU reference oracle batch job (ci.yml, macos-reference).
+"""Targeted #1365 evidence on a hosted Metal runner."""
 
-The CPU/GPU reference transport cases (ludus_renderer_reference: ...) took 30 of the
-macOS native job's 89 minutes in batch 44859003421, one at a time on one GPU. This job
-runs them beside the native job: it configures the same tree, restores the same
-compiler cache, and builds only their test executable.
-scripts/python/ci_checks.py runs these checks; see
-docs/development/continuous-integration.md#batch-job-check-plans.
-"""
 from ci_checks import Check
 
+
 CHECKS = [
-    Check('build', 'Build the renderer reference test executable',
+    Check('build-ggx-trials', 'Build the opt-in raster GGX trial executable',
           env={'CONAN_HOME': '$GITHUB_WORKSPACE/out/conan/home', 'CONAN_NON_INTERACTIVE': '1'},
           run=r"""export PATH="$PWD/out/host-tools/bin:$PWD/out/host-tools/venv/bin:$PATH"
-out/host-tools/venv/bin/cmake -S . -B out/build/macos-clang-development \
-  -DLUDUS_BUILD_BEHAVIOR=ON -DLUDUS_BUILD_BEHAVIOR_ACCEPTANCE=ON -DLUDUS_WARNINGS_AS_ERRORS=ON \
-  -DLUDUS_BUILD_WORLD_DEMO=ON -DLUDUS_BUILD_SHADER_WORKER=ON -DLUDUS_EDITOR_CRASH_CAPTURE_TESTS=ON
-out/host-tools/venv/bin/cmake --build --preset macos-clang-development --target ludus_renderer_render_tests
+system_profiler SPDisplaysDataType
+out/host-tools/venv/bin/cmake --build --preset macos-clang-development --target ludus_reference_material_tests
 """),
-    # A case that failed only by losing a pipeline to the Metal compiler service ("CompilerError 2") runs once
-    # more in a new process; every other failure is final (scripts/python/ctest_rerun_compiler_failures.py).
-    Check('reference-tests', 'Test CPU and GPU reference transport on Metal', needs=('build',),
-          run=r"""python3 scripts/python/ctest_rerun_compiler_failures.py --ctest out/host-tools/venv/bin/ctest \
-  --junit "$RUNNER_TEMP/macos-reference-tests.xml" --rerun-junit "$RUNNER_TEMP/macos-reference-rerun-tests.xml" \
-  --tests-regex '^ludus_renderer_reference: ' -- --preset macos-clang-development
+    Check('ggx-gpu', 'Measure three interleaved raster GGX runs on hosted Metal', needs=('build-ggx-trials',),
+          run=r"""trial=$(find out/build/macos-clang-development -type f -name ludus_reference_material_tests -print -quit)
+test -n "$trial"
+for repetition in 1 2 3; do
+    printf 'Raster GGX GPU timing repeat %s\n' "$repetition"
+    log="$RUNNER_TEMP/raster-ggx-trial-$repetition.log"
+    "$trial" '[.raster-ggx-trial-gpu]' --reporter console --durations yes | tee "$log"
+    grep -F "1920x1080 linear RGBA8 offscreen, p95 frame" "$log"
+done
 """),
-    Check('timeout-headroom', 'Report CTest timeout headroom', needs=('build',),
-          run=r"""python3 scripts/python/ctest_headroom.py out/build/macos-clang-development --ctest out/host-tools/venv/bin/ctest --junit "$RUNNER_TEMP/macos-reference-tests.xml" --title "macOS GPU reference tests: CTest timeout headroom"
+    Check('ggx-reference', 'Recheck the numerical raster GGX comparison', needs=('build-ggx-trials',),
+          run=r"""trial=$(find out/build/macos-clang-development -type f -name ludus_reference_material_tests -print -quit)
+test -n "$trial"
+"$trial" '[.raster-ggx-trial]' --reporter console --durations yes
 """),
 ]
