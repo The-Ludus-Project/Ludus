@@ -5,6 +5,8 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
 
+#include <QFont>
+#include <QImage>
 #include <QPointF>
 #include <QRectF>
 #include <QRgb>
@@ -54,10 +56,29 @@ struct OrientationLayout final
 [[nodiscard]] bool
 TryHitOrientationHandle(const OrientationLayout& layout, QPointF pointPixel, EditorAxisView& outView) noexcept;
 
-/// Paint the axes, a translucent disc behind them, and a ring on the handle of the current axis view
-/// when the camera looks exactly along an axis. hoveredViewOrNull paints a quiet halo on that handle.
-void PaintOrientationWidget(QPainter& inoutPainter,
-                            const OrientationLayout& layout,
-                            const gameplay::camera::CameraSample& sample,
-                            const EditorAxisView* hoveredViewOrNull = nullptr);
+/// Cache the camera-independent glyphs of one viewport's orientation widget at its paint device scale.
+class OrientationWidgetPainter final
+{
+public:
+    /// Paint the axes, optional hovered handle and active orthographic axis in camera order.
+    void Paint(QPainter& inoutPainter,
+               const OrientationLayout& layout,
+               const gameplay::camera::CameraSample& sample,
+               const EditorAxisView* hoveredViewOrNull);
+
+private:
+    void updateGlyphs(qreal pixelRatio, const QFont& font);
+
+    struct HandleGlyphs final
+    {
+        QImage Handle;
+        QImage Hover;
+    };
+    foundation::StaticArray<HandleGlyphs, EDITOR_AXIS_VIEW_COUNT> mHandles;
+    QImage mDisc;
+    QImage mPositiveRing;
+    QImage mNegativeRing;
+    QFont mFont;
+    qreal mPixelRatio = 0;
+};
 } // namespace ludus::editor

@@ -50,9 +50,10 @@ TEST_CASE("viewport trace includes scheduling gaps and matching frame stages thr
     frame.BeginService(FRAME_ID + 1, DEVICE_SESSION);
     frame.SetStage("CPU display image conversion");
     frame.Publish();
-    paint.Queue(frame.GetPublishedIdentity(), frame.GetPublishedBeginTicks());
+    const uint64 imageReadyTicks = frame.GetPublishedReadyTicks();
     frame.EndService();
     QTest::qWait(2);
+    paint.Queue(frame.GetPublishedIdentity(), frame.GetPublishedBeginTicks(), imageReadyTicks);
     paint.BeginPaint();
     paint.EndPaint();
     const ViewportTraceSnapshot snapshot = StopViewportTrace();
@@ -91,6 +92,10 @@ TEST_CASE("viewport trace includes scheduling gaps and matching frame stages thr
     }
     for (const ViewportTraceSpan& span : snapshot.Spans)
     {
+        if (span.Lane == ViewportTraceLane::Presentation)
+        {
+            CHECK(span.BeginTicks == imageReadyTicks);
+        }
         if (span.Lane == ViewportTraceLane::Scheduling && span.EndTicks > span.BeginTicks)
         {
             hasSchedulingGap = true;

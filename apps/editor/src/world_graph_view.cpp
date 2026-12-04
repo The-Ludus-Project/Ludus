@@ -480,6 +480,10 @@ void WorldGraphView::SetCanPresent(bool canPresent)
 }
 void WorldGraphView::SetStatisticsVisible(bool isVisible)
 {
+    if (mIsStatisticsVisible == isVisible)
+    {
+        return;
+    }
     mIsStatisticsVisible = isVisible;
     mStatistics->setVisible(isVisible);
     if (isVisible == true)
@@ -723,7 +727,9 @@ void WorldGraphView::refreshFrame()
         if (mImage.cacheKey() != mPreview.GetImage().cacheKey())
         {
             ViewportFrameTrace& trace = mPreview.GetFrameTrace();
-            mPaintTrace.Queue(trace.GetPublishedIdentity(), trace.GetPublishedBeginTicks());
+            mPaintTrace.Queue(trace.GetPublishedIdentity(),
+                              trace.GetPublishedBeginTicks(),
+                              trace.GetPublishedReadyTicks());
             mImage = mPreview.GetImage();
             ++mPresentedFrames;
         }

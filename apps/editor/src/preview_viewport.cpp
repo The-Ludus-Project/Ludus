@@ -710,7 +710,6 @@ public:
     {
         setObjectName(QStringLiteral("viewportOrientationOverlay"));
         setZ(STATISTICS_Z);
-        setAntialiasing(true);
         setVisible(false);
         setSize({ORIENTATION_WIDGET_SIZE_PIXEL, ORIENTATION_WIDGET_SIZE_PIXEL});
         connect(parent, &QQuickItem::widthChanged, this, [this]() { place(); });
@@ -736,10 +735,10 @@ public:
     }
     void paint(QPainter* painter) override
     {
-        PaintOrientationWidget(*painter,
-                               BuildOrientationLayout(mSample, QRectF(QPointF(0, 0), size())),
-                               mSample,
-                               mHasHover == true ? &mHoveredView : nullptr);
+        mPainter.Paint(*painter,
+                       BuildOrientationLayout(mSample, QRectF(QPointF(0, 0), size())),
+                       mSample,
+                       mHasHover == true ? &mHoveredView : nullptr);
     }
 
 private:
@@ -748,6 +747,7 @@ private:
         setPosition(GetOrientationWidgetRect(parentItem()->width()).topLeft());
     }
     gameplay::camera::CameraSample mSample;
+    OrientationWidgetPainter mPainter;
     EditorAxisView mHoveredView = EditorAxisView::Front;
     bool mHasHover = false;
 };
@@ -859,10 +859,10 @@ protected:
                         messageKind);
         if (mIsOrientationShown == true)
         {
-            PaintOrientationWidget(painter,
-                                   BuildOrientationLayout(mOrientationSample, GetOrientationWidgetRect(width())),
-                                   mOrientationSample,
-                                   mHasOrientationHover == true ? &mOrientationHover : nullptr);
+            mOrientationPainter.Paint(painter,
+                                      BuildOrientationLayout(mOrientationSample, GetOrientationWidgetRect(width())),
+                                      mOrientationSample,
+                                      mHasOrientationHover == true ? &mOrientationHover : nullptr);
         }
         if (mHasLegend == true)
         {
@@ -877,6 +877,7 @@ private:
     PreviewLegend mLegend;
     bool mHasLegend = false;
     gameplay::camera::CameraSample mOrientationSample;
+    OrientationWidgetPainter mOrientationPainter;
     EditorAxisView mOrientationHover = EditorAxisView::Front;
     bool mIsOrientationShown = false;
     bool mHasOrientationHover = false;
@@ -1011,6 +1012,7 @@ struct PreviewViewport::State final
         ViewportTraceIdentity TraceIdentity;
         WorldLightingFrame WorldLighting;
         uint64 FrameBeginTicks = 0;
+        uint64 ImageReadyTicks = 0;
         QSGTexture* Wrapper = nullptr;
         bool HasLease = false;
         bool IsRetiring = false;
@@ -1105,7 +1107,7 @@ struct PreviewViewport::State final
                 node->setTexture(next.Wrapper);
                 if (mState.ProjectGraph.isNull() == false && mState.Source == &mState.ProjectGraph->GetDisplayFrames())
                 {
-                    mState.PaintTrace.Queue(next.TraceIdentity, next.FrameBeginTicks);
+                    mState.PaintTrace.Queue(next.TraceIdentity, next.FrameBeginTicks, next.ImageReadyTicks);
                     mState.PaintTrace.BeginPaint();
                 }
                 mState.NotePresentedImage(next.WorldLighting);
@@ -1863,6 +1865,7 @@ private:
                 const ViewportFrameTrace& trace = ProjectGraph->GetFrameTrace();
                 frame.TraceIdentity = trace.GetPublishedIdentity();
                 frame.FrameBeginTicks = trace.GetPublishedBeginTicks();
+                frame.ImageReadyTicks = trace.GetPublishedReadyTicks();
             }
             Pending = i;
             requestPaint();
@@ -2802,7 +2805,6 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
     {
         SetFrameSource(&mState->ProjectGraph->GetDisplayFrames());
         mState->GraphViewOrNull->hide();
-        connect(mState->ProjectGraph, &RenderGraphPreview::FramePresented, this, &PreviewViewport::updateStatistics);
         connect(mState->GraphViewOrNull, &WorldGraphView::StatusChanged, this, [this](const QString& text) {
             if (mFrameSource == &mState->ProjectGraph->GetDisplayFrames())
             {
