@@ -6,13 +6,13 @@ tooling only: no engine link dependency or native SDK/toolchain configuration is
 required. `config/doxygen_toolchain.json` pins Doxygen 1.18.0 and verifies
 the SHA-256 of each download. Linux x64 and Apple Silicon use the official CLI
 archives. Intel macOS builds the same release with the upstream comment-scanner
-fix using pinned Doxygen and GNU Bison sources.
+fix using the pinned Doxygen source archive and a pinned Intel Bison package from Homebrew.
 [Upstream scanner fix](https://github.com/doxygen/doxygen/commit/26e908779f448574c6b8918aff21a40565a89a57)
 
 On macOS 15 or later, `python scripts/build-api --bootstrap` selects the tool
 using the Python process architecture. An Intel Python running under Rosetta
 selects the Intel bootstrap. Build MkDocs first as described below. For the
-Intel source build, use Python 3.12 or later and put CMake, Ninja, Make, Flex
+Intel source build, use Python 3.12 or later and put CMake, Ninja, Flex
 and M4 on PATH with the Xcode Command Line Tools installed.
 
 Archives and executables stay in ignored `out/doxygen-tools/`. Repeat runs

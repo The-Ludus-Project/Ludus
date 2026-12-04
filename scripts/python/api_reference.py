@@ -187,6 +187,10 @@ def verify_or_download_archive(archive, artifact, staging):
         return
     candidate = staging / archive.name
     request = urllib.request.Request(artifact["url"], headers={"User-Agent": "Ludus-docs/1.0"})
+    if "anonymous_token_url" in artifact:
+        with urllib.request.urlopen(artifact["anonymous_token_url"], timeout=30) as response:
+            token = json.loads(response.read(64 * 1024))["token"]
+        request.add_unredirected_header("Authorization", "Bearer " + token)
     with urllib.request.urlopen(request, timeout=120) as response, candidate.open("wb") as output:
         copy_bounded(response, output)
     if digest(candidate) != artifact["sha256"]:
@@ -197,7 +201,7 @@ def verify_or_download_archive(archive, artifact, staging):
 def bootstrap_intel_backport(selected, directory, staging, binary):
     artifacts = selected["source_backport"]
     doxygen_archive = directory / "doxygen-intel-source.tar.gz"
-    bison_archive = directory / "doxygen-intel-bison.tar.xz"
+    bison_archive = directory / "doxygen-intel-bison.tar.gz"
     verify_or_download_archive(doxygen_archive, artifacts["doxygen"], staging)
     verify_or_download_archive(bison_archive, artifacts["bison"], staging)
 

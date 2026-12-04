@@ -16,7 +16,8 @@ from unittest.mock import patch
 from api_markdown import render_reference
 from doxygen_intel_backport import patch_comment_scanner
 from api_reference import (ROOT, baseline_at_revision, bootstrap, check_baseline_growth, check_coverage,
-                           check_extracted_files, coverage, main, public_inputs, validate_coverage)
+                           check_extracted_files, coverage, main, public_inputs, validate_coverage,
+                           verify_or_download_archive)
 
 
 class ApiReferenceTests(unittest.TestCase):
@@ -162,7 +163,7 @@ class ApiReferenceTests(unittest.TestCase):
     def test_intel_bootstrap_reuses_verified_backport_without_network(self, _system, _machine):
         sources = {
             "doxygen": ("doxygen-intel-source.tar.gz", b"Doxygen source"),
-            "bison": ("doxygen-intel-bison.tar.xz", b"Bison source"),
+            "bison": ("doxygen-intel-bison.tar.gz", b"Bison source"),
         }
         directory = self.root / "out/doxygen-tools"
         directory.mkdir(parents=True)
@@ -197,6 +198,26 @@ class ApiReferenceTests(unittest.TestCase):
             (directory / "doxygen-intel-backport").write_bytes(b"damaged cache")
             self.assertEqual(Path(bootstrap(self.root, pin)).read_bytes(), b"patched CLI")
             self.assertEqual(build_tool.call_count, 2)
+
+    def test_pinned_registry_archive_uses_anonymous_access(self):
+        content = b"published package"
+        archive = self.root / "bison.tar.gz"
+        with tempfile.TemporaryDirectory(dir=self.root) as directory:
+            artifact = {
+                "url": "https://example.test/package",
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "anonymous_token_url": "https://example.test/token",
+            }
+            with patch("api_reference.urllib.request.urlopen",
+                       side_effect=[io.BytesIO(b'{"token": "anonymous"}'), io.BytesIO(content)]) as download:
+                verify_or_download_archive(archive, artifact, Path(directory))
+                verify_or_download_archive(archive, artifact, Path(directory))
+        self.assertEqual(archive.read_bytes(), content)
+        self.assertEqual(download.call_count, 2)
+        self.assertEqual(download.call_args_list[0].args[0], artifact["anonymous_token_url"])
+        request = download.call_args.args[0]
+        self.assertEqual(request.get_full_url(), artifact["url"])
+        self.assertEqual(request.unredirected_hdrs["Authorization"], "Bearer anonymous")
 
     def test_xml_includes_enum_values_and_excludes_private_members(self):
         self.root.joinpath("index.xml").write_text(

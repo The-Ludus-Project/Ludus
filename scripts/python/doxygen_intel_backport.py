@@ -27,7 +27,7 @@ def patch_comment_scanner(path):
 
 
 def build_intel_backport(staging, doxygen_archive, bison_archive, minimum_macos):
-    tools = {name: shutil.which(name) for name in ("cmake", "ninja", "make", "flex", "m4")}
+    tools = {name: shutil.which(name) for name in ("cmake", "ninja", "flex", "m4")}
     missing = ", ".join(name for name, path in tools.items() if path is None)
     if missing:
         raise ValueError(f"Intel Doxygen source bootstrap requires {missing} on PATH")
@@ -39,22 +39,16 @@ def build_intel_backport(staging, doxygen_archive, bison_archive, minimum_macos)
             package.extractall(staging, filter="data")
 
     doxygen_source, = staging.glob("doxygen-*")
-    bison_source, = staging.glob("bison-*")
+    bison, = staging.glob("bison/*/bin/bison")
     patch_comment_scanner(doxygen_source / "src/commentscan.l")
-    subprocess.run(
-        [str(bison_source / "configure"), "--disable-nls", "CC=/usr/bin/clang", "CFLAGS=-O0"],
-        cwd=bison_source, check=True,
-    )
-    # Generate Bison's portability headers before building the parser generator. It can run in place.
-    subprocess.run([tools["make"], "-j", jobs], cwd=bison_source, check=True)
-    build_environment = os.environ | {"BISON_PKGDATADIR": str(bison_source / "data")}
+    build_environment = os.environ | {"BISON_PKGDATADIR": str(bison.parents[1] / "share/bison")}
 
     build = staging / "build"
     subprocess.run(
         [
             tools["cmake"], "-S", str(doxygen_source), "-B", str(build), "-G", "Ninja",
             f"-DCMAKE_MAKE_PROGRAM={tools['ninja']}",
-            f"-DBISON_EXECUTABLE={bison_source / 'src/bison'}",
+            f"-DBISON_EXECUTABLE={bison}",
             f"-DFLEX_EXECUTABLE={tools['flex']}",
             f"-DCMAKE_OSX_DEPLOYMENT_TARGET={minimum_macos}",
             "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
