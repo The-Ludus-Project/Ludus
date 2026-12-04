@@ -2806,10 +2806,13 @@ Select an imported emissive mesh and open **Material**.
 - Choose **Add Substitute Light → Spotlight** for a handlight or **Point Light**
   for a torch or chandelier. Repeat to add a wide beam and a hotspot, or several
   point sources for a larger fixture.
-- Choose **Link Existing Light** to attach an editable Point Light or Spotlight
-  already in the World. The command keeps the light's world position and aim.
+- Choose **Link Existing Lights…**, select one or more editable Point Lights or
+  Spotlights, then choose **Link Selected Lights**. Use **Select All** to link
+  every light in the list. A light already attached to a different fixture is
+  marked with that fixture's name. Linking preserves each light's world position
+  and aim.
 
-Both actions set the mesh slot to **Display-only** and link the light in one
+Adding or linking lights sets the mesh slot to **Display-only** in the same
 undoable edit. The Material inspector lists the linked lights. Select one and
 use **Fixture-local Transform** to edit its position and rotation relative to
 the mesh. Use the Light fields to tune intensity, range, colour and cone. Moving or rotating the mesh also moves or rotates the
