@@ -7,6 +7,7 @@ at the configured project-site base path. Third-party sites are not crawled.
 from __future__ import annotations
 
 import argparse
+from functools import cache
 from html.parser import HTMLParser
 import json
 from pathlib import Path
@@ -107,6 +108,23 @@ def check(root, site, config, documentation_only=False):
         and not (documentation_only and path.relative_to(site).as_posix() in APPLICATION_PAGES)
     }
 
+    @cache
+    def has_repository_source(relative):
+        source = root / relative
+        return source.resolve().is_relative_to(root) and source.exists()
+
+    @cache
+    def resolve_site_target(relative):
+        # The shared wiki navigation links to the same files from many pages.
+        target = site / relative
+        if not target.resolve().is_relative_to(site):
+            return None, "link escapes site artifact: "
+        if target.is_dir():
+            target = target / "index.html"
+        if not target.is_file():
+            return None, "missing local destination "
+        return target.relative_to(site).as_posix(), None
+
     def destination(value, origin):
         if not value or value.startswith(("mailto:", "tel:", "data:")):
             return
@@ -114,8 +132,7 @@ def check(root, site, config, documentation_only=False):
         if parts.netloc == repo_parts.netloc and parts.path.startswith(repo_parts.path + "/"):
             remainder = parts.path[len(repo_parts.path) + 1:].split("/", 2)
             if len(remainder) == 3 and remainder[0] in {"blob", "tree", "edit"} and remainder[1] == "main":
-                source = root / unquote(remainder[2])
-                if not source.resolve().is_relative_to(root) or not source.exists():
+                if not has_repository_source(unquote(remainder[2])):
                     failures.append(f"{origin}: missing repository source {value}")
             return
         if parts.netloc != base_parts.netloc:
@@ -124,21 +141,15 @@ def check(root, site, config, documentation_only=False):
         if not decoded.startswith(base_parts.path):
             failures.append(f"{origin}: link escapes project-site base path: {value}")
             return
-        relative = decoded[len(base_parts.path):]
-        target = site / relative
-        if not target.resolve().is_relative_to(site):
-            failures.append(f"{origin}: link escapes site artifact: {value}")
-            return
-        if target.is_dir():
-            target = target / "index.html"
-        if not target.is_file():
-            failures.append(f"{origin}: missing local destination {value}")
+        target, error = resolve_site_target(decoded[len(base_parts.path):])
+        if error:
+            failures.append(f"{origin}: {error}{value}")
             return
         fragment = unquote(parts.fragment)
-        target_page = pages.get(target.relative_to(site).as_posix())
+        target_page = pages.get(target)
         if fragment and target_page is not None and fragment not in target_page.anchors:
             failures.append(f"{origin}: missing anchor {value}")
-        return target.relative_to(site).as_posix()
+        return target
 
     for path, page in pages.items():
         destinations = {destination(value, path) for value in page.links}

@@ -3,29 +3,25 @@
 Doxygen extracts XML from Ludus's public headers; MkDocs renders the API pages
 with the same Material theme and search as the rest of the wiki. It is documentation
 tooling only: no engine link dependency or native SDK/toolchain configuration is
-required. `config/doxygen_toolchain.json` pins the official executable version,
-Linux x64 and macOS Apple Silicon/Intel archives from the official GitHub release
-and SHA-256 checksums published by Doxygen.
-Downloads identify the documentation client with an explicit User-Agent; the
-checksum is verified before extracting or executing the binary.
+required. `config/doxygen_toolchain.json` pins Doxygen 1.18.0 and verifies
+the SHA-256 of each download. Linux x64 and Apple Silicon use the official CLI
+archives. Intel macOS builds the same release with the upstream comment-scanner
+fix using pinned Doxygen and GNU Bison sources.
+[Upstream scanner fix](https://github.com/doxygen/doxygen/commit/26e908779f448574c6b8918aff21a40565a89a57)
 
-On macOS 15 or later, `python scripts/build-api --bootstrap` automatically selects
-Apple Silicon (`arm64`) or Intel (`x86_64`) using the Python process architecture.
-An Intel Python running under Rosetta selects the Intel tool. Build MkDocs first
-as described below; no Homebrew, disk-image mounting or system-wide installation
-is needed. Archives and the executable stay in ignored `out/doxygen-tools/`.
-Repeat runs verify and reuse the cached archive and restore the CLI from it,
-including when its installed copy is missing or damaged. Failed downloads or
-extraction leave an existing executable intact. Only the CLI member is extracted;
-the GUI and search helpers are not installed. If the bootstrapped Intel tool
-ends with a segmentation fault, the build discards its partial XML and starts
-a fresh Doxygen process, up to three attempts total. The resulting XML must pass
-the public header inventory and documentation coverage checks. Other hosts may use
-`python scripts/build-api --doxygen /path/to/doxygen` with the pinned version.
-The release binaries target macOS 15, despite the upstream download page's
-macOS 13+ label; older systems fail with a setup message before downloading or
-replacing tools. Use an explicit compatible build of the pinned Doxygen version
-on those systems. Plain previews never download Doxygen.
+On macOS 15 or later, `python scripts/build-api --bootstrap` selects the tool
+using the Python process architecture. An Intel Python running under Rosetta
+selects the Intel bootstrap. Build MkDocs first as described below. For the
+Intel source build, use Python 3.12 or later and put CMake, Ninja, Make, Flex
+and M4 on PATH with the Xcode Command Line Tools installed.
+
+Archives and executables stay in ignored `out/doxygen-tools/`. Repeat runs
+verify and reuse the cached archives and restore the CLI when its installed copy
+is missing or damaged. Failed downloads or builds leave the existing executable
+intact. Other hosts may use `python scripts/build-api --doxygen /path/to/doxygen`
+with the pinned version. The supplied macOS builds target macOS 15. Use a
+compatible build of the pinned version on an older host. Plain previews never
+download Doxygen.
 
 ## Write caller contracts
 

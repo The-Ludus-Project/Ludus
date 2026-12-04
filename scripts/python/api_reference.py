@@ -8,7 +8,6 @@ from pathlib import Path
 import platform
 import re
 import shutil
-import signal
 import stat
 import subprocess
 import sys
@@ -18,10 +17,11 @@ import zipfile
 import urllib.request
 import xml.etree.ElementTree as ET
 
+import doxygen_intel_backport
+
 from api_markdown import is_hidden_member, is_hidden_scope, render_reference
 
 ROOT = Path(__file__).resolve().parents[2]
-INTEL_DOXYGEN_ATTEMPTS = 3
 TEMPLATES = {
     "build_metadata.hpp": "cmake/build_metadata.hpp.in",
     "assert_config.hpp": "cmake/assert_config.hpp.in",
@@ -164,6 +164,73 @@ def check_extracted_files(root, xml, inputs):
                          f"unexpected {sorted(actual - expected)}")
 
 
+MAX_DOXYGEN_ARTIFACT_BYTES = 256 * 1024 * 1024
+
+
+def digest(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def copy_bounded(source, output):
+    total = 0
+    while chunk := source.read(1024 * 1024):
+        total += len(chunk)
+        if total > MAX_DOXYGEN_ARTIFACT_BYTES:
+            raise ValueError("Doxygen download or binary exceeds size limit")
+        output.write(chunk)
+
+
+def verify_or_download_archive(archive, artifact, staging):
+    if (archive.is_file() and archive.stat().st_size <= MAX_DOXYGEN_ARTIFACT_BYTES
+            and digest(archive) == artifact["sha256"]):
+        return
+    candidate = staging / archive.name
+    request = urllib.request.Request(artifact["url"], headers={"User-Agent": "Ludus-docs/1.0"})
+    with urllib.request.urlopen(request, timeout=120) as response, candidate.open("wb") as output:
+        copy_bounded(response, output)
+    if digest(candidate) != artifact["sha256"]:
+        raise ValueError("Doxygen archive SHA-256 mismatch")
+    candidate.replace(archive)
+
+
+def bootstrap_intel_backport(selected, directory, staging, binary):
+    artifacts = selected["source_backport"]
+    doxygen_archive = directory / "doxygen-intel-source.tar.gz"
+    bison_archive = directory / "doxygen-intel-bison.tar.xz"
+    verify_or_download_archive(doxygen_archive, artifacts["doxygen"], staging)
+    verify_or_download_archive(bison_archive, artifacts["bison"], staging)
+
+    inputs = {
+        "doxygen": artifacts["doxygen"]["sha256"],
+        "bison": artifacts["bison"]["sha256"],
+        "build_recipe": digest(Path(doxygen_intel_backport.__file__)),
+        "minimum_macos": selected["minimum_macos"],
+    }
+    cache = directory / "doxygen-intel-backport"
+    manifest = directory / "doxygen-intel-backport.json"
+    try:
+        cached = json.loads(manifest.read_text())
+    except (FileNotFoundError, ValueError):
+        cached = {}
+    if (not cache.is_file() or cache.stat().st_size > MAX_DOXYGEN_ARTIFACT_BYTES or not isinstance(cached, dict)
+            or cached.get("inputs") != inputs or cached.get("sha256") != digest(cache)):
+        candidate = doxygen_intel_backport.build_intel_backport(
+            staging, doxygen_archive, bison_archive, selected["minimum_macos"]
+        )
+        record = staging / "build-manifest.json"
+        record.write_text(json.dumps({"inputs": inputs, "sha256": digest(candidate)}) + "\n")
+        candidate.replace(cache)
+        record.replace(manifest)
+
+    candidate = staging / "doxygen"
+    shutil.copyfile(cache, candidate)
+    candidate.chmod(0o755)
+    binary.parent.mkdir(exist_ok=True)
+    candidate.replace(binary)
+    return str(binary)
+
+
 def bootstrap(root, pin):
     """Install only the verified CLI member; leave an existing tool intact on failure."""
     system, machine = platform.system(), platform.machine().lower()
@@ -192,30 +259,12 @@ def bootstrap(root, pin):
     directory.mkdir(parents=True, exist_ok=True)
     archive = directory / archive_name
     binary = directory / "bin/doxygen"
-    limit = 256 * 1024 * 1024
-
-    def digest(path):
-        with path.open("rb") as source:
-            return hashlib.file_digest(source, "sha256").hexdigest()
-
-    def copy_bounded(source, output):
-        total = 0
-        while chunk := source.read(1024 * 1024):
-            total += len(chunk)
-            if total > limit:
-                raise ValueError("Doxygen download or binary exceeds size limit")
-            output.write(chunk)
 
     with tempfile.TemporaryDirectory(prefix="staging-", dir=directory) as temporary:
         staging = Path(temporary)
-        if not archive.is_file() or archive.stat().st_size > limit or digest(archive) != selected["sha256"]:
-            candidate = staging / archive_name
-            request = urllib.request.Request(selected["url"], headers={"User-Agent": "Ludus-docs/1.0"})
-            with urllib.request.urlopen(request, timeout=120) as response, candidate.open("wb") as output:
-                copy_bounded(response, output)
-            if digest(candidate) != selected["sha256"]:
-                raise ValueError("Doxygen archive SHA-256 mismatch")
-            candidate.replace(archive)
+        if "source_backport" in selected:
+            return bootstrap_intel_backport(selected, directory, staging, binary)
+        verify_or_download_archive(archive, selected, staging)
         candidate = staging / "doxygen"
         member = selected["archive_binary"]
         if archive_name.endswith(".zip"):
@@ -225,7 +274,7 @@ def bootstrap(root, pin):
                     raise ValueError("Doxygen archive must contain exactly one CLI binary")
                 entry = entries[0]
                 mode = entry.external_attr >> 16
-                if entry.is_dir() or stat.S_IFMT(mode) not in {0, stat.S_IFREG} or entry.file_size > limit:
+                if entry.is_dir() or stat.S_IFMT(mode) not in {0, stat.S_IFREG} or entry.file_size > MAX_DOXYGEN_ARTIFACT_BYTES:
                     raise ValueError("Doxygen binary is not a bounded regular archive member")
                 with package.open(entry) as source, candidate.open("wb") as output:
                     copy_bounded(source, output)
@@ -235,7 +284,7 @@ def bootstrap(root, pin):
                 if len(entries) != 1:
                     raise ValueError("Doxygen archive must contain exactly one CLI binary")
                 entry = entries[0]
-                if not entry.isfile() or entry.size > limit:
+                if not entry.isfile() or entry.size > MAX_DOXYGEN_ARTIFACT_BYTES:
                     raise ValueError("Doxygen binary is not a bounded regular archive member")
                 with package.extractfile(entry) as source, candidate.open("wb") as output:
                     copy_bounded(source, output)
@@ -243,25 +292,6 @@ def bootstrap(root, pin):
         binary.parent.mkdir(exist_ok=True)
         candidate.replace(binary)
     return str(binary)
-
-
-def generate_xml(root, executable, config, *, is_bootstrapped):
-    # The official Intel macOS binary has crashed while parsing the same input
-    # that it successfully extracted on another runner. Start with clean XML
-    # on a new process, then enforce the same inventory and coverage checks.
-    can_restart = (is_bootstrapped and platform.system() == "Darwin"
-                   and platform.machine().lower() in {"x86_64", "amd64"})
-    attempts = INTEL_DOXYGEN_ATTEMPTS if can_restart else 1
-    for attempt in range(1, attempts + 1):
-        result = subprocess.run([executable, str(config)], cwd=root, check=False)
-        if result.returncode != -signal.SIGSEGV or attempt == attempts:
-            result.check_returncode()
-            return
-        print(f"Doxygen on Intel macOS received SIGSEGV on attempt {attempt}/{attempts}. "
-              "Restarting XML generation.", file=sys.stderr, flush=True)
-        xml = config.parent / "xml"
-        if xml.exists():
-            shutil.rmtree(xml)
 
 
 def main(argv=None):
@@ -291,7 +321,7 @@ def main(argv=None):
     config.write_text((ROOT / "docs/Doxyfile").read_text() +
                       f'\nOUTPUT_DIRECTORY = "{output}"\n' +
                       "INPUT = " + " ".join('"' + str(p) + '"' for p in paths) + "\n")
-    generate_xml(ROOT, executable, config, is_bootstrapped=args.bootstrap)
+    subprocess.run([executable, str(config)], cwd=ROOT, check=True)
     check_extracted_files(ROOT, output / "xml", paths)
     symbols, missing = coverage(output / "xml")
     if not symbols:
