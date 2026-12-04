@@ -499,6 +499,56 @@ the change. For a standalone run, prepare the World with the paired cook's
 Behavior-enabled native first-person player when launching a snapshot you
 prepared with the paired project cooker.
 
+### Connect prepared Worlds through a doorway
+
+On macOS Metal, a native game can launch the player installed with the Release SDK
+at `share/Ludus/players/ludus_first_person_player` with a project-owned route
+file. Prepare both Worlds with the Editor's Raster profile and place the resulting
+snapshots beside the route file. Each `id` must match the snapshot's `world`
+identity. A copied or renamed snapshot keeps that identity. Use the saved First
+Person Player entity keys for the initial and destination spawns.
+
+```json
+{
+  "version": 1,
+  "start": {"world": "blue-room", "spawn": "entrance"},
+  "worlds": [
+    {"id": "blue-room", "snapshot": "blue.luplay"},
+    {"id": "green-room", "snapshot": "green.luplay"}
+  ],
+  "doorways": [
+    {"from": "blue-room", "to": "green-room", "spawn": "from-blue", "position": [0, 1.6, -2], "reach": 1},
+    {"from": "green-room", "to": "blue-room", "spawn": "from-green", "position": [1, 1.6, 2], "reach": 1}
+  ]
+}
+```
+
+```sh
+"$LUDUS_SDK_PREFIX/share/Ludus/players/ludus_first_person_player" --world-route /absolute/path/to/route.json
+```
+
+The position is the doorway's interaction centre in World metres. Reach is
+measured from the player's eye and accepts 0.1 to 10 metres. The nearest
+reachable doorway gets the fresh **E** press before an entity behavior.
+Doorways at equal distance use declaration order. A held press cannot trigger
+the return door. Pass `--project-behavior` after the route path when the snapshots
+include behavior packages prepared with the matching SDK.
+
+The player keeps its window, keyboard sink and accepted scene while it prepares
+the destination. The destination becomes active after its first frame presents.
+The transition uses separate scene resource leases during preparation, so
+both Worlds must fit the player's memory budget for that frame. If preparation
+fails, the title offers a retry and the player log names the failing snapshot,
+spawn or Raster stage. Repair or replace that snapshot, then press **E** again.
+The route file is read at launch. Relaunch to apply changes to the route itself.
+
+This SDK entry point covers doorway activation. The project's authored
+geometry supplies the closed door. To replay the original validation fixture
+against an installed player built with Info logs, pass its path to
+`apps/first_person_player/tests/route_fixture.py`. The script copies the
+executable and two fixture Worlds to a separate app directory and runs from
+an unrelated working directory.
+
 ### First-Play fixture World
 
 `tests/fixtures/first_play/first-play.world.json` is a small redistributable

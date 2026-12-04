@@ -49,7 +49,9 @@ if(LUDUS_BUILD_TESTS)
 endif()
 
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
-    add_executable(ludus_first_person_player main.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp)
+    add_executable(ludus_first_person_player
+        main.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp player_world.cpp player_route.cpp player_prompt.mm)
+    target_sources(ludus_first_person_player PRIVATE player_prompt.h player_route.h player_world.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal ludus_playable_snapshot
         ludus_player_cloud_weather
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
@@ -58,7 +60,15 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     if(LUDUS_BUILD_FLAVOR STREQUAL "Release")
         ludus_sdk_register_feature(PlayableWorldRaster)
         install(TARGETS ludus_first_person_player
-            RUNTIME DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/players")
+            RUNTIME DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/players" COMPONENT PlayableWorldRaster)
+    endif()
+
+    if(LUDUS_BUILD_TESTS AND LUDUS_COMPILED_LOG_LEVEL LESS_EQUAL 2)
+        ludus_require_python("Native World route fixture")
+        add_test(NAME ludus_first_person_world_route
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/route_fixture.py"
+                "$<TARGET_FILE:ludus_first_person_player>")
+        set_tests_properties(ludus_first_person_world_route PROPERTIES TIMEOUT 240 LABELS "native;renderer")
     endif()
     if(LUDUS_BUILD_BEHAVIOR)
         ludus_require_python("World Behavior cooking")

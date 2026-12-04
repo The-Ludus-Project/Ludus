@@ -10,16 +10,24 @@ import sys
 import tempfile
 
 
-def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=False):
-    # Version 4 indexed LUSCN. The wall faces +Z two metres in front of spawn.
+def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=False, *,
+                 world="room", spawn="start", eye=(0, 1.601, 0), color=(180, 130, 70, 255),
+                 renderer="raster", exceed_raster_materials=False):
+    # Indexed LUSCN. The wall faces +Z two metres in front of spawn.
     scene = bytearray(b"LUSCN01\0")
 
     def put(schema, *values):
         scene.extend(struct.pack("<" + schema, *values))
 
-    put("5I10f", 4, 2, 1, 1, 2, 0, 1.6, 0, 0, 1.6, -1, 0, 1, 0, 1)
-    put("3I4B", 1, 1, 4, 180, 130, 70, 255)
-    put("2I5fIQfI", 0, 0, 0, .6, 0, 0, 0, 0, 0, 0, 0)
+    object_count = 1024 if exceed_raster_materials else 2
+    put("5I10f", 5 if exceed_raster_materials else 4, 2, 1, 1, object_count, 0, 1.6, 0, 0, 1.6, -1, 0, 1, 0, 1)
+    put("3I4B", 1, 1, 4, *color)
+    if exceed_raster_materials:
+        # Version 5 admits 1024 placed objects. Emission power expands the shared
+        # material per instance, so Raster must reject the 1025th material.
+        put("2I5fIQfIfI", 0, 0, 0, .6, 1, 1, 1, 2, 1, 1, 0, 0, 0)
+    else:
+        put("2I5fIQfI", 0, 0, 0, .6, 0, 0, 0, 0, 0, 0, 0)
     for vertices, normal in [
         ([(-8, 0, -8), (-8, 0, 8), (8, 0, 8), (8, 0, -8)], (0, 1, 0)),
         ([(-1, 0, -2), (1, 0, -2), (1, 4, -2), (-1, 4, -2)], (0, 0, 1)),
@@ -28,8 +36,8 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
         for position in vertices:
             put("8f", *position, *normal, 0, 0)
         put("6I", 0, 1, 2, 0, 2, 3)
-    for index in range(2):
-        put("2I12fQ", index, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, index + 1)
+    for index in range(object_count):
+        put("2I12fQ", min(index, 1), 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, index + 1)
     put("4I3f", 1, 3 if flicker else 1, 0, 0, 0, 0, 0)
     sun = 1 if flicker else 100
     put("Q2I12f", 3, 0, 1, sun, sun, sun, 0, 0, 0, 0, -.8, -.6, 100, .9, .8)
@@ -44,10 +52,11 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
                galacticCenterWorld=[0, 0, -1], toSunAtMoonWorld=zero,
                planets=[dict(directionWorld=[0, 1, 0], illuminance=zero)] * 8)
     digest = hashlib.sha256(scene).hexdigest()
-    header = dict(version=2, renderer="raster", world="room", source="room.world.json", worldSha256=digest,
-                  sceneSha256=digest, entities=[dict(id="room"), dict(id="start", spawn=dict(
-                      eyeWorld=[0, 1.601, 0], orientation=orientation, speed=4))],
-                  objects=[dict(entity="room", sourceId=str(i), staticCollider=True) for i in (1, 2)],
+    header = dict(version=2, renderer=renderer, world=world, source="room.world.json", worldSha256=digest,
+                  sceneSha256=digest, entities=[dict(id="room"), dict(id=spawn, spawn=dict(
+                      eyeWorld=eye, orientation=orientation, speed=4))],
+                  objects=[dict(entity="room", sourceId=str(i + 1), staticCollider=i < 2)
+                           for i in range(object_count)],
                   artifacts=[], warnings=[], earthObserver={}, atmosphere=sky, climate=None)
     if behavior_bundle is not None:
         sky["enabled"] = False
