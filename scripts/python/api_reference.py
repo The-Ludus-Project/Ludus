@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -245,23 +246,61 @@ def bootstrap(root, pin):
     return str(binary)
 
 
+def emit_crash_report(pid, started):
+    locations = [Path.home() / "Library/Logs/DiagnosticReports", Path("/Library/Logs/DiagnosticReports")]
+    for _ in range(10):
+        for location in locations:
+            for candidate in location.glob("doxygen*.ips"):
+                try:
+                    if candidate.stat().st_mtime < started or candidate.stat().st_size > 2 * 1024 * 1024:
+                        continue
+                    report = json.loads(candidate.read_text().split("\n", 1)[1])
+                    if report.get("pid") != pid:
+                        continue
+                    print("Doxygen crash:", json.dumps(report.get("exception")), flush=True)
+                    frames = report["threads"][report["faultingThread"]]["frames"]
+                    print("Doxygen faulting thread:", json.dumps(frames[:40]), flush=True)
+                    return True
+                except (OSError, ValueError, IndexError, KeyError):
+                    continue
+        time.sleep(2)
+    return False
+
+
 def generate_xml(root, executable, config, *, is_bootstrapped):
-    # The official Intel macOS binary has crashed while parsing the same input
-    # that it successfully extracted on another runner. Start with clean XML
-    # on a new process, then enforce the same inventory and coverage checks.
-    can_restart = (is_bootstrapped and platform.system() == "Darwin"
-                   and platform.machine().lower() in {"x86_64", "amd64"})
-    attempts = INTEL_DOXYGEN_ATTEMPTS if can_restart else 1
-    for attempt in range(1, attempts + 1):
-        result = subprocess.run([executable, str(config)], cwd=root, check=False)
-        if result.returncode != -signal.SIGSEGV or attempt == attempts:
-            result.check_returncode()
-            return
-        print(f"Doxygen on Intel macOS received SIGSEGV on attempt {attempt}/{attempts}. "
-              "Restarting XML generation.", file=sys.stderr, flush=True)
+    invocation = [executable, str(config)]
+    if not is_bootstrapped or platform.system() != "Darwin" or platform.machine() != "x86_64":
+        subprocess.run(invocation, cwd=root, check=True)
+        return
+    import resource
+
+    stack = resource.getrlimit(resource.RLIMIT_STACK)
+    print(f"Intel runner stack limits: {stack}", flush=True)
+    subprocess.run(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string", "hw.memsize"],
+                   cwd=root, check=False)
+    for attempt in range(1, 9):
         xml = config.parent / "xml"
         if xml.exists():
             shutil.rmtree(xml)
+        started = time.time()
+        with subprocess.Popen(invocation, cwd=root) as doxygen:
+            status = doxygen.wait(timeout=90)
+        print(f"Doxygen native attempt {attempt}: {status}", flush=True)
+        if status != 0:
+            if status == -signal.SIGSEGV:
+                if not emit_crash_report(doxygen.pid, started):
+                    for trial in range(1, 5):
+                        print(f"Doxygen debugger run {trial}", flush=True)
+                        debugger = subprocess.run(
+                            ["/usr/bin/lldb", "--no-lldbinit", "--batch", "-o", "settings set target.disable-aslr false",
+                             "-o", "run", "-k", "thread backtrace -c 36", "-k", "quit 19", "--", *invocation],
+                            cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            errors="replace", check=False, timeout=110,
+                        )
+                        print("\n".join(debugger.stdout.splitlines()[-65:]), flush=True)
+                        if debugger.returncode == 19:
+                            break
+            raise subprocess.CalledProcessError(status, invocation)
 
 
 def main(argv=None):
