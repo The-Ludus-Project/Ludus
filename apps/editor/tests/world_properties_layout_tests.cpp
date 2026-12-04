@@ -1,4 +1,5 @@
 #include "internal/controller.h"
+#include "internal/editor_style.h"
 #include "internal/inspector_fields.h"
 #include "internal/inspector_section.h"
 #include "internal/workspace_style.h"
@@ -8,6 +9,7 @@
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
@@ -20,18 +22,24 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPoint>
 #include <QPushButton>
 #include <QRect>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
 #include <QString>
+#include <QStyle>
+#include <QStyleOptionButton>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QVBoxLayout>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <iterator>
 
 namespace
 {
@@ -50,6 +58,26 @@ constexpr int32 COLOUR_WRAP_DOCK_WIDTH = 300;
 /// A light range typed in the round-trip test, in metres.
 constexpr float64 EDITED_RANGE_METRES = 12;
 constexpr int32 WIDE_DOCK_WIDTH = 480;
+/// The six material presets a metallic-roughness slot offers, in the order its "Convert to" menu lists them.
+struct MaterialPresetExpectation
+{
+    const char* ObjectName;
+    const char* Text;
+};
+constexpr MaterialPresetExpectation MATERIAL_PRESETS[] = {
+    {"worldMakeDiffuse", "Make Diffuse…"},
+    {"worldMakeCoatedDiffuse", "Make Coated Diffuse…"},
+    {"worldMakeCoatedConductor", "Make Coated Conductor…"},
+    {"worldAssignHairCard", "Make Hair Card"},
+    {"worldAssignSkin", "Make Skin"},
+    {"worldAssignEye", "Make Eye"},
+};
+/// Before the menu, each preset was a full-width button on a row of its own.
+constexpr int32 STACKED_PRESET_BUTTON_COUNT = 6;
+/// A metallic-roughness slot's menu starts with the current model and a separator.
+constexpr int32 PRESET_MENU_HEADER_ACTION_COUNT = 2;
+/// The section may end a row or two below the control (its own padding and the next section's spacing), no more.
+constexpr int32 TRAILING_ROW_COUNT = 2;
 constexpr int32 DOCK_WIDTHS[] = {
     WORLD_PROPERTIES_MINIMUM_WIDTH,
     NARROW_DOCK_WIDTH,
@@ -258,6 +286,36 @@ void CheckNothingClipped(const QWidget& panel)
         }
     }
 }
+/// Waits until the dock has this width and its sections and buttons have laid out at it.
+void WaitForDockWidth(QWidget& inoutDock, const QWidget& panel, const QScrollArea& scroll, const int32 width)
+{
+    inoutDock.resize(width, DOCK_HEIGHT);
+    CHECK(QTest::qWaitFor(
+              [&inoutDock, &panel, &scroll, width]() {
+                  if (inoutDock.width() != width || scroll.widget()->width() > scroll.viewport()->width())
+                  {
+                      return false;
+                  }
+                  for (const InspectorSection* group : inoutDock.findChildren<InspectorSection*>())
+                  {
+                      if (group->isVisible() == true && group->hasHeightForWidth() == true &&
+                          group->height() < group->heightForWidth(group->width()))
+                      {
+                          return false;
+                      }
+                  }
+                  for (const QAbstractButton* button : panel.findChildren<QAbstractButton*>())
+                  {
+                      if (button->isVisible() == true && IsInternal(*button, panel) == false &&
+                          button->width() < button->minimumSizeHint().width())
+                      {
+                          return false;
+                      }
+                  }
+                  return true;
+              },
+              SETTLE_TIMEOUT_MILLISECONDS) == true);
+}
 /// Where a widget sits inside one of its ancestors.
 QRect GetRectangleIn(const QWidget& ancestor, const QWidget& widget)
 {
@@ -323,38 +381,11 @@ TEST_CASE("Properties keeps every field, label and value whole from the narrowes
 
     const auto checkDockWidth = [&dock, panelOrNull, scrollOrNull](const int32 width) {
         INFO("Dock width " << width);
-        dock.resize(width, DOCK_HEIGHT);
         // The forms wrap at the new width. Let the scroll area process the resulting layout requests
         // before checking the geometry, including the height that the wrapped rows need.
         // Thanks to the Qt contributors for QScrollArea::event's layout-request handling:
         // https://github.com/qt/qtbase/blob/v6.8.3/src/widgets/widgets/qscrollarea.cpp#L252-L267
-        CHECK(QTest::qWaitFor(
-                  [&dock, panelOrNull, scrollOrNull, width]() {
-                      if (dock.width() != width || scrollOrNull->widget()->width() > scrollOrNull->viewport()->width())
-                      {
-                          return false;
-                      }
-                      for (const InspectorSection* group : dock.findChildren<InspectorSection*>())
-                      {
-                          if (group->isVisible() == true && group->hasHeightForWidth() == true &&
-                              group->height() < group->heightForWidth(group->width()))
-                          {
-                              return false;
-                          }
-                      }
-                      // A section decides on "More" after the layout pass that shortened its help, and the button's
-                      // row lays it out on the next pass, so wait until every button has its room.
-                      for (const QAbstractButton* button : panelOrNull->findChildren<QAbstractButton*>())
-                      {
-                          if (button->isVisible() == true && IsInternal(*button, *panelOrNull) == false &&
-                              button->width() < button->minimumSizeHint().width())
-                          {
-                              return false;
-                          }
-                      }
-                      return true;
-                  },
-                  SETTLE_TIMEOUT_MILLISECONDS) == true);
+        WaitForDockWidth(dock, *panelOrNull, *scrollOrNull, width);
         CHECK(dock.width() == width);
         CheckNothingClipped(*panelOrNull);
     };
@@ -592,6 +623,164 @@ TEST_CASE("Light fields follow the light's kind, and an untouched number keeps e
     ApplyChanges(dock, workspace);
     CHECK(GetDraftLight(workspace, floor).value(QStringLiteral("intensity")) == stored);
     CHECK(GetDraftLight(workspace, floor).value(QStringLiteral("range")).toDouble() == EDITED_RANGE_METRES);
+    workspace.StopPreview();
+}
+
+TEST_CASE("Material presets share one Convert to menu that stays whole and compact at every dock width",
+          "[editor][world][inspector][layout]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString projectPath = QDir(directory.path()).filePath(QStringLiteral("project"));
+    REQUIRE(QDir().mkpath(projectPath) == true);
+    const QString root = QFileInfo(projectPath).canonicalFilePath();
+    // One painted wall on the plain metallic-roughness model, which offers all six presets.
+    const QString source = directory.filePath(QStringLiteral("source/wall.luscene.json"));
+    WriteFixtureFile(source, QByteArrayLiteral(R"({
+        "format":"ludus.scene","version":1,"name":"Wall scene",
+        "materials":[{"name":"Paint","model":"metallic_roughness","base_color":[0.8,0.8,0.8],"roughness":1}],
+        "objects":[{"name":"White wall","material":"Paint",
+                    "positions":[[2,0,0],[3,0,0],[2,1,0]],"polygons":[[0,1,2]]}]
+    })"));
+    const QString path = QDir(root).filePath(QStringLiteral("presets.world.json"));
+    CreateImportedWorld(root, path, source);
+
+    InstallEditorStyle();
+    const QPalette original = QApplication::palette();
+    WorldWorkspace workspace(MakeSceneTools(), nullptr);
+    workspace.SetProject(root, 1);
+    QWidget dock;
+    dock.setObjectName(QStringLiteral("propertiesDockStandIn"));
+    QVBoxLayout* dockLayout = new QVBoxLayout(&dock);
+    dockLayout->setContentsMargins(0, 0, 0, 0);
+    QWidget* panelOrNull = workspace.TakePropertiesPanel(&dock);
+    REQUIRE(panelOrNull != nullptr);
+    dockLayout->addWidget(panelOrNull);
+    ApplyWorkspaceStyle(&dock);
+    REQUIRE(workspace.Open(path) == true);
+    WaitForWorld(workspace);
+    QString wall;
+    for (const QJsonValue value : workspace.Document().Draft().value(QStringLiteral("entities")).toArray())
+    {
+        if (value.toObject().value(QStringLiteral("scene")).isObject() == true && wall.isEmpty() == true)
+        {
+            wall = workspace.Document().GetEntityKey(value.toObject());
+        }
+    }
+    REQUIRE(wall.isEmpty() == false);
+    REQUIRE(workspace.SelectEntity(wall) == true);
+    dock.resize(WIDE_DOCK_WIDTH, DOCK_HEIGHT);
+    dock.show();
+    const QScrollArea* scrollOrNull = dock.findChild<QScrollArea*>(QStringLiteral("worldInspectorScroll"));
+    REQUIRE(scrollOrNull != nullptr);
+    REQUIRE(scrollOrNull->widget() != nullptr);
+    REQUIRE(QTest::qWaitFor(
+                [&dock]() {
+                    const QPushButton* presetsOrNull =
+                        dock.findChild<QPushButton*>(QStringLiteral("worldMaterialPresets"));
+                    return presetsOrNull != nullptr && presetsOrNull->isVisible() == true;
+                },
+                SETTLE_TIMEOUT_MILLISECONDS) == true);
+
+    for (const bool isDark : {true, false})
+    {
+        QApplication::setPalette(MakeEditorPalette(original, isDark, false));
+        GetEditorStyleOrNull()->Refresh();
+        const QString themeName = isDark == true ? QStringLiteral("dark") : QStringLiteral("light");
+        for (const int32 width : DOCK_WIDTHS)
+        {
+            INFO(themeName.toStdString() << " dock width " << width);
+            WaitForDockWidth(dock, *panelOrNull, *scrollOrNull, width);
+            CheckNothingClipped(*panelOrNull);
+            if (qEnvironmentVariableIsSet("LUDUS_PROPERTIES_SCREENSHOT_DIRECTORY") == true)
+            {
+                const QDir shots(qEnvironmentVariable("LUDUS_PROPERTIES_SCREENSHOT_DIRECTORY"));
+                // The panel keeps the row heights of its stacked narrow layout when it is widened again until the
+                // next resize, so the capture is taken after one more step at the width.
+                WaitForDockWidth(dock, *panelOrNull, *scrollOrNull, width + 1);
+                WaitForDockWidth(dock, *panelOrNull, *scrollOrNull, width);
+                REQUIRE(scrollOrNull->widget()->grab().save(
+                            shots.filePath(QStringLiteral("material-%1-%2.png").arg(themeName).arg(width))) == true);
+                const QPushButton* menuButtonOrNull =
+                    dock.findChild<QPushButton*>(QStringLiteral("worldMaterialPresets"));
+                if (menuButtonOrNull != nullptr && menuButtonOrNull->menu() != nullptr)
+                {
+                    // The menu as it opens, to read its words and current-model line.
+                    REQUIRE(menuButtonOrNull->menu()->grab().save(
+                                shots.filePath(QStringLiteral("menu-%1.png").arg(themeName))) == true);
+                }
+            }
+
+            // One control carries every preset: no full-width preset button is left, and each preset is reachable
+            // from the menu with its own id, words and a tooltip, enabled as the old button was.
+            const QRegularExpression stackedButton(
+                QStringLiteral("^world(Make|Assign)(Diffuse|Coated|HairCard|Skin|Eye)"));
+            CHECK(dock.findChildren<QPushButton*>(stackedButton).isEmpty() == true);
+            QPushButton* presetsOrNull = dock.findChild<QPushButton*>(QStringLiteral("worldMaterialPresets"));
+            REQUIRE(presetsOrNull != nullptr);
+            CHECK(dock.findChildren<QPushButton*>(QStringLiteral("worldMaterialPresets")).size() == 1);
+            REQUIRE(presetsOrNull->menu() != nullptr);
+            QMenu& menu = *presetsOrNull->menu();
+            CHECK(menu.actions().size() == PRESET_MENU_HEADER_ACTION_COUNT + std::size(MATERIAL_PRESETS));
+            // The menu names the slot's current model before the presets.
+            REQUIRE(menu.actions().isEmpty() == false);
+            CHECK(menu.actions().first()->isEnabled() == false);
+            CHECK(menu.actions().first()->text().contains(QStringLiteral("Metallic-roughness")) == true);
+            qsizetype menuPosition = PRESET_MENU_HEADER_ACTION_COUNT;
+            for (const MaterialPresetExpectation& preset : MATERIAL_PRESETS)
+            {
+                INFO(preset.ObjectName);
+                QAction* actionOrNull = dock.findChild<QAction*>(QString::fromUtf8(preset.ObjectName));
+                REQUIRE(actionOrNull != nullptr);
+                CHECK(actionOrNull->text() == QString::fromUtf8(preset.Text));
+                CHECK(actionOrNull->toolTip().isEmpty() == false);
+                CHECK(actionOrNull->isEnabled() == true);
+                CHECK(menu.actions().value(menuPosition) == actionOrNull);
+                ++menuPosition;
+            }
+
+            // The presets take one row: the control is a single button's height, where six stacked buttons took
+            // six, and it sits inside the Material section at its natural width.
+            InspectorSection* materialOrNull = dock.findChild<InspectorSection*>(QStringLiteral("worldMaterial"));
+            REQUIRE(materialOrNull != nullptr);
+            const QRect presetsRectangle = GetRectangleIn(*materialOrNull, *presetsOrNull);
+            // Six buttons stacked, as the section had them, would need this much height; the control is a sixth.
+            const int32 stackedHeight = presetsOrNull->sizeHint().height() * STACKED_PRESET_BUTTON_COUNT;
+            CHECK(presetsRectangle.height() * STACKED_PRESET_BUTTON_COUNT <= stackedHeight);
+            CHECK(presetsRectangle.height() <= presetsOrNull->sizeHint().height());
+            CHECK(presetsRectangle.left() >= 0);
+            CHECK(presetsRectangle.right() < materialOrNull->width());
+            CHECK(presetsRectangle.bottom() < materialOrNull->height());
+            // Nothing else follows the control but the section's own padding, where the stack took six buttons.
+            const int32 naturalHeight = materialOrNull->hasHeightForWidth() == true
+                                            ? materialOrNull->heightForWidth(materialOrNull->width())
+                                            : materialOrNull->sizeHint().height();
+            const int32 below = naturalHeight - presetsRectangle.bottom();
+            CHECK(below < presetsRectangle.height() * TRAILING_ROW_COUNT);
+            // The label and the button read whole.
+            QStyleOptionButton option;
+            option.initFrom(presetsOrNull);
+            option.text = presetsOrNull->text();
+            option.features = QStyleOptionButton::HasMenu;
+            const QRect contents =
+                presetsOrNull->style()->subElementRect(QStyle::SE_PushButtonContents, &option, presetsOrNull);
+            CHECK(presetsOrNull->fontMetrics().horizontalAdvance(presetsOrNull->text()) <= contents.width());
+
+            // "Show in Materials" sits beside the Material resource identifier, off the identifier's text.
+            QAbstractButton* revealOrNull = dock.findChild<QAbstractButton*>(QStringLiteral("worldRevealMaterial"));
+            REQUIRE(revealOrNull != nullptr);
+            CHECK(revealOrNull->toolTip() == QStringLiteral("Show in Materials"));
+            CHECK(revealOrNull->accessibleName() == QStringLiteral("Show in Materials"));
+            const QWidget* identifierOrNull =
+                revealOrNull->parentWidget()->findChild<QWidget*>(QStringLiteral("inspectorIdentifier"));
+            REQUIRE(identifierOrNull != nullptr);
+            CHECK(GetRectangleIn(*panelOrNull, *identifierOrNull)
+                      .intersects(GetRectangleIn(*panelOrNull, *revealOrNull)) == false);
+            CHECK(revealOrNull->height() <= revealOrNull->sizeHint().height());
+        }
+    }
+    QApplication::setPalette(original);
+    GetEditorStyleOrNull()->Refresh();
     workspace.StopPreview();
 }
 

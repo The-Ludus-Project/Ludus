@@ -3376,9 +3376,9 @@ TEST_CASE("The World viewport draws the character bust through light edits, orbi
     const QString assignButton = shouldAssignHair == true  ? QStringLiteral("worldAssignHairCard")
                                  : shouldAssignEye == true ? QStringLiteral("worldAssignEye")
                                                            : QStringLiteral("worldAssignSkin");
-    QPushButton* assignOrNull = world.findChild<QPushButton*>(assignButton);
+    QAction* assignOrNull = world.findChild<QAction*>(assignButton);
     REQUIRE(assignOrNull != nullptr);
-    assignOrNull->click();
+    assignOrNull->trigger();
     REQUIRE(waitFor([&]() {
                 const ludus::resources::SceneMaterial* materialOrNull =
                     GetSceneObjectMaterialOrNull(source().Scene(), slot);
@@ -3721,9 +3721,9 @@ TEST_CASE("The character bust World exports its cooked scene and matched capture
         // not move the camera, so the saved start view stays the imported one.
         const auto assignSlot = [&](const QString& slot, const QString& button, format::MaterialModel expected) {
             REQUIRE(world.SelectEntity(slot) == true);
-            QPushButton* assignOrNull = world.findChild<QPushButton*>(button);
+            QAction* assignOrNull = world.findChild<QAction*>(button);
             REQUIRE(assignOrNull != nullptr);
-            assignOrNull->click();
+            assignOrNull->trigger();
             REQUIRE(waitFor([&]() {
                         const ludus::resources::SceneMaterial* materialOrNull =
                             GetSceneObjectMaterialOrNull(source().Scene(), slot);

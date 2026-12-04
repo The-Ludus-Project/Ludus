@@ -6195,7 +6195,7 @@ TEST_CASE("A built-in World uses one Renderable inspector and draw per placed me
     REQUIRE(workspace.SelectEntity(prop) == true);
     CHECK(workspace.findChildren<InspectorSection*>(section).size() == 1);
     CHECK(workspace.findChild<QAction*>(QStringLiteral("worldAttach:renderable")) == nullptr);
-    CHECK(workspace.findChild<QPushButton*>(QStringLiteral("worldRevealMaterial")) != nullptr);
+    CHECK(workspace.findChild<QAbstractButton*>(QStringLiteral("worldRevealMaterial")) != nullptr);
     Type(Field(workspace, QStringLiteral("scene/position0")), QStringLiteral("2"));
     REQUIRE(workspace.Apply() == true);
     WaitForValidatedScene(workspace);
@@ -6460,7 +6460,7 @@ TEST_CASE("World power opens the offending material and confirms conversion befo
     REQUIRE(workspace.RevealPowerMaterial(wall).isEmpty() == true);
     CHECK(workspace.GetSelectedEntity() == wall);
     CHECK(propertiesOpened.count() == 1);
-    QPushButton* repairOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldMakeDiffuse"));
+    QAction* repairOrNull = workspace.findChild<QAction*>(QStringLiteral("worldMakeDiffuse"));
     REQUIRE(repairOrNull != nullptr);
     REQUIRE(repairOrNull->isEnabled() == true);
     bool shouldApply = false;
@@ -6505,7 +6505,7 @@ TEST_CASE("World power opens the offending material and confirms conversion befo
             dialogOrNull->reject();
         }
     });
-    repairOrNull->click();
+    repairOrNull->trigger();
     WaitForValidatedScene(workspace);
     if (shouldApply == true)
     {
@@ -6583,7 +6583,7 @@ TEST_CASE("World assigns a project BRDF and saves a slot roughness edit", "[edit
     REQUIRE(resource->childCount() == 2);
     CHECK(resource->text(0) == QStringLiteral("demo/glaze"));
     CHECK(resource->data(0, Qt::UserRole).toString() == donorMaterial);
-    QPushButton* revealOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldRevealMaterial"));
+    QAbstractButton* revealOrNull = workspace.findChild<QAbstractButton*>(QStringLiteral("worldRevealMaterial"));
     REQUIRE(revealOrNull != nullptr);
     revealOrNull->click();
     QTabWidget* listsOrNull = workspace.findChild<QTabWidget*>(QStringLiteral("worldSidebarLists"));
@@ -6803,13 +6803,13 @@ TEST_CASE(
 
     // Assign the hair card from the inspector; the viewport scene follows with the default strand controls.
     REQUIRE(workspace.SelectEntity(card) == true);
-    QPushButton* assignOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldAssignHairCard"));
+    QAction* assignOrNull = workspace.findChild<QAction*>(QStringLiteral("worldAssignHairCard"));
     REQUIRE(assignOrNull != nullptr);
     REQUIRE(assignOrNull->isEnabled() == true);
-    assignOrNull->click();
+    assignOrNull->trigger();
     WaitForValidatedScene(workspace);
     checkHairCard(workspace, 0, 0.5F);
-    CHECK(workspace.findChild<QPushButton*>(QStringLiteral("worldAssignHairCard")) == nullptr);
+    CHECK(workspace.findChild<QAction*>(QStringLiteral("worldAssignHairCard")) == nullptr);
 
     // Edit the strand direction and the mask cutoff, which the masked material authors.
     const QString strandField = QStringLiteral("scene/hair_card/strand_direction_degrees");
@@ -6868,9 +6868,9 @@ TEST_CASE(
 
     // The skin fixture's original slot has no opacity mask.
     REQUIRE(workspace.SelectEntity(head) == true);
-    QPushButton* headAssignOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldAssignHairCard"));
+    QAction* headAssignOrNull = workspace.findChild<QAction*>(QStringLiteral("worldAssignHairCard"));
     REQUIRE(headAssignOrNull != nullptr);
-    headAssignOrNull->click();
+    headAssignOrNull->trigger();
     WaitForValidatedScene(workspace);
     CHECK(getMaterial(workspace, head).Scattering.Model == format::MaterialModel::HairCard);
     CHECK(workspace.findChild<QLineEdit*>(QStringLiteral("worldField:") + cutoffField) == nullptr);
@@ -7079,9 +7079,9 @@ TEST_CASE("Engine bust World for the skin benchmark", "[.skin-bust-world]")
     REQUIRE(head.isEmpty() == false);
     CHECK(GetLevel(workspace).PreviewScene().Definition->Lights.GetSize() == 2);
     REQUIRE(workspace.SelectEntity(head) == true);
-    QPushButton* assignOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldAssignSkin"));
+    QAction* assignOrNull = workspace.findChild<QAction*>(QStringLiteral("worldAssignSkin"));
     REQUIRE(assignOrNull != nullptr);
-    assignOrNull->click();
+    assignOrNull->trigger();
     WaitForValidatedScene(workspace);
     const ludus::resources::SceneMaterial* materialOrNull =
         GetSceneObjectMaterialOrNull(GetLevel(workspace).PreviewScene(), head);
@@ -7160,17 +7160,17 @@ TEST_CASE("World makes the engine's bust skin and keeps its edits across save, r
 
     // Make Skin starts from human skin's normalized-diffusion distance, in metres.
     REQUIRE(workspace.SelectEntity(head) == true);
-    QPushButton* assignOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldAssignSkin"));
+    QAction* assignOrNull = workspace.findChild<QAction*>(QStringLiteral("worldAssignSkin"));
     REQUIRE(assignOrNull != nullptr);
     REQUIRE(assignOrNull->isEnabled() == true);
-    assignOrNull->click();
+    assignOrNull->trigger();
     WaitForValidatedScene(workspace);
     checkSkin(workspace, 0.0015F, 0.00094F, 0.00057F);
     // The base colour and roughness stay the inherited material's.
     checkSurface(workspace, inheritedReflectance, inheritedRoughness);
-    CHECK(workspace.findChild<QPushButton*>(QStringLiteral("worldAssignSkin")) == nullptr);
+    CHECK(workspace.findChild<QAction*>(QStringLiteral("worldAssignSkin")) == nullptr);
     // A skin slot is not offered as a hair card.
-    CHECK(workspace.findChild<QPushButton*>(QStringLiteral("worldAssignHairCard")) == nullptr);
+    CHECK(workspace.findChild<QAction*>(QStringLiteral("worldAssignHairCard")) == nullptr);
 
     // The fields edit millimetres; an unchanged field keeps its stored metres.
     const QString redField = QStringLiteral("scene/skin/scattering_red_mm");
@@ -8172,7 +8172,7 @@ Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
         REQUIRE(labelOrNull != nullptr);
         return labelOrNull->text();
     };
-    QPushButton* revealOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldRevealMaterial"));
+    QAbstractButton* revealOrNull = workspace.findChild<QAbstractButton*>(QStringLiteral("worldRevealMaterial"));
     REQUIRE(revealOrNull != nullptr);
     revealOrNull->click();
     QTreeWidget* listOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("worldMaterials"));
@@ -8363,7 +8363,7 @@ Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
     REQUIRE(woodSwatch.isEmpty() == false);
 
     // Make Coated Diffuse opens the creation dialog pre-set to the layered model for the shared source material.
-    QPushButton* makeOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldMakeCoatedDiffuse"));
+    QAction* makeOrNull = workspace.findChild<QAction*>(QStringLiteral("worldMakeCoatedDiffuse"));
     REQUIRE(makeOrNull != nullptr);
     REQUIRE(makeOrNull->isEnabled() == true);
     // The callback runs inside the dialog's exec(). A thrown REQUIRE cannot leave a Windows event
@@ -8411,7 +8411,7 @@ Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
             creationOrNull->reject();
         }
     });
-    makeOrNull->click();
+    makeOrNull->trigger();
     WaitForValidatedScene(workspace);
 
     // Both slots now resolve to the ordered coat over the wood substrate.
@@ -8566,7 +8566,7 @@ Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
     REQUIRE(getMaterial(workspace, selected).Scattering.Model == format::MaterialModel::Diffuse);
 
     // Make Coated Conductor opens the creation dialog pre-set to metallic paint for the shared source material.
-    QPushButton* makeOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldMakeCoatedConductor"));
+    QAction* makeOrNull = workspace.findChild<QAction*>(QStringLiteral("worldMakeCoatedConductor"));
     REQUIRE(makeOrNull != nullptr);
     REQUIRE(makeOrNull->isEnabled() == true);
     // The callback runs inside the dialog's exec(), so it only records failures and closes a dialog that stays open.
@@ -8628,7 +8628,7 @@ Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
             creationOrNull->reject();
         }
     });
-    makeOrNull->click();
+    makeOrNull->trigger();
     WaitForValidatedScene(workspace);
 
     // Both slots now resolve to the coat over the gold conductor, drawn as a metal by raster profiles.
@@ -9570,9 +9570,9 @@ TEST_CASE("World eye assignments and optical edits survive save, reopen and reim
     };
     CHECK(getScattering(workspace, eye).Model == format::MaterialModel::MetallicRoughness);
     REQUIRE(workspace.SelectEntity(eye) == true);
-    QPushButton* assignOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldAssignEye"));
+    QAction* assignOrNull = workspace.findChild<QAction*>(QStringLiteral("worldAssignEye"));
     REQUIRE(assignOrNull != nullptr);
-    assignOrNull->click();
+    assignOrNull->trigger();
     WaitForValidatedScene(workspace);
     const format::EyeParameters defaults;
     CHECK(getScattering(workspace, eye).Model == format::MaterialModel::Eye);
@@ -9662,9 +9662,9 @@ TEST_CASE("World eye assignments and optical edits survive save, reopen and reim
     {
         // Keep one placement of the bust and author its other eye for timing.
         REQUIRE(reopened.SelectEntity(slots.last()) == true);
-        QPushButton* assignOtherOrNull = reopened.findChild<QPushButton*>(QStringLiteral("worldAssignEye"));
+        QAction* assignOtherOrNull = reopened.findChild<QAction*>(QStringLiteral("worldAssignEye"));
         REQUIRE(assignOtherOrNull != nullptr);
-        assignOtherOrNull->click();
+        assignOtherOrNull->trigger();
         WaitForValidatedScene(reopened);
         REQUIRE(reopened.Save() == true);
         WaitForValidatedScene(reopened);

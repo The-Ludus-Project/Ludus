@@ -1161,9 +1161,9 @@ RenderScene LoadBustScene(const QString& temporaryRoot, bool isSkin)
     if (isSkin == true)
     {
         REQUIRE(workspace.SelectEntity(head) == true);
-        QPushButton* assignOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldAssignSkin"));
+        QAction* assignOrNull = workspace.findChild<QAction*>(QStringLiteral("worldAssignSkin"));
         REQUIRE(assignOrNull != nullptr);
-        assignOrNull->click();
+        assignOrNull->trigger();
         static_cast<void>(WaitForValidatedScene(workspace));
     }
     RenderScene scene = WaitForValidatedScene(workspace).PreviewScene();
