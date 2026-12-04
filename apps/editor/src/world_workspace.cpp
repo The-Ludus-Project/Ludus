@@ -177,7 +177,7 @@ class WorldListTabs final : public QTabWidget
 {
 public:
     using QTabWidget::QTabWidget;
-    QSize minimumSizeHint() const override
+    [[nodiscard]] QSize minimumSizeHint() const override
     {
         const QWidget* pageOrNull = currentWidget();
         if (pageOrNull == nullptr)
