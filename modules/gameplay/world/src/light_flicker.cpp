@@ -1,6 +1,8 @@
 #include <ludus/gameplay/world/light_flicker.h>
 
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
+#include <ludus/foundation/math/random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
 namespace ludus::gameplay::world
@@ -11,26 +13,97 @@ namespace
 constexpr uint32 LIGHT_FLICKER_DOMAIN = 0x464C4B52; // FLKR
 constexpr uint32 SECONDS_PER_MINUTE = 60;
 constexpr uint32 MILLISECONDS_PER_SECOND = 1000;
+constexpr uint16 VARIANT_RANDOM_DIMENSION = 1;
 
-uint32 GetEnvelopeMilliseconds(const LightFlicker& flicker) noexcept
+LightFlickerVariant MakeSingleDip(const LightFlicker& flicker) noexcept
 {
-    return flicker.FadeDownMilliseconds + flicker.HoldMilliseconds + flicker.RecoveryMilliseconds;
+    return
+    {
+        .Weight = 1,
+        .MinimumPercent = flicker.MinimumPercent,
+        .FadeDownMilliseconds = flicker.FadeDownMilliseconds,
+        .HoldMilliseconds = flicker.HoldMilliseconds,
+        .RecoveryMilliseconds = flicker.RecoveryMilliseconds,
+    };
 }
+
+uint32 GetEnvelopeMilliseconds(const LightFlickerVariant& variant) noexcept
+{
+    return variant.FadeDownMilliseconds + variant.HoldMilliseconds + variant.RecoveryMilliseconds;
+}
+
+bool IsEnvelopeInRange(const LightFlickerVariant& variant) noexcept
+{
+    return variant.MinimumPercent <= LightFlicker::MAX_PERCENT &&
+           variant.FadeDownMilliseconds <= LightFlicker::MAX_SEGMENT_MILLISECONDS &&
+           variant.HoldMilliseconds <= LightFlicker::MAX_SEGMENT_MILLISECONDS &&
+           variant.RecoveryMilliseconds <= LightFlicker::MAX_SEGMENT_MILLISECONDS;
+}
+
+bool DoesEnvelopeFitWindow(const LightFlickerVariant& variant, uint32 dipsPerMinute) noexcept
+{
+    return GetEnvelopeMilliseconds(variant) * dipsPerMinute < SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND;
+}
+
 float64 GetWindowSeconds(const LightFlicker& flicker) noexcept
 {
     return static_cast<float64>(SECONDS_PER_MINUTE) / flicker.DipsPerMinute;
+}
+
+bool TrySelectDip(const LightFlicker& flicker,
+                  math::RandomKey random,
+                  math::RandomAddress address,
+                  LightFlickerVariant& outVariant) noexcept
+{
+    if (flicker.HasWeightedDips == false)
+    {
+        outVariant = MakeSingleDip(flicker);
+        return true;
+    }
+    core::StaticArray<uint32, LightFlicker::VARIANT_COUNT> weights{};
+    for (usize index = 0; index < weights.GetSize(); ++index)
+    {
+        weights[index] = flicker.Variants[index].Weight;
+    }
+    address.Dimension = VARIANT_RANDOM_DIMENSION;
+    uint32 totalWeight = 0;
+    uint32 ticket = 0;
+    usize selected = 0;
+    if (math::TryGetWeightTotal(weights.AsView(), totalWeight) != math::MathStatus::Success ||
+        math::TrySampleBounded(random, address, totalWeight, ticket) != math::MathStatus::Success ||
+        math::TrySelectWeightedIndex(weights.AsView(), ticket, selected) != math::MathStatus::Success)
+    {
+        return false;
+    }
+    outVariant = flicker.Variants[selected];
+    return true;
 }
 } // namespace
 
 bool IsLightFlickerValid(const LightFlicker& flicker) noexcept
 {
-    return flicker.MinimumPercent <= LightFlicker::MAX_PERCENT && flicker.DipsPerMinute >= 1 &&
-           flicker.DipsPerMinute <= LightFlicker::MAX_DIPS_PER_MINUTE &&
-           flicker.FadeDownMilliseconds <= LightFlicker::MAX_SEGMENT_MILLISECONDS &&
-           flicker.HoldMilliseconds <= LightFlicker::MAX_SEGMENT_MILLISECONDS &&
-           flicker.RecoveryMilliseconds <= LightFlicker::MAX_SEGMENT_MILLISECONDS &&
-           flicker.IrregularityPercent <= LightFlicker::MAX_PERCENT && flicker.Seed <= LightFlicker::MAX_SEED &&
-           GetEnvelopeMilliseconds(flicker) * flicker.DipsPerMinute < SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND;
+    const LightFlickerVariant single = MakeSingleDip(flicker);
+    if (flicker.DipsPerMinute == 0 || flicker.DipsPerMinute > LightFlicker::MAX_DIPS_PER_MINUTE ||
+        flicker.IrregularityPercent > LightFlicker::MAX_PERCENT || flicker.Seed > LightFlicker::MAX_SEED ||
+        IsEnvelopeInRange(single) == false)
+    {
+        return false;
+    }
+    if (flicker.HasWeightedDips == false)
+    {
+        return DoesEnvelopeFitWindow(single, flicker.DipsPerMinute);
+    }
+    uint32 totalWeight = 0;
+    for (const LightFlickerVariant& variant : flicker.Variants)
+    {
+        if (variant.Weight > LightFlicker::MAX_VARIANT_WEIGHT || IsEnvelopeInRange(variant) == false ||
+            (variant.Weight != 0 && DoesEnvelopeFitWindow(variant, flicker.DipsPerMinute) == false))
+        {
+            return false;
+        }
+        totalWeight += variant.Weight;
+    }
+    return totalWeight != 0;
 }
 
 bool TryGetLightFlickerDip(const LightFlicker& flicker,
@@ -38,8 +111,7 @@ bool TryGetLightFlickerDip(const LightFlicker& flicker,
                            uint32 windowIndex,
                            LightFlickerDip& outDip) noexcept
 {
-    if (flicker.IsEnabled == false || IsLightFlickerValid(flicker) == false || lightId == 0 ||
-        GetEnvelopeMilliseconds(flicker) == 0)
+    if (flicker.IsEnabled == false || IsLightFlickerValid(flicker) == false || lightId == 0)
     {
         return false;
     }
@@ -48,24 +120,27 @@ bool TryGetLightFlickerDip(const LightFlicker& flicker,
     {
         return false;
     }
+    const math::RandomAddress address{ .Scope = lightId, .Event = windowIndex };
+    LightFlickerVariant variant;
+    if (TrySelectDip(flicker, random, address, variant) == false || GetEnvelopeMilliseconds(variant) == 0)
+    {
+        return false;
+    }
     const float64 windowSeconds = GetWindowSeconds(flicker);
-    const float64 envelopeSeconds = static_cast<float64>(GetEnvelopeMilliseconds(flicker)) / MILLISECONDS_PER_SECOND;
-    const float64 uniform = static_cast<float64>(math::SampleFloat01(random,
-                                                                     {
-                                                                         .Scope = lightId,
-                                                                         .Event = windowIndex,
-                                                                     }));
+    const float64 envelopeSeconds = static_cast<float64>(GetEnvelopeMilliseconds(variant)) / MILLISECONDS_PER_SECOND;
+    const float64 uniform = static_cast<float64>(math::SampleFloat01(random, address));
     const float64 irregularity = static_cast<float64>(flicker.IrregularityPercent) / LightFlicker::MAX_PERCENT;
     const float64 startSeconds =
         windowIndex * windowSeconds + (windowSeconds - envelopeSeconds) * (0.5 + irregularity * (uniform - 0.5));
     outDip =
     {
         .StartSeconds = startSeconds,
-        .HoldStartSeconds = startSeconds + static_cast<float64>(flicker.FadeDownMilliseconds) / MILLISECONDS_PER_SECOND,
+        .HoldStartSeconds = startSeconds + static_cast<float64>(variant.FadeDownMilliseconds) / MILLISECONDS_PER_SECOND,
         .RecoveryStartSeconds =
             startSeconds +
-            static_cast<float64>(flicker.FadeDownMilliseconds + flicker.HoldMilliseconds) / MILLISECONDS_PER_SECOND,
+            static_cast<float64>(variant.FadeDownMilliseconds + variant.HoldMilliseconds) / MILLISECONDS_PER_SECOND,
         .EndSeconds = startSeconds + envelopeSeconds,
+        .MinimumPercent = variant.MinimumPercent,
     };
     return true;
 }
@@ -85,7 +160,7 @@ float32 EvaluateLightFlicker(const LightFlicker& flicker, uint64 lightId, float6
     {
         return 1;
     }
-    const float64 minimum = static_cast<float64>(flicker.MinimumPercent) / LightFlicker::MAX_PERCENT;
+    const float64 minimum = static_cast<float64>(dip.MinimumPercent) / LightFlicker::MAX_PERCENT;
     if (simulationSeconds < dip.HoldStartSeconds)
     {
         return static_cast<float32>(1 - (1 - minimum) * (simulationSeconds - dip.StartSeconds) /

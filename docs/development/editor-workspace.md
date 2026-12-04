@@ -3221,7 +3221,7 @@ Atmosphere.
 ### Realtime light flicker
 
 Select an authored **Point Light**, **Spot Light**, or **Directional Light** and
-open **Properties → Light → Flicker**. Turn on **Intermittent dips** and use
+open **Properties → Light → Flicker**. Turn on **Enable flicker** and use
 **Apply Faulty Fixture Preset** to return the controls to their starting values.
 Set minimum intensity as a percentage of the light's intensity, choose dips per
 minute, then set fade-down, hold and recovery in milliseconds. Irregularity
@@ -3229,6 +3229,15 @@ moves the dip within each window without letting envelopes overlap. At 0% the
 dip is centred in each window. Change **Seed** to choose a different pattern for
 the same light. **Play curve preview** moves a marker over the calculated
 intensity without advancing the World.
+
+Turn on **Weighted dips** to give the light three independently editable
+variants. Set the relative weight, minimum intensity, fade-down, hold and
+recovery in each dip tab. The tab shows its chance as a percentage of the total
+weight. A weight of zero excludes that variant. A positive-weight variant with
+all three timings set to zero leaves the light steady when drawn. At least one
+weight must be positive. Each selectable dip must fit within one window at the
+chosen **Dips per minute** rate. The seed chooses the sequence of variants and
+their timing. Use **Play curve preview** to see how they combine.
 
 Use **Apply**, **Undo** and **Save World** as with other Light edits. A light with
 **Bake always-on lighting** enabled asks for confirmation before converting to

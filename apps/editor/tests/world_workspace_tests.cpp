@@ -90,6 +90,7 @@
 #include <QSet>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QTabWidget>
@@ -5019,6 +5020,49 @@ TEST_CASE("Flicker bake conversion is cancellable, undoable and survives reopeni
     REQUIRE(workspace.CanUndo() == true);
     workspace.Undo();
     CHECK(readLight(workspace.Document(), ceiling) == baked);
+
+    QCheckBox* weightedOrNull = reopened.findChild<QCheckBox*>(QStringLiteral("worldLightFlicker/weighted"));
+    REQUIRE(weightedOrNull != nullptr);
+    CHECK(weightedOrNull->isChecked() == false);
+    weightedOrNull->setChecked(true);
+    QSpinBox* firstWeightOrNull = nullptr;
+    for (ludus::foundation::int32 index = 1; index <= 3; ++index)
+    {
+        QSpinBox* weightOrNull =
+            reopened.findChild<QSpinBox*>(QStringLiteral("worldLightFlicker/variant/%1/weight").arg(index));
+        REQUIRE(weightOrNull != nullptr);
+        weightOrNull->setValue(0);
+        if (index == 1)
+        {
+            firstWeightOrNull = weightOrNull;
+        }
+    }
+    QLabel* errorOrNull = reopened.findChild<QLabel*>(QStringLiteral("worldLightFlicker/error"));
+    REQUIRE(errorOrNull != nullptr);
+    CHECK(errorOrNull->text() == QStringLiteral("Set a positive weight for at least one dip."));
+    CHECK(reopened.Apply() == false);
+    CHECK(readLight(reopened.Document(), ceiling) == realtime);
+
+    REQUIRE(firstWeightOrNull != nullptr);
+    firstWeightOrNull->setValue(25);
+    CHECK(errorOrNull->text().isEmpty() == true);
+    QTabWidget* variantsOrNull = reopened.findChild<QTabWidget*>(QStringLiteral("worldLightFlicker/variants"));
+    REQUIRE(variantsOrNull != nullptr);
+    CHECK(variantsOrNull->tabText(0) == QStringLiteral("Dip 1 (100%)"));
+    REQUIRE(reopened.Apply() == true);
+    const QJsonObject weighted = readLight(reopened.Document(), ceiling);
+    const QJsonArray variants =
+        weighted.value(QStringLiteral("flicker")).toObject().value(QStringLiteral("variants")).toArray();
+    REQUIRE(variants.size() == 3);
+    CHECK(variants.at(0).toObject().value(QStringLiteral("weight")).toInt() == 25);
+    REQUIRE(reopened.Save() == true);
+    WorldWorkspace reopenedWeighted;
+    reopenedWeighted.SetProject(root, 1);
+    REQUIRE(reopenedWeighted.Open(path) == true);
+    REQUIRE(reopenedWeighted.SelectEntity(ceiling) == true);
+    CHECK(readLight(reopenedWeighted.Document(), ceiling) == weighted);
+    reopened.Undo();
+    CHECK(readLight(reopened.Document(), ceiling) == realtime);
 }
 
 TEST_CASE("The World inspector offers an explicit always-on bake for a static light", "[editor][world][lighting]")

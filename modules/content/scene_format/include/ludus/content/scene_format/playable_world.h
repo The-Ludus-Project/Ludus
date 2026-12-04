@@ -20,6 +20,8 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_VERSION = 2;
 inline constexpr foundation::uint32 PLAYABLE_WORLD_BEHAVIOR_VERSION = 3;
 /// Adds an optional nested flicker record for an authored light. The behavior package remains optional.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_LIGHT_FLICKER_VERSION = 4;
+/// Adds optional weighted dip variants to a light's flicker record.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION = 5;
 /// Largest saved Play or Release spawn key, in UTF-8 bytes.
 inline constexpr foundation::usize MAX_PLAYABLE_SPAWN_KEY_BYTES = 128;
 /// Built-in schema component for a project behavior dispatched by a reachable Interact press.

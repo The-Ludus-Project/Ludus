@@ -63,8 +63,13 @@ authors intermittent dips as a light-relative intensity. The
 `ludus/gameplay/world/light_flicker.h` evaluator addresses one dip per time
 window using the light's persistent source ID, the window index and the authored
 seed. It can sample a timestamp directly, including when replay seeks backward.
-The curve reserves the whole fade-down, hold and recovery before placing the
-dip. The evaluator allocates no storage.
+With weighted dips, FoundationMath draws one variant using the same address and
+a separate random dimension from the start jitter. Each positive-weight outcome
+has probability equal to its weight divided by the total. The selected envelope
+reserves its full fade-down, hold and recovery before it is placed. A selected
+zero-length envelope leaves the light steady for that window. The evaluator
+allocates no storage. Native playable manifests use version 5 for weighted dips
+and continue to accept the version 4 single-envelope format.
 
 The built-in first-person native Raster player samples Flicker after
 interactions and before [presentation extraction](../../architecture/frame-update.md).
