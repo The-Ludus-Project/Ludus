@@ -4154,7 +4154,7 @@ TEST_CASE("Graph output menu offers the deferred resolve's lighting views", "[ed
 
     const int32 diffuse = targets->findText(QStringLiteral("Lighting: Screen-space diffuse GI"));
     REQUIRE(diffuse >= 0);
-    QAction* trialOrNull = world.findChild<QAction*>(QStringLiteral("viewportScreenSpaceGiAction"));
+    QAction* trialOrNull = viewport->findChild<QAction*>(QStringLiteral("viewportScreenSpaceGiAction"));
     REQUIRE(trialOrNull != nullptr);
     targets->setCurrentIndex(diffuse);
     CHECK(preview.GetLightingView() == renderer::DeferredLightingView::IndirectDiffuse);
