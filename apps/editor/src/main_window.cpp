@@ -980,7 +980,7 @@ void MainWindow::launchAfterPreview(LaunchAction action,
     mIsPlayRunInViewport = hostedWindowAddress.isEmpty() == false;
     if (mIsPlayRunInViewport == false)
     {
-        // A game in its own window must not share the World viewport's device admission.
+        // A non-hosted session needs the World viewport to release device admission.
         // A viewport still resuming from the previous session resumes after this one too.
         ResumeViewport_ = World_->IsPreviewRunningOrStarting();
         ResumeViewportEpoch_ = Controller_->State().ProjectEpoch;
@@ -1466,7 +1466,7 @@ void MainWindow::OnStateChanged()
     }
     if (mIsRunElsewhere == true && state.OperationPhase == Phase::Idle && AudioLaunchPending_ == false)
     {
-        // The game in its own window exited, or never launched: remove the viewport's label first.
+        // The session ended or never started. Clear the pause status before resuming the viewport.
         mIsRunElsewhere = false;
         World_->SetPlayingElsewhere(false);
     }
@@ -2258,7 +2258,7 @@ void MainWindow::RenderStatus()
             phase = QStringLiteral("RAD session open");
             break;
         case Phase::Running:
-            phase = QStringLiteral("Running");
+            phase = QStringLiteral("Process running");
             break;
         case Phase::Stopping:
             phase = QStringLiteral("Stopping");
@@ -2345,8 +2345,8 @@ void MainWindow::RenderStatus()
     else if (state.OperationPhase == Phase::Running)
     {
         RuntimeLabel_->setText(
-            QStringLiteral("The application is running in its own window. This status area describes it; "
-                           "it does not embed the game's framebuffer."));
+            QStringLiteral("The project executable is running. See Output for runtime messages and Copy Job Details "
+                           "for the launch command."));
     }
     else
     {

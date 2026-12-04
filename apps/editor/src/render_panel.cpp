@@ -395,8 +395,7 @@ void RenderPanel::SetPlayingElsewhere(bool isPlayingElsewhere)
     mIsPlayingElsewhere = isPlayingElsewhere;
     if (isPlayingElsewhere == true)
     {
-        setStatus(QStringLiteral("Playing in a separate window. The viewport shows the World as edited and "
-                                 "resumes when the game exits."),
+        setStatus(QStringLiteral("Viewport paused for the game session. See Output for build and runtime messages."),
                   StatusKind::Notice);
         return;
     }

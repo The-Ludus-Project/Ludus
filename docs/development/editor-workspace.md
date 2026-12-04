@@ -5084,9 +5084,9 @@ viewport** (the default) or **In separate window**. The choice is an editor
 preference, saved for later sessions and never written to the project, and it
 applies to the next Play; a running game does not move. The box is shown only
 with **Play saved World**, for Worlds the World demo adapter can play. In
-separate-window mode the game is launched without the hosted-window variable,
-so it opens its own native window, and the World viewport is labelled as
-playing in a separate window until the game exits. Where the viewport cannot
+separate-window mode the game is launched without the hosted-window variable
+and owns its window. The World viewport reports that its preview is paused
+during the game session. Where the viewport cannot
 host the game (on a Vulkan adapter without `VK_KHR_external_memory_fd`, in the
 offscreen readback viewport, under offscreen Qt, while the viewport is paused,
 or without a GPU device), Play starts nothing: the World view states why and
@@ -5381,6 +5381,11 @@ build (CMake may regenerate), and validate it. **A failed or cancelled build
 never launches any artifact, including a previously successful one.** Run uses
 the resolved absolute artifact, the explicit `run.cwd`, the inherited session
 environment, and the exact argument list — no shell, no detached launch.
+
+**Process running** confirms that the project executable started. The executable
+decides whether and when to open a window. If you expected a window, open
+**View → Output** for runtime messages and use **Copy Job Details** to check
+the executable, working directory and arguments.
 
 ### External installed-SDK projects (provider `cmake`)
 
