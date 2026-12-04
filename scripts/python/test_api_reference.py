@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tarfile
 import tempfile
@@ -15,7 +16,7 @@ from unittest.mock import patch
 
 from api_markdown import render_reference
 from api_reference import (ROOT, baseline_at_revision, bootstrap, check_baseline_growth, check_coverage,
-                           check_extracted_files, coverage, main, public_inputs, validate_coverage)
+                           check_extracted_files, coverage, generate_xml, main, public_inputs, validate_coverage)
 
 
 class ApiReferenceTests(unittest.TestCase):
@@ -138,6 +139,53 @@ class ApiReferenceTests(unittest.TestCase):
         self.root.joinpath("file.xml").write_text(
             '<doxygen><compounddef><location file="public.h"/></compounddef></doxygen>')
         check_extracted_files(self.root, self.root, [public])
+
+    @patch("api_reference.platform.machine", return_value="x86_64")
+    @patch("api_reference.platform.system", return_value="Darwin")
+    def test_intel_bootstrap_restarts_with_clean_xml_after_a_segfault(self, _system, _machine):
+        config = self.root / "Doxyfile"
+        xml = self.root / "xml"
+
+        def launch(command, *, cwd, check):
+            self.assertEqual(command, ["doxygen", str(config)])
+            self.assertEqual(cwd, self.root)
+            self.assertFalse(check)
+            self.assertFalse(xml.exists())
+            xml.mkdir()
+            if launch_doxygen.call_count == 1:
+                (xml / "partial.xml").touch()
+                return subprocess.CompletedProcess(command, -signal.SIGSEGV)
+            (xml / "index.xml").touch()
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch("api_reference.subprocess.run", side_effect=launch) as launch_doxygen:
+            with patch("sys.stderr", new_callable=io.StringIO) as diagnostics:
+                generate_xml(self.root, "doxygen", config, is_bootstrapped=True)
+        self.assertEqual(launch_doxygen.call_count, 2)
+        self.assertIn("SIGSEGV", diagnostics.getvalue())
+        self.assertEqual(list(xml.iterdir()), [xml / "index.xml"])
+
+    def test_doxygen_restart_is_bounded_and_limited_to_bootstrapped_intel_segfaults(self):
+        config = self.root / "Doxyfile"
+        for system, machine, is_bootstrapped, status, attempts in (
+            ("Darwin", "x86_64", True, -signal.SIGSEGV, 3),
+            ("Darwin", "x86_64", True, 1, 1),
+            ("Darwin", "x86_64", False, -signal.SIGSEGV, 1),
+            ("Darwin", "arm64", True, -signal.SIGSEGV, 1),
+            ("Linux", "x86_64", True, -signal.SIGSEGV, 1),
+        ):
+            with self.subTest(system=system, machine=machine, is_bootstrapped=is_bootstrapped, status=status):
+                result = subprocess.CompletedProcess(["doxygen", str(config)], status)
+                with (
+                    patch("api_reference.platform.system", return_value=system),
+                    patch("api_reference.platform.machine", return_value=machine),
+                    patch("api_reference.subprocess.run", return_value=result) as launch_doxygen,
+                    patch("sys.stderr", new_callable=io.StringIO),
+                    self.assertRaises(subprocess.CalledProcessError) as failure,
+                ):
+                    generate_xml(self.root, "doxygen", config, is_bootstrapped=is_bootstrapped)
+                self.assertEqual(failure.exception.returncode, status)
+                self.assertEqual(launch_doxygen.call_count, attempts)
 
     def test_xml_includes_enum_values_and_excludes_private_members(self):
         self.root.joinpath("index.xml").write_text(

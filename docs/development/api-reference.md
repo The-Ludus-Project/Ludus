@@ -17,7 +17,10 @@ is needed. Archives and the executable stay in ignored `out/doxygen-tools/`.
 Repeat runs verify and reuse the cached archive and restore the CLI from it,
 including when its installed copy is missing or damaged. Failed downloads or
 extraction leave an existing executable intact. Only the CLI member is extracted;
-the GUI and search helpers are not installed. Other hosts may use
+the GUI and search helpers are not installed. If the bootstrapped Intel tool
+ends with a segmentation fault, the build discards its partial XML and starts
+a fresh Doxygen process, up to three attempts total. The resulting XML must pass
+the public header inventory and documentation coverage checks. Other hosts may use
 `python scripts/build-api --doxygen /path/to/doxygen` with the pinned version.
 The release binaries target macOS 15, despite the upstream download page's
 macOS 13+ label; older systems fail with a setup message before downloading or
