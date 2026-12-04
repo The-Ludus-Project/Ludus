@@ -18,6 +18,11 @@ inline constexpr int RECENT_PROJECT_ITEM_PADDING = 8;
 /// overflow menu uses it, because the platform style draws a switch's state only when it is on, or not at all.
 inline constexpr const char* MENU_STATE_COLUMN_PROPERTY = "menuStateColumn";
 
+/// Dynamic property on a combo box (set to true) whose choices the editor style opens as a list under the field on
+/// every platform. The macOS style would open them as a menu laid over the field and the rows below it, with the
+/// current choice on the field, so a three-choice list hid the row under it and read as an overlap.
+inline constexpr const char* LIST_POPUP_PROPERTY = "listPopup";
+
 /// The editor palette: the platform palette with every role the widgets read taken from the design tokens, so the
 /// style needs no per-widget colour rules. Appearance and contrast pick the token set.
 [[nodiscard]] QPalette MakeEditorPalette(const QPalette& platform, bool isDark, bool isHighContrast);

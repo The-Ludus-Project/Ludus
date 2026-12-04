@@ -1,12 +1,16 @@
 #include "internal/document_well.h"
 #include "internal/editor_commands.h"
+#include "internal/editor_style.h"
+#include "internal/flow_layout.h"
 #include "internal/hosted_profiling_session.h"
 #include "internal/main_window.h"
+#include "internal/panel_layout.h"
 #include "internal/profiling_panel.h"
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
+#include "internal/theme_fonts.h"
 #include "internal/world_graph_view.h"
 #include "internal/world_workspace.h"
 
@@ -16,8 +20,11 @@
 #include <ludus/foundation/profiling/profiling.hpp>
 #include <ludus/foundation/profiling/trace_system.hpp>
 
+#include <QAbstractItemView>
 #include <QAction>
+#include <QApplication>
 #include <QByteArray>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -25,6 +32,9 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontMetrics>
+#include <QFontMetricsF>
+#include <QGroupBox>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -34,16 +44,25 @@
 #include <QList>
 #include <QMenu>
 #include <QPoint>
+#include <QProxyStyle>
 #include <QPushButton>
 #include <QRect>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSet>
 #include <QSignalSpy>
 #include <QStatusBar>
 #include <QStringList>
+#include <QStyleFactory>
+#include <QStyleOptionButton>
+#include <QStyleOptionComboBox>
+#include <QStyleOptionGroupBox>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolBar>
+#include <QToolButton>
 
+#include <cmath>
 #include <cstring>
 
 #include <catch2/catch_test_macros.hpp>
@@ -407,6 +426,319 @@ TEST_CASE("repeated profiling toggles save distinct traces and enable revealing 
         CHECK(status->text().contains(path) == true);
         previousPath = path;
     }
+}
+
+namespace
+{
+/// The widgets of a panel that draw text or take input; the containers around them are left out.
+[[nodiscard]] QList<QWidget*> CollectControls(const QWidget& root)
+{
+    QList<QWidget*> controls;
+    for (QWidget* child : root.findChildren<QWidget*>())
+    {
+        const bool isControl =
+            qobject_cast<QLabel*>(child) != nullptr || qobject_cast<QPushButton*>(child) != nullptr ||
+            qobject_cast<QComboBox*>(child) != nullptr || qobject_cast<QLineEdit*>(child) != nullptr ||
+            qobject_cast<QCheckBox*>(child) != nullptr || qobject_cast<QToolButton*>(child) != nullptr;
+        if (isControl == true && child->isVisibleTo(&root) == true)
+        {
+            controls.append(child);
+        }
+    }
+    return controls;
+}
+
+[[nodiscard]] QRect RectIn(const QWidget& widget, const QWidget& root)
+{
+    return QRect(widget.mapTo(&root, QPoint(0, 0)), widget.size());
+}
+
+/// The longest texts the panel shows, as a Mac with Metal capture switched off shows them.
+void ShowLongestTexts(ProfilingPanel& inoutPanel)
+{
+    const QString relaunch = QStringLiteral(
+        "Metal capture is not enabled in this process. Quit the editor and relaunch it with MTL_CAPTURE_ENABLED=1 in "
+        "its environment.");
+    inoutPanel.findChild<QLabel*>(QStringLiteral("profilingStatus"))->setText(relaunch);
+    inoutPanel.findChild<QLabel*>(QStringLiteral("profilingTarget"))
+        ->setText(QStringLiteral("GPU: the game playing in the World viewport (process 4294967295). CPU: editor "
+                                 "process."));
+    inoutPanel.findChild<QLabel*>(QStringLiteral("graphicsCaptureCapability"))
+        ->setText(QStringLiteral("Metal - Metal capture (Xcode) - unavailable"));
+    inoutPanel.findChild<QLabel*>(QStringLiteral("graphicsCaptureStatus"))->setText(relaunch);
+}
+
+/// A platform style that opens combo boxes as menus laid over the field, as the macOS style does.
+class MenuPopupStyle final : public QProxyStyle
+{
+public:
+    explicit MenuPopupStyle(QStyle* baseStyle) : QProxyStyle(baseStyle) {}
+
+    [[nodiscard]] int styleHint(StyleHint hint,
+                                const QStyleOption* optionOrNull,
+                                const QWidget* widgetOrNull,
+                                QStyleHintReturn* outReturnDataOrNull) const override
+    {
+        if (hint == SH_ComboBox_Popup)
+        {
+            return 1;
+        }
+        return QProxyStyle::styleHint(hint, optionOrNull, widgetOrNull, outReturnDataOrNull);
+    }
+};
+} // namespace
+
+TEST_CASE("profiling panel lays no text over other text at dock widths from narrow to wide",
+          "[profiling][layout][editor]")
+{
+    RenderPreview preview;
+    QAction* record = CreateEditorCommand(PROFILING_RECORD_COMMAND, &preview);
+    ProfilingPanel panel(&preview, record);
+    ShowLongestTexts(panel);
+    QScrollArea* scroll = panel.findChild<QScrollArea*>(QStringLiteral("profilingScroll"));
+    QWidget* content = panel.findChild<QWidget*>(QStringLiteral("profilingContent"));
+    REQUIRE(scroll != nullptr);
+    REQUIRE(content != nullptr);
+    constexpr int NARROW_DOCK_WIDTH = 360;
+    constexpr int MEDIUM_DOCK_WIDTH = 560;
+    constexpr int WIDE_DOCK_WIDTH = 1000;
+    // A short dock holds a few rows, a tall one all of them.
+    constexpr int SHORT_DOCK_HEIGHT = 160;
+    constexpr int TALL_DOCK_HEIGHT = 1400;
+    panel.show();
+    for (const int width : {NARROW_DOCK_WIDTH, MEDIUM_DOCK_WIDTH, WIDE_DOCK_WIDTH})
+    {
+        for (const int height : {SHORT_DOCK_HEIGHT, TALL_DOCK_HEIGHT})
+        {
+            INFO("dock " << width << " x " << height);
+            panel.resize(width, height);
+            QTest::qWait(0);
+            QApplication::processEvents();
+            const QList<QWidget*> controls = CollectControls(*content);
+            REQUIRE(controls.size() > 10);
+            for (const QWidget* control : controls)
+            {
+                INFO(control->metaObject()->className()
+                     << " " << control->objectName().toStdString() << " " << control->geometry().x() << ","
+                     << control->geometry().y() << " " << control->width() << "x" << control->height());
+                const QRect rectangle = RectIn(*control, *content);
+                // Inside the panel's width, with nothing to scroll sideways.
+                CHECK(rectangle.left() >= 0);
+                CHECK(rectangle.right() < content->width());
+                // Never squeezed below the height its own text needs at its own width.
+                CHECK(control->height() >= control->minimumSizeHint().height());
+                if (const QLabel* label = qobject_cast<const QLabel*>(control); label != nullptr)
+                {
+                    if (label->wordWrap() == true)
+                    {
+                        CHECK(label->height() >= label->heightForWidth(label->width()));
+                    }
+                }
+            }
+            for (qsizetype first = 0; first < controls.size(); ++first)
+            {
+                for (qsizetype second = first + 1; second < controls.size(); ++second)
+                {
+                    INFO(controls[first]->objectName().toStdString()
+                         << " " << controls[first]->metaObject()->className() << " overlaps "
+                         << controls[second]->objectName().toStdString() << " "
+                         << controls[second]->metaObject()->className());
+                    CHECK(RectIn(*controls[first], *content).intersects(RectIn(*controls[second], *content)) == false);
+                }
+            }
+            CHECK(content->height() >= content->layout()->heightForWidth(content->width()));
+            CHECK(scroll->horizontalScrollBar()->isVisible() == false);
+            // A dock shorter than its text scrolls; the rows are never pressed into one another.
+            if (height == SHORT_DOCK_HEIGHT)
+            {
+                CHECK(scroll->verticalScrollBar()->isVisible() == true);
+            }
+        }
+    }
+}
+
+TEST_CASE("profiling panel puts its two sections side by side when wide and stacks them when narrow",
+          "[profiling][layout][editor]")
+{
+    RenderPreview preview;
+    QAction* record = CreateEditorCommand(PROFILING_RECORD_COMMAND, &preview);
+    ProfilingPanel panel(&preview, record);
+    panel.show();
+    const QWidget* recording = panel.findChild<QWidget*>(QStringLiteral("profilingRecordGroup"));
+    const QWidget* capture = panel.findChild<QWidget*>(QStringLiteral("graphicsCaptureGroup"));
+    REQUIRE(recording != nullptr);
+    REQUIRE(capture != nullptr);
+    constexpr int NARROW_DOCK_WIDTH = 360;
+    constexpr int WIDE_DOCK_WIDTH = 1000;
+    constexpr int DOCK_HEIGHT = 700;
+    panel.resize(NARROW_DOCK_WIDTH, DOCK_HEIGHT);
+    QApplication::processEvents();
+    CHECK(capture->geometry().top() >= recording->geometry().bottom());
+    CHECK(recording->width() == capture->width());
+    panel.resize(WIDE_DOCK_WIDTH, DOCK_HEIGHT);
+    QApplication::processEvents();
+    CHECK(capture->geometry().left() >= recording->geometry().right());
+    CHECK(capture->geometry().top() == recording->geometry().top());
+    // Beside one another the panel is about as tall as its taller section, not as tall as both.
+    const int stackedHeight = recording->height() + capture->height();
+    CHECK(recording->height() < stackedHeight * 3 / 4);
+    CHECK(panel.sizeHint().height() < stackedHeight);
+}
+
+TEST_CASE("profiling panel asks a dock for little height so the viewport above it keeps its room",
+          "[profiling][layout][editor]")
+{
+    RenderPreview preview;
+    QAction* record = CreateEditorCommand(PROFILING_RECORD_COMMAND, &preview);
+    ProfilingPanel panel(&preview, record);
+    ShowLongestTexts(panel);
+    // The panel scrolls, so the least height it needs is a few rows, never its whole wrapped text.
+    CHECK(panel.minimumSizeHint().height() <= panel.sizeHint().height() / 2);
+    CHECK(panel.minimumSizeHint().width() <= panel.sizeHint().width() / 2);
+}
+
+TEST_CASE("profiling choices open as a list under their field instead of a menu over the rows below",
+          "[profiling][layout][editor]")
+{
+    RenderPreview preview;
+    QAction* record = CreateEditorCommand(PROFILING_RECORD_COMMAND, &preview);
+    ProfilingPanel panel(&preview, record);
+    QComboBox* mode = panel.findChild<QComboBox*>(QStringLiteral("profilingMode"));
+    QComboBox* target = panel.findChild<QComboBox*>(QStringLiteral("graphicsCaptureTarget"));
+    REQUIRE(mode != nullptr);
+    REQUIRE(target != nullptr);
+    CHECK(mode->property(LIST_POPUP_PROPERTY).toBool() == true);
+    CHECK(target->property(LIST_POPUP_PROPERTY).toBool() == true);
+    // Over a style that would open a menu over the field, the editor style opens these as lists and leaves every
+    // other combo box as the platform style has it.
+    EditorStyle style(new MenuPopupStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
+    QComboBox other;
+    other.setStyle(&style);
+    mode->setStyle(&style);
+    QStyleOptionComboBox option;
+    CHECK(style.styleHint(QStyle::SH_ComboBox_Popup, &option, &other, nullptr) != 0);
+    CHECK(style.styleHint(QStyle::SH_ComboBox_Popup, &option, mode, nullptr) == 0);
+    // The list shows all three choices at once, opaque, under the field.
+    panel.resize(560, 700);
+    panel.show();
+    QApplication::processEvents();
+    mode->showPopup();
+    QApplication::processEvents();
+    const QWidget* popup = mode->view()->window();
+    REQUIRE(popup->isVisible() == true);
+    CHECK(popup->testAttribute(Qt::WA_TranslucentBackground) == false);
+    CHECK(mode->view()->viewport()->height() >= mode->count() * mode->view()->sizeHintForRow(0));
+    CHECK(popup->mapToGlobal(QPoint(0, 0)).y() >= mode->mapToGlobal(QPoint(0, mode->height())).y() - 1);
+    mode->hidePopup();
+    mode->setStyle(nullptr);
+}
+
+TEST_CASE("a group title is never cut into an ellipsis by the editor style", "[profiling][layout][editor]")
+{
+    EditorStyle style(QStyleFactory::create(QStringLiteral("Fusion")));
+    for (const QString& title : {QStringLiteral("Recording"),
+                                 QStringLiteral("Frame capture"),
+                                 QStringLiteral("Profiling"),
+                                 QStringLiteral("Capture target"),
+                                 QStringLiteral("Output file")})
+    {
+        INFO(title.toStdString());
+        QGroupBox group(title);
+        group.setStyle(&style);
+        QStyleOptionGroupBox option;
+        option.initFrom(&group);
+        option.text = title;
+        option.subControls = QStyle::SC_GroupBoxFrame | QStyle::SC_GroupBoxLabel;
+        const QRect label = style.subControlRect(QStyle::CC_GroupBox, &option, QStyle::SC_GroupBoxLabel, &group);
+        const QFont titleFont = MakeTypeFont(group.font(), TypeRole::Title);
+        // The title is drawn elided to the label's width, so the label must hold its whole width, fractions included.
+        CHECK(QFontMetrics(titleFont).elidedText(title, Qt::ElideRight, label.width()) == title);
+    }
+}
+
+TEST_CASE("profiling panel buttons are never narrower than their text and padding in either theme",
+          "[profiling][layout][editor]")
+{
+    constexpr int NARROW_DOCK_WIDTH = 360;
+    constexpr int MEDIUM_DOCK_WIDTH = 560;
+    constexpr int WIDE_DOCK_WIDTH = 1000;
+    constexpr int DOCK_HEIGHT = 1400;
+    InstallEditorStyle();
+    const QPalette original = QApplication::palette();
+    for (const bool isDark : {true, false})
+    {
+        QApplication::setPalette(MakeEditorPalette(original, isDark, false));
+        GetEditorStyleOrNull()->Refresh();
+        RenderPreview preview;
+        QAction* record = CreateEditorCommand(PROFILING_RECORD_COMMAND, &preview);
+        ProfilingPanel panel(&preview, record);
+        panel.show();
+        for (const int width : {NARROW_DOCK_WIDTH, MEDIUM_DOCK_WIDTH, WIDE_DOCK_WIDTH})
+        {
+            INFO((isDark == true ? "dark" : "light") << " dock " << width);
+            panel.resize(width, DOCK_HEIGHT);
+            QApplication::processEvents();
+            const QList<QPushButton*> buttons = panel.findChildren<QPushButton*>();
+            qsizetype shown = 0;
+            for (const QPushButton* button : buttons)
+            {
+                if (button->isVisibleTo(&panel) == false)
+                {
+                    continue;
+                }
+                ++shown;
+                INFO(button->text().toStdString() << " " << button->width() << "x" << button->height());
+                // The style's own size for the text plus its padding is the least a button may be given.
+                CHECK(button->width() >= button->sizeHint().width());
+                CHECK(button->width() >= button->minimumSizeHint().width());
+                CHECK(button->height() >= button->sizeHint().height());
+                QStyleOptionButton option;
+                option.initFrom(button);
+                option.text = button->text();
+                const QRect contents = button->style()->subElementRect(QStyle::SE_PushButtonContents, &option, button);
+                // The label is drawn elided to the contents, so its whole width, fractions included, must fit.
+                const int textWidth =
+                    static_cast<int>(std::ceil(QFontMetricsF(button->font()).horizontalAdvance(button->text())));
+                CHECK(textWidth <= contents.width());
+                CHECK(QFontMetrics(button->font()).elidedText(button->text(), Qt::ElideRight, contents.width()) ==
+                      button->text());
+            }
+            // Retry Save, Discard, Reveal Last Trace, Open Perfetto, Capture Frame, Cancel, Reveal Capture, Open in
+            // Viewer.
+            CHECK(shown >= 8);
+        }
+    }
+    QApplication::setPalette(original);
+    GetEditorStyleOrNull()->Refresh();
+}
+
+TEST_CASE("a flow layout that keeps natural widths wraps its buttons like words", "[profiling][layout][editor]")
+{
+    constexpr int BUTTON_WIDTH = 100;
+    constexpr int BUTTON_HEIGHT = 30;
+    constexpr int SPACING = 8;
+    constexpr int ROW_FITS_TWO_WIDTH = BUTTON_WIDTH * 2 + SPACING + 20;
+    QWidget host;
+    FlowLayout* flow = new FlowLayout(&host, SPACING);
+    flow->SetKeepsNaturalWidths(true);
+    QList<QPushButton*> buttons;
+    for (const QString& text : {QStringLiteral("One"), QStringLiteral("Two"), QStringLiteral("Three")})
+    {
+        QPushButton* button = new QPushButton(text, &host);
+        button->setFixedSize(BUTTON_WIDTH, BUTTON_HEIGHT);
+        flow->addWidget(button);
+        buttons.append(button);
+    }
+    host.resize(ROW_FITS_TWO_WIDTH, flow->heightForWidth(ROW_FITS_TWO_WIDTH));
+    host.show();
+    QApplication::processEvents();
+    // Two buttons on the first row and one on the second, none stretched.
+    CHECK(flow->heightForWidth(ROW_FITS_TWO_WIDTH) == BUTTON_HEIGHT * 2 + SPACING);
+    CHECK(buttons[0]->geometry() == QRect(0, 0, BUTTON_WIDTH, BUTTON_HEIGHT));
+    CHECK(buttons[1]->geometry() == QRect(BUTTON_WIDTH + SPACING, 0, BUTTON_WIDTH, BUTTON_HEIGHT));
+    CHECK(buttons[2]->geometry() == QRect(0, BUTTON_HEIGHT + SPACING, BUTTON_WIDTH, BUTTON_HEIGHT));
+    // Wide enough for all three, they share one row.
+    CHECK(flow->heightForWidth(BUTTON_WIDTH * 3 + SPACING * 2) == BUTTON_HEIGHT);
 }
 
 TEST_CASE("editor shell records through the shortcut and menu without changing the viewport layout",
