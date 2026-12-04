@@ -89,6 +89,7 @@
 #include <QPlainTextEdit>
 #include <QPoint>
 #include <QPushButton>
+#include <QRect>
 #include <QResizeEvent>
 #include <QSaveFile>
 #include <QScrollArea>
@@ -102,7 +103,6 @@
 #include <QStringView>
 #include <QStyle>
 #include <QStyleOption>
-#include <QTabBar>
 #include <QTabWidget>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -113,7 +113,6 @@
 
 #if defined(Q_OS_WASM)
 #    include <QEvent>
-#    include <QRect>
 #    include <QScreen>
 
 #    include <emscripten.h>
@@ -240,11 +239,10 @@ public:
         }
         QStyleOptionTabWidgetFrame option;
         initStyleOption(&option);
-        option.state = QStyle::State_None;
-        const QSize padding = style()->sizeFromContents(QStyle::CT_TabWidget, &option, QSize(0, 0), this);
-        const foundation::int32 tabs = tabBar()->isVisibleTo(this) == true ? tabBar()->sizeHint().height() : 0;
-        return QSize(QTabWidget::minimumSizeHint().width(),
-                     padding.height() + tabs + pageOrNull->minimumSizeHint().height());
+        // Budget the space outside the page using the same rectangle Qt gives it.
+        const QRect pageRectangle = style()->subElementRect(QStyle::SE_TabWidgetTabContents, &option, this);
+        const foundation::int32 frameHeight = option.rect.height() - pageRectangle.height();
+        return QSize(QTabWidget::minimumSizeHint().width(), frameHeight + pageOrNull->minimumSizeHint().height());
     }
 };
 /// A project-relative World path as a breadcrumb: "authoring/starter.world.json" reads "authoring › starter".
