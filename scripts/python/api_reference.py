@@ -267,11 +267,8 @@ def emit_crash_report(pid, started):
     return False
 
 
-def generate_xml(root, executable, config, *, is_bootstrapped):
+def diagnose_xml(root, executable, config):
     invocation = [executable, str(config)]
-    if not is_bootstrapped or platform.system() != "Darwin" or platform.machine() != "x86_64":
-        subprocess.run(invocation, cwd=root, check=True)
-        return
     import resource
 
     stack = resource.getrlimit(resource.RLIMIT_STACK)
@@ -303,6 +300,25 @@ def generate_xml(root, executable, config, *, is_bootstrapped):
             raise subprocess.CalledProcessError(status, invocation)
 
 
+def generate_xml(root, executable, config, *, is_bootstrapped):
+    # The official Intel macOS binary has crashed while parsing the same input
+    # that it successfully extracted on another runner. Start with clean XML
+    # on a new process, then enforce the same inventory and coverage checks.
+    can_restart = (is_bootstrapped and platform.system() == "Darwin"
+                   and platform.machine().lower() in {"x86_64", "amd64"})
+    attempts = INTEL_DOXYGEN_ATTEMPTS if can_restart else 1
+    for attempt in range(1, attempts + 1):
+        result = subprocess.run([executable, str(config)], cwd=root, check=False)
+        if result.returncode != -signal.SIGSEGV or attempt == attempts:
+            result.check_returncode()
+            return
+        print(f"Doxygen on Intel macOS received SIGSEGV on attempt {attempt}/{attempts}. "
+              "Restarting XML generation.", file=sys.stderr, flush=True)
+        xml = config.parent / "xml"
+        if xml.exists():
+            shutil.rmtree(xml)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bootstrap", action="store_true", help="Download the hash-pinned official binary for Linux x64 or macOS ARM64/x64")
@@ -330,7 +346,11 @@ def main(argv=None):
     config.write_text((ROOT / "docs/Doxyfile").read_text() +
                       f'\nOUTPUT_DIRECTORY = "{output}"\n' +
                       "INPUT = " + " ".join('"' + str(p) + '"' for p in paths) + "\n")
-    generate_xml(ROOT, executable, config, is_bootstrapped=args.bootstrap)
+    if (__name__ == "__main__" and args.bootstrap and platform.system() == "Darwin"
+            and platform.machine() == "x86_64"):
+        diagnose_xml(ROOT, executable, config)
+    else:
+        generate_xml(ROOT, executable, config, is_bootstrapped=args.bootstrap)
     check_extracted_files(ROOT, output / "xml", paths)
     symbols, missing = coverage(output / "xml")
     if not symbols:
