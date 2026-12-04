@@ -695,6 +695,10 @@ TEST_CASE("Material presets share one Convert to menu that stays whole and compa
             if (qEnvironmentVariableIsSet("LUDUS_PROPERTIES_SCREENSHOT_DIRECTORY") == true)
             {
                 const QDir shots(qEnvironmentVariable("LUDUS_PROPERTIES_SCREENSHOT_DIRECTORY"));
+                // The panel keeps the row heights of its stacked narrow layout when it is widened again until the
+                // next resize, so the capture is taken after one more step at the width.
+                WaitForDockWidth(dock, *panelOrNull, *scrollOrNull, width + 1);
+                WaitForDockWidth(dock, *panelOrNull, *scrollOrNull, width);
                 REQUIRE(scrollOrNull->widget()->grab().save(
                             shots.filePath(QStringLiteral("material-%1-%2.png").arg(themeName).arg(width))) == true);
                 const QPushButton* menuButtonOrNull =
@@ -763,7 +767,7 @@ TEST_CASE("Material presets share one Convert to menu that stays whole and compa
             CHECK(presetsOrNull->fontMetrics().horizontalAdvance(presetsOrNull->text()) <= contents.width());
 
             // "Show in Materials" sits beside the Material resource identifier, off the identifier's text.
-            QPushButton* revealOrNull = dock.findChild<QPushButton*>(QStringLiteral("worldRevealMaterial"));
+            QAbstractButton* revealOrNull = dock.findChild<QAbstractButton*>(QStringLiteral("worldRevealMaterial"));
             REQUIRE(revealOrNull != nullptr);
             CHECK(revealOrNull->toolTip() == QStringLiteral("Show in Materials"));
             CHECK(revealOrNull->accessibleName() == QStringLiteral("Show in Materials"));

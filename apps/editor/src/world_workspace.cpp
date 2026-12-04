@@ -54,6 +54,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/runtime/resources/scene.h>
 
+#include <QAbstractButton>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QColorSpace>
@@ -4359,17 +4360,23 @@ void WorldWorkspace::addImportedRenderableRows(InspectorSection& inoutSection,
     }
     AddInspectorRow(inoutRows, QStringLiteral("Mesh"), *new IdentifierRow(meshSlot.GetMesh(), group));
     const QString material = Document_.GetMaterialResourceId(scene);
-    // The shortcut to the Materials list sits beside the identifier it opens, not on a row of its own.
+    // The shortcut to the Materials list sits beside the identifier it opens, as a small icon like Copy, not on a
+    // row of its own.
     QWidget* materialRow = new QWidget(group);
     QHBoxLayout* materialRowLayout = new QHBoxLayout(materialRow);
     materialRowLayout->setContentsMargins(0, 0, 0, 0);
     materialRowLayout->setSpacing(design::SPACING_SMALL);
     materialRowLayout->addWidget(new IdentifierRow(material, materialRow), 1);
-    QPushButton* showMaterial = new QPushButton(QStringLiteral("Show"), materialRow);
+    QToolButton* showMaterial = new QToolButton(materialRow);
     showMaterial->setObjectName(QStringLiteral("worldRevealMaterial"));
+    showMaterial->setIcon(GetEditorIcon(EditorIcon::Material));
+    showMaterial->setIconSize(QSize(design::SPACING_LARGE, design::SPACING_LARGE));
+    showMaterial->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    showMaterial->setText(QStringLiteral("Show in Materials"));
     showMaterial->setToolTip(QStringLiteral("Show in Materials"));
     showMaterial->setAccessibleName(QStringLiteral("Show in Materials"));
-    connect(showMaterial, &QPushButton::clicked, this, [this, material]() {
+    showMaterial->setAutoRaise(true);
+    connect(showMaterial, &QToolButton::clicked, this, [this, material]() {
         mWorldLists->setCurrentWidget(mMaterialsPanel);
         mMaterialsPanel->RevealResource(material);
     });
@@ -5386,7 +5393,7 @@ void WorldWorkspace::Changed(const QString& message)
                                 QStringLiteral("worldRevealMaterial"),
                                 QStringLiteral("worldEditMaterial")})
     {
-        QPushButton* buttonOrNull = findChild<QPushButton*>(name);
+        QAbstractButton* buttonOrNull = findChild<QAbstractButton*>(name);
         if (buttonOrNull != nullptr)
         {
             buttonOrNull->setEnabled(Pending_ == false && isBusy == false);

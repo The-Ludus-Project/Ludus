@@ -6151,7 +6151,7 @@ TEST_CASE("A built-in World uses one Renderable inspector and draw per placed me
     REQUIRE(workspace.SelectEntity(prop) == true);
     CHECK(workspace.findChildren<InspectorSection*>(section).size() == 1);
     CHECK(workspace.findChild<QAction*>(QStringLiteral("worldAttach:renderable")) == nullptr);
-    CHECK(workspace.findChild<QPushButton*>(QStringLiteral("worldRevealMaterial")) != nullptr);
+    CHECK(workspace.findChild<QAbstractButton*>(QStringLiteral("worldRevealMaterial")) != nullptr);
     Type(Field(workspace, QStringLiteral("scene/position0")), QStringLiteral("2"));
     REQUIRE(workspace.Apply() == true);
     WaitForValidatedScene(workspace);
@@ -6539,7 +6539,7 @@ TEST_CASE("World assigns a project BRDF and saves a slot roughness edit", "[edit
     REQUIRE(resource->childCount() == 2);
     CHECK(resource->text(0) == QStringLiteral("demo/glaze"));
     CHECK(resource->data(0, Qt::UserRole).toString() == donorMaterial);
-    QPushButton* revealOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldRevealMaterial"));
+    QAbstractButton* revealOrNull = workspace.findChild<QAbstractButton*>(QStringLiteral("worldRevealMaterial"));
     REQUIRE(revealOrNull != nullptr);
     revealOrNull->click();
     QTabWidget* listsOrNull = workspace.findChild<QTabWidget*>(QStringLiteral("worldSidebarLists"));
@@ -8128,7 +8128,7 @@ Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
         REQUIRE(labelOrNull != nullptr);
         return labelOrNull->text();
     };
-    QPushButton* revealOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldRevealMaterial"));
+    QAbstractButton* revealOrNull = workspace.findChild<QAbstractButton*>(QStringLiteral("worldRevealMaterial"));
     REQUIRE(revealOrNull != nullptr);
     revealOrNull->click();
     QTreeWidget* listOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("worldMaterials"));

@@ -2387,7 +2387,8 @@ whole name and resource ID. The identifier rows in **Properties** (**Stable ID**
 dock is wide, eliding the middle of the rest. Their tooltip and **Copy** button
 give the full ID.
 
-From an imported entity, choose **Show in Materials** in **Renderable** to
+From an imported entity, choose the material icon (**Show in Materials**) beside
+**Material resource** in **Renderable** to
 find its material and the other renderables using it. The list follows material
 mappings and explicit Project BRDF assignments. Renderables that override
 coating or roughness still appear under the same resource. Inspect an individual
@@ -2429,6 +2430,17 @@ swatches. Use its values as visual references. For quantitative comparisons,
 especially with very dark materials, use an independently calibrated swatch.
 [Passmw’Albedo v0.5](https://www.patapom.com/topics/WebGL/passmwalbedo/) ·
 [Mayaux's note on dark swatches](https://patapom.com/topics/WebGL/)
+
+### Material presets in the Material group
+
+The **Material** group offers its presets (**Make Diffuse…**, **Make Coated
+Diffuse…**, **Make Coated Conductor…**, **Make Hair Card**, **Make Skin** and
+**Make Eye**) from one **Convert to** control. Choose **Choose preset** to open
+its menu, which names the slot's current model above the presets that slot can
+take. A preset ending in **…** opens a dialog first. Each preset keeps its own
+conditions, tooltip and behaviour; only the presets the slot can take are
+listed. Where a section below says to choose a preset in **Material**, open
+this menu and choose it there.
 
 ### Edit a coated-diffuse material from World
 
