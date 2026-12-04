@@ -2,6 +2,7 @@
 #include "player_prompt.h"
 #include "player_route.h"
 #include "player_world.h"
+#include "route_hitch.h"
 
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/filesystem/filesystem.hpp>
@@ -127,8 +128,13 @@ void DriveRouteFixture(Controls& inoutControls, uint32 frame) noexcept
 bool ReportRouteFrame(PlayerWorld& inoutWorld,
                       const platform::NativeWindowInfo& native,
                       rhi::DeviceHandle device,
-                      [[maybe_unused]] uint32 frame) noexcept
+                      [[maybe_unused]] uint32 frame,
+                      const RouteHitchTrial* hitchTrialOrNull) noexcept
 {
+    if (hitchTrialOrNull != nullptr && RecordRouteHitchBoundary(frame) == false)
+    {
+        return false;
+    }
     uint32 rgb = 0;
     if (inoutWorld.Renderer.ReadFixturePixel(native.Width / 2, native.Height / 2, rgb) == false)
     {
@@ -236,7 +242,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
           rhi::SurfaceHandle surface,
           const PlayerRoute* routeOrNull,
           bool shouldVerifyFixture,
-          bool shouldRunProjectBehavior) noexcept
+          bool shouldRunProjectBehavior,
+          RouteHitchTrial* hitchTrialOrNull) noexcept
 {
     if (inoutActive->Open(device, shouldVerifyFixture) == false)
     {
@@ -319,6 +326,10 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         if (shouldVerifyRoute == true)
         {
             DriveRouteFixture(controls, frames);
+            if (hitchTrialOrNull != nullptr)
+            {
+                hitchTrialOrNull->RecordProbe(frames, ROUTE_FIXTURE_FIRST_DOOR);
+            }
         }
         else if (shouldVerifyFixture == true && shouldVerifyFlicker == false)
         {
@@ -421,7 +432,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                inoutActive->Spawn.Entity);
                 if (shouldVerifyRoute == true)
                 {
-                    if (ReportRouteFrame(*inoutActive, native, device, frames) == false)
+                    if (ReportRouteFrame(*inoutActive, native, device, frames, hitchTrialOrNull) == false)
                     {
                         return false;
                     }
@@ -509,7 +520,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         if (shouldVerifyRoute == true)
         {
-            if (ReportRouteFrame(world, native, device, frames) == false)
+            if (ReportRouteFrame(world, native, device, frames, hitchTrialOrNull) == false)
             {
                 return false;
             }
@@ -591,7 +602,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
 bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
                 const PlayerRoute* routeOrNull,
                 bool shouldVerifyFixture,
-                bool shouldRunProjectBehavior) noexcept
+                bool shouldRunProjectBehavior,
+                RouteHitchTrial* hitchTrialOrNull = nullptr) noexcept
 {
     if (gShouldStop != 0)
     {
@@ -623,8 +635,14 @@ bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
                           device,
                           surface) == rhi::DeviceStatus::Ready)
     {
-        isSuccessful =
-            Play(inoutWorld, *window, device, surface, routeOrNull, shouldVerifyFixture, shouldRunProjectBehavior);
+        isSuccessful = Play(inoutWorld,
+                            *window,
+                            device,
+                            surface,
+                            routeOrNull,
+                            shouldVerifyFixture,
+                            shouldRunProjectBehavior,
+                            hitchTrialOrNull);
     }
     inoutWorld.Reset();
     rhi::Shutdown();
@@ -652,7 +670,10 @@ bool Run(std::string_view path,
            RunSession(world, nullptr, shouldVerifyFixture, shouldRunProjectBehavior);
 }
 
-bool RunRoute(std::string_view manifest, bool shouldVerifyFixture, bool shouldRunProjectBehavior) noexcept
+bool RunRoute(std::string_view manifest,
+              bool shouldVerifyFixture,
+              bool shouldRunProjectBehavior,
+              RouteHitchTrial* hitchTrialOrNull = nullptr) noexcept
 {
     PlayerRoute route;
     if (route.Load(manifest) == false)
@@ -663,7 +684,32 @@ bool RunRoute(std::string_view manifest, bool shouldVerifyFixture, bool shouldRu
         return false;
     }
     core::UniquePtr<PlayerWorld> world = PrepareDestination(route, route.GetStart(), shouldRunProjectBehavior);
-    return world.Get() != nullptr && RunSession(world, &route, shouldVerifyFixture, shouldRunProjectBehavior);
+    return world.Get() != nullptr &&
+           RunSession(world, &route, shouldVerifyFixture, shouldRunProjectBehavior, hitchTrialOrNull);
+}
+
+bool RunRouteHitch(std::string_view manifest, std::string_view siteName, std::string_view tracePath) noexcept
+{
+    RouteHitchSite site = RouteHitchSite::Control;
+    if (ParseRouteHitchSite(siteName, site) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER, "Choose control, idle, or doorway for the route hitch trial.");
+        return false;
+    }
+    if (BeginRouteHitchCapture() == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER, "Route hitch capture requires a profiling-enabled player build.");
+        return false;
+    }
+    RouteHitchTrial trial(site);
+    const bool didComplete = RunRoute(manifest, true, true, &trial);
+    if (FinishRouteHitchCapture(didComplete, tracePath) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER,
+                        "Route hitch trace unavailable. Complete the route and choose a writable trace path.");
+        return false;
+    }
+    return true;
 }
 
 bool RunPackagedWorld(bool shouldVerifyFixture) noexcept
@@ -724,7 +770,13 @@ int main(int argc, char** argv)
     const bool shouldVerifyFixture = option == "--verify-fixture";
     const bool shouldRunProjectBehavior = option == "--project-behavior" || shouldVerifyFixture == true;
     bool isSuccessful = false;
-    if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--verify-fixture"))
+    constexpr int ROUTE_HITCH_ARGUMENT_COUNT = REQUIRED_ARGUMENTS + 3;
+    if (argc == ROUTE_HITCH_ARGUMENT_COUNT && std::string_view(argv[1]) == "--world-route" &&
+        std::string_view(argv[REQUIRED_ARGUMENTS]) == "--verify-route-hitch")
+    {
+        isSuccessful = RunRouteHitch(argv[2], argv[REQUIRED_ARGUMENTS + 1], argv[REQUIRED_ARGUMENTS + 2]);
+    }
+    else if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--verify-fixture"))
     {
         isSuccessful = RunPackagedWorld(argc == 2);
     }
@@ -741,7 +793,8 @@ int main(int argc, char** argv)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
                         "Usage: ludus_first_person_player <world.luplay> <spawn-entity> or --world-route <route.json> "
-                        "[--project-behavior]");
+                        "[--project-behavior]. For a route trace use --world-route <route.json> "
+                        "--verify-route-hitch <control|idle|doorway> <trace.json>.");
     }
     logging::LogSystem::Shutdown();
     return isSuccessful == true ? 0 : 1;

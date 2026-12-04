@@ -50,12 +50,13 @@ endif()
 
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     add_executable(ludus_first_person_player
-        main.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp player_world.cpp player_route.cpp player_prompt.mm)
-    target_sources(ludus_first_person_player PRIVATE player_prompt.h player_route.h player_world.h)
+        main.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp player_world.cpp player_route.cpp player_prompt.mm
+        route_hitch.cpp)
+    target_sources(ludus_first_person_player PRIVATE player_prompt.h player_route.h player_world.h route_hitch.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal ludus_playable_snapshot
         ludus_player_cloud_weather
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
-        Ludus::FoundationLogging Ludus::SceneFormat)
+        Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)
     if(LUDUS_BUILD_FLAVOR STREQUAL "Release")
         ludus_sdk_register_feature(PlayableWorldRaster)
