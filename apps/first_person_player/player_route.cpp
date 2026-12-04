@@ -1,0 +1,156 @@
+#include "player_route.h"
+
+#include "player_world.h"
+#include <ludus/content/scene_format/playable_world.h>
+#include <ludus/foundation/filesystem/filesystem.hpp>
+#include <ludus/foundation/math/scalar.hpp>
+
+namespace ludus::first_person
+{
+using namespace foundation;
+using parsing::JsonValue;
+namespace
+{
+namespace format = content::scene_format;
+constexpr usize MAX_ROUTE_BYTES = usize{64} * 1024;
+constexpr usize MAX_ROUTE_ENTRIES = 128;
+constexpr uint64 ROUTE_VERSION = 1;
+
+bool ReadIdentity(JsonValue source, std::string_view& outIdentity) noexcept
+{
+    return source.String(outIdentity) == true && outIdentity.empty() == false &&
+           outIdentity.size() <= format::MAX_PLAYABLE_SPAWN_KEY_BYTES &&
+           outIdentity.find('\0') == std::string_view::npos;
+}
+
+bool ReadDoorway(JsonValue row, WorldDoorway& outDoorway) noexcept
+{
+    constexpr usize COORDINATE_COUNT = 3;
+    const JsonValue centre = row.Get("position");
+    return row.Fields({"from", "to", "spawn", "position", "reach"}) == true &&
+           ReadIdentity(row.Get("from"), outDoorway.From) == true &&
+           ReadIdentity(row.Get("to"), outDoorway.Destination.World) == true &&
+           ReadIdentity(row.Get("spawn"), outDoorway.Destination.Spawn) == true && centre.Array() == true &&
+           centre.Count() == COORDINATE_COUNT && centre.At(0).Number(outDoorway.CentreWorld.X) == true &&
+           centre.At(1).Number(outDoorway.CentreWorld.Y) == true &&
+           centre.At(2).Number(outDoorway.CentreWorld.Z) == true && math::IsFinite(outDoorway.CentreWorld) == true &&
+           row.Get("reach").Number(outDoorway.ReachMetres) == true && math::IsFinite(outDoorway.ReachMetres) == true &&
+           outDoorway.ReachMetres >= static_cast<float64>(format::MIN_PLAYABLE_INTERACT_REACH_METRES) &&
+           outDoorway.ReachMetres <= static_cast<float64>(format::MAX_PLAYABLE_INTERACT_REACH_METRES);
+}
+} // namespace
+
+bool PlayerRoute::Load(std::string_view path) noexcept
+{
+    Array<uint8> bytes;
+    if (ReadPlayerFile(path, MAX_ROUTE_BYTES, bytes) == false)
+    {
+        return false;
+    }
+    PlayerRoute candidate;
+    parsing::ParseError error;
+    parsing::JsonLimits limits;
+    limits.MaxArrayElements = MAX_ROUTE_ENTRIES;
+    if (candidate.mDocument.Read({reinterpret_cast<const char*>(bytes.GetData()), bytes.GetSize()}, error, limits) !=
+        parsing::ParseStatus::Ok)
+    {
+        return false;
+    }
+    const JsonValue root = candidate.mDocument.Root();
+    const JsonValue start = root.Get("start");
+    const JsonValue worlds = root.Get("worlds");
+    const JsonValue doorways = root.Get("doorways");
+    uint64 version = 0;
+    const usize separator = path.rfind('/');
+    const std::string_view directory = separator == std::string_view::npos ? "" : path.substr(0, separator + 1);
+    if (root.Fields({"version", "start", "worlds", "doorways"}) == false ||
+        root.Get("version").Integer(version) == false || version != ROUTE_VERSION ||
+        start.Fields({"world", "spawn"}) == false ||
+        ReadIdentity(start.Get("world"), candidate.mStart.World) == false ||
+        ReadIdentity(start.Get("spawn"), candidate.mStart.Spawn) == false || worlds.Array() == false ||
+        doorways.Array() == false || candidate.mDirectoryPrefix.TryAssign(directory) != StringStatus::Ok)
+    {
+        return false;
+    }
+    for (usize i = 0; i < worlds.Count(); ++i)
+    {
+        const JsonValue row = worlds.At(i);
+        WorldFile world;
+        if (row.Fields({"id", "snapshot"}) == false || ReadIdentity(row.Get("id"), world.Identity) == false ||
+            row.Get("snapshot").String(world.File) == false || filesystem::ValidPath(world.File) == false ||
+            world.File.find('/') != std::string_view::npos || world.File.ends_with(".luplay") == false ||
+            candidate.hasWorld(world.Identity) == true || candidate.mWorlds.TryAdd(world) == false)
+        {
+            return false;
+        }
+    }
+    if (candidate.hasWorld(candidate.mStart.World) == false)
+    {
+        return false;
+    }
+    for (usize i = 0; i < doorways.Count(); ++i)
+    {
+        WorldDoorway doorway;
+        if (ReadDoorway(doorways.At(i), doorway) == false || candidate.hasWorld(doorway.From) == false ||
+            candidate.hasWorld(doorway.Destination.World) == false || candidate.mDoorways.TryAdd(doorway) == false)
+        {
+            return false;
+        }
+    }
+    *this = Move(candidate);
+    return true;
+}
+
+bool PlayerRoute::hasWorld(std::string_view world) const noexcept
+{
+    for (const WorldFile& file : mWorlds)
+    {
+        if (file.Identity == world)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+WorldDestination PlayerRoute::GetStart() const noexcept
+{
+    return mStart;
+}
+
+bool PlayerRoute::FindSnapshot(std::string_view world, String& outPath) const noexcept
+{
+    for (const WorldFile& file : mWorlds)
+    {
+        if (file.Identity == world)
+        {
+            String path;
+            if (path.TryAssign(mDirectoryPrefix.GetView()) != StringStatus::Ok ||
+                path.TryAppend(file.File) != StringStatus::Ok)
+            {
+                return false;
+            }
+            outPath = Move(path);
+            return true;
+        }
+    }
+    return false;
+}
+
+const WorldDoorway* PlayerRoute::FindDoorway(std::string_view from, math::Vector3d eyeWorld) const noexcept
+{
+    const WorldDoorway* doorwayOrNull = nullptr;
+    float64 nearestSquared = 0;
+    for (const WorldDoorway& doorway : mDoorways)
+    {
+        const float64 distanceSquared = math::LengthSquared(doorway.CentreWorld - eyeWorld);
+        if (doorway.From == from && distanceSquared <= doorway.ReachMetres * doorway.ReachMetres &&
+            (doorwayOrNull == nullptr || distanceSquared < nearestSquared))
+        {
+            nearestSquared = distanceSquared;
+            doorwayOrNull = &doorway;
+        }
+    }
+    return doorwayOrNull;
+}
+} // namespace ludus::first_person
