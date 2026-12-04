@@ -230,6 +230,16 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
             REQUIRE((confirmed == rhi::RasterStatus::Ready || confirmed == rhi::RasterStatus::Pending));
             REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(fixture.Pixels)) == true);
         };
+        const auto finishCubeShadows = [&]() {
+            uint32 remaining = fixture.Graph.GetReport().PendingMeshLightShadowFaces;
+            while (remaining != 0)
+            {
+                render();
+                const uint32 nextRemaining = fixture.Graph.GetReport().PendingMeshLightShadowFaces;
+                REQUIRE(nextRemaining < remaining);
+                remaining = nextRemaining;
+            }
+        };
         {
             // Two times the half-vector tilt gives the light tilt when the view points along the normal.
             constexpr float64 HALF_VECTOR_TILT_DEGREES = .0135;
@@ -390,6 +400,10 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
                 CHECK(math::Abs(static_cast<float32>(clustered[channel]) -
                                 static_cast<float32>(fixture.Pixels[channel])) <= 1);
             }
+            // Cube shadows finish across frames even while a rejected update leaves this scene drawable.
+            // Compare the completed image so the existing atlas cannot change the rejection baseline.
+            CAPTURE(profile, lightingCase);
+            finishCubeShadows();
             // Failed replacement retains the last successfully published scene and pixels.
             const StaticArray<uint8, PIXEL_BYTES> lastDrawable = fixture.Pixels;
             const uint64 lastDrawableRevision = fixture.Graph.GetDrawableSceneRevision();
@@ -405,7 +419,7 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
             }
             lights[LIGHT_COUNT - 1].Color = {0, 1, 0};
             lights[LIGHT_COUNT - 1].SourceId = lights[0].SourceId;
-            REQUIRE(update() != rhi::RasterStatus::Ready);
+            REQUIRE(update() == rhi::RasterStatus::InvalidDescription);
             CHECK(fixture.Graph.GetDrawableSceneRevision() == lastDrawableRevision);
             render();
             CHECK(fixture.Pixels == lastDrawable);
@@ -416,6 +430,7 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
             lights[LIGHT_COUNT - 1].Color = {0, 0, 1};
             REQUIRE(update() == rhi::RasterStatus::Ready);
             render();
+            finishCubeShadows();
             const StaticArray<uint8, PIXEL_BYTES> beforeResize = fixture.Pixels;
             REQUIRE(fixture.Graph.Resize(WIDTH / 2, HEIGHT / 2) == rhi::RasterStatus::Pending);
             render();
