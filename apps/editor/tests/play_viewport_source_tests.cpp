@@ -5,6 +5,7 @@
 #include "internal/play_viewport_source.h"
 #include "internal/preview_viewport.h"
 #include "internal/profiling_controller.h"
+#include "internal/render_panel.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/world_workspace.h"
@@ -281,7 +282,7 @@ TEST_CASE("A hosted game's frames appear in the viewport and return to the game"
 }
 
 #if defined(LUDUS_FIRST_PERSON_PLAYER) && defined(Q_OS_MACOS)
-TEST_CASE("The cooked World player publishes Metal frames and stops through the hosted window",
+TEST_CASE("An imported World viewport presents Metal game frames and returns to editing",
           "[editor][play][viewport][gpu][native-hosted-first-person]")
 {
     if (IsSharedDisplay() == false)
@@ -290,7 +291,10 @@ TEST_CASE("The cooked World player publishes Metal frames and stops through the 
     }
     rhi::Shutdown();
     RenderPreview preview;
-    PreviewViewport viewport(&preview);
+    // Imported Worlds explicitly admit edit frames through LevelWorkspace.
+    PreviewViewport viewport(&preview, nullptr, false);
+    const QMetaObject::Connection editAdmission =
+        QObject::connect(&preview, &RenderPreview::FrameReady, &viewport, &PreviewViewport::ShowFrame);
     viewport.resize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
     viewport.show();
     REQUIRE(QTest::qWaitForWindowExposed(&viewport) == true);
@@ -307,18 +311,18 @@ TEST_CASE("The cooked World player publishes Metal frames and stops through the 
     REQUIRE(preview.Start() == true);
     REQUIRE(AwaitCondition([&viewport] { return viewport.PresentedFrames() != 0; }));
     REQUIRE(viewport.CanImportHostedImages() == true);
+    // The admitted edit source must return without another ShowFrame signal.
+    QObject::disconnect(editAdmission);
 
-    rhi::NativeDeviceLease lease;
-    REQUIRE(preview.PinDevice(lease) == rhi::RasterStatus::Ready);
-    rhi::NativeDeviceInfo device;
-    REQUIRE(rhi::GetNativeDeviceInfo(lease, device) == rhi::RasterStatus::Ready);
-    REQUIRE(rhi::ReleaseNativeDevice(lease) == rhi::RasterStatus::Ready);
-    PlayViewportSource play;
-    REQUIRE(play.Start(SOCKET_PARENT, device.Identity, VIEWPORT_WIDTH, VIEWPORT_HEIGHT, 1.0F) == true);
     QProcess game;
+    RenderPanel panel;
+    const PlayViewportStartResult started = panel.BeginPlayOn(viewport, preview);
+    INFO(started.Reason.toStdString());
+    REQUIRE(started.Address.isEmpty() == false);
+    PlayViewportSource* playOrNull = panel.GetPlaySourceOrNull();
+    REQUIRE(playOrNull != nullptr);
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-    environment.insert(QString::fromLatin1(ludus::platform::HOSTED_WINDOW_ENVIRONMENT_VARIABLE),
-                       play.GetChannelAddress());
+    environment.insert(QString::fromLatin1(ludus::platform::HOSTED_WINDOW_ENVIRONMENT_VARIABLE), started.Address);
     game.setProcessEnvironment(environment);
 
     game.start(QStringLiteral(LUDUS_FIRST_PERSON_PLAYER),
@@ -326,38 +330,40 @@ TEST_CASE("The cooked World player publishes Metal frames and stops through the 
     REQUIRE(AwaitCondition([&game] { return game.state() == QProcess::NotRunning; }));
     REQUIRE(game.exitCode() != 0);
     CHECK(&viewport.GetFrameSource() == &preview);
-    CHECK(play.GetTakenFrames() == 0);
+    CHECK(panel.IsShowingPlayFrames() == false);
+    CHECK(playOrNull->GetTakenFrames() == 0);
 
     game.start(QStringLiteral(LUDUS_FIRST_PERSON_PLAYER),
                {QStringLiteral(LUDUS_FIRST_PERSON_FIXTURE), QStringLiteral("start")});
     REQUIRE(game.waitForStarted() == true);
     const bool hasGameFrame = AwaitCondition(
-        [&play, &game] { return play.GetState() == PlaySourceState::Playing || game.state() == QProcess::NotRunning; });
+        [&panel, &game] { return panel.IsShowingPlayFrames() == true || game.state() == QProcess::NotRunning; });
     const QByteArray startupOutput = game.readAllStandardOutput() + game.readAllStandardError();
     INFO(startupOutput.toStdString());
     REQUIRE(hasGameFrame == true);
-    REQUIRE(play.GetState() == PlaySourceState::Playing);
-    CHECK(play.GetEndpoint().ShouldForwardRelativePointer() == true);
-    viewport.SetFrameSource(&play);
-    const uint64 before = viewport.PresentedFrames();
+    REQUIRE(panel.IsShowingPlayFrames() == true);
+    CHECK(playOrNull->GetEndpoint().ShouldForwardRelativePointer() == true);
+    const uint64 switched = viewport.PresentedFrames();
     const bool hasPresented = AwaitCondition([&] {
-        return viewport.PresentedFrames() >= before + PRESENTED_FRAMES || game.state() == QProcess::NotRunning;
+        return viewport.PresentedFrames() >= switched + PRESENTED_FRAMES || game.state() == QProcess::NotRunning;
     });
     const QByteArray frameOutput = game.readAllStandardOutput() + game.readAllStandardError();
     INFO(frameOutput.toStdString());
     REQUIRE(hasPresented == true);
-    REQUIRE(viewport.PresentedFrames() >= before + PRESENTED_FRAMES);
-    CHECK(play.GetTakenFrames() > ludus::platform::HOSTED_SURFACE_IMAGE_COUNT);
+    REQUIRE(viewport.PresentedFrames() >= switched + PRESENTED_FRAMES);
+    CHECK(playOrNull->GetTakenFrames() > ludus::platform::HOSTED_SURFACE_IMAGE_COUNT);
     constexpr int32 RESIZE_PIXELS = 48;
     viewport.resize(VIEWPORT_WIDTH + RESIZE_PIXELS, VIEWPORT_HEIGHT + RESIZE_PIXELS);
     const uint64 resized = viewport.PresentedFrames();
     REQUIRE(AwaitCondition([&] { return viewport.PresentedFrames() >= resized + PRESENTED_FRAMES; }));
-    viewport.SetFrameSource(nullptr);
-    play.Stop();
+    const uint64 stopped = viewport.PresentedFrames();
+    panel.EndPlay();
     REQUIRE(game.waitForFinished(TIMEOUT_MILLISECONDS) == true);
     CHECK(game.exitStatus() == QProcess::NormalExit);
     CHECK(game.exitCode() == 0);
+    CHECK(panel.IsShowingPlayFrames() == false);
     CHECK(&viewport.GetFrameSource() == &preview);
+    REQUIRE(AwaitCondition([&] { return viewport.PresentedFrames() > stopped; }));
     preview.Stop();
 }
 #endif
