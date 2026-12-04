@@ -489,11 +489,16 @@ restoring the window, the fixture releases the first command buffer at the slot
 wait and verifies that it completes before drawable acquisition while the second
 submission and its texture retirement remain pending. It then checks three
 completed submissions and one native present request for the acquired drawable.
-The local run verified the request and its completed command buffer. A separate
-on-screen check reported a zero Metal display timestamp after restoration, so
-physical display remains unverified. Portable transfer conformance requires
-offscreen targets on both Vulkan and Metal.
-[Metal fixture](../../modules/graphics/rhi/tests/metal_tests.mm)
+In a local macOS Cocoa session, the same fixture was instrumented to check
+`MTLDrawable.presentedTime` through `addPresentedHandler`. The first restored
+drawable reported a nonzero display timestamp with Metal API Validation both
+enabled and disabled. Some runs reported zero, which Metal also uses for a
+dropped frame. The display observation was recorded separately from the native
+present request and command-buffer completion. Portable transfer conformance
+requires offscreen targets on both Vulkan and Metal.
+[Metal fixture](../../modules/graphics/rhi/tests/metal_tests.mm) ·
+[Validation record](https://github.com/The-Ludus-Project/Ludus/issues/2138) ·
+[Metal presentation timestamp](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime)
 
 Thanks to Uwe Zdun and coauthors for recording design context, alternatives and
 consequences together, and to Anton Jansen and Jan Bosch for treating explicit
