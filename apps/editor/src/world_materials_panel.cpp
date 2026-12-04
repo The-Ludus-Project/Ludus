@@ -22,8 +22,10 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QKeyEvent>
+#include <QLayout>
 #include <QPushButton>
 #include <QSet>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -36,7 +38,6 @@ namespace
 {
 constexpr foundation::int32 NAME_COLUMN = 0;
 constexpr foundation::int32 COUNT_COLUMN = 1;
-constexpr foundation::int32 MIN_LIST_HEIGHT = 120;
 /// Characters of a resource ID's end that tell apart materials sharing a name ("metal_door · 2d6e").
 constexpr qsizetype DISTINGUISHING_ID_LENGTH = 4;
 
@@ -162,7 +163,6 @@ WorldMaterialsPanel::WorldMaterialsPanel(QWidget* parent)
     mTree->header()->setStretchLastSection(false);
     mTree->header()->setSectionResizeMode(NAME_COLUMN, QHeaderView::Stretch);
     mTree->header()->setSectionResizeMode(COUNT_COLUMN, QHeaderView::ResizeToContents);
-    mTree->setMinimumHeight(MIN_LIST_HEIGHT);
     mTree->setUniformRowHeights(true);
     // A long name or ID loses its middle, so the start and the end that tells two materials apart both stay visible;
     // the full name and ID are in the row's tooltip.
@@ -171,6 +171,8 @@ WorldMaterialsPanel::WorldMaterialsPanel(QWidget* parent)
     mTree->setAllColumnsShowFocus(true);
     mTree->installEventFilter(this);
     mTree->setToolTip(QStringLiteral("Expand a material, then double-click a renderable or press Enter to select it."));
+    // The list is only as tall as its visible rows (up to a screenful), so its actions sit directly under the last
+    // row instead of at the far end of a tall empty list. Spare height is left empty at the foot of the page.
     layout->addWidget(mTree, 1);
 
     // One compact row of actions under the list, each with its icon; the caption line below holds hints.
@@ -200,7 +202,12 @@ WorldMaterialsPanel::WorldMaterialsPanel(QWidget* parent)
     mStatus->setObjectName(QStringLiteral("worldMaterialsStatus"));
     mStatus->SetCaption(QStringLiteral("Import a scene to browse its material resources."));
     layout->addWidget(mStatus);
+    // Takes the height the list does not: a short page ends in empty space rather than stretching its actions.
+    layout->addStretch(0);
+    fitList();
 
+    connect(mTree, &QTreeWidget::itemExpanded, this, &WorldMaterialsPanel::fitList);
+    connect(mTree, &QTreeWidget::itemCollapsed, this, &WorldMaterialsPanel::fitList);
     connect(mTree, &QTreeWidget::currentItemChanged, this, &WorldMaterialsPanel::updateActions);
     connect(mTree, &QTreeWidget::itemActivated, this, [this](const QTreeWidgetItem* itemOrNull) {
         static_cast<void>(tryActivateRenderable(itemOrNull));
@@ -278,6 +285,33 @@ void WorldMaterialsPanel::SetRows(const QVector<WorldMaterialRow>& rows)
     mStatus->SetCaption(QStringLiteral("Import a scene to browse its material resources."));
     mStatus->setVisible(mRows.isEmpty());
     updateActions();
+    fitList();
+}
+
+foundation::int32 WorldMaterialsPanel::GetPreferredHeight() const
+{
+    const QLayout* panelLayout = layout();
+    const foundation::int32 minimum = panelLayout->hasHeightForWidth() == true
+                                          ? panelLayout->minimumHeightForWidth(width())
+                                          : panelLayout->minimumSize().height();
+    return minimum - mTree->minimumHeight() + mListFit.PreferredHeight;
+}
+
+void WorldMaterialsPanel::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    // The first rows may have been measured before the style gave them their height.
+    fitList();
+}
+
+void WorldMaterialsPanel::fitList()
+{
+    const WorldListFit previous = mListFit;
+    mListFit = ApplyWorldListFit(*mTree);
+    if (mListFit.PreferredHeight != previous.PreferredHeight)
+    {
+        Q_EMIT PreferredHeightChanged();
+    }
 }
 
 void WorldMaterialsPanel::RevealResource(const QString& id)
