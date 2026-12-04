@@ -206,6 +206,7 @@ public:
     /// Whether the active final output is drawn by a raster colour pass whose clustered deferred resolve honours
     /// ViewDescription::LightingView. Clustered forward graphs ignore lighting views.
     [[nodiscard]] bool CanShowLightingViews() const noexcept;
+    [[nodiscard]] bool CanShowDefaultRasterLighting() const noexcept;
     /// Set the World viewport's session-local camera spotlight preference, initially off.
     void SetWorkLightEnabled(bool isEnabled);
     /// Set the World viewport's session-local opt-in to the clear-glass raster trial.

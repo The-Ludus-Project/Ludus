@@ -261,7 +261,10 @@ Status RenderGraphScreenSpaceGiView::Prepare([[maybe_unused]] const RenderGraphS
                             static_cast<float32>(inputs.Extent.Height),
                             isHalf == true ? static_cast<float32>(HALF_RESOLUTION_DIVISOR) : 1.F,
                             camera.Depth == DepthConvention::ReverseZ ? 0.F : 1.F},
-            .Display = {inputs.Exposure, static_cast<float32>(inputs.ToneCurve), 0, 0},
+            .Display = {inputs.Exposure,
+                        static_cast<float32>(inputs.ToneCurve),
+                        camera.LightingView == DeferredLightingView::IndirectDiffuse ? 1.0F : 0.0F,
+                        0},
         };
         mStatus = rhi::CreateBuffer(resources.mDevice,
                                     {rhi::BufferRole::Uniform, sizeof(parameters)},

@@ -4064,7 +4064,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         {
             return Status::InvalidDescription;
         }
-        if (thicknessMetres > 0 &&
+        if (thicknessMetres > 0 && camera.LightingView != DeferredLightingView::IndirectDiffuse &&
             (state.Programs.HasClusteredDeferred == false || state.Execution != RenderGraphExecution::Direct ||
              state.Header.PassCount != 1 || state.Passes[0].Program != format::Technique::ColorAndDepth ||
              state.Passes[0].ColorLoad != format::Load::Clear || state.Passes[0].DepthLoad != format::Load::Clear ||
@@ -4942,6 +4942,21 @@ SkyVisibilityReport RenderGraph::GetSkyVisibilityReport() const noexcept
             2 * static_cast<float32>(SKY_VISIBILITY_LOCAL_RADIUS_METRES) / static_cast<float32>(coarse.Interior.Width);
     }
     return report;
+}
+bool RenderGraph::HasDrawableScreenSpaceDiffuse() const noexcept
+{
+    if (mState.Get() == nullptr || mState->Current.Get() == nullptr)
+    {
+        return false;
+    }
+    for (const core::UniquePtr<internal::RenderGraphDeferredPass>& pass : mState->Current->DeferredPasses)
+    {
+        if (pass.Get() != nullptr && pass->ShouldDrawScreenSpaceGi() == true)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 uint64 RenderGraph::GetDrawableSceneRevision() const noexcept
 {
