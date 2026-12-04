@@ -244,7 +244,7 @@ TEST_CASE("OBJ display-only emission retains RGB and map without an area light",
         BestEffortResult result;
         CookError error;
         REQUIRE(ImportObjBestEffort(scratch.GetPath("lens.obj"), {}, result, error) == true);
-        CHECK(result.Summary.SourceAreaLights == (isDisplayOnly == true ? 0 : 1));
+        CHECK(result.Summary.SourceAreaLights == (isDisplayOnly == true ? 0U : 1U));
         ludus::resources::SceneDefinition scene;
         REQUIRE(ludus::resources::SceneDefinition::Decode(result.Bundle.GetData(), result.Bundle.GetSize(), scene) ==
                 ludus::resources::Status::Ok);
