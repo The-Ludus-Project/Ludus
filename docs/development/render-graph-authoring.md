@@ -7798,9 +7798,13 @@ describes the doorway and terrain qualification route.
 The default clustered deferred Raster graph allocates cubemap faces for point and
 spot lights with **Raster Shadows** enabled, positive intensity and a nonblack
 color. Spot maps omit cube faces that cannot intersect the light cone. The maps
-share the mesh-light atlas and its depth encoding. Each local light compares a
-single ray against the depth map and applies the result to its own diffuse and
-specular terms. Opaque and alpha-masked geometry cast shadows.
+share the mesh-light atlas and its depth encoding. The resolve blends four
+depth comparisons around each receiver to filter the shadow edge. Each
+comparison projects the sampled caster depth along its stored slope, so smooth
+shading and normal maps do not create false shadows on the same surface. At a
+cube-face boundary the filter reads the face's rendered gutter. Visibility
+applies to that light's own diffuse and specular terms. Opaque and alpha-masked
+geometry cast shadows.
 
 When the atlas is crowded, face resolution decreases to its existing minimum.
 Local lights are admitted in source-ID order after the mesh-light faces. The

@@ -434,29 +434,84 @@ MeshLightShadowView ReadMeshLightShadowView(uint casterWord, float4 placement, f
     return view;
 }
 
-// Point and spot lights are infinitesimal. Compare the centre ray against the same receiver-plane depth as the mesh
-// lights. The graph evaluates the range attenuation and spot cone separately.
+// Compare at the receiver's projected location using the stored caster's depth gradient. The caster plane follows
+// geometric depth even when the receiver has smooth or normal-mapped shading normals.
+float ComparePunctualShadowTap(in MeshLightShadowView view,
+                               float2 samplePixel,
+                               float2 receiverPixel,
+                               float receiverDepth,
+                               float uncertaintyDepth,
+                               float2 uncertaintyPixel)
+{
+    const float4 code = meshLightShadowAtlas.Load(int3(int2(samplePixel), 0));
+    const float storedDepth = DecodeShadowDepth(code.rg);
+    const float2 slope = DecodeShadowSlope(code.ba);
+    const float2 offsetPixel = receiverPixel - (samplePixel + 0.5);
+    const float2 slopeRounding = ComputeShadowSlopeRoundingError(slope);
+    const float2 slopeBound = abs(slope) + slopeRounding;
+    const float projectedDepth = storedDepth + dot(slope, offsetPixel);
+    // Linear forward depth varies rationally under perspective. Cover the first-order extrapolation and the finite
+    // difference used to store its gradient. Orthogonal faces still agree because their gutters render the same rays.
+    const float storedForward = view.NearMeters + storedDepth / view.InverseRange;
+    const float variation = dot(abs(offsetPixel), slopeBound);
+    const float curvature = variation * (slopeBound.x + slopeBound.y) / (storedForward * view.InverseRange);
+    const float tolerance =
+        uncertaintyDepth + dot(uncertaintyPixel, slopeBound) + dot(abs(offsetPixel), slopeRounding) + curvature;
+    return receiverDepth <= projectedDepth + tolerance ? 1 : 0;
+}
+
+// Bilinear percentage-closer filtering gathers the four surrounding comparisons. At a cube seam they stay in the
+// selected face's rendered gutter. Attenuation and the spot cone are evaluated separately by the lighting pass.
 float ComputePunctualShadowVisibility(uint casterWord,
                                       float3 positionWorld,
                                       float3 positionUncertaintyWorld,
-                                      float3 normalWorld,
                                       out bool outHasCoverage)
 {
     const float4 placement = meshLightWords[casterWord];
     const float4 shape = meshLightWords[casterWord + 1];
-    MeshLightShadowView view = ReadMeshLightShadowView(casterWord, placement, shape, normalWorld);
+    const MeshLightShadowView view = ReadMeshLightShadowView(casterWord, placement, shape, float3(0));
     const float3 offsetWorld = positionWorld - placement.xyz;
     float forward;
     const uint face = GetMeshLightShadowFace(offsetWorld, forward);
-    outHasCoverage = forward > view.NearMeters && length(offsetWorld) < view.FarMeters &&
-                     GetMeshLightShadowOrigin(view, face).x >= 0;
-    view.PlaneReach = max(-dot(normalWorld, offsetWorld) - abs(dot(normalWorld, positionUncertaintyWorld)), 0);
-    if (outHasCoverage == false || view.PlaneReach <= 0)
+    const float2 originPixel = GetMeshLightShadowOrigin(view, face);
+    outHasCoverage = forward > view.NearMeters && length(offsetWorld) < view.FarMeters && originPixel.x >= 0;
+    if (outHasCoverage == false)
     {
         return 1;
     }
-    float3 occluderWorld;
-    return ReadMeshLightShadowDirection(view, offsetWorld, occluderWorld) == true ? 0 : 1;
+
+    const float3 rightWorld = MESH_LIGHT_SHADOW_RIGHT[face];
+    const float3 downWorld = -MESH_LIGHT_SHADOW_UP[face];
+    const float projectionScale = view.Texels * 0.5 / (forward * view.Tangent);
+    const float2 lateral = float2(dot(offsetWorld, rightWorld), dot(offsetWorld, downWorld));
+    const float2 receiverPixel = originPixel + view.Texels * 0.5 + lateral * projectionScale;
+    const float2 firstPixel = floor(receiverPixel - 0.5);
+    const float2 fraction = receiverPixel - (firstPixel + 0.5);
+
+    const float receiverDepth = (forward - view.NearMeters) * view.InverseRange;
+    const float uncertaintyForward = dot(MESH_LIGHT_SHADOW_FORWARD[face], positionUncertaintyWorld);
+    const float2 uncertaintyLateral =
+        float2(dot(rightWorld, positionUncertaintyWorld), dot(downWorld, positionUncertaintyWorld));
+    const float2 uncertaintyPixel =
+        abs(uncertaintyLateral - lateral * (uncertaintyForward / forward)) * projectionScale;
+    const float uncertaintyDepth = abs(uncertaintyForward) * view.InverseRange +
+                                   LUDUS_MESH_LIGHT_SHADOW_DEPTH_BIAS_CODES / SHADOW_DEPTH_CODE_MAXIMUM +
+                                   view.RebuiltErrorScale * forward * forward;
+    static const uint PUNCTUAL_SHADOW_TAP_COUNT = 4;
+    float visibility = 0;
+    for (uint tap = 0; tap < PUNCTUAL_SHADOW_TAP_COUNT; ++tap)
+    {
+        const float2 corner = float2(tap & 1, tap >> 1);
+        const float2 weights = lerp(1 - fraction, fraction, corner);
+        visibility += weights.x * weights.y *
+                      ComparePunctualShadowTap(view,
+                                               firstPixel + corner,
+                                               receiverPixel,
+                                               receiverDepth,
+                                               uncertaintyDepth,
+                                               uncertaintyPixel);
+    }
+    return visibility;
 }
 
 // Fraction of the caster's light disk that no occluder hides from the receiver, each light point weighted by its
