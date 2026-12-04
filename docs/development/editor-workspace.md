@@ -84,13 +84,17 @@ Root-level graphs, worlds, shaders and scripts duplicate only the saved file;
 references outside the copied package stay shared. Copies never overwrite a
 destination and reject child symlinks; package copies are bounded to 64 MiB,
 4096 entries and 12 directory levels, and publish only after the full copy succeeds.
-Remove asks for confirmation, then moves the file under the project's hidden
-`.ludus-trash` folder, preserving its relative path inside a unique recovery
-folder. Restore it manually to its original path and Refresh. References in
-other files are not rewritten. Switch away from a loaded World or graph package
-before removing its files; closing a tab retains its document. Select another
-script program before removing its loaded source. File actions operate on one item at a
-time; a multiple selection disables Duplicate and Remove.
+
+Select several files under **Render Graphs** and choose **Remove** or press
+Delete (Backspace on macOS) to move them together. Confirm the files in the
+dialog. If their open package has edits, **Save and Move to Trash** saves the
+package first. The Editor reloads a surviving root graph or opens the project
+default. When the project has no default graph, it uses the built-in graph.
+
+Remove preserves each file's relative path in one recovery folder under
+`.ludus-trash`. To restore the files, move them back to their original paths and
+choose **Refresh**. References in other files keep their original paths. Switch
+away from a loaded World, graph shader, or script source before removing it.
 
 The Configuration workspace retains its explicitly loaded preview/draft across
 project changes. Quitting prompts for unsaved preferences. Project settings,
@@ -573,7 +577,7 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   Output, Timing and Profiling. Each opens when there is something to show: new
   errors or warnings reveal the Error List, Find in Files reveals Search, Find
   References in a shader reveals References, a build reveals Output, the first
-  Play session of an editor run reveals Timing, and recording reveals Profiling. Drag a title bar to
+  Play session of an editor run reveals Timing. Drag a title bar to
   move, tab or float a tool window. **View** shows and focuses one (Project
   Explorer Ctrl+Alt+L, Properties F4, Error List Ctrl+Alt+E, Output Ctrl+Alt+O,
   Render Preview). The **Window** menu lists every tool window with a check mark
@@ -987,14 +991,15 @@ In the native editor, choose **Tools > Profiling...** or **View > Profiling**.
 Select **CPU**, **GPU**, or **Both**, then use **Record Profiling** in the tool
 window's toolbar or Tools menu. **Ctrl+Alt+F9** (Cmd+Alt+F9 on macOS) uses the
 same Record/Stop action in every keymap profile; some Mac keyboards require Fn.
-Press it again to stop. (F9 now toggles a breakpoint when a code editor has
-focus.) Mode and output cannot
-change during recording/finalization. The action opens the Profiling window so
-its status and Record/Stop control remain visible. The status shows elapsed time
-and event counts during capture, then the saved trace's absolute path. Failed
-starts identify the unavailable source or conflicting output file; **Reveal Last
-Trace** becomes available only after a successful save. Even an idle CPU capture
-includes `EditorRecordingStarted` and `EditorRecordingStopped` markers.
+Press it again to stop. (F9 toggles a breakpoint when a code editor has focus.)
+Starting and stopping preserve the viewport size and the current tool window.
+Open **View > Profiling** to configure mode and output before capture or review
+the saved trace afterward. During capture, the panel shows elapsed time and
+event counts. Mode and output stay locked until finalization finishes. The
+status bar reports recording failures and the panel keeps their details. After
+a successful save, the panel shows the trace's absolute path and enables
+**Reveal Last Trace**. Even an idle CPU capture includes
+`EditorRecordingStarted` and `EditorRecordingStopped` markers.
 
 Each recording has a 30-second automatic limit, bounded CPU trace storage and
 space for 4,096 completed GPU samples. GPU recording follows the visible World
@@ -2318,9 +2323,11 @@ World; they do not expose another object hierarchy or authoring document.
    admitted instances join the current World's entity list in one undoable edit,
    and the viewport shows the scene from its own camera (its
    [start view](#scene-start-view)).
-4. Select an imported entity. Its **Scene instance** inspector edits local
-   position in metres, rotation in degrees, and positive scale; gameplay fields
-   and **Add Component** are in that same inspector. **Apply Changes** validates
+4. Select an imported entity. In a built-in World, its **Renderable** section
+   shows the mesh and material binding and edits local position in metres,
+   rotation in degrees, and positive scale. World-created meshes use the same
+   section for their project mesh, optional texture, linear tint and visibility.
+   Gameplay fields and **Add Component** are in the same inspector. **Apply Changes** validates
    placement, name and component values together. Valid draft fields update the
    embedded viewport before Apply; invalid buffers retain its last valid image.
    Camera and material data retain the imported scene profile. The
@@ -2380,7 +2387,7 @@ whole name and resource ID. The identifier rows in **Properties** (**Stable ID**
 dock is wide, eliding the middle of the rest. Their tooltip and **Copy** button
 give the full ID.
 
-From an imported entity, choose **Show in Materials** in **Scene instance** to
+From an imported entity, choose **Show in Materials** in **Renderable** to
 find its material and the other renderables using it. The list follows material
 mappings and explicit Project BRDF assignments. Renderables that override
 coating or roughness still appear under the same resource. Inspect an individual
@@ -2859,14 +2866,17 @@ required component. This binding makes component values the placement source for
 imported instances. Their `scene` then stores only mesh, material, parent and
 basis, and the inspector displays the component's transform fields once.
 The live-edit-game sample declares this binding. The editor does not infer it
-from component names. Without a binding, the built-in Scene instance placement
-fields own the imported transform. Scene metadata and components are saved and
-recovered together, with one history.
+from component names. Without a binding, the imported placement fields own the
+transform. A custom schema keeps the **Scene instance** section and its explicit
+bindings. Scene metadata and components are saved and recovered together, with
+one history.
 
 When `authoring/render.preview.json` is present, schema-bound visible meshes and
-imported geometry compose into the same embedded viewport. Scene instances use
-their cooked bindings; they are not rendered a second time through the schema
-adapter. The combined World is a LUSCN version 6 bundle, so the import profile
+imported geometry compose into the same embedded viewport. Both saved layouts
+resolve one Renderable per mesh entity. Imported placements use their cooked
+bindings and draw IDs. If an older entity contains both forms, its imported slot
+supplies the draw and the saved component values are preserved. Opening a World
+retains its saved layout. The combined World is a LUSCN version 6 bundle, so the import profile
 permits 256 meshes, materials and textures and 1,024 visible instances (see
 [the import profile](../architecture/content-resources.md#import-profile-and-alpha-masks-luscn-v5));
 overflow retains the previous viewport and reports the capacity. Alpha-masked
@@ -2922,10 +2932,11 @@ default, including for older Worlds.
 
 The [default Raster graph](render-graph-authoring.md#directional-shadows) assigns
 maps to the two brightest eligible directional lights, such as an Atmosphere's
-Sun and Moon. In that graph, point and spot lights illuminate without shadow
-maps. The native Lit preview also supports shadow maps for point and spot lights. Reference path
-tracing and baked lighting compute visibility from scene geometry independently
-of this setting.
+Sun and Moon, and cube-map faces to eligible point and spot lights. Moving a light
+updates its shadows. The native Lit preview also supports point and spot shadows.
+Reference path tracing and baked lighting compute visibility from scene geometry
+independently of this setting. Recook older Raster graph packages to use punctual
+shadows in Final output and Raster Play.
 
 ### Inspect lighting terms
 
@@ -2938,8 +2949,8 @@ one term of its lighting with the final output's camera, shadows and exposure:
   cannot reach, such as Sun inside a roofed corridor, is a leak in that light.
 - **Shadow coverage: *name*** shows that light's shadow map at each surface: white
   lit, black shadowed. Magenta marks surfaces outside every map of the light, which
-  it lights unshadowed; cyan means the light has no map (its **Raster Shadows** is
-  off or two brighter lights hold the maps).
+  it lights unshadowed. Cyan means the light has no map. Check **Raster Shadows**
+  and the atlas capacity. Directional maps go to at most two lights.
 - **Lighting: Sky diffuse** and **Sky specular** show environment and Atmosphere sky
   light, and **Lighting: Sky visibility** how much of the sky each surface sees
   past the World's geometry. Sky light enters interiors only through openings
@@ -3656,6 +3667,47 @@ SDK, loader and build hints. The hosted test connects the game to the editor's
 Play viewport and checks that the editor takes a GPU frame. Both the normal
 game controls and qualification mode update and present the same graph.
 
+
+### Benchmarking screen-space diffuse in Lighting Room
+
+Run the native editor test suite from the engine checkout with the
+`[.screen-space-gi]` filter to load the checked-in Lighting Room World through
+the editor's graph extraction and draw it headlessly with the engine's default
+clustered deferred package. The benchmark supplies the live authored lights
+and omits the baked payload. It compares the off, full-resolution, and filtered
+half-resolution paths from the same cameras, including a blocker edit and a close
+view with the reflector outside the image.
+
+The overview timing uses six warm-up frames and 60 whole-frame GPU samples per
+mode and extent. The timing includes the extra HDR resolve, trace and composite.
+The test reports median and p95, the additional logical attachment bytes, and
+whole-image RGB RMS after reversing the display transform on the 8-bit color
+output. That image comparison includes display quantization. The separate
+`[screen-space-gi]` reconstruction test checks the exact scanline controls at a
+depth edge, an in-plane light edge, and even- and odd-aligned one-pixel strips.
+
+Four Apple M5 Metal sweeps recorded these ranges. Timings are whole-frame
+GPU milliseconds. Attachment sizes are the additional logical memory for
+a newly prepared mode at that extent.
+
+| Extent | Mode | Median range (ms) | p95 range (ms) | GI attachments (MiB) |
+| --- | --- | ---: | ---: | ---: |
+| 640 × 480 | Off | 0.47–0.77 | 1.37–5.92 | 0 |
+| 640 × 480 | Full | 2.01–4.10 | 3.18–11.02 | 10.55 |
+| 640 × 480 | Half | 1.01–2.40 | 1.87–5.54 | 7.91 |
+| 1280 × 960 | Off | 1.69–3.14 | 2.44–6.28 | 0 |
+| 1280 × 960 | Full | 3.16–6.86 | 4.52–12.73 | 42.19 |
+| 1280 × 960 | Half | 2.51–4.97 | 3.42–10.27 | 31.64 |
+
+Half resolution reduced median time in each paired comparison and p95 in seven
+of eight. At 640 × 480 in the fourth sweep, p95 was 5.54 ms at half resolution
+and 5.07 ms at full resolution. Overview RMS between the two variants was 0.00137 at 640 × 480
+and 0.00135 at 1280 × 960. Both returned zero extra red radiance at the
+receiver's centre in the offscreen pose, where the panel quadrature predicts
+0.09052 for the matte bounce. The paired RT1 comparison, raw hit and edge
+measurements, and packaged replay remain open in [issue #2295](https://github.com/The-Ludus-Project/Ludus/issues/2295).
+
+
 ### Baking probe GI for moving objects
 
 Create a **GI Probe Volume** from **Add World Preset** in a default World.
@@ -3703,10 +3755,9 @@ prerequisite, queued, baking, ready for the current World, or failed. If the
 bake fails, read the cause in Properties and choose **Retry bake** to rerun it
 with the same applied inputs.
 
-Attach **GI Probe Receiver** to
-each moving mesh that should use the volume. Imported meshes use their existing
-**Scene instance** and authored meshes use their **Renderable** component.
-Receiver geometry is excluded from the bake. Receivers keep realtime direct
+Attach **GI Probe Receiver** to each moving mesh that should use the volume.
+Both imported and World-created meshes can receive bounced light. Receiver
+geometry is excluded from the bake. Receivers keep realtime direct
 lighting and sample bounced diffuse at their current position. Static surfaces
 use their own charts. After the bake is ready, **Viewport use** shows how many
 receiver draws in the shown **Final output** or built-in **Lit** view bind the
@@ -5039,9 +5090,9 @@ viewport** (the default) or **In separate window**. The choice is an editor
 preference, saved for later sessions and never written to the project, and it
 applies to the next Play; a running game does not move. The box is shown only
 with **Play saved World**, for Worlds the World demo adapter can play. In
-separate-window mode the game is launched without the hosted-window variable,
-so it opens its own native window, and the World viewport is labelled as
-playing in a separate window until the game exits. Where the viewport cannot
+separate-window mode the game is launched without the hosted-window variable
+and owns its window. The World viewport reports that its preview is paused
+during the game session. Where the viewport cannot
 host the game (on a Vulkan adapter without `VK_KHR_external_memory_fd`, in the
 offscreen readback viewport, under offscreen Qt, while the viewport is paused,
 or without a GPU device), Play starts nothing: the World view states why and
@@ -5336,6 +5387,11 @@ build (CMake may regenerate), and validate it. **A failed or cancelled build
 never launches any artifact, including a previously successful one.** Run uses
 the resolved absolute artifact, the explicit `run.cwd`, the inherited session
 environment, and the exact argument list — no shell, no detached launch.
+
+**Process running** confirms that the project executable started. The executable
+decides whether and when to open a window. If you expected a window, open
+**View → Output** for runtime messages and use **Copy Job Details** to check
+the executable, working directory and arguments.
 
 ### External installed-SDK projects (provider `cmake`)
 

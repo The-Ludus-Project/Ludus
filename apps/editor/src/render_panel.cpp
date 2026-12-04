@@ -339,11 +339,15 @@ void RenderPanel::EndPlay() noexcept
     {
         return;
     }
+    const bool wasShowingPlayFrames = IsShowingPlayFrames();
     // Cleared first: stopping the source reports a state change of its own.
     mIsPlaying = false;
-    mPlayViewportOrNull->SetPlayInput(nullptr);
-    // Edit frames return; every game frame read ends through the play source.
-    mPlayViewportOrNull->SetFrameSource(nullptr);
+    if (wasShowingPlayFrames == true)
+    {
+        mPlayViewportOrNull->SetPlayInput(nullptr);
+        // Edit frames return; every game frame read ends through the play source.
+        mPlayViewportOrNull->SetHostedFrameSource(nullptr);
+    }
     mPlayPreviewOrNull->SetPresentationVisible(true);
     mPlayPreviewOrNull->SetHostingPlay(false);
     mPlayViewportOrNull = nullptr;
@@ -391,8 +395,7 @@ void RenderPanel::SetPlayingElsewhere(bool isPlayingElsewhere)
     mIsPlayingElsewhere = isPlayingElsewhere;
     if (isPlayingElsewhere == true)
     {
-        setStatus(QStringLiteral("Playing in a separate window. The viewport shows the World as edited and "
-                                 "resumes when the game exits."),
+        setStatus(QStringLiteral("Viewport paused for the game session. See Output for build and runtime messages."),
                   StatusKind::Notice);
         return;
     }
@@ -423,7 +426,7 @@ void RenderPanel::updatePlay()
     if (state == PlaySourceState::Playing && &mPlayViewportOrNull->GetFrameSource() != mPlayOrNull)
     {
         // The game's first frame is pending: switching now replaces the edit image with it.
-        mPlayViewportOrNull->SetFrameSource(mPlayOrNull);
+        mPlayViewportOrNull->SetHostedFrameSource(mPlayOrNull);
         mPlayViewportOrNull->SetPlayInput(&mPlayOrNull->GetEndpoint());
         // The edit preview keeps its device but stops drawing frames nobody sees.
         mPlayPreviewOrNull->SetPresentationVisible(false);

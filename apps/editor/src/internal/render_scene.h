@@ -217,8 +217,8 @@ struct RenderScene final
     QVector<PreviewEarthLight> EarthLights;
     graphics::renderer::GiProbeGrid ProbeGrid{};
     QVector<foundation::uint64> GiProbeReceiverIds;
-    /// Imported receiver entity keys awaiting resolution to the cooked draw identities during composition.
-    QSet<QString> ImportedGiProbeReceiverKeys;
+    /// Authored receiver entity keys used to resolve actual draw IDs after composition.
+    QSet<QString> GiProbeReceiverEntityIds;
     /// Enabled World panel luminaires (the preview descriptor's `luminaire` binding), admitted by
     /// NormalizePanelLuminaires; each SourceId is its entity key's source identity. They light only scene shaders
     /// that read them, such as the slice-sampling-luminaire template, and Merge keeps the authored snapshot's.

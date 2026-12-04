@@ -20,6 +20,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
@@ -371,9 +372,9 @@ TEST_CASE("Editor New Project verifies the SDK project and opens it after bridge
 
 namespace
 {
-ToolingPaths DebugTooling(QTemporaryDir& dir)
+ToolingPaths MakeGameSessionTooling(const QTemporaryDir& directory)
 {
-    const QString adapter = dir.filePath(QStringLiteral("debug_adapter.py"));
+    const QString adapter = directory.filePath(QStringLiteral("game_session_adapter.py"));
     QFile file(adapter);
     REQUIRE(file.open(QIODevice::WriteOnly));
     file.write(QByteArrayLiteral(R"py(import json, os, sys
@@ -388,8 +389,18 @@ def finish(code, outcome):
     send('result', code=code, outcome=outcome, stage='configuring',
          message='RAD unavailable' if code == 'MissingDebugger' else 'session stopped',
          cleanup_confirmed=True, exit_code=None, signal=None)
-if request['operation'] == 'inspect_setup':
+if request['operation'] in ('inspect_setup', 'project_check'):
     send('result', outcome='success', stage='configuring', code='Ok', message='fixture setup ready', cleanup_confirmed=True, exit_code=None, signal=None)
+    sys.exit(0)
+if request['operation'] == 'build_run':
+    send('phase', stage='configuring')
+    send('phase', stage='building')
+    send('phase', stage='launching')
+    send('runtime_started', pid=os.getpid(), executable='/fixture/headless-game', cwd=os.getcwd(), args=[])
+    for line in sys.stdin:
+        if json.loads(line).get('type') == 'cancel': break
+    send('result', outcome='cancelled', stage='stopping', code='Cancelled',
+         message='runtime stopped', cleanup_confirmed=True, exit_code=0, signal=None)
     sys.exit(0)
 if not request.get('setup_debugger') and not request.get('debugger'):
     finish('MissingDebugger', 'failed')
@@ -406,7 +417,7 @@ else:
     ToolingPaths paths;
     paths.PythonPath = QString::fromUtf8(LUDUS_TEST_PYTHON);
     paths.AdapterPath = adapter;
-    paths.ToolingRoot = dir.path();
+    paths.ToolingRoot = directory.path();
     return paths;
 }
 
@@ -445,13 +456,51 @@ void StopDebugSession(EditorController& controller)
 }
 } // namespace
 
+TEST_CASE("Launch reports a running process without assuming a game window exists", "[editor][controller][launch]")
+{
+    QTemporaryDir directory;
+    const QString project = WriteDescriptor(directory, MakePlayDescriptor());
+    EditorController controller(MakeGameSessionTooling(directory),
+                                nullptr,
+                                directory.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+    QAction* launchOrNull = window.findChild<QAction*>(QStringLiteral("buildLaunchAction"));
+    QLabel* runtimeOrNull = window.findChild<QLabel*>(QStringLiteral("runtimeStatus"));
+    QLabel* statusOrNull = window.findChild<QLabel*>(QStringLiteral("workspaceStatus"));
+    REQUIRE(launchOrNull != nullptr);
+    REQUIRE(runtimeOrNull != nullptr);
+    REQUIRE(statusOrNull != nullptr);
+    controller.OpenProject(project);
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            return controller.State().SetupStatus.startsWith(QStringLiteral("CMake setup ready")) &&
+                   launchOrNull->isEnabled() == true;
+        },
+        ADAPTER_WAIT_MILLISECONDS));
+
+    launchOrNull->trigger();
+    const bool isRunning =
+        QTest::qWaitFor([&] { return controller.State().OperationPhase == Phase::Running; }, ADAPTER_WAIT_MILLISECONDS);
+    INFO(controller.JobDetails().toStdString());
+    REQUIRE(isRunning == true);
+    CHECK(statusOrNull->text().startsWith(QStringLiteral("Process running")) == true);
+    CHECK(runtimeOrNull->text().startsWith(QStringLiteral("The project executable is running.")) == true);
+    CHECK(runtimeOrNull->text().contains(QStringLiteral("Copy Job Details")) == true);
+    CHECK(runtimeOrNull->text().contains(QStringLiteral("window"), Qt::CaseInsensitive) == false);
+
+    controller.Stop();
+    REQUIRE(QTest::qWaitFor([&] { return controller.Caps().CanCloseImmediately; }, ADAPTER_WAIT_MILLISECONDS));
+    CHECK(controller.State().Result.Kind == Outcome::Cancelled);
+    CHECK(runtimeOrNull->text() == QStringLiteral("No runtime."));
+}
+
 TEST_CASE("Debug is visible and optional setup is offered only after a Debug request", "[editor][debug]")
 {
 #if defined(Q_OS_MACOS)
     SKIP("RAD sessions are Linux-only; macOS capability gates are tested separately");
 #endif
     QTemporaryDir dir;
-    EditorController controller(DebugTooling(dir));
+    EditorController controller(MakeGameSessionTooling(dir));
     MainWindow window(&controller);
     auto* action = window.findChild<QAction*>(QStringLiteral("buildDebugAction"));
     auto* toolbar = window.findChild<QToolBar*>(QStringLiteral("gameToolbar"));
@@ -482,7 +531,7 @@ TEST_CASE("Explicit RAD setup continues the same clean project and Stop closes t
     SKIP("RAD sessions are Linux-only; macOS capability gates are tested separately");
 #endif
     QTemporaryDir dir;
-    EditorController controller(DebugTooling(dir));
+    EditorController controller(MakeGameSessionTooling(dir));
     MainWindow window(&controller);
     const QString project = WriteDescriptor(dir, ValidDescriptor());
     controller.OpenProject(project);
@@ -523,7 +572,7 @@ TEST_CASE("A stale debugger setup dialog cannot debug a different project", "[ed
     SKIP("RAD sessions are Linux-only; macOS capability gates are tested separately");
 #endif
     QTemporaryDir dir;
-    EditorController controller(DebugTooling(dir));
+    EditorController controller(MakeGameSessionTooling(dir));
     MainWindow window(&controller);
     controller.OpenProject(WriteDescriptor(dir, ValidDescriptor()));
     controller.BuildDebug();
@@ -548,7 +597,7 @@ TEST_CASE("An existing RAD executable can open a session without installation", 
     SKIP("RAD sessions are Linux-only; macOS capability gates are tested separately");
 #endif
     QTemporaryDir dir;
-    EditorController controller(DebugTooling(dir));
+    EditorController controller(MakeGameSessionTooling(dir));
     controller.OpenProject(WriteDescriptor(dir, ValidDescriptor()));
     controller.BuildDebug(QStringLiteral("/fixture/RAD executable"));
     WaitForDebugSession(controller);
@@ -595,7 +644,7 @@ TEST_CASE("Live Play ownership prevents a competing RAD debug job", "[editor][de
     SKIP("Competing RAD ownership is exercised on the Linux profile that supports it.");
 #endif
     QTemporaryDir dir;
-    const auto tooling = DebugTooling(dir);
+    const ToolingPaths tooling = MakeGameSessionTooling(dir);
     REQUIRE(QDir(dir.path()).mkpath(QStringLiteral("scripts/python")));
     QFile playTool(dir.filePath(QStringLiteral("scripts/python/play_tool.py")));
     REQUIRE(playTool.open(QIODevice::WriteOnly));

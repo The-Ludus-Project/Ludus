@@ -1,3 +1,4 @@
+#include "internal/document_well.h"
 #include "internal/editor_commands.h"
 #include "internal/editor_style.h"
 #include "internal/flow_layout.h"
@@ -11,6 +12,7 @@
 #include "internal/renderer_workspace.h"
 #include "internal/theme_fonts.h"
 #include "internal/world_graph_view.h"
+#include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/profiling/integration.hpp>
@@ -24,6 +26,7 @@
 #include <QByteArray>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDockWidget>
 #include <QElapsedTimer>
@@ -40,12 +43,15 @@
 #include <QLineEdit>
 #include <QList>
 #include <QMenu>
+#include <QPoint>
 #include <QProxyStyle>
 #include <QPushButton>
+#include <QRect>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
 #include <QSignalSpy>
+#include <QStatusBar>
 #include <QStringList>
 #include <QStyleFactory>
 #include <QStyleOptionButton>
@@ -735,12 +741,19 @@ TEST_CASE("a flow layout that keeps natural widths wraps its buttons like words"
     CHECK(flow->heightForWidth(BUTTON_WIDTH * 3 + SPACING * 2) == BUTTON_HEIGHT);
 }
 
-TEST_CASE("editor shell Ctrl+Alt+F9 records through the same menu toolbar and Profiling window action",
+TEST_CASE("editor shell records through the shortcut and menu without changing the viewport layout",
           "[profiling][editor]")
 {
     QTemporaryDir directory;
     EditorController controller({}, nullptr, directory.filePath(QStringLiteral("recent.json")));
     MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+    QFile descriptor(directory.filePath(QStringLiteral("ludus.project.json")));
+    REQUIRE(descriptor.open(QIODevice::WriteOnly) == true);
+    REQUIRE(descriptor.write(QByteArrayLiteral(R"json({"version":1,"name":"demo","provider":"cmake",
+"source_dir":".","preset":"linux-clang-debug","target":"app","run":{"cwd":".","args":[]}})json")) > 0);
+    descriptor.close();
+    controller.OpenProject(descriptor.fileName());
+    REQUIRE(controller.State().Document == DocumentState::ProjectLoaded);
     QAction* action = window.findChild<QAction*>(QStringLiteral("profiling.record"));
     ProfilingPanel* panel = window.findChild<ProfilingPanel*>(QStringLiteral("profilingPanel"));
     REQUIRE(action != nullptr);
@@ -754,30 +767,78 @@ TEST_CASE("editor shell Ctrl+Alt+F9 records through the same menu toolbar and Pr
     QLineEdit* destination = panel->findChild<QLineEdit*>(QStringLiteral("profilingDestination"));
     REQUIRE(destination != nullptr);
     destination->setText(directory.filePath(QStringLiteral("shell.json")));
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    REQUIRE(world != nullptr);
+    REQUIRE(world->Create(QFileInfo(directory.path()).canonicalFilePath() + QStringLiteral("/profiling.world.json")) ==
+            true);
+    REQUIRE(world->Save() == true);
+    REQUIRE(window.GetDocumentWell().OpenDocument(world) == true);
+    QWidget* viewport = world->findChild<QWidget*>(QStringLiteral("worldViewport"));
+    REQUIRE(viewport != nullptr);
     window.show();
     QDockWidget* dock = window.findChild<QDockWidget*>(QStringLiteral("profilingDock"));
     REQUIRE(dock != nullptr);
     dock->hide();
     window.activateWindow();
     QTest::qWait(20);
-    // Record Profiling is Ctrl+Alt+F9 in every keymap profile (shortcut resolution decided 2026-11-03).
-    QTest::keyClick(&window, Qt::Key_F9, Qt::ControlModifier | Qt::AltModifier);
+    REQUIRE(viewport->isVisible() == true);
+    viewport->setFocus();
+    REQUIRE(window.focusWidget() == viewport);
+    const QRect viewportGeometry = viewport->geometry();
+    QTest::keyClick(viewport, Qt::Key_F9, Qt::ControlModifier | Qt::AltModifier);
     REQUIRE(panel->GetController().GetState() == ProfilingState::Recording);
-    CHECK(dock->isVisible() == true);
+    QCoreApplication::processEvents();
+    CHECK(dock->isVisible() == false);
+    CHECK(viewport->geometry() == viewportGeometry);
+    CHECK(window.focusWidget() == viewport);
     {
         LUDUS_PROFILE_SCOPE(EditorF9Evidence);
     }
-    QTest::keyClick(&window, Qt::Key_F9, Qt::ControlModifier | Qt::AltModifier);
+    QTest::keyClick(viewport, Qt::Key_F9, Qt::ControlModifier | Qt::AltModifier);
     REQUIRE(FinishRecording(panel->GetController()) == true);
     CHECK(panel->GetController().GetState() == ProfilingState::Complete);
     CHECK(ReadTrace(destination->text()).isEmpty() == false);
+    CHECK(dock->isVisible() == false);
+    CHECK(viewport->geometry() == viewportGeometry);
+    CHECK(window.focusWidget() == viewport);
+
+    // Reusing the saved destination rejects the start and reports the problem without opening the dock.
+    action->trigger();
+    CHECK(panel->GetController().GetState() == ProfilingState::Complete);
+    CHECK(dock->isVisible() == false);
+    CHECK(window.statusBar()->currentMessage().contains(QStringLiteral("already exists")) == true);
+
+    const QString menuPath = directory.filePath(QStringLiteral("menu.json"));
+    destination->setText(menuPath);
+    const auto clickRecordMenuItem = [&window, tools, action]() {
+        tools->popup(window.mapToGlobal(QPoint{}));
+        QTest::mouseClick(tools, Qt::LeftButton, Qt::NoModifier, tools->actionGeometry(action).center());
+    };
+    clickRecordMenuItem();
+    REQUIRE(panel->GetController().GetState() == ProfilingState::Recording);
+    QCoreApplication::processEvents();
+    CHECK(dock->isVisible() == false);
+    CHECK(viewport->geometry() == viewportGeometry);
+    clickRecordMenuItem();
+    REQUIRE(FinishRecording(panel->GetController()) == true);
+    CHECK(panel->GetController().GetState() == ProfilingState::Complete);
+    CHECK(ReadTrace(menuPath).isEmpty() == false);
+    CHECK(dock->isVisible() == false);
+    CHECK(viewport->geometry() == viewportGeometry);
+
+    QAction* viewProfiling = window.findChild<QAction*>(QStringLiteral("view.profiling"));
+    REQUIRE(viewProfiling != nullptr);
+    viewProfiling->trigger();
+    CHECK(dock->isVisible() == true);
     const QString screenshot = qEnvironmentVariable("LUDUS_EDITOR_PROFILING_SCREENSHOT");
     if (screenshot.isEmpty() == false)
     {
         REQUIRE(window.grab().save(screenshot) == true);
     }
     destination->setText(directory.filePath(QStringLiteral("closing.json")));
-    action->trigger();
+    QWidget* recordButton = toolbar->widgetForAction(action);
+    REQUIRE(recordButton != nullptr);
+    QTest::mouseClick(recordButton, Qt::LeftButton);
     REQUIRE(panel->GetController().GetState() == ProfilingState::Recording);
     {
         LUDUS_PROFILE_SCOPE(EditorClosingEvidence);

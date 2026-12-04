@@ -69,7 +69,9 @@
 #include <QFileInfo>
 #include <QGroupBox>
 #include <QItemSelectionModel>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLayout>
@@ -85,6 +87,7 @@
 #include <QQuickWindow>
 #include <QRect>
 #include <QScrollBar>
+#include <QSet>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSplitter>
@@ -2091,7 +2094,7 @@ TEST_CASE("Separate-window Play leaves the viewport alone and a refusal offers i
     view.EndPlayInViewport();
     view.StopPreview();
 }
-TEST_CASE("The World viewport is labelled while the game plays in its own window", "[editor][world][play]")
+TEST_CASE("The World viewport reports its pause during a separate game session", "[editor][world][play]")
 {
     QTemporaryDir dir;
     const QString path = Fixture(dir);
@@ -2106,7 +2109,7 @@ TEST_CASE("The World viewport is labelled while the game plays in its own window
     REQUIRE(renderOrNull != nullptr);
     REQUIRE(sceneOrNull != nullptr);
     view.SetPlayingElsewhere(true);
-    CHECK(status->text().startsWith(QStringLiteral("Playing in a separate window.")));
+    CHECK(status->text().startsWith(QStringLiteral("Viewport paused for the game session.")) == true);
     // Neither preview prepares a new graph scene while the game plays: a large World's takes seconds of GUI time.
     CHECK(renderOrNull->Preview().IsPausedForPlay() == true);
     CHECK(sceneOrNull->GetRenderPreview().IsPausedForPlay() == true);
@@ -2143,7 +2146,7 @@ TEST_CASE("Viewport status messages reach the status bar without resizing the Wo
     settleLayout();
     CHECK(viewport.size() == viewportSize);
     REQUIRE(messages.size() == 1);
-    CHECK(messages.back()[0].toString().startsWith(QStringLiteral("Playing in a separate window.")) == true);
+    CHECK(messages.back()[0].toString().startsWith(QStringLiteral("Viewport paused for the game session.")) == true);
     CHECK(messages.back()[1].toBool() == false);
 
     // A failure several lines long at this width stays out of the World's layout and is kept in the status bar.
@@ -6045,6 +6048,163 @@ ludus::foundation::float32 GetPresentedX(const WorldWorkspace& workspace, const 
     return GetPresentedObject(workspace, id).Transform.Translation.X;
 }
 } // namespace
+
+TEST_CASE("A built-in World uses one Renderable inspector and draw per placed mesh",
+          "[editor][world][shared-renderable]")
+{
+    using namespace ludus::foundation;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString source = QDir(root).filePath(QStringLiteral("external"));
+    const QString levelPath = QStringLiteral("scenes/room.lulevel");
+    QString error;
+    REQUIRE(tests::CopyTree(
+                QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/content/scene_cook/tests/fixtures/gltf/maps"),
+                source) == true);
+    REQUIRE(tests::PrepareImportedLevel(root, levelPath, source, error, "scene.gltf") == true);
+
+    QJsonObject level = QJsonDocument::fromJson(Read(QDir(root).filePath(levelPath))).object();
+    QJsonArray importedObjects = level.value(QStringLiteral("objects")).toArray();
+    REQUIRE(importedObjects.size() == 1);
+    QJsonObject propObject = importedObjects[0].toObject();
+    const QString prop = propObject.value(QStringLiteral("id")).toString();
+    const QJsonArray affine{1, 0, 0, 0.5, 1, 0, 0, 0, 1, 1, 0, 0};
+    propObject.insert(QStringLiteral("transform"), affine);
+    importedObjects[0] = propObject;
+    level.insert(QStringLiteral("objects"), importedObjects);
+
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument document;
+    REQUIRE(document.LoadSchema(schema, error) == true);
+    REQUIRE(document.New(error) == true);
+    REQUIRE(document.ImportScene(level, error) == true);
+    QString cube;
+    REQUIRE(
+        CreateWorldObject(document, ludus::platform::GetSystemEntropySource(), QStringLiteral("Cube"), cube, error) ==
+        true);
+    const QString renderable = QStringLiteral("renderable");
+    CHECK(document.Attach(prop, error, renderable) == false);
+    // An older Editor could store a redundant Renderable that never owned the imported draw.
+    const QString componentsKey = QStringLiteral("components");
+    const QJsonObject propEntity = document.Entity(prop);
+    QJsonObject propComponents = propEntity.value(componentsKey).toObject();
+    QJsonObject redundant = document.Entity(cube).value(componentsKey).toObject().value(renderable).toObject();
+    redundant.insert(QStringLiteral("visible"), false);
+    propComponents.insert(renderable, redundant);
+    REQUIRE(document.Edit(prop, propComponents, propEntity.value(QStringLiteral("name")).toString(), error) == true);
+    REQUIRE(document.Attach(prop, error, GetGiProbeReceiverComponentId()) == true);
+    REQUIRE(document.Attach(cube, error, GetGiProbeReceiverComponentId()) == true);
+    REQUIRE(document.Attach(prop, error, GetStaticColliderComponentId()) == true);
+    REQUIRE(document.Attach(cube, error, GetStaticColliderComponentId()) == true);
+
+    const QString path = QDir(root).filePath(QStringLiteral("mixed.world.json"));
+    // Distinct file formatting detects an unsolicited write on open.
+    const QByteArray original = QJsonDocument(document.Draft()).toJson(QJsonDocument::Indented);
+    Write(path, original);
+    WorldWorkspace workspace;
+    workspace.SetProject(root, 1);
+    const bool hasOpened = workspace.Open(path);
+    INFO(workspace.findChild<QLabel*>(QStringLiteral("worldStatus"))->text().toStdString());
+    REQUIRE(hasOpened == true);
+    WaitForValidatedScene(workspace);
+    CHECK(workspace.Dirty() == false);
+    CHECK(Read(path) == original);
+    const LevelWorkspace& scene = GetLevel(workspace);
+    const auto getDrawId = [&scene](const QString& key) -> uint64 {
+        const RenderScene& presented = scene.PreviewScene();
+        REQUIRE(presented.Definition != nullptr);
+        for (qsizetype index = 0; index < presented.Objects.size(); ++index)
+        {
+            if (presented.Objects[index].Id == key)
+            {
+                return presented.Definition->Objects[static_cast<usize>(index)].SourceId;
+            }
+        }
+        FAIL("The presented World lacks a draw for the entity");
+        return 0;
+    };
+    const uint64 propDraw = getDrawId(prop);
+    const uint64 cubeDraw = getDrawId(cube);
+    const QString material = document.GetMaterialResourceId(document.ScenePlacement(document.Entity(prop)));
+    const auto checkDraws = [&] {
+        const RenderScene& presented = scene.PreviewScene();
+        REQUIRE(presented.Objects.size() == 2);
+        CHECK(getDrawId(prop) == propDraw);
+        CHECK(getDrawId(cube) == cubeDraw);
+        CHECK(propDraw != cubeDraw);
+        CHECK(presented.GiProbeReceiverIds.size() == 2);
+        CHECK(presented.GiProbeReceiverIds.contains(propDraw) == true);
+        CHECK(presented.GiProbeReceiverIds.contains(cubeDraw) == true);
+        CHECK(presented.StaticColliderEntityIds == QSet<QString>{prop, cube});
+        CHECK(GetPresentedObject(workspace, prop).Transform.Columns[1] == math::Vector3{0.5F, 1, 0});
+    };
+    checkDraws();
+
+    RenderScene capture;
+    REQUIRE(scene.PreviewScene().TryExcludeCaptureObject(prop, capture, error) == true);
+    CHECK(capture.GiProbeReceiverIds == QVector<uint64>{cubeDraw});
+    CHECK(capture.StaticColliderEntityIds == QSet<QString>{cube});
+
+    const QString section = QStringLiteral("worldComponent:renderable");
+    REQUIRE(workspace.SelectEntity(prop) == true);
+    CHECK(workspace.findChildren<InspectorSection*>(section).size() == 1);
+    CHECK(workspace.findChild<QAction*>(QStringLiteral("worldAttach:renderable")) == nullptr);
+    CHECK(workspace.findChild<QPushButton*>(QStringLiteral("worldRevealMaterial")) != nullptr);
+    Type(Field(workspace, QStringLiteral("scene/position0")), QStringLiteral("2"));
+    REQUIRE(workspace.Apply() == true);
+    WaitForValidatedScene(workspace);
+    CHECK(GetPresentedX(workspace, prop) == 2);
+    REQUIRE(workspace.CanUndo() == true);
+    workspace.Undo();
+    WaitForValidatedScene(workspace);
+    CHECK(GetPresentedX(workspace, prop) == 1);
+    REQUIRE(workspace.CanRedo() == true);
+    workspace.Redo();
+    WaitForValidatedScene(workspace);
+
+    REQUIRE(workspace.SelectEntity(cube) == true);
+    CHECK(workspace.findChildren<InspectorSection*>(section).size() == 1);
+    QCheckBox* visibleOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldField:renderable/visible"));
+    REQUIRE(visibleOrNull != nullptr);
+    visibleOrNull->setChecked(false);
+    REQUIRE(workspace.Apply() == true);
+    WaitForValidatedScene(workspace);
+    CHECK(scene.PreviewScene().Objects.size() == 1);
+    CHECK(scene.PreviewScene().GiProbeReceiverIds == QVector<uint64>{propDraw});
+    REQUIRE(workspace.CanUndo() == true);
+    workspace.Undo();
+    WaitForValidatedScene(workspace);
+    checkDraws();
+
+    REQUIRE(workspace.Save() == true);
+    WaitForValidatedScene(workspace);
+    const QByteArray saved = Read(path);
+    REQUIRE(workspace.Open(path) == true);
+    WaitForValidatedScene(workspace);
+    CHECK(Read(path) == saved);
+    checkDraws();
+    CHECK(GetPresentedX(workspace, prop) == 2);
+
+    const QJsonObject propBefore = workspace.Document().Entity(prop);
+    CHECK(propBefore.value(componentsKey).toObject().value(renderable).toObject() == redundant);
+    const QJsonArray originalImports = level.value(QStringLiteral("imports")).toArray();
+    REQUIRE(originalImports.size() == 1);
+    REQUIRE(workspace.ImportScene(QDir(source).filePath(QStringLiteral("scene.gltf"))) == true);
+    WaitForValidatedScene(workspace);
+    // Importing a source again adds a new placement and retains the existing entity's edits.
+    constexpr qsizetype REIMPORTED_ENTITY_COUNT = 3;
+    CHECK(scene.PreviewScene().Objects.size() == REIMPORTED_ENTITY_COUNT);
+    CHECK(workspace.Document().Draft().value(QStringLiteral("entities")).toArray().size() == REIMPORTED_ENTITY_COUNT);
+    CHECK(getDrawId(prop) == propDraw);
+    CHECK(getDrawId(cube) == cubeDraw);
+    CHECK(scene.PreviewScene().GiProbeReceiverIds == QVector<uint64>{propDraw, cubeDraw});
+    CHECK(workspace.Document().Entity(prop) == propBefore);
+    CHECK(workspace.Document().GetMaterialResourceId(workspace.Document().ScenePlacement(propBefore)) == material);
+    CHECK(workspace.Document().SceneLevel().value(QStringLiteral("imports")).toArray().contains(originalImports[0]) ==
+          true);
+}
 
 TEST_CASE("Undo republishes the saved Light Court Sun after its live inspector preview", "[editor][world][light-court]")
 {

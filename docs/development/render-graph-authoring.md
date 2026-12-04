@@ -7352,7 +7352,7 @@ The default shadows up to two directional lights with cached orthographic maps
 reach a surface only through the directions in which it sees past the scene
 ([Sky visibility](#sky-visibility)).
 Emissive meshes also provide direct area lighting, shadowed by cached cube shadow maps
-([Mesh-light shadows](#mesh-light-shadows)). No proxy lights, ray tracing or indirect illumination are added.
+([Mesh-light shadows](#mesh-light-shadows)). Live diffuse bounce is off by default.
 [Lighting views](#lighting-views) draw one term of the lighting at a time.
 The graph's ToneMap node (PBR Neutral at unit exposure) is fused into the lighting
 resolve: exposure, the curve and sRGB encoding run before the RGBA8 write, so radiance
@@ -7377,6 +7377,7 @@ compare against the same material callback in clustered forward within two linea
 RGBA8 codes per channel. This is a correctness tolerance, not a performance claim.
 Clustered forward applies no sky visibility, so where another object hides part of a
 surface's sky, the deferred result is darker than the forward one.
+
 
 Emissive triangles are integrated over their actual transformed geometry. The
 Lambert term uses the polygon's projected solid angle with view-dependent Schlick
@@ -7434,6 +7435,32 @@ saved view, 224 of 1,728,000 output pixels changed by at most one 8-bit step.
 Polygons entirely below the receiver horizon contribute zero; crossing polygons
 are clipped before the LTC transform. This preserves emitter geometry and the
 lighting integral without sampling lights.
+
+### Try screen-space diffuse GI
+
+In the native World viewport, choose **Force raster**, select **Final**, and turn
+on **Screen-space GI (trial)** in the display controls. SDK callers request the
+same pass with `ViewDescription::DiffuseBounce = ScreenSpaceDiffuse::Half`.
+The off setting uses the ordinary resolve. The trial uses Metal or Vulkan with
+HDR attachments and falls back to ordinary lighting for views with admitted
+baked charts or probes, Atmosphere, skin diffusion, or clear glass.
+
+The resolve writes scene-linear color and a separate direct diffuse sender
+buffer. Work-light radiance and display-only emission stay out of the sender
+buffer. Raster area lights own direct emission when the area-light list is
+active, so the trace gathers reflected diffuse radiance in those views.
+Each trace pixel tests four cosine-weighted directions against the current
+frame's opaque depth, up to ten steps and 1.5 metres. The composite filters the
+half-resolution result using the receiver's normal and reconstructed surface
+plane, then adds diffuse bounce before exposure and tone mapping. A receiver
+without a compatible tap adds zero. Offscreen and obscured reflectors can lose
+their bounce as the view changes. The pass keeps no temporal history.
+
+The full-resolution control uses `ScreenSpaceDiffuse::Full`. The half-resolution
+variant takes samples at even pixel coordinates, using the same rays as the
+full-resolution control at those pixels. Each enabled view needs two full-size
+RGBA16F attachments and a trace attachment. The allocation report includes
+their private depth backing. See [the Lighting Room benchmark](editor-workspace.md#benchmarking-screen-space-diffuse-in-lighting-room).
 
 ### Mesh-light culling
 
@@ -7723,10 +7750,10 @@ The material pass clips shading normals to the camera-facing hemisphere on
 geometrically front-facing surfaces. This keeps smooth terrain ridges lit
 where an interpolated normal turns past the camera.
 The resolve applies each map's visibility to its light's direct diffuse and
-specular contribution. Point and spot lights and directional lights past the two
-maps are evaluated without analytic shadows in this profile. The forward
-clustered profile shades with the same comparison, without the reconstruction
-allowance because it interpolates exact receiver positions.
+specular contribution. Directional lights past the two maps are evaluated without
+analytic shadows. The forward clustered profile shades with the same directional
+comparison, without the reconstruction allowance because it interpolates exact
+receiver positions.
 
 The default clustered deferred graph also fits a camera-centred near map for
 each admitted directional light when its whole-scene texels exceed the near
@@ -7765,6 +7792,23 @@ whole-scene fallback for that light.
 
 The [large-world visibility design](../architecture/renderer-systems.md#large-world-raster-visibility)
 describes the doorway and terrain qualification route.
+
+### Point and spot shadows
+
+The default clustered deferred Raster graph allocates cubemap faces for point and
+spot lights with **Raster Shadows** enabled, positive intensity and a nonblack
+color. Spot maps omit cube faces that cannot intersect the light cone. The maps
+share the mesh-light atlas and its depth encoding. Each local light compares a
+single ray against the depth map and applies the result to its own diffuse and
+specular terms. Opaque and alpha-masked geometry cast shadows.
+
+When the atlas is crowded, face resolution decreases to its existing minimum.
+Local lights are admitted in source-ID order after the mesh-light faces. The
+resource report counts admitted and capacity-limited lights in
+`PunctualShadowLights` and `UnshadowedPunctualLights`. A light that cannot fit
+still illuminates and shows cyan in the shadow coverage view. Directional shadow
+maps and coarse sky visibility keep their atlas reservations. Recook existing
+Raster packages with the updated renderer shaders to enable these shadows.
 
 #### Doorway replay on Metal
 

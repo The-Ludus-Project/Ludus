@@ -114,7 +114,7 @@ ProfilingPanel::ProfilingPanel(RenderPreview* preview, QAction* recordAction, QW
         new WrappingLabel(QStringLiteral("CPU: editor process scopes. GPU: scene viewport device duration, or the "
                                          "game's own passes while it plays in the viewport. "
                                          "GPU counters are attributed to submission, not aligned execution "
-                                         "slices. F9 starts/stops recording; 30 seconds is the maximum."),
+                                         "slices. Recordings stop automatically after 30 seconds."),
                           recording);
     explanation->setObjectName(QStringLiteral("profilingHelp"));
     explanation->setProperty("visualRole", QStringLiteral("secondary"));
@@ -216,7 +216,7 @@ void ProfilingPanel::refresh()
     else
     {
         mStatus->setText(mController.GetStatus().isEmpty() == true
-                             ? QStringLiteral("Ready. Choose CPU, GPU or Both, then Record (F9).")
+                             ? QStringLiteral("Ready. Choose CPU, GPU or Both, then select Record Profiling.")
                              : mController.GetStatus());
     }
     mTarget->setText(mController.GetTargetDescription());

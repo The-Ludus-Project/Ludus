@@ -1743,6 +1743,94 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
         CHECK(fixture.Pixels[center] == litRed);
         CHECK(fixture.Pixels[center + 1] == litGreen);
     }
+    SECTION("point and moving spot lights honor raster shadow intent")
+    {
+        constexpr float32 LIGHT_OFFSET_METRES = 0.8F;
+        constexpr float32 RECEIVER_TO_LIGHT_METRES = 0.3F;
+        constexpr float32 INNER_COSINE = 0.997F;
+        constexpr float32 OUTER_COSINE = 0.99F;
+        constexpr usize CONE_PROBE_DELTA_PIXELS = 10;
+        materials[1].Emission = {};
+        renderer::DirectLight light;
+        light.SourceId = 1;
+        light.Kind = GENERATE(renderer::LightKind::Point, renderer::LightKind::Spot);
+        light.Position = {LIGHT_OFFSET_METRES, 0, LIGHT_OFFSET_METRES};
+        light.Direction = {-LIGHT_OFFSET_METRES, 0, -RECEIVER_TO_LIGHT_METRES};
+        light.InnerCos = INNER_COSINE;
+        light.OuterCos = OUTER_COSINE;
+        inputs.Lights = {&light, 1};
+        const usize outside = GetPixel(WIDTH / 2, HEIGHT / 2 + CONE_PROBE_DELTA_PIXELS);
+
+        // A ray from the centre of the z=.5 receiver to this light crosses the wall at x=.15, z=.55625.
+        light.ShouldCastRasterShadows = false;
+        REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+        render();
+        REQUIRE(fixture.Pixels[center] > 16);
+        CHECK(fixture.Graph.GetReport().Resources.PunctualShadowLights == 0);
+        if (light.Kind == renderer::LightKind::Spot)
+        {
+            CHECK(fixture.Pixels[outside] <= 1);
+        }
+
+        light.ShouldCastRasterShadows = true;
+        REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+        render();
+        CHECK(fixture.Graph.GetReport().Resources.PunctualShadowLights == 1);
+        CHECK(fixture.Graph.GetReport().Resources.UnshadowedPunctualLights == 0);
+        CHECK(fixture.Pixels[center] <= 1);
+        if (light.Kind == renderer::LightKind::Spot)
+        {
+            CHECK(fixture.Pixels[outside] <= 1);
+        }
+
+        // Move the source to the receiver's side of the wall and aim at the same point.
+        light.Position.X = -LIGHT_OFFSET_METRES;
+        light.Direction.X = LIGHT_OFFSET_METRES;
+        REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+        render();
+        CHECK(fixture.Pixels[center] > 16);
+        light.Intensity = 0;
+        REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+        render();
+        CHECK(fixture.Graph.GetReport().Resources.PunctualShadowLights == 0);
+        CHECK(fixture.Pixels[center] <= 1);
+        inputs.Lights = {};
+        REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+        render();
+        CHECK(fixture.Pixels[center] <= 1);
+
+        if (light.Kind == renderer::LightKind::Spot)
+        {
+            // The red spot and green emitter share the atlas with a downward blue directional light.
+            // The wall blocks the first two paths to the centre and is edge-on to the last.
+            StaticArray<renderer::DirectLight, 2> lights{};
+            lights[0] = light;
+            lights[0].Intensity = 1;
+            lights[0].Position.X = LIGHT_OFFSET_METRES;
+            lights[0].Direction.X = -LIGHT_OFFSET_METRES;
+            lights[0].Color = {1, 0, 0};
+            lights[1].SourceId = 2;
+            lights[1].Kind = renderer::LightKind::Directional;
+            lights[1].Direction = {0, 0, -1};
+            lights[1].Color = {0, 0, 1};
+            materials[1].Emission = {0, 5.6F, 0};
+            inputs.Lights = lights.AsView();
+            REQUIRE(update(SCENE_COUNT - 1) == rhi::RasterStatus::Ready);
+            render();
+            REQUIRE(fixture.Pixels[center] > 16);
+            REQUIRE(fixture.Pixels[center + 1] > 16);
+            REQUIRE(fixture.Pixels[center + 2] > 16);
+            REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+            render();
+            const renderer::RenderGraphSceneResourceReport report = fixture.Graph.GetReport().Resources;
+            CHECK(report.DirectionalShadowLights == 1);
+            CHECK(report.PunctualShadowLights == 1);
+            CHECK(report.MeshLightShadowCasters == 1);
+            CHECK(fixture.Pixels[center] <= 1);
+            CHECK(fixture.Pixels[center + 1] <= 1);
+            CHECK(fixture.Pixels[center + 2] > 16);
+        }
+    }
     SECTION("a textured hair card blocks a directional shadow only where its mask passes")
     {
         constexpr usize MATERIAL_COUNT = 3;
@@ -2468,7 +2556,7 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
 }
 } // namespace
 
-TEST_CASE("default deferred lighting casts directional and mesh-light shadows",
+TEST_CASE("default deferred lighting casts directional, punctual, and mesh-light shadows",
           "[mesh-area][mesh-light-shadows][directional-shadows][gpu][deferred-shadow-parity]")
 {
     // LUSL L5d wave 2: the scenes also draw with the default graph cooked from the Slang originals of its lit and

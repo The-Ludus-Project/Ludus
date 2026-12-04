@@ -10,6 +10,7 @@
 
 #include <QAction>
 #include <QDockWidget>
+#include <QStatusBar>
 
 namespace ludus::editor
 {
@@ -62,6 +63,31 @@ void MainWindow::setupProfiling()
         showToolWindow(mProfilingDock);
         mProfilingPanel->GetCapturePanel().TriggerCapture();
     });
-    connect(mRecordProfileAction, &QAction::triggered, this, [this]() { showToolWindow(mProfilingDock); });
+
+    // Keep recording controls independent of the dock layout so the measured viewport keeps its size.
+    ProfilingController& profiling = mProfilingPanel->GetController();
+    const auto showRecordingFailure = [this, &profiling]() {
+        constexpr foundation::int32 FAILURE_MESSAGE_MILLISECONDS = 8000;
+        statusBar()->showMessage(profiling.GetStatus(), FAILURE_MESSAGE_MILLISECONDS);
+    };
+    // The panel handles the shared action first. A rejected start can leave the controller in its prior state.
+    connect(mRecordProfileAction, &QAction::triggered, this, [&profiling, showRecordingFailure]() {
+        const ProfilingState state = profiling.GetState();
+        if (state != ProfilingState::Recording && state != ProfilingState::Finalizing)
+        {
+            showRecordingFailure();
+        }
+    });
+    connect(&profiling,
+            &ProfilingController::Changed,
+            this,
+            [&profiling, showRecordingFailure, previousState = profiling.GetState()]() mutable {
+                const ProfilingState state = profiling.GetState();
+                if (state == ProfilingState::Failed && previousState != state)
+                {
+                    showRecordingFailure();
+                }
+                previousState = state;
+            });
 }
 } // namespace ludus::editor

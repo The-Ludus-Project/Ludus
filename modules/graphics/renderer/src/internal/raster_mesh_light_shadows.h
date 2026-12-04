@@ -136,6 +136,8 @@ struct DeferredShadowAtlas final
     /// matching direction order; all are drawn before any mesh-light faces.
     foundation::StaticArray<ShadowRegion, MAX_LEADING_SHADOW_REGIONS> Directional{};
     foundation::StaticArray<MeshLightShadowFaceDraw, MAX_LEADING_SHADOW_REGIONS> DirectionalDraws{};
+    /// Absolute cube-caster storage word per normalized direct light, or zero without a map.
+    foundation::StaticArray<foundation::uint32, MAX_DIRECT_LIGHTS> PunctualWords{};
     /// Leading Directional entries that map lights.
     foundation::uint32 DirectionalCount = 0;
     /// Whole-scene regions come first, then their admitted near regions, then the sky regions.
@@ -192,6 +194,17 @@ BuildRasterMeshLightShadowCasters(foundation::Array<foundation::math::Vector4>& 
                                   const foundation::math::Aabb3& receiversWorld,
                                   foundation::Array<MeshLightShadowCaster>& outCasters,
                                   MeshLightShadowReport& outReport) noexcept;
+/// A nonblack point or spot light with positive authored intensity and raster shadows enabled.
+[[nodiscard]] bool IsRasterPunctualShadowCandidate(const DirectLight& light) noexcept;
+
+/// Append cube casters for eligible analytic lights in source-ID order while their minimum tiles fit.
+[[nodiscard]] rhi::RasterStatus
+AppendRasterPunctualShadowCasters(foundation::BorrowedView<const DirectLight> lights,
+                                  foundation::uint32 reservedSquareCount,
+                                  foundation::Array<MeshLightShadowCaster>& inoutCasters,
+                                  foundation::StaticArray<foundation::uint32, MAX_DIRECT_LIGHTS>& outCasterKeys,
+                                  foundation::uint32& outUnshadowed) noexcept;
+
 /// Give every caster power-of-two face slots of MIN_MESH_LIGHT_SHADOW_FACE_TEXELS to
 /// MAX_MESH_LIGHT_SHADOW_FACE_TEXELS texels, by the square root of its share of the brightest caster's flux, halving
 /// every slot until all faces fit an atlas of atlasTexels squared, and pack them without overlap.

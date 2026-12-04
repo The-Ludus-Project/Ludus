@@ -1,30 +1,26 @@
-#include "player_behavior.h"
-#include "player_cloud_weather.h"
 #include "player_device.h"
-#include "player_renderer.h"
-#include "player_view.h"
+#include "player_prompt.h"
+#include "player_route.h"
+#include "player_world.h"
 
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/filesystem/filesystem.hpp>
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
-#include <ludus/foundation/math/matrix.hpp>
-#include <ludus/foundation/math/projection.hpp>
-#include <ludus/foundation/math/quaternion.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/gameplay/camera/control.hpp>
-#include <ludus/gameplay/traversal/walking_controller.h>
-#include <ludus/gameplay/weather/weather_simulation.h>
-#include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
+#include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/input/keyboard.h>
 #include <ludus/platform/base/window.h>
 
 #include <mach-o/dyld.h>
 #include <signal.h>
+
+#include <new>
 
 #include <ludus/foundation/strings/static_string.hpp>
 
@@ -33,7 +29,6 @@ namespace
 using namespace ludus;
 using namespace foundation;
 using namespace first_person;
-using gameplay::traversal::WalkingController;
 namespace rr = graphics::renderer;
 namespace rhi = graphics::rhi;
 namespace camera = gameplay::camera;
@@ -47,28 +42,6 @@ void RequestStop(int) noexcept
     gShouldStop = 1;
 }
 
-bool Load(std::string_view path, PlayableSnapshot& outSnapshot, PlayableSnapshotDiagnostic& outDiagnostic) noexcept
-{
-    outDiagnostic = {};
-    const usize slash = path.rfind('/');
-    const std::string_view root = slash == path.npos ? "." : slash == 0 ? "/" : path.substr(0, slash);
-    filesystem::Directory directory;
-    filesystem::File file;
-    Array<uint8> bytes;
-    if (directory.Open(root).Succeeded() == false ||
-        directory.OpenRead(path.substr(slash + 1), file).Succeeded() == false || file.Size() == 0 ||
-        file.Size() > MAX_PLAYABLE_SNAPSHOT_BYTES || bytes.TryResize(static_cast<usize>(file.Size())) == false)
-    {
-        return false;
-    }
-    const filesystem::ReadResult read = file.ReadAt(0, {bytes.GetData(), bytes.GetSize()});
-    if (read.Outcome.Succeeded() == false || read.BytesRead != bytes.GetSize())
-    {
-        return false;
-    }
-    DecodePlayableSnapshot(bytes.AsView(), outSnapshot, outDiagnostic);
-    return outDiagnostic.Status == PlayableSnapshotStatus::Ok;
-}
 struct Controls final
 {
     input::InputSystem Actions;
@@ -123,45 +96,152 @@ struct InputAttachment final
     }
 };
 
-bool Play(const PlayableSnapshot& snapshot,
-          const PlayerSpawn& spawn,
-          WalkingController& inoutWalk,
-          PlayerRenderer& inoutRenderer,
-          platform::Window& inoutWindow,
-          rhi::DeviceHandle device,
-          rhi::SurfaceHandle surface,
-          gameplay::weather::WeatherSimulation& inoutWeather,
-          bool shouldVerifyFixture) noexcept
+constexpr uint32 ROUTE_FIXTURE_FIRST_DOOR = 17;
+constexpr uint32 ROUTE_FIXTURE_RETURN_DOOR = 21;
+constexpr uint32 ROUTE_FIXTURE_END = 30;
+
+void DriveRouteFixture(Controls& inoutControls, uint32 frame) noexcept
 {
-    PlayerScene scene;
-    PlayerBehavior behavior;
-    if (scene.Build(snapshot) == false || behavior.Open(snapshot, scene) == false ||
-        inoutRenderer.Open(device) == false)
+    constexpr uint32 OUT_OF_RANGE_PRESS = 1;
+    constexpr uint32 WALK_START = 4;
+    constexpr uint32 WALK_END = 16;
+    constexpr uint32 STRAFE_START = 24;
+    inoutControls.IsDown[static_cast<usize>(input::Key::KeyW)] = frame >= WALK_START && frame < WALK_END;
+    inoutControls.IsDown[static_cast<usize>(input::Key::KeyD)] = frame >= STRAFE_START;
+    if (frame == OUT_OF_RANGE_PRESS || frame == ROUTE_FIXTURE_FIRST_DOOR || frame == ROUTE_FIXTURE_RETURN_DOOR)
+    {
+        Record(&inoutControls, { .PhysicalKey = input::Key::KeyE });
+    }
+    if (frame == ROUTE_FIXTURE_FIRST_DOOR + 1 || frame == ROUTE_FIXTURE_FIRST_DOOR + 2)
+    {
+        Record(&inoutControls, { .PhysicalKey = input::Key::KeyE, .Repeat = true });
+    }
+    constexpr uint32 HOLD_FRAMES = 3;
+    if (frame == OUT_OF_RANGE_PRESS + 1 || frame == ROUTE_FIXTURE_FIRST_DOOR + HOLD_FRAMES ||
+        frame == ROUTE_FIXTURE_RETURN_DOOR + 1)
+    {
+        Record(&inoutControls, { .Transition = input::KeyTransition::Up, .PhysicalKey = input::Key::KeyE });
+    }
+}
+
+bool ReportRouteFrame(PlayerWorld& inoutWorld,
+                      const platform::NativeWindowInfo& native,
+                      rhi::DeviceHandle device,
+                      [[maybe_unused]] uint32 frame) noexcept
+{
+    uint32 rgb = 0;
+    if (inoutWorld.Renderer.ReadFixturePixel(native.Width / 2, native.Height / 2, rgb) == false)
     {
         return false;
     }
-    constexpr camera::CameraLookSettings LOOK_SETTINGS{};
-    // Near vertical, float32 cancellation can swamp the projected forward axis.
-    // Camera right is horizontal there and still gives the authored heading.
-    constexpr float32 MINIMUM_HORIZONTAL_FORWARD_LENGTH = 1e-6F;
-    const math::Vector3 spawnForwardWorld = math::Rotate(spawn.Pose.Orientation, {0, 0, -1});
-    const float32 horizontalForwardLength =
-        math::Sqrt(spawnForwardWorld.X * spawnForwardWorld.X + spawnForwardWorld.Z * spawnForwardWorld.Z);
-    float32 yaw;
-    if (horizontalForwardLength > MINIMUM_HORIZONTAL_FORWARD_LENGTH)
+    rhi::StorageUsage usage;
+    if (rhi::GetStorageUsage(device, usage) != rhi::RasterStatus::Ready)
     {
-        yaw = math::Atan2(-spawnForwardWorld.X, -spawnForwardWorld.Z);
+        return false;
     }
-    else
+    LUDUS_LOG_INFO(LOG_PLAYER,
+                   "Route frame {} world {} spawn {} eye {} {} {} yaw {} rgb {} window {} resources {} peak {}",
+                   frame,
+                   inoutWorld.GetIdentity(),
+                   inoutWorld.Spawn.Entity,
+                   inoutWorld.EyeWorld.X,
+                   inoutWorld.EyeWorld.Y,
+                   inoutWorld.EyeWorld.Z,
+                   inoutWorld.Aim.Yaw,
+                   rgb,
+                   reinterpret_cast<usize>(native.CocoaWindow),
+                   usage.ResourceBytes,
+                   usage.PeakResourceBytes);
+    return true;
+}
+
+struct TransitionFrame final
+{
+    rhi::DeviceHandle Device;
+    rhi::SurfaceHandle Surface;
+    rhi::FrameTarget Target;
+};
+
+[[nodiscard]] core::UniquePtr<PlayerWorld>
+PrepareDestination(const PlayerRoute& route, WorldDestination destination, bool shouldRunProjectBehavior) noexcept
+{
+    String path;
+    core::UniquePtr<PlayerWorld> world;
+    world.Reset(new (std::nothrow) PlayerWorld);
+    if (world.Get() == nullptr || route.FindSnapshot(destination.World, path) == false)
     {
-        const math::Vector3 rightWorld = math::Rotate(spawn.Pose.Orientation, {1, 0, 0});
-        yaw = math::Atan2(-rightWorld.Z, rightWorld.X);
+        LUDUS_LOG_ERROR(LOG_PLAYER,
+                        "Cannot obtain World {}. Check the route's World entry and available memory.",
+                        destination.World);
+        return {};
     }
-    camera::CameraControlView aim{yaw,
-                                  math::Clamp(math::Atan2(spawnForwardWorld.Y, horizontalForwardLength),
-                                              LOOK_SETTINGS.Pitch.Minimum,
-                                              LOOK_SETTINGS.Pitch.Maximum)};
-    math::Vector3d eyeWorld = spawn.Pose.Position;
+    if (world->Prepare(path.GetView(), destination.Spawn, shouldRunProjectBehavior) == false)
+    {
+        return {};
+    }
+    if (world->GetIdentity() != destination.World)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER,
+                        "Expected World {}, but {} contains {}. Correct the World entry in the route.",
+                        destination.World,
+                        path.GetView(),
+                        world->GetIdentity());
+        return {};
+    }
+    return world;
+}
+
+[[nodiscard]] core::UniquePtr<PlayerWorld> EnterDoorway(const PlayerRoute& route,
+                                                        WorldDestination destination,
+                                                        const TransitionFrame& frame,
+                                                        bool shouldRunProjectBehavior,
+                                                        bool shouldVerifyFixture) noexcept
+{
+    core::UniquePtr<PlayerWorld> candidate = PrepareDestination(route, destination, shouldRunProjectBehavior);
+    if (candidate.Get() == nullptr)
+    {
+        return {};
+    }
+    rr::ViewDescription view;
+    if (candidate->Open(frame.Device, shouldVerifyFixture) == false ||
+        candidate->Renderer.Resize(frame.Target.Width, frame.Target.Height) == false ||
+        candidate->BuildView(frame.Target, 0, view) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER,
+                        "Cannot set up the view for World {}. Check the prepared World and GPU budget.",
+                        destination.World);
+        return {};
+    }
+    static_cast<void>(candidate->Scene.SampleLightFlicker(0));
+    if (candidate->Renderer.Update(candidate->Scene, view) != rhi::RasterStatus::Ready)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER,
+                        "Raster rejected World {}. Check its materials, lights, and GPU budget, then prepare it again.",
+                        destination.World);
+        return {};
+    }
+    if (candidate->Renderer.Present(frame.Surface) != rhi::RasterStatus::Ready)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER,
+                        "Cannot present World {}. Keep the game window visible and press E to retry.",
+                        destination.World);
+        return {};
+    }
+    return candidate;
+}
+
+bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
+          platform::Window& inoutWindow,
+          rhi::DeviceHandle device,
+          rhi::SurfaceHandle surface,
+          const PlayerRoute* routeOrNull,
+          bool shouldVerifyFixture,
+          bool shouldRunProjectBehavior) noexcept
+{
+    if (inoutActive->Open(device, shouldVerifyFixture) == false)
+    {
+        return false;
+    }
     Controls controls;
     if (controls.Actions.IsValid() == false ||
         controls.Actions.ReplaceBindings({INTERACT_BINDINGS}) != input::BindingStatus::Ok)
@@ -175,15 +255,10 @@ bool Play(const PlayableSnapshot& snapshot,
     uint32 frames = 0;
     bool hasPresented = false;
     uint64 previous = time::NowTicks();
-    uint64 sessionStart = previous;
-    const bool shouldAnimateAurora = snapshot.Atmosphere.IsEnabled == true &&
-                                     snapshot.Atmosphere.Aurora.IsEnabled == true &&
-                                     snapshot.Atmosphere.Aurora.EmissionPerMetre > 0 && shouldVerifyFixture == false;
-    float64 auroraTimeSeconds = static_cast<float64>(snapshot.Atmosphere.Aurora.TimeSeconds);
-    // A World climate drives the cloud layer and moves it with the cloud wind on Play's fixed ticks.
-    PlayerCloudWeather cloudWeather;
-    const bool shouldAnimateClouds = cloudWeather.Start(snapshot.Atmosphere, inoutWeather);
-    bool hasReportedCloudWeather = false;
+    uint64 worldStarted = previous;
+    uint32 firstWorldFrame = 0;
+    const WorldDoorway* promptedDoorwayOrNull = nullptr;
+    const bool shouldVerifyRoute = shouldVerifyFixture == true && routeOrNull != nullptr;
     while (gShouldStop == 0 && inoutWindow.HandleEvent({}) == true)
     {
         const platform::NativeWindowInfo native = inoutWindow.GetNativeWindowInfo();
@@ -193,12 +268,8 @@ bool Play(const PlayableSnapshot& snapshot,
                                                             : static_cast<float64>(now - previous) /
                                                                   static_cast<float64>(time::NANOSECONDS_PER_SECOND);
         previous = now;
-        if (shouldAnimateClouds == true && cloudWeather.Advance(elapsed) == false && hasReportedCloudWeather == false)
-        {
-            // The clouds keep their last weather; the rest of Play is unaffected.
-            LUDUS_LOG_WARN(LOG_PLAYER, "The climate could not advance, so the clouds keep their last weather.");
-            hasReportedCloudWeather = true;
-        }
+        PlayerWorld& world = *inoutActive;
+        world.AdvanceWeather(elapsed);
         if (native.Width == 0 || native.Height == 0)
         {
             threading::SleepFor(time::Milliseconds(1));
@@ -215,7 +286,7 @@ bool Play(const PlayableSnapshot& snapshot,
                                         .Width = width,
                                         .Height = height,
                                     }) != rhi::DeviceStatus::Ready ||
-                inoutRenderer.Resize(width, height) == false)
+                world.Renderer.Resize(width, height) == false)
             {
                 LUDUS_LOG_ERROR(LOG_PLAYER,
                                 "Cannot prepare the Metal drawable. Reopen Play in a Metal-capable window.");
@@ -242,10 +313,14 @@ bool Play(const PlayableSnapshot& snapshot,
         constexpr uint32 FIRST_INTERACT_FRAME = 1;
         constexpr uint32 FIRST_INTERACT_RELEASE_FRAME = 4;
         constexpr uint32 SECOND_INTERACT_FRAME = 6;
-        const bool shouldVerifyBehavior = shouldVerifyFixture == true && snapshot.Behaviors.IsEmpty() == false;
-        const bool shouldVerifyFlicker =
-            shouldVerifyFixture == true && scene.LightFlickers.IsEmpty() == false && shouldVerifyBehavior == false;
-        if (shouldVerifyFixture == true && shouldVerifyFlicker == false)
+        const bool shouldVerifyBehavior = shouldVerifyFixture == true && world.Snapshot.Behaviors.IsEmpty() == false;
+        const bool shouldVerifyFlicker = shouldVerifyFixture == true && shouldVerifyRoute == false &&
+                                         world.Scene.LightFlickers.IsEmpty() == false && shouldVerifyBehavior == false;
+        if (shouldVerifyRoute == true)
+        {
+            DriveRouteFixture(controls, frames);
+        }
+        else if (shouldVerifyFixture == true && shouldVerifyFlicker == false)
         {
             controls.IsDown[static_cast<usize>(input::Key::KeyW)] = frames > 0 && frames < FIXTURE_WALK_FRAMES;
             controls.IsDown[static_cast<usize>(input::Key::KeyD)] = frames >= FIXTURE_WALK_FRAMES;
@@ -273,17 +348,17 @@ bool Play(const PlayableSnapshot& snapshot,
                 }
             }
         }
-        const math::Vector3d priorEyeWorld = eyeWorld;
-        if (camera::TryAdvanceControlView(aim,
+        const math::Vector3d priorEyeWorld = world.EyeWorld;
+        if (camera::TryAdvanceControlView(world.Aim,
                                           {{motion.Horizontal, motion.Vertical}, {}},
                                           LOOK_SETTINGS,
                                           elapsed,
-                                          aim) != camera::CameraStatus::Success)
+                                          world.Aim) != camera::CameraStatus::Success)
         {
             return false;
         }
         math::Vector3 forwardWorld;
-        if (camera::TryComputeMovementForward(aim, forwardWorld) != camera::CameraStatus::Success)
+        if (camera::TryComputeMovementForward(world.Aim, forwardWorld) != camera::CameraStatus::Success)
         {
             return false;
         }
@@ -293,12 +368,12 @@ bool Play(const PlayableSnapshot& snapshot,
         };
         math::Vector3 movementWorld = forwardWorld * axis(input::Key::KeyW, input::Key::KeyS) +
                                       math::Cross(forwardWorld, {0, 1, 0}) * axis(input::Key::KeyD, input::Key::KeyA);
-        movementWorld = movementWorld * (spawn.Speed / math::Max(1.0F, math::Length(movementWorld)));
-        eyeWorld = inoutWalk.Advance({static_cast<float64>(movementWorld.X),
-                                      static_cast<float64>(movementWorld.Y),
-                                      static_cast<float64>(movementWorld.Z)},
-                                     elapsed,
-                                     controls.ShouldJump);
+        movementWorld = movementWorld * (world.Spawn.Speed / math::Max(1.0F, math::Length(movementWorld)));
+        world.EyeWorld = world.Walk.Advance({static_cast<float64>(movementWorld.X),
+                                             static_cast<float64>(movementWorld.Y),
+                                             static_cast<float64>(movementWorld.Z)},
+                                            elapsed,
+                                            controls.ShouldJump);
         controls.ShouldJump = false;
         input::ActionState interact;
         if (controls.Actions.ConsumeStep(++inputStep) != input::StepStatus::Ok ||
@@ -306,59 +381,81 @@ bool Play(const PlayableSnapshot& snapshot,
         {
             return false;
         }
-        const bool hasBehaviorChange =
-            hasPresented == true && interact.Pressed == true && behavior.Interact(eyeWorld, inputStep, scene);
-        const float64 sessionSeconds =
-            hasPresented == true ? static_cast<float64>(now - sessionStart) / time::NANOSECONDS_PER_SECOND : 0;
-        const float64 simulationSeconds = shouldVerifyFixture == true ? frames * FIXTURE_TICK_SECONDS : sessionSeconds;
-        const bool hasFlickerChange = scene.SampleLightFlicker(simulationSeconds);
+        const WorldDoorway* doorwayOrNull = routeOrNull != nullptr && hasPresented == true
+                                                ? routeOrNull->FindDoorway(world.GetIdentity(), world.EyeWorld)
+                                                : nullptr;
+        if (doorwayOrNull != promptedDoorwayOrNull)
+        {
+            ShowDoorPrompt(native, doorwayOrNull != nullptr ? DoorPrompt::Interact : DoorPrompt::None);
+            if (shouldVerifyRoute == true && doorwayOrNull != nullptr)
+            {
+                LUDUS_LOG_INFO(LOG_PLAYER,
+                               "Route prompt for World {} at frame {}.",
+                               doorwayOrNull->Destination.World,
+                               frames);
+            }
+            promptedDoorwayOrNull = doorwayOrNull;
+        }
+        if (doorwayOrNull != nullptr && interact.Pressed == true)
+        {
+            const TransitionFrame frame{device, surface, { .Width = width, .Height = height }};
+            core::UniquePtr<PlayerWorld> candidate = EnterDoorway(*routeOrNull,
+                                                                  doorwayOrNull->Destination,
+                                                                  frame,
+                                                                  shouldRunProjectBehavior,
+                                                                  shouldVerifyFixture);
+            previous = time::NowTicks();
+            if (candidate.Get() != nullptr)
+            {
+                // The replacement has presented on the same surface. Only now retire the previous World.
+                inoutActive = Move(candidate);
+                worldStarted = previous;
+                firstWorldFrame = frames;
+                controls.IsDown = {};
+                controls.ShouldJump = false;
+                promptedDoorwayOrNull = nullptr;
+                ShowDoorPrompt(native, DoorPrompt::None);
+                LUDUS_LOG_INFO(LOG_PLAYER,
+                               "Entered World {} at spawn {}.",
+                               inoutActive->GetIdentity(),
+                               inoutActive->Spawn.Entity);
+                if (shouldVerifyRoute == true)
+                {
+                    if (ReportRouteFrame(*inoutActive, native, device, frames) == false)
+                    {
+                        return false;
+                    }
+                    ++frames;
+                }
+                continue;
+            }
+            ShowDoorPrompt(native, DoorPrompt::Repair);
+        }
+        const bool hasBehaviorChange = hasPresented == true && interact.Pressed == true && doorwayOrNull == nullptr &&
+                                       world.Behavior.Interact(world.EyeWorld, inputStep, world.Scene);
+        const float64 worldSeconds =
+            hasPresented == true ? static_cast<float64>(now - worldStarted) / time::NANOSECONDS_PER_SECOND : 0;
+        const float64 simulationSeconds =
+            shouldVerifyFixture == true ? (frames - firstWorldFrame) * FIXTURE_TICK_SECONDS : worldSeconds;
+        const bool hasFlickerChange = world.Scene.SampleLightFlicker(simulationSeconds);
         if (hasBehaviorChange == true || hasFlickerChange == true || isResized == true || hasPresented == false ||
-            eyeWorld != priorEyeWorld || motion.Horizontal != 0 || motion.Vertical != 0 ||
-            shouldAnimateAurora == true || shouldAnimateClouds == true)
+            world.EyeWorld != priorEyeWorld || motion.Horizontal != 0 || motion.Vertical != 0 ||
+            world.HasAnimatedAtmosphere() == true)
         {
             rr::ViewDescription view;
-            math::Quaternion orientation;
-            if (camera::TryComputeControlOrientation(aim, orientation) != camera::CameraStatus::Success)
+            if (world.BuildView({ .Width = width, .Height = height }, elapsed, view) == false)
             {
                 return false;
-            }
-            view.CameraForward = math::Rotate(orientation, {0, 0, -1});
-            view.CameraPosition = {static_cast<float32>(eyeWorld.X),
-                                   static_cast<float32>(eyeWorld.Y),
-                                   static_cast<float32>(eyeWorld.Z)};
-            math::Matrix4 worldToView;
-            math::Matrix4 viewToClip;
-            constexpr float32 NEAR_METRES = 0.05F;
-            constexpr float32 FAR_METRES = 10000.0F;
-            if (TryBuildPlayerWorldToView(view.CameraPosition, orientation, worldToView) != math::MathStatus::Success ||
-                math::TryPerspectiveReverseZ(snapshot.Scene.VerticalFov,
-                                             static_cast<float32>(width) / static_cast<float32>(height),
-                                             NEAR_METRES,
-                                             FAR_METRES,
-                                             viewToClip) != math::MathStatus::Success)
-            {
-                return false;
-            }
-            view.Depth = rr::DepthConvention::ReverseZ;
-            view.WorldToClip = viewToClip * worldToView;
-            view.Atmosphere = snapshot.Atmosphere;
-            cloudWeather.Apply(view.Atmosphere);
-            if (shouldAnimateAurora == true)
-            {
-                constexpr float64 LOOP_SECONDS = static_cast<float64>(rr::AuroraLayerDescription::LOOP_SECONDS);
-                auroraTimeSeconds += elapsed;
-                auroraTimeSeconds -= math::Floor(auroraTimeSeconds / LOOP_SECONDS) * LOOP_SECONDS;
-                view.Atmosphere.Aurora.TimeSeconds = static_cast<float32>(auroraTimeSeconds);
             }
             rhi::RasterStatus updated =
-                inoutRenderer.Update(scene, view, hasBehaviorChange == true || hasFlickerChange == true);
+                world.Renderer.Update(world.Scene, view, hasBehaviorChange == true || hasFlickerChange == true);
             if (hasBehaviorChange == true)
             {
-                behavior.Finish(updated == rhi::RasterStatus::Ready, scene);
+                world.Behavior.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
                 if (updated != rhi::RasterStatus::Ready)
                 {
-                    static_cast<void>(scene.SampleLightFlicker(simulationSeconds));
-                    updated = inoutRenderer.Update(scene, view, true);
+                    static_cast<void>(world.Scene.SampleLightFlicker(simulationSeconds));
+                    updated = world.Renderer.Update(world.Scene, view, true);
                 }
             }
             if (updated == rhi::RasterStatus::CapacityExceeded)
@@ -380,7 +477,7 @@ bool Play(const PlayableSnapshot& snapshot,
                 return false;
             }
         }
-        const rhi::RasterStatus presented = inoutRenderer.Present(surface);
+        const rhi::RasterStatus presented = world.Renderer.Present(surface);
         if (presented == rhi::RasterStatus::NotReady)
         {
             threading::SleepFor(time::Milliseconds(1));
@@ -392,7 +489,7 @@ bool Play(const PlayableSnapshot& snapshot,
         }
         if (hasPresented == false)
         {
-            sessionStart = time::NowTicks();
+            worldStarted = time::NowTicks();
             hasPresented = true;
             if (shouldVerifyFixture == true)
             {
@@ -410,7 +507,18 @@ bool Play(const PlayableSnapshot& snapshot,
                 LUDUS_LOG_INFO(LOG_PLAYER, "Press Enter for mouse look and Escape to release the pointer.");
             }
         }
-        if (shouldVerifyFlicker == true)
+        if (shouldVerifyRoute == true)
+        {
+            if (ReportRouteFrame(world, native, device, frames) == false)
+            {
+                return false;
+            }
+            if (frames == ROUTE_FIXTURE_END)
+            {
+                return true;
+            }
+        }
+        else if (shouldVerifyFlicker == true)
         {
             constexpr uint32 FIXTURE_DIP_FRAME = content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND / 2;
             constexpr uint32 FIXTURE_RECOVERED_FRAME = content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
@@ -419,13 +527,13 @@ bool Play(const PlayableSnapshot& snapshot,
                 constexpr uint32 PROBE_COLUMN_COUNT = 3;
                 uint32 flickeringRgb = 0;
                 uint32 steadyRgb = 0;
-                if (inoutRenderer.ReadFixturePixel(width / PROBE_COLUMN_COUNT, height / 2, flickeringRgb) == false ||
-                    inoutRenderer.ReadFixturePixel(width - width / PROBE_COLUMN_COUNT, height / 2, steadyRgb) == false)
+                if (world.Renderer.ReadFixturePixel(width / PROBE_COLUMN_COUNT, height / 2, flickeringRgb) == false ||
+                    world.Renderer.ReadFixturePixel(width - width / PROBE_COLUMN_COUNT, height / 2, steadyRgb) == false)
                 {
                     return false;
                 }
-                const rr::RenderGraphReport report = inoutRenderer.GetReport();
-                const rr::SkyVisibilityReport shadows = inoutRenderer.GetSkyVisibility();
+                const rr::RenderGraphReport report = world.Renderer.GetReport();
+                const rr::SkyVisibilityReport shadows = world.Renderer.GetSkyVisibility();
                 LUDUS_LOG_INFO(LOG_PLAYER,
                                "Flicker sample {} rgb {} steady {} meshes {} shadow revision {} maps {}",
                                frames,
@@ -447,8 +555,8 @@ bool Play(const PlayableSnapshot& snapshot,
             if (frames == 0 || frames == FIXTURE_LOOK_FRAME || shouldSampleBehavior == true)
             {
                 uint32 rgb = 0;
-                const rr::RenderGraphReport report = inoutRenderer.GetReport();
-                if (inoutRenderer.ReadFixturePixel(width / 2, height / 2, rgb) == false ||
+                const rr::RenderGraphReport report = world.Renderer.GetReport();
+                if (world.Renderer.ReadFixturePixel(width / 2, height / 2, rgb) == false ||
                     report.UnrenderedWorldFeatures != 0)
                 {
                     return false;
@@ -463,11 +571,11 @@ bool Play(const PlayableSnapshot& snapshot,
             LUDUS_LOG_INFO(LOG_PLAYER,
                            "Fixture frame {} eye {} {} {} yaw {} pitch {}",
                            frames,
-                           eyeWorld.X,
-                           eyeWorld.Y,
-                           eyeWorld.Z,
-                           aim.Yaw,
-                           aim.Pitch);
+                           world.EyeWorld.X,
+                           world.EyeWorld.Y,
+                           world.EyeWorld.Z,
+                           world.Aim.Yaw,
+                           world.Aim.Pitch);
             if (frames == FIXTURE_LOOK_FRAME)
             {
                 return true;
@@ -480,157 +588,82 @@ bool Play(const PlayableSnapshot& snapshot,
     }
     return shouldVerifyFixture == false;
 }
-const char* DescribeCollisionRepair(WalkingController::StartStatus status) noexcept
+bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
+                const PlayerRoute* routeOrNull,
+                bool shouldVerifyFixture,
+                bool shouldRunProjectBehavior) noexcept
 {
-    using StartStatus = WalkingController::StartStatus;
-    switch (status)
-    {
-        case StartStatus::NoGeometry:
-            return "Add Static Collider to a visible World floor and prepare the World again.";
-        case StartStatus::GeometryUnavailable:
-            return "Reimport the collider meshes and prepare the World again.";
-        case StartStatus::GeometryTooLarge:
-            return "Remove Static Collider from surfaces the player never touches and prepare the World again.";
-        case StartStatus::GeometryOutOfRange:
-            return "Move the collider geometry closer to the World origin and prepare the World again.";
-        case StartStatus::SpawnObstructed:
-            return "Place the player's eye above the floor and clear of walls, then prepare the World again.";
-        case StartStatus::SpawnOutOfRange:
-            return "Move the player closer to the World origin and prepare the World again.";
-        case StartStatus::InvalidDimensions:
-            return "Set valid standing and crouched player dimensions and prepare the World again.";
-        case StartStatus::Ready:
-            return "";
-    }
-    return "";
-}
-
-/// Mount the World's cooked climate at Play's fixed tick rate and report the weather at the spawn. A World
-/// without a climate needs nothing. The climate was admitted by the same loader rules as the Editor's cooker.
-bool MountWeather(const PlayableSnapshot& snapshot,
-                  const PlayerSpawn& spawn,
-                  gameplay::weather::WeatherSimulation& outWeather) noexcept
-{
-    namespace weather = gameplay::weather;
-    if (snapshot.Climate.IsEmpty() == true)
+    if (gShouldStop != 0)
     {
         return true;
     }
-    weather::WeatherSample sample;
-    if (weather::WeatherSimulation::TryMount(snapshot.Climate,
-                                             content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND,
-                                             0,
-                                             outWeather) != weather::WeatherSimulationStatus::Success ||
-        outWeather.TrySample(spawn.Pose.Position.X, spawn.Pose.Position.Z, sample) !=
-            weather::WeatherSimulationStatus::Success)
+    platform::WindowManager manager;
+    core::UniquePtr<platform::Window> window;
+    constexpr uint32 WINDOW_WIDTH = 640;
+    constexpr uint32 WINDOW_HEIGHT = 480;
+    if (manager.Initialize({}) == false || manager.CreateWindow(
+                                               {
+                                                   .Name = "Ludus First Person",
+                                                   .Width = WINDOW_WIDTH,
+                                                   .Height = WINDOW_HEIGHT,
+                                                   .ShouldReceiveHostedRelativePointer = true,
+                                               },
+                                               window) == false)
     {
-        LUDUS_LOG_ERROR(LOG_PLAYER,
-                        "Cannot mount the World climate at spawn {}. Move the spawn inside the climate domain and "
-                        "prepare the World again.",
-                        spawn.Entity);
+        LUDUS_LOG_ERROR(LOG_PLAYER, "Could not open the game window. Start Play from a macOS desktop session.");
         return false;
     }
-    [[maybe_unused]] const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
-    LUDUS_LOG_INFO(LOG_PLAYER,
-                   "Weather at spawn: {} C, {} mm/h precipitation, {} cloud coverage.",
-                   conditions.TemperatureCelsius,
-                   conditions.PrecipitationMillimetresPerHour,
-                   conditions.CloudCoverage);
-    return true;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    const rhi::DeviceDescription description = MakePlayerDeviceDescription();
+    bool isSuccessful = false;
+    if (rhi::CreateDevice({ .Name = "First Person", .Version = 1 },
+                          window->GetNativeWindowInfo(),
+                          description,
+                          device,
+                          surface) == rhi::DeviceStatus::Ready)
+    {
+        isSuccessful =
+            Play(inoutWorld, *window, device, surface, routeOrNull, shouldVerifyFixture, shouldRunProjectBehavior);
+    }
+    inoutWorld.Reset();
+    rhi::Shutdown();
+    if (isSuccessful == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER,
+                        "Play could not finish. Check the Metal device and the cooked World, then try again.");
+    }
+    return isSuccessful;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the command line's .luplay path, then the spawn entity.
 bool Run(std::string_view path,
-         std::string_view entity,
+         std::string_view spawnKey,
          bool shouldVerifyFixture,
          bool shouldRunProjectBehavior) noexcept
 {
-    PlayableSnapshot snapshot;
-    PlayableSnapshotDiagnostic diagnostic;
-    if (Load(path, snapshot, diagnostic) == false)
+    core::UniquePtr<PlayerWorld> world;
+    world.Reset(new (std::nothrow) PlayerWorld);
+    if (world.Get() == nullptr)
     {
-        if (diagnostic.Status == PlayableSnapshotStatus::UnsupportedRenderer)
-        {
-            LUDUS_LOG_ERROR(LOG_PLAYER,
-                            "This World was prepared for the {} renderer, which the player cannot draw. Select Raster "
-                            "in the Editor and prepare the World again.",
-                            diagnostic.Renderer.GetView());
-            return false;
-        }
-        LUDUS_LOG_ERROR(LOG_PLAYER, "Cannot read the cooked World. Prepare the World again and pass its .luplay file.");
+        LUDUS_LOG_ERROR(LOG_PLAYER, "Cannot allocate the player World. Close other apps and restart Play.");
         return false;
     }
-    if (snapshot.Behaviors.IsEmpty() == false && shouldRunProjectBehavior == false)
+    return world->Prepare(path, spawnKey, shouldRunProjectBehavior) == true &&
+           RunSession(world, nullptr, shouldVerifyFixture, shouldRunProjectBehavior);
+}
+
+bool RunRoute(std::string_view manifest, bool shouldVerifyFixture, bool shouldRunProjectBehavior) noexcept
+{
+    PlayerRoute route;
+    if (route.Load(manifest) == false)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
-                        "Open this script-bound World through Editor Play, or pass --project-behavior for a World "
-                        "you prepared with the paired project cooker.");
+                        "Cannot read route {}. Check the World and spawn keys, snapshot names, and doorway reach.",
+                        manifest);
         return false;
     }
-    for (const PlayerSpawn& spawn : snapshot.Spawns)
-    {
-        if (spawn.Entity != entity)
-        {
-            continue;
-        }
-        WalkingController walk;
-        const WalkingController::StartStatus status = StartWalking(snapshot, spawn, walk);
-        if (status != WalkingController::StartStatus::Ready)
-        {
-            LUDUS_LOG_ERROR(LOG_PLAYER, "Cannot start at spawn {}. {}", entity, DescribeCollisionRepair(status));
-            return false;
-        }
-        gameplay::weather::WeatherSimulation weather;
-        if (MountWeather(snapshot, spawn, weather) == false)
-        {
-            return false;
-        }
-        if (gShouldStop != 0)
-        {
-            return true;
-        }
-        platform::WindowManager manager;
-        core::UniquePtr<platform::Window> window;
-        constexpr uint32 WINDOW_WIDTH = 640;
-        constexpr uint32 WINDOW_HEIGHT = 480;
-        if (manager.Initialize({}) == false || manager.CreateWindow(
-                                                   {
-                                                       .Name = "Ludus First Person",
-                                                       .Width = WINDOW_WIDTH,
-                                                       .Height = WINDOW_HEIGHT,
-                                                       .ShouldReceiveHostedRelativePointer = true,
-                                                   },
-                                                   window) == false)
-        {
-            LUDUS_LOG_ERROR(LOG_PLAYER, "Could not open the game window. Start Play from a macOS desktop session.");
-            return false;
-        }
-        rhi::DeviceHandle device;
-        rhi::SurfaceHandle surface;
-        const rhi::DeviceDescription description = MakePlayerDeviceDescription();
-        bool isSuccessful = false;
-        if (rhi::CreateDevice({ .Name = "First Person", .Version = 1 },
-                              window->GetNativeWindowInfo(),
-                              description,
-                              device,
-                              surface) == rhi::DeviceStatus::Ready)
-        {
-            PlayerRenderer renderer;
-            isSuccessful =
-                Play(snapshot, spawn, walk, renderer, *window, device, surface, weather, shouldVerifyFixture);
-        }
-        rhi::Shutdown();
-        if (isSuccessful == false)
-        {
-            LUDUS_LOG_ERROR(LOG_PLAYER,
-                            "Play could not finish. Check the Metal device and the cooked World, then try again.");
-        }
-        return isSuccessful;
-    }
-    LUDUS_LOG_ERROR(LOG_PLAYER,
-                    "Spawn {} is missing. Choose an existing First Person Player and prepare the World again.",
-                    entity);
-    return false;
+    core::UniquePtr<PlayerWorld> world = PrepareDestination(route, route.GetStart(), shouldRunProjectBehavior);
+    return world.Get() != nullptr && RunSession(world, &route, shouldVerifyFixture, shouldRunProjectBehavior);
 }
 
 bool RunPackagedWorld(bool shouldVerifyFixture) noexcept
@@ -695,6 +728,11 @@ int main(int argc, char** argv)
     {
         isSuccessful = RunPackagedWorld(argc == 2);
     }
+    else if ((argc == REQUIRED_ARGUMENTS || shouldRunProjectBehavior == true) &&
+             std::string_view(argv[1]) == "--world-route")
+    {
+        isSuccessful = RunRoute(argv[2], shouldVerifyFixture, shouldRunProjectBehavior);
+    }
     else if (argc == REQUIRED_ARGUMENTS || shouldRunProjectBehavior == true)
     {
         isSuccessful = Run(argv[1], argv[2], shouldVerifyFixture, shouldRunProjectBehavior);
@@ -702,7 +740,8 @@ int main(int argc, char** argv)
     else
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
-                        "Usage: ludus_first_person_player <world.luplay> <spawn-entity> [--project-behavior]");
+                        "Usage: ludus_first_person_player <world.luplay> <spawn-entity> or --world-route <route.json> "
+                        "[--project-behavior]");
     }
     logging::LogSystem::Shutdown();
     return isSuccessful == true ? 0 : 1;

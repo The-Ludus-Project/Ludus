@@ -1,4 +1,6 @@
+#include "editor_default_graph.h"
 #include "internal/builtin_world.h"
+#include "internal/offscreen_frame_reader.h"
 #include "internal/play_viewport_source.h"
 #include "internal/preview_lighting.h"
 #include "internal/preview_viewport.h"
@@ -12,9 +14,12 @@
 #include "internal/world_workspace.h"
 #include "observations.h"
 #include "probe_qualification.h"
+#include "renderer_composite.h"
+#include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
+#include <ludus/graphics/rhi/measurement.h>
 #include <ludus/graphics/rhi/native_interop.h>
 #include <ludus/platform/hosted_window.h>
 
@@ -31,6 +36,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <catch2/catch_test_macros.hpp>
@@ -946,3 +952,280 @@ TEST_CASE("World probe authoring baseline covers an open bay and a narrow doorwa
     workspace.StopPreview();
 }
 } // namespace
+
+TEST_CASE("Lighting Room compares ordinary deferred, full and half-resolution screen-space diffuse",
+          "[.screen-space-gi]")
+{
+    namespace defaultGraph = ludus::render_graph_packages::editor_default_graph;
+    namespace composite = ludus::shaders::renderer_composite;
+    using Status = rhi::RasterStatus;
+    constexpr usize MODE_COUNT = 3;
+    constexpr usize WARMUP_FRAMES = 6;
+    constexpr usize TIMED_FRAMES = 60;
+    constexpr usize P95_INDEX = 56;
+    constexpr uint32 SECOND_WIDTH = 1280;
+    constexpr uint32 SECOND_HEIGHT = 960;
+    constexpr float64 MINIMUM_OVERVIEW_SIGNAL = .0001;
+    constexpr uint64 GI_BYTES_PER_TEXEL = 12;
+    Fixture fixture;
+
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    rhi::DeviceDescription description;
+    description.Required.PortableRaster = true;
+    description.EnableGpuTiming = true;
+    REQUIRE(rhi::CreateDevice({}, { .Width = VIEW_WIDTH, .Height = VIEW_HEIGHT }, description, device, surface) ==
+            rhi::DeviceStatus::Ready);
+    const QScopeGuard cleanup([&]() { static_cast<void>(rhi::DestroyDevice(device)); });
+    rhi::MeasurementAdapter adapter;
+    REQUIRE(rhi::GetMeasurementAdapter(device, adapter) == Status::Ready);
+    qInfo("Lighting Room screen-space GI adapter=%s", adapter.Name);
+
+    const auto wait = [&](Status status, const auto& poll) {
+        QElapsedTimer timer;
+        timer.start();
+        while (status == Status::Pending && timer.elapsed() < PREPARATION_MS)
+        {
+            static_cast<void>(rhi::PollLifetime(device));
+            QTest::qSleep(1);
+            status = poll();
+        }
+        return status;
+    };
+
+    const StaticArray<rr::ScreenSpaceDiffuse, MODE_COUNT> modes{
+        {rr::ScreenSpaceDiffuse::Off, rr::ScreenSpaceDiffuse::Full, rr::ScreenSpaceDiffuse::Half}};
+    const StaticArray<const char*, MODE_COUNT> names{{"off", "full", "half"}};
+    constexpr usize POSE_COUNT = 3;
+    constexpr usize OFFSCREEN_POSE = POSE_COUNT - 1;
+    const StaticArray<Observation, POSE_COUNT> poses{{
+        { .Name = "overview", .Target = Patch::Overview },
+        { .Name = "blocked", .Target = Patch::Overview, .HasBlocker = true },
+        { .Name = "offscreen-panel", .Target = Patch::Bounce },
+    }};
+    const RenderScene offscreenScene = fixture.LoadScene(poses[OFFSCREEN_POSE]);
+    const math::Vector3d targetWorld = offscreenScene.StartView.TargetWorld;
+    const math::Vector3 pointWorld{static_cast<float32>(targetWorld.X),
+                                   static_cast<float32>(targetWorld.Y),
+                                   static_cast<float32>(targetWorld.Z)};
+    const math::Vector3 reference =
+        IntegratePanel(offscreenScene,
+                       pointWorld,
+                       ReadPlaneAlbedo(offscreenScene, FindObject(offscreenScene, QStringLiteral("Bounce Panel"))),
+                       false);
+    constexpr float32 DIFFUSE_FRESNEL = .96F;
+    const math::Vector3 expectedBounce =
+        math::Hadamard(reference,
+                       ReadPlaneAlbedo(offscreenScene, FindObject(offscreenScene, QStringLiteral("Bounce Receiver")))) *
+        (DIFFUSE_FRESNEL / math::kPiF);
+    const auto linear = [](const QColor& color) {
+        return rr::InvertPbrNeutral(
+            {math::DecodeSrgb(color.redF()), math::DecodeSrgb(color.greenF()), math::DecodeSrgb(color.blueF())});
+    };
+    const auto compare = [&linear](const QImage& first, const QImage& second) {
+        float64 squared = 0;
+        for (int32 y = 0; y < first.height(); ++y)
+        {
+            for (int32 x = 0; x < first.width(); ++x)
+            {
+                const math::Vector3 difference = linear(first.pixelColor(x, y)) - linear(second.pixelColor(x, y));
+                squared += static_cast<float64>(math::Dot(difference, difference));
+            }
+        }
+        constexpr float64 COLOR_CHANNELS = 3;
+        return math::Sqrt(squared / (COLOR_CHANNELS * first.width() * first.height()));
+    };
+
+    for (const QSize extent : {QSize{VIEW_WIDTH, VIEW_HEIGHT}, QSize{SECOND_WIDTH, SECOND_HEIGHT}})
+    {
+        const uint32 width = static_cast<uint32>(extent.width());
+        const uint32 height = static_cast<uint32>(extent.height());
+        StaticArray<StaticArray<QImage, POSE_COUNT>, MODE_COUNT> frames{};
+        for (usize mode = 0; mode < modes.GetSize(); ++mode)
+        {
+            rr::RenderGraph graph;
+            REQUIRE(wait(graph.Initialize(device,
+                                          defaultGraph::MakePlan(),
+                                          defaultGraph::MakePrograms(composite::Vertex(), composite::Fragment()),
+                                          nullptr,
+                                          width,
+                                          height),
+                         [&]() { return graph.Poll(); }) == Status::Ready);
+            for (usize pose = 0; pose < poses.GetSize(); ++pose)
+            {
+                CAPTURE(names[mode], poses[pose].Name, width, height);
+                const RenderScene scene = fixture.LoadScene(poses[pose]);
+                RenderPreview preview;
+                REQUIRE(preview.SetScene(scene) == true);
+                REQUIRE(preview.GoToStartView() == true);
+                rr::ViewDescription view;
+                QString error;
+                REQUIRE(preview.DescribeGraphView(width, height, view, error) == true);
+                view.DiffuseBounce = modes[mode];
+                RenderGraphExtraction extraction;
+                const uint64 revision = uint64{pose} + 1;
+                REQUIRE(MakeRenderGraphExtraction(scene, view, revision, extraction, error) == true);
+                rr::RenderGraphReport report;
+                REQUIRE(wait(graph.Update({extraction.Meshes.constData(), static_cast<usize>(extraction.Meshes.size())},
+                                          {extraction.Items.constData(), static_cast<usize>(extraction.Items.size())},
+                                          {&view, 1},
+                                          revision,
+                                          rr::RenderGraphCoveragePolicy::RejectIncomplete,
+                                          report,
+                                          &extraction.ShaderInputs,
+                                          revision),
+                             [&]() { return graph.Poll(); }) == Status::Ready);
+                REQUIRE(graph.GetDrawableSceneRevision() == revision);
+                const uint64 fullPixels = uint64{width} * height;
+                const uint64 tracePixels = modes[mode] == rr::ScreenSpaceDiffuse::Half
+                                               ? uint64{(width + 1) / 2} * ((height + 1) / 2)
+                                               : fullPixels;
+                const uint64 attachmentBytes = graph.GetAllocationReport().ScreenSpaceGiAttachmentBytes;
+                CHECK(attachmentBytes == (mode == 0 ? 0 : GI_BYTES_PER_TEXEL * (2 * fullPixels + tracePixels)));
+                const usize timedFrames = pose == 0 ? TIMED_FRAMES : 0;
+                StaticArray<float64, TIMED_FRAMES> timings{};
+                for (usize frame = 0; frame < WARMUP_FRAMES + timedFrames; ++frame)
+                {
+                    if (frame >= WARMUP_FRAMES)
+                    {
+                        REQUIRE(rhi::ArmGpuTiming(device) == Status::Ready);
+                    }
+                    rhi::SubmissionToken completion;
+                    REQUIRE(graph.Render(surface, VIEW_WIDTH, VIEW_HEIGHT, completion) == Status::Ready);
+                    REQUIRE(wait(rhi::GetStatus(device, completion),
+                                 [&]() { return rhi::GetStatus(device, completion); }) == Status::Ready);
+                    if (frame >= WARMUP_FRAMES)
+                    {
+                        rhi::GpuTiming timing;
+                        REQUIRE(rhi::GetGpuTiming(device, timing) == Status::Ready);
+                        REQUIRE(timing.State == rhi::GpuTimingState::Available);
+                        timings[frame - WARMUP_FRAMES] = timing.DurationNanoseconds / NANOSECONDS_PER_MILLISECOND;
+                    }
+                }
+                if (timedFrames != 0)
+                {
+                    Sort(timings.GetData(), timings.GetSize(), [](float64 left, float64 right) {
+                        return left < right;
+                    });
+                    const usize middle = timedFrames / 2;
+                    const float64 median = .5 * (timings[middle - 1] + timings[middle]);
+                    qInfo("Lighting Room %ux%u %s median=%.4f ms p95=%.4f ms GI attachment bytes=%llu",
+                          width,
+                          height,
+                          names[mode],
+                          median,
+                          timings[P95_INDEX],
+                          static_cast<unsigned long long>(attachmentBytes));
+                }
+                rhi::TextureHandle output;
+                rhi::TextureAspect aspect;
+                REQUIRE(graph.GetExport(0, output, aspect) == Status::Ready);
+                OffscreenFrameReader reader;
+                REQUIRE(reader.Begin(device, output, width, height) == true);
+                OffscreenReadStatus read = reader.Poll();
+                QElapsedTimer deadline;
+                deadline.start();
+                while (read == OffscreenReadStatus::Pending && deadline.elapsed() < PREPARATION_MS)
+                {
+                    static_cast<void>(rhi::PollLifetime(device));
+                    QTest::qSleep(1);
+                    read = reader.Poll();
+                }
+                REQUIRE(read == OffscreenReadStatus::Complete);
+                frames[mode][pose] = reader.TakeImage();
+                REQUIRE(frames[mode][pose].size() == extent);
+            }
+        }
+        for (usize pose = 0; pose < poses.GetSize(); ++pose)
+        {
+            const float64 full = compare(frames[0][pose], frames[1][pose]);
+            const float64 half = compare(frames[0][pose], frames[2][pose]);
+            const float64 reconstruction = compare(frames[1][pose], frames[2][pose]);
+            qInfo("Lighting Room %ux%u %s linear RGB RMS off/full=%.6f off/half=%.6f full/half=%.6f",
+                  width,
+                  height,
+                  poses[pose].Name,
+                  full,
+                  half,
+                  reconstruction);
+            if (pose == 0)
+            {
+                CHECK(full > MINIMUM_OVERVIEW_SIGNAL);
+                CHECK(half > MINIMUM_OVERVIEW_SIGNAL);
+            }
+        }
+        const auto centerRed = [&](usize mode) {
+            return static_cast<float64>(
+                linear(frames[mode][OFFSCREEN_POSE].pixelColor(extent.width() / 2, extent.height() / 2)).X);
+        };
+        qInfo("Lighting Room %ux%u offscreen reflector center red bounce quadrature=%.6f full=%.6f half=%.6f",
+              width,
+              height,
+              static_cast<float64>(expectedBounce.X),
+              centerRed(1) - centerRed(0),
+              centerRed(2) - centerRed(0));
+    }
+}
+
+TEST_CASE("The screen-space diffuse reconstruction controls distinguish leakage and missing taps",
+          "[screen-space-gi][lighting-room]")
+{
+    constexpr usize WIDTH = 32;
+    constexpr usize EVEN_EDGE = WIDTH / 2;
+    constexpr usize ODD_STRIP = EVEN_EDGE - 1;
+    struct Sample final
+    {
+        float32 Irradiance = 0;
+        float32 Depth = 0;
+    };
+    struct Result final
+    {
+        float32 PeakError = 0;
+        usize Missing = 0;
+    };
+    const auto compare = [](const StaticArray<Sample, WIDTH>& scanline, bool shouldGuide) {
+        Result result;
+        for (usize pixel = 0; pixel < WIDTH; ++pixel)
+        {
+            const usize first = (pixel / 2) * 2;
+            const usize second = math::Min(first + 2, WIDTH - 2);
+            const bool isMidpoint = pixel % 2 != 0;
+            const float32 weight = isMidpoint == true ? .5F : 0.F;
+            const float32 depth = scanline[pixel].Depth;
+            const float32 left = shouldGuide == false || scanline[first].Depth == depth ? 1.F - weight : 0.F;
+            const float32 right = shouldGuide == false || scanline[second].Depth == depth ? weight : 0.F;
+            const float32 total = left + right;
+            if (total == 0)
+            {
+                ++result.Missing;
+            }
+            const float32 irradiance =
+                total > 0 ? (left * scanline[first].Irradiance + right * scanline[second].Irradiance) / total : 0.F;
+            result.PeakError = math::Max(result.PeakError, math::Abs(irradiance - scanline[pixel].Irradiance));
+        }
+        return result;
+    };
+    StaticArray<Sample, WIDTH> scanline{};
+    for (usize pixel = EVEN_EDGE; pixel < WIDTH; ++pixel)
+    {
+        scanline[pixel] = {1, 1};
+    }
+    CHECK(compare(scanline, false).PeakError == .5F);
+    CHECK(compare(scanline, true).PeakError == 0);
+    CHECK(compare(scanline, true).Missing == 0);
+    for (Sample& sample : scanline)
+    {
+        sample.Depth = 0;
+    }
+    CHECK(compare(scanline, true).PeakError == .5F);
+    scanline = {};
+    scanline[EVEN_EDGE] = {1, 1};
+    CHECK(compare(scanline, false).PeakError == .5F);
+    CHECK(compare(scanline, true).PeakError == 0);
+    CHECK(compare(scanline, true).Missing == 0);
+    scanline = {};
+    scanline[ODD_STRIP] = {1, 1};
+    CHECK(compare(scanline, false).PeakError == 1);
+    CHECK(compare(scanline, true).PeakError == 1);
+    CHECK(compare(scanline, true).Missing == 1);
+}

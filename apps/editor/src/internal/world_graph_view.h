@@ -37,6 +37,7 @@ struct WorldGraphControls
     /// Camera spotlight for the final raster output, beside Exposure.
     QAction* WorkLightOrNull = nullptr;
     QAction* ClearGlassOrNull = nullptr;
+    QAction* ScreenSpaceGiOrNull = nullptr;
 };
 /// Interactive World output of the project's active graph. Owns only display/target selection;
 /// RendererWorkspace owns builds and RenderGraphPreview owns GPU production and readback.

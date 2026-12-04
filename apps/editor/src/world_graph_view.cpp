@@ -446,12 +446,28 @@ WorldGraphControls WorldGraphView::TakeControls(QWidget* parent, RenderPreview& 
     connect(&mPreview, &RenderGraphPreview::Changed, clearGlassAction, [this, clearGlassAction]() {
         clearGlassAction->setChecked(mPreview.IsClearGlassEnabled());
     });
+    QAction* screenSpaceGiAction = new QAction(QStringLiteral("Screen-space GI (trial)"), parent);
+    screenSpaceGiAction->setObjectName(QStringLiteral("viewportScreenSpaceGiAction"));
+    screenSpaceGiAction->setCheckable(true);
+    screenSpaceGiAction->setToolTip(
+        QStringLiteral("Approximate one diffuse bounce at half resolution in the default raster graph’s Final output. "
+                       "Views with baked lighting, Atmosphere, skin diffusion or clear glass use ordinary lighting."));
+    const auto refreshScreenSpaceGi = [this, screenSpaceGiAction]() {
+        screenSpaceGiAction->setChecked(mPreview.IsScreenSpaceGiEnabled());
+        screenSpaceGiAction->setEnabled(mPreview.CanShowWorkLight() == true && mTargets->currentIndex() == 0);
+    };
+    connect(screenSpaceGiAction, &QAction::triggered, &mPreview, &RenderGraphPreview::SetScreenSpaceGiEnabled);
+    connect(&mPreview, &RenderGraphPreview::Changed, screenSpaceGiAction, refreshScreenSpaceGi);
+    connect(&mPreview, &RenderGraphPreview::TargetsChanged, screenSpaceGiAction, refreshScreenSpaceGi);
+    connect(mTargets, &QComboBox::currentIndexChanged, screenSpaceGiAction, refreshScreenSpaceGi);
+    refreshScreenSpaceGi();
     return
     {
         .OutputOrNull = controls,
         .ExposureOrNull = exposureAction,
         .WorkLightOrNull = workLightAction,
         .ClearGlassOrNull = clearGlassAction,
+        .ScreenSpaceGiOrNull = screenSpaceGiAction,
     };
 }
 void WorldGraphView::SetCanPresent(bool canPresent)
@@ -464,6 +480,10 @@ void WorldGraphView::SetCanPresent(bool canPresent)
 }
 void WorldGraphView::SetStatisticsVisible(bool isVisible)
 {
+    if (mIsStatisticsVisible == isVisible)
+    {
+        return;
+    }
     mIsStatisticsVisible = isVisible;
     mStatistics->setVisible(isVisible);
     if (isVisible == true)
@@ -707,7 +727,9 @@ void WorldGraphView::refreshFrame()
         if (mImage.cacheKey() != mPreview.GetImage().cacheKey())
         {
             ViewportFrameTrace& trace = mPreview.GetFrameTrace();
-            mPaintTrace.Queue(trace.GetPublishedIdentity(), trace.GetPublishedBeginTicks());
+            mPaintTrace.Queue(trace.GetPublishedIdentity(),
+                              trace.GetPublishedBeginTicks(),
+                              trace.GetPublishedReadyTicks());
             mImage = mPreview.GetImage();
             ++mPresentedFrames;
         }

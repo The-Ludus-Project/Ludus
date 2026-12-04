@@ -415,6 +415,50 @@ bool ReadMeshLightShadowDirection(in MeshLightShadowView view, float3 directionW
     outOccluderWorld = texelDirectionWorld * (view.NearMeters + stored / view.InverseRange);
     return stored < plane;
 }
+// Load the common cube projection for analytic and mesh emitters.
+MeshLightShadowView ReadMeshLightShadowView(uint casterWord, float4 placement, float4 shape, float3 normalWorld)
+{
+    MeshLightShadowView view;
+    static const uint FACE_ORIGIN_WORD = 2;
+    view.OriginsX = meshLightWords[casterWord + FACE_ORIGIN_WORD];
+    view.OriginsY = meshLightWords[casterWord + FACE_ORIGIN_WORD + 1];
+    view.OriginsZ = meshLightWords[casterWord + FACE_ORIGIN_WORD + 2];
+    view.FarMeters = placement.w;
+    view.NearMeters = shape.y * placement.w;
+    view.Texels = shape.z;
+    view.Tangent = shape.w;
+    view.InverseRange = 1 / (view.FarMeters - view.NearMeters);
+    view.RebuiltErrorScale = LUDUS_MESH_LIGHT_SHADOW_RASTER_DEPTH_ERROR * view.InverseRange / view.NearMeters;
+    view.NormalWorld = normalWorld;
+    view.PlaneReach = 0;
+    return view;
+}
+
+// Point and spot lights are infinitesimal. Compare the centre ray against the same receiver-plane depth as the mesh
+// lights. The graph evaluates the range attenuation and spot cone separately.
+float ComputePunctualShadowVisibility(uint casterWord,
+                                      float3 positionWorld,
+                                      float3 positionUncertaintyWorld,
+                                      float3 normalWorld,
+                                      out bool outHasCoverage)
+{
+    const float4 placement = meshLightWords[casterWord];
+    const float4 shape = meshLightWords[casterWord + 1];
+    MeshLightShadowView view = ReadMeshLightShadowView(casterWord, placement, shape, normalWorld);
+    const float3 offsetWorld = positionWorld - placement.xyz;
+    float forward;
+    const uint face = GetMeshLightShadowFace(offsetWorld, forward);
+    outHasCoverage = forward > view.NearMeters && length(offsetWorld) < view.FarMeters &&
+                     GetMeshLightShadowOrigin(view, face).x >= 0;
+    view.PlaneReach = max(-dot(normalWorld, offsetWorld) - abs(dot(normalWorld, positionUncertaintyWorld)), 0);
+    if (outHasCoverage == false || view.PlaneReach <= 0)
+    {
+        return 1;
+    }
+    float3 occluderWorld;
+    return ReadMeshLightShadowDirection(view, offsetWorld, occluderWorld) == true ? 0 : 1;
+}
+
 // Fraction of the caster's light disk that no occluder hides from the receiver, each light point weighted by its
 // diffuse form factor there; one without a caster or shadow table. positionUncertaintyWorld is how far positionWorld
 // may lie from the surface, zero for an exact position, and noise in [0, 1)^2 turns the receiver's taps and offsets
@@ -433,17 +477,7 @@ float ComputeMeshLightShadowVisibility(uint tableWord,
     uint casterWord = tableWord + MESH_LIGHT_SHADOW_HEADER_WORDS + (casterKey - 1) * MESH_LIGHT_SHADOW_CASTER_WORDS;
     float4 placement = meshLightWords[casterWord];
     float4 shape = meshLightWords[casterWord + 1];
-    MeshLightShadowView view;
-    view.OriginsX = meshLightWords[casterWord + 2];
-    view.OriginsY = meshLightWords[casterWord + 3];
-    view.OriginsZ = meshLightWords[casterWord + 4];
-    view.FarMeters = placement.w;
-    view.NearMeters = shape.y * placement.w;
-    view.Texels = shape.z;
-    view.Tangent = shape.w;
-    view.InverseRange = 1 / (view.FarMeters - view.NearMeters);
-    view.RebuiltErrorScale = LUDUS_MESH_LIGHT_SHADOW_RASTER_DEPTH_ERROR * view.InverseRange / view.NearMeters;
-    view.NormalWorld = normalWorld;
+    MeshLightShadowView view = ReadMeshLightShadowView(casterWord, placement, shape, normalWorld);
     // One texel spans 2 * tangent * forward / texels metres at forward distance; the distance bounds it.
     float texelSpread = 2 * view.Tangent / view.Texels;
     float texelMeters = texelSpread * length(positionWorld - placement.xyz);

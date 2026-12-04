@@ -57,6 +57,7 @@ struct RenderScene;
 class LevelWorkspace;
 class InspectorLabelColumn;
 class InspectorSection;
+struct WorldRenderable;
 class WorldLightsPanel;
 class WorldLightFlickerEditor;
 class WorldMaterialDocument;
@@ -406,6 +407,8 @@ private:
     /// Append the read-only Material group of the selected scene instance, read from the
     /// presented viewport scene; a placeholder until that scene has loaded.
     void addMaterialGroup();
+    void
+    addImportedRenderableRows(InspectorSection& inoutSection, QFormLayout& inoutRows, const WorldRenderable& meshSlot);
     void addSubstituteLight(bool isSpot);
     void linkSubstituteLight(const QString& meshId, const QString& lightId);
     void addSubstituteLightActions(QFormLayout& inoutRows);

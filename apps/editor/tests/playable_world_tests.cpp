@@ -13,7 +13,9 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 
 #include <catch2/catch_approx.hpp>
@@ -47,6 +49,69 @@ first_person::PlayableSnapshotDiagnostic DecodeDiagnostic(const QByteArray& byte
     return diagnostic;
 }
 } // namespace
+TEST_CASE("Native Play keeps one stable draw and collider per mesh in a mixed World",
+          "[world][playable-world][shared-renderable]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QString root = temporary.filePath("project"_L1);
+    const QString source = temporary.filePath("source"_L1);
+    const QString relative = QStringLiteral("room.world.json");
+    const QString output = temporary.filePath("room.luplay"_L1);
+    QString error;
+    REQUIRE(CopyTree(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/content/scene_cook/tests/fixtures/gltf/maps"),
+                     source) == true);
+    const QString levelPath = QStringLiteral("scenes/import.lulevel");
+    REQUIRE(PrepareImportedLevel(root, levelPath, source, error, "scene.gltf") == true);
+    const QJsonObject level = QJsonDocument::fromJson(ReadBytes(QDir(root).filePath(levelPath))).object();
+    const QString prop = level.value("objects"_L1).toArray().first().toObject().value("id"_L1).toString();
+
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    REQUIRE(world.ImportScene(level, error) == true);
+    REQUIRE(world.Attach(prop, error, GetStaticColliderComponentId()) == true);
+    const foundation::identity::EntropySource entropy = platform::GetSystemEntropySource();
+    QString spawn;
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("First Person Player"), spawn, error) == true);
+
+    const QString path = QDir(root).filePath(relative);
+    const auto prepare = [&](first_person::PlayableSnapshot& outSnapshot) {
+        const QByteArray bytes = world.Encode();
+        QFile file(path);
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        REQUIRE(file.write(bytes) == bytes.size());
+        file.close();
+        const bool isPrepared = PrepareSavedPlayableWorld(root, relative, QStringLiteral("raster"), output, error);
+        INFO(error.toStdString());
+        REQUIRE(isPrepared == true);
+        REQUIRE(Decode(ReadBytes(output), outSnapshot) == true);
+        CHECK(ReadBytes(path) == bytes);
+    };
+    first_person::PlayableSnapshot importedOnly;
+    prepare(importedOnly);
+    REQUIRE(importedOnly.Scene.Objects.GetSize() == 1);
+    REQUIRE(importedOnly.ColliderObjects.GetSize() == 1);
+    const resources::SceneObject& original = importedOnly.Scene.Objects[importedOnly.ColliderObjects[0]];
+
+    QString cube;
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Cube"), cube, error) == true);
+    REQUIRE(world.Attach(cube, error, GetStaticColliderComponentId()) == true);
+    first_person::PlayableSnapshot mixed;
+    prepare(mixed);
+    REQUIRE(mixed.Scene.Objects.GetSize() == 2);
+    REQUIRE(mixed.ColliderObjects.GetSize() == 2);
+    const resources::SceneObject& imported = mixed.Scene.Objects[mixed.ColliderObjects[0]];
+    const resources::SceneObject& authored = mixed.Scene.Objects[mixed.ColliderObjects[1]];
+    CHECK(imported.SourceId == original.SourceId);
+    CHECK(imported.Transform.Translation == original.Transform.Translation);
+    CHECK(imported.Material == original.Material);
+    CHECK(authored.SourceId == ComputeRenderSceneSourceId(cube));
+    CHECK(authored.Transform.Translation == foundation::math::Vector3{});
+}
+
 TEST_CASE("Playable World freezes an applied glTF placement and admits only a complete replacement",
           "[world][playable-world]")
 {

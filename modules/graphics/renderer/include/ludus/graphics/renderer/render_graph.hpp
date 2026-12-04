@@ -698,6 +698,10 @@ struct RenderGraphSceneResourceReport final
     foundation::uint64 DrawableMeshLightFaceTexels = 0;
     /// Cumulative near projections prepared on a cache miss (including a replacement scene).
     foundation::uint64 PreparedDirectionalNearRegions = 0;
+    /// Eligible point and spot lights whose cube maps fit in the latest prepared scene's atlas.
+    foundation::uint32 PunctualShadowLights = 0;
+    /// Eligible point and spot lights left unshadowed because the atlas could not fit their minimum tiles.
+    foundation::uint32 UnshadowedPunctualLights = 0;
 };
 /// Summary of the latest candidate, separately from the last rendered image.
 struct RenderGraphReport final
@@ -865,6 +869,9 @@ struct RenderGraphAllocationReport final
     foundation::uint32 DeferredSkyVisibilityAllocations = 0;
     /// Logical color plus private depth bytes of the sky lighting allocations, 12 per texel.
     foundation::uint64 DeferredSkyVisibilityAttachmentBytes = 0;
+    /// Logical color and private depth bytes of live screen-space diffuse resolve and trace targets.
+    /// Includes both trace sizes when both have been used at the same extent. Excludes native allocation padding.
+    foundation::uint64 ScreenSpaceGiAttachmentBytes = 0;
     /// RGBA16F pre-glass color allocations, shared across camera updates of the same extent.
     foundation::uint32 ClearGlassAllocations = 0;
     /// Logical bytes of the retained pre-glass color and its RHI-private Depth32Float per extent.

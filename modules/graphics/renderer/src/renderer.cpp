@@ -739,6 +739,7 @@ struct Renderer::State final
         Status Setup = Status::Pending;
         bool Lit = false;
         bool HasBake = false;
+        bool HasProbeVolume = false;
         bool Clustered = false;
         /// One-based skin profile slot of a Skin material with a nonzero scattering distance, which the clustered
         /// deferred profile spreads; zero for every other material.
@@ -2059,6 +2060,8 @@ Status Renderer::getDeferredMaterial(PreparedView handle, internal::DeferredMate
         {
             const State::MaterialRecord& material = state.Materials[packet.MaterialSlot];
             outBindings.HasSkin = outBindings.HasSkin == true || material.SkinProfile != 0;
+            outBindings.HasBakedIrradiance =
+                outBindings.HasBakedIrradiance == true || material.HasBake == true || material.HasProbeVolume == true;
             if (material.ClearGlassIndex > 0)
             {
                 outBindings.HasClearGlass = true;
@@ -3574,6 +3577,7 @@ Status Renderer::CreateMaterialData(MaterialProgram program,
         internal::RetainEnvironment(m.EnvironmentOrNull);
         m.Bake = lighting->Bake;
         m.HasBake = rhi::IsNull(lighting->Bake.Texture) == false;
+        m.HasProbeVolume = rhi::IsNull(lighting->ProbeVolume.Texture) == false;
         if (Access::Owner(lighting->Shadows) != 0)
         {
             m.ShadowSlot = Access::Slot(lighting->Shadows);
@@ -5543,7 +5547,7 @@ Status Renderer::createLitMaterial(MaterialProgram program,
     parameters.SurfaceMap = {description.NormalScale,
                              rhi::IsNull(description.SurfaceMap) ? 0.0F : 1.0F,
                              rhi::IsNull(description.EmissionMap) ? 0.0F : 1.0F,
-                             0};
+                             description.ShouldBounceEmission == true ? 0.0F : 1.0F};
     parameters.Authored = {description.AreAuthoredInputsEnabled ? 1.0F : 0.0F,
                            static_cast<float32>(description.MaterialUvSet),
                            description.EnvironmentOrNull != nullptr ? 1.0F : 0.0F,
@@ -5621,6 +5625,12 @@ Status Renderer::createLitMaterial(MaterialProgram program,
         constexpr usize LIGHT_PARAMETER_WORD = FORWARD_LIGHT_WORDS - 1;
         parameters.Lights[i * FORWARD_LIGHT_WORDS + LIGHT_PARAMETER_WORD].Z =
             math::Sin(light.AngularRadiusRadians) / math::Cos(light.AngularRadiusRadians);
+        if (deferredAtlasOrNull != nullptr)
+        {
+            // Clustered lights and the caster lookup both follow normalized source-ID order.
+            parameters.Lights[i * FORWARD_LIGHT_WORDS + LIGHT_PARAMETER_WORD].W =
+                static_cast<float32>(deferredAtlasOrNull->PunctualWords[i]);
+        }
     }
     const auto packShadowRegion =
         [&](usize regionIndex, const ShadowRegion& region, float32 width, float32 height) noexcept {

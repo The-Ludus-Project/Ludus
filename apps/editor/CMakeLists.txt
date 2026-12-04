@@ -933,6 +933,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_play_behavior.cpp
     src/world_parent_conflict.cpp
     src/world_document.cpp
+    src/internal/world_renderable.h src/world_renderable.cpp
     src/world_properties.cpp
     src/world_property_editor.cpp
     src/internal/world_coverage.h
@@ -1587,6 +1588,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/native_session_listener.cpp
         # MainWindow compiles here without the application's crash capture; see ludus_editor_application.
         src/main_window.cpp)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+        # The instrumented World workspace suite can exceed MSVC's default COFF section limit.
+        set_property(SOURCE tests/world_workspace_tests.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+    endif()
     # Keep the small software rasterizer only as an independent test oracle.
     target_sources(ludus_editor_tests PRIVATE src/software_viewport.cpp)
     set_target_properties(ludus_editor_tests PROPERTIES AUTOMOC ON)
@@ -1960,10 +1965,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
                 ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
         endforeach()
     endfunction()
-    set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]~[property-transactions]~[wave-fft-capture]")
+    set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]~[property-transactions]~[shared-renderable]~[wave-fft-capture]")
     add_test(NAME ludus_editor_world_property_transactions COMMAND ludus_editor_tests "[property-transactions]")
     # The quick PR suite runs these widget fixtures without shared resources.
     set_tests_properties(ludus_editor_world_property_transactions PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
+    set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     if(WIN32)
         # This journey runs in ludus_editor_hosted_play with a native viewport.

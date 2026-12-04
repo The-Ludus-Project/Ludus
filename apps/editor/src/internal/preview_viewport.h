@@ -102,6 +102,8 @@ public:
     /// The new source has the same contract as the constructor's. Native builds only; the
     /// browser canvas always presents preview.
     void SetFrameSource(ViewportFrameSource* frameSourceOrNull);
+    /// Show the hosted game's frames, or return to editing on null. Keep the edit frame's admission state.
+    void SetHostedFrameSource(ViewportFrameSource* frameSourceOrNull);
     /// The source this viewport presents.
     [[nodiscard]] ViewportFrameSource& GetFrameSource() const noexcept;
     /// @brief Whether a hosted game's images can be shown here.
@@ -321,6 +323,7 @@ private:
     QMetaObject::Connection mFrameReadyConnection;
     bool mIsAutomatic = true;
     void connectFrameSource();
+    void setFrameSource(ViewportFrameSource* frameSourceOrNull, bool shouldResetEditAdmission);
     platform::HostedWindowEndpoint* mPlayEndpointOrNull = nullptr;
     /// Keys the game has seen pressed and not released, by input::KeyIndex.
     foundation::StaticArray<bool, input::KEY_COUNT> mPlayHeldKeys{};

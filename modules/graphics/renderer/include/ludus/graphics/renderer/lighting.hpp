@@ -311,6 +311,8 @@ struct LitMaterialDescription final
     /// Legacy default is two-sided emission. False emits only from front-facing geometry;
     /// reference transport evaluates the triangle's geometric winding.
     bool IsEmissionTwoSided = true;
+    /// Whether the clustered deferred screen-space diffuse pass may sample this material's emission.
+    bool ShouldBounceEmission = true;
     /// Optional ready RGBA8 linear/sRGB RGB multiplier for Emission; alpha ignored.
     /// Authored recipes only. Shares the selected material UV transform and sampler.
     /// Creation retains its exact view; reference requires CPU bytes at TextureMip.

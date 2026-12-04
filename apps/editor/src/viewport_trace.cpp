@@ -307,6 +307,7 @@ void ViewportFrameTrace::Publish() noexcept
     EndViewportTrace(mFrame);
     mPublishedIdentity = mIdentity;
     mPublishedBeginTicks = mFrameBeginTicks;
+    mPublishedReadyTicks = profiling::NowTicks();
     mHasFrame = false;
     mStageName = "Await next preview service";
 }
@@ -327,6 +328,10 @@ uint64 ViewportFrameTrace::GetPublishedBeginTicks() const noexcept
 {
     return mPublishedBeginTicks;
 }
+uint64 ViewportFrameTrace::GetPublishedReadyTicks() const noexcept
+{
+    return mPublishedReadyTicks;
+}
 ScopedViewportService::ScopedViewportService(ViewportFrameTrace& inoutTrace,
                                              uint64 nextFrameId,
                                              uint64 deviceSession) noexcept
@@ -342,7 +347,7 @@ ViewportPaintTrace::~ViewportPaintTrace()
 {
     Cancel();
 }
-void ViewportPaintTrace::Queue(ViewportTraceIdentity identity, uint64 frameBeginTicks) noexcept
+void ViewportPaintTrace::Queue(ViewportTraceIdentity identity, uint64 frameBeginTicks, uint64 imageReadyTicks) noexcept
 {
     EndViewportTrace(mWait, "superseded before paint");
     EndViewportTrace(mLatency, "superseded before paint");
@@ -352,10 +357,10 @@ void ViewportPaintTrace::Queue(ViewportTraceIdentity identity, uint64 frameBegin
         mInterval = {};
     }
     mIdentity = identity;
-    mQueuedTicks = profiling::NowTicks();
+    mQueuedTicks = imageReadyTicks != 0 ? imageReadyTicks : profiling::NowTicks();
     mFrameBeginTicks = frameBeginTicks;
     mIsQueued = true;
-    mWait = BeginViewportTrace("Image ready to Qt paint", ViewportTraceLane::Presentation, identity);
+    mWait = BeginViewportTrace("Image ready to Qt paint", ViewportTraceLane::Presentation, identity, mQueuedTicks);
     mLatency = BeginViewportTrace("Frame to Qt paint complete", ViewportTraceLane::Latency, identity, frameBeginTicks);
 }
 void ViewportPaintTrace::BeginPaint() noexcept

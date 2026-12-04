@@ -97,6 +97,7 @@ public:
     void Cancel(const char* outcome) noexcept;
     [[nodiscard]] ViewportTraceIdentity GetPublishedIdentity() const noexcept;
     [[nodiscard]] foundation::uint64 GetPublishedBeginTicks() const noexcept;
+    [[nodiscard]] foundation::uint64 GetPublishedReadyTicks() const noexcept;
 
 private:
     ViewportTraceIdentity mIdentity;
@@ -108,6 +109,7 @@ private:
     foundation::uint64 mServiceEndTicks = 0;
     foundation::uint64 mFrameBeginTicks = 0;
     foundation::uint64 mPublishedBeginTicks = 0;
+    foundation::uint64 mPublishedReadyTicks = 0;
     bool mHasFrame = false;
     const char* mStageName = "Await next preview service";
 };
@@ -133,7 +135,9 @@ public:
     ~ViewportPaintTrace();
     ViewportPaintTrace(const ViewportPaintTrace&) = delete;
     ViewportPaintTrace& operator=(const ViewportPaintTrace&) = delete;
-    void Queue(ViewportTraceIdentity identity, foundation::uint64 frameBeginTicks) noexcept;
+    void Queue(ViewportTraceIdentity identity,
+               foundation::uint64 frameBeginTicks,
+               foundation::uint64 imageReadyTicks = 0) noexcept;
     void BeginPaint() noexcept;
     void EndPaint() noexcept;
     void Cancel() noexcept;

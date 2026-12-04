@@ -5,9 +5,9 @@
 #include <QFileInfo>
 #include <QIODevice>
 #include <QList>
+#include <QSet>
 #include <QStringList>
 #include <QTemporaryDir>
-#include <QUuid>
 
 namespace ludus::editor
 {
@@ -231,10 +231,30 @@ bool ProjectFiles::Duplicate(const QString& root,
 
 bool ProjectFiles::Remove(const QString& root, const QString& source, ProjectFileResult& outResult)
 {
-    if (IsProjectFile(root, source) == false)
+    return Remove(root, QStringList{source}, outResult);
+}
+
+bool ProjectFiles::Remove(const QString& root, const QStringList& sources, ProjectFileResult& outResult)
+{
+    if (sources.isEmpty() == true)
     {
-        outResult.Error = QStringLiteral("Only regular project files without child symbolic links can be removed.");
+        outResult.Error = QStringLiteral("Select at least one file to remove.");
         return false;
+    }
+    const QDir project(QFileInfo(root).canonicalFilePath());
+    QStringList relativePaths;
+    QSet<QString> seenPaths;
+    for (const QString& source : sources)
+    {
+        const QString relative = project.relativeFilePath(QFileInfo(source).canonicalFilePath());
+        if (IsProjectFile(root, source) == false || seenPaths.contains(relative) == true)
+        {
+            outResult.Error = QStringLiteral("Refresh Project Explorer and select existing project files without "
+                                             "symbolic links or duplicate paths.");
+            return false;
+        }
+        seenPaths.insert(relative);
+        relativePaths.append(relative);
     }
     const QString trash = QDir(root).filePath(QStringLiteral(".ludus-trash"));
     if (IsSafePath(root, QFileInfo(trash)) == false || QDir().mkpath(trash) == false)
@@ -242,14 +262,51 @@ bool ProjectFiles::Remove(const QString& root, const QString& source, ProjectFil
         outResult.Error = QStringLiteral("Cannot create the project's recovery folder.");
         return false;
     }
-    const QString folder = QDir(trash).filePath(QUuid::createUuid().toString(QUuid::WithoutBraces));
-    const QString destination = QDir(folder).filePath(QDir(root).relativeFilePath(source));
-    if (QDir().mkpath(QFileInfo(destination).absolutePath()) == false || QFile::rename(source, destination) == false)
+    QTemporaryDir staging(QDir(trash).filePath(QStringLiteral("removal-XXXXXX")));
+    if (staging.isValid() == false)
     {
-        outResult.Error = QStringLiteral("Cannot move the file to the project's recovery folder.");
+        outResult.Error = QStringLiteral("Cannot create a recovery folder. Check project folder permissions.");
         return false;
     }
-    outResult.Path = destination;
+    const QDir recovery(staging.path());
+    for (const QString& relative : relativePaths)
+    {
+        if (QDir().mkpath(QFileInfo(recovery.filePath(relative)).absolutePath()) == false)
+        {
+            outResult.Error =
+                QStringLiteral("Cannot prepare recovery for %1. Check project folder permissions.").arg(relative);
+            return false;
+        }
+    }
+    qsizetype movedCount = 0;
+    for (const QString& relative : relativePaths)
+    {
+        QFile file(project.filePath(relative));
+        if (file.rename(recovery.filePath(relative)) == false)
+        {
+            outResult.Error = QStringLiteral("Cannot move %1 to recovery. %2").arg(relative, file.errorString());
+            QStringList unrestored;
+            while (movedCount > 0)
+            {
+                const QString& moved = relativePaths.at(--movedCount);
+                if (QFile::rename(recovery.filePath(moved), project.filePath(moved)) == false)
+                {
+                    unrestored.append(moved);
+                }
+            }
+            if (unrestored.isEmpty() == false)
+            {
+                staging.setAutoRemove(false);
+                outResult.Error +=
+                    QStringLiteral("\nRestore these files from %1 and refresh Project Explorer:\n%2")
+                        .arg(QDir::toNativeSeparators(recovery.path()), unrestored.join(QLatin1Char('\n')));
+            }
+            return false;
+        }
+        ++movedCount;
+    }
+    staging.setAutoRemove(false);
+    outResult.Path = sources.size() == 1 ? recovery.filePath(relativePaths.first()) : recovery.path();
     return true;
 }
 } // namespace ludus::editor

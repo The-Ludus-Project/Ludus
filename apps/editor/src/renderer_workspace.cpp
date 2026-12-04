@@ -1943,15 +1943,15 @@ void RendererWorkspace::SetProject(const QString& root, uint64 epoch)
     renderSource();
     renderStatus();
     prepareDefaultPreview();
-    openProjectGraph();
+    static_cast<void>(openProjectGraph());
     Q_EMIT DocumentChanged();
 }
 
-void RendererWorkspace::openProjectGraph()
+bool RendererWorkspace::openProjectGraph()
 {
     if (mProjectRoot.isEmpty() == true)
     {
-        return;
+        return false;
     }
     // The project's own graph wins; otherwise the engine default stands in, so rendering
     // never asks for a graph. Neither path writes a file.
@@ -1960,17 +1960,17 @@ void RendererWorkspace::openProjectGraph()
     if (projectGraph.isEmpty() == false)
     {
         // Keep the authored graph and its diagnostics; the viewport labels its fallback separately.
-        static_cast<void>(OpenGraph(projectGraph));
-        return;
+        return OpenGraph(projectGraph);
     }
     RenderGraphDocument candidate;
     if (candidate.LoadBuiltIn(GetDefaultRenderGraphSource(), DEFAULT_RENDER_GRAPH_ROOT, package) !=
         RenderGraphDocumentStatus::Ok)
     {
         mStatus->setText(QStringLiteral("The engine default render graph is unavailable in this editor build."));
-        return;
+        return false;
     }
     showDocument(candidate);
+    return true;
 }
 
 bool RendererWorkspace::CanCreateGraph() const
@@ -2272,6 +2272,29 @@ bool RendererWorkspace::ReloadSourcesFromDisk()
         documentEdited(RenderGraphDocumentStatus::Ok);
     }
     return true;
+}
+
+void RendererWorkspace::ReloadAfterGraphRemoval()
+{
+    // Results from a build of the removed sources must never attach to the replacement.
+    mActiveRequest = 0;
+    const QString graph = QDir(mDocument.GetPackageRoot()).filePath(mDocument.GetRootGraph());
+    if (QFileInfo::exists(graph) == true && OpenGraph(graph) == true)
+    {
+        return;
+    }
+    if (openProjectGraph() == false)
+    {
+        // If replacement loading fails, release the deleted sources and keep the last preview.
+        const QString problem = mStatus->text();
+        showDocument(RenderGraphDocument{});
+        mStatus->setText(problem);
+        Q_EMIT DocumentChanged();
+    }
+    else if (mDocument.IsBuiltIn() == true)
+    {
+        Q_EMIT DocumentChanged();
+    }
 }
 
 bool RendererWorkspace::IsBuiltIn() const
@@ -2853,7 +2876,7 @@ void RendererWorkspace::refreshWatchedSources()
     {
         if (ResolveProjectRenderGraph(mProjectRoot).isEmpty() == false)
         {
-            openProjectGraph();
+            static_cast<void>(openProjectGraph());
         }
     }
     else
@@ -6527,8 +6550,13 @@ void RendererWorkspace::ServicePreview()
                 mPreviewSourceOrNull->GetLightingView() == renderer::DeferredLightingView::Final
             ? TRIAL_GLASS_THICKNESS_METRES
             : 0;
+    const renderer::ScreenSpaceDiffuse diffuseBounce =
+        preview.IsScreenSpaceGiEnabled() == true && preview.CanShowWorkLight() == true
+            ? renderer::ScreenSpaceDiffuse::Half
+            : renderer::ScreenSpaceDiffuse::Off;
     mArePreviewInputsDirty = mArePreviewInputsDirty == true || target != mPreviewTargetSize ||
-                             surfaceBake != mPreviewSurfaceBake || shouldShowWorkLight != mShouldShowPreviewWorkLight ||
+                             diffuseBounce != mPreviewDiffuseBounce || surfaceBake != mPreviewSurfaceBake ||
+                             shouldShowWorkLight != mShouldShowPreviewWorkLight ||
                              glassThicknessMetres != mPreviewGlassThicknessMetres;
     mPreviewTargetSize = target;
     if (mPreviewSourceOrNull != nullptr && preview.IsAttached() == true && target.isEmpty() == false &&
@@ -6570,6 +6598,7 @@ void RendererWorkspace::ServicePreview()
             view.ExposureValue100 = exposure.ExposureValue100;
             view.ShouldShowWorkLight = shouldShowWorkLight;
             view.RasterClearGlassThicknessMetres = glassThicknessMetres;
+            view.DiffuseBounce = diffuseBounce;
             view.LightingView = mPreviewSourceOrNull->GetLightingView();
             view.LightingViewSourceId = mPreviewSourceOrNull->GetLightingViewSourceId();
             if (hasView == true &&
@@ -6579,6 +6608,7 @@ void RendererWorkspace::ServicePreview()
                  view.ExposureValue100 != mPreviewExposureValue100 || view.LightingView != mPreviewLightingView ||
                  view.ShouldShowWorkLight != mShouldShowPreviewWorkLight ||
                  view.RasterClearGlassThicknessMetres != mPreviewGlassThicknessMetres ||
+                 view.DiffuseBounce != mPreviewDiffuseBounce ||
                  view.LightingViewSourceId != mPreviewLightingViewSourceId))
             {
                 LUDUS_PROFILE_SCOPE(EditorGraphWorldExtraction);
@@ -6615,6 +6645,7 @@ void RendererWorkspace::ServicePreview()
                     mPreviewExposureValue100 = view.ExposureValue100;
                     mShouldShowPreviewWorkLight = view.ShouldShowWorkLight;
                     mPreviewGlassThicknessMetres = view.RasterClearGlassThicknessMetres;
+                    mPreviewDiffuseBounce = view.DiffuseBounce;
                     mPreviewLightingView = view.LightingView;
                     mPreviewLightingViewSourceId = view.LightingViewSourceId;
                 }

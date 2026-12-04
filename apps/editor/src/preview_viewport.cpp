@@ -710,7 +710,6 @@ public:
     {
         setObjectName(QStringLiteral("viewportOrientationOverlay"));
         setZ(STATISTICS_Z);
-        setAntialiasing(true);
         setVisible(false);
         setSize({ORIENTATION_WIDGET_SIZE_PIXEL, ORIENTATION_WIDGET_SIZE_PIXEL});
         connect(parent, &QQuickItem::widthChanged, this, [this]() { place(); });
@@ -736,10 +735,10 @@ public:
     }
     void paint(QPainter* painter) override
     {
-        PaintOrientationWidget(*painter,
-                               BuildOrientationLayout(mSample, QRectF(QPointF(0, 0), size())),
-                               mSample,
-                               mHasHover == true ? &mHoveredView : nullptr);
+        mPainter.Paint(*painter,
+                       BuildOrientationLayout(mSample, QRectF(QPointF(0, 0), size())),
+                       mSample,
+                       mHasHover == true ? &mHoveredView : nullptr);
     }
 
 private:
@@ -748,6 +747,7 @@ private:
         setPosition(GetOrientationWidgetRect(parentItem()->width()).topLeft());
     }
     gameplay::camera::CameraSample mSample;
+    OrientationWidgetPainter mPainter;
     EditorAxisView mHoveredView = EditorAxisView::Front;
     bool mHasHover = false;
 };
@@ -859,10 +859,10 @@ protected:
                         messageKind);
         if (mIsOrientationShown == true)
         {
-            PaintOrientationWidget(painter,
-                                   BuildOrientationLayout(mOrientationSample, GetOrientationWidgetRect(width())),
-                                   mOrientationSample,
-                                   mHasOrientationHover == true ? &mOrientationHover : nullptr);
+            mOrientationPainter.Paint(painter,
+                                      BuildOrientationLayout(mOrientationSample, GetOrientationWidgetRect(width())),
+                                      mOrientationSample,
+                                      mHasOrientationHover == true ? &mOrientationHover : nullptr);
         }
         if (mHasLegend == true)
         {
@@ -877,6 +877,7 @@ private:
     PreviewLegend mLegend;
     bool mHasLegend = false;
     gameplay::camera::CameraSample mOrientationSample;
+    OrientationWidgetPainter mOrientationPainter;
     EditorAxisView mOrientationHover = EditorAxisView::Front;
     bool mIsOrientationShown = false;
     bool mHasOrientationHover = false;
@@ -974,7 +975,12 @@ struct PreviewViewport::State final
     QByteArray PowerPickWorldIdentity;
     PowerPickTarget PickTarget = PowerPickTarget::Receiver;
     bool IsAutomatic = true;
-    bool CanShowFrames = true;
+    bool CanShowEditFrames = true;
+    bool IsShowingHostedFrames = false;
+    [[nodiscard]] LUDUS_INLINE bool CanShowSourceFrames() const noexcept
+    {
+        return IsShowingHostedFrames == true || CanShowEditFrames == true;
+    }
     /// Destination of the screenshot being read back; empty asks with a dialog.
     QString ScreenshotRequestPath;
     /// File the last screenshot was written to.
@@ -1006,6 +1012,7 @@ struct PreviewViewport::State final
         ViewportTraceIdentity TraceIdentity;
         WorldLightingFrame WorldLighting;
         uint64 FrameBeginTicks = 0;
+        uint64 ImageReadyTicks = 0;
         QSGTexture* Wrapper = nullptr;
         bool HasLease = false;
         bool IsRetiring = false;
@@ -1100,7 +1107,7 @@ struct PreviewViewport::State final
                 node->setTexture(next.Wrapper);
                 if (mState.ProjectGraph.isNull() == false && mState.Source == &mState.ProjectGraph->GetDisplayFrames())
                 {
-                    mState.PaintTrace.Queue(next.TraceIdentity, next.FrameBeginTicks);
+                    mState.PaintTrace.Queue(next.TraceIdentity, next.FrameBeginTicks, next.ImageReadyTicks);
                     mState.PaintTrace.BeginPaint();
                 }
                 mState.NotePresentedImage(next.WorldLighting);
@@ -1352,7 +1359,7 @@ private:
             }
             return;
         }
-        if (CanShowFrames == false || Source->HasPendingFrame() == false)
+        if (CanShowEditFrames == false || Source->HasPendingFrame() == false)
         {
             return;
         }
@@ -1661,13 +1668,16 @@ private:
             RetirementRetry.stop();
         }
     }
-    void clearFrames()
+    void clearFrames(bool shouldResetEditAdmission = true)
     {
         RetirementRetry.stop();
-        CanShowFrames = IsAutomatic;
-        if (GraphViewOrNull != nullptr)
+        if (shouldResetEditAdmission == true)
         {
-            GraphViewOrNull->SetCanPresent(IsAutomatic);
+            CanShowEditFrames = IsAutomatic;
+            if (GraphViewOrNull != nullptr)
+            {
+                GraphViewOrNull->SetCanPresent(IsAutomatic);
+            }
         }
         if (CanvasOrNull != nullptr)
         {
@@ -1855,6 +1865,7 @@ private:
                 const ViewportFrameTrace& trace = ProjectGraph->GetFrameTrace();
                 frame.TraceIdentity = trace.GetPublishedIdentity();
                 frame.FrameBeginTicks = trace.GetPublishedBeginTicks();
+                frame.ImageReadyTicks = trace.GetPublishedReadyTicks();
             }
             Pending = i;
             requestPaint();
@@ -2072,7 +2083,7 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     mState->Preview = preview;
     mState->Source = frameSource;
     mState->IsAutomatic = isAutomatic;
-    mState->CanShowFrames = isAutomatic;
+    mState->CanShowEditFrames = isAutomatic;
     mState->Widget = this;
     mState->Layout = new QVBoxLayout(this);
     mState->Layout->setContentsMargins(0, 0, 0, 0);
@@ -2543,7 +2554,7 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
         }
         mState->releaseRetired();
         // Always finish an in-flight offscreen copy; otherwise only present when admitted.
-        if (mState->CanShowFrames == true || mState->Reader.IsBusy() == true)
+        if (mState->CanShowSourceFrames() == true || mState->Reader.IsBusy() == true)
         {
             mState->showFrame();
         }
@@ -2569,8 +2580,15 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
 void PreviewViewport::connectFrameSource()
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    mResettingFramesConnection =
-        connect(mFrameSource, &ViewportFrameSource::ResettingFrames, this, [this]() { mState->clearFrames(); });
+    mResettingFramesConnection = connect(mFrameSource, &ViewportFrameSource::ResettingFrames, this, [this]() {
+        mState->clearFrames(mState->IsShowingHostedFrames == false);
+    });
+    if (mState->IsShowingHostedFrames == true)
+    {
+        mFrameReadyConnection =
+            connect(mFrameSource, &ViewportFrameSource::FrameReady, this, [this]() { mState->showFrame(); });
+        return;
+    }
 #endif
     if (mIsAutomatic == true)
     {
@@ -2583,7 +2601,7 @@ void PreviewViewport::connectFrameSource()
         // An imported World admits its frames explicitly. Once admitted, a ready graph image can request
         // a paint immediately; waiting for the viewport's service timer can miss the next refresh.
         mFrameReadyConnection = connect(mFrameSource, &ViewportFrameSource::FrameReady, this, [this]() {
-            if (mState->CanShowFrames == true && mState->Window != nullptr)
+            if (mState->CanShowEditFrames == true && mState->Window != nullptr)
             {
                 mState->showFrame();
             }
@@ -2592,6 +2610,17 @@ void PreviewViewport::connectFrameSource()
 #endif
 }
 void PreviewViewport::SetFrameSource(ViewportFrameSource* frameSourceOrNull)
+{
+    mState->IsShowingHostedFrames = false;
+    setFrameSource(frameSourceOrNull, true);
+}
+void PreviewViewport::SetHostedFrameSource(ViewportFrameSource* frameSourceOrNull)
+{
+    mState->IsShowingHostedFrames = frameSourceOrNull != nullptr;
+    setFrameSource(frameSourceOrNull, false);
+}
+void PreviewViewport::setFrameSource(ViewportFrameSource* frameSourceOrNull,
+                                     [[maybe_unused]] bool shouldResetEditAdmission)
 {
     ViewportFrameSource* next = frameSourceOrNull == nullptr ? Preview_ : frameSourceOrNull;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -2606,7 +2635,7 @@ void PreviewViewport::SetFrameSource(ViewportFrameSource* frameSourceOrNull)
     }
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     // The current source's reads end through that source before it is replaced.
-    mState->clearFrames();
+    mState->clearFrames(shouldResetEditAdmission);
 #endif
     // Only the source's own connections: a RenderPreview keeps its device and navigation signals.
     disconnect(mResettingFramesConnection);
@@ -2616,8 +2645,8 @@ void PreviewViewport::SetFrameSource(ViewportFrameSource* frameSourceOrNull)
     connectFrameSource();
     resizeSurface();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    // Present the next source's pending frame at once; a gated viewport stays gated.
-    if (mState->CanShowFrames == true)
+    // Hosted output is ready independently of the edit frame's admission.
+    if (mState->CanShowSourceFrames() == true)
     {
         mState->showFrame();
     }
@@ -2746,6 +2775,12 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
                                                   QStringLiteral("viewportClearGlass"));
     clearGlassButton.setProperty("visualRole", QStringLiteral("toggle"));
     clearGlassButton.setAccessibleName(QStringLiteral("Glass refraction trial"));
+    QToolButton& screenSpaceGiButton = InsertCommand(*mState->ControlsOrNull,
+                                                     mState->DisplayGroupActionOrNull,
+                                                     *graphControls.ScreenSpaceGiOrNull,
+                                                     QStringLiteral("viewportScreenSpaceGi"));
+    screenSpaceGiButton.setProperty("visualRole", QStringLiteral("toggle"));
+    screenSpaceGiButton.setAccessibleName(QStringLiteral("Screen-space GI trial"));
     // Tab follows the toolbar left to right: the graph controls take their places in it, though they
     // are created after the rest.
     QWidget* previousInTabOrder = this;
@@ -2770,7 +2805,6 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
     {
         SetFrameSource(&mState->ProjectGraph->GetDisplayFrames());
         mState->GraphViewOrNull->hide();
-        connect(mState->ProjectGraph, &RenderGraphPreview::FramePresented, this, &PreviewViewport::updateStatistics);
         connect(mState->GraphViewOrNull, &WorldGraphView::StatusChanged, this, [this](const QString& text) {
             if (mFrameSource == &mState->ProjectGraph->GetDisplayFrames())
             {
@@ -3553,7 +3587,7 @@ QString PreviewViewport::askScreenshotPath()
 }
 void PreviewViewport::HoldFrame()
 {
-    mState->CanShowFrames = false;
+    mState->CanShowEditFrames = false;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     if (mState->GraphViewOrNull != nullptr)
     {
@@ -3570,7 +3604,7 @@ void PreviewViewport::ShowFrame()
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     // A manually gated import may present only after its catalog is committed.
     // Once admitted, also retry frames that arrived while both slots were leased.
-    mState->CanShowFrames = true;
+    mState->CanShowEditFrames = true;
     if (mState->GraphViewOrNull == nullptr || mState->Window != nullptr)
     {
         mState->showFrame();

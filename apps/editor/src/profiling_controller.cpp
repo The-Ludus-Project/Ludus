@@ -459,7 +459,7 @@ bool ProfilingController::Start(ProfilingMode mode, const QString& destination)
     mDestination = QFileInfo(destination).absoluteFilePath();
     mIsStopping = false;
     mState = ProfilingState::Recording;
-    mStatus = QStringLiteral("Recording. Press F9 again to stop; automatic stop after 30 seconds.");
+    mStatus = QStringLiteral("Recording. Select Stop Profiling to finish or wait for the 30-second limit.");
     if (mode != ProfilingMode::Cpu && mCoverage.IsPassTimingSupported == false)
     {
         mStatus += QStringLiteral(" Per-pass counters unavailable; frame timing only.");
