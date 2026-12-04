@@ -7352,7 +7352,7 @@ The default shadows up to two directional lights with cached orthographic maps
 reach a surface only through the directions in which it sees past the scene
 ([Sky visibility](#sky-visibility)).
 Emissive meshes also provide direct area lighting, shadowed by cached cube shadow maps
-([Mesh-light shadows](#mesh-light-shadows)). No proxy lights, ray tracing or indirect illumination are added.
+([Mesh-light shadows](#mesh-light-shadows)). Live diffuse bounce is off by default.
 [Lighting views](#lighting-views) draw one term of the lighting at a time.
 The graph's ToneMap node (PBR Neutral at unit exposure) is fused into the lighting
 resolve: exposure, the curve and sRGB encoding run before the RGBA8 write, so radiance
@@ -7377,6 +7377,7 @@ compare against the same material callback in clustered forward within two linea
 RGBA8 codes per channel. This is a correctness tolerance, not a performance claim.
 Clustered forward applies no sky visibility, so where another object hides part of a
 surface's sky, the deferred result is darker than the forward one.
+
 
 Emissive triangles are integrated over their actual transformed geometry. The
 Lambert term uses the polygon's projected solid angle with view-dependent Schlick
@@ -7434,6 +7435,32 @@ saved view, 224 of 1,728,000 output pixels changed by at most one 8-bit step.
 Polygons entirely below the receiver horizon contribute zero; crossing polygons
 are clipped before the LTC transform. This preserves emitter geometry and the
 lighting integral without sampling lights.
+
+### Try screen-space diffuse GI
+
+In the native World viewport, choose **Force raster**, select **Final**, and turn
+on **Screen-space GI (trial)** in the display controls. SDK callers request the
+same pass with `ViewDescription::DiffuseBounce = ScreenSpaceDiffuse::Half`.
+The off setting uses the ordinary resolve. The trial uses Metal or Vulkan with
+HDR attachments and falls back to ordinary lighting for views with admitted
+baked charts or probes, Atmosphere, skin diffusion, or clear glass.
+
+The resolve writes scene-linear color and a separate direct diffuse sender
+buffer. Work-light radiance and display-only emission stay out of the sender
+buffer. Raster area lights own direct emission when the area-light list is
+active, so the trace gathers reflected diffuse radiance in those views.
+Each trace pixel tests four cosine-weighted directions against the current
+frame's opaque depth, up to ten steps and 1.5 metres. The composite filters the
+half-resolution result using the receiver's normal and reconstructed surface
+plane, then adds diffuse bounce before exposure and tone mapping. A receiver
+without a compatible tap adds zero. Offscreen and obscured reflectors can lose
+their bounce as the view changes. The pass keeps no temporal history.
+
+The full-resolution control uses `ScreenSpaceDiffuse::Full`. The half-resolution
+variant takes samples at even pixel coordinates, using the same rays as the
+full-resolution control at those pixels. Each enabled view needs two full-size
+RGBA16F attachments and a trace attachment. The allocation report includes
+their private depth backing. See [the Lighting Room benchmark](editor-workspace.md#benchmarking-screen-space-diffuse-in-lighting-room).
 
 ### Mesh-light culling
 

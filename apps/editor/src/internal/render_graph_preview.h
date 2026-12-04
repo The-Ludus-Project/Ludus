@@ -210,6 +210,8 @@ public:
     void SetWorkLightEnabled(bool isEnabled);
     /// Set the World viewport's session-local opt-in to the clear-glass raster trial.
     void SetClearGlassEnabled(bool isEnabled);
+    void SetScreenSpaceGiEnabled(bool isEnabled);
+    [[nodiscard]] bool IsScreenSpaceGiEnabled() const noexcept;
     [[nodiscard]] bool IsClearGlassEnabled() const noexcept;
     [[nodiscard]] bool IsWorkLightEnabled() const noexcept;
     /// Whether the built-in raster graph is drawing its final output and can accept camera updates.

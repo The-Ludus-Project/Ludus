@@ -1647,6 +1647,7 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
             description.NormalScale = material.NormalScale;
             description.Emission = material.Emission;
             description.IsEmissionTwoSided = material.IsEmissionTwoSided;
+            description.ShouldBounceEmission = material.ShouldRegisterRasterMeshLight;
             description.EnvironmentIrradiance = scene.Inputs.Environment;
             description.EnvironmentRadiance = scene.Inputs.Environment;
             description.EnvironmentOrNull = candidate.Environment.Get();

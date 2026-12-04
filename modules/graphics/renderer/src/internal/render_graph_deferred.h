@@ -2,6 +2,7 @@
 
 #include "render_graph_atmosphere.h"
 #include "render_graph_clear_glass.h"
+#include "render_graph_screen_space_gi.h"
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -24,6 +25,7 @@ struct DeferredMaterialBindings final
     /// An opaque packet of the view draws skin with a nonzero scattering distance, so the view runs the skin
     /// diffusion passes.
     bool HasSkin = false;
+    bool HasBakedIrradiance = false;
     bool HasClearGlass = false;
     foundation::math::Vector3 GlassReflectionRadiance{};
     /// Scattering distance in metres (xyz) of each skin profile slot, in slot order; free slots keep stale values,
@@ -140,6 +142,7 @@ public:
     [[nodiscard]] rhi::RasterStatus PrepareSkyVisibility() noexcept;
     /// Logical color plus private depth bytes of the sky lighting target; zero until PrepareSkyVisibility allocates it.
     [[nodiscard]] foundation::uint64 GetSkyVisibilityAttachmentBytes() const noexcept;
+    [[nodiscard]] foundation::uint64 GetScreenSpaceGiAttachmentBytes() const noexcept;
 
 private:
     friend class RenderGraphDeferredPass;
@@ -158,6 +161,7 @@ private:
     foundation::StaticArray<rhi::TextureViewHandle, DEFERRED_TARGET_COUNT> mSampled{};
     foundation::StaticArray<rhi::TextureViewHandle, DEFERRED_TARGET_COUNT> mAttachments{};
     ClearGlassTarget mClearGlass;
+    RenderGraphScreenSpaceGi mScreenSpaceGi;
     rhi::TextureViewHandle mDepth{};
     rhi::TextureViewHandle mOutputDepth{};
     rhi::TextureHandle mOutput{};
@@ -217,6 +221,7 @@ public:
 
 private:
     [[nodiscard]] rhi::RasterStatus pollSkin() noexcept;
+    [[nodiscard]] rhi::RasterStatus pollScreenSpaceGi() noexcept;
     [[nodiscard]] rhi::RasterStatus drawSkin(const rhi::RasterPassDescription& lighting) noexcept;
     [[nodiscard]] rhi::RasterStatus drawSkyVisibility() noexcept;
     RenderGraphDeferredTargets* mTargetsOrNull = nullptr;
@@ -225,6 +230,8 @@ private:
     rhi::BindingSetHandle mClearGlassBindings{};
     bool mHasClearGlass = false;
     bool mHasClearGlassBindings = false;
+    bool mShouldDrawScreenSpaceGi = false;
+    RenderGraphScreenSpaceGiView mScreenSpaceGi;
     Renderer* mRendererOrNull = nullptr;
     rhi::BindingSetHandle mBindings{};
     rhi::RasterPipelineHandle mLightingPipeline{};

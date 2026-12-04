@@ -865,6 +865,9 @@ struct RenderGraphAllocationReport final
     foundation::uint32 DeferredSkyVisibilityAllocations = 0;
     /// Logical color plus private depth bytes of the sky lighting allocations, 12 per texel.
     foundation::uint64 DeferredSkyVisibilityAttachmentBytes = 0;
+    /// Logical color and private depth bytes of live screen-space diffuse resolve and trace targets.
+    /// Includes both trace sizes when both have been used at the same extent. Excludes native allocation padding.
+    foundation::uint64 ScreenSpaceGiAttachmentBytes = 0;
     /// RGBA16F pre-glass color allocations, shared across camera updates of the same extent.
     foundation::uint32 ClearGlassAllocations = 0;
     /// Logical bytes of the retained pre-glass color and its RHI-private Depth32Float per extent.

@@ -19,7 +19,8 @@ GBufferOutput PackDeferredMaterial(in SurfaceSample surface)
     // (DEFERRED_MAX_SKIN_PROFILES). Emission and coverage keep their usual meaning.
     output.BaseMetallic =
         float4(surface.BaseColor.rgb, surface.SkinProfile > .5 ? -surface.SkinProfile : surface.Metallic);
-    output.EmissionCoverage = float4(min(surface.Emission, float3(DEFERRED_MAX_HALF)), float(DEFERRED_COVERED));
+    output.EmissionCoverage = float4(min(surface.Emission, float3(DEFERRED_MAX_HALF)),
+                                     material.SurfaceMap.w > 0 ? -float(DEFERRED_COVERED) : float(DEFERRED_COVERED));
     return output;
 }
 #if defined(LUDUS_GRAPH_PROBE_GI) || defined(LUDUS_GRAPH_SURFACE_CHART)

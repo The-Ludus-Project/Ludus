@@ -935,6 +935,7 @@ private:
     foundation::math::Matrix4 mPreviewWorldToClip = foundation::math::Matrix4::Identity();
     foundation::float32 mPreviewExposureStops = 0;
     foundation::float32 mPreviewGlassThicknessMetres = 0;
+    graphics::renderer::ScreenSpaceDiffuse mPreviewDiffuseBounce = graphics::renderer::ScreenSpaceDiffuse::Off;
     graphics::renderer::ExposureMode mPreviewExposureMode = graphics::renderer::ExposureMode::Graph;
     foundation::float32 mPreviewExposureValue100 = 0;
     bool mShouldShowPreviewWorkLight = false;

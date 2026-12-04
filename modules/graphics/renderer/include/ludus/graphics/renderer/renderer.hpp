@@ -312,6 +312,13 @@ enum class DeferredLightingView : foundation::uint8
 /// DEFERRED_LIGHTING_VIEW_AREA_CATEGORY, or DEFERRED_LIGHTING_VIEW_FIRST_LIGHT_CATEGORY plus an analytic light's index
 /// among the scene's lights in ascending source ID order. Fully saturated, maximum channel one. For legends.
 [[nodiscard]] foundation::math::Vector3 GetDeferredLightingViewHue(foundation::uint32 category) noexcept;
+/// Experimental current-frame, screen-space diffuse bounce for the clustered deferred graph.
+enum class ScreenSpaceDiffuse : foundation::uint8
+{
+    Off,  ///< Draw the ordinary deferred resolve.
+    Half, ///< Trace at half width and height, reconstructing with depth and normals.
+    Full, ///< Full-resolution control for measuring reconstruction error and cost.
+};
 /// Finite canonical clip transform: XY [-1,1], Z [0,1], Y up.
 struct ViewDescription final
 {
@@ -395,6 +402,9 @@ struct ViewDescription final
     /// single clear-and-store clustered deferred pass on Metal or Vulkan. Thin dielectrics use zero displacement.
     /// The graph rejects unsupported requests before replacing the displayed view. Standalone DrawView ignores it.
     ludus::foundation::float32 RasterClearGlassThicknessMetres = 0;
+    /// Opt-in screen-space diffuse for the final colour of a native clustered deferred view.
+    /// Views with admitted baked irradiance, Atmosphere, skin diffusion or clear glass use ordinary lighting.
+    ScreenSpaceDiffuse DiffuseBounce = ScreenSpaceDiffuse::Off;
 };
 /// Packet counts and a diagnostic prefix, copied to caller storage; IDs follow draw/instance order.
 struct ViewReport final

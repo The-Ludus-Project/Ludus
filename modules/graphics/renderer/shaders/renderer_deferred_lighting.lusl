@@ -209,6 +209,9 @@ struct DeferredRadiance
 {
     float32x3 Radiance;
     float32x3 Diffuse;
+#if LUDUS_DEFERRED_SCREEN_SPACE_GI != 0
+    float32x3 Sender;
+#endif
     float32 Depth;
 };
 DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSeparateSkin)
@@ -218,6 +221,9 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
     DeferredRadiance output = void;
     output.Radiance = float32x3(0);
     output.Diffuse = float32x3(0);
+#if LUDUS_DEFERRED_SCREEN_SPACE_GI != 0
+    output.Sender = float32x3(0);
+#endif
     output.Depth = deferredView.Options.y;
     if (emissionCoverage.w == 0)
     {
@@ -267,6 +273,9 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
     int32 isolatedLight = int32(deferredView.LightingView.y + 0.5) - 1;
     bool isFinalView = lightingView == int32(DEFERRED_LIGHTING_VIEW_FINAL);
     bool shouldSeparate = shouldSeparateSkin == true && isSkin == true && isFinalView == true;
+#if LUDUS_DEFERRED_SCREEN_SPACE_GI != 0
+    shouldSeparate = true;
+#endif
     LightingTerms terms;
     float32x3 radiance = ShadeMaterialTerms(surface, input, isolatedLight, shouldSeparate, out terms).rgb;
     float32x3 areaDiffuse;
@@ -298,11 +307,21 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
         radiance = ComposeAtmosphereSegment(radiance, input.PositionWorld);
     }
 #endif
+#if LUDUS_DEFERRED_SCREEN_SPACE_GI != 0
+    output.Radiance = radiance + output.Diffuse;
+    // The sky lobe, work light and any display-only emission stay out of the sender buffer.
+    // Registered mesh emitters already light the first surface through the ordinary direct-area resolve.
+    // With that route active, reuse only their reflected diffuse lighting as a bounce source.
+    bool shouldSampleEmission = emissionCoverage.w > 0 && deferredView.TargetSizePixel.z == 0;
+    output.Sender = max(output.Diffuse - terms.SkyDiffuse, float32x3(0)) +
+        (shouldSampleEmission == true ? surface.Emission : float32x3(0));
+#else
     output.Diffuse = RemoveSkinPreScatterAlbedo(output.Diffuse, baseMetallic.rgb);
     // The skin resolve keeps every pixel linear for the composite's ToneMap.
     output.Radiance = shouldSeparateSkin == true && isFinalView == true
         ? radiance
         : SelectLightingView(lightingView, isolatedLight, radiance, terms, areaLights, input);
+#endif
     output.Depth = depth;
     return output;
 }
@@ -386,4 +405,25 @@ DeferredSkyVisibilityOutput DeferredSkyVisibilityMain(in DeferredVarying value)
     return output;
 }
 #    endif
+#endif
+
+#if LUDUS_DEFERRED_SCREEN_SPACE_GI != 0
+struct DeferredGiResolveOutput
+{
+    float32x4 Radiance;
+    float32x4 Sender;
+};
+
+[stage(fragment)]
+DeferredGiResolveOutput DeferredGiResolveMain(in DeferredVarying value)
+{
+    DeferredRadiance surface = ResolveDeferredRadiance(value, false);
+    float32 maximum = float32(DEFERRED_MAX_HALF);
+    DeferredGiResolveOutput output =
+    {
+        .Radiance = float32x4(min(surface.Radiance, float32x3(maximum)), 1),
+        .Sender = float32x4(min(surface.Sender, float32x3(maximum)), 1),
+    };
+    return output;
+}
 #endif
