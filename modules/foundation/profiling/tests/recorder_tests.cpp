@@ -14,12 +14,14 @@
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/threading/thread.hpp>
+#include <ludus/foundation/time/time.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
 
 namespace threading = ludus::foundation::threading;
+namespace timing = ludus::foundation::time;
 
 #if !defined(__EMSCRIPTEN__) || LUDUS_PROFILING_ENABLED
 
@@ -248,13 +250,25 @@ TEST_CASE("stop and restart with delayed producers never loses or invents events
         }) == threading::ThreadStatus::Ok);
     }
 
-    uint64 sessionsWithEvents = 0;
     for (uint32 session = 0; session < SESSION_COUNT; ++session)
     {
         // Varying the size forces the slab to be released and reallocated while
         // producers keep emitting between sessions.
         const usize chunkCount = 1 + session % 4;
         REQUIRE(recorder.BeginCapture(chunkCount) == true);
+        if (session == 0)
+        {
+            // A scheduler can let this thread run all the short captures before
+            // a producer gets CPU time. Wait for a real event in the first capture,
+            // then keep the remaining stop/restart windows short.
+            constexpr timing::Duration PRODUCER_DEADLINE = timing::Seconds(2);
+            const uint64 started = timing::NowTicks();
+            while (recorder.Health().EventsRecorded == 0 &&
+                   timing::NowTicks() - started < PRODUCER_DEADLINE.Nanoseconds)
+            {
+                threading::SleepFor(timing::Milliseconds(1));
+            }
+        }
         for (uint32 spin = 0; spin < 64; ++spin)
         {
             threading::YieldThread();
@@ -266,9 +280,9 @@ TEST_CASE("stop and restart with delayed producers never loses or invents events
         CHECK(summary.MisalignedChunks == 0);
         CHECK(summary.OverfullChunks == 0);
         CHECK(summary.Chunks <= chunkCount);
-        if (summary.Events > 0)
+        if (session == 0)
         {
-            ++sessionsWithEvents;
+            CHECK(summary.Events > 0);
         }
         if (session % 7 == 0)
         {
@@ -280,7 +294,6 @@ TEST_CASE("stop and restart with delayed producers never loses or invents events
     {
         REQUIRE(thread.Join() == threading::ThreadStatus::Ok);
     }
-    CHECK(sessionsWithEvents > 0);
     CHECK(recorder.Reset() == true);
 }
 
