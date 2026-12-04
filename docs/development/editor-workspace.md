@@ -573,7 +573,7 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   Output, Timing and Profiling. Each opens when there is something to show: new
   errors or warnings reveal the Error List, Find in Files reveals Search, Find
   References in a shader reveals References, a build reveals Output, the first
-  Play session of an editor run reveals Timing, and recording reveals Profiling. Drag a title bar to
+  Play session of an editor run reveals Timing. Drag a title bar to
   move, tab or float a tool window. **View** shows and focuses one (Project
   Explorer Ctrl+Alt+L, Properties F4, Error List Ctrl+Alt+E, Output Ctrl+Alt+O,
   Render Preview). The **Window** menu lists every tool window with a check mark
@@ -987,14 +987,15 @@ In the native editor, choose **Tools > Profiling...** or **View > Profiling**.
 Select **CPU**, **GPU**, or **Both**, then use **Record Profiling** in the tool
 window's toolbar or Tools menu. **Ctrl+Alt+F9** (Cmd+Alt+F9 on macOS) uses the
 same Record/Stop action in every keymap profile; some Mac keyboards require Fn.
-Press it again to stop. (F9 now toggles a breakpoint when a code editor has
-focus.) Mode and output cannot
-change during recording/finalization. The action opens the Profiling window so
-its status and Record/Stop control remain visible. The status shows elapsed time
-and event counts during capture, then the saved trace's absolute path. Failed
-starts identify the unavailable source or conflicting output file; **Reveal Last
-Trace** becomes available only after a successful save. Even an idle CPU capture
-includes `EditorRecordingStarted` and `EditorRecordingStopped` markers.
+Press it again to stop. (F9 toggles a breakpoint when a code editor has focus.)
+Starting and stopping preserve the viewport size and the current tool window.
+Open **View > Profiling** to configure mode and output before capture or review
+the saved trace afterward. During capture, the panel shows elapsed time and
+event counts. Mode and output stay locked until finalization finishes. The
+status bar reports recording failures and the panel keeps their details. After
+a successful save, the panel shows the trace's absolute path and enables
+**Reveal Last Trace**. Even an idle CPU capture includes
+`EditorRecordingStarted` and `EditorRecordingStopped` markers.
 
 Each recording has a 30-second automatic limit, bounded CPU trace storage and
 space for 4,096 completed GPU samples. GPU recording follows the visible World

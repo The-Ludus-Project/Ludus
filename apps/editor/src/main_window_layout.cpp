@@ -1327,8 +1327,8 @@ void MainWindow::applyDefaultDockSizes()
     const foundation::int32 properties =
         qBound(MIN_PROPERTIES_DOCK_PIXELS, width() * PROPERTIES_DOCK_PERCENT / PERCENT, MAX_PROPERTIES_DOCK_PIXELS);
     // The diagnostics group is closed until it has something to show: new errors or warnings reveal the
-    // Error List, a build reveals Output, a play session reveals Timing, recording reveals Profiling,
-    // Find in Files reveals Search and Find References reveals References.
+    // Error List, a build reveals Output, a play session reveals Timing, Find in Files reveals Search
+    // and Find References reveals References.
     for (QDockWidget* dock : {mErrorListDock,
                               mSearchDockOrNull,
                               mReferencesDockOrNull,
