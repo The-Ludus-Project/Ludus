@@ -8,6 +8,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -270,7 +271,35 @@ def main(argv=None):
     config.write_text((ROOT / "docs/Doxyfile").read_text() +
                       f'\nOUTPUT_DIRECTORY = "{output}"\n' +
                       "INPUT = " + " ".join('"' + str(p) + '"' for p in paths) + "\n")
-    subprocess.run([executable, str(config)], cwd=ROOT, check=True)
+    invocation = [executable, str(config)]
+    status = subprocess.run(invocation, cwd=ROOT, check=False)
+    if (status.returncode == -signal.SIGSEGV and platform.system() == "Darwin"
+            and platform.machine() == "x86_64"):
+        import resource
+
+        original_stack = resource.getrlimit(resource.RLIMIT_STACK)
+        print(f"Intel Doxygen crashed with stack limits {original_stack}", flush=True)
+        debug = config.with_name("Doxyfile.debug")
+        debug.write_text(re.sub(r"^QUIET\s*=\s*YES$", "QUIET = NO", config.read_text(), flags=re.MULTILINE))
+        log = output / "doxygen-lldb.log"
+        with log.open("w") as trace:
+            subprocess.run(
+                ["/usr/bin/lldb", "--no-lldbinit", "--batch", "-o", "settings set target.disable-aslr false",
+                 "-o", "run", "-k", "thread backtrace -c 32", "--", executable, str(debug)],
+                cwd=ROOT, stdout=trace, stderr=subprocess.STDOUT, check=False, timeout=120,
+            )
+        print("\n".join(log.read_text(errors="replace").splitlines()[-85:]), flush=True)
+
+        soft, hard = original_stack
+        wanted = max(soft, 64 * 1024 * 1024)
+        if hard != resource.RLIM_INFINITY:
+            wanted = min(wanted, hard)
+        if wanted > soft:
+            resource.setrlimit(resource.RLIMIT_STACK, (wanted, hard))
+            print(f"Intel Doxygen stack control: {wanted} bytes", flush=True)
+            control = subprocess.run(invocation, cwd=ROOT, check=False, timeout=120)
+            print(f"Intel Doxygen stack control exit: {control.returncode}", flush=True)
+    status.check_returncode()
     check_extracted_files(ROOT, output / "xml", paths)
     symbols, missing = coverage(output / "xml")
     if not symbols:
