@@ -62,8 +62,7 @@ RenderGraphScreenSpaceGi::~RenderGraphScreenSpaceGi() noexcept
 
 Status RenderGraphScreenSpaceGi::Prepare([[maybe_unused]] rhi::DeviceHandle device,
                                          [[maybe_unused]] rhi::RasterShaderHandle vertex,
-                                         [[maybe_unused]] uint32 width,
-                                         [[maybe_unused]] uint32 height,
+                                         [[maybe_unused]] ScreenSpaceGiExtent extent,
                                          [[maybe_unused]] ScreenSpaceDiffuse mode) noexcept
 {
 #if defined(LUDUS_RENDERER_SCREEN_SPACE_GI)
@@ -163,16 +162,18 @@ Status RenderGraphScreenSpaceGi::Prepare([[maybe_unused]] rhi::DeviceHandle devi
     }
     const bool isHalf = mode == ScreenSpaceDiffuse::Half;
     const uint32 divisor = isHalf == true ? HALF_RESOLUTION_DIVISOR : 1;
-    Status status = prepareAttachment(mAttachments[Radiance], width, height);
+    Status status = prepareAttachment(mAttachments[Radiance], extent);
     if (status == Status::Ready)
     {
-        status = prepareAttachment(mAttachments[Sender], width, height);
+        status = prepareAttachment(mAttachments[Sender], extent);
     }
     if (status == Status::Ready)
     {
         status = prepareAttachment(mAttachments[isHalf == true ? HalfTrace : FullTrace],
-                                   (width - 1) / divisor + 1,
-                                   (height - 1) / divisor + 1);
+                                   {
+                                       .Width = (extent.Width - 1) / divisor + 1,
+                                       .Height = (extent.Height - 1) / divisor + 1,
+                                   });
     }
     return status;
 #else
@@ -180,19 +181,19 @@ Status RenderGraphScreenSpaceGi::Prepare([[maybe_unused]] rhi::DeviceHandle devi
 #endif
 }
 
-Status RenderGraphScreenSpaceGi::prepareAttachment(Attachment& inoutAttachment, uint32 width, uint32 height) noexcept
+Status RenderGraphScreenSpaceGi::prepareAttachment(Attachment& inoutAttachment, ScreenSpaceGiExtent extent) noexcept
 {
     if (rhi::IsNull(inoutAttachment.Texture) == true)
     {
         const Status status = rhi::CreateTexture(mDevice,
-                                                 {width, height, rhi::RasterFormat::Rgba16Float, true},
+                                                 {extent.Width, extent.Height, rhi::RasterFormat::Rgba16Float, true},
                                                  {},
                                                  inoutAttachment.Texture);
         if (IsAccepted(status) == false)
         {
             return status;
         }
-        inoutAttachment.Bytes = uint64{width} * height * ATTACHMENT_BYTES_PER_PIXEL;
+        inoutAttachment.Bytes = uint64{extent.Width} * extent.Height * ATTACHMENT_BYTES_PER_PIXEL;
     }
     const Status texture = rhi::GetStatus(mDevice, inoutAttachment.Texture);
     if (texture != Status::Ready)
@@ -240,18 +241,9 @@ RenderGraphScreenSpaceGiView::~RenderGraphScreenSpaceGiView() noexcept
     }
 }
 
-Status
-RenderGraphScreenSpaceGiView::Prepare([[maybe_unused]] const RenderGraphScreenSpaceGi& resources,
-                                      [[maybe_unused]] const ViewDescription& camera,
-                                      [[maybe_unused]] const math::Matrix4& clipToWorld,
-                                      [[maybe_unused]] uint32 width,
-                                      [[maybe_unused]] uint32 height,
-                                      [[maybe_unused]] float32 exposure,
-                                      [[maybe_unused]] uint32 toneCurve,
-                                      [[maybe_unused]] BorrowedView<const rhi::RasterBindingResource> resolveResources,
-                                      [[maybe_unused]] rhi::TextureViewHandle normal,
-                                      [[maybe_unused]] rhi::TextureViewHandle base,
-                                      [[maybe_unused]] rhi::TextureViewHandle depth) noexcept
+Status RenderGraphScreenSpaceGiView::Prepare([[maybe_unused]] const RenderGraphScreenSpaceGi& resources,
+                                             [[maybe_unused]] const ViewDescription& camera,
+                                             [[maybe_unused]] const Inputs& inputs) noexcept
 {
 #if defined(LUDUS_RENDERER_SCREEN_SPACE_GI)
     namespace trace = shaders::renderer_screen_space_gi_trace::slots;
@@ -263,13 +255,13 @@ RenderGraphScreenSpaceGiView::Prepare([[maybe_unused]] const RenderGraphScreenSp
         mTraceImage = isHalf == true ? Targets::HalfTrace : Targets::FullTrace;
         const ScreenSpaceGiParameters parameters
         {
-            .ClipToWorldRows = math::Transpose(clipToWorld),
+            .ClipToWorldRows = math::Transpose(inputs.ClipToWorld),
             .WorldToClipRows = math::Transpose(camera.WorldToClip),
-            .ExtentPixel = {static_cast<float32>(width),
-                            static_cast<float32>(height),
+            .ExtentPixel = {static_cast<float32>(inputs.Extent.Width),
+                            static_cast<float32>(inputs.Extent.Height),
                             isHalf == true ? static_cast<float32>(HALF_RESOLUTION_DIVISOR) : 1.F,
                             camera.Depth == DepthConvention::ReverseZ ? 0.F : 1.F},
-            .Display = {exposure, static_cast<float32>(toneCurve), 0, 0},
+            .Display = {inputs.Exposure, static_cast<float32>(inputs.ToneCurve), 0, 0},
         };
         mStatus = rhi::CreateBuffer(resources.mDevice,
                                     {rhi::BufferRole::Uniform, sizeof(parameters)},
@@ -292,11 +284,11 @@ RenderGraphScreenSpaceGiView::Prepare([[maybe_unused]] const RenderGraphScreenSp
         usize count = 0;
         for (const rhi::RasterBinding& binding : resolve.Bindings)
         {
-            if (count == selected.GetSize() || binding.Binding >= resolveResources.GetSize())
+            if (count == selected.GetSize() || binding.Binding >= inputs.ResolveResources.GetSize())
             {
                 return mStatus = Status::InvalidDescription;
             }
-            selected[count++] = resolveResources[binding.Binding];
+            selected[count++] = inputs.ResolveResources[binding.Binding];
         }
         mStatus = rhi::CreateBindingSet(resources.mDevice,
                                         resolve.Layout,
@@ -308,8 +300,8 @@ RenderGraphScreenSpaceGiView::Prepare([[maybe_unused]] const RenderGraphScreenSp
         }
         const rhi::RasterBindingResource traceResources[]{
             { .Binding = trace::GI_SENDER_TEXTURE, .Texture = resources.mAttachments[Targets::Sender].Sampled },
-            { .Binding = trace::GI_NORMAL_TEXTURE, .Texture = normal },
-            { .Binding = trace::GI_DEPTH_TEXTURE, .Texture = depth },
+            { .Binding = trace::GI_NORMAL_TEXTURE, .Texture = inputs.Normal },
+            { .Binding = trace::GI_DEPTH_TEXTURE, .Texture = inputs.Depth },
             { .Binding = trace::GI_VIEW, .Buffer = mParameters, .Size = sizeof(ScreenSpaceGiParameters) },
         };
         mStatus = rhi::CreateBindingSet(resources.mDevice,
@@ -321,10 +313,10 @@ RenderGraphScreenSpaceGiView::Prepare([[maybe_unused]] const RenderGraphScreenSp
             return mStatus;
         }
         const rhi::RasterBindingResource compositeResources[]{
-            { .Binding = composite::GI_NORMAL_TEXTURE, .Texture = normal },
-            { .Binding = composite::GI_DEPTH_TEXTURE, .Texture = depth },
+            { .Binding = composite::GI_NORMAL_TEXTURE, .Texture = inputs.Normal },
+            { .Binding = composite::GI_DEPTH_TEXTURE, .Texture = inputs.Depth },
             { .Binding = composite::GI_RADIANCE_TEXTURE, .Texture = resources.mAttachments[Targets::Radiance].Sampled },
-            { .Binding = composite::GI_BASE_TEXTURE, .Texture = base },
+            { .Binding = composite::GI_BASE_TEXTURE, .Texture = inputs.Base },
             { .Binding = composite::GI_TRACE_TEXTURE, .Texture = resources.mAttachments[mTraceImage].Sampled },
             { .Binding = composite::GI_VIEW, .Buffer = mParameters, .Size = sizeof(ScreenSpaceGiParameters) },
         };

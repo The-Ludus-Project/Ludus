@@ -1121,11 +1121,9 @@ Status RenderGraphDeferredPass::pollScreenSpaceGi() noexcept
 {
     RenderGraphDeferredTargets& targets = *mTargetsOrNull;
     RenderGraphDeferredProgram& program = *targets.mProgramOrNull;
-    const Status ready = targets.mScreenSpaceGi.Prepare(program.mDevice,
-                                                        program.mVertex,
-                                                        targets.mWidth,
-                                                        targets.mHeight,
-                                                        mCamera.DiffuseBounce);
+    const ScreenSpaceGiExtent extent{ .Width = targets.mWidth, .Height = targets.mHeight };
+    const Status ready =
+        targets.mScreenSpaceGi.Prepare(program.mDevice, program.mVertex, extent, mCamera.DiffuseBounce);
     if (ready == Status::Unsupported)
     {
         mShouldDrawScreenSpaceGi = false;
@@ -1144,15 +1142,16 @@ Status RenderGraphDeferredPass::pollScreenSpaceGi() noexcept
     constexpr usize BASE_TARGET = 1;
     return mScreenSpaceGi.Prepare(targets.mScreenSpaceGi,
                                   mCamera,
-                                  clipToWorld,
-                                  targets.mWidth,
-                                  targets.mHeight,
-                                  mExposure,
-                                  mToneCurve,
-                                  {mResolveResources.GetData(), mResolveResources.GetSize()},
-                                  targets.mSampled[NORMAL_TARGET],
-                                  targets.mSampled[BASE_TARGET],
-                                  targets.mDepth);
+                                  {
+                                      .ClipToWorld = clipToWorld,
+                                      .Extent = extent,
+                                      .Exposure = mExposure,
+                                      .ToneCurve = mToneCurve,
+                                      .ResolveResources = {mResolveResources.GetData(), mResolveResources.GetSize()},
+                                      .Normal = targets.mSampled[NORMAL_TARGET],
+                                      .Base = targets.mSampled[BASE_TARGET],
+                                      .Depth = targets.mDepth,
+                                  });
 }
 Status RenderGraphDeferredPass::pollSkin() noexcept
 {

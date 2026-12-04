@@ -6,6 +6,13 @@
 
 namespace ludus::graphics::renderer::internal
 {
+/// Width and height of a screen-space diffuse attachment in pixels.
+struct ScreenSpaceGiExtent final
+{
+    foundation::uint32 Width = 0;
+    foundation::uint32 Height = 0;
+};
+
 /// Immutable extent and reusable fullscreen resources shared by camera generations.
 class RenderGraphScreenSpaceGi final
 {
@@ -17,21 +24,20 @@ public:
 
     [[nodiscard]] rhi::RasterStatus Prepare(rhi::DeviceHandle device,
                                             rhi::RasterShaderHandle vertex,
-                                            foundation::uint32 width,
-                                            foundation::uint32 height,
+                                            ScreenSpaceGiExtent extent,
                                             ScreenSpaceDiffuse mode) noexcept;
     [[nodiscard]] foundation::uint64 GetAttachmentBytes() const noexcept;
 
 private:
     friend class RenderGraphScreenSpaceGiView;
-    enum Stage : foundation::usize
+    enum Stage : foundation::uint8
     {
         Resolve,
         Trace,
         Composite,
         StageCount,
     };
-    enum Image : foundation::usize
+    enum Image : foundation::uint8
     {
         Radiance,
         Sender,
@@ -56,8 +62,7 @@ private:
         bool HasViews = false;
     };
 
-    [[nodiscard]] rhi::RasterStatus
-    prepareAttachment(Attachment& inoutAttachment, foundation::uint32 width, foundation::uint32 height) noexcept;
+    [[nodiscard]] rhi::RasterStatus prepareAttachment(Attachment& inoutAttachment, ScreenSpaceGiExtent extent) noexcept;
 
     rhi::DeviceHandle mDevice{};
     foundation::StaticArray<Program, StageCount> mPrograms{};
@@ -75,17 +80,20 @@ public:
     RenderGraphScreenSpaceGiView(const RenderGraphScreenSpaceGiView&) = delete;
     RenderGraphScreenSpaceGiView& operator=(const RenderGraphScreenSpaceGiView&) = delete;
 
-    [[nodiscard]] rhi::RasterStatus Prepare(const RenderGraphScreenSpaceGi& resources,
-                                            const ViewDescription& camera,
-                                            const foundation::math::Matrix4& clipToWorld,
-                                            foundation::uint32 width,
-                                            foundation::uint32 height,
-                                            foundation::float32 exposure,
-                                            foundation::uint32 toneCurve,
-                                            foundation::BorrowedView<const rhi::RasterBindingResource> resolveResources,
-                                            rhi::TextureViewHandle normal,
-                                            rhi::TextureViewHandle base,
-                                            rhi::TextureViewHandle depth) noexcept;
+    struct Inputs final
+    {
+        foundation::math::Matrix4 ClipToWorld;
+        ScreenSpaceGiExtent Extent;
+        foundation::float32 Exposure = 0;
+        foundation::uint32 ToneCurve = 0;
+        foundation::BorrowedView<const rhi::RasterBindingResource> ResolveResources;
+        rhi::TextureViewHandle Normal{};
+        rhi::TextureViewHandle Base{};
+        rhi::TextureViewHandle Depth{};
+    };
+
+    [[nodiscard]] rhi::RasterStatus
+    Prepare(const RenderGraphScreenSpaceGi& resources, const ViewDescription& camera, const Inputs& inputs) noexcept;
     [[nodiscard]] rhi::RasterStatus Draw(const rhi::RasterVertexSlice& vertices,
                                          rhi::BufferHandle indices,
                                          const rhi::RasterPassDescription& output) const noexcept;
