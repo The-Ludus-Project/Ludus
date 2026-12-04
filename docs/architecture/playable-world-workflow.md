@@ -150,6 +150,34 @@ and approximate scope before the build. The result offers **Open Package** and
 app from its own window. A fixed camera and additional control schemes can join
 the same start, session, behavior and package contracts as they qualify.
 
+For a built-in Raster World on macOS, use a saved version-2 project and choose
+**Release → Package Release → macos-world-release**. Select a macOS Release SDK
+with `PlayableWorldRaster`. A World with Interact Behavior also needs the SDK's
+optional Behavior provider. The dialog shows the saved Starting World and
+spawn from Play Settings. **Save and Continue** writes pending edits for that
+World and the open script before preparing the package. **Cancel** keeps the
+previous saved inputs and package.
+
+Release runs the same World preparation and paired script cook as Play. It
+packages the SDK's native player, the prepared snapshot with its runtime
+dependencies, and the saved starting spawn. It signs the app ad hoc and verifies
+the ZIP from a clean extraction. Extract `game.zip` and open **Ludus World.app**
+from any folder. The app starts in the saved World without an Editor, SDK or
+project source tree. `build-info.json` records the SDK and target identities,
+World and start digests, and the exact runtime snapshot digest.
+
+For a repeatable local check, build the Behavior-enabled Release SDK with
+`-DLUDUS_COMPILED_LOG_LEVEL=2` so the fixture can confirm the player's rendered
+samples and script results. The fixture packages two saved bindings through
+the Editor Release adapter and checks that a missing World preserves the prior
+archive. `--offline` also denies network access during one relocated run.
+
+```sh
+python3 apps/first_person_player/tests/release_fixture.py \
+  --editor /absolute/path/to/ludus_editor --sdk /absolute/path/to/release-sdk \
+  --workspace /absolute/path/to/new-fixture-directory --offline
+```
+
 ## Architecture and ownership
 
 ```mermaid

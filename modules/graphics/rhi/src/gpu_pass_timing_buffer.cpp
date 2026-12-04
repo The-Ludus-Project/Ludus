@@ -8,7 +8,7 @@ bool GpuPassTimingBuffer::CanArm() const noexcept
 }
 void GpuPassTimingBuffer::Arm() noexcept
 {
-    mReport = { .State = GpuTimingState::Armed };
+    resetReport(GpuTimingState::Armed);
     mIsCapturingFrame = false;
 }
 void GpuPassTimingBuffer::BeginFrame() noexcept
@@ -26,9 +26,21 @@ void GpuPassTimingBuffer::Submit() noexcept
 }
 void GpuPassTimingBuffer::Reset() noexcept
 {
-    mReport = {};
+    resetReport(GpuTimingState::Empty);
     mIsCapturingFrame = false;
     static_cast<void>(CloseScopes());
+}
+void GpuPassTimingBuffer::resetReport(GpuTimingState state) noexcept
+{
+    // Clear entries in place so the backend never needs a full report on the call stack.
+    mReport.State = state;
+    mReport.Count = 0;
+    mReport.DroppedPasses = 0;
+    mReport.ClockUncertaintyNanoseconds = 0;
+    for (GpuPassTiming& pass : mReport.Passes)
+    {
+        pass = {};
+    }
 }
 bool GpuPassTimingBuffer::BeginScope(const GpuScopeDescription& scope) noexcept
 {

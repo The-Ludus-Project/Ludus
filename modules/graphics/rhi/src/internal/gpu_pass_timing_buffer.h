@@ -57,6 +57,8 @@ public:
     }
 
 private:
+    void resetReport(GpuTimingState state) noexcept;
+
     GpuPassTimings mReport;
     foundation::StaticArray<GpuScopeDescription, MAX_GPU_SCOPE_DEPTH> mScopes{};
     foundation::uint64 mEpoch = 1;

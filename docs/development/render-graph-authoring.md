@@ -7937,8 +7937,9 @@ covered side. The
 **Sky visibility** lighting view also evaluates every pixel, because the target keeps
 the irradiance rather than the visibility. The target is RGBA16F with private depth,
 12 bytes per texel, reported by
-`RenderGraphAllocationReport::DeferredSkyVisibilityAttachmentBytes`. The cooked
-resolve of a World without an Atmosphere still evaluates every pixel.
+`RenderGraphAllocationReport::DeferredSkyVisibilityAttachmentBytes`. Without an
+Atmosphere, the resolve evaluates sky visibility at full resolution when the World
+has environment light or the **Sky visibility** lighting view is selected.
 
 In Worlds wider than 32 m on any axis, one additional 1024 × 1024 square can
 refine the same 64 directions. Each local map covers 16 m across its projection

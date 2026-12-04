@@ -428,10 +428,11 @@ rhi::RasterStatus GraphDisplayFrames::PollCopy() noexcept
     mIsSubmitted = false;
     return completed == rhi::RasterStatus::Ready ? startCopyCompose() : completed;
 }
-void GraphDisplayFrames::PublishCopy() noexcept
+void GraphDisplayFrames::PublishCopy(const WorldLightingFrame& lighting) noexcept
 {
     LUDUS_REQUIRE(mCompleted >= 0);
     mClean = mCompleted;
+    mLighting = lighting;
     if (mCompletedDisplay >= 0)
     {
         mLatest = mCompletedDisplay;
@@ -487,6 +488,7 @@ rhi::RasterStatus GraphDisplayFrames::TakeFrameRead(rhi::NativeDeviceLease devic
     ++slot.Readers;
     slot.ReadProducerOrdinal = candidate.Image.ProducerOrdinal;
     candidate.Token = mSerial;
+    candidate.Lighting = mLighting;
     candidate.Slot = static_cast<uint32>(mLatest);
     outRead = candidate;
     return rhi::RasterStatus::Ready;

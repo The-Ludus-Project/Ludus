@@ -9,6 +9,7 @@
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
 #include "internal/world_coverage.h"
+#include "internal/world_light_flicker.h"
 #include "internal/world_material_creation.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
@@ -1338,7 +1339,22 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                     return false;
                 }
             }
-            const qsizetype extensionFields = terrainPayloads + (hasCoverage == true ? 1 : 0);
+            const bool hasFlicker = isBuiltInLight == true && props.contains(WORLD_LIGHT_FLICKER) == true;
+            if (hasFlicker == true)
+            {
+                gameplay::world::LightFlicker flicker;
+                if (ReadWorldLightFlicker(props.value(WORLD_LIGHT_FLICKER), flicker, error) == false)
+                {
+                    error.prepend(e.value(QStringLiteral("name")).toString() + QStringLiteral(" / Light / "));
+                    return false;
+                }
+                if (flicker.IsEnabled == true && props.value(QStringLiteral("bakeAlwaysOn")).toBool() == true)
+                {
+                    return Fail(error, QStringLiteral("Clear Bake always-on lighting before enabling Flicker."));
+                }
+            }
+            const qsizetype extensionFields =
+                terrainPayloads + (hasCoverage == true ? 1 : 0) + (hasFlicker == true ? 1 : 0);
             if (recognizedPropertyCount + extensionFields != props.size())
             {
                 return Fail(error,

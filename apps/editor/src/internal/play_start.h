@@ -8,6 +8,7 @@
 // `ludus.project.json` reject unknown fields, so a separate file keeps their
 // descriptor contract unchanged. See docs/architecture/playable-world-workflow.md.
 
+#include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/base/types.h>
 
 #include <QByteArray>
@@ -27,7 +28,7 @@ inline constexpr foundation::int64 MAX_PLAY_START_BYTES = foundation::int64{16} 
 /// Largest project-relative Starting World path, in UTF-8 bytes (the descriptor's path limit).
 inline constexpr foundation::usize MAX_PLAY_START_WORLD_BYTES = 4096;
 /// Largest spawn entity key, in UTF-8 bytes. World entity keys are UUIDs or short version-1 IDs.
-inline constexpr foundation::usize MAX_PLAY_START_SPAWN_BYTES = 128;
+inline constexpr foundation::usize MAX_PLAY_START_SPAWN_BYTES = content::scene_format::MAX_PLAYABLE_SPAWN_KEY_BYTES;
 /// Largest renderer name a Play start file may ask for, in UTF-8 bytes, including one Play cannot draw.
 inline constexpr foundation::usize MAX_PLAY_START_RENDERER_BYTES = 128;
 

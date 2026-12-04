@@ -922,6 +922,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_materials_panel.cpp
     src/builtin_world.cpp
     src/internal/world_celestial_light.h src/world_celestial_light.cpp
+    src/internal/world_light_flicker.h src/world_light_flicker.cpp
     src/internal/world_climate.h src/world_climate.cpp
     src/internal/world_environment_panel.h src/world_environment_panel.cpp
     src/internal/world_earth_location.h src/world_earth_location.cpp

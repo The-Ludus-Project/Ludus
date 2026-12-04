@@ -1,5 +1,7 @@
 #include "playable_snapshot.h"
 
+#include <ludus/foundation/base/checked_integer.hpp>
+
 #include <ludus/content/content.h>
 #include <ludus/content/scene_format/limits.h>
 #include <ludus/content/scene_format/playable_world.h>
@@ -299,7 +301,74 @@ bool ReadSpawn(JsonValue value, std::string_view key, PlayerSpawn& outSpawn) noe
     return true;
 }
 
-bool ReadBindings(JsonValue root, PlayableSnapshot& inoutSnapshot) noexcept
+bool ReadLightFlicker(JsonValue value, gameplay::world::LightFlicker& outSettings) noexcept
+{
+    const auto readUint32 = [](JsonValue property, uint32& outNumber) noexcept {
+        uint64 number = 0;
+        return property.Integer(number) == true && TryIntegerCast(number, outNumber) == true;
+    };
+    gameplay::world::LightFlicker candidate;
+    if (value.Fields({"enabled",
+                      "minimumPercent",
+                      "dipsPerMinute",
+                      "fadeDownMilliseconds",
+                      "holdMilliseconds",
+                      "recoveryMilliseconds",
+                      "irregularityPercent",
+                      "seed"}) == false ||
+        value.Get("enabled").Boolean(candidate.IsEnabled) == false ||
+        readUint32(value.Get("minimumPercent"), candidate.MinimumPercent) == false ||
+        readUint32(value.Get("dipsPerMinute"), candidate.DipsPerMinute) == false ||
+        readUint32(value.Get("fadeDownMilliseconds"), candidate.FadeDownMilliseconds) == false ||
+        readUint32(value.Get("holdMilliseconds"), candidate.HoldMilliseconds) == false ||
+        readUint32(value.Get("recoveryMilliseconds"), candidate.RecoveryMilliseconds) == false ||
+        readUint32(value.Get("irregularityPercent"), candidate.IrregularityPercent) == false ||
+        readUint32(value.Get("seed"), candidate.Seed) == false ||
+        gameplay::world::IsLightFlickerValid(candidate) == false)
+    {
+        return false;
+    }
+    outSettings = candidate;
+    return true;
+}
+
+bool ReadLightFlickerBinding(JsonValue entity, PlayableSnapshot& inoutSnapshot) noexcept
+{
+    const JsonValue light = entity.Get("light");
+    PlayerLightFlicker entry;
+    bool isLightEnabled = false;
+    bool shouldBake = false;
+    const JsonValue bake = light.Get("bakeAlwaysOn");
+    if (ReadLightFlicker(light.Get("flicker"), entry.Settings) == false ||
+        light.Get("enabled").Boolean(isLightEnabled) == false ||
+        (bake.Valid() == true && bake.Boolean(shouldBake) == false) ||
+        (shouldBake == true && entry.Settings.IsEnabled == true) ||
+        ReadSourceId(entity.Get("lightSourceId"), entry.SourceId) == false || entry.SourceId == 0)
+    {
+        return false;
+    }
+    if (entry.Settings.IsEnabled == false || isLightEnabled == false)
+    {
+        return true;
+    }
+    for (const PlayerLightFlicker& existing : inoutSnapshot.LightFlickers)
+    {
+        if (existing.SourceId == entry.SourceId)
+        {
+            return false;
+        }
+    }
+    for (const resources::SceneLight& source : inoutSnapshot.Scene.Lights)
+    {
+        if (source.SourceId == entry.SourceId && source.IsEnabled == true)
+        {
+            return inoutSnapshot.LightFlickers.TryAdd(entry);
+        }
+    }
+    return false;
+}
+
+bool ReadBindings(JsonValue root, bool hasFlickerFormat, PlayableSnapshot& inoutSnapshot) noexcept
 {
     const JsonValue entities = root.Get("entities");
     const JsonValue objects = root.Get("objects");
@@ -330,6 +399,11 @@ bool ReadBindings(JsonValue root, PlayableSnapshot& inoutSnapshot) noexcept
             {
                 return false;
             }
+        }
+        if (entity.Get("light").Get("flicker").Valid() == true &&
+            (hasFlickerFormat == false || ReadLightFlickerBinding(entity, inoutSnapshot) == false))
+        {
+            return false;
         }
         const JsonValue rasterShadows = entity.Get("light").Get("rasterShadows");
         if (rasterShadows.Valid() == true)
@@ -403,11 +477,14 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     const JsonValue root = candidate.Manifest.Root();
     uint64 version = 0;
     if (root.Get("version").Integer(version) == false ||
-        (version != format::PLAYABLE_WORLD_VERSION && version != format::PLAYABLE_WORLD_BEHAVIOR_VERSION))
+        (version != format::PLAYABLE_WORLD_VERSION && version != format::PLAYABLE_WORLD_BEHAVIOR_VERSION &&
+         version != format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION))
     {
         return;
     }
-    const bool hasBehaviorPackage = version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION;
+    const bool hasFlickerFormat = version == format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION;
+    const bool hasBehaviorPackage = version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION ||
+                                    (hasFlickerFormat == true && root.Get("behaviorPackage").Valid() == true);
     const bool hasManifestFields = hasBehaviorPackage == true ? root.Fields({"version",
                                                                              "renderer",
                                                                              "world",
@@ -476,7 +553,8 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
         (bundle.empty() == false &&
          resources::SceneDefinition::Decode(bundle.data(), bundle.size(), candidate.Scene) != resources::Status::Ok) ||
         ReadAtmosphere(root.Get("atmosphere"), candidate.Atmosphere) == false ||
-        ReadClimate(root.Get("climate"), candidate.Climate) == false || ReadBindings(root, candidate) == false)
+        ReadClimate(root.Get("climate"), candidate.Climate) == false ||
+        ReadBindings(root, hasFlickerFormat, candidate) == false)
     {
         return;
     }

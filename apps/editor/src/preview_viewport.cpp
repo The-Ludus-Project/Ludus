@@ -938,10 +938,22 @@ struct PreviewViewport::State final
     EmptyWorldView* MessageOrNull = nullptr;
     uint64 Presented = 0;
     WorldLightingFrame PresentedWorldLighting;
+    void SetPresentedLighting(const WorldLightingFrame& lighting)
+    {
+        const bool hasChanged = PresentedWorldLighting.BakeKey != lighting.BakeKey ||
+                                PresentedWorldLighting.BakeMode != lighting.BakeMode ||
+                                PresentedWorldLighting.ProbeReceiverDraws != lighting.ProbeReceiverDraws ||
+                                PresentedWorldLighting.HasProbeLightingOutput != lighting.HasProbeLightingOutput;
+        PresentedWorldLighting = lighting;
+        if (hasChanged == true)
+        {
+            Q_EMIT Widget->ProbePresentationChanged();
+        }
+    }
     /// Count an image handed to Qt and report it at the observation point ImagePresented documents.
     void NotePresentedImage(const WorldLightingFrame& lighting = {})
     {
-        PresentedWorldLighting = lighting;
+        SetPresentedLighting(lighting);
         ++Presented;
         Q_EMIT Widget->ImagePresented(time::NowTicks());
     }
@@ -1046,7 +1058,7 @@ struct PreviewViewport::State final
                     QSizeF(mState.ProjectGraph->GetImage().size()).scaled(boundingRect().size(), Qt::KeepAspectRatio);
                 node->setRect(QRectF(QPointF((width() - size.width()) / 2, (height() - size.height()) / 2), size));
                 mState.PresentedCpuImageKey = mState.ProjectGraph->GetImage().cacheKey();
-                mState.NotePresentedImage();
+                mState.NotePresentedImage(mState.ProjectGraph->GetPublishedLighting());
                 return node;
             }
             if (mState.Pending >= 0)
@@ -1676,7 +1688,7 @@ private:
         // Its obsolete node owns no texture and cannot record further sampling.
         delete Item;
         Item = nullptr;
-        PresentedWorldLighting = {};
+        SetPresentedLighting({});
         delete CpuWrapperOrNull;
         CpuWrapperOrNull = nullptr;
         PresentedCpuImageKey = 0;
@@ -1839,6 +1851,7 @@ private:
             frame.HasLease = true;
             if (ProjectGraph.isNull() == false && Source == &ProjectGraph->GetDisplayFrames())
             {
+                frame.WorldLighting = frame.Read.Lighting;
                 const ViewportFrameTrace& trace = ProjectGraph->GetFrameTrace();
                 frame.TraceIdentity = trace.GetPublishedIdentity();
                 frame.FrameBeginTicks = trace.GetPublishedBeginTicks();
@@ -2564,6 +2577,19 @@ void PreviewViewport::connectFrameSource()
         mFrameReadyConnection =
             connect(mFrameSource, &ViewportFrameSource::FrameReady, this, &PreviewViewport::ShowFrame);
     }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    else if (mState->ProjectGraph.isNull() == false && mFrameSource == &mState->ProjectGraph->GetDisplayFrames())
+    {
+        // An imported World admits its frames explicitly. Once admitted, a ready graph image can request
+        // a paint immediately; waiting for the viewport's service timer can miss the next refresh.
+        mFrameReadyConnection = connect(mFrameSource, &ViewportFrameSource::FrameReady, this, [this]() {
+            if (mState->CanShowFrames == true && mState->Window != nullptr)
+            {
+                mState->showFrame();
+            }
+        });
+    }
+#endif
 }
 void PreviewViewport::SetFrameSource(ViewportFrameSource* frameSourceOrNull)
 {
@@ -2786,6 +2812,12 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
         {
             mObjectInteraction->SetImageSize(mState->ProjectGraph->GetTargetSize());
             applyPresentedView();
+            if (mState->Window == nullptr && mState->GraphViewOrNull->isVisible() == true &&
+                mState->ProjectGraph->HasGpuFrame() == false && mState->GraphViewOrNull->GetImage().isNull() == false &&
+                mState->GraphViewOrNull->GetImage().cacheKey() == mState->ProjectGraph->GetImage().cacheKey())
+            {
+                mState->SetPresentedLighting(mState->ProjectGraph->GetPublishedLighting());
+            }
         }
     });
     updateStatistics();
@@ -3572,7 +3604,7 @@ uint64 PreviewViewport::GetPresentedGraphFrameSerial() const noexcept
 }
 void PreviewViewport::ClearFrame(const QString& text)
 {
-    mState->PresentedWorldLighting = {};
+    mState->SetPresentedLighting({});
 #if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
     mState->BrowserOrNull->ClearFrame();
     mState->BrowserOrNull->hide();

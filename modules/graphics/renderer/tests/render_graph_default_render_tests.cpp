@@ -897,9 +897,20 @@ TEST_CASE("default clustered deferred draws baked surface charts and omits the b
     CHECK(fixture.Pixels[realtime] < CODE_TOLERANCE);
     CHECK(static_cast<float32>(fixture.Pixels[realtime + 2]) > diffuseCodes / 2);
 
+    // An additive bounce chart leaves the direct diffuse live while keeping the chart term.
+    inputs.BakedLightIds = {};
+    constexpr uint64 BOUNCE_ONLY_REVISION = 2;
+    REQUIRE(update(BOUNCE_ONLY_REVISION) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Graph.GetReport().Resources.SurfaceChartDraws == 1);
+    render();
+    CHECK(math::Abs(static_cast<float32>(fixture.Pixels[center]) - CHART_IRRADIANCE * diffuseCodes) <= CODE_TOLERANCE);
+    CHECK(math::Abs(static_cast<float32>(fixture.Pixels[center + 2]) - (diffuseCodes + specularCodes)) <=
+          CODE_TOLERANCE);
+
     // A mismatched placement returns the draw to the realtime G-buffer: no chart term and the live diffuse back.
     charts[1].MeshToWorld.Translation.Y += 1;
-    REQUIRE(update(2) == rhi::RasterStatus::Ready);
+    constexpr uint64 MISMATCHED_PLACEMENT_REVISION = BOUNCE_ONLY_REVISION + 1;
+    REQUIRE(update(MISMATCHED_PLACEMENT_REVISION) == rhi::RasterStatus::Ready);
     CHECK(fixture.Graph.GetReport().Resources.SurfaceChartDraws == 0);
     render();
     CHECK(fixture.Pixels[center] < CODE_TOLERANCE);
@@ -909,8 +920,8 @@ TEST_CASE("default clustered deferred draws baked surface charts and omits the b
     // A chart table that does not match the draw list is rejected and keeps the last drawable scene.
     charts[1].MeshToWorld = items[1].MeshToWorld;
     inputs.SurfaceCharts = {charts.GetData(), 1};
-    CHECK(update(3) == rhi::RasterStatus::InvalidDescription);
-    CHECK(fixture.Graph.GetDrawableSceneRevision() == 2);
+    CHECK(update(MISMATCHED_PLACEMENT_REVISION + 1) == rhi::RasterStatus::InvalidDescription);
+    CHECK(fixture.Graph.GetDrawableSceneRevision() == MISMATCHED_PLACEMENT_REVISION);
 }
 
 TEST_CASE("bilinear GPU sampling matches pixel centers and clamps source edges", "[render-graph][gpu][bilinear]")
@@ -2561,6 +2572,13 @@ void DrawSkyVisibilityScenes(const PackageLocation& location, Array<uint64>& ino
         CHECK(fixture.Pixels[under] < 192);
         CHECK(fixture.Pixels[under] == fixture.Pixels[under + 1]);
         CHECK(fixture.Pixels[under] == fixture.Pixels[under + 2]);
+
+        const uint8 coveredVisibility = fixture.Pixels[under];
+        inputs.Environment = {};
+        REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+        render();
+        CHECK(fixture.Pixels[above] >= 254);
+        CHECK(fixture.Pixels[under] == coveredVisibility);
     }
     SECTION("term views isolate the environment from emission and lights")
     {

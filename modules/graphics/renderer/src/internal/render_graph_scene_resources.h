@@ -56,8 +56,8 @@ public:
     [[nodiscard]] const PreparedShadowResources& GetShadowResources() const noexcept;
     [[nodiscard]] rhi::RasterStatus
     PrepareCameraShadows(const DirectionalNearFootprint& footprint,
-                         foundation::core::UniquePtr<PreparedShadowResources>& outReplacement) const noexcept;
-    void CommitCameraShadows(foundation::core::UniquePtr<PreparedShadowResources>& inoutReplacement) noexcept;
+                         foundation::SharedPtr<PreparedShadowResources>& outReplacement) const noexcept;
+    void CommitCameraShadows(foundation::SharedPtr<PreparedShadowResources>& inoutReplacement) noexcept;
     /// Whether the admitted camera slice would use exactly the currently prepared near projections.
     [[nodiscard]] bool CanReuseDirectionalNearCascades(const DirectionalNearFootprint& footprint) const noexcept;
     /// Mesh-light faces that have yet to be submitted.
@@ -89,11 +89,15 @@ public:
     [[nodiscard]] rhi::RasterStatus Prepare(const RenderGraphSceneDescription& scene,
                                             foundation::core::UniquePtr<ForwardSceneGeneration>& outGeneration,
                                             const DirectionalNearFootprint& footprint = {},
-                                            const ForwardSceneGeneration* matchingCastersOrNull = nullptr) noexcept;
+                                            const ForwardSceneGeneration* matchingCastersOrNull = nullptr,
+                                            bool canReuseGeometry = false) noexcept;
     void Reset() noexcept;
     [[nodiscard]] RenderGraphSceneResourceReport GetReport() const noexcept;
 
 private:
+    [[nodiscard]] rhi::RasterStatus prepareIntensityUpdate(ForwardSceneGeneration& inoutGeneration,
+                                                           const ForwardSceneGeneration& previous,
+                                                           const LightSelection& normalized) noexcept;
     struct State;
     foundation::core::UniquePtr<State> mState;
     friend class ForwardSceneGeneration;

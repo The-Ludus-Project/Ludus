@@ -128,10 +128,13 @@ bool ToolProcess::Start(const ToolLaunch& launch)
     // shell is involved and argument boundaries are preserved end to end.
     QStringList args;
     args << launch.AdapterPath << QStringLiteral("--stdio") << QStringLiteral("--tooling-root") << launch.ToolingRoot;
+    if (launch.Operation == ToolOperation::PlayWorld || launch.EditorExecutable.isEmpty() == false)
+    {
+        args << QStringLiteral("--editor-executable") << launch.EditorExecutable;
+    }
     if (launch.Operation == ToolOperation::PlayWorld)
     {
-        args << QStringLiteral("--editor-executable") << launch.EditorExecutable << QStringLiteral("--builtin-player")
-             << launch.BuiltInPlayer;
+        args << QStringLiteral("--builtin-player") << launch.BuiltInPlayer;
     }
     Process_.setProgram(launch.PythonPath);
     Process_.setArguments(args);

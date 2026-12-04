@@ -810,9 +810,14 @@ bool PreviewGpuGeneration::shouldBakeLighting() const noexcept
 #endif
 }
 
-QByteArray PreviewGpuGeneration::GetPublishedBakeKey() const
+const WorldSurfaceBake* PreviewGpuGeneration::GetPublishedBakeOrNull() const noexcept
 {
-    return mPublishedBake.Source.isNull() == false ? mPublishedBake.Source->LightingKey : QByteArray{};
+    return mPublishedBake.Source.data();
+}
+
+usize PreviewGpuGeneration::GetPublishedProbeReceiverDraws() const noexcept
+{
+    return mPublishedBake.ProbeReceiverDraws;
 }
 
 QString PreviewGpuGeneration::DescribeBake() const
@@ -830,7 +835,11 @@ QString PreviewGpuGeneration::DescribeBake() const
         QString description = rhi::IsNull(mPublishedBake.ProbeVolume.Texture) == false
                                   ? QStringLiteral("always-on lighting and probe GI baked")
                                   : QStringLiteral("always-on lighting baked");
-        if (mPublishedBake.Source->HasCornerCharts == true)
+        if (mPublishedBake.Source->Mode == WorldSurfaceBakeMode::BounceOnlyCorners)
+        {
+            description += QStringLiteral(" (bounce only, direct lighting live)");
+        }
+        else if (mPublishedBake.Source->Mode == WorldSurfaceBakeMode::Corners)
         {
             description += QStringLiteral(" (corner charts)");
         }
@@ -936,6 +945,10 @@ rhi::RasterStatus PreviewGpuGeneration::prepareBake() noexcept
         {
             if (Lighting.Surfaces[i].ShouldExcludeFromBake == true)
             {
+                if (rhi::IsNull(mBakeCandidate.ProbeVolume.Texture) == false)
+                {
+                    ++mBakeCandidate.ProbeReceiverDraws;
+                }
                 continue;
             }
             const WorldSurfaceChart& chart = mSurfaceBake->Charts.at(static_cast<qsizetype>(i));
@@ -1146,8 +1159,11 @@ rhi::RasterStatus PreviewGpuGeneration::createLightingMaterial(usize objectIndex
         else
         {
             material.Bake = mBakeCandidate.Charts[objectIndex];
-            material.BakedDirectLightIds = {Source.AlwaysOnLightIds.constData(),
-                                            static_cast<usize>(Source.AlwaysOnLightIds.size())};
+            if (mSurfaceBake->Mode != WorldSurfaceBakeMode::BounceOnlyCorners)
+            {
+                material.BakedDirectLightIds = {Source.AlwaysOnLightIds.constData(),
+                                                static_cast<usize>(Source.AlwaysOnLightIds.size())};
+            }
         }
     }
     if (resources.HasEnvironment == true)

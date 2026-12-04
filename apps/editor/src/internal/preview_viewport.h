@@ -213,7 +213,7 @@ public:
     /// editor, which has no compiler worker or shader source tree.
     [[nodiscard]] PreviewShaderReload* GetShaderReloadOrNull() const noexcept;
     [[nodiscard]] foundation::uint64 PresentedFrames() const noexcept;
-    /// Provenance at the ImagePresented observation point. Empty for a frame from another source.
+    /// Lighting provenance of the shown World image. Empty for an image from a non-World source.
     [[nodiscard]] WorldLightingFrame GetPresentedWorldLightingFrame() const;
     /// True when either the shared-device or the offscreen readback path can show frames.
     [[nodiscard]] static bool CanPresent() noexcept;
@@ -242,6 +242,8 @@ Q_SIGNALS:
     /// synchronization, so it must not block or change this viewport.
     /// @param presentedTicks Monotonic foundation::time::NowTicks() reading in nanoseconds.
     void ImagePresented(foundation::uint64 presentedTicks);
+    /// The shown image changed its probe atlas, receiver bindings or output. Use a queued connection for widgets.
+    void ProbePresentationChanged();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

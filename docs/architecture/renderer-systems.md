@@ -7617,6 +7617,16 @@ the profile mean absolute error rose from 0.01210 to 0.01591. The same
 trigger excluded the broad control at 0.8 m height. The bound assumes an
 unoccluded finite panel parallel to the receiver.
 
+The experimental bounce-only profile uses the same signed level-zero tiles.
+For selected analytic sources it omits their direct connection at the
+virtual receiver. Subsequent material vertices still sample those lights.
+The chart contributes additive irradiance and the material leaves the
+baked-direct ID list empty. Raster therefore computes direct diffuse,
+specular and visibility at the shaded point. Volume probe data uses the same
+bounce integral as before. This removes the need to reconstruct direct peaks
+and direct shadow edges from the chart probes. Three corner sites can still
+miss variation in indirect lighting inside the triangle.
+
 The corner representation stays experimental. The measurements support
 level-zero seam reduction on compatible edges and show where interior
 samples or better split placement remain necessary. Use the

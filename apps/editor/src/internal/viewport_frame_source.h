@@ -6,16 +6,32 @@
 #include <ludus/graphics/rhi/native_interop.h>
 #include <ludus/graphics/rhi/raster.h>
 
+#include <QByteArray>
 #include <QObject>
 
 namespace ludus::editor
 {
+enum class WorldSurfaceBakeMode : foundation::uint8;
+
+/// Input and lighting provenance captured with a World viewport image.
+struct WorldLightingFrame final
+{
+    foundation::uint64 WorldRevision = 0;
+    foundation::uint64 CameraRevision = 0;
+    foundation::uint64 SubmittedTicks = 0;
+    QByteArray BakeKey;
+    WorldSurfaceBakeMode BakeMode{};
+    foundation::usize ProbeReceiverDraws = 0;
+    /// This image is the graph's Final output or the built-in Lit view.
+    bool HasProbeLightingOutput = false;
+};
+
 /// One displayed image as the viewport holds it: a native texture the Qt scene graph samples,
 /// plus the source's private record of how to close that read.
 ///
 /// The default ViewportFrameSource members fill Lease and Read (an RHI image lease and a
 /// native read of it); a source that presents imported native images instead uses Token and
-/// Slot to find its own record. The viewport only reads Image and passes the whole read back.
+/// Slot to find its own record. The viewport reads the image and lighting provenance, then returns the whole read.
 struct ViewportFrameRead final
 {
     /// Native descriptor of the image to wrap; valid until the read is ended.
@@ -28,6 +44,7 @@ struct ViewportFrameRead final
     foundation::uint64 Token = 0;
     /// Source-private slot for sources that do not use Lease and Read.
     foundation::uint32 Slot = 0;
+    WorldLightingFrame Lighting;
 };
 /// Producer of the display images that a PreviewViewport presents.
 ///

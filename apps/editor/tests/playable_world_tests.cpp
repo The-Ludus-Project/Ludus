@@ -227,6 +227,41 @@ TEST_CASE("Playable World freezes an applied glTF placement and admits only a co
     CHECK(ReadBytes(QDir(root).filePath("assets/catalog.json"_L1)) == catalog);
     CHECK(accepted.Manifest.Root().Get("climate").Null() == true);
     CHECK(accepted.Climate.IsEmpty() == true);
+    CHECK(accepted.LightFlickers.IsEmpty() == true);
+    SECTION("Flicker travels with the authored light identity and respects the enabled state")
+    {
+        const QString flickerOutput = temporary.filePath("flicker.luplay"_L1);
+        const QJsonObject flicker{{"enabled"_L1, true},
+                                  {"minimumPercent"_L1, 20},
+                                  {"dipsPerMinute"_L1, 9},
+                                  {"fadeDownMilliseconds"_L1, 80},
+                                  {"holdMilliseconds"_L1, 110},
+                                  {"recoveryMilliseconds"_L1, 180},
+                                  {"irregularityPercent"_L1, 70},
+                                  {"seed"_L1, 4}};
+        sunLight.insert("flicker"_L1, flicker);
+        sunComponents.insert("light"_L1, sunLight);
+        REQUIRE(world.Edit(sun, sunComponents, sunEntity.value("name"_L1).toString(), error) == true);
+        REQUIRE(PreparePlayableWorld(root, relative, world, QStringLiteral("raster"), flickerOutput, nullptr, error) ==
+                true);
+        first_person::PlayableSnapshot played;
+        REQUIRE(Decode(ReadBytes(flickerOutput), played) == true);
+        REQUIRE(played.LightFlickers.GetSize() == 1);
+        CHECK(played.LightFlickers[0].SourceId == ComputeEntitySourceId(sun));
+        CHECK(played.LightFlickers[0].Settings.Seed == 4);
+        CHECK(played.LightFlickers[0].Settings.HoldMilliseconds == 110);
+        CHECK(played.Scene.Lights[0].IntensityRgb == accepted.Scene.Lights[0].IntensityRgb);
+
+        sunLight.insert("enabled"_L1, false);
+        sunComponents.insert("light"_L1, sunLight);
+        REQUIRE(world.Edit(sun, sunComponents, sunEntity.value("name"_L1).toString(), error) == true);
+        // The disabled light also stops being the Atmosphere's linked source.
+        REQUIRE(world.Detach(sky, error, QStringLiteral("atmosphere")) == true);
+        REQUIRE(PreparePlayableWorld(root, relative, world, QStringLiteral("raster"), flickerOutput, nullptr, error) ==
+                true);
+        REQUIRE(Decode(ReadBytes(flickerOutput), played) == true);
+        CHECK(played.LightFlickers.IsEmpty() == true);
+    }
     SECTION("the World climate reaches Play as its cooked bytes")
     {
         REQUIRE(world.SetClimate(MakeGoldenWorldClimate(), error) == true);

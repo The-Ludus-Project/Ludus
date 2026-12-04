@@ -26,6 +26,7 @@ namespace ludus::editor
 class CodeEditor;
 class ScriptLanguageService;
 class CodeDocumentController;
+class StateView;
 // Project-owned source/sequence drafts. Process and play ownership stay in the
 // controller. Loading only reads bounded files; cooking/activation are explicit.
 class ScriptWorkspace final : public QWidget
@@ -63,6 +64,10 @@ private:
     void CommitPending();
     void OpenSelected();
     void RenderGraph();
+    /// Shows the "No script selected" state in place of the editor while no script is chosen.
+    void renderEmptyState();
+    /// Greys the controls that need a script, with a tooltip saying why, while none is chosen.
+    void applyScriptAvailability();
     void refreshCookDiagnostics();
     void ChangeNode(foundation::int32 row, foundation::int32 column);
     void Commit(const QByteArray& bytes);
@@ -90,12 +95,16 @@ private:
     QList<QByteArray> Undo_;
     QList<QByteArray> Redo_;
     QList<QPushButton*> DebugControls_;
+    /// The action row buttons that need a script: Save, Reload, Undo, Redo, Cook, Build / Reload, Binding example.
+    QList<QPushButton*> mScriptControls;
     QComboBox* Assets_;
     // Script source is edited in the shared CodeEditor through a draft-backed
     // script host (S5 moved onto the code editor seam). Graph assets still use
     // the Nodes table and the Undo_/Redo_ stacks below.
     ScriptCodeDocument SourceDocument_;
     CodeEditor* Text_;
+    QWidget* mEmptyPage;
+    StateView* mEmptyState;
     CodeDocumentController* SourceController_;
     ScriptLanguageService* Assistance_;
     QToolButton* LanguageTools_;

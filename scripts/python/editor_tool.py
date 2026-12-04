@@ -1284,6 +1284,7 @@ class Operation:
             package = package_project(self._project_path, profile=self._options["profile"],
                                       version=self._options["version"], store=SdkStore(),
                                       sdk=Path(self._options["sdk"]) if self._options["sdk"] else None,
+                                      editor=self._context.editor_executable,
                                       run_command=runner, cancel_check=self._check_release_cancel)
         finally:
             os.environ.clear()

@@ -17,6 +17,32 @@ enum PreparedCategoricalStatus : uint
     Invalid,
 };
 
+// The pinned Slang compiler emits the HLSL precise qualifier verbatim for Metal. Metal compute
+// libraries already use safe math. Keep precise on the other targets to preserve ticket boundaries.
+static float AccumulateCategoricalWeight(float total, float weight)
+{
+    __target_switch
+    {
+        case metal:
+            return total + weight;
+        default:
+            precise float sum = total + weight;
+            return sum;
+    }
+}
+
+static float ScaleCategoricalTicketBound(float cumulative, float total, uint proportionalTickets)
+{
+    __target_switch
+    {
+        case metal:
+            return (cumulative / total) * float(proportionalTickets);
+        default:
+            precise float scaled = (cumulative / total) * float(proportionalTickets);
+            return scaled;
+    }
+}
+
 /// Prepare up to LUDUS_PREPARED_CATEGORICAL_CAPACITY finite nonnegative weights.
 /// Empty and invalid inputs preserve the previous table. Zero weights have no tickets.
 PreparedCategoricalStatus TryPrepareCategorical(in float weights[LUDUS_PREPARED_CATEGORICAL_CAPACITY],
@@ -49,10 +75,11 @@ PreparedCategoricalStatus TryPrepareCategorical(in float weights[LUDUS_PREPARED_
     const int exponentOffset = ComputeWeightExponentOffset(largestWeightBits);
     const float subnormalScale = ComputeSubnormalWeightScale(exponentOffset);
     PreparedCategoricalTable table = (PreparedCategoricalTable)0;
-    precise float total = 0;
+    float total = 0;
     [loop] for (uint index = 0; index < count; ++index)
     {
-        total += ScaleNonnegativeWeight(weights[index], exponentOffset, subnormalScale);
+        const float weight = ScaleNonnegativeWeight(weights[index], exponentOffset, subnormalScale);
+        total = AccumulateCategoricalWeight(total, weight);
         table.Words[LUDUS_PREPARED_CATEGORICAL_FIRST_BOUND_WORD + index] = asuint(total);
     }
 
@@ -64,7 +91,7 @@ PreparedCategoricalStatus TryPrepareCategorical(in float weights[LUDUS_PREPARED_
         const uint magnitudeBits = asuint(weights[index]) & FLOAT_MAGNITUDE_BITS;
         reserved += magnitudeBits != 0 ? 1u : 0u;
         const float cumulative = asfloat(table.Words[word]);
-        const precise float scaled = (cumulative / total) * float(proportionalTickets);
+        const float scaled = ScaleCategoricalTicketBound(cumulative, total, proportionalTickets);
         // Clamp the rounded proportional part so the reserved tickets always fit.
         const uint share = cumulative == total ? proportionalTickets : min(uint(scaled), proportionalTickets);
         table.Words[word] = share + reserved;

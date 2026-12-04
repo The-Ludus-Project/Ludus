@@ -92,6 +92,11 @@ float32 Fifth(float32 value) noexcept
 bool NormalizeLight(DirectLight& inoutLight) noexcept
 {
     DirectLight& light = inoutLight;
+    if (math::IsFinite(light.RasterIntensityMultiplier) == false || light.RasterIntensityMultiplier < 0 ||
+        light.RasterIntensityMultiplier > 1)
+    {
+        return false;
+    }
     return light.SourceId != 0 && static_cast<uint8>(light.Kind) <= static_cast<uint8>(LightKind::AreaTwoSided) &&
            Bounded(light.Color, 0, 1) == true && math::IsFinite(light.Intensity) == true && light.Intensity >= 0 &&
            light.Intensity <= 1000000 && Bounded(light.Position, -1000000, 1000000) == true &&

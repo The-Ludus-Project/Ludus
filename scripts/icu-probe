@@ -270,30 +270,24 @@ def verify() -> None:
         require(sha((GENERATED / name).read_bytes()) == digest, f"Modified generated source: {name}")
 
 
-def pinned_tool(name: str) -> str:
-    """Prefer the pinned versioned binary; macOS init provides it under host-tools."""
-    found = shutil.which(f"{name}-18")
-    if found is not None:
-        return found
-    path = ROOT / "out/host-tools/bin" / name
-    require(path.is_file(), f"Install {name}-18 or prepare host tools with init.sh")
-    return str(path)
-
-
 def check(preset: str, fix: bool) -> None:
     sys.path.insert(0, str(ROOT / "scripts/python"))
+    from engine import find_system_tool, load_tool_versions
     from formatting import format_source
+    versions = load_tool_versions(ROOT)
+    formatter = find_system_tool(ROOT, "clang-format", versions)
     sources = [ROOT / "tools/icu-probe" / name
                for name in ("main.cpp", "corpus_types.hpp", "baseline.cpp", "profile.hpp", "profile_checker.cpp")]
     for source in sources:
         code = source.read_text()
-        formatted = format_source(code, source, pinned_tool("clang-format"))
+        formatted = format_source(code, source, formatter)
         if fix:
             source.write_text(formatted)
         else:
             require(code == formatted, "Run scripts/icu-probe check --fix")
     if fix:
         return
+    analyzer = find_system_tool(ROOT, "clang-tidy", versions)
     build = ROOT / "out/build" / preset
     entries = json.loads((build / "compile_commands.json").read_text())
     analyzed = [sources[0], sources[2]] + ([] if preset.startswith("web-") else [sources[4]])
@@ -302,7 +296,7 @@ def check(preset: str, fix: bool) -> None:
         if preset.startswith("web-"):
             from web_build import analysis_commands
             sysroot = ROOT / "out/host-tools/emsdk/upstream/emscripten/cache/sysroot"
-            run(analysis_commands(ROOT, [entry], pinned_tool("clang-tidy"), sysroot)[0])
+            run(analysis_commands(ROOT, [entry], analyzer, sysroot)[0])
             continue
         flags = shlex.split(entry["command"])[1:]
         clean = []
@@ -314,7 +308,7 @@ def check(preset: str, fix: bool) -> None:
             if flags[index] not in ("-c", str(source)) and not flags[index].startswith("@"):
                 clean.append(flags[index])
             index += 1
-        run([pinned_tool("clang-tidy"), source, "--quiet", "--warnings-as-errors=*", "--", *clean])
+        run([analyzer, source, "--quiet", "--warnings-as-errors=*", "--", *clean])
 
 
 def main() -> None:

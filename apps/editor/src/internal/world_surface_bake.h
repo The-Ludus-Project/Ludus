@@ -40,6 +40,27 @@ struct WorldProbeAtlas final
     foundation::uint32 Height = 0;
 };
 
+enum class WorldSurfaceBakeMode : foundation::uint8
+{
+    Centroid,
+    Corners,
+    BounceOnlyCorners
+};
+
+enum class WorldProbeBakeStatus : foundation::uint8
+{
+    Disabled,
+    WaitingForScene,
+    WaitingForGeometry,
+    WaitingForLight,
+    NeedsNativeViewport,
+    WaitingForViewport,
+    Queued,
+    Baking,
+    Ready,
+    Failed,
+};
+
 /// Immutable CPU lighting data. Charts follow the exact order of the retained World extraction.
 struct WorldSurfaceBake final
 {
@@ -47,7 +68,7 @@ struct WorldSurfaceBake final
     QVector<WorldSurfaceChart> Charts;
     WorldProbeAtlas ProbeAtlas;
     foundation::int64 BuildNanoseconds = 0; // Worker time for a freshly computed bake. Zero when loaded from disk.
-    bool HasCornerCharts = false;
+    WorldSurfaceBakeMode Mode = WorldSurfaceBakeMode::Centroid;
 };
 
 /// Monotonic trace of one scheduled bake. Zero means the stage has not been observed.
@@ -68,8 +89,8 @@ public:
     WorldSurfaceBakeState() noexcept;
     ~WorldSurfaceBakeState() noexcept;
     void SetWorldPath(const QString& path);
-    /// Select the experimental reconstruction for the same World. Keep drawing the previous bake until Ready.
-    void SetChartCornersEnabled(bool areEnabled);
+    /// Select the chart mode for the same World. Keep drawing the previous bake until Ready.
+    void SetMode(WorldSurfaceBakeMode mode);
     void SetScene(const RenderScene& scene);
     /// Invalidate the previous grid. The next poll resolves a bake for the current scene and grid.
     void SetProbeGrid(const graphics::renderer::GiProbeGrid& grid) noexcept;
@@ -80,6 +101,10 @@ public:
     [[nodiscard]] bool Save();
     [[nodiscard]] QSharedPointer<const WorldSurfaceBake> GetReady() const;
     [[nodiscard]] QString GetFailure() const;
+    /// Status of the probe atlas for the current scene and bake mode, independent of any retained presentation.
+    [[nodiscard]] WorldProbeBakeStatus GetProbeStatus(const RenderScene& scene) const;
+    /// Unblock the current failed probe bake so the normal poll can reschedule it.
+    [[nodiscard]] bool RetryProbeBake(const RenderScene& scene);
 
 private:
     void invalidateBake() noexcept;
@@ -96,7 +121,7 @@ private:
     [[nodiscard]] static BakeResult bakeScene(const RenderScene& scene,
                                               QByteArray key,
                                               const QSharedPointer<const WorldSurfaceBake>& saved,
-                                              bool shouldSampleCorners,
+                                              WorldSurfaceBakeMode mode,
                                               const QPromise<BakeResult>& promise);
     enum class BakeJobState : foundation::uint8
     {
@@ -114,7 +139,7 @@ private:
 #endif
     QString mWorldPath;
     QString mPath;
-    bool mShouldSampleCorners = false;
+    WorldSurfaceBakeMode mMode = WorldSurfaceBakeMode::Centroid;
     QString mFailure;
     QByteArray mLightingKey;
     graphics::renderer::GiProbeGrid mProbeGrid{};

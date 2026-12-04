@@ -3,6 +3,8 @@
 #include "player_device.h"
 #include "player_renderer.h"
 #include "player_view.h"
+
+#include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/filesystem/filesystem.hpp>
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
@@ -21,7 +23,10 @@
 #include <ludus/input/keyboard.h>
 #include <ludus/platform/base/window.h>
 
+#include <mach-o/dyld.h>
 #include <signal.h>
+
+#include <ludus/foundation/strings/static_string.hpp>
 
 namespace
 {
@@ -170,6 +175,7 @@ bool Play(const PlayableSnapshot& snapshot,
     uint32 frames = 0;
     bool hasPresented = false;
     uint64 previous = time::NowTicks();
+    uint64 sessionStart = previous;
     const bool shouldAnimateAurora = snapshot.Atmosphere.IsEnabled == true &&
                                      snapshot.Atmosphere.Aurora.IsEnabled == true &&
                                      snapshot.Atmosphere.Aurora.EmissionPerMetre > 0 && shouldVerifyFixture == false;
@@ -182,7 +188,7 @@ bool Play(const PlayableSnapshot& snapshot,
     {
         const platform::NativeWindowInfo native = inoutWindow.GetNativeWindowInfo();
         const uint64 now = time::NowTicks();
-        constexpr float64 FIXTURE_TICK_SECONDS = 1.0 / 60;
+        constexpr float64 FIXTURE_TICK_SECONDS = 1.0 / content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
         const float64 elapsed = shouldVerifyFixture == true ? FIXTURE_TICK_SECONDS
                                                             : static_cast<float64>(now - previous) /
                                                                   static_cast<float64>(time::NANOSECONDS_PER_SECOND);
@@ -237,7 +243,9 @@ bool Play(const PlayableSnapshot& snapshot,
         constexpr uint32 FIRST_INTERACT_RELEASE_FRAME = 4;
         constexpr uint32 SECOND_INTERACT_FRAME = 6;
         const bool shouldVerifyBehavior = shouldVerifyFixture == true && snapshot.Behaviors.IsEmpty() == false;
-        if (shouldVerifyFixture == true)
+        const bool shouldVerifyFlicker =
+            shouldVerifyFixture == true && scene.LightFlickers.IsEmpty() == false && shouldVerifyBehavior == false;
+        if (shouldVerifyFixture == true && shouldVerifyFlicker == false)
         {
             controls.IsDown[static_cast<usize>(input::Key::KeyW)] = frames > 0 && frames < FIXTURE_WALK_FRAMES;
             controls.IsDown[static_cast<usize>(input::Key::KeyD)] = frames >= FIXTURE_WALK_FRAMES;
@@ -300,9 +308,13 @@ bool Play(const PlayableSnapshot& snapshot,
         }
         const bool hasBehaviorChange =
             hasPresented == true && interact.Pressed == true && behavior.Interact(eyeWorld, inputStep, scene);
-        if (hasBehaviorChange == true || isResized == true || hasPresented == false || eyeWorld != priorEyeWorld ||
-            motion.Horizontal != 0 || motion.Vertical != 0 || shouldAnimateAurora == true ||
-            shouldAnimateClouds == true)
+        const float64 sessionSeconds =
+            hasPresented == true ? static_cast<float64>(now - sessionStart) / time::NANOSECONDS_PER_SECOND : 0;
+        const float64 simulationSeconds = shouldVerifyFixture == true ? frames * FIXTURE_TICK_SECONDS : sessionSeconds;
+        const bool hasFlickerChange = scene.SampleLightFlicker(simulationSeconds);
+        if (hasBehaviorChange == true || hasFlickerChange == true || isResized == true || hasPresented == false ||
+            eyeWorld != priorEyeWorld || motion.Horizontal != 0 || motion.Vertical != 0 ||
+            shouldAnimateAurora == true || shouldAnimateClouds == true)
         {
             rr::ViewDescription view;
             math::Quaternion orientation;
@@ -338,12 +350,14 @@ bool Play(const PlayableSnapshot& snapshot,
                 auroraTimeSeconds -= math::Floor(auroraTimeSeconds / LOOP_SECONDS) * LOOP_SECONDS;
                 view.Atmosphere.Aurora.TimeSeconds = static_cast<float32>(auroraTimeSeconds);
             }
-            rhi::RasterStatus updated = inoutRenderer.Update(scene, view, hasBehaviorChange);
+            rhi::RasterStatus updated =
+                inoutRenderer.Update(scene, view, hasBehaviorChange == true || hasFlickerChange == true);
             if (hasBehaviorChange == true)
             {
                 behavior.Finish(updated == rhi::RasterStatus::Ready, scene);
                 if (updated != rhi::RasterStatus::Ready)
                 {
+                    static_cast<void>(scene.SampleLightFlicker(simulationSeconds));
                     updated = inoutRenderer.Update(scene, view, true);
                 }
             }
@@ -378,6 +392,7 @@ bool Play(const PlayableSnapshot& snapshot,
         }
         if (hasPresented == false)
         {
+            sessionStart = time::NowTicks();
             hasPresented = true;
             if (shouldVerifyFixture == true)
             {
@@ -389,13 +404,43 @@ bool Play(const PlayableSnapshot& snapshot,
             }
             // The Editor's Play job reads "World ready." on stdout as the first controllable frame
             // (BUILTIN_PLAYER_READY_MARKER in scripts/python/editor_tool.py); keep the words and the Info level.
-            LUDUS_LOG_INFO(LOG_PLAYER, "World ready. WASD moves and Space jumps.");
+            LUDUS_LOG_TEXT(LOG_PLAYER, Info, "World ready. WASD moves and Space jumps.");
             if (native.System == platform::WindowSystem::Cocoa)
             {
                 LUDUS_LOG_INFO(LOG_PLAYER, "Press Enter for mouse look and Escape to release the pointer.");
             }
         }
-        if (shouldVerifyFixture == true)
+        if (shouldVerifyFlicker == true)
+        {
+            constexpr uint32 FIXTURE_DIP_FRAME = content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND / 2;
+            constexpr uint32 FIXTURE_RECOVERED_FRAME = content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
+            if (frames == 0 || frames == FIXTURE_DIP_FRAME || frames == FIXTURE_RECOVERED_FRAME)
+            {
+                constexpr uint32 PROBE_COLUMN_COUNT = 3;
+                uint32 flickeringRgb = 0;
+                uint32 steadyRgb = 0;
+                if (inoutRenderer.ReadFixturePixel(width / PROBE_COLUMN_COUNT, height / 2, flickeringRgb) == false ||
+                    inoutRenderer.ReadFixturePixel(width - width / PROBE_COLUMN_COUNT, height / 2, steadyRgb) == false)
+                {
+                    return false;
+                }
+                const rr::RenderGraphReport report = inoutRenderer.GetReport();
+                const rr::SkyVisibilityReport shadows = inoutRenderer.GetSkyVisibility();
+                LUDUS_LOG_INFO(LOG_PLAYER,
+                               "Flicker sample {} rgb {} steady {} meshes {} shadow revision {} maps {}",
+                               frames,
+                               flickeringRgb,
+                               steadyRgb,
+                               report.Resources.CreatedMeshes,
+                               shadows.Revision,
+                               shadows.WholeWorldMaps);
+            }
+            if (frames == FIXTURE_RECOVERED_FRAME)
+            {
+                return true;
+            }
+        }
+        else if (shouldVerifyFixture == true)
         {
             const bool shouldSampleBehavior =
                 shouldVerifyBehavior == true && (frames == FIRST_INTERACT_FRAME || frames == SECOND_INTERACT_FRAME);
@@ -485,7 +530,7 @@ bool MountWeather(const PlayableSnapshot& snapshot,
                         spawn.Entity);
         return false;
     }
-    const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
+    [[maybe_unused]] const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
     LUDUS_LOG_INFO(LOG_PLAYER,
                    "Weather at spawn: {} C, {} mm/h precipitation, {} cloud coverage.",
                    conditions.TemperatureCelsius,
@@ -587,6 +632,47 @@ bool Run(std::string_view path,
                     entity);
     return false;
 }
+
+bool RunPackagedWorld(bool shouldVerifyFixture) noexcept
+{
+    // Finder launches the executable without arguments. Resolve the sealed resources
+    // from the executable location so the app can start from any working directory.
+    constexpr usize MAX_BUNDLE_PATH_BYTES = 4096;
+    char executablePath[MAX_BUNDLE_PATH_BYTES]{};
+    uint32 executableCapacity = MAX_BUNDLE_PATH_BYTES;
+    if (_NSGetExecutablePath(executablePath, &executableCapacity) != 0)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER, "Move the extracted app to a shorter path and open it again.");
+        return false;
+    }
+    constexpr std::string_view EXECUTABLE_SUFFIX = ".app/Contents/MacOS/ludus_first_person_player";
+    const std::string_view executable(executablePath);
+    StaticString<MAX_BUNDLE_PATH_BYTES> resources;
+    filesystem::Directory directory;
+    filesystem::File spawn;
+    if (executable.ends_with(EXECUTABLE_SUFFIX) == false ||
+        resources.TryAssign(executable.substr(0, executable.size() - EXECUTABLE_SUFFIX.size())) != StringStatus::Ok ||
+        resources.TryAppend(".app/Contents/Resources") != StringStatus::Ok ||
+        directory.Open(resources.GetView()).Succeeded() == false ||
+        directory.OpenRead("spawn.txt", spawn).Succeeded() == false || spawn.Size() == 0 ||
+        spawn.Size() > content::scene_format::MAX_PLAYABLE_SPAWN_KEY_BYTES ||
+        resources.TryAppend("/world.luplay") != StringStatus::Ok)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER,
+                        "Cannot find the packaged World and spawn. Extract the full Release archive again.");
+        return false;
+    }
+    uint8 spawnBytes[content::scene_format::MAX_PLAYABLE_SPAWN_KEY_BYTES]{};
+    const usize spawnSize = static_cast<usize>(spawn.Size());
+    const filesystem::ReadResult read = spawn.ReadAt(0, {spawnBytes, spawnSize});
+    if (read.Outcome.Succeeded() == false || read.BytesRead != spawnSize)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER, "Cannot read the packaged spawn. Extract the full Release archive again.");
+        return false;
+    }
+    const std::string_view spawnKey(reinterpret_cast<const char*>(spawnBytes), spawnSize);
+    return Run(resources.GetView(), spawnKey, shouldVerifyFixture, true);
+}
 } // namespace
 int main(int argc, char** argv)
 {
@@ -605,7 +691,11 @@ int main(int argc, char** argv)
     const bool shouldVerifyFixture = option == "--verify-fixture";
     const bool shouldRunProjectBehavior = option == "--project-behavior" || shouldVerifyFixture == true;
     bool isSuccessful = false;
-    if (argc == REQUIRED_ARGUMENTS || shouldRunProjectBehavior == true)
+    if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--verify-fixture"))
+    {
+        isSuccessful = RunPackagedWorld(argc == 2);
+    }
+    else if (argc == REQUIRED_ARGUMENTS || shouldRunProjectBehavior == true)
     {
         isSuccessful = Run(argv[1], argv[2], shouldVerifyFixture, shouldRunProjectBehavior);
     }

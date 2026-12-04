@@ -167,6 +167,8 @@ public:
     [[nodiscard]] PlacementPublication PublishLightSwitches(const QJsonObject& level, const WorldDocument& world);
     /// Publish a standalone probe edit independently of imported asset assembly and placement validation.
     [[nodiscard]] bool PublishProbeVolume(const QJsonObject& level, const WorldDocument& world);
+    /// Whether the accepted extraction represents this World, including any provisional placements.
+    [[nodiscard]] bool IsPresentingWorld(const WorldDocument& world) const;
     /// Validation state of the presented scene; Ready unless PublishPlacement presented a derived one.
     [[nodiscard]] PlacementValidation GetPlacementValidation() const noexcept
     {
