@@ -12,7 +12,7 @@ import tempfile
 
 def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=False, *,
                  world="room", spawn="start", eye=(0, 1.601, 0), color=(180, 130, 70, 255),
-                 renderer="raster", exceed_raster_materials=False, weighted_flicker=False):
+                 renderer="raster", exceed_raster_materials=False, flicker_mode="single"):
     # Indexed LUSCN. The wall faces +Z two metres in front of spawn.
     scene = bytearray(b"LUSCN01\0")
 
@@ -66,16 +66,23 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
         header["behaviorPackage"] = dict(bytes=behavior_bundle.hex(), sha256=hashlib.sha256(behavior_bundle).hexdigest())
     if flicker:
         sky["enabled"] = False
-        header["version"] = 5 if weighted_flicker else 4
+        header["version"] = {"single": 4, "weighted": 5, "random-intensity": 6}[flicker_mode]
         pattern = dict(enabled=True, minimumPercent=0, dipsPerMinute=60,
                        fadeDownMilliseconds=200, holdMilliseconds=100, recoveryMilliseconds=200,
                        irregularityPercent=0, seed=4)
-        if weighted_flicker:
+        if flicker_mode == "weighted":
             # Keep the legacy envelope steady so the rendered dip can only come from the selected variant.
             pattern["minimumPercent"] = 100
             cutout = dict(weight=1, minimumPercent=0, fadeDownMilliseconds=200,
                           holdMilliseconds=100, recoveryMilliseconds=200)
             pattern["variants"] = [dict(cutout, weight=0), cutout, dict(cutout, weight=0)]
+        if flicker_mode == "random-intensity":
+            # Seed 7 cuts out at sample 5 and uses full brightness at samples 0 and 10.
+            pattern = dict(enabled=True, seed=7, intensityDistribution=[
+                dict(intensityPercent=0, chancePercent=5),
+                dict(intensityPercent=50, chancePercent=0),
+                dict(intensityPercent=75, chancePercent=0),
+            ])
         header["entities"].append(dict(id="fixture", lightSourceId="4", light=dict(
             enabled=True, flicker=pattern)))
     path.write_bytes(json.dumps(header).encode() + b"\n" + scene)
@@ -103,10 +110,10 @@ def require_rendered_toggle(output):
         raise RuntimeError(f"The rendered center pixel did not darken and recover: {rgb}")
 
 
-def verify_flicker_pattern(player, weighted):
+def verify_flicker_pattern(player, mode):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "flicker.luplay"
-        make_fixture(path, flicker=True, weighted_flicker=weighted)
+        make_fixture(path, flicker=True, flicker_mode=mode)
         output, _ = run_fixture(player, path)
         samples = [tuple(map(int, values)) for values in re.findall(
             r"Flicker sample (\d+) rgb (\d+) steady (\d+) meshes (\d+) shadow revision (\d+) maps (\d+)", output)]
@@ -121,13 +128,13 @@ def verify_flicker_pattern(player, weighted):
             raise RuntimeError(f"The right fixture did not stay lit at a constant intensity: {samples}")
         if not all(before[3:]) or not before[3:] == dip[3:] == after[3:]:
             raise RuntimeError(f"The intensity change recreated meshes or submitted a new shadow atlas: {samples}")
-        print(f"Metal fixture, weighted={weighted} (frame, flickering RGB, steady RGB, meshes, shadow revision, maps): "
+        print(f"Metal fixture, mode={mode} (frame, flickering RGB, steady RGB, meshes, shadow revision, maps): "
               f"{samples}")
 
 
 def verify_flicker(player):
-    verify_flicker_pattern(player, weighted=False)
-    verify_flicker_pattern(player, weighted=True)
+    for mode in ("single", "weighted", "random-intensity"):
+        verify_flicker_pattern(player, mode)
 
 
 def verify(player, behavior_bundle=None):

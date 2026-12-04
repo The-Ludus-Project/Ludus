@@ -199,12 +199,17 @@ bool ExtractEntities(const WorldDocument& world,
         if (components.contains("light"_L1) == true)
         {
             const QJsonObject light = MakeWorldLightValues(components.value("light"_L1).toObject(), world.Draft());
-            const QJsonValue flicker = light.value(WORLD_LIGHT_FLICKER);
-            if (flicker.toObject().contains(WORLD_LIGHT_FLICKER_VARIANTS) == true)
+            const QJsonObject flicker = light.value(WORLD_LIGHT_FLICKER).toObject();
+            if (flicker.contains(WORLD_LIGHT_FLICKER_INTENSITY_DISTRIBUTION) == true)
+            {
+                outManifestVersion = content::scene_format::PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION;
+            }
+            else if (flicker.contains(WORLD_LIGHT_FLICKER_VARIANTS) == true &&
+                     outManifestVersion < content::scene_format::PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION)
             {
                 outManifestVersion = content::scene_format::PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION;
             }
-            else if (flicker.isObject() == true && outManifestVersion == content::scene_format::PLAYABLE_WORLD_VERSION)
+            else if (flicker.isEmpty() == false && outManifestVersion == content::scene_format::PLAYABLE_WORLD_VERSION)
             {
                 outManifestVersion = content::scene_format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION;
             }

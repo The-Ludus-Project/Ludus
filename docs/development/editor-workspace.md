@@ -3224,13 +3224,21 @@ Atmosphere.
 ### Realtime light flicker
 
 Select an authored **Point Light**, **Spot Light**, or **Directional Light** and
-open **Properties → Light → Flicker**. Turn on **Enable flicker** and use
-**Apply Faulty Fixture Preset** to return the controls to their starting values.
+open **Properties → Light → Flicker**. Turn on **Enable flicker** and
+**Random intensity** to control brightness by probability. Set **Brightness**
+to 0% and **Chance** to 5% for a 5% chance of cutting out on each draw.
+Add other brightness levels and chances in the remaining rows. The chances
+can total up to 100%. Any remaining chance uses full brightness. Ludus draws
+one brightness every 100 ms and holds it until the next draw. **Seed** changes
+the sequence, and **Play preview** shows it without advancing the World.
+
+With **Random intensity** off, use **Apply Faulty Fixture Preset** to restore
+the intermittent dip controls.
 Set minimum intensity as a percentage of the light's intensity, choose dips per
 minute, then set fade-down, hold and recovery in milliseconds. Irregularity
 moves the dip within each window without letting envelopes overlap. At 0% the
 dip is centred in each window. Change **Seed** to choose a different pattern for
-the same light. **Play curve preview** moves a marker over the calculated
+the same light. **Play preview** moves a marker over the calculated
 intensity without advancing the World.
 
 Turn on **Weighted dips** to give the light three independently editable
@@ -3240,7 +3248,7 @@ weight. A weight of zero excludes that variant. A positive-weight variant with
 all three timings set to zero leaves the light steady when drawn. At least one
 weight must be positive. Each selectable dip must fit within one window at the
 chosen **Dips per minute** rate. The seed chooses the sequence of variants and
-their timing. Use **Play curve preview** to see how they combine.
+their timing. Use **Play preview** to see how they combine.
 
 Use **Apply**, **Undo** and **Save World** as with other Light edits. A light with
 **Bake always-on lighting** enabled asks for confirmation before converting to

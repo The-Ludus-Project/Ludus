@@ -20,6 +20,7 @@ namespace ludus::editor
 {
 inline constexpr QLatin1StringView WORLD_LIGHT_FLICKER{"flicker"};
 inline constexpr QLatin1StringView WORLD_LIGHT_FLICKER_VARIANTS{"variants"};
+inline constexpr QLatin1StringView WORLD_LIGHT_FLICKER_INTENSITY_DISTRIBUTION{"intensityDistribution"};
 
 [[nodiscard]] bool
 ReadWorldLightFlicker(const QJsonValue& value, gameplay::world::LightFlicker& outSettings, QString& outError);
@@ -52,17 +53,28 @@ private:
         QSpinBox* Hold;
         QSpinBox* Recovery;
     };
+    struct IntensityFields final
+    {
+        QSpinBox* Intensity;
+        QSpinBox* Chance;
+    };
 
     [[nodiscard]] gameplay::world::LightFlicker readControls() const;
     void refreshControls();
 
     QCheckBox* mEnabled;
     QCheckBox* mWeighted;
+    QCheckBox* mRandomIntensity;
     QWidget* mControls;
+    QWidget* mEnvelopeControls;
     QWidget* mSingleDipControls;
+    QWidget* mIntensityControls;
     LightFlickerCurve* mCurve;
     QTabWidget* mVariantTabs;
     foundation::core::StaticArray<VariantFields, gameplay::world::LightFlicker::VARIANT_COUNT> mVariants;
+    foundation::core::StaticArray<IntensityFields, gameplay::world::LightFlicker::INTENSITY_OUTCOME_COUNT>
+        mIntensityRows;
+    QLabel* mRemainingChance;
     QLabel* mError;
     QSpinBox* mMinimum;
     QSpinBox* mRate;

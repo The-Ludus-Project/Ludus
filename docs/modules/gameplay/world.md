@@ -68,8 +68,15 @@ a separate random dimension from the start jitter. Each positive-weight outcome
 has probability equal to its weight divided by the total. The selected envelope
 reserves its full fade-down, hold and recovery before it is placed. A selected
 zero-length envelope leaves the light steady for that window. The evaluator
-allocates no storage. Native playable manifests use version 5 for weighted dips
-and continue to accept the version 4 single-envelope format.
+allocates no storage.
+
+Random intensity samples a brightness level directly at 10 Hz. Each level
+has an authored whole-number probability, and any probability remaining after
+the authored levels uses full brightness. The light holds the sampled value
+until the next draw. The seed, persistent light ID and absolute sample index
+make the sequence independent of render frame cadence. Native playable
+manifests use version 6 for intensity distributions and accept the version 4
+single-envelope and version 5 weighted-dip formats.
 
 The built-in first-person native Raster player samples Flicker after
 interactions and before [presentation extraction](../../architecture/frame-update.md).

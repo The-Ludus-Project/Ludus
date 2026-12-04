@@ -14,6 +14,8 @@ constexpr uint32 LIGHT_FLICKER_DOMAIN = 0x464C4B52; // FLKR
 constexpr uint32 SECONDS_PER_MINUTE = 60;
 constexpr uint32 MILLISECONDS_PER_SECOND = 1000;
 constexpr uint16 VARIANT_RANDOM_DIMENSION = 1;
+constexpr uint16 INTENSITY_RANDOM_DIMENSION = 2;
+constexpr uint32 LAST_WINDOW = ~uint32{0};
 
 LightFlickerVariant MakeSingleDip(const LightFlicker& flicker) noexcept
 {
@@ -78,14 +80,74 @@ bool TrySelectDip(const LightFlicker& flicker,
     outVariant = flicker.Variants[selected];
     return true;
 }
+
+float32 SampleIntensityDistribution(uint64 lightId, const LightFlicker& flicker, float64 simulationSeconds) noexcept
+{
+    const float64 sample = math::Floor(simulationSeconds * LightFlicker::INTENSITY_SAMPLES_PER_SECOND);
+    math::RandomKey random;
+    if (lightId == 0 || sample > LAST_WINDOW || IsLightFlickerValid(flicker) == false ||
+        math::TryMakeRandomKey(flicker.Seed, LIGHT_FLICKER_DOMAIN, random) != math::MathStatus::Success)
+    {
+        return 1;
+    }
+    const math::RandomAddress address
+    {
+        .Scope = lightId,
+        .Event = static_cast<uint32>(sample),
+        .Dimension = INTENSITY_RANDOM_DIMENSION,
+    };
+    uint32 ticket = 0;
+    if (math::TrySampleBounded(random, address, LightFlicker::MAX_PERCENT, ticket) != math::MathStatus::Success)
+    {
+        return 1;
+    }
+    constexpr usize WEIGHT_COUNT = LightFlicker::INTENSITY_OUTCOME_COUNT + 1;
+    core::StaticArray<uint32, WEIGHT_COUNT> weights{};
+    uint32 remainder = LightFlicker::MAX_PERCENT;
+    for (usize index = 0; index < flicker.IntensityOutcomes.GetSize(); ++index)
+    {
+        const uint32 chance = flicker.IntensityOutcomes[index].ChancePercent;
+        weights[index] = chance;
+        remainder -= chance;
+    }
+    weights.GetLast() = remainder;
+    usize selected = 0;
+    if (math::TrySelectWeightedIndex(weights.AsView(), ticket, selected) != math::MathStatus::Success ||
+        selected == flicker.IntensityOutcomes.GetSize())
+    {
+        return 1;
+    }
+    return static_cast<float32>(flicker.IntensityOutcomes[selected].IntensityPercent) / LightFlicker::MAX_PERCENT;
+}
 } // namespace
 
 bool IsLightFlickerValid(const LightFlicker& flicker) noexcept
 {
+    if (flicker.Seed > LightFlicker::MAX_SEED)
+    {
+        return false;
+    }
+    if (flicker.HasIntensityDistribution == true)
+    {
+        if (flicker.HasWeightedDips == true)
+        {
+            return false;
+        }
+        uint32 totalChance = 0;
+        for (const LightFlickerIntensityOutcome& outcome : flicker.IntensityOutcomes)
+        {
+            if (outcome.ChancePercent > LightFlicker::MAX_PERCENT ||
+                outcome.IntensityPercent > LightFlicker::MAX_PERCENT)
+            {
+                return false;
+            }
+            totalChance += outcome.ChancePercent;
+        }
+        return totalChance <= LightFlicker::MAX_PERCENT;
+    }
     const LightFlickerVariant single = MakeSingleDip(flicker);
     if (flicker.DipsPerMinute == 0 || flicker.DipsPerMinute > LightFlicker::MAX_DIPS_PER_MINUTE ||
-        flicker.IrregularityPercent > LightFlicker::MAX_PERCENT || flicker.Seed > LightFlicker::MAX_SEED ||
-        IsEnvelopeInRange(single) == false)
+        flicker.IrregularityPercent > LightFlicker::MAX_PERCENT || IsEnvelopeInRange(single) == false)
     {
         return false;
     }
@@ -111,7 +173,8 @@ bool TryGetLightFlickerDip(const LightFlicker& flicker,
                            uint32 windowIndex,
                            LightFlickerDip& outDip) noexcept
 {
-    if (flicker.IsEnabled == false || IsLightFlickerValid(flicker) == false || lightId == 0)
+    if (flicker.IsEnabled == false || flicker.HasIntensityDistribution == true ||
+        IsLightFlickerValid(flicker) == false || lightId == 0)
     {
         return false;
     }
@@ -147,13 +210,19 @@ bool TryGetLightFlickerDip(const LightFlicker& flicker,
 
 float32 EvaluateLightFlicker(const LightFlicker& flicker, uint64 lightId, float64 simulationSeconds) noexcept
 {
-    if (flicker.IsEnabled == false || flicker.DipsPerMinute == 0 || math::IsFinite(simulationSeconds) == false ||
-        simulationSeconds < 0)
+    if (flicker.IsEnabled == false || math::IsFinite(simulationSeconds) == false || simulationSeconds < 0)
+    {
+        return 1;
+    }
+    if (flicker.HasIntensityDistribution == true)
+    {
+        return SampleIntensityDistribution(lightId, flicker, simulationSeconds);
+    }
+    if (flicker.DipsPerMinute == 0)
     {
         return 1;
     }
     const float64 window = math::Floor(simulationSeconds / GetWindowSeconds(flicker));
-    constexpr uint32 LAST_WINDOW = ~uint32{0};
     LightFlickerDip dip;
     if (window > LAST_WINDOW || TryGetLightFlickerDip(flicker, lightId, static_cast<uint32>(window), dip) == false ||
         simulationSeconds < dip.StartSeconds || simulationSeconds >= dip.EndSeconds)
