@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QElapsedTimer>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -23,6 +24,7 @@ namespace ludus::editor
 {
 using namespace foundation;
 using gameplay::world::LightFlicker;
+using gameplay::world::LightFlickerIntensityOutcome;
 using gameplay::world::LightFlickerVariant;
 namespace
 {
@@ -36,7 +38,13 @@ constexpr QLatin1StringView IRREGULARITY{"irregularityPercent"};
 constexpr QLatin1StringView SEED{"seed"};
 
 constexpr QLatin1StringView WEIGHT{"weight"};
+constexpr QLatin1StringView INTENSITY_PERCENT{"intensityPercent"};
+constexpr QLatin1StringView CHANCE_PERCENT{"chancePercent"};
+constexpr uint32 DEFAULT_CUTOUT_CHANCE_PERCENT = 5;
+constexpr uint32 HALF_INTENSITY_PERCENT = 50;
+constexpr uint32 THREE_QUARTERS_INTENSITY_PERCENT = 75;
 constexpr uint32 SECONDS_PER_MINUTE = 60;
+constexpr uint32 MILLISECONDS_PER_SECOND = 1000;
 constexpr uint32 SUBTLE_WEIGHT = 70;
 constexpr uint32 DEEP_WEIGHT = 25;
 constexpr uint32 CUTOUT_WEIGHT = 5;
@@ -53,11 +61,38 @@ uint64 GetTotalWeight(const LightFlicker& settings)
     return total;
 }
 
+uint64 GetTotalIntensityChance(const LightFlicker& settings)
+{
+    uint64 total = 0;
+    for (const LightFlickerIntensityOutcome& outcome : settings.IntensityOutcomes)
+    {
+        total += outcome.ChancePercent;
+    }
+    return total;
+}
+
 QString GetFlickerError(const LightFlicker& settings)
 {
     if (gameplay::world::IsLightFlickerValid(settings) == true)
     {
         return {};
+    }
+    if (settings.Seed > LightFlicker::MAX_SEED)
+    {
+        return QStringLiteral("Set the seed from 0 to %1.").arg(LightFlicker::MAX_SEED);
+    }
+    if (settings.HasIntensityDistribution == true)
+    {
+        if (settings.HasWeightedDips == true)
+        {
+            return QStringLiteral("Choose one flicker mode for this light.");
+        }
+        const uint64 totalChance = GetTotalIntensityChance(settings);
+        if (totalChance > LightFlicker::MAX_PERCENT)
+        {
+            return QStringLiteral("Chances add to %1%. Lower the total to 100% or less.").arg(totalChance);
+        }
+        return QStringLiteral("Use brightness and chances from 0% to 100%.");
     }
     if (settings.HasWeightedDips == true && GetTotalWeight(settings) == 0)
     {
@@ -105,8 +140,41 @@ bool ReadFlickerVariants(const QJsonValue& value, LightFlicker& inoutSettings)
     return true;
 }
 
+bool ReadFlickerIntensityDistribution(const QJsonValue& value, LightFlicker& inoutSettings)
+{
+    const QJsonArray outcomes = value.toArray();
+    if (outcomes.size() != static_cast<qsizetype>(inoutSettings.IntensityOutcomes.GetSize()))
+    {
+        return false;
+    }
+    for (usize index = 0; index < inoutSettings.IntensityOutcomes.GetSize(); ++index)
+    {
+        const QJsonObject object = outcomes.at(static_cast<qsizetype>(index)).toObject();
+        LightFlickerIntensityOutcome& outcome = inoutSettings.IntensityOutcomes[index];
+        if (object.size() != 2 || ReadFlickerInteger(object, INTENSITY_PERCENT, outcome.IntensityPercent) == false ||
+            ReadFlickerInteger(object, CHANCE_PERCENT, outcome.ChancePercent) == false)
+        {
+            return false;
+        }
+    }
+    inoutSettings.HasIntensityDistribution = true;
+    return true;
+}
+
 QJsonObject EncodeFlicker(const LightFlicker& settings)
 {
+    if (settings.HasIntensityDistribution == true)
+    {
+        QJsonArray outcomes;
+        for (const LightFlickerIntensityOutcome& outcome : settings.IntensityOutcomes)
+        {
+            outcomes.append(QJsonObject{{INTENSITY_PERCENT, static_cast<int32>(outcome.IntensityPercent)},
+                                        {CHANCE_PERCENT, static_cast<int32>(outcome.ChancePercent)}});
+        }
+        return {{ENABLED, settings.IsEnabled},
+                {SEED, static_cast<int32>(settings.Seed)},
+                {WORLD_LIGHT_FLICKER_INTENSITY_DISTRIBUTION, outcomes}};
+    }
     QJsonObject object{{ENABLED, settings.IsEnabled},
                        {MINIMUM, static_cast<int32>(settings.MinimumPercent)},
                        {RATE, static_cast<int32>(settings.DipsPerMinute)},
@@ -131,6 +199,15 @@ QJsonObject EncodeFlicker(const LightFlicker& settings)
     return object;
 }
 
+QSpinBox* MakeFlickerNumber(const QString& name, uint32 minimum, uint32 maximum, uint32 value)
+{
+    QSpinBox* field = new QSpinBox;
+    field->setObjectName(QStringLiteral("worldLightFlicker/") + name);
+    field->setRange(static_cast<int32>(minimum), static_cast<int32>(maximum));
+    field->setValue(static_cast<int32>(value));
+    return field;
+}
+
 QSpinBox* AddFlickerNumber(QFormLayout& inoutRows,
                            const QString& label,
                            QLatin1StringView key,
@@ -139,10 +216,7 @@ QSpinBox* AddFlickerNumber(QFormLayout& inoutRows,
                            uint32 value,
                            const QString& variantPrefix = {})
 {
-    QSpinBox* field = new QSpinBox;
-    field->setObjectName(QStringLiteral("worldLightFlicker/") + variantPrefix + QString(key));
-    field->setRange(static_cast<int32>(minimum), static_cast<int32>(maximum));
-    field->setValue(static_cast<int32>(value));
+    QSpinBox* field = MakeFlickerNumber(variantPrefix + QString(key), minimum, maximum, value);
     inoutRows.addRow(label, field);
     return field;
 }
@@ -157,27 +231,44 @@ bool ReadWorldLightFlicker(const QJsonValue& value, LightFlicker& outSettings, Q
         return true;
     }
     const QJsonObject object = value.toObject();
-    const QJsonValue variants = object.value(WORLD_LIGHT_FLICKER_VARIANTS);
-    const qsizetype fieldCount = EncodeFlicker(settings).size() + (variants.isUndefined() == false ? 1 : 0);
-    if (object.size() != fieldCount || object.value(ENABLED).isBool() == false ||
-        ReadFlickerInteger(object, MINIMUM, settings.MinimumPercent) == false ||
-        ReadFlickerInteger(object, RATE, settings.DipsPerMinute) == false ||
-        ReadFlickerInteger(object, FADE_DOWN, settings.FadeDownMilliseconds) == false ||
-        ReadFlickerInteger(object, HOLD, settings.HoldMilliseconds) == false ||
-        ReadFlickerInteger(object, RECOVERY, settings.RecoveryMilliseconds) == false ||
-        ReadFlickerInteger(object, IRREGULARITY, settings.IrregularityPercent) == false ||
-        ReadFlickerInteger(object, SEED, settings.Seed) == false)
+    if (object.value(ENABLED).isBool() == false || ReadFlickerInteger(object, SEED, settings.Seed) == false)
     {
-        outError = QStringLiteral(
-            "Flicker needs an enabled flag and whole-number intensity, timing, irregularity and seed values.");
+        outError = QStringLiteral("Flicker needs an enabled flag and a whole-number seed.");
         return false;
     }
     settings.IsEnabled = object.value(ENABLED).toBool();
-    if (variants.isUndefined() == false && ReadFlickerVariants(variants, settings) == false)
+    const QJsonValue distribution = object.value(WORLD_LIGHT_FLICKER_INTENSITY_DISTRIBUTION);
+    if (distribution.isUndefined() == false)
     {
-        outError = QStringLiteral("Provide %1 dip variants with whole-number weight, intensity and timings.")
-                       .arg(LightFlicker::VARIANT_COUNT);
-        return false;
+        constexpr qsizetype DISTRIBUTION_FIELD_COUNT = 3;
+        if (object.size() != DISTRIBUTION_FIELD_COUNT ||
+            ReadFlickerIntensityDistribution(distribution, settings) == false)
+        {
+            outError = QStringLiteral("Use enabled, seed and %1 brightness levels with whole-number percentages.")
+                           .arg(LightFlicker::INTENSITY_OUTCOME_COUNT);
+            return false;
+        }
+    }
+    else
+    {
+        const QJsonValue variants = object.value(WORLD_LIGHT_FLICKER_VARIANTS);
+        const qsizetype fieldCount = EncodeFlicker(settings).size() + (variants.isUndefined() == false ? 1 : 0);
+        if (object.size() != fieldCount || ReadFlickerInteger(object, MINIMUM, settings.MinimumPercent) == false ||
+            ReadFlickerInteger(object, RATE, settings.DipsPerMinute) == false ||
+            ReadFlickerInteger(object, FADE_DOWN, settings.FadeDownMilliseconds) == false ||
+            ReadFlickerInteger(object, HOLD, settings.HoldMilliseconds) == false ||
+            ReadFlickerInteger(object, RECOVERY, settings.RecoveryMilliseconds) == false ||
+            ReadFlickerInteger(object, IRREGULARITY, settings.IrregularityPercent) == false)
+        {
+            outError = QStringLiteral("Provide whole-number dip intensity, timings and irregularity.");
+            return false;
+        }
+        if (variants.isUndefined() == false && ReadFlickerVariants(variants, settings) == false)
+        {
+            outError = QStringLiteral("Provide %1 dip variants with whole-number weight, intensity and timings.")
+                           .arg(LightFlicker::VARIANT_COUNT);
+            return false;
+        }
     }
     const QString error = GetFlickerError(settings);
     if (error.isEmpty() == false)
@@ -227,14 +318,16 @@ private:
     {
         constexpr float64 MINIMUM_PREVIEW_SECONDS = 24;
         constexpr uint32 PREVIEW_MINIMUM_WINDOWS = 3;
-        constexpr float64 MILLISECONDS_PER_SECOND = 1000;
+        constexpr float64 INTENSITY_PREVIEW_SECONDS = 6;
         constexpr float64 LABEL_WIDTH = 42;
         constexpr float64 LABEL_HEIGHT = 20;
         constexpr float64 TOP_MARGIN = 10;
         constexpr float64 RIGHT_MARGIN = 16;
         constexpr float64 MARKER_RADIUS = 3;
         const float64 windowSeconds = static_cast<float64>(SECONDS_PER_MINUTE) / mSettings.DipsPerMinute;
-        const float64 seconds = math::Max(MINIMUM_PREVIEW_SECONDS, PREVIEW_MINIMUM_WINDOWS * windowSeconds);
+        const float64 seconds = mSettings.HasIntensityDistribution == true
+                                    ? INTENSITY_PREVIEW_SECONDS
+                                    : math::Max(MINIMUM_PREVIEW_SECONDS, PREVIEW_MINIMUM_WINDOWS * windowSeconds);
         const QRectF plot(LABEL_WIDTH,
                           TOP_MARGIN,
                           width() - LABEL_WIDTH - RIGHT_MARGIN,
@@ -264,23 +357,38 @@ private:
                          QStringLiteral("%1 s").arg(seconds));
 
         QPainterPath trace(point(0, 1));
-        const uint32 windowCount = static_cast<uint32>(math::Ceil(seconds / windowSeconds));
-        for (uint32 index = 0; index < windowCount; ++index)
+        if (mSettings.HasIntensityDistribution == true)
         {
-            gameplay::world::LightFlickerDip dip;
-            if (gameplay::world::TryGetLightFlickerDip(mSettings, mLightId, index, dip) == false)
+            constexpr uint32 SAMPLE_RATE = LightFlicker::INTENSITY_SAMPLES_PER_SECOND;
+            const uint32 sampleCount = static_cast<uint32>(seconds * SAMPLE_RATE);
+            for (uint32 index = 0; index < sampleCount; ++index)
             {
-                continue;
+                const float64 intensity = static_cast<float64>(
+                    gameplay::world::EvaluateLightFlicker(mSettings, mLightId, (index + 0.5) / SAMPLE_RATE));
+                trace.lineTo(point(static_cast<float64>(index) / SAMPLE_RATE, intensity));
+                trace.lineTo(point(static_cast<float64>(index + 1) / SAMPLE_RATE, intensity));
             }
-            const float64 minimum = static_cast<float64>(dip.MinimumPercent) / LightFlicker::MAX_PERCENT;
-            trace.lineTo(point(dip.StartSeconds, 1));
-            trace.lineTo(point(dip.HoldStartSeconds, minimum));
-            trace.lineTo(point(dip.RecoveryStartSeconds, minimum));
-            trace.lineTo(point(dip.EndSeconds, 1));
         }
-        if (trace.currentPosition().x() < plot.right())
+        else
         {
-            trace.lineTo(point(seconds, 1));
+            const uint32 windowCount = static_cast<uint32>(math::Ceil(seconds / windowSeconds));
+            for (uint32 index = 0; index < windowCount; ++index)
+            {
+                gameplay::world::LightFlickerDip dip;
+                if (gameplay::world::TryGetLightFlickerDip(mSettings, mLightId, index, dip) == false)
+                {
+                    continue;
+                }
+                const float64 minimum = static_cast<float64>(dip.MinimumPercent) / LightFlicker::MAX_PERCENT;
+                trace.lineTo(point(dip.StartSeconds, 1));
+                trace.lineTo(point(dip.HoldStartSeconds, minimum));
+                trace.lineTo(point(dip.RecoveryStartSeconds, minimum));
+                trace.lineTo(point(dip.EndSeconds, 1));
+            }
+            if (trace.currentPosition().x() < plot.right())
+            {
+                trace.lineTo(point(seconds, 1));
+            }
         }
         painter.setClipRect(plot.adjusted(0, -MARKER_RADIUS, 0, MARKER_RADIUS));
         painter.setPen(palette().color(QPalette::Highlight));
@@ -320,11 +428,20 @@ WorldLightFlickerEditor::WorldLightFlickerEditor(const QJsonValue& value,
     mControls = new QWidget(this);
     QFormLayout* rows = new QFormLayout(mControls);
     rows->setContentsMargins(0, 0, 0, 0);
-    mWeighted = new QCheckBox(QStringLiteral("Weighted dips"), mControls);
+    mRandomIntensity = new QCheckBox(QStringLiteral("Random intensity"), mControls);
+    mRandomIntensity->setObjectName(QStringLiteral("worldLightFlicker/randomIntensity"));
+    mRandomIntensity->setChecked(settings.HasIntensityDistribution);
+    rows->addRow(mRandomIntensity);
+    mEnvelopeControls = new QWidget(mControls);
+    mEnvelopeControls->setObjectName(QStringLiteral("worldLightFlicker/envelopes"));
+    QFormLayout* envelopeRows = new QFormLayout(mEnvelopeControls);
+    envelopeRows->setContentsMargins(0, 0, 0, 0);
+    rows->addRow(mEnvelopeControls);
+    mWeighted = new QCheckBox(QStringLiteral("Weighted dips"), mEnvelopeControls);
     mWeighted->setObjectName(QStringLiteral("worldLightFlicker/weighted"));
     mWeighted->setChecked(settings.HasWeightedDips);
-    rows->addRow(mWeighted);
-    mSingleDipControls = new QWidget(mControls);
+    envelopeRows->addRow(mWeighted);
+    mSingleDipControls = new QWidget(mEnvelopeControls);
     QFormLayout* singleDipRows = new QFormLayout(mSingleDipControls);
     singleDipRows->setContentsMargins(0, 0, 0, 0);
     mMinimum = AddFlickerNumber(*singleDipRows,
@@ -333,7 +450,7 @@ WorldLightFlickerEditor::WorldLightFlickerEditor(const QJsonValue& value,
                                 0,
                                 LightFlicker::MAX_PERCENT,
                                 settings.MinimumPercent);
-    mRate = AddFlickerNumber(*rows,
+    mRate = AddFlickerNumber(*envelopeRows,
                              QStringLiteral("Dips per minute"),
                              RATE,
                              1,
@@ -357,7 +474,7 @@ WorldLightFlickerEditor::WorldLightFlickerEditor(const QJsonValue& value,
                                  0,
                                  LightFlicker::MAX_SEGMENT_MILLISECONDS,
                                  settings.RecoveryMilliseconds);
-    mIrregularity = AddFlickerNumber(*rows,
+    mIrregularity = AddFlickerNumber(*envelopeRows,
                                      QStringLiteral("Irregularity (%)"),
                                      IRREGULARITY,
                                      0,
@@ -366,8 +483,8 @@ WorldLightFlickerEditor::WorldLightFlickerEditor(const QJsonValue& value,
     mSeed = AddFlickerNumber(*rows, QStringLiteral("Seed"), SEED, 0, LightFlicker::MAX_SEED, settings.Seed);
     QPushButton* preset = new QPushButton(QStringLiteral("Apply Faulty Fixture Preset"), mSingleDipControls);
     singleDipRows->addRow(preset);
-    rows->addRow(mSingleDipControls);
-    mVariantTabs = new QTabWidget(mControls);
+    envelopeRows->addRow(mSingleDipControls);
+    mVariantTabs = new QTabWidget(mEnvelopeControls);
     mVariantTabs->setAccessibleName(QStringLiteral("Weighted dip variants"));
     mVariantTabs->setObjectName(QStringLiteral("worldLightFlicker/variants"));
     if (settings.HasWeightedDips == false)
@@ -442,10 +559,51 @@ WorldLightFlickerEditor::WorldLightFlickerEditor(const QJsonValue& value,
             connect(field, &QSpinBox::valueChanged, this, refreshDraft);
         }
     }
-    rows->addRow(mVariantTabs);
+    envelopeRows->addRow(mVariantTabs);
+    mIntensityControls = new QWidget(mControls);
+    mIntensityControls->setObjectName(QStringLiteral("worldLightFlicker/intensityDistribution"));
+    QGridLayout* distribution = new QGridLayout(mIntensityControls);
+    distribution->setContentsMargins(0, 0, 0, 0);
+    distribution->addWidget(new QLabel(QStringLiteral("Brightness (%)"), mIntensityControls), 0, 0);
+    distribution->addWidget(new QLabel(QStringLiteral("Chance (%)"), mIntensityControls), 0, 1);
+    if (settings.HasIntensityDistribution == false)
+    {
+        settings.IntensityOutcomes[0] = { .IntensityPercent = 0, .ChancePercent = DEFAULT_CUTOUT_CHANCE_PERCENT };
+        settings.IntensityOutcomes[1].IntensityPercent = HALF_INTENSITY_PERCENT;
+        settings.IntensityOutcomes[2].IntensityPercent = THREE_QUARTERS_INTENSITY_PERCENT;
+    }
+    for (usize index = 0; index < mIntensityRows.GetSize(); ++index)
+    {
+        const LightFlickerIntensityOutcome& outcome = settings.IntensityOutcomes[index];
+        IntensityFields& fields = mIntensityRows[index];
+        const QString prefix = QStringLiteral("intensity/%1/").arg(index + 1);
+        fields.Intensity = MakeFlickerNumber(prefix + QString(INTENSITY_PERCENT),
+                                             0,
+                                             LightFlicker::MAX_PERCENT,
+                                             outcome.IntensityPercent);
+        fields.Chance =
+            MakeFlickerNumber(prefix + QString(CHANCE_PERCENT), 0, LightFlicker::MAX_PERCENT, outcome.ChancePercent);
+        fields.Intensity->setAccessibleName(QStringLiteral("Brightness %1 (%)").arg(index + 1));
+        fields.Chance->setAccessibleName(QStringLiteral("Chance of brightness %1 (%)").arg(index + 1));
+        const int32 row = static_cast<int32>(index) + 1;
+        distribution->addWidget(fields.Intensity, row, 0);
+        distribution->addWidget(fields.Chance, row, 1);
+        connect(fields.Intensity, &QSpinBox::valueChanged, this, refreshDraft);
+        connect(fields.Chance, &QSpinBox::valueChanged, this, refreshDraft);
+    }
+    mRemainingChance = new QLabel(mIntensityControls);
+    mRemainingChance->setObjectName(QStringLiteral("worldLightFlicker/remainingChance"));
+    mRemainingChance->setWordWrap(true);
+    distribution->addWidget(mRemainingChance, distribution->rowCount(), 0, 1, 2);
+    QLabel* sampleInterval = new QLabel(QStringLiteral("A brightness is drawn every %1 ms.")
+                                            .arg(MILLISECONDS_PER_SECOND / LightFlicker::INTENSITY_SAMPLES_PER_SECOND),
+                                        mIntensityControls);
+    sampleInterval->setWordWrap(true);
+    distribution->addWidget(sampleInterval, distribution->rowCount(), 0, 1, 2);
+    rows->addRow(mIntensityControls);
     mCurve = new LightFlickerCurve(lightId, mControls);
     rows->addRow(mCurve);
-    QCheckBox* preview = new QCheckBox(QStringLiteral("Play curve preview"), mControls);
+    QCheckBox* preview = new QCheckBox(QStringLiteral("Play preview"), mControls);
     preview->setObjectName(QStringLiteral("worldLightFlicker/preview"));
     rows->addRow(preview);
     mError = new QLabel(mControls);
@@ -455,6 +613,7 @@ WorldLightFlickerEditor::WorldLightFlickerEditor(const QJsonValue& value,
     layout->addWidget(mControls);
     connect(preview, &QCheckBox::toggled, mCurve, &LightFlickerCurve::SetPlaying);
     connect(mWeighted, &QCheckBox::toggled, this, refreshDraft);
+    connect(mRandomIntensity, &QCheckBox::toggled, this, refreshDraft);
     connect(mEnabled, &QCheckBox::toggled, this, [this, &inoutBake, preview](bool isEnabled) {
         if (isEnabled == true && inoutBake.isChecked() == true)
         {
@@ -512,7 +671,8 @@ LightFlicker WorldLightFlickerEditor::readControls() const
         .RecoveryMilliseconds = static_cast<uint32>(mRecovery->value()),
         .IrregularityPercent = static_cast<uint32>(mIrregularity->value()),
         .Seed = static_cast<uint32>(mSeed->value()),
-        .HasWeightedDips = mWeighted->isChecked(),
+        .HasWeightedDips = mRandomIntensity->isChecked() == false && mWeighted->isChecked() == true,
+        .HasIntensityDistribution = mRandomIntensity->isChecked(),
     };
     for (usize index = 0; index < mVariants.GetSize(); ++index)
     {
@@ -526,6 +686,15 @@ LightFlicker WorldLightFlickerEditor::readControls() const
             .RecoveryMilliseconds = static_cast<uint32>(fields.Recovery->value()),
         };
     }
+    for (usize index = 0; index < mIntensityRows.GetSize(); ++index)
+    {
+        const IntensityFields& fields = mIntensityRows[index];
+        settings.IntensityOutcomes[index] =
+        {
+            .IntensityPercent = static_cast<uint32>(fields.Intensity->value()),
+            .ChancePercent = static_cast<uint32>(fields.Chance->value()),
+        };
+    }
     return settings;
 }
 
@@ -534,8 +703,15 @@ void WorldLightFlickerEditor::refreshControls()
     const LightFlicker settings = readControls();
     const QString error = GetFlickerError(settings);
     mControls->setVisible(settings.IsEnabled == true || error.isEmpty() == false);
+    mEnvelopeControls->setVisible(settings.HasIntensityDistribution == false);
+    mIntensityControls->setVisible(settings.HasIntensityDistribution);
     mSingleDipControls->setVisible(settings.HasWeightedDips == false);
     mVariantTabs->setVisible(settings.HasWeightedDips);
+    const uint64 totalChance = GetTotalIntensityChance(settings);
+    mRemainingChance->setText(
+        totalChance <= LightFlicker::MAX_PERCENT
+            ? QStringLiteral("%1% remaining at full brightness").arg(LightFlicker::MAX_PERCENT - totalChance)
+            : QString{});
     const uint64 totalWeight = GetTotalWeight(settings);
     for (usize index = 0; index < mVariants.GetSize(); ++index)
     {

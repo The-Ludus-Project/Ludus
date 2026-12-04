@@ -5063,6 +5063,45 @@ TEST_CASE("Flicker bake conversion is cancellable, undoable and survives reopeni
     CHECK(readLight(reopenedWeighted.Document(), ceiling) == weighted);
     reopened.Undo();
     CHECK(readLight(reopened.Document(), ceiling) == realtime);
+
+    QCheckBox* randomOrNull =
+        reopenedWeighted.findChild<QCheckBox*>(QStringLiteral("worldLightFlicker/randomIntensity"));
+    REQUIRE(randomOrNull != nullptr);
+    randomOrNull->setChecked(true);
+    QWidget* envelopesOrNull = reopenedWeighted.findChild<QWidget*>(QStringLiteral("worldLightFlicker/envelopes"));
+    REQUIRE(envelopesOrNull != nullptr);
+    CHECK(envelopesOrNull->isHidden() == true);
+    QSpinBox* cutoutOrNull =
+        reopenedWeighted.findChild<QSpinBox*>(QStringLiteral("worldLightFlicker/intensity/1/chancePercent"));
+    QSpinBox* dimOrNull =
+        reopenedWeighted.findChild<QSpinBox*>(QStringLiteral("worldLightFlicker/intensity/2/chancePercent"));
+    QLabel* remainingOrNull = reopenedWeighted.findChild<QLabel*>(QStringLiteral("worldLightFlicker/remainingChance"));
+    REQUIRE(cutoutOrNull != nullptr);
+    REQUIRE(dimOrNull != nullptr);
+    REQUIRE(remainingOrNull != nullptr);
+    CHECK(cutoutOrNull->value() == 5);
+    CHECK(remainingOrNull->text() == QStringLiteral("95% remaining at full brightness"));
+    dimOrNull->setValue(100);
+    CHECK(reopenedWeighted.Apply() == false);
+    CHECK(readLight(reopenedWeighted.Document(), ceiling) == weighted);
+    cutoutOrNull->setValue(10);
+    dimOrNull->setValue(20);
+    CHECK(remainingOrNull->text() == QStringLiteral("70% remaining at full brightness"));
+    REQUIRE(reopenedWeighted.Apply() == true);
+    const QJsonObject randomLight = readLight(reopenedWeighted.Document(), ceiling);
+    const QJsonObject randomFlicker = randomLight.value(QStringLiteral("flicker")).toObject();
+    CHECK(randomFlicker.size() == 3);
+    const QJsonArray distribution = randomFlicker.value(QStringLiteral("intensityDistribution")).toArray();
+    REQUIRE(distribution.size() == 3);
+    CHECK(distribution.at(0).toObject().value(QStringLiteral("chancePercent")).toInt() == 10);
+    REQUIRE(reopenedWeighted.Save() == true);
+    WorldWorkspace reopenedRandom;
+    reopenedRandom.SetProject(root, 1);
+    REQUIRE(reopenedRandom.Open(path) == true);
+    REQUIRE(reopenedRandom.SelectEntity(ceiling) == true);
+    CHECK(readLight(reopenedRandom.Document(), ceiling) == randomLight);
+    reopenedWeighted.Undo();
+    CHECK(readLight(reopenedWeighted.Document(), ceiling) == weighted);
 }
 
 TEST_CASE("The World inspector offers an explicit always-on bake for a static light", "[editor][world][lighting]")

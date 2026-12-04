@@ -285,6 +285,33 @@ TEST_CASE("Playable World freezes an applied glTF placement and admits only a co
         CHECK(Decode(QJsonDocument(legacyHeader).toJson(QJsonDocument::Compact) + weightedBytes.mid(headerEnd),
                      played) == false);
 
+        const QJsonObject off{{"intensityPercent"_L1, 0}, {"chancePercent"_L1, 5}};
+        const QJsonObject dim{{"intensityPercent"_L1, 50}, {"chancePercent"_L1, 20}};
+        const QJsonObject unused{{"intensityPercent"_L1, 75}, {"chancePercent"_L1, 0}};
+        const QJsonObject randomFlicker{{"enabled"_L1, true},
+                                        {"seed"_L1, 4},
+                                        {"intensityDistribution"_L1, QJsonArray{off, dim, unused}}};
+        sunLight.insert("flicker"_L1, randomFlicker);
+        sunComponents.insert("light"_L1, sunLight);
+        REQUIRE(world.Edit(sun, sunComponents, sunEntity.value("name"_L1).toString(), error) == true);
+        REQUIRE(PreparePlayableWorld(root, relative, world, QStringLiteral("raster"), flickerOutput, nullptr, error) ==
+                true);
+        const QByteArray distributionBytes = ReadBytes(flickerOutput);
+        REQUIRE(Decode(distributionBytes, played) == true);
+        REQUIRE(played.LightFlickers.GetSize() == 1);
+        CHECK(played.LightFlickers[0].Settings.HasIntensityDistribution == true);
+        CHECK(played.LightFlickers[0].Settings.IntensityOutcomes[0].ChancePercent == 5);
+        CHECK(played.LightFlickers[0].Settings.IntensityOutcomes[1].IntensityPercent == 50);
+        const qsizetype distributionHeaderEnd = distributionBytes.indexOf('\n');
+        REQUIRE(distributionHeaderEnd > 0);
+        QJsonObject olderHeader = QJsonDocument::fromJson(distributionBytes.left(distributionHeaderEnd)).object();
+        olderHeader.insert(
+            "version"_L1,
+            static_cast<foundation::int32>(content::scene_format::PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION));
+        CHECK(Decode(QJsonDocument(olderHeader).toJson(QJsonDocument::Compact) +
+                         distributionBytes.mid(distributionHeaderEnd),
+                     played) == false);
+
         sunLight.insert("enabled"_L1, false);
         sunComponents.insert("light"_L1, sunLight);
         REQUIRE(world.Edit(sun, sunComponents, sunEntity.value("name"_L1).toString(), error) == true);

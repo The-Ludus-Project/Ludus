@@ -141,4 +141,54 @@ TEST_CASE("Weighted dips select authored envelopes and replay without a stream",
     CHECK(dip.StartSeconds == 42);
     CHECK(EvaluateLightFlicker(flicker, LIGHT, 4.5) == 1);
 }
+TEST_CASE("Random intensity holds chance-selected brightness for each absolute sample", "[world][light-flicker]")
+{
+    LightFlicker flicker;
+    flicker.IsEnabled = true;
+    flicker.HasIntensityDistribution = true;
+    flicker.DipsPerMinute = 0;
+    flicker.IntensityOutcomes[0] = { .IntensityPercent = 0, .ChancePercent = 25 };
+    flicker.IntensityOutcomes[1] = { .IntensityPercent = 50, .ChancePercent = 25 };
+    flicker.IntensityOutcomes[2] = { .IntensityPercent = 100, .ChancePercent = 0 };
+    REQUIRE(IsLightFlickerValid(flicker) == true);
+    constexpr uint64 LIGHT = 42;
+    constexpr uint32 COUNT = 1000;
+    uint32 cutouts = 0;
+    uint32 halfIntensity = 0;
+    for (uint32 index = COUNT; index != 0; --index)
+    {
+        const float64 start = static_cast<float64>(index) / LightFlicker::INTENSITY_SAMPLES_PER_SECOND;
+        const float32 first = EvaluateLightFlicker(flicker, LIGHT, start + 0.02);
+        CHECK(EvaluateLightFlicker(flicker, LIGHT, start + 0.09) == first);
+        CHECK(EvaluateLightFlicker(flicker, LIGHT, start + 0.02) == first);
+        if (first == 0)
+        {
+            ++cutouts;
+        }
+        else if (first == 0.5F)
+        {
+            ++halfIntensity;
+        }
+        else
+        {
+            CHECK(first == 1);
+        }
+    }
+    CHECK(cutouts > 180);
+    CHECK(cutouts < 320);
+    CHECK(halfIntensity > 180);
+    CHECK(halfIntensity < 320);
+    LightFlickerDip dip{ .StartSeconds = 42 };
+    CHECK(TryGetLightFlickerDip(flicker, LIGHT, 0, dip) == false);
+    CHECK(dip.StartSeconds == 42);
+    flicker.IntensityOutcomes[0].ChancePercent = 100;
+    CHECK(IsLightFlickerValid(flicker) == false);
+    CHECK(EvaluateLightFlicker(flicker, LIGHT, 0) == 1);
+    flicker.IntensityOutcomes[1].ChancePercent = 0;
+    REQUIRE(IsLightFlickerValid(flicker) == true);
+    CHECK(EvaluateLightFlicker(flicker, LIGHT, 0) == 0);
+    flicker.IntensityOutcomes[0].ChancePercent = 0;
+    REQUIRE(IsLightFlickerValid(flicker) == true);
+    CHECK(EvaluateLightFlicker(flicker, LIGHT, 0) == 1);
+}
 } // namespace ludus::gameplay::world
