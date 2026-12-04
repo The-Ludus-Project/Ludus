@@ -6,6 +6,7 @@
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
 #include "internal/world_document.h"
+#include "internal/world_light_flicker.h"
 #include "internal/world_play_behavior.h"
 #include "internal/world_terrain.h"
 
@@ -154,9 +155,14 @@ bool EncodeClimate(const WorldDocument& world, const QString& relativeWorld, QJs
     return true;
 }
 
-bool ExtractEntities(const WorldDocument& world, QJsonArray& outEntities, QJsonArray& outWarnings, QString& outError)
+bool ExtractEntities(const WorldDocument& world,
+                     QJsonArray& outEntities,
+                     QJsonArray& outWarnings,
+                     bool& outHasLightFlicker,
+                     QString& outError)
 {
     bool hasSpawn = false;
+    outHasLightFlicker = false;
     for (const RasterPlayOmission& omission : CollectRasterPlayOmissions(world))
     {
         outWarnings.append(QStringLiteral("%1 / %2 is outside the built-in Raster player profile.")
@@ -192,7 +198,9 @@ bool ExtractEntities(const WorldDocument& world, QJsonArray& outEntities, QJsonA
         }
         if (components.contains("light"_L1) == true)
         {
-            record.insert("light"_L1, MakeWorldLightValues(components.value("light"_L1).toObject(), world.Draft()));
+            const QJsonObject light = MakeWorldLightValues(components.value("light"_L1).toObject(), world.Draft());
+            outHasLightFlicker = outHasLightFlicker == true || light.contains(WORLD_LIGHT_FLICKER) == true;
+            record.insert("light"_L1, light);
             record.insert("lightSourceId"_L1, QString::number(ComputeEntitySourceId(key)));
             record.insert("transform"_L1, components.value("transform"_L1));
         }
@@ -304,10 +312,11 @@ bool PreparePlayableWorld(const QString& root,
     QJsonArray warnings;
     QJsonValue climate;
     QJsonObject behaviorPackage;
+    bool hasLightFlicker = false;
     RenderScene authored;
     if (CheckCancellation(cancelOrNull, outError) == false ||
         EncodeClimate(world, relativeWorld, climate, outError) == false ||
-        ExtractEntities(world, entities, warnings, outError) == false ||
+        ExtractEntities(world, entities, warnings, hasLightFlicker, outError) == false ||
         EncodeWorldPlayBehaviors(world, cookedBehaviorPackage, entities, behaviorPackage, outError) == false ||
         RenderScene::Load(root, world, authored, outError, false) == false)
     {
@@ -417,6 +426,10 @@ bool PreparePlayableWorld(const QString& root,
     {
         manifest.insert("version"_L1, static_cast<int32>(content::scene_format::PLAYABLE_WORLD_BEHAVIOR_VERSION));
         manifest.insert("behaviorPackage"_L1, behaviorPackage);
+    }
+    if (hasLightFlicker == true)
+    {
+        manifest.insert("version"_L1, static_cast<int32>(content::scene_format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION));
     }
     const QByteArray header = QJsonDocument(manifest).toJson(QJsonDocument::Compact) + '\n';
     if (header.size() - 1 > static_cast<qsizetype>(content::scene_format::MAX_PLAYABLE_MANIFEST_BYTES))

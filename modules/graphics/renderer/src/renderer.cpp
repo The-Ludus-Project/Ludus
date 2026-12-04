@@ -5601,10 +5601,11 @@ Status Renderer::createLitMaterial(MaterialProgram program,
     for (usize i = 0; i < selected.Count; ++i)
     {
         const auto& light = selected.Lights[i];
-        parameters.Lights[i * 4] = {light.Color.X * light.Intensity,
-                                    light.Color.Y * light.Intensity,
-                                    light.Color.Z * light.Intensity,
-                                    static_cast<float32>(light.Kind)};
+        const float32 intensity = light.Intensity * light.RasterIntensityMultiplier;
+        parameters.Lights[i * FORWARD_LIGHT_WORDS] = {light.Color.X * intensity,
+                                                      light.Color.Y * intensity,
+                                                      light.Color.Z * intensity,
+                                                      static_cast<float32>(light.Kind)};
         parameters.Lights[i * 4 + 1] = {light.Position.X, light.Position.Y, light.Position.Z, light.Range};
         parameters.Lights[i * 4 + 2] = {light.Direction.X, light.Direction.Y, light.Direction.Z, light.OuterCos};
         bool shouldReplaceDiffuse = light.SourceId == bake.DirectLightId ||

@@ -56,6 +56,24 @@ that directory with `-DCMAKE_PREFIX_PATH=<installed-sdk>`, build it, then run
 `ctest --test-dir <build-dir> -R ludus_sdk_fixed_tick --no-tests=error`.
 The fixture checks the [frame trace and partial-failure contract](../../architecture/frame-update.md#required-verification).
 
+## Realtime light flicker
+
+The [World inspector](../../development/editor-workspace.md#realtime-light-flicker)
+authors intermittent dips as a light-relative intensity. The
+`ludus/gameplay/world/light_flicker.h` evaluator addresses one dip per time
+window using the light's persistent source ID, the window index and the authored
+seed. It can sample a timestamp directly, including when replay seeks backward.
+The curve reserves the whole fade-down, hold and recovery before placing the
+dip. The evaluator allocates no storage.
+
+The built-in first-person native Raster player samples Flicker after
+interactions and before [presentation extraction](../../architecture/frame-update.md).
+Its clock is the monotonic World-session time since Play started. Fixture playback
+supplies scripted session timestamps. The player sends the multiplier through
+the raster light list and preserves the light's authored intensity for shadow
+allocation and interaction. Reference capture and static lighting use authored
+light values.
+
 ## Durable binding table
 
 `WorldBindingTable` (header `ludus/gameplay/world/binding_table.h`) is the

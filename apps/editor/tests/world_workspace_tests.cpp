@@ -4929,6 +4929,95 @@ TEST_CASE("The World inspector saves raster shadow eligibility separately from l
     CHECK(reference.Lights.Lights[0].Intensity == unshadowed.Lights.Lights[0].Intensity);
 }
 
+TEST_CASE("Flicker bake conversion is cancellable, undoable and survives reopening", "[editor][world][light-flicker]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString path = QDir(root).filePath(QStringLiteral("flicker.world.json"));
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument document;
+    REQUIRE(document.LoadSchema(schema, error) == true);
+    REQUIRE(document.New(error) == true);
+    const ludus::foundation::identity::EntropySource entropy = ludus::platform::GetSystemEntropySource();
+    QString ceiling;
+    QString doorway;
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Spot Light"), ceiling, error) == true);
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Point Light"), doorway, error) == true);
+    const auto readLight = [](const WorldDocument& source, const QString& key) {
+        return source.Entity(key)
+            .value(QStringLiteral("components"))
+            .toObject()
+            .value(QStringLiteral("light"))
+            .toObject();
+    };
+    const QJsonObject entity = document.Entity(ceiling);
+    QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    QJsonObject baked = readLight(document, ceiling);
+    baked.insert(QStringLiteral("staticTransform"), true);
+    baked.insert(QStringLiteral("bakeAlwaysOn"), true);
+    components.insert(QStringLiteral("light"), baked);
+    REQUIRE(document.Edit(ceiling, components, entity.value(QStringLiteral("name")).toString(), error) == true);
+    Write(path, document.Encode());
+
+    WorldWorkspace workspace;
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Open(path) == true);
+    REQUIRE(workspace.SelectEntity(ceiling) == true);
+    QCheckBox* enabledOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldLightFlicker/enabled"));
+    REQUIRE(enabledOrNull != nullptr);
+    CHECK(enabledOrNull->isChecked() == false);
+    QTimer::singleShot(0, []() {
+        QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        REQUIRE(dialogOrNull != nullptr);
+        REQUIRE(dialogOrNull->defaultButton() == dialogOrNull->button(QMessageBox::Cancel));
+        dialogOrNull->defaultButton()->click();
+    });
+    enabledOrNull->setChecked(true);
+    CHECK(enabledOrNull->isChecked() == false);
+    CHECK(readLight(workspace.Document(), ceiling) == baked);
+    CHECK(workspace.CanUndo() == false);
+
+    QTimer::singleShot(0, []() {
+        QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        REQUIRE(dialogOrNull != nullptr);
+        for (QAbstractButton* button : dialogOrNull->buttons())
+        {
+            if (dialogOrNull->buttonRole(button) == QMessageBox::AcceptRole)
+            {
+                button->click();
+                return;
+            }
+        }
+        dialogOrNull->reject();
+    });
+    enabledOrNull->setChecked(true);
+    REQUIRE(enabledOrNull->isChecked() == true);
+    QCheckBox* previewOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldLightFlicker/preview"));
+    REQUIRE(previewOrNull != nullptr);
+    previewOrNull->setChecked(true);
+    REQUIRE(workspace.Apply() == true);
+    const QJsonObject realtime = readLight(workspace.Document(), ceiling);
+    CHECK(realtime.value(QStringLiteral("bakeAlwaysOn")).toBool() == false);
+    CHECK(realtime.value(QStringLiteral("flicker")).toObject().value(QStringLiteral("enabled")).toBool() == true);
+    CHECK(realtime.value(QStringLiteral("intensity")) == baked.value(QStringLiteral("intensity")));
+    CHECK(readLight(workspace.Document(), doorway) == readLight(document, doorway));
+    REQUIRE(workspace.Save() == true);
+
+    WorldWorkspace reopened;
+    reopened.SetProject(root, 1);
+    REQUIRE(reopened.Open(path) == true);
+    REQUIRE(reopened.SelectEntity(ceiling) == true);
+    CHECK(readLight(reopened.Document(), ceiling) == realtime);
+    CHECK(readLight(reopened.Document(), doorway) == readLight(document, doorway));
+
+    REQUIRE(workspace.CanUndo() == true);
+    workspace.Undo();
+    CHECK(readLight(workspace.Document(), ceiling) == baked);
+}
+
 TEST_CASE("The World inspector offers an explicit always-on bake for a static light", "[editor][world][lighting]")
 {
     QTemporaryDir directory;

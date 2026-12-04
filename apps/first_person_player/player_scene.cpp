@@ -1,7 +1,9 @@
 #include "player_scene.h"
+
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/gameplay/traversal/walking_controller.h>
+#include <ludus/gameplay/world/light_flicker.h>
 
 namespace ludus::first_person
 {
@@ -157,6 +159,18 @@ bool PlayerScene::Build(const PlayableSnapshot& snapshot) noexcept
             return false;
         }
     }
+    for (const PlayerLightFlicker& entry : snapshot.LightFlickers)
+    {
+        usize index = 0;
+        while (index < Lights.GetSize() && Lights[index].SourceId != entry.SourceId)
+        {
+            ++index;
+        }
+        if (index == Lights.GetSize() || LightFlickers.TryAdd({index, entry.Settings}) == false)
+        {
+            return false;
+        }
+    }
     Inputs.Materials = Materials.AsView();
     Inputs.Lights = Lights.AsView();
     Inputs.Environment = scene.Environment.Rgb;
@@ -165,6 +179,22 @@ bool PlayerScene::Build(const PlayableSnapshot& snapshot) noexcept
     Inputs.EnvironmentPixels = scene.Environment.Pixels.AsView();
     return true;
 }
+bool PlayerScene::SampleLightFlicker(float64 simulationSeconds) noexcept
+{
+    bool hasChanged = false;
+    for (const LightFlickerBinding& binding : LightFlickers)
+    {
+        rr::DirectLight& light = Lights[binding.LightIndex];
+        const float32 multiplier =
+            light.Intensity > 0
+                ? gameplay::world::EvaluateLightFlicker(binding.Settings, light.SourceId, simulationSeconds)
+                : 1.0F;
+        hasChanged = hasChanged == true || light.RasterIntensityMultiplier != multiplier;
+        light.RasterIntensityMultiplier = multiplier;
+    }
+    return hasChanged;
+}
+
 gameplay::traversal::WalkingController::StartStatus
 StartWalking(const PlayableSnapshot& snapshot,
              const PlayerSpawn& spawn,

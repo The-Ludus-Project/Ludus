@@ -57,6 +57,7 @@ class LevelWorkspace;
 class InspectorLabelColumn;
 class InspectorSection;
 class WorldLightsPanel;
+class WorldLightFlickerEditor;
 class WorldMaterialDocument;
 class WorldMaterialsPanel;
 class WorldEnvironmentPanel;
@@ -627,6 +628,7 @@ private:
     QString Root_;
     QString Path_;
     WorldPropertyEditor* mPropertyEditorOrNull = nullptr;
+    WorldLightFlickerEditor* mLightFlickerEditorOrNull = nullptr;
     QString Selected_;
     QStringList mSelectedEntities;
     QByteArray Disk_;

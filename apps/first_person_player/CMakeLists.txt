@@ -1,7 +1,7 @@
 add_library(ludus_playable_snapshot STATIC playable_snapshot.cpp)
 target_include_directories(ludus_playable_snapshot PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_playable_snapshot
-    PUBLIC Ludus::GameplayCamera Ludus::FoundationParsingJson Ludus::Resources Ludus::GameplayWeather
+    PUBLIC Ludus::GameplayCamera Ludus::FoundationParsingJson Ludus::Resources Ludus::GameplayWeather Ludus::GameplayWorld
            "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
     PRIVATE Ludus::SceneFormat Ludus::Content)
 ludus_apply_project_defaults(ludus_playable_snapshot)
@@ -93,6 +93,13 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
                 set_tests_properties(ludus_first_person_editor_behavior PROPERTIES TIMEOUT 180 LABELS "native;editor")
             endif()
         endif()
+    endif()
+    if(LUDUS_BUILD_TESTS)
+        ludus_require_python("Native World flicker verification")
+        add_test(NAME ludus_first_person_world_flicker
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
+                --flicker "$<TARGET_FILE:ludus_first_person_player>")
+        set_tests_properties(ludus_first_person_world_flicker PROPERTIES TIMEOUT 180 LABELS "native;renderer")
     endif()
     ludus_compile_renderer_shaders(TARGET ludus_first_person_player SHADERS renderer_flat renderer_composite)
     get_property(player_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)

@@ -124,12 +124,21 @@ bool PlayerRenderer::preparePresentation() noexcept
     return true;
 }
 
-Status PlayerRenderer::Update(const PlayerScene& scene, const rr::ViewDescription& view, bool hasChangedScene) noexcept
+Status PlayerRenderer::Update(const PlayerScene& scene, const rr::ViewDescription& view, bool hasChangedLights) noexcept
 {
-    if (hasChangedScene == true)
+    if (hasChangedLights == true)
     {
-        ++mSceneRevision;
+        ++mLightRevision;
     }
+    // Play keeps its mounted geometry, instances, materials and environment for the whole session.
+    const rr::RenderGraphSceneRevisions revisions
+    {
+        .Geometry = 1,
+        .Instances = 1,
+        .Materials = 1,
+        .Lights = mLightRevision,
+        .Environment = 1,
+    };
     rr::RenderGraphReport report;
     const Status updated = AwaitStatus(mGraph.Update(scene.Meshes.AsView(),
                                                      scene.Items.AsView(),
@@ -138,7 +147,8 @@ Status PlayerRenderer::Update(const PlayerScene& scene, const rr::ViewDescriptio
                                                      rr::RenderGraphCoveragePolicy::RejectIncomplete,
                                                      report,
                                                      &scene.Inputs,
-                                                     mSceneRevision),
+                                                     0,
+                                                     revisions),
                                        [&] { return mGraph.Poll(); });
     if (updated != Status::Ready)
     {
@@ -213,5 +223,10 @@ bool PlayerRenderer::ReadFixturePixel(uint32 x, uint32 y, uint32& outRgb) noexce
 rr::RenderGraphReport PlayerRenderer::GetReport() const noexcept
 {
     return mGraph.GetReport();
+}
+
+rr::SkyVisibilityReport PlayerRenderer::GetSkyVisibility() const noexcept
+{
+    return mGraph.GetSkyVisibilityReport();
 }
 } // namespace ludus::first_person
