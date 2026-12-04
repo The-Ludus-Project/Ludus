@@ -22,6 +22,7 @@ DOCUMENTATION_FILES = frozenset({
     "scripts/build-api",
     "scripts/check-wiki",
     "scripts/python/api_reference.py",
+    "scripts/python/doxygen_intel_backport.py",
     "scripts/python/api_markdown.py",
     "scripts/python/wiki_api_hook.py",
     "scripts/python/test_api_reference.py",
