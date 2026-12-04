@@ -2,6 +2,8 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <QtGlobal>
+
 QT_BEGIN_NAMESPACE
 class QTreeWidget;
 QT_END_NAMESPACE
