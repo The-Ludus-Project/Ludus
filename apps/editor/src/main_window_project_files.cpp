@@ -17,6 +17,7 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QStatusBar>
 
 namespace ludus::editor
@@ -232,47 +233,6 @@ void MainWindow::changeProjectItem(ProjectItemAction action, ProjectItemKind kin
             return;
         }
     }
-    else if (action == ProjectItemAction::Remove)
-    {
-        // A loaded owner can save a removed file back to disk. Require switching documents first,
-        // including clean owners; hidden tabs retain their drafts. Never reset unrelated workspace state.
-        const auto isInUse = [this, kind, path]() {
-            const RenderGraphDocument& graph = Renderer_->GetDocument();
-            const bool isOpenWorld =
-                QFileInfo(World_->Path()).canonicalFilePath() == QFileInfo(path).canonicalFilePath();
-            const bool isOpenGraphFile =
-                graph.IsLoaded() == true && graph.IsBuiltIn() == false &&
-                graph.GetFiles().contains(QDir(graph.GetPackageRoot()).relativeFilePath(path)) == true;
-            const bool isOpenScript =
-                kind == ProjectItemKind::Scripts &&
-                QFileInfo(Scripts_->GetPath()).canonicalFilePath() == QFileInfo(path).canonicalFilePath();
-            return isOpenWorld == true || isOpenGraphFile == true || isOpenScript == true;
-        };
-        if (isInUse() == true)
-        {
-            QMessageBox::information(this,
-                                     QStringLiteral("Item is in use"),
-                                     QStringLiteral("Open another World/render graph/script before removing this file. "
-                                                    "Closing a tab retains its document."));
-            return;
-        }
-        if (QMessageBox::question(this,
-                                  QStringLiteral("Remove project file"),
-                                  QStringLiteral("Move %1 to .ludus-trash?\nReferences from other documents are not "
-                                                 "rewritten. The file can be restored from the recovery folder.")
-                                      .arg(QDir(root).relativeFilePath(path)),
-                                  QMessageBox::Yes | QMessageBox::Cancel,
-                                  QMessageBox::Cancel) != QMessageBox::Yes ||
-            isCurrent() == false || isInUse() == true)
-        {
-            return;
-        }
-        if (ProjectFiles::Remove(root, path, result) == false)
-        {
-            QMessageBox::warning(this, QStringLiteral("Cannot remove file"), result.Error);
-            return;
-        }
-    }
     else
     {
         return;
@@ -281,10 +241,155 @@ void MainWindow::changeProjectItem(ProjectItemAction action, ProjectItemKind kin
     MarkBrowserEdited();
 #endif
     mProjectExplorer->Refresh();
-    statusBar()->showMessage(QStringLiteral("%1: %2").arg(action == ProjectItemAction::Remove
-                                                              ? QStringLiteral("Recoverable copy")
-                                                              : QStringLiteral("Created"),
-                                                          QDir::toNativeSeparators(result.Path)),
+    statusBar()->showMessage(QStringLiteral("Created %1.").arg(QDir::toNativeSeparators(result.Path)),
+                             FILE_MESSAGE_MILLISECONDS);
+}
+
+void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& paths)
+{
+    const QString root = ProjectLayoutRoot_;
+    const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
+    const auto canRemove = [this, root, epoch]() {
+        return root.isEmpty() == false && root == ProjectLayoutRoot_ && epoch == Controller_->State().ProjectEpoch &&
+               Controller_->Caps().CanEdit == true && Content_->Busy() == false && AudioClosing_ == false;
+    };
+    if (canRemove() == false)
+    {
+        statusBar()->showMessage(QStringLiteral("Wait for the current project operation to finish, then try again."),
+                                 FILE_MESSAGE_MILLISECONDS);
+        return;
+    }
+    if (paths.isEmpty() == true || (paths.size() > 1 && kind != ProjectItemKind::RenderGraph))
+    {
+        return;
+    }
+    const auto getLoadedGraphFiles = [this, &paths]() {
+        QStringList loaded;
+        const RenderGraphDocument& graph = Renderer_->GetDocument();
+        if (graph.IsLoaded() == true && graph.IsBuiltIn() == false)
+        {
+            const QStringList files = graph.GetFiles() + graph.GetFiles(RenderGraphSource::Saved);
+            const QDir package(graph.GetPackageRoot());
+            for (const QString& path : paths)
+            {
+                if (files.contains(package.relativeFilePath(path)) == true)
+                {
+                    loaded.append(path);
+                }
+            }
+        }
+        return loaded;
+    };
+    const auto isOtherDocumentOpen = [this, kind, &paths, &getLoadedGraphFiles]() {
+        const QString canonical = QFileInfo(paths.first()).canonicalFilePath();
+        if (canonical.isEmpty() == true)
+        {
+            return false;
+        }
+        return (kind == ProjectItemKind::World && QFileInfo(World_->Path()).canonicalFilePath() == canonical) ||
+               (kind == ProjectItemKind::Scripts && QFileInfo(Scripts_->GetPath()).canonicalFilePath() == canonical) ||
+               (kind == ProjectItemKind::Shader && getLoadedGraphFiles().isEmpty() == false);
+    };
+    QStringList relativePaths;
+    for (const QString& path : paths)
+    {
+        if (ProjectFiles::IsProjectFile(root, path) == false)
+        {
+            mProjectExplorer->Refresh();
+            statusBar()->showMessage(QStringLiteral("The selected files changed. Select the files again."),
+                                     FILE_MESSAGE_MILLISECONDS);
+            return;
+        }
+        relativePaths.append(QDir(root).relativeFilePath(path));
+    }
+    if (isOtherDocumentOpen() == true)
+    {
+        QMessageBox::information(
+            this,
+            QStringLiteral("Item is in use"),
+            kind == ProjectItemKind::Shader
+                ? QStringLiteral("Open a different render graph package, then remove this shader file.")
+                : QStringLiteral("Load a different document of the same kind, then remove this file."));
+        return;
+    }
+    const bool shouldSaveGraph = getLoadedGraphFiles().isEmpty() == false && Renderer_->CanSave() == true;
+    QString explanation = QStringLiteral("Files can be restored from .ludus-trash. References in other files keep "
+                                         "their original paths.");
+    if (shouldSaveGraph == true)
+    {
+        explanation += QStringLiteral("\n\nThe open graph package has edits. Save the package before moving the "
+                                      "selected files to recovery.");
+    }
+    QMessageBox confirmation(QMessageBox::Question,
+                             QStringLiteral("Remove project files"),
+                             paths.size() == 1 ? QStringLiteral("Move %1 to recovery?").arg(relativePaths.first())
+                                               : QStringLiteral("Move %1 render graphs to recovery?").arg(paths.size()),
+                             QMessageBox::Cancel,
+                             this);
+    confirmation.setTextFormat(Qt::PlainText);
+    confirmation.setInformativeText(explanation);
+    if (paths.size() > 1)
+    {
+        confirmation.setDetailedText(relativePaths.join(QLatin1Char('\n')));
+    }
+    const QPushButton* move = confirmation.addButton(shouldSaveGraph == true ? QStringLiteral("Save and Move to Trash")
+                                                                             : QStringLiteral("Move to Trash"),
+                                                     QMessageBox::AcceptRole);
+    confirmation.setDefaultButton(QMessageBox::Cancel);
+    confirmation.exec();
+    if (confirmation.clickedButton() != move || canRemove() == false || isOtherDocumentOpen() == true)
+    {
+        return;
+    }
+    const QStringList loadedGraphFiles = getLoadedGraphFiles();
+    if (loadedGraphFiles.isEmpty() == false && Renderer_->CanSave() == true)
+    {
+        const RenderGraphDocument& graph = Renderer_->GetDocument();
+        const QStringList draft = graph.GetFiles();
+        const QDir package(graph.GetPackageRoot());
+        for (const QString& path : loadedGraphFiles)
+        {
+            const QString relative = package.relativeFilePath(path);
+            if (draft.contains(relative) == false)
+            {
+                QMessageBox::warning(this,
+                                     QStringLiteral("Cannot move graph to recovery"),
+                                     QStringLiteral("Saving the current draft would delete %1. Use graph edit history "
+                                                    "to restore it to the draft, then remove it from Project Explorer.")
+                                         .arg(relative));
+                return;
+            }
+        }
+        if (shouldSaveGraph == false || Renderer_->Save() == false)
+        {
+            QMessageBox::warning(
+                this,
+                QStringLiteral("Cannot remove render graphs"),
+                QStringLiteral("Save the open graph package, then try removing the selected files again."));
+            return;
+        }
+    }
+
+    ProjectFileResult result;
+    const bool isRemoved = ProjectFiles::Remove(root, paths, result);
+    for (const QString& path : loadedGraphFiles)
+    {
+        if (QFileInfo::exists(path) == false)
+        {
+            Renderer_->ReloadAfterGraphRemoval();
+            break;
+        }
+    }
+    mProjectExplorer->Refresh();
+    if (isRemoved == false)
+    {
+        QMessageBox::warning(this, QStringLiteral("Cannot remove project files"), result.Error);
+        return;
+    }
+#if defined(Q_OS_WASM)
+    MarkBrowserEdited();
+#endif
+    statusBar()->showMessage(QStringLiteral("Moved to %1.").arg(QDir::toNativeSeparators(result.Path)),
                              FILE_MESSAGE_MILLISECONDS);
 }
 } // namespace ludus::editor

@@ -84,13 +84,17 @@ Root-level graphs, worlds, shaders and scripts duplicate only the saved file;
 references outside the copied package stay shared. Copies never overwrite a
 destination and reject child symlinks; package copies are bounded to 64 MiB,
 4096 entries and 12 directory levels, and publish only after the full copy succeeds.
-Remove asks for confirmation, then moves the file under the project's hidden
-`.ludus-trash` folder, preserving its relative path inside a unique recovery
-folder. Restore it manually to its original path and Refresh. References in
-other files are not rewritten. Switch away from a loaded World or graph package
-before removing its files; closing a tab retains its document. Select another
-script program before removing its loaded source. File actions operate on one item at a
-time; a multiple selection disables Duplicate and Remove.
+
+Select several files under **Render Graphs** and choose **Remove** or press
+Delete (Backspace on macOS) to move them together. Confirm the files in the
+dialog. If their open package has edits, **Save and Move to Trash** saves the
+package first. The Editor reloads a surviving root graph or opens the project
+default. When the project has no default graph, it uses the built-in graph.
+
+Remove preserves each file's relative path in one recovery folder under
+`.ludus-trash`. To restore the files, move them back to their original paths and
+choose **Refresh**. References in other files keep their original paths. Switch
+away from a loaded World, graph shader, or script source before removing it.
 
 The Configuration workspace retains its explicitly loaded preview/draft across
 project changes. Quitting prompts for unsaved preferences. Project settings,

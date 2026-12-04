@@ -179,6 +179,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
     updateContextStrip();
     connect(mProjectExplorer, &ProjectExplorer::OpenRequested, this, &MainWindow::openProjectItem);
     connect(mProjectExplorer, &ProjectExplorer::ActionRequested, this, &MainWindow::changeProjectItem);
+    connect(mProjectExplorer, &ProjectExplorer::RemoveRequested, this, &MainWindow::removeProjectItems);
     connect(Renderer_, &RendererWorkspace::DocumentChanged, this, [this]() {
         const RenderGraphDocument& graph = Renderer_->GetDocument();
         const QString path = QDir(graph.GetPackageRoot()).filePath(graph.GetRootGraph());

@@ -608,7 +608,17 @@ void ProjectExplorer::showContextMenu(const QPoint& position)
         addFileAction(QStringLiteral("Duplicate..."),
                       ProjectItemAction::Duplicate,
                       QStringLiteral("projectExplorerDuplicate"));
-        addFileAction(QStringLiteral("Remove..."), ProjectItemAction::Remove, QStringLiteral("projectExplorerRemove"));
+        const QStringList removalPaths = getRemovalPaths(kind);
+        QAction* remove = menu->addAction(QStringLiteral("Remove..."));
+        remove->setObjectName(QStringLiteral("projectExplorerRemove"));
+        remove->setEnabled(removalPaths.isEmpty() == false);
+        const QString root = mRoot;
+        connect(remove, &QAction::triggered, this, [this, kind, removalPaths, root]() {
+            if (root == mRoot)
+            {
+                Q_EMIT RemoveRequested(kind, removalPaths);
+            }
+        });
     }
     menu->addSeparator();
     connect(menu->addAction(QStringLiteral("Refresh")), &QAction::triggered, this, &ProjectExplorer::Refresh);
@@ -617,15 +627,48 @@ void ProjectExplorer::showContextMenu(const QPoint& position)
 
 void ProjectExplorer::requestSelectedAction(ProjectItemAction action)
 {
-    if (mTree->selectedItems().size() != 1)
+    const QList<QTreeWidgetItem*> selection = mTree->selectedItems();
+    if (selection.isEmpty() == true)
     {
         return;
     }
-    const QTreeWidgetItem* item = mTree->selectedItems().first();
-    const QString path = item->data(0, PATH_ROLE).toString();
-    if (path.isEmpty() == false)
+    const QTreeWidgetItem* item = selection.first();
+    const ProjectItemKind kind = static_cast<ProjectItemKind>(item->data(0, KIND_ROLE).toInt());
+    if (action == ProjectItemAction::Remove)
     {
-        Q_EMIT ActionRequested(action, static_cast<ProjectItemKind>(item->data(0, KIND_ROLE).toInt()), path);
+        const QStringList paths = getRemovalPaths(kind);
+        if (paths.isEmpty() == false)
+        {
+            Q_EMIT RemoveRequested(kind, paths);
+        }
+        return;
     }
+    const QString path = item->data(0, PATH_ROLE).toString();
+    if (selection.size() == 1 && path.isEmpty() == false)
+    {
+        Q_EMIT ActionRequested(action, kind, path);
+    }
+}
+
+QStringList ProjectExplorer::getRemovalPaths(ProjectItemKind kind) const
+{
+    const QList<QTreeWidgetItem*> selection = mTree->selectedItems();
+    if (selection.size() > 1 && kind != ProjectItemKind::RenderGraph)
+    {
+        return {};
+    }
+    QStringList paths;
+    for (const QTreeWidgetItem* item : selection)
+    {
+        const QString path = item->data(0, PATH_ROLE).toString();
+        if (path.isEmpty() == true || item->isHidden() == true ||
+            static_cast<ProjectItemKind>(item->data(0, KIND_ROLE).toInt()) != kind)
+        {
+            return {};
+        }
+        paths.append(path);
+    }
+    paths.sort();
+    return paths;
 }
 } // namespace ludus::editor

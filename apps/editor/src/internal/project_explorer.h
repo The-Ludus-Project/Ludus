@@ -78,9 +78,11 @@ public:
 Q_SIGNALS:
     /// The user asked to open an item. path is absolute for file items, else empty.
     void OpenRequested(ludus::editor::ProjectItemKind kind, const QString& path);
-    /// Create/import targets a category; duplicate/remove targets one absolute file path.
+    /// Create/import targets a category; duplicate targets one absolute file path.
     void
     ActionRequested(ludus::editor::ProjectItemAction action, ludus::editor::ProjectItemKind kind, const QString& path);
+    /// Move selected files of one kind to the project's recovery folder.
+    void RemoveRequested(ludus::editor::ProjectItemKind kind, const QStringList& paths);
 
 private:
     [[nodiscard]] QTreeWidgetItem*
@@ -97,6 +99,7 @@ private:
     void showContextMenu(const QPoint& position);
     void populateAddMenu(QMenu* menu, ProjectItemKind kind);
     void requestSelectedAction(ProjectItemAction action);
+    [[nodiscard]] QStringList getRemovalPaths(ProjectItemKind kind) const;
     void applyFilter();
     void activate(const QTreeWidgetItem* item);
 

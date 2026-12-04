@@ -41,7 +41,9 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -731,6 +733,122 @@ TEST_CASE("Destroying the window stops World previews before deleting the Render
         // No close event: closeEvent stops the previews itself, so only destruction is exercised.
     }
     CHECK(destroyed == QStringList{QStringLiteral("renderer"), QStringLiteral("world")});
+}
+
+TEST_CASE("Project Explorer can remove all files of a loaded render graph package", "[editor][shell][project-explorer]")
+{
+    QTemporaryDir directory;
+    QTemporaryDir settings;
+    EditorController controller(ToolingPaths{}, nullptr, QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, QDir(settings.path()).filePath(QStringLiteral("workspace.json")));
+    window.show();
+    controller.OpenProject(WriteProject(directory));
+    Settle();
+    const QDir root(QFileInfo(directory.path()).canonicalFilePath());
+    const QString graph = root.filePath(PACKAGE_GRAPH);
+    const QString subgraph = root.filePath(QStringLiteral("renderer/rasterize.lurender.json"));
+    const QString shader = root.filePath(QStringLiteral("renderer/main_shaders/geometry.slang"));
+    const QByteArray saved = ReadBytes(graph);
+    const QByteArray draft = saved + '\n';
+    const QByteArray savedSubgraph = ReadBytes(subgraph);
+    ProjectExplorer* explorer = window.findChild<ProjectExplorer*>();
+    RendererWorkspace* renderer = window.findChild<RendererWorkspace*>();
+    REQUIRE(explorer != nullptr);
+    REQUIRE(renderer != nullptr);
+    REQUIRE(explorer->ActivateItem(ProjectItemKind::RenderGraph, graph) == true);
+    REQUIRE(renderer->GetDocument().SetText(QStringLiteral("main.lurender.json"), draft) ==
+            RenderGraphDocumentStatus::Ok);
+    REQUIRE(renderer->IsDirty() == true);
+    // Hiding the tab leaves the same package loaded, as in the reported workflow.
+    Well(window).CloseDocument(renderer);
+    CHECK(renderer->GetDocument().IsBuiltIn() == false);
+
+    QTreeWidget* tree = explorer->findChild<QTreeWidget*>(QStringLiteral("projectExplorerTree"));
+    REQUIRE(tree != nullptr);
+    QTreeWidgetItem* graphsOrNull = nullptr;
+    for (QTreeWidgetItemIterator iterator(tree); *iterator != nullptr; ++iterator)
+    {
+        if ((*iterator)->text(0) == QStringLiteral("Render Graphs"))
+        {
+            graphsOrNull = *iterator;
+            break;
+        }
+    }
+    REQUIRE(graphsOrNull != nullptr);
+    REQUIRE(graphsOrNull->childCount() == 2);
+    tree->setCurrentItem(graphsOrNull->child(0));
+    graphsOrNull->child(1)->setSelected(true);
+    REQUIRE(tree->selectedItems().size() == 2);
+    const QPoint position = tree->visualItemRect(graphsOrNull->child(1)).center();
+    QContextMenuEvent menuEvent(QContextMenuEvent::Mouse, position, tree->viewport()->mapToGlobal(position));
+    QApplication::sendEvent(tree->viewport(), &menuEvent);
+    const QPointer<QMenu> menuOrNull = tree->findChild<QMenu*>(QStringLiteral("projectExplorerContextMenu"));
+    REQUIRE(menuOrNull.isNull() == false);
+    QAction* remove = menuOrNull->findChild<QAction*>(QStringLiteral("projectExplorerRemove"));
+    REQUIRE(remove != nullptr);
+    REQUIRE(remove->isEnabled() == true);
+    bool hasCancelDefault = false;
+    QTimer::singleShot(0, &window, [&hasCancelDefault]() {
+        QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (dialogOrNull != nullptr)
+        {
+            hasCancelDefault = dialogOrNull->defaultButton() == dialogOrNull->button(QMessageBox::Cancel);
+            dialogOrNull->reject();
+        }
+    });
+    remove->trigger();
+    CHECK(hasCancelDefault == true);
+    if (menuOrNull.isNull() == false)
+    {
+        menuOrNull->close();
+    }
+    CHECK(ReadBytes(graph) == saved);
+    CHECK(ReadBytes(subgraph) == savedSubgraph);
+    CHECK(renderer->GetDocument().GetDraft(QStringLiteral("main.lurender.json")) == draft);
+
+    // Activate the Delete binding directly so the test can run without window-system focus.
+    QAction* deleteActionOrNull = nullptr;
+    for (QAction* action : tree->actions())
+    {
+        if (action->shortcut() == QKeySequence(Qt::Key_Delete))
+        {
+            deleteActionOrNull = action;
+            break;
+        }
+    }
+    REQUIRE(deleteActionOrNull != nullptr);
+    bool hasSaveAndMove = false;
+    QTimer::singleShot(0, &window, [&hasSaveAndMove]() {
+        QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (dialogOrNull != nullptr)
+        {
+            for (QAbstractButton* button : dialogOrNull->buttons())
+            {
+                if (button->text() == QStringLiteral("Save and Move to Trash"))
+                {
+                    hasSaveAndMove = true;
+                    button->click();
+                    return;
+                }
+            }
+            dialogOrNull->reject();
+        }
+    });
+    deleteActionOrNull->trigger();
+    REQUIRE(hasSaveAndMove == true);
+    CHECK(explorer->GetFiles(ProjectItemKind::RenderGraph).isEmpty() == true);
+    CHECK(QFileInfo::exists(graph) == false);
+    CHECK(QFileInfo::exists(subgraph) == false);
+    CHECK(QFileInfo::exists(shader) == true);
+    REQUIRE(renderer->IsBuiltIn() == true);
+    REQUIRE(renderer->Save() == true);
+    CHECK(QFileInfo::exists(graph) == false);
+    const QDir trash(root.filePath(QStringLiteral(".ludus-trash")));
+    const QStringList folders = trash.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    REQUIRE(folders.size() == 1);
+    const QDir recovery(trash.filePath(folders.first()));
+    CHECK(ReadBytes(recovery.filePath(PACKAGE_GRAPH)) == draft);
+    CHECK(ReadBytes(recovery.filePath(QStringLiteral("renderer/rasterize.lurender.json"))) == savedSubgraph);
 }
 
 TEST_CASE("Project Explorer opens documents and Error List navigates to graph nodes and lines",
