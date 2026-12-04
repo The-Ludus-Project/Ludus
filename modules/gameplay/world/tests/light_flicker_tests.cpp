@@ -89,4 +89,56 @@ TEST_CASE("Flicker replay agrees across frame cadences, seeks and retries", "[wo
         CHECK(EvaluateLightFlicker(flicker, FLICKERING_LIGHT, seconds) == samples[frame - 1]);
     }
 }
+TEST_CASE("Weighted dips select authored envelopes and replay without a stream", "[world][light-flicker]")
+{
+    LightFlicker flicker;
+    flicker.IsEnabled = true;
+    flicker.HasWeightedDips = true;
+    flicker.DipsPerMinute = 60;
+    flicker.Variants[0] = {75, 65, 80, 100, 120};
+    flicker.Variants[1] = {25, 0, 0, 200, 250};
+    flicker.Variants[2] = {0, 30, 500, 500, 500};
+    REQUIRE(IsLightFlickerValid(flicker) == true);
+    constexpr uint64 LIGHT = 42;
+    constexpr uint32 WINDOW_COUNT = 1024;
+    uint32 cutoutCount = 0;
+    for (uint32 window = WINDOW_COUNT; window != 0; --window)
+    {
+        LightFlickerDip dip;
+        REQUIRE(TryGetLightFlickerDip(flicker, LIGHT, window, dip) == true);
+        CHECK(dip.StartSeconds >= window);
+        CHECK(dip.EndSeconds <= window + 1);
+        const float64 holdMiddle = (dip.HoldStartSeconds + dip.RecoveryStartSeconds) * 0.5;
+        const float32 sampled = EvaluateLightFlicker(flicker, LIGHT, holdMiddle);
+        CHECK(sampled == Catch::Approx(static_cast<float64>(dip.MinimumPercent) / LightFlicker::MAX_PERCENT));
+        CHECK(EvaluateLightFlicker(flicker, LIGHT, dip.EndSeconds) == 1);
+        CHECK(EvaluateLightFlicker(flicker, LIGHT, holdMiddle) == sampled);
+        if (dip.MinimumPercent == flicker.Variants[1].MinimumPercent)
+        {
+            CHECK(dip.EndSeconds - dip.StartSeconds == Catch::Approx(0.45));
+            ++cutoutCount;
+        }
+        else
+        {
+            CHECK(dip.MinimumPercent == flicker.Variants[0].MinimumPercent);
+            CHECK(dip.EndSeconds - dip.StartSeconds == Catch::Approx(0.30));
+        }
+    }
+    CHECK(cutoutCount > WINDOW_COUNT / 5);
+    CHECK(cutoutCount < WINDOW_COUNT / 3);
+
+    flicker.Variants[2].Weight = 1;
+    CHECK(IsLightFlickerValid(flicker) == false);
+    flicker.Variants[2].Weight = 0;
+    flicker.Variants[0].Weight = 0;
+    flicker.Variants[1].Weight = 0;
+    CHECK(IsLightFlickerValid(flicker) == false);
+
+    flicker.Variants[0] = { .Weight = 1 };
+    REQUIRE(IsLightFlickerValid(flicker) == true);
+    LightFlickerDip dip{ .StartSeconds = 42 };
+    CHECK(TryGetLightFlickerDip(flicker, LIGHT, 4, dip) == false);
+    CHECK(dip.StartSeconds == 42);
+    CHECK(EvaluateLightFlicker(flicker, LIGHT, 4.5) == 1);
+}
 } // namespace ludus::gameplay::world

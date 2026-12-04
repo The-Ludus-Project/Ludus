@@ -2,8 +2,20 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <ludus/foundation/containers/static_array.hpp>
+
 namespace ludus::gameplay::world
 {
+/// An authored outcome in a weighted light-flicker distribution.
+struct LightFlickerVariant final
+{
+    foundation::uint32 Weight = 0;               ///< Relative chance. Zero excludes this outcome.
+    foundation::uint32 MinimumPercent = 0;       ///< Intensity at the bottom of the dip, as a percent of base.
+    foundation::uint32 FadeDownMilliseconds = 0; ///< Time from full intensity to the minimum.
+    foundation::uint32 HoldMilliseconds = 0;     ///< Time at the minimum.
+    foundation::uint32 RecoveryMilliseconds = 0; ///< Time returning to full intensity.
+};
+
 /// Intermittent dips below a light's authored intensity. Defaults describe the Faulty fixture preset.
 struct LightFlicker final
 {
@@ -25,6 +37,10 @@ public:
     static constexpr foundation::uint32 MAX_SEGMENT_MILLISECONDS = 500;
     /// Largest authored seed. Zero is a valid seed.
     static constexpr foundation::uint32 MAX_SEED = 65535;
+    /// Number of editable outcomes in a weighted light-flicker distribution.
+    static constexpr foundation::usize VARIANT_COUNT = 3;
+    /// Maximum relative weight per outcome. The probability is weight divided by the total.
+    static constexpr foundation::uint32 MAX_VARIANT_WEIGHT = 100;
 
     bool IsEnabled = false; ///< Whether this light opts into flicker.
     foundation::uint32 MinimumPercent =
@@ -37,22 +53,28 @@ public:
     foundation::uint32 IrregularityPercent =
         DEFAULT_IRREGULARITY_PERCENT;       ///< Fraction of available window slack used for start jitter.
     foundation::uint32 Seed = DEFAULT_SEED; ///< Artist-controlled variation combined with light identity.
+    bool HasWeightedDips = false; ///< Use Variants for new dip envelopes instead of the single authored envelope.
+    /// Outcomes in stable draw order. An admitted zero-duration outcome leaves the light steady for its window.
+    foundation::core::StaticArray<LightFlickerVariant, VARIANT_COUNT> Variants{};
 };
 
-/// Absolute World simulation times delimiting one dip's linear envelope, in seconds.
+/// Absolute World simulation times in seconds and minimum intensity for a selected linear dip envelope.
 struct LightFlickerDip final
 {
     foundation::float64 StartSeconds = 0;         ///< Start of fade-down.
     foundation::float64 HoldStartSeconds = 0;     ///< End of fade-down and beginning of hold.
     foundation::float64 RecoveryStartSeconds = 0; ///< End of hold and beginning of recovery.
     foundation::float64 EndSeconds = 0;           ///< End of recovery.
+    foundation::uint32 MinimumPercent = 0; ///< Intensity at the bottom of the selected dip, as a percent of base.
 };
 
-/// Whether all fields are in range and their combined envelope fits strictly inside one scheduling window.
+/// Whether fields are in range and the active envelope or each positive-weight envelope fits inside one window.
+/// Weighted settings require a positive total weight.
 [[nodiscard]] bool IsLightFlickerValid(const LightFlicker& flicker) noexcept;
 
 /// Find the envelope in a zero-based scheduling window of this stable, nonzero light ID.
-/// Returns false and preserves outDip for disabled/invalid settings, zero-length envelopes, or a zero ID.
+/// Returns false and preserves outDip when the window has no dip, the settings are disabled or invalid, the ID is
+/// zero, or a random draw fails. An empty window does not affect later windows.
 [[nodiscard]] bool TryGetLightFlickerDip(const LightFlicker& flicker,
                                          foundation::uint64 lightId,
                                          foundation::uint32 windowIndex,
