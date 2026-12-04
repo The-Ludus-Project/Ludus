@@ -1387,6 +1387,8 @@ the three training budgets for seed 871.
 Create the near and far PBRT variants in a fresh directory. Each uses the same
 panel placement, blocker and room bounds. The near variant raises the floor.
 The downward camera sits underneath the blocker to view the receiver directly.
+The fixture backs the camera away as needed to keep the full probe row inside
+the Editor lens range while preserving the receiver and blocker positions.
 
 ```bash
 python tools/luminaire-benchmark/qualify_room.py prepare-native \
@@ -1426,6 +1428,7 @@ contains `near` and `far`, each with `baseline` and `candidate` records
 containing `path`, `sha256`, `scene_identity`, `package_identity`,
 `output_resource` and `accumulation_pass`. Read the actual capture identities with `native_report.py --describe <capture>`
 and verify the named exports against the cooked package’s resource sidecar.
+The Editor raw graph capture records the frozen scene’s existing SHA-256 identity.
 Paths are relative to the manifest. It rejects mismatched World, view, extent
 or sample budget, projects each probe to its unique pixel and retains route
 identity and raw RGB for each reported comparison. Set the tolerances before

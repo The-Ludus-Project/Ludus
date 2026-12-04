@@ -142,8 +142,10 @@ def prepare_native(room, output):
     variants = {}
     for name in DISTANCES:
         first, middle, last = [probe['point_world'] for probe in centres if probe['distance'] == name]
-        height = .1
         half_span = (last[0] - first[0]) * .58
+        # Keep the whole row inside the view after the Editor applies its lens limits.
+        max_fov = math.radians(80)
+        height = max(.1, half_span / math.tan(max_fov / 2))
         side = math.degrees(2 * math.atan(half_span / height))
         x, y, z = middle
         variant = original.copy()

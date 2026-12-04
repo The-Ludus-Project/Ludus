@@ -122,10 +122,17 @@ bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
                                 const QSize& requestedSize,
                                 uint32 samples,
                                 QSize& outExtent,
-                                QString& outError)
+                                QString& outError,
+                                const QByteArray& sceneIdentity)
 {
     Release();
     mError.clear();
+    if (sceneIdentity.isEmpty() == false && static_cast<usize>(sceneIdentity.size()) != format::CAPTURE_IDENTITY_BYTES)
+    {
+        outError =
+            QStringLiteral("The World capture needs a SHA-256 scene identity. Refresh the World and capture again.");
+        return false;
+    }
     if (source.PackagePath.isEmpty() == true || requestedSize.isEmpty() == true)
     {
         outError = QStringLiteral("The viewport has no project graph output to capture yet.");
@@ -202,6 +209,10 @@ bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
     {
         std::memcpy(settings.PackageIdentity.GetData(), identity.constData(), settings.PackageIdentity.GetSize());
     }
+    if (sceneIdentity.isEmpty() == false)
+    {
+        std::memcpy(settings.SceneIdentity.GetData(), sceneIdentity.constData(), settings.SceneIdentity.GetSize());
+    }
     const graphics::rhi::RasterStatus started = mCapture.Start(device,
                                                                surface,
                                                                plan,
@@ -226,6 +237,7 @@ bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
         return false;
     }
     const renderer::RenderGraphCaptureInfo info = mCapture.GetInfo();
+    mExpectedSceneIdentity = sceneIdentity;
     outExtent = QSize(static_cast<int32>(info.Width), static_cast<int32>(info.Height));
     return true;
 }
@@ -235,6 +247,12 @@ bool ViewportGraphCapture::Begin(const RenderScene& scene, const renderer::ViewD
     if (mProgramsOrNull.Get() == nullptr || mExtractionOrNull.Get() != nullptr)
     {
         outError = QStringLiteral("Load the render graph before beginning its capture.");
+        return false;
+    }
+    if (mExpectedSceneIdentity.isEmpty() == false && scene.Identity != mExpectedSceneIdentity)
+    {
+        outError = QStringLiteral("The World changed before capture began. Capture again to use the current World.");
+        Release();
         return false;
     }
     RenderGraphExtraction* extractionOrNull = new (std::nothrow) RenderGraphExtraction;
@@ -299,6 +317,7 @@ void ViewportGraphCapture::Stop() noexcept
 void ViewportGraphCapture::Release() noexcept
 {
     mCapture.Release();
+    mExpectedSceneIdentity.clear();
     mExtractionOrNull.Reset();
     mProgramsOrNull.Reset();
     mPackage.Reset();

@@ -55,7 +55,8 @@ public:
     /// @param samples Target samples per pixel, at most MAX_RENDER_GRAPH_CAPTURE_SAMPLES.
     /// @param outExtent Receives the captured output's extent, which differs from requestedSize when the graph
     /// renders at a scaled resolution. Describe the camera at this extent and pass it to Begin.
-    /// @return False with outError when the package cannot be read or its route cannot be captured.
+    /// @param sceneIdentity SHA-256 of the frozen scene to pass to Begin. Empty leaves the identity unknown.
+    /// @return False with outError when the package, route or identity cannot be captured.
     [[nodiscard]] bool Load(graphics::rhi::DeviceHandle device,
                             graphics::rhi::SurfaceHandle surface,
                             const ViewportRasterSource& source,
@@ -63,7 +64,8 @@ public:
                             const QSize& requestedSize,
                             foundation::uint32 samples,
                             QSize& outExtent,
-                            QString& outError);
+                            QString& outError,
+                            const QByteArray& sceneIdentity = {});
     /// Freeze the scene and camera; they are submitted once the private graph is ready.
     /// @param view From RenderPreview::DescribeConventionalView at the extent Load returned.
     [[nodiscard]] bool
@@ -127,6 +129,7 @@ private:
     graphics::renderer::RenderGraphCapture mCapture;
     /// Frozen World converted to graph records; kept until the private graph accepts it.
     foundation::core::UniquePtr<RenderGraphExtraction> mExtractionOrNull;
+    QByteArray mExpectedSceneIdentity;
     QString mError;
     bool mIsCaptureProfile = false;
 };
