@@ -134,7 +134,8 @@ TEST_CASE("Handles paint back to front with a letter on every positive end", "[e
     QImage image(PAINT_IMAGE_SIZE, PAINT_IMAGE_SIZE, QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
     QPainter painter(&image);
-    PaintOrientationWidget(painter, layout, controller.GetSample());
+    OrientationWidgetPainter widgetPainter;
+    widgetPainter.Paint(painter, layout, controller.GetSample(), nullptr);
     painter.end();
     const OrientationHandle& nearest = layout.Handles[ORIENTATION_HANDLE_COUNT - 1];
     const QRgb pixel = image.pixel(nearest.CentrePixel.toPoint());
@@ -158,11 +159,12 @@ TEST_CASE("A hovered handle paints a quieter halo than its solid disc", "[editor
     }
     REQUIRE(handleOrNull != nullptr);
     const EditorAxisView hovered = handleOrNull->View;
+    OrientationWidgetPainter widgetPainter;
     auto paint = [&](const EditorAxisView* hoveredViewOrNull) {
         QImage image(PAINT_IMAGE_SIZE, PAINT_IMAGE_SIZE, QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);
         QPainter painter(&image);
-        PaintOrientationWidget(painter, layout, controller.GetSample(), hoveredViewOrNull);
+        widgetPainter.Paint(painter, layout, controller.GetSample(), hoveredViewOrNull);
         painter.end();
         return image;
     };
@@ -180,4 +182,28 @@ TEST_CASE("A hovered handle paints a quieter halo than its solid disc", "[editor
     const QPoint halo = (handleOrNull->CentrePixel + outward * sampleRadius).toPoint();
     CHECK(qAlpha(hover.pixel(halo)) > qAlpha(rest.pixel(halo)));
     CHECK(qAlpha(hover.pixel(halo)) < qAlpha(hover.pixel(centre)));
+}
+
+TEST_CASE("The orientation widget refreshes its glyphs when moving to a high-DPI viewport",
+          "[editor][orientation-widget]")
+{
+    EditorCameraController controller;
+    REQUIRE(controller.TrySetAxisView(EditorAxisView::Front, nullptr) == true);
+    const QRectF rect(0, 0, ORIENTATION_WIDGET_SIZE_PIXEL, ORIENTATION_WIDGET_SIZE_PIXEL);
+    const OrientationLayout layout = BuildOrientationLayout(controller.GetSample(), rect);
+    const auto paint = [&](OrientationWidgetPainter& inoutWidgetPainter, int32 scale) {
+        QImage image(PAINT_IMAGE_SIZE * scale, PAINT_IMAGE_SIZE * scale, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.scale(scale, scale);
+        inoutWidgetPainter.Paint(painter, layout, controller.GetSample(), nullptr);
+        painter.end();
+        return image;
+    };
+    OrientationWidgetPainter viewportPainter;
+    const QImage ordinary = paint(viewportPainter, 1);
+    const QImage moved = paint(viewportPainter, 2);
+    OrientationWidgetPainter highDpiPainter;
+    CHECK(moved == paint(highDpiPainter, 2));
+    CHECK(ordinary == paint(viewportPainter, 1));
 }
