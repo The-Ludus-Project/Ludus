@@ -22,6 +22,9 @@ class ProfilingPanel final : public QWidget
 public:
     ProfilingPanel(RenderPreview* preview, QAction* recordAction, QWidget* parentOrNull = nullptr);
     void SetProjectRoot(const QString& root);
+    /// A compact height for a bottom dock: the controls and their state, with the reference text scrolled below. The
+    /// panel scrolls, so a dock may be given more or less.
+    [[nodiscard]] QSize sizeHint() const override;
     [[nodiscard]] ProfilingController& GetController() noexcept;
     /// Frame-capture controls shown below the recording controls.
     [[nodiscard]] GraphicsCapturePanel& GetCapturePanel() noexcept;

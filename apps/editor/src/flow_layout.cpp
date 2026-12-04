@@ -22,6 +22,12 @@ FlowLayout::~FlowLayout()
     }
 }
 
+void FlowLayout::SetKeepsNaturalWidths(bool shouldKeep)
+{
+    mShouldKeepNaturalWidths = shouldKeep;
+    invalidate();
+}
+
 void FlowLayout::addItem(QLayoutItem* item)
 {
     mItems.append(item);
@@ -143,6 +149,31 @@ int32 FlowLayout::arrange(const QRect& area, bool shouldPlace) const
             rowHeight = std::max(rowHeight, hint.height());
         }
         return inner.y() + rowHeight - area.y() + margins.bottom();
+    }
+    // Items that keep their own widths flow like words: a row ends where the next item no longer fits.
+    if (mShouldKeepNaturalWidths == true)
+    {
+        int32 x = inner.x();
+        int32 y = inner.y();
+        int32 rowHeight = 0;
+        for (QLayoutItem* item : std::as_const(shown))
+        {
+            const QSize hint = item->sizeHint();
+            const int32 width = std::min(hint.width(), available);
+            if (x > inner.x() && x + width > inner.x() + available)
+            {
+                x = inner.x();
+                y += rowHeight + spacing();
+                rowHeight = 0;
+            }
+            if (shouldPlace == true)
+            {
+                item->setGeometry(QRect(x, y, width, hint.height()));
+            }
+            x += width + spacing();
+            rowHeight = std::max(rowHeight, hint.height());
+        }
+        return y + rowHeight - area.y() + margins.bottom();
     }
     // Otherwise a grid of equal cells as wide as the widest item, stretched to fill each row, so wrapped buttons
     // line up instead of leaving a ragged edge.

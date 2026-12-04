@@ -1,4 +1,7 @@
 #include "internal/graphics_capture_panel.h"
+#include "design_tokens.h"
+#include "internal/flow_layout.h"
+#include "internal/panel_layout.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -6,7 +9,6 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QFormLayout>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -18,6 +20,10 @@ namespace ludus::editor
 namespace rhi = graphics::rhi;
 namespace
 {
+/// Characters of the longest target name ("Editor scene viewport") the target choice keeps room for, so a longer
+/// game name ends in an ellipsis instead of widening the panel.
+constexpr int TARGET_MINIMUM_CONTENTS_LENGTH = 16;
+
 /// The file a viewer opens: a RenderDoc bundle holds one .rdc, a Metal trace is its own bundle.
 [[nodiscard]] QString GetViewerPath(const QString& artifact)
 {
@@ -32,8 +38,9 @@ namespace
 } // namespace
 
 GraphicsCapturePanel::GraphicsCapturePanel(RenderPreview* preview, QWidget* parentOrNull)
-    : QWidget(parentOrNull), mController(preview, this), mTarget(new QComboBox(this)), mCapability(new QLabel(this)),
-      mStatus(new QLabel(this)), mCapture(new QPushButton(QStringLiteral("Capture Frame"), this)),
+    : QWidget(parentOrNull), mController(preview, this), mTarget(new QComboBox(this)),
+      mCapability(new WrappingLabel(QString(), this)), mStatus(new WrappingLabel(QString(), this)),
+      mCapture(new QPushButton(QStringLiteral("Capture Frame"), this)),
       mCancel(new QPushButton(QStringLiteral("Cancel"), this)),
       mReveal(new QPushButton(QStringLiteral("Reveal Capture"), this)),
       mOpen(new QPushButton(QStringLiteral("Open in Viewer"), this)),
@@ -42,9 +49,7 @@ GraphicsCapturePanel::GraphicsCapturePanel(RenderPreview* preview, QWidget* pare
     setObjectName(QStringLiteral("graphicsCapturePanel"));
     mTarget->setObjectName(QStringLiteral("graphicsCaptureTarget"));
     mCapability->setObjectName(QStringLiteral("graphicsCaptureCapability"));
-    mCapability->setWordWrap(true);
     mStatus->setObjectName(QStringLiteral("graphicsCaptureStatus"));
-    mStatus->setWordWrap(true);
     mStatus->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     mCapture->setObjectName(QStringLiteral("graphicsCaptureButton"));
     mCancel->setObjectName(QStringLiteral("graphicsCaptureCancel"));
@@ -61,18 +66,25 @@ GraphicsCapturePanel::GraphicsCapturePanel(RenderPreview* preview, QWidget* pare
                        ".gputrace, RenderDoc for an .rdc."));
     QVBoxLayout* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(design::SPACING_SMALL);
+    ConfigureChoice(*mTarget, TARGET_MINIMUM_CONTENTS_LENGTH);
     QFormLayout* fields = new QFormLayout;
+    ConfigureForm(*fields);
     fields->addRow(QStringLiteral("Capture target"), mTarget);
     fields->addRow(QStringLiteral("Capability"), mCapability);
     layout->addLayout(fields);
-    QLabel* explanation = new QLabel(QStringLiteral("Captures one GPU frame of the target's own device for Xcode "
-                                                    "or RenderDoc, into the project's out/captures/."),
-                                     this);
-    explanation->setWordWrap(true);
+    WrappingLabel* explanation = new WrappingLabel(QStringLiteral("Captures one GPU frame of the target's own device "
+                                                                  "for Xcode or RenderDoc, into the project's "
+                                                                  "out/captures/."),
+                                                   this);
+    explanation->setObjectName(QStringLiteral("graphicsCaptureHelp"));
+    explanation->setProperty("visualRole", QStringLiteral("secondary"));
     layout->addWidget(explanation);
     layout->addWidget(mPlayCaptureLayer);
     layout->addWidget(mStatus);
-    QHBoxLayout* buttons = new QHBoxLayout;
+    // The buttons keep their own widths in one row while they fit, and wrap into rows when they do not.
+    FlowLayout* buttons = new FlowLayout(nullptr, design::SPACING_SMALL);
+    buttons->SetKeepsNaturalWidths(true);
     buttons->addWidget(mCapture);
     buttons->addWidget(mCancel);
     buttons->addWidget(mReveal);

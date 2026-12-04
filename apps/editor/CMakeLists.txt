@@ -574,6 +574,7 @@ set(editor_profiling_sources
     src/internal/graphics_capture_panel.h src/graphics_capture_panel.cpp
     src/internal/hosted_capture_client.h src/hosted_capture_client.cpp
     src/internal/hosted_profiling_session.h src/hosted_profiling_session.cpp
+    src/internal/panel_layout.h src/panel_layout.cpp
     src/internal/profiling_controller.h src/profiling_controller.cpp
     src/internal/profiling_panel.h src/profiling_panel.cpp
     src/main_window_profiling.cpp)

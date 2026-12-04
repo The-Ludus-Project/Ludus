@@ -10,6 +10,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <algorithm>
+#include <cmath>
 
 #include <QAbstractItemView>
 #include <QAbstractScrollArea>
@@ -19,6 +20,7 @@
 #include <QCursor>
 #include <QDockWidget>
 #include <QFontMetrics>
+#include <QFontMetricsF>
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
@@ -338,7 +340,9 @@ ComputeGroupBoxLayout(const QStyleOptionGroupBox& groupBox, const QFont& titleFo
             QRect(rect.left(), titleTop + (titleHeight - indicatorSize) / 2, indicatorSize, indicatorSize);
         labelLeft += indicatorSize + labelSpacing;
     }
-    const int textWidth = metrics.horizontalAdvance(groupBox.text);
+    // The title is elided against this width, and elidedText measures in fractions of a pixel, so a width rounded down
+    // (or to the nearest pixel) cut the last letter of a title such as "Recording" into an ellipsis.
+    const int textWidth = static_cast<int>(std::ceil(QFontMetricsF(titleFont).horizontalAdvance(groupBox.text)));
     layout.Label =
         QRect(labelLeft, titleTop, std::max(0, std::min(textWidth, rect.right() + 1 - labelLeft)), titleHeight);
     const int contentsTop = titleTop + titleHeight + GROUP_TITLE_SPACE_BELOW;
@@ -721,6 +725,12 @@ int EditorStyle::styleHint(StyleHint hint,
     if (hint == SH_TabBar_CloseButtonPosition)
     {
         return QTabBar::RightSide;
+    }
+    // A combo box that asks for it opens as a list under its field, not as a menu over it (see LIST_POPUP_PROPERTY).
+    if (hint == SH_ComboBox_Popup && widgetOrNull != nullptr &&
+        widgetOrNull->property(LIST_POPUP_PROPERTY).toBool() == true)
+    {
+        return 0;
     }
     return QProxyStyle::styleHint(hint, optionOrNull, widgetOrNull, outReturnDataOrNull);
 }
