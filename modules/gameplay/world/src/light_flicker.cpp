@@ -81,7 +81,7 @@ bool TrySelectDip(const LightFlicker& flicker,
     return true;
 }
 
-float32 SampleIntensityDistribution(const LightFlicker& flicker, uint64 lightId, float64 simulationSeconds) noexcept
+float32 SampleIntensityDistribution(uint64 lightId, const LightFlicker& flicker, float64 simulationSeconds) noexcept
 {
     const float64 sample = math::Floor(simulationSeconds * LightFlicker::INTENSITY_SAMPLES_PER_SECOND);
     math::RandomKey random;
@@ -216,7 +216,7 @@ float32 EvaluateLightFlicker(const LightFlicker& flicker, uint64 lightId, float6
     }
     if (flicker.HasIntensityDistribution == true)
     {
-        return SampleIntensityDistribution(flicker, lightId, simulationSeconds);
+        return SampleIntensityDistribution(lightId, flicker, simulationSeconds);
     }
     if (flicker.DipsPerMinute == 0)
     {
