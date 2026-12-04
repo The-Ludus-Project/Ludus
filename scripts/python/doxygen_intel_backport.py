@@ -41,29 +41,31 @@ def build_intel_backport(staging, doxygen_archive, bison_archive, minimum_macos)
     doxygen_source, = staging.glob("doxygen-*")
     bison_source, = staging.glob("bison-*")
     patch_comment_scanner(doxygen_source / "src/commentscan.l")
-    bison_install = staging / "bison"
     subprocess.run(
-        [str(bison_source / "configure"), f"--prefix={bison_install}", "--disable-nls", "CFLAGS=-O0"],
+        [str(bison_source / "configure"), "--disable-nls", "CFLAGS=-O0"],
         cwd=bison_source, check=True,
     )
-    subprocess.run([tools["make"], "-j", jobs], cwd=bison_source, check=True)
-    subprocess.run([tools["make"], "install"], cwd=bison_source, check=True)
+    # Only the parser generator is consumed. Run it against its verified source data.
+    subprocess.run([tools["make"], "-j", jobs, "src/bison"], cwd=bison_source, check=True)
+    build_environment = os.environ | {"BISON_PKGDATADIR": str(bison_source / "data")}
 
     build = staging / "build"
     subprocess.run(
         [
             tools["cmake"], "-S", str(doxygen_source), "-B", str(build), "-G", "Ninja",
             f"-DCMAKE_MAKE_PROGRAM={tools['ninja']}",
-            f"-DBISON_EXECUTABLE={bison_install / 'bin/bison'}",
+            f"-DBISON_EXECUTABLE={bison_source / 'src/bison'}",
             f"-DFLEX_EXECUTABLE={tools['flex']}",
             f"-DCMAKE_OSX_DEPLOYMENT_TARGET={minimum_macos}",
-            "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_BUILD_TYPE=Release",
-            "-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG",
+            "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
+            "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF",
+            "-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O0 -DNDEBUG",
+            "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O0 -DNDEBUG",
         ],
-        check=True,
+        env=build_environment, check=True,
     )
     subprocess.run(
         [tools["cmake"], "--build", str(build), "--parallel", jobs, "--target", "doxygen"],
-        check=True,
+        env=build_environment, check=True,
     )
     return build / "bin/doxygen"
