@@ -2564,6 +2564,19 @@ void PreviewViewport::connectFrameSource()
         mFrameReadyConnection =
             connect(mFrameSource, &ViewportFrameSource::FrameReady, this, &PreviewViewport::ShowFrame);
     }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    else if (mState->ProjectGraph.isNull() == false && mFrameSource == &mState->ProjectGraph->GetDisplayFrames())
+    {
+        // An imported World admits its frames explicitly. Once admitted, a ready graph image can request
+        // a paint immediately; waiting for the viewport's service timer can miss the next refresh.
+        mFrameReadyConnection = connect(mFrameSource, &ViewportFrameSource::FrameReady, this, [this]() {
+            if (mState->CanShowFrames == true && mState->Window != nullptr)
+            {
+                mState->showFrame();
+            }
+        });
+    }
+#endif
 }
 void PreviewViewport::SetFrameSource(ViewportFrameSource* frameSourceOrNull)
 {
