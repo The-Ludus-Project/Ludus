@@ -61,6 +61,8 @@
 #include <QColorTransform>
 #include <QComboBox>
 #include <QCryptographicHash>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 
@@ -78,6 +80,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QList>
+#include <QListWidget>
 #include <QLocale>
 #include <QLockFile>
 #include <QMap>
@@ -2808,25 +2811,111 @@ void WorldWorkspace::addSubstituteLight(bool isSpot)
         "Substitute light added and the fixture mesh set to Display-only. Tune the light in Properties."));
 }
 
-void WorldWorkspace::linkSubstituteLight(const QString& meshId, const QString& lightId)
+void WorldWorkspace::linkSubstituteLights()
 {
-    if (Pending_ == true || SceneBusy() == true || Selected_ != meshId)
+    if (Pending_ == true || SceneBusy() == true)
     {
-        Changed(QStringLiteral("Select the fixture mesh and apply pending edits before linking the light."));
+        Changed(QStringLiteral("Apply pending edits and wait for the World to finish before linking lights."));
         return;
     }
-    QString error;
-    if (LinkWorldSubstituteLight(Document_, Scene_->PreviewScene(), meshId, lightId, error) == false)
+    const QString meshId = Selected_;
+    const QString worldPath = Path_;
+    QDialog* dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setObjectName(QStringLiteral("worldLinkSubstituteLightsDialog"));
+    dialog->setWindowTitle(QStringLiteral("Link Existing Lights"));
+    QVBoxLayout* layout = new QVBoxLayout(dialog);
+    QLabel* help = new QLabel(QStringLiteral("Select the lights to attach to this mesh. "
+                                             "They keep their world positions and aim."),
+                              dialog);
+    help->setWordWrap(true);
+    layout->addWidget(help);
+    QListWidget* lights = new QListWidget(dialog);
+    lights->setObjectName(QStringLiteral("worldAvailableSubstituteLights"));
+    lights->setAccessibleName(QStringLiteral("Available Point Lights and Spotlights"));
+    ConfigureItemSelection(*lights);
+    layout->addWidget(lights);
+    for (const QJsonValue entry : Document_.Draft().value(QStringLiteral("entities")).toArray())
     {
-        Changed(error);
-        return;
+        const QJsonObject entity = entry.toObject();
+        if (CanLinkWorldSubstituteLight(entity) == false)
+        {
+            continue;
+        }
+        const QJsonObject light =
+            entity.value(QStringLiteral("components")).toObject().value(QStringLiteral("light")).toObject();
+        const QString fixtureId = light.value(WORLD_LIGHT_FIXTURE_MESH).toString();
+        if (fixtureId == meshId)
+        {
+            continue;
+        }
+        const QString name = entity.value(QStringLiteral("name")).toString();
+        const QString label =
+            fixtureId.isEmpty() == true
+                ? name
+                : QStringLiteral("%1 (move from %2)")
+                      .arg(name, Document_.Entity(fixtureId).value(QStringLiteral("name")).toString());
+        QListWidgetItem* item = new QListWidgetItem(label, lights);
+        item->setData(Qt::UserRole, Document_.GetEntityKey(entity));
     }
-    Selected_ = lightId;
-    mSelectedEntities = {lightId};
-    Render();
-    Snapshot();
-    Changed(QStringLiteral("Light linked and the mesh set to Display-only. Edit its fixture-local position and aim in "
-                           "Properties."));
+    QLabel* problem = new QLabel(dialog);
+    problem->setTextFormat(Qt::PlainText);
+    problem->setWordWrap(true);
+    problem->setVisible(false);
+    layout->addWidget(problem);
+    QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, dialog);
+    QPushButton* selectAll = buttons->addButton(QStringLiteral("Select All"), QDialogButtonBox::ActionRole);
+    selectAll->setObjectName(QStringLiteral("worldSelectAllSubstituteLights"));
+    QPushButton* link = buttons->addButton(QStringLiteral("Link Selected Lights"), QDialogButtonBox::AcceptRole);
+    link->setObjectName(QStringLiteral("worldApplySubstituteLightLinks"));
+    link->setEnabled(false);
+    selectAll->setEnabled(lights->count() > 0);
+    layout->addWidget(buttons);
+    if (lights->count() == 0)
+    {
+        help->setText(QStringLiteral("There are no other editable Point Lights or Spotlights in this World."));
+    }
+    connect(selectAll, &QPushButton::clicked, lights, &QListWidget::selectAll);
+    connect(lights, &QListWidget::itemSelectionChanged, dialog, [lights, link, problem]() {
+        link->setEnabled(lights->selectedItems().isEmpty() == false);
+        problem->hide();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, [this, dialog, meshId, worldPath, lights, problem]() {
+        QString error;
+        if (Pending_ == true || SceneBusy() == true || Path_ != worldPath || Selected_ != meshId)
+        {
+            error = QStringLiteral("The World changed. Cancel, select the fixture mesh again, then retry.");
+        }
+        else
+        {
+            QStringList selectedIds;
+            for (const QListWidgetItem* item : lights->selectedItems())
+            {
+                selectedIds.append(item->data(Qt::UserRole).toString());
+            }
+            if (LinkWorldSubstituteLights(Document_, Scene_->PreviewScene(), meshId, selectedIds, error) == true)
+            {
+                if (selectedIds.size() == 1)
+                {
+                    Selected_ = selectedIds.first();
+                    mSelectedEntities = {Selected_};
+                }
+                dialog->accept();
+                Render();
+                Snapshot();
+                Changed(
+                    selectedIds.size() == 1
+                        ? QStringLiteral("Light linked and the mesh set to Display-only.")
+                        : QStringLiteral("%1 lights linked and the mesh set to Display-only.").arg(selectedIds.size()));
+                return;
+            }
+        }
+        problem->setText(error);
+        problem->show();
+    });
+    lights->setFocus();
+    dialog->open();
 }
 
 void WorldWorkspace::addSubstituteLightActions(QFormLayout& inoutRows)
@@ -2840,12 +2929,10 @@ void WorldWorkspace::addSubstituteLightActions(QFormLayout& inoutRows)
     addLight->setMenu(choices);
     inoutRows.addRow(addLight);
 
-    QPushButton* linkLight = new QPushButton(QStringLiteral("Link Existing Light"), inoutRows.parentWidget());
+    QPushButton* linkLight = new QPushButton(QStringLiteral("Link Existing Lights…"), inoutRows.parentWidget());
     linkLight->setObjectName(QStringLiteral("worldLinkSubstituteLight"));
-    linkLight->setToolTip(QStringLiteral("Keep an existing light’s world position and aim, then edit its pose relative "
-                                         "to this mesh."));
-    QMenu* existing = new QMenu(linkLight);
-    linkLight->setMenu(existing);
+    linkLight->setToolTip(QStringLiteral("Attach lights to this mesh while keeping their world positions and aim."));
+    connect(linkLight, &QPushButton::clicked, this, &WorldWorkspace::linkSubstituteLights);
     inoutRows.addRow(linkLight);
     const QString meshId = Selected_;
     for (const QJsonValue entry : Document_.Draft().value(QStringLiteral("entities")).toArray())
@@ -2863,21 +2950,6 @@ void WorldWorkspace::addSubstituteLightActions(QFormLayout& inoutRows)
             connect(openLight, &QPushButton::clicked, this, [this, id]() { static_cast<void>(SelectEntity(id)); });
             AddInspectorRow(inoutRows, QStringLiteral("Substitute light"), *openLight);
         }
-        else if (CanLinkWorldSubstituteLight(entity) == true)
-        {
-            const QString label =
-                fixtureId.isEmpty() == true
-                    ? name
-                    : QStringLiteral("%1 (move from %2)")
-                          .arg(name, Document_.Entity(fixtureId).value(QStringLiteral("name")).toString());
-            QAction* action =
-                existing->addAction(label, this, [this, meshId, id]() { linkSubstituteLight(meshId, id); });
-            action->setData(id);
-        }
-    }
-    if (existing->isEmpty() == true)
-    {
-        existing->addAction(QStringLiteral("No other editable Point Lights or Spotlights"))->setEnabled(false);
     }
 }
 

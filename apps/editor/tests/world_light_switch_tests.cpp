@@ -19,6 +19,7 @@
 #include <QApplication>
 #include <QByteArray>
 #include <QComboBox>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -28,6 +29,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
 #include <QScrollBar>
@@ -416,7 +418,7 @@ TEST_CASE("World creates a substitute light and keeps its pose attached to the e
     CHECK(FindRow(*lightsOrNull, WorldLightOrigin::ImportedEmitter, 1) >= 0);
 }
 
-TEST_CASE("World links an existing spotlight without moving it and edits its fixture-local offset",
+TEST_CASE("World links several existing lights in one edit and keeps their world poses",
           "[editor][world][lighting][substitute-light]")
 {
     QTemporaryDir directory;
@@ -450,6 +452,11 @@ TEST_CASE("World links an existing spotlight without moving it and edits its fix
     transform.insert(QStringLiteral("rz"), 8);
     components.insert(QStringLiteral("transform"), transform);
     REQUIRE(seed.Edit(lightId, components, lightName, error) == true);
+    QString pointId;
+    const QString pointName = QStringLiteral("Existing Point Light");
+    REQUIRE(seed.CreateEntity(ludus::platform::GetSystemEntropySource(), error, pointName, pointId) == true);
+    REQUIRE(seed.Attach(pointId, error, QStringLiteral("light")) == true);
+    REQUIRE(seed.Attach(pointId, error, QStringLiteral("transform")) == true);
     WriteFixtureFile(path, seed.Encode());
 
     WorldWorkspace workspace(MakeSceneTools(), nullptr);
@@ -464,12 +471,12 @@ TEST_CASE("World links an existing spotlight without moving it and edits its fix
     REQUIRE(emitterIndex >= 0);
     const QString fixtureId = lightsOrNull->GetRows()[emitterIndex].EntityKeys.value(0);
     REQUIRE(fixtureId.isEmpty() == false);
-    const auto findLight = [levelOrNull, &lightId]() -> ludus::resources::SceneLight {
+    const auto findLight = [levelOrNull](const QString& id) -> ludus::resources::SceneLight {
         const RenderScene& scene = levelOrNull->PreviewScene();
         REQUIRE(scene.Definition != nullptr);
         for (const ludus::resources::SceneLight& sceneLight : scene.Definition->Lights)
         {
-            if (sceneLight.SourceId == ComputeEntitySourceId(lightId))
+            if (sceneLight.SourceId == ComputeEntitySourceId(id))
             {
                 return sceneLight;
             }
@@ -477,7 +484,8 @@ TEST_CASE("World links an existing spotlight without moving it and edits its fix
         FAIL("The existing light’s source identity changed.");
         return {};
     };
-    const ludus::resources::SceneLight original = findLight();
+    const ludus::resources::SceneLight original = findLight(lightId);
+    const ludus::resources::SceneLight originalPoint = findLight(pointId);
     REQUIRE(workspace.SelectEntity(fixtureId) == true);
     QLineEdit* fixtureRotationOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldField:scene/rotation2"));
     REQUIRE(fixtureRotationOrNull != nullptr);
@@ -488,19 +496,60 @@ TEST_CASE("World links an existing spotlight without moving it and edits its fix
 
     QPushButton* linkOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldLinkSubstituteLight"));
     REQUIRE(linkOrNull != nullptr);
-    REQUIRE(linkOrNull->menu() != nullptr);
-    REQUIRE(linkOrNull->menu()->actions().size() == 1);
-    QAction* link = linkOrNull->menu()->actions().first();
-    REQUIRE(link->data().toString() == lightId);
-    link->trigger();
+    const QJsonObject beforeLinks = workspace.Document().Draft();
+    WorldDocument staged = workspace.Document();
+    CHECK(LinkWorldSubstituteLights(staged,
+                                    levelOrNull->PreviewScene(),
+                                    fixtureId,
+                                    {lightId, QStringLiteral("missing-light")},
+                                    error) == false);
+    CHECK(staged.Draft() == beforeLinks);
+
+    const auto chooseLights = [linkOrNull](bool shouldLink) {
+        linkOrNull->click();
+        QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        REQUIRE(dialogOrNull != nullptr);
+        REQUIRE(dialogOrNull->objectName() == QStringLiteral("worldLinkSubstituteLightsDialog"));
+        QListWidget* listOrNull =
+            dialogOrNull->findChild<QListWidget*>(QStringLiteral("worldAvailableSubstituteLights"));
+        QPushButton* selectAllOrNull =
+            dialogOrNull->findChild<QPushButton*>(QStringLiteral("worldSelectAllSubstituteLights"));
+        QPushButton* applyOrNull =
+            dialogOrNull->findChild<QPushButton*>(QStringLiteral("worldApplySubstituteLightLinks"));
+        REQUIRE(listOrNull != nullptr);
+        REQUIRE(selectAllOrNull != nullptr);
+        REQUIRE(applyOrNull != nullptr);
+        CHECK(listOrNull->count() == 2);
+        CHECK(applyOrNull->isEnabled() == false);
+        selectAllOrNull->click();
+        CHECK(listOrNull->selectedItems().size() == 2);
+        CHECK(applyOrNull->isEnabled() == true);
+        if (shouldLink == true)
+        {
+            applyOrNull->click();
+        }
+        else
+        {
+            dialogOrNull->reject();
+        }
+    };
+    chooseLights(false);
+    REQUIRE(workspace.Document().Draft() == beforeLinks);
+    chooseLights(true);
     WaitForWorld(workspace);
-    CHECK(FindRow(*lightsOrNull, WorldLightOrigin::WorldLight, 1) < 0);
+    CHECK(FindRow(*lightsOrNull, WorldLightOrigin::WorldLight, 1) >= 0);
     CHECK(FindRow(*lightsOrNull, WorldLightOrigin::ImportedEmitter, 1) < 0);
-    const ludus::resources::SceneLight linked = findLight();
+    const RenderScene& linkedScene = levelOrNull->PreviewScene();
+    CHECK(linkedScene.LightFixtures.value(ComputeEntitySourceId(lightId)) == fixtureId);
+    CHECK(linkedScene.LightFixtures.value(ComputeEntitySourceId(pointId)) == fixtureId);
+    const ludus::resources::SceneLight linked = findLight(lightId);
+    const ludus::resources::SceneLight linkedPoint = findLight(pointId);
     constexpr float32 POSE_TOLERANCE = .001F;
     CHECK(math::Length(linked.PositionWorld - original.PositionWorld) < POSE_TOLERANCE);
     CHECK(math::Length(linked.DirectionWorld - original.DirectionWorld) < POSE_TOLERANCE);
+    CHECK(math::Length(linkedPoint.PositionWorld - originalPoint.PositionWorld) < POSE_TOLERANCE);
 
+    REQUIRE(workspace.SelectEntity(lightId) == true);
     const QJsonObject linkedTransform = workspace.Document()
                                             .Entity(lightId)
                                             .value(QStringLiteral("components"))
@@ -516,7 +565,7 @@ TEST_CASE("World links an existing spotlight without moving it and edits its fix
         QString::number(linkedTransform.value(QStringLiteral("x")).toDouble() + static_cast<float64>(offset)));
     REQUIRE(workspace.Apply() == true);
     WaitForWorld(workspace);
-    const ludus::resources::SceneLight adjusted = findLight();
+    const ludus::resources::SceneLight adjusted = findLight(lightId);
     const math::Vector3 expectedPositionWorld = linked.PositionWorld + math::Vector3{0, offset, 0};
     CHECK(math::Length(adjusted.PositionWorld - expectedPositionWorld) < POSE_TOLERANCE);
 
@@ -526,7 +575,7 @@ TEST_CASE("World links an existing spotlight without moving it and edits its fix
     fixtureOrNull->setCurrentIndex(0);
     REQUIRE(workspace.Apply() == true);
     WaitForWorld(workspace);
-    const ludus::resources::SceneLight detached = findLight();
+    const ludus::resources::SceneLight detached = findLight(lightId);
     CHECK(math::Length(detached.PositionWorld - adjusted.PositionWorld) < POSE_TOLERANCE);
     CHECK(math::Length(detached.DirectionWorld - adjusted.DirectionWorld) < POSE_TOLERANCE);
 
@@ -537,7 +586,8 @@ TEST_CASE("World links an existing spotlight without moving it and edits its fix
     workspace.Undo();
     WaitForWorld(workspace);
     CHECK(FindRow(*lightsOrNull, WorldLightOrigin::ImportedEmitter, 1) >= 0);
-    CHECK(math::Length(findLight().PositionWorld - original.PositionWorld) < POSE_TOLERANCE);
+    CHECK(math::Length(findLight(lightId).PositionWorld - original.PositionWorld) < POSE_TOLERANCE);
+    CHECK(workspace.Document().Draft() == beforeLinks);
 }
 
 TEST_CASE("World light switches turn imported emitters and lights off without a re-cook",

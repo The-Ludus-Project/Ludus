@@ -353,12 +353,17 @@ bool RebaseWorldLightTransform(const RenderScene& presented,
     return true;
 }
 
-bool LinkWorldSubstituteLight(WorldDocument& inoutWorld,
-                              const RenderScene& presented,
-                              const QString& meshId,
-                              const QString& lightId,
-                              QString& outError)
+bool LinkWorldSubstituteLights(WorldDocument& inoutWorld,
+                               const RenderScene& presented,
+                               const QString& meshId,
+                               const QStringList& lightIds,
+                               QString& outError)
 {
+    if (lightIds.isEmpty() == true)
+    {
+        outError = QStringLiteral("Select at least one Point Light or Spotlight.");
+        return false;
+    }
     const QJsonObject mesh = inoutWorld.Entity(meshId);
     QJsonObject placement = mesh.value(QStringLiteral("scene")).toObject();
     const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(presented, meshId);
@@ -369,42 +374,62 @@ bool LinkWorldSubstituteLight(WorldDocument& inoutWorld,
         outError = QStringLiteral("Select a loaded mesh with a resolved emissive material in a default World.");
         return false;
     }
-    const QJsonObject entity = inoutWorld.Entity(lightId);
-    if (CanLinkWorldSubstituteLight(entity) == false)
+    QJsonObject candidate = inoutWorld.Draft();
+    QJsonArray entities = candidate.value(QStringLiteral("entities")).toArray();
+    QSet<QString> remaining(lightIds.cbegin(), lightIds.cend());
+    for (qsizetype index = 0; index < entities.size(); ++index)
     {
-        outError = QStringLiteral("Choose an existing Point Light or Spotlight in the World.");
+        QJsonObject entity = entities[index].toObject();
+        const QString id = inoutWorld.GetEntityKey(entity);
+        if (id == meshId)
+        {
+            placement.insert(QStringLiteral("emission_mode"), QStringLiteral("display_only"));
+            entity.insert(QStringLiteral("scene"), placement);
+            entities[index] = entity;
+        }
+        if (remaining.remove(id) == false)
+        {
+            continue;
+        }
+        const QString name = entity.value(QStringLiteral("name")).toString();
+        if (CanLinkWorldSubstituteLight(entity) == false)
+        {
+            outError = QStringLiteral("“%1” is no longer a Point Light or Spotlight. Change the selection.").arg(name);
+            return false;
+        }
+        QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+        QJsonObject light = components.value(QStringLiteral("light")).toObject();
+        const QString oldFixture = light.value(WORLD_LIGHT_FIXTURE_MESH).toString();
+        if (oldFixture == meshId)
+        {
+            continue;
+        }
+        QJsonObject transform = components.value(QStringLiteral("transform")).toObject();
+        if (RebaseWorldLightTransform(presented,
+                                      oldFixture,
+                                      meshId,
+                                      light.value(QStringLiteral("kind")) == QJsonValue(QStringLiteral("spot")),
+                                      transform,
+                                      outError) == false)
+        {
+            outError = QStringLiteral("%1. %2").arg(name, outError);
+            return false;
+        }
+        light.insert(WORLD_LIGHT_FIXTURE_MESH, meshId);
+        components.insert(QStringLiteral("light"), light);
+        components.insert(QStringLiteral("transform"), transform);
+        entity.insert(QStringLiteral("components"), components);
+        entities[index] = entity;
+    }
+    if (remaining.isEmpty() == false)
+    {
+        outError = QStringLiteral("A selected light no longer exists. Cancel and reopen the list.");
         return false;
     }
-    QJsonObject components = entity.value(QStringLiteral("components")).toObject();
-    QJsonObject light = components.value(QStringLiteral("light")).toObject();
-    const QString oldFixture = light.value(WORLD_LIGHT_FIXTURE_MESH).toString();
-    if (oldFixture == meshId)
-    {
-        return true;
-    }
-    QJsonObject transform = components.value(QStringLiteral("transform")).toObject();
-    if (RebaseWorldLightTransform(presented,
-                                  oldFixture,
-                                  meshId,
-                                  light.value(QStringLiteral("kind")) == QJsonValue(QStringLiteral("spot")),
-                                  transform,
-                                  outError) == false)
-    {
-        return false;
-    }
-    light.insert(WORLD_LIGHT_FIXTURE_MESH, meshId);
-    components.insert(QStringLiteral("light"), light);
-    components.insert(QStringLiteral("transform"), transform);
-
-    WorldDocument staged = inoutWorld;
-    placement.insert(QStringLiteral("emission_mode"), QStringLiteral("display_only"));
-    return staged.Edit(meshId,
-                       mesh.value(QStringLiteral("components")).toObject(),
-                       mesh.value(QStringLiteral("name")).toString(),
-                       outError,
-                       &placement) == true &&
-           staged.Edit(lightId, components, entity.value(QStringLiteral("name")).toString(), outError) == true &&
-           inoutWorld.Restore(staged.Draft(), outError, "Link Existing Light") == true;
+    candidate.insert(QStringLiteral("entities"), entities);
+    return inoutWorld.Restore(candidate,
+                              outError,
+                              lightIds.size() == 1 ? "Link Existing Light" : "Link Existing Lights");
 }
 
 bool CreateWorldSubstituteLight(WorldDocument& inoutWorld,
